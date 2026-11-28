@@ -2510,6 +2510,7 @@ dependencies = [
  "async-trait",
  "chrono",
  "dashmap",
+ "futures",
  "pretty_assertions",
  "strum",
  "thiserror 2.0.21",

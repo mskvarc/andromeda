@@ -3,6 +3,7 @@
 //!
 //! A pass loads a woken tenant into a free place, or into the place of a
 //! runtime it may unload: one no request holds that is past its woken lifetime.
+//! A place a woken build still in flight holds is not free.
 //! A pass that claimed and probed more tenants than that could load none of
 //! the rest, so it claims only as many as there is room for, and with no room
 //! it claims nothing and sleeps until a place frees.
@@ -46,10 +47,11 @@ impl RoomOpening {
 }
 
 impl<D: TenantDatabase, F: TenantStateFactory> TenantRuntimeManager<D, F> {
-    /// The room the cache has for woken tenants now.
+    /// The room the cache has for woken tenants now, the places woken builds
+    /// in flight hold counted as taken.
     pub(super) fn wake_room(&self) -> WakeRoom {
         let now = Instant::now();
-        let free = self.config.residency.max_resident.get().saturating_sub(self.runtimes.len());
+        let free = self.config.residency.max_resident.get().saturating_sub(self.places_taken());
         let unloadable = self
             .runtimes
             .iter()

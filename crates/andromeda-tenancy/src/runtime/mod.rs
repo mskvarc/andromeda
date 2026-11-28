@@ -20,6 +20,7 @@ mod tests;
 mod wake;
 pub mod wake_pass;
 mod wake_room;
+mod woken_place;
 mod woken_release;
 mod woken_residency;
 
@@ -39,6 +40,7 @@ use crate::{
         lease::{LeaseOrigin, RuntimeLease},
         overdue_report::OverdueReport,
         shed_report::report_shed,
+        woken_place::WokenPlaces,
     },
     state_factory::{TenantRuntime, TenantStateFactory},
     status::TenantStatus,
@@ -141,6 +143,9 @@ pub struct TenantRuntimeManager<D: TenantDatabase, F: TenantStateFactory> {
     /// Rung when this process records a wake due before the waker's sleep
     /// ends.
     alarm: Arc<WakeAlarm>,
+    /// The places woken builds in flight hold beside the cached runtimes, and
+    /// the turn concurrent wakes take them in.
+    woken_places: WokenPlaces,
     /// The wakes this process deferred and has not since served.
     backlog: WakeBacklog,
     /// The gauges and the warning the overdue wakes of each pass are reported
@@ -194,6 +199,7 @@ impl<D: TenantDatabase, F: TenantStateFactory> TenantRuntimeManager<D, F> {
             schedule,
             waker,
             alarm: Arc::new(WakeAlarm::new()),
+            woken_places: WokenPlaces::default(),
             backlog: WakeBacklog::default(),
             overdue_report: OverdueReport::default(),
             catch_up_rest: CatchUpRest::default(),

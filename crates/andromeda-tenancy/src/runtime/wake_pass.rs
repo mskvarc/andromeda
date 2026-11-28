@@ -10,6 +10,17 @@
 //! slot does not read the tenants behind, and a read that found none rests the
 //! next for a while.
 //!
+//! The pass wakes every tenant it claimed at once, so a band of wakes falling
+//! due together is probed and built side by side rather than one build after
+//! another. Their builds share the build bound with request cold builds. Each
+//! wake takes its place in the cache before it builds: a free one, or one it
+//! makes by unloading a runtime, decided one wake at a time, and the place is
+//! counted as taken until the runtime is cached, the tenant is found cached by
+//! a request or the build fails. Wakes building side by side therefore never
+//! count one free place twice nor unload the same runtime, and never leave
+//! more runtimes cached than one after another would. The catch-up loads run
+//! one after another once every wake has ended.
+//!
 //! The budget is also capped by the room the cache has for woken tenants: a
 //! tenant claimed past that room would be probed and then deferred, so it is
 //! left unclaimed with its due instant, and is claimed in turn once room opens.
@@ -44,6 +55,7 @@ use crate::{
 };
 use andromeda_ngsi_ld_lexicon::tenant::TenantName;
 use andromeda_telemetry::tenancy::record_wake;
+use futures::future::join_all;
 use std::{
     num::NonZeroUsize,
     time::{Instant, SystemTime},
@@ -121,12 +133,12 @@ enum CatchUpAttempt {
 }
 
 impl<D: TenantDatabase, F: TenantStateFactory> TenantRuntimeManager<D, F> {
-    /// Wake the tenants due at `now`, as many as the cache has room for,
-    /// leasing each claim to `lease_until`, then spend what is left of the pass
-    /// budget on the tenants `catch_up` lists whose wake falls after both
-    /// `lease_until` and one retry interval from `now`. A tenant whose build
-    /// failed holds a retry wake no further out than that, so it is left to the
-    /// wake rather than taking the head of every catch-up.
+    /// Wake the tenants due at `now`, as many as the cache has room for and all
+    /// at once, leasing each claim to `lease_until`, then spend what is left of
+    /// the pass budget on the tenants `catch_up` lists whose wake falls after
+    /// both `lease_until` and one retry interval from `now`. A tenant whose
+    /// build failed holds a retry wake no further out than that, so it is left
+    /// to the wake rather than taking the head of every catch-up.
     ///
     /// # Errors
     ///
@@ -145,9 +157,7 @@ impl<D: TenantDatabase, F: TenantStateFactory> TenantRuntimeManager<D, F> {
         };
         let budget = self.waker.max_wakes_per_pass().min(places.get());
         let due = self.schedule.claim_due(now, lease_until, budget).await?;
-        for tenant in &due {
-            self.wake(tenant).await;
-        }
+        join_all(due.iter().map(|tenant| self.wake(tenant))).await;
         let budget_use = if due.len() == budget { BudgetUse::Spent } else { BudgetUse::LeftOver };
         let overdue = self.overdue_after_pass(now, budget_use).await?;
         self.overdue_report.publish(now, overdue);
@@ -248,7 +258,7 @@ impl<D: TenantDatabase, F: TenantStateFactory> TenantRuntimeManager<D, F> {
     /// Returns [`CatchUpError`] when the read fails.
     async fn catch_up_pass(&self, catch_up: &dyn CatchUpCandidates, now: SystemTime, lease_until: SystemTime, budget: usize) -> Result<usize, CatchUpError> {
         let read_at = Instant::now();
-        if budget == 0 || self.runtimes.len() >= self.config.residency.max_resident.get() || self.catch_up_rest.rests_at(read_at) {
+        if budget == 0 || self.places_taken() >= self.config.residency.max_resident.get() || self.catch_up_rest.rests_at(read_at) {
             return Ok(0);
         }
         let candidates = catch_up.lagging_tenants(lease_until.max(self.waker.retry_wake(now))).await?;
@@ -286,9 +296,9 @@ impl<D: TenantDatabase, F: TenantStateFactory> TenantRuntimeManager<D, F> {
         if self.runtimes.contains_key(&tenant_ref) {
             return CatchUpAttempt::Skipped;
         }
-        if self.runtimes.len() >= self.config.residency.max_resident.get() {
+        let Some(place) = self.take_free_place().await else {
             return CatchUpAttempt::CacheFull;
-        }
+        };
         let database = match self.database.registered_tenant(tenant).await {
             Ok(Some(RegisteredTenant::Established(record))) => match record.status {
                 TenantStatus::Active => record.database,
@@ -296,7 +306,7 @@ impl<D: TenantDatabase, F: TenantStateFactory> TenantRuntimeManager<D, F> {
             },
             Ok(Some(RegisteredTenant::Provisional { .. }) | None) | Err(_) => return CatchUpAttempt::Skipped,
         };
-        record_wake(self.build_woken(&tenant_ref, database, TenantExistence::Established, tenant).await);
+        record_wake(self.build_woken(&tenant_ref, database, TenantExistence::Established, tenant, place).await);
         CatchUpAttempt::Attempted
     }
 }
