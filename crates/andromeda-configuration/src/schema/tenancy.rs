@@ -22,12 +22,14 @@ pub struct TenantDatabasesConfig {
     pub name_prefix: DbNamePrefix,
     /// The most connections one tenant's pool opens.
     ///
-    /// With `tenancy.residency.max_resident`, which caps how many tenants
-    /// stay open at once, this bounds the live connection count at
-    /// `max_resident * max_connections` (plus the platform pools), so tenant
-    /// churn cannot exhaust the server's connection limit.
+    /// Reached straight at PostgreSQL, a tenant also opens the planned
+    /// sessions `database.planned_sessions_percent` takes of its read
+    /// connections, beside its pool. With `tenancy.residency.max_resident`,
+    /// which caps how many tenants stay open at once, this bounds the live
+    /// connection count at `max_resident` times both (plus the platform pools),
+    /// so tenant churn cannot exhaust the server's connection limit.
     #[schemars(
-        description = "The most connections each named tenant's pool opens, in each broker process. With `tenancy.residency.max_resident` it bounds the open connections at their product, plus the default tenant's pool. Behind a proxy, `database.pooler.max_connections_per_tenant` applies instead."
+        description = "The most connections each named tenant's pool opens, in each broker process. Reached without a proxy, a tenant also opens the sessions `database.planned_sessions_percent` takes of its read connections, beside its pool. With `tenancy.residency.max_resident` this bounds the open connections at the residents times both, plus the default tenant's. Behind a proxy, `database.pooler.max_connections_per_tenant` applies instead."
     )]
     pub max_connections: NonZeroU32,
 }
@@ -48,7 +50,7 @@ impl Default for TenantDatabasesConfig {
 pub struct DefaultTenantConfig {
     /// The most connections the default tenant's pool opens.
     #[schemars(
-        description = "The most connections the default tenant's pool opens, in each broker process. Named tenants size theirs with `tenancy.databases.max_connections`."
+        description = "The most connections the default tenant's pool opens, in each broker process. Reached without a proxy, the default tenant also opens the sessions `database.planned_sessions_percent` takes of its read connections, beside its pool. Named tenants size theirs with `tenancy.databases.max_connections`."
     )]
     pub max_connections: NonZeroU32,
 }

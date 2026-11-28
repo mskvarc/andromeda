@@ -1,7 +1,7 @@
 //! The `[database]` rules.
 
 use crate::{
-    schema::database::write_reserve::WriteReserve,
+    schema::database::{planned_session_share::PlannedSessionShare, write_reserve::WriteReserve},
     validate::{
         bound::{Quantity, Relation},
         config_key::ConfigKey,
@@ -9,8 +9,9 @@ use crate::{
     },
 };
 
-/// A request needs a positive acquire deadline, and a write
-/// reserve that leaves reads one. A name cache without capacity reads every
+/// A request needs a positive acquire deadline, and a write reserve that
+/// leaves reads one. Planned sessions are a part of the read connections, so
+/// their share is at most the whole. A name cache without capacity reads every
 /// name from its table, and a zero idle timeout evicts every name the moment
 /// it is cached. A repack ceiling of no bytes would rule out every table.
 pub(crate) fn rules() -> impl Iterator<Item = Rule> {
@@ -20,6 +21,11 @@ pub(crate) fn rules() -> impl Iterator<Item = Rule> {
             key: ConfigKey::DatabaseWriteReservePercent,
             relation: Relation::Below,
             limit: Limit::Fixed(Quantity::Count(u64::from(WriteReserve::CEILING))),
+        },
+        Rule::Ordered {
+            key: ConfigKey::DatabasePlannedSessionsPercent,
+            relation: Relation::AtMost,
+            limit: Limit::Fixed(Quantity::Count(u64::from(PlannedSessionShare::CEILING))),
         },
         Rule::Positive(ConfigKey::DatabaseNameCacheMaxSizePerDictionary),
         Rule::Positive(ConfigKey::DatabaseNameCacheIdleEvictionAfter),

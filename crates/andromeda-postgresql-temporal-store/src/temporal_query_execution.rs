@@ -15,14 +15,14 @@ impl TemporalRepository {
     ///
     /// Returns [`TemporalStoreError::Database`] when no connection is free
     /// within the acquire deadline, the statement fails, or the transaction
-    /// it runs in cannot begin or commit.
+    /// it runs in cannot begin.
     pub(crate) async fn execute_temporal_query(
         &self,
         family: ObservedStatement,
         statement: &SelectStatement,
         planning: StatementPlanning,
     ) -> Result<Vec<PgRow>, TemporalStoreError> {
-        let mut connection = self.reads.acquire().await?;
-        Ok(observe_statement(family, connection.fetch_planned(statement, planning)).await?)
+        let connection = self.reads.acquire_planned(planning).await?;
+        Ok(observe_statement(family, connection.fetch(statement)).await?)
     }
 }

@@ -65,6 +65,7 @@ impl ConfigKey {
             ConfigKey::HttpBodyDecodingBlockingThreshold => Some(size(config.http.body_decoding.blocking_threshold)),
             ConfigKey::DatabasePoolerMaxConnectionsPerTenant => config.database.pooler.as_ref().map(|pooler| count(pooler.max_connections_per_tenant.get())),
             ConfigKey::DatabaseWriteReservePercent => Some(count(u8::from(config.database.write_reserve_percent))),
+            ConfigKey::DatabasePlannedSessionsPercent => Some(count(u8::from(config.database.planned_sessions_percent))),
             ConfigKey::DatabaseAcquireTimeout => Some(span(config.database.acquire_timeout)),
             ConfigKey::DatabaseNameCacheMaxSizePerDictionary => Some(size(config.database.name_cache.max_size_per_dictionary)),
             ConfigKey::DatabaseNameCacheIdleEvictionAfter => config.database.name_cache.idle_eviction_after.limit().map(span),

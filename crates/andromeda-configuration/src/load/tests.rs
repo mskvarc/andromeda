@@ -10,7 +10,7 @@ use crate::{
     reference::template::configuration_template,
     schema::{
         content_coding::ContentCoding,
-        database::{connection::PostgresConnection, pooler::PoolerConfig, write_reserve::WriteReserve},
+        database::{connection::PostgresConnection, planned_session_share::PlannedSessionShare, pooler::PoolerConfig, write_reserve::WriteReserve},
         entity::spatial_index::SpatialConsistency,
         http::{
             compression::CompressionQuality,
@@ -445,6 +445,18 @@ fn a_write_reserve_loads_below_the_whole_pool_and_the_whole_pool_is_refused() {
     assert_eq!(BrokerConfig::local().database.write_reserve_percent, WriteReserve::DEFAULT);
     let error = load_file("[database]\nwrite_reserve_percent = 100\n").expect_err("a reserve of the whole pool leaves reads nothing");
     assert!(error.to_string().contains("write_reserve_percent"), "{error}");
+}
+
+/// The planned session share loads as a percentage up to the whole read
+/// share, defaults to half, and a share past the read share refuses to load.
+#[test]
+#[serial]
+fn a_planned_session_share_loads_up_to_the_whole_read_share_and_past_it_is_refused() {
+    let loaded = load_file("[database]\nplanned_sessions_percent = 100\n").expect("the whole read share loads");
+    assert_eq!(loaded.database.planned_sessions_percent.sessions(6), 6);
+    assert_eq!(BrokerConfig::local().database.planned_sessions_percent, PlannedSessionShare::DEFAULT);
+    let error = load_file("[database]\nplanned_sessions_percent = 101\n").expect_err("a share past the read share is refused");
+    assert!(matches!(error, LoadError::Layers(_)), "{error}");
 }
 
 #[test]

@@ -200,6 +200,13 @@
           },
           "additionalProperties": false
         },
+        "planned_sessions_percent": {
+          "description": "The percentage of a tenant's read connections that may be sessions the tenant opens beside its pool for its keyed Entity pages and temporal candidate pages that keep one generic plan per connection, with that planning in force, so such a page starts without a transaction to set it. They count against the reads `database.write_reserve_percent` leaves, so they add connections but no concurrent reads, and a page that finds none of them idle runs on the pool in a transaction of its own. Rounded down to whole sessions, so a small read share may open none. A transaction-pooling proxy keeps no setting of a session, so behind `database.pooler` none are opened.",
+          "type": "integer",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0
+        },
         "platform_max_connections": {
           "description": "The most connections the platform pool opens, in each broker process. It reads and writes the tenant registry every tenant load consults, the schedule of tenants with due work and the routes of forwarded subscriptions, and always connects to `database.connection`, even when `database.pooler` is set. Tenants size their own pools with `tenancy.default_tenant.max_connections` and `tenancy.databases.max_connections`.",
           "type": "integer",
@@ -2862,7 +2869,7 @@
           "type": "object",
           "properties": {
             "max_connections": {
-              "description": "The most connections each named tenant's pool opens, in each broker process. With `tenancy.residency.max_resident` it bounds the open connections at their product, plus the default tenant's pool. Behind a proxy, `database.pooler.max_connections_per_tenant` applies instead.",
+              "description": "The most connections each named tenant's pool opens, in each broker process. Reached without a proxy, a tenant also opens the sessions `database.planned_sessions_percent` takes of its read connections, beside its pool. With `tenancy.residency.max_resident` this bounds the open connections at the residents times both, plus the default tenant's. Behind a proxy, `database.pooler.max_connections_per_tenant` applies instead.",
               "type": "integer",
               "format": "uint32",
               "minimum": 1
@@ -2880,7 +2887,7 @@
           "type": "object",
           "properties": {
             "max_connections": {
-              "description": "The most connections the default tenant's pool opens, in each broker process. Named tenants size theirs with `tenancy.databases.max_connections`.",
+              "description": "The most connections the default tenant's pool opens, in each broker process. Reached without a proxy, the default tenant also opens the sessions `database.planned_sessions_percent` takes of its read connections, beside its pool. Named tenants size theirs with `tenancy.databases.max_connections`.",
               "type": "integer",
               "format": "uint32",
               "minimum": 1

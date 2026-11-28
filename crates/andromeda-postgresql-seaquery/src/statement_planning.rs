@@ -1,5 +1,5 @@
-//! How PostgreSQL plans a statement the store executes, and the transaction
-//! that makes it plan one with the values bound to it.
+//! How PostgreSQL plans a statement the store executes, and the settings that
+//! make it plan one with the values bound to it, or once without them.
 //!
 //! A prepared statement may run on a generic plan, made once without its
 //! parameter values. Under the default `plan_cache_mode = auto` PostgreSQL
@@ -7,7 +7,7 @@
 //! the custom plans' average, and `force_generic_plan` uses it always. The
 //! setting applies to an unnamed statement as much as to a named one, so
 //! sending a statement unnamed does not escape it; setting
-//! `force_custom_plan` for the statement's transaction does.
+//! `force_custom_plan` for the statement's session or transaction does.
 //!
 //! A statement of branches gated by one-time filters runs one branch, but a
 //! `Gather` planned under a branch whose gate fails still launches its
@@ -15,6 +15,10 @@
 //! statement runs without parallel workers, and so does a merge of streams
 //! each read up to a bound, whose `Gather` under a stream starts its workers
 //! for rows the merge never takes.
+//!
+//! The settings are in force either for a session opened with them or for a
+//! transaction of the statement's own, whose opening the driver sends and
+//! waits on before the statement.
 
 use crate::{
     setting::Setting,
@@ -53,27 +57,66 @@ pub enum StatementPlanning {
     Generic,
 }
 
+/// One setting a statement's planning puts in force, at the value it takes.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct PlanningSetting {
+    /// The setting.
+    pub setting: Setting,
+    /// Its value, as `SET` and a connection's startup options take it.
+    pub value: &'static str,
+}
+
+/// Every statement planned with its bound values.
+const CUSTOM_PLANS: PlanningSetting = PlanningSetting {
+    setting: Setting::PlanCacheMode,
+    value: "force_custom_plan",
+};
+
+/// Every statement planned once without its values.
+const GENERIC_PLANS: PlanningSetting = PlanningSetting {
+    setting: Setting::PlanCacheMode,
+    value: "force_generic_plan",
+};
+
+/// No parallel workers under any `Gather`.
+const SERIAL: PlanningSetting = PlanningSetting {
+    setting: Setting::MaxParallelWorkersPerGather,
+    value: "0",
+};
+
 /// A transaction whose every statement is planned with the values bound to
 /// it, whatever the server, database or role sets.
 #[must_use]
 pub fn planned_with_bound_values() -> TransactionStart {
-    TransactionStart::at(Isolation::ReadCommitted).with_local(Setting::PlanCacheMode, "force_custom_plan")
+    TransactionStart::at(Isolation::ReadCommitted).with_local(CUSTOM_PLANS.setting, CUSTOM_PLANS.value)
 }
 
 impl StatementPlanning {
-    /// The transaction a statement planned this way runs in, whatever the
-    /// server, database or role sets; `None` when it runs on the pool as it
+    /// The settings a statement planned this way runs under, whatever the
+    /// server, database or role sets; none when it runs on the pool as it
     /// comes.
     #[must_use]
-    pub fn transaction(self) -> Option<TransactionStart> {
-        let generic_plans = || TransactionStart::at(Isolation::ReadCommitted).with_local(Setting::PlanCacheMode, "force_generic_plan");
+    pub const fn settings(self) -> &'static [PlanningSetting] {
         match self {
-            StatementPlanning::Cached => None,
-            StatementPlanning::BoundedStreams => Some(TransactionStart::at(Isolation::ReadCommitted).with_local(Setting::MaxParallelWorkersPerGather, "0")),
-            StatementPlanning::BoundValues => Some(planned_with_bound_values()),
-            StatementPlanning::GatedBranches => Some(planned_with_bound_values().with_local(Setting::MaxParallelWorkersPerGather, "0")),
-            StatementPlanning::GenericGatedBranches => Some(generic_plans().with_local(Setting::MaxParallelWorkersPerGather, "0")),
-            StatementPlanning::Generic => Some(generic_plans()),
+            StatementPlanning::Cached => &[],
+            StatementPlanning::BoundedStreams => &[SERIAL],
+            StatementPlanning::BoundValues => &[CUSTOM_PLANS],
+            StatementPlanning::GatedBranches => &[CUSTOM_PLANS, SERIAL],
+            StatementPlanning::GenericGatedBranches => &[GENERIC_PLANS, SERIAL],
+            StatementPlanning::Generic => &[GENERIC_PLANS],
+        }
+    }
+
+    /// The transaction that puts [`settings`](StatementPlanning::settings) in
+    /// force for a statement run on a session opened without them; `None` when
+    /// it needs none.
+    #[must_use]
+    pub fn transaction(self) -> Option<TransactionStart> {
+        match self.settings() {
+            [] => None,
+            settings => Some(settings.iter().fold(TransactionStart::at(Isolation::ReadCommitted), |start, planning| {
+                start.with_local(planning.setting, planning.value)
+            })),
         }
     }
 }
@@ -86,6 +129,19 @@ mod tests {
     #[test]
     fn a_cached_statement_runs_outside_a_transaction_of_its_own() {
         assert_eq!(StatementPlanning::Cached.transaction(), None);
+        assert_eq!(StatementPlanning::Cached.settings(), &[]);
+    }
+
+    #[test]
+    fn generic_gated_branches_open_a_session_planned_generically_and_serially() {
+        assert_eq!(
+            StatementPlanning::GenericGatedBranches
+                .settings()
+                .iter()
+                .map(|planning| format!("{}={}", planning.setting, planning.value))
+                .collect::<Vec<_>>(),
+            vec!["plan_cache_mode=force_generic_plan", "max_parallel_workers_per_gather=0"]
+        );
     }
 
     #[test]
