@@ -15,19 +15,24 @@ FROM
     WITH
     "entries" AS MATERIALIZED (
       SELECT
-        *
+        COUNT(*) AS "counted"
       FROM
         (
           SELECT
-            1
+            *
           FROM
-            "current_attributes" AS "ca"
-          WHERE
-            "ca"."attribute_name_key" = $1
-            AND "ca"."value_date_time" > $2
-        ) AS "matches"
-      LIMIT
-        1001
+            (
+              SELECT
+                1
+              FROM
+                "current_attributes" AS "ca"
+              WHERE
+                "ca"."attribute_name_key" = $1
+                AND "ca"."value_date_time" > $2
+            ) AS "matches"
+          LIMIT
+            1001
+        ) AS "bounded"
     ),
     "short_walk" AS MATERIALIZED (
       SELECT
@@ -184,7 +189,7 @@ FROM
         WHERE
           (
             SELECT
-              COUNT(*)
+              "counted"
             FROM
               "entries"
           ) > $11
@@ -239,7 +244,7 @@ FROM
             )
             AND (
               SELECT
-                COUNT(*)
+                "counted"
               FROM
                 "entries"
             ) <= $15
@@ -262,7 +267,7 @@ FROM
           WHERE
             (
               SELECT
-                COUNT(*)
+                "counted"
               FROM
                 "entries"
             ) > $16
@@ -312,7 +317,7 @@ FROM
             )
             AND (
               SELECT
-                COUNT(*)
+                "counted"
               FROM
                 "entries"
             ) > $19
@@ -380,7 +385,7 @@ FROM
           WHERE
             (
               SELECT
-                COUNT(*)
+                "counted"
               FROM
                 "entries"
             ) > $24

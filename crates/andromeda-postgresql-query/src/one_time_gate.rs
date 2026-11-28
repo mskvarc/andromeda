@@ -5,14 +5,20 @@
 //! selection by what a bounded read found, because the planner cannot price
 //! the term. The bounded read is a `MATERIALIZED` CTE, so it runs once however
 //! many gates read it, and each gate an uncorrelated scalar subquery on it,
-//! which PostgreSQL evaluates once, when a gate first needs it, and turns into
-//! a one-time filter: a branch whose gate fails reads nothing. A statement
-//! that tries several reads in turn holds one CTE for each, and a read whose
-//! gates all fail before it is never run. Each branch of a gated page keeps
-//! its own order and window inside the `UNION ALL` that joins them. The Entity
-//! query and stage 1 of the temporal query gate their statements the same
-//! way, each over its own key column, and share the bound a count reads
-//! candidates to.
+//! which PostgreSQL evaluates when a branch first needs it and turns into a
+//! one-time filter: a branch whose gate fails reads nothing. A statement that
+//! tries several reads in turn holds one CTE for each, and a read whose gates
+//! all fail before it is never run. Each branch of a gated page keeps its own
+//! order and window inside the `UNION ALL` that joins them. The Entity query
+//! and stage 1 of the temporal query gate their statements the same way, each
+//! over its own key column, and share the bound a count reads candidates to.
+//!
+//! PostgreSQL plans every gate as a subquery of its own, so each branch gated
+//! on a CTE scans what the CTE stored again. A read whose rows a branch also
+//! reads, the [`Candidates`] and the walk matches, stores them and each gate
+//! counts them. A read that is only counted, the [`IndexEntries`] of a leading
+//! read, stores its count as its one row instead, and each gate reads that
+//! row.
 
 use andromeda_postgresql_seaquery::pg_array::{any, array_of_subquery};
 use sea_query::{Alias, Asterisk, CommonTableExpression, Expr, ExprTrait, Func, Iden, Query, SelectStatement, SimpleExpr};
@@ -44,28 +50,80 @@ impl Candidates {
     }
 }
 
-/// The CTE holding the index entries one leading read counts, up to one more
-/// than the short walk's length.
+/// The CTE holding how many index entries one leading read counts, up to one
+/// more than its bound, as its one row.
 ///
 /// A statement names each leading read by its place in the order it tries
-/// them, the first `entries` and every later one `entries_<n>`.
+/// them, the first `entries` and every later one `entries_<n>`. The entries
+/// are only ever counted, so only the CTE's own gates read it, and no gate
+/// that counts rows can name it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct IndexEntries(NonZeroUsize);
+pub struct IndexEntries {
+    /// The read's place in the order the statement tries them, the first 1.
+    ordinal: NonZeroUsize,
+    /// The most entries the read's gates admit. The count stops one past it.
+    bound: u64,
+}
 
 impl IndexEntries {
     /// The entries of the leading read at `position` in the order a statement
-    /// tries them, the first at 0.
+    /// tries them, the first at 0, counted up to one past `bound`.
     #[must_use]
-    pub const fn at(position: usize) -> IndexEntries {
-        IndexEntries(NonZeroUsize::MIN.saturating_add(position))
+    pub const fn at(position: usize, bound: u64) -> IndexEntries {
+        IndexEntries {
+            ordinal: NonZeroUsize::MIN.saturating_add(position),
+            bound,
+        }
     }
 
     /// The CTE's name.
+    fn iden(self) -> Alias {
+        ordinal_name("entries", self.ordinal)
+    }
+
+    /// `<name> AS MATERIALIZED (SELECT COUNT(*) AS "counted" FROM (<entries>
+    /// LIMIT <bound> + 1) AS "bounded")`: how many entries `entries` yields,
+    /// counted once however many gates read it.
     #[must_use]
-    pub fn iden(self) -> Alias {
-        ordinal_name("entries", self.0)
+    pub fn counted(self, entries: SelectStatement) -> CommonTableExpression {
+        let count = Query::select()
+            .expr_as(Func::count(Expr::col(Asterisk)), CountedEntries)
+            .from_subquery(bounded(entries, self.bound), BoundedEntries)
+            .take();
+        materialized(count, self.iden())
+    }
+
+    /// `(SELECT "counted" FROM <name>) <= <bound>`: the read's entries number
+    /// at most the bound.
+    #[must_use]
+    pub fn within(self) -> SimpleExpr {
+        self.count().lte(self.bound)
+    }
+
+    /// `(SELECT "counted" FROM <name>) > <bound>`: the read stopped one entry
+    /// past the bound.
+    #[must_use]
+    pub fn beyond(self) -> SimpleExpr {
+        self.count().gt(self.bound)
+    }
+
+    /// `(SELECT "counted" FROM <name>)`.
+    fn count(self) -> SimpleExpr {
+        Query::select().column(CountedEntries).from(self.iden()).take().into()
     }
 }
+
+/// The one column of an [`IndexEntries`] CTE: how many entries its read
+/// counted.
+#[derive(Iden, Clone, Copy)]
+#[iden = "counted"]
+struct CountedEntries;
+
+/// Alias `bounded`: the entries an [`IndexEntries`] CTE counts, read up to one
+/// past its bound.
+#[derive(Iden, Clone, Copy)]
+#[iden = "bounded"]
+struct BoundedEntries;
 
 /// `<stem>` for the first of a statement's CTEs of one kind, `<stem>_<n>` for
 /// the n-th.
@@ -230,7 +288,7 @@ mod tests {
     use andromeda_postgresql_schema::current::Entities;
     use andromeda_postgresql_seaquery::assert_statement_snapshot;
     use pretty_assertions::assert_eq;
-    use sea_query::{Expr, Iden, Query};
+    use sea_query::{Asterisk, Expr, Iden, Query, WithClause};
 
     #[test]
     fn a_bounded_read_takes_one_row_past_its_bound() {
@@ -270,9 +328,21 @@ mod tests {
     #[test]
     fn each_leading_read_has_its_own_entries() {
         assert_eq!(
-            [0, 1].map(|position| IndexEntries::at(position).iden().unquoted().to_owned()),
+            [0, 1].map(|position| IndexEntries::at(position, 1000).iden().unquoted().to_owned()),
             ["entries", "entries_2"]
         );
+    }
+
+    #[test]
+    fn a_leading_read_stores_its_count_and_every_gate_reads_that_count() {
+        let entries = IndexEntries::at(0, 1000);
+        let read = Query::select().column(Asterisk).from(Entities::Table).take();
+        let gated = Query::select()
+            .expr(entries.within())
+            .expr(entries.beyond())
+            .with_cte(WithClause::new().cte(entries.counted(read)).to_owned())
+            .take();
+        assert_statement_snapshot!("one-time-gate-a-leading-read-stores-its-count-and-every-gate-reads-that-count", gated);
     }
 
     #[test]

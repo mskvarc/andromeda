@@ -252,7 +252,6 @@ mod tests {
         let query = scoped(filtered(sensors(), STATUS_FAILS), "/Rare/Fifty");
         let built = page(&query, &names(), CountPolicy::Omit);
         let sql = built.select.to_string(PostgresQueryBuilder);
-        assert!(cte(&sql, "entries").contains("\"current_attributes\""), "{sql}");
         assert!(cte(&sql, "candidates").contains("\"scope_paths\" ~"), "{sql}");
         assert!(cte(&sql, "candidates_2").contains("\"current_attributes\""), "{sql}");
         assert_statement_snapshot!(
@@ -344,7 +343,6 @@ mod tests {
         let query = scoped(filtered(sensors_within_square(), STATUS_FAILS), "/Rare/Fifty");
         let built = page(&query, &names(), CountPolicy::Omit);
         let sql = built.select.to_string(PostgresQueryBuilder);
-        assert!(cte(&sql, "entries").contains("\"current_attributes\""), "{sql}");
         assert!(cte(&sql, "candidates").contains("\"location\""), "{sql}");
         assert!(cte(&sql, "candidates_2").contains("\"scope_paths\" ~"), "{sql}");
         assert!(cte(&sql, "candidates_3").contains("\"current_attributes\""), "{sql}");

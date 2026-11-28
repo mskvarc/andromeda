@@ -487,17 +487,17 @@ mod tests {
     /// a GIN and a hop through a join, so none leads.
     #[test]
     fn only_a_term_a_b_tree_yields_in_order_leads() {
-        for q in [
-            "\"https://example.com/status\"~=\"mov.*\"",
-            "\"https://example.com/temperature\".\"https://example.com/source\"==\"sensor-43\"",
-            "\"https://example.com/temperature\"",
-            "\"https://example.com/hasTrip\"{\"https://example.com/temperature\"}==\"x\"",
+        for (term, q) in [
+            ("pattern", "\"https://example.com/status\"~=\"mov.*\""),
+            (
+                "sub-attribute-equality",
+                "\"https://example.com/temperature\".\"https://example.com/source\"==\"sensor-43\"",
+            ),
+            ("existence", "\"https://example.com/temperature\""),
+            ("hop", "\"https://example.com/hasTrip\"{\"https://example.com/temperature\"}==\"x\""),
         ] {
-            let sql = build_query(&ContextTarget::Live, &sensors(q), &first_hundred(), CountPolicy::Omit, &names())
-                .expect("valid entity query")
-                .select
-                .to_string(PostgresQueryBuilder);
-            assert!(!sql.contains("LIMIT 1001"), "{q}: {sql}");
+            let built = build_query(&ContextTarget::Live, &sensors(q), &first_hundred(), CountPolicy::Omit, &names()).expect("valid entity query");
+            assert_statement_snapshot!(format!("keyed-page-only-a-term-a-b-tree-yields-in-order-leads-{term}"), built.select);
         }
     }
 

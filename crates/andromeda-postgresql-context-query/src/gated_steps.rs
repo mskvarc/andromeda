@@ -9,7 +9,7 @@ use crate::{
 use andromeda_ngsi_ld_query::count_policy::CountPolicy;
 use andromeda_postgresql_query::{
     error::RenderError,
-    one_time_gate::{CandidateBound, Candidates, IndexEntries, beyond, bounded, column_of, materialized, narrowed_to, within, wrapped},
+    one_time_gate::{CandidateBound, Candidates, IndexEntries, beyond, column_of, materialized, narrowed_to, within, wrapped},
     sort_key::KeyOrder,
 };
 use andromeda_postgresql_schema::current::Entities;
@@ -23,7 +23,7 @@ pub(crate) struct GatedSteps<'p, 'a> {
     source: &'p PageSource<'a>,
     /// What the page's rows carry.
     columns: GatedColumns,
-    /// The candidates and walk matches the branches read.
+    /// The entry counts, candidates and walk matches the branches read.
     pub(crate) ctes: WithClause,
     /// One gate per step so far, each holding when that step fell short of
     /// the page, so each later step runs only when every earlier one did.
@@ -47,23 +47,18 @@ impl<'p, 'a> GatedSteps<'p, 'a> {
     }
 
     /// The branch that cuts the page from the candidates of `read`, open when
-    /// every earlier step fell short and the entries `cte` counts of them, up
-    /// to one past `bound`, number at most `bound`. The entries' CTE is added,
-    /// and past the bound a gate every later step shares. The candidates are
-    /// read only when the branch opens.
-    pub(crate) fn leading(&mut self, cte: IndexEntries, read: LeadingRead, bound: u64) -> Result<SelectStatement, RenderError> {
+    /// every earlier step fell short and the entries `cte` counts of them stay
+    /// within its bound. The CTE holding that count is added, and past the
+    /// bound a gate every later step shares. The candidates are read only when
+    /// the branch opens.
+    pub(crate) fn leading(&mut self, cte: IndexEntries, read: LeadingRead) -> Result<SelectStatement, RenderError> {
         let keys = narrowed_to(self.source.rows.entity_key_column(), read.candidates);
-        let narrowed = self
-            .fell_short
-            .iter()
-            .cloned()
-            .fold(read.narrowed.add(keys), Condition::add)
-            .add(within(cte.iden(), bound));
-        self.fell_short.push(beyond(cte.iden(), bound));
+        let narrowed = self.fell_short.iter().cloned().fold(read.narrowed.add(keys), Condition::add).add(cte.within());
+        self.fell_short.push(cte.beyond());
         let (indexed, _) = self.source.page(narrowed, self.source.window)?;
         let mut indexed = indexed.select;
         named(&mut indexed, self.columns, Total::Counted, GatedStep::Candidates);
-        self.ctes.cte(materialized(bounded(read.entries, bound), cte.iden()));
+        self.ctes.cte(cte.counted(read.entries));
         Ok(wrapped(indexed, "indexed"))
     }
 
