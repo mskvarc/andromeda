@@ -1,18 +1,17 @@
 //! Reading a tenant's database for the earliest instant it has work due.
 //!
-//! Implements the tenancy crate's [`PendingWorkProbe`] port, and answers a
-//! resident tenant's background pacer through [`earliest_obligation`]. A tenant
-//! no request is touching still owes background work, namely durable-delivery
-//! retries, snapshot status and preparation, pending side effects, temporal
-//! append intents, every `expiresAt` sweep, clause-5.8.6 and clause-5.11.7
-//! periodic notifications, the clause-5.13.1 invalidation of every
-//! `"Cached"` `@context` whose expiration time has passed, and the clause
-//! 5.8.1.4 copy placements cut off before their source answered and
-//! companions and copies owed the current receiver. The probe answers
-//! the single earliest instant any of those falls due, over a transient
-//! one-connection pool so it adds no permanent backend and is safe through a
-//! transaction pooler. The pool reaches an established tenant over its request
-//! URL and a provisional one directly ([`TenantProbeUrls`]).
+//! Answers the context store's part of the wake loop's probe of a dormant
+//! tenant ([`obligations_readable`], [`obligation_pending_work`]), over the
+//! connection the probe opens, and a resident tenant's background pacer
+//! through [`earliest_obligation`]. A tenant no request is touching still owes
+//! background work, namely durable-delivery retries, snapshot status and
+//! preparation, pending side effects, temporal append intents, every
+//! `expiresAt` sweep, clause-5.8.6 and clause-5.11.7 periodic notifications,
+//! the clause-5.13.1 invalidation of every `"Cached"` `@context` whose
+//! expiration time has passed, and the clause 5.8.1.4 copy placements cut off
+//! before their source answered and companions and copies owed the current
+//! receiver. The probe answers the single earliest instant any of those falls
+//! due.
 //!
 //! The queue and expiry sources are one `SELECT LEAST(...)` of index-backed
 //! scalar subqueries, each served by the same partial or expression index the
@@ -33,124 +32,91 @@ use crate::{
 use andromeda_context_space::context_target::ContextTarget;
 use andromeda_ngsi_ld_lexicon::tenant_database_name::TenantDatabaseName;
 use andromeda_ngsi_ld_model::subscription::SubscriptionStatus;
-use andromeda_postgresql_pool::{pending_work_failure::pending_work_failure, pool_options::configure_pool_options, tenant_probe_urls::TenantProbeUrls};
+use andromeda_postgresql_pool::pending_work_failure::pending_work_failure;
 use andromeda_postgresql_schema::subscriptions::Subscriptions;
 use andromeda_postgresql_seaquery::{clock::now, statement::Statement};
 use andromeda_subscription::interval_schedule::{interval_duration, next_interval_due};
 use andromeda_subscription_forwarding::receiver::ReceiverEndpoint;
-use andromeda_tenancy::{
-    pending_work::{PendingWork, PendingWorkError, PendingWorkProbe},
-    tenant_existence::TenantExistence,
-};
-use async_trait::async_trait;
+use andromeda_tenancy::pending_work::{PendingWork, PendingWorkError};
 use chrono::{DateTime, Utc};
 use sea_query::{Expr, ExprTrait, SelectStatement};
-use std::time::{Duration, SystemTime};
+use std::time::SystemTime;
 
 /// The queue and expiry sources of the earliest obligation, as one statement.
 mod due_sources;
 
-/// Reads a tenant's own database for the earliest instant it has work due.
+/// Whether the obligations of the database behind `pool` can be read.
 ///
-/// Holds the bases each tenant's connection string is derived from, and the
-/// acquire deadline the transient probe pool gives up after.
-pub struct PostgresPendingWorkProbe {
-    /// The bases every per-tenant probe connection is derived from.
-    urls: TenantProbeUrls,
-    /// How long the transient probe pool waits for a connection before it treats
-    /// the backend as saturated.
-    acquire_timeout: Duration,
-    /// The receiver the distributed subscription side has context sources
-    /// notify, `None` when it does not run.
-    forwarding: Option<ReceiverEndpoint>,
+/// The schema state is read first because a provisioning commits the tenant's
+/// row before it migrates the database: until the migrator stamps the
+/// contract, the relations the obligation read names are missing or still
+/// being created, and the read would fail or wait on the migration's locks.
+///
+/// # Errors
+///
+/// Returns [`PendingWorkError::Unmigrated`] when the schema is not at this
+/// broker's contract, and the classified failure of the schema read.
+pub async fn obligations_readable(pool: &sqlx::PgPool, database: &TenantDatabaseName) -> Result<(), PendingWorkError> {
+    let state = tenant_schema_state(pool).await.map_err(|error| pending_work_error(error, database))?;
+    readable(state, database)
 }
 
-impl PostgresPendingWorkProbe {
-    /// A probe over the given bases and acquire deadline, reading the
-    /// obligations of the distributed subscription side when it notifies
-    /// context sources at `forwarding`.
-    #[must_use]
-    pub const fn new(urls: TenantProbeUrls, acquire_timeout: Duration, forwarding: Option<ReceiverEndpoint>) -> PostgresPendingWorkProbe {
-        PostgresPendingWorkProbe {
-            urls,
-            acquire_timeout,
-            forwarding,
-        }
-    }
+/// The earliest obligation of the database behind `pool`, as the answer the
+/// wake loop folds, reading the obligations of the distributed subscription
+/// side when it notifies context sources at `forwarding`.
+///
+/// # Errors
+///
+/// Returns the read's failure classified as saturation, a gone database, or a
+/// genuine fault.
+pub async fn obligation_pending_work(
+    pool: &sqlx::PgPool,
+    database: &TenantDatabaseName,
+    forwarding: Option<&ReceiverEndpoint>,
+) -> Result<PendingWork, PendingWorkError> {
+    earliest_obligation(pool, forwarding)
+        .await
+        .map(|due| due.map_or(PendingWork::None, PendingWork::DueAt))
+        .map_err(|error| pending_work_error(error, database))
 }
 
-#[async_trait]
-impl PendingWorkProbe for PostgresPendingWorkProbe {
-    async fn earliest_pending_work(&self, database: &TenantDatabaseName, existence: TenantExistence) -> Result<PendingWork, PendingWorkError> {
-        let url = self.urls.tenant_url(database, existence);
-        let pool = configure_pool_options(1, self.acquire_timeout)
-            .connect(url.as_str())
-            .await
-            .map_err(|error| pending_work_failure(&error, database))?;
-
-        let earliest = Self::earliest_over(&pool, database, self.forwarding.as_ref()).await;
-        pool.close().await;
-        earliest
-    }
-}
-
-impl PostgresPendingWorkProbe {
-    /// Read the earliest obligation over the transient pool once the schema
-    /// contract shows the database migrated, classifying a failure the way the
-    /// wake loop needs it.
-    ///
-    /// The schema state is read first because a provisioning commits the
-    /// tenant's row before it migrates the database: until the migrator stamps
-    /// the contract, the relations the obligation read names are missing or
-    /// still being created, and the read would fail or wait on the migration's
-    /// locks.
-    async fn earliest_over(pool: &sqlx::PgPool, database: &TenantDatabaseName, forwarding: Option<&ReceiverEndpoint>) -> Result<PendingWork, PendingWorkError> {
-        let state = tenant_schema_state(pool).await.map_err(|error| Self::classify_store_error(error, database))?;
-        readable(state, database)?;
-        earliest_obligation(pool, forwarding)
-            .await
-            .map(|due| due.map_or(PendingWork::None, PendingWork::DueAt))
-            .map_err(|error| Self::classify_store_error(error, database))
-    }
-
-    /// Classify a store failure the probe hit as saturation, a gone database,
-    /// or a genuine fault.
-    fn classify_store_error(error: ContextStoreError, database: &TenantDatabaseName) -> PendingWorkError {
-        match error {
-            ContextStoreError::Saturated => PendingWorkError::Saturated {
-                database: database.clone(), // clone: the error outlives this borrow
-            },
-            ContextStoreError::Database(error) => pending_work_failure(&error, database),
-            error @ (ContextStoreError::SchemaContract(_)
-            | ContextStoreError::UniqueViolation(_)
-            | ContextStoreError::InvalidRegex(_)
-            | ContextStoreError::Encoding(_)
-            | ContextStoreError::Collation(_)
-            | ContextStoreError::CopyField(_)
-            | ContextStoreError::Render(_)
-            | ContextStoreError::NameLookup(_)
-            | ContextStoreError::EntityTypes(_)
-            | ContextStoreError::ContextMapper(_)
-            | ContextStoreError::Migration(_)
-            | ContextStoreError::SnapshotMigration(_)
-            | ContextStoreError::StatementBuild(_)
-            | ContextStoreError::ChangeEventRecord(_)
-            | ContextStoreError::StateRecord(_)
-            | ContextStoreError::OrdinalOutOfRange(_)
-            | ContextStoreError::StoredRegistration(_)
-            | ContextStoreError::StoredSubscription(_)
-            | ContextStoreError::StoredSnapshot(_)
-            | ContextStoreError::UnencodableSnapshot(_)
-            | ContextStoreError::StoredEntity(_)
-            | ContextStoreError::StoredEntityMap(_)
-            | ContextStoreError::StoredTenantStatus(_)
-            | ContextStoreError::CatalogueIdentityGeneration(_)
-            | ContextStoreError::Invariant(_)
-            | ContextStoreError::DatabaseUrlUnnamed) => PendingWorkError::ProbeFailed {
-                database: database.clone(), // clone: the error outlives this borrow
-                cause: persistence_failure(&error),
-            },
-        }
+/// Classify a store failure the probe hit as saturation, a gone database, or a
+/// genuine fault.
+fn pending_work_error(error: ContextStoreError, database: &TenantDatabaseName) -> PendingWorkError {
+    match error {
+        ContextStoreError::Saturated => PendingWorkError::Saturated {
+            database: database.clone(), // clone: the error outlives this borrow
+        },
+        ContextStoreError::Database(error) => pending_work_failure(&error, database),
+        error @ (ContextStoreError::SchemaContract(_)
+        | ContextStoreError::UniqueViolation(_)
+        | ContextStoreError::InvalidRegex(_)
+        | ContextStoreError::Encoding(_)
+        | ContextStoreError::Collation(_)
+        | ContextStoreError::CopyField(_)
+        | ContextStoreError::Render(_)
+        | ContextStoreError::NameLookup(_)
+        | ContextStoreError::EntityTypes(_)
+        | ContextStoreError::ContextMapper(_)
+        | ContextStoreError::Migration(_)
+        | ContextStoreError::SnapshotMigration(_)
+        | ContextStoreError::StatementBuild(_)
+        | ContextStoreError::ChangeEventRecord(_)
+        | ContextStoreError::StateRecord(_)
+        | ContextStoreError::OrdinalOutOfRange(_)
+        | ContextStoreError::StoredRegistration(_)
+        | ContextStoreError::StoredSubscription(_)
+        | ContextStoreError::StoredSnapshot(_)
+        | ContextStoreError::UnencodableSnapshot(_)
+        | ContextStoreError::StoredEntity(_)
+        | ContextStoreError::StoredEntityMap(_)
+        | ContextStoreError::StoredTenantStatus(_)
+        | ContextStoreError::CatalogueIdentityGeneration(_)
+        | ContextStoreError::Invariant(_)
+        | ContextStoreError::DatabaseUrlUnnamed) => PendingWorkError::ProbeFailed {
+            database: database.clone(), // clone: the error outlives this borrow
+            cause: persistence_failure(&error),
+        },
     }
 }
 
@@ -176,8 +142,9 @@ fn readable(state: TenantSchemaState, database: &TenantDatabaseName) -> Result<(
 ///
 /// One index-backed `SELECT LEAST(...)`, one delivery-queue read per published
 /// Snapshot branch, and the periodic-notification anchors.
-/// It serves both the wake loop's probe of a dormant tenant, over a transient
-/// pool, and a resident tenant pacing its own sweeps, over its serving pool.
+/// It serves both the wake loop's probe of a dormant tenant, over the probe's
+/// connection, and a resident tenant pacing its own sweeps, over its serving
+/// pool.
 ///
 /// # Errors
 ///
@@ -253,7 +220,7 @@ fn interval_probe_select() -> SelectStatement {
 mod tests {
     use crate::{
         error::ContextStoreError,
-        pending_work::{PostgresPendingWorkProbe, earliest_interval_due, interval_probe_select, readable},
+        pending_work::{earliest_interval_due, interval_probe_select, pending_work_error, readable},
         tenant_migration::TenantSchemaState,
     };
     use andromeda_ngsi_ld_lexicon::tenant_database_name::TenantDatabaseName;
@@ -276,18 +243,18 @@ mod tests {
     fn a_schema_state_read_failure_is_classified_like_the_obligation_read() {
         let database = TenantDatabaseName::from("andromeda_tenant_acme".to_string());
         assert!(matches!(
-            PostgresPendingWorkProbe::classify_store_error(ContextStoreError::Saturated, &database),
+            pending_work_error(ContextStoreError::Saturated, &database),
             PendingWorkError::Saturated { .. }
         ));
         assert!(matches!(
-            PostgresPendingWorkProbe::classify_store_error(
+            pending_work_error(
                 ContextStoreError::Database(FakeDatabaseError::new("no database", "3D000").into_sqlx()),
                 &database
             ),
             PendingWorkError::DatabaseGone { .. }
         ));
         assert!(matches!(
-            PostgresPendingWorkProbe::classify_store_error(ContextStoreError::DatabaseUrlUnnamed, &database),
+            pending_work_error(ContextStoreError::DatabaseUrlUnnamed, &database),
             PendingWorkError::ProbeFailed { .. }
         ));
     }

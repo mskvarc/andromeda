@@ -25,7 +25,7 @@ pub mod due_work;
 pub mod error;
 pub mod lifecycle;
 pub mod pending_work;
-pub mod pending_work_sources;
+pub mod pending_work_fold;
 pub mod provisional;
 pub mod registered_tenant;
 pub mod residency;

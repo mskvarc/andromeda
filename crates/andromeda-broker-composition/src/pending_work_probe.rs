@@ -1,23 +1,40 @@
-//! The dormant-tenant wake probe: every store answering for the work it owns.
+//! The dormant-tenant wake probe: every store answering for the work it owns,
+//! over one connection.
 //!
-//! The context store answers first, for its queues, expiries and periodic
-//! notifications, and so vouches for the tenant's schema before the temporal
-//! store reads its history chunks for the conversion and retention sweeps. Each
-//! reads over a transient connection of its own: through the request path for
-//! an established tenant, directly for a provisional one.
+//! The probe opens a single transient connection to the tenant's database,
+//! through the request path for an established tenant and directly for a
+//! provisional one, so it adds no permanent backend and is safe through a
+//! transaction pooler. On it, the tenant's schema is vouched for first: by the
+//! standing the database held after this process last opened it completely,
+//! or else by the schema contract itself. The context store then answers for
+//! its queues, expiries and periodic notifications, and the temporal store for
+//! the history chunks its conversion and retention sweeps act on, and the
+//! answers fold into the tenant's earliest work due.
 
-use crate::tenant_factory::subscription_services::advertised_receiver;
+use crate::tenant_factory::{open_record::TenantOpenRecord, subscription_services::advertised_receiver};
 use andromeda_configuration::{broker_config::BrokerConfig, schema::temporal::storage::StorageDaysError};
-use andromeda_postgresql_context_store::pending_work::PostgresPendingWorkProbe;
-use andromeda_postgresql_pool::tenant_probe_urls::TenantProbeUrls;
+use andromeda_ngsi_ld_lexicon::tenant_database_name::TenantDatabaseName;
+use andromeda_postgresql_context_store::{
+    database_standing::read_database_standing,
+    pending_work::{obligation_pending_work, obligations_readable},
+};
+use andromeda_postgresql_pool::{pending_work_failure::pending_work_failure, pool_options::configure_pool_options, tenant_probe_urls::TenantProbeUrls};
 use andromeda_postgresql_temporal_store::{
+    columnstore_capability::ColumnstoreSupport,
     history_due::HistorySchedule,
-    history_work_probe::PostgresHistoryWorkProbe,
+    history_work_probe::history_pending_work,
     retention_sweep::TemporalRetentionHorizonInvalid,
 };
+use andromeda_subscription_forwarding::receiver::ReceiverEndpoint;
 use andromeda_temporal::storage_policy::TemporalStoragePolicy;
-use andromeda_tenancy::{pending_work::PendingWorkProbe, pending_work_sources::PendingWorkSources};
-use std::sync::Arc;
+use andromeda_tenancy::{
+    pending_work::{PendingWork, PendingWorkError, PendingWorkProbe},
+    pending_work_fold::PendingWorkFold,
+    tenant_existence::TenantExistence,
+};
+use async_trait::async_trait;
+use sqlx::PgPool;
+use std::{sync::Arc, time::Duration};
 use thiserror::Error;
 
 /// `temporal.storage` names no usable sweep horizon, which configuration
@@ -32,20 +49,82 @@ pub(crate) enum PendingWorkProbeError {
     TemporalRetention(#[from] TemporalRetentionHorizonInvalid),
 }
 
-/// The probe the wake loop asks for a dormant tenant's earliest due work.
+/// Reads a dormant tenant's own database for the earliest instant it has work
+/// due, over one transient connection.
+struct DormantTenantProbe {
+    /// The bases every per-tenant probe connection is derived from.
+    urls: TenantProbeUrls,
+    /// How long the probe waits for its connection before it treats the
+    /// backend as saturated.
+    acquire_timeout: Duration,
+    /// The receiver the distributed subscription side has context sources
+    /// notify, `None` when it does not run.
+    forwarding: Option<ReceiverEndpoint>,
+    /// The horizons the history sweeps act on.
+    history: HistorySchedule,
+    /// The complete opens this process recorded, whose standing vouches for a
+    /// schema without the contract check.
+    open_record: Arc<TenantOpenRecord>,
+}
+
+#[async_trait]
+impl PendingWorkProbe for DormantTenantProbe {
+    async fn earliest_pending_work(&self, database: &TenantDatabaseName, existence: TenantExistence) -> Result<PendingWork, PendingWorkError> {
+        let url = self.urls.tenant_url(database, existence);
+        let pool = configure_pool_options(1, self.acquire_timeout)
+            .connect(url.as_str())
+            .await
+            .map_err(|error| pending_work_failure(&error, database))?;
+        let earliest = self.earliest_over(&pool, database).await;
+        pool.close().await;
+        earliest
+    }
+}
+
+impl DormantTenantProbe {
+    /// Vouch for the schema, then fold each store's answer, over `pool`.
+    async fn earliest_over(&self, pool: &PgPool, database: &TenantDatabaseName) -> Result<PendingWork, PendingWorkError> {
+        let columnstore = self.vouched_schema(pool, database).await?;
+        PendingWorkFold::default()
+            .with(obligation_pending_work(pool, database, self.forwarding.as_ref()).await)?
+            .with(history_pending_work(pool, database, columnstore, self.history).await)?
+            .answer()
+    }
+
+    /// Check the schema of `database` can be read, returning the edition's
+    /// columnstore support when the database's standing vouched for it.
+    ///
+    /// A standing the last complete open left vouches for the schema and names
+    /// the edition; any other standing, or one that cannot be read, leaves the
+    /// contract to be checked and the edition to be probed with the history.
+    async fn vouched_schema(&self, pool: &PgPool, database: &TenantDatabaseName) -> Result<Option<ColumnstoreSupport>, PendingWorkError> {
+        if let Ok(standing) = read_database_standing(pool).await
+            && let Some(columnstore) = self.open_record.verified(database, &standing)
+        {
+            return Ok(Some(columnstore));
+        }
+        obligations_readable(pool, database).await?;
+        Ok(None)
+    }
+}
+
+/// The probe the wake loop asks for a dormant tenant's earliest due work,
+/// vouching for schemas by the complete opens `open_record` holds.
 ///
 /// # Errors
 ///
 /// Returns [`PendingWorkProbeError`] when `temporal.storage` names no usable
 /// sweep horizon.
-pub(crate) fn pending_work_probe(urls: &TenantProbeUrls, config: &BrokerConfig) -> Result<Arc<dyn PendingWorkProbe>, PendingWorkProbeError> {
-    let history = HistorySchedule::try_from(&TemporalStoragePolicy::try_from(&config.temporal.storage)?)?;
-    Ok(Arc::new(PendingWorkSources::new(vec![
-        Arc::new(PostgresPendingWorkProbe::new(
-            urls.clone(),
-            config.database.acquire_timeout(),
-            advertised_receiver(&config.server),
-        )),
-        Arc::new(PostgresHistoryWorkProbe::new(urls.clone(), config.database.acquire_timeout(), history)),
-    ])))
+pub(crate) fn pending_work_probe(
+    urls: TenantProbeUrls,
+    config: &BrokerConfig,
+    open_record: Arc<TenantOpenRecord>,
+) -> Result<Arc<dyn PendingWorkProbe>, PendingWorkProbeError> {
+    Ok(Arc::new(DormantTenantProbe {
+        urls,
+        acquire_timeout: config.database.acquire_timeout(),
+        forwarding: advertised_receiver(&config.server),
+        history: HistorySchedule::try_from(&TemporalStoragePolicy::try_from(&config.temporal.storage)?)?,
+        open_record,
+    }))
 }

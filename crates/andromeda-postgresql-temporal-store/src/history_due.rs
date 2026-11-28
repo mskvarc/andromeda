@@ -50,15 +50,18 @@ impl TryFrom<&TemporalStoragePolicy> for HistorySchedule {
     }
 }
 
-/// The earliest instant the history of the database behind `connection` owes
-/// a sweep work, `None` when no chunk ever will under `schedule`.
+/// The earliest instant the history of the database behind `connection`, on
+/// an edition of columnstore `support`, owes a sweep work, `None` when no
+/// chunk ever will under `schedule`.
 ///
 /// # Errors
 ///
-/// Returns the [`sqlx::Error`] of the edition, chunk catalogue or kept-chunk
-/// read.
-pub async fn earliest_history_due(connection: &mut PgConnection, schedule: HistorySchedule) -> Result<Option<DateTime<Utc>>, sqlx::Error> {
-    let support = ColumnstoreSupport::detect(&mut *connection).await?;
+/// Returns the [`sqlx::Error`] of the chunk catalogue or kept-chunk read.
+pub async fn earliest_history_due(
+    connection: &mut PgConnection,
+    support: ColumnstoreSupport,
+    schedule: HistorySchedule,
+) -> Result<Option<DateTime<Utc>>, sqlx::Error> {
     if support == ColumnstoreSupport::Absent && schedule.retention == TemporalRetention::Disabled {
         return Ok(None);
     }
