@@ -39,12 +39,12 @@ use andromeda_postgresql_seaquery::{
     advisory_lock::advisory_xact_lock,
     command::Command,
     database_definition::DatabaseDefinition,
-    introspection::current_database,
+    introspection::{current_database, current_database_oid},
     scalar_subquery::scalar_subquery,
     setting::Setting,
     statement::Statement,
 };
-use sea_query::{Alias, Expr, ExprTrait, Query, SelectStatement};
+use sea_query::{Alias, Expr, ExprTrait, Query, SelectStatement, SimpleExpr};
 use sqlx::{PgPool, Row};
 use std::time::Duration;
 
@@ -206,21 +206,22 @@ fn missing_defaults<'d>(desired: &'d [DatabaseDefault], stored: &[String]) -> Ve
 /// The current database's name and its database-wide `setconfig` entries
 /// (those of no particular role), `NULL` when it has none.
 fn stored_defaults_statement() -> SelectStatement {
-    let database_oid = Query::select()
-        .column(Alias::new("oid"))
-        .from(Alias::new("pg_database"))
-        .and_where(Expr::col(Alias::new("datname")).eq(current_database()))
-        .to_owned();
+    Query::select()
+        .expr_as(current_database(), Alias::new("database"))
+        .expr_as(stored_settings(), Alias::new("settings"))
+        .to_owned()
+}
+
+/// The current database's database-wide `setconfig` entries (those of no
+/// particular role), `NULL` when it has none, each spelled `name=value`.
+pub(crate) fn stored_settings() -> SimpleExpr {
     let settings = Query::select()
         .column(Alias::new("setconfig"))
         .from(Alias::new("pg_db_role_setting"))
         .and_where(Expr::col(Alias::new("setrole")).eq(0))
-        .and_where(Expr::col(Alias::new("setdatabase")).eq(scalar_subquery(database_oid)))
+        .and_where(Expr::col(Alias::new("setdatabase")).eq(current_database_oid()))
         .to_owned();
-    Query::select()
-        .expr_as(current_database(), Alias::new("database"))
-        .expr_as(scalar_subquery(settings), Alias::new("settings"))
-        .to_owned()
+    scalar_subquery(settings)
 }
 
 /// The transaction advisory lock that serializes configuring one database.

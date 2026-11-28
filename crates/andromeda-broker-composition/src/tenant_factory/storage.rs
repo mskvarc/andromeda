@@ -4,14 +4,14 @@ use crate::{
     context_hit_flush::ContextHitFlush,
     tenant_factory::{
         TenantFactoryConfig,
-        assembly_invariant::AssemblyInvariant,
+        database_open::{TenantDatabaseAccess, open_checked_pool, reconcile_temporal_storage},
         error::TenantAssemblyError,
         name_dictionaries::name_dictionaries,
+        open_record::TenantOpening,
         snapshot_subscriptions::load_snapshot_subscriptions,
         spatial::compose_spatial,
     },
 };
-use andromeda_configuration::schema::temporal::storage::TemporalStorageConfig;
 use andromeda_context_registry::{cached_context_invalidation::CachedContextInvalidation, hit_store::ContextHitStore};
 use andromeda_context_space::context_target::ContextTarget;
 use andromeda_entity::{
@@ -36,27 +36,24 @@ use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, entity_type_name:
 use andromeda_posted_query::store::PostedQueryStore;
 use andromeda_postgresql_context_store::{
     context_space::resolve_live_target,
-    csource_registration::{pattern_forms_refresh::refresh_stale_pattern_forms, registration_store::PostgresRegistrationStore},
+    csource_registration::registration_store::PostgresRegistrationStore,
     csource_subscription::repo::CsourceSubscriptionRepository,
-    database_defaults::{DatabaseDefaults, DefaultsReconciliation, reconcile_database_defaults},
     entity::repo::EntityRepository,
     entity_map::repo::EntityMapRepository,
     jsonld_context::repo::JsonLdContextRepository,
     posted_query::repo::PostedQueryRepository,
     snapshot::repo::SnapshotRepository,
     subscription::repo::SubscriptionRepository,
-    tenant_migration::{TenantSchemaState, migrate_single_tenant_db, tenant_schema_state},
 };
 use andromeda_postgresql_name_dictionary::name_lookup::NameLookup;
-use andromeda_postgresql_pool::{planned_sessions::PlannedSessions, pool_options::configure_pool_options, pool_share::PoolShare};
-use andromeda_postgresql_temporal_store::{columnstore_capability::ColumnstoreSupport, repo::TemporalRepository};
+use andromeda_postgresql_pool::{planned_sessions::PlannedSessions, pool_share::PoolShare};
+use andromeda_postgresql_temporal_store::repo::TemporalRepository;
 use andromeda_registration::{registration_census::RegistrationCensus, store::RegistrationStore};
 use andromeda_snapshot::store::SnapshotStore;
 use andromeda_subscription::cache::SubscriptionCache;
-use andromeda_temporal::storage_policy::TemporalStoragePolicy;
 use andromeda_tenancy::tenant_ref::TenantRef;
 use sqlx::PgPool;
-use std::{sync::Arc, time::Duration};
+use std::sync::Arc;
 use url::Url;
 
 /// Validated repositories, indexes, and storage workers for one tenant.
@@ -69,6 +66,9 @@ pub(super) struct TenantStorage {
     /// the serving pool; `None` behind a transaction-pooling proxy or when the
     /// planned session share makes no whole session.
     pub(super) planned_sessions: Option<PlannedSessions>,
+    /// How the database's open went, which the factory records once the
+    /// runtime is built.
+    pub(super) opening: TenantOpening,
     /// The share of the serving pool every write that advances the context
     /// source change clock begins its transaction on, shared by the
     /// registration store and every context source subscription repository.
@@ -140,43 +140,6 @@ pub(super) struct EntityStoragePorts {
     pub(super) entity_types: Arc<dyn EntityTypeReader>,
 }
 
-/// Migrate a tenant whose schema is behind this binary.
-///
-/// The migration that stamps a tenant's contract brings every Snapshot branch
-/// schema through the same migrations first, so a current contract covers the
-/// whole database and only a tenant behind it opens the direct connection.
-async fn bring_schema_current(pool: &PgPool, migration_url: &Url, defaults: &DatabaseDefaults, acquire_timeout: Duration) -> Result<(), TenantAssemblyError> {
-    match tenant_schema_state(pool).await? {
-        TenantSchemaState::Current => {}
-        TenantSchemaState::NeedsMigration => migrate_single_tenant_db(migration_url, defaults, acquire_timeout).await?,
-    }
-    Ok(())
-}
-
-/// Open the tenant's serving pool with its database's session defaults in
-/// force.
-///
-/// A tenant database receives its defaults over a direct connection when it
-/// is provisioned or migrated, before any pooled session reaches it. They are
-/// reconciled here too, over the pool itself, which works through a pooler as
-/// well, so a configuration change reaches a database whose schema is already
-/// current. When they had to be written, the pool's own sessions started under
-/// the values they replaced, so the pool is closed and opened again before it
-/// serves anything. Behind a transaction pooler that reopening reaches only
-/// new server sessions: the pooler's existing ones keep the old values until
-/// it replaces them.
-async fn open_serving_pool(config: &TenantFactoryConfig, serving_url: &Url, max_connections: u32) -> Result<PgPool, TenantAssemblyError> {
-    let options = configure_pool_options(max_connections, config.database.acquire_timeout());
-    let pool = options.clone().connect(serving_url.as_str()).await?; // clone: the options are still needed to reopen the pool.
-    match reconcile_database_defaults(&pool, &config.database_defaults).await? {
-        DefaultsReconciliation::Unchanged => Ok(pool),
-        DefaultsReconciliation::Adjusted => {
-            pool.close().await;
-            Ok(options.connect(serving_url.as_str()).await?)
-        }
-    }
-}
-
 /// The sessions a tenant reached straight at PostgreSQL runs its generic
 /// gated statements on, the part `database.planned_sessions_percent` takes of
 /// what its read share admits. Behind a transaction-pooling proxy, which keeps
@@ -194,23 +157,6 @@ fn generic_gated_sessions(config: &TenantFactoryConfig, serving_url: &Url, reads
     )?))
 }
 
-/// Render again the stored restatements of registered identifier patterns an
-/// older rendering produced.
-///
-/// Runs before any request is served: discovery and forwarding evaluate the
-/// stored restatements, which must be the ones this build renders.
-async fn bring_pattern_forms_current(pool: &PgPool) -> Result<(), TenantAssemblyError> {
-    let refreshed = refresh_stale_pattern_forms(pool).await?;
-    if refreshed > 0 {
-        tracing::info!(
-            refreshed,
-            event = "registration_pattern_forms_refreshed",
-            "registered idPattern restatements rendered again"
-        );
-    }
-    Ok(())
-}
-
 /// The tenant's JSON-LD engine, recognising the tenant's own stored contexts.
 ///
 /// Clause 5.13.1: a reference to one of this tenant's own stored contexts is
@@ -220,20 +166,19 @@ fn tenant_engine(config: &TenantFactoryConfig, context_repo: &Arc<JsonLdContextR
     Ok(build_engine(&config.jsonld, Arc::clone(context_repo), recognizer)?)
 }
 
-/// Open, migrate, validate, and warm every storage component for a tenant.
+/// Open, check, and warm every storage component for a tenant.
 ///
-/// The database is migrated over `migration_url`, which reaches PostgreSQL
-/// directly, because the migrator holds a session advisory lock a
-/// transaction-pooling proxy would break. Serving then runs over `serving_url`,
-/// which is the pooler when one is configured. The two URLs name the same
+/// The database is migrated over the access's migration URL, which reaches
+/// PostgreSQL directly, because the migrator holds a session advisory lock a
+/// transaction-pooling proxy would break. Serving then runs over its serving
+/// URL, which is the pooler when one is configured. The two URLs name the same
 /// database and are identical when no pooler is configured.
 ///
 /// `spatial_catch_up` is what a `watermark` spatial index wakes its
 /// background catch-up through.
 pub(super) async fn initialize_storage(
     config: &TenantFactoryConfig,
-    serving_url: &Url,
-    migration_url: &Url,
+    access: &TenantDatabaseAccess<'_>,
     tenant: &TenantRef,
     spatial_catch_up: Arc<dyn SpatialCatchUpSignal>,
 ) -> Result<TenantStorage, TenantAssemblyError> {
@@ -246,14 +191,7 @@ pub(super) async fn initialize_storage(
         // pool and takes the tenancy-configured size.
         TenantRef::Named(_) => config.database.named_serving_max_connections(config.tenancy.databases.max_connections.get()),
     };
-    // Open the serving pool first (the pooler when one is configured) and
-    // migrate only when the schema is not already current. A warm-schema cold
-    // load then never opens the direct migrator connection or takes its session
-    // advisory lock, which a transaction-pooling proxy would break; the pooler
-    // is left to serve every warm reopen.
-    let pool = open_serving_pool(config, serving_url, max_connections).await?;
-    bring_schema_current(&pool, migration_url, &config.database_defaults, config.database.acquire_timeout()).await?;
-    bring_pattern_forms_current(&pool).await?;
+    let (pool, opening) = open_checked_pool(config, access, max_connections).await?;
     let live_target = resolve_live_target();
     let context_repo = Arc::new(JsonLdContextRepository::new(&pool));
     let engine = tenant_engine(config, &context_repo)?;
@@ -270,15 +208,10 @@ pub(super) async fn initialize_storage(
     // this port, whether or not a hit counter was attached.
     let cached_context_invalidation = Arc::clone(&context_repo) as Arc<dyn CachedContextInvalidation>;
     let (attribute_names, entity_type_names) = name_dictionaries(&pool, config).await;
-    // Probe the edition once: the TSL build converts aged chunks to the hypercore
-    // columnstore, the Apache-2.0 core runs the hypertables uncompressed. The
-    // reconciler below enables the columnstore only where this finds one, so an
-    // Apache tenant never calls a procedure its edition does not ship.
-    let columnstore = ColumnstoreSupport::detect(&pool).await?;
     // One share for the tenant, so entity and temporal read requests together
     // hold no more of the pool than the write reserve leaves them.
     let reads = PoolShare::of_reads(&pool, config.database.write_reserve_percent);
-    let planned_sessions = generic_gated_sessions(config, serving_url, &reads)?;
+    let planned_sessions = generic_gated_sessions(config, access.serving_url, &reads)?;
     let reads = match &planned_sessions {
         Some(sessions) => reads.with_planned_sessions(sessions.clone()),
         None => reads,
@@ -291,9 +224,12 @@ pub(super) async fn initialize_storage(
         reads.clone(),
         Arc::clone(&attribute_names),
         Arc::clone(&entity_type_names),
-        columnstore,
+        opening.columnstore(),
     ));
-    reconcile_temporal_storage(&temporal_repo, &config.temporal.storage).await?;
+    match opening {
+        TenantOpening::Verified(_) => {}
+        TenantOpening::Checked(_) => reconcile_temporal_storage(&temporal_repo, &config.temporal.storage).await?,
+    }
     let entity_repository = Arc::new(EntityRepository::new(
         &pool,
         reads,
@@ -333,6 +269,7 @@ pub(super) async fn initialize_storage(
         tenant: tenant.clone(),
         pool,
         planned_sessions,
+        opening,
         clock_writers,
         live_target,
         engine,
@@ -351,24 +288,4 @@ pub(super) async fn initialize_storage(
         subscription_cache,
         spatial,
     })
-}
-
-/// Bring the temporal hypertables to the storage policy `temporal` describes.
-///
-/// The migrations declare the default chunk interval and nothing about the
-/// columnstore; the columnstore, its lag and an operator's chunk override are
-/// applied here, after migration and before any history is written through the
-/// tenant's repository.
-///
-/// # Errors
-///
-/// Returns [`TenantAssemblyError`] when the configuration names no valid
-/// policy or the reconciliation fails.
-async fn reconcile_temporal_storage(temporal_repo: &TemporalRepository, storage: &TemporalStorageConfig) -> Result<(), TenantAssemblyError> {
-    let policy = TemporalStoragePolicy::try_from(storage).map_err(AssemblyInvariant::from)?;
-    let outcome = temporal_repo.reconcile_storage_policy(&policy).await?;
-    if !outcome.is_unchanged() {
-        tracing::info!(outcome = ?outcome, event = "temporal_storage_policy_reconciled");
-    }
-    Ok(())
 }

@@ -12,8 +12,9 @@ mod catch_up;
 mod catch_up_rank;
 
 use crate::{
+    database_standing::DatabaseStanding,
     error::ContextStoreError,
-    extension_standing::{ExtensionStanding, extension_standings},
+    extension_standing::ExtensionStanding,
     schema_contract::server_requirements::{ExtensionPresence, ExtensionVersion},
 };
 use andromeda_ngsi_ld_lexicon::tenant_database_name::TenantDatabaseName;
@@ -35,23 +36,23 @@ impl PostgresTenantExtensionVersions {
         PostgresTenantExtensionVersions { main_pool }
     }
 
-    /// Record the tracked extensions the database behind `tenant_pool` holds,
-    /// and the versions the server ships, as the open of `database` left them.
+    /// Record the tracked extensions `database` holds, and the versions the
+    /// server ships, as its `standing` reads them after an open.
     ///
-    /// Run after the open brought the extensions up to date, so the record
+    /// Read after the open brought the extensions up to date, so the record
     /// says which server version the open's one attempt to update, recreate or
     /// install each extension ran against.
     ///
     /// # Errors
     ///
-    /// Returns [`ContextStoreError::Database`] when the tenant read or the
-    /// platform write fails, [`ContextStoreError::SchemaContract`] when a
-    /// reported version cannot be read, and
-    /// [`ContextStoreError::StatementBuild`] when the write cannot be
+    /// Returns [`ContextStoreError::Database`] when the platform write fails
+    /// and [`ContextStoreError::StatementBuild`] when the write cannot be
     /// assembled.
-    pub async fn record(&self, database: &TenantDatabaseName, tenant_pool: &PgPool) -> Result<(), ContextStoreError> {
-        let standings = extension_standings(tenant_pool).await?;
-        record_statement(database, &standings)?.to_query().execute(&self.main_pool).await?;
+    pub async fn record(&self, database: &TenantDatabaseName, standing: &DatabaseStanding) -> Result<(), ContextStoreError> {
+        record_statement(database, &standing.tracked_extensions())?
+            .to_query()
+            .execute(&self.main_pool)
+            .await?;
         Ok(())
     }
 }

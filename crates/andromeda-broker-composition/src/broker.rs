@@ -28,7 +28,7 @@ use crate::{
     startup_report::report_startup,
     stop_deadline::StopClock,
     tenancy_startup::{TenancyStartupError, start_tenancy},
-    tenant_factory::BrokerTenantFactory,
+    tenant_factory::{BrokerTenantFactory, open_record::TenantOpenRecord},
 };
 use andromeda_configuration::{broker_config::BrokerConfig, load::LoadedConfiguration, schema::feature_mode::FeatureMode};
 use andromeda_extensions::{
@@ -281,6 +281,12 @@ async fn construct(
     // The platform route from minted subscription identifiers to tenants is
     // shared by every tenant's forwarding service and by the receiver.
     let forwarded_subscription_router: Arc<dyn ForwardedSubscriptionRouter> = Arc::new(PostgresForwardedSubscriptionRouter::new(registry.main_pool()));
+    // Every complete open records the extension versions it left, and the
+    // waker reads the record to bring dormant tenants up to date after an image
+    // upgrade; the standing each open left lets the next open skip the checks
+    // it decides.
+    let extension_versions = Arc::new(PostgresTenantExtensionVersions::new(registry.main_pool().clone()));
+    let open_record = Arc::new(TenantOpenRecord::new(Arc::clone(&extension_versions)));
     // The dormant-tenant wake ports: the probe reads a tenant's own database
     // over a transient connection, and the schedule lives in the platform
     // database beside the registry.
@@ -293,9 +299,6 @@ async fn construct(
     )?;
     let tenant_usage_probe = tenant_usage_probe(request_url.clone(), &config); // clone: request_url is still needed to build the tenant factory.
     let wake_schedule: Arc<dyn TenantWakeSchedule> = Arc::new(PostgresTenantWakeSchedule::new(registry.main_pool().clone()));
-    // Every open records the extension versions it left, and the waker reads
-    // the record to bring dormant tenants up to date after an image upgrade.
-    let extension_versions = Arc::new(PostgresTenantExtensionVersions::new(registry.main_pool().clone()));
     let factory = Arc::new(BrokerTenantFactory::new(
         &config,
         source_identity.alias.clone(), // clone: source_identity is consumed by the route assembly.
@@ -303,7 +306,7 @@ async fn construct(
         direct_url,
         process_tasks.clone(),
         Arc::clone(&forwarded_subscription_router),
-        Arc::clone(&extension_versions),
+        open_record,
     ));
     let tenants = start_tenancy(
         &config.tenancy,

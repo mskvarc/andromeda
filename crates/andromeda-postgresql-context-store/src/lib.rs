@@ -19,6 +19,8 @@ pub mod csource_subscription;
 pub mod current_attribute;
 /// The session defaults installed on every database the broker serves from.
 pub mod database_defaults;
+/// What the checks a tenant database's open runs read, in one statement.
+pub mod database_standing;
 /// Persistence layer for NGSI-LD entities.
 pub mod entity;
 /// Entity Map persistence (clauses 5.2.39 and 5.5.14).
