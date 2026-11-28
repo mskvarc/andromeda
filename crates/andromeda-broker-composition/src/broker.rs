@@ -283,19 +283,20 @@ async fn construct(
     let forwarded_subscription_router: Arc<dyn ForwardedSubscriptionRouter> = Arc::new(PostgresForwardedSubscriptionRouter::new(registry.main_pool()));
     // Every complete open records the extension versions it left, and the
     // waker reads the record to bring dormant tenants up to date after an image
-    // upgrade; the standing each open left lets the next open skip the checks
-    // it decides.
+    // upgrade; the standing each open left lets the next open and the wake
+    // probe skip the checks it decides.
     let extension_versions = Arc::new(PostgresTenantExtensionVersions::new(registry.main_pool().clone()));
     let open_record = Arc::new(TenantOpenRecord::new(Arc::clone(&extension_versions)));
     // The dormant-tenant wake ports: the probe reads a tenant's own database
     // over a transient connection, and the schedule lives in the platform
     // database beside the registry.
     let pending_work_probe = pending_work_probe(
-        &TenantProbeUrls::new(
+        TenantProbeUrls::new(
             request_url.clone(), // clone: request_url is still needed to build the tenant factory.
             direct_url.clone(),  // clone: direct_url is still needed to build the tenant factory.
         ),
         &config,
+        Arc::clone(&open_record),
     )?;
     let tenant_usage_probe = tenant_usage_probe(request_url.clone(), &config); // clone: request_url is still needed to build the tenant factory.
     let wake_schedule: Arc<dyn TenantWakeSchedule> = Arc::new(PostgresTenantWakeSchedule::new(registry.main_pool().clone()));

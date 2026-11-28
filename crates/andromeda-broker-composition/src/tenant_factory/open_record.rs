@@ -3,8 +3,8 @@
 //! open writes, and the standing the database held once that open's checks had
 //! run, which this process remembers.
 //!
-//! An open that finds the standing a database held after its last complete
-//! open skips every check that standing decides: the schema
+//! An open, or a wake probe, that finds the standing a database held after its
+//! last complete open skips every check that standing decides: the schema
 //! contract, the extension updates and installations, the session defaults,
 //! the pattern restatements, the history storage policy and the edition probe.
 //! The memory lives as long as the process, so a new build, whose schema
