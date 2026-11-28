@@ -13,7 +13,10 @@ use crate::fixtures::{
     test_error::UpgradeTestError,
 };
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
-use andromeda_postgresql_context_store::{pending_work::earliest_obligation, subscription_forwarding::repo::SubscriptionForwardingRepository};
+use andromeda_postgresql_context_store::{
+    pending_work::context_obligations::context_obligations,
+    subscription_forwarding::repo::SubscriptionForwardingRepository,
+};
 use andromeda_subscription::forwarding_hook::ForwardedCopy;
 use andromeda_subscription_forwarding::{
     receiver::ReceiverEndpoint,
@@ -127,9 +130,11 @@ async fn a_v1_0_0_companion_and_settled_copy_owe_the_receiver_this_build_serves_
     )
     .await?;
     let receiver = current_receiver()?;
-    let due = earliest_obligation(database.pool(), Some(&receiver))
+    let due = context_obligations(database.pool(), Some(&receiver))
         .await
-        .map_err(UpgradeTestError::Obligation)?;
+        .map_err(UpgradeTestError::Obligation)?
+        .subscription_forwarding
+        .map(SystemTime::from);
     assert!(
         due.is_some_and(|due| due <= SystemTime::now()),
         "a receiver not yet adopted is due at once: {due:?}"
@@ -159,9 +164,11 @@ async fn a_v1_0_0_companion_and_settled_copy_owe_the_receiver_this_build_serves_
     ledger.redirected(&uri(LOCAL)?, &copy).await?;
     ledger.adopt_receiver(&receiver).await?;
     assert_eq!(ledger.overdue_redirects(100).await?, []);
-    let due = earliest_obligation(database.pool(), Some(&receiver))
+    let due = context_obligations(database.pool(), Some(&receiver))
         .await
-        .map_err(UpgradeTestError::Obligation)?;
+        .map_err(UpgradeTestError::Obligation)?
+        .subscription_forwarding
+        .map(SystemTime::from);
     assert!(due.is_some_and(|due| due > SystemTime::now()), "only the open claim's lease is left: {due:?}");
     database.drop_database().await?;
     Ok(())
