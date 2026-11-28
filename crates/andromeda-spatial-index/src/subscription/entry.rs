@@ -1,9 +1,10 @@
 //! One subscription's geo filter, as the tree holds it.
 
 use crate::partitioned_rtree::Indexed;
-use andromeda_ngsi_ld_geometry::{form::GeometryForm, geo_rel::GeoRel, great_circle::great_circle_bounds, near_envelope::NearEnvelope, planar::PlanarGeometry};
+use andromeda_ngsi_ld_geometry::{geo_rel::GeoRel, great_circle::great_circle_bounds, near_envelope::NearEnvelope, planar::PlanarGeometry};
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use rstar::{AABB, RTreeObject};
+use std::sync::Arc;
 
 /// A single subscription's geo filter.
 ///
@@ -22,9 +23,10 @@ pub struct SubEntry {
     /// Subscription identifier.
     pub subscription_id: Identifier,
     /// The horizontal projection of the reference geometry the subscription
-    /// filters against, projected once here rather than at every entity
-    /// change the entry is a candidate for.
-    pub ref_geometry: PlanarGeometry,
+    /// filters against, projected once by its compiled query rather than at
+    /// every entity change the entry is a candidate for, and shared by every
+    /// partition the subscription is indexed under.
+    pub ref_geometry: Arc<PlanarGeometry>,
     /// The relation the subscription asked for.
     pub georel: GeoRel,
     /// Bounding box used for candidate pruning.
@@ -35,12 +37,13 @@ impl SubEntry {
     /// An entry for one subscription, or `None` if its reference geometry has
     /// no bounding rectangle.
     ///
-    /// Takes the geometry and the relation rather than a compiled subscription:
-    /// this crate indexes geo filters, and knowing what else a subscription
-    /// carries would make an R-tree a subscription cache.
+    /// Takes the projected reference geometry and the relation rather than a
+    /// compiled subscription: this crate indexes geo filters, and knowing what
+    /// else a subscription carries would make an R-tree a subscription cache.
+    /// The projection is taken shared, so the entries of one subscription
+    /// under several partitions hold one geometry between them.
     #[must_use]
-    pub fn new(subscription_id: Identifier, ref_geometry: &GeometryForm, georel: GeoRel) -> Option<SubEntry> {
-        let ref_geometry = PlanarGeometry::project(ref_geometry);
+    pub fn new(subscription_id: Identifier, ref_geometry: Arc<PlanarGeometry>, georel: GeoRel) -> Option<SubEntry> {
         let bounds = great_circle_bounds(&ref_geometry)?;
         let rect = match &georel {
             GeoRel::Near {
