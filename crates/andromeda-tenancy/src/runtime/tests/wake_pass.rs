@@ -259,6 +259,33 @@ async fn the_catch_up_unloads_no_tenant_to_make_room() {
     assert!(resident(&manager, "busy"), "the request-loaded tenant keeps its slot");
     assert!(!resident(&manager, "lag1"));
     assert_eq!(factory.built.load(Ordering::Relaxed), 1);
+    assert_eq!(
+        catch_up.reads.load(Ordering::Relaxed),
+        0,
+        "a cache with no free slot leaves the tenants behind unread"
+    );
+}
+
+#[tokio::test]
+async fn a_read_that_finds_no_tenant_behind_rests_the_read_of_the_next_pass() {
+    let PassHarness { manager, .. } = pass_harness(&["due1"], 64, &[]);
+    let catch_up = FakeCatchUp::listing(&[]);
+
+    run(&manager, &catch_up).await;
+    run(&manager, &catch_up).await;
+
+    assert_eq!(catch_up.reads.load(Ordering::Relaxed), 1);
+}
+
+#[tokio::test]
+async fn a_read_that_finds_tenants_behind_leaves_the_next_pass_to_read_again() {
+    let PassHarness { manager, .. } = pass_harness(&["lag1", "lag2"], 64, &[]);
+    let catch_up = FakeCatchUp::listing(&["lag1", "lag2"]);
+
+    run(&manager, &catch_up).await;
+    run(&manager, &catch_up).await;
+
+    assert_eq!(catch_up.reads.load(Ordering::Relaxed), 2);
 }
 
 #[tokio::test]

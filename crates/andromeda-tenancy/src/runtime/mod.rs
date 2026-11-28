@@ -4,6 +4,7 @@ pub mod lease;
 
 mod admission;
 mod cached_runtime;
+mod catch_up_rest;
 mod eviction;
 mod eviction_rank;
 pub mod flight;
@@ -33,6 +34,7 @@ use crate::{
     residency::TenantResidency,
     runtime::{
         cached_runtime::CachedRuntime,
+        catch_up_rest::CatchUpRest,
         flight::{FlightSlot, Flights},
         lease::{LeaseOrigin, RuntimeLease},
         overdue_report::OverdueReport,
@@ -144,6 +146,9 @@ pub struct TenantRuntimeManager<D: TenantDatabase, F: TenantStateFactory> {
     /// The gauges and the warning the overdue wakes of each pass are reported
     /// by.
     overdue_report: OverdueReport,
+    /// When the wake pass next reads the tenants behind the server's extension
+    /// versions.
+    catch_up_rest: CatchUpRest,
 }
 
 impl<D: TenantDatabase, F: TenantStateFactory> TenantRuntimeManager<D, F> {
@@ -191,6 +196,7 @@ impl<D: TenantDatabase, F: TenantStateFactory> TenantRuntimeManager<D, F> {
             alarm: Arc::new(WakeAlarm::new()),
             backlog: WakeBacklog::default(),
             overdue_report: OverdueReport::default(),
+            catch_up_rest: CatchUpRest::default(),
         })
     }
 
