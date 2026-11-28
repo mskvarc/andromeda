@@ -106,11 +106,11 @@ FROM
   JOIN LATERAL (
     SELECT
       (("position" / (10)) + $2)::smallint AS "attribute_kind",
-      (("position" % (10)) + $3)::smallint AS "recorded_shape"
+      (("position" % (10)) + $2)::smallint AS "recorded_shape"
     FROM
       generate_series(0, 79) AS "position"
     WHERE
-      get_bit("held"."shape_mask", "position") = $4
+      get_bit("held"."shape_mask", "position") = $2
   ) AS "hc" ON TRUE
 UNION
 (
@@ -167,7 +167,7 @@ UNION
     JOIN "attribute_names" AS "an" ON "an"."attribute_name_key" = "rp"."attribute_name_key"
     JOIN "attribute_history" AS "ah" ON "ah"."stream_key" = "rp"."stream_key"
   WHERE
-    "an"."attribute_name_key" = $5
+    "an"."attribute_name_key" = $1
     AND "ah"."created_at" IS NOT NULL
     AND "ah"."value_kind" <> (0)
     AND (
@@ -322,12 +322,8 @@ UNION
     ) AS "ah"
     JOIN "attribute_names" AS "an" ON "an"."attribute_name_key" = "ah"."attribute_name_key"
   WHERE
-    "an"."attribute_name_key" = $6
+    "an"."attribute_name_key" = $1
     AND "ah"."value_kind" <> (0)
 )
 1: Int 7
 2: Int 1
-3: Int 1
-4: Int 1
-5: Int 7
-6: Int 7

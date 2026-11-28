@@ -45,7 +45,8 @@
 //! knows what the page found.
 
 use crate::{
-    entity::{EntityConditions, GeoFilter, QFilter, build_entity_conditions, selection_conditions, tested_conditions, window_and_sort_keys},
+    entity::window_and_sort_keys,
+    entity_conditions::{EntityConditions, GeoFilter, QFilter, build_entity_conditions, selection_conditions, tested_conditions},
     entity_page::{GatedStep, PageTotal, ProjectedPage, StepColumn, projected_page},
     entity_relations::EntityRelations,
     gated_steps::{GatedSteps, Total, named},

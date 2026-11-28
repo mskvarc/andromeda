@@ -44,7 +44,7 @@ RECURSIVE "held" ("attribute_name_key", "shape_mask") AS (
           AND "ms"."shape_mask" > "held"."shape_mask"
           AND "ms"."stream_key" NOT IN (
             SELECT
-              $3)
+              $1)
         ORDER BY
           "ms"."shape_mask" ASC
         LIMIT
@@ -58,4 +58,3 @@ FROM
   "held"
 1: Int 4
 2: Int 7
-3: Int 4

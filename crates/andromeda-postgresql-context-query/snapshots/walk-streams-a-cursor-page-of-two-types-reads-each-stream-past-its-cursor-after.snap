@@ -95,7 +95,7 @@ FROM
                   WHERE
                     "expires_at" <= NOW()
                 )
-                AND "selected"."id" > $2
+                AND "selected"."id" > $1
               ORDER BY
                 "sort_0" ASC
               LIMIT
@@ -129,4 +129,3 @@ FROM
 ORDER BY
   "page"."sort_0" ASC
 1: String 'urn:ngsi-ld:Sensor:s9'
-2: String 'urn:ngsi-ld:Sensor:s9'

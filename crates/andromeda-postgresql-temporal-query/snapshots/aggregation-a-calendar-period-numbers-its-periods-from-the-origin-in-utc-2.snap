@@ -67,7 +67,7 @@ FROM
               AND "ps"."dataset_key" = "pe"."dataset_key"
           )
         )
-        AND "pe"."entity_id" = $3
+        AND "pe"."entity_id" = $2
     )
   ) AS "st"
   JOIN "attribute_names" AS "an" ON "an"."attribute_name_key" = "st"."attribute_name_key"
@@ -739,8 +739,8 @@ FROM
                 FROM
                   (
                     SELECT
-                      $4:: interval AS "period",
-                      $5::timestamptz AS "origin"
+                      $3:: interval AS "period",
+                      $1::timestamptz AS "origin"
                   ) AS "calendar_grid"
               ) AS "calendar_grid"
           ) AS "calendar_grid"
@@ -751,6 +751,4 @@ FROM
   ) AS "page" ON TRUE
 1: ChronoDateTimeUtc '2026-03-15 00:00:00.000000 +00:00'
 2: String 'urn:ngsi-ld:Vehicle:1'
-3: String 'urn:ngsi-ld:Vehicle:1'
-4: String 'P1Y'
-5: ChronoDateTimeUtc '2026-03-15 00:00:00.000000 +00:00'
+3: String 'P1Y'

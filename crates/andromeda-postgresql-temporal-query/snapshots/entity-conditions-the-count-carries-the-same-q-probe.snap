@@ -434,9 +434,8 @@ WHERE
         )
       ) AS "ah"
     WHERE
-      "ah"."observed_at" >= $4
+      "ah"."observed_at" >= $3
   )
 1: Int 7
 2: BigDecimal 100
 3: ChronoDateTimeUtc '2019-01-01 00:00:00.000000 +00:00'
-4: ChronoDateTimeUtc '2019-01-01 00:00:00.000000 +00:00'

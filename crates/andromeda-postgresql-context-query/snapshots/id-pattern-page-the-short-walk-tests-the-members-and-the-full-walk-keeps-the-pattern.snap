@@ -63,7 +63,7 @@ FROM
       FROM
         "entities"
       WHERE
-        ((("entities"."id") COLLATE "default") ~ $2)
+        ((("entities"."id") COLLATE "default") ~ $1)
         AND (
           "entities"."created_at" IS NOT NULL
           AND (
@@ -88,7 +88,7 @@ FROM
               COUNT(*)
             FROM
               "short_walk"
-          ) >= $3
+          ) >= $2
         ORDER BY
           "sort_0" ASC
         LIMIT
@@ -136,13 +136,13 @@ FROM
                 COUNT(*)
               FROM
                 "short_walk"
-            ) < $4
+            ) < $2
             AND (
               SELECT
                 COUNT(*)
               FROM
                 "candidates"
-            ) <= $5
+            ) <= $3
           ORDER BY
             "sort_0" ASC
           LIMIT
@@ -189,7 +189,7 @@ FROM
               SELECT
                 1
               WHERE
-                "walked"."sort_0" ~ $6 OFFSET 0
+                "walked"."sort_0" ~ $1 OFFSET 0
             ) AS "kept" ON TRUE
           WHERE
             (
@@ -197,13 +197,13 @@ FROM
                 COUNT(*)
               FROM
                 "short_walk"
-            ) < $7
+            ) < $2
             AND (
               SELECT
                 COUNT(*)
               FROM
                 "candidates"
-            ) > $8
+            ) > $3
           ORDER BY
             "walked"."sort_0" ASC
           LIMIT
@@ -232,10 +232,5 @@ FROM
 ORDER BY
   "page"."sort_0" ASC
 1: String '.*_1196287$'
-2: String '.*_1196287$'
-3: BigUnsigned 100
-4: BigUnsigned 100
-5: BigUnsigned 1000
-6: String '.*_1196287$'
-7: BigUnsigned 100
-8: BigUnsigned 1000
+2: BigUnsigned 100
+3: BigUnsigned 1000

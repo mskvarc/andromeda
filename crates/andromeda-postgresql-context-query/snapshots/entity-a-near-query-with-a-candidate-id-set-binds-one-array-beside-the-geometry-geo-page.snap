@@ -82,12 +82,12 @@ FROM
           COALESCE(
             "geo_default"."location_reach",
             "geo_default"."location"
-          ) && ST_MakeEnvelope($9, $10, $11, $12, $13)
+          ) && ST_MakeEnvelope($2, $3, $4, $5, $6)
         )
         AND _ST_DWithin(
           "geo_default"."location"::geography,
-          ST_MakeValid(ST_GeomFromEWKB($14))::geography,
-          $15
+          ST_MakeValid(ST_GeomFromEWKB($7))::geography,
+          $8
         )
       LIMIT
         10001
@@ -106,7 +106,7 @@ FROM
               COUNT(*)
             FROM
               "short_walk"
-          ) >= $16
+          ) >= $9
         ORDER BY
           "sort_0" ASC
         LIMIT
@@ -130,7 +130,7 @@ FROM
               "entities"."expires_at" IS NULL
               OR "entities"."expires_at" > NOW()
             )
-            AND "entities"."id" = ANY($17)
+            AND "entities"."id" = ANY($10)
             AND "entities"."entity_key" = ANY(
               ARRAY (
                 SELECT
@@ -144,13 +144,13 @@ FROM
                 COUNT(*)
               FROM
                 "short_walk"
-            ) < $18
+            ) < $9
             AND (
               SELECT
                 COUNT(*)
               FROM
                 "candidates"
-            ) <= $19
+            ) <= $11
           ORDER BY
             "sort_0" ASC
           LIMIT
@@ -178,7 +178,7 @@ FROM
                   "entities"."expires_at" IS NULL
                   OR "entities"."expires_at" > NOW()
                 )
-                AND "entities"."id" = ANY($20)
+                AND "entities"."id" = ANY($12)
               ORDER BY
                 "sort_0" ASC OFFSET 0
             ) AS "walked"
@@ -201,12 +201,12 @@ FROM
                       COALESCE(
                         "geo_default"."location_reach",
                         "geo_default"."location"
-                      )::box2d && ST_MakeEnvelope($21, $22, $23, $24, $25)::box2d
+                      )::box2d && ST_MakeEnvelope($2, $3, $4, $5, $6)::box2d
                     )
                     AND _ST_DWithin(
                       "geo_default"."location"::geography,
-                      ST_MakeValid(ST_GeomFromEWKB($26))::geography,
-                      $27
+                      ST_MakeValid(ST_GeomFromEWKB($7))::geography,
+                      $8
                     )
                 ) OFFSET 0
             ) AS "kept" ON TRUE
@@ -216,13 +216,13 @@ FROM
                 COUNT(*)
               FROM
                 "short_walk"
-            ) < $28
+            ) < $9
             AND (
               SELECT
                 COUNT(*)
               FROM
                 "candidates"
-            ) > $29
+            ) > $11
           ORDER BY
             "walked"."sort_0" ASC
           LIMIT
@@ -258,24 +258,7 @@ ORDER BY
 6: Int 4326
 7: Bytes '\x0101000020E6100000CDCCCCCCCCCC2A400000000000404A40'
 8: Double 1000
-9: Double 13.385140049735467
-10: Double 52.49095530522908
-11: Double 13.414859950264534
-12: Double 52.50904469477092
-13: Int 4326
-14: Bytes '\x0101000020E6100000CDCCCCCCCCCC2A400000000000404A40'
-15: Double 1000
-16: BigUnsigned 20
-17: Array ARRAY ['urn:a','urn:b','urn:c']
-18: BigUnsigned 20
-19: BigUnsigned 10000
-20: Array ARRAY ['urn:a','urn:b','urn:c']
-21: Double 13.385140049735467
-22: Double 52.49095530522908
-23: Double 13.414859950264534
-24: Double 52.50904469477092
-25: Int 4326
-26: Bytes '\x0101000020E6100000CDCCCCCCCCCC2A400000000000404A40'
-27: Double 1000
-28: BigUnsigned 20
-29: BigUnsigned 10000
+9: BigUnsigned 20
+10: Array ARRAY ['urn:a','urn:b','urn:c']
+11: BigUnsigned 10000
+12: Array ARRAY ['urn:a','urn:b','urn:c']

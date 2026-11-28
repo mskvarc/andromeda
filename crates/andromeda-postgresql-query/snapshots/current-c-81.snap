@@ -29,10 +29,10 @@ WHERE
             (
               (
                 (
-                  "ca"."value_object" @> jsonb_build_array($4::text)
+                  "ca"."value_object" @> jsonb_build_array($2::text)
                 )
                 OR (
-                  "ca"."value_object" @> jsonb_build_array(jsonb_build_object('@value', $5::text))
+                  "ca"."value_object" @> jsonb_build_array(jsonb_build_object('@value', $2::text))
                 )
               )
               AND EXISTS (
@@ -88,11 +88,7 @@ WHERE
                           )
                         )
                       ) THEN (
-                        COALESCE("dm"."value" -> ('@value'), "dm"."value") #>> ('{}'))::text END) = $6)) OR ("ca"."attribute_kind" IN (2, 8) AND ("ca"."value_object" @> jsonb_build_array($7::text)))))) AND "ca"."entity_key" = "entities"."entity_key")
+                        COALESCE("dm"."value" -> ('@value'), "dm"."value") #>> ('{}'))::text END) = $2)) OR ("ca"."attribute_kind" IN (2, 8) AND ("ca"."value_object" @> jsonb_build_array($3::text)))))) AND "ca"."entity_key" = "entities"."entity_key")
 1: Int 26
 2: String 'HTTP://Example.com/a'
 3: String 'http://example.com/a'
-4: String 'HTTP://Example.com/a'
-5: String 'HTTP://Example.com/a'
-6: String 'HTTP://Example.com/a'
-7: String 'http://example.com/a'

@@ -40,7 +40,7 @@ FROM
             (
               (
                 (("ca"."value_string") COLLATE "und-x-icu") > $2
-                OR (("ca"."value_long_text") COLLATE "und-x-icu") > $3
+                OR (("ca"."value_long_text") COLLATE "und-x-icu") > $2
               )
               AND nullif("ca"."value_kind" = (2), FALSE)
             )
@@ -58,7 +58,7 @@ FROM
               WHERE
                 (
                   ("ls"."value" ->> ('@value')) COLLATE "und-x-icu"
-                ) > $4
+                ) > $2
             )
           )
           AND "ca"."entity_key" = "entities"."entity_key"
@@ -90,5 +90,3 @@ ORDER BY
   "page"."sort_0" ASC
 1: Int 12
 2: String 'm'
-3: String 'm'
-4: String 'm'

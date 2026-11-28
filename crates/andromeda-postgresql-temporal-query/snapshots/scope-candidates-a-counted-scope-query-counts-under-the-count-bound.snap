@@ -70,7 +70,7 @@ FROM
                 COUNT(*)
               FROM
                 "candidates"
-            ) > $3
+            ) > $2
         )
       ) AS "k"
       JOIN LATERAL (
@@ -92,7 +92,7 @@ FROM
 WHERE
   EXISTS (
     SELECT
-      $4
+      $3
     FROM
       (
         SELECT
@@ -114,8 +114,8 @@ WHERE
       ) AS "sh"
     WHERE
       "sh"."observed_at" IS NOT NULL
-      AND ("sh"."scope_path" ~ ($5::lquery))
-      AND "sh"."observed_at" < $6
+      AND ("sh"."scope_path" ~ ($1::lquery))
+      AND "sh"."observed_at" < $4
   )
   AND EXISTS (
     SELECT
@@ -159,13 +159,10 @@ WHERE
           JOIN "temporal_attribute_streams" AS "rs" ON "rs"."stream_key" = "rh"."stream_key"
       ) AS "ah"
     WHERE
-      "ah"."observed_at" < $7
+      "ah"."observed_at" < $4
       AND "ah"."entity_key" = "e"."entity_key"
   )
 1: String 'city.moved1'
 2: BigUnsigned 10000
-3: BigUnsigned 10000
-4: Int 1
-5: String 'city.moved1'
-6: ChronoDateTimeUtc '2030-01-01 00:00:00.000000 +00:00'
-7: ChronoDateTimeUtc '2030-01-01 00:00:00.000000 +00:00'
+3: Int 1
+4: ChronoDateTimeUtc '2030-01-01 00:00:00.000000 +00:00'

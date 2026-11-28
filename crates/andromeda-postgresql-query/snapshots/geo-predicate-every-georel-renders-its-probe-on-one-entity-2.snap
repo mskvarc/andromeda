@@ -25,7 +25,7 @@ WHERE
       )
       AND _ST_Contains(
         "geo_default"."location",
-        ST_MakeValid(ST_GeomFromEWKB($2))
+        ST_MakeValid(ST_GeomFromEWKB($1))
       )
   )
   OR EXISTS (
@@ -35,7 +35,7 @@ WHERE
       "current_attributes" AS "geo_location_instance"
     WHERE
       "geo_location_instance"."entity_key" = "walked"."entity_key"
-      AND "geo_location_instance"."attribute_name_key" = $3
+      AND "geo_location_instance"."attribute_name_key" = $2
       AND "geo_location_instance"."dataset_key" <> ('')
       AND (
         "geo_location_instance"."expires_at" IS NULL
@@ -47,18 +47,15 @@ WHERE
           "geo_location_instance"."value_geometry_reach",
           "geo_location_instance"."value_geometry_valid",
           "geo_location_instance"."value_geometry"
-        )::box2d && ST_MakeValid(ST_GeomFromEWKB($4))::box2d
+        )::box2d && ST_MakeValid(ST_GeomFromEWKB($1))::box2d
       )
       AND _ST_Contains(
         COALESCE(
           "geo_location_instance"."value_geometry_valid",
           "geo_location_instance"."value_geometry"
         ),
-        ST_MakeValid(ST_GeomFromEWKB($5))
+        ST_MakeValid(ST_GeomFromEWKB($1))
       )
   )
 1: Bytes '\x0101000020E6100000000000000000F03F0000000000000040'
-2: Bytes '\x0101000020E6100000000000000000F03F0000000000000040'
-3: Int 9
-4: Bytes '\x0101000020E6100000000000000000F03F0000000000000040'
-5: Bytes '\x0101000020E6100000000000000000F03F0000000000000040'
+2: Int 9

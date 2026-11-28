@@ -17,7 +17,7 @@
 //! 3. the full walk tests every member.
 
 use crate::{
-    entity::EntityConditions,
+    entity_conditions::EntityConditions,
     entity_page::{ProjectedPage, sort_column},
     entity_relations::{EntityRelations, RowSource},
     gated_page::{GatedColumns, GatedReads, IndexRead, PageSource, gated_page},

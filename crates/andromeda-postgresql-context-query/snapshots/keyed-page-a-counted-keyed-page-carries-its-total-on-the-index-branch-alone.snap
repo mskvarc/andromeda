@@ -59,7 +59,7 @@ FROM
                     )
                     OR (
                       (
-                        (("ca"."value_long_text") COLLATE "default") ~ $3
+                        (("ca"."value_long_text") COLLATE "default") ~ $2
                       )
                       AND nullif("ca"."value_kind" = (2), FALSE)
                     )
@@ -75,7 +75,7 @@ FROM
                           )
                         ) AS "ls"
                       WHERE
-                        ("ls"."value" ->> ('@value')) ~ $4
+                        ("ls"."value" ->> ('@value')) ~ $2
                     )
                   ) IS TRUE
                 )
@@ -97,13 +97,13 @@ FROM
           FROM
             "current_attributes" AS "ca"
           WHERE
-            "ca"."attribute_name_key" = $5
+            "ca"."attribute_name_key" = $1
             AND (
               "ca"."expires_at" IS NULL
               OR "ca"."expires_at" > NOW()
             )
             AND (
-              ((("ca"."value_string") COLLATE "default") ~ $6)
+              ((("ca"."value_string") COLLATE "default") ~ $2)
               AND nullif("ca"."value_kind" = (2), FALSE)
             )
           UNION ALL
@@ -113,14 +113,14 @@ FROM
             FROM
               "current_attributes" AS "ca"
             WHERE
-              "ca"."attribute_name_key" = $7
+              "ca"."attribute_name_key" = $1
               AND (
                 "ca"."expires_at" IS NULL
                 OR "ca"."expires_at" > NOW()
               )
               AND (
                 (
-                  (("ca"."value_long_text") COLLATE "default") ~ $8
+                  (("ca"."value_long_text") COLLATE "default") ~ $2
                 )
                 AND nullif("ca"."value_kind" = (2), FALSE)
               )
@@ -132,7 +132,7 @@ FROM
             FROM
               "current_attributes" AS "ca"
             WHERE
-              "ca"."attribute_name_key" = $9
+              "ca"."attribute_name_key" = $1
               AND (
                 "ca"."expires_at" IS NULL
                 OR "ca"."expires_at" > NOW()
@@ -153,7 +153,7 @@ FROM
                     )
                   ) AS "ls"
                 WHERE
-                  ("ls"."value" ->> ('@value')) ~ $10
+                  ("ls"."value" ->> ('@value')) ~ $2
               )
           )
         ) AS "matches"
@@ -166,8 +166,8 @@ FROM
       (
         SELECT
           *,
-          $11 AS "total_count",
-          $12 AS "gated_step"
+          $3 AS "total_count",
+          $4 AS "gated_step"
         FROM
           "short_walk"
         WHERE
@@ -176,7 +176,7 @@ FROM
               COUNT(*)
             FROM
               "short_walk"
-          ) >= $13
+          ) >= $5
         ORDER BY
           "sort_0" ASC
         LIMIT
@@ -192,7 +192,7 @@ FROM
             "entities"."entity_key",
             "entities"."id" AS "sort_0",
             COUNT(*) OVER () AS "total_count",
-            $14 AS "gated_step"
+            $6 AS "gated_step"
           FROM
             "entities"
           WHERE
@@ -215,13 +215,13 @@ FROM
                 COUNT(*)
               FROM
                 "short_walk"
-            ) < $15
+            ) < $5
             AND (
               SELECT
                 COUNT(*)
               FROM
                 "candidates"
-            ) <= $16
+            ) <= $7
           ORDER BY
             "sort_0" ASC
           LIMIT
@@ -232,8 +232,8 @@ FROM
     (
       SELECT
         *,
-        $17 AS "total_count",
-        $18 AS "gated_step"
+        $3 AS "total_count",
+        $8 AS "gated_step"
       FROM
         (
           SELECT
@@ -264,7 +264,7 @@ FROM
                   FROM
                     "current_attributes" AS "ca"
                   WHERE
-                    "ca"."attribute_name_key" = $19
+                    "ca"."attribute_name_key" = $1
                     AND (
                       "ca"."expires_at" IS NULL
                       OR "ca"."expires_at" > NOW()
@@ -272,12 +272,12 @@ FROM
                     AND (
                       (
                         (
-                          ((("ca"."value_string") COLLATE "default") ~ $20)
+                          ((("ca"."value_string") COLLATE "default") ~ $2)
                           AND nullif("ca"."value_kind" = (2), FALSE)
                         )
                         OR (
                           (
-                            (("ca"."value_long_text") COLLATE "default") ~ $21
+                            (("ca"."value_long_text") COLLATE "default") ~ $2
                           )
                           AND nullif("ca"."value_kind" = (2), FALSE)
                         )
@@ -293,7 +293,7 @@ FROM
                               )
                             ) AS "ls"
                           WHERE
-                            ("ls"."value" ->> ('@value')) ~ $22
+                            ("ls"."value" ->> ('@value')) ~ $2
                         )
                       ) IS TRUE
                     )
@@ -306,13 +306,13 @@ FROM
                 COUNT(*)
               FROM
                 "short_walk"
-            ) < $23
+            ) < $5
             AND (
               SELECT
                 COUNT(*)
               FROM
                 "candidates"
-            ) > $24
+            ) > $7
           ORDER BY
             "walked"."sort_0" ASC
           LIMIT
@@ -342,25 +342,9 @@ ORDER BY
   "page"."sort_0" ASC
 1: Int 12
 2: String 'text-71.*'
-3: String 'text-71.*'
-4: String 'text-71.*'
-5: Int 12
-6: String 'text-71.*'
-7: Int 12
-8: String 'text-71.*'
-9: Int 12
-10: String 'text-71.*'
-11: BigInt NULL
-12: SmallInt 1
-13: BigUnsigned 100
-14: SmallInt 2
-15: BigUnsigned 100
-16: BigUnsigned 10000
-17: BigInt NULL
-18: SmallInt 3
-19: Int 12
-20: String 'text-71.*'
-21: String 'text-71.*'
-22: String 'text-71.*'
-23: BigUnsigned 100
-24: BigUnsigned 10000
+3: BigInt NULL
+4: SmallInt 1
+5: BigUnsigned 100
+6: SmallInt 2
+7: BigUnsigned 10000
+8: SmallInt 3

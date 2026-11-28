@@ -14,8 +14,10 @@
 //!
 //! Waiting for the permit and for the connection share one acquire deadline,
 //! the pool's own, so a saturated share is shed as the same
-//! [`sqlx::Error::PoolTimedOut`] a saturated pool is. A share admits at least
-//! one holder, so no request waits on a share that can never admit it.
+//! [`sqlx::Error::PoolTimedOut`] a saturated pool is. A planned statement
+//! whose first connection was lost waits for a second one within what is left
+//! of the same deadline. A share admits at least one holder, so no request
+//! waits on a share that can never admit it.
 //!
 //! A read runs its statement as the statement's [`StatementPlanning`] asks, so
 //! every store plans a gated or value-dependent statement the same way. A
@@ -24,8 +26,19 @@
 //! anything runs in a transaction of its own on a connection of the pool. The
 //! share's permits admit holders of both together, so the planned sessions add
 //! connections to the tenant but no concurrent reads.
+//!
+//! A connection handed out by an acquire is first probed with a round trip of
+//! its own. A planned statement takes an idle connection without that probe,
+//! and runs once more on a probed one when the idle one turns out lost
+//! ([`PlannedConnection::fetch`]). Every other holder, and every write, takes
+//! a probed connection.
 
-use crate::{planned_connection::PlannedConnection, planned_sessions::PlannedSessions};
+use crate::{
+    acquire_deadline::AcquireDeadline,
+    connection_origin::ConnectionOrigin,
+    planned_connection::{PlannedConnection, Rerun},
+    planned_sessions::PlannedSessions,
+};
 use andromeda_configuration::schema::database::write_reserve::WriteReserve;
 use andromeda_postgresql_seaquery::{committing_statement::CommittingStatement, statement_planning::StatementPlanning};
 use derive_more::{Deref, DerefMut};
@@ -159,7 +172,12 @@ impl PoolShare {
     /// A statement never waits for a planned session. When none is idle the
     /// sessions open another in the background and the statement takes the
     /// pool, so their bound and the time a session takes to open cost it the
-    /// transaction's opening at most.
+    /// transaction's opening at most. An idle session or connection is taken
+    /// without the probe an acquire runs, and only when the pool has none idle
+    /// does the statement wait for one it probes or opens. A statement whose
+    /// unprobed connection turns out lost runs once more on a probed one,
+    /// waited for within what is left of the acquire deadline counted from
+    /// this call ([`PlannedConnection::fetch`]).
     ///
     /// # Errors
     ///
@@ -167,28 +185,42 @@ impl PoolShare {
     /// free within the acquire deadline, and the pool's error when a
     /// connection cannot be opened.
     pub async fn acquire_planned(&self, planning: StatementPlanning) -> Result<PlannedConnection, sqlx::Error> {
-        timeout(self.acquire_timeout, self.admit_planned(planning))
+        let deadline = AcquireDeadline::starting_now(self.acquire_timeout);
+        timeout(deadline.left(), self.admit_planned(planning, deadline))
             .await
             .unwrap_or(Err(sqlx::Error::PoolTimedOut))
     }
 
-    /// Wait for a permit, then take an idle planned session for `planning`
-    /// or a connection of the pool.
-    async fn admit_planned(&self, planning: StatementPlanning) -> Result<PlannedConnection, sqlx::Error> {
+    /// Wait for a permit, then take a connection for a statement planned
+    /// `planning`, whose run again on a probed connection waits within what
+    /// is left of `deadline`.
+    async fn admit_planned(&self, planning: StatementPlanning, deadline: AcquireDeadline) -> Result<PlannedConnection, sqlx::Error> {
         let permit = self.permit().await?;
+        let (connection, origin) = self.planned_connection(planning).await?;
+        Ok(PlannedConnection::new(
+            SharedConnection { connection, _permit: permit },
+            origin,
+            planning,
+            Rerun::new(self.pool.clone(), deadline),
+        ))
+    }
+
+    /// A connection for a statement planned `planning`, and where it came
+    /// from: an idle planned session when the share's sessions serve the
+    /// planning, else an idle connection of the pool, both taken without the
+    /// probe an acquire runs, and only when neither is idle a connection the
+    /// pool probes or opens.
+    async fn planned_connection(&self, planning: StatementPlanning) -> Result<(PoolConnection<Postgres>, ConnectionOrigin), sqlx::Error> {
         if let Some(sessions) = self.planned.as_ref().filter(|sessions| sessions.serves(planning)) {
             match sessions.idle() {
-                Some(session) => {
-                    return Ok(PlannedConnection::settled(SharedConnection {
-                        connection: session,
-                        _permit: permit,
-                    }));
-                }
+                Some(session) => return Ok((session, ConnectionOrigin::PlannedSession)),
                 None => sessions.open_another(),
             }
         }
-        let connection = self.pool.acquire().await?;
-        Ok(PlannedConnection::planning(SharedConnection { connection, _permit: permit }, planning))
+        match self.pool.try_acquire() {
+            Some(idle) => Ok((idle, ConnectionOrigin::IdlePool)),
+            None => Ok((self.pool.acquire().await?, ConnectionOrigin::Probed)),
+        }
     }
 
     /// A transaction for a holder, begun once the share admits one.
@@ -221,6 +253,31 @@ impl PoolShare {
     /// Wait for a permit of the share.
     async fn permit(&self) -> Result<OwnedSemaphorePermit, sqlx::Error> {
         Arc::clone(&self.permits).acquire_owned().await.map_err(|_closed| sqlx::Error::PoolClosed)
+    }
+}
+
+impl SharedConnection {
+    /// The same admission on a connection of `pool`, which probes it as it
+    /// hands it out.
+    ///
+    /// The connection held was lost, so it is closed rather than handed back
+    /// to its own pool. The close runs in the background and the connection
+    /// keeps its place in that pool until the close ends, which for a planned
+    /// session is a place among the sessions.
+    ///
+    /// # Errors
+    ///
+    /// Returns the pool's error when no connection is free within its acquire
+    /// deadline or one cannot be opened.
+    pub(crate) async fn replaced_from(self, pool: &PgPool) -> Result<SharedConnection, sqlx::Error> {
+        let SharedConnection {
+            connection: mut lost,
+            _permit: permit,
+        } = self;
+        lost.close_on_drop();
+        drop(lost);
+        let connection = pool.acquire().await?;
+        Ok(SharedConnection { connection, _permit: permit })
     }
 }
 

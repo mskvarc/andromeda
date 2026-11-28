@@ -176,16 +176,16 @@ WHERE
           "qh"."value_string" = $2
           AND nullif("qh"."value_kind" = (2), FALSE)
         )
-        OR "qh"."value_uri" = $3
+        OR "qh"."value_uri" = $2
         OR (
           "qh"."attribute_kind" <> (6)
           AND (
             (
               (
-                "qh"."value_object" @> jsonb_build_array($4::text)
+                "qh"."value_object" @> jsonb_build_array($2::text)
               )
               OR (
-                "qh"."value_object" @> jsonb_build_array(jsonb_build_object('@value', $5::text))
+                "qh"."value_object" @> jsonb_build_array(jsonb_build_object('@value', $2::text))
               )
             )
             AND EXISTS (
@@ -241,12 +241,8 @@ WHERE
                         )
                       )
                     ) THEN (
-                      COALESCE("dm"."value" -> ('@value'), "dm"."value") #>> ('{}'))::text END) = $6)))) AND "qh"."value_kind" <> (0) AND "qh"."observed_at" IS NOT NULL AND "qh"."observed_at" >= $7 AND "qh"."observed_at" < $8)
+                      COALESCE("dm"."value" -> ('@value'), "dm"."value") #>> ('{}'))::text END) = $2)))) AND "qh"."value_kind" <> (0) AND "qh"."observed_at" IS NOT NULL AND "qh"."observed_at" >= $3 AND "qh"."observed_at" < $4)
 1: Int 28
 2: String 'x'
-3: String 'x'
-4: String 'x'
-5: String 'x'
-6: String 'x'
-7: ChronoDateTimeUtc '2024-01-01 00:00:00.000000 +00:00'
-8: ChronoDateTimeUtc '2025-01-01 00:00:00.000000 +00:00'
+3: ChronoDateTimeUtc '2024-01-01 00:00:00.000000 +00:00'
+4: ChronoDateTimeUtc '2025-01-01 00:00:00.000000 +00:00'

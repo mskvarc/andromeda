@@ -71,7 +71,7 @@ SELECT
               OR "ri"."entity_id_pattern" IS NOT NULL
             )
             AND (
-              "ri"."entity_id" = $5
+              "ri"."entity_id" = $2
               OR (
                 "ri"."entity_id" IS NULL
                 AND (
@@ -80,7 +80,7 @@ SELECT
                     SELECT
                       1
                     FROM
-                      UNNEST($6) AS "queried"
+                      UNNEST($5) AS "queried"
                     WHERE
                       "queried"."queried" ~ "ri"."entity_id_pattern_form"
                   )
@@ -97,11 +97,11 @@ SELECT
         "location" IS NOT NULL
         AND (
           (
-            COALESCE("location_reach", "location_valid", "location") && ST_MakeValid(ST_GeomFromEWKB($7))
+            COALESCE("location_reach", "location_valid", "location") && ST_MakeValid(ST_GeomFromEWKB($6))
           )
           AND _ST_Intersects(
             COALESCE("location_valid", "location"),
-            ST_MakeValid(ST_GeomFromEWKB($8))
+            ST_MakeValid(ST_GeomFromEWKB($6))
           )
         )
       )
@@ -110,7 +110,5 @@ SELECT
 2: String 'urn:ngsi-ld:Vehicle:1'
 3: Array ARRAY ['urn:ngsi-ld:Vehicle:1']
 4: Array ARRAY ['urn:ngsi-ld:Vehicle:1','']
-5: String 'urn:ngsi-ld:Vehicle:1'
-6: Array ARRAY ['urn:ngsi-ld:Vehicle:1']
-7: Bytes '\x0101000020E6100000000000000000F03F0000000000000040'
-8: Bytes '\x0101000020E6100000000000000000F03F0000000000000040'
+5: Array ARRAY ['urn:ngsi-ld:Vehicle:1']
+6: Bytes '\x0101000020E6100000000000000000F03F0000000000000040'

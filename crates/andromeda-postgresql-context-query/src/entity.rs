@@ -1,13 +1,12 @@
 //! SQL generation for entity queries using sea-query.
 
 use crate::{
-    carried_names::{attrs_condition, projected_member_condition},
+    entity_conditions::{GeoFilter, QFilter, build_entity_conditions},
     entity_page::{PageTotal, ProjectedPage, projected_page},
-    entity_relations::{EntityRelations, RowSource, StreamCount},
+    entity_relations::{EntityRelations, StreamCount},
     entity_total::{EntityTotal, TotalSource, entity_total},
     gated_page::PageSource,
     page_shape::PageShape,
-    selector_predicate::condition as selector_condition,
     walk_streams::merged,
 };
 use andromeda_context_space::context_target::ContextTarget;
@@ -15,28 +14,22 @@ use andromeda_ngsi_ld_lexicon::attribute_name::AttributeName;
 use andromeda_ngsi_ld_query::{
     count_policy::CountPolicy,
     entity::compiled::CompiledEntityQuery,
-    entity_selection::ConsideredEntities,
-    filter::reading::term_reading::TermReading,
     page_window::{PageStart, PageWindow},
     read_order::ReadOrder,
-    scope::scope_query::ScopeQuery,
 };
 use andromeda_postgresql_branch::schema_iden;
 use andromeda_postgresql_query::{
     entity_row_refs::EntityRowRefs,
     error::RenderError,
-    geo_predicate as geo_sql,
     ordering::result_ordering,
     page_window::bound_to_window,
-    q_predicate::{instance_scan::InstanceScan, projection as q_filter},
     query_names::QueryNames,
-    scope_predicate::{ScopeTarget, condition as scope_condition},
     sort_key::{KeyOrder, NullPlacement, SortKey},
 };
-use andromeda_postgresql_schema::current::{Entities, EntitySearch};
-use andromeda_postgresql_seaquery::{literal::false_literal, statement_planning::StatementPlanning};
+use andromeda_postgresql_schema::current::Entities;
+use andromeda_postgresql_seaquery::statement_planning::StatementPlanning;
 use andromeda_postgresql_stored_values::resolved_names::ResolvedNames;
-use sea_query::{Condition, Query, SelectStatement};
+use sea_query::{Query, SelectStatement};
 
 /// A compiled entity query: the paginated result statement and how the total
 /// it reports is read, each a statement tree the store binds and executes on
@@ -100,11 +93,7 @@ pub fn build_query(
     let schema = schema_iden(target);
     let relations = EntityRelations::for_query(query, &names.types, schema.as_ref());
     let rows = relations.rows(schema.clone(), query.selection.standing);
-    let conditions = entity_conditions(query, names, &rows, &relations.source, QFilter::Whole, GeoFilter::Matched)?;
-    let filtering = conditions.filtering();
-    let condition = conditions.whole();
     let shape = PageShape::of(query, names, window, count, &relations, &rows, schema.as_ref())?;
-    let counted_on_page = shape.counted_on_page(count, window, &relations, filtering);
     let source = PageSource {
         relations: &relations,
         schema: schema.as_ref(),
@@ -113,15 +102,16 @@ pub fn build_query(
         window,
         names,
     };
-    let page = shape.cut(&source, &condition, filtering, count, counted_on_page)?;
+    let page = shape.cut(&source, count)?;
 
     let total_source = TotalSource {
         query,
         names,
         rows: &rows,
         schema: schema.as_ref(),
+        filtered: &relations.source,
     };
-    let total = entity_total(&total_source, count, counted_on_page, condition, page.total_candidates)?;
+    let total = entity_total(&total_source, count, page.counted_on_page, page.whole, page.total_candidates)?;
 
     Ok(EntityQuery {
         select: page.select,
@@ -209,190 +199,6 @@ pub(crate) fn window_and_sort_keys(
         PageStart::Cursor(_) => vec![SortKey::new(identifier, KeyOrder::new(read_order.into(), NullPlacement::Unstated))],
     };
     Ok((keys, read_order))
-}
-
-/// How much of a query's `q` a statement filters on.
-#[derive(Debug, Clone, Copy)]
-pub(crate) enum QFilter<'q> {
-    /// The whole expression.
-    Whole,
-    /// The expression without one term of its top-level conjunction, which
-    /// the statement answers by other means.
-    Except(&'q TermReading),
-    /// None of it: the statement's rows are filtered by `q` further out.
-    Omitted,
-}
-
-/// Whether a statement filters by the query's geo-query.
-#[derive(Debug, Clone, Copy)]
-pub(crate) enum GeoFilter {
-    /// The selection is narrowed to the Entities the geo-query matches.
-    Matched,
-    /// Each Entity the statement reads is tested for the geo-query by its
-    /// key, for a statement that looks its Entities up one by one, where the
-    /// set of every match would be read whole however few they are.
-    Probed,
-    /// The geo-query is left out, since each Entity the statement yields is
-    /// probed for it further out, or the statement reads its matches as
-    /// candidates.
-    Omitted,
-}
-
-/// A query's filters, split by what each does to the Entities a statement
-/// reads.
-#[derive(Debug, Clone, Default)]
-pub(crate) struct EntityConditions {
-    /// Which Entities are read: the considered set and the selectors, tests
-    /// of the Entity's own rows an index can narrow the read by.
-    pub(crate) selection: Vec<Condition>,
-    /// What each Entity read is tested by: `attrs`, the projected members,
-    /// `q` and the geo-query as the statement asks, and `scopeQ`.
-    pub(crate) tested: Vec<Condition>,
-}
-
-impl EntityConditions {
-    /// Whether any of these filters narrows what the driving relation yields.
-    pub(crate) const fn filtering(&self) -> Filtering {
-        if self.selection.is_empty() && self.tested.is_empty() {
-            Filtering::Unfiltered
-        } else {
-            Filtering::Filtered
-        }
-    }
-
-    /// Every filter in one condition, the selection's first.
-    pub(crate) fn whole(self) -> Condition {
-        all_of(self.selection.into_iter().chain(self.tested))
-    }
-}
-
-/// Whether a statement's filters narrow the rows its driving relation yields.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Filtering {
-    /// No filter: every row the driving relation yields matches, as every
-    /// member of a type selection's walk does when nothing else is asked.
-    Unfiltered,
-    /// A selector or a filter tests the rows the driving relation yields.
-    Filtered,
-}
-
-/// Every condition of `conditions`, each a term of one conjunction.
-pub(crate) fn all_of(conditions: impl IntoIterator<Item = Condition>) -> Condition {
-    conditions.into_iter().fold(Condition::all(), Condition::add)
-}
-
-/// Builds sea-query `Condition` from compiled entity query filters.
-///
-/// The branch a statement runs against is chosen by the schema its relations
-/// are qualified with, not by a predicate, so no branch term appears here; the
-/// `rows` carry that schema to any subquery a filter opens, and `source` is
-/// the relation the statement is driven by, which decides what of the
-/// selectors is left to filter.
-pub(crate) fn build_entity_conditions(
-    query: &CompiledEntityQuery,
-    names: &QueryNames,
-    rows: &EntityRowRefs,
-    source: &RowSource,
-    q: QFilter<'_>,
-    geo: GeoFilter,
-) -> Result<Condition, RenderError> {
-    Ok(entity_conditions(query, names, rows, source, q, geo)?.whole())
-}
-
-/// The filters of [`build_entity_conditions`], split into the selection and
-/// what each Entity it reads is tested by.
-pub(crate) fn entity_conditions(
-    query: &CompiledEntityQuery,
-    names: &QueryNames,
-    rows: &EntityRowRefs,
-    source: &RowSource,
-    q: QFilter<'_>,
-    geo: GeoFilter,
-) -> Result<EntityConditions, RenderError> {
-    Ok(EntityConditions {
-        selection: selection_conditions(query, names, rows, source),
-        tested: tested_conditions(query, names, rows, q, geo)?,
-    })
-}
-
-/// Which Entities a statement driven by `source` reads: the considered set
-/// and the selectors.
-pub(crate) fn selection_conditions(query: &CompiledEntityQuery, names: &QueryNames, rows: &EntityRowRefs, source: &RowSource) -> Vec<Condition> {
-    let mut selection = Vec::new();
-
-    // Clause 5.5.14: a request narrowed to an empty identifier set considers no
-    // entity, so nothing can match it whatever the selectors and filters admit.
-    // Rendered as a constant `FALSE` rather than as an empty
-    // `id = ANY(ARRAY[]::text[])`: the two match the same nothing, and the
-    // constant is the one PostgreSQL folds into a one-time filter that reads no
-    // row at all.
-    match query.selection.considered {
-        ConsideredEntities::Selected => {}
-        ConsideredEntities::NoEntity => selection.push(false_literal().into()),
-    }
-
-    if let Some(selectors) = selector_condition(&query.selection, rows, &names.types, source) {
-        selection.push(selectors);
-    }
-    selection
-}
-
-/// What each Entity a statement reads through `rows` is tested by: `attrs`,
-/// the projected members, `q` and the geo-query as `q` and `geo` say, and
-/// `scopeQ`, the last read off the search row named `entity_search`.
-///
-/// # Errors
-///
-/// Fails as rendering the geo-query fails: a reference geometry with no EWKB
-/// spelling, or `georel=near` naming no distance.
-pub(crate) fn tested_conditions(
-    query: &CompiledEntityQuery,
-    names: &QueryNames,
-    rows: &EntityRowRefs,
-    q: QFilter<'_>,
-    geo: GeoFilter,
-) -> Result<Vec<Condition>, RenderError> {
-    let mut tested = Vec::new();
-
-    if let Some(attrs) = attrs_condition(&query.selection, names, rows) {
-        tested.push(attrs);
-    }
-
-    // Clauses 5.7.2.5 and 6.3.13: an entity the `pick` / `omit` projection
-    // would reduce to no member is not selected, so it is left out here, where
-    // the count and the page are taken.
-    if let Some(members) = projected_member_condition(&query.selection.projected_members, names, rows) {
-        tested.push(members);
-    }
-
-    if let Some(compiled) = &query.selection.q {
-        let scan = InstanceScan::Current(rows);
-        match q {
-            QFilter::Whole => tested.push(q_filter::compile(compiled.reading(), &scan, names)),
-            QFilter::Except(answered) => tested.push(q_filter::compile_except(compiled.reading(), answered, &scan, names)),
-            QFilter::Omitted => {}
-        }
-    }
-
-    if let Some(geo_query) = &query.selection.geo {
-        match geo {
-            GeoFilter::Matched => tested.push(geo_sql::condition(geo_query, rows, &query.selection.default_location, &names.attributes)?),
-            GeoFilter::Probed => tested.push(geo_sql::probe(geo_query, rows, &names.attributes)?),
-            GeoFilter::Omitted => {}
-        }
-    }
-
-    if let Some(scope_q) = &query.selection.scope_q {
-        tested.push(scope_paths_condition(scope_q));
-    }
-
-    Ok(tested)
-}
-
-/// `scope_q` (clause 4.19) tested on the scope paths of the search row named
-/// `entity_search`.
-pub(crate) fn scope_paths_condition(scope_q: &ScopeQuery) -> Condition {
-    scope_condition(scope_q, &ScopeTarget::paths((EntitySearch::Table, EntitySearch::ScopePaths)))
 }
 
 #[cfg(test)]

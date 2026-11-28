@@ -36,21 +36,25 @@ use crate::{
     q_predicate::{
         keyed_branches::BoundedCandidates,
         keyed_existence::existence_candidates,
-        keyed_hop::hop_candidates,
-        keyed_ordering::ordering_candidates,
+        keyed_hop::{hop_candidates, inward_hop},
+        keyed_ordering::{OperandOrder, index_order, ordering_candidates},
         keyed_pattern::pattern_candidates,
         keyed_value_equality::value_equality_candidates,
-        resolved_filter::{ResolvedFilter, ResolvedTerm},
+        resolved_filter::{ResolvedFilter, ResolvedHop, ResolvedTerm},
         sub_attribute::keyed_equality::equality_candidates,
     },
     query_names::QueryNames,
 };
-use andromeda_ngsi_ld_query::filter::reading::{
-    filter_reading::FilterReading,
-    scalar_test::ScalarTest,
-    term_reading::{TermReading, Test},
-    terminal::Terminal,
-    value_test::Polarity,
+use andromeda_ngsi_ld_query::{
+    filter::reading::{
+        filter_reading::FilterReading,
+        operand::Operand,
+        scalar_test::ScalarTest,
+        term_reading::{TermReading, Test},
+        terminal::Terminal,
+        value_test::Polarity,
+    },
+    pattern::Pattern,
 };
 use andromeda_postgresql_stored_values::attribute_name_key::AttributeNameKey;
 use sea_query::SelectStatement;
@@ -136,7 +140,8 @@ pub enum KeyedConjuncts {
 /// whole and the page never reads another. Otherwise every conjunct is read in
 /// canonical order, since the census bounds a value test's candidates and says
 /// nothing of how few it keeps. A conjunct whose candidates are read whole
-/// always answers, so none is read after it.
+/// always answers, so none is read after it. Only the conjuncts read have
+/// their statements built.
 #[must_use]
 pub fn keyed_candidates<'q>(
     reading: &'q FilterReading,
@@ -144,38 +149,50 @@ pub fn keyed_candidates<'q>(
     names: &QueryNames,
     bound: impl Fn(CandidateRead) -> CandidateBound,
 ) -> Vec<KeyedCandidates<'q>> {
-    let keyable = keyable_conjuncts(reading, rows, names);
+    let Some(resolved) = ResolvedFilter::of(reading, names) else {
+        return Vec::new();
+    };
+    let keyable = keyable_conjuncts(&resolved);
     let fitting = keyable
         .iter()
         .enumerate()
-        .filter_map(|(position, (keyed, carrier))| {
-            let instances = names.carriers.instances(*carrier)?;
-            bound(keyed.read).admits(instances).then_some((instances, position))
+        .filter_map(|(position, (term, path))| {
+            let instances = names.carriers.instances(term.carrier())?;
+            bound(path.read()).admits(instances).then_some((instances, position))
         })
         .min();
-    let mut keyable: Vec<KeyedCandidates<'q>> = keyable.into_iter().map(|(keyed, _)| keyed).collect();
     if let Some((_, position)) = fitting {
-        let mut alone = keyable.swap_remove(position);
-        alone.census = CensusCount::WithinBound;
-        return vec![alone];
+        return keyable
+            .get(position)
+            .and_then(|&(term, path)| keyed(term, path, rows, CensusCount::WithinBound))
+            .into_iter()
+            .collect();
     }
-    let whole = keyable.iter().position(|keyed| bound(keyed.read) == CandidateBound::Whole);
-    keyable.truncate(whole.map_or(keyable.len(), |position| position + 1));
+    let whole = keyable.iter().position(|(_, path)| bound(path.read()) == CandidateBound::Whole);
+    let read = whole.map_or(keyable.len(), |position| position + 1);
     keyable
+        .into_iter()
+        .take(read)
+        .filter_map(|(term, path)| keyed(term, path, rows, CensusCount::Unbounded))
+        .collect()
 }
 
 /// The conjuncts of `reading` an index answers, as the census is read for
 /// them before `reading` is rendered: the attribute each is read through when
 /// two or more contend, and none otherwise, since one conjunct is taken
-/// without a count.
+/// without a count. Each conjunct is told apart by the index path it would be
+/// read along, and no statement is built.
 #[must_use]
 pub fn keyed_conjuncts(reading: &FilterReading, names: &QueryNames) -> KeyedConjuncts {
-    let keyable = keyable_conjuncts(reading, &EntityRowRefs::unaliased(None), names);
+    let Some(resolved) = ResolvedFilter::of(reading, names) else {
+        return KeyedConjuncts::Unkeyed;
+    };
+    let keyable = keyable_conjuncts(&resolved);
     match keyable.len() {
         0 => KeyedConjuncts::Unkeyed,
         1 => KeyedConjuncts::Single,
         _ => {
-            let mut carriers: Vec<AttributeNameKey> = keyable.into_iter().map(|(_, carrier)| carrier).collect();
+            let mut carriers: Vec<AttributeNameKey> = keyable.into_iter().map(|(term, _)| term.carrier()).collect();
             carriers.sort_unstable_by_key(|carrier| carrier.get());
             carriers.dedup();
             KeyedConjuncts::Contended(carriers)
@@ -183,34 +200,32 @@ pub fn keyed_conjuncts(reading: &FilterReading, names: &QueryNames) -> KeyedConj
     }
 }
 
-/// Every term of the top-level conjunction of `reading` an index answers, in
-/// canonical order, each with the attribute its candidates are read through.
-fn keyable_conjuncts<'q>(reading: &'q FilterReading, rows: &EntityRowRefs, names: &QueryNames) -> Vec<(KeyedCandidates<'q>, AttributeNameKey)> {
-    let Some(resolved) = ResolvedFilter::of(reading, names) else {
-        return Vec::new();
-    };
-    let conjuncts = match &resolved {
+/// Every term of the top-level conjunction of `resolved` an index answers, in
+/// canonical order, each with the index path its candidates are read along.
+fn keyable_conjuncts<'r, 'q>(resolved: &'r ResolvedFilter<'q>) -> Vec<(&'r ResolvedTerm<'q>, IndexPath<'r>)> {
+    let conjuncts = match resolved {
         ResolvedFilter::All(children) => children.as_slice(),
-        ResolvedFilter::Any(_) | ResolvedFilter::Term(_) => from_ref(&resolved),
+        ResolvedFilter::Any(_) | ResolvedFilter::Term(_) => from_ref(resolved),
     };
     conjuncts
         .iter()
         .filter_map(|conjunct| match conjunct {
-            ResolvedFilter::Term(term) => candidates_of(term, rows).map(|TermRead { select, read, entries }| {
-                (
-                    KeyedCandidates {
-                        term: term.term(),
-                        select,
-                        read,
-                        entries,
-                        census: CensusCount::Unbounded,
-                    },
-                    term.carrier(),
-                )
-            }),
+            ResolvedFilter::Term(term) => IndexPath::of(term).map(|path| (term, path)),
             ResolvedFilter::All(_) | ResolvedFilter::Any(_) => None,
         })
         .collect()
+}
+
+/// The candidates of `term` read along `path` in the branch `rows` names, and
+/// what the census says of how many there are.
+fn keyed<'q>(term: &ResolvedTerm<'q>, path: IndexPath<'_>, rows: &EntityRowRefs, census: CensusCount) -> Option<KeyedCandidates<'q>> {
+    path.candidates(term, rows).map(|TermRead { select, read, entries }| KeyedCandidates {
+        term: term.term(),
+        select,
+        read,
+        entries,
+        census,
+    })
 }
 
 /// What the index path reads for one term.
@@ -223,47 +238,95 @@ struct TermRead {
     entries: Option<SelectStatement>,
 }
 
-/// The candidate statement of one term, what reading it costs and the index
-/// entries that bound it, `None` when no index answers it.
-///
-/// A hop is read inward, whatever its inner term compares. A complement
-/// (`!=`, `!~=`) never narrows: an Entity holds when none of its values pass
-/// the test, which no index of passing values can enumerate.
-fn candidates_of(term: &ResolvedTerm<'_>, rows: &EntityRowRefs) -> Option<TermRead> {
-    let read = |read| move |select| TermRead { select, read, entries: None };
-    let bounded = |read| {
-        move |BoundedCandidates { candidates, entries }| TermRead {
+/// The index a term's candidates are read through, with the parts of the term
+/// the read is built from.
+#[derive(Debug, Clone, Copy)]
+enum IndexPath<'t> {
+    /// Inward from the linked entities the inner term keeps, across the term's
+    /// one hop.
+    Inward(&'t ResolvedHop),
+    /// The carriers of the attribute's name, each probed for a standing
+    /// instance.
+    Carriers(AttributeNameKey),
+    /// The attribute's rows holding the operand as their own value.
+    OwnValueEquality(AttributeNameKey, &'t Operand),
+    /// The rows whose sub-attribute tree holds the operand at the term's name
+    /// path.
+    SubAttributeEquality(&'t Operand),
+    /// A range of a typed value index under an ordering or a range on the
+    /// attribute's own value.
+    Ordering(AttributeNameKey, &'t ScalarTest),
+    /// The attribute's rows whose String target matches the pattern.
+    Pattern(AttributeNameKey, &'t Pattern),
+}
+
+impl<'t> IndexPath<'t> {
+    /// The index path of `term`, `None` when no index answers it.
+    ///
+    /// A hop is read inward, whatever its inner term compares. A complement
+    /// (`!=`, `!~=`) never narrows: an Entity holds when none of its values
+    /// pass the test, which no index of passing values can enumerate. The key
+    /// index answers an equality on a sub-attribute's own value, past no hop.
+    fn of(term: &'t ResolvedTerm<'_>) -> Option<IndexPath<'t>> {
+        if !term.hops().is_empty() {
+            return inward_hop(term).map(IndexPath::Inward);
+        }
+        let reading: &'t TermReading = term.term();
+        let value = match reading.test() {
+            Test::Exists => return own_value_attribute(term).map(IndexPath::Carriers),
+            Test::Value(value) => value,
+        };
+        match (value.test(), value.polarity()) {
+            (ScalarTest::EqualsAny(operands), Polarity::Asserted) => match operands.as_slice() {
+                [operand] => match own_value_attribute(term) {
+                    Some(attribute) => Some(IndexPath::OwnValueEquality(attribute, operand)),
+                    None => (!reading.sub_attributes().is_empty() && matches!(reading.terminal(), Terminal::OwnValue))
+                        .then_some(IndexPath::SubAttributeEquality(operand)),
+                },
+                [] | [_, _, ..] => None,
+            },
+            (ScalarTest::Ordered { .. } | ScalarTest::Within(_), Polarity::Asserted) => match index_order(value.test()) {
+                OperandOrder::Indexed => own_value_attribute(term).map(|attribute| IndexPath::Ordering(attribute, value.test())),
+                OperandOrder::Unindexed => None,
+            },
+            (ScalarTest::Matches(pattern), Polarity::Asserted) => own_value_attribute(term).map(|attribute| IndexPath::Pattern(attribute, pattern)),
+            (ScalarTest::Unsatisfiable, Polarity::Asserted)
+            | (
+                ScalarTest::EqualsAny(_) | ScalarTest::Ordered { .. } | ScalarTest::Within(_) | ScalarTest::Matches(_) | ScalarTest::Unsatisfiable,
+                Polarity::Complement,
+            ) => None,
+        }
+    }
+
+    /// How the path reads one candidate.
+    const fn read(self) -> CandidateRead {
+        match self {
+            IndexPath::Inward(_) => CandidateRead::Linked,
+            IndexPath::Carriers(_) => CandidateRead::Probed,
+            IndexPath::OwnValueEquality(..) | IndexPath::SubAttributeEquality(_) | IndexPath::Pattern(..) => CandidateRead::Rechecked,
+            IndexPath::Ordering(..) => CandidateRead::Ranged,
+        }
+    }
+
+    /// The candidates of `term` read along the path in the branch `rows`
+    /// names, and the index entries that bound them for a read a B-tree
+    /// yields.
+    fn candidates(self, term: &ResolvedTerm<'_>, rows: &EntityRowRefs) -> Option<TermRead> {
+        let read = self.read();
+        let unbounded = |select| TermRead { select, read, entries: None };
+        let bounded = |BoundedCandidates { candidates, entries }| TermRead {
             select: candidates,
             read,
             entries: Some(entries),
+        };
+        match self {
+            IndexPath::Inward(hop) => hop_candidates(term, hop, rows).map(unbounded),
+            IndexPath::Carriers(attribute) => Some(unbounded(existence_candidates(attribute, rows))),
+            IndexPath::OwnValueEquality(attribute, operand) => value_equality_candidates(attribute, operand, rows).map(bounded),
+            IndexPath::SubAttributeEquality(operand) => Some(unbounded(equality_candidates(term, operand, rows))),
+            IndexPath::Ordering(attribute, test) => ordering_candidates(attribute, test, rows).map(bounded),
+            IndexPath::Pattern(attribute, pattern) => pattern_candidates(attribute, pattern, rows).map(unbounded),
         }
-    };
-    let rechecked = read(CandidateRead::Rechecked);
-    let probed = read(CandidateRead::Probed);
-    if !term.hops().is_empty() {
-        return hop_candidates(term, rows).map(read(CandidateRead::Linked));
-    }
-    let value = match term.term().test() {
-        Test::Exists => return Some(probed(existence_candidates(own_value_attribute(term)?, rows))),
-        Test::Value(value) => value,
-    };
-    match (value.test(), value.polarity()) {
-        (ScalarTest::EqualsAny(operands), Polarity::Asserted) => match operands.as_slice() {
-            [operand] => match own_value_attribute(term) {
-                Some(attribute) => value_equality_candidates(attribute, operand, rows).map(bounded(CandidateRead::Rechecked)),
-                None => equality_candidates(term, operand, rows).map(rechecked),
-            },
-            [] | [_, _, ..] => None,
-        },
-        (ScalarTest::Ordered { .. } | ScalarTest::Within(_), Polarity::Asserted) => {
-            ordering_candidates(own_value_attribute(term)?, value.test(), rows).map(bounded(CandidateRead::Ranged))
-        }
-        (ScalarTest::Matches(pattern), Polarity::Asserted) => pattern_candidates(own_value_attribute(term)?, pattern, rows).map(rechecked),
-        (ScalarTest::Unsatisfiable, Polarity::Asserted)
-        | (
-            ScalarTest::EqualsAny(_) | ScalarTest::Ordered { .. } | ScalarTest::Within(_) | ScalarTest::Matches(_) | ScalarTest::Unsatisfiable,
-            Polarity::Complement,
-        ) => None,
     }
 }
 
@@ -282,8 +345,9 @@ mod tests {
         entity_row_refs::EntityRowRefs,
         one_time_gate::CandidateBound,
         q_predicate::{
-            keyed_term::{CandidateRead, CensusCount, KeyedConjuncts, keyed_candidates, keyed_conjuncts},
+            keyed_term::{CandidateRead, CensusCount, KeyedConjuncts, keyable_conjuncts, keyed_candidates, keyed_conjuncts},
             lowered_filter::reading_of,
+            resolved_filter::ResolvedFilter,
         },
         query_names::QueryNames,
     };
@@ -292,7 +356,6 @@ mod tests {
         name_stage::Written,
         namespace_expander::EXAMPLE_NAMESPACE,
     };
-
     use andromeda_postgresql_seaquery::assert_statement_snapshot;
     use andromeda_postgresql_stored_values::{attribute_name_key::AttributeNameKey, resolved_names::ResolvedNames};
     use pretty_assertions::assert_eq;
@@ -347,8 +410,6 @@ mod tests {
         }
     }
 
-    /// An own-value equality and an ordering have index entries, each typed
-    /// field counted on its columns alone; a GIN read and a hop have none.
     #[test]
     fn only_an_own_value_equality_or_an_ordering_has_index_entries() {
         let entries = |q: &str| {
@@ -575,5 +636,57 @@ mod tests {
         };
         assert_eq!(census(&[(2, 40), (9, 100_000)]), [CensusCount::WithinBound]);
         assert_eq!(census(&[(2, 4_000), (9, 100_000)]), [CensusCount::Unbounded, CensusCount::Unbounded]);
+    }
+
+    #[test]
+    fn every_conjunct_an_index_path_is_found_for_builds_the_read_its_path_names() {
+        let names = names();
+        for q in [
+            "\"https://example.com/name\".\"https://example.com/source\"==\"sensor-43\"",
+            "\"https://example.com/name\"~=\"text-71.*\"",
+            "\"https://example.com/observedOn\">2024-01-15T12:00:00Z",
+            "\"https://example.com/observedOn\"<=2024-01-15",
+            "\"https://example.com/observedOn\">12:00:00Z",
+            "\"https://example.com/observedOn\"==2024-01-01..2024-02-01",
+            "\"https://example.com/count\"",
+            "\"https://example.com/hasTrip\"{\"https://example.com/name\"}==\"x\"",
+            "\"https://example.com/hasTrip\"{\"https://example.com/name\"}",
+            "\"https://example.com/count\"==1",
+            "\"https://example.com/name\"==\"x\"",
+            "\"https://example.com/count\">1",
+            "\"https://example.com/count\"==1..5",
+            "\"https://example.com/name\"==\"x\";\"https://example.com/count\">1;\"https://example.com/count\";\"https://example.com/name\"!=\"y\"",
+        ] {
+            let reading = reading_of(q);
+            let resolved = ResolvedFilter::of(&reading, &names).unwrap_or_else(|| panic!("resolved: {q}"));
+            let keyable = keyable_conjuncts(&resolved);
+            assert!(!keyable.is_empty(), "{q}");
+            for (term, path) in &keyable {
+                let built = path.candidates(term, &EntityRowRefs::unaliased(None)).unwrap_or_else(|| panic!("built: {q}"));
+                assert_eq!(built.read, path.read(), "{q}");
+            }
+            let read = keyed_candidates(&reading, &EntityRowRefs::unaliased(None), &names, |_| CandidateBound::AtMost(1000));
+            assert_eq!(read.len(), keyable.len(), "{q}");
+        }
+    }
+
+    #[test]
+    fn a_complement_a_text_ordering_a_further_hop_or_several_operands_has_no_index_path() {
+        let names = names();
+        for q in [
+            "\"https://example.com/name\"!=\"x\"",
+            "\"https://example.com/name\">\"x\"",
+            "\"https://example.com/hasTrip\"{\"https://example.com/hasTrip\"{\"https://example.com/name\"}}==\"x\"",
+            "\"https://example.com/count\"==1,2",
+        ] {
+            let reading = reading_of(q);
+            let resolved = ResolvedFilter::of(&reading, &names).unwrap_or_else(|| panic!("resolved: {q}"));
+            assert!(keyable_conjuncts(&resolved).is_empty(), "{q}");
+            assert!(
+                keyed_candidates(&reading, &EntityRowRefs::unaliased(None), &names, |_| CandidateBound::AtMost(1000)).is_empty(),
+                "{q}"
+            );
+            assert_eq!(keyed_conjuncts(&reading, &names), KeyedConjuncts::Unkeyed, "{q}");
+        }
     }
 }

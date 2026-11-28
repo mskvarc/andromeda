@@ -440,16 +440,16 @@ SELECT
               "qh"."value_string" = $4
               AND nullif("qh"."value_kind" = (2), FALSE)
             )
-            OR "qh"."value_uri" = $5
+            OR "qh"."value_uri" = $4
             OR (
               "qh"."attribute_kind" <> (6)
               AND (
                 (
                   (
-                    "qh"."value_object" @> jsonb_build_array($6::text)
+                    "qh"."value_object" @> jsonb_build_array($4::text)
                   )
                   OR (
-                    "qh"."value_object" @> jsonb_build_array(jsonb_build_object('@value', $7::text))
+                    "qh"."value_object" @> jsonb_build_array(jsonb_build_object('@value', $4::text))
                   )
                 )
                 AND EXISTS (
@@ -505,14 +505,9 @@ SELECT
                             )
                           )
                         ) THEN (
-                          COALESCE("dm"."value" -> ('@value'), "dm"."value") #>> ('{}'))::text END) = $8)))) AND "qh"."value_kind" <> (0) AND "qh"."observed_at" IS NOT NULL AND "qh"."observed_at" >= $9)) AS "leaf_0" FROM (SELECT "ru"."id", "ru"."evolution_type_name_keys" FROM (SELECT "re"."id", "re"."evolution_type_name_keys", FALSE AS "queued" FROM "entities" AS "re" WHERE "re"."evolution_created_at" IS NOT NULL UNION ALL (SELECT "first_stated"."id", array_agg("first_stated"."stated_key" ORDER BY ("first_stated"."list_rank", "first_stated"."key_position")) AS "entity_type_name_keys", TRUE AS "queued" FROM (SELECT DISTINCT ON ("stated_list"."id", "stated_key"."stated_key") "stated_list"."id", "stated_key"."stated_key", "stated_list"."list_rank", array_position("stated_list"."entity_type_name_keys", "stated_key"."stated_key") AS "key_position" FROM (SELECT "pv"."id" AS "id", "pv"."evolution_type_name_keys" AS "entity_type_name_keys", 0 AS "list_rank" FROM "entities" AS "pv" WHERE "pv"."evolution_created_at" IS NOT NULL AND EXISTS(SELECT 1 FROM "temporal_append_intents" AS "pt" WHERE "pt"."entity_id" = "pv"."id" AND cardinality("pt"."entity_type_name_keys") > 0) UNION ALL (SELECT "pt"."entity_id" AS "id", "pt"."entity_type_name_keys" AS "entity_type_name_keys", "pt"."intent_key" AS "list_rank" FROM "temporal_append_intents" AS "pt" WHERE cardinality("pt"."entity_type_name_keys") > 0)) AS "stated_list", UNNEST("stated_list"."entity_type_name_keys") AS "stated_key" ORDER BY "stated_list"."id" ASC, "stated_key"."stated_key" ASC, "stated_list"."list_rank" ASC) AS "first_stated" GROUP BY "first_stated"."id")) AS "ru" WHERE "ru"."queued" OR (NOT EXISTS(SELECT 1 FROM "temporal_append_intents" AS "pt" WHERE "pt"."entity_id" = "ru"."id" AND cardinality("pt"."entity_type_name_keys") > 0))) AS "e" WHERE "e"."id" = ANY($10)
+                          COALESCE("dm"."value" -> ('@value'), "dm"."value") #>> ('{}'))::text END) = $4)))) AND "qh"."value_kind" <> (0) AND "qh"."observed_at" IS NOT NULL AND "qh"."observed_at" >= $2)) AS "leaf_0" FROM (SELECT "ru"."id", "ru"."evolution_type_name_keys" FROM (SELECT "re"."id", "re"."evolution_type_name_keys", FALSE AS "queued" FROM "entities" AS "re" WHERE "re"."evolution_created_at" IS NOT NULL UNION ALL (SELECT "first_stated"."id", array_agg("first_stated"."stated_key" ORDER BY ("first_stated"."list_rank", "first_stated"."key_position")) AS "entity_type_name_keys", TRUE AS "queued" FROM (SELECT DISTINCT ON ("stated_list"."id", "stated_key"."stated_key") "stated_list"."id", "stated_key"."stated_key", "stated_list"."list_rank", array_position("stated_list"."entity_type_name_keys", "stated_key"."stated_key") AS "key_position" FROM (SELECT "pv"."id" AS "id", "pv"."evolution_type_name_keys" AS "entity_type_name_keys", 0 AS "list_rank" FROM "entities" AS "pv" WHERE "pv"."evolution_created_at" IS NOT NULL AND EXISTS(SELECT 1 FROM "temporal_append_intents" AS "pt" WHERE "pt"."entity_id" = "pv"."id" AND cardinality("pt"."entity_type_name_keys") > 0) UNION ALL (SELECT "pt"."entity_id" AS "id", "pt"."entity_type_name_keys" AS "entity_type_name_keys", "pt"."intent_key" AS "list_rank" FROM "temporal_append_intents" AS "pt" WHERE cardinality("pt"."entity_type_name_keys") > 0)) AS "stated_list", UNNEST("stated_list"."entity_type_name_keys") AS "stated_key" ORDER BY "stated_list"."id" ASC, "stated_key"."stated_key" ASC, "stated_list"."list_rank" ASC) AS "first_stated" GROUP BY "first_stated"."id")) AS "ru" WHERE "ru"."queued" OR (NOT EXISTS(SELECT 1 FROM "temporal_append_intents" AS "pt" WHERE "pt"."entity_id" = "ru"."id" AND cardinality("pt"."entity_type_name_keys") > 0))) AS "e" WHERE "e"."id" = ANY($5)
 1: Int 11
 2: ChronoDateTimeUtc '2019-01-01 00:00:00.000000 +00:00'
 3: Int 12
 4: String 'Lot'
-5: String 'Lot'
-6: String 'Lot'
-7: String 'Lot'
-8: String 'Lot'
-9: ChronoDateTimeUtc '2019-01-01 00:00:00.000000 +00:00'
-10: Array ARRAY ['urn:ngsi-ld:Vehicle:1','urn:ngsi-ld:Vehicle:2']
+5: Array ARRAY ['urn:ngsi-ld:Vehicle:1','urn:ngsi-ld:Vehicle:2']

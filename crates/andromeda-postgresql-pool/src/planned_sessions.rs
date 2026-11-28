@@ -95,9 +95,14 @@ impl PlannedSessions {
     /// An idle session, taken without waiting; `None` when every open one is
     /// in use or the sessions are closed.
     ///
-    /// The pool checked the session when it came back, so it is handed out
-    /// without the check an acquire runs, which would cost the statement the
-    /// exchange the session saves it.
+    /// The pool probed the session when it came back, so it is handed out
+    /// without the probe an acquire runs, which would cost the statement the
+    /// exchange the session saves it. A session lost while it sat idle
+    /// therefore fails its statement's first exchange, and the statement runs
+    /// again on a probed connection of the share's pool
+    /// ([`PlannedConnection::fetch`]).
+    ///
+    /// [`PlannedConnection::fetch`]: crate::planned_connection::PlannedConnection::fetch
     pub(crate) fn idle(&self) -> Option<PoolConnection<Postgres>> {
         self.pool.try_acquire()
     }

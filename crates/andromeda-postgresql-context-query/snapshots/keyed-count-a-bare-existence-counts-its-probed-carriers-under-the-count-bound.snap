@@ -75,7 +75,7 @@ SELECT
             FROM
               "current_attributes" AS "ca"
             WHERE
-              "ca"."attribute_name_key" = $3
+              "ca"."attribute_name_key" = $1
               AND (
                 "ca"."expires_at" IS NULL
                 OR "ca"."expires_at" > NOW()
@@ -87,4 +87,3 @@ SELECT
   )
 1: Int 12
 2: BigUnsigned 10000
-3: Int 12

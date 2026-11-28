@@ -55,7 +55,7 @@ WHERE
                       )
                     ) AS "ls"
                   WHERE
-                    ("ls"."value" ->> ('@value')) ~ $5
+                    ("ls"."value" ->> ('@value')) ~ $4
                 )
               )
           )
@@ -67,4 +67,3 @@ WHERE
 2: BigInt 0
 3: Int 40
 4: String '^x'
-5: String '^x'

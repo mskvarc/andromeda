@@ -19,6 +19,10 @@ pub enum SqlState {
     /// `3F000`, `invalid_schema_name`: the schema does not exist.
     #[strum(serialize = "3F000")]
     InvalidSchemaName,
+    /// `08006`, `connection_failure`: the connection to the server failed,
+    /// which a proxy reports when its own connection to the server dropped.
+    #[strum(serialize = "08006")]
+    ConnectionFailure,
     /// `22023`, `invalid_parameter_value`: a parameter the database refuses,
     /// which for an ICU collation identifier is the client's own value.
     #[strum(serialize = "22023")]
@@ -74,6 +78,10 @@ pub enum SqlState {
     /// down.
     #[strum(serialize = "57P03")]
     CannotConnectNow,
+    /// `57P05`, `idle_session_timeout`: the server ended a session idle for
+    /// longer than `idle_session_timeout`.
+    #[strum(serialize = "57P05")]
+    IdleSessionTimeout,
 }
 
 impl SqlState {
@@ -119,6 +127,7 @@ mod tests {
         for (code, state) in [
             ("3D000", SqlState::InvalidCatalogName),
             ("3F000", SqlState::InvalidSchemaName),
+            ("08006", SqlState::ConnectionFailure),
             ("22023", SqlState::InvalidParameterValue),
             ("2201B", SqlState::InvalidRegularExpression),
             ("23505", SqlState::UniqueViolation),
@@ -134,6 +143,7 @@ mod tests {
             ("57P01", SqlState::AdminShutdown),
             ("57P02", SqlState::CrashShutdown),
             ("57P03", SqlState::CannotConnectNow),
+            ("57P05", SqlState::IdleSessionTimeout),
         ] {
             assert_eq!(code.parse::<SqlState>().ok(), Some(state), "{code}");
             assert_eq!(<&'static str>::from(state), code);

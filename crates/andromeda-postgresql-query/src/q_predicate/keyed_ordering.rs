@@ -31,7 +31,7 @@ use sea_query::Condition;
 
 /// Whether a value index orders an operand the way the term compares it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum OperandOrder {
+pub(crate) enum OperandOrder {
     /// The typed column's index orders the operand's kind as the term does.
     Indexed,
     /// No index orders the operand's kind as the term does.
@@ -46,26 +46,33 @@ const fn operand_order(operand: &Operand) -> OperandOrder {
     }
 }
 
-/// `SELECT "entity_key"` over the rows of `attribute` whose own value passes
-/// `test`, asserted, and the index entries that bound them; `None` unless
-/// `test` is an ordering or a range with indexed operands and the attribute
-/// was recorded.
+/// The order a value index gives the operand bounding `test`: the operand of
+/// an ordering, or the lower bound of a range, whose bounds are of one kind,
+/// so it says how both are ordered. A test that is neither is ordered by no
+/// index.
 ///
-/// The bounds of a range are of one kind, so the lower one says how both
-/// are ordered. A range outside its bounds (`!=a..b`) is a complement, which
-/// never narrows: an Entity holds when its value lies outside, which an index
-/// of values inside cannot enumerate.
+/// A range outside its bounds (`!=a..b`) is a complement, which never
+/// narrows: an Entity holds when its value lies outside, which an index of
+/// values inside cannot enumerate. Its polarity is read beside its test.
+pub(crate) const fn index_order(test: &ScalarTest) -> OperandOrder {
+    match test {
+        ScalarTest::Ordered { operand, .. } => operand_order(operand),
+        ScalarTest::Within(interval) => operand_order(interval.min()),
+        ScalarTest::EqualsAny(_) | ScalarTest::Matches(_) | ScalarTest::Unsatisfiable => OperandOrder::Unindexed,
+    }
+}
+
+/// `SELECT "entity_key"` over the rows of `attribute` whose own value passes
+/// `test`, asserted, and the index entries that bound them, for a `test` a
+/// value index orders ([`index_order`]); `None` for a test that is neither an
+/// ordering nor a range.
 pub(crate) fn ordering_candidates(attribute: AttributeNameKey, test: &ScalarTest, rows: &EntityRowRefs) -> Option<BoundedCandidates> {
     let row = InstanceRow::Current;
-    let (operand, arms) = match test {
-        ScalarTest::Ordered { relation, operand } => (operand, ordering_arms(*relation, operand, row)),
-        ScalarTest::Within(interval) => (interval.min(), range_arms(interval, row)),
+    let arms = match test {
+        ScalarTest::Ordered { relation, operand } => ordering_arms(*relation, operand, row),
+        ScalarTest::Within(interval) => range_arms(interval, row),
         ScalarTest::EqualsAny(_) | ScalarTest::Matches(_) | ScalarTest::Unsatisfiable => return None,
     };
-    match operand_order(operand) {
-        OperandOrder::Indexed => {}
-        OperandOrder::Unindexed => return None,
-    }
     let OwnValueArms { typed, keys, language } = arms;
     let language_rows = |language| (Some(language_property_rows()), Condition::all().add(language));
     let language_entry = language.clone().map(language_rows).map(|(held, test)| entry(rows, attribute, held, test));

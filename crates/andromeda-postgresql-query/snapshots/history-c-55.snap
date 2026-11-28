@@ -195,23 +195,21 @@ WHERE
             WHERE
               (
                 ("ls"."value" ->> ('@value')) COLLATE "und-x-icu"
-              ) >= $4
+              ) >= $2
               AND (
                 ("ls"."value" ->> ('@value')) COLLATE "und-x-icu"
-              ) <= $5
+              ) <= $3
           ),
           FALSE
         )
       )
       AND "qh"."value_kind" <> (0)
       AND "qh"."observed_at" IS NOT NULL
-      AND "qh"."observed_at" >= $6
-      AND "qh"."observed_at" < $7
+      AND "qh"."observed_at" >= $4
+      AND "qh"."observed_at" < $5
   )
 1: Int 7
 2: String 'a'
 3: String 'm'
-4: String 'a'
-5: String 'm'
-6: ChronoDateTimeUtc '2024-01-01 00:00:00.000000 +00:00'
-7: ChronoDateTimeUtc '2025-01-01 00:00:00.000000 +00:00'
+4: ChronoDateTimeUtc '2024-01-01 00:00:00.000000 +00:00'
+5: ChronoDateTimeUtc '2025-01-01 00:00:00.000000 +00:00'

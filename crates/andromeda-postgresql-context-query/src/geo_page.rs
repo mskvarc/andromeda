@@ -48,7 +48,7 @@
 //! 4.5 ms where the walk takes 629 ms.
 
 use crate::{
-    entity::{GeoFilter, QFilter},
+    entity_conditions::{GeoFilter, QFilter},
     entity_page::ProjectedPage,
     entity_relations::EntityRelations,
     filter_reads::filter_read_before,

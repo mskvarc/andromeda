@@ -105,7 +105,7 @@ FROM
                 ) AS "found"
                 JOIN LATERAL (
                   SELECT
-                    time_bucket($4:: interval, "found"."instant", $5::timestamptz) AS "bucket_start"
+                    time_bucket($3:: interval, "found"."instant", $1::timestamptz) AS "bucket_start"
                 ) AS "found_period" ON TRUE
             )
             SELECT
@@ -212,7 +212,7 @@ FROM
                     ) AS "found" ON TRUE
                     JOIN LATERAL (
                       SELECT
-                        time_bucket($6:: interval, "found"."instant", $7::timestamptz) AS "bucket_start"
+                        time_bucket($3:: interval, "found"."instant", $1::timestamptz) AS "bucket_start"
                     ) AS "found_period" ON TRUE
                 )
               ) AS "cut"
@@ -329,7 +329,7 @@ FROM
         )
       ) AS "agg_sum",
       "bucket"."bucket_start" AS "bucket_start",
-      "bucket"."bucket_start" + ($8:: interval) AS "bucket_end",
+      "bucket"."bucket_start" + ($3:: interval) AS "bucket_end",
       ROW_NUMBER() OVER (
         ORDER BY
           "bucket"."bucket_start" ASC) AS "period_order"
@@ -388,9 +388,9 @@ FROM
       JOIN LATERAL (
         SELECT
           time_bucket(
-            $9:: interval,
+            $3:: interval,
             "ah"."observed_at",
-            $10::timestamptz
+            $1::timestamptz
           ) AS "bucket_start"
       ) AS "bucket" ON TRUE
     GROUP BY
@@ -399,10 +399,3 @@ FROM
 1: ChronoDateTimeUtc '2026-01-01 00:00:00.000000 +00:00'
 2: String 'urn:ngsi-ld:Vehicle:1'
 3: String 'P1D'
-4: String 'P1D'
-5: ChronoDateTimeUtc '2026-01-01 00:00:00.000000 +00:00'
-6: String 'P1D'
-7: ChronoDateTimeUtc '2026-01-01 00:00:00.000000 +00:00'
-8: String 'P1D'
-9: String 'P1D'
-10: ChronoDateTimeUtc '2026-01-01 00:00:00.000000 +00:00'

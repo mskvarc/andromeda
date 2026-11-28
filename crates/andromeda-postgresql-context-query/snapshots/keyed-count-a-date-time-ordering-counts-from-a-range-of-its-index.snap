@@ -70,12 +70,12 @@ SELECT
             FROM
               "current_attributes" AS "ca"
             WHERE
-              "ca"."attribute_name_key" = $4
+              "ca"."attribute_name_key" = $1
               AND (
                 "ca"."expires_at" IS NULL
                 OR "ca"."expires_at" > NOW()
               )
-              AND "ca"."value_date_time" > $5
+              AND "ca"."value_date_time" > $2
               AND "ca"."entity_key" = "entities"."entity_key"
           )
       )
@@ -84,5 +84,3 @@ SELECT
 1: Int 12
 2: ChronoDateTimeUtc '2024-01-15 12:00:00.000000 +00:00'
 3: BigUnsigned 10000
-4: Int 12
-5: ChronoDateTimeUtc '2024-01-15 12:00:00.000000 +00:00'

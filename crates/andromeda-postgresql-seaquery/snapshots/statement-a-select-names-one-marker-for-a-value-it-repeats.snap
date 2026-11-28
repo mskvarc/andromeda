@@ -1,0 +1,11 @@
+---
+source: crates/andromeda-postgresql-seaquery/src/statement.rs
+---
+SELECT
+  "id"
+FROM
+  "entities"
+WHERE
+  "id" = $1
+  OR "alias" = $1
+1: String 'urn:a'

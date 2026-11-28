@@ -38,7 +38,7 @@ WHERE
               FROM
                 "attribute_names" AS "an"
               WHERE
-                "an"."name" = $2
+                "an"."name" = $1
             )
           )
         )
@@ -53,4 +53,3 @@ WHERE
     AND "management_interval_start" IS NULL
   )
 1: String 'https://example.com/speed'
-2: String 'https://example.com/speed'

@@ -187,7 +187,7 @@ WHERE
                 "qh"."value_object" @> jsonb_build_array($2::text)
               )
               OR (
-                "qh"."value_object" @> jsonb_build_array(jsonb_build_object('@value', $3::text))
+                "qh"."value_object" @> jsonb_build_array(jsonb_build_object('@value', $2::text))
               )
             )
             AND EXISTS (
@@ -214,10 +214,8 @@ WHERE
                         COALESCE("dm"."value" -> ('@value'), "dm"."value")
                       ) = ('boolean')
                     ) THEN (
-                      COALESCE("dm"."value" -> ('@value'), "dm"."value") #>> ('{}'))::boolean WHEN (jsonb_typeof(COALESCE("dm"."value" -> ('@value'), "dm"."value")) = ('string') AND COALESCE("dmt"."name", "dm"."value" ->> ('@type')) = ('http://www.w3.org/2001/XMLSchema#boolean') AND pg_input_is_valid(COALESCE("dm"."value" -> ('@value'), "dm"."value") #>> ('{}'), 'boolean')) THEN (COALESCE("dm"."value" -> ('@value'), "dm"."value") #>> ('{}'))::boolean END) = ($4::boolean))))) AND "qh"."value_kind" <> (0) AND "qh"."observed_at" IS NOT NULL AND "qh"."observed_at" >= $5 AND "qh"."observed_at" < $6)
+                      COALESCE("dm"."value" -> ('@value'), "dm"."value") #>> ('{}'))::boolean WHEN (jsonb_typeof(COALESCE("dm"."value" -> ('@value'), "dm"."value")) = ('string') AND COALESCE("dmt"."name", "dm"."value" ->> ('@type')) = ('http://www.w3.org/2001/XMLSchema#boolean') AND pg_input_is_valid(COALESCE("dm"."value" -> ('@value'), "dm"."value") #>> ('{}'), 'boolean')) THEN (COALESCE("dm"."value" -> ('@value'), "dm"."value") #>> ('{}'))::boolean END) = ($2::boolean))))) AND "qh"."value_kind" <> (0) AND "qh"."observed_at" IS NOT NULL AND "qh"."observed_at" >= $3 AND "qh"."observed_at" < $4)
 1: Int 3
 2: String 'true'
-3: String 'true'
-4: String 'true'
-5: ChronoDateTimeUtc '2024-01-01 00:00:00.000000 +00:00'
-6: ChronoDateTimeUtc '2025-01-01 00:00:00.000000 +00:00'
+3: ChronoDateTimeUtc '2024-01-01 00:00:00.000000 +00:00'
+4: ChronoDateTimeUtc '2025-01-01 00:00:00.000000 +00:00'

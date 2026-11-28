@@ -105,14 +105,14 @@ FROM
                 ) AS "found"
                 JOIN LATERAL (
                   SELECT
-                    time_bucket($4:: interval, "found"."instant", $5::timestamptz) AS "bucket_start"
+                    time_bucket($3:: interval, "found"."instant", $1::timestamptz) AS "bucket_start"
                 ) AS "found_period" ON TRUE
               UNION ALL
               (
                 SELECT
                   "probes"."probe" + (1) AS "probe",
                   "found_period"."bucket_start" AS "period_start",
-                  "found_period"."bucket_start" + ($6:: interval) AS "period_end"
+                  "found_period"."bucket_start" + ($3:: interval) AS "period_end"
                 FROM
                   "probes"
                   JOIN LATERAL (
@@ -172,7 +172,7 @@ FROM
                                     "ah"."observed_at" IS NOT NULL
                                     AND (
                                       "ah"."observed_at" >= "probes"."period_end"
-                                      AND "ah"."observed_at" < "probes"."period_end" + ($7:: interval)
+                                      AND "ah"."observed_at" < "probes"."period_end" + ($3:: interval)
                                     )
                                   ORDER BY
                                     "ah"."observed_at" ASC
@@ -237,7 +237,7 @@ FROM
                                     ) AS "ah"
                                   WHERE
                                     "ah"."observed_at" IS NOT NULL
-                                    AND "ah"."observed_at" >= "probes"."period_end" + ($8:: interval)
+                                    AND "ah"."observed_at" >= "probes"."period_end" + ($3:: interval)
                                   ORDER BY
                                     "ah"."observed_at" ASC
                                   LIMIT
@@ -253,11 +253,7 @@ FROM
                   ) AS "found" ON TRUE
                   JOIN LATERAL (
                     SELECT
-                      time_bucket(
-                        $9:: interval,
-                        "found"."instant",
-                        $10::timestamptz
-                      ) AS "bucket_start"
+                      time_bucket($3:: interval, "found"."instant", $1::timestamptz) AS "bucket_start"
                   ) AS "found_period" ON TRUE
                 WHERE
                   "probes"."probe" <= (1000)
@@ -368,11 +364,7 @@ FROM
                     ) AS "found" ON TRUE
                     JOIN LATERAL (
                       SELECT
-                        time_bucket(
-                          $11:: interval,
-                          "found"."instant",
-                          $12::timestamptz
-                        ) AS "bucket_start"
+                        time_bucket($3:: interval, "found"."instant", $1::timestamptz) AS "bucket_start"
                     ) AS "found_period" ON TRUE
                 )
               ) AS "cut"
@@ -489,7 +481,7 @@ FROM
         )
       ) AS "agg_sum",
       "bucket"."bucket_start" AS "bucket_start",
-      "bucket"."bucket_start" + ($13:: interval) AS "bucket_end",
+      "bucket"."bucket_start" + ($3:: interval) AS "bucket_end",
       ROW_NUMBER() OVER (
         ORDER BY
           "bucket"."bucket_start" ASC) AS "period_order"
@@ -548,9 +540,9 @@ FROM
       JOIN LATERAL (
         SELECT
           time_bucket(
-            $14:: interval,
+            $3:: interval,
             "ah"."observed_at",
-            $15::timestamptz
+            $1::timestamptz
           ) AS "bucket_start"
       ) AS "bucket" ON TRUE
     GROUP BY
@@ -559,15 +551,3 @@ FROM
 1: ChronoDateTimeUtc '2026-01-01 00:00:00.000000 +00:00'
 2: String 'urn:ngsi-ld:Vehicle:1'
 3: String 'PT1H'
-4: String 'PT1H'
-5: ChronoDateTimeUtc '2026-01-01 00:00:00.000000 +00:00'
-6: String 'PT1H'
-7: String 'PT1H'
-8: String 'PT1H'
-9: String 'PT1H'
-10: ChronoDateTimeUtc '2026-01-01 00:00:00.000000 +00:00'
-11: String 'PT1H'
-12: ChronoDateTimeUtc '2026-01-01 00:00:00.000000 +00:00'
-13: String 'PT1H'
-14: String 'PT1H'
-15: ChronoDateTimeUtc '2026-01-01 00:00:00.000000 +00:00'

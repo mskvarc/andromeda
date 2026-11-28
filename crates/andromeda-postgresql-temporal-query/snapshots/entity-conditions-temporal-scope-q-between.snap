@@ -373,7 +373,7 @@ WITH
         AND (
           NOT EXISTS (
             SELECT
-              $4
+              $1
             FROM
               (
                 SELECT
@@ -631,7 +631,7 @@ WITH
               ) AS "sh_next"
             WHERE
               "sh_next"."observed_at" > "sh"."observed_at"
-              AND "sh_next"."observed_at" <= $5
+              AND "sh_next"."observed_at" <= $4
           )
         )
     )
@@ -799,8 +799,8 @@ WITH
           )
         ) AS "ah"
       WHERE
-        "ah"."observed_at" >= $6
-        AND "ah"."observed_at" < $7
+        "ah"."observed_at" >= $4
+        AND "ah"."observed_at" < $3
     )
   ORDER BY
     "e"."id" ASC
@@ -815,7 +815,7 @@ WITH
     JOIN "entities" ON "entities"."entity_key" = "scope_history"."entity_key"
   WHERE
     "scope_history"."value_kind" = (1)
-    AND ("scope_history"."scope_path" ~ ($8::lquery))
+    AND ("scope_history"."scope_path" ~ ($2::lquery))
   UNION ALL
   (
     SELECT
@@ -840,7 +840,7 @@ FROM
           COUNT(*)
         FROM
           "short_walk"
-      ) >= $9
+      ) >= $5
     ORDER BY
       "entity_id" ASC
     LIMIT
@@ -964,7 +964,7 @@ UNION ALL
       WHERE
         EXISTS (
           SELECT
-            $10
+            $1
           FROM
             (
               SELECT
@@ -1222,12 +1222,12 @@ UNION ALL
             ) AS "sh"
           WHERE
             "sh"."observed_at" IS NOT NULL
-            AND ("sh"."scope_path" ~ ($11::lquery))
-            AND "sh"."observed_at" < $12
+            AND ("sh"."scope_path" ~ ($2::lquery))
+            AND "sh"."observed_at" < $3
             AND (
               NOT EXISTS (
                 SELECT
-                  $13
+                  $1
                 FROM
                   (
                     SELECT
@@ -1485,7 +1485,7 @@ UNION ALL
                   ) AS "sh_next"
                 WHERE
                   "sh_next"."observed_at" > "sh"."observed_at"
-                  AND "sh_next"."observed_at" <= $14
+                  AND "sh_next"."observed_at" <= $4
               )
             )
         )
@@ -1494,13 +1494,13 @@ UNION ALL
             COUNT(*)
           FROM
             "short_walk"
-        ) < $15
+        ) < $5
         AND (
           SELECT
             COUNT(*)
           FROM
             "candidates"
-        ) <= $16
+        ) <= $6
         AND EXISTS (
           SELECT
             1
@@ -1665,8 +1665,8 @@ UNION ALL
               )
             ) AS "ah"
           WHERE
-            "ah"."observed_at" >= $17
-            AND "ah"."observed_at" < $18
+            "ah"."observed_at" >= $4
+            AND "ah"."observed_at" < $3
         )
       ORDER BY
         "e"."id" ASC
@@ -1778,7 +1778,7 @@ UNION ALL
       WHERE
         EXISTS (
           SELECT
-            $19
+            $1
           FROM
             (
               SELECT
@@ -2036,12 +2036,12 @@ UNION ALL
             ) AS "sh"
           WHERE
             "sh"."observed_at" IS NOT NULL
-            AND ("sh"."scope_path" ~ ($20::lquery))
-            AND "sh"."observed_at" < $21
+            AND ("sh"."scope_path" ~ ($2::lquery))
+            AND "sh"."observed_at" < $3
             AND (
               NOT EXISTS (
                 SELECT
-                  $22
+                  $1
                 FROM
                   (
                     SELECT
@@ -2299,7 +2299,7 @@ UNION ALL
                   ) AS "sh_next"
                 WHERE
                   "sh_next"."observed_at" > "sh"."observed_at"
-                  AND "sh_next"."observed_at" <= $23
+                  AND "sh_next"."observed_at" <= $4
               )
             )
         )
@@ -2308,13 +2308,13 @@ UNION ALL
             COUNT(*)
           FROM
             "short_walk"
-        ) < $24
+        ) < $5
         AND (
           SELECT
             COUNT(*)
           FROM
             "candidates"
-        ) > $25
+        ) > $6
         AND EXISTS (
           SELECT
             1
@@ -2479,8 +2479,8 @@ UNION ALL
               )
             ) AS "ah"
           WHERE
-            "ah"."observed_at" >= $26
-            AND "ah"."observed_at" < $27
+            "ah"."observed_at" >= $4
+            AND "ah"."observed_at" < $3
         )
       ORDER BY
         "e"."id" ASC
@@ -2491,27 +2491,6 @@ UNION ALL
 1: Int 1
 2: String 'A'
 3: ChronoDateTimeUtc '2024-06-01 00:00:00.000000 +00:00'
-4: Int 1
-5: ChronoDateTimeUtc '2024-01-01 00:00:00.000000 +00:00'
-6: ChronoDateTimeUtc '2024-01-01 00:00:00.000000 +00:00'
-7: ChronoDateTimeUtc '2024-06-01 00:00:00.000000 +00:00'
-8: String 'A'
-9: BigUnsigned 20
-10: Int 1
-11: String 'A'
-12: ChronoDateTimeUtc '2024-06-01 00:00:00.000000 +00:00'
-13: Int 1
-14: ChronoDateTimeUtc '2024-01-01 00:00:00.000000 +00:00'
-15: BigUnsigned 20
-16: BigUnsigned 10000
-17: ChronoDateTimeUtc '2024-01-01 00:00:00.000000 +00:00'
-18: ChronoDateTimeUtc '2024-06-01 00:00:00.000000 +00:00'
-19: Int 1
-20: String 'A'
-21: ChronoDateTimeUtc '2024-06-01 00:00:00.000000 +00:00'
-22: Int 1
-23: ChronoDateTimeUtc '2024-01-01 00:00:00.000000 +00:00'
-24: BigUnsigned 20
-25: BigUnsigned 10000
-26: ChronoDateTimeUtc '2024-01-01 00:00:00.000000 +00:00'
-27: ChronoDateTimeUtc '2024-06-01 00:00:00.000000 +00:00'
+4: ChronoDateTimeUtc '2024-01-01 00:00:00.000000 +00:00'
+5: BigUnsigned 20
+6: BigUnsigned 10000

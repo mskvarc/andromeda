@@ -6,6 +6,5 @@ SELECT
     "ca"."value_string" = $1
     AND nullif("ca"."value_kind" = (2), FALSE)
   )
-  OR "ca"."value_uri" = $2
+  OR "ca"."value_uri" = $1
 1: String 'm'
-2: String 'm'

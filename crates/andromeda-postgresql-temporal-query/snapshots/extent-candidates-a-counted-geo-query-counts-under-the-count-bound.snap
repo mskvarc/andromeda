@@ -72,7 +72,7 @@ FROM
                 COUNT(*)
               FROM
                 "candidates"
-            ) > $8
+            ) > $7
         )
       ) AS "k"
       JOIN LATERAL (
@@ -136,27 +136,27 @@ WHERE
           "rs"."entity_key" = "e"."entity_key"
       ) AS "qh"
     WHERE
-      "qh"."attribute_name_key" = $9
+      "qh"."attribute_name_key" = $1
       AND (
         (
           COALESCE(
             "qh"."value_geometry_reach",
             "qh"."value_geometry_valid",
             "qh"."value_geometry"
-          )::box2d && ST_MakeEnvelope($10, $11, $12, $13, $14)::box2d
+          )::box2d && ST_MakeEnvelope($2, $3, $4, $5, $6)::box2d
         )
         AND _ST_DWithin(
           COALESCE(
             "qh"."value_geometry_valid",
             "qh"."value_geometry"
           )::geography,
-          ST_MakeValid(ST_GeomFromEWKB($15))::geography,
-          $16
+          ST_MakeValid(ST_GeomFromEWKB($8))::geography,
+          $9
         )
       )
       AND "qh"."value_kind" <> (0)
       AND "qh"."observed_at" IS NOT NULL
-      AND "qh"."observed_at" < $17
+      AND "qh"."observed_at" < $10
   )
   AND EXISTS (
     SELECT
@@ -200,7 +200,7 @@ WHERE
           JOIN "temporal_attribute_streams" AS "rs" ON "rs"."stream_key" = "rh"."stream_key"
       ) AS "ah"
     WHERE
-      "ah"."observed_at" < $18
+      "ah"."observed_at" < $10
       AND "ah"."entity_key" = "e"."entity_key"
   )
 1: Int 2
@@ -210,14 +210,6 @@ WHERE
 5: Double 52.51808838954184
 6: Int 4326
 7: BigUnsigned 10000
-8: BigUnsigned 10000
-9: Int 2
-10: Double 4.4702749827517545
-11: Double 52.48191161045816
-12: Double 4.5297250172482455
-13: Double 52.51808838954184
-14: Int 4326
-15: Bytes '\x0101000020E610000000000000000012400000000000404A40'
-16: Double 2000
-17: ChronoDateTimeUtc '2030-01-01 00:00:00.000000 +00:00'
-18: ChronoDateTimeUtc '2030-01-01 00:00:00.000000 +00:00'
+8: Bytes '\x0101000020E610000000000000000012400000000000404A40'
+9: Double 2000
+10: ChronoDateTimeUtc '2030-01-01 00:00:00.000000 +00:00'

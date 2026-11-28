@@ -23,14 +23,14 @@ FROM
       FROM
         "current_attributes" AS "ca"
       WHERE
-        "ca"."attribute_name_key" = $3
+        "ca"."attribute_name_key" = $1
         AND (
           "ca"."expires_at" IS NULL
           OR "ca"."expires_at" > NOW()
         )
         AND "ca"."attribute_kind" <> (6)
         AND (
-          ("ca"."value_object" @> ($4::jsonb))
+          ("ca"."value_object" @> ($3::jsonb))
           OR (
             (
               CASE
@@ -42,11 +42,11 @@ FROM
               FROM
                 "entity_type_names"
               WHERE
-                "name" = $5
+                "name" = $4
             )
             AND (
-              ("ca"."value_object" @> ($6::jsonb))
-              OR ("ca"."value_object" @> ($7::jsonb))
+              ("ca"."value_object" @> ($5::jsonb))
+              OR ("ca"."value_object" @> ($6::jsonb))
             )
           )
         )
@@ -54,8 +54,7 @@ FROM
   ) AS "matches"
 1: Int 11
 2: ChronoDateTimeUtc '2024-01-15 12:00:00.000000 +00:00'
-3: Int 11
-4: String '[{"@value": "2024-01-15T12:00:00Z", "@type": "https://uri.etsi.org/ngsi-ld/DateTime"}]'
-5: String 'https://uri.etsi.org/ngsi-ld/DateTime'
-6: String '["2024-01-15T12:00:00Z"]'
-7: String '[{"@value": "2024-01-15T12:00:00Z"}]'
+3: String '[{"@value": "2024-01-15T12:00:00Z", "@type": "https://uri.etsi.org/ngsi-ld/DateTime"}]'
+4: String 'https://uri.etsi.org/ngsi-ld/DateTime'
+5: String '["2024-01-15T12:00:00Z"]'
+6: String '[{"@value": "2024-01-15T12:00:00Z"}]'

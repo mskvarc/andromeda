@@ -41,7 +41,7 @@
 
 use crate::{
     carried_names::attrs_carriers,
-    entity::{GeoFilter, QFilter, scope_paths_condition},
+    entity_conditions::{GeoFilter, QFilter, scope_paths_condition},
     gated_page::{IndexRead, PageSource},
     geo_page::geo_page_query,
     keyed_page::CANDIDATE_BOUND,

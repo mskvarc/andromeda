@@ -552,7 +552,7 @@ WITH
           )
         ) AS "ah"
       WHERE
-        "ah"."observed_at" < $5
+        "ah"."observed_at" < $3
     )
   ORDER BY
     "e"."id" ASC
@@ -567,7 +567,7 @@ WITH
     JOIN "entities" ON "entities"."entity_key" = "scope_history"."entity_key"
   WHERE
     "scope_history"."value_kind" = (1)
-    AND ("scope_history"."scope_path" ~ ($6::lquery))
+    AND ("scope_history"."scope_path" ~ ($2::lquery))
   UNION ALL
   (
     SELECT
@@ -575,7 +575,7 @@ WITH
     FROM
       "entities"
     WHERE
-      "entities"."id" = $7
+      "entities"."id" = $4
       AND "entities"."evolution_created_at" IS NOT NULL
   )
   UNION ALL
@@ -602,7 +602,7 @@ FROM
           COUNT(*)
         FROM
           "short_walk"
-      ) >= $8
+      ) >= $5
     ORDER BY
       "entity_id" ASC
     LIMIT
@@ -741,7 +741,7 @@ UNION ALL
         (
           EXISTS (
             SELECT
-              $9
+              $1
             FROM
               (
                 SELECT
@@ -999,23 +999,23 @@ UNION ALL
               ) AS "sh"
             WHERE
               "sh"."observed_at" IS NOT NULL
-              AND ("sh"."scope_path" ~ ($10::lquery))
-              AND "sh"."observed_at" < $11
+              AND ("sh"."scope_path" ~ ($2::lquery))
+              AND "sh"."observed_at" < $3
           )
-          OR "e"."id" = $12
+          OR "e"."id" = $4
         )
         AND (
           SELECT
             COUNT(*)
           FROM
             "short_walk"
-        ) < $13
+        ) < $5
         AND (
           SELECT
             COUNT(*)
           FROM
             "candidates"
-        ) <= $14
+        ) <= $6
         AND EXISTS (
           SELECT
             1
@@ -1180,7 +1180,7 @@ UNION ALL
               )
             ) AS "ah"
           WHERE
-            "ah"."observed_at" < $15
+            "ah"."observed_at" < $3
         )
       ORDER BY
         "e"."id" ASC
@@ -1307,7 +1307,7 @@ UNION ALL
         (
           EXISTS (
             SELECT
-              $16
+              $1
             FROM
               (
                 SELECT
@@ -1565,23 +1565,23 @@ UNION ALL
               ) AS "sh"
             WHERE
               "sh"."observed_at" IS NOT NULL
-              AND ("sh"."scope_path" ~ ($17::lquery))
-              AND "sh"."observed_at" < $18
+              AND ("sh"."scope_path" ~ ($2::lquery))
+              AND "sh"."observed_at" < $3
           )
-          OR "e"."id" = $19
+          OR "e"."id" = $4
         )
         AND (
           SELECT
             COUNT(*)
           FROM
             "short_walk"
-        ) < $20
+        ) < $5
         AND (
           SELECT
             COUNT(*)
           FROM
             "candidates"
-        ) > $21
+        ) > $6
         AND EXISTS (
           SELECT
             1
@@ -1746,7 +1746,7 @@ UNION ALL
               )
             ) AS "ah"
           WHERE
-            "ah"."observed_at" < $22
+            "ah"."observed_at" < $3
         )
       ORDER BY
         "e"."id" ASC
@@ -1758,21 +1758,5 @@ UNION ALL
 2: String 'city.moved1'
 3: ChronoDateTimeUtc '2030-01-01 00:00:00.000000 +00:00'
 4: String 'urn:ngsi-ld:Sensor:000009'
-5: ChronoDateTimeUtc '2030-01-01 00:00:00.000000 +00:00'
-6: String 'city.moved1'
-7: String 'urn:ngsi-ld:Sensor:000009'
-8: BigUnsigned 20
-9: Int 1
-10: String 'city.moved1'
-11: ChronoDateTimeUtc '2030-01-01 00:00:00.000000 +00:00'
-12: String 'urn:ngsi-ld:Sensor:000009'
-13: BigUnsigned 20
-14: BigUnsigned 10000
-15: ChronoDateTimeUtc '2030-01-01 00:00:00.000000 +00:00'
-16: Int 1
-17: String 'city.moved1'
-18: ChronoDateTimeUtc '2030-01-01 00:00:00.000000 +00:00'
-19: String 'urn:ngsi-ld:Sensor:000009'
-20: BigUnsigned 20
-21: BigUnsigned 10000
-22: ChronoDateTimeUtc '2030-01-01 00:00:00.000000 +00:00'
+5: BigUnsigned 20
+6: BigUnsigned 10000

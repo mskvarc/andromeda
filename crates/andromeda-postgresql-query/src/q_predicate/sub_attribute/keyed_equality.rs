@@ -19,7 +19,7 @@ use crate::{
     },
     sub_attribute_operand_keys::operand_keys,
 };
-use andromeda_ngsi_ld_query::filter::reading::{operand::Operand, terminal::Terminal};
+use andromeda_ngsi_ld_query::filter::reading::operand::Operand;
 use andromeda_postgresql_schema::current::CurrentAttributes;
 use andromeda_postgresql_seaquery::{operator::hash_key_array, pg_operator::PgBinaryOperator};
 use andromeda_postgresql_stored_values::sub_attribute_key::key::SubAttributeKey;
@@ -28,13 +28,9 @@ use std::slice;
 
 /// `SELECT "ca"."entity_key"` over the rows whose sub-attribute tree holds
 /// `operand` at the name path of `term`, the candidates of `term` asserting
-/// `==` with that one operand; `None` unless the key index answers it: the
-/// term tests a sub-attribute's own value, past no hop.
-pub(crate) fn equality_candidates(term: &ResolvedTerm<'_>, operand: &Operand, rows: &EntityRowRefs) -> Option<SelectStatement> {
-    let reading = term.term();
-    if !reading.hops().is_empty() || reading.sub_attributes().is_empty() || !matches!(reading.terminal(), Terminal::OwnValue) {
-        return None;
-    }
+/// `==` with that one operand, for a term the key index answers: one testing
+/// a sub-attribute's own value, past no hop.
+pub(crate) fn equality_candidates(term: &ResolvedTerm<'_>, operand: &Operand, rows: &EntityRowRefs) -> SelectStatement {
     let element = ElementPath::of_resolved(term, ProbedRow::Current(rows.standing()));
     let keys = operand_keys(element.path_hash(), operand)
         .into_iter()
@@ -49,7 +45,7 @@ pub(crate) fn equality_candidates(term: &ResolvedTerm<'_>, operand: &Operand, ro
         .and_where(standing(rows))
         .and_where(projection_column(CurrentAttributes::SubEqKeys).array_overlaps(hash_key_array(&keys)))
         .cond_where(element.condition(value));
-    Some(select.take())
+    select.take()
 }
 
 #[cfg(test)]

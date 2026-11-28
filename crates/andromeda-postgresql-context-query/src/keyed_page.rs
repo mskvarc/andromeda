@@ -68,7 +68,7 @@
 //! the walk visits every Entity in 633 ms.
 
 use crate::{
-    entity::{GeoFilter, QFilter},
+    entity_conditions::{GeoFilter, QFilter},
     entity_page::ProjectedPage,
     filter_reads::filter_read_before,
     gated_page::{GatedColumns, GatedReads, IndexRead, LeadingRead, PageSource, gated_page},
@@ -223,9 +223,10 @@ pub(crate) fn keyed_page(source: &PageSource<'_>, reads: KeyedReads<'_>, columns
                 short: SHORT_WALK,
                 continued: walk_on(columns),
             };
+            let (leading, trailing) = term_reads(source, terms, GeoFilter::Matched)?;
             let reads = GatedReads {
-                leading: leading_reads(source, &terms, GeoFilter::Matched)?,
-                trailing: filter_read_before(source, GeoFilter::Matched, term_reads(source, terms, GeoFilter::Matched)?, census)?,
+                leading,
+                trailing: filter_read_before(source, GeoFilter::Matched, trailing, census)?,
             };
             gated_page(source, walk, reads, columns)
         }
@@ -239,16 +240,12 @@ pub(crate) fn keyed_page(source: &PageSource<'_>, reads: KeyedReads<'_>, columns
                 short: SHORT_WALK,
                 continued: walk_on(columns),
             };
+            let (leading, trailing) = term_reads(source, terms, GeoFilter::Probed)?;
             let reads = GatedReads {
-                leading: leading_reads(source, &terms, GeoFilter::Probed)?,
+                leading,
                 trailing: [geo_read(source, matches)?]
                     .into_iter()
-                    .chain(filter_read_before(
-                        source,
-                        GeoFilter::Probed,
-                        term_reads(source, terms, GeoFilter::Probed)?,
-                        census,
-                    )?)
+                    .chain(filter_read_before(source, GeoFilter::Probed, trailing, census)?)
                     .collect(),
             };
             gated_page(source, walk, reads, columns)
@@ -281,39 +278,32 @@ fn walk_probe(source: &PageSource<'_>, q: &CompiledFilter, terms: &[KeyedCandida
     }
 }
 
-/// The reads the page tries before its walks, of the `terms` whose index
-/// entries a B-tree counts, so a count bounded by the short walk's length
-/// stops after as many entries. Each branch is filtered by every filter but
-/// its term, the geo-query as `geo` says.
-fn leading_reads(source: &PageSource<'_>, terms: &[KeyedCandidates<'_>], geo: GeoFilter) -> Result<Vec<LeadingRead>, RenderError> {
-    terms
-        .iter()
-        .filter_map(|keyed| {
-            keyed.entries.clone().map(|entries| {
-                Ok(LeadingRead {
-                    entries,
-                    // clone: the trailing read of the same term takes the candidates under its own bound
-                    candidates: keyed.select.clone(),
-                    narrowed: source.condition(QFilter::Except(keyed.term), geo)?,
-                })
-            })
-        })
-        .collect()
-}
-
-/// The read of each of `terms`, its branch filtered by every filter but the
-/// term, the geo-query as `geo` says.
-fn term_reads(source: &PageSource<'_>, terms: Vec<KeyedCandidates<'_>>, geo: GeoFilter) -> Result<Vec<IndexRead>, RenderError> {
-    terms
-        .into_iter()
-        .map(|keyed| {
-            Ok(IndexRead {
-                candidates: keyed.select,
-                bound: page_bound(keyed.read),
-                narrowed: source.condition(QFilter::Except(keyed.term), geo)?,
-            })
-        })
-        .collect()
+/// The reads of `terms`: the ones the page tries before its walks, of the
+/// terms whose index entries a B-tree counts, so a count bounded by the short
+/// walk's length stops after as many entries, and the one of each term the
+/// page tries after them. Each branch is filtered by every filter but its
+/// term, the geo-query as `geo` says, compiled once for both reads of a term.
+fn term_reads(source: &PageSource<'_>, terms: Vec<KeyedCandidates<'_>>, geo: GeoFilter) -> Result<(Vec<LeadingRead>, Vec<IndexRead>), RenderError> {
+    let mut leading = Vec::new();
+    let mut trailing = Vec::with_capacity(terms.len());
+    for keyed in terms {
+        let narrowed = source.condition(QFilter::Except(keyed.term), geo)?;
+        if let Some(entries) = keyed.entries {
+            leading.push(LeadingRead {
+                entries,
+                // clone: the trailing read of the same term takes the candidates under its own bound
+                candidates: keyed.select.clone(),
+                // clone: the trailing read of the term filters its candidates under this condition too
+                narrowed: narrowed.clone(),
+            });
+        }
+        trailing.push(IndexRead {
+            candidates: keyed.select,
+            bound: page_bound(keyed.read),
+            narrowed,
+        });
+    }
+    Ok((leading, trailing))
 }
 
 #[cfg(test)]

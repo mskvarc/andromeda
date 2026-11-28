@@ -72,7 +72,7 @@ FROM
                           )
                         ) AS "ls"
                       WHERE
-                        ("ls"."value" ->> ('@value')) ~ $5
+                        ("ls"."value" ->> ('@value')) ~ $4
                     )
                   )
               )
@@ -109,4 +109,3 @@ ORDER BY
 2: BigInt 0
 3: Int 13
 4: String '^sensor-4[0-9]$'
-5: String '^sensor-4[0-9]$'

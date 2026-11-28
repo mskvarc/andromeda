@@ -28,14 +28,14 @@ WITH
         FROM
           "current_attributes" AS "ca"
         WHERE
-          "ca"."attribute_name_key" = $3
+          "ca"."attribute_name_key" = $1
           AND (
             "ca"."expires_at" IS NULL
             OR "ca"."expires_at" > NOW()
           )
           AND (
             (
-              (("ca"."value_long_text") COLLATE "default") ~ $4
+              (("ca"."value_long_text") COLLATE "default") ~ $2
             )
             AND nullif("ca"."value_kind" = (2), FALSE)
           )
@@ -47,7 +47,7 @@ WITH
         FROM
           "current_attributes" AS "ca"
         WHERE
-          "ca"."attribute_name_key" = $5
+          "ca"."attribute_name_key" = $1
           AND (
             "ca"."expires_at" IS NULL
             OR "ca"."expires_at" > NOW()
@@ -68,7 +68,7 @@ WITH
                 )
               ) AS "ls"
             WHERE
-              ("ls"."value" ->> ('@value')) ~ $6
+              ("ls"."value" ->> ('@value')) ~ $2
           )
       )
     ) AS "matches"
@@ -84,7 +84,7 @@ SELECT
             COUNT(*)
           FROM
             "candidates"
-        ) <= $7
+        ) <= $3
       ) THEN (
         SELECT
           COUNT(*)
@@ -123,19 +123,19 @@ SELECT
             FROM
               "current_attributes" AS "ca"
             WHERE
-              "ca"."attribute_name_key" = $8
+              "ca"."attribute_name_key" = $1
               AND (
                 "ca"."expires_at" IS NULL
                 OR "ca"."expires_at" > NOW()
               )
               AND (
                 (
-                  ((("ca"."value_string") COLLATE "default") ~ $9)
+                  ((("ca"."value_string") COLLATE "default") ~ $2)
                   AND nullif("ca"."value_kind" = (2), FALSE)
                 )
                 OR (
                   (
-                    (("ca"."value_long_text") COLLATE "default") ~ $10
+                    (("ca"."value_long_text") COLLATE "default") ~ $2
                   )
                   AND nullif("ca"."value_kind" = (2), FALSE)
                 )
@@ -151,7 +151,7 @@ SELECT
                       )
                     ) AS "ls"
                   WHERE
-                    ("ls"."value" ->> ('@value')) ~ $11
+                    ("ls"."value" ->> ('@value')) ~ $2
                 )
               )
               AND "ca"."entity_key" = "entities"."entity_key"
@@ -161,12 +161,4 @@ SELECT
   )
 1: Int 12
 2: String 'text-71.*'
-3: Int 12
-4: String 'text-71.*'
-5: Int 12
-6: String 'text-71.*'
-7: BigUnsigned 10000
-8: Int 12
-9: String 'text-71.*'
-10: String 'text-71.*'
-11: String 'text-71.*'
+3: BigUnsigned 10000

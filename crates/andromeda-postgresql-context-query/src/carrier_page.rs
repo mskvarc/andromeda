@@ -23,7 +23,7 @@
 
 use crate::{
     carried_names::attrs_carriers,
-    entity::{EntityConditions, GeoFilter, QFilter, build_entity_conditions},
+    entity_conditions::{EntityConditions, GeoFilter, QFilter, build_entity_conditions},
     entity_page::{ProjectedPage, StepColumn},
     entity_relations::{Demand, EntityRelations, RowSource},
     filter_reads::search_keys,

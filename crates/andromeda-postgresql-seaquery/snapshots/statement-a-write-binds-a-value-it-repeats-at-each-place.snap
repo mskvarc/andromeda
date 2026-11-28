@@ -1,0 +1,11 @@
+---
+source: crates/andromeda-postgresql-seaquery/src/statement.rs
+---
+UPDATE
+  "entities"
+SET
+  "alias" = $1
+WHERE
+  "id" = $2
+1: String 'urn:a'
+2: String 'urn:a'

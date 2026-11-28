@@ -51,7 +51,7 @@
 //! index ([`filter_reads`](crate::filter_reads)).
 
 use crate::{
-    entity::{EntityConditions, all_of},
+    entity_conditions::{EntityConditions, all_of},
     entity_page::{PageTotal, ProjectedPage},
     entity_relations::EntityRelations,
     gated_page::PageSource,
@@ -208,15 +208,18 @@ fn short_length(walk: &PageWalk<'_>, need: u64) -> u32 {
 /// whole before its first probe.
 pub(crate) fn full_walk(walk: PageWalk<'_>, window: &PageWindow, fell_short: &[SimpleExpr]) -> Result<SelectStatement, RenderError> {
     let PageWalk { source, walked, probe, .. } = walk;
-    let walk_stream = |relations: &EntityRelations| -> Result<ProjectedPage, RenderError> {
+    let walk_stream = |relations: &EntityRelations, walked: EntityConditions, probe: Condition| -> Result<ProjectedPage, RenderError> {
         let stream = PageSource { relations, ..source };
-        // clone: every stream is walked under the same filters, probe and gates
-        let (matches, _) = walked_in_order(&stream, walked.clone(), probe.clone(), fell_short.to_vec(), window, WalkSpan::Every)?;
+        let (matches, _) = walked_in_order(&stream, walked, probe, fell_short.to_vec(), window, WalkSpan::Every)?;
         Ok(matches)
     };
     let (first, rest) = source.relations.clone().streams();
-    let rest = rest.iter().map(walk_stream).collect::<Result<Vec<ProjectedPage>, RenderError>>()?;
-    Ok(merged(walk_stream(&first)?, rest, window, 0).select)
+    let rest = rest
+        .iter()
+        // clone: every stream is walked under the same filters and probe, which the first stream takes last
+        .map(|relations| walk_stream(relations, walked.clone(), probe.clone()))
+        .collect::<Result<Vec<ProjectedPage>, RenderError>>()?;
+    Ok(merged(walk_stream(&first, walked, probe)?, rest, window, 0).select)
 }
 
 /// Which Entities of the selection a walk visits, in page order from where

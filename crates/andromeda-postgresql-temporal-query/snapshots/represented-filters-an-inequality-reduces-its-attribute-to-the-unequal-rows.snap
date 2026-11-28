@@ -4,9 +4,9 @@ source: crates/andromeda-postgresql-temporal-query/src/represented_filters.rs
 SELECT
   $1
 WHERE
-  "ah"."attribute_name_key" <> $2
+  "ah"."attribute_name_key" <> $1
   OR (
-    "ah"."attribute_name_key" = $3
+    "ah"."attribute_name_key" = $1
     AND EXISTS (
       SELECT
         1
@@ -49,7 +49,7 @@ WHERE
             JOIN "temporal_attribute_streams" AS "rs" ON "rs"."stream_key" = "rh"."stream_key"
             JOIN "entities" AS "re" ON "re"."entity_key" = "rs"."entity_key"
           WHERE
-            "re"."id" = $4
+            "re"."id" = $2
             AND (
               "rh"."verbatim_instance_id" IS NULL
               OR (
@@ -167,11 +167,11 @@ WHERE
                   )
                 )
               )
-              AND "pe"."entity_id" = $5
+              AND "pe"."entity_id" = $2
           )
         ) AS "qh"
       WHERE
-        "qh"."attribute_name_key" = $6
+        "qh"."attribute_name_key" = $1
         AND "qh"."dataset_key" = "ah"."dataset_key"
         AND "qh"."observed_at" = "ah"."observed_at"
         AND "qh"."recorded_at" = "ah"."recorded_at"
@@ -179,22 +179,22 @@ WHERE
         AND "qh"."write_ordinal" = "ah"."write_ordinal"
         AND (
           NOT COALESCE(
-            "qh"."value_number" = $7
+            "qh"."value_number" = $3
             OR (
               "qh"."attribute_kind" <> (6)
               AND (
                 (
                   (
-                    "qh"."value_object" @> jsonb_build_array($8::numeric)
+                    "qh"."value_object" @> jsonb_build_array($3::numeric)
                   )
                   OR (
-                    "qh"."value_object" @> jsonb_build_array(jsonb_build_object('@value', $9::numeric))
+                    "qh"."value_object" @> jsonb_build_array(jsonb_build_object('@value', $3::numeric))
                   )
                   OR (
-                    "qh"."value_object" @> jsonb_build_array($10::text)
+                    "qh"."value_object" @> jsonb_build_array($4::text)
                   )
                   OR (
-                    "qh"."value_object" @> jsonb_build_array(jsonb_build_object('@value', $11::text))
+                    "qh"."value_object" @> jsonb_build_array(jsonb_build_object('@value', $4::text))
                   )
                 )
                 AND EXISTS (
@@ -221,17 +221,9 @@ WHERE
                             COALESCE("dm"."value" -> ('@value'), "dm"."value")
                           ) = ('number')
                         ) THEN (
-                          COALESCE("dm"."value" -> ('@value'), "dm"."value") #>> ('{}'))::numeric WHEN (jsonb_typeof(COALESCE("dm"."value" -> ('@value'), "dm"."value")) = ('string') AND COALESCE("dmt"."name", "dm"."value" ->> ('@type')) IN ('http://www.w3.org/2001/XMLSchema#decimal', 'http://www.w3.org/2001/XMLSchema#integer', 'http://www.w3.org/2001/XMLSchema#long', 'http://www.w3.org/2001/XMLSchema#int', 'http://www.w3.org/2001/XMLSchema#short', 'http://www.w3.org/2001/XMLSchema#byte', 'http://www.w3.org/2001/XMLSchema#nonNegativeInteger', 'http://www.w3.org/2001/XMLSchema#positiveInteger', 'http://www.w3.org/2001/XMLSchema#nonPositiveInteger', 'http://www.w3.org/2001/XMLSchema#negativeInteger', 'http://www.w3.org/2001/XMLSchema#unsignedLong', 'http://www.w3.org/2001/XMLSchema#unsignedInt', 'http://www.w3.org/2001/XMLSchema#unsignedShort', 'http://www.w3.org/2001/XMLSchema#unsignedByte', 'http://www.w3.org/2001/XMLSchema#float', 'http://www.w3.org/2001/XMLSchema#double') AND (COALESCE("dm"."value" -> ('@value'), "dm"."value") #>> ('{}')) <> ('NaN') AND pg_input_is_valid(COALESCE("dm"."value" -> ('@value'), "dm"."value") #>> ('{}'), 'numeric')) THEN (COALESCE("dm"."value" -> ('@value'), "dm"."value") #>> ('{}'))::numeric END) = $12))), FALSE)) AND "qh"."value_kind" <> (0) AND "qh"."observed_at" IS NOT NULL AND "qh"."observed_at" >= $13))
+                          COALESCE("dm"."value" -> ('@value'), "dm"."value") #>> ('{}'))::numeric WHEN (jsonb_typeof(COALESCE("dm"."value" -> ('@value'), "dm"."value")) = ('string') AND COALESCE("dmt"."name", "dm"."value" ->> ('@type')) IN ('http://www.w3.org/2001/XMLSchema#decimal', 'http://www.w3.org/2001/XMLSchema#integer', 'http://www.w3.org/2001/XMLSchema#long', 'http://www.w3.org/2001/XMLSchema#int', 'http://www.w3.org/2001/XMLSchema#short', 'http://www.w3.org/2001/XMLSchema#byte', 'http://www.w3.org/2001/XMLSchema#nonNegativeInteger', 'http://www.w3.org/2001/XMLSchema#positiveInteger', 'http://www.w3.org/2001/XMLSchema#nonPositiveInteger', 'http://www.w3.org/2001/XMLSchema#negativeInteger', 'http://www.w3.org/2001/XMLSchema#unsignedLong', 'http://www.w3.org/2001/XMLSchema#unsignedInt', 'http://www.w3.org/2001/XMLSchema#unsignedShort', 'http://www.w3.org/2001/XMLSchema#unsignedByte', 'http://www.w3.org/2001/XMLSchema#float', 'http://www.w3.org/2001/XMLSchema#double') AND (COALESCE("dm"."value" -> ('@value'), "dm"."value") #>> ('{}')) <> ('NaN') AND pg_input_is_valid(COALESCE("dm"."value" -> ('@value'), "dm"."value") #>> ('{}'), 'numeric')) THEN (COALESCE("dm"."value" -> ('@value'), "dm"."value") #>> ('{}'))::numeric END) = $3))), FALSE)) AND "qh"."value_kind" <> (0) AND "qh"."observed_at" IS NOT NULL AND "qh"."observed_at" >= $5))
 1: Int 1
-2: Int 1
-3: Int 1
-4: String 'urn:ngsi-ld:Vehicle:1'
-5: String 'urn:ngsi-ld:Vehicle:1'
-6: Int 1
-7: BigDecimal 50
-8: BigDecimal 50
-9: BigDecimal 50
-10: String '50'
-11: String '50'
-12: BigDecimal 50
-13: ChronoDateTimeUtc '2020-08-01 12:00:00.000000 +00:00'
+2: String 'urn:ngsi-ld:Vehicle:1'
+3: BigDecimal 50
+4: String '50'
+5: ChronoDateTimeUtc '2020-08-01 12:00:00.000000 +00:00'

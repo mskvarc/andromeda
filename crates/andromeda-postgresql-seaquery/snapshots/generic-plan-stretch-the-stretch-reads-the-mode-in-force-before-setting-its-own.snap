@@ -1,0 +1,12 @@
+---
+source: crates/andromeda-postgresql-seaquery/src/generic_plan_stretch.rs
+---
+SELECT
+  "prior"."mode",
+  set_config($1, $2, TRUE)
+FROM
+  (
+    SELECT
+      current_setting($1) AS "mode" OFFSET 0) AS "prior"
+1: String 'plan_cache_mode'
+2: String 'force_generic_plan'

@@ -22,7 +22,7 @@ FROM
       FROM
         "current_attributes" AS "ca"
       WHERE
-        "ca"."attribute_name_key" = $2
+        "ca"."attribute_name_key" = $1
         AND (
           "ca"."expires_at" IS NULL
           OR "ca"."expires_at" > NOW()
@@ -35,7 +35,7 @@ FROM
       FROM
         "current_attributes" AS "ca"
       WHERE
-        "ca"."attribute_name_key" = $3
+        "ca"."attribute_name_key" = $1
         AND (
           "ca"."expires_at" IS NULL
           OR "ca"."expires_at" > NOW()
@@ -43,5 +43,3 @@ FROM
     )
   ) AS "matches"
 1: Int 4
-2: Int 4
-3: Int 4

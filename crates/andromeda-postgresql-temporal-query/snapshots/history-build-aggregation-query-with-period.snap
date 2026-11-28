@@ -682,7 +682,7 @@ FROM
           JOIN LATERAL (
             SELECT
               time_bucket(
-                $3:: interval,
+                $2:: interval,
                 "ah"."observed_at",
                 (
                   SELECT
@@ -704,4 +704,3 @@ ORDER BY
   "entity_rows"."period_order" ASC
 1: String 'urn:ngsi-ld:Vehicle:1'
 2: String 'PT1H'
-3: String 'PT1H'

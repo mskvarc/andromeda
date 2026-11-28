@@ -17,17 +17,16 @@ WHERE
       AND (
         (
           "ca"."attribute_name_key" = $2
-          AND "a" = $3
+          AND "a" = $1
         )
         OR (
-          "ca"."attribute_name_key" = $4
-          AND "b" = $5
+          "ca"."attribute_name_key" = $3
+          AND "b" = $4
         )
       )
       AND "ca"."entity_key" = "entities"."entity_key"
   )
 1: Int 1
 2: Int 3
-3: Int 1
-4: Int 4
-5: Int 2
+3: Int 4
+4: Int 2

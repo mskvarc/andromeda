@@ -65,7 +65,7 @@ FROM
       FROM
         "entities"
       WHERE
-        ((("entities"."id") COLLATE "default") ~ $2)
+        ((("entities"."id") COLLATE "default") ~ $1)
         AND (
           "entities"."created_at" IS NOT NULL
           AND (
@@ -82,8 +82,8 @@ FROM
       (
         SELECT
           *,
-          $3 AS "total_count",
-          $4 AS "gated_step"
+          $2 AS "total_count",
+          $3 AS "gated_step"
         FROM
           "short_walk"
         WHERE
@@ -92,7 +92,7 @@ FROM
               COUNT(*)
             FROM
               "short_walk"
-          ) >= $5
+          ) >= $4
         ORDER BY
           "sort_0" ASC
         LIMIT
@@ -108,7 +108,7 @@ FROM
             "selected"."entity_key",
             "selected"."id" AS "sort_0",
             COUNT(*) OVER () AS "total_count",
-            $6 AS "gated_step"
+            $5 AS "gated_step"
           FROM
             (
               SELECT
@@ -142,13 +142,13 @@ FROM
                 COUNT(*)
               FROM
                 "short_walk"
-            ) < $7
+            ) < $4
             AND (
               SELECT
                 COUNT(*)
               FROM
                 "candidates"
-            ) <= $8
+            ) <= $6
           ORDER BY
             "sort_0" ASC
           LIMIT
@@ -159,8 +159,8 @@ FROM
     (
       SELECT
         *,
-        $9 AS "total_count",
-        $10 AS "gated_step"
+        $2 AS "total_count",
+        $7 AS "gated_step"
       FROM
         (
           SELECT
@@ -197,7 +197,7 @@ FROM
               SELECT
                 1
               WHERE
-                "walked"."sort_0" ~ $11 OFFSET 0
+                "walked"."sort_0" ~ $1 OFFSET 0
             ) AS "kept" ON TRUE
           WHERE
             (
@@ -205,13 +205,13 @@ FROM
                 COUNT(*)
               FROM
                 "short_walk"
-            ) < $12
+            ) < $4
             AND (
               SELECT
                 COUNT(*)
               FROM
                 "candidates"
-            ) > $13
+            ) > $6
           ORDER BY
             "walked"."sort_0" ASC
           LIMIT
@@ -240,15 +240,9 @@ FROM
 ORDER BY
   "page"."sort_0" ASC
 1: String '.*_1196287$'
-2: String '.*_1196287$'
-3: BigInt NULL
-4: SmallInt 1
-5: BigUnsigned 100
-6: SmallInt 2
-7: BigUnsigned 100
-8: BigUnsigned 1000
-9: BigInt NULL
-10: SmallInt 3
-11: String '.*_1196287$'
-12: BigUnsigned 100
-13: BigUnsigned 1000
+2: BigInt NULL
+3: SmallInt 1
+4: BigUnsigned 100
+5: SmallInt 2
+6: BigUnsigned 1000
+7: SmallInt 3

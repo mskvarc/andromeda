@@ -9,7 +9,7 @@ WHERE
   )
   OR (
     (
-      (("ca"."value_long_text") COLLATE "default") ~ $2
+      (("ca"."value_long_text") COLLATE "default") ~ $1
     )
     AND nullif("ca"."value_kind" = (2), FALSE)
   )
@@ -25,8 +25,6 @@ WHERE
         )
       ) AS "ls"
     WHERE
-      ("ls"."value" ->> ('@value')) ~ $3
+      ("ls"."value" ->> ('@value')) ~ $1
   )
 1: String 'urn:Person:.*'
-2: String 'urn:Person:.*'
-3: String 'urn:Person:.*'

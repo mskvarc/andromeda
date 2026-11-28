@@ -188,16 +188,15 @@ WHERE
               )
             ) AS "ls"
           WHERE
-            ("ls"."value" ->> ('@value')) ~ $3
+            ("ls"."value" ->> ('@value')) ~ $2
         )
       )
       AND "qh"."value_kind" <> (0)
       AND "qh"."observed_at" IS NOT NULL
-      AND "qh"."observed_at" >= $4
-      AND "qh"."observed_at" < $5
+      AND "qh"."observed_at" >= $3
+      AND "qh"."observed_at" < $4
   )
 1: Int 2
 2: String '^ab(?:[cx])$'
-3: String '^ab(?:[cx])$'
-4: ChronoDateTimeUtc '2024-01-01 00:00:00.000000 +00:00'
-5: ChronoDateTimeUtc '2025-01-01 00:00:00.000000 +00:00'
+3: ChronoDateTimeUtc '2024-01-01 00:00:00.000000 +00:00'
+4: ChronoDateTimeUtc '2025-01-01 00:00:00.000000 +00:00'

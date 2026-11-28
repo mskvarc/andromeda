@@ -111,6 +111,7 @@ fn mode_statement(mode: PlanCacheMode) -> SelectStatement {
 #[cfg(test)]
 mod tests {
     use crate::{
+        assert_statement_snapshot,
         generic_plan_stretch::{PlanCacheMode, begin_statement, mode_statement},
         statement::rendering::Rendered,
     };
@@ -119,18 +120,9 @@ mod tests {
 
     #[test]
     fn the_stretch_reads_the_mode_in_force_before_setting_its_own() {
-        let (sql, values) = begin_statement().rendered();
-        assert_eq!(
-            sql,
-            r#"SELECT "prior"."mode", set_config($1, $2, TRUE) FROM (SELECT current_setting($3) AS "mode" OFFSET 0) AS "prior""#
-        );
-        assert_eq!(
-            values.0,
-            vec![
-                Value::from("plan_cache_mode"),
-                Value::from("force_generic_plan"),
-                Value::from("plan_cache_mode")
-            ]
+        assert_statement_snapshot!(
+            "generic-plan-stretch-the-stretch-reads-the-mode-in-force-before-setting-its-own",
+            begin_statement()
         );
     }
 
