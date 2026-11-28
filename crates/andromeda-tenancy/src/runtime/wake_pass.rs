@@ -6,7 +6,9 @@
 //! delays a tenant whose work has fallen due, and the two together never load
 //! more than `max_wakes_per_pass` tenants. A catch-up load is not due work: it
 //! takes only a free cache slot and never unloads another tenant to make room,
-//! so it cannot push out a tenant a request is using.
+//! so it cannot push out a tenant a request is using. A pass that finds no free
+//! slot does not read the tenants behind, and a read that found none rests the
+//! next for a while.
 //!
 //! The budget is also capped by the room the cache has for woken tenants: a
 //! tenant claimed past that room would be probed and then deferred, so it is
@@ -30,6 +32,7 @@ use crate::{
     registered_tenant::RegisteredTenant,
     runtime::{
         TenantRuntimeManager,
+        catch_up_rest::CatchUpFinding,
         wake_room::{RoomOpening, WakeRoom},
     },
     state_factory::TenantStateFactory,
@@ -41,7 +44,10 @@ use crate::{
 };
 use andromeda_ngsi_ld_lexicon::tenant::TenantName;
 use andromeda_telemetry::tenancy::record_wake;
-use std::{num::NonZeroUsize, time::SystemTime};
+use std::{
+    num::NonZeroUsize,
+    time::{Instant, SystemTime},
+};
 use thiserror::Error;
 
 /// Why a wake pass stopped before it was done.
@@ -145,13 +151,7 @@ impl<D: TenantDatabase, F: TenantStateFactory> TenantRuntimeManager<D, F> {
         let budget_use = if due.len() == budget { BudgetUse::Spent } else { BudgetUse::LeftOver };
         let overdue = self.overdue_after_pass(now, budget_use).await?;
         self.overdue_report.publish(now, overdue);
-        let remaining = budget.saturating_sub(due.len());
-        let caught_up = if remaining == 0 {
-            0
-        } else {
-            let quiet_until = lease_until.max(self.waker.retry_wake(now));
-            self.catch_up(catch_up.lagging_tenants(quiet_until).await?, remaining).await
-        };
+        let caught_up = self.catch_up_pass(catch_up, now, lease_until, budget.saturating_sub(due.len())).await?;
         let next = match budget_use {
             BudgetUse::Spent => NextWakePass::Immediately,
             BudgetUse::LeftOver => match self.alarm.sleep_until(self.schedule.earliest_wake().await?) {
@@ -232,6 +232,33 @@ impl<D: TenantDatabase, F: TenantStateFactory> TenantRuntimeManager<D, F> {
             BudgetUse::LeftOver => None,
         };
         Ok(self.backlog.pending_at(now).into_iter().chain(unclaimed).reduce(OverdueWakes::and))
+    }
+
+    /// Spend `budget`, what the scheduled wakes of a pass at `now` left, on the
+    /// tenants behind the server's extension versions whose wake falls after
+    /// both `lease_until` and one retry interval from `now`, returning how many
+    /// loads were attempted.
+    ///
+    /// A catch-up load takes only a free slot, so with none the tenants are
+    /// not read; nor are they while a read that found none behind rests the
+    /// next.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CatchUpError`] when the read fails.
+    async fn catch_up_pass(&self, catch_up: &dyn CatchUpCandidates, now: SystemTime, lease_until: SystemTime, budget: usize) -> Result<usize, CatchUpError> {
+        let read_at = Instant::now();
+        if budget == 0 || self.runtimes.len() >= self.config.residency.max_resident.get() || self.catch_up_rest.rests_at(read_at) {
+            return Ok(0);
+        }
+        let candidates = catch_up.lagging_tenants(lease_until.max(self.waker.retry_wake(now))).await?;
+        let finding = if candidates.is_empty() {
+            CatchUpFinding::NoneBehind
+        } else {
+            CatchUpFinding::Behind
+        };
+        self.catch_up_rest.read(read_at, finding);
+        Ok(self.catch_up(candidates, budget).await)
     }
 
     /// Load `candidates` in order until `budget` loads were attempted or the
