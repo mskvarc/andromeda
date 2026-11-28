@@ -3,13 +3,16 @@
 //!
 //! One statement reads every active named tenant with no wake due by the
 //! pass's lease beside its record, the version the server ships of each
-//! extension and the transactions its database committed. `pg_available_extensions` reports the
-//! control files installed on the server, which every database of the server
-//! shares, so the platform database sees the version each tenant would be
-//! updated to without connecting to it. The statement keeps only the tenants
-//! with some extension whose recorded spelling differs from the shipped one,
-//! which after a catch-up is none of them; which of those are owed a load, and
-//! in what order, is decided on the parsed versions.
+//! extension and the transactions its database committed.
+//! `pg_available_extensions` reports the control files installed on the
+//! server, which every database of the server shares, so the platform database
+//! sees the version each tenant would be updated to without connecting to it;
+//! the statement reads them once, for every extension and tenant. It keeps
+//! only the tenants with some extension whose recorded spelling differs from
+//! the shipped one, which after a catch-up is none of them, and reads the
+//! committed transactions of those alone, so a pass with nothing behind reads
+//! no database's statistics. Which of the tenants kept are owed a load, and in
+//! what order, is decided on the parsed versions.
 
 use crate::{
     recreated_extension::RecreatedExtension,
@@ -27,7 +30,7 @@ use crate::{
 };
 use andromeda_ngsi_ld_lexicon::tenant::TenantName;
 use andromeda_postgresql_schema::tenancy::{TenantExtensionVersions, TenantWakeSchedule, Tenants};
-use andromeda_postgresql_seaquery::{introspection::extension_shipped_version, statement::Statement};
+use andromeda_postgresql_seaquery::{introspection::shipped_versions_select, scalar_subquery::scalar_subquery, statement::Statement};
 use andromeda_tenancy::{
     catch_up::{CatchUpCandidates, CatchUpError},
     status::TenantStatus,
@@ -49,6 +52,11 @@ enum PgStatDatabase {
     /// Transactions committed in that database since the statistics were reset
     XactCommit,
 }
+
+/// The one-row derived table of the versions the server ships.
+#[derive(Iden, Clone, Copy)]
+#[iden = "shipped"]
+struct Shipped;
 
 /// The column the tenant's name is read under.
 const NAME_COLUMN: &str = "name";
@@ -115,21 +123,22 @@ const fn reconciled_column(extension: TrackedExtension) -> &'static str {
 /// extension whose record does not spell the shipped version, with what the
 /// order needs.
 fn lagging_tenants_statement(after: SystemTime) -> SelectStatement {
+    let committed = Query::select()
+        .column(PgStatDatabase::XactCommit)
+        .from(PgStatDatabase::Table)
+        .and_where(Expr::col((PgStatDatabase::Table, PgStatDatabase::Datname)).equals((Tenants::Table, Tenants::DatabaseName)))
+        .to_owned();
+    let shipped_columns: Vec<(&str, &str)> = TrackedExtension::all()
+        .map(|extension| (extension.catalog_name(), extension.shipped_column()))
+        .collect();
     let mut select = Query::select();
     select
         .expr_as(Expr::col((Tenants::Table, Tenants::Name)), Alias::new(NAME_COLUMN))
-        .expr_as(
-            Func::coalesce([Expr::col((PgStatDatabase::Table, PgStatDatabase::XactCommit)), Expr::val(0_i64)]),
-            Alias::new(COMMITTED_COLUMN),
-        )
+        .expr_as(Func::coalesce([scalar_subquery(committed), Expr::val(0_i64)]), Alias::new(COMMITTED_COLUMN))
         .from(Tenants::Table)
         .left_join(
             TenantWakeSchedule::Table,
             Expr::col((TenantWakeSchedule::Table, TenantWakeSchedule::TenantKey)).equals((Tenants::Table, Tenants::TenantKey)),
-        )
-        .left_join(
-            PgStatDatabase::Table,
-            Expr::col((PgStatDatabase::Table, PgStatDatabase::Datname)).equals((Tenants::Table, Tenants::DatabaseName)),
         );
     let mut unsettled = Cond::any();
     for extension in TrackedExtension::all() {
@@ -155,9 +164,10 @@ fn lagging_tenants_statement(after: SystemTime) -> SelectStatement {
                 Expr::col((record, TenantExtensionVersions::ShippedVersion)),
                 Alias::new(reconciled_column(extension)),
             )
-            .expr_as(extension_shipped_version(extension.catalog_name()), Alias::new(extension.shipped_column()));
+            .expr_as(shipped_version(extension), Alias::new(extension.shipped_column()));
         unsettled = unsettled.add(unsettled_extension(extension));
     }
+    select.join_subquery(JoinType::InnerJoin, shipped_versions_select(&shipped_columns), Shipped, Cond::all());
     select.cond_where(
         Cond::all()
             .add(Expr::col((Tenants::Table, Tenants::Status)).eq(stored_status(TenantStatus::Active).code()))
@@ -172,13 +182,18 @@ fn lagging_tenants_statement(after: SystemTime) -> SelectStatement {
     select
 }
 
+/// The version of `extension` the server ships, as the derived table read it.
+fn shipped_version(extension: TrackedExtension) -> Expr {
+    Expr::col((Shipped, Alias::new(extension.shipped_column())))
+}
+
 /// Whether `extension` may be behind the version the server ships: the server
 /// ships one, and the tenant has no record of the extension or a record
 /// spelling the shipped version neither as installed nor as the version its
 /// last open ran against.
 fn unsettled_extension(extension: TrackedExtension) -> Cond {
     let record = RecordAlias::of(extension);
-    let shipped = || extension_shipped_version(extension.catalog_name());
+    let shipped = || shipped_version(extension);
     let spelled_unlike_shipped = |column: TenantExtensionVersions| Func::coalesce([Expr::col((record, column)), Expr::val("")]).ne(shipped());
     Cond::all().add(shipped().is_not_null()).add(
         Cond::any().add(Expr::col((record, TenantExtensionVersions::TenantKey)).is_null()).add(
@@ -235,6 +250,7 @@ fn parsed(raw: Option<String>) -> Result<Option<ExtensionVersion>, CatchUpError>
 #[cfg(test)]
 mod tests {
     use crate::tenant_extension_versions::catch_up::lagging_tenants_statement;
+    use pretty_assertions::assert_eq;
     use sea_query::PostgresQueryBuilder;
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -265,28 +281,40 @@ mod tests {
             r#""timescaledb_record"."tenant_key" IS NOT NULL AS "timescaledb_recorded""#,
             r#""timescaledb_record"."installed_version" AS "timescaledb_version""#,
             r#""timescaledb_record"."shipped_version" AS "timescaledb_reconciled_against""#,
-            r#"(SELECT "default_version" FROM "pg_available_extensions" WHERE "name" = 'timescaledb') AS "timescaledb_shipped_version""#,
+            r#""shipped"."timescaledb_shipped_version" AS "timescaledb_shipped_version""#,
             r#"LEFT JOIN "tenant_extension_versions" AS "pg_repack_record" ON "pg_repack_record"."tenant_key" = "tenants"."tenant_key" AND "pg_repack_record"."extension" = 'pg_repack'"#,
             r#""pg_repack_record"."tenant_key" IS NOT NULL AS "pg_repack_recorded""#,
             r#""pg_repack_record"."installed_version" AS "pg_repack_version""#,
             r#""pg_repack_record"."shipped_version" AS "pg_repack_reconciled_against""#,
-            r#"(SELECT "default_version" FROM "pg_available_extensions" WHERE "name" = 'pg_repack') AS "pg_repack_shipped_version""#,
+            r#""shipped"."pg_repack_shipped_version" AS "pg_repack_shipped_version""#,
         ] {
             assert!(sql.contains(fragment), "{fragment} missing: {sql}");
         }
     }
 
+    /// Only the tenants the read keeps are looked up in the statistics, so a
+    /// pass with no tenant behind reads none.
     #[test]
-    fn the_read_counts_each_databases_committed_transactions() {
+    fn the_read_counts_the_committed_transactions_of_the_tenants_it_keeps() {
         let sql = lagging_tenants_statement(lease_end()).to_string(PostgresQueryBuilder);
         assert!(
-            sql.contains(r#"LEFT JOIN "pg_stat_database" ON "pg_stat_database"."datname" = "tenants"."database_name""#),
+            sql.contains(concat!(
+                r#"COALESCE((SELECT "xact_commit" FROM "pg_stat_database" WHERE "pg_stat_database"."datname" = "tenants"."database_name"), 0) "#,
+                r#"AS "committed_transactions""#
+            )),
             "{sql}"
         );
-        assert!(
-            sql.contains(r#"COALESCE("pg_stat_database"."xact_commit", 0) AS "committed_transactions""#),
-            "{sql}"
-        );
+        assert!(!sql.contains(r#"JOIN "pg_stat_database""#), "{sql}");
+    }
+
+    /// The control files are read once for every extension and tenant, where
+    /// a lookup per use reads them once per extension and condition.
+    #[test]
+    fn the_read_takes_the_shipped_versions_from_one_read_of_the_control_files() {
+        let sql = lagging_tenants_statement(lease_end()).to_string(PostgresQueryBuilder);
+        assert_eq!(sql.matches(r#""pg_available_extensions""#).count(), 1, "{sql}");
+        assert!(sql.contains(r#"INNER JOIN (SELECT MAX((CASE WHEN ("name" = "#), "{sql}");
+        assert!(sql.contains(r#") AS "shipped" ON TRUE WHERE"#), "{sql}");
     }
 
     #[test]
@@ -294,12 +322,12 @@ mod tests {
         let sql = lagging_tenants_statement(lease_end()).to_string(PostgresQueryBuilder);
         for fragment in [
             r#""timescaledb_record"."tenant_key" IS NULL"#,
-            r#"COALESCE("timescaledb_record"."installed_version", '') <> (SELECT "default_version" FROM "pg_available_extensions" WHERE "name" = 'timescaledb')"#,
-            r#"COALESCE("timescaledb_record"."shipped_version", '') <> (SELECT "default_version" FROM "pg_available_extensions" WHERE "name" = 'timescaledb')"#,
-            r#"(SELECT "default_version" FROM "pg_available_extensions" WHERE "name" = 'postgis') IS NOT NULL"#,
+            r#"COALESCE("timescaledb_record"."installed_version", '') <> "shipped"."timescaledb_shipped_version""#,
+            r#"COALESCE("timescaledb_record"."shipped_version", '') <> "shipped"."timescaledb_shipped_version""#,
+            r#""shipped"."postgis_shipped_version" IS NOT NULL"#,
             r#""pg_repack_record"."tenant_key" IS NULL"#,
-            r#"COALESCE("pg_repack_record"."installed_version", '') <> (SELECT "default_version" FROM "pg_available_extensions" WHERE "name" = 'pg_repack')"#,
-            r#"COALESCE("pg_repack_record"."shipped_version", '') <> (SELECT "default_version" FROM "pg_available_extensions" WHERE "name" = 'pg_repack')"#,
+            r#"COALESCE("pg_repack_record"."installed_version", '') <> "shipped"."pg_repack_shipped_version""#,
+            r#"COALESCE("pg_repack_record"."shipped_version", '') <> "shipped"."pg_repack_shipped_version""#,
         ] {
             assert!(sql.contains(fragment), "{fragment} missing: {sql}");
         }
