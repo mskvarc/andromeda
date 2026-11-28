@@ -351,7 +351,7 @@ impl SubscriptionCache {
         let geoproperty = AttributeName::from(geo_q.geoproperty.clone());
 
         // clone: the entry owns its identifier and relation, both borrowed here
-        let Some(entry) = SubEntry::new(compiled.id.clone(), geo_q.geometry().form(), geo_q.georel.clone()) else {
+        let Some(entry) = SubEntry::new(compiled.id.clone(), Arc::clone(geo_q.reference()), geo_q.georel.clone()) else {
             debug!("Subscription {} spatial index skipped: geometry has no bounding rect", compiled.id);
             return;
         };
@@ -409,6 +409,7 @@ mod tests {
         attribute_change::{AttributeChange, AttributeChangeKind},
         attribute_instance_key::AttributeInstanceKey,
     };
+    use andromeda_ngsi_ld_geometry::{geo_rel::GeoRel, geometry::Geometry};
     use andromeda_ngsi_ld_lexicon::identifier::Identifier;
     use andromeda_ngsi_ld_model::{
         entity_change::{EntityChange, EntityLifecycle},
@@ -416,7 +417,11 @@ mod tests {
         notification::ChangeOrigin,
         subscription::{SubscriptionStatus, standing::SubscriptionStanding},
     };
-    use andromeda_ngsi_ld_query::{filter::language_matching::LanguageMatching, projection::expanded_projection::ExpandedProjection};
+    use andromeda_ngsi_ld_query::{
+        filter::language_matching::LanguageMatching,
+        geo::compiled_geo_query::CompiledGeoQuery,
+        projection::expanded_projection::ExpandedProjection,
+    };
     use andromeda_ngsi_ld_representation::sys_attrs::SysAttrsInclusion;
     use andromeda_retry::immediate_retry_delay::ImmediateRetryDelay;
     use andromeda_tenancy::tenant_ref::TenantRef;
@@ -502,6 +507,34 @@ mod tests {
         cache.insert(&target, subscription);
 
         assert_eq!(cache.get(&target, &id).map(|compiled| compiled.key), SubscriptionKey::try_from(7).ok());
+    }
+
+    #[test]
+    fn a_geo_subscription_indexed_under_several_covering_types_holds_one_reference_projection() {
+        let cache = SubscriptionCache::new(TenantRef::UnnamedDefault, LanguageMatching::TagEquality);
+        let target = live_target();
+        let mut subscription = make_compiled_sub("geo", 13, "Vehicle", vec!["entityCreated"]);
+        subscription.selectors.push(EntitySelector {
+            id: None,
+            id_pattern: None,
+            type_: "https://example.com/Building".parse().expect("a valid type expression"),
+        });
+        let geometry = Geometry::from_geojson_text(r#"{"type": "Point", "coordinates": [13.4, 52.5]}"#).expect("a valid geometry");
+        subscription.compiled_geo_q = SubscriptionGeoFilter::Restricts(CompiledGeoQuery::new(
+            GeoRel::Intersects,
+            geometry,
+            "https://uri.etsi.org/ngsi-ld/location".parse().expect("a valid attribute name"),
+        ));
+        let id = subscription.id.clone();
+        cache.insert(&target, subscription);
+
+        let cached = cache.get(&target, &id).expect("the subscription is cached");
+        let reference = cached.compiled_geo_q.restriction().expect("the subscription restricts by a geoQ").reference();
+        assert_eq!(
+            Arc::strong_count(reference),
+            3,
+            "the compiled geoQ, the Vehicle partition's entry and the Building partition's entry hold the one projection"
+        );
     }
 
     fn upserted(target: &ContextTarget, id: &Identifier) -> SubscriptionChange {

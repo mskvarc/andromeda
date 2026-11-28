@@ -375,11 +375,11 @@ mod tests {
             |selection| selection.attrs = vec!["https://example.com/speed".parse().expect("valid IRI")],
             |selection| selection.q = Some(CompiledFilter::new(expanded("speed>10"), LanguageMatching::TagEquality)),
             |selection| {
-                selection.geo = Some(CompiledGeoQuery {
-                    georel: GeoRel::Within,
-                    geometry: serde_json::from_value::<Geometry>(serde_json::json!({"type": "Point", "coordinates": [1.0, 2.0]})).expect("point"),
-                    geoproperty: "https://uri.etsi.org/ngsi-ld/location".parse().expect("valid attribute name"),
-                });
+                selection.geo = Some(CompiledGeoQuery::new(
+                    GeoRel::Within,
+                    serde_json::from_value::<Geometry>(serde_json::json!({"type": "Point", "coordinates": [1.0, 2.0]})).expect("point"),
+                    "https://uri.etsi.org/ngsi-ld/location".parse().expect("valid attribute name"),
+                ));
             },
             |selection| selection.scope_q = Some("/Madrid".parse::<ScopeQuery>().expect("scopeQ parses")),
             |selection| selection.considered = ConsideredEntities::NoEntity,

@@ -133,7 +133,7 @@ mod tests {
     use andromeda_ngsi_ld_lexicon::identifier::Identifier;
     use andromeda_tenancy::tenant_ref::TenantRef;
     use iri_rs::{IriBuf, iri};
-    use std::str::FromStr;
+    use std::{str::FromStr, sync::Arc};
 
     fn uri(id: &str) -> Identifier {
         format!("urn:ngsi-ld:Subscription:{id}").parse().expect("a valid subscription URI")
@@ -173,7 +173,7 @@ mod tests {
     }
 
     fn entry(id: &str, reference: &GeometryForm, georel: GeoRel) -> SubEntry {
-        SubEntry::new(uri(id), reference, georel).expect("the reference geometry has a bounding rectangle")
+        SubEntry::new(uri(id), Arc::new(PlanarGeometry::project(reference)), georel).expect("the reference geometry has a bounding rectangle")
     }
 
     fn candidates_of(index: &SpatialSubscriptionIndex, key: &SpatialKey, entity: &GeometryForm) -> Vec<Identifier> {

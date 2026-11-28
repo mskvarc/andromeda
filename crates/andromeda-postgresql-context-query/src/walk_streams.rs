@@ -219,15 +219,15 @@ mod tests {
     #[test]
     fn a_geo_page_of_two_types_walks_each_stream() {
         let mut query = sensors_and_gateways();
-        query.selection.geo = Some(CompiledGeoQuery {
-            georel: GeoRel::Within,
-            geometry: serde_json::from_value::<Geometry>(serde_json::json!({
+        query.selection.geo = Some(CompiledGeoQuery::new(
+            GeoRel::Within,
+            serde_json::from_value::<Geometry>(serde_json::json!({
                 "type": "Polygon",
                 "coordinates": [[[0.0, 40.0], [10.0, 40.0], [10.0, 50.0], [0.0, 50.0], [0.0, 40.0]]],
             }))
             .expect("square parses"),
-            geoproperty: LOCATION.as_str().parse().expect("valid attribute name"),
-        });
+            LOCATION.as_str().parse().expect("valid attribute name"),
+        ));
         assert_statement_snapshot!(
             "walk-streams-a-geo-page-of-two-types-walks-each-stream",
             built(&query, &first_page(), CountPolicy::Omit).select
