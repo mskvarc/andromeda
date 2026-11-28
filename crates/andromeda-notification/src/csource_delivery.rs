@@ -9,7 +9,12 @@
 //! drifting apart, for instance on the `triggerReason` Table 5.3.2-1 makes
 //! mandatory.
 
-use crate::{error::NotificationError, notification_outcome::notification_outcome, resolved_notification_context::claimed_notification_context};
+use crate::{
+    delivered_notification::DeliveredNotification,
+    error::NotificationError,
+    prepared_notification::PreparedNotification,
+    resolved_notification_context::claimed_notification_context,
+};
 use andromeda_context_space::context_target::ContextTarget;
 use andromeda_delivery::{
     dispatch::TransportDispatcher,
@@ -30,7 +35,6 @@ use andromeda_subscription::{
     compiled::CompiledCsrSubscription,
     csource_matching::matching_information,
     notification_slot::{NotificationSlot, NotificationSlotGate},
-    outcome_tally::OutcomeTally,
     store::SubscriptionStore,
 };
 use andromeda_tenancy::tenant_ref::TenantRef;
@@ -118,17 +122,39 @@ impl CsourceNotificationDelivery {
     /// `trigger_reason`, honouring the subscription's `throttling` and its
     /// endpoint's `cooldown`, and recording the outcome on it (clause 5.11.7).
     ///
-    /// The gate follows the subscription's cadence: a `timeInterval`
-    /// subscription carries no `throttling` (Table 5.2.12-1 gives the member
-    /// cardinality 0 when `timeInterval` is present) but records the instant
-    /// it answers its grid at with the claim, and a change-driven one is
-    /// gated by its `throttling` when set.
+    /// Runs [`CsourceNotificationDelivery::prepare`],
+    /// [`CsourceNotificationDelivery::send`] and
+    /// [`CsourceNotificationDelivery::record`] in turn.
     pub(crate) async fn deliver(
         &self,
         subscription: &CompiledCsrSubscription,
         data: Vec<ContextSourceRegistration>,
         trigger_reason: CsrTriggerReason,
     ) -> CsourceDeliveryOutcome {
+        let Some(prepared) = self.prepare(subscription, data, trigger_reason).await else {
+            return CsourceDeliveryOutcome::NotSent;
+        };
+        let delivered = self.send(prepared).await;
+        self.record(delivered).await;
+        CsourceDeliveryOutcome::Sent
+    }
+
+    /// Claim the slot of `subscription` and write its notification of `data`
+    /// (the notified registrations) with `trigger_reason`, honouring the
+    /// subscription's `throttling` and its endpoint's `cooldown`, or answer
+    /// `None` when none is to be sent (clause 5.11.7).
+    ///
+    /// The gate follows the subscription's cadence: a `timeInterval`
+    /// subscription carries no `throttling` (Table 5.2.12-1 gives the member
+    /// cardinality 0 when `timeInterval` is present) but records the instant
+    /// it answers its grid at with the claim, and a change-driven one is
+    /// gated by its `throttling` when set.
+    pub(crate) async fn prepare(
+        &self,
+        subscription: &CompiledCsrSubscription,
+        data: Vec<ContextSourceRegistration>,
+        trigger_reason: CsrTriggerReason,
+    ) -> Option<PreparedNotification> {
         let sub_id = &subscription.id;
         // Clause 5.8.1.4: once `expiresAt` is reached no notification is sent.
         // A caller found the subscription in force before reading what it
@@ -137,7 +163,7 @@ impl CsourceNotificationDelivery {
         // one its `notifiedAt` carries.
         let generated_at = Utc::now();
         if !subscription.standing.notifies_at(generated_at) {
-            return CsourceDeliveryOutcome::NotSent;
+            return None;
         }
 
         let record = match self
@@ -150,19 +176,17 @@ impl CsourceNotificationDelivery {
             .await
         {
             Ok(NotificationSlot::Claimed(record)) => record,
-            Ok(NotificationSlot::Suppressed(_)) => return CsourceDeliveryOutcome::NotSent,
+            Ok(NotificationSlot::Suppressed(_)) => return None,
             Err(error) => {
                 debug!("Failed to claim CSR notification slot for {}: {}", sub_id, error);
-                return CsourceDeliveryOutcome::NotSent;
+                return None;
             }
         };
 
-        let Some(endpoint_transport) = compiled_transport(subscription) else {
-            return CsourceDeliveryOutcome::NotSent;
-        };
+        let endpoint_transport = compiled_transport(subscription)?;
         // Clause 5.5.6: a `jsonldContext` that cannot be loaded names no context
         // this notification can be rendered under.
-        let Some(context) = claimed_notification_context(
+        let context = claimed_notification_context(
             &self.engine,
             subscription.jsonld_context.as_ref(),
             self.sub_repo.as_ref(),
@@ -170,14 +194,11 @@ impl CsourceNotificationDelivery {
             sub_id,
             record,
         )
-        .await
-        else {
-            return CsourceDeliveryOutcome::NotSent;
-        };
+        .await?;
         let delivery = self.delivery_for(subscription, &context);
         let Ok(notification_id) = NotificationId::mint().map(Identifier::from) else {
             error!("Failed to construct notification URN for {}", sub_id);
-            return CsourceDeliveryOutcome::NotSent;
+            return None;
         };
         let notification = CsourceNotification::builder()
             .context(delivery.body_context())
@@ -191,19 +212,28 @@ impl CsourceNotificationDelivery {
             Ok(body) => body,
             Err(error) => {
                 error!("Failed to write CsourceNotification for {}: {}", sub_id, error);
-                return CsourceDeliveryOutcome::NotSent;
+                return None;
             }
         };
-        let request = delivery.assemble(body);
-        let delivery = self.transport.deliver(&endpoint_transport, &request).await;
-        if let Err(error) = self
-            .sub_repo
-            .record_outcomes(&self.target, sub_id, OutcomeTally::new(notification_outcome(&delivery), record))
-            .await
-        {
-            debug!("Failed to record the CSR notification outcome for {}: {}", sub_id, error);
+        Some(PreparedNotification {
+            transport: endpoint_transport,
+            request: delivery.assemble(body),
+            record,
+        })
+    }
+
+    /// Send `prepared` over its endpoint's binding, answering the outcome to
+    /// record; reaches no store.
+    pub(crate) async fn send(&self, prepared: PreparedNotification) -> DeliveredNotification {
+        prepared.send(&self.transport).await
+    }
+
+    /// Record the outcome `delivered` on its subscription: `timesSent`,
+    /// `lastNotification` and the success or failure stamp (clause 5.11.7).
+    pub(crate) async fn record(&self, delivered: DeliveredNotification) {
+        if let Err(error) = self.sub_repo.record_outcomes(&self.target, &delivered.subscription_id, delivered.tally).await {
+            debug!("Failed to record the CSR notification outcome for {}: {}", delivered.subscription_id, error);
         }
-        CsourceDeliveryOutcome::Sent
     }
 
     /// The delivery one CSR notification becomes.

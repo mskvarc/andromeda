@@ -14,6 +14,8 @@ mod csource_membership;
 pub mod csource_processor;
 /// The clause 5.3.3 transitions of a context source notification.
 mod csource_transition;
+/// The outcome of a sent notification, held until it is recorded.
+pub mod delivered_notification;
 /// Recording the outcomes of leased deliveries, asked again while their leases can hold.
 mod delivery_acknowledgement;
 /// Sending one claimed delivery and deciding how the queue settles it.
@@ -99,6 +101,8 @@ pub mod pending_change;
 /// A compiled periodic subscription and its tick, for tests.
 #[cfg(test)]
 mod periodic_fixture;
+/// A claimed and written notification, held until it is sent.
+pub mod prepared_notification;
 /// Entity event notification evaluation.
 pub mod processor;
 /// The `@context` a notification is rendered under, and the failure recorded when it cannot be loaded.

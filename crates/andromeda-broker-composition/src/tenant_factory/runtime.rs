@@ -19,7 +19,6 @@ use andromeda_tenancy::{
     teardown_bound::TeardownBound,
 };
 use async_trait::async_trait;
-use sqlx::PgPool;
 use std::{sync::Arc, time::SystemTime};
 use tokio_util::task::TaskTracker;
 use tracing::info;
@@ -82,11 +81,6 @@ impl BrokerTenantRuntime {
     /// The supervisor of the tenant's background tasks.
     pub(crate) const fn task_supervisor(&self) -> &TaskSupervisor {
         &self.task_supervisor
-    }
-
-    /// The tenant's serving pool.
-    pub(super) const fn pool(&self) -> &PgPool {
-        &self.pools.serving
     }
 }
 

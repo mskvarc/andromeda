@@ -199,6 +199,18 @@ pub(crate) trait ObligationSource: Send + Sync + 'static {
     async fn due_obligations(&self) -> Result<DueObligations, ObligationReadError>;
 }
 
+/// A tenant owing nothing, for the tests of work the pacer runs.
+#[cfg(test)]
+pub(crate) struct NothingOwed;
+
+#[cfg(test)]
+#[async_trait]
+impl ObligationSource for NothingOwed {
+    async fn due_obligations(&self) -> Result<DueObligations, ObligationReadError> {
+        Ok(DueObligations::default())
+    }
+}
+
 /// The tenant's own database, read over its serving pool.
 pub(crate) struct TenantObligations {
     /// The tenant's serving pool.
@@ -229,9 +241,26 @@ impl TenantObligations {
 #[async_trait]
 impl ObligationSource for TenantObligations {
     async fn due_obligations(&self) -> Result<DueObligations, ObligationReadError> {
-        let context = context_obligations(&self.pool, self.forwarding.as_ref()).await?;
-        let mut connection = self.pool.acquire().await?;
-        let history = history_due(&mut connection, self.columnstore, self.history).await?;
-        Ok(DueObligations::new(context, history))
+        read_due_obligations(&self.pool, self.forwarding.as_ref(), self.history, self.columnstore).await
     }
+}
+
+/// When each obligation of the tenant database behind `pool` falls due: the
+/// context store's, those of the distributed subscription side among them when
+/// it notifies context sources at `forwarding`, and the history's under
+/// `history` on an edition of `columnstore` support.
+///
+/// # Errors
+///
+/// Returns [`ObligationReadError`] when either store's read fails.
+pub(crate) async fn read_due_obligations(
+    pool: &PgPool,
+    forwarding: Option<&ReceiverEndpoint>,
+    history: HistorySchedule,
+    columnstore: ColumnstoreSupport,
+) -> Result<DueObligations, ObligationReadError> {
+    let context = context_obligations(pool, forwarding).await?;
+    let mut connection = pool.acquire().await?;
+    let history = history_due(&mut connection, columnstore, history).await?;
+    Ok(DueObligations::new(context, history))
 }

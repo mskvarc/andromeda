@@ -13,8 +13,8 @@ use crate::{
     tenant_factory::{
         TenantFactoryConfig,
         assembly_invariant::AssemblyInvariant,
+        background_pacer::BackgroundPacer,
         error::TenantAssemblyError,
-        obligation_source::Obligation,
         periodic_due::PeriodicSweep,
         storage::TenantStorage,
         tasks::{
@@ -177,6 +177,7 @@ pub(super) fn register_notification_workers(
             lanes: config.evaluation.max_concurrent_changes,
             drain_timeout: config.evaluation.drain_timeout(),
         },
+        Arc::clone(&drive.pacer),
     )?;
     register_subscription_cache_reconcile(supervisor, Arc::clone(&processor))?;
     register_notification_delivery(supervisor, store, &config.delivery, processor, drive)
@@ -238,7 +239,7 @@ pub(super) fn register_interval_notification(
                 &move || {
                     let _ = rerun.wake();
                 },
-                &move || pacer.record_handed_off(Obligation::PeriodicNotification),
+                &pacer,
                 cutoff,
             )
             .await
@@ -304,13 +305,15 @@ struct EvaluationLimits {
 /// Register the resident entity notification worker. Under live delivery it
 /// dispatches each queued change to its entity's lane and settles the queue on
 /// cancellation; under durable delivery it follows only Subscription changes.
-/// A lagged stream reloads the cache; a closed channel fails the attempt.
+/// A lagged stream reloads the cache; a closed channel fails the attempt. Each
+/// reload takes its turn on `pacer`'s lane.
 fn register_notification_processor(
     supervisor: &TaskSupervisor,
     streams: EntityNotificationStreams,
     processor: Arc<NotificationProcessor>,
     delivery: EntityNotificationDelivery,
     limits: EvaluationLimits,
+    pacer: Arc<BackgroundPacer>,
 ) -> Result<(), TenantAssemblyError> {
     let EntityNotificationStreams {
         entity_changes,
@@ -333,9 +336,10 @@ fn register_notification_processor(
         let entity_changes = Arc::clone(&entity_changes);
         let mut subscription_receiver = subscription_changes.subscribe();
         let processor = Arc::clone(&processor);
+        let pacer = Arc::clone(&pacer);
         async move {
             let mut entity_receiver = entity_changes.lock_owned().await;
-            processor.reload_cache().await.map_err(worker_notification_failure)?;
+            pacer.run_serial(processor.reload_cache()).await.map_err(worker_notification_failure)?;
             let evaluation = live_evaluation_lanes(&processor, delivery, lanes);
             execution.mark_running();
             loop {
@@ -356,7 +360,7 @@ fn register_notification_processor(
                         Ok(_) => processor.release_superseded(),
                         Err(RecvError::Lagged(skipped)) => {
                             tracing::debug!(skipped, "notification subscription stream lagged; reloading policy cache");
-                            processor.reload_cache().await.map_err(worker_notification_failure)?;
+                            pacer.run_serial(processor.reload_cache()).await.map_err(worker_notification_failure)?;
                         }
                         Err(RecvError::Closed) => return Err(channel_closed(ChangeChannel::Subscription)),
                     },
@@ -373,7 +377,7 @@ fn register_notification_processor(
                                 Ok(_) => processor.release_superseded(),
                                 Err(TryRecvError::Lagged(skipped)) => {
                                     tracing::debug!(skipped, "notification subscription stream lagged before entity evaluation; reloading policy cache");
-                                    processor.reload_cache().await.map_err(worker_notification_failure)?;
+                                    pacer.run_serial(processor.reload_cache()).await.map_err(worker_notification_failure)?;
                                 }
                                 Err(TryRecvError::Empty | TryRecvError::Closed) => break,
                             }

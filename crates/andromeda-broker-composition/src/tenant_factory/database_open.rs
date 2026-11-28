@@ -12,6 +12,7 @@ use crate::tenant_factory::{
     assembly_invariant::AssemblyInvariant,
     error::TenantAssemblyError,
     open_record::{TenantOpenRecord, TenantOpening},
+    wake_reading::WakeReading,
 };
 use andromeda_configuration::schema::temporal::storage::TemporalStorageConfig;
 use andromeda_ngsi_ld_lexicon::tenant_database_name::TenantDatabaseName;
@@ -55,13 +56,19 @@ pub(super) struct TenantDatabaseAccess<'a> {
     /// The complete opens this process recorded, whose standing lets an open
     /// skip its checks.
     pub(super) open_record: &'a TenantOpenRecord,
+    /// What a wake probe read of the database a moment ago, after the record
+    /// vouched for its standing; `None` when no fresh reading was kept.
+    pub(super) reading: Option<&'a WakeReading>,
 }
 
 /// The columnstore support the last complete open of the database detected,
 /// when the database still holds the standing that open left; `None` when the
 /// standing differs or cannot be read, as on a database not yet migrated, so
-/// every check runs.
+/// every check runs. A fresh wake reading answers without a read.
 async fn verified_opening(pool: &PgPool, access: &TenantDatabaseAccess<'_>) -> Option<ColumnstoreSupport> {
+    if let Some(reading) = access.reading {
+        return Some(reading.columnstore);
+    }
     match read_database_standing(pool).await {
         Ok(standing) => access.open_record.verified(access.name, &standing),
         Err(error) => {

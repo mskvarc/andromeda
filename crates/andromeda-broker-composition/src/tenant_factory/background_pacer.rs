@@ -44,9 +44,17 @@
 //! The read is single-flight. Ticks that need a read while one is in flight
 //! wait for it and share its verdict, so the clocks of a tenant never queue to
 //! read one after another, and no tick holds the verdict across the read: a
-//! tick the standing verdict or a recent use decides is never delayed by a
-//! slow read. The runtime cache's question whether a woken tenant's work has
-//! run is answered from the same verdict.
+//! tick a recent use decides is never delayed by a slow read. The runtime
+//! cache's question whether a woken tenant's work has run is answered from the
+//! same verdict.
+//!
+//! While no request uses the tenant, its background work reaches the database
+//! one transaction at a time on the [`BackgroundLane`]: the read, every pass,
+//! and the work a pass hands off that [`BackgroundPacer::run_serial`] runs. A
+//! tenant loaded for its due work therefore holds one connection, through a
+//! transaction pooler one server, where its tasks starting together would
+//! hold one each. A pass of such a tenant waits for its turn, behind a read in
+//! flight too.
 //!
 //! Work a producer asks for is never paced: a drain pass started by a
 //! commit's wake, or continuing a pass that found more work, always runs. Nor
@@ -70,11 +78,13 @@
 //! since a write leaves rows beside the chunks that age out with them.
 
 use crate::tenant_factory::{
-    obligation_source::{Obligation, ObligationSource, PassReach},
+    background_lane::{BackgroundLane, LaneTurn},
+    obligation_source::{DueObligations, Obligation, ObligationSource},
+    pacer_activity::TenantActivity,
     pacer_verdict::{Owed, PassAdmission, ReadObligations, Standing, Verdict},
 };
 use andromeda_task_runtime::{control::DrainCause, drain_task::DrainPassOutcome, failure::TaskFailure};
-use andromeda_tenancy::state_factory::RuntimeActivity;
+use andromeda_tenancy::{pending_work::PendingWork, state_factory::RuntimeActivity};
 use std::{
     future::Future,
     sync::{
@@ -97,29 +107,15 @@ pub(crate) const QUIET_CEILING_CADENCES: u32 = 16;
 /// Decides, tick by tick, whether a resident tenant's timer-driven background
 /// work runs.
 pub(crate) struct BackgroundPacer {
-    /// The sweeps' cadence: how recent a use lets a tick run without reading,
-    /// and the read ceiling is [`QUIET_CEILING_CADENCES`] of it.
-    cadence: Duration,
-    /// The longest a verdict stands without a change.
+    /// The longest a verdict stands without a change: [`QUIET_CEILING_CADENCES`]
+    /// of the sweeps' cadence.
     ceiling: Duration,
     /// Where the obligations are read from.
     obligations: Arc<dyn ObligationSource>,
-    /// The instant [`BackgroundPacer::last_used`] is measured from.
-    origin: Instant,
-    /// When a request last reached for or let go of the runtime, as
-    /// nanoseconds after `origin` plus one; zero before the first use.
-    last_used: AtomicU64,
-    /// How many times the tenant's obligations may have changed since the
-    /// pacer started: each request reaching for or letting go of the runtime,
-    /// each background pass that ran to completion, and each piece of work a
-    /// pass handed off that ended. A verdict remembers the count it was read
-    /// under, so any change since, however close in time, voids it.
-    changes: AtomicU64,
-    /// How many times the tenant's data may have been written since the pacer
-    /// started: each request reaching for or letting go of the runtime, and
-    /// each background pass that may write more than its own obligation's
-    /// bookkeeping. The work only a write can create runs only after one.
-    writes: AtomicU64,
+    /// The tenant's uses, changes and writes. A verdict remembers the change
+    /// count it was read under, so any change since, however close in time,
+    /// voids it; the work only a write can create runs only after a write.
+    activity: TenantActivity,
     /// How many obligation reads have finished; the latest is the sequence
     /// number of the standing verdict.
     reads_finished: AtomicU64,
@@ -129,6 +125,8 @@ pub(crate) struct BackgroundPacer {
     /// Held by the one tick reading obligations; the others needing a read
     /// wait on it and then share that read's verdict.
     read_in_flight: Mutex<()>,
+    /// The turn the background work of the tenant takes while nobody uses it.
+    lane: BackgroundLane,
 }
 
 impl BackgroundPacer {
@@ -136,58 +134,56 @@ impl BackgroundPacer {
     /// `cadence`, reading obligations from `obligations`.
     pub(crate) fn new(cadence: Duration, obligations: Arc<dyn ObligationSource>) -> BackgroundPacer {
         BackgroundPacer {
-            cadence,
             ceiling: cadence.saturating_mul(QUIET_CEILING_CADENCES),
             obligations,
-            origin: Instant::now(),
-            last_used: AtomicU64::new(0),
-            changes: AtomicU64::new(0),
-            writes: AtomicU64::new(0),
+            activity: TenantActivity::new(cadence),
             reads_finished: AtomicU64::new(0),
             verdict: Mutex::new(Verdict::Unread),
             read_in_flight: Mutex::new(()),
+            lane: BackgroundLane::new(),
         }
     }
 
-    /// Note that the tenant may have changed as far as `reach`, voiding the
-    /// current verdict.
-    fn record_change(&self, reach: PassReach) {
-        self.changes.fetch_add(1, Ordering::SeqCst);
-        match reach {
-            PassReach::Obligations => {}
-            PassReach::Data => {
-                self.writes.fetch_add(1, Ordering::SeqCst);
-            }
+    /// This pacer with the verdict of a read of `obligations` that finished at
+    /// `read_at`, wall-clock `read_at_wall`, already in force, as if it had
+    /// taken that read itself as it started.
+    pub(crate) fn seeded(self, obligations: DueObligations, read_at: Instant, read_at_wall: SystemTime) -> BackgroundPacer {
+        let verdict = Verdict::Read {
+            read: 1,
+            seen_changes: 0,
+            due: ReadObligations::new(obligations, read_at, read_at_wall),
+            until: read_at + self.ceiling,
+        };
+        BackgroundPacer {
+            reads_finished: AtomicU64::new(1),
+            verdict: Mutex::new(verdict),
+            ..self
         }
     }
 
-    /// Whether a request reached for or let go of the runtime within the last
-    /// cadence before `now`.
-    fn used_within_cadence(&self, now: Instant) -> bool {
-        match self.last_used.load(Ordering::Acquire) {
-            0 => false,
-            stamp => now.saturating_duration_since(self.origin + Duration::from_nanos(stamp - 1)) < self.cadence,
+    /// The turn background work takes to reach the database now: the lane
+    /// while nobody uses the tenant, none while a request used it within the
+    /// cadence.
+    async fn turn(&self) -> LaneTurn {
+        if self.activity.used_within_cadence(Instant::now()) {
+            return LaneTurn::open();
         }
+        self.lane.serial().await
+    }
+
+    /// Run `work`, which reaches the tenant's database outside any pass (a
+    /// cache a task loads as it starts, the database part of work a pass handed
+    /// off), in its turn.
+    pub(crate) async fn run_serial<T>(&self, work: impl Future<Output = T>) -> T {
+        let _turn = self.turn().await;
+        work.await
     }
 
     /// An observation for work only a write can create, taken now: work that
     /// runs under it through [`BackgroundPacer::run_when_written`] first runs
     /// after the tenant's next change.
     pub(crate) fn written_observation(&self) -> AtomicU64 {
-        AtomicU64::new(self.writes.load(Ordering::SeqCst) + 1)
-    }
-
-    /// Whether the tenant may have changed since the work owning `observed`
-    /// last ran, recording that it runs now.
-    fn written_since(&self, observed: &AtomicU64) -> bool {
-        // One more than the count, so an observation is never zero.
-        let writes = self.writes.load(Ordering::SeqCst) + 1;
-        observed.swap(writes, Ordering::AcqRel) != writes
-    }
-
-    /// Record that the work owning `observed` runs now, whatever changed.
-    fn observe(&self, observed: &AtomicU64) {
-        observed.store(self.writes.load(Ordering::SeqCst) + 1, Ordering::Release);
+        self.activity.written_observation()
     }
 
     /// Run one pass of work only a write can create (a sample of the tenant's
@@ -205,10 +201,10 @@ impl BackgroundPacer {
         observed: &AtomicU64,
         sample: impl Future<Output = Result<(), TaskFailure<E>>>,
     ) -> Result<(), TaskFailure<E>> {
-        if !self.written_since(observed) {
+        if !self.activity.written_since(observed) {
             return Ok(());
         }
-        sample.await
+        self.run_serial(sample).await
     }
 
     /// Run one drain pass of work only a write can create: a pass a
@@ -224,10 +220,10 @@ impl BackgroundPacer {
     ) -> Result<DrainPassOutcome, TaskFailure<E>> {
         match cause {
             DrainCause::Wake | DrainCause::Continuation | DrainCause::Due => {
-                self.observe(observed);
-                pass.await
+                self.activity.observe(observed);
+                self.run_serial(pass).await
             }
-            DrainCause::Fallback if self.written_since(observed) => pass.await,
+            DrainCause::Fallback if self.activity.written_since(observed) => self.run_serial(pass).await,
             DrainCause::Fallback => Ok(DrainPassOutcome::Idle),
         }
     }
@@ -236,8 +232,8 @@ impl BackgroundPacer {
     /// once it has finished, so a verdict read while it ran, which cannot have
     /// seen what it wrote, does not outlive it.
     async fn run_changing<T>(&self, obligation: Obligation, pass: impl Future<Output = T>) -> T {
-        let outcome = pass.await;
-        self.record_change(obligation.reach());
+        let outcome = self.run_serial(pass).await;
+        self.activity.record_change(obligation.reach());
         outcome
     }
 
@@ -249,7 +245,7 @@ impl BackgroundPacer {
     /// the sweep's return and that record still holds the grid point due, and
     /// must not outlive the record.
     pub(crate) fn record_handed_off(&self, obligation: Obligation) {
-        self.record_change(obligation.reach());
+        self.activity.record_change(obligation.reach());
     }
 
     /// Whether a tick of a pass serving `obligation` does its work.
@@ -258,7 +254,7 @@ impl BackgroundPacer {
     /// standing verdict decides, and when it has lapsed the tick reads, or
     /// waits for the read already in flight and takes its verdict.
     pub(crate) async fn admit(&self, obligation: Obligation) -> PassAdmission {
-        if self.used_within_cadence(Instant::now()) {
+        if self.activity.used_within_cadence(Instant::now()) {
             return PassAdmission::Sweep;
         }
         self.standing().await.admission(obligation)
@@ -270,11 +266,26 @@ impl BackgroundPacer {
         self.standing().await.owed()
     }
 
+    /// What the tenant owes next by the verdict in force, from memory: `None`
+    /// when no read stands, so only a fresh read can say.
+    pub(crate) fn settled_work(&self) -> Option<PendingWork> {
+        let verdict = self.verdict.try_lock().ok()?;
+        verdict
+            .standing_for(Instant::now(), self.activity.changes(), self.reads_finished.load(Ordering::SeqCst))?
+            .pending_work()
+    }
+
+    /// What the tenant owes next, by the verdict in force or a fresh read;
+    /// `None` when the read fails.
+    pub(crate) async fn pending_work(&self) -> Option<PendingWork> {
+        self.standing().await.pending_work()
+    }
+
     /// The verdict in force, reading the obligations when none is.
     async fn standing(&self) -> Standing {
         let now = Instant::now();
         let reads_finished = self.reads_finished.load(Ordering::SeqCst);
-        let changes = self.changes.load(Ordering::SeqCst);
+        let changes = self.activity.changes();
         if let Some(standing) = self.verdict.lock().await.standing_for(now, changes, reads_finished) {
             return standing;
         }
@@ -287,9 +298,9 @@ impl BackgroundPacer {
 
     /// Read the tenant's obligations and record the verdict.
     async fn read(&self) -> Standing {
-        let seen_changes = self.changes.load(Ordering::SeqCst);
+        let seen_changes = self.activity.changes();
         let now = Instant::now();
-        let due = self.obligations.due_obligations().await;
+        let due = self.run_serial(self.obligations.due_obligations()).await;
         // Taken once the read is done: an obligation it found due now carries
         // the database's clock at its statement, later than any instant taken
         // before the read.
@@ -333,11 +344,11 @@ impl BackgroundPacer {
         observed: &AtomicU64,
         sweep: impl Future<Output = Result<(), TaskFailure<E>>>,
     ) -> Result<(), TaskFailure<E>> {
-        if !self.written_since(observed) && matches!(self.admit(obligation).await, PassAdmission::Rest { .. }) {
+        if !self.activity.written_since(observed) && matches!(self.admit(obligation).await, PassAdmission::Rest { .. }) {
             return Ok(());
         }
         let outcome = self.run_changing(obligation, sweep).await;
-        self.observe(observed);
+        self.activity.observe(observed);
         outcome
     }
 
@@ -382,10 +393,7 @@ impl RuntimeActivity for BackgroundPacer {
     /// connection, and what it committed may be an obligation the current
     /// verdict never saw.
     fn record_activity(&self) {
-        let since_origin = Instant::now().saturating_duration_since(self.origin);
-        let stamp = u64::try_from(since_origin.as_nanos()).unwrap_or(u64::MAX - 1).saturating_add(1);
-        self.last_used.fetch_max(stamp, Ordering::AcqRel);
-        self.record_change(PassReach::Data);
+        self.activity.record_use();
     }
 }
 
@@ -587,11 +595,11 @@ mod tests {
         }
     }
 
-    /// A slow read holds back only the ticks that need it: a tick a recent use
-    /// decides, and a periodic sweep's pass at the grid point its predecessor
-    /// computed, run at once.
+    /// A slow read holds back no tick of a tenant a request uses: its ticks
+    /// are decided by the use, and its passes, a periodic sweep's at the grid
+    /// point its predecessor computed among them, run beside the read.
     #[tokio::test(start_paused = true)]
-    async fn a_read_that_takes_two_seconds_delays_no_tick_that_does_not_need_it() {
+    async fn a_read_that_takes_two_seconds_delays_no_tick_of_a_used_tenant() {
         let obligations = ScriptedObligations::answering_after(None, Duration::from_secs(2));
         let pacer = Arc::new(pacer_over(&obligations));
         let reading = tokio::spawn({
@@ -600,12 +608,12 @@ mod tests {
         });
         yield_now().await;
         pretty_assertions::assert_eq!(obligations.reads(), 1, "a read is in flight");
+        pacer.record_activity();
         let started = Instant::now();
         let due = pacer
             .run_drain_pass(SCRIPTED, DrainCause::Due, async { Ok::<_, TaskFailure<Infallible>>(DrainPassOutcome::Idle) })
             .await;
         assert!(matches!(due, Ok(DrainPassOutcome::Idle)), "the due pass runs: {due:?}");
-        pacer.record_activity();
         pretty_assertions::assert_eq!(pacer.admit(SCRIPTED).await, PassAdmission::Sweep, "a used tenant sweeps");
         pretty_assertions::assert_eq!(Instant::now(), started, "neither tick waited for the read");
         let read = reading.await.expect("the reading tick finishes");
@@ -614,13 +622,17 @@ mod tests {
     }
 
     /// A pass may itself write an obligation (a delivery that failed and
-    /// scheduled its retry) that a verdict read while it ran never saw.
+    /// scheduled its retry) that a verdict read while it ran never saw. Only
+    /// a pass of a tenant in use runs beside a read: it started without a
+    /// turn, and the read comes once the use is a cadence old.
     #[tokio::test(start_paused = true)]
     async fn a_verdict_read_while_a_pass_ran_does_not_survive_the_pass() {
         let obligations = ScriptedObligations::answering(None);
         let pacer = pacer_over(&obligations);
+        pacer.record_activity();
         let outcome = pacer
             .run_drain_pass(SCRIPTED, DrainCause::Wake, async {
+                advance(CADENCE).await;
                 assert!(
                     matches!(pacer.admit(SCRIPTED).await, PassAdmission::Rest { .. }),
                     "another timer reads mid-pass"
@@ -801,6 +813,48 @@ mod tests {
             .expect("the due pass");
         pretty_assertions::assert_eq!(pacer.owed_now().await, Owed::NothingDue, "the pass served what was due");
         pretty_assertions::assert_eq!(obligations.reads(), 2);
+    }
+
+    /// The passes of a tenant nobody uses reach its database one at a time,
+    /// so a tenant loaded for its due work holds one connection.
+    #[tokio::test(start_paused = true)]
+    async fn the_passes_of_an_unused_tenant_take_turns_and_those_of_a_used_one_run_together() {
+        let obligations = ScriptedObligations::answering(None);
+        let pacer = pacer_over(&obligations);
+        let in_flight = AtomicUsize::new(0);
+        let most = AtomicUsize::new(0);
+        let pass = || async {
+            most.fetch_max(in_flight.fetch_add(1, Ordering::AcqRel) + 1, Ordering::AcqRel);
+            sleep(Duration::from_millis(10)).await;
+            in_flight.fetch_sub(1, Ordering::AcqRel);
+            Ok::<_, TaskFailure<Infallible>>(DrainPassOutcome::Idle)
+        };
+        join_all((0..4).map(|_| pacer.run_drain_pass(SCRIPTED, DrainCause::Wake, pass()))).await;
+        pretty_assertions::assert_eq!(most.load(Ordering::Acquire), 1, "an unused tenant's passes take turns");
+
+        pacer.record_activity();
+        join_all((0..4).map(|_| pacer.run_drain_pass(SCRIPTED, DrainCause::Wake, pass()))).await;
+        pretty_assertions::assert_eq!(most.load(Ordering::Acquire), 4, "a used tenant's passes run together");
+    }
+
+    /// The obligation read is database work like a pass, so on a tenant nobody
+    /// uses a pass waits for a read in flight.
+    #[tokio::test(start_paused = true)]
+    async fn a_pass_of_an_unused_tenant_waits_for_the_read_in_flight() {
+        let obligations = ScriptedObligations::answering_after(None, Duration::from_secs(2));
+        let pacer = Arc::new(pacer_over(&obligations));
+        let reading = tokio::spawn({
+            let pacer = Arc::clone(&pacer);
+            async move { pacer.admit(SCRIPTED).await }
+        });
+        yield_now().await;
+        let started = Instant::now();
+        pacer
+            .run_drain_pass(SCRIPTED, DrainCause::Due, async { Ok::<_, TaskFailure<Infallible>>(DrainPassOutcome::Idle) })
+            .await
+            .expect("the due pass runs");
+        pretty_assertions::assert_eq!(Instant::now() - started, Duration::from_secs(2));
+        assert!(matches!(reading.await.expect("the reading tick finishes"), PassAdmission::Rest { .. }));
     }
 
     #[tokio::test(start_paused = true)]

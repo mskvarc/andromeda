@@ -77,24 +77,28 @@ pub(super) fn register_temporal_retention(
         let observed = Arc::clone(&observed);
         async move {
             pacer
-                .run_when_due_or_written(Obligation::HistoryRetention, &observed, async move {
-                    let outcome = repository.sweep_retention(retention, Utc::now()).await.map_err(classify_sweep_failure)?;
-                    match outcome {
-                        TemporalRetentionOutcome::Disabled => Ok(()),
-                        TemporalRetentionOutcome::Swept(sweep) => {
-                            tracing::info!(
-                                cutoff = %sweep.cutoff,
-                                attribute_history_chunks = sweep.attribute_history_chunks,
-                                scope_events = sweep.scope_events,
-                                streams = sweep.streams,
-                                narrowed_shape_masks = sweep.narrowed_shape_masks,
-                                vacated_evolutions = sweep.vacated_evolutions,
-                                "temporal retention swept storage older than the configured horizon"
-                            );
-                            Ok(())
+                .run_when_due_or_written(
+                    Obligation::HistoryRetention,
+                    &observed,
+                    Box::pin(async move {
+                        let outcome = repository.sweep_retention(retention, Utc::now()).await.map_err(classify_sweep_failure)?;
+                        match outcome {
+                            TemporalRetentionOutcome::Disabled => Ok(()),
+                            TemporalRetentionOutcome::Swept(sweep) => {
+                                tracing::info!(
+                                    cutoff = %sweep.cutoff,
+                                    attribute_history_chunks = sweep.attribute_history_chunks,
+                                    scope_events = sweep.scope_events,
+                                    streams = sweep.streams,
+                                    narrowed_shape_masks = sweep.narrowed_shape_masks,
+                                    vacated_evolutions = sweep.vacated_evolutions,
+                                    "temporal retention swept storage older than the configured horizon"
+                                );
+                                Ok(())
+                            }
                         }
-                    }
-                })
+                    }),
+                )
                 .await
         }
     });

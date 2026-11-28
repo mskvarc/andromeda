@@ -9,14 +9,21 @@
 //! or else by the schema contract itself. The context store then answers for
 //! its queues, expiries and periodic notifications, and the temporal store for
 //! the history chunks its conversion and retention sweeps act on, and the
-//! answers fold into the tenant's earliest work due.
+//! answers fold into the tenant's earliest work due. A probe whose standing
+//! was vouched for reads each obligation as the tenant's pacer does, and keeps
+//! that reading for the build of the tenant that follows a wake.
 
-use crate::tenant_factory::{open_record::TenantOpenRecord, subscription_services::advertised_receiver};
+use crate::tenant_factory::{
+    obligation_source::{ObligationReadError, read_due_obligations},
+    open_record::TenantOpenRecord,
+    subscription_services::advertised_receiver,
+    wake_reading::WakeReading,
+};
 use andromeda_configuration::{broker_config::BrokerConfig, schema::temporal::storage::StorageDaysError};
 use andromeda_ngsi_ld_lexicon::tenant_database_name::TenantDatabaseName;
 use andromeda_postgresql_context_store::{
     database_standing::read_database_standing,
-    pending_work::{obligation_pending_work, obligations_readable},
+    pending_work::{obligation_pending_work, obligations_readable, pending_work_error},
 };
 use andromeda_postgresql_pool::{pending_work_failure::pending_work_failure, pool_options::configure_pool_options, tenant_probe_urls::TenantProbeUrls};
 use andromeda_postgresql_temporal_store::{
@@ -63,7 +70,8 @@ struct DormantTenantProbe {
     /// The horizons the history sweeps act on.
     history: HistorySchedule,
     /// The complete opens this process recorded, whose standing vouches for a
-    /// schema without the contract check.
+    /// schema without the contract check, and where a probe of a vouched
+    /// database keeps what it read for the build that follows.
     open_record: Arc<TenantOpenRecord>,
 }
 
@@ -82,34 +90,49 @@ impl PendingWorkProbe for DormantTenantProbe {
 }
 
 impl DormantTenantProbe {
-    /// Vouch for the schema, then fold each store's answer, over `pool`.
+    /// Vouch for the schema, then read what the tenant owes, over `pool`.
+    ///
+    /// A standing the last complete open left vouches for the schema and names
+    /// the edition: each obligation is then read as the tenant's pacer reads
+    /// it, and the reading kept for the build that follows. Any other
+    /// standing, or one that cannot be read, leaves the contract to be checked
+    /// and the edition to be probed with the history, and keeps nothing.
     async fn earliest_over(&self, pool: &PgPool, database: &TenantDatabaseName) -> Result<PendingWork, PendingWorkError> {
-        let columnstore = self.vouched_schema(pool, database).await?;
+        if let Some(columnstore) = self.vouched_columnstore(pool, database).await {
+            let obligations = read_due_obligations(pool, self.forwarding.as_ref(), self.history, columnstore)
+                .await
+                .map_err(|error| obligation_failure(error, database))?;
+            self.open_record.keep_reading(database, WakeReading::finished_now(columnstore, obligations));
+            return Ok(obligations.earliest().map_or(PendingWork::None, PendingWork::DueAt));
+        }
+        obligations_readable(pool, database).await?;
         PendingWorkFold::default()
             .with(obligation_pending_work(pool, database, self.forwarding.as_ref()).await)?
-            .with(history_pending_work(pool, database, columnstore, self.history).await)?
+            .with(history_pending_work(pool, database, None, self.history).await)?
             .answer()
     }
 
-    /// Check the schema of `database` can be read, returning the edition's
-    /// columnstore support when the database's standing vouched for it.
-    ///
-    /// A standing the last complete open left vouches for the schema and names
-    /// the edition; any other standing, or one that cannot be read, leaves the
-    /// contract to be checked and the edition to be probed with the history.
-    async fn vouched_schema(&self, pool: &PgPool, database: &TenantDatabaseName) -> Result<Option<ColumnstoreSupport>, PendingWorkError> {
-        if let Ok(standing) = read_database_standing(pool).await
-            && let Some(columnstore) = self.open_record.verified(database, &standing)
-        {
-            return Ok(Some(columnstore));
-        }
-        obligations_readable(pool, database).await?;
-        Ok(None)
+    /// The columnstore support the record holds for the standing `database`
+    /// holds now, `None` when no complete open in this process left that
+    /// standing or it cannot be read.
+    async fn vouched_columnstore(&self, pool: &PgPool, database: &TenantDatabaseName) -> Option<ColumnstoreSupport> {
+        let standing = read_database_standing(pool).await.ok()?;
+        self.open_record.verified(database, &standing)
+    }
+}
+
+/// An obligation read of `database` that failed, classified as the wake loop
+/// reads a probe's failure.
+fn obligation_failure(error: ObligationReadError, database: &TenantDatabaseName) -> PendingWorkError {
+    match error {
+        ObligationReadError::Context(error) => pending_work_error(error, database),
+        ObligationReadError::History(error) => pending_work_failure(&error, database),
     }
 }
 
 /// The probe the wake loop asks for a dormant tenant's earliest due work,
-/// vouching for schemas by the complete opens `open_record` holds.
+/// vouching for schemas by the complete opens `open_record` holds and keeping
+/// there what it read of a vouched database.
 ///
 /// # Errors
 ///

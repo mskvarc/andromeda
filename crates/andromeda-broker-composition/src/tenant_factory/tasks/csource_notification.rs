@@ -11,8 +11,8 @@ use crate::{
     event::queued_handoff::settle,
     tenant_factory::{
         assembly_invariant::AssemblyInvariant,
+        background_pacer::BackgroundPacer,
         error::TenantAssemblyError,
-        obligation_source::Obligation,
         periodic_due::PeriodicSweep,
         storage::TenantStorage,
         tasks::{
@@ -124,6 +124,7 @@ pub(super) fn register_csource_notification_workers(
         supervisor,
         streams,
         interval_wake.clone(),
+        Arc::clone(&drive.pacing.pacer),
         CsourceNotificationPorts {
             target: storage.live_target.clone(),
             subscriptions: Arc::clone(&csource_subscriptions),
@@ -172,10 +173,12 @@ struct IntervalWake {
 /// cache. Each registration change also wakes the periodic sweep. On
 /// cancellation the queued registration changes are evaluated before the
 /// worker stops; a closed channel fails the attempt, retried after one second.
+/// Each reload of the cache takes its turn on `pacer`'s lane.
 fn register_csource_notification_processor(
     supervisor: &TaskSupervisor,
     streams: CsourceNotificationStreams,
     interval_wake: WakeHandle,
+    pacer: Arc<BackgroundPacer>,
     ports: CsourceNotificationPorts,
 ) -> Result<(), TenantAssemblyError> {
     let CsourceNotificationStreams {
@@ -207,6 +210,7 @@ fn register_csource_notification_processor(
         let interval_wake = interval_wake.clone();
         let handoffs = handoffs.clone();
         let mut subscription_receiver = subscription_changes.subscribe();
+        let pacer = Arc::clone(&pacer);
         let processor = CsourceNotificationProcessor::new(CsourceNotificationProcessorDeps {
             target: target.clone(), // clone: the closure runs once per attempt, so each attempt takes its own target.
             sub_repo: Arc::clone(&subscription_store),
@@ -219,7 +223,7 @@ fn register_csource_notification_processor(
         });
         async move {
             let mut registration_receiver = registration_changes.lock_owned().await;
-            processor.reload_cache().await.map_err(worker_notification_failure)?;
+            pacer.run_serial(processor.reload_cache()).await.map_err(worker_notification_failure)?;
             execution.mark_running();
             loop {
                 tokio::select! {
@@ -234,7 +238,7 @@ fn register_csource_notification_processor(
                         Ok(change) => processor.apply_subscription_change(change).await,
                         Err(RecvError::Lagged(skipped)) => {
                             tracing::debug!(skipped, "context-source subscription stream lagged; reloading policy cache");
-                            processor.reload_cache().await.map_err(worker_notification_failure)?;
+                            pacer.run_serial(processor.reload_cache()).await.map_err(worker_notification_failure)?;
                         }
                         Err(RecvError::Closed) => return Err(channel_closed(ChangeChannel::CsourceSubscription)),
                     },
@@ -245,7 +249,7 @@ fn register_csource_notification_processor(
                                     Ok(change) => processor.apply_subscription_change(change).await,
                                     Err(TryRecvError::Lagged(skipped)) => {
                                         tracing::debug!(skipped, "context-source subscription stream lagged before registration evaluation; reloading policy cache");
-                                        processor.reload_cache().await.map_err(worker_notification_failure)?;
+                                        pacer.run_serial(processor.reload_cache()).await.map_err(worker_notification_failure)?;
                                     }
                                     Err(TryRecvError::Empty | TryRecvError::Closed) => break,
                                 }
@@ -308,7 +312,7 @@ fn register_csource_interval_notification(
                     &move || {
                         let _ = rerun.wake();
                     },
-                    &move || pacer.record_handed_off(Obligation::PeriodicNotification),
+                    &pacer,
                     cutoff,
                 )
                 .await

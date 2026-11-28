@@ -14,7 +14,11 @@
 //! wake pass loads the tenants the record shows behind the server's extension
 //! versions, so a database whose record could not be written is opened
 //! completely again until it is, rather than loaded for its record forever.
+//!
+//! The record also keeps what a wake probe last read of a database it
+//! vouched for, until the build that follows the wake takes it.
 
+use crate::tenant_factory::wake_reading::{WakeReading, WakeReadings};
 use andromeda_ngsi_ld_lexicon::tenant_database_name::TenantDatabaseName;
 use andromeda_postgresql_context_store::{
     database_standing::{DatabaseStanding, read_database_standing},
@@ -23,7 +27,7 @@ use andromeda_postgresql_context_store::{
 use andromeda_postgresql_temporal_store::columnstore_capability::ColumnstoreSupport;
 use dashmap::DashMap;
 use sqlx::PgPool;
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 use tracing::warn;
 
 /// How one open of a tenant database went.
@@ -62,6 +66,8 @@ pub(crate) struct TenantOpenRecord {
     extension_versions: Arc<PostgresTenantExtensionVersions>,
     /// What each database's last complete open in this process left.
     verified: DashMap<TenantDatabaseName, VerifiedDatabase>,
+    /// What a wake probe last read of each database it vouched for.
+    readings: WakeReadings,
 }
 
 impl TenantOpenRecord {
@@ -71,6 +77,7 @@ impl TenantOpenRecord {
         TenantOpenRecord {
             extension_versions,
             verified: DashMap::new(),
+            readings: WakeReadings::default(),
         }
     }
 
@@ -82,6 +89,18 @@ impl TenantOpenRecord {
             .get(database)
             .filter(|verified| verified.standing == *standing)
             .map(|verified| verified.columnstore)
+    }
+
+    /// Keep `reading`, which a wake probe took of `database` after this record
+    /// vouched for its standing, for the build that follows.
+    pub(crate) fn keep_reading(&self, database: &TenantDatabaseName, reading: WakeReading) {
+        self.readings.keep(database, reading);
+    }
+
+    /// Take the reading a wake probe kept of `database`, when it finished less
+    /// than `within` ago.
+    pub(crate) fn take_reading(&self, database: &TenantDatabaseName, within: Duration) -> Option<WakeReading> {
+        self.readings.take_fresh(database, within)
     }
 
     /// Record the complete open of `database`, served by `pool`, that detected

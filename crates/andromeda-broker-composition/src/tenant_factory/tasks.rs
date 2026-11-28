@@ -285,7 +285,7 @@ pub(super) fn supervise_tasks(
         },
     )?;
     register_expiry_workers(&task_supervisor, config, storage, &services.state, &registration, &pacer)?;
-    register_context_hit_flush(&task_supervisor, storage.hit_flush.as_ref())?;
+    register_context_hit_flush(&task_supervisor, storage.hit_flush.as_ref(), Arc::clone(&pacer))?;
     if let Some(forwarding) = &services.state.subscription_forwarding {
         register_placement_resumption(&task_supervisor, Arc::clone(&pacer), Arc::clone(forwarding))?;
     }
