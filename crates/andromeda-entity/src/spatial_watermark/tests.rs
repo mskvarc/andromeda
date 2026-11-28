@@ -134,13 +134,24 @@ async fn a_query_reads_only_the_changes_above_the_last_horizon() {
 }
 
 #[tokio::test]
-async fn nothing_narrows_or_reads_before_the_first_rebuild() {
+async fn a_query_on_an_unseeded_index_goes_unnarrowed_reads_nothing_and_wakes_the_background() {
     let harness = inline_harness();
     harness.store.write("urn:ngsi-ld:Vehicle:a", 0.0);
 
     assert_eq!(near(&harness.watermark, 0.0).await, None);
-    assert_eq!(harness.watermark.catch_up().await.expect("nothing is read"), CatchUpPass::Settled);
+    assert_eq!(harness.signal.wakes(), 1);
     assert_eq!(harness.store.reads(), Vec::new());
+}
+
+#[tokio::test]
+async fn the_background_seeds_an_unseeded_index_and_queries_narrow_after_it() {
+    let harness = inline_harness();
+    harness.store.write("urn:ngsi-ld:Vehicle:a", 0.0);
+
+    assert_eq!(harness.watermark.catch_up().await.expect("the store is readable"), CatchUpPass::Settled);
+
+    assert_eq!(harness.store.reads(), vec![(Read::Full, 1)]);
+    assert_eq!(near(&harness.watermark, 0.0).await, Some(ids(&["urn:ngsi-ld:Vehicle:a"])));
 }
 
 #[tokio::test]

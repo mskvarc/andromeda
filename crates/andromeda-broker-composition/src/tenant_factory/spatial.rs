@@ -24,9 +24,11 @@ use std::sync::Arc;
 ///
 /// Composing reads no location, so the tenant serves requests as soon as its
 /// storage is assembled. An unseeded index narrows no query, so the store
-/// evaluates every geo query until the rebuild task's first pass seeds the
-/// index beside the tenant's requests. Under `watermark`, `catch_up` is what
-/// the watermark wakes its background catch-up through.
+/// evaluates every geo query until the index is seeded beside the tenant's
+/// requests: under `commit-synchronous` by the rebuild task's first pass,
+/// under `watermark` by the background catch-up the first geo query wakes.
+/// Under `watermark`, `catch_up` is what the watermark wakes its background
+/// catch-up through.
 ///
 /// # Errors
 ///
