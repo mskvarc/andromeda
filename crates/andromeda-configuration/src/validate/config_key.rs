@@ -147,6 +147,9 @@ pub enum ConfigKey {
     /// `database.write_reserve_percent`.
     #[display("database.write_reserve_percent")]
     DatabaseWriteReservePercent,
+    /// `database.planned_sessions_percent`.
+    #[display("database.planned_sessions_percent")]
+    DatabasePlannedSessionsPercent,
     /// `database.acquire_timeout`.
     #[display("database.acquire_timeout")]
     DatabaseAcquireTimeout,

@@ -74,7 +74,7 @@ impl EntityRepository {
         let names = self.with_census_counts(target, compiled, window, count, names).await?;
         let built = entity_sql::build_query(target, compiled, window, count, &names)?;
 
-        let head_rows = self.reads.acquire().await?.fetch_planned(&built.select, built.planning).await?;
+        let head_rows = self.reads.acquire_planned(built.planning).await?.fetch(&built.select).await?;
         let window_count = page_total(&head_rows, matches!(built.total, EntityTotal::OnPageRows { .. }))?;
         let step = match &built.total {
             EntityTotal::OnPageRows { uncounted: total } | EntityTotal::Counted(total) if total.walked.is_some() => page_step(&head_rows)?,
@@ -110,9 +110,9 @@ impl EntityRepository {
     ///
     /// Returns [`ContextStoreError`] when no connection is free within the
     /// acquire deadline, the statement fails or returns no row, or the
-    /// transaction it runs in cannot begin or commit.
+    /// transaction it runs in cannot begin.
     async fn count_matches(&self, count: &SelectStatement, planning: StatementPlanning) -> Result<i64, ContextStoreError> {
-        let rows = self.reads.acquire().await?.fetch_planned(count, planning).await?;
+        let rows = self.reads.acquire_planned(planning).await?.fetch(count).await?;
         let total = rows.first().ok_or(sqlx::Error::RowNotFound)?;
         Ok(total.try_get(0)?)
     }
@@ -131,7 +131,7 @@ impl EntityRepository {
         let names = self.resolve_names(compiled).await?;
         let statement = entity_sql::build_ids_query(target, compiled, window, &names)?;
 
-        let rows = self.reads.acquire().await?.fetch_planned(&statement.select, statement.planning).await?;
+        let rows = self.reads.acquire_planned(statement.planning).await?.fetch(&statement.select).await?;
         let mut ids: Vec<Identifier> = rows
             .iter()
             .map(|row| -> Result<Identifier, ContextStoreError> { stored_uri(row.try_get("id")?) })

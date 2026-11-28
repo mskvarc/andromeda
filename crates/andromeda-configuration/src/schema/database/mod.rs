@@ -2,8 +2,10 @@
 //! connects.
 
 pub mod connection;
+pub mod connection_percentage;
 pub mod maintenance;
 pub mod name_cache;
+pub mod planned_session_share;
 pub mod pooler;
 pub mod write_reserve;
 
@@ -13,6 +15,7 @@ use crate::{
         connection::PostgresConnection,
         maintenance::MaintenanceConfig,
         name_cache::NameCacheConfig,
+        planned_session_share::PlannedSessionShare,
         pooler::PoolerConfig,
         write_reserve::WriteReserve,
     },
@@ -94,6 +97,18 @@ pub struct DatabaseConfig {
         description = "The percentage of each tenant pool that read requests (queries, retrievals, discovery and temporal reads) never hold, so writes always find a connection however many reads queue. Registration writes and context source subscription writes, which queue on the tenant's one change clock, hold at most this part of the pool and at least one connection, so a burst of them alone never takes the whole pool. Rounded down to whole connections, so a pool too small to spare one keeps every connection for reads."
     )]
     pub write_reserve_percent: WriteReserve,
+    /// Percentage of a tenant's read connections that may be sessions opened
+    /// beside its pool with the planning of its gated pages that keep one
+    /// generic plan per connection in force, so such a page waits on no
+    /// transaction to set it. The read share admits them with every other
+    /// read, and a page finding none idle sets its planning in a transaction on
+    /// the pool instead. Rounded down to whole sessions, so a small read share
+    /// may open none. Not opened behind `pooler`, which keeps no setting of a
+    /// session. At most 100.
+    #[schemars(
+        description = "The percentage of a tenant's read connections that may be sessions the tenant opens beside its pool for its keyed Entity pages and temporal candidate pages that keep one generic plan per connection, with that planning in force, so such a page starts without a transaction to set it. They count against the reads `database.write_reserve_percent` leaves, so they add connections but no concurrent reads, and a page that finds none of them idle runs on the pool in a transaction of its own. Rounded down to whole sessions, so a small read share may open none. A transaction-pooling proxy keeps no setting of a session, so behind `database.pooler` none are opened."
+    )]
+    pub planned_sessions_percent: PlannedSessionShare,
     /// How long a request-path connection checkout waits for a free connection
     /// before it is shed as backpressure, in human-readable form (`"5s"`). Kept
     /// below `request_limits.timeout` so a saturated pool surfaces as a 503
@@ -130,6 +145,8 @@ pub struct DatabaseDefaults {
     pub platform_max_connections: NonZeroU32,
     /// See [`DatabaseConfig::write_reserve_percent`].
     pub write_reserve_percent: WriteReserve,
+    /// See [`DatabaseConfig::planned_sessions_percent`].
+    pub planned_sessions_percent: PlannedSessionShare,
     /// See [`DatabaseConfig::acquire_timeout`].
     pub acquire_timeout: HumanDuration,
     /// See [`DatabaseConfig::synchronous_commit`].
@@ -146,6 +163,7 @@ impl Default for DatabaseDefaults {
         DatabaseDefaults {
             platform_max_connections: NonZeroU32::MIN.saturating_add(31),
             write_reserve_percent: WriteReserve::DEFAULT,
+            planned_sessions_percent: PlannedSessionShare::DEFAULT,
             acquire_timeout: HumanDuration::from_secs(5),
             synchronous_commit: SynchronousCommit::On,
             name_cache: NameCacheConfig::default(),
@@ -162,6 +180,7 @@ impl DatabaseConfig {
         let DatabaseDefaults {
             platform_max_connections,
             write_reserve_percent,
+            planned_sessions_percent,
             acquire_timeout,
             synchronous_commit,
             name_cache,
@@ -171,6 +190,7 @@ impl DatabaseConfig {
             connection,
             platform_max_connections,
             write_reserve_percent,
+            planned_sessions_percent,
             acquire_timeout,
             synchronous_commit,
             pooler: None,

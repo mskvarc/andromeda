@@ -350,7 +350,7 @@ fn register_storage_upkeep(
     spatial_catch_up_wake: DrainWakeReceiver,
     pacer: &Arc<BackgroundPacer>,
 ) -> Result<(), TenantAssemblyError> {
-    register_pool_gauges(supervisor, storage.pool.clone(), &storage.tenant)?;
+    register_pool_gauges(supervisor, storage.pool.clone(), storage.planned_sessions.clone(), &storage.tenant)?;
     register_table_size_gauges(supervisor, Arc::clone(pacer), storage.pool.clone(), &storage.tenant)?;
     register_discovery_census_fold(supervisor, Arc::clone(pacer), storage.pool.clone())?;
     register_history_sweeps(supervisor, &storage.temporal_repo, &config.temporal.storage)?;

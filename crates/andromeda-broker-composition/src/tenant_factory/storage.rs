@@ -48,7 +48,7 @@ use andromeda_postgresql_context_store::{
     tenant_migration::{TenantSchemaState, migrate_single_tenant_db, tenant_schema_state},
 };
 use andromeda_postgresql_name_dictionary::name_lookup::NameLookup;
-use andromeda_postgresql_pool::{pool_options::configure_pool_options, pool_share::PoolShare};
+use andromeda_postgresql_pool::{planned_sessions::PlannedSessions, pool_options::configure_pool_options, pool_share::PoolShare};
 use andromeda_postgresql_temporal_store::{columnstore_capability::ColumnstoreSupport, repo::TemporalRepository};
 use andromeda_registration::{registration_census::RegistrationCensus, store::RegistrationStore};
 use andromeda_snapshot::store::SnapshotStore;
@@ -65,6 +65,10 @@ pub(super) struct TenantStorage {
     pub(super) tenant: TenantRef,
     /// The tenant's serving pool, opened against its migrated schema.
     pub(super) pool: PgPool,
+    /// The sessions the read share runs generic gated statements on, beside
+    /// the serving pool; `None` behind a transaction-pooling proxy or when the
+    /// planned session share makes no whole session.
+    pub(super) planned_sessions: Option<PlannedSessions>,
     /// The share of the serving pool every write that advances the context
     /// source change clock begins its transaction on, shared by the
     /// registration store and every context source subscription repository.
@@ -173,6 +177,23 @@ async fn open_serving_pool(config: &TenantFactoryConfig, serving_url: &Url, max_
     }
 }
 
+/// The sessions a tenant reached straight at PostgreSQL runs its generic
+/// gated statements on, the part `database.planned_sessions_percent` takes of
+/// what its read share admits. Behind a transaction-pooling proxy, which keeps
+/// no setting a session opened with, and for a share of no whole session,
+/// there are none.
+fn generic_gated_sessions(config: &TenantFactoryConfig, serving_url: &Url, reads: &PoolShare) -> Result<Option<PlannedSessions>, TenantAssemblyError> {
+    let sessions = config.database.planned_sessions_percent.sessions(reads.admitted());
+    if config.database.is_pooled() || sessions == 0 {
+        return Ok(None);
+    }
+    Ok(Some(PlannedSessions::generic_gated_branches(
+        serving_url,
+        sessions,
+        config.database.acquire_timeout(),
+    )?))
+}
+
 /// Render again the stored restatements of registered identifier patterns an
 /// older rendering produced.
 ///
@@ -257,6 +278,11 @@ pub(super) async fn initialize_storage(
     // One share for the tenant, so entity and temporal read requests together
     // hold no more of the pool than the write reserve leaves them.
     let reads = PoolShare::of_reads(&pool, config.database.write_reserve_percent);
+    let planned_sessions = generic_gated_sessions(config, serving_url, &reads)?;
+    let reads = match &planned_sessions {
+        Some(sessions) => reads.with_planned_sessions(sessions.clone()),
+        None => reads,
+    };
     // Writes queued on the change clock's row lock each hold a connection, so
     // together they hold no more of the pool than the write reserve keeps.
     let clock_writers = PoolShare::of_reserve(&pool, config.database.write_reserve_percent);
@@ -306,6 +332,7 @@ pub(super) async fn initialize_storage(
     Ok(TenantStorage {
         tenant: tenant.clone(),
         pool,
+        planned_sessions,
         clock_writers,
         live_target,
         engine,

@@ -105,6 +105,7 @@ impl ConfigKey {
             | ConfigKey::HttpBodyDecodingBlockingThreshold
             | ConfigKey::DatabasePoolerMaxConnectionsPerTenant
             | ConfigKey::DatabaseWriteReservePercent
+            | ConfigKey::DatabasePlannedSessionsPercent
             | ConfigKey::DatabaseAcquireTimeout
             | ConfigKey::DatabaseNameCacheMaxSizePerDictionary
             | ConfigKey::DatabaseNameCacheIdleEvictionAfter

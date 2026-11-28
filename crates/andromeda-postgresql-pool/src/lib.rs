@@ -7,7 +7,8 @@
 //! deadline) is decided once rather than per call site, and so are the shares
 //! of a tenant pool that read requests and the writes queued on one lock may
 //! hold beside every other write, and how a read runs a statement as its
-//! planning asks. The crate also decides which driver errors
+//! planning asks, on sessions opened with its settings where a deployment
+//! keeps them. The crate also decides which driver errors
 //! are retryable store conditions (saturation, a rolled back transaction, an
 //! unreachable store) rather than faults, how a tenant database's URL is
 //! derived from a base URL, which base a pending-work probe of a tenant
@@ -28,6 +29,11 @@ pub mod fake_database_error;
 pub mod pending_work_failure;
 /// How a `sqlx` error is classified into the failure a port carries.
 pub mod persistence_classification;
+/// A connection a read share admitted for one statement of a planning.
+pub mod planned_connection;
+/// Connections of a tenant that open with one statement planning's settings
+/// in force.
+pub mod planned_sessions;
 /// The broker's shared pool tuning.
 pub mod pool_options;
 /// The connections of a tenant pool one class of requests may hold.

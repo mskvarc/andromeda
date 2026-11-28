@@ -8,6 +8,7 @@ use crate::{
         obligation_source::ObligationSource,
         periodic_due::PeriodicDue,
         tasks::TaskSupervision,
+        tenant_pools::TenantPools,
     },
 };
 use andromeda_delivery::{dispatch::TransportDispatcher, mqtt::pool::MqttTransportPool};
@@ -35,8 +36,8 @@ pub(crate) struct BrokerTenantRuntime {
     commits: Arc<PendingCommits>,
     /// The tenant's notification transports, shut down once no task can send.
     transport: Arc<TransportDispatcher>,
-    /// The tenant's serving pool, closed last.
-    pool: PgPool,
+    /// The tenant's pools, closed last.
+    pools: TenantPools,
     /// Supervisor of the tenant's registered tasks, shut down first.
     task_supervisor: TaskSupervisor,
     /// Paces the tenant's sweeps; told of every use of the runtime.
@@ -55,7 +56,7 @@ impl BrokerTenantRuntime {
         hit_flush: Option<Arc<ContextHitFlush>>,
         supervision: TaskSupervision,
         transport: Arc<TransportDispatcher>,
-        pool: PgPool,
+        pools: TenantPools,
         pacer: Arc<BackgroundPacer>,
         obligations: Arc<dyn ObligationSource>,
         periodic_due: Arc<PeriodicDue>,
@@ -70,7 +71,7 @@ impl BrokerTenantRuntime {
             handoffs,
             commits,
             transport,
-            pool,
+            pools,
             task_supervisor,
             pacer,
             obligations,
@@ -90,7 +91,7 @@ impl BrokerTenantRuntime {
 
     /// The tenant's serving pool.
     pub(super) const fn pool(&self) -> &PgPool {
-        &self.pool
+        &self.pools.serving
     }
 }
 
@@ -105,7 +106,7 @@ impl TenantRuntime for BrokerTenantRuntime {
             flush.drain().await;
         }
         info!(event = "tenant_context_hits_flushed");
-        self.pool.close().await;
+        self.pools.close().await;
         info!(event = "tenant_pool_closed");
     }
 
@@ -157,7 +158,7 @@ mod tests {
         let handoff_wait = source.find("wait_for_handoffs(&self.handoffs).await").ok_or("hand-off wait call missing")?;
         let transport_shutdown = source.find("self.transport.shutdown().await").ok_or("transport shutdown call missing")?;
         let hits_drain = source.find("flush.drain().await").ok_or("hit drain call missing")?;
-        let pool_shutdown = source.find("self.pool.close().await").ok_or("pool shutdown call missing")?;
+        let pool_shutdown = source.find("self.pools.close().await").ok_or("pool shutdown call missing")?;
         assert!(task_shutdown < handoff_wait);
         assert!(handoff_wait < transport_shutdown);
         assert!(transport_shutdown < hits_drain);

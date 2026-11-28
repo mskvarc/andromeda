@@ -9,6 +9,7 @@
 //! lock, so they hold at most the reserve themselves, and no burst of them
 //! alone takes the whole pool.
 
+use crate::schema::database::connection_percentage::percent_of;
 use derive_more::Into;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -57,10 +58,8 @@ impl WriteReserve {
     /// connection keeps every one for reads, and a pool of at least one
     /// connection always leaves reads one.
     #[must_use]
-    pub fn read_connections(self, max_connections: u32) -> u32 {
-        let percent = u32::from(self.0);
-        let reserved = max_connections / 100 * percent + max_connections % 100 * percent / 100;
-        max_connections - reserved
+    pub const fn read_connections(self, max_connections: u32) -> u32 {
+        max_connections - percent_of(self.0, max_connections)
     }
 
     /// How many connections of a pool of `max_connections` the reserve keeps
@@ -70,7 +69,7 @@ impl WriteReserve {
     /// Rounded down like the read share, so a pool too small to spare a whole
     /// connection reserves none.
     #[must_use]
-    pub fn reserved_connections(self, max_connections: u32) -> u32 {
+    pub const fn reserved_connections(self, max_connections: u32) -> u32 {
         max_connections - self.read_connections(max_connections)
     }
 }

@@ -27,6 +27,7 @@ use crate::{
             supervise_tasks,
         },
         temporal_history::compose_temporal_history,
+        tenant_pools::TenantPools,
         transport::construct_dispatcher,
     },
     tenant_state::AndromedaState,
@@ -88,6 +89,8 @@ pub(crate) mod subscription_services;
 mod tasks;
 mod temporal_history;
 mod temporal_intent_task;
+/// The connection pools one tenant's runtime holds open and closes last.
+pub(crate) mod tenant_pools;
 mod transport;
 
 /// Builds a tenant's runtime from the broker's configuration.
@@ -357,6 +360,17 @@ async fn build_tenant_state(
     let supervision = supervise_tasks(config, &storage, &services, &writes, &dispatcher, task_supervisor, channels)?;
     Ok((
         services.state,
-        BrokerTenantRuntime::new(storage.hit_flush, supervision, dispatcher, storage.pool, pacer, obligations, periodic_due),
+        BrokerTenantRuntime::new(
+            storage.hit_flush,
+            supervision,
+            dispatcher,
+            TenantPools {
+                serving: storage.pool,
+                planned_sessions: storage.planned_sessions,
+            },
+            pacer,
+            obligations,
+            periodic_due,
+        ),
     ))
 }

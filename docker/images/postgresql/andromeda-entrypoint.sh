@@ -140,7 +140,7 @@ andromeda_tune() {
 		wal_disk_mb=$(( wal_disk_mb / 4 ))
 	fi
 	max_conns="$(andromeda_command_line_max_connections "$@")"
-	# The broker's default pools need about 150 connections.
+	# The broker's default pools need about 180 connections.
 	: "${max_conns:=${TS_TUNE_MAX_CONNS:-200}}"
 	bg_workers="$(andromeda_background_workers)"
 
