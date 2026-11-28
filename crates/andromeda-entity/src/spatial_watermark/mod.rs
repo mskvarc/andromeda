@@ -137,7 +137,9 @@ impl SpatialWatermark {
     /// Takes in at most [`QUERY_CATCH_UP_BOUND`] changed entities first. It
     /// never waits for a rebuild or for the background catch-up, and returns
     /// `None` at once while the background catch-up takes a backlog in or while
-    /// more entities changed than the bound.
+    /// more entities changed than the bound. An index no rebuild has seeded
+    /// also returns `None`, and wakes the background catch-up to seed it, so a
+    /// tenant no geo query reaches never reads its locations.
     ///
     /// # Errors
     ///
@@ -151,8 +153,7 @@ impl SpatialWatermark {
             return Ok(Some(read(&self.index)));
         }
         match state.standing.clone() {
-            Standing::Unseeded => Ok(None),
-            Standing::Behind(_) => {
+            Standing::Unseeded | Standing::Behind(_) => {
                 drop(state);
                 self.trigger.wake();
                 Ok(None)
@@ -175,7 +176,9 @@ impl SpatialWatermark {
     /// A current index takes in what changed with one bounded step. An index
     /// with more waiting, or that such a step finds behind, takes the backlog
     /// in with one unbounded read, during which every geo query is answered by
-    /// the store in full.
+    /// the store in full. An index no rebuild has seeded is seeded by one; what
+    /// was written while it read the store, the next query or catch-up takes
+    /// in.
     ///
     /// # Errors
     ///
@@ -184,7 +187,11 @@ impl SpatialWatermark {
     pub async fn catch_up(&self) -> Result<CatchUpPass, EntityError> {
         let state = self.state.lock_arc().await;
         let horizon = match state.standing.clone() {
-            Standing::Unseeded => return Ok(CatchUpPass::Settled),
+            Standing::Unseeded => {
+                drop(state);
+                self.rebuild().await?;
+                return Ok(CatchUpPass::Settled);
+            }
             Standing::Behind(horizon) => {
                 drop(state);
                 horizon

@@ -33,7 +33,11 @@ use andromeda_task_runtime::{
     task_name::TaskName,
     wake_trigger::{DrainFallbackPolicy, DrainWakeReceiver, WakeHandle, WakeRequest},
 };
-use std::{future::Future, sync::Arc, time::Duration};
+use std::{
+    future::Future,
+    sync::{Arc, atomic::AtomicU64},
+    time::Duration,
+};
 
 /// The first sleep of an idle catch-up drain, and how long shutdown waits for
 /// a catch-up pass.
@@ -68,13 +72,16 @@ pub(in crate::tenant_factory) fn spatial_catch_up_signal(wake: WakeHandle) -> Ar
 /// Register the tasks that keep the tenant's spatial index exact under the
 /// consistency mode it was composed for.
 ///
-/// Every mode with an index rebuilds it periodically. The first pass seeds the
-/// index beside the tenant's requests, and until it completes the store
-/// evaluates every geo query. Later passes drop the entries of entities
-/// deleted since, and under `commit-synchronous` bring in the writes of
-/// another broker process sharing the store. Under `watermark` a wake-driven
-/// drain also takes in, in the background, the changes a geo query leaves to
-/// it.
+/// Every mode with an index rebuilds it periodically, and until the index is
+/// seeded the store evaluates every geo query. Under `commit-synchronous` the
+/// first pass seeds the index beside the tenant's requests, in the tenant's
+/// background turn. Later passes drop the entries of entities deleted since,
+/// and under `commit-synchronous` bring in the writes of another broker
+/// process sharing the store. Under `watermark` a wake-driven drain takes in,
+/// in the background, the changes a geo query leaves to it, and seeds the
+/// index when the first geo query finds it unseeded, so a tenant loaded only
+/// for its due work reads no location. A `watermark` rebuild runs only once
+/// the tenant may have been written since the last one.
 ///
 /// # Errors
 ///
@@ -94,15 +101,16 @@ pub(super) fn register_spatial_workers(
             let index = Arc::clone(index);
             let source = Arc::clone(&storage.entity_ports.spatial_snapshots);
             let placement = Arc::new(location_placement(&storage.tenant)?);
-            register_spatial_rebuild(supervisor, cadence, move || {
+            register_spatial_rebuild(supervisor, cadence, RebuildTurn::EveryTick(pacer), move || {
                 let (index, source, placement) = (Arc::clone(&index), Arc::clone(&source), Arc::clone(&placement));
                 async move { rebuild_location_index(&index, source.as_ref(), &placement, &TokioBlockingExecutor).await }
             })
         }
         SpatialAcceleration::Watermark(watermark) => {
-            register_spatial_catch_up(supervisor, Arc::clone(watermark), cadence, catch_up_wake, pacer)?;
+            register_spatial_catch_up(supervisor, Arc::clone(watermark), cadence, catch_up_wake, Arc::clone(&pacer))?;
             let watermark = Arc::clone(watermark);
-            register_spatial_rebuild(supervisor, cadence, move || {
+            let observed = Arc::new(pacer.written_observation());
+            register_spatial_rebuild(supervisor, cadence, RebuildTurn::WhenWritten { pacer, observed }, move || {
                 let watermark = Arc::clone(&watermark);
                 async move { watermark.rebuild().await }
             })
@@ -110,12 +118,34 @@ pub(super) fn register_spatial_workers(
     }
 }
 
-/// Register the periodic spatial rebuild at `cadence`.
+/// Which ticks of the periodic rebuild read the store, and in what turn.
+enum RebuildTurn {
+    /// Every tick, in the tenant's background turn: an index composed
+    /// `commit-synchronous` has no other way to be seeded.
+    EveryTick(Arc<BackgroundPacer>),
+    /// Only a tick after the tenant may have been written since the last
+    /// rebuild: an index composed `watermark` is seeded by the catch-up the
+    /// first geo query wakes.
+    WhenWritten {
+        /// The tenant's pacer.
+        pacer: Arc<BackgroundPacer>,
+        /// The write count the rebuild last ran under.
+        observed: Arc<AtomicU64>,
+    },
+}
+
+/// Register the periodic spatial rebuild at `cadence`, its ticks taken as
+/// `turn` says.
 ///
-/// The first pass runs once the tenant's tasks start, within the spread the
+/// The first tick comes once the tenant's tasks start, within the spread the
 /// tenant's supervisor gives every scheduled task, so tenants loaded together
 /// do not all read every location at once.
-fn register_spatial_rebuild<Rebuild, Pass>(supervisor: &TaskSupervisor, cadence: Duration, rebuild: Rebuild) -> Result<(), TenantAssemblyError>
+fn register_spatial_rebuild<Rebuild, Pass>(
+    supervisor: &TaskSupervisor,
+    cadence: Duration,
+    turn: RebuildTurn,
+    rebuild: Rebuild,
+) -> Result<(), TenantAssemblyError>
 where
     Rebuild: Fn() -> Pass + Send + Sync + 'static,
     Pass: Future<Output = Result<RebuildOutcome, EntityError>> + Send + 'static,
@@ -128,12 +158,20 @@ where
         RestartPolicy::transient(u32::MAX, BackoffSchedule::constant(cadence)),
         ShutdownPolicy::new(cadence),
     );
+    let turn = Arc::new(turn);
     let task = ScheduledTask::new(registration, schedule, move |_execution| {
         let pass = rebuild();
+        let turn = Arc::clone(&turn);
         async move {
-            let outcome = pass.await.map_err(classify_entity_expiry_failure)?;
-            tracing::info!(located_entities = outcome.located_entities, "spatial rebuild completed");
-            Ok(())
+            let pass = async move {
+                let outcome = pass.await.map_err(classify_entity_expiry_failure)?;
+                tracing::info!(located_entities = outcome.located_entities, "spatial rebuild completed");
+                Ok(())
+            };
+            match turn.as_ref() {
+                RebuildTurn::EveryTick(pacer) => pacer.run_serial(pass).await,
+                RebuildTurn::WhenWritten { pacer, observed } => pacer.run_when_written(observed, pass).await,
+            }
         }
     });
     supervisor
@@ -184,38 +222,83 @@ fn register_spatial_catch_up(
 
 #[cfg(test)]
 mod tests {
-    use crate::tenant_factory::tasks::spatial_maintenance::register_spatial_rebuild;
-    use andromeda_entity::{port::spatial_snapshot::ChangeHorizon, spatial_reconciliation::RebuildOutcome};
+    use crate::tenant_factory::{
+        background_pacer::BackgroundPacer,
+        obligation_source::NothingOwed,
+        tasks::spatial_maintenance::{RebuildTurn, register_spatial_rebuild},
+    };
+    use andromeda_entity::{error::EntityError, port::spatial_snapshot::ChangeHorizon, spatial_reconciliation::RebuildOutcome};
     use andromeda_task_runtime::supervisor::TaskSupervisor;
+    use andromeda_tenancy::state_factory::RuntimeActivity;
+    use futures::future::{BoxFuture, FutureExt};
     use std::{sync::Arc, time::Duration};
     use tokio::{runtime::Handle, sync::Notify, time::timeout};
 
     /// The rebuild cadence's default.
     const CADENCE: Duration = Duration::from_mins(30);
 
-    #[tokio::test(start_paused = true)]
-    async fn the_first_rebuild_seeds_the_index_without_waiting_a_cadence() {
-        let process = TaskSupervisor::process(Handle::current());
-        let supervisor = process.tenant(0);
-        let passes = Arc::new(Notify::new());
-        let pass = Arc::clone(&passes);
+    /// A tenant's pacer, its sweeps on a 30-second cadence.
+    fn pacer() -> Arc<BackgroundPacer> {
+        Arc::new(BackgroundPacer::new(Duration::from_secs(30), Arc::new(NothingOwed)))
+    }
 
-        register_spatial_rebuild(&supervisor, CADENCE, move || {
-            let pass = Arc::clone(&pass);
+    /// A rebuild that reports each pass it runs on `passes`.
+    fn counted(passes: &Arc<Notify>) -> impl Fn() -> BoxFuture<'static, Result<RebuildOutcome, EntityError>> + Send + Sync + 'static {
+        let passes = Arc::clone(passes);
+        move || {
+            let passes = Arc::clone(&passes);
             async move {
-                pass.notify_one();
+                passes.notify_one();
                 Ok(RebuildOutcome {
                     located_entities: 0,
                     horizon: ChangeHorizon::new(1, Vec::new()),
                 })
             }
-        })
-        .expect("the rebuild registers");
+            .boxed()
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_commit_synchronous_index_is_seeded_without_waiting_a_cadence() {
+        let process = TaskSupervisor::process(Handle::current());
+        let supervisor = process.tenant(0);
+        let passes = Arc::new(Notify::new());
+
+        register_spatial_rebuild(&supervisor, CADENCE, RebuildTurn::EveryTick(pacer()), counted(&passes)).expect("the rebuild registers");
 
         // Past the ten-second spread a tenant's supervisor gives a scheduled
         // task, and far short of one cadence.
         timeout(Duration::from_secs(15), passes.notified())
             .await
             .expect("the first rebuild runs within the startup spread");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_watermark_rebuild_reads_nothing_until_the_tenant_may_have_been_written() {
+        let process = TaskSupervisor::process(Handle::current());
+        let supervisor = process.tenant(0);
+        let passes = Arc::new(Notify::new());
+        let pacer = pacer();
+        let observed = Arc::new(pacer.written_observation());
+
+        register_spatial_rebuild(
+            &supervisor,
+            Duration::from_secs(60),
+            RebuildTurn::WhenWritten {
+                pacer: Arc::clone(&pacer),
+                observed,
+            },
+            counted(&passes),
+        )
+        .expect("the rebuild registers");
+        assert!(
+            timeout(Duration::from_secs(15), passes.notified()).await.is_err(),
+            "the first tick of an unwritten tenant reads no location"
+        );
+
+        pacer.record_activity();
+        timeout(Duration::from_secs(70), passes.notified())
+            .await
+            .expect("the tick after a use rebuilds");
     }
 }
