@@ -12,6 +12,7 @@ use crate::{
     tenant_factory::{
         assembly_invariant::AssemblyInvariant,
         error::TenantAssemblyError,
+        obligation_source::Obligation,
         periodic_due::PeriodicSweep,
         storage::TenantStorage,
         tasks::{
@@ -288,6 +289,7 @@ fn register_csource_interval_notification(
         subscription_changes,
     )?;
     let PeriodicSweepDrive { pacing, evaluations } = drive;
+    let pacer = Arc::clone(&pacing.pacer);
     register_notification_schedule(
         supervisor,
         "csource-notification-interval",
@@ -298,6 +300,7 @@ fn register_csource_interval_notification(
             let operation = Arc::clone(&operation);
             let evaluations = evaluations.clone();
             let rerun = rerun.clone();
+            let pacer = Arc::clone(&pacer);
             async move {
                 periodic_pass(
                     &operation,
@@ -305,6 +308,7 @@ fn register_csource_interval_notification(
                     &move || {
                         let _ = rerun.wake();
                     },
+                    &move || pacer.record_handed_off(Obligation::PeriodicNotification),
                     cutoff,
                 )
                 .await

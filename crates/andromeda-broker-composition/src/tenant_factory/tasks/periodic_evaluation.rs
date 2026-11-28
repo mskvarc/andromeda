@@ -89,29 +89,40 @@ impl PeriodicEvaluation for CsourceIntervalNotificationOperation {
 ///
 /// `rerun` is called once an evaluation this pass found still in flight has
 /// ended, so the Subscription's owed grid point is not left waiting for the
-/// next grid point of the whole sweep.
+/// next grid point of the whole sweep. `ended` is called once each evaluation
+/// this pass started has ended, having recorded the grid point it answered.
 ///
 /// # Errors
 ///
 /// Returns [`NotificationError`] when the due Subscriptions or the next due
 /// instant cannot be read.
-pub(super) async fn periodic_pass<E, R>(
+pub(super) async fn periodic_pass<E, R, D>(
     evaluation: &Arc<E>,
     slots: &KeyedSlots<SubscriptionKey>,
     rerun: &R,
+    ended: &D,
     cutoff: DateTime<Utc>,
 ) -> Result<Option<DateTime<Utc>>, NotificationError>
 where
     E: PeriodicEvaluation,
     R: Fn() + Clone + Send + Sync + 'static,
+    D: Fn() + Clone + Send + Sync + 'static,
 {
     for due in evaluation.due(cutoff).await? {
         let key = E::key(&due);
         let evaluating = Arc::clone(evaluation);
         let rerun = rerun.clone();
+        let ended = ended.clone();
         // A Subscription still in flight is refused here; its own evaluation
         // calls `rerun` once it ends.
-        let _admission = slots.offer(key, async move { evaluating.evaluate(due, cutoff).await }, rerun);
+        let _admission = slots.offer(
+            key,
+            async move {
+                evaluating.evaluate(due, cutoff).await;
+                ended();
+            },
+            rerun,
+        );
     }
     evaluation.next_due(cutoff).await
 }
@@ -255,7 +266,7 @@ mod tests {
         let slots = slots();
         let cutoff = Utc::now();
 
-        let next = timeout(Duration::from_secs(5), periodic_pass(&evaluation, &slots, &|| {}, cutoff))
+        let next = timeout(Duration::from_secs(5), periodic_pass(&evaluation, &slots, &|| {}, &|| {}, cutoff))
             .await
             .expect("the pass does not wait for its evaluations")
             .expect("the pass reads what is due");
@@ -265,7 +276,7 @@ mod tests {
         pretty_assertions::assert_eq!(first, [Due::First, Due::Second]);
         until_free(&slots, Due::Second).await;
 
-        periodic_pass(&evaluation, &slots, &|| {}, cutoff + TimeDelta::seconds(1))
+        periodic_pass(&evaluation, &slots, &|| {}, &|| {}, cutoff + TimeDelta::seconds(1))
             .await
             .expect("the pass reads what is due");
 
@@ -282,10 +293,12 @@ mod tests {
         let wake = move || rerun_sender.send(()).expect("the test reads the wakes");
         let cutoff = Utc::now();
 
-        periodic_pass(&evaluation, &slots, &wake, cutoff).await.expect("the pass reads what is due");
+        periodic_pass(&evaluation, &slots, &wake, &|| {}, cutoff)
+            .await
+            .expect("the pass reads what is due");
         let _ = [next_started(&mut log).await, next_started(&mut log).await];
         until_free(&slots, Due::Second).await;
-        periodic_pass(&evaluation, &slots, &wake, cutoff + TimeDelta::seconds(1))
+        periodic_pass(&evaluation, &slots, &wake, &|| {}, cutoff + TimeDelta::seconds(1))
             .await
             .expect("the pass reads what is due");
         pretty_assertions::assert_eq!(next_started(&mut log).await, Due::Second);
@@ -298,7 +311,7 @@ mod tests {
             .expect("the wake still reports");
         assert!(!slots.is_in_flight(&key(Due::First)), "the key is free before the sweep is woken");
         until_free(&slots, Due::Second).await;
-        periodic_pass(&evaluation, &slots, &wake, cutoff + TimeDelta::seconds(2))
+        periodic_pass(&evaluation, &slots, &wake, &|| {}, cutoff + TimeDelta::seconds(2))
             .await
             .expect("the pass reads what is due");
 
@@ -308,6 +321,33 @@ mod tests {
         gate.notify_one();
     }
 
+    /// A verdict read before an evaluation recorded its grid point holds the
+    /// point due, so every evaluation reports its end only once it is over.
+    #[tokio::test]
+    async fn each_evaluation_the_pass_started_reports_its_end_once_it_has_ended() {
+        let gate = Arc::new(Notify::new());
+        let (evaluation, mut log) = TwoDue::new([Some(Arc::clone(&gate)), None]);
+        let slots = slots();
+        let (ended_sender, mut ended) = mpsc::unbounded_channel();
+        let report = move || ended_sender.send(()).expect("the test reads the ends");
+
+        periodic_pass(&evaluation, &slots, &|| {}, &report, Utc::now())
+            .await
+            .expect("the pass reads what is due");
+        let _ = [next_started(&mut log).await, next_started(&mut log).await];
+        timeout(Duration::from_secs(5), ended.recv())
+            .await
+            .expect("the ungated evaluation ends")
+            .expect("the end still reports");
+        assert!(ended.try_recv().is_err(), "the gated evaluation has not ended");
+
+        gate.notify_one();
+        timeout(Duration::from_secs(5), ended.recv())
+            .await
+            .expect("the gated evaluation ends once released")
+            .expect("the end still reports");
+    }
+
     #[tokio::test]
     async fn shutting_the_tenant_down_stops_every_evaluation_in_flight() {
         // The process scope is held: dropping it cancels every tenant under it.
@@ -315,7 +355,7 @@ mod tests {
         let supervisor = process.tenant(0);
         let slots = register_periodic_evaluations(&supervisor).expect("the task registers");
         let (evaluation, mut log) = TwoDue::new([Some(Arc::new(Notify::new())), Some(Arc::new(Notify::new()))]);
-        periodic_pass(&evaluation, &slots, &|| {}, Utc::now())
+        periodic_pass(&evaluation, &slots, &|| {}, &|| {}, Utc::now())
             .await
             .expect("the pass reads what is due");
         let _ = [next_started(&mut log).await, next_started(&mut log).await];

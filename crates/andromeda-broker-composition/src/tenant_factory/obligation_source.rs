@@ -64,6 +64,46 @@ pub(crate) enum Obligation {
     HistoryRetention,
 }
 
+/// What a pass serving one obligation may change.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PassReach {
+    /// Only what the obligations are read from: when each periodic
+    /// Subscription was last notified.
+    Obligations,
+    /// The tenant's data too, which the work only a write can create (the
+    /// gauges, the census fold, the cleanups, the spatial catch-up, the
+    /// history sweeps) observes.
+    Data,
+}
+
+impl Obligation {
+    /// What a pass serving this obligation may change.
+    ///
+    /// A periodic sweep pass selects the Subscriptions due and hands each to an
+    /// evaluation that records the grid point it answered, which only the
+    /// obligations read. Every other pass may write the tenant's data.
+    pub(crate) const fn reach(self) -> PassReach {
+        match self {
+            Obligation::PeriodicNotification => PassReach::Obligations,
+            Obligation::NotificationDelivery
+            | Obligation::SnapshotStatusDelivery
+            | Obligation::SideEffect
+            | Obligation::TemporalAppend
+            | Obligation::SnapshotPreparation
+            | Obligation::EntityExpiry
+            | Obligation::SubscriptionExpiry
+            | Obligation::RegistrationExpiry
+            | Obligation::SnapshotExpiry
+            | Obligation::EntityMapExpiry
+            | Obligation::PostedQueryExpiry
+            | Obligation::CachedContextExpiry
+            | Obligation::SubscriptionForwarding
+            | Obligation::HistoryConversion
+            | Obligation::HistoryRetention => PassReach::Data,
+        }
+    }
+}
+
 /// When each obligation of a tenant next falls due, `None` for one with
 /// nothing outstanding.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
