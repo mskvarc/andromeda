@@ -9,7 +9,7 @@
 //! interpolated into a statement string.
 
 use crate::{cast::cast, pg_type::PostgresType, setting::Setting};
-use sea_query::{Alias, Expr, ExprTrait, Func, Iden, QueryStatementBuilder, SelectStatement, SimpleExpr};
+use sea_query::{Alias, CaseStatement, Expr, ExprTrait, Func, Iden, QueryStatementBuilder, SelectStatement, SimpleExpr};
 
 /// The `pg_extension` system catalog.
 #[derive(Iden, Clone, Copy)]
@@ -86,6 +86,58 @@ pub fn extension_shipped_version(name: &str) -> SimpleExpr {
         .expr(Expr::col(Alias::new("default_version")))
         .from(PgAvailableExtensions)
         .and_where(Expr::col(Alias::new("name")).eq(name.to_owned()))
+        .to_owned();
+    SimpleExpr::SubQuery(None, Box::new(subquery.into_sub_query_statement()))
+}
+
+/// `SELECT MAX(CASE WHEN name = name THEN default_version END) AS column, ...
+/// FROM pg_available_extensions WHERE name IN (names)` - the version each of
+/// `extensions` the server's installation ships, under the column paired with
+/// it, `NULL` for one it does not ship.
+///
+/// The installation's control files are read once for every extension named,
+/// where one [`extension_shipped_version`] per extension reads them each time.
+/// The aggregate yields exactly one row, so a caller may add scalar
+/// expressions to the select.
+#[must_use]
+pub fn shipped_versions_select(extensions: &[(&str, &str)]) -> SelectStatement {
+    let mut select = SelectStatement::new();
+    for (name, column) in extensions {
+        let shipped = CaseStatement::new()
+            .case(Expr::col(Alias::new("name")).eq((*name).to_owned()), Expr::col(Alias::new("default_version")))
+            .finally(Expr::null());
+        select.expr_as(Func::max(shipped), Alias::new(*column));
+    }
+    select
+        .from(PgAvailableExtensions)
+        .and_where(Expr::col(Alias::new("name")).is_in(extensions.iter().map(|(name, _)| (*name).to_owned())));
+    select
+}
+
+/// `pg_postmaster_start_time()` - when the running server started.
+///
+/// It moves with every restart, and so with every change of the server
+/// binaries, the extension libraries and control files an image upgrade
+/// installs, and every setting only a restart applies.
+#[must_use]
+pub fn server_start_time() -> SimpleExpr {
+    Func::cust(PgPostmasterStartTime).args::<[SimpleExpr; 0]>([]).into()
+}
+
+/// The `pg_postmaster_start_time` system function.
+#[derive(Iden, Clone, Copy)]
+#[iden = "pg_postmaster_start_time"]
+struct PgPostmasterStartTime;
+
+/// `(SELECT oid FROM pg_database WHERE datname = current_database())` - the
+/// object identifier of the database the session is attached to, which a
+/// database dropped and created again under the same name does not keep.
+#[must_use]
+pub fn current_database_oid() -> SimpleExpr {
+    let subquery = SelectStatement::new()
+        .expr(Expr::col(Alias::new("oid")))
+        .from(Alias::new("pg_database"))
+        .and_where(Expr::col(Alias::new("datname")).eq(current_database()))
         .to_owned();
     SimpleExpr::SubQuery(None, Box::new(subquery.into_sub_query_statement()))
 }
@@ -262,6 +314,7 @@ struct PgDatabaseSize;
 mod tests {
     use crate::{
         introspection::{
+            current_database_oid,
             current_database_size,
             current_role_is_member_of,
             current_role_is_superuser,
@@ -274,7 +327,9 @@ mod tests {
             extension_version,
             relation_exists,
             schema_exists,
+            server_start_time,
             server_version_num,
+            shipped_versions_select,
             table_is_visible,
             transaction_has_not_written,
         },
@@ -282,6 +337,31 @@ mod tests {
     };
     use pretty_assertions::assert_eq;
     use sea_query::{Alias, Expr, PostgresQueryBuilder, Query};
+
+    #[test]
+    fn the_shipped_versions_of_several_extensions_are_read_in_one_scan_of_the_control_files() {
+        let (sql, values) = shipped_versions_select(&[("postgis", "postgis_shipped"), ("timescaledb", "timescaledb_shipped")]).build(PostgresQueryBuilder);
+        assert_eq!(
+            sql,
+            concat!(
+                r#"SELECT MAX((CASE WHEN ("name" = $1) THEN "default_version" ELSE NULL END)) AS "postgis_shipped", "#,
+                r#"MAX((CASE WHEN ("name" = $2) THEN "default_version" ELSE NULL END)) AS "timescaledb_shipped" "#,
+                r#"FROM "pg_available_extensions" WHERE "name" IN ($3, $4)"#
+            )
+        );
+        assert_eq!(values.0.len(), 4, "{sql}");
+    }
+
+    #[test]
+    fn the_server_start_and_the_database_identity_are_read_without_arguments() {
+        assert_eq!(
+            Query::select()
+                .expr(server_start_time())
+                .expr(current_database_oid())
+                .to_string(PostgresQueryBuilder),
+            r#"SELECT pg_postmaster_start_time(), (SELECT "oid" FROM "pg_database" WHERE "datname" = current_database())"#
+        );
+    }
 
     #[test]
     fn the_current_schema_is_a_call_without_arguments() {

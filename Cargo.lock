@@ -188,6 +188,7 @@ dependencies = [
  "axum",
  "bytes",
  "chrono",
+ "dashmap",
  "derive_more",
  "file-rotate",
  "futures",

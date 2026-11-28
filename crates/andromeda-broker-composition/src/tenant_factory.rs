@@ -9,8 +9,10 @@ use crate::{
     tenant_factory::{
         background_pacer::BackgroundPacer,
         commit_consequence::RuntimeCommitConsequencePublisher,
+        database_open::TenantDatabaseAccess,
         error::TenantAssemblyError,
         obligation_source::{ObligationSource, TenantObligations},
+        open_record::{TenantOpenRecord, TenantOpening},
         periodic_due::PeriodicDue,
         runtime::BrokerTenantRuntime,
         services::{TenantServiceCollaborators, construct_services},
@@ -54,7 +56,7 @@ use andromeda_context_commit::{commit_consequence_publisher::CommitConsequencePu
 use andromeda_delivery::mqtt::pool::MqttTransportPool;
 use andromeda_ngsi_ld_lexicon::{context_source_alias::ContextSourceAlias, tenant_database_name::TenantDatabaseName};
 use andromeda_postgresql_atomic_write::committer::PostgresAtomicCommitter;
-use andromeda_postgresql_context_store::{database_defaults::DatabaseDefaults, tenant_extension_versions::PostgresTenantExtensionVersions};
+use andromeda_postgresql_context_store::database_defaults::DatabaseDefaults;
 use andromeda_postgresql_pool::database_url::DatabaseUrl;
 use andromeda_subscription_forwarding::{mapping::ForwardedSubscriptionRouter, receiver::ReceiverEndpoint};
 use andromeda_task_runtime::{supervisor::TaskSupervisor, wake_trigger::wake_channel};
@@ -65,18 +67,21 @@ use std::{
     hash::Hasher,
     sync::{Arc, OnceLock},
 };
-use tracing::{debug, warn};
+use tracing::debug;
 use url::Url;
 
 mod assembly_invariant;
 mod background_pacer;
 mod commit_consequence;
+mod database_open;
 mod due_work_check;
 mod error;
 #[cfg(test)]
 mod held_change_fixture;
 mod name_dictionaries;
 mod obligation_source;
+/// The record of the tenant databases the broker opened completely.
+pub(crate) mod open_record;
 mod periodic_due;
 /// Runtime ownership and ordered shutdown.
 pub(crate) mod runtime;
@@ -113,8 +118,9 @@ pub(crate) struct BrokerTenantFactory {
     process_tasks: TaskSupervisor,
     /// The platform route from minted subscription identifiers to tenants.
     subscription_router: Arc<dyn ForwardedSubscriptionRouter>,
-    /// The platform record of the extension versions each opened tenant holds.
-    extension_versions: Arc<PostgresTenantExtensionVersions>,
+    /// The record of every complete open, whose standing lets a later open
+    /// skip its checks.
+    open_record: Arc<TenantOpenRecord>,
 }
 
 /// The tables tenant construction reads, kept for every tenant it builds.
@@ -193,7 +199,7 @@ impl BrokerTenantFactory {
         direct_url: DatabaseUrl,
         process_tasks: TaskSupervisor,
         subscription_router: Arc<dyn ForwardedSubscriptionRouter>,
-        extension_versions: Arc<PostgresTenantExtensionVersions>,
+        open_record: Arc<TenantOpenRecord>,
     ) -> BrokerTenantFactory {
         BrokerTenantFactory {
             config: Arc::new(TenantFactoryConfig::new(config, source_alias)),
@@ -202,7 +208,7 @@ impl BrokerTenantFactory {
             default_mqtt_pool: OnceLock::new(),
             process_tasks,
             subscription_router,
-            extension_versions,
+            open_record,
         }
     }
 
@@ -220,10 +226,15 @@ impl TenantStateFactory for BrokerTenantFactory {
     async fn build(&self, tenant: &TenantRef, database: &TenantDatabaseName) -> Result<(Arc<AndromedaState>, BrokerTenantRuntime), TenancyError> {
         let serving_url = self.request_url.with_database_name(database);
         let migration_url = self.direct_url.with_database_name(database);
-        let (state, runtime) = build_tenant_state(
+        let access = TenantDatabaseAccess {
+            name: database,
+            serving_url: &serving_url,
+            migration_url: &migration_url,
+            open_record: &self.open_record,
+        };
+        let (state, runtime, opening) = build_tenant_state(
             &self.config,
-            &serving_url,
-            &migration_url,
+            &access,
             tenant,
             self.process_tasks.tenant(tenant_jitter_seed(tenant)),
             &self.subscription_router,
@@ -234,10 +245,9 @@ impl TenantStateFactory for BrokerTenantFactory {
         if tenant.is_unnamed_default() && self.default_mqtt_pool.set(Arc::clone(runtime.mqtt_pool())).is_err() {
             debug!("the default tenant's MQTT pool was already recorded; /readyz keeps reporting on the first");
         }
-        // The record only steers which dormant tenants a wake pass brings up to
-        // date, so a failed write costs at most one more load and never the open.
-        if let Err(error) = self.extension_versions.record(database, runtime.pool()).await {
-            warn!(error = %error, event = "tenant_extension_versions_unrecorded", "the tenant's extension versions could not be recorded");
+        match opening {
+            TenantOpening::Verified(_) => {}
+            TenantOpening::Checked(columnstore) => self.open_record.record_checked_open(database, runtime.pool(), columnstore).await,
         }
 
         Ok((Arc::new(state), runtime))
@@ -265,17 +275,17 @@ fn tenant_jitter_seed(tenant: &TenantRef) -> u64 {
 /// route table has no business calling it.
 async fn build_tenant_state(
     config: &TenantFactoryConfig,
-    serving_url: &Url,
-    migration_url: &Url,
+    access: &TenantDatabaseAccess<'_>,
     tenant: &TenantRef,
     task_supervisor: TaskSupervisor,
     subscription_router: &Arc<dyn ForwardedSubscriptionRouter>,
-) -> Result<(AndromedaState, BrokerTenantRuntime), TenantAssemblyError> {
+) -> Result<(AndromedaState, BrokerTenantRuntime, TenantOpening), TenantAssemblyError> {
     let signals = TenantSignals::new(config.notifications.evaluation.max_queued_changes);
     // The spatial catch-up drain's wake channel is created before the index it
     // serves, which holds its handle from the seed on.
     let (spatial_catch_up_wake, spatial_catch_up_receiver) = wake_channel();
-    let storage = initialize_storage(config, serving_url, migration_url, tenant, spatial_catch_up_signal(spatial_catch_up_wake)).await?;
+    let storage = initialize_storage(config, access, tenant, spatial_catch_up_signal(spatial_catch_up_wake)).await?;
+    let opening = storage.opening;
     // One pacer for every background pass the tenant runs, created before the
     // first of them is registered, so one obligation read decides for all of
     // them while the tenant is quiet.
@@ -372,5 +382,6 @@ async fn build_tenant_state(
             obligations,
             periodic_due,
         ),
+        opening,
     ))
 }

@@ -11,8 +11,20 @@ use crate::{
     },
 };
 use andromeda_postgresql_schema::tenancy::SchemaMetadata;
-use andromeda_postgresql_seaquery::statement::Statement;
-use sea_query::{Alias, Expr, ExprTrait, InsertStatement, OnConflict, Order, Query, SelectStatement, UpdateStatement, error::Error as SeaQueryError};
+use andromeda_postgresql_seaquery::{scalar_subquery::scalar_subquery, statement::Statement};
+use sea_query::{
+    Alias,
+    Expr,
+    ExprTrait,
+    InsertStatement,
+    OnConflict,
+    Order,
+    Query,
+    SelectStatement,
+    SimpleExpr,
+    UpdateStatement,
+    error::Error as SeaQueryError,
+};
 use sqlx::{Executor, PgConnection, PgPool, Postgres, Row};
 
 /// Refuse a tenant whose schema is not the one this binary was built against,
@@ -227,9 +239,23 @@ where
     let Some(row) = read_stamp_statement().to_query().fetch_optional(executor).await? else {
         return Ok(None);
     };
-    let version = SchemaVersion::try_from(i64::from(row.try_get::<i32, _>("schema_version")?))?;
-    let digest = MigrationsDigest::try_from(row.try_get::<String, _>("migrations_sha256")?.as_str())?;
-    Ok(Some(StampedContract { version, digest }))
+    StampedContract::read(Some(row.try_get("schema_version")?), Some(row.try_get("migrations_sha256")?))
+}
+
+/// The singleton stamp's version and digest as two scalar subqueries, for a
+/// statement that reads the stamp beside other facts: each is `NULL` when the
+/// database carries no stamp, and the statement fails when it has no
+/// `schema_metadata` table.
+pub(crate) fn stamp_subqueries() -> [SimpleExpr; 2] {
+    [SchemaMetadata::SchemaVersion, SchemaMetadata::MigrationsSha256].map(|column| {
+        scalar_subquery(
+            Query::select()
+                .column(column)
+                .from(SchemaMetadata::Table)
+                .and_where(Expr::col(SchemaMetadata::Singleton).eq(true))
+                .to_owned(),
+        )
+    })
 }
 
 /// Read the migration history the tenant ledger records, up to the stamp.
@@ -300,11 +326,30 @@ fn read_stamp_statement() -> SelectStatement {
 /// requires and is always well-formed, while this one is read back from a
 /// database that may have been stamped by another binary entirely.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct StampedContract {
+pub(crate) struct StampedContract {
     /// The version the row carries.
     version: SchemaVersion,
     /// The digest the row carries.
     digest: MigrationsDigest,
+}
+
+impl StampedContract {
+    /// The stamp a row's `schema_version` and `migrations_sha256` columns hold,
+    /// `None` when either is `NULL`, as when the database carries no stamp.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SchemaContractError`] when the version or the digest is out of
+    /// its domain.
+    pub(crate) fn read(version: Option<i32>, digest: Option<String>) -> Result<Option<StampedContract>, SchemaContractError> {
+        let (Some(version), Some(digest)) = (version, digest) else {
+            return Ok(None);
+        };
+        Ok(Some(StampedContract {
+            version: SchemaVersion::try_from(i64::from(version))?,
+            digest: MigrationsDigest::try_from(digest.as_str())?,
+        }))
+    }
 }
 
 #[cfg(test)]
