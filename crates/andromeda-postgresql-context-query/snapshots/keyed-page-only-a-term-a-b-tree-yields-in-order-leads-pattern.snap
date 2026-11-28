@@ -1,0 +1,544 @@
+---
+source: crates/andromeda-postgresql-context-query/src/keyed_page.rs
+---
+SELECT
+  "stored"."entity_key",
+  "stored"."id",
+  "stored"."entity_created_at",
+  "stored"."entity_modified_at",
+  "stored"."entity_write_count",
+  "stored"."entity_expires_at",
+  "stored"."entity_type_name_keys",
+  "stored"."verbatim_scope_paths"
+FROM
+  (
+    WITH
+    "short_walk" AS MATERIALIZED (
+      SELECT
+        "walked".*
+      FROM
+        (
+          SELECT
+            "selected"."entity_key",
+            "selected"."id" AS "sort_0"
+          FROM
+            (
+              SELECT
+                "entity_key",
+                "id"
+              FROM
+                "entity_type_members"
+              WHERE
+                "entity_type_name_key" = (3)
+                AND "is_current_member"
+            ) AS "selected"
+          WHERE
+            "selected"."entity_key" NOT IN (
+              SELECT
+                "entity_key"
+              FROM
+                "entities"
+              WHERE
+                "expires_at" <= NOW()
+            )
+          ORDER BY
+            "sort_0" ASC
+          LIMIT
+            1000 OFFSET 0
+        ) AS "walked"
+        INNER JOIN LATERAL (
+          SELECT
+            1
+          WHERE
+            EXISTS (
+              SELECT
+                1
+              FROM
+                "current_attributes" AS "ca"
+              WHERE
+                "ca"."attribute_name_key" = $1
+                AND (
+                  "ca"."expires_at" IS NULL
+                  OR "ca"."expires_at" > NOW()
+                )
+                AND (
+                  (
+                    (
+                      ((("ca"."value_string") COLLATE "default") ~ $2)
+                      AND nullif("ca"."value_kind" = (2), FALSE)
+                    )
+                    OR (
+                      (
+                        (("ca"."value_long_text") COLLATE "default") ~ $3
+                      )
+                      AND nullif("ca"."value_kind" = (2), FALSE)
+                    )
+                    OR EXISTS (
+                      SELECT
+                        1
+                      FROM
+                        jsonb_array_elements(
+                          (
+                            CASE
+                              WHEN ("ca"."attribute_kind" = (5)) THEN "ca"."value_object"
+                            END
+                          )
+                        ) AS "ls"
+                      WHERE
+                        ("ls"."value" ->> ('@value')) ~ $4
+                    )
+                  ) IS TRUE
+                )
+                AND "ca"."entity_key" = "walked"."entity_key"
+            ) OFFSET 0
+        ) AS "kept" ON TRUE
+      ORDER BY
+        "walked"."sort_0" ASC
+      LIMIT
+        101
+    ),
+    "continued_walk" AS MATERIALIZED (
+      SELECT
+        *
+      FROM
+        (
+          SELECT
+            *
+          FROM
+            "short_walk"
+          UNION ALL
+          (
+            SELECT
+              *
+            FROM
+              (
+                SELECT
+                  "walked".*
+                FROM
+                  (
+                    SELECT
+                      "selected"."entity_key",
+                      "selected"."id" AS "sort_0"
+                    FROM
+                      (
+                        SELECT
+                          "entity_key",
+                          "id"
+                        FROM
+                          "entity_type_members"
+                        WHERE
+                          "entity_type_name_key" = (3)
+                          AND "is_current_member"
+                      ) AS "selected"
+                    WHERE
+                      "selected"."entity_key" NOT IN (
+                        SELECT
+                          "entity_key"
+                        FROM
+                          "entities"
+                        WHERE
+                          "expires_at" <= NOW()
+                      )
+                    ORDER BY
+                      "sort_0" ASC
+                    LIMIT
+                      4000 OFFSET 1000
+                  ) AS "walked"
+                  INNER JOIN LATERAL (
+                    SELECT
+                      1
+                    WHERE
+                      EXISTS (
+                        SELECT
+                          1
+                        FROM
+                          "current_attributes" AS "ca"
+                        WHERE
+                          "ca"."attribute_name_key" = $5
+                          AND (
+                            "ca"."expires_at" IS NULL
+                            OR "ca"."expires_at" > NOW()
+                          )
+                          AND (
+                            (
+                              (
+                                ((("ca"."value_string") COLLATE "default") ~ $6)
+                                AND nullif("ca"."value_kind" = (2), FALSE)
+                              )
+                              OR (
+                                (
+                                  (("ca"."value_long_text") COLLATE "default") ~ $7
+                                )
+                                AND nullif("ca"."value_kind" = (2), FALSE)
+                              )
+                              OR EXISTS (
+                                SELECT
+                                  1
+                                FROM
+                                  jsonb_array_elements(
+                                    (
+                                      CASE
+                                        WHEN ("ca"."attribute_kind" = (5)) THEN "ca"."value_object"
+                                      END
+                                    )
+                                  ) AS "ls"
+                                WHERE
+                                  ("ls"."value" ->> ('@value')) ~ $8
+                              )
+                            ) IS TRUE
+                          )
+                          AND "ca"."entity_key" = "walked"."entity_key"
+                      ) OFFSET 0
+                  ) AS "kept" ON TRUE
+                WHERE
+                  (
+                    SELECT
+                      COUNT(*)
+                    FROM
+                      "short_walk"
+                  ) < $9
+                  AND (
+                    SELECT
+                      COUNT(*)
+                    FROM
+                      "short_walk"
+                  ) >= $10
+                ORDER BY
+                  "walked"."sort_0" ASC
+                LIMIT
+                  80
+              ) AS "walked_on"
+          )
+        ) AS "walks"
+      ORDER BY
+        "sort_0" ASC
+      LIMIT
+        101
+    ),
+    "candidates" AS MATERIALIZED (
+      SELECT
+        "entity_key"
+      FROM
+        (
+          SELECT
+            "ca"."entity_key"
+          FROM
+            "current_attributes" AS "ca"
+          WHERE
+            "ca"."attribute_name_key" = $11
+            AND (
+              "ca"."expires_at" IS NULL
+              OR "ca"."expires_at" > NOW()
+            )
+            AND (
+              ((("ca"."value_string") COLLATE "default") ~ $12)
+              AND nullif("ca"."value_kind" = (2), FALSE)
+            )
+          UNION ALL
+          (
+            SELECT
+              "ca"."entity_key"
+            FROM
+              "current_attributes" AS "ca"
+            WHERE
+              "ca"."attribute_name_key" = $13
+              AND (
+                "ca"."expires_at" IS NULL
+                OR "ca"."expires_at" > NOW()
+              )
+              AND (
+                (
+                  (("ca"."value_long_text") COLLATE "default") ~ $14
+                )
+                AND nullif("ca"."value_kind" = (2), FALSE)
+              )
+          )
+          UNION ALL
+          (
+            SELECT
+              "ca"."entity_key"
+            FROM
+              "current_attributes" AS "ca"
+            WHERE
+              "ca"."attribute_name_key" = $15
+              AND (
+                "ca"."expires_at" IS NULL
+                OR "ca"."expires_at" > NOW()
+              )
+              AND (
+                "ca"."attribute_kind" = (5)
+                AND "ca"."value_object" IS NOT NULL
+              )
+              AND EXISTS (
+                SELECT
+                  1
+                FROM
+                  jsonb_array_elements(
+                    (
+                      CASE
+                        WHEN ("ca"."attribute_kind" = (5)) THEN "ca"."value_object"
+                      END
+                    )
+                  ) AS "ls"
+                WHERE
+                  ("ls"."value" ->> ('@value')) ~ $16
+              )
+          )
+        ) AS "matches"
+      LIMIT
+        10001
+    )
+    SELECT
+      *
+    FROM
+      (
+        SELECT
+          *
+        FROM
+          "short_walk"
+        WHERE
+          (
+            SELECT
+              COUNT(*)
+            FROM
+              "short_walk"
+          ) >= $17
+        ORDER BY
+          "sort_0" ASC
+        LIMIT
+          101 OFFSET 0
+      ) AS "answered"
+    UNION ALL
+    (
+      SELECT
+        *
+      FROM
+        (
+          SELECT
+            *
+          FROM
+            "continued_walk"
+          WHERE
+            (
+              SELECT
+                COUNT(*)
+              FROM
+                "short_walk"
+            ) < $18
+            AND (
+              SELECT
+                COUNT(*)
+              FROM
+                "continued_walk"
+            ) >= $19
+          ORDER BY
+            "sort_0" ASC
+          LIMIT
+            101 OFFSET 0
+        ) AS "continued"
+    )
+    UNION ALL
+    (
+      SELECT
+        *
+      FROM
+        (
+          SELECT
+            "selected"."entity_key",
+            "selected"."id" AS "sort_0"
+          FROM
+            (
+              SELECT
+                "entity_key",
+                "id"
+              FROM
+                "entity_type_members"
+              WHERE
+                "entity_type_name_key" = (3)
+                AND "is_current_member"
+            ) AS "selected"
+          WHERE
+            "selected"."entity_key" NOT IN (
+              SELECT
+                "entity_key"
+              FROM
+                "entities"
+              WHERE
+                "expires_at" <= NOW()
+            )
+            AND TRUE
+            AND "selected"."entity_key" = ANY(
+              ARRAY (
+                SELECT
+                  "entity_key"
+                FROM
+                  "candidates"
+              )
+            )
+            AND (
+              SELECT
+                COUNT(*)
+              FROM
+                "continued_walk"
+            ) < $20
+            AND (
+              SELECT
+                COUNT(*)
+              FROM
+                "candidates"
+            ) <= $21
+          ORDER BY
+            "sort_0" ASC
+          LIMIT
+            101 OFFSET 0
+        ) AS "indexed"
+    )
+    UNION ALL
+    (
+      SELECT
+        *
+      FROM
+        (
+          SELECT
+            "walked".*
+          FROM
+            (
+              SELECT
+                "selected"."entity_key",
+                "selected"."id" AS "sort_0"
+              FROM
+                (
+                  SELECT
+                    "entity_key",
+                    "id"
+                  FROM
+                    "entity_type_members"
+                  WHERE
+                    "entity_type_name_key" = (3)
+                    AND "is_current_member"
+                ) AS "selected"
+              WHERE
+                "selected"."entity_key" NOT IN (
+                  SELECT
+                    "entity_key"
+                  FROM
+                    "entities"
+                  WHERE
+                    "expires_at" <= NOW()
+                )
+              ORDER BY
+                "sort_0" ASC OFFSET 0
+            ) AS "walked"
+            INNER JOIN LATERAL (
+              SELECT
+                1
+              WHERE
+                EXISTS (
+                  SELECT
+                    1
+                  FROM
+                    "current_attributes" AS "ca"
+                  WHERE
+                    "ca"."attribute_name_key" = $22
+                    AND (
+                      "ca"."expires_at" IS NULL
+                      OR "ca"."expires_at" > NOW()
+                    )
+                    AND (
+                      (
+                        (
+                          ((("ca"."value_string") COLLATE "default") ~ $23)
+                          AND nullif("ca"."value_kind" = (2), FALSE)
+                        )
+                        OR (
+                          (
+                            (("ca"."value_long_text") COLLATE "default") ~ $24
+                          )
+                          AND nullif("ca"."value_kind" = (2), FALSE)
+                        )
+                        OR EXISTS (
+                          SELECT
+                            1
+                          FROM
+                            jsonb_array_elements(
+                              (
+                                CASE
+                                  WHEN ("ca"."attribute_kind" = (5)) THEN "ca"."value_object"
+                                END
+                              )
+                            ) AS "ls"
+                          WHERE
+                            ("ls"."value" ->> ('@value')) ~ $25
+                        )
+                      ) IS TRUE
+                    )
+                    AND "ca"."entity_key" = "walked"."entity_key"
+                ) OFFSET 0
+            ) AS "kept" ON TRUE
+          WHERE
+            (
+              SELECT
+                COUNT(*)
+              FROM
+                "continued_walk"
+            ) < $26
+            AND (
+              SELECT
+                COUNT(*)
+              FROM
+                "candidates"
+            ) > $27
+          ORDER BY
+            "walked"."sort_0" ASC
+          LIMIT
+            101 OFFSET 0
+        ) AS "walk"
+    )
+  ) AS "page"
+  INNER JOIN LATERAL (
+    SELECT
+      "e"."entity_key" AS "entity_key",
+      "e"."id" AS "id",
+      "e"."created_at" AS "entity_created_at",
+      "e"."modified_at" AS "entity_modified_at",
+      "e"."write_count" AS "entity_write_count",
+      "e"."expires_at" AS "entity_expires_at",
+      "s"."entity_type_name_keys" AS "entity_type_name_keys",
+      "s"."verbatim_scope_paths" AS "verbatim_scope_paths"
+    FROM
+      "entities" AS "e"
+      INNER JOIN "entity_search" AS "s" ON "s"."entity_key" = "e"."entity_key"
+    WHERE
+      "e"."entity_key" = "page"."entity_key"
+    LIMIT
+      1
+  ) AS "stored" ON TRUE
+ORDER BY
+  "page"."sort_0" ASC
+1: Int 15
+2: String 'mov.*'
+3: String 'mov.*'
+4: String 'mov.*'
+5: Int 15
+6: String 'mov.*'
+7: String 'mov.*'
+8: String 'mov.*'
+9: BigUnsigned 101
+10: BigUnsigned 21
+11: Int 15
+12: String 'mov.*'
+13: Int 15
+14: String 'mov.*'
+15: Int 15
+16: String 'mov.*'
+17: BigUnsigned 101
+18: BigUnsigned 101
+19: BigUnsigned 101
+20: BigUnsigned 101
+21: BigUnsigned 10000
+22: Int 15
+23: String 'mov.*'
+24: String 'mov.*'
+25: String 'mov.*'
+26: BigUnsigned 101
+27: BigUnsigned 10000

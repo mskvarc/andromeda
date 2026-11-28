@@ -214,7 +214,7 @@ pub(crate) fn gated_page(
         .leading
         .into_iter()
         .enumerate()
-        .map(|(position, read)| steps.leading(IndexEntries::at(position), read, u64::from(walk.short)))
+        .map(|(position, read)| steps.leading(IndexEntries::at(position, u64::from(walk.short)), read))
         .collect::<Result<Vec<SelectStatement>, RenderError>>()?;
 
     steps.ctes.cte(materialized(short, ShortWalkMatches));

@@ -1,0 +1,32 @@
+---
+source: crates/andromeda-postgresql-query/src/one_time_gate.rs
+---
+WITH
+"entries" AS MATERIALIZED (
+  SELECT
+    COUNT(*) AS "counted"
+  FROM
+    (
+      SELECT
+        *
+      FROM
+        "entities"
+      LIMIT
+        1001
+    ) AS "bounded"
+)
+SELECT
+  (
+    SELECT
+      "counted"
+    FROM
+      "entries"
+  ) <= $1,
+  (
+    SELECT
+      "counted"
+    FROM
+      "entries"
+  ) > $2
+1: BigUnsigned 1000
+2: BigUnsigned 1000

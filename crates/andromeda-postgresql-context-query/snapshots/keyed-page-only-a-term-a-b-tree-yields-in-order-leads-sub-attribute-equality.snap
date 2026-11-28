@@ -1,0 +1,212 @@
+---
+source: crates/andromeda-postgresql-context-query/src/keyed_page.rs
+---
+SELECT
+  "stored"."entity_key",
+  "stored"."id",
+  "stored"."entity_created_at",
+  "stored"."entity_modified_at",
+  "stored"."entity_write_count",
+  "stored"."entity_expires_at",
+  "stored"."entity_type_name_keys",
+  "stored"."verbatim_scope_paths"
+FROM
+  (
+    WITH
+    "short_walk" AS MATERIALIZED (
+      SELECT
+        "walked".*
+      FROM
+        (
+          SELECT
+            "selected"."entity_key",
+            "selected"."id" AS "sort_0"
+          FROM
+            (
+              SELECT
+                "entity_key",
+                "id"
+              FROM
+                "entity_type_members"
+              WHERE
+                "entity_type_name_key" = (3)
+                AND "is_current_member"
+            ) AS "selected"
+          WHERE
+            "selected"."entity_key" NOT IN (
+              SELECT
+                "entity_key"
+              FROM
+                "entities"
+              WHERE
+                "expires_at" <= NOW()
+            )
+          ORDER BY
+            "sort_0" ASC
+          LIMIT
+            1000 OFFSET 0
+        ) AS "walked"
+        INNER JOIN LATERAL (
+          SELECT
+            1
+          WHERE
+            EXISTS (
+              SELECT
+                1
+              FROM
+                "current_attributes" AS "ca"
+              WHERE
+                "ca"."attribute_name_key" = $1
+                AND (
+                  "ca"."expires_at" IS NULL
+                  OR "ca"."expires_at" > NOW()
+                )
+                AND (
+                  "ca"."sub_attributes" IS NOT NULL
+                  AND (
+                    EXISTS (
+                      SELECT
+                        1
+                      FROM
+                        UNNEST("ca"."sub_attributes") AS "l0"
+                      WHERE
+                        "l0"."parent" = $2
+                        AND (
+                          "l0"."attribute_name_key" = $3
+                          AND (
+                            "l0"."expires_at" IS NULL
+                            OR "l0"."expires_at" > NOW()
+                          )
+                        )
+                        AND (
+                          (
+                            "l0"."value_string" = $4
+                            AND nullif("l0"."value_kind" = (2), FALSE)
+                          )
+                          OR "l0"."value_uri" = $5
+                          OR (
+                            "l0"."attribute_kind" <> (6)
+                            AND (
+                              (
+                                (
+                                  sub_attribute_value_object(
+                                    "l0"."value_kind",
+                                    "l0"."value_object",
+                                    "l0"."value_proof"
+                                  ) @> jsonb_build_array($6::text)
+                                )
+                                OR (
+                                  sub_attribute_value_object(
+                                    "l0"."value_kind",
+                                    "l0"."value_object",
+                                    "l0"."value_proof"
+                                  ) @> jsonb_build_array(jsonb_build_object('@value', $7::text))
+                                )
+                              )
+                              AND EXISTS (
+                                SELECT
+                                  1
+                                FROM
+                                  jsonb_array_elements(
+                                    (
+                                      CASE
+                                        WHEN (
+                                          jsonb_typeof(
+                                            sub_attribute_value_object(
+                                              "l0"."value_kind",
+                                              "l0"."value_object",
+                                              "l0"."value_proof"
+                                            )
+                                          ) = ('array')
+                                        ) THEN sub_attribute_value_object(
+                                          "l0"."value_kind",
+                                          "l0"."value_object",
+                                          "l0"."value_proof"
+                                        )
+                                      END
+                                    )
+                                  ) AS "dm"
+                                  LEFT JOIN "entity_type_names" AS "dmt" ON "dmt"."entity_type_name_key" = (
+                                    CASE
+                                      WHEN ("l0"."attribute_kind" IN (1, 7)) THEN "l0"."value_type_key"
+                                    END
+                                  )
+                                WHERE
+                                  (
+                                    CASE
+                                      WHEN (
+                                        jsonb_typeof(
+                                          COALESCE("dm"."value" -> ('@value'), "dm"."value")
+                                        ) = ('string')
+                                        AND (
+                                          NOT COALESCE(
+                                            COALESCE("dmt"."name", "dm"."value" ->> ('@type')) IN (
+                                              'https://uri.etsi.org/ngsi-ld/DateTime',
+                                              'https://uri.etsi.org/ngsi-ld/Date',
+                                              'https://uri.etsi.org/ngsi-ld/Time'
+                                            )
+                                            OR COALESCE("dmt"."name", "dm"."value" ->> ('@type')) IN (
+                                              'http://www.w3.org/2001/XMLSchema#decimal',
+                                              'http://www.w3.org/2001/XMLSchema#integer',
+                                              'http://www.w3.org/2001/XMLSchema#long',
+                                              'http://www.w3.org/2001/XMLSchema#int',
+                                              'http://www.w3.org/2001/XMLSchema#short',
+                                              'http://www.w3.org/2001/XMLSchema#byte',
+                                              'http://www.w3.org/2001/XMLSchema#nonNegativeInteger',
+                                              'http://www.w3.org/2001/XMLSchema#positiveInteger',
+                                              'http://www.w3.org/2001/XMLSchema#nonPositiveInteger',
+                                              'http://www.w3.org/2001/XMLSchema#negativeInteger',
+                                              'http://www.w3.org/2001/XMLSchema#unsignedLong',
+                                              'http://www.w3.org/2001/XMLSchema#unsignedInt',
+                                              'http://www.w3.org/2001/XMLSchema#unsignedShort',
+                                              'http://www.w3.org/2001/XMLSchema#unsignedByte',
+                                              'http://www.w3.org/2001/XMLSchema#float',
+                                              'http://www.w3.org/2001/XMLSchema#double'
+                                            )
+                                            OR COALESCE("dmt"."name", "dm"."value" ->> ('@type')) = ('http://www.w3.org/2001/XMLSchema#boolean'),
+                                            FALSE
+                                          )
+                                        )
+                                      ) THEN (
+                                        COALESCE("dm"."value" -> ('@value'), "dm"."value") #>> ('{}'))::text END) = $8))))))) AND "ca"."entity_key" = "walked"."entity_key" OFFSET 0) OFFSET 0) AS "kept" ON TRUE ORDER BY "walked"."sort_0" ASC LIMIT 101) , "continued_walk" AS  MATERIALIZED (SELECT * FROM (SELECT * FROM "short_walk" UNION ALL (SELECT * FROM (SELECT "walked".* FROM (SELECT "selected"."entity_key", "selected"."id" AS "sort_0" FROM (SELECT "entity_key", "id" FROM "entity_type_members" WHERE "entity_type_name_key" = (3) AND "is_current_member") AS "selected" WHERE "selected"."entity_key" NOT IN (SELECT "entity_key" FROM "entities" WHERE "expires_at" <= NOW()) ORDER BY "sort_0" ASC LIMIT 4000 OFFSET 1000) AS "walked" INNER JOIN LATERAL (SELECT 1 WHERE EXISTS(SELECT 1 FROM "current_attributes" AS "ca" WHERE "ca"."attribute_name_key" = $9 AND ("ca"."expires_at" IS NULL OR "ca"."expires_at" > NOW()) AND ("ca"."sub_attributes" IS NOT NULL AND (EXISTS (SELECT 1 FROM UNNEST("ca"."sub_attributes") AS "l0" WHERE "l0"."parent" = $10 AND ("l0"."attribute_name_key" = $11 AND ("l0"."expires_at" IS NULL OR "l0"."expires_at" > NOW())) AND (("l0"."value_string" = $12 AND nullif("l0"."value_kind" = (2), FALSE)) OR "l0"."value_uri" = $13 OR ("l0"."attribute_kind" <> (6) AND (((sub_attribute_value_object("l0"."value_kind", "l0"."value_object", "l0"."value_proof") @> jsonb_build_array($14::text)) OR (sub_attribute_value_object("l0"."value_kind", "l0"."value_object", "l0"."value_proof") @> jsonb_build_array(jsonb_build_object('@value', $15::text)))) AND EXISTS(SELECT 1 FROM jsonb_array_elements((CASE WHEN (jsonb_typeof(sub_attribute_value_object("l0"."value_kind", "l0"."value_object", "l0"."value_proof")) = ('array')) THEN sub_attribute_value_object("l0"."value_kind", "l0"."value_object", "l0"."value_proof") END)) AS "dm" LEFT JOIN "entity_type_names" AS "dmt" ON "dmt"."entity_type_name_key" = (CASE WHEN ("l0"."attribute_kind" IN (1, 7)) THEN "l0"."value_type_key" END) WHERE (CASE WHEN (jsonb_typeof(COALESCE("dm"."value" -> ('@value'), "dm"."value")) = ('string') AND (NOT COALESCE(COALESCE("dmt"."name", "dm"."value" ->> ('@type')) IN ('https://uri.etsi.org/ngsi-ld/DateTime', 'https://uri.etsi.org/ngsi-ld/Date', 'https://uri.etsi.org/ngsi-ld/Time') OR COALESCE("dmt"."name", "dm"."value" ->> ('@type')) IN ('http://www.w3.org/2001/XMLSchema#decimal', 'http://www.w3.org/2001/XMLSchema#integer', 'http://www.w3.org/2001/XMLSchema#long', 'http://www.w3.org/2001/XMLSchema#int', 'http://www.w3.org/2001/XMLSchema#short', 'http://www.w3.org/2001/XMLSchema#byte', 'http://www.w3.org/2001/XMLSchema#nonNegativeInteger', 'http://www.w3.org/2001/XMLSchema#positiveInteger', 'http://www.w3.org/2001/XMLSchema#nonPositiveInteger', 'http://www.w3.org/2001/XMLSchema#negativeInteger', 'http://www.w3.org/2001/XMLSchema#unsignedLong', 'http://www.w3.org/2001/XMLSchema#unsignedInt', 'http://www.w3.org/2001/XMLSchema#unsignedShort', 'http://www.w3.org/2001/XMLSchema#unsignedByte', 'http://www.w3.org/2001/XMLSchema#float', 'http://www.w3.org/2001/XMLSchema#double') OR COALESCE("dmt"."name", "dm"."value" ->> ('@type')) = ('http://www.w3.org/2001/XMLSchema#boolean'), FALSE))) THEN (COALESCE("dm"."value" -> ('@value'), "dm"."value") #>> ('{}'))::text END) = $16))))))) AND "ca"."entity_key" = "walked"."entity_key" OFFSET 0) OFFSET 0) AS "kept" ON TRUE WHERE (SELECT COUNT(*) FROM "short_walk") < $17 AND (SELECT COUNT(*) FROM "short_walk") >= $18 ORDER BY "walked"."sort_0" ASC LIMIT 80) AS "walked_on")) AS "walks" ORDER BY "sort_0" ASC LIMIT 101) , "candidates" AS  MATERIALIZED (SELECT "ca"."entity_key" FROM "current_attributes" AS "ca" WHERE "ca"."attribute_name_key" = $19 AND ("ca"."expires_at" IS NULL OR "ca"."expires_at" > NOW()) AND ("ca"."sub_eq_keys" && (ARRAY[-7210049962035370950, -7589004259724492168]::bigint[])) AND "ca"."sub_attributes" IS NOT NULL AND (EXISTS (SELECT 1 FROM UNNEST("ca"."sub_attributes") AS "l0" WHERE "l0"."parent" = $20 AND ("l0"."attribute_name_key" = $21 AND ("l0"."expires_at" IS NULL OR "l0"."expires_at" > NOW())) AND (("l0"."value_string" = $22 AND nullif("l0"."value_kind" = (2), FALSE)) OR "l0"."value_uri" = $23 OR ("l0"."attribute_kind" <> (6) AND (((sub_attribute_value_object("l0"."value_kind", "l0"."value_object", "l0"."value_proof") @> jsonb_build_array($24::text)) OR (sub_attribute_value_object("l0"."value_kind", "l0"."value_object", "l0"."value_proof") @> jsonb_build_array(jsonb_build_object('@value', $25::text)))) AND EXISTS(SELECT 1 FROM jsonb_array_elements((CASE WHEN (jsonb_typeof(sub_attribute_value_object("l0"."value_kind", "l0"."value_object", "l0"."value_proof")) = ('array')) THEN sub_attribute_value_object("l0"."value_kind", "l0"."value_object", "l0"."value_proof") END)) AS "dm" LEFT JOIN "entity_type_names" AS "dmt" ON "dmt"."entity_type_name_key" = (CASE WHEN ("l0"."attribute_kind" IN (1, 7)) THEN "l0"."value_type_key" END) WHERE (CASE WHEN (jsonb_typeof(COALESCE("dm"."value" -> ('@value'), "dm"."value")) = ('string') AND (NOT COALESCE(COALESCE("dmt"."name", "dm"."value" ->> ('@type')) IN ('https://uri.etsi.org/ngsi-ld/DateTime', 'https://uri.etsi.org/ngsi-ld/Date', 'https://uri.etsi.org/ngsi-ld/Time') OR COALESCE("dmt"."name", "dm"."value" ->> ('@type')) IN ('http://www.w3.org/2001/XMLSchema#decimal', 'http://www.w3.org/2001/XMLSchema#integer', 'http://www.w3.org/2001/XMLSchema#long', 'http://www.w3.org/2001/XMLSchema#int', 'http://www.w3.org/2001/XMLSchema#short', 'http://www.w3.org/2001/XMLSchema#byte', 'http://www.w3.org/2001/XMLSchema#nonNegativeInteger', 'http://www.w3.org/2001/XMLSchema#positiveInteger', 'http://www.w3.org/2001/XMLSchema#nonPositiveInteger', 'http://www.w3.org/2001/XMLSchema#negativeInteger', 'http://www.w3.org/2001/XMLSchema#unsignedLong', 'http://www.w3.org/2001/XMLSchema#unsignedInt', 'http://www.w3.org/2001/XMLSchema#unsignedShort', 'http://www.w3.org/2001/XMLSchema#unsignedByte', 'http://www.w3.org/2001/XMLSchema#float', 'http://www.w3.org/2001/XMLSchema#double') OR COALESCE("dmt"."name", "dm"."value" ->> ('@type')) = ('http://www.w3.org/2001/XMLSchema#boolean'), FALSE))) THEN (COALESCE("dm"."value" -> ('@value'), "dm"."value") #>> ('{}'))::text END) = $26)))))) LIMIT 10001) SELECT * FROM (SELECT * FROM "short_walk" WHERE (SELECT COUNT(*) FROM "short_walk") >= $27 ORDER BY "sort_0" ASC LIMIT 101 OFFSET 0) AS "answered" UNION ALL (SELECT * FROM (SELECT * FROM "continued_walk" WHERE (SELECT COUNT(*) FROM "short_walk") < $28 AND (SELECT COUNT(*) FROM "continued_walk") >= $29 ORDER BY "sort_0" ASC LIMIT 101 OFFSET 0) AS "continued") UNION ALL (SELECT * FROM (SELECT "selected"."entity_key", "selected"."id" AS "sort_0" FROM (SELECT "entity_key", "id" FROM "entity_type_members" WHERE "entity_type_name_key" = (3) AND "is_current_member") AS "selected" WHERE "selected"."entity_key" NOT IN (SELECT "entity_key" FROM "entities" WHERE "expires_at" <= NOW()) AND TRUE AND "selected"."entity_key" = ANY(ARRAY (SELECT "entity_key" FROM "candidates")) AND (SELECT COUNT(*) FROM "continued_walk") < $30 AND (SELECT COUNT(*) FROM "candidates") <= $31 ORDER BY "sort_0" ASC LIMIT 101 OFFSET 0) AS "indexed") UNION ALL (SELECT * FROM (SELECT "walked".* FROM (SELECT "selected"."entity_key", "selected"."id" AS "sort_0" FROM (SELECT "entity_key", "id" FROM "entity_type_members" WHERE "entity_type_name_key" = (3) AND "is_current_member") AS "selected" WHERE "selected"."entity_key" NOT IN (SELECT "entity_key" FROM "entities" WHERE "expires_at" <= NOW()) ORDER BY "sort_0" ASC OFFSET 0) AS "walked" INNER JOIN LATERAL (SELECT 1 WHERE EXISTS(SELECT 1 FROM "current_attributes" AS "ca" WHERE "ca"."attribute_name_key" = $32 AND ("ca"."expires_at" IS NULL OR "ca"."expires_at" > NOW()) AND ("ca"."sub_attributes" IS NOT NULL AND (EXISTS (SELECT 1 FROM UNNEST("ca"."sub_attributes") AS "l0" WHERE "l0"."parent" = $33 AND ("l0"."attribute_name_key" = $34 AND ("l0"."expires_at" IS NULL OR "l0"."expires_at" > NOW())) AND (("l0"."value_string" = $35 AND nullif("l0"."value_kind" = (2), FALSE)) OR "l0"."value_uri" = $36 OR ("l0"."attribute_kind" <> (6) AND (((sub_attribute_value_object("l0"."value_kind", "l0"."value_object", "l0"."value_proof") @> jsonb_build_array($37::text)) OR (sub_attribute_value_object("l0"."value_kind", "l0"."value_object", "l0"."value_proof") @> jsonb_build_array(jsonb_build_object('@value', $38::text)))) AND EXISTS(SELECT 1 FROM jsonb_array_elements((CASE WHEN (jsonb_typeof(sub_attribute_value_object("l0"."value_kind", "l0"."value_object", "l0"."value_proof")) = ('array')) THEN sub_attribute_value_object("l0"."value_kind", "l0"."value_object", "l0"."value_proof") END)) AS "dm" LEFT JOIN "entity_type_names" AS "dmt" ON "dmt"."entity_type_name_key" = (CASE WHEN ("l0"."attribute_kind" IN (1, 7)) THEN "l0"."value_type_key" END) WHERE (CASE WHEN (jsonb_typeof(COALESCE("dm"."value" -> ('@value'), "dm"."value")) = ('string') AND (NOT COALESCE(COALESCE("dmt"."name", "dm"."value" ->> ('@type')) IN ('https://uri.etsi.org/ngsi-ld/DateTime', 'https://uri.etsi.org/ngsi-ld/Date', 'https://uri.etsi.org/ngsi-ld/Time') OR COALESCE("dmt"."name", "dm"."value" ->> ('@type')) IN ('http://www.w3.org/2001/XMLSchema#decimal', 'http://www.w3.org/2001/XMLSchema#integer', 'http://www.w3.org/2001/XMLSchema#long', 'http://www.w3.org/2001/XMLSchema#int', 'http://www.w3.org/2001/XMLSchema#short', 'http://www.w3.org/2001/XMLSchema#byte', 'http://www.w3.org/2001/XMLSchema#nonNegativeInteger', 'http://www.w3.org/2001/XMLSchema#positiveInteger', 'http://www.w3.org/2001/XMLSchema#nonPositiveInteger', 'http://www.w3.org/2001/XMLSchema#negativeInteger', 'http://www.w3.org/2001/XMLSchema#unsignedLong', 'http://www.w3.org/2001/XMLSchema#unsignedInt', 'http://www.w3.org/2001/XMLSchema#unsignedShort', 'http://www.w3.org/2001/XMLSchema#unsignedByte', 'http://www.w3.org/2001/XMLSchema#float', 'http://www.w3.org/2001/XMLSchema#double') OR COALESCE("dmt"."name", "dm"."value" ->> ('@type')) = ('http://www.w3.org/2001/XMLSchema#boolean'), FALSE))) THEN (COALESCE("dm"."value" -> ('@value'), "dm"."value") #>> ('{}'))::text END) = $39))))))) AND "ca"."entity_key" = "walked"."entity_key" OFFSET 0) OFFSET 0) AS "kept" ON TRUE WHERE (SELECT COUNT(*) FROM "continued_walk") < $40 AND (SELECT COUNT(*) FROM "candidates") > $41 ORDER BY "walked"."sort_0" ASC LIMIT 101 OFFSET 0) AS "walk")) AS "page" INNER JOIN LATERAL (SELECT "e"."entity_key" AS "entity_key", "e"."id" AS "id", "e"."created_at" AS "entity_created_at", "e"."modified_at" AS "entity_modified_at", "e"."write_count" AS "entity_write_count", "e"."expires_at" AS "entity_expires_at", "s"."entity_type_name_keys" AS "entity_type_name_keys", "s"."verbatim_scope_paths" AS "verbatim_scope_paths" FROM "entities" AS "e" INNER JOIN "entity_search" AS "s" ON "s"."entity_key" = "e"."entity_key" WHERE "e"."entity_key" = "page"."entity_key" LIMIT 1) AS "stored" ON TRUE ORDER BY "page"."sort_0" ASC
+1: Int 12
+2: BigInt 0
+3: Int 13
+4: String 'sensor-43'
+5: String 'sensor-43'
+6: String 'sensor-43'
+7: String 'sensor-43'
+8: String 'sensor-43'
+9: Int 12
+10: BigInt 0
+11: Int 13
+12: String 'sensor-43'
+13: String 'sensor-43'
+14: String 'sensor-43'
+15: String 'sensor-43'
+16: String 'sensor-43'
+17: BigUnsigned 101
+18: BigUnsigned 21
+19: Int 12
+20: BigInt 0
+21: Int 13
+22: String 'sensor-43'
+23: String 'sensor-43'
+24: String 'sensor-43'
+25: String 'sensor-43'
+26: String 'sensor-43'
+27: BigUnsigned 101
+28: BigUnsigned 101
+29: BigUnsigned 101
+30: BigUnsigned 101
+31: BigUnsigned 10000
+32: Int 12
+33: BigInt 0
+34: Int 13
+35: String 'sensor-43'
+36: String 'sensor-43'
+37: String 'sensor-43'
+38: String 'sensor-43'
+39: String 'sensor-43'
+40: BigUnsigned 101
+41: BigUnsigned 10000
