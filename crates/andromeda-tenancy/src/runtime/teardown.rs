@@ -192,15 +192,17 @@ impl<D: TenantDatabase, F: TenantStateFactory> TenantRuntimeManager<D, F> {
         self.eviction_set.lock().await.spawn(Self::shutdown_holding(permit, runtime));
     }
 
-    /// Shut a runtime down, then probe its database for when its due work should
-    /// wake it and record that, all on one detached task on the eviction set.
+    /// Shut a runtime down, then learn when its due work should wake it and
+    /// record that, all on one detached task on the eviction set.
     ///
-    /// The shutdown precedes the probe deliberately. A delivery the runtime was
-    /// mid-flight commits and releases its pool during shutdown, so a probe that
-    /// ran first could snapshot the database before the obligation landed and
-    /// record a null wake, stranding the evicted tenant until the slow
-    /// reconciliation sweep found it. Probing after shutdown reads the settled
-    /// state instead. The teardown slot is released as soon as the runtime is
+    /// The runtime answers from memory when nothing changed since it last read
+    /// its obligations, and otherwise its database is probed. The shutdown
+    /// precedes both deliberately. A delivery the runtime was mid-flight commits
+    /// and releases its pool during shutdown, so an answer taken first could
+    /// miss the obligation it landed and record a null wake, stranding the
+    /// evicted tenant until the slow reconciliation sweep found it. Asking after
+    /// shutdown reads the settled state instead: the delivery's commit voids
+    /// the runtime's last read. The teardown slot is released as soon as the runtime is
     /// gone, so a slow probe never holds back the next eviction; the probe waits
     /// on its own bound instead, so a thrashing cache cannot flood the pooler
     /// with probes. A tenant whose probe then finds nothing due records a null
@@ -210,6 +212,7 @@ impl<D: TenantDatabase, F: TenantStateFactory> TenantRuntimeManager<D, F> {
         let database: TenantDatabaseName = cached.database().clone(); // clone: the detached task outlives the cache entry
         let existence = cached.existence();
         let runtime = cached.runtime;
+        let owed = runtime.due_work();
         let probe = Arc::clone(&self.probe);
         let schedule = Arc::clone(&self.schedule);
         let probe_permits = Arc::clone(&self.wake_probe_permits);
@@ -217,9 +220,14 @@ impl<D: TenantDatabase, F: TenantStateFactory> TenantRuntimeManager<D, F> {
         let alarm = Arc::clone(&self.alarm);
         self.eviction_set.lock().await.spawn(async move {
             Self::shutdown_holding(permit, runtime).await;
-            let probe_permit = probe_permits.acquire_owned().await.ok();
             let now = SystemTime::now();
-            let wake_at = next_wake_at(&waker, &probe.earliest_pending_work(&database, existence).await, now);
+            let work = if let Some(work) = owed.settled_work() {
+                Ok(work)
+            } else {
+                let _probe_permit = probe_permits.acquire_owned().await.ok();
+                probe.earliest_pending_work(&database, existence).await
+            };
+            let wake_at = next_wake_at(&waker, &work, now);
             match schedule.record(&tenant, now, wake_at).await {
                 Ok(()) => {
                     if let Some(wake_at) = wake_at {
@@ -228,7 +236,6 @@ impl<D: TenantDatabase, F: TenantStateFactory> TenantRuntimeManager<D, F> {
                 }
                 Err(error) => debug!(%error, %tenant, "recording an excess-evicted tenant's wake failed"),
             }
-            drop(probe_permit);
         });
     }
 

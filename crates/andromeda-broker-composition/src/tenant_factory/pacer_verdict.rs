@@ -2,6 +2,7 @@
 //! long the decision stands.
 
 use crate::tenant_factory::obligation_source::{DueObligations, Obligation};
+use andromeda_tenancy::pending_work::PendingWork;
 use std::{sync::Arc, time::SystemTime};
 use tokio::time::Instant;
 
@@ -102,6 +103,12 @@ impl ReadObligations {
     fn earliest(&self) -> Option<Instant> {
         self.obligations.earliest().map(|due| self.instant_of(due))
     }
+
+    /// The earliest obligation as the wake schedule records it: the
+    /// wall-clock instant the read found.
+    fn pending_work(&self) -> PendingWork {
+        self.obligations.earliest().map_or(PendingWork::None, PendingWork::DueAt)
+    }
 }
 
 /// What the verdict in force tells a tick.
@@ -154,6 +161,14 @@ impl Standing {
                 Some(at) => PassAdmission::Rest { until: (*until).min(at) },
                 None => PassAdmission::Rest { until: *until },
             },
+        }
+    }
+
+    /// What the tenant owes next, `None` when the read failed.
+    pub(super) fn pending_work(&self) -> Option<PendingWork> {
+        match self {
+            Standing::Failed => None,
+            Standing::Read { due, .. } => Some(due.pending_work()),
         }
     }
 

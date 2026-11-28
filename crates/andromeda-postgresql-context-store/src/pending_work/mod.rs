@@ -69,9 +69,10 @@ pub async fn obligation_pending_work(
         .map_err(|error| pending_work_error(error, database))
 }
 
-/// Classify a store failure the probe hit as saturation, a gone database, or a
-/// genuine fault.
-fn pending_work_error(error: ContextStoreError, database: &TenantDatabaseName) -> PendingWorkError {
+/// Classify a store failure the probe of `database` hit as saturation, a gone
+/// database, or a genuine fault.
+#[must_use]
+pub fn pending_work_error(error: ContextStoreError, database: &TenantDatabaseName) -> PendingWorkError {
     match error {
         ContextStoreError::Saturated => PendingWorkError::Saturated {
             database: database.clone(), // clone: the error outlives this borrow

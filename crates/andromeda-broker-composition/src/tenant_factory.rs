@@ -72,6 +72,7 @@ use tracing::debug;
 use url::Url;
 
 mod assembly_invariant;
+mod background_lane;
 mod background_pacer;
 mod commit_consequence;
 mod database_open;
@@ -80,9 +81,10 @@ mod error;
 #[cfg(test)]
 mod held_change_fixture;
 mod name_dictionaries;
-mod obligation_source;
+pub(crate) mod obligation_source;
 /// The record of the tenant databases the broker opened completely.
 pub(crate) mod open_record;
+mod pacer_activity;
 mod pacer_verdict;
 mod periodic_due;
 /// Runtime ownership and ordered shutdown.
@@ -99,6 +101,7 @@ mod temporal_intent_task;
 /// The connection pools one tenant's runtime holds open and closes last.
 pub(crate) mod tenant_pools;
 mod transport;
+pub(crate) mod wake_reading;
 
 /// Builds a tenant's runtime from the broker's configuration.
 pub(crate) struct BrokerTenantFactory {
@@ -228,13 +231,15 @@ impl TenantStateFactory for BrokerTenantFactory {
     async fn build(&self, tenant: &TenantRef, database: &TenantDatabaseName) -> Result<(Arc<AndromedaState>, BrokerTenantRuntime), TenancyError> {
         let serving_url = self.request_url.with_database_name(database);
         let migration_url = self.direct_url.with_database_name(database);
+        let reading = self.open_record.take_reading(database, self.config.expiry.sweep_interval.duration());
         let access = TenantDatabaseAccess {
             name: database,
             serving_url: &serving_url,
             migration_url: &migration_url,
             open_record: &self.open_record,
+            reading: reading.as_ref(),
         };
-        let (state, runtime, opening) = build_tenant_state(
+        let (state, runtime) = build_tenant_state(
             &self.config,
             &access,
             tenant,
@@ -246,10 +251,6 @@ impl TenantStateFactory for BrokerTenantFactory {
 
         if tenant.is_unnamed_default() && self.default_mqtt_pool.set(Arc::clone(runtime.mqtt_pool())).is_err() {
             debug!("the default tenant's MQTT pool was already recorded; /readyz keeps reporting on the first");
-        }
-        match opening {
-            TenantOpening::Verified(_) => {}
-            TenantOpening::Checked(columnstore) => self.open_record.record_checked_open(database, runtime.pool(), columnstore).await,
         }
 
         Ok((Arc::new(state), runtime))
@@ -281,7 +282,7 @@ async fn build_tenant_state(
     tenant: &TenantRef,
     task_supervisor: TaskSupervisor,
     subscription_router: &Arc<dyn ForwardedSubscriptionRouter>,
-) -> Result<(AndromedaState, BrokerTenantRuntime, TenantOpening), TenantAssemblyError> {
+) -> Result<(AndromedaState, BrokerTenantRuntime), TenantAssemblyError> {
     let signals = TenantSignals::new(config.notifications.evaluation.max_queued_changes);
     // The spatial catch-up drain's wake channel is created before the index it
     // serves, which holds its handle from the seed on.
@@ -297,7 +298,13 @@ async fn build_tenant_state(
         history_schedule(&config.temporal.storage)?,
         opening.columnstore(),
     ));
-    let pacer = Arc::new(BackgroundPacer::new(config.expiry.sweep_interval.duration(), obligations));
+    let pacer = BackgroundPacer::new(config.expiry.sweep_interval.duration(), obligations);
+    // The wake probe's reading is the pacer's first verdict, so a tenant woken
+    // for its due work reads its obligations once.
+    let pacer = Arc::new(match access.reading {
+        Some(reading) => pacer.seeded(reading.obligations, reading.read_at, reading.read_at_wall),
+        None => pacer,
+    });
     let periodic_due = Arc::new(PeriodicDue::default());
     let temporal = compose_temporal_history(
         &storage.pool,
@@ -374,6 +381,12 @@ async fn build_tenant_state(
             due: Arc::clone(&periodic_due),
         },
     };
+    // Before the tasks start, so the record's read never runs beside the
+    // tenant's first background passes.
+    match opening {
+        TenantOpening::Verified(_) => {}
+        TenantOpening::Checked(columnstore) => access.open_record.record_checked_open(access.name, &storage.pool, columnstore).await,
+    }
     let supervision = supervise_tasks(config, &storage, &services, &writes, &dispatcher, task_supervisor, channels)?;
     Ok((
         services.state,
@@ -388,6 +401,5 @@ async fn build_tenant_state(
             pacer,
             periodic_due,
         ),
-        opening,
     ))
 }

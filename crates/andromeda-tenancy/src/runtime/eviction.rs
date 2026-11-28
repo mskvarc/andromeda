@@ -94,9 +94,9 @@ impl<D: TenantDatabase, F: TenantStateFactory> TenantRuntimeManager<D, F> {
         for (tenant, chosen_at) in self.idle_runtimes(ttl) {
             // Take the database to probe while the shard guard is briefly held,
             // then drop the guard before awaiting; a leased runtime is skipped.
-            let (database, existence) = match self.runtimes.get(&tenant) {
+            let (database, existence, owed) = match self.runtimes.get(&tenant) {
                 Some(cached) if !cached.is_leased() && cached.runtime.undelivered_changes() == 0 => {
-                    (cached.database().clone(), cached.existence()) // clone: the probe outlives the guard
+                    (cached.database().clone(), cached.existence(), cached.runtime.due_work()) // clone: the probe outlives the guard
                 }
                 Some(cached) => {
                     // A backlog is work in progress: the runtime is in use until it is acted on.
@@ -108,7 +108,12 @@ impl<D: TenantDatabase, F: TenantStateFactory> TenantRuntimeManager<D, F> {
                 None => continue,
             };
 
-            let probe = self.probe.earliest_pending_work(&database, existence).await;
+            // The loaded runtime reads what it owes over its own connections;
+            // only one that cannot say has its database probed.
+            let probe = match owed.pending_work().await {
+                Some(work) => Ok(work),
+                None => self.probe.earliest_pending_work(&database, existence).await,
+            };
             if matches!(&probe, Ok(PendingWork::DueAt(due)) if *due <= now + ttl) {
                 if let Some(cached) = self.runtimes.get(&tenant) {
                     cached.touch();

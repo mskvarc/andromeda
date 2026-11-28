@@ -583,6 +583,8 @@ struct FakeDueWork {
     answer: StdMutex<DueWork>,
     /// How often it was asked.
     asked: AtomicUsize,
+    /// What it knows its tenant owes, `None` when it cannot say.
+    owed: StdMutex<Option<PendingWork>>,
 }
 
 impl FakeDueWork {
@@ -591,6 +593,14 @@ impl FakeDueWork {
         FakeDueWork {
             answer: StdMutex::new(answer),
             asked: AtomicUsize::new(0),
+            owed: StdMutex::new(None),
+        }
+    }
+
+    /// Know from now on that the tenant owes `work`.
+    fn know(&self, work: PendingWork) {
+        if let Ok(mut owed) = self.owed.lock() {
+            *owed = Some(work);
         }
     }
 
@@ -612,6 +622,14 @@ impl DueWorkSource for FakeDueWork {
     async fn due_work(&self) -> DueWork {
         self.asked.fetch_add(1, Ordering::SeqCst);
         self.answer.lock().map_or(DueWork::Outstanding, |answer| *answer)
+    }
+
+    fn settled_work(&self) -> Option<PendingWork> {
+        self.owed.lock().ok().and_then(|owed| *owed)
+    }
+
+    async fn pending_work(&self) -> Option<PendingWork> {
+        self.owed.lock().ok().and_then(|owed| *owed)
     }
 }
 
@@ -1730,6 +1748,49 @@ async fn an_idle_tenant_with_work_due_inside_the_ttl_is_retained() {
     pretty_assertions::assert_eq!(evicted, 0, "a tenant with imminent work is retained, not evicted");
     assert!(manager.runtimes.contains_key(&acme), "the tenant stays resident to do its work");
     pretty_assertions::assert_eq!(shutdowns.load(Ordering::Relaxed), 0);
+}
+
+#[tokio::test]
+async fn an_idle_runtime_that_knows_its_tenant_owes_work_inside_the_ttl_is_retained_without_a_probe() {
+    let probe = Arc::new(FakeProbe::none());
+    let (manager, factory, shutdowns) = wake_manager(&["acme"], 64, Arc::clone(&probe), Arc::new(FakeSchedule::inert()));
+    let acme = TenantRef::Named(named("acme"));
+    factory.due_work(&acme).know(PendingWork::DueAt(SystemTime::UNIX_EPOCH));
+    drop(manager.resolve_state(&acme, TenantCreationPolicy::MustExist).await.expect("resolves"));
+
+    let evicted = manager.sweep_idle_dormant(Duration::ZERO).await;
+
+    pretty_assertions::assert_eq!(evicted, 0);
+    assert!(probe.asked().is_empty(), "the loaded runtime answered over its own connections");
+    pretty_assertions::assert_eq!(shutdowns.load(Ordering::Relaxed), 0);
+}
+
+#[tokio::test]
+async fn an_excess_evicted_runtime_that_knows_what_its_tenant_owes_records_the_wake_without_a_probe() {
+    let due = SystemTime::now() + Duration::from_mins(10);
+    let probe = Arc::new(FakeProbe::none());
+    let schedule = Arc::new(FakeSchedule::inert());
+    let (manager, factory, _shutdowns) = wake_manager(&["keep", "victim"], 1, Arc::clone(&probe), Arc::clone(&schedule));
+    let victim = TenantRef::Named(named("victim"));
+    factory.due_work(&victim).know(PendingWork::DueAt(due));
+    drop(manager.resolve_state(&victim, TenantCreationPolicy::MustExist).await.expect("resolves"));
+    sleep(Duration::from_millis(5)).await;
+    drop(
+        manager
+            .resolve_state(&TenantRef::Named(named("keep")), TenantCreationPolicy::MustExist)
+            .await
+            .expect("resolves"),
+    );
+
+    manager.trim_excess_runtimes(None).await;
+    manager.await_evictions().await;
+
+    let recorded = schedule.recorded();
+    assert!(
+        recorded.iter().any(|(tenant, wake_at)| tenant == "victim" && *wake_at == Some(due)),
+        "the victim's wake is the instant its runtime knew, recorded {recorded:?}"
+    );
+    assert!(probe.asked().is_empty(), "no probe follows a runtime that knew what its tenant owes");
 }
 
 #[tokio::test]

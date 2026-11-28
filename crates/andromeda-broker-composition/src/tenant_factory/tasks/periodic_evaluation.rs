@@ -9,10 +9,29 @@
 //! Subscription whose evaluation is still in flight is not started again: its
 //! grid point stays owed, and the sweep is woken once the evaluation ends so
 //! the next pass picks it up.
+//!
+//! An evaluation runs in three phases. Its two database phases, the
+//! preparation (matching read, slot claim, stored context read, payload) and
+//! the outcome record, each take the tenant's background turn, so a tenant
+//! nobody uses reaches its database one transaction at a time however many
+//! evaluations run. The send between them takes no turn: an endpoint that
+//! answers slowly holds back its own Subscription, never the tenant's other
+//! background work.
 
-use crate::tenant_factory::{error::TenantAssemblyError, tasks::tenant_slots::register_tenant_slots};
+use crate::tenant_factory::{
+    background_pacer::BackgroundPacer,
+    error::TenantAssemblyError,
+    obligation_source::Obligation,
+    tasks::tenant_slots::register_tenant_slots,
+};
 use andromeda_context_commit::subscription_key::SubscriptionKey;
-use andromeda_notification::{csource_interval::CsourceIntervalNotificationOperation, error::NotificationError, interval::IntervalNotificationOperation};
+use andromeda_notification::{
+    csource_interval::CsourceIntervalNotificationOperation,
+    delivered_notification::DeliveredNotification,
+    error::NotificationError,
+    interval::IntervalNotificationOperation,
+    prepared_notification::PreparedNotification,
+};
 use andromeda_subscription::stored_subscription::StoredSubscription;
 use andromeda_task_runtime::{keyed_slots::KeyedSlots, supervisor::TaskSupervisor};
 use chrono::{DateTime, Utc};
@@ -28,14 +47,29 @@ pub(super) trait PeriodicEvaluation: Send + Sync + 'static {
     /// One Subscription found due.
     type Due: Send + 'static;
 
+    /// One notification prepared to send.
+    type Prepared: Send + 'static;
+
+    /// The outcome of one sent notification, not yet recorded.
+    type Delivered: Send + 'static;
+
     /// The key `due` holds its evaluation slot under.
     fn key(due: &Self::Due) -> SubscriptionKey;
 
     /// Every Subscription owed a grid point at `cutoff`.
     fn due(&self, cutoff: DateTime<Utc>) -> impl Future<Output = Result<Vec<Self::Due>, NotificationError>> + Send;
 
-    /// Evaluate `due`, found due at `cutoff`, to its end.
-    fn evaluate(&self, due: Self::Due, cutoff: DateTime<Utc>) -> impl Future<Output = ()> + Send;
+    /// The database phase before the send: read what `due`, found due at
+    /// `cutoff`, matches and prepare its notification, or answer `None` when
+    /// nothing is to be sent.
+    fn prepare(&self, due: Self::Due, cutoff: DateTime<Utc>) -> impl Future<Output = Option<Self::Prepared>> + Send;
+
+    /// Send `prepared` to its endpoint, reaching no database.
+    fn send(&self, prepared: Self::Prepared) -> impl Future<Output = Self::Delivered> + Send;
+
+    /// The database phase after the send: record `delivered` on its
+    /// Subscription.
+    fn record(&self, delivered: Self::Delivered) -> impl Future<Output = ()> + Send;
 
     /// The earliest grid point of any Subscription after `cutoff`, or `None`
     /// when the sweep has none.
@@ -44,6 +78,8 @@ pub(super) trait PeriodicEvaluation: Send + Sync + 'static {
 
 impl PeriodicEvaluation for IntervalNotificationOperation {
     type Due = StoredSubscription;
+    type Prepared = PreparedNotification;
+    type Delivered = DeliveredNotification;
 
     fn key(due: &StoredSubscription) -> SubscriptionKey {
         due.key
@@ -53,8 +89,16 @@ impl PeriodicEvaluation for IntervalNotificationOperation {
         IntervalNotificationOperation::due(self, cutoff)
     }
 
-    fn evaluate(&self, due: StoredSubscription, cutoff: DateTime<Utc>) -> impl Future<Output = ()> + Send {
-        IntervalNotificationOperation::evaluate(self, due, cutoff)
+    fn prepare(&self, due: StoredSubscription, cutoff: DateTime<Utc>) -> impl Future<Output = Option<PreparedNotification>> + Send {
+        IntervalNotificationOperation::prepare(self, due, cutoff)
+    }
+
+    fn send(&self, prepared: PreparedNotification) -> impl Future<Output = DeliveredNotification> + Send {
+        IntervalNotificationOperation::send(self, prepared)
+    }
+
+    fn record(&self, delivered: DeliveredNotification) -> impl Future<Output = ()> + Send {
+        IntervalNotificationOperation::record(self, delivered)
     }
 
     fn next_due(&self, cutoff: DateTime<Utc>) -> impl Future<Output = Result<Option<DateTime<Utc>>, NotificationError>> + Send {
@@ -64,6 +108,8 @@ impl PeriodicEvaluation for IntervalNotificationOperation {
 
 impl PeriodicEvaluation for CsourceIntervalNotificationOperation {
     type Due = StoredSubscription;
+    type Prepared = PreparedNotification;
+    type Delivered = DeliveredNotification;
 
     fn key(due: &StoredSubscription) -> SubscriptionKey {
         due.key
@@ -75,8 +121,16 @@ impl PeriodicEvaluation for CsourceIntervalNotificationOperation {
 
     // The slot a context source notification claims is stamped with the
     // instant it is generated at, not the cutoff it was found due at.
-    fn evaluate(&self, due: StoredSubscription, _cutoff: DateTime<Utc>) -> impl Future<Output = ()> + Send {
-        CsourceIntervalNotificationOperation::evaluate(self, due)
+    fn prepare(&self, due: StoredSubscription, _cutoff: DateTime<Utc>) -> impl Future<Output = Option<PreparedNotification>> + Send {
+        CsourceIntervalNotificationOperation::prepare(self, due)
+    }
+
+    fn send(&self, prepared: PreparedNotification) -> impl Future<Output = DeliveredNotification> + Send {
+        CsourceIntervalNotificationOperation::send(self, prepared)
+    }
+
+    fn record(&self, delivered: DeliveredNotification) -> impl Future<Output = ()> + Send {
+        CsourceIntervalNotificationOperation::record(self, delivered)
     }
 
     fn next_due(&self, cutoff: DateTime<Utc>) -> impl Future<Output = Result<Option<DateTime<Utc>>, NotificationError>> + Send {
@@ -89,42 +143,48 @@ impl PeriodicEvaluation for CsourceIntervalNotificationOperation {
 ///
 /// `rerun` is called once an evaluation this pass found still in flight has
 /// ended, so the Subscription's owed grid point is not left waiting for the
-/// next grid point of the whole sweep. `ended` is called once each evaluation
-/// this pass started has ended, having recorded the grid point it answered.
+/// next grid point of the whole sweep. Each evaluation this pass started takes
+/// the turns of `pacer` for its database phases, and reports its end to
+/// `pacer` once it has recorded the grid point it answered.
 ///
 /// # Errors
 ///
 /// Returns [`NotificationError`] when the due Subscriptions or the next due
 /// instant cannot be read.
-pub(super) async fn periodic_pass<E, R, D>(
+pub(super) async fn periodic_pass<E, R>(
     evaluation: &Arc<E>,
     slots: &KeyedSlots<SubscriptionKey>,
     rerun: &R,
-    ended: &D,
+    pacer: &Arc<BackgroundPacer>,
     cutoff: DateTime<Utc>,
 ) -> Result<Option<DateTime<Utc>>, NotificationError>
 where
     E: PeriodicEvaluation,
     R: Fn() + Clone + Send + Sync + 'static,
-    D: Fn() + Clone + Send + Sync + 'static,
 {
     for due in evaluation.due(cutoff).await? {
         let key = E::key(&due);
         let evaluating = Arc::clone(evaluation);
+        let pacer = Arc::clone(pacer);
         let rerun = rerun.clone();
-        let ended = ended.clone();
         // A Subscription still in flight is refused here; its own evaluation
         // calls `rerun` once it ends.
-        let _admission = slots.offer(
-            key,
-            async move {
-                evaluating.evaluate(due, cutoff).await;
-                ended();
-            },
-            rerun,
-        );
+        let _admission = slots.offer(key, async move { evaluate(evaluating.as_ref(), &pacer, due, cutoff).await }, rerun);
     }
     evaluation.next_due(cutoff).await
+}
+
+/// Evaluate `due`, found due at `cutoff`, to its end: prepare and record in
+/// turns of `pacer`, send between them outside any turn, then report the end.
+///
+/// The report comes after the record, so a verdict `pacer` read before the
+/// record, which still holds the grid point due, does not outlive it.
+async fn evaluate<E: PeriodicEvaluation>(evaluation: &E, pacer: &BackgroundPacer, due: E::Due, cutoff: DateTime<Utc>) {
+    if let Some(prepared) = pacer.run_serial(evaluation.prepare(due, cutoff)).await {
+        let delivered = evaluation.send(prepared).await;
+        pacer.run_serial(evaluation.record(delivered)).await;
+    }
+    pacer.record_handed_off(Obligation::PeriodicNotification);
 }
 
 /// Create the tenant's periodic evaluation slots, and register the task that
@@ -141,7 +201,12 @@ pub(super) fn register_periodic_evaluations(supervisor: &TaskSupervisor) -> Resu
 
 #[cfg(test)]
 mod tests {
-    use crate::tenant_factory::tasks::periodic_evaluation::{PeriodicEvaluation, periodic_pass, register_periodic_evaluations};
+    use crate::tenant_factory::{
+        background_pacer::BackgroundPacer,
+        obligation_source::NothingOwed,
+        pacer_verdict::Owed,
+        tasks::periodic_evaluation::{PeriodicEvaluation, periodic_pass, register_periodic_evaluations},
+    };
     use andromeda_context_commit::subscription_key::SubscriptionKey;
     use andromeda_notification::error::NotificationError;
     use andromeda_task_runtime::{keyed_slots::KeyedSlots, supervisor::TaskSupervisor};
@@ -158,10 +223,18 @@ mod tests {
     use tokio::{
         runtime::Handle,
         sync::{Notify, mpsc},
-        task::yield_now,
+        task::{JoinHandle, yield_now},
         time::timeout,
     };
     use tokio_util::sync::CancellationToken;
+
+    /// How long a test waits before concluding that work blocked on a held
+    /// turn has not run.
+    const BLOCKED: Duration = Duration::from_millis(200);
+
+    /// How many reports of each kind [`TwoDue`] holds unread, more than any
+    /// test produces.
+    const LOG_CAPACITY: usize = 16;
 
     /// The Subscriptions every pass of [`TwoDue`] finds due.
     #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -180,26 +253,31 @@ mod tests {
     }
 
     /// Two Subscriptions, both due at every pass; each evaluation counts
-    /// itself, reports that it started, then waits on its Subscription's gate
-    /// when it has one.
+    /// itself and reports that it started as it prepares, waits on its
+    /// Subscription's gate as it sends when it has one, and reports that it
+    /// recorded.
     struct TwoDue {
         /// How many evaluations of each Subscription started.
         started: [AtomicUsize; 2],
-        /// What each Subscription's evaluations wait on before they end.
+        /// What each Subscription's sends wait on before they end.
         gates: [Option<Arc<Notify>>; 2],
         /// Reports each evaluation that started.
-        log: mpsc::UnboundedSender<Due>,
+        log: mpsc::Sender<Due>,
+        /// Reports each evaluation that recorded its outcome.
+        records: mpsc::Sender<Due>,
     }
 
     impl TwoDue {
-        fn new(gates: [Option<Arc<Notify>>; 2]) -> (Arc<TwoDue>, mpsc::UnboundedReceiver<Due>) {
-            let (log, started) = mpsc::unbounded_channel();
+        fn new(gates: [Option<Arc<Notify>>; 2]) -> (Arc<TwoDue>, mpsc::Receiver<Due>, mpsc::Receiver<Due>) {
+            let (log, started) = mpsc::channel(LOG_CAPACITY);
+            let (records, recorded) = mpsc::channel(LOG_CAPACITY);
             let evaluation = TwoDue {
                 started: [AtomicUsize::new(0), AtomicUsize::new(0)],
                 gates,
                 log,
+                records,
             };
-            (Arc::new(evaluation), started)
+            (Arc::new(evaluation), started, recorded)
         }
 
         fn started(&self, due: Due) -> usize {
@@ -209,6 +287,8 @@ mod tests {
 
     impl PeriodicEvaluation for TwoDue {
         type Due = Due;
+        type Prepared = Due;
+        type Delivered = Due;
 
         fn key(due: &Due) -> SubscriptionKey {
             key(*due)
@@ -218,17 +298,90 @@ mod tests {
             ready(Ok(vec![Due::First, Due::Second]))
         }
 
-        async fn evaluate(&self, due: Due, _cutoff: DateTime<Utc>) {
+        async fn prepare(&self, due: Due, _cutoff: DateTime<Utc>) -> Option<Due> {
             self.started[due.index()].fetch_add(1, Ordering::AcqRel);
-            self.log.send(due).expect("the test reads the log");
-            if let Some(gate) = &self.gates[due.index()] {
+            self.log.send(due).await.expect("the test reads the log");
+            Some(due)
+        }
+
+        async fn send(&self, prepared: Due) -> Due {
+            if let Some(gate) = &self.gates[prepared.index()] {
                 gate.notified().await;
             }
+            prepared
+        }
+
+        async fn record(&self, delivered: Due) {
+            self.records.send(delivered).await.expect("the test reads the records");
         }
 
         fn next_due(&self, cutoff: DateTime<Utc>) -> impl Future<Output = Result<Option<DateTime<Utc>>, NotificationError>> + Send {
             ready(Ok(Some(cutoff + TimeDelta::seconds(1))))
         }
+    }
+
+    /// A turn of a pacer's lane, held by a task of its own until released.
+    struct HeldTurn {
+        /// Ends the work holding the turn.
+        release: Arc<Notify>,
+        /// The task holding the turn.
+        holder: JoinHandle<()>,
+    }
+
+    impl HeldTurn {
+        /// Take a turn of the lane of `pacer`, an unused tenant's, returning
+        /// once it is held.
+        async fn take(pacer: &Arc<BackgroundPacer>) -> HeldTurn {
+            let held = Arc::new(Notify::new());
+            let release = Arc::new(Notify::new());
+            let holder = tokio::spawn({
+                let pacer = Arc::clone(pacer);
+                let held = Arc::clone(&held);
+                let release = Arc::clone(&release);
+                async move {
+                    pacer
+                        .run_serial(async {
+                            held.notify_one();
+                            release.notified().await;
+                        })
+                        .await;
+                }
+            });
+            timeout(Duration::from_secs(5), held.notified())
+                .await
+                .expect("the turn is taken within the timeout");
+            HeldTurn { release, holder }
+        }
+
+        /// Let the turn go and wait for its holder to end.
+        async fn release(self) {
+            self.release.notify_one();
+            timeout(Duration::from_secs(5), self.holder)
+                .await
+                .expect("the holder ends within the timeout")
+                .expect("the holder does not panic");
+        }
+    }
+
+    /// Whether the verdict a pacer last read still decides.
+    #[derive(Debug, Eq, PartialEq)]
+    enum VerdictState {
+        /// The verdict stands, so asking what is owed reads nothing.
+        Standing,
+        /// A change voided the verdict, so asking what is owed reads afresh.
+        Voided,
+    }
+
+    /// Whether the last verdict of `pacer` stands: a voided one is read again,
+    /// and that read waits for a turn held meanwhile.
+    async fn verdict_state(pacer: &Arc<BackgroundPacer>) -> VerdictState {
+        let held = HeldTurn::take(pacer).await;
+        let state = match timeout(BLOCKED, pacer.owed_now()).await {
+            Ok(_) => VerdictState::Standing,
+            Err(_) => VerdictState::Voided,
+        };
+        held.release().await;
+        state
     }
 
     fn key(due: Due) -> SubscriptionKey {
@@ -243,11 +396,23 @@ mod tests {
         KeyedSlots::new(NonZeroUsize::new(20).expect("a positive width"), CancellationToken::new())
     }
 
-    async fn next_started(log: &mut mpsc::UnboundedReceiver<Due>) -> Due {
+    /// A pacer of a tenant nobody uses, owing nothing.
+    fn pacer() -> Arc<BackgroundPacer> {
+        Arc::new(BackgroundPacer::new(Duration::from_secs(30), Arc::new(NothingOwed)))
+    }
+
+    async fn next_started(log: &mut mpsc::Receiver<Due>) -> Due {
         timeout(Duration::from_secs(5), log.recv())
             .await
             .expect("an evaluation starts within the timeout")
             .expect("the evaluation still logs")
+    }
+
+    async fn next_recorded(records: &mut mpsc::Receiver<Due>) -> Due {
+        timeout(Duration::from_secs(5), records.recv())
+            .await
+            .expect("an evaluation records within the timeout")
+            .expect("the evaluation still reports")
     }
 
     async fn until_free(slots: &KeyedSlots<SubscriptionKey>, due: Due) {
@@ -262,11 +427,12 @@ mod tests {
 
     #[tokio::test]
     async fn a_pass_returns_its_next_due_instant_while_one_evaluation_never_ends_and_the_next_pass_evaluates_the_other() {
-        let (evaluation, mut log) = TwoDue::new([Some(Arc::new(Notify::new())), None]);
+        let (evaluation, mut log, _recorded) = TwoDue::new([Some(Arc::new(Notify::new())), None]);
         let slots = slots();
+        let pacer = pacer();
         let cutoff = Utc::now();
 
-        let next = timeout(Duration::from_secs(5), periodic_pass(&evaluation, &slots, &|| {}, &|| {}, cutoff))
+        let next = timeout(Duration::from_secs(5), periodic_pass(&evaluation, &slots, &|| {}, &pacer, cutoff))
             .await
             .expect("the pass does not wait for its evaluations")
             .expect("the pass reads what is due");
@@ -276,7 +442,7 @@ mod tests {
         pretty_assertions::assert_eq!(first, [Due::First, Due::Second]);
         until_free(&slots, Due::Second).await;
 
-        periodic_pass(&evaluation, &slots, &|| {}, &|| {}, cutoff + TimeDelta::seconds(1))
+        periodic_pass(&evaluation, &slots, &|| {}, &pacer, cutoff + TimeDelta::seconds(1))
             .await
             .expect("the pass reads what is due");
 
@@ -287,18 +453,19 @@ mod tests {
     #[tokio::test]
     async fn a_subscription_in_flight_is_not_started_by_a_second_pass_and_is_started_by_the_first_pass_after_it_ends() {
         let gate = Arc::new(Notify::new());
-        let (evaluation, mut log) = TwoDue::new([Some(Arc::clone(&gate)), None]);
+        let (evaluation, mut log, _recorded) = TwoDue::new([Some(Arc::clone(&gate)), None]);
         let slots = slots();
+        let pacer = pacer();
         let (rerun_sender, mut rerun) = mpsc::unbounded_channel();
         let wake = move || rerun_sender.send(()).expect("the test reads the wakes");
         let cutoff = Utc::now();
 
-        periodic_pass(&evaluation, &slots, &wake, &|| {}, cutoff)
+        periodic_pass(&evaluation, &slots, &wake, &pacer, cutoff)
             .await
             .expect("the pass reads what is due");
         let _ = [next_started(&mut log).await, next_started(&mut log).await];
         until_free(&slots, Due::Second).await;
-        periodic_pass(&evaluation, &slots, &wake, &|| {}, cutoff + TimeDelta::seconds(1))
+        periodic_pass(&evaluation, &slots, &wake, &pacer, cutoff + TimeDelta::seconds(1))
             .await
             .expect("the pass reads what is due");
         pretty_assertions::assert_eq!(next_started(&mut log).await, Due::Second);
@@ -311,7 +478,7 @@ mod tests {
             .expect("the wake still reports");
         assert!(!slots.is_in_flight(&key(Due::First)), "the key is free before the sweep is woken");
         until_free(&slots, Due::Second).await;
-        periodic_pass(&evaluation, &slots, &wake, &|| {}, cutoff + TimeDelta::seconds(2))
+        periodic_pass(&evaluation, &slots, &wake, &pacer, cutoff + TimeDelta::seconds(2))
             .await
             .expect("the pass reads what is due");
 
@@ -326,26 +493,75 @@ mod tests {
     #[tokio::test]
     async fn each_evaluation_the_pass_started_reports_its_end_once_it_has_ended() {
         let gate = Arc::new(Notify::new());
-        let (evaluation, mut log) = TwoDue::new([Some(Arc::clone(&gate)), None]);
+        let (evaluation, mut log, _recorded) = TwoDue::new([Some(Arc::clone(&gate)), None]);
         let slots = slots();
-        let (ended_sender, mut ended) = mpsc::unbounded_channel();
-        let report = move || ended_sender.send(()).expect("the test reads the ends");
+        let pacer = pacer();
 
-        periodic_pass(&evaluation, &slots, &|| {}, &report, Utc::now())
+        periodic_pass(&evaluation, &slots, &|| {}, &pacer, Utc::now())
             .await
             .expect("the pass reads what is due");
         let _ = [next_started(&mut log).await, next_started(&mut log).await];
-        timeout(Duration::from_secs(5), ended.recv())
-            .await
-            .expect("the ungated evaluation ends")
-            .expect("the end still reports");
-        assert!(ended.try_recv().is_err(), "the gated evaluation has not ended");
+        until_free(&slots, Due::Second).await;
+        pretty_assertions::assert_eq!(pacer.owed_now().await, Owed::NothingDue, "a verdict read after the ungated evaluation ended");
+        pretty_assertions::assert_eq!(verdict_state(&pacer).await, VerdictState::Standing, "the gated evaluation has not ended");
 
         gate.notify_one();
-        timeout(Duration::from_secs(5), ended.recv())
+        until_free(&slots, Due::First).await;
+
+        pretty_assertions::assert_eq!(
+            verdict_state(&pacer).await,
+            VerdictState::Voided,
+            "the gated evaluation reports its end once released"
+        );
+    }
+
+    /// The turn is the tenant's one connection while nobody uses it, so an
+    /// endpoint that never answers must not take it from the other
+    /// evaluations.
+    #[tokio::test]
+    async fn a_send_that_never_ends_leaves_the_turn_to_the_prepare_and_record_of_another_evaluation() {
+        let (evaluation, mut log, mut recorded) = TwoDue::new([Some(Arc::new(Notify::new())), None]);
+        let slots = slots();
+        let pacer = pacer();
+        let cutoff = Utc::now();
+
+        periodic_pass(&evaluation, &slots, &|| {}, &pacer, cutoff)
             .await
-            .expect("the gated evaluation ends once released")
-            .expect("the end still reports");
+            .expect("the pass reads what is due");
+        let _ = [next_started(&mut log).await, next_started(&mut log).await];
+        pretty_assertions::assert_eq!(next_recorded(&mut recorded).await, Due::Second);
+        until_free(&slots, Due::Second).await;
+        periodic_pass(&evaluation, &slots, &|| {}, &pacer, cutoff + TimeDelta::seconds(1))
+            .await
+            .expect("the pass reads what is due");
+
+        pretty_assertions::assert_eq!(next_started(&mut log).await, Due::Second);
+        pretty_assertions::assert_eq!(next_recorded(&mut recorded).await, Due::Second);
+        assert!(slots.is_in_flight(&key(Due::First)), "the gated evaluation is still sending");
+    }
+
+    #[tokio::test]
+    async fn an_evaluation_prepares_and_records_only_in_its_turn_of_the_lane() {
+        let gate = Arc::new(Notify::new());
+        let (evaluation, mut log, mut recorded) = TwoDue::new([Some(Arc::clone(&gate)), None]);
+        let slots = slots();
+        let pacer = pacer();
+
+        let held = HeldTurn::take(&pacer).await;
+        periodic_pass(&evaluation, &slots, &|| {}, &pacer, Utc::now())
+            .await
+            .expect("the pass reads what is due");
+        assert!(timeout(BLOCKED, log.recv()).await.is_err(), "no evaluation prepares while the turn is held");
+        held.release().await;
+        let _ = [next_started(&mut log).await, next_started(&mut log).await];
+        pretty_assertions::assert_eq!(next_recorded(&mut recorded).await, Due::Second);
+
+        let held = HeldTurn::take(&pacer).await;
+        gate.notify_one();
+        assert!(timeout(BLOCKED, recorded.recv()).await.is_err(), "no evaluation records while the turn is held");
+        held.release().await;
+
+        pretty_assertions::assert_eq!(next_recorded(&mut recorded).await, Due::First);
     }
 
     #[tokio::test]
@@ -354,8 +570,8 @@ mod tests {
         let process = TaskSupervisor::process(Handle::current());
         let supervisor = process.tenant(0);
         let slots = register_periodic_evaluations(&supervisor).expect("the task registers");
-        let (evaluation, mut log) = TwoDue::new([Some(Arc::new(Notify::new())), Some(Arc::new(Notify::new()))]);
-        periodic_pass(&evaluation, &slots, &|| {}, &|| {}, Utc::now())
+        let (evaluation, mut log, _recorded) = TwoDue::new([Some(Arc::new(Notify::new())), Some(Arc::new(Notify::new()))]);
+        periodic_pass(&evaluation, &slots, &|| {}, &pacer(), Utc::now())
             .await
             .expect("the pass reads what is due");
         let _ = [next_started(&mut log).await, next_started(&mut log).await];

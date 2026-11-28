@@ -4,11 +4,16 @@
 //! The answer is the background pacer's, from the obligation read its timers
 //! share or a fresh one: work is outstanding while anything the tenant owes is
 //! due now, while a change it accepted still waits for live evaluation, and
-//! whenever the read fails.
+//! whenever the read fails. What the tenant owes next comes from the same
+//! verdict, and only while no accepted change waits: what such a change will
+//! queue, no read has seen yet.
 
 use crate::tenant_factory::{background_pacer::BackgroundPacer, pacer_verdict::Owed};
 use andromeda_notification::pending_change::PendingCommits;
-use andromeda_tenancy::due_work::{DueWork, DueWorkSource};
+use andromeda_tenancy::{
+    due_work::{DueWork, DueWorkSource},
+    pending_work::PendingWork,
+};
 use async_trait::async_trait;
 use std::sync::Arc;
 
@@ -39,6 +44,20 @@ impl DueWorkSource for TenantDueWork {
             Owed::NothingDue => DueWork::Drained,
         }
     }
+
+    fn settled_work(&self) -> Option<PendingWork> {
+        match self.commits.count() {
+            0 => self.pacer.settled_work(),
+            _ => None,
+        }
+    }
+
+    async fn pending_work(&self) -> Option<PendingWork> {
+        match self.commits.count() {
+            0 => self.pacer.pending_work().await,
+            _ => None,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -50,7 +69,10 @@ mod tests {
         obligation_source::{DueObligations, Obligation, ObligationReadError, ObligationSource},
     };
     use andromeda_notification::pending_change::PendingCommits;
-    use andromeda_tenancy::due_work::{DueWork, DueWorkSource};
+    use andromeda_tenancy::{
+        due_work::{DueWork, DueWorkSource},
+        pending_work::PendingWork,
+    };
     use async_trait::async_trait;
     use pretty_assertions::assert_eq;
     use std::{
@@ -114,6 +136,30 @@ mod tests {
         assert_eq!(due_work(Earliest::Nothing, &commits).due_work().await, DueWork::Outstanding);
         drop(held);
         assert_eq!(due_work(Earliest::Nothing, &commits).due_work().await, DueWork::Drained);
+    }
+
+    #[tokio::test]
+    async fn what_the_tenant_owes_next_is_read_once_and_then_answered_from_memory() {
+        let commits = Arc::new(PendingCommits::default());
+        let source = due_work(Earliest::Ahead(Duration::from_secs(30)), &commits);
+        assert_eq!(source.settled_work(), None, "nothing was read yet");
+
+        let read = source.pending_work().await;
+
+        assert!(matches!(read, Some(PendingWork::DueAt(_))), "{read:?}");
+        assert_eq!(source.settled_work(), read);
+        assert_eq!(due_work(Earliest::Nothing, &commits).pending_work().await, Some(PendingWork::None));
+    }
+
+    #[tokio::test]
+    async fn what_the_tenant_owes_is_unknown_while_a_change_waits_or_when_the_read_fails() {
+        let commits = Arc::new(PendingCommits::default());
+        assert_eq!(due_work(Earliest::Failing, &commits).pending_work().await, None);
+        let held = commits.hold(committed_change());
+        let source = due_work(Earliest::Nothing, &commits);
+        assert_eq!(source.pending_work().await, None);
+        assert_eq!(source.settled_work(), None);
+        drop(held);
     }
 
     #[tokio::test]

@@ -1,11 +1,12 @@
 //! Periodic (`timeInterval`) entity notification evaluation (clause 5.8.6).
 
 use crate::{
+    delivered_notification::DeliveredNotification,
     error::NotificationError,
     interval_candidates::IntervalCandidates,
     interval_match::matching_entities,
     interval_payload::PeriodicPayload,
-    notification_outcome::notification_outcome,
+    prepared_notification::PreparedNotification,
     resolved_notification_context::claimed_notification_context,
 };
 use andromeda_context_space::{context_target::ContextTarget, snapshot_target::SnapshotTarget};
@@ -29,6 +30,9 @@ use tracing::{debug, error};
 
 /// Evaluation of due entity interval subscriptions, one subscription at a
 /// time; how many run at once is the caller's to bound.
+///
+/// Each evaluation runs in three phases (prepare, send, record), so a caller
+/// can keep the store phases apart from the send that waits on the endpoint.
 pub struct IntervalNotificationOperation {
     /// The branch the due subscriptions are read, claimed and evaluated on;
     /// its Snapshot, when it has one, is stamped on each delivery.
@@ -97,8 +101,13 @@ impl IntervalNotificationOperation {
         Ok(self.sub_repo.find_due_interval_subscriptions(&self.target, cutoff).await?)
     }
 
-    /// Evaluate one subscription found due at `cutoff`: read what it matches,
-    /// then notify it or record that it answered its grid with nothing to send.
+    /// Prepare the notification of one subscription found due at `cutoff`:
+    /// read what it matches, then claim its slot and write its notification,
+    /// or record that it answered its grid with nothing to send.
+    ///
+    /// Answers `None` when nothing is to be sent. The notification answered is
+    /// sent with [`IntervalNotificationOperation::send`] and its outcome
+    /// recorded with [`IntervalNotificationOperation::record`].
     ///
     /// Clause 5.8.6 fixes no instant within the tick, and clause 4.22 makes an
     /// expired Entity or instance invalid, so one instant, taken before the
@@ -111,7 +120,7 @@ impl IntervalNotificationOperation {
     /// Failures (entity lookup, payload assembly, slot claiming, serialization,
     /// endpoint parsing, outcome bookkeeping) are logged, and touch no other
     /// subscription.
-    pub async fn evaluate(&self, stored: StoredSubscription, cutoff: DateTime<Utc>) {
+    pub async fn prepare(&self, stored: StoredSubscription, cutoff: DateTime<Utc>) -> Option<PreparedNotification> {
         let compiled = compile_subscription(&stored, self.entity_query.language_targeting().matching());
         let sub = &stored.subscription;
         let at = Utc::now();
@@ -130,7 +139,7 @@ impl IntervalNotificationOperation {
                 {
                     debug!("Failed to mark failure for {}: {}", sub.id, e);
                 }
-                return;
+                return None;
             }
         };
 
@@ -138,7 +147,7 @@ impl IntervalNotificationOperation {
             Ok(entities) => entities,
             Err(e) => {
                 error!("IntervalWorker failed to read the entities the filter of {} links to: {}", sub.id, e);
-                return;
+                return None;
             }
         };
 
@@ -147,16 +156,16 @@ impl IntervalNotificationOperation {
             // The tick is still recorded so the interval is not re-read
             // every pass until it next comes due.
             self.record_tick(sub, cutoff).await;
-            return;
+            return None;
         }
 
-        self.notify(sub, entities, cutoff).await;
+        self.prepare_notification(sub, entities, cutoff).await
     }
 
     /// Claim the slot of the due subscription `sub`, which matched `entities`
-    /// at `cutoff`, then send it its notification and record the outcome
-    /// (clause 5.8.6).
-    async fn notify(&self, sub: &Subscription, entities: Vec<EntityState>, cutoff: DateTime<Utc>) {
+    /// at `cutoff`, then write its notification (clause 5.8.6), or answer
+    /// `None` when none is to be sent.
+    async fn prepare_notification(&self, sub: &Subscription, entities: Vec<EntityState>, cutoff: DateTime<Utc>) -> Option<PreparedNotification> {
         // Clause 5.8.1.4: once `expiresAt` is reached no notification is sent.
         // The sweep selected the subscription as in force at `cutoff`, but the
         // matching read may have outlasted that, so the send is admitted
@@ -164,7 +173,7 @@ impl IntervalNotificationOperation {
         // `notifiedAt` carries.
         let generated_at = Utc::now();
         if !sub.lifecycle.standing.notifies_at(generated_at) {
-            return;
+            return None;
         }
         // The slot is claimed only once a notification is certain to be sent.
         // Table 5.2.15-1: a periodic subscription carries no `throttling`
@@ -175,10 +184,10 @@ impl IntervalNotificationOperation {
         let gate = NotificationSlotGate::at(cutoff, NotificationCadence::Periodic, sub.notification.endpoint.cooldown);
         let record = match self.sub_repo.claim_notification_slot(&self.target, &sub.id, gate).await {
             Ok(NotificationSlot::Claimed(record)) => record,
-            Ok(NotificationSlot::Suppressed(_)) => return,
+            Ok(NotificationSlot::Suppressed(_)) => return None,
             Err(error) => {
                 debug!("IntervalWorker failed to claim slot for {}: {}", sub.id, error);
-                return;
+                return None;
             }
         };
 
@@ -188,13 +197,13 @@ impl IntervalNotificationOperation {
             Ok(t) => t,
             Err(e) => {
                 debug!("IntervalWorker: invalid endpoint URI for {}: {}", sub.id, e);
-                return;
+                return None;
             }
         };
 
         // Clause 5.5.6: a `jsonldContext` that cannot be loaded names no
         // context this notification can be rendered under.
-        let Some(context) = claimed_notification_context(
+        let context = claimed_notification_context(
             &self.engine,
             sub.delivery.jsonld_context.as_ref(),
             self.sub_repo.as_ref(),
@@ -202,10 +211,7 @@ impl IntervalNotificationOperation {
             &sub.id,
             record,
         )
-        .await
-        else {
-            return;
-        };
+        .await?;
         let delivery = NotificationDelivery::builder()
             .endpoint_uri(endpoint_uri)
             .accept(sub.notification.endpoint.accept)
@@ -228,24 +234,34 @@ impl IntervalNotificationOperation {
             Ok(data) => data,
             Err(e) => {
                 error!("IntervalWorker failed to build notification payload for {}: {}", sub.id, e);
-                return;
+                return None;
             }
         };
         let request = match delivery.notification(data, generated_at) {
             Ok(request) => request,
             Err(e) => {
                 error!("Failed to write notification for {}: {}", sub.id, e);
-                return;
+                return None;
             }
         };
+        Some(PreparedNotification {
+            transport: endpoint_transport,
+            request,
+            record,
+        })
+    }
 
-        let delivery = self.transport.deliver(&endpoint_transport, &request).await;
-        if let Err(e) = self
-            .sub_repo
-            .record_outcomes(&self.target, &sub.id, OutcomeTally::new(notification_outcome(&delivery), record))
-            .await
-        {
-            debug!("Failed to record the notification outcome for {}: {}", sub.id, e);
+    /// Send `prepared` over its endpoint's binding, answering the outcome to
+    /// record; reaches no store.
+    pub async fn send(&self, prepared: PreparedNotification) -> DeliveredNotification {
+        prepared.send(&self.transport).await
+    }
+
+    /// Record the outcome `delivered` on its subscription (clause 5.8.6),
+    /// logging a store failure rather than aborting the sweep.
+    pub async fn record(&self, delivered: DeliveredNotification) {
+        if let Err(e) = self.sub_repo.record_outcomes(&self.target, &delivered.subscription_id, delivered.tally).await {
+            debug!("Failed to record the notification outcome for {}: {}", delivered.subscription_id, e);
         }
     }
 
@@ -349,8 +365,11 @@ mod tests {
         let cutoff = expires_at - TimeDelta::seconds(1);
         let store = Arc::new(ClaimRecordingStore::default());
 
-        operation(&store).notify(&periodic_expiring_at(expires_at), vec![vehicle()], cutoff).await;
+        let prepared = operation(&store)
+            .prepare_notification(&periodic_expiring_at(expires_at), vec![vehicle()], cutoff)
+            .await;
 
+        assert!(prepared.is_none(), "nothing is prepared to send");
         pretty_assertions::assert_eq!(store.claims(), Vec::new());
     }
 
@@ -362,7 +381,7 @@ mod tests {
         let subscription = periodic_expiring_at(Utc::now() + TimeDelta::hours(1));
         let store = Arc::new(ClaimRecordingStore::default());
 
-        operation(&store).notify(&subscription, vec![vehicle()], cutoff).await;
+        operation(&store).prepare_notification(&subscription, vec![vehicle()], cutoff).await;
 
         pretty_assertions::assert_eq!(
             store.claims(),
