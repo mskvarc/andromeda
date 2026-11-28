@@ -13,13 +13,13 @@ use andromeda_jsonld::{
     core_term_aliases::core_term_aliases,
     engine::{context_compactor::ContextCompactor, expanded_text::ExpandedText, options::CompactOptions, processor::JsonLdEngine},
 };
-use andromeda_ngsi_ld_entity::entity_state::EntityState;
 use andromeda_ngsi_ld_lexicon::identifier::IdentifierParseError;
 use andromeda_ngsi_ld_model::entity::Entity;
 use andromeda_ngsi_ld_representation::{
     compact_node::{CompactNode, NodeShape, context_reading::ContextReading},
     sys_attrs::SysAttrsInclusion,
 };
+use andromeda_ngsi_ld_vocabulary::expanded::properties;
 use chrono::{DateTime, Utc};
 use serde_json::Value;
 
@@ -34,11 +34,7 @@ pub(crate) async fn processor_entity(
 ) -> Result<Entity, String> {
     let expanded = match sys_attrs {
         SysAttrsInclusion::Include => serde_json::to_vec(stored).expect("the stored document renders"),
-        SysAttrsInclusion::Strip => {
-            let mut state = EntityState::from_slice(&serde_json::to_vec(stored).expect("the stored document renders")).expect("the stored document is a state");
-            state.strip_attribute_instants();
-            serde_json::to_vec(&state).expect("the stripped state renders")
-        }
+        SysAttrsInclusion::Strip => serde_json::to_vec(&without_instance_times(stored)).expect("the stripped document renders"),
     };
     let compacted = compactor
         .compact(ExpandedText::Canonical(&expanded), CompactOptions::default())
@@ -58,6 +54,26 @@ pub(crate) async fn processor_entity(
     }
     entity.remove_expired_attributes(now);
     Ok(entity)
+}
+
+/// The stored document `stored` without the `createdAt` and `modifiedAt` of
+/// any attribute instance at any depth, read off the JSON itself rather than
+/// through the codec the walk is held to. A value object is left as written.
+fn without_instance_times(stored: &Value) -> Value {
+    match stored {
+        Value::Array(items) => Value::Array(items.iter().map(without_instance_times).collect()),
+        Value::Object(members) => Value::Object(
+            members
+                .iter()
+                .filter(|(key, _)| key.as_str() != properties::CREATED_AT.as_str() && key.as_str() != properties::MODIFIED_AT.as_str())
+                .map(|(key, member)| {
+                    let member = if key == "@value" { member.clone() } else { without_instance_times(member) };
+                    (key.clone(), member)
+                })
+                .collect(),
+        ),
+        Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => stored.clone(),
+    }
 }
 
 /// The processor's expansion of `entity` under `spec`, as JSON.

@@ -29,22 +29,34 @@ use crate::{
     value_mode::Stored,
 };
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
+use andromeda_ngsi_ld_representation::sys_attrs::SysAttrsInclusion;
 use andromeda_ngsi_ld_vocabulary::expanded::properties;
 use serde::{Serialize, Serializer, ser::SerializeMap};
 
-/// Write every attribute of `attributes` as a member of the enclosing object.
-pub(crate) fn write_attributes<M: SerializeMap>(map: &mut M, attributes: &Attributes) -> Result<(), M::Error> {
+/// Write every attribute of `attributes` as a member of the enclosing object,
+/// the clause 4.8 times of its instances at every depth only when
+/// `system_times` includes them.
+pub(crate) fn write_attributes<M: SerializeMap>(map: &mut M, attributes: &Attributes, system_times: SysAttrsInclusion) -> Result<(), M::Error> {
     attributes
         .iter()
-        .try_for_each(|(name, instances)| map.serialize_entry(name.as_str(), &InstancesOut(instances)))
+        .try_for_each(|(name, instances)| map.serialize_entry(name.as_str(), &InstancesOut { instances, system_times }))
 }
 
 /// The instances of one attribute, in stored order.
-struct InstancesOut<'a>(&'a AttributeInstances);
+struct InstancesOut<'a> {
+    /// The instances.
+    instances: &'a AttributeInstances,
+    /// Whether their clause 4.8 times are written.
+    system_times: SysAttrsInclusion,
+}
 
 impl Serialize for InstancesOut<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.collect_seq(self.0.iter().map(|(dataset_id, instance)| InstanceOut { dataset_id, instance }))
+        serializer.collect_seq(self.instances.iter().map(|(dataset_id, instance)| InstanceOut {
+            dataset_id,
+            instance,
+            system_times: self.system_times,
+        }))
     }
 }
 
@@ -54,6 +66,9 @@ struct InstanceOut<'a> {
     dataset_id: Option<&'a Identifier>,
     /// The instance.
     instance: &'a Instance,
+    /// Whether its clause 4.8 times, and those of its sub-attributes, are
+    /// written.
+    system_times: SysAttrsInclusion,
 }
 
 impl Serialize for InstanceOut<'_> {
@@ -69,16 +84,21 @@ impl Serialize for InstanceOut<'_> {
         if let Some(expires_at) = instance.expires_at() {
             write_date_time_text(&mut map, properties::EXPIRES_AT.as_str(), &expires_at.to_string())?;
         }
-        if let Some(created_at) = instance.created_at() {
-            write_date_time_text(&mut map, properties::CREATED_AT.as_str(), &created_at.to_string())?;
-        }
-        if let Some(modified_at) = instance.modified_at() {
-            write_date_time_text(&mut map, properties::MODIFIED_AT.as_str(), &modified_at.to_string())?;
+        match self.system_times {
+            SysAttrsInclusion::Include => {
+                if let Some(created_at) = instance.created_at() {
+                    write_date_time_text(&mut map, properties::CREATED_AT.as_str(), &created_at.to_string())?;
+                }
+                if let Some(modified_at) = instance.modified_at() {
+                    write_date_time_text(&mut map, properties::MODIFIED_AT.as_str(), &modified_at.to_string())?;
+                }
+            }
+            SysAttrsInclusion::Strip => {}
         }
         if let Some(dataset_id) = self.dataset_id {
             write_reference(&mut map, properties::DATASET_ID.as_str(), dataset_id.as_str())?;
         }
-        write_attributes(&mut map, instance.sub_attributes())?;
+        write_attributes(&mut map, instance.sub_attributes(), self.system_times)?;
         map.end()
     }
 }

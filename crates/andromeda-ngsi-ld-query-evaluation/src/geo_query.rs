@@ -11,15 +11,12 @@ use andromeda_ngsi_ld_query::geo::compiled_geo_query::CompiledGeoQuery;
 /// instance of it matches nothing. This is the same reading the SQL
 /// rendering gives the clause with its correlated `EXISTS`, so a query and
 /// the equivalent subscription cannot disagree about a multi-instance
-/// `GeoProperty`. The reference geometry is projected once, and only when
-/// the entity has an instance to compare with it.
+/// `GeoProperty`. The reference geometry is the projection the query keeps,
+/// so no entity projects it again.
 pub fn geo_query_matches<'a, E: LocatedEntity<'a>>(query: &CompiledGeoQuery, entity: E) -> bool {
-    let mut subjects = entity.geo_property_geometries(&query.geoproperty).peekable();
-    if subjects.peek().is_none() {
-        return false;
-    }
-    let reference = query.geometry.planar();
-    subjects.any(|subject| matches(&query.georel, &PlanarGeometry::project(&subject), &reference))
+    entity
+        .geo_property_geometries(&query.geoproperty)
+        .any(|subject| matches(&query.georel, &PlanarGeometry::project(&subject), query.reference()))
 }
 
 #[cfg(test)]
@@ -60,15 +57,15 @@ mod tests {
 
     /// A `within` query over a small box around `(13.4, 52.5)`.
     fn within_berlin(geoproperty: &str) -> CompiledGeoQuery {
-        CompiledGeoQuery {
-            georel: GeoRel::Within,
-            geometry: serde_json::from_value::<Geometry>(json!({
+        CompiledGeoQuery::new(
+            GeoRel::Within,
+            serde_json::from_value::<Geometry>(json!({
                 "type": "Polygon",
                 "coordinates": [[[13.0, 52.0], [14.0, 52.0], [14.0, 53.0], [13.0, 53.0], [13.0, 52.0]]]
             }))
             .expect("polygon parses"),
-            geoproperty: geoproperty.parse().expect("valid attribute name"),
-        }
+            geoproperty.parse().expect("valid attribute name"),
+        )
     }
 
     /// Clause 4.10: where a `GeoProperty` has several `datasetId` instances, one
@@ -99,10 +96,8 @@ mod tests {
     fn an_entity_conveying_no_instance_of_the_target_geoproperty_does_not_match() {
         let entity = entity_with_instances("https://example.com/somethingElse", &[[13.4, 52.5]]);
         assert!(!geo_query_matches(&within_berlin(CUSTOM_GEOPROPERTY), &entity));
-        let disjoint = CompiledGeoQuery {
-            georel: GeoRel::Disjoint,
-            ..within_berlin(CUSTOM_GEOPROPERTY)
-        };
+        let mut disjoint = within_berlin(CUSTOM_GEOPROPERTY);
+        disjoint.georel = GeoRel::Disjoint;
         assert!(!geo_query_matches(&disjoint, &entity));
     }
 }

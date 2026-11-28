@@ -212,11 +212,11 @@ mod tests {
     }
 
     fn geo_query(geoproperty: &str) -> CompiledGeoQuery {
-        CompiledGeoQuery {
-            georel: GeoRel::Within,
-            geometry: point(&serde_json::json!([1.0, 2.0])),
-            geoproperty: geoproperty.parse().expect("valid attribute name"),
-        }
+        CompiledGeoQuery::new(
+            GeoRel::Within,
+            point(&serde_json::json!([1.0, 2.0])),
+            geoproperty.parse().expect("valid attribute name"),
+        )
     }
 
     /// A discovery query with every filter absent, for tests that vary one at
@@ -489,13 +489,12 @@ mod tests {
     #[test]
     fn a_minimum_distance_only_geo_discovery_is_not_split() {
         let mut q = empty_query();
-        q.geo = Some(CompiledGeoQuery {
-            georel: GeoRel::Near {
-                max_distance: None,
-                min_distance: Some("100".parse().expect("positive distance")),
-            },
-            ..geo_query("https://uri.etsi.org/ngsi-ld/location")
-        });
+        let mut geo = geo_query("https://uri.etsi.org/ngsi-ld/location");
+        geo.georel = GeoRel::Near {
+            max_distance: None,
+            min_distance: Some("100".parse().expect("positive distance")),
+        };
+        q.geo = Some(geo);
         let built = build(&q);
         assert_statement_snapshot!("statement-a-minimum-distance-only-geo-discovery-is-not-split-1", built.select);
         assert_statement_snapshot!("statement-a-minimum-distance-only-geo-discovery-is-not-split-2", built.count);
@@ -637,11 +636,11 @@ mod tests {
             "type": "Polygon",
             "coordinates": [[[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0], [0.0, 0.0]]]
         });
-        q.geo = Some(CompiledGeoQuery {
-            georel: GeoRel::Within,
-            geometry: serde_json::from_value::<Geometry>(ring).expect("polygon parses"),
-            geoproperty: "https://uri.etsi.org/ngsi-ld/location".parse().expect("valid attribute name"),
-        });
+        q.geo = Some(CompiledGeoQuery::new(
+            GeoRel::Within,
+            serde_json::from_value::<Geometry>(ring).expect("polygon parses"),
+            "https://uri.etsi.org/ngsi-ld/location".parse().expect("valid attribute name"),
+        ));
         assert_statement_snapshot!("statement-a-polygon-reference-geometry-renders-the-same-relation-as-a-point", build(&q).select);
     }
 }

@@ -39,7 +39,7 @@ use andromeda_ngsi_ld_model::attribute::instance::{Attribute, AttributeValue};
 use andromeda_ngsi_ld_representation::response_format::ResponseFormat;
 use andromeda_ngsi_ld_vocabulary::{compact::properties as compact_properties, keyword};
 use serde::{Serialize, Serializer, ser::SerializeMap};
-use std::slice;
+use std::{collections::HashMap, slice};
 
 /// One attribute member in the simplified representation.
 #[derive(Debug, Clone, Copy)]
@@ -147,7 +147,8 @@ fn dataset_map<S: Serializer>(serializer: S, instances: DatasetInstances<'_>, me
 
 /// The `dataset` map of a multi-attribute's instances. A key written twice
 /// keeps the instance written last, as a JSON object built member by member
-/// does.
+/// does, at the place that last instance holds. One pass finds the last
+/// instance of every key, so the map is linear in the instances it holds.
 struct DatasetMap<'m, 'a> {
     /// The instances, in the order they are held or reported.
     instances: DatasetInstances<'a>,
@@ -157,15 +158,16 @@ struct DatasetMap<'m, 'a> {
 
 impl Serialize for DatasetMap<'_, '_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let last_of_key: HashMap<&str, usize> = self
+            .instances
+            .sources()
+            .enumerate()
+            .map(|(index, (source, _))| (dataset_key(source.dataset_id().map(Identifier::as_str)), index))
+            .collect();
         let mut map = serializer.serialize_map(None)?;
         for (index, (source, report)) in self.instances.sources().enumerate() {
             let key = dataset_key(source.dataset_id().map(Identifier::as_str));
-            let superseded = self
-                .instances
-                .sources()
-                .skip(index + 1)
-                .any(|(later, _)| dataset_key(later.dataset_id().map(Identifier::as_str)) == key);
-            if !superseded {
+            if last_of_key.get(key) == Some(&index) {
                 map.serialize_entry(key, &self.member.instance(source, report))?;
             }
         }

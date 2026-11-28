@@ -32,11 +32,7 @@ pub(crate) async fn entity_through_processor(
     id_override: Option<&Identifier>,
     sys_attrs: SysAttrsInclusion,
 ) -> Result<Entity, CompactionError> {
-    let document = match sys_attrs {
-        SysAttrsInclusion::Include => serde_json::to_vec(state),
-        SysAttrsInclusion::Strip => serde_json::to_vec(&without_instance_times(state)),
-    }
-    .map_err(CompactionError::Encode)?;
+    let document = state.to_vec_with(sys_attrs).map_err(CompactionError::Encode)?;
     let compacted = compactor.compact(ExpandedText::Canonical(&document), CompactOptions::default()).await?;
     let mut entity = read_entity(terms.read(JsonPiece::new(&compacted)))?;
     if let Some(id) = id_override {
@@ -133,14 +129,4 @@ pub(crate) async fn document_entity_through_processor(
     let document = serde_json::to_vec(document).map_err(CompactionError::Encode)?;
     let compacted = compactor.compact(ExpandedText::Assembled(&document), CompactOptions::default()).await?;
     read_entity(terms.read(JsonPiece::new(&compacted)))
-}
-
-/// `state` without the clause 4.8 times of its instances at every depth,
-/// which a representation that did not ask for `sysAttrs` leaves out (Table
-/// 5.2.14-1).
-fn without_instance_times(state: &EntityState) -> EntityState {
-    // clone: cheap, every attribute stays shared until its instances are touched
-    let mut stripped = state.clone();
-    stripped.strip_attribute_instants();
-    stripped
 }

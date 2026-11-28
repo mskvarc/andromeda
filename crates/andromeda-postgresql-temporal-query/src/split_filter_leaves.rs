@@ -152,11 +152,11 @@ mod tests {
 
     #[test]
     fn one_column_per_leaf_in_leaf_order() {
-        let geo = CompiledGeoQuery {
-            georel: GeoRel::Within,
-            geometry: serde_json::from_value::<Geometry>(serde_json::json!({"type": "Point", "coordinates": [1.0, 2.0]})).expect("point"),
-            geoproperty: "https://uri.etsi.org/ngsi-ld/location".parse().expect("valid attribute name"),
-        };
+        let geo = CompiledGeoQuery::new(
+            GeoRel::Within,
+            serde_json::from_value::<Geometry>(serde_json::json!({"type": "Point", "coordinates": [1.0, 2.0]})).expect("point"),
+            "https://uri.etsi.org/ngsi-ld/location".parse().expect("valid attribute name"),
+        );
         let compiled = compiled("\"https://example.com/speed\">50", Some(geo), Some("/Madrid"));
         let statement = build_filter_leaf_truths(&HistoryBranch::live(), &compiled, &ids(), &speed_known()).expect("renders");
         assert_statement_snapshot!("split-filter-leaves-one-column-per-leaf-in-leaf-order", statement);
@@ -167,11 +167,11 @@ mod tests {
     /// alone, the Scope in effect being the latest across every part.
     #[test]
     fn a_split_leaf_reads_inside_the_window_only() {
-        let geo = CompiledGeoQuery {
-            georel: GeoRel::Within,
-            geometry: serde_json::from_value::<Geometry>(serde_json::json!({"type": "Point", "coordinates": [1.0, 2.0]})).expect("point"),
-            geoproperty: "https://uri.etsi.org/ngsi-ld/location".parse().expect("valid attribute name"),
-        };
+        let geo = CompiledGeoQuery::new(
+            GeoRel::Within,
+            serde_json::from_value::<Geometry>(serde_json::json!({"type": "Point", "coordinates": [1.0, 2.0]})).expect("point"),
+            "https://uri.etsi.org/ngsi-ld/location".parse().expect("valid attribute name"),
+        );
         let compiled = compiled("\"https://example.com/speed\">100", Some(geo), Some("/Madrid"));
         let statement = build_filter_leaf_truths(&HistoryBranch::live(), &compiled, &ids(), &speed_known()).expect("renders");
         assert_statement_snapshot!("split-filter-leaves-a-split-leaf-reads-inside-the-window-only", statement);

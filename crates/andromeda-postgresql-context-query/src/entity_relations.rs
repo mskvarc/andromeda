@@ -455,11 +455,11 @@ mod tests {
 
     /// The Entities whose `location` lies within a point.
     fn within_point() -> CompiledGeoQuery {
-        CompiledGeoQuery {
-            georel: GeoRel::Within,
-            geometry: serde_json::from_value::<Geometry>(serde_json::json!({"type": "Point", "coordinates": [1.0, 2.0]})).expect("point"),
-            geoproperty: LOCATION.as_str().parse().expect("valid attribute name"),
-        }
+        CompiledGeoQuery::new(
+            GeoRel::Within,
+            serde_json::from_value::<Geometry>(serde_json::json!({"type": "Point", "coordinates": [1.0, 2.0]})).expect("point"),
+            LOCATION.as_str().parse().expect("valid attribute name"),
+        )
     }
 
     /// The FROM clause and joins `relations` renders, selecting the identifier

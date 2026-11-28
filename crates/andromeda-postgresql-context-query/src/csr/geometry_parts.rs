@@ -72,11 +72,11 @@ mod tests {
     const LOCATION: &str = "https://uri.etsi.org/ngsi-ld/location";
 
     fn query(georel: GeoRel, geoproperty: &str, coordinates: &serde_json::Value) -> CompiledGeoQuery {
-        CompiledGeoQuery {
+        CompiledGeoQuery::new(
             georel,
-            geometry: serde_json::from_value::<Geometry>(serde_json::json!({ "type": "Point", "coordinates": coordinates })).expect("point parses"),
-            geoproperty: geoproperty.parse().expect("valid attribute name"),
-        }
+            serde_json::from_value::<Geometry>(serde_json::json!({ "type": "Point", "coordinates": coordinates })).expect("point parses"),
+            geoproperty.parse().expect("valid attribute name"),
+        )
     }
 
     fn near(max_distance: Option<&str>, min_distance: Option<&str>) -> GeoRel {

@@ -115,14 +115,14 @@ fn point() -> Geometry {
 
 /// The Vehicles within 1 000 m of the point.
 fn vehicles_near() -> CompiledEntityQuery {
-    let near = CompiledGeoQuery {
-        georel: GeoRel::Near {
+    let near = CompiledGeoQuery::new(
+        GeoRel::Near {
             max_distance: Some(PositiveDistance::from_str("1000").expect("positive distance")),
             min_distance: None,
         },
-        geometry: point(),
-        geoproperty: LOCATION.as_str().parse().expect("valid attribute name"),
-    };
+        point(),
+        LOCATION.as_str().parse().expect("valid attribute name"),
+    );
     query(EntitySelection::builder().selectors(vec![of_type("Vehicle")]).geo(Some(near)).build())
 }
 

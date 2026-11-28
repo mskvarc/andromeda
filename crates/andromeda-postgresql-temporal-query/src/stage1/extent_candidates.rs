@@ -83,7 +83,7 @@ impl<'q> ExtentRead<'q> {
         };
         Ok(box_test(
             &geo.georel,
-            &geo.geometry,
+            geo.geometry(),
             &GeometryBox::stream_extent(Expr::col((Rs, TemporalAttributeStreams::ValueExtent))),
             BoxIndexing::Indexed,
         )?

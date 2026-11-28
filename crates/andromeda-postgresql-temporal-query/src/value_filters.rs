@@ -234,28 +234,28 @@ mod tests {
 
     /// `georel=near;maxDistance==2000` around 4.5, 52.5 on `location`.
     fn near(mut compiled: CompiledTemporalQuery) -> CompiledTemporalQuery {
-        compiled.entities.geo = Some(CompiledGeoQuery {
-            georel: GeoRel::Near {
+        compiled.entities.geo = Some(CompiledGeoQuery::new(
+            GeoRel::Near {
                 max_distance: Some(PositiveDistance::from_str("2000").expect("positive distance")),
                 min_distance: None,
             },
-            geometry: serde_json::from_value::<Geometry>(serde_json::json!({"type": "Point", "coordinates": [4.5, 52.5]})).expect("point"),
-            geoproperty: LOCATION.parse().expect("valid attribute name"),
-        });
+            serde_json::from_value::<Geometry>(serde_json::json!({"type": "Point", "coordinates": [4.5, 52.5]})).expect("point"),
+            LOCATION.parse().expect("valid attribute name"),
+        ));
         compiled
     }
 
     /// `georel` with a small square around 4.5, 52.5 on `location`.
     fn area(georel: GeoRel, mut compiled: CompiledTemporalQuery) -> CompiledTemporalQuery {
-        compiled.entities.geo = Some(CompiledGeoQuery {
+        compiled.entities.geo = Some(CompiledGeoQuery::new(
             georel,
-            geometry: serde_json::from_value::<Geometry>(serde_json::json!({
+            serde_json::from_value::<Geometry>(serde_json::json!({
                 "type": "Polygon",
                 "coordinates": [[[4.49, 52.49], [4.51, 52.49], [4.51, 52.51], [4.49, 52.51], [4.49, 52.49]]],
             }))
             .expect("polygon"),
-            geoproperty: LOCATION.parse().expect("valid attribute name"),
-        });
+            LOCATION.parse().expect("valid attribute name"),
+        ));
         compiled
     }
 

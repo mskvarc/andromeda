@@ -296,15 +296,15 @@ mod tests {
             ])
             .attrs(vec![speed.clone()])
             .q(Some(CompiledFilter::new(expanded("speed>10"), LanguageMatching::TagEquality)))
-            .geo(Some(CompiledGeoQuery {
-                georel: GeoRel::Within,
-                geometry: serde_json::from_value::<Geometry>(serde_json::json!({
+            .geo(Some(CompiledGeoQuery::new(
+                GeoRel::Within,
+                serde_json::from_value::<Geometry>(serde_json::json!({
                     "type": "Polygon",
                     "coordinates": [[[13.0, 52.0], [14.0, 52.0], [14.0, 53.0], [13.0, 53.0], [13.0, 52.0]]]
                 }))
                 .expect("polygon parses"),
-                geoproperty: "https://uri.etsi.org/ngsi-ld/location".parse().expect("valid attribute name"),
-            }))
+                "https://uri.etsi.org/ngsi-ld/location".parse().expect("valid attribute name"),
+            )))
             .scope_q(Some("/Madrid".parse::<ScopeQuery>().expect("scopeQ parses")))
             .considered(ConsideredEntities::NoEntity)
             .build();

@@ -121,7 +121,7 @@ pub fn matches(
             let mut scan = geometry_instances(rows, INSTANCE_ALIAS, attribute_name_key);
             scan.column((Alias::new(INSTANCE_ALIAS), CurrentAttributes::EntityKey)).cond_where(restriction(
                 &geo.georel,
-                &geo.geometry,
+                geo.geometry(),
                 &instance_stored_geometry(INSTANCE_ALIAS),
                 BoxIndexing::Indexed,
             )?);
@@ -158,7 +158,7 @@ fn any_instance_meets(
     attribute_name_key: AttributeNameKey,
     indexing: BoxIndexing,
 ) -> Result<Condition, RenderError> {
-    let spatial = restriction(&geo.georel, &geo.geometry, &instance_stored_geometry(INSTANCE_ALIAS), indexing)?;
+    let spatial = restriction(&geo.georel, geo.geometry(), &instance_stored_geometry(INSTANCE_ALIAS), indexing)?;
     // Clause 5.7.2.4: it is enough that one instance of the GeoProperty meets
     // the restriction, which is exactly an existential over the instance rows.
     let mut probe = geometry_instances_of(rows, INSTANCE_ALIAS, attribute_name_key);
@@ -176,8 +176,8 @@ fn any_instance_meets(
 /// The failures of [`relation_expression`].
 pub fn registration_area(geo: &CompiledGeoQuery, subject: &StoredGeometry) -> Result<Option<Condition>, RenderError> {
     match RelationReading::of(&geo.georel).registration {
-        AreaCondition::Relation(georel) => restriction(&georel, &geo.geometry, subject, BoxIndexing::Indexed).map(Some),
-        AreaCondition::NotWithin => relation_expression(&GeoRel::Within, subject, &geo.geometry).map(|within| Some(Condition::all().add(within.not()))),
+        AreaCondition::Relation(georel) => restriction(&georel, geo.geometry(), subject, BoxIndexing::Indexed).map(Some),
+        AreaCondition::NotWithin => relation_expression(&GeoRel::Within, subject, geo.geometry()).map(|within| Some(Condition::all().add(within.not()))),
         AreaCondition::Unconstrained => Ok(None),
     }
 }
@@ -320,11 +320,11 @@ mod tests {
     const LOCATION: &str = "https://uri.etsi.org/ngsi-ld/location";
 
     fn point_query(georel: GeoRel, geoproperty: &str) -> CompiledGeoQuery {
-        CompiledGeoQuery {
+        CompiledGeoQuery::new(
             georel,
-            geometry: serde_json::from_value::<Geometry>(serde_json::json!({ "type": "Point", "coordinates": [1.0, 2.0] })).expect("point parses"),
-            geoproperty: iri(geoproperty),
-        }
+            serde_json::from_value::<Geometry>(serde_json::json!({ "type": "Point", "coordinates": [1.0, 2.0] })).expect("point parses"),
+            iri(geoproperty),
+        )
     }
 
     fn render(condition: Condition) -> SelectStatement {
@@ -333,12 +333,11 @@ mod tests {
 
     /// The same query with the reference point carrying an altitude.
     fn point_query_3d(georel: GeoRel, geoproperty: &str) -> CompiledGeoQuery {
-        CompiledGeoQuery {
+        CompiledGeoQuery::new(
             georel,
-            geometry: serde_json::from_value::<Geometry>(serde_json::json!({ "type": "Point", "coordinates": [1.0, 2.0, 3.0] }))
-                .expect("point with altitude parses"),
-            geoproperty: iri(geoproperty),
-        }
+            serde_json::from_value::<Geometry>(serde_json::json!({ "type": "Point", "coordinates": [1.0, 2.0, 3.0] })).expect("point with altitude parses"),
+            iri(geoproperty),
+        )
     }
 
     /// No in-memory index answered for the default `location` instances.
@@ -575,14 +574,14 @@ mod tests {
 
     /// A `near` query on a custom `GeoProperty` at the given reference point.
     fn near_query(longitude: f64, latitude: f64, max_distance: Option<&str>, min_distance: Option<&str>) -> CompiledGeoQuery {
-        CompiledGeoQuery {
-            georel: GeoRel::Near {
+        CompiledGeoQuery::new(
+            GeoRel::Near {
                 max_distance: max_distance.map(|metres| PositiveDistance::from_str(metres).expect("positive distance")),
                 min_distance: min_distance.map(|metres| PositiveDistance::from_str(metres).expect("positive distance")),
             },
-            geometry: serde_json::from_value::<Geometry>(serde_json::json!({ "type": "Point", "coordinates": [longitude, latitude] })).expect("point parses"),
-            geoproperty: iri(CUSTOM_GEOPROPERTY),
-        }
+            serde_json::from_value::<Geometry>(serde_json::json!({ "type": "Point", "coordinates": [longitude, latitude] })).expect("point parses"),
+            iri(CUSTOM_GEOPROPERTY),
+        )
     }
 
     /// A reference by the antimeridian reaches both its sides, so the box
@@ -694,7 +693,7 @@ mod tests {
     #[test]
     fn a_three_dimensional_reference_binds_as_three_dimensional_ewkb() {
         let geo = point_query_3d(GeoRel::Within, LOCATION);
-        let ewkb = encode(geo.geometry.form()).expect("elevated point encodes");
+        let ewkb = encode(geo.geometry().form()).expect("elevated point encodes");
         let decoded = Geometry::try_from(&ewkb).expect("the bound bytes decode");
         assert_eq!(decoded.dimension(), GeometryDimension::ThreeD);
 

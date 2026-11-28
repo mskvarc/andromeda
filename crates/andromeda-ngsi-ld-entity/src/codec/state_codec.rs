@@ -12,6 +12,7 @@ use crate::{
     entity_state::EntityState,
     refusal::EntityRefusal,
 };
+use andromeda_ngsi_ld_representation::sys_attrs::SysAttrsInclusion;
 use serde::{
     Deserialize,
     Deserializer,
@@ -23,7 +24,29 @@ use std::{io::Write, iter::once};
 
 impl Serialize for EntityState {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.collect_seq(once(StateNodeOut(self)))
+        StateOut {
+            state: self,
+            system_times: SysAttrsInclusion::Include,
+        }
+        .serialize(serializer)
+    }
+}
+
+/// The stored document of one state, the clause 4.8 times of its attribute
+/// instances written as `system_times` says.
+struct StateOut<'a> {
+    /// The entity.
+    state: &'a EntityState,
+    /// Whether the attribute instances' times are written.
+    system_times: SysAttrsInclusion,
+}
+
+impl Serialize for StateOut<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_seq(once(StateNodeOut {
+            state: self.state,
+            system_times: self.system_times,
+        }))
     }
 }
 
@@ -62,5 +85,19 @@ impl EntityState {
     /// None in practice; the signature carries the serializer's error type.
     pub fn to_vec(&self) -> Result<Vec<u8>, serde_json::Error> {
         serde_json::to_vec(self)
+    }
+
+    /// Encode the stored document into a byte vector, the `createdAt` and
+    /// `modifiedAt` of every attribute instance at every depth (clause 4.8)
+    /// written only when `system_times` includes them, as a representation
+    /// that did not ask for `sysAttrs` leaves them out (Table 5.2.14-1). The
+    /// times are skipped as the document is written, so nothing of the state
+    /// is copied to leave them out.
+    ///
+    /// # Errors
+    ///
+    /// None in practice; the signature carries the serializer's error type.
+    pub fn to_vec_with(&self, system_times: SysAttrsInclusion) -> Result<Vec<u8>, serde_json::Error> {
+        serde_json::to_vec(&StateOut { state: self, system_times })
     }
 }

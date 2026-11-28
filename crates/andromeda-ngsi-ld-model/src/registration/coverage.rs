@@ -132,11 +132,11 @@ mod tests {
     }
 
     fn near_madrid(geoproperty: &str) -> CompiledGeoQuery {
-        CompiledGeoQuery {
-            georel: "near;maxDistance==100000".parse().expect("a valid georel"),
-            geometry: point(-3.7, 40.4),
-            geoproperty: geoproperty.parse().expect("a valid attribute name"),
-        }
+        CompiledGeoQuery::new(
+            "near;maxDistance==100000".parse().expect("a valid georel"),
+            point(-3.7, 40.4),
+            geoproperty.parse().expect("a valid attribute name"),
+        )
     }
 
     /// A source located in Berlin whose observations cover Madrid.

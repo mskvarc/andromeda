@@ -189,7 +189,7 @@ impl HistoryWindow {
             aliases.instance_column(AttributeHistory::ValueGeometryValid),
             aliases.instance_column(AttributeHistory::ValueGeometry),
         );
-        let relation = restriction(&geo.georel, &geo.geometry, &stored, BoxIndexing::Unindexed)?;
+        let relation = restriction(&geo.georel, geo.geometry(), &stored, BoxIndexing::Unindexed)?;
         Ok(self.exists(geoproperty, relation, &aliases))
     }
 

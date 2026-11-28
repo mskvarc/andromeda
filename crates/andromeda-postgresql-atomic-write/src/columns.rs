@@ -221,8 +221,17 @@ mod tests {
     /// The default `location` of a test entity, as a longitude and latitude.
     type Located = Option<(f64, f64)>;
 
-    /// A typed entity state, conveying a `location` Point when `location` is set.
+    /// A typed entity state, conveying a `location` Point when `location` is
+    /// set, its instances stamped as a write settles them.
     fn vehicle_state(id: &str, location: Located) -> EntityState {
+        let mut state = unstamped_vehicle_state(id, location);
+        state.stamp_attribute_instants(None, SystemInstant::new(Utc::now()));
+        state
+    }
+
+    /// The state [`vehicle_state`] gives, its instances carrying no system
+    /// times.
+    fn unstamped_vehicle_state(id: &str, location: Located) -> EntityState {
         let Some((longitude, latitude)) = location else {
             return EntityState::new(id.parse().expect("valid entity URI"), EntityTypes::one(vehicle()));
         };
@@ -237,9 +246,7 @@ mod tests {
                 }]
             }]
         }]);
-        let mut state = EntityState::from_slice(&serde_json::to_vec(&document).expect("JSON")).expect("a stored entity decodes");
-        state.stamp_attribute_instants(None, SystemInstant::new(Utc::now()));
-        state
+        EntityState::from_slice(&serde_json::to_vec(&document).expect("JSON")).expect("a stored entity decodes")
     }
 
     fn scoped_write(id: &str, scopes: Vec<&str>, location: Located) -> AtomicWrite {
@@ -374,9 +381,7 @@ mod tests {
     fn an_unstamped_state_is_not_written() {
         let mut write = scoped_write("urn:ngsi-ld:A", Vec::new(), Some((1.0, 2.0)));
         if let EntityMutation::Update(record) = &mut write.entity {
-            let mut state = EntityState::clone(&record.state);
-            state.strip_attribute_instants();
-            record.state = Arc::new(state);
+            record.state = Arc::new(unstamped_vehicle_state("urn:ngsi-ld:A", Some((1.0, 2.0))));
         }
         let writes = [write];
         let indexed: Vec<_> = writes.iter().enumerate().collect();

@@ -153,14 +153,14 @@ mod tests {
 
     fn with_near() -> CompiledTemporalQuery {
         let mut compiled = compiled();
-        compiled.entities.geo = Some(CompiledGeoQuery {
-            georel: GeoRel::Near {
+        compiled.entities.geo = Some(CompiledGeoQuery::new(
+            GeoRel::Near {
                 max_distance: Some(PositiveDistance::from_str("2000").expect("a positive distance")),
                 min_distance: None,
             },
-            geometry: Geometry::from_geojson_text(r#"{"type": "Point", "coordinates": [4.5, 52.5]}"#).expect("a point"),
-            geoproperty: LOCATION.parse().expect("valid attribute name"),
-        });
+            Geometry::from_geojson_text(r#"{"type": "Point", "coordinates": [4.5, 52.5]}"#).expect("a point"),
+            LOCATION.parse().expect("valid attribute name"),
+        ));
         compiled
     }
 

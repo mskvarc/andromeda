@@ -136,7 +136,7 @@ impl EntityQueryService {
             // contribute an empty candidate set, which is indistinguishable from
             // that type having no default instance in range. The store then
             // evaluates every instance in full.
-            union.extend(index.query(&key, &accelerable.geo.georel, accelerable.geo.geometry.form(), admitted, room)?);
+            union.extend(index.query(&key, &accelerable.geo.georel, accelerable.geo.geometry().form(), admitted, room)?);
         }
         Some(union)
     }

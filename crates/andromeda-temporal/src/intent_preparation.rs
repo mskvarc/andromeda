@@ -16,14 +16,14 @@ use andromeda_context_commit::{
     write_record::WriteRecord,
 };
 use andromeda_ngsi_ld_entity::{
-    document::{EntityDocument, EntityDocumentParts, attribute_member::AttributeMember, instance_document::InstanceDocument, slot::Slot},
+    document::{EntityDocument, attribute_member::AttributeMember, instance_document::InstanceDocument, slot::Slot},
     refusal::EntityRefusal,
 };
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, entity_type_name::EntityTypeName, identifier::Identifier, instance_identity::InstanceIdentity};
 use andromeda_ngsi_ld_model::temporal::{StreamExtent, TemporalHistoryRow, TemporalValue, evolution_instance::EvolutionInstance};
 use andromeda_ngsi_ld_vocabulary::expanded::properties as expanded_properties;
 use chrono::{DateTime, Utc};
-use std::collections::HashSet;
+use std::{borrow::Cow, collections::HashSet};
 
 /// Prepare one typed intent from the history consequences of an atomic write.
 ///
@@ -55,11 +55,17 @@ pub(crate) fn prepare(
                 // read as the written document whose instances they take over,
                 // the one form every observation is read in. A Core write's
                 // observation carries a Scope only when the write changed it.
-                append_document_entries(EntityDocument::from(state.as_ref()), recorded_at, ScopeEntryKind::Event, &mut entries)?;
+                append_document_entries(
+                    Cow::Owned(EntityDocument::from(state.as_ref())),
+                    recorded_at,
+                    ScopeEntryKind::Event,
+                    &mut entries,
+                )?;
             }
+            // The write keeps its shared document, so the entries copy out of
+            // it only the instances they record.
             HistoryRecord::EvolutionInstances(document) => {
-                // clone: the write keeps its shared document, so the entries are read from a copy.
-                append_document_entries(EntityDocument::clone(document), recorded_at, ScopeEntryKind::Assertion, &mut entries)?;
+                append_document_entries(Cow::Borrowed(document.as_ref()), recorded_at, ScopeEntryKind::Assertion, &mut entries)?;
             }
             HistoryRecord::Tombstone(removed) => entries.push(TemporalAppendEntry::Tombstone {
                 attribute_name: removed.key.attr.clone(),
@@ -93,14 +99,17 @@ pub(crate) fn prepare(
 /// write. Its NGSI-LD Null removes the Scope (clause 4.18), which is an event
 /// whatever the Scope stated; a reified scope instance is an event dated by
 /// its own `observedAt`.
+///
+/// A document the entries own gives its instances up to them; out of a shared
+/// one, each attribute instance is copied as it is read, and a reified scope
+/// instance is read where it lies.
 fn append_document_entries(
-    document: EntityDocument,
+    document: Cow<'_, EntityDocument>,
     recorded_at: DateTime<Utc>,
     stated: ScopeEntryKind,
     entries: &mut Vec<TemporalAppendEntry>,
 ) -> Result<(), TemporalError> {
-    let EntityDocumentParts { scope, attributes, .. } = document.into_parts();
-    match scope {
+    match document.scope() {
         Some(Slot::Set(scopes)) => entries.extend(
             scopes
                 .as_slice()
@@ -110,22 +119,44 @@ fn append_document_entries(
         Some(Slot::Remove) => entries.push(scope_entry(ScopeObservation::Deleted, ScopeEntryKind::Event, recorded_at)),
         None => {}
     }
-    for (attribute_name, member) in attributes {
-        let AttributeMember::Instances(instances) = member else {
-            continue;
-        };
-        if attribute_name.as_str() == expanded_properties::SCOPE.as_str() {
-            for instance in &instances {
-                append_reified_scope(instance, recorded_at, entries)?;
+    match document {
+        Cow::Owned(document) => {
+            for (attribute_name, member) in document.into_parts().attributes {
+                let AttributeMember::Instances(instances) = member else {
+                    continue;
+                };
+                append_member_entries(&attribute_name, instances.into_iter().map(Cow::Owned), recorded_at, entries)?;
             }
-            continue;
         }
-        for instance in instances {
-            match WrittenInstance::read(instance)? {
-                Some(WrittenInstance::Observation(observed)) => entries.push(observation_entry(&attribute_name, observed, recorded_at)),
-                Some(WrittenInstance::Deletion(deleted)) => entries.push(deletion_entry(&attribute_name, deleted, recorded_at)),
-                None => {}
+        Cow::Borrowed(document) => {
+            for (attribute_name, member) in document.attributes() {
+                append_member_entries(attribute_name, member.instances().iter().map(Cow::Borrowed), recorded_at, entries)?;
             }
+        }
+    }
+    Ok(())
+}
+
+/// Append the entries the written instances of `attribute_name` record: the
+/// Scope events of a reified scope, or one observation or deletion per
+/// attribute instance.
+fn append_member_entries<'d>(
+    attribute_name: &AttributeName,
+    instances: impl Iterator<Item = Cow<'d, InstanceDocument>>,
+    recorded_at: DateTime<Utc>,
+    entries: &mut Vec<TemporalAppendEntry>,
+) -> Result<(), TemporalError> {
+    if attribute_name.as_str() == expanded_properties::SCOPE.as_str() {
+        for instance in instances {
+            append_reified_scope(&instance, recorded_at, entries)?;
+        }
+        return Ok(());
+    }
+    for instance in instances {
+        match WrittenInstance::read(instance.into_owned())? {
+            Some(WrittenInstance::Observation(observed)) => entries.push(observation_entry(attribute_name, observed, recorded_at)),
+            Some(WrittenInstance::Deletion(deleted)) => entries.push(deletion_entry(attribute_name, deleted, recorded_at)),
+            None => {}
         }
     }
     Ok(())
