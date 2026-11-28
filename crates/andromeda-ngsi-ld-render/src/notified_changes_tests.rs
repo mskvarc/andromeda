@@ -111,6 +111,55 @@ fn every_instance_of_fifty_thousand_carries_its_own_previous_value() {
     }
 }
 
+/// Clause 4.5.4 at 50,000 instances: the simplified `dataset` map holds every
+/// instance under its own `datasetId`. Results only, no elapsed time.
+#[test]
+fn a_dataset_map_of_fifty_thousand_instances_holds_every_instance() {
+    let instances: Vec<Value> = (0..50_000)
+        .map(|index| json!({"type": "Property", "value": index, "datasetId": format!("urn:ngsi-ld:Dataset:{index}")}))
+        .collect();
+    let notified = entity(json!({"id": "urn:ngsi-ld:Vehicle:1", "type": "Vehicle", "speed": instances}));
+    let stamped = StampedInstants::default();
+    let document = serde_json::to_value(NotificationEntity::new(&notified, &stamped, ResponseFormat::Simplified)).expect("the walk writes it");
+    let dataset = document["speed"]["dataset"].as_object().expect("a dataset map");
+    assert_eq!(dataset.len(), 50_000);
+    for index in 0..50_000 {
+        assert_eq!(dataset[&format!("urn:ngsi-ld:Dataset:{index}")], json!(index));
+    }
+}
+
+/// Clause 4.5.4: a `datasetId` the held and the deleted instances both name is
+/// one key of the `dataset` map, holding the instance reported last.
+#[test]
+fn a_dataset_id_held_and_deleted_keeps_the_deleted_instance_in_the_dataset_map() {
+    let notified = entity(json!({
+        "id": "urn:ngsi-ld:Vehicle:1",
+        "type": "Vehicle",
+        "speed": [
+            {"type": "Property", "value": 1, "datasetId": "urn:ngsi-ld:Dataset:a"},
+            {"type": "Property", "value": 2, "datasetId": "urn:ngsi-ld:Dataset:b"}
+        ]
+    }));
+    let deleted = entity(json!({
+        "id": "urn:ngsi-ld:Vehicle:1",
+        "type": "Vehicle",
+        "speed": {"type": "Property", "value": 3, "datasetId": "urn:ngsi-ld:Dataset:a"}
+    }));
+    let changes = NotifiedChanges {
+        held: HeldAttributes::Current,
+        deleted: Some(DeletedInstances {
+            instances: &deleted,
+            deleted_at: None,
+        }),
+        previous: None,
+    };
+    let document = rendered(&notified, changes, ResponseFormat::Simplified);
+    assert_eq!(
+        document["speed"],
+        json!({"dataset": {"urn:ngsi-ld:Dataset:a": "urn:ngsi-ld:null", "urn:ngsi-ld:Dataset:b": 2}})
+    );
+}
+
 /// Clause 4.5.4: a deleted instance's simplified value is the Null, kept in
 /// the one member the language, vocabulary and JSON families keep.
 #[test]

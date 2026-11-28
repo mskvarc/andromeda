@@ -217,7 +217,7 @@ fn restrict_to_meeting_default_instances(
     );
     // Clause 4.22: the hoisted default instance matches only while it stands.
     scan.and_where(unexpired(SeaExpr::col((search, EntitySearch::LocationExpiresAt)), instant_of(standing)))
-        .cond_where(restriction(&geo.georel, &geo.geometry, &stored, indexing)?);
+        .cond_where(restriction(&geo.georel, geo.geometry(), &stored, indexing)?);
     Ok(())
 }
 
@@ -265,7 +265,7 @@ fn restrict_to_meeting_dataset_instances(
         // With the `datasetId` test, the predicate the partial
         // `idx_ca_dataset_value_geometry` is restricted by.
         .and_where(SeaExpr::col((instance, CurrentAttributes::ValueGeometry)).is_not_null())
-        .cond_where(restriction(&geo.georel, &geo.geometry, &instance_stored_geometry(INSTANCE_ALIAS), indexing)?);
+        .cond_where(restriction(&geo.georel, geo.geometry(), &instance_stored_geometry(INSTANCE_ALIAS), indexing)?);
     Ok(())
 }
 
@@ -291,11 +291,11 @@ mod tests {
     const LOCATION: &str = "https://uri.etsi.org/ngsi-ld/location";
 
     fn geo(georel: GeoRel) -> CompiledGeoQuery {
-        CompiledGeoQuery {
+        CompiledGeoQuery::new(
             georel,
-            geometry: serde_json::from_value::<Geometry>(serde_json::json!({ "type": "Point", "coordinates": [1.0, 2.0] })).expect("point parses"),
-            geoproperty: LOCATION.parse().expect("valid attribute name"),
-        }
+            serde_json::from_value::<Geometry>(serde_json::json!({ "type": "Point", "coordinates": [1.0, 2.0] })).expect("point parses"),
+            LOCATION.parse().expect("valid attribute name"),
+        )
     }
 
     fn near(metres: &str) -> GeoRel {
@@ -432,11 +432,11 @@ mod tests {
     /// `datasetId` instances are prefiltered by both halves of the envelope.
     #[test]
     fn the_dataset_instance_arm_prefilters_both_sides_of_the_antimeridian() {
-        let geo = CompiledGeoQuery {
-            georel: near("300"),
-            geometry: serde_json::from_value::<Geometry>(serde_json::json!({ "type": "Point", "coordinates": [179.999, -17.0] })).expect("point parses"),
-            geoproperty: LOCATION.parse().expect("valid attribute name"),
-        };
+        let geo = CompiledGeoQuery::new(
+            near("300"),
+            serde_json::from_value::<Geometry>(serde_json::json!({ "type": "Point", "coordinates": [179.999, -17.0] })).expect("point parses"),
+            LOCATION.parse().expect("valid attribute name"),
+        );
         let statement = render(
             any_location_instance(
                 &geo,

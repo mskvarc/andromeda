@@ -16,7 +16,8 @@ use andromeda_ngsi_ld_entity::{
 use andromeda_ngsi_ld_lexicon::{
     attribute_type::AttributeType,
     datatype::declared_value::NumberSpelling,
-    identifier::{Identifier, IdentifierParseError},
+    identifier::Identifier,
+    ngsi_ld_urn::NgsiLdUrnError,
     reference::{NgsiLdReference, NgsiLdReferenceError},
     time::{
         date_time::{NgsiLdDateTime, NgsiLdDateTimeError},
@@ -50,9 +51,9 @@ pub enum HistoryRowRenderError {
     /// A stored language-tagged string does not read as a value object.
     #[error("a stored language-tagged string is not a value object: {0}")]
     LanguageLiteral(#[source] LiteralError),
-    /// A rendered `instanceId` is not an identifier.
-    #[error("a rendered instance identifier is not an identifier: {0}")]
-    InstanceId(#[source] IdentifierParseError),
+    /// A generated `instanceId` spells no identifier.
+    #[error("a generated instance identifier is not an identifier: {0}")]
+    InstanceId(#[source] NgsiLdUrnError),
     /// A reified scope instance names no Scope.
     #[error("a reified scope instance names no scope")]
     EmptyScope(#[source] EmptyCollection),
@@ -94,7 +95,7 @@ pub fn neutral_row_to_instance(row: TemporalHistoryRow) -> Result<InstanceDocume
         metadata,
         stream_extent: _,
     } = row;
-    let (instance_id, dataset_id) = identity_members(&instance, dataset_id)?;
+    let (instance_id, dataset_id) = identity_members(instance, dataset_id)?;
     let deleted_at = value.deleted_at();
     let metadata = metadata.map_or_else(empty_parts, ObservationMetadata::into_parts);
     let value_type = match &metadata.value_type {
@@ -254,19 +255,10 @@ fn rendered_instant(instant: DateTime<Utc>) -> String {
 ///
 /// An instance of the Scope carries neither: clause 4.5.6 gives it no
 /// `instanceId`, and clause 4.5.4 gives a Scope no dataset dimension.
-fn identity_members(instance: &EvolutionInstance, dataset_id: Option<Identifier>) -> Result<(Option<Identifier>, Option<Identifier>), HistoryRowRenderError> {
+fn identity_members(instance: EvolutionInstance, dataset_id: Option<Identifier>) -> Result<(Option<Identifier>, Option<Identifier>), HistoryRowRenderError> {
     match instance {
         EvolutionInstance::Scope => Ok((None, None)),
-        EvolutionInstance::Attribute(identity) => Ok((
-            Some(
-                identity
-                    .rendered()
-                    .to_string()
-                    .parse::<Identifier>()
-                    .map_err(HistoryRowRenderError::InstanceId)?,
-            ),
-            dataset_id,
-        )),
+        EvolutionInstance::Attribute(identity) => Ok((Some(identity.into_identifier().map_err(HistoryRowRenderError::InstanceId)?), dataset_id)),
     }
 }
 

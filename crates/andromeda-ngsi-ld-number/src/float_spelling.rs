@@ -10,18 +10,35 @@
 //! writes every double with. When that decimal is already the canonical
 //! spelling, which covers every ordinate of a real-world geometry that is not
 //! a whole number, the double is handed to the serializer as it is and comes
-//! out with those very digits, so writing a geometry of a million positions
-//! allocates nothing per ordinate.
+//! out with those very digits. A whole double whose integer is already the
+//! canonical spelling (`13` for `13.0`) is handed over as that integer.
+//! Writing a geometry of a million positions therefore allocates nothing per
+//! ordinate; only a spelling the canonical rendering may write in another
+//! notation (a whole number ending in zero, a value needing an exponent) is
+//! rendered as text first.
 
 use crate::{JsonNumber, JsonNumberError, number_token::NumberToken};
 use serde::{Serialize, Serializer, ser::Error};
 use serde_json::Number;
 
+/// Whether `text` is a JSON number token already in its canonical spelling.
+fn is_canonical(text: &str) -> bool {
+    NumberToken::parse(text).is_some_and(|token| token.is_canonical())
+}
+
 /// The shortest round-trip decimal of a finite `value`, written into
 /// `buffer`, when it is already the canonical spelling.
 fn canonical_shortest(value: f64, buffer: &mut zmij::Buffer) -> Option<&str> {
     let shortest = buffer.format_finite(value);
-    NumberToken::parse(shortest).is_some_and(|token| token.is_canonical()).then_some(shortest)
+    is_canonical(shortest).then_some(shortest)
+}
+
+/// The integer a whole double is, read off its shortest round-trip decimal
+/// `shortest`, when that decimal is the integer with a `.0` fraction and the
+/// integer alone is the canonical spelling.
+fn canonical_whole(shortest: &str) -> Option<i64> {
+    let whole = shortest.strip_suffix(".0")?;
+    is_canonical(whole).then(|| whole.parse().ok()).flatten()
 }
 
 /// The canonical JSON spelling of `value`: its shortest round-trip decimal in
@@ -52,8 +69,15 @@ pub struct CanonicalFloat(pub f64);
 impl Serialize for CanonicalFloat {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let CanonicalFloat(value) = *self;
-        if value.is_finite() && canonical_shortest(value, &mut zmij::Buffer::new()).is_some() {
-            return serializer.serialize_f64(value);
+        if value.is_finite() {
+            let mut buffer = zmij::Buffer::new();
+            let shortest = buffer.format_finite(value);
+            if is_canonical(shortest) {
+                return serializer.serialize_f64(value);
+            }
+            if let Some(whole) = canonical_whole(shortest) {
+                return serializer.serialize_i64(whole);
+            }
         }
         let text = canonical_float_text(value).map_err(S::Error::custom)?;
         Number::from_string_unchecked(text).serialize(serializer)
@@ -65,7 +89,7 @@ mod tests {
     use crate::{
         JsonNumber,
         JsonNumberError,
-        float_spelling::{CanonicalFloat, canonical_float_text},
+        float_spelling::{CanonicalFloat, canonical_float_text, canonical_whole},
     };
 
     /// The JSON text `value` is written as.
@@ -144,6 +168,32 @@ mod tests {
         let altitudes = (0..20_000).map(|step| -11_000.0 + f64::from(step) * 1.234_567_891);
         for value in longitudes.chain(latitudes).chain(altitudes) {
             pretty_assertions::assert_eq!(written(value).ok(), canonical_float_text(value).ok(), "{value:e}");
+        }
+    }
+
+    /// Whole doubles across both CRS84 axes and a range of altitudes, the ones
+    /// handed over as integers and the ones ending in zero alike, are written
+    /// with the text the canonical spelling gives them.
+    #[test]
+    fn every_whole_double_of_a_sweep_is_written_with_its_canonical_spelling() {
+        let wholes = (-20_000..=20_000).map(f64::from);
+        for value in wholes.chain([-0.0, 123_456_789_012_345.0, 9_007_199_254_740_992.0, 1e15, 1e16, 1e300]) {
+            pretty_assertions::assert_eq!(written(value).ok(), canonical_float_text(value).ok(), "{value:e}");
+        }
+    }
+
+    #[test]
+    fn a_whole_double_is_handed_over_as_its_integer_only_when_the_integer_is_canonical() {
+        for (shortest, whole) in [
+            ("13.0", Some(13)),
+            ("-7.0", Some(-7)),
+            ("0.0", Some(0)),
+            ("180.0", None),
+            ("-0.0", None),
+            ("13.5", None),
+            ("1e16", None),
+        ] {
+            pretty_assertions::assert_eq!(canonical_whole(shortest), whole, "{shortest}");
         }
     }
 

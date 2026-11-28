@@ -253,11 +253,11 @@ mod tests {
                 .expect("the names expand"),
             LanguageMatching::TagEquality,
         ));
-        compiled.entities.geo = Some(CompiledGeoQuery {
-            georel: GeoRel::Within,
-            geometry: point(&serde_json::json!([1.0, 2.0])),
-            geoproperty: "https://uri.etsi.org/ngsi-ld/location".parse().expect("valid attribute name"),
-        });
+        compiled.entities.geo = Some(CompiledGeoQuery::new(
+            GeoRel::Within,
+            point(&serde_json::json!([1.0, 2.0])),
+            "https://uri.etsi.org/ngsi-ld/location".parse().expect("valid attribute name"),
+        ));
         compiled.entities.scope_q = Some("/Madrid".parse::<ScopeQuery>().expect("valid scope query"));
         compiled
     }
@@ -466,11 +466,11 @@ mod tests {
     #[test]
     fn a_default_location_geo_query_reads_the_windowed_history_instances() {
         let mut compiled = minimal_compiled();
-        compiled.entities.geo = Some(CompiledGeoQuery {
-            georel: GeoRel::Within,
-            geometry: serde_json::from_value::<Geometry>(serde_json::json!({"type": "Point", "coordinates": [1.0, 2.0]})).expect("point"),
-            geoproperty: "https://uri.etsi.org/ngsi-ld/location".parse().expect("valid attribute name"),
-        });
+        compiled.entities.geo = Some(CompiledGeoQuery::new(
+            GeoRel::Within,
+            serde_json::from_value::<Geometry>(serde_json::json!({"type": "Point", "coordinates": [1.0, 2.0]})).expect("point"),
+            "https://uri.etsi.org/ngsi-ld/location".parse().expect("valid attribute name"),
+        ));
         let statement = built(&compiled, &geoproperty_is_known("https://uri.etsi.org/ngsi-ld/location"));
         assert_statement_snapshot!("entity-conditions-a-default-location-geo-query-reads-the-windowed-history-instances", statement);
     }
@@ -482,14 +482,14 @@ mod tests {
     fn a_temporal_geo_query_restricts_the_geo_instances_to_the_window() {
         let mut compiled = minimal_compiled();
         compiled.window.interval = TimeInterval::After(instant("2020-07-01T12:05:00Z"));
-        compiled.entities.geo = Some(CompiledGeoQuery {
-            georel: GeoRel::Near {
+        compiled.entities.geo = Some(CompiledGeoQuery::new(
+            GeoRel::Near {
                 max_distance: Some(PositiveDistance::from_str("2000").expect("positive distance")),
                 min_distance: None,
             },
-            geometry: point(&serde_json::json!([-8.503, 41.202])),
-            geoproperty: "https://uri.etsi.org/ngsi-ld/location".parse().expect("valid attribute name"),
-        });
+            point(&serde_json::json!([-8.503, 41.202])),
+            "https://uri.etsi.org/ngsi-ld/location".parse().expect("valid attribute name"),
+        ));
         let statement = built(&compiled, &geoproperty_is_known("https://uri.etsi.org/ngsi-ld/location"));
         assert_statement_snapshot!("entity-conditions-a-temporal-geo-query-restricts-the-geo-instances-to-the-window", statement);
     }
@@ -509,11 +509,11 @@ mod tests {
     #[test]
     fn a_temporal_geo_query_on_a_named_geoproperty_reads_the_windowed_history_instances() {
         let mut compiled = minimal_compiled();
-        compiled.entities.geo = Some(CompiledGeoQuery {
-            georel: GeoRel::Within,
-            geometry: point(&serde_json::json!([1.0, 2.0])),
-            geoproperty: "https://example.com/customGeo".parse().expect("valid attribute name"),
-        });
+        compiled.entities.geo = Some(CompiledGeoQuery::new(
+            GeoRel::Within,
+            point(&serde_json::json!([1.0, 2.0])),
+            "https://example.com/customGeo".parse().expect("valid attribute name"),
+        ));
         let statement = built(&compiled, &geoproperty_is_known("https://example.com/customGeo"));
         assert_statement_snapshot!(
             "entity-conditions-a-temporal-geo-query-on-a-named-geoproperty-reads-the-windowed-history-instances",
@@ -526,11 +526,11 @@ mod tests {
     #[test]
     fn a_temporal_geoproperty_iri_never_reaches_the_statement_text() {
         let mut compiled = minimal_compiled();
-        compiled.entities.geo = Some(CompiledGeoQuery {
-            georel: GeoRel::Within,
-            geometry: point(&serde_json::json!([1.0, 2.0])),
-            geoproperty: "https://example.com/o'brien".parse().expect("valid attribute name"),
-        });
+        compiled.entities.geo = Some(CompiledGeoQuery::new(
+            GeoRel::Within,
+            point(&serde_json::json!([1.0, 2.0])),
+            "https://example.com/o'brien".parse().expect("valid attribute name"),
+        ));
         let names = QueryNames {
             attributes: ResolvedNames::from_pairs([(
                 "https://example.com/o'brien".parse().expect("valid attribute name"),

@@ -55,15 +55,15 @@ mod tests {
 
     /// A `within` query over a box around `(13.4, 52.5)`.
     fn within_berlin() -> CompiledGeoQuery {
-        CompiledGeoQuery {
-            georel: GeoRel::Within,
-            geometry: serde_json::from_value::<Geometry>(json!({
+        CompiledGeoQuery::new(
+            GeoRel::Within,
+            serde_json::from_value::<Geometry>(json!({
                 "type": "Polygon",
                 "coordinates": [[[13.0, 52.0], [14.0, 52.0], [14.0, 53.0], [13.0, 53.0], [13.0, 52.0]]]
             }))
             .expect("polygon parses"),
-            geoproperty: LOCATION.parse().expect("valid attribute name"),
-        }
+            LOCATION.parse().expect("valid attribute name"),
+        )
     }
 
     fn selection(q: Option<&str>, geo: Option<CompiledGeoQuery>, scope: Option<&str>) -> EntitySelection {

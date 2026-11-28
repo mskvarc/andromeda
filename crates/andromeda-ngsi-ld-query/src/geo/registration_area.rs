@@ -47,7 +47,7 @@ impl CompiledGeoQuery {
     /// it is kept.
     #[must_use]
     pub fn admits_registration_area(&self, area: Option<&Geometry>) -> bool {
-        area.is_none_or(|area| RelationReading::of(&self.georel).registration.admits(area, &self.geometry.planar()))
+        area.is_none_or(|area| RelationReading::of(&self.georel).registration.admits(area, self.reference()))
     }
 }
 
@@ -86,11 +86,11 @@ mod tests {
     }
 
     fn query_on(georel: &str, reference: Geometry, geoproperty: &str) -> CompiledGeoQuery {
-        CompiledGeoQuery {
-            georel: georel.parse().expect("a valid georel"),
-            geometry: reference,
-            geoproperty: geoproperty.parse().expect("a valid attribute name"),
-        }
+        CompiledGeoQuery::new(
+            georel.parse().expect("a valid georel"),
+            reference,
+            geoproperty.parse().expect("a valid attribute name"),
+        )
     }
 
     #[test]
@@ -180,11 +180,7 @@ mod tests {
         let reference = square(-3.7, 40.4, 1.0);
         let inside = point(-3.7, 40.4);
         for georel in [GeoRel::Within, GeoRel::Intersects] {
-            let geo = CompiledGeoQuery {
-                georel,
-                geometry: reference.clone(),
-                geoproperty: LOCATION.parse().expect("a valid attribute name"),
-            };
+            let geo = CompiledGeoQuery::new(georel, reference.clone(), LOCATION.parse().expect("a valid attribute name"));
             assert!(geo.admits_registration_area(Some(&inside)), "{}", geo.georel);
         }
     }

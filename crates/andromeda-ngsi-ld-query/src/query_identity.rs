@@ -373,11 +373,11 @@ mod tests {
     }
 
     fn within(coordinates: &str) -> CompiledGeoQuery {
-        CompiledGeoQuery {
-            georel: GeoRel::Within,
-            geometry: serde_json::from_str::<Geometry>(&format!(r#"{{"type":"Polygon","coordinates":{coordinates}}}"#)).expect("a polygon"),
-            geoproperty: "https://uri.etsi.org/ngsi-ld/location".parse().expect("an attribute name"),
-        }
+        CompiledGeoQuery::new(
+            GeoRel::Within,
+            serde_json::from_str::<Geometry>(&format!(r#"{{"type":"Polygon","coordinates":{coordinates}}}"#)).expect("a polygon"),
+            "https://uri.etsi.org/ngsi-ld/location".parse().expect("an attribute name"),
+        )
     }
 
     /// The terms of a conjunction are a set.

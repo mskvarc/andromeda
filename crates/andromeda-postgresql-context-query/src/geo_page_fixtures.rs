@@ -88,11 +88,11 @@ pub(crate) fn sensors_within_square() -> CompiledEntityQuery {
     }))
     .expect("square parses");
     let mut query = sensors();
-    query.selection.geo = Some(CompiledGeoQuery {
-        georel: GeoRel::Within,
-        geometry: square,
-        geoproperty: LOCATION.as_str().parse().expect("valid attribute name"),
-    });
+    query.selection.geo = Some(CompiledGeoQuery::new(
+        GeoRel::Within,
+        square,
+        LOCATION.as_str().parse().expect("valid attribute name"),
+    ));
     query
 }
 

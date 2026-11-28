@@ -245,15 +245,15 @@ mod tests {
             )))
             .build();
         let within_berlin = EntitySelection::builder()
-            .geo(Some(CompiledGeoQuery {
-                georel: GeoRel::Within,
-                geometry: serde_json::from_value::<Geometry>(json!({
+            .geo(Some(CompiledGeoQuery::new(
+                GeoRel::Within,
+                serde_json::from_value::<Geometry>(json!({
                     "type": "Polygon",
                     "coordinates": [[[13.0, 52.0], [14.0, 52.0], [14.0, 53.0], [13.0, 53.0], [13.0, 52.0]]]
                 }))
                 .expect("a polygon"),
-                geoproperty: "https://uri.etsi.org/ngsi-ld/location".parse().expect("a valid attribute name"),
-            }))
+                "https://uri.etsi.org/ngsi-ld/location".parse().expect("a valid attribute name"),
+            )))
             .build();
         assert!(!holds(&above, &[&part]));
         assert!(!holds(&within_berlin, &[&part]));

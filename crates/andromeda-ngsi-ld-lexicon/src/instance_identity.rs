@@ -1,8 +1,9 @@
 //! The two shapes a temporal instance identifier is held in.
 
-use crate::{identifier::Identifier, uri::NGSI_LD_URN_NID};
+use crate::{identifier::Identifier, ngsi_ld_urn::NgsiLdUrnError, uri::NGSI_LD_URN_NID};
 use derive_more::Display;
 use serde::{Deserialize, Serialize};
+use urn_rs::UrnBuilder;
 use uuid::Uuid;
 
 /// How one temporal instance identifier is held between storage and rendering.
@@ -79,6 +80,26 @@ impl InstanceIdentity {
             InstanceIdentity::Verbatim(identifier) => RenderedInstanceId::Verbatim(identifier),
         }
     }
+
+    /// The identifier a client sees for this instance, as the `instanceId` an
+    /// instance carries: a verbatim one as it is held, a generated one built as
+    /// the URN [`rendered`](InstanceIdentity::rendered) spells, without that
+    /// spelling being read back.
+    ///
+    /// # Errors
+    ///
+    /// Never in practice: the template spells a URN within the identifier
+    /// bound for every UUID, as
+    /// `every_generated_identifier_is_the_identifier_its_rendering_spells`
+    /// proves.
+    pub fn into_identifier(self) -> Result<Identifier, NgsiLdUrnError> {
+        match self {
+            InstanceIdentity::Generated(uuid) => Ok(Identifier::try_from(
+                UrnBuilder::new(NGSI_LD_URN_NID, &format!("{GENERATED_NSS_PREFIX}{}", uuid.hyphenated())).build()?,
+            )?),
+            InstanceIdentity::Verbatim(identifier) => Ok(identifier),
+        }
+    }
 }
 
 /// One temporal instance identifier in the spelling a client receives.
@@ -99,7 +120,9 @@ pub enum RenderedInstanceId<'a> {
 /// The namespace-specific prefix a broker-minted identifier carries.
 const GENERATED_NSS_PREFIX: &str = "attribute:instance:";
 
-/// The UUID a generated identifier carries, when the template reproduces it exactly.
+/// The UUID a generated identifier carries, when the template reproduces it
+/// exactly: the identifier is spelled `urn:`, the namespace, the prefix and the
+/// UUID's own hyphenated lowercase text, and nothing after it.
 fn generated_uuid_of(identifier: &Identifier) -> Option<Uuid> {
     let urn = identifier.as_urn()?;
     if urn.nid() != NGSI_LD_URN_NID {
@@ -107,7 +130,15 @@ fn generated_uuid_of(identifier: &Identifier) -> Option<Uuid> {
     }
     let candidate = urn.nss().strip_prefix(GENERATED_NSS_PREFIX)?;
     let uuid = Uuid::try_parse(candidate).ok()?;
-    (RenderedInstanceId::Generated(uuid).to_string() == identifier.as_str()).then_some(uuid)
+    let mut buffer = Uuid::encode_buffer();
+    let canonical: &str = uuid.hyphenated().encode_lower(&mut buffer);
+    let spelled = identifier
+        .as_str()
+        .strip_prefix("urn:")
+        .and_then(|rest| rest.strip_prefix(NGSI_LD_URN_NID))
+        .and_then(|rest| rest.strip_prefix(':'))
+        .and_then(|rest| rest.strip_prefix(GENERATED_NSS_PREFIX));
+    (spelled == Some(canonical)).then_some(uuid)
 }
 
 #[cfg(test)]
@@ -183,6 +214,29 @@ mod tests {
         ] {
             pretty_assertions::assert_eq!(round_trip(text), Ok(text.to_owned()), "{text} must not be rewritten");
         }
+    }
+
+    /// The "never in practice" of `into_identifier` is proven over the nil UUID,
+    /// the max UUID and ten thousand minted ones: each builds the identifier its
+    /// rendering spells, which reads back as the same generated identity.
+    #[test]
+    fn every_generated_identifier_is_the_identifier_its_rendering_spells() {
+        for uuid in [Uuid::nil(), Uuid::max()].into_iter().chain((0..10_000).map(|_| Uuid::now_v7())) {
+            let identity = InstanceIdentity::Generated(uuid);
+            let rendered = identity.rendered().to_string();
+            let identifier = identity.clone().into_identifier();
+            pretty_assertions::assert_eq!(identifier.as_ref().map(Identifier::as_str), Ok(rendered.as_str()));
+            pretty_assertions::assert_eq!(identifier.map(InstanceIdentity::from_identifier), Ok(identity));
+        }
+    }
+
+    #[test]
+    fn a_verbatim_identifier_is_handed_back_as_it_is_held() {
+        let identifier = uri("urn:ngsi-ld:my-own:instance:42");
+        pretty_assertions::assert_eq!(
+            identifier.clone().map(|held| InstanceIdentity::Verbatim(held).into_identifier()),
+            identifier.map(Ok)
+        );
     }
 
     #[test]

@@ -374,17 +374,17 @@ fn point(longitude: f64, latitude: f64) -> Geometry {
 #[test]
 fn a_geo_query_reads_every_geometry_the_state_holds() {
     let entity = state(&instance_members());
-    let near = |longitude, latitude| CompiledGeoQuery {
-        georel: "near;maxDistance==1000".parse().expect("a georel"),
-        geometry: point(longitude, latitude),
-        geoproperty: "https://uri.etsi.org/ngsi-ld/location".parse().expect("an attribute name"),
+    let near = |longitude, latitude| {
+        CompiledGeoQuery::new(
+            "near;maxDistance==1000".parse().expect("a georel"),
+            point(longitude, latitude),
+            "https://uri.etsi.org/ngsi-ld/location".parse().expect("an attribute name"),
+        )
     };
     assert!(geo_query_matches(&near(13.4, 52.5), &entity));
     assert!(!geo_query_matches(&near(2.35, 48.85), &entity));
-    let elsewhere = CompiledGeoQuery {
-        geoproperty: "https://example.com/address".parse().expect("an attribute name"),
-        ..near(13.4, 52.5)
-    };
+    let mut elsewhere = near(13.4, 52.5);
+    elsewhere.geoproperty = "https://example.com/address".parse().expect("an attribute name");
     assert!(!geo_query_matches(&elsewhere, &entity), "a Property holds no geometry");
 }
 

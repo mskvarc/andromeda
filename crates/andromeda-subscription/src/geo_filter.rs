@@ -94,11 +94,9 @@ pub fn compile_geo_q(geo_q: &GeoConstraint<Expanded>) -> Result<CompiledGeoQuery
         .geoproperty
         .clone()
         .unwrap_or_else(|| AttributeIri::from_static(expanded_properties::LOCATION));
-    Ok(CompiledGeoQuery {
-        georel: geo_q.georel.clone(), // clone: the compiled query owns its relation apart from the stored subscription
-        geometry,
-        geoproperty,
-    })
+    // clone: the compiled query owns its relation apart from the stored subscription
+    let georel = geo_q.georel.clone();
+    Ok(CompiledGeoQuery::new(georel, geometry, geoproperty))
 }
 
 /// Admit the `geoQ` a subscription create body or update fragment writes: a

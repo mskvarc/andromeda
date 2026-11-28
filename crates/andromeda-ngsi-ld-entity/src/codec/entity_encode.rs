@@ -13,15 +13,21 @@ use crate::{
     scopes::Scopes,
 };
 use andromeda_ngsi_ld_lexicon::entity_type_name::EntityTypeName;
+use andromeda_ngsi_ld_representation::sys_attrs::SysAttrsInclusion;
 use andromeda_ngsi_ld_vocabulary::expanded::properties;
 use serde::{Serialize, Serializer, ser::SerializeMap};
 
 /// One stored entity node.
-pub(crate) struct StateNodeOut<'a>(pub(crate) &'a EntityState);
+pub(crate) struct StateNodeOut<'a> {
+    /// The entity.
+    pub(crate) state: &'a EntityState,
+    /// Whether the clause 4.8 times of its attribute instances are written.
+    pub(crate) system_times: SysAttrsInclusion,
+}
 
 impl Serialize for StateNodeOut<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let state = self.0;
+        let state = self.state;
         let mut map = serializer.serialize_map(None)?;
         map.serialize_entry("@id", state.id().as_str())?;
         map.serialize_entry("@type", &TypesOut(state.types().as_slice()))?;
@@ -31,7 +37,7 @@ impl Serialize for StateNodeOut<'_> {
         if let Some(expires_at) = state.expires_at() {
             write_date_time_text(&mut map, properties::EXPIRES_AT.as_str(), &expires_at.to_string())?;
         }
-        write_attributes(&mut map, state.attributes())?;
+        write_attributes(&mut map, state.attributes(), self.system_times)?;
         map.end()
     }
 }

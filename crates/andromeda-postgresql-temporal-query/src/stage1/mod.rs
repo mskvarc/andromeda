@@ -334,11 +334,11 @@ mod tests {
                     .expect("the names expand"),
                 LanguageMatching::TagEquality,
             ));
-            compiled.entities.geo = Some(CompiledGeoQuery {
-                georel: GeoRel::Within,
-                geometry: point(&serde_json::json!([1.0, 2.0])),
-                geoproperty: "https://uri.etsi.org/ngsi-ld/location".parse().expect("valid attribute name"),
-            });
+            compiled.entities.geo = Some(CompiledGeoQuery::new(
+                GeoRel::Within,
+                point(&serde_json::json!([1.0, 2.0])),
+                "https://uri.etsi.org/ngsi-ld/location".parse().expect("valid attribute name"),
+            ));
             compiled
         };
         let none = compiled_for(&["@none"]);

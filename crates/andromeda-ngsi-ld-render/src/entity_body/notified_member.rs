@@ -105,53 +105,45 @@ impl<'a> NotifiedMember<'a> {
             .previous
             .and_then(|previous| previous.attribute_member(name))
             .map_or_default(PreviousInstances::of);
-        let held_sources = held.map_or_default(sources);
-        let held_instances = held_sources.iter().map(|&source| NotifiedInstance {
+        let held_value = match changes.held {
+            HeldAttributes::Deleted => ReportedValue::Deleted,
+            HeldAttributes::Current => ReportedValue::Held,
+        };
+        let held_instances = held.into_iter().flat_map(AttributeValue::instances).map(|source| NotifiedInstance {
             source,
             report: InstanceReport {
-                value: match changes.held {
-                    HeldAttributes::Deleted => ReportedValue::Deleted,
-                    HeldAttributes::Current => ReportedValue::Held,
-                },
+                value: held_value,
                 deleted_at: None,
                 previous: previous.of_instance(source),
             },
         });
-        let deleted_sources = changes
+        let deleted_instances = changes
             .deleted
-            .and_then(|deleted| deleted.instances.attribute_member(name).map(|member| (sources(member), deleted.deleted_at)));
-        let deleted_instances = deleted_sources.iter().flat_map(|(sources, deleted_at)| {
-            sources.iter().map(|&source| NotifiedInstance {
+            .and_then(|deleted| deleted.instances.attribute_member(name).map(|member| (member, deleted.deleted_at)))
+            .into_iter()
+            .flat_map(|(member, deleted_at)| member.instances().map(move |source| (source, deleted_at)))
+            .map(|(source, deleted_at)| NotifiedInstance {
                 source,
                 report: InstanceReport {
                     value: ReportedValue::Deleted,
-                    deleted_at: *deleted_at,
+                    deleted_at,
                     previous: previous.of_instance(source),
                 },
-            })
-        });
-        let mut instances: Vec<NotifiedInstance<'a>> = held_instances.chain(deleted_instances).collect();
+            });
+        let mut instances = held_instances.chain(deleted_instances);
+        let first = instances.next()?;
         // A member is single when it reports one instance, unless the entity
         // holds it as an array of instances.
         let held_as_array = match held {
             Some(AttributeValue::Multiple(_)) => true,
             Some(AttributeValue::Single(_) | AttributeValue::NgsiLdNull) | None => false,
         };
-        let single = !held_as_array && instances.len() == 1;
-        if instances.is_empty() {
-            return None;
-        }
-        if single {
-            instances.pop().map(NotifiedMember::One)
-        } else {
-            Some(NotifiedMember::Many(instances))
-        }
+        Some(match (instances.next(), held_as_array) {
+            (None, false) => NotifiedMember::One(first),
+            (None, true) => NotifiedMember::Many(vec![first]),
+            (Some(second), true | false) => NotifiedMember::Many([first, second].into_iter().chain(instances).collect()),
+        })
     }
-}
-
-/// The instances one member holds; the NGSI-LD Null holds none.
-fn sources(member: &AttributeValue) -> Vec<&Attribute> {
-    member.instances().collect()
 }
 
 /// The instances of one member before the change, by `datasetId` (`None`

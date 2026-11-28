@@ -90,14 +90,14 @@ pub(super) fn near_origin_among(ids: Vec<Identifier>) -> Arc<CompiledEntityQuery
             id_pattern: None,
             type_selection: Some(TypeSelection::single(IriBuf::new(VEHICLE_TYPE.to_owned()).expect("a well-formed IRI").into())),
         }],
-        geo: Some(CompiledGeoQuery {
-            georel: GeoRel::Near {
+        geo: Some(CompiledGeoQuery::new(
+            GeoRel::Near {
                 max_distance: Some(PositiveDistance::from_str("1000").expect("a positive distance")),
                 min_distance: None,
             },
-            geometry: point(0.0),
-            geoproperty: placement().geoproperty().as_str().parse().expect("an absolute IRI"),
-        }),
+            point(0.0),
+            placement().geoproperty().as_str().parse().expect("an absolute IRI"),
+        )),
         ..EntitySelection::default()
     };
     Arc::new(CompiledEntityQuery::builder().selection(selection).build())

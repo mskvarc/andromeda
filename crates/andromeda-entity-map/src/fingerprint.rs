@@ -400,10 +400,12 @@ mod tests {
 
     #[tokio::test]
     async fn a_changed_geo_query_is_a_changed_request() -> Result<(), EntityMapError> {
-        let within = |coordinates: &str| CompiledGeoQuery {
-            georel: GeoRel::Within,
-            geometry: serde_json::from_str::<Geometry>(&format!(r#"{{"type":"Polygon","coordinates":{coordinates}}}"#)).expect("a polygon"),
-            geoproperty: "https://uri.etsi.org/ngsi-ld/location".parse().expect("an attribute name"),
+        let within = |coordinates: &str| {
+            CompiledGeoQuery::new(
+                GeoRel::Within,
+                serde_json::from_str::<Geometry>(&format!(r#"{{"type":"Polygon","coordinates":{coordinates}}}"#)).expect("a polygon"),
+                "https://uri.etsi.org/ngsi-ld/location".parse().expect("an attribute name"),
+            )
         };
         let params = serde_urlencoded::from_str::<EntityQueryParameters>("").expect("a valid test fixture");
         let inputs = FollowUpInputs::of_entity_query(&params, ContextReference::new(CONTEXT));

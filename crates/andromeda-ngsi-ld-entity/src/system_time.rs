@@ -7,9 +7,9 @@
 //! entity-level pair lives in store columns; the attribute-instance pair lives
 //! on each instance, at every depth, at the grain of one instance per
 //! `datasetId` (clause 4.5.5). A write stamps them
-//! ([`EntityState::stamp_attribute_instants`]) and a representation that did
-//! not ask for `sysAttrs` drops them
-//! ([`EntityState::strip_attribute_instants`]).
+//! ([`EntityState::stamp_attribute_instants`]), and a document written for a
+//! representation that did not ask for `sysAttrs` leaves them out
+//! ([`EntityState::to_vec_with`]).
 
 use crate::{attribute_instances::AttributeInstances, attributes::Attributes, entity_state::EntityState, instance::Instance};
 use andromeda_ngsi_ld_lexicon::time::system_instant::SystemInstant;
@@ -41,14 +41,6 @@ impl EntityState {
     /// themselves and is not even compared.
     pub fn stamp_attribute_instants(&mut self, previous: Option<&EntityState>, now: SystemInstant) {
         stamp_attributes(self.attributes_mut(), previous.map(EntityState::attributes), now);
-    }
-
-    /// Remove `createdAt` and `modifiedAt` from every attribute instance at
-    /// every depth, for a representation the request did not ask to carry
-    /// `sysAttrs` (Table 5.2.14-1). Only attributes carrying a stamp are
-    /// copied.
-    pub fn strip_attribute_instants(&mut self) {
-        strip_attributes(self.attributes_mut());
     }
 }
 
@@ -114,20 +106,6 @@ fn fully_stamped(instances: &AttributeInstances) -> bool {
     })
 }
 
-/// Remove the system times of every instance of `attributes`, at every depth.
-fn strip_attributes(attributes: &mut Attributes) {
-    for (_, instances) in attributes.iter_shared_mut() {
-        if !carries_a_stamp(instances) {
-            continue;
-        }
-        for (_, instance) in Arc::make_mut(instances).iter_mut() {
-            instance.set_created_at(None);
-            instance.set_modified_at(None);
-            strip_attributes(instance.sub_attributes_mut());
-        }
-    }
-}
-
 /// The `(createdAt, modifiedAt)` an instance takes given its predecessor.
 fn stamps(instance: &Instance, predecessor: Option<&Instance>, now: SystemInstant) -> (SystemInstant, SystemInstant) {
     match predecessor {
@@ -142,13 +120,6 @@ fn stamps(instance: &Instance, predecessor: Option<&Instance>, now: SystemInstan
             (created_at, modified_at)
         }
     }
-}
-
-/// Whether an instance of the attribute carries a system time, at any depth.
-fn carries_a_stamp(instances: &AttributeInstances) -> bool {
-    instances.iter().any(|(_, instance)| {
-        instance.created_at().is_some() || instance.modified_at().is_some() || instance.sub_attributes().iter().any(|(_, held)| carries_a_stamp(held))
-    })
 }
 
 #[cfg(test)]
@@ -287,16 +258,6 @@ mod tests {
         pretty_assertions::assert_eq!(stamps_of(&target, Some("urn:ngsi-ld:Dataset:B")).0.as_deref(), Some("2024-02-03T04:05:06Z"));
     }
 
-    #[test]
-    fn a_strip_removes_every_instance_system_time() {
-        let mut target = entity(vec![(SPEED, instances(vec![(None, property(number(10)))]))]);
-        target.stamp_attribute_instants(None, at("2024-02-03T04:05:06Z"));
-
-        target.strip_attribute_instants();
-
-        pretty_assertions::assert_eq!(stamps_of(&target, None), (None, None));
-    }
-
     /// Stamping a state derived from the previous one copies only the
     /// attributes whose stamps change: an attribute both states share is not
     /// copied.
@@ -430,18 +391,5 @@ mod tests {
                 "{path:?}"
             );
         }
-    }
-
-    #[test]
-    fn a_strip_removes_sub_attribute_times() {
-        let mut target = entity(vec![(
-            SPEED,
-            instances(vec![(None, holding(property(number(10)), ACCURACY, property(number(1))))]),
-        )]);
-        target.stamp_attribute_instants(None, at("2024-02-03T04:05:06Z"));
-
-        target.strip_attribute_instants();
-
-        pretty_assertions::assert_eq!(nested_stamps_of(&target, &[ACCURACY]), (None, None));
     }
 }

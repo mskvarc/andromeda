@@ -550,14 +550,14 @@ mod tests {
     fn a_near_query_with_a_candidate_id_set_binds_one_array_beside_the_geometry() {
         let mut q = empty_query();
         q.selection.selectors = vec![EntityConstraint::builder().ids(ids(&["urn:a", "urn:b", "urn:c"])).build()];
-        q.selection.geo = Some(CompiledGeoQuery {
-            georel: GeoRel::Near {
+        q.selection.geo = Some(CompiledGeoQuery::new(
+            GeoRel::Near {
                 max_distance: Some(PositiveDistance::from_str("1000").expect("positive distance")),
                 min_distance: None,
             },
-            geometry: point(&serde_json::json!([13.4, 52.5])),
-            geoproperty: LOCATION.as_str().parse().expect("valid attribute name"),
-        });
+            point(&serde_json::json!([13.4, 52.5])),
+            LOCATION.as_str().parse().expect("valid attribute name"),
+        ));
         let built = build_counted(&q, &known_types());
         assert_statement_snapshot!("entity-a-near-query-with-a-candidate-id-set-binds-one-array-beside-the-geometry", built.select);
         assert_statement_snapshot!(
@@ -714,14 +714,14 @@ mod tests {
                 ]))
                 .build(),
         ];
-        q.selection.geo = Some(CompiledGeoQuery {
-            georel: GeoRel::Near {
+        q.selection.geo = Some(CompiledGeoQuery::new(
+            GeoRel::Near {
                 max_distance: Some(PositiveDistance::from_str("1000").expect("positive distance")),
                 min_distance: None,
             },
-            geometry: point(&serde_json::json!([13.4, 52.5])),
-            geoproperty: LOCATION.as_str().parse().expect("valid attribute name"),
-        });
+            point(&serde_json::json!([13.4, 52.5])),
+            LOCATION.as_str().parse().expect("valid attribute name"),
+        ));
         let built = build_counted(&q, &known_types());
         assert_statement_snapshot!("entity-a-typed-geo-query-tests-its-types-on-the-search-row-1", built.select);
         let count = built.count.expect("count requested");
@@ -1039,14 +1039,14 @@ mod tests {
     #[test]
     fn a_distance_ordering_beside_a_geo_query_without_a_reference_geometry_is_refused() {
         let mut q = empty_query();
-        q.selection.geo = Some(CompiledGeoQuery {
-            georel: GeoRel::Near {
+        q.selection.geo = Some(CompiledGeoQuery::new(
+            GeoRel::Near {
                 max_distance: Some(PositiveDistance::from_str("1000").expect("positive distance")),
                 min_distance: None,
             },
-            geometry: point(&serde_json::json!([13.4, 52.5])),
-            geoproperty: LOCATION.as_str().parse().expect("valid attribute name"),
-        });
+            point(&serde_json::json!([13.4, 52.5])),
+            LOCATION.as_str().parse().expect("valid attribute name"),
+        ));
         q.ordering.terms = vec![CompiledOrderingTerm {
             target: ExpandedOrderingTarget::Attribute(ValuePath::simple(LOCATION.as_str().parse().expect("valid attribute name"))),
             direction: OrderingDirection::DistAsc,
@@ -1094,14 +1094,14 @@ mod tests {
     #[test]
     fn build_with_order_by_dist_ordering_geometry_takes_precedence() {
         let mut q = empty_query();
-        q.selection.geo = Some(CompiledGeoQuery {
-            georel: GeoRel::Near {
+        q.selection.geo = Some(CompiledGeoQuery::new(
+            GeoRel::Near {
                 max_distance: Some(PositiveDistance::from_str("1000000").expect("positive distance")),
                 min_distance: None,
             },
-            geometry: point(&serde_json::json!([2.3522, 48.8566])),
-            geoproperty: LOCATION.as_str().parse().expect("valid attribute name"),
-        });
+            point(&serde_json::json!([2.3522, 48.8566])),
+            LOCATION.as_str().parse().expect("valid attribute name"),
+        ));
         let geometry = serde_json::from_value::<Geometry>(serde_json::json!({
             "type": "Point",
             "coordinates": [13.3986, 52.5547],
@@ -1189,14 +1189,14 @@ mod tests {
     #[test]
     fn geo_default_location_includes_expiration_guard() {
         let mut q = empty_query();
-        q.selection.geo = Some(CompiledGeoQuery {
-            georel: GeoRel::Near {
+        q.selection.geo = Some(CompiledGeoQuery::new(
+            GeoRel::Near {
                 max_distance: Some(PositiveDistance::from_str("5000").expect("positive distance")),
                 min_distance: None,
             },
-            geometry: point(&serde_json::json!([13.4, 52.5])),
-            geoproperty: LOCATION.as_str().parse().expect("valid attribute name"),
-        });
+            point(&serde_json::json!([13.4, 52.5])),
+            LOCATION.as_str().parse().expect("valid attribute name"),
+        ));
         let built = build_counted(&q, &known_types());
         assert_statement_snapshot!("entity-geo-default-location-includes-expiration-guard", built.select);
         assert_statement_snapshot!(
@@ -1224,11 +1224,11 @@ mod tests {
 
         for (index, georel) in variants.into_iter().enumerate() {
             let mut q = empty_query();
-            q.selection.geo = Some(CompiledGeoQuery {
+            q.selection.geo = Some(CompiledGeoQuery::new(
                 georel,
-                geometry: point(&serde_json::json!([1.0, 2.0])),
-                geoproperty: LOCATION.as_str().parse().expect("valid attribute name"),
-            });
+                point(&serde_json::json!([1.0, 2.0])),
+                LOCATION.as_str().parse().expect("valid attribute name"),
+            ));
             let built = build_counted(&q, &known_types());
             assert_statement_snapshot!(format!("entity-georel-variants-bind-reference-geometry-as-ewkb-{}", index + 1), built.select);
             assert_statement_snapshot!(
@@ -1244,11 +1244,11 @@ mod tests {
     #[test]
     fn a_named_geoproperty_filters_through_its_attribute_instance_rows() {
         let mut q = empty_query();
-        q.selection.geo = Some(CompiledGeoQuery {
-            georel: GeoRel::Within,
-            geometry: point(&serde_json::json!([1.0, 2.0])),
-            geoproperty: "https://example.com/customGeo".parse().expect("valid attribute name"),
-        });
+        q.selection.geo = Some(CompiledGeoQuery::new(
+            GeoRel::Within,
+            point(&serde_json::json!([1.0, 2.0])),
+            "https://example.com/customGeo".parse().expect("valid attribute name"),
+        ));
         let names = attributes_only(ResolvedNames::from_pairs([(
             "https://example.com/customGeo".parse().expect("valid attribute name"),
             AttributeNameKey::from(42_i32),
@@ -1267,11 +1267,11 @@ mod tests {
     #[test]
     fn an_unrecorded_geoproperty_filters_everything_out_without_failing() {
         let mut q = empty_query();
-        q.selection.geo = Some(CompiledGeoQuery {
-            georel: GeoRel::Within,
-            geometry: point(&serde_json::json!([1.0, 2.0])),
-            geoproperty: "https://example.com/neverRecorded".parse().expect("valid attribute name"),
-        });
+        q.selection.geo = Some(CompiledGeoQuery::new(
+            GeoRel::Within,
+            point(&serde_json::json!([1.0, 2.0])),
+            "https://example.com/neverRecorded".parse().expect("valid attribute name"),
+        ));
         let built = build(&q, &known_types());
         assert_statement_snapshot!("entity-an-unrecorded-geoproperty-filters-everything-out-without-failing", built.select);
     }
@@ -1302,11 +1302,11 @@ mod tests {
         ];
         for (index, georel) in relations.into_iter().enumerate() {
             let mut q = empty_query();
-            q.selection.geo = Some(CompiledGeoQuery {
+            q.selection.geo = Some(CompiledGeoQuery::new(
                 georel,
-                geometry: point(&serde_json::json!([1.0, 2.0])),
-                geoproperty: "https://example.com/o'brien".parse().expect("valid attribute name"),
-            });
+                point(&serde_json::json!([1.0, 2.0])),
+                "https://example.com/o'brien".parse().expect("valid attribute name"),
+            ));
             let built = build_counted(&q, &names);
             assert_statement_snapshot!(
                 format!(

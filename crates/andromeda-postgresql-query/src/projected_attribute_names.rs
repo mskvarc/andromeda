@@ -95,11 +95,11 @@ mod tests {
     }
 
     fn geo_query(geoproperty: &str) -> CompiledGeoQuery {
-        CompiledGeoQuery {
-            georel: GeoRel::Within,
-            geometry: serde_json::from_value::<Geometry>(serde_json::json!({ "type": "Point", "coordinates": [1.0, 2.0] })).expect("point parses"),
-            geoproperty: iri(geoproperty),
-        }
+        CompiledGeoQuery::new(
+            GeoRel::Within,
+            serde_json::from_value::<Geometry>(serde_json::json!({ "type": "Point", "coordinates": [1.0, 2.0] })).expect("point parses"),
+            iri(geoproperty),
+        )
     }
 
     fn ordering_term(target: ExpandedOrderingTarget, direction: OrderingDirection) -> CompiledOrderingTerm {

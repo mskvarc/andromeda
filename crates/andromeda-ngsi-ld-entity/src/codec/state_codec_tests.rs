@@ -27,6 +27,7 @@ use crate::{
 };
 use andromeda_ngsi_ld_geometry::{bounding_box::BoundingBoxError, form::GeometryForm, geojson::GeometryError};
 use andromeda_ngsi_ld_number::JsonNumber;
+use andromeda_ngsi_ld_representation::sys_attrs::SysAttrsInclusion;
 use serde_json::{Value, json};
 
 /// `value` with every number replaced by its canonical exact spelling, so two
@@ -58,6 +59,40 @@ fn refusal(document: &Value) -> EntityRefusal {
 fn every_family_round_trips_with_every_optional_member() {
     let document = every_family_document();
     pretty_assertions::assert_eq!(round_trip(&document), document);
+}
+
+/// `value` without a `createdAt` or `modifiedAt` member in any object.
+fn without_system_times(value: Value) -> Value {
+    match value {
+        Value::Array(items) => Value::Array(items.into_iter().map(without_system_times).collect()),
+        Value::Object(members) => Value::Object(
+            members
+                .into_iter()
+                .filter(|(key, _)| *key != ngsi("createdAt") && *key != ngsi("modifiedAt"))
+                .map(|(key, member)| (key, without_system_times(member)))
+                .collect(),
+        ),
+        other @ (Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_)) => other,
+    }
+}
+
+/// Table 5.2.14-1: a document written without `sysAttrs` carries no
+/// `createdAt` or `modifiedAt` at any depth, and is byte for byte the document
+/// of the same state holding none; written with them, it is the stored
+/// document.
+#[test]
+fn a_document_written_without_system_times_is_the_document_of_the_state_holding_none() {
+    let nested = entity(&json!({"https://ex.org/speed": [stamped(json!({
+        "@type": [PROPERTY],
+        ngsi("hasValue"): [{"@value": 1}],
+        "https://ex.org/accuracy": [stamped(json!({"@type": [PROPERTY], ngsi("hasValue"): [{"@value": 0.5}]}))]
+    }))]}));
+    for document in [every_family_document(), nested] {
+        let state = EntityState::from_slice(&serde_json::to_vec(&document).expect("a JSON document")).expect("a stored entity");
+        let unstamped = EntityState::from_slice(&serde_json::to_vec(&without_system_times(document)).expect("a JSON document")).expect("a stored entity");
+        pretty_assertions::assert_eq!(state.to_vec_with(SysAttrsInclusion::Strip).ok(), unstamped.to_vec().ok());
+        pretty_assertions::assert_eq!(state.to_vec_with(SysAttrsInclusion::Include).ok(), state.to_vec().ok());
+    }
 }
 
 #[test]

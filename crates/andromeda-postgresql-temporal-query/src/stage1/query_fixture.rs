@@ -217,11 +217,11 @@ pub(super) fn scope_query(raw: &str) -> CompiledTemporalQuery {
 /// `coordinates` on `location`, over the window of [`sensors`].
 pub(super) fn geo_query(georel: GeoRel, coordinates: &serde_json::Value) -> CompiledTemporalQuery {
     let mut compiled = sensors();
-    compiled.entities.geo = Some(CompiledGeoQuery {
+    compiled.entities.geo = Some(CompiledGeoQuery::new(
         georel,
-        geometry: point(coordinates),
-        geoproperty: "https://uri.etsi.org/ngsi-ld/location".parse().expect("valid attribute name"),
-    });
+        point(coordinates),
+        "https://uri.etsi.org/ngsi-ld/location".parse().expect("valid attribute name"),
+    ));
     compiled
 }
 

@@ -64,11 +64,11 @@ mod tests {
 
     /// Within 1000 metres of the point (`longitude`, `latitude`).
     fn near(longitude: f64, latitude: f64) -> CompiledGeoQuery {
-        CompiledGeoQuery {
-            georel: "near;maxDistance==1000".parse::<GeoRel>().expect("a clause 4.10 relation"),
-            geometry: serde_json::from_value::<Geometry>(json!({"type": "Point", "coordinates": [longitude, latitude]})).expect("a point"),
-            geoproperty: LOCATION.parse().expect("an attribute name"),
-        }
+        CompiledGeoQuery::new(
+            "near;maxDistance==1000".parse::<GeoRel>().expect("a clause 4.10 relation"),
+            serde_json::from_value::<Geometry>(json!({"type": "Point", "coordinates": [longitude, latitude]})).expect("a point"),
+            LOCATION.parse().expect("an attribute name"),
+        )
     }
 
     /// Whether `x` passes the filters given.

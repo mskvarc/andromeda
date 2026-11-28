@@ -41,12 +41,12 @@ pub async fn compile_geo_query(
     admission.near_band.admit(&geo_constraint.georel).map_err(QueryError::from)?;
     let geometry = geo_constraint.reference.admit(admission.limits).map_err(QueryError::from)?;
     let geoproperty = geo_constraint.geoproperty.as_ref().map_or(properties::LOCATION, AsRef::<str>::as_ref);
-    Ok(Some(CompiledGeoQuery {
-        georel: geo_constraint.georel.clone(),
+    Ok(Some(CompiledGeoQuery::new(
+        geo_constraint.georel.clone(),
         geometry,
-        geoproperty: AttributeIri::try_from(expander.expand_term(geoproperty).await?)
+        AttributeIri::try_from(expander.expand_term(geoproperty).await?)
             .map_err(|too_long| GeoQueryError::InvalidGeoproperty(NgsiLdReferenceError::from(too_long)))?,
-    }))
+    )))
 }
 
 #[cfg(test)]

@@ -351,11 +351,11 @@ mod tests {
         let berlin = registration_with("urn:ngsi-ld:csr:berlin", json!({"location": {"type": "Point", "coordinates": [13.4, 52.5]}}));
         let anywhere = registration_with("urn:ngsi-ld:csr:anywhere", json!({}));
         let service = offline_service(vec![madrid, berlin, anywhere]);
-        let near_madrid = CompiledGeoQuery {
-            georel: "near;maxDistance==100000".parse().expect("a valid georel"),
-            geometry: serde_json::from_value(json!({"type": "Point", "coordinates": [-3.7, 40.4]})).expect("a valid point"),
-            geoproperty: "https://uri.etsi.org/ngsi-ld/location".parse().expect("a valid attribute name"),
-        };
+        let near_madrid = CompiledGeoQuery::new(
+            "near;maxDistance==100000".parse().expect("a valid georel"),
+            serde_json::from_value(json!({"type": "Point", "coordinates": [-3.7, 40.4]})).expect("a valid point"),
+            "https://uri.etsi.org/ngsi-ld/location".parse().expect("a valid attribute name"),
+        );
         let selected: Vec<String> = service
             .select_registrations(
                 &ContextSpec::none(),
