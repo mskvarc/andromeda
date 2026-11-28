@@ -122,11 +122,11 @@ SELECT
       )
       AND "qh"."value_kind" <> (0)
       AND "qh"."observed_at" IS NOT NULL
-      AND "qh"."observed_at" < $12
+      AND "qh"."observed_at" < $3
   ) AS "leaf_1",
   EXISTS (
     SELECT
-      $13
+      $1
     FROM
       (
         SELECT
@@ -149,8 +149,8 @@ SELECT
       ) AS "sh"
     WHERE
       "sh"."observed_at" IS NOT NULL
-      AND ("sh"."scope_path" ~ ($14::lquery))
-      AND "sh"."observed_at" < $15
+      AND ("sh"."scope_path" ~ ($12::lquery))
+      AND "sh"."observed_at" < $3
   ) AS "leaf_2"
 FROM
   (
@@ -162,7 +162,7 @@ FROM
       "entities"."evolution_created_at" IS NOT NULL
   ) AS "e"
 WHERE
-  "e"."id" = ANY($16)
+  "e"."id" = ANY($13)
 1: Int 1
 2: BigDecimal 99
 3: ChronoDateTimeUtc '2030-01-01 00:00:00.000000 +00:00'
@@ -174,8 +174,5 @@ WHERE
 9: Int 4326
 10: Bytes '\x0101000020E610000000000000000012400000000000404A40'
 11: Double 2000
-12: ChronoDateTimeUtc '2030-01-01 00:00:00.000000 +00:00'
-13: Int 1
-14: String 'city.moved1'
-15: ChronoDateTimeUtc '2030-01-01 00:00:00.000000 +00:00'
-16: Array ARRAY ['urn:ngsi-ld:Sensor:000001','urn:ngsi-ld:Sensor:000002']
+12: String 'city.moved1'
+13: Array ARRAY ['urn:ngsi-ld:Sensor:000001','urn:ngsi-ld:Sensor:000002']

@@ -30,9 +30,8 @@ SELECT
             WHEN ("ah"."value_kind" = (6)) THEN 7::smallint
             WHEN ("ah"."value_kind" = (7)) THEN 10::smallint
           END
-        ) - $2
+        ) - $1
       )
     )
   )
 1: Int 1
-2: Int 1

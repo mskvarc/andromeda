@@ -30,7 +30,14 @@ const POOL_IDLE_TIMEOUT: Duration = Duration::from_secs(30);
 /// request was dropped, is closed rather than waited for
 /// ([`released_connection`]).
 ///
+/// An acquire probes the idle connection it hands out with a round trip of
+/// its own, the driver's default, so a connection lost while it sat idle is
+/// closed, and another handed out, before its holder runs anything on it. A
+/// read share's planned statement takes an idle connection without that
+/// probe ([`PoolShare::acquire_planned`]).
+///
 /// [`is_pool_saturated`]: crate::saturation::is_pool_saturated
+/// [`PoolShare::acquire_planned`]: crate::pool_share::PoolShare::acquire_planned
 #[must_use]
 pub fn configure_pool_options(max_connections: u32, acquire_timeout: Duration) -> PgPoolOptions {
     PgPoolOptions::new()
@@ -59,5 +66,10 @@ mod tests {
         assert_eq!(options.get_min_connections(), 0);
         assert_eq!(options.get_idle_timeout(), Some(POOL_IDLE_TIMEOUT));
         assert_eq!(options.get_acquire_timeout(), Duration::from_secs(5));
+    }
+
+    #[test]
+    fn an_acquire_probes_the_idle_connection_it_hands_out() {
+        assert!(configure_pool_options(7, Duration::from_secs(5)).get_test_before_acquire());
     }
 }

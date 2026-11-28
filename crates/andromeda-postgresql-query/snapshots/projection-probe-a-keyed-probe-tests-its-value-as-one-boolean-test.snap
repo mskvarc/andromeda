@@ -20,11 +20,10 @@ WHERE
       AND (
         (
           "ca"."value_string" = $2
-          OR "ca"."value_uri" = $3
+          OR "ca"."value_uri" = $2
         ) IS TRUE
       )
       AND "ca"."entity_key" = "entities"."entity_key"
   )
 1: Int 7
 2: String 'red'
-3: String 'red'

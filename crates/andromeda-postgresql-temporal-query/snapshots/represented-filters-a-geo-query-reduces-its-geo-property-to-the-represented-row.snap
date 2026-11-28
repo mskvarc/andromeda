@@ -6,7 +6,7 @@ SELECT
 WHERE
   "ah"."attribute_name_key" <> $2
   OR (
-    "ah"."attribute_name_key" = $3
+    "ah"."attribute_name_key" = $2
     AND EXISTS (
       SELECT
         1
@@ -49,7 +49,7 @@ WHERE
             JOIN "temporal_attribute_streams" AS "rs" ON "rs"."stream_key" = "rh"."stream_key"
             JOIN "entities" AS "re" ON "re"."entity_key" = "rs"."entity_key"
           WHERE
-            "re"."id" = $4
+            "re"."id" = $3
             AND (
               "rh"."verbatim_instance_id" IS NULL
               OR (
@@ -167,11 +167,11 @@ WHERE
                   )
                 )
               )
-              AND "pe"."entity_id" = $5
+              AND "pe"."entity_id" = $3
           )
         ) AS "qh"
       WHERE
-        "qh"."attribute_name_key" = $6
+        "qh"."attribute_name_key" = $2
         AND "qh"."dataset_key" = "ah"."dataset_key"
         AND "qh"."observed_at" = "ah"."observed_at"
         AND "qh"."recorded_at" = "ah"."recorded_at"
@@ -183,33 +183,30 @@ WHERE
               "qh"."value_geometry_reach",
               "qh"."value_geometry_valid",
               "qh"."value_geometry"
-            )::box2d && ST_MakeEnvelope($7, $8, $9, $10, $11)::box2d
+            )::box2d && ST_MakeEnvelope($4, $5, $6, $7, $8)::box2d
           )
           AND _ST_DWithin(
             COALESCE(
               "qh"."value_geometry_valid",
               "qh"."value_geometry"
             )::geography,
-            ST_MakeValid(ST_GeomFromEWKB($12))::geography,
-            $13
+            ST_MakeValid(ST_GeomFromEWKB($9))::geography,
+            $10
           )
         )
         AND "qh"."value_kind" <> (0)
         AND "qh"."observed_at" IS NOT NULL
-        AND "qh"."observed_at" >= $14
+        AND "qh"."observed_at" >= $11
     )
   )
 1: Int 1
 2: Int 3
-3: Int 3
-4: String 'urn:ngsi-ld:Vehicle:1'
-5: String 'urn:ngsi-ld:Vehicle:1'
-6: Int 3
-7: Double 4.4702749827517545
-8: Double 52.48191161045816
-9: Double 4.5297250172482455
-10: Double 52.51808838954184
-11: Int 4326
-12: Bytes '\x0101000020E610000000000000000012400000000000404A40'
-13: Double 2000
-14: ChronoDateTimeUtc '2020-08-01 12:00:00.000000 +00:00'
+3: String 'urn:ngsi-ld:Vehicle:1'
+4: Double 4.4702749827517545
+5: Double 52.48191161045816
+6: Double 4.5297250172482455
+7: Double 52.51808838954184
+8: Int 4326
+9: Bytes '\x0101000020E610000000000000000012400000000000404A40'
+10: Double 2000
+11: ChronoDateTimeUtc '2020-08-01 12:00:00.000000 +00:00'

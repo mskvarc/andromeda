@@ -112,7 +112,7 @@ WHERE
               FROM
                 "attribute_names" AS "an"
               WHERE
-                "an"."name" = $6
+                "an"."name" = $5
             )
           )
         )
@@ -135,4 +135,3 @@ LIMIT
 3: String 'urn:a'
 4: Array ARRAY ['urn:a']
 5: String 'https://example.com/speed'
-6: String 'https://example.com/speed'

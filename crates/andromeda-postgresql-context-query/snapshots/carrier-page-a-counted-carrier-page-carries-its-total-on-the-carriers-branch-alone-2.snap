@@ -127,7 +127,7 @@ FROM
                 FROM
                   "current_attributes" AS "ca"
                 WHERE
-                  "ca"."attribute_name_key" = $5
+                  "ca"."attribute_name_key" = $2
                   AND (
                     "ca"."expires_at" IS NULL
                     OR "ca"."expires_at" > NOW()
@@ -148,13 +148,13 @@ FROM
                 COUNT(*)
               FROM
                 "short_walk"
-            ) < $6
+            ) < $4
             AND (
               SELECT
                 COUNT(*)
               FROM
                 "candidates"
-            ) <= $7
+            ) <= $5
           ORDER BY
             "sort_0" ASC
           LIMIT
@@ -165,7 +165,7 @@ FROM
     (
       SELECT
         *,
-        $8 AS "total_count"
+        $3 AS "total_count"
       FROM
         (
           SELECT
@@ -192,7 +192,7 @@ FROM
               WHERE
                 EXISTS (
                   SELECT
-                    $9
+                    $1
                   FROM
                     "entity_search" AS "probed"
                   WHERE
@@ -203,7 +203,7 @@ FROM
                       FROM
                         "current_attributes" AS "ca"
                       WHERE
-                        "ca"."attribute_name_key" = $10
+                        "ca"."attribute_name_key" = $2
                         AND (
                           "ca"."expires_at" IS NULL
                           OR "ca"."expires_at" > NOW()
@@ -219,13 +219,13 @@ FROM
                 COUNT(*)
               FROM
                 "short_walk"
-            ) < $11
+            ) < $4
             AND (
               SELECT
                 COUNT(*)
               FROM
                 "candidates"
-            ) > $12
+            ) > $5
           ORDER BY
             "walked"."sort_0" ASC
           LIMIT
@@ -257,11 +257,4 @@ ORDER BY
 2: Int 28
 3: BigInt NULL
 4: BigUnsigned 100
-5: Int 28
-6: BigUnsigned 100
-7: BigUnsigned 50000
-8: BigInt NULL
-9: Int 1
-10: Int 28
-11: BigUnsigned 100
-12: BigUnsigned 50000
+5: BigUnsigned 50000

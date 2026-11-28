@@ -102,7 +102,7 @@ WHERE
               )
               AND _ST_Intersects(
                 COALESCE("operation_space_valid", "operation_space"),
-                ST_MakeValid(ST_GeomFromEWKB($2))
+                ST_MakeValid(ST_GeomFromEWKB($1))
               )
             )
           )
@@ -118,4 +118,3 @@ ORDER BY
 LIMIT
   20 OFFSET 0
 1: Bytes '\x0101000020E6100000000000000000F03F0000000000000040'
-2: Bytes '\x0101000020E6100000000000000000F03F0000000000000040'

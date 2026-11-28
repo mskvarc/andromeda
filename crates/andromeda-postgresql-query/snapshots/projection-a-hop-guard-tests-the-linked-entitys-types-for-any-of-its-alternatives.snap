@@ -56,16 +56,16 @@ WHERE
               "ca"."value_string" = $3
               AND nullif("ca"."value_kind" = (2), FALSE)
             )
-            OR "ca"."value_uri" = $4
+            OR "ca"."value_uri" = $3
             OR (
               "ca"."attribute_kind" <> (6)
               AND (
                 (
                   (
-                    "ca"."value_object" @> jsonb_build_array($5::text)
+                    "ca"."value_object" @> jsonb_build_array($3::text)
                   )
                   OR (
-                    "ca"."value_object" @> jsonb_build_array(jsonb_build_object('@value', $6::text))
+                    "ca"."value_object" @> jsonb_build_array(jsonb_build_object('@value', $3::text))
                   )
                 )
                 AND EXISTS (
@@ -121,11 +121,7 @@ WHERE
                             )
                           )
                         ) THEN (
-                          COALESCE("dm"."value" -> ('@value'), "dm"."value") #>> ('{}'))::text END) = $7)))) AND "ca"."entity_key" = "le1"."entity_key"))
+                          COALESCE("dm"."value" -> ('@value'), "dm"."value") #>> ('{}'))::text END) = $3)))) AND "ca"."entity_key" = "le1"."entity_key"))
 1: Int 19
 2: Int 20
 3: String 'x'
-4: String 'x'
-5: String 'x'
-6: String 'x'
-7: String 'x'

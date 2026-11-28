@@ -79,7 +79,7 @@ FROM
                 )
             ) AS "hg"
           WHERE
-            "hg"."attribute_name_key" = $2
+            "hg"."attribute_name_key" = $1
           ORDER BY
             "id" ASC
         ) AS "hq"
@@ -250,10 +250,8 @@ WHERE
         )
       ) AS "ah"
     WHERE
-      "ah"."attribute_name_key" = $3
-      AND "ah"."observed_at" >= $4
+      "ah"."attribute_name_key" = $1
+      AND "ah"."observed_at" >= $2
   )
 1: Int 7
-2: Int 7
-3: Int 7
-4: ChronoDateTimeUtc '2024-01-01 00:00:00.000000 +00:00'
+2: ChronoDateTimeUtc '2024-01-01 00:00:00.000000 +00:00'

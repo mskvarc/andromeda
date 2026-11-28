@@ -6,7 +6,7 @@ SELECT
 WHERE
   "ah"."attribute_name_key" <> $2
   OR (
-    "ah"."attribute_name_key" = $3
+    "ah"."attribute_name_key" = $2
     AND EXISTS (
       SELECT
         1
@@ -49,7 +49,7 @@ WHERE
             JOIN "temporal_attribute_streams" AS "rs" ON "rs"."stream_key" = "rh"."stream_key"
             JOIN "entities" AS "re" ON "re"."entity_key" = "rs"."entity_key"
           WHERE
-            "re"."id" = $4
+            "re"."id" = $3
             AND (
               "rh"."verbatim_instance_id" IS NULL
               OR (
@@ -167,7 +167,7 @@ WHERE
                   )
                 )
               )
-              AND "pe"."entity_id" = $5
+              AND "pe"."entity_id" = $3
           )
         ) AS "qh_ln1"
         JOIN jsonb_array_elements_text(
@@ -269,7 +269,7 @@ WHERE
             )
         ) AS "le1" ON "le1"."id" = "lo1"
       WHERE
-        "qh_ln1"."attribute_name_key" = $6
+        "qh_ln1"."attribute_name_key" = $2
         AND "qh_ln1"."dataset_key" = "ah"."dataset_key"
         AND "qh_ln1"."observed_at" = "ah"."observed_at"
         AND "qh_ln1"."recorded_at" = "ah"."recorded_at"
@@ -277,7 +277,7 @@ WHERE
         AND "qh_ln1"."write_ordinal" = "ah"."write_ordinal"
         AND "qh_ln1"."value_kind" <> (0)
         AND "qh_ln1"."observed_at" IS NOT NULL
-        AND "qh_ln1"."observed_at" >= $7
+        AND "qh_ln1"."observed_at" >= $4
         AND "qh_ln1"."attribute_kind" IN (2, 8)
         AND EXISTS (
           SELECT
@@ -443,24 +443,19 @@ WHERE
               )
             ) AS "qh"
           WHERE
-            "qh"."attribute_name_key" = $8
+            "qh"."attribute_name_key" = $1
             AND (
-              "qh"."value_number" > $9
+              "qh"."value_number" > $5
               AND "qh"."value_number" <> ('NaN'::numeric)
             )
             AND "qh"."value_kind" <> (0)
             AND "qh"."observed_at" IS NOT NULL
-            AND "qh"."observed_at" >= $10
+            AND "qh"."observed_at" >= $4
         )
     )
   )
 1: Int 1
 2: Int 4
-3: Int 4
-4: String 'urn:ngsi-ld:Vehicle:1'
-5: String 'urn:ngsi-ld:Vehicle:1'
-6: Int 4
-7: ChronoDateTimeUtc '2020-08-01 12:00:00.000000 +00:00'
-8: Int 1
-9: BigDecimal 50
-10: ChronoDateTimeUtc '2020-08-01 12:00:00.000000 +00:00'
+3: String 'urn:ngsi-ld:Vehicle:1'
+4: ChronoDateTimeUtc '2020-08-01 12:00:00.000000 +00:00'
+5: BigDecimal 50

@@ -12,10 +12,18 @@
 //! count and a boolean, which [`crate::statement_text`] writes into the text so
 //! PostgreSQL can reuse a generic plan for the statement.
 //!
+//! A `SELECT` binds each value once, every place it repeats the value naming
+//! the one marker, so PostgreSQL receives and converts it once when the
+//! statement is bound. A write binds each value at each of its places, so its
+//! text never depends on which of the values it writes coincide.
+//!
 //! sea-query is built thread-safe, so a statement value is `Send` and may be
 //! held across the `await` that runs it.
 
-use crate::{statement_arguments::statement_arguments, statement_text::StatementText};
+use crate::{
+    statement_arguments::statement_arguments,
+    statement_text::{MarkerSharing, StatementText},
+};
 use sea_query::{DeleteStatement, InsertStatement, PostgresQueryBuilder, SelectStatement, UpdateStatement, Values, WithQuery};
 use sqlx::{
     AssertSqlSafe,
@@ -70,13 +78,13 @@ pub trait Statement: rendering::Rendered + Send + Sync {
 }
 
 /// Render and mark as a [`Statement`] each sea-query statement type the broker
-/// runs.
+/// runs, its markers shared as the [`MarkerSharing`] beside it says.
 macro_rules! sea_query_statement {
-    ($($statement:ty),+ $(,)?) => {
+    ($($statement:ty => $sharing:ident),+ $(,)?) => {
         $(
             impl rendering::Rendered for $statement {
                 fn rendered(&self) -> (String, Values) {
-                    let mut text = StatementText::default();
+                    let mut text = StatementText::new(MarkerSharing::$sharing);
                     self.build_collect_into(PostgresQueryBuilder, &mut text);
                     text.into_parts()
                 }
@@ -87,11 +95,17 @@ macro_rules! sea_query_statement {
     };
 }
 
-sea_query_statement!(SelectStatement, InsertStatement, UpdateStatement, DeleteStatement, WithQuery);
+sea_query_statement!(
+    SelectStatement => Shared,
+    InsertStatement => PerPlace,
+    UpdateStatement => PerPlace,
+    DeleteStatement => PerPlace,
+    WithQuery => PerPlace,
+);
 
 #[cfg(test)]
 mod tests {
-    use crate::statement::rendering::Rendered;
+    use crate::{assert_statement_snapshot, statement::rendering::Rendered};
     use sea_query::{Alias, Expr, ExprTrait, Query, Value};
 
     #[test]
@@ -117,5 +131,25 @@ mod tests {
             .rendered();
         pretty_assertions::assert_eq!(sql, r#"SELECT "id" FROM "entities" WHERE "id" = $1 LIMIT 1"#);
         pretty_assertions::assert_eq!(values.0.len(), 1);
+    }
+
+    #[test]
+    fn a_select_names_one_marker_for_a_value_it_repeats() {
+        let select = Query::select()
+            .column(Alias::new("id"))
+            .from(Alias::new("entities"))
+            .and_where(Expr::col(Alias::new("id")).eq("urn:a").or(Expr::col(Alias::new("alias")).eq("urn:a")))
+            .to_owned();
+        assert_statement_snapshot!("statement-a-select-names-one-marker-for-a-value-it-repeats", select);
+    }
+
+    #[test]
+    fn a_write_binds_a_value_it_repeats_at_each_place() {
+        let update = Query::update()
+            .table(Alias::new("entities"))
+            .value(Alias::new("alias"), "urn:a")
+            .and_where(Expr::col(Alias::new("id")).eq("urn:a"))
+            .to_owned();
+        assert_statement_snapshot!("statement-a-write-binds-a-value-it-repeats-at-each-place", update);
     }
 }

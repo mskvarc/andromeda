@@ -271,7 +271,7 @@ WHERE
     )
     AND EXISTS (
       SELECT
-        $3
+        $1
       FROM
         (
           SELECT
@@ -529,12 +529,12 @@ WHERE
         ) AS "sh"
       WHERE
         "sh"."observed_at" IS NOT NULL
-        AND ("sh"."scope_path" ~ ($4::lquery))
+        AND ("sh"."scope_path" ~ ($3::lquery))
     )
   )
   OR EXISTS (
     SELECT
-      $5
+      $1
     FROM
       (
         SELECT
@@ -792,11 +792,9 @@ WHERE
       ) AS "sh"
     WHERE
       "sh"."observed_at" IS NOT NULL
-      AND ("sh"."scope_path" ~ ($6::lquery))
+      AND ("sh"."scope_path" ~ ($4::lquery))
   )
 1: Int 1
 2: String 'A'
-3: Int 1
-4: String 'B'
-5: Int 1
-6: String 'C'
+3: String 'B'
+4: String 'C'

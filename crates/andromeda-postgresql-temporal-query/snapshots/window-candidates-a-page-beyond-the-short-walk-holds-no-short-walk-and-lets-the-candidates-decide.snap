@@ -87,7 +87,7 @@ FROM
               JOIN "entities" AS "re" ON "re"."entity_key" = "rs"."entity_key"
           ) AS "ah"
         WHERE
-          "ah"."modified_at" >= $3
+          "ah"."modified_at" >= $1
           AND "ah"."entity_id" = "e"."id"
       )
     ORDER BY
@@ -120,7 +120,7 @@ UNION ALL
             COUNT(*)
           FROM
             "candidates"
-        ) > $4
+        ) > $2
         AND EXISTS (
           SELECT
             1
@@ -164,7 +164,7 @@ UNION ALL
                 JOIN "entities" AS "re" ON "re"."entity_key" = "rs"."entity_key"
             ) AS "ah"
           WHERE
-            "ah"."modified_at" >= $5
+            "ah"."modified_at" >= $1
             AND "ah"."entity_id" = "e"."id"
         )
       ORDER BY
@@ -175,6 +175,3 @@ UNION ALL
 )
 1: ChronoDateTimeUtc '2026-10-18 03:00:00.000000 +00:00'
 2: BigUnsigned 10000
-3: ChronoDateTimeUtc '2026-10-18 03:00:00.000000 +00:00'
-4: BigUnsigned 10000
-5: ChronoDateTimeUtc '2026-10-18 03:00:00.000000 +00:00'

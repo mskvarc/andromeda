@@ -374,7 +374,7 @@ WITH
         )
         AND EXISTS (
           SELECT
-            $3
+            $1
           FROM
             (
               SELECT
@@ -632,12 +632,12 @@ WITH
             ) AS "sh"
           WHERE
             "sh"."observed_at" IS NOT NULL
-            AND ("sh"."scope_path" ~ ($4::lquery))
+            AND ("sh"."scope_path" ~ ($3::lquery))
         )
       )
       OR EXISTS (
         SELECT
-          $5
+          $1
         FROM
           (
             SELECT
@@ -895,7 +895,7 @@ WITH
           ) AS "sh"
         WHERE
           "sh"."observed_at" IS NOT NULL
-          AND ("sh"."scope_path" ~ ($6::lquery))
+          AND ("sh"."scope_path" ~ ($4::lquery))
       )
     )
     AND EXISTS (
@@ -981,9 +981,9 @@ WITH
   WHERE
     "scope_history"."value_kind" = (1)
     AND (
-      ("scope_history"."scope_path" ~ ($7::lquery))
-      OR ("scope_history"."scope_path" ~ ($8::lquery))
-      OR ("scope_history"."scope_path" ~ ($9::lquery))
+      ("scope_history"."scope_path" ~ ($2::lquery))
+      OR ("scope_history"."scope_path" ~ ($3::lquery))
+      OR ("scope_history"."scope_path" ~ ($4::lquery))
     )
   UNION ALL
   (
@@ -1009,7 +1009,7 @@ FROM
           COUNT(*)
         FROM
           "short_walk"
-      ) >= $10
+      ) >= $5
     ORDER BY
       "entity_id" ASC
     LIMIT
@@ -1135,7 +1135,7 @@ UNION ALL
           (
             EXISTS (
               SELECT
-                $11
+                $1
               FROM
                 (
                   SELECT
@@ -1393,11 +1393,11 @@ UNION ALL
                 ) AS "sh"
               WHERE
                 "sh"."observed_at" IS NOT NULL
-                AND ("sh"."scope_path" ~ ($12::lquery))
+                AND ("sh"."scope_path" ~ ($2::lquery))
             )
             AND EXISTS (
               SELECT
-                $13
+                $1
               FROM
                 (
                   SELECT
@@ -1655,12 +1655,12 @@ UNION ALL
                 ) AS "sh"
               WHERE
                 "sh"."observed_at" IS NOT NULL
-                AND ("sh"."scope_path" ~ ($14::lquery))
+                AND ("sh"."scope_path" ~ ($3::lquery))
             )
           )
           OR EXISTS (
             SELECT
-              $15
+              $1
             FROM
               (
                 SELECT
@@ -1918,7 +1918,7 @@ UNION ALL
               ) AS "sh"
             WHERE
               "sh"."observed_at" IS NOT NULL
-              AND ("sh"."scope_path" ~ ($16::lquery))
+              AND ("sh"."scope_path" ~ ($4::lquery))
           )
         )
         AND (
@@ -1926,13 +1926,13 @@ UNION ALL
             COUNT(*)
           FROM
             "short_walk"
-        ) < $17
+        ) < $5
         AND (
           SELECT
             COUNT(*)
           FROM
             "candidates"
-        ) <= $18
+        ) <= $6
         AND EXISTS (
           SELECT
             1
@@ -2114,7 +2114,7 @@ UNION ALL
           (
             EXISTS (
               SELECT
-                $19
+                $1
               FROM
                 (
                   SELECT
@@ -2372,11 +2372,11 @@ UNION ALL
                 ) AS "sh"
               WHERE
                 "sh"."observed_at" IS NOT NULL
-                AND ("sh"."scope_path" ~ ($20::lquery))
+                AND ("sh"."scope_path" ~ ($2::lquery))
             )
             AND EXISTS (
               SELECT
-                $21
+                $1
               FROM
                 (
                   SELECT
@@ -2634,12 +2634,12 @@ UNION ALL
                 ) AS "sh"
               WHERE
                 "sh"."observed_at" IS NOT NULL
-                AND ("sh"."scope_path" ~ ($22::lquery))
+                AND ("sh"."scope_path" ~ ($3::lquery))
             )
           )
           OR EXISTS (
             SELECT
-              $23
+              $1
             FROM
               (
                 SELECT
@@ -2897,7 +2897,7 @@ UNION ALL
               ) AS "sh"
             WHERE
               "sh"."observed_at" IS NOT NULL
-              AND ("sh"."scope_path" ~ ($24::lquery))
+              AND ("sh"."scope_path" ~ ($4::lquery))
           )
         )
         AND (
@@ -2905,13 +2905,13 @@ UNION ALL
             COUNT(*)
           FROM
             "short_walk"
-        ) < $25
+        ) < $5
         AND (
           SELECT
             COUNT(*)
           FROM
             "candidates"
-        ) > $26
+        ) > $6
         AND EXISTS (
           SELECT
             1
@@ -2989,27 +2989,7 @@ UNION ALL
 )
 1: Int 1
 2: String 'A'
-3: Int 1
-4: String 'B'
-5: Int 1
-6: String 'C'
-7: String 'A'
-8: String 'B'
-9: String 'C'
-10: BigUnsigned 20
-11: Int 1
-12: String 'A'
-13: Int 1
-14: String 'B'
-15: Int 1
-16: String 'C'
-17: BigUnsigned 20
-18: BigUnsigned 10000
-19: Int 1
-20: String 'A'
-21: Int 1
-22: String 'B'
-23: Int 1
-24: String 'C'
-25: BigUnsigned 20
-26: BigUnsigned 10000
+3: String 'B'
+4: String 'C'
+5: BigUnsigned 20
+6: BigUnsigned 10000

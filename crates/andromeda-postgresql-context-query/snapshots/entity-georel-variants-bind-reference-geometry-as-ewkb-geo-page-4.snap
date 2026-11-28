@@ -72,7 +72,7 @@ FROM
         )
         AND ST_Disjoint(
           "geo_default"."location",
-          ST_MakeValid(ST_GeomFromEWKB($2))
+          ST_MakeValid(ST_GeomFromEWKB($1))
         )
       LIMIT
         10001
@@ -91,7 +91,7 @@ FROM
               COUNT(*)
             FROM
               "short_walk"
-          ) >= $3
+          ) >= $2
         ORDER BY
           "sort_0" ASC
         LIMIT
@@ -128,13 +128,13 @@ FROM
                 COUNT(*)
               FROM
                 "short_walk"
-            ) < $4
+            ) < $2
             AND (
               SELECT
                 COUNT(*)
               FROM
                 "candidates"
-            ) <= $5
+            ) <= $3
           ORDER BY
             "sort_0" ASC
           LIMIT
@@ -182,7 +182,7 @@ FROM
                     )
                     AND ST_Disjoint(
                       "geo_default"."location",
-                      ST_MakeValid(ST_GeomFromEWKB($6))
+                      ST_MakeValid(ST_GeomFromEWKB($1))
                     )
                 ) OFFSET 0
             ) AS "kept" ON TRUE
@@ -192,13 +192,13 @@ FROM
                 COUNT(*)
               FROM
                 "short_walk"
-            ) < $7
+            ) < $2
             AND (
               SELECT
                 COUNT(*)
               FROM
                 "candidates"
-            ) > $8
+            ) > $3
           ORDER BY
             "walked"."sort_0" ASC
           LIMIT
@@ -227,10 +227,5 @@ FROM
 ORDER BY
   "page"."sort_0" ASC
 1: Bytes '\x0101000020E6100000000000000000F03F0000000000000040'
-2: Bytes '\x0101000020E6100000000000000000F03F0000000000000040'
-3: BigUnsigned 20
-4: BigUnsigned 20
-5: BigUnsigned 10000
-6: Bytes '\x0101000020E6100000000000000000F03F0000000000000040'
-7: BigUnsigned 20
-8: BigUnsigned 10000
+2: BigUnsigned 20
+3: BigUnsigned 10000

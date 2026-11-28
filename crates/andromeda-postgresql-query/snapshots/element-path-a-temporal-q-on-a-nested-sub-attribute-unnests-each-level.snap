@@ -190,7 +190,7 @@ WHERE
                   "l1"."value_string" = $5
                   AND nullif("l1"."value_kind" = (2), FALSE)
                 )
-                OR "l1"."value_uri" = $6
+                OR "l1"."value_uri" = $5
                 OR (
                   "l1"."attribute_kind" <> (6)
                   AND (
@@ -200,14 +200,14 @@ WHERE
                           "l1"."value_kind",
                           "l1"."value_object",
                           "l1"."value_proof"
-                        ) @> jsonb_build_array($7::text)
+                        ) @> jsonb_build_array($5::text)
                       )
                       OR (
                         sub_attribute_value_object(
                           "l1"."value_kind",
                           "l1"."value_object",
                           "l1"."value_proof"
-                        ) @> jsonb_build_array(jsonb_build_object('@value', $8::text))
+                        ) @> jsonb_build_array(jsonb_build_object('@value', $5::text))
                       )
                     )
                     AND EXISTS (
@@ -275,13 +275,9 @@ WHERE
                                 )
                               )
                             ) THEN (
-                              COALESCE("dm"."value" -> ('@value'), "dm"."value") #>> ('{}'))::text END) = $9))))))) AND "qh"."value_kind" <> (0) AND "qh"."observed_at" IS NOT NULL)
+                              COALESCE("dm"."value" -> ('@value'), "dm"."value") #>> ('{}'))::text END) = $5))))))) AND "qh"."value_kind" <> (0) AND "qh"."observed_at" IS NOT NULL)
 1: Int 11
 2: BigInt 0
 3: Int 12
 4: Int 13
 5: String 'gps'
-6: String 'gps'
-7: String 'gps'
-8: String 'gps'
-9: String 'gps'

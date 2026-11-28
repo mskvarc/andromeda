@@ -84,10 +84,9 @@ SELECT
             WHERE
               "expires_at" <= NOW()
           )
-          AND ((("selected"."id") COLLATE "default") ~ $3)
+          AND ((("selected"."id") COLLATE "default") ~ $1)
       )
     END
   )
 1: String '.*_1196287$'
 2: BigUnsigned 10000
-3: String '.*_1196287$'

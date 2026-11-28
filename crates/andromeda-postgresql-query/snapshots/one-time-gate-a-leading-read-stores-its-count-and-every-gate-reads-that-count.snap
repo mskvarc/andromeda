@@ -27,6 +27,5 @@ SELECT
       "counted"
     FROM
       "entries"
-  ) > $2
+  ) > $1
 1: BigUnsigned 1000
-2: BigUnsigned 1000

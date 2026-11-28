@@ -693,11 +693,10 @@ WHERE
             ) AS "sh_next"
           WHERE
             "sh_next"."observed_at" > "sh"."observed_at"
-            AND "sh_next"."observed_at" <= $4
+            AND "sh_next"."observed_at" <= $1
         )
       )
   )
 1: ChronoDateTimeUtc '2024-01-01 00:00:00.000000 +00:00'
 2: Int 7
 3: Int 1
-4: ChronoDateTimeUtc '2024-01-01 00:00:00.000000 +00:00'

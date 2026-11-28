@@ -126,7 +126,7 @@ FROM
                         FROM
                           "current_attributes" AS "ca"
                         WHERE
-                          "ca"."attribute_name_key" = $2
+                          "ca"."attribute_name_key" = $1
                           AND (
                             "ca"."expires_at" IS NULL
                             OR "ca"."expires_at" > NOW()
@@ -140,13 +140,13 @@ FROM
                       COUNT(*)
                     FROM
                       "short_walk"
-                  ) < $3
+                  ) < $2
                   AND (
                     SELECT
                       COUNT(*)
                     FROM
                       "short_walk"
-                  ) >= $4
+                  ) >= $3
                 ORDER BY
                   "walked"."sort_0" ASC
                 LIMIT
@@ -174,7 +174,7 @@ FROM
           FROM
             "current_attributes" AS "ca"
           WHERE
-            "ca"."attribute_name_key" = $5
+            "ca"."attribute_name_key" = $1
             AND (
               "ca"."expires_at" IS NULL
               OR "ca"."expires_at" > NOW()
@@ -198,7 +198,7 @@ FROM
               COUNT(*)
             FROM
               "short_walk"
-          ) >= $6
+          ) >= $2
         ORDER BY
           "sort_0" ASC
         LIMIT
@@ -220,13 +220,13 @@ FROM
                 COUNT(*)
               FROM
                 "short_walk"
-            ) < $7
+            ) < $2
             AND (
               SELECT
                 COUNT(*)
               FROM
                 "continued_walk"
-            ) >= $8
+            ) >= $2
           ORDER BY
             "sort_0" ASC
           LIMIT
@@ -276,13 +276,13 @@ FROM
                 COUNT(*)
               FROM
                 "continued_walk"
-            ) < $9
+            ) < $2
             AND (
               SELECT
                 COUNT(*)
               FROM
                 "candidates"
-            ) <= $10
+            ) <= $4
           ORDER BY
             "sort_0" ASC
           LIMIT
@@ -335,7 +335,7 @@ FROM
                   FROM
                     "current_attributes" AS "ca"
                   WHERE
-                    "ca"."attribute_name_key" = $11
+                    "ca"."attribute_name_key" = $1
                     AND (
                       "ca"."expires_at" IS NULL
                       OR "ca"."expires_at" > NOW()
@@ -349,13 +349,13 @@ FROM
                 COUNT(*)
               FROM
                 "continued_walk"
-            ) < $12
+            ) < $2
             AND (
               SELECT
                 COUNT(*)
               FROM
                 "candidates"
-            ) > $13
+            ) > $4
           ORDER BY
             "walked"."sort_0" ASC
           LIMIT
@@ -384,15 +384,6 @@ FROM
 ORDER BY
   "page"."sort_0" ASC
 1: Int 12
-2: Int 12
-3: BigUnsigned 101
-4: BigUnsigned 21
-5: Int 12
-6: BigUnsigned 101
-7: BigUnsigned 101
-8: BigUnsigned 101
-9: BigUnsigned 101
-10: BigUnsigned 10000
-11: Int 12
-12: BigUnsigned 101
-13: BigUnsigned 10000
+2: BigUnsigned 101
+3: BigUnsigned 21
+4: BigUnsigned 10000

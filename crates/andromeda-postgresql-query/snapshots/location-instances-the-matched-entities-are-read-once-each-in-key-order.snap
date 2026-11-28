@@ -50,15 +50,15 @@ WHERE
                 "geo_location_instance"."value_geometry_reach",
                 "geo_location_instance"."value_geometry_valid",
                 "geo_location_instance"."value_geometry"
-              ) && ST_MakeEnvelope($9, $10, $11, $12, $13)
+              ) && ST_MakeEnvelope($1, $2, $3, $4, $5)
             )
             AND _ST_DWithin(
               COALESCE(
                 "geo_location_instance"."value_geometry_valid",
                 "geo_location_instance"."value_geometry"
               )::geography,
-              ST_MakeValid(ST_GeomFromEWKB($14))::geography,
-              $15
+              ST_MakeValid(ST_GeomFromEWKB($6))::geography,
+              $7
             )
         )
       ) AS "geo_matched"
@@ -73,10 +73,3 @@ WHERE
 6: Bytes '\x0101000020E6100000000000000000F03F0000000000000040'
 7: Double 1000000
 8: Int 9
-9: Double -8.214332470601029
-10: Double -7.043695770921816
-11: Double 10.214332470601029
-12: Double 11.043695770921815
-13: Int 4326
-14: Bytes '\x0101000020E6100000000000000000F03F0000000000000040'
-15: Double 1000000

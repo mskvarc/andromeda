@@ -3,9 +3,9 @@
 
 use crate::{
     census_total::{census_counted_type, census_total},
-    entity::{GeoFilter, QFilter, build_entity_conditions},
+    entity_conditions::{GeoFilter, QFilter, build_entity_conditions},
     entity_page::GatedStep,
-    entity_relations::EntityRelations,
+    entity_relations::{EntityRelations, RowSource},
     keyed_count::{CountedRead, count_bound, keyed_count},
     keyed_page::page_bound as keyed_page_bound,
 };
@@ -110,13 +110,18 @@ pub(crate) struct TotalSource<'a> {
     pub(crate) rows: &'a EntityRowRefs,
     /// The branch schema, `None` for the live branch.
     pub(crate) schema: Option<&'a DynIden>,
+    /// The relation the page is driven by, which decides what of the
+    /// selectors the whole filter is left to test.
+    pub(crate) filtered: &'a RowSource,
 }
 
 /// The total `count` asks for, carried on the page's rows when
-/// `counted_on_page` says the page can, counted over `whole`, the query's
-/// whole filter, or from `candidates`, which the count reads in place of
-/// probing every Entity for what they answer, the selection walked instead
-/// when the page's short walk answered.
+/// `counted_on_page` says the page can, counted over the query's whole
+/// filter, or from `candidates`, which the count reads in place of probing
+/// every Entity for what they answer, the selection walked instead when the
+/// page's short walk answered. The whole filter is `whole` when the page
+/// compiled it, and is compiled here otherwise, only for a total that is
+/// counted.
 ///
 /// # Errors
 ///
@@ -126,13 +131,17 @@ pub(crate) fn entity_total(
     source: &TotalSource<'_>,
     count: CountPolicy,
     counted_on_page: CountPolicy,
-    whole: Condition,
+    whole: Option<Condition>,
     candidates: Option<TotalCandidates<'_>>,
 ) -> Result<EntityTotal, RenderError> {
     match count {
         CountPolicy::Omit => return Ok(EntityTotal::Omitted),
         CountPolicy::Emit => {}
     }
+    let whole = match whole {
+        Some(whole) => whole,
+        None => build_entity_conditions(source.query, source.names, source.rows, source.filtered, QFilter::Whole, GeoFilter::Matched)?,
+    };
     let relations = EntityRelations::for_count(source.query, &source.names.types, source.schema);
     let total = match candidates {
         None => TotalCount {

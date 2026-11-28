@@ -78,7 +78,7 @@ FROM
                 )
                 AND _ST_Within(
                   "geo_default"."location",
-                  ST_MakeValid(ST_GeomFromEWKB($3))
+                  ST_MakeValid(ST_GeomFromEWKB($2))
                 )
             )
             OR EXISTS (
@@ -88,7 +88,7 @@ FROM
                 "current_attributes" AS "geo_location_instance"
               WHERE
                 "geo_location_instance"."entity_key" = "walked"."entity_key"
-                AND "geo_location_instance"."attribute_name_key" = $4
+                AND "geo_location_instance"."attribute_name_key" = $3
                 AND "geo_location_instance"."dataset_key" <> ('')
                 AND (
                   "geo_location_instance"."expires_at" IS NULL
@@ -100,14 +100,14 @@ FROM
                     "geo_location_instance"."value_geometry_reach",
                     "geo_location_instance"."value_geometry_valid",
                     "geo_location_instance"."value_geometry"
-                  )::box2d && ST_MakeValid(ST_GeomFromEWKB($5))::box2d
+                  )::box2d && ST_MakeValid(ST_GeomFromEWKB($2))::box2d
                 )
                 AND _ST_Within(
                   COALESCE(
                     "geo_location_instance"."value_geometry_valid",
                     "geo_location_instance"."value_geometry"
                   ),
-                  ST_MakeValid(ST_GeomFromEWKB($6))
+                  ST_MakeValid(ST_GeomFromEWKB($2))
                 )
             ) OFFSET 0
         ) AS "kept" ON TRUE
@@ -130,11 +130,11 @@ FROM
           COALESCE(
             "geo_default"."location_reach",
             "geo_default"."location"
-          ) && ST_MakeValid(ST_GeomFromEWKB($7))
+          ) && ST_MakeValid(ST_GeomFromEWKB($2))
         )
         AND _ST_Within(
           "geo_default"."location",
-          ST_MakeValid(ST_GeomFromEWKB($8))
+          ST_MakeValid(ST_GeomFromEWKB($2))
         )
       UNION ALL
       (
@@ -143,7 +143,7 @@ FROM
         FROM
           "current_attributes" AS "geo_location_instance"
         WHERE
-          "geo_location_instance"."attribute_name_key" = $9
+          "geo_location_instance"."attribute_name_key" = $3
           AND "geo_location_instance"."dataset_key" <> ('')
           AND (
             "geo_location_instance"."expires_at" IS NULL
@@ -155,14 +155,14 @@ FROM
               "geo_location_instance"."value_geometry_reach",
               "geo_location_instance"."value_geometry_valid",
               "geo_location_instance"."value_geometry"
-            ) && ST_MakeValid(ST_GeomFromEWKB($10))
+            ) && ST_MakeValid(ST_GeomFromEWKB($2))
           )
           AND _ST_Within(
             COALESCE(
               "geo_location_instance"."value_geometry_valid",
               "geo_location_instance"."value_geometry"
             ),
-            ST_MakeValid(ST_GeomFromEWKB($11))
+            ST_MakeValid(ST_GeomFromEWKB($2))
           )
       )
       LIMIT
@@ -174,7 +174,7 @@ FROM
       FROM
         "entity_search"
       WHERE
-        "entity_search"."scope_paths" ~ ($12::lquery)
+        "entity_search"."scope_paths" ~ ($1::lquery)
       LIMIT
         10001
     )
@@ -192,7 +192,7 @@ FROM
               COUNT(*)
             FROM
               "short_walk"
-          ) >= $13
+          ) >= $4
         ORDER BY
           "sort_0" ASC
         LIMIT
@@ -219,7 +219,7 @@ FROM
             AND (
               "entity_search"."entity_type_name_keys" @> (ARRAY[3])
             )
-            AND ("entity_search"."scope_paths" ~ ($14::lquery))
+            AND ("entity_search"."scope_paths" ~ ($1::lquery))
             AND "entities"."entity_key" = ANY(
               ARRAY (
                 SELECT
@@ -233,13 +233,13 @@ FROM
                 COUNT(*)
               FROM
                 "short_walk"
-            ) < $15
+            ) < $4
             AND (
               SELECT
                 COUNT(*)
               FROM
                 "candidates"
-            ) <= $16
+            ) <= $5
           ORDER BY
             "sort_0" ASC
           LIMIT
@@ -283,11 +283,11 @@ FROM
                     COALESCE(
                       "geo_default"."location_reach",
                       "geo_default"."location"
-                    )::box2d && ST_MakeValid(ST_GeomFromEWKB($17))::box2d
+                    )::box2d && ST_MakeValid(ST_GeomFromEWKB($2))::box2d
                   )
                   AND _ST_Within(
                     "geo_default"."location",
-                    ST_MakeValid(ST_GeomFromEWKB($18))
+                    ST_MakeValid(ST_GeomFromEWKB($2))
                   )
               )
               OR EXISTS (
@@ -297,7 +297,7 @@ FROM
                   "current_attributes" AS "geo_location_instance"
                 WHERE
                   "geo_location_instance"."entity_key" = "entities"."entity_key"
-                  AND "geo_location_instance"."attribute_name_key" = $19
+                  AND "geo_location_instance"."attribute_name_key" = $3
                   AND "geo_location_instance"."dataset_key" <> ('')
                   AND (
                     "geo_location_instance"."expires_at" IS NULL
@@ -309,18 +309,18 @@ FROM
                       "geo_location_instance"."value_geometry_reach",
                       "geo_location_instance"."value_geometry_valid",
                       "geo_location_instance"."value_geometry"
-                    )::box2d && ST_MakeValid(ST_GeomFromEWKB($20))::box2d
+                    )::box2d && ST_MakeValid(ST_GeomFromEWKB($2))::box2d
                   )
                   AND _ST_Within(
                     COALESCE(
                       "geo_location_instance"."value_geometry_valid",
                       "geo_location_instance"."value_geometry"
                     ),
-                    ST_MakeValid(ST_GeomFromEWKB($21))
+                    ST_MakeValid(ST_GeomFromEWKB($2))
                   )
               )
             )
-            AND ("entity_search"."scope_paths" ~ ($22::lquery))
+            AND ("entity_search"."scope_paths" ~ ($1::lquery))
             AND "entities"."entity_key" = ANY(
               ARRAY (
                 SELECT
@@ -334,19 +334,19 @@ FROM
                 COUNT(*)
               FROM
                 "short_walk"
-            ) < $23
+            ) < $4
             AND (
               SELECT
                 COUNT(*)
               FROM
                 "candidates"
-            ) > $24
+            ) > $5
             AND (
               SELECT
                 COUNT(*)
               FROM
                 "candidates_2"
-            ) <= $25
+            ) <= $5
           ORDER BY
             "sort_0" ASC
           LIMIT
@@ -396,7 +396,7 @@ FROM
                 "entity_search"
               WHERE
                 "entity_search"."entity_key" = "walked"."entity_key"
-                AND ("entity_search"."scope_paths" ~ ($26::lquery)) OFFSET 0
+                AND ("entity_search"."scope_paths" ~ ($1::lquery)) OFFSET 0
             ) AS "filtered" ON TRUE
             INNER JOIN LATERAL (
               SELECT
@@ -417,11 +417,11 @@ FROM
                       COALESCE(
                         "geo_default"."location_reach",
                         "geo_default"."location"
-                      )::box2d && ST_MakeValid(ST_GeomFromEWKB($27))::box2d
+                      )::box2d && ST_MakeValid(ST_GeomFromEWKB($2))::box2d
                     )
                     AND _ST_Within(
                       "geo_default"."location",
-                      ST_MakeValid(ST_GeomFromEWKB($28))
+                      ST_MakeValid(ST_GeomFromEWKB($2))
                     )
                 )
                 OR EXISTS (
@@ -431,7 +431,7 @@ FROM
                     "current_attributes" AS "geo_location_instance"
                   WHERE
                     "geo_location_instance"."entity_key" = "walked"."entity_key"
-                    AND "geo_location_instance"."attribute_name_key" = $29
+                    AND "geo_location_instance"."attribute_name_key" = $3
                     AND "geo_location_instance"."dataset_key" <> ('')
                     AND (
                       "geo_location_instance"."expires_at" IS NULL
@@ -443,14 +443,14 @@ FROM
                         "geo_location_instance"."value_geometry_reach",
                         "geo_location_instance"."value_geometry_valid",
                         "geo_location_instance"."value_geometry"
-                      )::box2d && ST_MakeValid(ST_GeomFromEWKB($30))::box2d
+                      )::box2d && ST_MakeValid(ST_GeomFromEWKB($2))::box2d
                     )
                     AND _ST_Within(
                       COALESCE(
                         "geo_location_instance"."value_geometry_valid",
                         "geo_location_instance"."value_geometry"
                       ),
-                      ST_MakeValid(ST_GeomFromEWKB($31))
+                      ST_MakeValid(ST_GeomFromEWKB($2))
                     )
                 ) OFFSET 0
             ) AS "kept" ON TRUE
@@ -460,19 +460,19 @@ FROM
                 COUNT(*)
               FROM
                 "short_walk"
-            ) < $32
+            ) < $4
             AND (
               SELECT
                 COUNT(*)
               FROM
                 "candidates"
-            ) > $33
+            ) > $5
             AND (
               SELECT
                 COUNT(*)
               FROM
                 "candidates_2"
-            ) > $34
+            ) > $5
           ORDER BY
             "walked"."sort_0" ASC
           LIMIT
@@ -502,35 +502,6 @@ ORDER BY
   "page"."sort_0" ASC
 1: String 'Rare.Fifty'
 2: Bytes '\x0103000020E610000001000000050000000000000000000000000000000000444000000000000024400000000000004440000000000000244000000000000049400000000000000000000000000000494000000000000000000000000000004440'
-3: Bytes '\x0103000020E610000001000000050000000000000000000000000000000000444000000000000024400000000000004440000000000000244000000000000049400000000000000000000000000000494000000000000000000000000000004440'
-4: Int 9
-5: Bytes '\x0103000020E610000001000000050000000000000000000000000000000000444000000000000024400000000000004440000000000000244000000000000049400000000000000000000000000000494000000000000000000000000000004440'
-6: Bytes '\x0103000020E610000001000000050000000000000000000000000000000000444000000000000024400000000000004440000000000000244000000000000049400000000000000000000000000000494000000000000000000000000000004440'
-7: Bytes '\x0103000020E610000001000000050000000000000000000000000000000000444000000000000024400000000000004440000000000000244000000000000049400000000000000000000000000000494000000000000000000000000000004440'
-8: Bytes '\x0103000020E610000001000000050000000000000000000000000000000000444000000000000024400000000000004440000000000000244000000000000049400000000000000000000000000000494000000000000000000000000000004440'
-9: Int 9
-10: Bytes '\x0103000020E610000001000000050000000000000000000000000000000000444000000000000024400000000000004440000000000000244000000000000049400000000000000000000000000000494000000000000000000000000000004440'
-11: Bytes '\x0103000020E610000001000000050000000000000000000000000000000000444000000000000024400000000000004440000000000000244000000000000049400000000000000000000000000000494000000000000000000000000000004440'
-12: String 'Rare.Fifty'
-13: BigUnsigned 100
-14: String 'Rare.Fifty'
-15: BigUnsigned 100
-16: BigUnsigned 10000
-17: Bytes '\x0103000020E610000001000000050000000000000000000000000000000000444000000000000024400000000000004440000000000000244000000000000049400000000000000000000000000000494000000000000000000000000000004440'
-18: Bytes '\x0103000020E610000001000000050000000000000000000000000000000000444000000000000024400000000000004440000000000000244000000000000049400000000000000000000000000000494000000000000000000000000000004440'
-19: Int 9
-20: Bytes '\x0103000020E610000001000000050000000000000000000000000000000000444000000000000024400000000000004440000000000000244000000000000049400000000000000000000000000000494000000000000000000000000000004440'
-21: Bytes '\x0103000020E610000001000000050000000000000000000000000000000000444000000000000024400000000000004440000000000000244000000000000049400000000000000000000000000000494000000000000000000000000000004440'
-22: String 'Rare.Fifty'
-23: BigUnsigned 100
-24: BigUnsigned 10000
-25: BigUnsigned 10000
-26: String 'Rare.Fifty'
-27: Bytes '\x0103000020E610000001000000050000000000000000000000000000000000444000000000000024400000000000004440000000000000244000000000000049400000000000000000000000000000494000000000000000000000000000004440'
-28: Bytes '\x0103000020E610000001000000050000000000000000000000000000000000444000000000000024400000000000004440000000000000244000000000000049400000000000000000000000000000494000000000000000000000000000004440'
-29: Int 9
-30: Bytes '\x0103000020E610000001000000050000000000000000000000000000000000444000000000000024400000000000004440000000000000244000000000000049400000000000000000000000000000494000000000000000000000000000004440'
-31: Bytes '\x0103000020E610000001000000050000000000000000000000000000000000444000000000000024400000000000004440000000000000244000000000000049400000000000000000000000000000494000000000000000000000000000004440'
-32: BigUnsigned 100
-33: BigUnsigned 10000
-34: BigUnsigned 10000
+3: Int 9
+4: BigUnsigned 100
+5: BigUnsigned 10000

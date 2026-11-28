@@ -21,7 +21,7 @@ WHERE
         (
           (
             (("ca"."value_string") COLLATE "und-x-icu") > $2
-            OR (("ca"."value_long_text") COLLATE "und-x-icu") > $3
+            OR (("ca"."value_long_text") COLLATE "und-x-icu") > $2
           )
           AND nullif("ca"."value_kind" = (2), FALSE)
         )
@@ -39,12 +39,10 @@ WHERE
           WHERE
             (
               ("ls"."value" ->> ('@value')) COLLATE "und-x-icu"
-            ) > $4
+            ) > $2
         )
       )
       AND "ca"."entity_key" = "entities"."entity_key"
   )
 1: Int 5
 2: String 'urn:a'
-3: String 'urn:a'
-4: String 'urn:a'

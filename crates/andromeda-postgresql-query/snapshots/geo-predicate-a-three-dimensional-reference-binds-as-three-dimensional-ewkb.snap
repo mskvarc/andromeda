@@ -28,11 +28,10 @@ WHERE
           )
           AND _ST_Within(
             "geo_default"."location",
-            ST_MakeValid(ST_GeomFromEWKB($2))
+            ST_MakeValid(ST_GeomFromEWKB($1))
           )
       ) AS "geo_matched"
     ORDER BY
       "geo_matched"."entity_key" ASC
   )
 1: Bytes '\x01010000A0E6100000000000000000F03F00000000000000400000000000000840'
-2: Bytes '\x01010000A0E6100000000000000000F03F00000000000000400000000000000840'

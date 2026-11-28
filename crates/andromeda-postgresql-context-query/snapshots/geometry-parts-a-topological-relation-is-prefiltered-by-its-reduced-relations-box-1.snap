@@ -13,8 +13,7 @@ WHERE
     )
     AND _ST_Intersects(
       COALESCE("location_valid", "location"),
-      ST_MakeValid(ST_GeomFromEWKB($2))
+      ST_MakeValid(ST_GeomFromEWKB($1))
     )
   )
 1: Bytes '\x0101000020E6100000CDCCCCCCCCCC2A400000000000404A40'
-2: Bytes '\x0101000020E6100000CDCCCCCCCCCC2A400000000000404A40'

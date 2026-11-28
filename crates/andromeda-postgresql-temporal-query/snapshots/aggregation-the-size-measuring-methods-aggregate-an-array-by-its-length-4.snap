@@ -66,7 +66,7 @@ FROM
               AND "ps"."dataset_key" = "pe"."dataset_key"
           )
         )
-        AND "pe"."entity_id" = $2
+        AND "pe"."entity_id" = $1
     )
   ) AS "st"
   JOIN "attribute_names" AS "an" ON "an"."attribute_name_key" = "st"."attribute_name_key"
@@ -370,4 +370,3 @@ FROM
       (COUNT(*)) > (0)
   ) AS "page" ON TRUE
 1: String 'urn:ngsi-ld:Vehicle:1'
-2: String 'urn:ngsi-ld:Vehicle:1'

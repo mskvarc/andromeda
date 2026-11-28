@@ -203,7 +203,7 @@ WITH
   FROM
     "entities"
   WHERE
-    ((("entities"."id") COLLATE "default") ~ $2)
+    ((("entities"."id") COLLATE "default") ~ $1)
     AND "entities"."evolution_created_at" IS NOT NULL
   UNION ALL
   (
@@ -212,7 +212,7 @@ WITH
     FROM
       "temporal_append_intents"
     WHERE
-      "entity_id" ~ $3
+      "entity_id" ~ $1
   )
   LIMIT
     1001
@@ -231,7 +231,7 @@ FROM
           COUNT(*)
         FROM
           "short_walk"
-      ) >= $4
+      ) >= $2
     ORDER BY
       "entity_id" ASC
     LIMIT
@@ -372,13 +372,13 @@ UNION ALL
             COUNT(*)
           FROM
             "short_walk"
-        ) < $5
+        ) < $2
         AND (
           SELECT
             COUNT(*)
           FROM
             "candidates"
-        ) <= $6
+        ) <= $3
         AND EXISTS (
           SELECT
             1
@@ -570,19 +570,19 @@ UNION ALL
             )
         ) AS "e"
       WHERE
-        ((("e"."id") COLLATE "default") ~ $7)
+        ((("e"."id") COLLATE "default") ~ $1)
         AND (
           SELECT
             COUNT(*)
           FROM
             "short_walk"
-        ) < $8
+        ) < $2
         AND (
           SELECT
             COUNT(*)
           FROM
             "candidates"
-        ) > $9
+        ) > $3
         AND EXISTS (
           SELECT
             1
@@ -659,11 +659,5 @@ UNION ALL
     ) AS "walk"
 )
 1: String '.*:7$'
-2: String '.*:7$'
-3: String '.*:7$'
-4: BigUnsigned 20
-5: BigUnsigned 20
-6: BigUnsigned 1000
-7: String '.*:7$'
-8: BigUnsigned 20
-9: BigUnsigned 1000
+2: BigUnsigned 20
+3: BigUnsigned 1000

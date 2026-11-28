@@ -235,7 +235,7 @@ FROM
                     JOIN LATERAL (
                       SELECT
                         time_bucket(
-                          $3:: interval,
+                          $2:: interval,
                           "found"."instant",
                           (
                             SELECT
@@ -250,7 +250,7 @@ FROM
                     SELECT
                       "probes"."probe" + (1) AS "probe",
                       "found_period"."bucket_start" AS "period_start",
-                      "found_period"."bucket_start" + ($4:: interval) AS "period_end"
+                      "found_period"."bucket_start" + ($2:: interval) AS "period_end"
                     FROM
                       "probes"
                       JOIN LATERAL (
@@ -313,7 +313,7 @@ FROM
                                         AND "ah"."observed_at" IS NOT NULL
                                         AND (
                                           "ah"."observed_at" < "probes"."period_start"
-                                          AND "ah"."observed_at" >= "probes"."period_start" - ($5:: interval)
+                                          AND "ah"."observed_at" >= "probes"."period_start" - ($2:: interval)
                                         )
                                       ORDER BY
                                         "ah"."observed_at" DESC
@@ -381,7 +381,7 @@ FROM
                                         AND TRUE
                                         AND TRUE
                                         AND "ah"."observed_at" IS NOT NULL
-                                        AND "ah"."observed_at" < "probes"."period_start" - ($6:: interval)
+                                        AND "ah"."observed_at" < "probes"."period_start" - ($2:: interval)
                                       ORDER BY
                                         "ah"."observed_at" DESC
                                       LIMIT
@@ -398,7 +398,7 @@ FROM
                       JOIN LATERAL (
                         SELECT
                           time_bucket(
-                            $7:: interval,
+                            $2:: interval,
                             "found"."instant",
                             (
                               SELECT
@@ -535,7 +535,7 @@ FROM
             )
           ) AS "agg_sum",
           "bucket"."bucket_start" AS "bucket_start",
-          "bucket"."bucket_start" + ($8:: interval) AS "bucket_end",
+          "bucket"."bucket_start" + ($2:: interval) AS "bucket_end",
           ROW_NUMBER() OVER (
             ORDER BY
               "bucket"."bucket_start" ASC) AS "period_order"
@@ -614,7 +614,7 @@ FROM
           JOIN LATERAL (
             SELECT
               time_bucket(
-                $9:: interval,
+                $2:: interval,
                 "ah"."observed_at",
                 (
                   SELECT
@@ -636,10 +636,3 @@ ORDER BY
   "entity_rows"."period_order" ASC
 1: String 'urn:ngsi-ld:Vehicle:1'
 2: String 'PT1H'
-3: String 'PT1H'
-4: String 'PT1H'
-5: String 'PT1H'
-6: String 'PT1H'
-7: String 'PT1H'
-8: String 'PT1H'
-9: String 'PT1H'

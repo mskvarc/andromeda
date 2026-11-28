@@ -549,7 +549,7 @@ WITH
             AND (
               NOT EXISTS (
                 SELECT
-                  $7
+                  $5
                 FROM
                   (
                     SELECT
@@ -807,12 +807,12 @@ WITH
                   ) AS "sh_next"
                 WHERE
                   "sh_next"."observed_at" > "sh"."observed_at"
-                  AND "sh_next"."observed_at" <= $8
+                  AND "sh_next"."observed_at" <= $4
               )
             )
         )
       )
-      OR "e"."id" = ANY($9)
+      OR "e"."id" = ANY($7)
     )
     AND EXISTS (
       SELECT
@@ -978,7 +978,7 @@ WITH
           )
         ) AS "ah"
       WHERE
-        "ah"."observed_at" >= $10
+        "ah"."observed_at" >= $4
     )
   ORDER BY
     "e"."id" ASC
@@ -993,7 +993,7 @@ WITH
     JOIN "entities" ON "entities"."entity_key" = "scope_history"."entity_key"
   WHERE
     "scope_history"."value_kind" = (1)
-    AND ("scope_history"."scope_path" ~ ($11::lquery))
+    AND ("scope_history"."scope_path" ~ ($6::lquery))
   UNION ALL
   (
     SELECT
@@ -1001,7 +1001,7 @@ WITH
     FROM
       "entities"
     WHERE
-      "entities"."id" = ANY($12)
+      "entities"."id" = ANY($8)
       AND "entities"."evolution_created_at" IS NOT NULL
   )
   UNION ALL
@@ -1028,7 +1028,7 @@ FROM
           COUNT(*)
         FROM
           "short_walk"
-      ) >= $13
+      ) >= $9
     ORDER BY
       "entity_id" ASC
     LIMIT
@@ -1150,7 +1150,7 @@ UNION ALL
             "id" ASC OFFSET 0
         ) AS "e"
       WHERE
-        "e"."id" = $14
+        "e"."id" = $1
         AND (
           (
             EXISTS (
@@ -1317,19 +1317,19 @@ UNION ALL
                   )
                 ) AS "qh"
               WHERE
-                "qh"."attribute_name_key" = $15
+                "qh"."attribute_name_key" = $2
                 AND (
-                  "qh"."value_number" > $16
+                  "qh"."value_number" > $3
                   AND "qh"."value_number" <> ('NaN'::numeric)
                 )
                 AND "qh"."value_kind" <> (0)
                 AND "qh"."observed_at" IS NOT NULL
-                AND "qh"."observed_at" >= $17
+                AND "qh"."observed_at" >= $4
             )
             AND (FALSE)
             AND EXISTS (
               SELECT
-                $18
+                $5
               FROM
                 (
                   SELECT
@@ -1587,11 +1587,11 @@ UNION ALL
                 ) AS "sh"
               WHERE
                 "sh"."observed_at" IS NOT NULL
-                AND ("sh"."scope_path" ~ ($19::lquery))
+                AND ("sh"."scope_path" ~ ($6::lquery))
                 AND (
                   NOT EXISTS (
                     SELECT
-                      $20
+                      $5
                     FROM
                       (
                         SELECT
@@ -1849,25 +1849,25 @@ UNION ALL
                       ) AS "sh_next"
                     WHERE
                       "sh_next"."observed_at" > "sh"."observed_at"
-                      AND "sh_next"."observed_at" <= $21
+                      AND "sh_next"."observed_at" <= $4
                   )
                 )
             )
           )
-          OR "e"."id" = ANY($22)
+          OR "e"."id" = ANY($10)
         )
         AND (
           SELECT
             COUNT(*)
           FROM
             "short_walk"
-        ) < $23
+        ) < $9
         AND (
           SELECT
             COUNT(*)
           FROM
             "candidates"
-        ) <= $24
+        ) <= $11
         AND EXISTS (
           SELECT
             1
@@ -2032,7 +2032,7 @@ UNION ALL
               )
             ) AS "ah"
           WHERE
-            "ah"."observed_at" >= $25
+            "ah"."observed_at" >= $4
         )
       ORDER BY
         "e"."id" ASC
@@ -2142,7 +2142,7 @@ UNION ALL
             )
         ) AS "e"
       WHERE
-        "e"."id" = $26
+        "e"."id" = $1
         AND (
           (
             EXISTS (
@@ -2309,19 +2309,19 @@ UNION ALL
                   )
                 ) AS "qh"
               WHERE
-                "qh"."attribute_name_key" = $27
+                "qh"."attribute_name_key" = $2
                 AND (
-                  "qh"."value_number" > $28
+                  "qh"."value_number" > $3
                   AND "qh"."value_number" <> ('NaN'::numeric)
                 )
                 AND "qh"."value_kind" <> (0)
                 AND "qh"."observed_at" IS NOT NULL
-                AND "qh"."observed_at" >= $29
+                AND "qh"."observed_at" >= $4
             )
             AND (FALSE)
             AND EXISTS (
               SELECT
-                $30
+                $5
               FROM
                 (
                   SELECT
@@ -2579,11 +2579,11 @@ UNION ALL
                 ) AS "sh"
               WHERE
                 "sh"."observed_at" IS NOT NULL
-                AND ("sh"."scope_path" ~ ($31::lquery))
+                AND ("sh"."scope_path" ~ ($6::lquery))
                 AND (
                   NOT EXISTS (
                     SELECT
-                      $32
+                      $5
                     FROM
                       (
                         SELECT
@@ -2841,25 +2841,25 @@ UNION ALL
                       ) AS "sh_next"
                     WHERE
                       "sh_next"."observed_at" > "sh"."observed_at"
-                      AND "sh_next"."observed_at" <= $33
+                      AND "sh_next"."observed_at" <= $4
                   )
                 )
             )
           )
-          OR "e"."id" = ANY($34)
+          OR "e"."id" = ANY($12)
         )
         AND (
           SELECT
             COUNT(*)
           FROM
             "short_walk"
-        ) < $35
+        ) < $9
         AND (
           SELECT
             COUNT(*)
           FROM
             "candidates"
-        ) > $36
+        ) > $11
         AND EXISTS (
           SELECT
             1
@@ -3024,7 +3024,7 @@ UNION ALL
               )
             ) AS "ah"
           WHERE
-            "ah"."observed_at" >= $37
+            "ah"."observed_at" >= $4
         )
       ORDER BY
         "e"."id" ASC
@@ -3038,34 +3038,9 @@ UNION ALL
 4: ChronoDateTimeUtc '2019-01-01 00:00:00.000000 +00:00'
 5: Int 1
 6: String 'Madrid'
-7: Int 1
-8: ChronoDateTimeUtc '2019-01-01 00:00:00.000000 +00:00'
-9: Array ARRAY ['urn:ngsi-ld:Vehicle:1','urn:ngsi-ld:Vehicle:2']
-10: ChronoDateTimeUtc '2019-01-01 00:00:00.000000 +00:00'
-11: String 'Madrid'
+7: Array ARRAY ['urn:ngsi-ld:Vehicle:1','urn:ngsi-ld:Vehicle:2']
+8: Array ARRAY ['urn:ngsi-ld:Vehicle:1','urn:ngsi-ld:Vehicle:2']
+9: BigUnsigned 20
+10: Array ARRAY ['urn:ngsi-ld:Vehicle:1','urn:ngsi-ld:Vehicle:2']
+11: BigUnsigned 10000
 12: Array ARRAY ['urn:ngsi-ld:Vehicle:1','urn:ngsi-ld:Vehicle:2']
-13: BigUnsigned 20
-14: String 'urn:ngsi-ld:Vehicle:9'
-15: Int 7
-16: BigDecimal 100
-17: ChronoDateTimeUtc '2019-01-01 00:00:00.000000 +00:00'
-18: Int 1
-19: String 'Madrid'
-20: Int 1
-21: ChronoDateTimeUtc '2019-01-01 00:00:00.000000 +00:00'
-22: Array ARRAY ['urn:ngsi-ld:Vehicle:1','urn:ngsi-ld:Vehicle:2']
-23: BigUnsigned 20
-24: BigUnsigned 10000
-25: ChronoDateTimeUtc '2019-01-01 00:00:00.000000 +00:00'
-26: String 'urn:ngsi-ld:Vehicle:9'
-27: Int 7
-28: BigDecimal 100
-29: ChronoDateTimeUtc '2019-01-01 00:00:00.000000 +00:00'
-30: Int 1
-31: String 'Madrid'
-32: Int 1
-33: ChronoDateTimeUtc '2019-01-01 00:00:00.000000 +00:00'
-34: Array ARRAY ['urn:ngsi-ld:Vehicle:1','urn:ngsi-ld:Vehicle:2']
-35: BigUnsigned 20
-36: BigUnsigned 10000
-37: ChronoDateTimeUtc '2019-01-01 00:00:00.000000 +00:00'

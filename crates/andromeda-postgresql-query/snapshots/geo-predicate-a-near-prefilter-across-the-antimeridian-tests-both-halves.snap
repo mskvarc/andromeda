@@ -32,7 +32,7 @@ WHERE
             "geo_instance"."value_geometry_reach",
             "geo_instance"."value_geometry_valid",
             "geo_instance"."value_geometry"
-          ) && ST_MakeEnvelope($7, $8, $9, $10, $11)
+          ) && ST_MakeEnvelope($7, $3, $8, $5, $6)
         )
       )
       AND _ST_DWithin(
@@ -40,8 +40,8 @@ WHERE
           "geo_instance"."value_geometry_valid",
           "geo_instance"."value_geometry"
         )::geography,
-        ST_MakeValid(ST_GeomFromEWKB($12))::geography,
-        $13
+        ST_MakeValid(ST_GeomFromEWKB($9))::geography,
+        $10
       )
   )
 1: Int 42
@@ -51,9 +51,6 @@ WHERE
 5: Double -16.997285891568723
 6: Int 4326
 7: Double -180
-8: Double -17.002714108431277
-9: Double -179.99816188378725
-10: Double -16.997285891568723
-11: Int 4326
-12: Bytes '\x0101000020E61000008716D9CEF77F664000000000000031C0'
-13: Double 300
+8: Double -179.99816188378725
+9: Bytes '\x0101000020E61000008716D9CEF77F664000000000000031C0'
+10: Double 300

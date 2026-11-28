@@ -362,13 +362,13 @@ WHERE
               )
             ) AS "ls"
           WHERE
-            ("ls"."value" ->> ('@value')) ~ $7
+            ("ls"."value" ->> ('@value')) ~ $6
         )
       )
       AND "qh"."value_kind" <> (0)
       AND "qh"."observed_at" IS NOT NULL
-      AND "qh"."observed_at" >= $8
-      AND "qh"."observed_at" < $9
+      AND "qh"."observed_at" >= $3
+      AND "qh"."observed_at" < $4
   )
 1: Int 1
 2: BigDecimal 15
@@ -376,6 +376,3 @@ WHERE
 4: ChronoDateTimeUtc '2025-01-01 00:00:00.000000 +00:00'
 5: Int 2
 6: String '^ab'
-7: String '^ab'
-8: ChronoDateTimeUtc '2024-01-01 00:00:00.000000 +00:00'
-9: ChronoDateTimeUtc '2025-01-01 00:00:00.000000 +00:00'

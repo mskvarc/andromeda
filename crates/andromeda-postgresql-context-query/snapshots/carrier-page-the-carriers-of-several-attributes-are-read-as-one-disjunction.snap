@@ -148,8 +148,8 @@ FROM
                     OR "ca"."expires_at" > NOW()
                   )
                   AND (
-                    "ca"."attribute_name_key" = $5
-                    OR "ca"."attribute_name_key" = $6
+                    "ca"."attribute_name_key" = $2
+                    OR "ca"."attribute_name_key" = $3
                   )
                   AND "ca"."entity_key" = "entities"."entity_key"
               )
@@ -167,13 +167,13 @@ FROM
                 COUNT(*)
               FROM
                 "short_walk"
-            ) < $7
+            ) < $4
             AND (
               SELECT
                 COUNT(*)
               FROM
                 "candidates"
-            ) <= $8
+            ) <= $5
           ORDER BY
             "sort_0" ASC
           LIMIT
@@ -210,7 +210,7 @@ FROM
               WHERE
                 EXISTS (
                   SELECT
-                    $9
+                    $1
                   FROM
                     "entity_search" AS "probed"
                   WHERE
@@ -230,8 +230,8 @@ FROM
                           OR "ca"."expires_at" > NOW()
                         )
                         AND (
-                          "ca"."attribute_name_key" = $10
-                          OR "ca"."attribute_name_key" = $11
+                          "ca"."attribute_name_key" = $2
+                          OR "ca"."attribute_name_key" = $3
                         )
                         AND "ca"."entity_key" = "walked"."entity_key"
                     )
@@ -244,13 +244,13 @@ FROM
                 COUNT(*)
               FROM
                 "short_walk"
-            ) < $12
+            ) < $4
             AND (
               SELECT
                 COUNT(*)
               FROM
                 "candidates"
-            ) > $13
+            ) > $5
           ORDER BY
             "walked"."sort_0" ASC
           LIMIT
@@ -282,12 +282,4 @@ ORDER BY
 2: Int 28
 3: Int 12
 4: BigUnsigned 100
-5: Int 28
-6: Int 12
-7: BigUnsigned 100
-8: BigUnsigned 50000
-9: Int 1
-10: Int 28
-11: Int 12
-12: BigUnsigned 100
-13: BigUnsigned 50000
+5: BigUnsigned 50000

@@ -128,7 +128,7 @@ FROM
                       ) AS "ah"
                     WHERE
                       "ah"."observed_at" IS NOT NULL
-                      AND "ah"."observed_at" < $3
+                      AND "ah"."observed_at" < $2
                       AND TRUE
                     ORDER BY
                       "ah"."observed_at" DESC
@@ -217,7 +217,7 @@ FROM
               ) AS "ah"
             WHERE
               "ah"."observed_at" IS NOT NULL
-              AND "ah"."observed_at" < $4
+              AND "ah"."observed_at" < $2
               AND TRUE
               AND "ah"."observed_at" >= COALESCE("stream_edge"."edge", '-infinity'::timestamptz)
           ) AS "part" OFFSET 0
@@ -231,5 +231,3 @@ ORDER BY
   "entity_rows"."write_ordinal" ASC
 1: String 'urn:ngsi-ld:Vehicle:1'
 2: ChronoDateTimeUtc '2024-01-15 10:00:00.000000 +00:00'
-3: ChronoDateTimeUtc '2024-01-15 10:00:00.000000 +00:00'
-4: ChronoDateTimeUtc '2024-01-15 10:00:00.000000 +00:00'

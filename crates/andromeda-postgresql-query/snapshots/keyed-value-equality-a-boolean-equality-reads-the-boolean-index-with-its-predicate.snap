@@ -26,7 +26,7 @@ FROM
       FROM
         "current_attributes" AS "ca"
       WHERE
-        "ca"."attribute_name_key" = $2
+        "ca"."attribute_name_key" = $1
         AND (
           "ca"."expires_at" IS NULL
           OR "ca"."expires_at" > NOW()
@@ -41,10 +41,10 @@ FROM
               "ca"."value_object" @> jsonb_build_array(jsonb_build_object('@value', FALSE::boolean))
             )
             OR (
-              "ca"."value_object" @> jsonb_build_array($3::text)
+              "ca"."value_object" @> jsonb_build_array($2::text)
             )
             OR (
-              "ca"."value_object" @> jsonb_build_array(jsonb_build_object('@value', $4::text))
+              "ca"."value_object" @> jsonb_build_array(jsonb_build_object('@value', $2::text))
             )
           )
           AND EXISTS (
@@ -71,9 +71,6 @@ FROM
                       COALESCE("dm"."value" -> ('@value'), "dm"."value")
                     ) = ('boolean')
                   ) THEN (
-                    COALESCE("dm"."value" -> ('@value'), "dm"."value") #>> ('{}'))::boolean WHEN (jsonb_typeof(COALESCE("dm"."value" -> ('@value'), "dm"."value")) = ('string') AND COALESCE("dmt"."name", "dm"."value" ->> ('@type')) = ('http://www.w3.org/2001/XMLSchema#boolean') AND pg_input_is_valid(COALESCE("dm"."value" -> ('@value'), "dm"."value") #>> ('{}'), 'boolean')) THEN (COALESCE("dm"."value" -> ('@value'), "dm"."value") #>> ('{}'))::boolean END) = ($5::boolean))))) AS "matches"
+                    COALESCE("dm"."value" -> ('@value'), "dm"."value") #>> ('{}'))::boolean WHEN (jsonb_typeof(COALESCE("dm"."value" -> ('@value'), "dm"."value")) = ('string') AND COALESCE("dmt"."name", "dm"."value" ->> ('@type')) = ('http://www.w3.org/2001/XMLSchema#boolean') AND pg_input_is_valid(COALESCE("dm"."value" -> ('@value'), "dm"."value") #>> ('{}'), 'boolean')) THEN (COALESCE("dm"."value" -> ('@value'), "dm"."value") #>> ('{}'))::boolean END) = ($2::boolean))))) AS "matches"
 1: Int 10
-2: Int 10
-3: String 'false'
-4: String 'false'
-5: String 'false'
+2: String 'false'

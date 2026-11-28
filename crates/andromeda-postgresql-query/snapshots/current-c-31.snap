@@ -41,7 +41,7 @@ WHERE
             )
             OR (
               (
-                (("ca"."value_long_text") COLLATE "default") ~ $3
+                (("ca"."value_long_text") COLLATE "default") ~ $2
               )
               AND nullif("ca"."value_kind" = (2), FALSE)
             )
@@ -57,7 +57,7 @@ WHERE
                   )
                 ) AS "ls"
               WHERE
-                ("ls"."value" ->> ('@value')) ~ $4
+                ("ls"."value" ->> ('@value')) ~ $2
             ),
             FALSE
           )
@@ -67,5 +67,3 @@ WHERE
   )
 1: Int 7
 2: String 'rou'
-3: String 'rou'
-4: String 'rou'

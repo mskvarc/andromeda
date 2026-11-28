@@ -270,8 +270,8 @@ WHERE
           )
         )
         OR (
-          "qh"."attribute_name_key" = $3
-          AND "qh"."value_number" < $4
+          "qh"."attribute_name_key" = $1
+          AND "qh"."value_number" < $3
         )
       )
       AND "qh"."value_kind" <> (0)
@@ -352,5 +352,4 @@ LIMIT
   20 OFFSET 0
 1: Int 7
 2: BigDecimal 100
-3: Int 7
-4: BigDecimal 10
+3: BigDecimal 10

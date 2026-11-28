@@ -60,7 +60,7 @@ WHERE
               FROM
                 "attribute_names" AS "an"
               WHERE
-                "an"."name" = $6
+                "an"."name" = $5
             )
           )
         )
@@ -75,4 +75,3 @@ WHERE
 3: String 'urn:ngsi-ld:Vehicle:1'
 4: Array ARRAY ['urn:ngsi-ld:Vehicle:1']
 5: String 'https://example.com/speed'
-6: String 'https://example.com/speed'

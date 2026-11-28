@@ -66,7 +66,7 @@ FROM
               AND "ps"."dataset_key" = "pe"."dataset_key"
           )
         )
-        AND "pe"."entity_id" = $2
+        AND "pe"."entity_id" = $1
     )
   ) AS "st"
   JOIN "attribute_names" AS "an" ON "an"."attribute_name_key" = "st"."attribute_name_key"
@@ -433,7 +433,7 @@ FROM
               JOIN "temporal_attribute_streams" AS "rs" ON "rs"."stream_key" = "rh"."stream_key"
               JOIN "entities" AS "re" ON "re"."entity_key" = "rs"."entity_key"
             WHERE
-              "re"."id" = $3
+              "re"."id" = $1
               AND (
                 "rh"."verbatim_instance_id" IS NULL
                 OR (
@@ -551,7 +551,7 @@ FROM
                     )
                   )
                 )
-                AND "pe"."entity_id" = $4
+                AND "pe"."entity_id" = $1
             )
           ) AS "ahk0"
         WHERE
@@ -568,6 +568,3 @@ FROM
       "gk0"."group_key_0_instant"
   ) AS "page" ON TRUE
 1: String 'urn:ngsi-ld:Vehicle:1'
-2: String 'urn:ngsi-ld:Vehicle:1'
-3: String 'urn:ngsi-ld:Vehicle:1'
-4: String 'urn:ngsi-ld:Vehicle:1'

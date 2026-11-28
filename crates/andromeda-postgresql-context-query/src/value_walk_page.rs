@@ -32,7 +32,7 @@
 //! past [`VALUE_WALK_BOUND`] keeps the plain page.
 
 use crate::{
-    entity::{GeoFilter, QFilter},
+    entity_conditions::{GeoFilter, QFilter},
     entity_page::{PageTotal, ProjectedPage, projected_page},
     gated_page::PageSource,
     occupied_columns::{OccupiedColumns, held_alone, occupied_columns},

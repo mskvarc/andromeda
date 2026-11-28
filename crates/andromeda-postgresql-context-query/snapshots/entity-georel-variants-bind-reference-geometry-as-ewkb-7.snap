@@ -54,8 +54,8 @@ FROM
                 )
                 AND ST_Distance(
                   "geo_default"."location"::geography,
-                  ST_MakeValid(ST_GeomFromEWKB($8))::geography
-                ) >= $9
+                  ST_MakeValid(ST_GeomFromEWKB($6))::geography
+                ) >= $8
               )
           ) AS "geo_matched"
         ORDER BY
@@ -93,5 +93,4 @@ ORDER BY
 5: Int 4326
 6: Bytes '\x0101000020E6100000000000000000F03F0000000000000040'
 7: Double 1000
-8: Bytes '\x0101000020E6100000000000000000F03F0000000000000040'
-9: Double 10
+8: Double 10

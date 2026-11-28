@@ -86,6 +86,7 @@ fn restore_statement(prior: &str) -> SelectStatement {
 #[cfg(test)]
 mod tests {
     use crate::{
+        assert_statement_snapshot,
         lock_wait_bound::{begin_statement, restore_statement},
         statement::rendering::Rendered,
     };
@@ -95,12 +96,10 @@ mod tests {
 
     #[test]
     fn the_stretch_reads_the_timeout_in_force_before_setting_its_own() {
-        let (sql, values) = begin_statement(Duration::from_secs(5)).rendered();
-        assert_eq!(
-            sql,
-            r#"SELECT "prior"."timeout", set_config($1, $2, TRUE) FROM (SELECT current_setting($3) AS "timeout" OFFSET 0) AS "prior""#
+        assert_statement_snapshot!(
+            "lock-wait-bound-the-stretch-reads-the-timeout-in-force-before-setting-its-own",
+            begin_statement(Duration::from_secs(5))
         );
-        assert_eq!(values.0, vec![Value::from("lock_timeout"), Value::from("5000ms"), Value::from("lock_timeout")]);
     }
 
     #[test]

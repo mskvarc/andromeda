@@ -57,7 +57,7 @@ FROM
                 )
                 AND _ST_Intersects(
                   "geo_default"."location",
-                  ST_MakeValid(ST_GeomFromEWKB($2))
+                  ST_MakeValid(ST_GeomFromEWKB($1))
                 )
             ) OFFSET 0
         ) AS "kept" ON TRUE
@@ -80,11 +80,11 @@ FROM
           COALESCE(
             "geo_default"."location_reach",
             "geo_default"."location"
-          ) && ST_MakeValid(ST_GeomFromEWKB($3))
+          ) && ST_MakeValid(ST_GeomFromEWKB($1))
         )
         AND _ST_Intersects(
           "geo_default"."location",
-          ST_MakeValid(ST_GeomFromEWKB($4))
+          ST_MakeValid(ST_GeomFromEWKB($1))
         )
       LIMIT
         10001
@@ -103,7 +103,7 @@ FROM
               COUNT(*)
             FROM
               "short_walk"
-          ) >= $5
+          ) >= $2
         ORDER BY
           "sort_0" ASC
         LIMIT
@@ -140,13 +140,13 @@ FROM
                 COUNT(*)
               FROM
                 "short_walk"
-            ) < $6
+            ) < $2
             AND (
               SELECT
                 COUNT(*)
               FROM
                 "candidates"
-            ) <= $7
+            ) <= $3
           ORDER BY
             "sort_0" ASC
           LIMIT
@@ -196,11 +196,11 @@ FROM
                       COALESCE(
                         "geo_default"."location_reach",
                         "geo_default"."location"
-                      )::box2d && ST_MakeValid(ST_GeomFromEWKB($8))::box2d
+                      )::box2d && ST_MakeValid(ST_GeomFromEWKB($1))::box2d
                     )
                     AND _ST_Intersects(
                       "geo_default"."location",
-                      ST_MakeValid(ST_GeomFromEWKB($9))
+                      ST_MakeValid(ST_GeomFromEWKB($1))
                     )
                 ) OFFSET 0
             ) AS "kept" ON TRUE
@@ -210,13 +210,13 @@ FROM
                 COUNT(*)
               FROM
                 "short_walk"
-            ) < $10
+            ) < $2
             AND (
               SELECT
                 COUNT(*)
               FROM
                 "candidates"
-            ) > $11
+            ) > $3
           ORDER BY
             "walked"."sort_0" ASC
           LIMIT
@@ -245,13 +245,5 @@ FROM
 ORDER BY
   "page"."sort_0" ASC
 1: Bytes '\x0101000020E6100000000000000000F03F0000000000000040'
-2: Bytes '\x0101000020E6100000000000000000F03F0000000000000040'
-3: Bytes '\x0101000020E6100000000000000000F03F0000000000000040'
-4: Bytes '\x0101000020E6100000000000000000F03F0000000000000040'
-5: BigUnsigned 20
-6: BigUnsigned 20
-7: BigUnsigned 10000
-8: Bytes '\x0101000020E6100000000000000000F03F0000000000000040'
-9: Bytes '\x0101000020E6100000000000000000F03F0000000000000040'
-10: BigUnsigned 20
-11: BigUnsigned 10000
+2: BigUnsigned 20
+3: BigUnsigned 10000

@@ -72,7 +72,7 @@ FROM
                 COUNT(*)
               FROM
                 "candidates"
-            ) > $3
+            ) > $2
         )
       ) AS "k"
       JOIN LATERAL (
@@ -92,7 +92,7 @@ FROM
       ) AS "e" ON TRUE
   ) AS "e"
 WHERE
-  ((("e"."id") COLLATE "default") ~ $4)
+  ((("e"."id") COLLATE "default") ~ $1)
   AND EXISTS (
     SELECT
       1
@@ -135,11 +135,9 @@ WHERE
           JOIN "temporal_attribute_streams" AS "rs" ON "rs"."stream_key" = "rh"."stream_key"
       ) AS "ah"
     WHERE
-      "ah"."observed_at" < $5
+      "ah"."observed_at" < $3
       AND "ah"."entity_key" = "e"."entity_key"
   )
 1: String '.*:0123.*'
 2: BigUnsigned 10000
-3: BigUnsigned 10000
-4: String '.*:0123.*'
-5: ChronoDateTimeUtc '2030-01-01 00:00:00.000000 +00:00'
+3: ChronoDateTimeUtc '2030-01-01 00:00:00.000000 +00:00'

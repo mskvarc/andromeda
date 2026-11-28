@@ -452,7 +452,7 @@ WITH
     JOIN "entities" ON "entities"."entity_key" = "scope_history"."entity_key"
   WHERE
     "scope_history"."value_kind" = (1)
-    AND ("scope_history"."scope_path" ~ ($3::lquery))
+    AND ("scope_history"."scope_path" ~ ($2::lquery))
   UNION ALL
   (
     SELECT
@@ -477,7 +477,7 @@ FROM
           COUNT(*)
         FROM
           "short_walk"
-      ) >= $4
+      ) >= $3
     ORDER BY
       "entity_id" ASC
     LIMIT
@@ -601,7 +601,7 @@ UNION ALL
       WHERE
         EXISTS (
           SELECT
-            $5
+            $1
           FROM
             (
               SELECT
@@ -859,20 +859,20 @@ UNION ALL
             ) AS "sh"
           WHERE
             "sh"."observed_at" IS NOT NULL
-            AND ("sh"."scope_path" ~ ($6::lquery))
+            AND ("sh"."scope_path" ~ ($2::lquery))
         )
         AND (
           SELECT
             COUNT(*)
           FROM
             "short_walk"
-        ) < $7
+        ) < $3
         AND (
           SELECT
             COUNT(*)
           FROM
             "candidates"
-        ) <= $8
+        ) <= $4
         AND EXISTS (
           SELECT
             1
@@ -1052,7 +1052,7 @@ UNION ALL
       WHERE
         EXISTS (
           SELECT
-            $9
+            $1
           FROM
             (
               SELECT
@@ -1310,20 +1310,20 @@ UNION ALL
             ) AS "sh"
           WHERE
             "sh"."observed_at" IS NOT NULL
-            AND ("sh"."scope_path" ~ ($10::lquery))
+            AND ("sh"."scope_path" ~ ($2::lquery))
         )
         AND (
           SELECT
             COUNT(*)
           FROM
             "short_walk"
-        ) < $11
+        ) < $3
         AND (
           SELECT
             COUNT(*)
           FROM
             "candidates"
-        ) > $12
+        ) > $4
         AND EXISTS (
           SELECT
             1
@@ -1401,13 +1401,5 @@ UNION ALL
 )
 1: Int 1
 2: String 'Madrid.Gardens'
-3: String 'Madrid.Gardens'
-4: BigUnsigned 20
-5: Int 1
-6: String 'Madrid.Gardens'
-7: BigUnsigned 20
-8: BigUnsigned 10000
-9: Int 1
-10: String 'Madrid.Gardens'
-11: BigUnsigned 20
-12: BigUnsigned 10000
+3: BigUnsigned 20
+4: BigUnsigned 10000

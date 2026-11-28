@@ -523,7 +523,7 @@ FROM
                             (
                               SELECT
                                 $3:: interval AS "period",
-                                $4::timestamptz AS "origin"
+                                $1::timestamptz AS "origin"
                             ) AS "calendar_grid"
                         ) AS "calendar_grid"
                     ) AS "calendar_grid"
@@ -593,7 +593,7 @@ FROM
                                     "ah"."observed_at" IS NOT NULL
                                     AND (
                                       "ah"."observed_at" >= "probes"."period_end"
-                                      AND "ah"."observed_at" < "probes"."period_end" + ($5:: interval)
+                                      AND "ah"."observed_at" < "probes"."period_end" + ($3:: interval)
                                     )
                                   ORDER BY
                                     "ah"."observed_at" ASC
@@ -658,7 +658,7 @@ FROM
                                     ) AS "ah"
                                   WHERE
                                     "ah"."observed_at" IS NOT NULL
-                                    AND "ah"."observed_at" >= "probes"."period_end" + ($6:: interval)
+                                    AND "ah"."observed_at" >= "probes"."period_end" + ($3:: interval)
                                   ORDER BY
                                     "ah"."observed_at" ASC
                                   LIMIT
@@ -1087,8 +1087,8 @@ FROM
                             FROM
                               (
                                 SELECT
-                                  $7:: interval AS "period",
-                                  $8::timestamptz AS "origin"
+                                  $3:: interval AS "period",
+                                  $1::timestamptz AS "origin"
                               ) AS "calendar_grid"
                           ) AS "calendar_grid"
                       ) AS "calendar_grid"
@@ -1615,8 +1615,8 @@ FROM
                               FROM
                                 (
                                   SELECT
-                                    $9:: interval AS "period",
-                                    $10::timestamptz AS "origin"
+                                    $3:: interval AS "period",
+                                    $1::timestamptz AS "origin"
                                 ) AS "calendar_grid"
                             ) AS "calendar_grid"
                         ) AS "calendar_grid"
@@ -1835,10 +1835,3 @@ FROM
 1: ChronoDateTimeUtc '2026-01-01 00:00:00.000000 +00:00'
 2: String 'urn:ngsi-ld:Vehicle:1'
 3: String 'P1M'
-4: ChronoDateTimeUtc '2026-01-01 00:00:00.000000 +00:00'
-5: String 'P1M'
-6: String 'P1M'
-7: String 'P1M'
-8: ChronoDateTimeUtc '2026-01-01 00:00:00.000000 +00:00'
-9: String 'P1M'
-10: ChronoDateTimeUtc '2026-01-01 00:00:00.000000 +00:00'

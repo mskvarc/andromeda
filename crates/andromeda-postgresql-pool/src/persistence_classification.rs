@@ -133,6 +133,14 @@ mod tests {
     }
 
     #[test]
+    fn a_session_the_server_ended_for_idling_classifies_as_unavailable() {
+        assert_eq!(
+            classify(&FakeDatabaseError::new("terminating connection due to idle-session timeout", "57P05").into_sqlx()),
+            PersistenceFailure::Unavailable
+        );
+    }
+
+    #[test]
     fn a_pooler_login_failure_classifies_as_unavailable() {
         assert_eq!(
             classify(&FakeDatabaseError::new("server login has been failing, try again later (server_login_retry)", "08P01").into_sqlx()),

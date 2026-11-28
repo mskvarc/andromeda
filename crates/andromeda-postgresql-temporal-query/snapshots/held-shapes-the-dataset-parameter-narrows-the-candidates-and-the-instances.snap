@@ -55,9 +55,9 @@ WITH
     JOIN "temporal_attribute_streams" AS "rs" ON "rs"."attribute_name_key" = "held"."attribute_name_key"
     AND "rs"."shape_mask" = "held"."shape_mask"
   WHERE
-    "held"."attribute_name_key" = $2
-    AND get_bit("held"."shape_mask", 1) = $3
-    AND "rs"."dataset_key" = $4
+    "held"."attribute_name_key" = $1
+    AND get_bit("held"."shape_mask", 1) = $2
+    AND "rs"."dataset_key" = $3
 )
 SELECT
   0 AS "combination"
@@ -131,7 +131,7 @@ WHERE
               JOIN "temporal_attribute_streams" AS "rs" ON "rs"."stream_key" = "rh"."stream_key"
           ) AS "ah"
         WHERE
-          "ah"."observed_at" >= $5
+          "ah"."observed_at" >= $4
           AND "ah"."entity_key" = "e"."entity_key"
       )
       AND EXISTS (
@@ -179,10 +179,10 @@ WHERE
           ) AS "ah"
         WHERE
           "ah"."observed_at" IS NOT NULL
-          AND "ah"."observed_at" >= $6
-          AND "ah"."dataset_key" = $7
-          AND "ah"."attribute_name_key" = $8
-          AND "ah"."attribute_kind" = $9
+          AND "ah"."observed_at" >= $4
+          AND "ah"."dataset_key" = $3
+          AND "ah"."attribute_name_key" = $1
+          AND "ah"."attribute_kind" = $5
           AND "ah"."value_kind" <> (0)
           AND (
             CASE
@@ -209,16 +209,12 @@ WHERE
               WHEN ("ah"."value_kind" = (6)) THEN 7::smallint
               WHEN ("ah"."value_kind" = (7)) THEN 10::smallint
             END
-          ) = $10
+          ) = $6
       )
   )
 1: Int 7
-2: Int 7
-3: Int 1
-4: String 'urn:ngsi-ld:Dataset:one'
-5: ChronoDateTimeUtc '2024-01-01 00:00:00.000000 +00:00'
-6: ChronoDateTimeUtc '2024-01-01 00:00:00.000000 +00:00'
-7: String 'urn:ngsi-ld:Dataset:one'
-8: Int 7
-9: SmallInt 1
-10: SmallInt 2
+2: Int 1
+3: String 'urn:ngsi-ld:Dataset:one'
+4: ChronoDateTimeUtc '2024-01-01 00:00:00.000000 +00:00'
+5: SmallInt 1
+6: SmallInt 2

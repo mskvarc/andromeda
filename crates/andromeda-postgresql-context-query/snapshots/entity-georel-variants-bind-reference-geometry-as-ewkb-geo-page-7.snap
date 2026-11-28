@@ -63,8 +63,8 @@ FROM
                   )
                   AND ST_Distance(
                     "geo_default"."location"::geography,
-                    ST_MakeValid(ST_GeomFromEWKB($8))::geography
-                  ) >= $9
+                    ST_MakeValid(ST_GeomFromEWKB($6))::geography
+                  ) >= $8
                 )
             ) OFFSET 0
         ) AS "kept" ON TRUE
@@ -87,18 +87,18 @@ FROM
           COALESCE(
             "geo_default"."location_reach",
             "geo_default"."location"
-          ) && ST_MakeEnvelope($10, $11, $12, $13, $14)
+          ) && ST_MakeEnvelope($1, $2, $3, $4, $5)
         )
         AND (
           _ST_DWithin(
             "geo_default"."location"::geography,
-            ST_MakeValid(ST_GeomFromEWKB($15))::geography,
-            $16
+            ST_MakeValid(ST_GeomFromEWKB($6))::geography,
+            $7
           )
           AND ST_Distance(
             "geo_default"."location"::geography,
-            ST_MakeValid(ST_GeomFromEWKB($17))::geography
-          ) >= $18
+            ST_MakeValid(ST_GeomFromEWKB($6))::geography
+          ) >= $8
         )
       LIMIT
         10001
@@ -117,7 +117,7 @@ FROM
               COUNT(*)
             FROM
               "short_walk"
-          ) >= $19
+          ) >= $9
         ORDER BY
           "sort_0" ASC
         LIMIT
@@ -154,13 +154,13 @@ FROM
                 COUNT(*)
               FROM
                 "short_walk"
-            ) < $20
+            ) < $9
             AND (
               SELECT
                 COUNT(*)
               FROM
                 "candidates"
-            ) <= $21
+            ) <= $10
           ORDER BY
             "sort_0" ASC
           LIMIT
@@ -210,18 +210,18 @@ FROM
                       COALESCE(
                         "geo_default"."location_reach",
                         "geo_default"."location"
-                      )::box2d && ST_MakeEnvelope($22, $23, $24, $25, $26)::box2d
+                      )::box2d && ST_MakeEnvelope($1, $2, $3, $4, $5)::box2d
                     )
                     AND (
                       _ST_DWithin(
                         "geo_default"."location"::geography,
-                        ST_MakeValid(ST_GeomFromEWKB($27))::geography,
-                        $28
+                        ST_MakeValid(ST_GeomFromEWKB($6))::geography,
+                        $7
                       )
                       AND ST_Distance(
                         "geo_default"."location"::geography,
-                        ST_MakeValid(ST_GeomFromEWKB($29))::geography
-                      ) >= $30
+                        ST_MakeValid(ST_GeomFromEWKB($6))::geography
+                      ) >= $8
                     )
                 ) OFFSET 0
             ) AS "kept" ON TRUE
@@ -231,13 +231,13 @@ FROM
                 COUNT(*)
               FROM
                 "short_walk"
-            ) < $31
+            ) < $9
             AND (
               SELECT
                 COUNT(*)
               FROM
                 "candidates"
-            ) > $32
+            ) > $10
           ORDER BY
             "walked"."sort_0" ASC
           LIMIT
@@ -272,28 +272,6 @@ ORDER BY
 5: Int 4326
 6: Bytes '\x0101000020E6100000000000000000F03F0000000000000040'
 7: Double 1000
-8: Bytes '\x0101000020E6100000000000000000F03F0000000000000040'
-9: Double 10
-10: Double 0.9909497426989623
-11: Double 1.9909553052290783
-12: Double 1.0090502573010376
-13: Double 2.009044694770922
-14: Int 4326
-15: Bytes '\x0101000020E6100000000000000000F03F0000000000000040'
-16: Double 1000
-17: Bytes '\x0101000020E6100000000000000000F03F0000000000000040'
-18: Double 10
-19: BigUnsigned 20
-20: BigUnsigned 20
-21: BigUnsigned 10000
-22: Double 0.9909497426989623
-23: Double 1.9909553052290783
-24: Double 1.0090502573010376
-25: Double 2.009044694770922
-26: Int 4326
-27: Bytes '\x0101000020E6100000000000000000F03F0000000000000040'
-28: Double 1000
-29: Bytes '\x0101000020E6100000000000000000F03F0000000000000040'
-30: Double 10
-31: BigUnsigned 20
-32: BigUnsigned 10000
+8: Double 10
+9: BigUnsigned 20
+10: BigUnsigned 10000

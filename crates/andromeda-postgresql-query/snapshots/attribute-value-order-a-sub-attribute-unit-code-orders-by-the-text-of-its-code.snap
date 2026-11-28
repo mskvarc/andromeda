@@ -72,9 +72,9 @@ FROM
           FROM
             UNNEST("ca"."sub_attributes") AS "l0"
           WHERE
-            "l0"."parent" = $6
+            "l0"."parent" = $3
             AND (
-              "l0"."attribute_name_key" = $7
+              "l0"."attribute_name_key" = $4
               AND (
                 "l0"."expires_at" IS NULL
                 OR "l0"."expires_at" > NOW()
@@ -93,5 +93,3 @@ FROM
 3: BigInt 0
 4: Int 20
 5: Int 12
-6: BigInt 0
-7: Int 20

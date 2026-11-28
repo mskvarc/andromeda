@@ -12,6 +12,7 @@ pub mod carrier_page;
 mod census_total;
 pub mod csr;
 pub mod entity;
+mod entity_conditions;
 pub mod entity_head;
 pub mod entity_page;
 pub mod entity_relations;

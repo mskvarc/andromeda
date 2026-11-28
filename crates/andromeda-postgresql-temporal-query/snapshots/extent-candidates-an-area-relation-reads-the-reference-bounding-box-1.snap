@@ -84,12 +84,12 @@ WITH
               "qh"."value_geometry_valid",
               "qh"."value_geometry"
             ),
-            ST_MakeValid(ST_GeomFromEWKB($3))
+            ST_MakeValid(ST_GeomFromEWKB($2))
           )
         )
         AND "qh"."value_kind" <> (0)
         AND "qh"."observed_at" IS NOT NULL
-        AND "qh"."observed_at" < $4
+        AND "qh"."observed_at" < $3
     )
     AND EXISTS (
       SELECT
@@ -134,7 +134,7 @@ WITH
             JOIN "entities" AS "re" ON "re"."entity_key" = "rs"."entity_key"
         ) AS "ah"
       WHERE
-        "ah"."observed_at" < $5
+        "ah"."observed_at" < $3
         AND "ah"."entity_id" = "e"."id"
     )
   ORDER BY
@@ -148,9 +148,9 @@ WITH
   FROM
     "temporal_attribute_streams" AS "rs"
   WHERE
-    "rs"."attribute_name_key" = $6
+    "rs"."attribute_name_key" = $1
     AND (
-      "rs"."value_extent" && ST_MakeValid(ST_GeomFromEWKB($7))
+      "rs"."value_extent" && ST_MakeValid(ST_GeomFromEWKB($2))
     )
   LIMIT
     10001
@@ -169,7 +169,7 @@ FROM
           COUNT(*)
         FROM
           "short_walk"
-      ) >= $8
+      ) >= $4
     ORDER BY
       "entity_id" ASC
     LIMIT
@@ -247,39 +247,39 @@ UNION ALL
                 "rs"."entity_key" = "e"."entity_key"
             ) AS "qh"
           WHERE
-            "qh"."attribute_name_key" = $9
+            "qh"."attribute_name_key" = $1
             AND (
               (
                 COALESCE(
                   "qh"."value_geometry_reach",
                   "qh"."value_geometry_valid",
                   "qh"."value_geometry"
-                )::box2d && ST_MakeValid(ST_GeomFromEWKB($10))::box2d
+                )::box2d && ST_MakeValid(ST_GeomFromEWKB($2))::box2d
               )
               AND _ST_Within(
                 COALESCE(
                   "qh"."value_geometry_valid",
                   "qh"."value_geometry"
                 ),
-                ST_MakeValid(ST_GeomFromEWKB($11))
+                ST_MakeValid(ST_GeomFromEWKB($2))
               )
             )
             AND "qh"."value_kind" <> (0)
             AND "qh"."observed_at" IS NOT NULL
-            AND "qh"."observed_at" < $12
+            AND "qh"."observed_at" < $3
         )
         AND (
           SELECT
             COUNT(*)
           FROM
             "short_walk"
-        ) < $13
+        ) < $4
         AND (
           SELECT
             COUNT(*)
           FROM
             "candidates"
-        ) <= $14
+        ) <= $5
         AND EXISTS (
           SELECT
             1
@@ -323,7 +323,7 @@ UNION ALL
                 JOIN "entities" AS "re" ON "re"."entity_key" = "rs"."entity_key"
             ) AS "ah"
           WHERE
-            "ah"."observed_at" < $15
+            "ah"."observed_at" < $3
             AND "ah"."entity_id" = "e"."id"
         )
       ORDER BY
@@ -396,39 +396,39 @@ UNION ALL
                 "rs"."entity_key" = "e"."entity_key"
             ) AS "qh"
           WHERE
-            "qh"."attribute_name_key" = $16
+            "qh"."attribute_name_key" = $1
             AND (
               (
                 COALESCE(
                   "qh"."value_geometry_reach",
                   "qh"."value_geometry_valid",
                   "qh"."value_geometry"
-                )::box2d && ST_MakeValid(ST_GeomFromEWKB($17))::box2d
+                )::box2d && ST_MakeValid(ST_GeomFromEWKB($2))::box2d
               )
               AND _ST_Within(
                 COALESCE(
                   "qh"."value_geometry_valid",
                   "qh"."value_geometry"
                 ),
-                ST_MakeValid(ST_GeomFromEWKB($18))
+                ST_MakeValid(ST_GeomFromEWKB($2))
               )
             )
             AND "qh"."value_kind" <> (0)
             AND "qh"."observed_at" IS NOT NULL
-            AND "qh"."observed_at" < $19
+            AND "qh"."observed_at" < $3
         )
         AND (
           SELECT
             COUNT(*)
           FROM
             "short_walk"
-        ) < $20
+        ) < $4
         AND (
           SELECT
             COUNT(*)
           FROM
             "candidates"
-        ) > $21
+        ) > $5
         AND EXISTS (
           SELECT
             1
@@ -472,7 +472,7 @@ UNION ALL
                 JOIN "entities" AS "re" ON "re"."entity_key" = "rs"."entity_key"
             ) AS "ah"
           WHERE
-            "ah"."observed_at" < $22
+            "ah"."observed_at" < $3
             AND "ah"."entity_id" = "e"."id"
         )
       ORDER BY
@@ -483,23 +483,6 @@ UNION ALL
 )
 1: Int 2
 2: Bytes '\x0101000020E610000000000000000012400000000000404A40'
-3: Bytes '\x0101000020E610000000000000000012400000000000404A40'
-4: ChronoDateTimeUtc '2030-01-01 00:00:00.000000 +00:00'
-5: ChronoDateTimeUtc '2030-01-01 00:00:00.000000 +00:00'
-6: Int 2
-7: Bytes '\x0101000020E610000000000000000012400000000000404A40'
-8: BigUnsigned 20
-9: Int 2
-10: Bytes '\x0101000020E610000000000000000012400000000000404A40'
-11: Bytes '\x0101000020E610000000000000000012400000000000404A40'
-12: ChronoDateTimeUtc '2030-01-01 00:00:00.000000 +00:00'
-13: BigUnsigned 20
-14: BigUnsigned 10000
-15: ChronoDateTimeUtc '2030-01-01 00:00:00.000000 +00:00'
-16: Int 2
-17: Bytes '\x0101000020E610000000000000000012400000000000404A40'
-18: Bytes '\x0101000020E610000000000000000012400000000000404A40'
-19: ChronoDateTimeUtc '2030-01-01 00:00:00.000000 +00:00'
-20: BigUnsigned 20
-21: BigUnsigned 10000
-22: ChronoDateTimeUtc '2030-01-01 00:00:00.000000 +00:00'
+3: ChronoDateTimeUtc '2030-01-01 00:00:00.000000 +00:00'
+4: BigUnsigned 20
+5: BigUnsigned 10000

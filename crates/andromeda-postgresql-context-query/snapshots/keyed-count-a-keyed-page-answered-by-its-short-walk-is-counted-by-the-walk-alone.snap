@@ -29,7 +29,7 @@ WHERE
         )
         OR (
           (
-            (("ca"."value_long_text") COLLATE "default") ~ $3
+            (("ca"."value_long_text") COLLATE "default") ~ $2
           )
           AND nullif("ca"."value_kind" = (2), FALSE)
         )
@@ -45,12 +45,10 @@ WHERE
               )
             ) AS "ls"
           WHERE
-            ("ls"."value" ->> ('@value')) ~ $4
+            ("ls"."value" ->> ('@value')) ~ $2
         )
       )
       AND "ca"."entity_key" = "entities"."entity_key"
   )
 1: Int 12
 2: String 'text-71.*'
-3: String 'text-71.*'
-4: String 'text-71.*'

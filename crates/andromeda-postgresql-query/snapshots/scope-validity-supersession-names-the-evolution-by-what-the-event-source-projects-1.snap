@@ -8,7 +8,7 @@ FROM
 WHERE
   NOT EXISTS (
     SELECT
-      $2
+      $1
     FROM
       (
         SELECT
@@ -30,8 +30,7 @@ WHERE
       ) AS "sh_next"
     WHERE
       "sh_next"."observed_at" > "sh"."observed_at"
-      AND "sh_next"."observed_at" <= $3
+      AND "sh_next"."observed_at" <= $2
   )
 1: Int 1
-2: Int 1
-3: ChronoDateTimeUtc '2018-08-01 12:00:00.000000 +00:00'
+2: ChronoDateTimeUtc '2018-08-01 12:00:00.000000 +00:00'

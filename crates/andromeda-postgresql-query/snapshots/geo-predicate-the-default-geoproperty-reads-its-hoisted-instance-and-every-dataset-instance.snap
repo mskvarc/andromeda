@@ -28,7 +28,7 @@ WHERE
           )
           AND _ST_Within(
             "geo_default"."location",
-            ST_MakeValid(ST_GeomFromEWKB($2))
+            ST_MakeValid(ST_GeomFromEWKB($1))
           )
         UNION ALL
         (
@@ -37,7 +37,7 @@ WHERE
           FROM
             "current_attributes" AS "geo_location_instance"
           WHERE
-            "geo_location_instance"."attribute_name_key" = $3
+            "geo_location_instance"."attribute_name_key" = $2
             AND "geo_location_instance"."dataset_key" <> ('')
             AND (
               "geo_location_instance"."expires_at" IS NULL
@@ -49,14 +49,14 @@ WHERE
                 "geo_location_instance"."value_geometry_reach",
                 "geo_location_instance"."value_geometry_valid",
                 "geo_location_instance"."value_geometry"
-              ) && ST_MakeValid(ST_GeomFromEWKB($4))
+              ) && ST_MakeValid(ST_GeomFromEWKB($1))
             )
             AND _ST_Within(
               COALESCE(
                 "geo_location_instance"."value_geometry_valid",
                 "geo_location_instance"."value_geometry"
               ),
-              ST_MakeValid(ST_GeomFromEWKB($5))
+              ST_MakeValid(ST_GeomFromEWKB($1))
             )
         )
       ) AS "geo_matched"
@@ -64,7 +64,4 @@ WHERE
       "geo_matched"."entity_key" ASC
   )
 1: Bytes '\x0101000020E6100000000000000000F03F0000000000000040'
-2: Bytes '\x0101000020E6100000000000000000F03F0000000000000040'
-3: Int 3
-4: Bytes '\x0101000020E6100000000000000000F03F0000000000000040'
-5: Bytes '\x0101000020E6100000000000000000F03F0000000000000040'
+2: Int 3

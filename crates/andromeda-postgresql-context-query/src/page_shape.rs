@@ -4,7 +4,7 @@
 
 use crate::{
     carrier_page::{carrier_page, carriers},
-    entity::Filtering,
+    entity_conditions::{Filtering, GeoFilter, QFilter, entity_conditions},
     entity_page::{PageTotal, StepColumn, heads_over},
     entity_relations::{EntityRelations, StreamCount},
     entity_total::{TotalCandidates, TotalSource, selection_count},
@@ -56,12 +56,18 @@ pub(crate) struct CutPage<'q> {
     pub(crate) read_order: ReadOrder,
     /// How PostgreSQL may plan and run `select`.
     pub(crate) planning: StatementPlanning,
+    /// Whether the page's rows carry the total the query asks for.
+    pub(crate) counted_on_page: CountPolicy,
     /// How PostgreSQL may plan the statement the total runs.
     pub(crate) total_planning: StatementPlanning,
     /// The candidates the total reads its matches from, `None` when it
     /// counts the selection under the whole filter. A page with candidates
     /// names on its rows the gated step that answered it.
     pub(crate) total_candidates: Option<TotalCandidates<'q>>,
+    /// The query's whole filter, which the plain page reads and its total
+    /// counts under; `None` for a gated page and a value walk page alike,
+    /// whose total compiles the filter itself when it counts one.
+    pub(crate) whole: Option<Condition>,
 }
 
 impl<'q> PageShape<'q> {
@@ -106,90 +112,61 @@ impl<'q> PageShape<'q> {
             .unwrap_or(PageShape::Plain))
     }
 
-    /// Whether the page's rows carry the total `count` asks for, the page
-    /// reading `relations` under filters `filtering` says narrow them.
+    /// The page of `source` cut this way, whether its rows carry the total
+    /// `count` asks for, and what a total counted on its own reads.
     ///
-    /// A plain page and a gated page carry it as [`carried_on_rows`] says. A
-    /// value walk page cannot, since its branches each read part of the
-    /// selection. Nor does a plain page over the several streams of a type
-    /// walk that no filter narrows: it runs without parallel workers
-    /// ([`StatementPlanning::BoundedStreams`]), and its total counts every
-    /// member of the types, which a statement of its own counts with them.
-    /// Among the 757 134 members of two GTFS types the page of one takes 92
-    /// to 94 ms carrying its count, and 41 ms with the count on its own.
-    pub(crate) const fn counted_on_page(&self, count: CountPolicy, window: &PageWindow, relations: &EntityRelations, filtering: Filtering) -> CountPolicy {
-        match (self, relations.stream_count(), filtering) {
-            (PageShape::Plain, StreamCount::Several, Filtering::Unfiltered) | (PageShape::ValueWalk(_), _, _) => CountPolicy::Omit,
-            (PageShape::Plain, StreamCount::One, _)
-            | (PageShape::Plain, StreamCount::Several, Filtering::Filtered)
-            | (PageShape::Keyed(..) | PageShape::Geo(_) | PageShape::Carriers(_) | PageShape::IdPattern(_), _, _) => carried_on_rows(count, window),
-        }
-    }
-
-    /// The page of `source` cut this way, the plain page filtered by
-    /// `condition`, its rows carrying the total when `counted_on_page` says
-    /// so, and the candidates a total `count` asks for reads.
+    /// A plain page and a gated page carry the total as [`carried_on_rows`]
+    /// says. A value walk page cannot, since its branches each read part of
+    /// the selection. Nor does a plain page over the several streams of a
+    /// type walk that no filter narrows ([`plain_page`]).
+    ///
+    /// Only the plain page reads the query's whole filter, which it hands on
+    /// to the total. A gated page reads its filter a piece at a time, so a
+    /// total that is omitted compiles no whole filter for it.
     ///
     /// # Errors
     ///
     /// Fails as rendering the page's filter or ordering fails: a reference
     /// geometry with no EWKB spelling, or a query-language rule a renderer
     /// decides first.
-    pub(crate) fn cut(
-        self,
-        source: &PageSource<'_>,
-        condition: &Condition,
-        filtering: Filtering,
-        count: CountPolicy,
-        counted_on_page: CountPolicy,
-    ) -> Result<CutPage<'q>, RenderError> {
+    pub(crate) fn cut(self, source: &PageSource<'_>, count: CountPolicy) -> Result<CutPage<'q>, RenderError> {
         let planning = self.planning(source);
-        let (page, read_order, total_planning, total_candidates) = match self {
-            PageShape::Plain => {
-                let total = plain_total(source, condition, filtering, counted_on_page);
-                let carried = total.carried();
-                let (page, read_order) = streamed_page(source, source.relations.clone(), condition.clone(), source.window, 0, total)?;
-                return Ok(CutPage {
-                    select: heads_over(page, source.rows, carried, StepColumn::Unnamed),
-                    read_order,
-                    planning,
-                    total_planning: StatementPlanning::Cached,
-                    total_candidates: None,
-                });
-            }
+        let carried = carried_on_rows(count, source.window);
+        let (page, read_order, counted_on_page, total_planning, total_candidates) = match self {
+            PageShape::Plain => return plain_page(source, count, planning),
             PageShape::Keyed(reads) => {
                 let keyed_total = match count {
                     CountPolicy::Emit => Some(TotalCandidates::Terms(reads.terms.clone())),
                     CountPolicy::Omit => None,
                 };
-                let (page, read_order) = keyed_page(source, reads, gated_columns(count, counted_on_page))?;
-                (page, read_order, StatementPlanning::BoundValues, keyed_total)
+                let (page, read_order) = keyed_page(source, reads, gated_columns(count, carried))?;
+                (page, read_order, carried, StatementPlanning::BoundValues, keyed_total)
             }
             PageShape::Geo(matches) => {
                 // The total is the plain count of the whole filter whichever
                 // step answers, so the rows name none.
                 let columns = GatedColumns {
-                    total: counted_on_page,
+                    total: carried,
                     step: StepColumn::Unnamed,
                 };
                 let (page, read_order) = geo_page(source, matches, columns)?;
-                (page, read_order, StatementPlanning::Cached, None)
+                (page, read_order, carried, StatementPlanning::Cached, None)
             }
             PageShape::Carriers(carriers) => {
-                let (page, read_order) = carrier_page(source, carriers, counted_on_page)?;
-                (page, read_order, StatementPlanning::Cached, None)
+                let (page, read_order) = carrier_page(source, carriers, carried)?;
+                (page, read_order, carried, StatementPlanning::Cached, None)
             }
             PageShape::ValueWalk(order) => {
                 let (page, read_order) = value_walk_page(source, &order)?;
-                (page, read_order, StatementPlanning::Cached, None)
+                (page, read_order, CountPolicy::Omit, StatementPlanning::Cached, None)
             }
             PageShape::IdPattern(matches) => {
                 let matches_total = match count {
                     CountPolicy::Emit => Some(TotalCandidates::IdPattern(Box::new(matches.select.clone()))),
                     CountPolicy::Omit => None,
                 };
-                let (page, read_order) = id_pattern_page(source, matches, gated_columns(count, counted_on_page))?;
-                (page, read_order, StatementPlanning::BoundValues, matches_total)
+                let (page, read_order) = id_pattern_page(source, matches, gated_columns(count, carried))?;
+                (page, read_order, carried, StatementPlanning::BoundValues, matches_total)
             }
         };
         let step = match total_candidates {
@@ -200,8 +177,10 @@ impl<'q> PageShape<'q> {
             select: heads_over(page, source.rows, counted_on_page, step),
             read_order,
             planning,
+            counted_on_page,
             total_planning,
             total_candidates,
+            whole: None,
         })
     }
 
@@ -226,6 +205,52 @@ impl<'q> PageShape<'q> {
     }
 }
 
+/// The plain page of `source` under the query's whole filter, planned
+/// `planning`, its rows carrying the total `count` asks for as
+/// [`carried_on_rows`] says.
+///
+/// A page over the several streams of a type walk that no filter narrows
+/// carries none: it runs without parallel workers
+/// ([`StatementPlanning::BoundedStreams`]), and its total counts every member
+/// of the types, which a statement of its own counts with them. Among the
+/// 757 134 members of two GTFS types the page of one takes 92 to 94 ms
+/// carrying its count, and 41 ms with the count on its own.
+///
+/// # Errors
+///
+/// Fails as rendering the page's filter or ordering fails: a reference
+/// geometry with no EWKB spelling, or a query-language rule a renderer
+/// decides first.
+fn plain_page<'q>(source: &PageSource<'_>, count: CountPolicy, planning: StatementPlanning) -> Result<CutPage<'q>, RenderError> {
+    let conditions = entity_conditions(
+        source.query,
+        source.names,
+        source.rows,
+        &source.relations.source,
+        QFilter::Whole,
+        GeoFilter::Matched,
+    )?;
+    let filtering = conditions.filtering();
+    let condition = conditions.whole();
+    let counted_on_page = match (source.relations.stream_count(), filtering) {
+        (StreamCount::Several, Filtering::Unfiltered) => CountPolicy::Omit,
+        (StreamCount::One, Filtering::Unfiltered | Filtering::Filtered) | (StreamCount::Several, Filtering::Filtered) => carried_on_rows(count, source.window),
+    };
+    let total = plain_total(source, &condition, filtering, counted_on_page);
+    let carried = total.carried();
+    // clone: the total counts the matches under the filter the page reads
+    let (page, read_order) = streamed_page(source, source.relations.clone(), condition.clone(), source.window, 0, total)?;
+    Ok(CutPage {
+        select: heads_over(page, source.rows, carried, StepColumn::Unnamed),
+        read_order,
+        planning,
+        counted_on_page,
+        total_planning: StatementPlanning::Cached,
+        total_candidates: None,
+        whole: Some(condition),
+    })
+}
+
 /// What the rows of the plain page of `source`, filtered by `condition`,
 /// carry as its total when `counted_on_page` says they carry one.
 ///
@@ -248,6 +273,7 @@ fn plain_total(source: &PageSource<'_>, condition: &Condition, filtering: Filter
                 names: source.names,
                 rows: source.rows,
                 schema: source.schema,
+                filtered: &source.relations.source,
             };
             let relations = EntityRelations::for_count(source.query, &source.names.types, source.schema);
             PageTotal::Counted(Box::new(selection_count(&total_source, relations, condition.clone())))

@@ -1,0 +1,12 @@
+---
+source: crates/andromeda-postgresql-seaquery/src/lock_wait_bound.rs
+---
+SELECT
+  "prior"."timeout",
+  set_config($1, $2, TRUE)
+FROM
+  (
+    SELECT
+      current_setting($1) AS "timeout" OFFSET 0) AS "prior"
+1: String 'lock_timeout'
+2: String '5000ms'

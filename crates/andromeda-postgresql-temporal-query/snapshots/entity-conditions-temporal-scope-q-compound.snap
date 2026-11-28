@@ -375,7 +375,7 @@ WITH
         )
         AND EXISTS (
           SELECT
-            $4
+            $1
           FROM
             (
               SELECT
@@ -633,13 +633,13 @@ WITH
             ) AS "sh"
           WHERE
             "sh"."observed_at" IS NOT NULL
-            AND ("sh"."scope_path" ~ ($5::lquery))
-            AND "sh"."observed_at" < $6
+            AND ("sh"."scope_path" ~ ($4::lquery))
+            AND "sh"."observed_at" < $3
         )
       )
       OR EXISTS (
         SELECT
-          $7
+          $1
         FROM
           (
             SELECT
@@ -897,8 +897,8 @@ WITH
           ) AS "sh"
         WHERE
           "sh"."observed_at" IS NOT NULL
-          AND ("sh"."scope_path" ~ ($8::lquery))
-          AND "sh"."observed_at" < $9
+          AND ("sh"."scope_path" ~ ($5::lquery))
+          AND "sh"."observed_at" < $3
       )
     )
     AND EXISTS (
@@ -1065,7 +1065,7 @@ WITH
           )
         ) AS "ah"
       WHERE
-        "ah"."observed_at" < $10
+        "ah"."observed_at" < $3
     )
   ORDER BY
     "e"."id" ASC
@@ -1081,9 +1081,9 @@ WITH
   WHERE
     "scope_history"."value_kind" = (1)
     AND (
-      ("scope_history"."scope_path" ~ ($11::lquery))
-      OR ("scope_history"."scope_path" ~ ($12::lquery))
-      OR ("scope_history"."scope_path" ~ ($13::lquery))
+      ("scope_history"."scope_path" ~ ($2::lquery))
+      OR ("scope_history"."scope_path" ~ ($4::lquery))
+      OR ("scope_history"."scope_path" ~ ($5::lquery))
     )
   UNION ALL
   (
@@ -1109,7 +1109,7 @@ FROM
           COUNT(*)
         FROM
           "short_walk"
-      ) >= $14
+      ) >= $6
     ORDER BY
       "entity_id" ASC
     LIMIT
@@ -1235,7 +1235,7 @@ UNION ALL
           (
             EXISTS (
               SELECT
-                $15
+                $1
               FROM
                 (
                   SELECT
@@ -1493,12 +1493,12 @@ UNION ALL
                 ) AS "sh"
               WHERE
                 "sh"."observed_at" IS NOT NULL
-                AND ("sh"."scope_path" ~ ($16::lquery))
-                AND "sh"."observed_at" < $17
+                AND ("sh"."scope_path" ~ ($2::lquery))
+                AND "sh"."observed_at" < $3
             )
             AND EXISTS (
               SELECT
-                $18
+                $1
               FROM
                 (
                   SELECT
@@ -1756,13 +1756,13 @@ UNION ALL
                 ) AS "sh"
               WHERE
                 "sh"."observed_at" IS NOT NULL
-                AND ("sh"."scope_path" ~ ($19::lquery))
-                AND "sh"."observed_at" < $20
+                AND ("sh"."scope_path" ~ ($4::lquery))
+                AND "sh"."observed_at" < $3
             )
           )
           OR EXISTS (
             SELECT
-              $21
+              $1
             FROM
               (
                 SELECT
@@ -2020,8 +2020,8 @@ UNION ALL
               ) AS "sh"
             WHERE
               "sh"."observed_at" IS NOT NULL
-              AND ("sh"."scope_path" ~ ($22::lquery))
-              AND "sh"."observed_at" < $23
+              AND ("sh"."scope_path" ~ ($5::lquery))
+              AND "sh"."observed_at" < $3
           )
         )
         AND (
@@ -2029,13 +2029,13 @@ UNION ALL
             COUNT(*)
           FROM
             "short_walk"
-        ) < $24
+        ) < $6
         AND (
           SELECT
             COUNT(*)
           FROM
             "candidates"
-        ) <= $25
+        ) <= $7
         AND EXISTS (
           SELECT
             1
@@ -2200,7 +2200,7 @@ UNION ALL
               )
             ) AS "ah"
           WHERE
-            "ah"."observed_at" < $26
+            "ah"."observed_at" < $3
         )
       ORDER BY
         "e"."id" ASC
@@ -2314,7 +2314,7 @@ UNION ALL
           (
             EXISTS (
               SELECT
-                $27
+                $1
               FROM
                 (
                   SELECT
@@ -2572,12 +2572,12 @@ UNION ALL
                 ) AS "sh"
               WHERE
                 "sh"."observed_at" IS NOT NULL
-                AND ("sh"."scope_path" ~ ($28::lquery))
-                AND "sh"."observed_at" < $29
+                AND ("sh"."scope_path" ~ ($2::lquery))
+                AND "sh"."observed_at" < $3
             )
             AND EXISTS (
               SELECT
-                $30
+                $1
               FROM
                 (
                   SELECT
@@ -2835,13 +2835,13 @@ UNION ALL
                 ) AS "sh"
               WHERE
                 "sh"."observed_at" IS NOT NULL
-                AND ("sh"."scope_path" ~ ($31::lquery))
-                AND "sh"."observed_at" < $32
+                AND ("sh"."scope_path" ~ ($4::lquery))
+                AND "sh"."observed_at" < $3
             )
           )
           OR EXISTS (
             SELECT
-              $33
+              $1
             FROM
               (
                 SELECT
@@ -3099,8 +3099,8 @@ UNION ALL
               ) AS "sh"
             WHERE
               "sh"."observed_at" IS NOT NULL
-              AND ("sh"."scope_path" ~ ($34::lquery))
-              AND "sh"."observed_at" < $35
+              AND ("sh"."scope_path" ~ ($5::lquery))
+              AND "sh"."observed_at" < $3
           )
         )
         AND (
@@ -3108,13 +3108,13 @@ UNION ALL
             COUNT(*)
           FROM
             "short_walk"
-        ) < $36
+        ) < $6
         AND (
           SELECT
             COUNT(*)
           FROM
             "candidates"
-        ) > $37
+        ) > $7
         AND EXISTS (
           SELECT
             1
@@ -3279,7 +3279,7 @@ UNION ALL
               )
             ) AS "ah"
           WHERE
-            "ah"."observed_at" < $38
+            "ah"."observed_at" < $3
         )
       ORDER BY
         "e"."id" ASC
@@ -3290,38 +3290,7 @@ UNION ALL
 1: Int 1
 2: String 'A'
 3: ChronoDateTimeUtc '2024-06-01 00:00:00.000000 +00:00'
-4: Int 1
-5: String 'B'
-6: ChronoDateTimeUtc '2024-06-01 00:00:00.000000 +00:00'
-7: Int 1
-8: String 'C'
-9: ChronoDateTimeUtc '2024-06-01 00:00:00.000000 +00:00'
-10: ChronoDateTimeUtc '2024-06-01 00:00:00.000000 +00:00'
-11: String 'A'
-12: String 'B'
-13: String 'C'
-14: BigUnsigned 20
-15: Int 1
-16: String 'A'
-17: ChronoDateTimeUtc '2024-06-01 00:00:00.000000 +00:00'
-18: Int 1
-19: String 'B'
-20: ChronoDateTimeUtc '2024-06-01 00:00:00.000000 +00:00'
-21: Int 1
-22: String 'C'
-23: ChronoDateTimeUtc '2024-06-01 00:00:00.000000 +00:00'
-24: BigUnsigned 20
-25: BigUnsigned 10000
-26: ChronoDateTimeUtc '2024-06-01 00:00:00.000000 +00:00'
-27: Int 1
-28: String 'A'
-29: ChronoDateTimeUtc '2024-06-01 00:00:00.000000 +00:00'
-30: Int 1
-31: String 'B'
-32: ChronoDateTimeUtc '2024-06-01 00:00:00.000000 +00:00'
-33: Int 1
-34: String 'C'
-35: ChronoDateTimeUtc '2024-06-01 00:00:00.000000 +00:00'
-36: BigUnsigned 20
-37: BigUnsigned 10000
-38: ChronoDateTimeUtc '2024-06-01 00:00:00.000000 +00:00'
+4: String 'B'
+5: String 'C'
+6: BigUnsigned 20
+7: BigUnsigned 10000

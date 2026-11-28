@@ -18,6 +18,10 @@
 //! and no store, so both stores can share it without either depending on the
 //! other.
 
+/// The one acquire deadline a holder of a share waits within.
+mod acquire_deadline;
+/// Where a read share took a planned statement's connection from.
+mod connection_origin;
 /// Returning a connection to its pool after its request let go of it.
 pub mod connection_release;
 /// The base URL every tenant database connection is derived from.

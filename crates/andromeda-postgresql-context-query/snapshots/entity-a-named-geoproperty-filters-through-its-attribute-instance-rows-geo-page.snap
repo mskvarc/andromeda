@@ -63,7 +63,7 @@ FROM
                     "geo_instance"."value_geometry_valid",
                     "geo_instance"."value_geometry"
                   ),
-                  ST_MakeValid(ST_GeomFromEWKB($3))
+                  ST_MakeValid(ST_GeomFromEWKB($2))
                 )
             ) OFFSET 0
         ) AS "kept" ON TRUE
@@ -78,7 +78,7 @@ FROM
       FROM
         "current_attributes" AS "geo_instance"
       WHERE
-        "geo_instance"."attribute_name_key" = $4
+        "geo_instance"."attribute_name_key" = $1
         AND "geo_instance"."value_geometry" IS NOT NULL
         AND (
           "geo_instance"."expires_at" IS NULL
@@ -89,14 +89,14 @@ FROM
             "geo_instance"."value_geometry_reach",
             "geo_instance"."value_geometry_valid",
             "geo_instance"."value_geometry"
-          ) && ST_MakeValid(ST_GeomFromEWKB($5))
+          ) && ST_MakeValid(ST_GeomFromEWKB($2))
         )
         AND _ST_Within(
           COALESCE(
             "geo_instance"."value_geometry_valid",
             "geo_instance"."value_geometry"
           ),
-          ST_MakeValid(ST_GeomFromEWKB($6))
+          ST_MakeValid(ST_GeomFromEWKB($2))
         )
       LIMIT
         10001
@@ -115,7 +115,7 @@ FROM
               COUNT(*)
             FROM
               "short_walk"
-          ) >= $7
+          ) >= $3
         ORDER BY
           "sort_0" ASC
         LIMIT
@@ -152,13 +152,13 @@ FROM
                 COUNT(*)
               FROM
                 "short_walk"
-            ) < $8
+            ) < $3
             AND (
               SELECT
                 COUNT(*)
               FROM
                 "candidates"
-            ) <= $9
+            ) <= $4
           ORDER BY
             "sort_0" ASC
           LIMIT
@@ -200,7 +200,7 @@ FROM
                     "current_attributes" AS "geo_instance"
                   WHERE
                     "geo_instance"."entity_key" = "walked"."entity_key"
-                    AND "geo_instance"."attribute_name_key" = $10
+                    AND "geo_instance"."attribute_name_key" = $1
                     AND "geo_instance"."value_geometry" IS NOT NULL
                     AND (
                       "geo_instance"."expires_at" IS NULL
@@ -211,14 +211,14 @@ FROM
                         "geo_instance"."value_geometry_reach",
                         "geo_instance"."value_geometry_valid",
                         "geo_instance"."value_geometry"
-                      )::box2d && ST_MakeValid(ST_GeomFromEWKB($11))::box2d
+                      )::box2d && ST_MakeValid(ST_GeomFromEWKB($2))::box2d
                     )
                     AND _ST_Within(
                       COALESCE(
                         "geo_instance"."value_geometry_valid",
                         "geo_instance"."value_geometry"
                       ),
-                      ST_MakeValid(ST_GeomFromEWKB($12))
+                      ST_MakeValid(ST_GeomFromEWKB($2))
                     )
                 ) OFFSET 0
             ) AS "kept" ON TRUE
@@ -228,13 +228,13 @@ FROM
                 COUNT(*)
               FROM
                 "short_walk"
-            ) < $13
+            ) < $3
             AND (
               SELECT
                 COUNT(*)
               FROM
                 "candidates"
-            ) > $14
+            ) > $4
           ORDER BY
             "walked"."sort_0" ASC
           LIMIT
@@ -264,15 +264,5 @@ ORDER BY
   "page"."sort_0" ASC
 1: Int 42
 2: Bytes '\x0101000020E6100000000000000000F03F0000000000000040'
-3: Bytes '\x0101000020E6100000000000000000F03F0000000000000040'
-4: Int 42
-5: Bytes '\x0101000020E6100000000000000000F03F0000000000000040'
-6: Bytes '\x0101000020E6100000000000000000F03F0000000000000040'
-7: BigUnsigned 20
-8: BigUnsigned 20
-9: BigUnsigned 10000
-10: Int 42
-11: Bytes '\x0101000020E6100000000000000000F03F0000000000000040'
-12: Bytes '\x0101000020E6100000000000000000F03F0000000000000040'
-13: BigUnsigned 20
-14: BigUnsigned 10000
+3: BigUnsigned 20
+4: BigUnsigned 10000

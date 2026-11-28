@@ -42,7 +42,7 @@ WHERE
               FROM
                 "attribute_names" AS "an"
               WHERE
-                "an"."name" = $3
+                "an"."name" = $2
             )
           )
         )
@@ -58,4 +58,3 @@ WHERE
   )
 1: String 'urn:ngsi-ld:Fleet.*'
 2: String 'https://example.com/speed'
-3: String 'https://example.com/speed'

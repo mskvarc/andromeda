@@ -33,7 +33,7 @@ WHERE
     OR (
       NOT EXISTS (
         SELECT
-          $2
+          $1
         FROM
           "notification_deliveries" AS "earlier"
         WHERE
@@ -64,4 +64,3 @@ LIMIT
 FOR UPDATE
   SKIP LOCKED
 1: Int 1
-2: Int 1

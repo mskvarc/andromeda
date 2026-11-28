@@ -54,7 +54,7 @@ WITH
         AND (
           NOT EXISTS (
             SELECT
-              $3
+              $1
             FROM
               (
                 SELECT
@@ -76,7 +76,7 @@ WITH
               ) AS "sh_next"
             WHERE
               "sh_next"."modified_at" > "sh"."modified_at"
-              AND "sh_next"."modified_at" <= $4
+              AND "sh_next"."modified_at" <= $3
           )
         )
     )
@@ -123,7 +123,7 @@ WITH
             JOIN "entities" AS "re" ON "re"."entity_key" = "rs"."entity_key"
         ) AS "ah"
       WHERE
-        "ah"."modified_at" >= $5
+        "ah"."modified_at" >= $3
         AND "ah"."entity_id" = "e"."id"
     )
   ORDER BY
@@ -138,7 +138,7 @@ WITH
     "scope_history"
   WHERE
     "scope_history"."value_kind" = (1)
-    AND ("scope_history"."scope_path" ~ ($6::lquery))
+    AND ("scope_history"."scope_path" ~ ($2::lquery))
   LIMIT
     10001
 )
@@ -156,7 +156,7 @@ FROM
           COUNT(*)
         FROM
           "short_walk"
-      ) >= $7
+      ) >= $4
     ORDER BY
       "entity_id" ASC
     LIMIT
@@ -192,7 +192,7 @@ UNION ALL
       WHERE
         EXISTS (
           SELECT
-            $8
+            $1
           FROM
             (
               SELECT
@@ -214,11 +214,11 @@ UNION ALL
             ) AS "sh"
           WHERE
             "sh"."modified_at" IS NOT NULL
-            AND ("sh"."scope_path" ~ ($9::lquery))
+            AND ("sh"."scope_path" ~ ($2::lquery))
             AND (
               NOT EXISTS (
                 SELECT
-                  $10
+                  $1
                 FROM
                   (
                     SELECT
@@ -240,7 +240,7 @@ UNION ALL
                   ) AS "sh_next"
                 WHERE
                   "sh_next"."modified_at" > "sh"."modified_at"
-                  AND "sh_next"."modified_at" <= $11
+                  AND "sh_next"."modified_at" <= $3
               )
             )
         )
@@ -249,13 +249,13 @@ UNION ALL
             COUNT(*)
           FROM
             "short_walk"
-        ) < $12
+        ) < $4
         AND (
           SELECT
             COUNT(*)
           FROM
             "candidates"
-        ) <= $13
+        ) <= $5
         AND EXISTS (
           SELECT
             1
@@ -299,7 +299,7 @@ UNION ALL
                 JOIN "entities" AS "re" ON "re"."entity_key" = "rs"."entity_key"
             ) AS "ah"
           WHERE
-            "ah"."modified_at" >= $14
+            "ah"."modified_at" >= $3
             AND "ah"."entity_id" = "e"."id"
         )
       ORDER BY
@@ -330,7 +330,7 @@ UNION ALL
       WHERE
         EXISTS (
           SELECT
-            $15
+            $1
           FROM
             (
               SELECT
@@ -352,11 +352,11 @@ UNION ALL
             ) AS "sh"
           WHERE
             "sh"."modified_at" IS NOT NULL
-            AND ("sh"."scope_path" ~ ($16::lquery))
+            AND ("sh"."scope_path" ~ ($2::lquery))
             AND (
               NOT EXISTS (
                 SELECT
-                  $17
+                  $1
                 FROM
                   (
                     SELECT
@@ -378,7 +378,7 @@ UNION ALL
                   ) AS "sh_next"
                 WHERE
                   "sh_next"."modified_at" > "sh"."modified_at"
-                  AND "sh_next"."modified_at" <= $18
+                  AND "sh_next"."modified_at" <= $3
               )
             )
         )
@@ -387,13 +387,13 @@ UNION ALL
             COUNT(*)
           FROM
             "short_walk"
-        ) < $19
+        ) < $4
         AND (
           SELECT
             COUNT(*)
           FROM
             "candidates"
-        ) > $20
+        ) > $5
         AND EXISTS (
           SELECT
             1
@@ -437,7 +437,7 @@ UNION ALL
                 JOIN "entities" AS "re" ON "re"."entity_key" = "rs"."entity_key"
             ) AS "ah"
           WHERE
-            "ah"."modified_at" >= $21
+            "ah"."modified_at" >= $3
             AND "ah"."entity_id" = "e"."id"
         )
       ORDER BY
@@ -448,22 +448,6 @@ UNION ALL
 )
 1: Int 1
 2: String 'city.moved1'
-3: Int 1
-4: ChronoDateTimeUtc '2026-10-18 03:00:00.000000 +00:00'
-5: ChronoDateTimeUtc '2026-10-18 03:00:00.000000 +00:00'
-6: String 'city.moved1'
-7: BigUnsigned 20
-8: Int 1
-9: String 'city.moved1'
-10: Int 1
-11: ChronoDateTimeUtc '2026-10-18 03:00:00.000000 +00:00'
-12: BigUnsigned 20
-13: BigUnsigned 10000
-14: ChronoDateTimeUtc '2026-10-18 03:00:00.000000 +00:00'
-15: Int 1
-16: String 'city.moved1'
-17: Int 1
-18: ChronoDateTimeUtc '2026-10-18 03:00:00.000000 +00:00'
-19: BigUnsigned 20
-20: BigUnsigned 10000
-21: ChronoDateTimeUtc '2026-10-18 03:00:00.000000 +00:00'
+3: ChronoDateTimeUtc '2026-10-18 03:00:00.000000 +00:00'
+4: BigUnsigned 20
+5: BigUnsigned 10000

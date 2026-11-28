@@ -18,9 +18,10 @@
 
 pub mod advisory_lock;
 pub mod aggregate;
+mod binding_identity;
 pub mod bit_string;
 pub mod boolean_test;
-#[cfg(feature = "test-support")]
+#[cfg(any(test, feature = "test-support"))]
 pub mod bound_value_type;
 pub mod branch;
 pub mod calendar_period;
@@ -93,7 +94,7 @@ pub mod spherical_distance;
 pub mod statement;
 mod statement_arguments;
 pub mod statement_planning;
-#[cfg(feature = "test-support")]
+#[cfg(any(test, feature = "test-support"))]
 pub mod statement_snapshot;
 mod statement_text;
 pub mod statistics_object;
