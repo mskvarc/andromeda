@@ -61,14 +61,16 @@
 //! rows, and the catch-up takes in what changed, and all of them move only
 //! when something writes (a geo query takes in what changed itself and wakes
 //! the catch-up when it finds more). They run when the tenant has been used or
-//! a background pass has run since they last ran, and rest otherwise. A
-//! freshly loaded tenant has not changed since its last runtime let it go, so
-//! they wait for its first change too. The history sweeps run when their
-//! chunks are due or the tenant changed since they last ran, since a write
-//! leaves rows beside the chunks that age out with them.
+//! a background pass that may write its data has run since they last ran, and
+//! rest otherwise. A periodic sweep pass is not such a pass: it only selects
+//! the Subscriptions due, and their evaluations record only when each was
+//! notified. A freshly loaded tenant has not changed since its last runtime
+//! let it go, so they wait for its first change too. The history sweeps run
+//! when their chunks are due or the tenant was written since they last ran,
+//! since a write leaves rows beside the chunks that age out with them.
 
 use crate::tenant_factory::{
-    obligation_source::{Obligation, ObligationSource},
+    obligation_source::{Obligation, ObligationSource, PassReach},
     pacer_verdict::{Owed, PassAdmission, ReadObligations, Standing, Verdict},
 };
 use andromeda_task_runtime::{control::DrainCause, drain_task::DrainPassOutcome, failure::TaskFailure};
@@ -107,12 +109,17 @@ pub(crate) struct BackgroundPacer {
     /// When a request last reached for or let go of the runtime, as
     /// nanoseconds after `origin` plus one; zero before the first use.
     last_used: AtomicU64,
-    /// How many times the tenant may have changed since the pacer started: each
-    /// request reaching for or letting go of the runtime, and each background
-    /// pass that ran to completion. A verdict remembers the count it was read
-    /// under, so any change since, however close in time, voids it, and the
-    /// work only a write can create runs only after a change.
+    /// How many times the tenant's obligations may have changed since the
+    /// pacer started: each request reaching for or letting go of the runtime,
+    /// each background pass that ran to completion, and each piece of work a
+    /// pass handed off that ended. A verdict remembers the count it was read
+    /// under, so any change since, however close in time, voids it.
     changes: AtomicU64,
+    /// How many times the tenant's data may have been written since the pacer
+    /// started: each request reaching for or letting go of the runtime, and
+    /// each background pass that may write more than its own obligation's
+    /// bookkeeping. The work only a write can create runs only after one.
+    writes: AtomicU64,
     /// How many obligation reads have finished; the latest is the sequence
     /// number of the standing verdict.
     reads_finished: AtomicU64,
@@ -135,15 +142,23 @@ impl BackgroundPacer {
             origin: Instant::now(),
             last_used: AtomicU64::new(0),
             changes: AtomicU64::new(0),
+            writes: AtomicU64::new(0),
             reads_finished: AtomicU64::new(0),
             verdict: Mutex::new(Verdict::Unread),
             read_in_flight: Mutex::new(()),
         }
     }
 
-    /// Note that the tenant may have changed, voiding the current verdict.
-    fn record_change(&self) {
+    /// Note that the tenant may have changed as far as `reach`, voiding the
+    /// current verdict.
+    fn record_change(&self, reach: PassReach) {
         self.changes.fetch_add(1, Ordering::SeqCst);
+        match reach {
+            PassReach::Obligations => {}
+            PassReach::Data => {
+                self.writes.fetch_add(1, Ordering::SeqCst);
+            }
+        }
     }
 
     /// Whether a request reached for or let go of the runtime within the last
@@ -159,20 +174,20 @@ impl BackgroundPacer {
     /// runs under it through [`BackgroundPacer::run_when_written`] first runs
     /// after the tenant's next change.
     pub(crate) fn written_observation(&self) -> AtomicU64 {
-        AtomicU64::new(self.changes.load(Ordering::SeqCst) + 1)
+        AtomicU64::new(self.writes.load(Ordering::SeqCst) + 1)
     }
 
     /// Whether the tenant may have changed since the work owning `observed`
     /// last ran, recording that it runs now.
     fn written_since(&self, observed: &AtomicU64) -> bool {
         // One more than the count, so an observation is never zero.
-        let changes = self.changes.load(Ordering::SeqCst) + 1;
-        observed.swap(changes, Ordering::AcqRel) != changes
+        let writes = self.writes.load(Ordering::SeqCst) + 1;
+        observed.swap(writes, Ordering::AcqRel) != writes
     }
 
     /// Record that the work owning `observed` runs now, whatever changed.
     fn observe(&self, observed: &AtomicU64) {
-        observed.store(self.changes.load(Ordering::SeqCst) + 1, Ordering::Release);
+        observed.store(self.writes.load(Ordering::SeqCst) + 1, Ordering::Release);
     }
 
     /// Run one pass of work only a write can create (a sample of the tenant's
@@ -217,13 +232,24 @@ impl BackgroundPacer {
         }
     }
 
-    /// Run `pass` and record the change it may have made once it has finished,
-    /// so a verdict read while it ran, which cannot have seen what it wrote,
-    /// does not outlive it.
-    async fn run_changing<T>(&self, pass: impl Future<Output = T>) -> T {
+    /// Run `pass`, serving `obligation`, and record the change it may have made
+    /// once it has finished, so a verdict read while it ran, which cannot have
+    /// seen what it wrote, does not outlive it.
+    async fn run_changing<T>(&self, obligation: Obligation, pass: impl Future<Output = T>) -> T {
         let outcome = pass.await;
-        self.record_change();
+        self.record_change(obligation.reach());
         outcome
+    }
+
+    /// Note that work a pass serving `obligation` handed off, and which serves
+    /// that obligation after the pass returned, has ended.
+    ///
+    /// A periodic sweep hands each due Subscription's evaluation off, and the
+    /// evaluation records the grid point it answered; a verdict read between
+    /// the sweep's return and that record still holds the grid point due, and
+    /// must not outlive the record.
+    pub(crate) fn record_handed_off(&self, obligation: Obligation) {
+        self.record_change(obligation.reach());
     }
 
     /// Whether a tick of a pass serving `obligation` does its work.
@@ -310,7 +336,7 @@ impl BackgroundPacer {
         if !self.written_since(observed) && matches!(self.admit(obligation).await, PassAdmission::Rest { .. }) {
             return Ok(());
         }
-        let outcome = self.run_changing(sweep).await;
+        let outcome = self.run_changing(obligation, sweep).await;
         self.observe(observed);
         outcome
     }
@@ -322,7 +348,7 @@ impl BackgroundPacer {
     /// the database; the sweep's own schedule brings the next tick.
     pub(crate) async fn run<E>(&self, obligation: Obligation, sweep: impl Future<Output = Result<(), TaskFailure<E>>>) -> Result<(), TaskFailure<E>> {
         match self.admit(obligation).await {
-            PassAdmission::Sweep => self.run_changing(sweep).await,
+            PassAdmission::Sweep => self.run_changing(obligation, sweep).await,
             PassAdmission::Rest { .. } => Ok(()),
         }
     }
@@ -342,9 +368,9 @@ impl BackgroundPacer {
         pass: impl Future<Output = Result<DrainPassOutcome, TaskFailure<E>>>,
     ) -> Result<DrainPassOutcome, TaskFailure<E>> {
         match cause {
-            DrainCause::Wake | DrainCause::Continuation | DrainCause::Due => self.run_changing(pass).await,
+            DrainCause::Wake | DrainCause::Continuation | DrainCause::Due => self.run_changing(obligation, pass).await,
             DrainCause::Fallback => match self.admit(obligation).await {
-                PassAdmission::Sweep => self.run_changing(pass).await,
+                PassAdmission::Sweep => self.run_changing(obligation, pass).await,
                 PassAdmission::Rest { until } => Ok(DrainPassOutcome::RestUntil(SystemTime::now() + until.saturating_duration_since(Instant::now()))),
             },
         }
@@ -359,7 +385,7 @@ impl RuntimeActivity for BackgroundPacer {
         let since_origin = Instant::now().saturating_duration_since(self.origin);
         let stamp = u64::try_from(since_origin.as_nanos()).unwrap_or(u64::MAX - 1).saturating_add(1);
         self.last_used.fetch_max(stamp, Ordering::AcqRel);
-        self.record_change();
+        self.record_change(PassReach::Data);
     }
 }
 
@@ -669,13 +695,45 @@ mod tests {
         pacer.run_when_written(&observed, sample()).await.expect("sample");
         pretty_assertions::assert_eq!(samples.load(Ordering::Relaxed), 1, "a use may have written, once");
         pacer
-            .run(SCRIPTED, async { Ok::<(), TaskFailure<Infallible>>(()) })
+            .run_drain_pass(Obligation::NotificationDelivery, DrainCause::Wake, async {
+                Ok::<_, TaskFailure<Infallible>>(DrainPassOutcome::Idle)
+            })
             .await
-            .expect("an admitted sweep");
+            .expect("a woken delivery pass");
         pacer.run_when_written(&observed, sample()).await.expect("sample");
         pretty_assertions::assert_eq!(samples.load(Ordering::Relaxed), 2, "a background pass may have written");
         pacer.run_when_written(&observed, sample()).await.expect("sample");
         pretty_assertions::assert_eq!(samples.load(Ordering::Relaxed), 2);
+    }
+
+    /// A periodic sweep pass only selects the Subscriptions due, and their
+    /// evaluations only record when each was notified: the work a write
+    /// creates does not run after them, yet the verdict they may have changed
+    /// is read again.
+    #[tokio::test(start_paused = true)]
+    async fn a_periodic_sweep_and_its_evaluations_void_the_verdict_and_write_nothing() {
+        let obligations = ScriptedObligations::answering(Some(Duration::ZERO));
+        let pacer = pacer_over(&obligations);
+        let observed = pacer.written_observation();
+        let samples = AtomicUsize::new(0);
+        let sample = || async {
+            samples.fetch_add(1, Ordering::Relaxed);
+            Ok::<(), TaskFailure<Infallible>>(())
+        };
+        pretty_assertions::assert_eq!(pacer.owed_now().await, Owed::DueNow);
+        pacer
+            .run_drain_pass(Obligation::PeriodicNotification, DrainCause::Wake, async {
+                Ok::<_, TaskFailure<Infallible>>(DrainPassOutcome::Idle)
+            })
+            .await
+            .expect("a woken periodic pass");
+        pretty_assertions::assert_eq!(pacer.owed_now().await, Owed::DueNow, "the evaluation has not recorded its grid point");
+        obligations.answer(Some(CADENCE));
+        pacer.record_handed_off(Obligation::PeriodicNotification);
+        pretty_assertions::assert_eq!(pacer.owed_now().await, Owed::NothingDue, "the evaluation's record is read");
+        pretty_assertions::assert_eq!(obligations.reads(), 3);
+        pacer.run_when_written(&observed, sample()).await.expect("sample");
+        pretty_assertions::assert_eq!(samples.load(Ordering::Relaxed), 0, "nothing was written");
     }
 
     /// A drain serving no obligation runs a fallback pass only once something

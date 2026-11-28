@@ -14,6 +14,7 @@ use crate::{
         TenantFactoryConfig,
         assembly_invariant::AssemblyInvariant,
         error::TenantAssemblyError,
+        obligation_source::Obligation,
         periodic_due::PeriodicSweep,
         storage::TenantStorage,
         tasks::{
@@ -224,10 +225,12 @@ pub(super) fn register_interval_notification(
         subscription_changes,
     )?;
     let PeriodicSweepDrive { pacing, evaluations } = drive;
+    let pacer = Arc::clone(&pacing.pacer);
     register_notification_schedule(supervisor, "notification-interval", PeriodicSweep::Entity, receiver, pacing, move |cutoff| {
         let operation = Arc::clone(&operation);
         let evaluations = evaluations.clone();
         let rerun = rerun.clone();
+        let pacer = Arc::clone(&pacer);
         async move {
             periodic_pass(
                 &operation,
@@ -235,6 +238,7 @@ pub(super) fn register_interval_notification(
                 &move || {
                     let _ = rerun.wake();
                 },
+                &move || pacer.record_handed_off(Obligation::PeriodicNotification),
                 cutoff,
             )
             .await
