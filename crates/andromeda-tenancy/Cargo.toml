@@ -25,6 +25,7 @@ andromeda-telemetry.workspace = true
 async-trait = "0.1.92"
 chrono = { version = "0.4.45", features = ["clock"] }
 dashmap = { version = "6.2.1", features = ["inline"] }
+futures = "0.3.34"
 strum = { version = "0.28.0", features = ["derive"] }
 thiserror = "2.0.21"
 tokio = { version = "1.54.1", features = ["macros", "rt", "sync", "time"] }

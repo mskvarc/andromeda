@@ -55,6 +55,7 @@ use tokio::{
 use tokio_util::sync::CancellationToken;
 
 mod backlog_eviction;
+mod concurrent_wakes;
 mod flight;
 mod overdue_wakes;
 mod periodic_eviction;
@@ -1690,12 +1691,14 @@ async fn a_woken_build_that_lost_to_a_request_holds_no_cache_shard_while_its_run
         let manager = Arc::clone(&manager);
         let tenant = tenant.clone();
         tokio::spawn(async move {
+            let place = manager.take_free_place().await.expect("three of the four places are free");
             manager
                 .build_woken(
                     &tenant,
                     TenantDatabaseName::from("andromeda_tenant_raced".to_owned()),
                     TenantExistence::Established,
                     &named("raced"),
+                    place,
                 )
                 .await
         })

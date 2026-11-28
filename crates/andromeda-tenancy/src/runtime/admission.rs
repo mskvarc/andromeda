@@ -328,6 +328,11 @@ impl<D: TenantDatabase, F: TenantStateFactory> TenantRuntimeManager<D, F> {
     /// Release least-recently-used runtimes until a new one fits inside
     /// `runtime_max_cached`, before it is built.
     ///
+    /// A place a woken build in flight holds counts as taken, so a cold build
+    /// beside concurrent wakes unloads for itself rather than fill a place a
+    /// wake is about to cache its runtime into. It never waits for the turn
+    /// wakes take places in.
+    ///
     /// Each release takes a teardown slot first, so when every slot is busy
     /// with a slow teardown the cold build waits for one, up to `deadline`
     /// and then is refused as saturated, rather than adding a runtime while the
@@ -336,7 +341,7 @@ impl<D: TenantDatabase, F: TenantStateFactory> TenantRuntimeManager<D, F> {
     /// proceeds and the cache overshoots by at most the requests in flight, as
     /// `runtime_max_cached` documents.
     async fn make_room(&self, tenant: &TenantRef, deadline: Instant) -> Result<(), TenancyError> {
-        while self.runtimes.len() >= self.config.residency.max_resident.get() {
+        while self.places_taken() >= self.config.residency.max_resident.get() {
             let Some((victim, chosen_at)) = self.lru_unleased_named(tenant) else {
                 return Ok(());
             };

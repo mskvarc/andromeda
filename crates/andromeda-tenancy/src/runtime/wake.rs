@@ -1,11 +1,16 @@
 //! Waking a dormant tenant to run the background work its probe finds due, and
 //! recording when each tenant is next to be woken.
+//!
+//! Several wakes run at once. Each takes a place in the cache before it builds
+//! its runtime and holds it until the runtime is cached, the tenant is found
+//! cached by a request or the build fails, so wakes building side by side never
+//! cache more runtimes than they found places for.
 
 use crate::{
     database::TenantDatabase,
     pending_work::{PendingWork, PendingWorkError},
     registered_tenant::RegisteredTenant,
-    runtime::{TenantRuntimeManager, cached_runtime::CachedRuntime},
+    runtime::{TenantRuntimeManager, cached_runtime::CachedRuntime, woken_place::WokenPlace},
     state_factory::{TenantRuntime, TenantStateFactory},
     status::TenantStatus,
     teardown_bound::TeardownBound,
@@ -59,7 +64,9 @@ impl<D: TenantDatabase, F: TenantStateFactory> TenantRuntimeManager<D, F> {
     /// tenant a request or another replica already serviced is not cold-loaded
     /// again. A woken runtime is loaded through the same admission bound as a
     /// request cold build and inserted as the first idle-eviction victim, so it
-    /// never displaces a request-touched tenant.
+    /// never displaces a request-touched tenant. Wakes of distinct tenants may
+    /// run concurrently: each takes its place in the cache, one wake at a time,
+    /// before it builds.
     pub async fn wake(&self, tenant: &TenantName) -> WakeOutcome {
         let outcome = self.wake_inner(tenant).await;
         record_wake(outcome);
@@ -176,17 +183,17 @@ impl<D: TenantDatabase, F: TenantStateFactory> TenantRuntimeManager<D, F> {
         }
     }
 
-    /// Build and cache a woken tenant's runtime, displacing the
-    /// least-recently-used runtime when the cache is full.
+    /// Take a place for a woken tenant's runtime, then build and cache it.
     ///
     /// A tenant reaches here only with work already due (see
     /// [`read_wake`](Self::read_wake)), so it must run rather than defer behind
-    /// runtimes that may have no work at all. When the cache is at capacity it
-    /// evicts one unleased runtime (the least recently used, whose own next wake
-    /// is rescheduled as it goes) so the connection budget stays flat while the
+    /// runtimes that may have no work at all. When every place is taken, by
+    /// the cached runtimes and the woken builds still in flight, it unloads one
+    /// unleased runtime (the least recently used, whose own next wake is
+    /// rescheduled as it goes) so the connection budget stays flat while the
     /// due work is admitted. Only genuine backpressure, every cached runtime held
     /// by an in-flight request or within its woken lifetime with its work still
-    /// outstanding so no slot can be freed, defers the wake, until the first of
+    /// outstanding so no place can be made, defers the wake, until the first of
     /// those places may free. A deferred wake is overdue since `due`, the
     /// instant its work fell due. A wake pass claims only as many tenants as it
     /// counted room for, so a wake is deferred only when requests took that room
@@ -199,8 +206,8 @@ impl<D: TenantDatabase, F: TenantStateFactory> TenantRuntimeManager<D, F> {
         tenant: &TenantName,
         due: SystemTime,
     ) -> WakeOutcome {
-        let now = SystemTime::now();
-        if self.runtimes.len() >= self.config.residency.max_resident.get() && !self.make_place_for_woken(tenant_ref).await {
+        let Some(place) = self.take_place_for_woken(tenant_ref).await else {
+            let now = SystemTime::now();
             let retry = self.waker.deferred_wake(now, self.room_for_wake_in());
             debug!(
                 tenant = tenant.as_str(),
@@ -211,31 +218,24 @@ impl<D: TenantDatabase, F: TenantStateFactory> TenantRuntimeManager<D, F> {
             self.settle_schedule(tenant, now, Some(retry)).await;
             self.backlog.deferred(tenant, due, retry);
             return WakeOutcome::Deferred;
-        }
-        self.build_woken(tenant_ref, database, existence, tenant).await
+        };
+        self.build_woken(tenant_ref, database, existence, tenant, place).await
     }
 
-    /// Unload one runtime to make a place for the woken `tenant_ref`, returning
-    /// whether a place was made.
+    /// Build a woken tenant's runtime into `place` and cache it as the first
+    /// idle-eviction victim, settling its wake schedule with the result.
     ///
-    /// A request may have taken the place the wake pass counted on; a woken
-    /// runtime whose work has run then gives up its own place before the wake
-    /// is deferred.
-    async fn make_place_for_woken(&self, tenant_ref: &TenantRef) -> bool {
-        self.evict_one_for_wake(tenant_ref).await || (self.release_drained_woken(1).await > 0 && self.evict_one_for_wake(tenant_ref).await)
-    }
-
-    /// Build a woken tenant's runtime and cache it as the first idle-eviction
-    /// victim, settling its wake schedule with the result.
-    ///
-    /// A build that fails re-arms a retry one `min_dormancy` out, so the
-    /// tenant is retried by its wake schedule rather than forgotten.
+    /// The place is given back once the runtime is cached, the tenant is found
+    /// cached by a request, or the build fails. A build that fails re-arms a
+    /// retry one `min_dormancy` out, so the tenant is retried by its wake
+    /// schedule rather than forgotten.
     pub(super) async fn build_woken(
         &self,
         tenant_ref: &TenantRef,
         database: TenantDatabaseName,
         existence: TenantExistence,
         tenant: &TenantName,
+        place: WokenPlace<'_>,
     ) -> WakeOutcome {
         let now = SystemTime::now();
         // Load under the same admission bound as a request cold build.
@@ -244,6 +244,7 @@ impl<D: TenantDatabase, F: TenantStateFactory> TenantRuntimeManager<D, F> {
         drop(permit);
 
         let Ok((state, runtime)) = built else {
+            drop(place);
             self.settle_schedule(tenant, now, Some(self.waker.retry_wake(now))).await;
             return WakeOutcome::BuildFailed;
         };
@@ -265,6 +266,10 @@ impl<D: TenantDatabase, F: TenantStateFactory> TenantRuntimeManager<D, F> {
                 WokenInsertion::Inserted
             }
         };
+        // The tenant's runtime, this one or the request's, is counted among the
+        // cached runtimes from here, so the place is given back before anything
+        // is awaited.
+        drop(place);
         match insertion {
             // A request cold-loaded the tenant while we built; discard ours.
             WokenInsertion::Lost(runtime) => {
