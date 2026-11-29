@@ -6,9 +6,10 @@
 //! intents, Snapshot status notifications), the clause-5.8.6 periodic
 //! notification sweeps, the clause-5.13.1 cached-`@context` invalidation, the
 //! resumption of abandoned clause-5.8.1.4 subscription copy placements and the
-//! updates of the companions and copies owed the current receiver, the
-//! spatial index's background catch-up and the table-size gauges. Each runs on
-//! its own clock (a fixed cadence, or a drain's fallback timer backing off to a
+//! updates of the companions and copies owed the current receiver, the history
+//! conversion and retention sweeps, the spatial index's background catch-up,
+//! the discovery census fold and the table-size gauges. Each runs on its own
+//! clock (a fixed cadence, or a drain's fallback timer backing off to a
 //! ceiling), and every tick touches the tenant's pool. Through a transaction
 //! pooler, a touched pool keeps its server connection for the pooler's
 //! `server_idle_timeout` after the tick, and a server held idle for one
@@ -17,20 +18,24 @@
 //! cached tenant, a few hundred cached tenants pin the pooler's global cap, and
 //! a tenant loaded next queues behind them until its acquire deadline sheds it.
 //! That is the opposite of the intent that the fleet's backend count tracks
-//! active tenants, not cached ones.
+//! active tenants, not cached ones. A tenant loaded only to run its due work
+//! would also run every pass at once, each on a connection of its own.
 //!
-//! The pacer lets a timer tick of a tenant nobody is using run only when
-//! something is due. The tenant's earliest outstanding obligation is read once
+//! The pacer lets a timer tick of a tenant nobody is using run only when the
+//! obligation its pass serves is due. The tenant's obligations are read once
 //! (the same read the wake loop uses to decide when a dormant tenant is next
 //! owed work, which covers every durable-queue item and its retry, every
-//! preparing Snapshot, every `expiresAt` and every periodic notification),
-//! and that one verdict decides for every clock of the tenant until it expires
-//! or the tenant changes: any request may have created an obligation the read
-//! did not see, so a use voids the verdict. A tick that finds something due
-//! runs; a tick that finds nothing rests until the obligation falls due, and a
-//! drain resting on its fallback timer sleeps exactly until then instead of
-//! polling toward it. A tenant with nothing outstanding issues one read per
-//! [`QUIET_CEILING_CADENCES`] cadences and nothing else.
+//! preparing Snapshot, every `expiresAt`, every periodic notification and the
+//! history due for its sweeps), answering when each falls due, and that one
+//! verdict decides for every clock of the tenant until the tenant changes or
+//! the read ceiling passes: any request may have created an obligation the read
+//! did not see, so a use voids the verdict, and so does every background pass
+//! that ran. A tick whose obligation is due runs; any other rests until its
+//! obligation falls due, and a drain resting on its fallback timer sleeps
+//! exactly until then instead of polling toward it. A tenant woken for one
+//! obligation therefore runs the pass that serves it and nothing else. A tenant
+//! with nothing outstanding issues one read per [`QUIET_CEILING_CADENCES`]
+//! cadences and nothing else.
 //!
 //! A tenant a request used within the last cadence already holds a
 //! connection, so its ticks run without reading: a read would cost what it
@@ -40,36 +45,32 @@
 //! wait for it and share its verdict, so the clocks of a tenant never queue to
 //! read one after another, and no tick holds the verdict across the read: a
 //! tick the standing verdict or a recent use decides is never delayed by a
-//! slow read.
+//! slow read. The runtime cache's question whether a woken tenant's work has
+//! run is answered from the same verdict.
 //!
 //! Work a producer asks for is never paced: a drain pass started by a
 //! commit's wake, or continuing a pass that found more work, always runs. Nor
 //! is a pass that ends the sleep its own predecessor computed: a periodic
 //! sweep that reported its next grid point is known to be due when that point
 //! comes. Only the timers are paced, and every obligation they serve is in the
-//! read:
+//! read ([`Obligation`] names the passes each is served by).
 //!
-//! | Timer | Obligation in the read |
-//! |---|---|
-//! | entity, subscription (entity and context source), registration, Snapshot and Entity Map `expiresAt` sweeps | the earliest `expiresAt` of each |
-//! | Snapshot preparation recovery | a preparing Snapshot's lease expiry |
-//! | notification-delivery, side-effect, temporal-intent and Snapshot-status drains | each queue's earliest claimable item, retries included |
-//! | entity and context source periodic notifications | each active periodic subscription's next grid point |
-//! | cached-`@context` invalidation | the earliest expiration of a `"Cached"` `@context` |
-//! | subscription copy placement resumption and receiver redirects | the earliest end of an unsettled copy claim's lease, the earliest update a companion or copy owes the current receiver, and now while that receiver is not the one adopted last |
-//!
-//! The table-size gauges and the notification-delivery cleanup serve no
-//! obligation: the gauges report sizes, and the cleanup reaps finished queue
-//! rows, and both move only when something writes. They run when the tenant has
-//! been used or a background pass has run since they last ran, and rest
-//! otherwise.
-//!
-//! The spatial catch-up's fallback timer serves no obligation either, since a
-//! geo query takes in what changed itself and wakes the catch-up when it finds
-//! more. A fallback pass runs when the tenant was used within a cadence or the
-//! read finds something else due, and rests otherwise.
+//! The table-size gauges, the discovery census fold, the notification-delivery
+//! cleanup and the spatial catch-up's fallback serve no obligation: the gauges
+//! report sizes, the fold sums ledger rows, the cleanup reaps finished queue
+//! rows, and the catch-up takes in what changed, and all of them move only
+//! when something writes (a geo query takes in what changed itself and wakes
+//! the catch-up when it finds more). They run when the tenant has been used or
+//! a background pass has run since they last ran, and rest otherwise. A
+//! freshly loaded tenant has not changed since its last runtime let it go, so
+//! they wait for its first change too. The history sweeps run when their
+//! chunks are due or the tenant changed since they last ran, since a write
+//! leaves rows beside the chunks that age out with them.
 
-use crate::tenant_factory::obligation_source::ObligationSource;
+use crate::tenant_factory::{
+    obligation_source::{Obligation, ObligationSource},
+    pacer_verdict::{Owed, PassAdmission, ReadObligations, Standing, Verdict},
+};
 use andromeda_task_runtime::{control::DrainCause, drain_task::DrainPassOutcome, failure::TaskFailure};
 use andromeda_tenancy::state_factory::RuntimeActivity;
 use std::{
@@ -86,95 +87,20 @@ use tokio::{sync::Mutex, time::Instant};
 /// its obligations again.
 ///
 /// A safety bound only: every obligation a timer serves is visible to the read,
-/// and every write that creates one reaches the tenant through a request that
-/// voids the verdict. The bound caps what an obligation created by any other
-/// path could wait, and it is the cadence of the cached-`@context`
-/// invalidation of a tenant nobody uses.
+/// and every write that creates one reaches the tenant through a request or a
+/// background pass that voids the verdict. The bound caps what an obligation
+/// created by any other path could wait.
 pub(crate) const QUIET_CEILING_CADENCES: u32 = 16;
-
-/// Whether a timer tick does its work or rests.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum PassAdmission {
-    /// Run the pass.
-    Sweep,
-    /// Skip this pass without touching the database; nothing is due before
-    /// `until`.
-    Rest {
-        /// When the tenant's earliest obligation falls due, or its next
-        /// obligation read is taken, whichever is sooner.
-        until: Instant,
-    },
-}
-
-/// What the last obligation read decided, for every timer of the tenant.
-///
-/// Each read carries the sequence number it finished under. A tick that was
-/// waiting when a read finished shares that read's verdict, whatever it is,
-/// when the read saw every change the tick knew of.
-#[derive(Debug, Clone, Copy)]
-enum Verdict {
-    /// No read yet.
-    Unread,
-    /// The read failed: the ticks waiting for it sweep, and the next tick
-    /// reads again.
-    Failed {
-        /// The sequence number of the read.
-        read: u64,
-        /// How many changes the tenant had seen when the read was taken.
-        seen_changes: u64,
-    },
-    /// An obligation is due: every tick runs until `until`, then reads again.
-    Sweeping {
-        /// The sequence number of the read.
-        read: u64,
-        /// How many changes the tenant had seen when the read was taken; a
-        /// later change voids the verdict.
-        seen_changes: u64,
-        /// The end of the window in which the other timers' ticks run without
-        /// reading again.
-        until: Instant,
-    },
-    /// Nothing is due before `until`.
-    Resting {
-        /// The sequence number of the read.
-        read: u64,
-        /// How many changes the tenant had seen when the read was taken; a
-        /// later change voids the verdict.
-        seen_changes: u64,
-        /// When the tenant next reads its obligations.
-        until: Instant,
-    },
-}
-
-impl Verdict {
-    /// The admission this verdict gives a tick that arrived at `now`, after
-    /// `changes` changes and `reads_finished` finished reads: a verdict still
-    /// in force, or one a read that saw the tick's changes and finished after
-    /// the tick arrived produced. `None` when the tick has to read.
-    fn admission_for(self, now: Instant, changes: u64, reads_finished: u64) -> Option<PassAdmission> {
-        let awaited = |read: u64, seen_changes: u64| read > reads_finished && seen_changes >= changes;
-        let standing = |seen_changes: u64, until: Instant| seen_changes == changes && now < until;
-        match self {
-            Verdict::Sweeping { read, seen_changes, until } if awaited(read, seen_changes) || standing(seen_changes, until) => Some(PassAdmission::Sweep),
-            Verdict::Resting { read, seen_changes, until } if awaited(read, seen_changes) || standing(seen_changes, until) => {
-                Some(PassAdmission::Rest { until })
-            }
-            Verdict::Failed { read, seen_changes } if awaited(read, seen_changes) => Some(PassAdmission::Sweep),
-            Verdict::Unread | Verdict::Failed { .. } | Verdict::Sweeping { .. } | Verdict::Resting { .. } => None,
-        }
-    }
-}
 
 /// Decides, tick by tick, whether a resident tenant's timer-driven background
 /// work runs.
 pub(crate) struct BackgroundPacer {
     /// The sweeps' cadence: how recent a use lets a tick run without reading,
-    /// the width of a due verdict's window is half of it, and the read ceiling
-    /// is [`QUIET_CEILING_CADENCES`] of it.
+    /// and the read ceiling is [`QUIET_CEILING_CADENCES`] of it.
     cadence: Duration,
-    /// The longest a tenant with nothing outstanding rests between reads.
+    /// The longest a verdict stands without a change.
     ceiling: Duration,
-    /// Where the earliest obligation is read from.
+    /// Where the obligations are read from.
     obligations: Arc<dyn ObligationSource>,
     /// The instant [`BackgroundPacer::last_used`] is measured from.
     origin: Instant,
@@ -185,7 +111,7 @@ pub(crate) struct BackgroundPacer {
     /// request reaching for or letting go of the runtime, and each background
     /// pass that ran to completion. A verdict remembers the count it was read
     /// under, so any change since, however close in time, voids it, and the
-    /// table-size gauges sample only after a change.
+    /// work only a write can create runs only after a change.
     changes: AtomicU64,
     /// How many obligation reads have finished; the latest is the sequence
     /// number of the standing verdict.
@@ -199,8 +125,8 @@ pub(crate) struct BackgroundPacer {
 }
 
 impl BackgroundPacer {
-    /// A pacer whose recent-use window, due window and read ceiling are
-    /// measured in `cadence`, reading obligations from `obligations`.
+    /// A pacer whose recent-use window and read ceiling are measured in
+    /// `cadence`, reading obligations from `obligations`.
     pub(crate) fn new(cadence: Duration, obligations: Arc<dyn ObligationSource>) -> BackgroundPacer {
         BackgroundPacer {
             cadence,
@@ -229,26 +155,66 @@ impl BackgroundPacer {
         }
     }
 
+    /// An observation for work only a write can create, taken now: work that
+    /// runs under it through [`BackgroundPacer::run_when_written`] first runs
+    /// after the tenant's next change.
+    pub(crate) fn written_observation(&self) -> AtomicU64 {
+        AtomicU64::new(self.changes.load(Ordering::SeqCst) + 1)
+    }
+
+    /// Whether the tenant may have changed since the work owning `observed`
+    /// last ran, recording that it runs now.
+    fn written_since(&self, observed: &AtomicU64) -> bool {
+        // One more than the count, so an observation is never zero.
+        let changes = self.changes.load(Ordering::SeqCst) + 1;
+        observed.swap(changes, Ordering::AcqRel) != changes
+    }
+
+    /// Record that the work owning `observed` runs now, whatever changed.
+    fn observe(&self, observed: &AtomicU64) {
+        observed.store(self.changes.load(Ordering::SeqCst) + 1, Ordering::Release);
+    }
+
     /// Run one pass of work only a write can create (a sample of the tenant's
-    /// table sizes, a reap of finished queue rows) if the tenant may have
-    /// changed since that work last ran, and do nothing otherwise.
+    /// table sizes, a fold of its census, a reap of finished queue rows) if
+    /// the tenant may have changed since that work last ran, and do nothing
+    /// otherwise.
     ///
     /// `observed` is the change count the work last ran under, owned by the
-    /// work. The first pass always runs. A pass is not itself a change: it
-    /// either only reads or only removes what no obligation depends on, so
-    /// counting it would have it run again on every tick.
+    /// work and taken from [`BackgroundPacer::written_observation`]. A pass is
+    /// not itself a change: it either only reads or only removes what no
+    /// obligation depends on, so counting it would have it run again on every
+    /// tick.
     pub(crate) async fn run_when_written<E>(
         &self,
         observed: &AtomicU64,
         sample: impl Future<Output = Result<(), TaskFailure<E>>>,
     ) -> Result<(), TaskFailure<E>> {
-        // One more than the count, so a freshly created observation (holding
-        // zero) samples once even before anything changes.
-        let changes = self.changes.load(Ordering::SeqCst) + 1;
-        if observed.swap(changes, Ordering::AcqRel) == changes {
+        if !self.written_since(observed) {
             return Ok(());
         }
         sample.await
+    }
+
+    /// Run one drain pass of work only a write can create: a pass a
+    /// producer's wake started, or one continuing a pass that found more work,
+    /// always runs; a pass the fallback timer started runs only if the tenant
+    /// may have changed since the drain's last pass under `observed`, and is
+    /// otherwise reported idle without starting.
+    pub(crate) async fn run_drain_pass_when_written<E>(
+        &self,
+        observed: &AtomicU64,
+        cause: DrainCause,
+        pass: impl Future<Output = Result<DrainPassOutcome, TaskFailure<E>>>,
+    ) -> Result<DrainPassOutcome, TaskFailure<E>> {
+        match cause {
+            DrainCause::Wake | DrainCause::Continuation | DrainCause::Due => {
+                self.observe(observed);
+                pass.await
+            }
+            DrainCause::Fallback if self.written_since(observed) => pass.await,
+            DrainCause::Fallback => Ok(DrainPassOutcome::Idle),
+        }
     }
 
     /// Run `pass` and record the change it may have made once it has finished,
@@ -260,104 +226,127 @@ impl BackgroundPacer {
         outcome
     }
 
-    /// Whether this timer tick does its work.
+    /// Whether a tick of a pass serving `obligation` does its work.
     ///
     /// A tenant used within the cadence sweeps without reading. Otherwise the
     /// standing verdict decides, and when it has lapsed the tick reads, or
     /// waits for the read already in flight and takes its verdict.
-    pub(crate) async fn admit(&self) -> PassAdmission {
-        let now = Instant::now();
-        if self.used_within_cadence(now) {
+    pub(crate) async fn admit(&self, obligation: Obligation) -> PassAdmission {
+        if self.used_within_cadence(Instant::now()) {
             return PassAdmission::Sweep;
         }
+        self.standing().await.admission(obligation)
+    }
+
+    /// Whether anything the tenant owes is due now, by the standing verdict or
+    /// a fresh read.
+    pub(crate) async fn owed_now(&self) -> Owed {
+        self.standing().await.owed()
+    }
+
+    /// The verdict in force, reading the obligations when none is.
+    async fn standing(&self) -> Standing {
+        let now = Instant::now();
         let reads_finished = self.reads_finished.load(Ordering::SeqCst);
         let changes = self.changes.load(Ordering::SeqCst);
-        if let Some(admission) = self.verdict.lock().await.admission_for(now, changes, reads_finished) {
-            return admission;
+        if let Some(standing) = self.verdict.lock().await.standing_for(now, changes, reads_finished) {
+            return standing;
         }
         let _reading = self.read_in_flight.lock().await;
-        if let Some(admission) = self.verdict.lock().await.admission_for(now, changes, reads_finished) {
-            return admission;
+        if let Some(standing) = self.verdict.lock().await.standing_for(now, changes, reads_finished) {
+            return standing;
         }
         self.read().await
     }
 
     /// Read the tenant's obligations and record the verdict.
-    ///
-    /// A read that fails falls back to sweeping: the pass itself is the
-    /// authority on what is due, so an unreadable obligation never delays one.
-    async fn read(&self) -> PassAdmission {
+    async fn read(&self) -> Standing {
         let seen_changes = self.changes.load(Ordering::SeqCst);
         let now = Instant::now();
-        let due = self.obligations.earliest_due().await;
+        let due = self.obligations.due_obligations().await;
+        // Taken once the read is done: an obligation it found due now carries
+        // the database's clock at its statement, later than any instant taken
+        // before the read.
+        let (read_at, read_at_wall) = (Instant::now(), SystemTime::now());
         let mut verdict = self.verdict.lock().await;
         let read = self.reads_finished.fetch_add(1, Ordering::SeqCst) + 1;
-        let (read_verdict, admission) = match due {
-            Ok(due) => self.verdict_for(now, read, seen_changes, due),
+        let (read_verdict, standing) = match due {
+            Ok(obligations) => {
+                let until = now + self.ceiling;
+                let due = ReadObligations::new(obligations, read_at, read_at_wall);
+                (
+                    Verdict::Read {
+                        read,
+                        seen_changes,
+                        due: due.clone(),
+                        until,
+                    },
+                    Standing::Read { due, until },
+                )
+            }
             Err(error) => {
                 tracing::warn!(%error, event = "background_pacer_obligation_read_failed");
-                (Verdict::Failed { read, seen_changes }, PassAdmission::Sweep)
+                (Verdict::Failed { read, seen_changes }, Standing::Failed)
             }
         };
         *verdict = read_verdict;
-        admission
+        standing
     }
 
-    /// Run one tick of a scheduled sweep if it is admitted, and do nothing
-    /// otherwise.
+    /// Run one tick of a scheduled sweep serving `obligation` if it is
+    /// admitted or the tenant may have changed since the sweep last ran under
+    /// `observed`, and do nothing otherwise.
+    ///
+    /// For a sweep that also acts on what ages without its obligation falling
+    /// due, as the history sweeps act on rows a write left beside the chunks
+    /// they age out: a tenant written to sweeps on its cadence, and one nobody
+    /// writes to only when its obligation is due.
+    pub(crate) async fn run_when_due_or_written<E>(
+        &self,
+        obligation: Obligation,
+        observed: &AtomicU64,
+        sweep: impl Future<Output = Result<(), TaskFailure<E>>>,
+    ) -> Result<(), TaskFailure<E>> {
+        if !self.written_since(observed) && matches!(self.admit(obligation).await, PassAdmission::Rest { .. }) {
+            return Ok(());
+        }
+        let outcome = self.run_changing(sweep).await;
+        self.observe(observed);
+        outcome
+    }
+
+    /// Run one tick of a scheduled sweep serving `obligation` if it is
+    /// admitted, and do nothing otherwise.
     ///
     /// `sweep` is a future, so a resting tick never starts it and never touches
     /// the database; the sweep's own schedule brings the next tick.
-    pub(crate) async fn run<E>(&self, sweep: impl Future<Output = Result<(), TaskFailure<E>>>) -> Result<(), TaskFailure<E>> {
-        match self.admit().await {
+    pub(crate) async fn run<E>(&self, obligation: Obligation, sweep: impl Future<Output = Result<(), TaskFailure<E>>>) -> Result<(), TaskFailure<E>> {
+        match self.admit(obligation).await {
             PassAdmission::Sweep => self.run_changing(sweep).await,
             PassAdmission::Rest { .. } => Ok(()),
         }
     }
 
-    /// Run one durable drain pass.
+    /// Run one pass of a durable drain serving `obligation`.
     ///
     /// A pass a producer's wake started, one that continues a pass that found
     /// more work, and one that ends the sleep until the due instant its
     /// predecessor reported always run. A pass the fallback timer started runs
     /// only when admitted; otherwise it reports the drain rested until the rest
-    /// ends, so the drain sleeps exactly until the tenant's earliest obligation
-    /// falls due rather than polling toward it.
+    /// ends, so the drain sleeps exactly until its obligation falls due rather
+    /// than polling toward it.
     pub(crate) async fn run_drain_pass<E>(
         &self,
+        obligation: Obligation,
         cause: DrainCause,
         pass: impl Future<Output = Result<DrainPassOutcome, TaskFailure<E>>>,
     ) -> Result<DrainPassOutcome, TaskFailure<E>> {
         match cause {
             DrainCause::Wake | DrainCause::Continuation | DrainCause::Due => self.run_changing(pass).await,
-            DrainCause::Fallback => match self.admit().await {
+            DrainCause::Fallback => match self.admit(obligation).await {
                 PassAdmission::Sweep => self.run_changing(pass).await,
                 PassAdmission::Rest { until } => Ok(DrainPassOutcome::RestUntil(SystemTime::now() + until.saturating_duration_since(Instant::now()))),
             },
-        }
-    }
-
-    /// The decision read number `read`, taken at `now` after `seen_changes`
-    /// changes, that found `due` leads to.
-    fn verdict_for(&self, now: Instant, read: u64, seen_changes: u64, due: Option<SystemTime>) -> (Verdict, PassAdmission) {
-        // An instant already past has no duration until it; it is due now.
-        match due.map(|due| due.duration_since(SystemTime::now()).unwrap_or(Duration::ZERO)) {
-            Some(wait) if wait.is_zero() => (
-                Verdict::Sweeping {
-                    read,
-                    seen_changes,
-                    until: now + self.cadence / 2,
-                },
-                PassAdmission::Sweep,
-            ),
-            Some(wait) => {
-                let until = now + wait.min(self.ceiling);
-                (Verdict::Resting { read, seen_changes, until }, PassAdmission::Rest { until })
-            }
-            None => {
-                let until = now + self.ceiling;
-                (Verdict::Resting { read, seen_changes, until }, PassAdmission::Rest { until })
-            }
         }
     }
 }
@@ -377,10 +366,10 @@ impl RuntimeActivity for BackgroundPacer {
 #[cfg(test)]
 mod tests {
     use crate::tenant_factory::{
-        background_pacer::{BackgroundPacer, PassAdmission, QUIET_CEILING_CADENCES},
-        obligation_source::ObligationSource,
+        background_pacer::{BackgroundPacer, QUIET_CEILING_CADENCES},
+        obligation_source::{DueObligations, Obligation, ObligationReadError, ObligationSource},
+        pacer_verdict::{Owed, PassAdmission},
     };
-    use andromeda_postgresql_context_store::error::ContextStoreError;
     use andromeda_task_runtime::{control::DrainCause, drain_task::DrainPassOutcome, failure::TaskFailure};
     use andromeda_tenancy::state_factory::RuntimeActivity;
     use async_trait::async_trait;
@@ -390,10 +379,11 @@ mod tests {
         sync::{
             Arc,
             Mutex,
-            atomic::{AtomicU64, AtomicUsize, Ordering},
+            atomic::{AtomicUsize, Ordering},
         },
         time::{Duration, SystemTime},
     };
+    use strum::IntoEnumIterator;
     use tokio::{
         task::yield_now,
         time::{Instant, advance, sleep},
@@ -401,7 +391,11 @@ mod tests {
 
     const CADENCE: Duration = Duration::from_secs(30);
 
-    /// An obligation source answering a scripted due offset and counting reads.
+    /// The obligation the scripted source answers for.
+    const SCRIPTED: Obligation = Obligation::PeriodicNotification;
+
+    /// An obligation source answering a scripted due offset for [`SCRIPTED`]
+    /// and counting reads.
     struct ScriptedObligations {
         /// The next answer: `None` nothing due, `Some(offset)` due that long
         /// from the read, `Some(ZERO)` due now.
@@ -439,14 +433,14 @@ mod tests {
 
     #[async_trait]
     impl ObligationSource for ScriptedObligations {
-        async fn earliest_due(&self) -> Result<Option<SystemTime>, ContextStoreError> {
+        async fn due_obligations(&self) -> Result<DueObligations, ObligationReadError> {
             self.reads.fetch_add(1, Ordering::Relaxed);
             sleep(self.latency).await;
             if self.failing {
-                return Err(ContextStoreError::Database(sqlx::Error::RowNotFound));
+                return Err(ObligationReadError::History(sqlx::Error::RowNotFound));
             }
             let due_in = *self.due_in.lock().expect("script lock");
-            Ok(due_in.map(|offset| SystemTime::now() + offset))
+            Ok(due_in.map_or_else(DueObligations::default, |offset| DueObligations::only(SCRIPTED, SystemTime::now() + offset)))
         }
     }
 
@@ -460,12 +454,12 @@ mod tests {
         let pacer = pacer_over(&obligations);
         for _ in 0..QUIET_CEILING_CADENCES {
             for _ in 0..6 {
-                assert!(matches!(pacer.admit().await, PassAdmission::Rest { .. }));
+                assert!(matches!(pacer.admit(SCRIPTED).await, PassAdmission::Rest { .. }));
             }
             advance(CADENCE).await;
         }
         pretty_assertions::assert_eq!(obligations.reads(), 1, "one read serves every timer up to the ceiling");
-        assert!(matches!(pacer.admit().await, PassAdmission::Rest { .. }));
+        assert!(matches!(pacer.admit(SCRIPTED).await, PassAdmission::Rest { .. }));
         pretty_assertions::assert_eq!(obligations.reads(), 2, "the ceiling triggers the next read");
     }
 
@@ -473,13 +467,13 @@ mod tests {
     async fn a_tenant_rests_until_its_earliest_obligation_then_sweeps() {
         let obligations = ScriptedObligations::answering(Some(CADENCE * 3));
         let pacer = pacer_over(&obligations);
-        assert!(matches!(pacer.admit().await, PassAdmission::Rest { .. }));
+        assert!(matches!(pacer.admit(SCRIPTED).await, PassAdmission::Rest { .. }));
         advance(CADENCE * 2).await;
-        assert!(matches!(pacer.admit().await, PassAdmission::Rest { .. }));
+        assert!(matches!(pacer.admit(SCRIPTED).await, PassAdmission::Rest { .. }));
         pretty_assertions::assert_eq!(obligations.reads(), 1);
         obligations.answer(Some(Duration::ZERO));
         advance(CADENCE).await;
-        pretty_assertions::assert_eq!(pacer.admit().await, PassAdmission::Sweep, "the obligation fell due");
+        pretty_assertions::assert_eq!(pacer.admit(SCRIPTED).await, PassAdmission::Sweep, "the obligation fell due");
     }
 
     /// Every timer of the tenant ticks on its own clock; one read decides for
@@ -489,7 +483,7 @@ mod tests {
         let obligations = ScriptedObligations::answering(Some(Duration::ZERO));
         let pacer = pacer_over(&obligations);
         for _ in 0..6 {
-            pretty_assertions::assert_eq!(pacer.admit().await, PassAdmission::Sweep);
+            pretty_assertions::assert_eq!(pacer.admit(SCRIPTED).await, PassAdmission::Sweep);
         }
         pretty_assertions::assert_eq!(obligations.reads(), 1);
     }
@@ -501,13 +495,13 @@ mod tests {
     async fn a_use_voids_the_verdict_so_the_first_tick_a_cadence_later_reads_afresh() {
         let obligations = ScriptedObligations::answering(None);
         let pacer = pacer_over(&obligations);
-        assert!(matches!(pacer.admit().await, PassAdmission::Rest { .. }));
+        assert!(matches!(pacer.admit(SCRIPTED).await, PassAdmission::Rest { .. }));
         obligations.answer(Some(Duration::ZERO));
         pacer.record_activity();
-        pretty_assertions::assert_eq!(pacer.admit().await, PassAdmission::Sweep, "a used tenant sweeps");
+        pretty_assertions::assert_eq!(pacer.admit(SCRIPTED).await, PassAdmission::Sweep, "a used tenant sweeps");
         pretty_assertions::assert_eq!(obligations.reads(), 1, "a used tenant does not read");
         advance(CADENCE).await;
-        pretty_assertions::assert_eq!(pacer.admit().await, PassAdmission::Sweep);
+        pretty_assertions::assert_eq!(pacer.admit(SCRIPTED).await, PassAdmission::Sweep);
         pretty_assertions::assert_eq!(obligations.reads(), 2);
     }
 
@@ -522,11 +516,14 @@ mod tests {
         let pacer = pacer_over(&obligations);
         pacer.record_activity(); // the request takes its lease
         advance(CADENCE).await;
-        assert!(matches!(pacer.admit().await, PassAdmission::Rest { .. }), "the tick reads before the commit");
+        assert!(
+            matches!(pacer.admit(SCRIPTED).await, PassAdmission::Rest { .. }),
+            "the tick reads before the commit"
+        );
         obligations.answer(Some(Duration::ZERO)); // the request commits a due obligation
         pacer.record_activity(); // the request lets its lease go
         advance(CADENCE).await;
-        pretty_assertions::assert_eq!(pacer.admit().await, PassAdmission::Sweep, "the next read sees the commit");
+        pretty_assertions::assert_eq!(pacer.admit(SCRIPTED).await, PassAdmission::Sweep, "the next read sees the commit");
         pretty_assertions::assert_eq!(obligations.reads(), 2);
     }
 
@@ -537,8 +534,12 @@ mod tests {
         let obligations = ScriptedObligations::answering(None);
         let pacer = pacer_over(&obligations);
         pacer.record_activity();
-        let outcomes =
-            join_all((0..10).map(|_| pacer.run_drain_pass(DrainCause::Fallback, async { Ok::<_, TaskFailure<Infallible>>(DrainPassOutcome::Idle) }))).await;
+        let outcomes = join_all((0..10).map(|_| {
+            pacer.run_drain_pass(SCRIPTED, DrainCause::Fallback, async {
+                Ok::<_, TaskFailure<Infallible>>(DrainPassOutcome::Idle)
+            })
+        }))
+        .await;
         for outcome in outcomes {
             assert!(matches!(outcome, Ok(DrainPassOutcome::Idle)), "every tick runs its pass: {outcome:?}");
         }
@@ -551,7 +552,7 @@ mod tests {
     async fn ten_concurrent_fallback_ticks_on_an_idle_tenant_make_one_read_and_share_its_verdict() {
         let obligations = ScriptedObligations::answering_after(Some(CADENCE * 3), Duration::from_secs(2));
         let pacer = pacer_over(&obligations);
-        let admissions = join_all((0..10).map(|_| pacer.admit())).await;
+        let admissions = join_all((0..10).map(|_| pacer.admit(SCRIPTED))).await;
         pretty_assertions::assert_eq!(obligations.reads(), 1);
         let first = admissions.first().copied().expect("ten admissions");
         assert!(matches!(first, PassAdmission::Rest { .. }), "{first:?}");
@@ -569,17 +570,17 @@ mod tests {
         let pacer = Arc::new(pacer_over(&obligations));
         let reading = tokio::spawn({
             let pacer = Arc::clone(&pacer);
-            async move { pacer.admit().await }
+            async move { pacer.admit(SCRIPTED).await }
         });
         yield_now().await;
         pretty_assertions::assert_eq!(obligations.reads(), 1, "a read is in flight");
         let started = Instant::now();
         let due = pacer
-            .run_drain_pass(DrainCause::Due, async { Ok::<_, TaskFailure<Infallible>>(DrainPassOutcome::Idle) })
+            .run_drain_pass(SCRIPTED, DrainCause::Due, async { Ok::<_, TaskFailure<Infallible>>(DrainPassOutcome::Idle) })
             .await;
         assert!(matches!(due, Ok(DrainPassOutcome::Idle)), "the due pass runs: {due:?}");
         pacer.record_activity();
-        pretty_assertions::assert_eq!(pacer.admit().await, PassAdmission::Sweep, "a used tenant sweeps");
+        pretty_assertions::assert_eq!(pacer.admit(SCRIPTED).await, PassAdmission::Sweep, "a used tenant sweeps");
         pretty_assertions::assert_eq!(Instant::now(), started, "neither tick waited for the read");
         let read = reading.await.expect("the reading tick finishes");
         assert!(matches!(read, PassAdmission::Rest { .. }), "{read:?}");
@@ -593,14 +594,17 @@ mod tests {
         let obligations = ScriptedObligations::answering(None);
         let pacer = pacer_over(&obligations);
         let outcome = pacer
-            .run_drain_pass(DrainCause::Wake, async {
-                assert!(matches!(pacer.admit().await, PassAdmission::Rest { .. }), "another timer reads mid-pass");
+            .run_drain_pass(SCRIPTED, DrainCause::Wake, async {
+                assert!(
+                    matches!(pacer.admit(SCRIPTED).await, PassAdmission::Rest { .. }),
+                    "another timer reads mid-pass"
+                );
                 obligations.answer(Some(Duration::ZERO)); // the pass schedules a retry
                 Ok::<_, TaskFailure<Infallible>>(DrainPassOutcome::Idle)
             })
             .await;
         assert!(matches!(outcome, Ok(DrainPassOutcome::Idle)), "{outcome:?}");
-        pretty_assertions::assert_eq!(pacer.admit().await, PassAdmission::Sweep, "the retry is seen after the pass");
+        pretty_assertions::assert_eq!(pacer.admit(SCRIPTED).await, PassAdmission::Sweep, "the retry is seen after the pass");
     }
 
     /// Work a producer asked for is never paced, even while the timers rest.
@@ -610,7 +614,7 @@ mod tests {
         let pacer = pacer_over(&obligations);
         for cause in [DrainCause::Wake, DrainCause::Continuation] {
             let outcome = pacer
-                .run_drain_pass(cause, async { Ok::<_, TaskFailure<Infallible>>(DrainPassOutcome::WorkMayRemain) })
+                .run_drain_pass(SCRIPTED, cause, async { Ok::<_, TaskFailure<Infallible>>(DrainPassOutcome::WorkMayRemain) })
                 .await;
             assert!(matches!(outcome, Ok(DrainPassOutcome::WorkMayRemain)), "{cause:?}: {outcome:?}");
         }
@@ -626,7 +630,7 @@ mod tests {
         let ran = AtomicUsize::new(0);
         let before = SystemTime::now();
         let outcome = pacer
-            .run_drain_pass(DrainCause::Fallback, async {
+            .run_drain_pass(SCRIPTED, DrainCause::Fallback, async {
                 ran.fetch_add(1, Ordering::Relaxed);
                 Ok::<_, TaskFailure<Infallible>>(DrainPassOutcome::Idle)
             })
@@ -645,29 +649,100 @@ mod tests {
         }
     }
 
-    /// Sizes move only when something writes, so a gauge samples once, then
-    /// again only after a use or a background pass.
+    /// Sizes move only when something writes, so a gauge samples only after a
+    /// use or a background pass, the first sample of a freshly loaded tenant
+    /// included.
     #[tokio::test(start_paused = true)]
     async fn an_observation_samples_only_after_something_may_have_written() {
         let obligations = ScriptedObligations::answering(Some(Duration::ZERO));
         let pacer = pacer_over(&obligations);
-        let observed = AtomicU64::new(0);
+        let observed = pacer.written_observation();
         let samples = AtomicUsize::new(0);
         let sample = || async {
             samples.fetch_add(1, Ordering::Relaxed);
             Ok::<(), TaskFailure<Infallible>>(())
         };
         pacer.run_when_written(&observed, sample()).await.expect("sample");
-        pacer.run_when_written(&observed, sample()).await.expect("sample");
-        pretty_assertions::assert_eq!(samples.load(Ordering::Relaxed), 1, "nothing wrote since the first sample");
+        pretty_assertions::assert_eq!(samples.load(Ordering::Relaxed), 0, "nothing wrote since the tenant was loaded");
         pacer.record_activity();
         pacer.run_when_written(&observed, sample()).await.expect("sample");
-        pretty_assertions::assert_eq!(samples.load(Ordering::Relaxed), 2, "a use may have written");
-        pacer.run(async { Ok::<(), TaskFailure<Infallible>>(()) }).await.expect("an admitted sweep");
         pacer.run_when_written(&observed, sample()).await.expect("sample");
-        pretty_assertions::assert_eq!(samples.load(Ordering::Relaxed), 3, "a background pass may have written");
+        pretty_assertions::assert_eq!(samples.load(Ordering::Relaxed), 1, "a use may have written, once");
+        pacer
+            .run(SCRIPTED, async { Ok::<(), TaskFailure<Infallible>>(()) })
+            .await
+            .expect("an admitted sweep");
         pacer.run_when_written(&observed, sample()).await.expect("sample");
-        pretty_assertions::assert_eq!(samples.load(Ordering::Relaxed), 3);
+        pretty_assertions::assert_eq!(samples.load(Ordering::Relaxed), 2, "a background pass may have written");
+        pacer.run_when_written(&observed, sample()).await.expect("sample");
+        pretty_assertions::assert_eq!(samples.load(Ordering::Relaxed), 2);
+    }
+
+    /// A drain serving no obligation runs a fallback pass only once something
+    /// may have written, and a woken pass always.
+    #[tokio::test(start_paused = true)]
+    async fn a_drain_of_written_work_runs_a_fallback_pass_only_after_a_change() {
+        let obligations = ScriptedObligations::answering(None);
+        let pacer = pacer_over(&obligations);
+        let observed = pacer.written_observation();
+        let ran = AtomicUsize::new(0);
+        let pass = || async {
+            ran.fetch_add(1, Ordering::Relaxed);
+            Ok::<_, TaskFailure<Infallible>>(DrainPassOutcome::Idle)
+        };
+        let rested = pacer
+            .run_drain_pass_when_written(&observed, DrainCause::Fallback, pass())
+            .await
+            .expect("a resting pass cannot fail");
+        assert!(matches!(rested, DrainPassOutcome::Idle), "{rested:?}");
+        pretty_assertions::assert_eq!(ran.load(Ordering::Relaxed), 0, "nothing changed since the tenant was loaded");
+        pacer
+            .run_drain_pass_when_written(&observed, DrainCause::Wake, pass())
+            .await
+            .expect("a woken pass");
+        pacer
+            .run_drain_pass_when_written(&observed, DrainCause::Fallback, pass())
+            .await
+            .expect("a resting pass");
+        pretty_assertions::assert_eq!(ran.load(Ordering::Relaxed), 1, "the woken pass ran, and nothing changed since");
+        pacer.record_activity();
+        pacer
+            .run_drain_pass_when_written(&observed, DrainCause::Fallback, pass())
+            .await
+            .expect("a pass after a change");
+        pretty_assertions::assert_eq!(ran.load(Ordering::Relaxed), 2, "a use may have written");
+        pretty_assertions::assert_eq!(obligations.reads(), 0, "written work reads no obligation");
+    }
+
+    /// A tenant loaded for one obligation runs the passes serving it, and every
+    /// other timer rests on the same read until its own obligation falls due.
+    #[tokio::test(start_paused = true)]
+    async fn a_timer_whose_obligation_is_not_due_rests_while_another_is_due() {
+        let obligations = ScriptedObligations::answering(Some(Duration::ZERO));
+        let pacer = pacer_over(&obligations);
+        pretty_assertions::assert_eq!(pacer.admit(SCRIPTED).await, PassAdmission::Sweep);
+        for other in Obligation::iter().filter(|obligation| *obligation != SCRIPTED) {
+            assert!(matches!(pacer.admit(other).await, PassAdmission::Rest { .. }), "{other:?} rests");
+        }
+        pretty_assertions::assert_eq!(obligations.reads(), 1, "one read decides for every timer");
+    }
+
+    /// The cache's question whether a woken tenant's work has run is answered
+    /// from the verdict the timers read, and read afresh once a pass ran.
+    #[tokio::test(start_paused = true)]
+    async fn whether_anything_is_owed_is_answered_from_the_standing_verdict() {
+        let obligations = ScriptedObligations::answering(Some(Duration::ZERO));
+        let pacer = pacer_over(&obligations);
+        pretty_assertions::assert_eq!(pacer.admit(SCRIPTED).await, PassAdmission::Sweep);
+        pretty_assertions::assert_eq!(pacer.owed_now().await, Owed::DueNow);
+        pretty_assertions::assert_eq!(obligations.reads(), 1, "the timers' read answers");
+        obligations.answer(Some(CADENCE));
+        pacer
+            .run(SCRIPTED, async { Ok::<(), TaskFailure<Infallible>>(()) })
+            .await
+            .expect("the due pass");
+        pretty_assertions::assert_eq!(pacer.owed_now().await, Owed::NothingDue, "the pass served what was due");
+        pretty_assertions::assert_eq!(obligations.reads(), 2);
     }
 
     #[tokio::test(start_paused = true)]
@@ -679,8 +754,8 @@ mod tests {
             reads: AtomicUsize::new(0),
         });
         let pacer = pacer_over(&obligations);
-        pretty_assertions::assert_eq!(pacer.admit().await, PassAdmission::Sweep);
-        pretty_assertions::assert_eq!(pacer.admit().await, PassAdmission::Sweep);
+        pretty_assertions::assert_eq!(pacer.admit(SCRIPTED).await, PassAdmission::Sweep);
+        pretty_assertions::assert_eq!(pacer.admit(SCRIPTED).await, PassAdmission::Sweep);
         pretty_assertions::assert_eq!(obligations.reads(), 2, "a failed read is retried on the next tick");
     }
 }

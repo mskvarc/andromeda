@@ -1,6 +1,7 @@
-//! The queue and expiry sources of a tenant's earliest obligation: the live
-//! branch's sources folded into one `SELECT LEAST(...)` of scalar subqueries,
-//! and one statement per published Snapshot branch for its delivery queue.
+//! The queue and expiry sources of a tenant's obligations: the live branch's
+//! sources read in one statement, one scalar subquery per obligation under a
+//! column of its own, and one statement per published Snapshot branch for its
+//! delivery queue.
 //!
 //! The live statement names no Snapshot schema, so its text is the same
 //! whatever Snapshots exist and a connection plans it once; a Snapshot created
@@ -50,6 +51,7 @@ use sea_query::{
     SelectStatement,
     SimpleExpr,
 };
+use strum::IntoEnumIterator;
 
 /// The derived table holding a queue's earliest unleased due instant.
 #[derive(Iden, Clone, Copy)]
@@ -61,52 +63,119 @@ enum Unleased {
     Due,
 }
 
-/// `SELECT LEAST(...)` of the earliest due instant in each queue and expiry
-/// source of the live branch and the tenant, a single row whose one nullable
-/// column is the soonest, or NULL when nothing is due. The sources of the
-/// distributed subscription side are read when it runs, notifying context
-/// sources at `forwarding`.
-pub(crate) fn least_due_select(forwarding: Option<&ReceiverEndpoint>) -> SelectStatement {
-    let mut sources = vec![
-        claimable_min(
-            NotificationDeliveries::Table,
-            NotificationDeliveries::NextAttemptAt,
-            NotificationDeliveries::LeaseUntil,
-            unfinished_delivery(),
-        ),
-        claimable_min(
-            SnapshotNotificationOutbox::Table,
-            SnapshotNotificationOutbox::NextAttemptAt,
-            SnapshotNotificationOutbox::LeaseUntil,
-            unfinished_snapshot_notification(),
-        ),
-        heap_only_claimable_min(
-            PendingSideEffects::Table,
-            PendingSideEffects::NextAttemptAt,
-            PendingSideEffects::LeaseUntil,
-            Cond::all().add(unfinished_side_effect()),
-        ),
-        heap_only_claimable_min(
-            TemporalAppendIntents::Table,
-            TemporalAppendIntents::NextAttemptAt,
-            TemporalAppendIntents::LeaseUntil,
-            Cond::all(),
-        ),
-        preparing_min(),
-        present_min(Entities::Table, Entities::ExpiresAt),
-        present_min(Entities::Table, Entities::MinAttributeExpiresAt),
-        subscription_expiry_min(),
-        present_min(Csr::Table, Csr::ExpiresAt),
-        earliest_min(Snapshots::Table, Snapshots::ExpiresAt),
-        orphan_branch_due(),
-        earliest_min(EntityMaps::Table, EntityMaps::ExpiresAt),
-        earliest_min(PostedQueries::Table, PostedQueries::ExpiresAt),
-        cached_context_expiry_min(),
-    ];
-    if let Some(receiver) = forwarding {
-        sources.extend(forwarding_due(receiver));
+/// One obligation of the live branch, and the column its earliest due instant
+/// is read under.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, strum::EnumIter)]
+pub(crate) enum ObligationColumn {
+    /// The durable notification-delivery queue.
+    NotificationDelivery,
+    /// The Snapshot status notification outbox.
+    SnapshotStatusDelivery,
+    /// The entity side-effect queue.
+    SideEffect,
+    /// The temporal append intents.
+    TemporalAppend,
+    /// The Snapshots still preparing.
+    SnapshotPreparation,
+    /// Entity and attribute `expiresAt`.
+    EntityExpiry,
+    /// Subscription `expiresAt`, of either kind.
+    SubscriptionExpiry,
+    /// Context Source Registration `expiresAt`.
+    RegistrationExpiry,
+    /// Snapshot `expiresAt`, and a branch schema its control record outlived.
+    SnapshotExpiry,
+    /// Entity Map `expiresAt`.
+    EntityMapExpiry,
+    /// Posted query `expiresAt`.
+    PostedQueryExpiry,
+    /// The expiry of a `"Cached"` `@context`.
+    CachedContextExpiry,
+    /// The claims, redirects and receiver of the distributed subscription
+    /// side, read only while it runs.
+    SubscriptionForwarding,
+}
+
+impl ObligationColumn {
+    /// The column the obligation's earliest due instant is read under.
+    pub(crate) const fn name(self) -> &'static str {
+        match self {
+            ObligationColumn::NotificationDelivery => "notification_delivery_due",
+            ObligationColumn::SnapshotStatusDelivery => "snapshot_status_delivery_due",
+            ObligationColumn::SideEffect => "side_effect_due",
+            ObligationColumn::TemporalAppend => "temporal_append_due",
+            ObligationColumn::SnapshotPreparation => "snapshot_preparation_due",
+            ObligationColumn::EntityExpiry => "entity_expiry_due",
+            ObligationColumn::SubscriptionExpiry => "subscription_expiry_due",
+            ObligationColumn::RegistrationExpiry => "registration_expiry_due",
+            ObligationColumn::SnapshotExpiry => "snapshot_expiry_due",
+            ObligationColumn::EntityMapExpiry => "entity_map_expiry_due",
+            ObligationColumn::PostedQueryExpiry => "posted_query_expiry_due",
+            ObligationColumn::CachedContextExpiry => "cached_context_expiry_due",
+            ObligationColumn::SubscriptionForwarding => "subscription_forwarding_due",
+        }
     }
-    Query::select().expr_as(Func::least(sources), Alias::new("due")).to_owned()
+
+    /// The scalar expression of the obligation's earliest due instant, `None`
+    /// for the distributed subscription side while it does not run, since
+    /// nothing then serves it.
+    fn source(self, forwarding: Option<&ReceiverEndpoint>) -> Option<SimpleExpr> {
+        match self {
+            ObligationColumn::NotificationDelivery => Some(claimable_min(
+                NotificationDeliveries::Table,
+                NotificationDeliveries::NextAttemptAt,
+                NotificationDeliveries::LeaseUntil,
+                unfinished_delivery(),
+            )),
+            ObligationColumn::SnapshotStatusDelivery => Some(claimable_min(
+                SnapshotNotificationOutbox::Table,
+                SnapshotNotificationOutbox::NextAttemptAt,
+                SnapshotNotificationOutbox::LeaseUntil,
+                unfinished_snapshot_notification(),
+            )),
+            ObligationColumn::SideEffect => Some(heap_only_claimable_min(
+                PendingSideEffects::Table,
+                PendingSideEffects::NextAttemptAt,
+                PendingSideEffects::LeaseUntil,
+                Cond::all().add(unfinished_side_effect()),
+            )),
+            ObligationColumn::TemporalAppend => Some(heap_only_claimable_min(
+                TemporalAppendIntents::Table,
+                TemporalAppendIntents::NextAttemptAt,
+                TemporalAppendIntents::LeaseUntil,
+                Cond::all(),
+            )),
+            ObligationColumn::SnapshotPreparation => Some(preparing_min()),
+            ObligationColumn::EntityExpiry => Some(
+                Func::least([
+                    present_min(Entities::Table, Entities::ExpiresAt),
+                    present_min(Entities::Table, Entities::MinAttributeExpiresAt),
+                ])
+                .into(),
+            ),
+            ObligationColumn::SubscriptionExpiry => Some(subscription_expiry_min()),
+            ObligationColumn::RegistrationExpiry => Some(present_min(Csr::Table, Csr::ExpiresAt)),
+            ObligationColumn::SnapshotExpiry => Some(Func::least([earliest_min(Snapshots::Table, Snapshots::ExpiresAt), orphan_branch_due()]).into()),
+            ObligationColumn::EntityMapExpiry => Some(earliest_min(EntityMaps::Table, EntityMaps::ExpiresAt)),
+            ObligationColumn::PostedQueryExpiry => Some(earliest_min(PostedQueries::Table, PostedQueries::ExpiresAt)),
+            ObligationColumn::CachedContextExpiry => Some(cached_context_expiry_min()),
+            ObligationColumn::SubscriptionForwarding => forwarding.map(|receiver| Func::least(forwarding_due(receiver)).into()),
+        }
+    }
+}
+
+/// The earliest due instant of each obligation of the live branch and the
+/// tenant, a single row with one nullable column per obligation, `NULL` when
+/// nothing of it is outstanding. The sources of the distributed subscription
+/// side are read when it runs, notifying context sources at `forwarding`.
+pub(crate) fn obligations_select(forwarding: Option<&ReceiverEndpoint>) -> SelectStatement {
+    let mut select = Query::select();
+    for column in ObligationColumn::iter() {
+        if let Some(source) = column.source(forwarding) {
+            select.expr_as(source, Alias::new(column.name()));
+        }
+    }
+    select
 }
 
 /// The obligations of the distributed subscription side, which notifies
@@ -310,11 +379,12 @@ fn scalar(select: SelectStatement) -> SimpleExpr {
 
 #[cfg(test)]
 mod tests {
-    use crate::pending_work::due_sources::{branch_delivery_due_select, least_due_select};
+    use crate::pending_work::due_sources::{ObligationColumn, branch_delivery_due_select, obligations_select};
     use andromeda_context_space::{context_target::ContextTarget, snapshot_key::SnapshotKey, snapshot_target::SnapshotTarget};
     use andromeda_postgresql_stored_values::jsonld_context_kind::JsonldContextKindCode;
     use andromeda_subscription_forwarding::receiver::ReceiverEndpoint;
     use sea_query::PostgresQueryBuilder;
+    use strum::IntoEnumIterator;
     use url::Url;
 
     fn receiver() -> ReceiverEndpoint {
@@ -322,8 +392,8 @@ mod tests {
     }
 
     /// The statement of a tenant whose distributed subscription side runs.
-    fn least_sql() -> String {
-        least_due_select(Some(&receiver())).to_string(PostgresQueryBuilder)
+    fn obligations_sql() -> String {
+        obligations_select(Some(&receiver())).to_string(PostgresQueryBuilder)
     }
 
     /// A delivery queued on a published Snapshot branch is an obligation of the
@@ -344,41 +414,41 @@ mod tests {
     /// does not change as Snapshots are created and reaped.
     #[test]
     fn the_live_statement_names_no_snapshot_schema() {
-        assert!(!least_sql().contains("\"snap_"), "{}", least_sql());
+        assert!(!obligations_sql().contains("\"snap_"), "{}", obligations_sql());
     }
 
     #[test]
     fn the_probe_reads_the_durable_delivery_queue() {
-        let sql = least_sql();
+        let sql = obligations_sql();
         assert!(sql.contains("FROM \"notification_deliveries\""), "{sql}");
         assert!(sql.contains("GREATEST(\"next_attempt_at\", COALESCE(\"lease_until\""), "{sql}");
     }
 
     #[test]
     fn the_probe_reads_the_snapshot_status_outbox() {
-        assert!(least_sql().contains("FROM \"snapshot_notification_outbox\""), "{}", least_sql());
+        assert!(obligations_sql().contains("FROM \"snapshot_notification_outbox\""), "{}", obligations_sql());
     }
 
     #[test]
     fn the_probe_reads_the_pending_side_effects_queue() {
-        assert!(least_sql().contains("FROM \"pending_side_effects\""), "{}", least_sql());
+        assert!(obligations_sql().contains("FROM \"pending_side_effects\""), "{}", obligations_sql());
     }
 
     #[test]
     fn the_probe_reads_the_temporal_append_intents_queue() {
-        assert!(least_sql().contains("FROM \"temporal_append_intents\""), "{}", least_sql());
+        assert!(obligations_sql().contains("FROM \"temporal_append_intents\""), "{}", obligations_sql());
     }
 
     #[test]
     fn the_probe_reads_the_preparing_snapshots() {
-        let sql = least_sql();
+        let sql = obligations_sql();
         assert!(sql.contains("FROM \"snapshot_preparation\""), "{sql}");
         assert!(sql.contains("\"status\" = 1"), "only preparing snapshots, by code: {sql}");
     }
 
     #[test]
     fn the_probe_reads_entity_and_attribute_expiry() {
-        let sql = least_sql();
+        let sql = obligations_sql();
         assert!(sql.contains("FROM \"entities\""), "{sql}");
         assert!(sql.contains("\"expires_at\""), "{sql}");
         assert!(sql.contains("\"min_attribute_expires_at\""), "{sql}");
@@ -386,17 +456,17 @@ mod tests {
 
     #[test]
     fn the_probe_reads_subscription_expiry() {
-        assert!(least_sql().contains("FROM \"subscriptions\""), "{}", least_sql());
+        assert!(obligations_sql().contains("FROM \"subscriptions\""), "{}", obligations_sql());
     }
 
     #[test]
     fn the_probe_reads_context_source_registration_expiry() {
-        assert!(least_sql().contains("FROM \"context_source_registrations\""), "{}", least_sql());
+        assert!(obligations_sql().contains("FROM \"context_source_registrations\""), "{}", obligations_sql());
     }
 
     #[test]
     fn the_probe_reads_snapshot_entity_map_and_posted_query_expiry() {
-        let sql = least_sql();
+        let sql = obligations_sql();
         assert!(sql.contains("FROM \"snapshots\""), "{sql}");
         assert!(sql.contains("FROM \"entity_maps\""), "{sql}");
         assert!(sql.contains("FROM \"posted_queries\""), "{sql}");
@@ -404,7 +474,7 @@ mod tests {
 
     #[test]
     fn the_probe_reports_a_branch_schema_without_a_control_record_as_due_now() {
-        let sql = least_sql();
+        let sql = obligations_sql();
         assert!(
             sql.contains(r#"(SELECT NOW() WHERE EXISTS(SELECT DISTINCT substring("nspname", '^snap_([1-9][0-9]*)(_stg)?$')::bigint"#),
             "{sql}"
@@ -416,7 +486,7 @@ mod tests {
     /// lapses; a hosted entry never lapses.
     #[test]
     fn the_probe_reads_the_earliest_cached_context_expiry() {
-        let sql = least_sql();
+        let sql = obligations_sql();
         assert!(
             sql.contains(&format!(
                 "(SELECT MIN(\"expires_at\") FROM \"jsonld_contexts\" WHERE \"kind\" = {} AND \"expires_at\" IS NOT NULL)",
@@ -430,7 +500,7 @@ mod tests {
     /// ends, read through the index on the claims' lease ends.
     #[test]
     fn the_probe_reads_the_earliest_lease_end_of_an_unsettled_copy_claim() {
-        let sql = least_sql();
+        let sql = obligations_sql();
         assert!(sql.contains(r#"(SELECT MIN("lease_until") FROM "forwarded_subscription_claims")"#), "{sql}");
     }
 
@@ -438,7 +508,7 @@ mod tests {
     /// update falls due, read through the index on each one's due instant.
     #[test]
     fn the_probe_reads_the_earliest_update_owed_the_current_receiver() {
-        let sql = least_sql();
+        let sql = obligations_sql();
         assert!(
             sql.contains(r#"(SELECT MIN("redirect_due_at") FROM "subscription_companion_redirects")"#),
             "{sql}"
@@ -454,7 +524,7 @@ mod tests {
     /// one included.
     #[test]
     fn the_probe_is_due_now_while_the_receiver_is_not_the_one_adopted_last() {
-        let sql = least_sql();
+        let sql = obligations_sql();
         assert!(
             sql.contains(concat!(
                 r#"(SELECT NOW() WHERE NOT EXISTS(SELECT 1 FROM "subscription_receiver" "#,
@@ -468,7 +538,7 @@ mod tests {
     /// and redirects, so they keep no tenant due.
     #[test]
     fn the_probe_reads_no_source_of_the_distributed_subscription_side_while_it_does_not_run() {
-        let sql = least_due_select(None).to_string(PostgresQueryBuilder);
+        let sql = obligations_select(None).to_string(PostgresQueryBuilder);
         for table in [
             "forwarded_subscription_claims",
             "subscription_companions",
@@ -479,16 +549,27 @@ mod tests {
         }
     }
 
+    /// Each obligation is read under a column of its own, so a resident
+    /// tenant's pacer runs a timer only for what that timer serves.
     #[test]
-    fn the_probe_folds_every_source_into_one_least() {
-        assert!(least_sql().contains("SELECT LEAST("), "{}", least_sql());
+    fn every_obligation_is_read_under_a_column_of_its_own() {
+        let sql = obligations_sql();
+        for column in ObligationColumn::iter() {
+            assert_eq!(sql.matches(&format!(r#"AS "{}""#, column.name())).count(), 1, "{} in {sql}", column.name());
+        }
+        assert!(
+            !obligations_select(None)
+                .to_string(PostgresQueryBuilder)
+                .contains(ObligationColumn::SubscriptionForwarding.name()),
+            "the distributed side is read only while it runs"
+        );
     }
 
     /// A subscription already expired owes no expiry sweep, so it never keeps
     /// the tenant due.
     #[test]
     fn the_subscription_expiry_source_ignores_expired_subscriptions() {
-        assert!(least_sql().contains("\"subscriptions\".\"status\" <> 3"), "{}", least_sql());
+        assert!(obligations_sql().contains("\"subscriptions\".\"status\" <> 3"), "{}", obligations_sql());
     }
 
     /// The two queues whose claim index leaves the lease out are read through
@@ -496,7 +577,7 @@ mod tests {
     /// instant as one expression.
     #[test]
     fn a_queue_whose_claim_index_leaves_the_lease_out_is_read_through_it() {
-        let sql = least_sql();
+        let sql = obligations_sql();
         assert!(
             sql.contains(r#"FROM (SELECT MIN("next_attempt_at") AS "due" FROM "temporal_append_intents" WHERE "lease_until" IS NULL) AS "unleased""#),
             "{sql}"
@@ -512,7 +593,7 @@ mod tests {
     /// the index range up to now, and only once no unleased row is due.
     #[test]
     fn the_leased_rows_are_read_only_when_no_unleased_row_is_due() {
-        let sql = least_sql();
+        let sql = obligations_sql();
         assert!(
             sql.contains(concat!(
                 r#"CASE WHEN ("unleased"."due" <= CURRENT_TIMESTAMP) THEN "unleased"."due" ELSE LEAST("unleased"."due", "#,

@@ -50,44 +50,61 @@ impl TryFrom<&TemporalStoragePolicy> for HistorySchedule {
     }
 }
 
-/// The earliest instant the history of the database behind `connection`, on
-/// an edition of columnstore `support`, owes a sweep work, `None` when no
-/// chunk ever will under `schedule`.
+/// When a tenant's history next owes each sweep work, `None` for a sweep it
+/// owes nothing. An instant may lie in the past: the chunk is overdue.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct HistoryDue {
+    /// The earliest instant a chunk falls due for conversion to the
+    /// columnstore.
+    pub conversion: Option<DateTime<Utc>>,
+    /// The earliest instant a chunk falls due for retention.
+    pub retention: Option<DateTime<Utc>>,
+}
+
+impl HistoryDue {
+    /// The earliest instant either sweep is owed work, `None` when neither is.
+    #[must_use]
+    pub fn earliest(&self) -> Option<DateTime<Utc>> {
+        self.conversion.into_iter().chain(self.retention).min()
+    }
+}
+
+/// When the history of the database behind `connection`, on an edition of
+/// columnstore `support`, next owes each sweep work under `schedule`.
 ///
 /// # Errors
 ///
 /// Returns the [`sqlx::Error`] of the chunk catalogue or kept-chunk read.
-pub async fn earliest_history_due(
-    connection: &mut PgConnection,
-    support: ColumnstoreSupport,
-    schedule: HistorySchedule,
-) -> Result<Option<DateTime<Utc>>, sqlx::Error> {
+pub async fn history_due(connection: &mut PgConnection, support: ColumnstoreSupport, schedule: HistorySchedule) -> Result<HistoryDue, sqlx::Error> {
     if support == ColumnstoreSupport::Absent && schedule.retention == TemporalRetention::Disabled {
-        return Ok(None);
+        return Ok(HistoryDue::default());
     }
     let states = read_chunk_states(connection).await?;
     let kept = match support {
         ColumnstoreSupport::Present => read_kept_chunks(connection).await?,
         ColumnstoreSupport::Absent => Vec::new(),
     };
-    Ok(earliest_due(&states, &kept, support, schedule))
+    Ok(due_of(&states, &kept, support, schedule))
 }
 
-/// The earliest instant any of `states` falls due for conversion or
-/// retention.
-fn earliest_due(states: &[ChunkState], kept: &[DateTime<Utc>], support: ColumnstoreSupport, schedule: HistorySchedule) -> Option<DateTime<Utc>> {
+/// When any of `states` next falls due for conversion and for retention.
+fn due_of(states: &[ChunkState], kept: &[DateTime<Utc>], support: ColumnstoreSupport, schedule: HistorySchedule) -> HistoryDue {
     let conversion = states
         .iter()
         .filter(|state| match support {
             ColumnstoreSupport::Present => state.awaits_conversion(kept),
             ColumnstoreSupport::Absent => false,
         })
-        .filter_map(|state| schedule.columnstore.due_at(state.range_end));
-    let retention = states.iter().filter_map(|state| match schedule.retention {
-        TemporalRetention::Enabled { horizon } => horizon.due_at(state.range_end),
-        TemporalRetention::Disabled => None,
-    });
-    conversion.chain(retention).min()
+        .filter_map(|state| schedule.columnstore.due_at(state.range_end))
+        .min();
+    let retention = states
+        .iter()
+        .filter_map(|state| match schedule.retention {
+            TemporalRetention::Enabled { horizon } => horizon.due_at(state.range_end),
+            TemporalRetention::Disabled => None,
+        })
+        .min();
+    HistoryDue { conversion, retention }
 }
 
 #[cfg(test)]
@@ -95,7 +112,7 @@ mod tests {
     use crate::{
         columnstore_capability::ColumnstoreSupport,
         columnstore_conversion::{ChunkState, ChunkStorage, ColumnstoreHorizon, HistoryChunk},
-        history_due::{HistorySchedule, earliest_due},
+        history_due::{HistoryDue, HistorySchedule, due_of},
         retention_sweep::{TemporalRetention, TemporalRetentionHorizon},
     };
     use andromeda_ngsi_ld_lexicon::time::date_time::NgsiLdDateTime;
@@ -141,7 +158,7 @@ mod tests {
             chunk("2026-09-24T00:00:00Z", ChunkStorage::Rowstore),
         ];
         assert_eq!(
-            earliest_due(&states, &[], ColumnstoreSupport::Present, schedule(None)),
+            due_of(&states, &[], ColumnstoreSupport::Present, schedule(None)).earliest(),
             Some(instant("2026-09-24T00:00:00Z"))
         );
     }
@@ -154,17 +171,17 @@ mod tests {
         ];
         let kept = [instant("2026-09-10T00:00:00Z")];
         assert_eq!(
-            earliest_due(&states, &kept, ColumnstoreSupport::Present, schedule(None)),
+            due_of(&states, &kept, ColumnstoreSupport::Present, schedule(None)).earliest(),
             Some(instant("2026-10-01T00:00:00Z"))
         );
         let all_kept = [instant("2026-09-10T00:00:00Z"), instant("2026-09-17T00:00:00Z")];
-        assert_eq!(earliest_due(&states, &all_kept, ColumnstoreSupport::Present, schedule(None)), None);
+        assert_eq!(due_of(&states, &all_kept, ColumnstoreSupport::Present, schedule(None)).earliest(), None);
     }
 
     #[test]
     fn an_edition_without_a_columnstore_owes_no_conversion() {
         let states = [chunk("2026-09-17T00:00:00Z", ChunkStorage::Rowstore)];
-        assert_eq!(earliest_due(&states, &[], ColumnstoreSupport::Absent, schedule(None)), None);
+        assert_eq!(due_of(&states, &[], ColumnstoreSupport::Absent, schedule(None)).earliest(), None);
     }
 
     #[test]
@@ -174,11 +191,11 @@ mod tests {
             chunk("2026-09-17T00:00:00Z", ChunkStorage::Rowstore),
         ];
         assert_eq!(
-            earliest_due(&states, &[], ColumnstoreSupport::Present, schedule(Some(30))),
+            due_of(&states, &[], ColumnstoreSupport::Present, schedule(Some(30))).earliest(),
             Some(instant("2026-08-31T00:00:00Z"))
         );
         assert_eq!(
-            earliest_due(&states, &[], ColumnstoreSupport::Absent, schedule(Some(30))),
+            due_of(&states, &[], ColumnstoreSupport::Absent, schedule(Some(30))).earliest(),
             Some(instant("2026-08-31T00:00:00Z"))
         );
     }
@@ -187,12 +204,24 @@ mod tests {
     fn the_earlier_of_conversion_and_retention_is_the_history_s_due_instant() {
         let states = [chunk("2026-09-17T00:00:00Z", ChunkStorage::Rowstore)];
         assert_eq!(
-            earliest_due(&states, &[], ColumnstoreSupport::Present, schedule(Some(3))),
+            due_of(&states, &[], ColumnstoreSupport::Present, schedule(Some(3))).earliest(),
             Some(instant("2026-09-20T00:00:00Z"))
         );
         assert_eq!(
-            earliest_due(&states, &[], ColumnstoreSupport::Present, schedule(Some(30))),
+            due_of(&states, &[], ColumnstoreSupport::Present, schedule(Some(30))).earliest(),
             Some(instant("2026-09-24T00:00:00Z"))
+        );
+    }
+
+    #[test]
+    fn conversion_and_retention_each_fall_due_on_their_own_horizon() {
+        let states = [chunk("2026-09-17T00:00:00Z", ChunkStorage::Rowstore)];
+        assert_eq!(
+            due_of(&states, &[], ColumnstoreSupport::Present, schedule(Some(30))),
+            HistoryDue {
+                conversion: Some(instant("2026-09-24T00:00:00Z")),
+                retention: Some(instant("2026-10-17T00:00:00Z")),
+            }
         );
     }
 
@@ -209,6 +238,6 @@ mod tests {
 
     #[test]
     fn a_tenant_with_no_history_owes_no_sweep() {
-        assert_eq!(earliest_due(&[], &[], ColumnstoreSupport::Present, schedule(Some(30))), None);
+        assert_eq!(due_of(&[], &[], ColumnstoreSupport::Present, schedule(Some(30))).earliest(), None);
     }
 }

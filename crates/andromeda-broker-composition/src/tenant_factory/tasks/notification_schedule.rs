@@ -10,6 +10,7 @@
 use crate::tenant_factory::{
     assembly_invariant::AssemblyInvariant,
     error::TenantAssemblyError,
+    obligation_source::Obligation,
     periodic_due::PeriodicSweep,
     tasks::{
         PeriodicPacing,
@@ -87,7 +88,7 @@ where
         let due = Arc::clone(&due);
         async move {
             pacer
-                .run_drain_pass(execution.cause(), async move {
+                .run_drain_pass(Obligation::PeriodicNotification, execution.cause(), async move {
                     let cutoff = DateTime::<Utc>::from(execution.cutoff());
                     let next_due = operation(cutoff).await.map_err(classify_notification_failure)?.map(SystemTime::from);
                     due.publish(sweep, next_due);
@@ -194,7 +195,7 @@ mod tests {
     use crate::tenant_factory::{
         background_pacer::BackgroundPacer,
         error::TenantAssemblyError,
-        obligation_source::ObligationSource,
+        obligation_source::{DueObligations, ObligationReadError, ObligationSource},
         periodic_due::{PeriodicDue, PeriodicSweep},
         tasks::{
             PeriodicPacing,
@@ -202,7 +203,6 @@ mod tests {
             notification_worker_failure::ChangeChannel,
         },
     };
-    use andromeda_postgresql_context_store::error::ContextStoreError;
     use andromeda_task_runtime::{supervisor::TaskSupervisor, wake_trigger::wake_channel};
     use async_trait::async_trait;
     use chrono::{DateTime, TimeDelta, Utc};
@@ -222,8 +222,8 @@ mod tests {
 
     #[async_trait]
     impl ObligationSource for NothingOutstanding {
-        async fn earliest_due(&self) -> Result<Option<SystemTime>, ContextStoreError> {
-            Ok(None)
+        async fn due_obligations(&self) -> Result<DueObligations, ObligationReadError> {
+            Ok(DueObligations::default())
         }
     }
 

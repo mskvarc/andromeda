@@ -1,6 +1,11 @@
 //! Composition of temporal intent policy with drain runtime mechanics.
 
-use crate::tenant_factory::{assembly_invariant::AssemblyInvariant, background_pacer::BackgroundPacer, error::TenantAssemblyError};
+use crate::tenant_factory::{
+    assembly_invariant::AssemblyInvariant,
+    background_pacer::BackgroundPacer,
+    error::TenantAssemblyError,
+    obligation_source::Obligation,
+};
 use andromeda_configuration::schema::temporal::history::TemporalHistoryConfig;
 use andromeda_context_commit::lease_holder::LeaseHolder;
 use andromeda_task_runtime::{
@@ -110,7 +115,7 @@ pub(super) fn register_temporal_intent_drain(
         let pacer = Arc::clone(&pacer);
         async move {
             pacer
-                .run_drain_pass(execution.cause(), async move {
+                .run_drain_pass(Obligation::TemporalAppend, execution.cause(), async move {
                     let outcome = drain.execute().await.map_err(classify_temporal_drain_failure)?;
                     if outcome.work_may_remain {
                         Ok(DrainPassOutcome::WorkMayRemain)

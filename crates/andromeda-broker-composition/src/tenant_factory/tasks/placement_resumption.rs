@@ -2,7 +2,12 @@
 //! off before the context source answered, and updates the companions and
 //! copies that owe the receiver this broker serves (clause 5.8.1.4).
 
-use crate::tenant_factory::{assembly_invariant::AssemblyInvariant, background_pacer::BackgroundPacer, error::TenantAssemblyError};
+use crate::tenant_factory::{
+    assembly_invariant::AssemblyInvariant,
+    background_pacer::BackgroundPacer,
+    error::TenantAssemblyError,
+    obligation_source::Obligation,
+};
 use andromeda_retry::schedule::BackoffSchedule;
 use andromeda_subscription_forwarding::{error::SubscriptionForwardingError, service::SubscriptionForwardingService};
 use andromeda_task_runtime::{
@@ -55,7 +60,7 @@ pub(super) fn register_placement_resumption(
         let pacer = Arc::clone(&pacer);
         async move {
             pacer
-                .run(async move {
+                .run(Obligation::SubscriptionForwarding, async move {
                     forwarding.resume_stale_placements().await.map_err(classify_resumption_failure)?;
                     forwarding.redirect_overdue().await.map_err(classify_resumption_failure)
                 })

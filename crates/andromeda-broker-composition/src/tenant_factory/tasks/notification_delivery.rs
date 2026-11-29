@@ -13,6 +13,7 @@ use crate::tenant_factory::{
     assembly_invariant::{AssemblyInvariant, RetentionSetting},
     background_pacer::BackgroundPacer,
     error::TenantAssemblyError,
+    obligation_source::Obligation,
     storage::TenantStorage,
     tasks::{notification_schedule::classify_notification_failure, retention::retention_duration},
 };
@@ -47,7 +48,7 @@ use std::{
 
 /// What drives the notification-delivery drain: the wake a durable commit
 /// raises when it queues deliveries, and the pacer that rests the drain's
-/// fallback timer while the tenant is quiet and nothing is due.
+/// fallback timer while the tenant is quiet and no delivery is due.
 pub(super) struct DeliveryDrainDrive {
     /// The drain's wake receiver; under live delivery no commit wakes it, and
     /// the fallback timer alone finds what the tenant database holds.
@@ -91,7 +92,7 @@ pub(super) fn register_notification_delivery(
 }
 
 /// Register the drain itself: woken by a durable commit, and otherwise polled
-/// on a fallback timer the tenant's pacer rests while nothing is due.
+/// on a fallback timer the tenant's pacer rests while no delivery is due.
 fn register_delivery_drain(
     supervisor: &TaskSupervisor,
     drain: Arc<NotificationDeliveryDrain>,
@@ -119,7 +120,7 @@ fn register_delivery_drain(
         let pacer = Arc::clone(&pacer);
         async move {
             pacer
-                .run_drain_pass(execution.cause(), async move {
+                .run_drain_pass(Obligation::NotificationDelivery, execution.cause(), async move {
                     // A durable commit wakes the drain once it has queued its
                     // deliveries, so each wake the pass takes in is a commit
                     // the pass claims for while its earlier attempts run.
@@ -190,7 +191,7 @@ fn register_delivery_cleanup(
         ShutdownPolicy::new(cadence),
     );
     // The change count the last cleanup ran under, shared by every tick.
-    let observed = Arc::new(AtomicU64::new(0));
+    let observed = Arc::new(pacer.written_observation());
     let task = ScheduledTask::new(registration, schedule, move |execution| {
         let drain = Arc::clone(&drain);
         let pacer = Arc::clone(&pacer);
@@ -243,7 +244,7 @@ async fn paced_cleanup(
 mod tests {
     use crate::tenant_factory::{
         background_pacer::BackgroundPacer,
-        obligation_source::ObligationSource,
+        obligation_source::{DueObligations, ObligationReadError, ObligationSource},
         tasks::notification_delivery::{CleanupRetention, paced_cleanup},
     };
     use andromeda_configuration::schema::notifications::delivery::DeliveryConfig;
@@ -257,7 +258,6 @@ mod tests {
         delivery_transport::{DeliveryDisposition, NotificationDeliveryTransport},
         error::NotificationError,
     };
-    use andromeda_postgresql_context_store::error::ContextStoreError;
     use andromeda_retry::tokio_retry_delay::TokioRetryDelay;
     use andromeda_tenancy::state_factory::RuntimeActivity;
     use async_trait::async_trait;
@@ -268,7 +268,7 @@ mod tests {
             Arc,
             atomic::{AtomicU64, AtomicUsize, Ordering},
         },
-        time::{Duration, SystemTime},
+        time::Duration,
     };
 
     /// A tenant with nothing outstanding, counting every obligation read.
@@ -279,9 +279,9 @@ mod tests {
 
     #[async_trait]
     impl ObligationSource for NothingDue {
-        async fn earliest_due(&self) -> Result<Option<SystemTime>, ContextStoreError> {
+        async fn due_obligations(&self) -> Result<DueObligations, ObligationReadError> {
             self.reads.fetch_add(1, Ordering::Relaxed);
-            Ok(None)
+            Ok(DueObligations::default())
         }
     }
 

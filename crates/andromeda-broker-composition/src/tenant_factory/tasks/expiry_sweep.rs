@@ -2,10 +2,15 @@
 //! its expiry and counts what it deleted.
 //!
 //! The sweep runs at once and then every cadence, skips a missed tick rather
-//! than replaying it, and runs only when the tenant's pacer finds something
-//! due. A transient failure is retried after one cadence.
+//! than replaying it, and runs only when the tenant's pacer finds the expiry it
+//! serves due. A transient failure is retried after one cadence.
 
-use crate::tenant_factory::{assembly_invariant::AssemblyInvariant, background_pacer::BackgroundPacer, error::TenantAssemblyError};
+use crate::tenant_factory::{
+    assembly_invariant::AssemblyInvariant,
+    background_pacer::BackgroundPacer,
+    error::TenantAssemblyError,
+    obligation_source::Obligation,
+};
 use andromeda_retry::schedule::BackoffSchedule;
 use andromeda_task_runtime::{
     criticality::TaskCriticality,
@@ -22,7 +27,8 @@ use chrono::{DateTime, Utc};
 use std::{error::Error, future::Future, sync::Arc, time::Duration};
 
 /// Register the sweep `name` that every `cadence` runs `sweep` with the
-/// tick's cutoff, which deletes what is due by it and counts what it deleted.
+/// tick's cutoff, which deletes what is due by it and counts what it deleted,
+/// when `pacer` finds `obligation` due.
 ///
 /// # Errors
 ///
@@ -31,6 +37,7 @@ use std::{error::Error, future::Future, sync::Arc, time::Duration};
 pub(super) fn register_expiry_sweep<F, Fut, E>(
     supervisor: &TaskSupervisor,
     pacer: Arc<BackgroundPacer>,
+    obligation: Obligation,
     name: &'static str,
     cadence: Duration,
     sweep: F,
@@ -54,7 +61,7 @@ where
         let pacer = Arc::clone(&pacer);
         async move {
             pacer
-                .run(async move {
+                .run(obligation, async move {
                     let expired = sweep(DateTime::<Utc>::from(execution.cutoff())).await?;
                     tracing::info!(expired, task = name, "expiry sweep completed");
                     Ok(())

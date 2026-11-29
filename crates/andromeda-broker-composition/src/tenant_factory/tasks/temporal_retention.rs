@@ -7,12 +7,22 @@
 //! raises nothing. The task is therefore registered only once a horizon has been
 //! configured, and no broker runs it by default.
 //!
-//! The first sweep runs when the tenant opens. A tenant the wake loop loaded
+//! The first tick comes when the tenant opens. A tenant the wake loop loaded
 //! for history past the horizon stays loaded only briefly, and a tenant used
-//! in short bursts may never stay a full interval, so a first sweep one
-//! interval later would never run on either.
+//! in short bursts may never stay a full interval, so a first tick one
+//! interval later would never sweep either. A tick sweeps when the tenant's
+//! pacer finds a chunk past the horizon, or the tenant changed since the last
+//! sweep: a write leaves the rows retention also ages out beside the chunks,
+//! and a tenant loaded for other work owes no sweep before its history is
+//! due.
 
-use crate::tenant_factory::{assembly_invariant::AssemblyInvariant, error::TenantAssemblyError, tasks::temporal_sweep_failure::classify_sweep_failure};
+use crate::tenant_factory::{
+    assembly_invariant::AssemblyInvariant,
+    background_pacer::BackgroundPacer,
+    error::TenantAssemblyError,
+    obligation_source::Obligation,
+    tasks::temporal_sweep_failure::classify_sweep_failure,
+};
 use andromeda_configuration::schema::temporal::storage::RetentionConfig;
 use andromeda_postgresql_temporal_store::{
     repo::TemporalRepository,
@@ -46,6 +56,7 @@ pub(super) fn register_temporal_retention(
     repository: Arc<TemporalRepository>,
     retention: TemporalRetention,
     config: &RetentionConfig,
+    pacer: Arc<BackgroundPacer>,
 ) -> Result<(), TenantAssemblyError> {
     if retention == TemporalRetention::Disabled {
         return Ok(());
@@ -59,25 +70,32 @@ pub(super) fn register_temporal_retention(
         RestartPolicy::transient(u32::MAX, BackoffSchedule::constant(cadence)),
         ShutdownPolicy::new(cadence),
     );
+    let observed = Arc::new(pacer.written_observation());
     let task = ScheduledTask::new(registration, schedule, move |_execution| {
         let repository = Arc::clone(&repository);
+        let pacer = Arc::clone(&pacer);
+        let observed = Arc::clone(&observed);
         async move {
-            let outcome = repository.sweep_retention(retention, Utc::now()).await.map_err(classify_sweep_failure)?;
-            match outcome {
-                TemporalRetentionOutcome::Disabled => Ok(()),
-                TemporalRetentionOutcome::Swept(sweep) => {
-                    tracing::info!(
-                        cutoff = %sweep.cutoff,
-                        attribute_history_chunks = sweep.attribute_history_chunks,
-                        scope_events = sweep.scope_events,
-                        streams = sweep.streams,
-                        narrowed_shape_masks = sweep.narrowed_shape_masks,
-                        vacated_evolutions = sweep.vacated_evolutions,
-                        "temporal retention swept storage older than the configured horizon"
-                    );
-                    Ok(())
-                }
-            }
+            pacer
+                .run_when_due_or_written(Obligation::HistoryRetention, &observed, async move {
+                    let outcome = repository.sweep_retention(retention, Utc::now()).await.map_err(classify_sweep_failure)?;
+                    match outcome {
+                        TemporalRetentionOutcome::Disabled => Ok(()),
+                        TemporalRetentionOutcome::Swept(sweep) => {
+                            tracing::info!(
+                                cutoff = %sweep.cutoff,
+                                attribute_history_chunks = sweep.attribute_history_chunks,
+                                scope_events = sweep.scope_events,
+                                streams = sweep.streams,
+                                narrowed_shape_masks = sweep.narrowed_shape_masks,
+                                vacated_evolutions = sweep.vacated_evolutions,
+                                "temporal retention swept storage older than the configured horizon"
+                            );
+                            Ok(())
+                        }
+                    }
+                })
+                .await
         }
     });
     supervisor

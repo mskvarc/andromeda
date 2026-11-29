@@ -15,10 +15,7 @@ use andromeda_task_runtime::{
     task_name::TaskName,
 };
 use sqlx::PgPool;
-use std::{
-    sync::{Arc, atomic::AtomicU64},
-    time::Duration,
-};
+use std::{sync::Arc, time::Duration};
 
 /// How often the census ledgers are folded.
 ///
@@ -50,7 +47,7 @@ pub(super) fn register_discovery_census_fold(supervisor: &TaskSupervisor, pacer:
         ShutdownPolicy::new(FOLD_CADENCE),
     );
     // The write count the last fold ran under, shared by every tick.
-    let observed = Arc::new(AtomicU64::new(0));
+    let observed = Arc::new(pacer.written_observation());
     let task = ScheduledTask::new(registration, schedule, move |_execution| {
         let pool = pool.clone();
         let pacer = Arc::clone(&pacer);

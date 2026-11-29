@@ -1,31 +1,30 @@
 //! Whether a resident tenant's due work has run, for a cache with every place
 //! taken that asks the runtimes it loaded for due work.
 //!
-//! The answer is the one obligation read the wake loop and the background
-//! pacer use, over the tenant's own pool: work is outstanding while anything
-//! the tenant owes is due now, while a change it accepted still waits for live
-//! evaluation, and whenever the read fails.
+//! The answer is the background pacer's, from the obligation read its timers
+//! share or a fresh one: work is outstanding while anything the tenant owes is
+//! due now, while a change it accepted still waits for live evaluation, and
+//! whenever the read fails.
 
-use crate::tenant_factory::obligation_source::ObligationSource;
+use crate::tenant_factory::{background_pacer::BackgroundPacer, pacer_verdict::Owed};
 use andromeda_notification::pending_change::PendingCommits;
 use andromeda_tenancy::due_work::{DueWork, DueWorkSource};
 use async_trait::async_trait;
-use std::{sync::Arc, time::SystemTime};
-use tracing::warn;
+use std::sync::Arc;
 
 /// A tenant's due work, read from its obligations and its pending commits.
 pub(super) struct TenantDueWork {
-    /// Where the tenant's earliest obligation is read.
-    obligations: Arc<dyn ObligationSource>,
+    /// The tenant's pacer, whose verdict says what is due.
+    pacer: Arc<BackgroundPacer>,
     /// The committed changes handed to live evaluation and not yet evaluated.
     commits: Arc<PendingCommits>,
 }
 
 impl TenantDueWork {
-    /// The due work of a tenant whose obligations `obligations` reads and
-    /// whose pending changes `commits` holds.
-    pub(super) const fn new(obligations: Arc<dyn ObligationSource>, commits: Arc<PendingCommits>) -> TenantDueWork {
-        TenantDueWork { obligations, commits }
+    /// The due work of a tenant whose obligations `pacer` reads and whose
+    /// pending changes `commits` holds.
+    pub(super) const fn new(pacer: Arc<BackgroundPacer>, commits: Arc<PendingCommits>) -> TenantDueWork {
+        TenantDueWork { pacer, commits }
     }
 }
 
@@ -35,22 +34,22 @@ impl DueWorkSource for TenantDueWork {
         if self.commits.count() > 0 {
             return DueWork::Outstanding;
         }
-        match self.obligations.earliest_due().await {
-            Ok(Some(due)) if due <= SystemTime::now() => DueWork::Outstanding,
-            Ok(Some(_) | None) => DueWork::Drained,
-            Err(error) => {
-                warn!(%error, event = "tenant_due_work_read_failed");
-                DueWork::Outstanding
-            }
+        match self.pacer.owed_now().await {
+            Owed::DueNow | Owed::Unread => DueWork::Outstanding,
+            Owed::NothingDue => DueWork::Drained,
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::tenant_factory::{due_work_check::TenantDueWork, held_change_fixture::committed_change, obligation_source::ObligationSource};
+    use crate::tenant_factory::{
+        background_pacer::BackgroundPacer,
+        due_work_check::TenantDueWork,
+        held_change_fixture::committed_change,
+        obligation_source::{DueObligations, Obligation, ObligationReadError, ObligationSource},
+    };
     use andromeda_notification::pending_change::PendingCommits;
-    use andromeda_postgresql_context_store::error::ContextStoreError;
     use andromeda_tenancy::due_work::{DueWork, DueWorkSource};
     use async_trait::async_trait;
     use pretty_assertions::assert_eq;
@@ -77,18 +76,19 @@ mod tests {
 
     #[async_trait]
     impl ObligationSource for Scripted {
-        async fn earliest_due(&self) -> Result<Option<SystemTime>, ContextStoreError> {
+        async fn due_obligations(&self) -> Result<DueObligations, ObligationReadError> {
             match self.0 {
-                Earliest::Past(ago) => Ok(Some(SystemTime::now() - ago)),
-                Earliest::Ahead(ahead) => Ok(Some(SystemTime::now() + ahead)),
-                Earliest::Nothing => Ok(None),
-                Earliest::Failing => Err(ContextStoreError::Database(sqlx::Error::RowNotFound)),
+                Earliest::Past(ago) => Ok(DueObligations::only(Obligation::EntityExpiry, SystemTime::now() - ago)),
+                Earliest::Ahead(ahead) => Ok(DueObligations::only(Obligation::NotificationDelivery, SystemTime::now() + ahead)),
+                Earliest::Nothing => Ok(DueObligations::default()),
+                Earliest::Failing => Err(ObligationReadError::History(sqlx::Error::RowNotFound)),
             }
         }
     }
 
     fn due_work(earliest: Earliest, commits: &Arc<PendingCommits>) -> TenantDueWork {
-        TenantDueWork::new(Arc::new(Scripted(earliest)), Arc::clone(commits))
+        let pacer = BackgroundPacer::new(Duration::from_secs(5), Arc::new(Scripted(earliest)));
+        TenantDueWork::new(Arc::new(pacer), Arc::clone(commits))
     }
 
     #[tokio::test]

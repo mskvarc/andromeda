@@ -22,10 +22,7 @@ use andromeda_telemetry::{
 };
 use andromeda_tenancy::tenant_ref::TenantRef;
 use sqlx::PgPool;
-use std::{
-    sync::{Arc, atomic::AtomicU64},
-    time::Duration,
-};
+use std::{sync::Arc, time::Duration};
 
 /// How often base-table sizes are sampled.
 ///
@@ -64,7 +61,7 @@ pub(super) fn register_table_size_gauges(
     );
     let series = StorageMetrics::for_tenant(TenantLabel::from(tenant));
     // The write count the last sample ran under, shared by every tick.
-    let observed = Arc::new(AtomicU64::new(0));
+    let observed = Arc::new(pacer.written_observation());
     let task = ScheduledTask::new(registration, schedule, move |_execution| {
         let pool = pool.clone();
         let series = series.clone(); // clone: the closure runs once per pass, so each pass takes its own copy of the series.
