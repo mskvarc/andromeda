@@ -27,6 +27,7 @@ use andromeda_jsonld::{
     loader::cache_lifetime::{CacheLifetime, ResidualLifetime},
 };
 use andromeda_ngsi_ld_lexicon::ngsi_ld_urn::JsonLdContextId;
+use andromeda_postgresql_pool::idle_checkout::read_idle;
 use andromeda_postgresql_seaquery::statement::Statement;
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
@@ -35,11 +36,12 @@ use iri_rs::IriBuf;
 #[async_trait]
 impl ContextCache for JsonLdContextRepository {
     async fn get(&self, url: &IriBuf) -> Result<Option<CachedContext>, ContextCacheError> {
-        let row: Option<FreshContextRow> = fresh_cached_context_query(url.as_str())
-            .to_query_as()
-            .fetch_optional(&self.pool)
-            .await
-            .map_err(|error| ContextCacheError::Read(persistence_failure(&error)))?;
+        let statement = &fresh_cached_context_query(url.as_str());
+        let row: Option<FreshContextRow> = read_idle(&self.pool, |mut connection| async move {
+            statement.to_query_as().fetch_optional(&mut *connection).await
+        })
+        .await
+        .map_err(|error| ContextCacheError::Read(persistence_failure(&error)))?;
         let Some(row) = row else {
             return Ok(None);
         };

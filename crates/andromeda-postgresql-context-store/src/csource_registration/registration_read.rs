@@ -32,6 +32,7 @@ use andromeda_postgresql_context_query::csr::{
     statement as csr_sql,
 };
 use andromeda_postgresql_name_dictionary::name_lookup::{NameLookup, NameLookupError};
+use andromeda_postgresql_pool::idle_checkout::read_idle;
 use andromeda_postgresql_schema::csr::Csr;
 use andromeda_postgresql_seaquery::{
     aggregate::count_all,
@@ -43,7 +44,7 @@ use andromeda_postgresql_stored_values::attribute_name_key::AttributeNameKey;
 use andromeda_registration::{error::RegistrationError, store::page::RegistrationPage};
 use chrono::{DateTime, Utc};
 use sea_query::{Expr as SeaExpr, ExprTrait, Iden, Order, Query, SelectStatement};
-use sqlx::{PgConnection, PgExecutor, Postgres, Row, Transaction, postgres::PgRow};
+use sqlx::{PgConnection, Row, postgres::PgRow};
 use std::{collections::HashMap, hash::BuildHasher, slice::from_ref};
 
 /// The registrations `rows` hold, each with the `information` its
@@ -132,26 +133,13 @@ pub(super) async fn registrations_on(
     held.assemble(rows, &names)
 }
 
-/// A transaction whose statements all read one snapshot of the tenant.
-async fn begin_snapshot(store: &PostgresRegistrationStore) -> Result<Transaction<'_, Postgres>, RegistrationError> {
-    TransactionStart::at(Isolation::RepeatableRead)
-        .begin_in(&store.pool)
-        .await
-        .map_err(|error| persistence_error::<RegistrationError>(error))
-}
-
-/// The rows `select` finds, on `executor`.
-async fn fetch_rows<'connection>(executor: impl PgExecutor<'connection>, select: &SelectStatement) -> Result<Vec<PgRow>, RegistrationError> {
-    select
-        .to_query()
-        .fetch_all(executor)
-        .await
-        .map_err(|error| persistence_error::<RegistrationError>(error))
-}
-
-/// The registrations `select` finds, each with its `information`.
+/// The registrations `select` finds, each with its `information`, read on an
+/// idle connection of the pool, and once more on a probed one when the idle
+/// connection was lost.
 async fn read_registrations(store: &PostgresRegistrationStore, select: &SelectStatement) -> Result<Vec<ContextSourceRegistration>, RegistrationError> {
-    let rows = fetch_rows(&store.pool, select).await?;
+    let rows = read_idle(&store.pool, |mut connection| async move { select.to_query().fetch_all(&mut *connection).await })
+        .await
+        .map_err(|error| persistence_error::<RegistrationError>(error))?;
     registrations_of(store.attribute_names.as_ref(), &rows).await
 }
 
@@ -190,12 +178,12 @@ pub(super) async fn exists(store: &PostgresRegistrationStore, id: &Identifier) -
         .from(Csr::Table)
         .and_where(SeaExpr::col(Csr::Id).eq(id.as_str()))
         .to_owned();
-    let statement = Query::select().expr(SeaExpr::exists(inner)).to_owned();
-    let row: (bool,) = statement
-        .to_query_as()
-        .fetch_one(&store.pool)
-        .await
-        .map_err(|error| persistence_error::<RegistrationError>(error))?;
+    let statement = &Query::select().expr(SeaExpr::exists(inner)).to_owned();
+    let row: (bool,) = read_idle(&store.pool, |mut connection| async move {
+        statement.to_query_as().fetch_one(&mut *connection).await
+    })
+    .await
+    .map_err(|error| persistence_error::<RegistrationError>(error))?;
     Ok(row.0)
 }
 
@@ -241,17 +229,19 @@ pub(super) async fn query_compiled(
     compiled: &CompiledCsrQuery,
     window: &PageWindow,
 ) -> Result<RegistrationPage, RegistrationError> {
-    let built = csr_sql::build_csr_query(compiled, window).map_err(|error| persistence_error::<RegistrationError>(error))?;
-    // The total counts the snapshot the page is read from.
-    let mut transaction = begin_snapshot(store).await?;
-    let (total,): (i64,) = built
-        .count
-        .to_query_as()
-        .fetch_one(&mut *transaction)
-        .await
-        .map_err(|error| persistence_error::<RegistrationError>(error))?;
-    let rows = fetch_rows(&mut *transaction, &built.select).await?;
-    transaction.commit().await.map_err(|error| persistence_error::<RegistrationError>(error))?;
+    let built = &csr_sql::build_csr_query(compiled, window).map_err(|error| persistence_error::<RegistrationError>(error))?;
+    // The total counts the snapshot the page is read from, so both statements
+    // run in one REPEATABLE READ transaction.
+    let snapshot = &TransactionStart::at(Isolation::RepeatableRead);
+    let (total, rows) = read_idle(&store.pool, |mut connection| async move {
+        let mut transaction = snapshot.begin_on(&mut connection).await?;
+        let (total,): (i64,) = built.count.to_query_as().fetch_one(&mut *transaction).await?;
+        let rows = built.select.to_query().fetch_all(&mut *transaction).await?;
+        transaction.commit().await?;
+        Ok((total, rows))
+    })
+    .await
+    .map_err(|error| persistence_error::<RegistrationError>(error))?;
     let mut csrs = registrations_of(store.attribute_names.as_ref(), &rows).await?;
     // Clause 5.5.9.1: a backward or from-end keyset page was read descending so
     // a single `id` index scan could serve it; it is reversed here to the

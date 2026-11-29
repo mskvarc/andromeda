@@ -34,8 +34,11 @@ use andromeda_context_space::context_target::ContextTarget;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_persistence_failure::persistence_failure::PersistenceFailure;
 use andromeda_postgresql_context_store::entity::{identity_row_lock::IdentityRowLock, repo::EntityRepository};
-use andromeda_postgresql_pool::persistence_classification::classify;
-use andromeda_postgresql_seaquery::statement::Statement;
+use andromeda_postgresql_pool::{
+    idle_checkout::{begin_idle, read_idle},
+    persistence_classification::classify,
+};
+use andromeda_postgresql_seaquery::{statement::Statement, transaction::TransactionStart};
 use andromeda_postgresql_temporal_store::intent_application::{apply_intents_in_tx, intent_source::IntentSource};
 use andromeda_telemetry::statement::{ObservedStatement, observe_statement};
 use andromeda_temporal::{
@@ -111,7 +114,9 @@ impl PostgresTemporalIntentStore {
     /// is queued outside them and every intent is still held.
     async fn apply_held(&self, owner: LeaseHolder, intents: &[ClaimedTemporalIntent]) -> Result<TemporalIntentApplicationOutcome, TemporalError> {
         let keys: Vec<i64> = intents.iter().map(|intent| intent.key.get()).collect();
-        let mut tx = self.pool.begin().await.map_err(|error| persistence(&error))?;
+        let mut tx = begin_idle(&self.pool, &TransactionStart::default())
+            .await
+            .map_err(|error| persistence(&error))?;
         let behind: bool = behind_earlier_statement(&keys)
             .to_query_scalar()
             .fetch_one(&mut *tx)
@@ -157,11 +162,12 @@ impl TemporalIntentQueue for PostgresTemporalIntentStore {
     }
 
     async fn last_intent_for(&self, entity_id: &Identifier) -> Result<Option<TemporalIntentKey>, TemporalError> {
-        let newest: Option<i64> = last_intent_statement(entity_id)
-            .to_query_scalar()
-            .fetch_one(&self.pool)
-            .await
-            .map_err(|error| persistence(&error))?;
+        let statement = &last_intent_statement(entity_id);
+        let newest: Option<i64> = read_idle(&self.pool, |mut connection| async move {
+            statement.to_query_scalar().fetch_one(&mut *connection).await
+        })
+        .await
+        .map_err(|error| persistence(&error))?;
         newest
             .map(|key| TemporalIntentKey::new(key).map_err(|error| TemporalError::from(PersistenceFailure::Undecodable.record(&error))))
             .transpose()

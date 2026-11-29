@@ -1,60 +1,37 @@
 //! A connection a read share admitted for one statement of a planning, and
 //! how the statement runs on it.
 //!
-//! The share takes an idle connection without the readiness probe an acquire
-//! runs, so a statement that finds one idle sends nothing before its own
-//! exchange. On a planned session the planning's settings are the session's
-//! own. On a connection of the pool a statement whose planning sets anything
-//! sets it in a transaction of its own, whose opening the driver sends and
-//! waits on before the statement. The statement only reads, so that transaction ends in the
-//! rollback its drop queues on the connection. The pool sends the rollback
-//! with the readiness probe it runs on the returned connection, so the caller
-//! waits for no `COMMIT`, and a transaction that only read ends the same
-//! either way.
+//! The share takes an idle connection without the probe an acquire runs, so a
+//! statement that finds one idle sends nothing before its own exchange. On a
+//! planned session the planning's settings are the session's own. On a
+//! connection of the pool a statement whose planning sets anything sets it in
+//! a transaction of its own, whose opening the driver sends and waits on
+//! before the statement. The statement only reads, so that transaction ends in
+//! the rollback its drop queues on the connection. The pool sends the rollback
+//! as it readies the returned connection, so the caller waits for no `COMMIT`,
+//! and a transaction that only read ends the same either way.
 //!
-//! A connection lost while it sat idle, because its server restarted or ended
-//! the session, fails the statement's first exchange. A statement on a
-//! connection taken without the probe whose failure says the connection
-//! itself ended runs once more, keeping its permit, on a connection the pool
-//! probes as it hands it out, and the lost connection is closed rather than
-//! handed back. The statement only reads, so running it again is sound
-//! whether the connection was lost before it or while it ran. The connection
-//! is waited for within what is left of the share's acquire deadline, counted
-//! from the statement's admission, and a statement that gets none in time
-//! returns the failure of its lost connection. A failure on a probed
-//! connection, and every failure that is not the loss of the connection, is
-//! returned as it is.
+//! A statement on a connection taken without the probe whose failure says the
+//! connection itself ended runs once more, keeping its permit, on a connection
+//! of the share's pool that the pool probes as it hands it out, waited for
+//! within what is left of the share's acquire deadline counted from the
+//! statement's admission.
 
-use crate::{
-    acquire_deadline::AcquireDeadline,
-    connection_origin::{ConnectionOrigin, FailedStatement},
-    pool_share::SharedConnection,
-};
+use crate::{acquire_deadline::AcquireDeadline, pool_share::SharedConnection, rerun::Rerun};
 use andromeda_postgresql_seaquery::{statement::Statement, statement_planning::StatementPlanning, transaction::TransactionStart};
 use sea_query::SelectStatement;
-use sqlx::{PgPool, postgres::PgRow};
-use tokio::time::timeout;
+use sqlx::{PgConnection, PgPool, postgres::PgRow};
 
 /// A connection for one statement, with where it came from and the planning
 /// the statement runs as.
 #[derive(Debug)]
 pub struct PlannedConnection {
-    /// The connection, with the share's permit.
+    /// The connection, where it came from, and the share's permit.
     connection: SharedConnection,
-    /// Where the connection came from, which decides whether the statement
-    /// sets its planning in a transaction and whether it runs again.
-    origin: ConnectionOrigin,
     /// How PostgreSQL plans and runs the statement.
     planning: StatementPlanning,
-    /// Where the statement runs again when its connection was lost.
-    rerun: Rerun,
-}
-
-/// Where a statement whose connection was lost runs again: a connection of
-/// the share's pool, which probes it as it hands it out.
-#[derive(Debug)]
-pub(crate) struct Rerun {
-    /// The share's pool.
+    /// The share's pool, where the statement runs again when its connection
+    /// was lost.
     pool: PgPool,
     /// The statement's acquire deadline, counted from its admission, within
     /// what is left of which it waits for a connection of `pool`.
@@ -62,14 +39,15 @@ pub(crate) struct Rerun {
 }
 
 impl PlannedConnection {
-    /// The statement planned `planning` on `connection`, which came from
-    /// `origin`, run again as `rerun` says when the connection was lost.
-    pub(crate) const fn new(connection: SharedConnection, origin: ConnectionOrigin, planning: StatementPlanning, rerun: Rerun) -> PlannedConnection {
+    /// The statement planned `planning` on `connection`, run again on a
+    /// connection of `pool` waited for within what is left of `deadline`
+    /// when the connection was lost.
+    pub(crate) fn new(connection: SharedConnection, planning: StatementPlanning, pool: &PgPool, deadline: AcquireDeadline) -> PlannedConnection {
         PlannedConnection {
             connection,
-            origin,
             planning,
-            rerun,
+            pool: pool.clone(),
+            deadline,
         }
     }
 
@@ -84,50 +62,18 @@ impl PlannedConnection {
     /// the share's acquire deadline.
     pub async fn fetch(self, statement: &SelectStatement) -> Result<Vec<PgRow>, sqlx::Error> {
         let PlannedConnection {
-            mut connection,
-            origin,
+            connection: SharedConnection { connection, origin, permit },
             planning,
-            rerun,
+            pool,
+            deadline,
         } = self;
-        let failure = match fetch_on(&mut connection, origin.transaction(planning), statement).await {
-            Ok(rows) => return Ok(rows),
-            Err(failure) => failure,
-        };
-        match origin.after_failure(&failure) {
-            FailedStatement::Returned => Err(failure),
-            FailedStatement::RunsAgain => {
-                tracing::debug!(error = %failure, ?origin, "a connection taken without the acquire probe was lost; its statement runs again on a probed one");
-                match rerun.connection(connection).await {
-                    Ok(mut probed) => fetch_on(&mut probed, ConnectionOrigin::Probed.transaction(planning), statement).await,
-                    Err(error) => {
-                        tracing::debug!(%error, "no probed connection could be taken in place of a lost one, so its statement returns the lost connection's failure");
-                        Err(failure)
-                    }
-                }
-            }
-        }
-    }
-}
-
-impl Rerun {
-    /// A statement run again on a connection of `pool`, waited for within
-    /// what is left of `deadline`.
-    pub(crate) const fn new(pool: PgPool, deadline: AcquireDeadline) -> Rerun {
-        Rerun { pool, deadline }
-    }
-
-    /// The admission of `lost` on a probed connection of the pool, `lost`'s
-    /// own connection closed.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`sqlx::Error::PoolTimedOut`] when no connection is handed out
-    /// within what is left of the acquire deadline, and the pool's error when
-    /// one cannot be opened.
-    async fn connection(&self, lost: SharedConnection) -> Result<SharedConnection, sqlx::Error> {
-        timeout(self.deadline.left(), lost.replaced_from(&self.pool))
-            .await
-            .unwrap_or(Err(sqlx::Error::PoolTimedOut))
+        let rows = Rerun::new(&pool, deadline)
+            .run(connection, origin, |mut connection, origin| async move {
+                fetch_on(&mut connection, origin.transaction(planning), statement).await
+            })
+            .await;
+        drop(permit);
+        rows
     }
 }
 
@@ -138,10 +84,10 @@ impl Rerun {
 ///
 /// Returns the driver's error when the statement fails or the transaction
 /// cannot begin.
-async fn fetch_on(connection: &mut SharedConnection, start: Option<TransactionStart>, statement: &SelectStatement) -> Result<Vec<PgRow>, sqlx::Error> {
+async fn fetch_on(connection: &mut PgConnection, start: Option<TransactionStart>, statement: &SelectStatement) -> Result<Vec<PgRow>, sqlx::Error> {
     let query = statement.to_query();
     let Some(start) = start else {
-        return query.fetch_all(&mut ***connection).await;
+        return query.fetch_all(connection).await;
     };
     let mut transaction = start.begin_on(connection).await?;
     query.fetch_all(&mut *transaction).await

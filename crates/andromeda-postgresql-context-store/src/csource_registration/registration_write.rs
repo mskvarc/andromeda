@@ -19,6 +19,7 @@ use andromeda_postgresql_schema::csr::{Csr, RegistrationInformation};
 use andromeda_postgresql_seaquery::{
     external_arguments::{ExternalArguments, ExternallyBound},
     statement::Statement,
+    transaction::TransactionStart,
 };
 use andromeda_registration::{
     error::RegistrationError,
@@ -50,7 +51,7 @@ fn swept_select(cutoff: DateTime<Utc>) -> SelectStatement {
 pub(super) async fn delete_expired(store: &PostgresRegistrationStore, cutoff: DateTime<Utc>) -> Result<Option<ExpiredDeletion>, RegistrationError> {
     let mut transaction = store
         .clock_writers
-        .begin()
+        .begin(&TransactionStart::default())
         .await
         .map_err(|error| persistence_error::<RegistrationError>(error))?;
     // The rows to return are read before either deletion, information rows
@@ -110,7 +111,7 @@ pub(super) async fn delete_expired(store: &PostgresRegistrationStore, cutoff: Da
 pub(super) async fn create(store: &PostgresRegistrationStore, id: &Identifier, params: &CreateCsrParams) -> Result<WrittenRegistration, RegistrationError> {
     let mut transaction = store
         .clock_writers
-        .begin()
+        .begin(&TransactionStart::default())
         .await
         .map_err(|error| persistence_error::<RegistrationError>(error))?;
     let information = prepare_information(&mut transaction, &params.information, store.attribute_names.as_ref())
@@ -144,7 +145,7 @@ pub(super) async fn update(
 ) -> Result<RegistrationMutation<WrittenRegistration>, RegistrationError> {
     let mut transaction = store
         .clock_writers
-        .begin()
+        .begin(&TransactionStart::default())
         .await
         .map_err(|error| persistence_error::<RegistrationError>(error))?;
     let information = prepare_information(&mut transaction, &values.information, store.attribute_names.as_ref())
@@ -190,7 +191,7 @@ pub(super) async fn record_forwarding_outcome(
 pub(super) async fn delete(store: &PostgresRegistrationStore, id: &Identifier) -> Result<RegistrationMutation<CsourceChangeRevision>, RegistrationError> {
     let mut transaction = store
         .clock_writers
-        .begin()
+        .begin(&TransactionStart::default())
         .await
         .map_err(|error| persistence_error::<RegistrationError>(error))?;
     // Removed before the registration row, so the deletion holds whatever

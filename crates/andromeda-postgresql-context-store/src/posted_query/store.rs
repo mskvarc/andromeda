@@ -16,13 +16,16 @@ use andromeda_posted_query::{
     retention::PostedQueryQuota,
     store::{PostedQueryStore, PostedQueryStoreFuture},
 };
-use andromeda_postgresql_seaquery::statement::Statement;
+use andromeda_postgresql_pool::idle_checkout::{begin_idle, read_idle};
+use andromeda_postgresql_seaquery::{statement::Statement, transaction::TransactionStart};
 use chrono::{DateTime, Utc};
 
 impl PostedQueryStore for PostedQueryRepository {
     fn hold<'a>(&'a self, query: &'a PostedQuery, expires_at: DateTime<Utc>, quota: PostedQueryQuota) -> PostedQueryStoreFuture<'a, ()> {
         Box::pin(async move {
-            let mut transaction = self.pool().begin().await.map_err(|error| persistence_error::<PostedQueryError>(error))?;
+            let mut transaction = begin_idle(self.pool(), &TransactionStart::default())
+                .await
+                .map_err(|error| persistence_error::<PostedQueryError>(error))?;
             lock_writes(&mut transaction).await?;
             hold_statement(query, expires_at)?
                 .to_query()
@@ -42,11 +45,12 @@ impl PostedQueryStore for PostedQueryRepository {
 
     fn get<'a>(&'a self, digest: &'a QueryDigest, kind: PostedQueryKind) -> PostedQueryStoreFuture<'a, Option<PostedQuery>> {
         Box::pin(async move {
-            let row = live_statement(digest, kind)
-                .to_query()
-                .fetch_optional(self.pool())
-                .await
-                .map_err(|error| persistence_error::<PostedQueryError>(error))?;
+            let statement = &live_statement(digest, kind);
+            let row = read_idle(self.pool(), |mut connection| async move {
+                statement.to_query().fetch_optional(&mut *connection).await
+            })
+            .await
+            .map_err(|error| persistence_error::<PostedQueryError>(error))?;
             row.map(|row| posted_query_of(kind, &row)).transpose()
         })
     }

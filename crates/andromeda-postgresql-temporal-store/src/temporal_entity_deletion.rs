@@ -39,13 +39,14 @@ use crate::{
 use andromeda_context_space::context_target::ContextTarget;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_postgresql_branch::schema_iden;
+use andromeda_postgresql_pool::idle_checkout::begin_idle;
 use andromeda_postgresql_query::history_source::{HistoryBranch, PendingEntries, entity_rows::holds_visible_evolution};
 use andromeda_postgresql_schema::{
     current::Entities,
     queue::TemporalAppendIntents,
     temporal::{AttributeHistory, ScopeHistory, TemporalAttributeStreams},
 };
-use andromeda_postgresql_seaquery::{aggregate::count_all, branch::qualified, statement::Statement};
+use andromeda_postgresql_seaquery::{aggregate::count_all, branch::qualified, statement::Statement, transaction::TransactionStart};
 use andromeda_postgresql_stored_form::entity_sides::holds_evolution;
 use andromeda_postgresql_stored_values::entity_key::EntityKey;
 use andromeda_postgresql_temporal_query::alias::{Ah, S, Te};
@@ -116,7 +117,7 @@ impl TemporalRepository {
     /// statement fails, and [`TemporalStoreError::StoredCatalog`] when the
     /// stored temporal-entity key is outside the range the database assigns.
     pub async fn delete_temporal_evolution(&self, target: &ContextTarget, entity_id: &Identifier) -> Result<TemporalEvolutionDeletion, TemporalStoreError> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = begin_idle(&self.pool, &TransactionStart::default()).await?;
         let branch = deleted_branch(target);
         let schema = branch.schema();
         let entity_key = locate_temporal_entity(&mut tx, &branch, entity_id).await?;

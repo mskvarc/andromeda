@@ -47,13 +47,13 @@ use andromeda_ngsi_ld_query::temporal::compiled::CompiledTemporalQuery;
 use andromeda_postgresql_attribute_instance::{name_keys::MentionedNames, name_resolution::resolve_mentioned};
 use andromeda_postgresql_branch::schema_iden;
 use andromeda_postgresql_query::history_source::HistoryBranch;
-use andromeda_postgresql_seaquery::{command::Command, statement::Statement};
+use andromeda_postgresql_seaquery::{command::Command, statement::Statement, transaction::TransactionStart};
 use andromeda_postgresql_stored_values::dataset_key::DatasetKey;
 use andromeda_postgresql_temporal_query::history::build_temporal_history_query;
 use andromeda_temporal::{error::TemporalError, merged_parts::LocalPart};
 use chrono::Utc;
 use sea_query::DynIden;
-use sqlx::{Connection, PgConnection, Row};
+use sqlx::{PgConnection, Row};
 use std::{collections::HashSet, slice};
 
 /// The key the staging counts its own catalogue and stream keys down from:
@@ -82,8 +82,7 @@ impl TemporalRepository {
         compiled: &CompiledTemporalQuery,
         answered: &[TemporalHistoryRow],
     ) -> Result<Vec<TemporalAggregationRow>, TemporalError> {
-        let mut connection = self.reads.acquire().await.map_err(TemporalStoreError::from)?;
-        let mut tx = connection.begin().await.map_err(TemporalStoreError::from)?;
+        let mut tx = self.reads.begin(&TransactionStart::default()).await.map_err(TemporalStoreError::from)?;
         let branch = branch_schema(schema_iden(target));
         for statement in staging_tables(&branch) {
             statement.to_query().execute(&mut *tx).await.map_err(TemporalStoreError::from)?;

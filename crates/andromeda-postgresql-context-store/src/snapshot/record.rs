@@ -26,8 +26,9 @@ use andromeda_ngsi_ld_model::{
     snapshot::{ExecutionResultDetails, Snapshot, SnapshotPriority, SnapshotStatus},
     snapshot_filter::PurgeCandidate,
 };
+use andromeda_postgresql_pool::idle_checkout::{begin_idle, read_idle};
 use andromeda_postgresql_schema::snapshot::{SnapshotPreparation, Snapshots};
-use andromeda_postgresql_seaquery::{clock::now, statement::Statement};
+use andromeda_postgresql_seaquery::{clock::now, statement::Statement, transaction::TransactionStart};
 use andromeda_postgresql_stored_values::snapshot_status::SnapshotStatusCode;
 use andromeda_snapshot::error::SnapshotError;
 use chrono::{DateTime, Utc};
@@ -70,32 +71,56 @@ pub(crate) fn snapshot_select() -> SelectStatement {
     select
 }
 
+/// The stored surrogate key of the Snapshot `id` names, on `executor`.
+async fn stored_snapshot_key<'e, E>(executor: E, id: &Identifier) -> Result<Option<i64>, sqlx::Error>
+where
+    E: sqlx::Executor<'e, Database = Postgres>,
+{
+    Query::select()
+        .column(Snapshots::SnapshotKey)
+        .from(Snapshots::Table)
+        .and_where(Expr::col(Snapshots::Id).eq(id.as_str()))
+        .to_owned()
+        .to_query_scalar::<i64>()
+        .fetch_optional(executor)
+        .await
+}
+
+/// A stored surrogate key as the Snapshot key it is.
+fn snapshot_key(stored: Option<i64>) -> Result<Option<SnapshotKey>, SnapshotError> {
+    stored
+        .map(|raw| SnapshotKey::try_from(raw).map_err(|error| SnapshotError::from(undecodable(&error))))
+        .transpose()
+}
+
 /// Resolve one Snapshot's surrogate key by URI.
 pub(crate) async fn snapshot_key_of<'e, E>(executor: E, id: &Identifier) -> Result<Option<SnapshotKey>, SnapshotError>
 where
     E: sqlx::Executor<'e, Database = Postgres>,
 {
-    let statement = Query::select()
-        .column(Snapshots::SnapshotKey)
-        .from(Snapshots::Table)
-        .and_where(Expr::col(Snapshots::Id).eq(id.as_str()))
-        .to_owned();
-    let raw = statement
-        .to_query_scalar::<i64>()
-        .fetch_optional(executor)
-        .await
-        .map_err(|error| persistence_error::<SnapshotError>(error))?;
-    raw.map(|raw| SnapshotKey::try_from(raw).map_err(|error| SnapshotError::from(undecodable(&error))))
-        .transpose()
+    snapshot_key(
+        stored_snapshot_key(executor, id)
+            .await
+            .map_err(|error| persistence_error::<SnapshotError>(error))?,
+    )
+}
+
+/// Resolve one Snapshot's surrogate key by URI on an idle connection of
+/// `pool`, and once more on a probed one when the idle connection was lost.
+async fn idle_snapshot_key_of(pool: &PgPool, id: &Identifier) -> Result<Option<SnapshotKey>, SnapshotError> {
+    snapshot_key(
+        read_idle(pool, |mut connection| async move { stored_snapshot_key(&mut *connection, id).await })
+            .await
+            .map_err(|error| persistence_error::<SnapshotError>(error))?,
+    )
 }
 
 /// Read one snapshot by URI.
 pub(crate) async fn read_snapshot(pool: &PgPool, id: &Identifier) -> Result<Option<Snapshot>, SnapshotError> {
     let mut select = snapshot_select();
     select.and_where(Expr::col((Snapshots::Table, Snapshots::Id)).eq(id.as_str()));
-    let row = select
-        .to_query()
-        .fetch_optional(pool)
+    let select = &select;
+    let row = read_idle(pool, |mut connection| async move { select.to_query().fetch_optional(&mut *connection).await })
         .await
         .map_err(|error| persistence_error::<SnapshotError>(error))?;
     row.as_ref()
@@ -106,12 +131,12 @@ pub(crate) async fn read_snapshot(pool: &PgPool, id: &Identifier) -> Result<Opti
 
 /// Whether a snapshot with this URI exists.
 pub(crate) async fn snapshot_exists(pool: &PgPool, id: &Identifier) -> Result<bool, SnapshotError> {
-    Ok(snapshot_key_of(pool, id).await?.is_some())
+    Ok(idle_snapshot_key_of(pool, id).await?.is_some())
 }
 
 /// Resolve the published branch owned by one Snapshot URI.
 pub(crate) async fn resolve_snapshot_target(pool: &PgPool, id: &Identifier) -> Result<Option<SnapshotTarget>, SnapshotError> {
-    Ok(snapshot_key_of(pool, id).await?.map(|key| SnapshotTarget::published(key, id.clone())))
+    Ok(idle_snapshot_key_of(pool, id).await?.map(|key| SnapshotTarget::published(key, id.clone())))
 }
 
 /// Resolve the private staging branch populated while a capture is preparing.
@@ -136,7 +161,9 @@ pub(crate) async fn update_snapshot_metadata(
     receiver_info: MetadataChange<Vec<KeyValuePair>>,
     new_expires_at: Option<DateTime<Utc>>,
 ) -> Result<u64, SnapshotError> {
-    let mut transaction = pool.begin().await.map_err(|error| persistence_error::<SnapshotError>(error))?;
+    let mut transaction = begin_idle(pool, &TransactionStart::default())
+        .await
+        .map_err(|error| persistence_error::<SnapshotError>(error))?;
     let mut statement = Query::update();
     statement
         .table(Snapshots::Table)
@@ -266,12 +293,11 @@ pub(crate) async fn update_status(
 
 /// Every snapshot, as the purge filter (clause 5.16.7) reads it.
 pub(crate) async fn read_purge_candidates(pool: &PgPool) -> Result<Vec<PurgeCandidate>, SnapshotError> {
-    let rows = Query::select()
+    let select = &Query::select()
         .columns([Snapshots::Id, Snapshots::SnapshotLifetime, Snapshots::SnapshotPriority, Snapshots::Endpoint])
         .from(Snapshots::Table)
-        .to_owned()
-        .to_query()
-        .fetch_all(pool)
+        .to_owned();
+    let rows = read_idle(pool, |mut connection| async move { select.to_query().fetch_all(&mut *connection).await })
         .await
         .map_err(|error| persistence_error::<SnapshotError>(error))?;
     rows.iter()

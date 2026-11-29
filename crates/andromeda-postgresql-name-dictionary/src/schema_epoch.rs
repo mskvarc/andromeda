@@ -59,7 +59,7 @@ fn schema_epoch_query() -> SelectStatement {
 /// Taken as an executor rather than always the pool so a minting resolution can
 /// probe on the connection its transaction already holds, never reaching into
 /// the pool for a second connection mid-commit.
-pub(crate) async fn read_schema_epoch<'e, E: Executor<'e, Database = Postgres>>(executor: E) -> Result<Option<i64>, NameLookupError> {
+pub(crate) async fn read_schema_epoch<'e, E: Executor<'e, Database = Postgres>>(executor: E) -> Result<Option<i64>, sqlx::Error> {
     let stamped: Option<DateTime<Utc>> = schema_epoch_query().to_query_scalar().fetch_optional(executor).await?;
     Ok(stamped.map(|applied_at| applied_at.timestamp_micros()))
 }
@@ -73,7 +73,7 @@ pub(crate) async fn read_schema_epoch<'e, E: Executor<'e, Database = Postgres>>(
 ///
 /// Returns [`NameLookupError::Statement`] when the stamp read fails.
 pub async fn read_established_epoch(pool: &PgPool) -> Result<Option<i64>, NameLookupError> {
-    read_schema_epoch(pool).await
+    Ok(read_schema_epoch(pool).await?)
 }
 
 #[cfg(test)]

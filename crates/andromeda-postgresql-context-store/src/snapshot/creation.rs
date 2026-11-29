@@ -12,9 +12,9 @@ use crate::{
 };
 use andromeda_context_space::{snapshot_branch::SnapshotBranch, snapshot_key::SnapshotKey};
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
-use andromeda_postgresql_pool::sql_state::violates_unique_constraint;
+use andromeda_postgresql_pool::{idle_checkout::begin_idle, sql_state::violates_unique_constraint};
 use andromeda_postgresql_schema::snapshot::{SnapshotPreparation, Snapshots};
-use andromeda_postgresql_seaquery::statement::Statement;
+use andromeda_postgresql_seaquery::{statement::Statement, transaction::TransactionStart};
 use andromeda_snapshot::{error::SnapshotError, store::InsertSnapshotParams};
 use sea_query::{Expr, InsertStatement, Query, SimpleExpr};
 use sqlx::PgPool;
@@ -93,7 +93,9 @@ fn preparation_insert(params: &InsertSnapshotParams<'_>, snapshot_key: SnapshotK
 /// staging branch schema, all in one transaction. The published branch comes
 /// into being only when the preparation renames the staging schema.
 pub(crate) async fn create_snapshot(pool: &PgPool, params: InsertSnapshotParams<'_>) -> Result<(), SnapshotError> {
-    let mut tx = pool.begin().await.map_err(|error| persistence_error::<SnapshotError>(error))?;
+    let mut tx = begin_idle(pool, &TransactionStart::default())
+        .await
+        .map_err(|error| persistence_error::<SnapshotError>(error))?;
     let snapshot_key_raw: i64 = control_insert(&params)?
         .to_query_scalar()
         .fetch_one(&mut *tx)

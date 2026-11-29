@@ -12,6 +12,7 @@
 
 use crate::{
     bounded_keys::{bounded_keys, bounded_names, preload_row_limit},
+    committed_read::{committed_rows, committed_schema_epoch},
     dictionary_relation::DictionaryRelation,
     dictionary_rows::{CachePublication, decode, held_publication},
     dictionary_statements::{held_select_query, key_select_query, name_insert_query, name_select_query, preload_query},
@@ -24,10 +25,11 @@ use andromeda_postgresql_seaquery::statement::Statement;
 use andromeda_postgresql_stored_values::resolved_names::ResolvedNames;
 use andromeda_telemetry::name_dictionary::{DictionaryEntries, record_inserted, record_lookups};
 use moka::sync::Cache;
-use sqlx::{Executor, PgConnection, Postgres, postgres::PgPool};
+use sqlx::{PgConnection, postgres::PgPool};
 use std::{
     collections::HashMap,
     fmt::Debug,
+    future::Future,
     sync::{
         Arc,
         atomic::{AtomicI64, AtomicU64, Ordering},
@@ -237,10 +239,11 @@ impl<N: DictionaryRelation> NameCache<N> {
     ///
     /// The check is throttled so a steady-state resolution that touches nothing
     /// but cached hits still pays at most one catalogue read per
-    /// [`EPOCH_CHECK_INTERVAL`], and it runs on the caller's executor so a
-    /// minting resolution never reaches into the pool for a second connection
-    /// while its transaction holds one.
-    async fn revalidate_epoch<'e, E: Executor<'e, Database = Postgres>>(&self, executor: E) -> Result<(), NameLookupError> {
+    /// [`EPOCH_CHECK_INTERVAL`], and `stamp` is awaited only when the check is
+    /// due. A minting resolution reads the stamp on its own connection, so it
+    /// never reaches into the pool for a second connection while its
+    /// transaction holds one; a read takes an idle connection of the pool.
+    async fn revalidate_epoch(&self, stamp: impl Future<Output = Result<Option<i64>, sqlx::Error>>) -> Result<(), NameLookupError> {
         let now = now_millis();
         let last = self.epoch_checked_at.load(Ordering::Relaxed);
         if Duration::from_millis(now.saturating_sub(last)) < EPOCH_CHECK_INTERVAL {
@@ -251,7 +254,7 @@ impl<N: DictionaryRelation> NameCache<N> {
         self.epoch_checked_at.store(now, Ordering::Relaxed);
         // A schema migrated but not yet stamped answers nothing about staleness;
         // leave the cache and the baseline as they are until a stamp appears.
-        let Some(observed) = read_schema_epoch(executor).await? else {
+        let Some(observed) = stamp.await? else {
             return Ok(());
         };
         let previous = self.schema_epoch.swap(observed, Ordering::Relaxed);
@@ -271,7 +274,7 @@ impl<N: DictionaryRelation> NameLookup<N> for NameCache<N> {
     /// becomes visible to predicates as soon as it is first written.
     async fn lookup(&self, names: &[N]) -> Result<ResolvedNames<N>, NameLookupError> {
         // The read path resolves on the pool, so it revalidates there too.
-        self.revalidate_epoch(&self.pool).await?;
+        self.revalidate_epoch(committed_schema_epoch(&self.pool)).await?;
         let (mut resolved, missing) = self.probe(names);
         if missing.is_empty() {
             return Ok(ResolvedNames::from_pairs(resolved));
@@ -279,7 +282,7 @@ impl<N: DictionaryRelation> NameLookup<N> for NameCache<N> {
         let wanted = distinct_text(&missing);
         // The pool rather than a caller's connection: publication to the cache
         // is only sound from a committed snapshot, which is what this read sees.
-        let rows = name_select_query::<N>(&wanted).to_query().fetch_all(&self.pool).await?;
+        let rows = committed_rows(&self.pool, &name_select_query::<N>(&wanted)).await?;
         let found = decode::<N>(&rows)?;
         self.absorb(&found, CachePublication::Publish);
         resolved.extend(found);
@@ -303,7 +306,7 @@ impl<N: DictionaryRelation> NameLookup<N> for NameCache<N> {
     async fn resolve_or_create(&self, connection: &mut PgConnection, names: &[N]) -> Result<HashMap<N, N::Key>, NameLookupError> {
         // On the caller's own connection, never the pool: a minting resolution
         // must not hold a second connection while its transaction holds one.
-        self.revalidate_epoch(&mut *connection).await?;
+        self.revalidate_epoch(read_schema_epoch(&mut *connection)).await?;
         let (mut resolved, missing) = self.probe(names);
         if missing.is_empty() {
             return Ok(resolved.into_iter().collect());
@@ -352,12 +355,12 @@ impl<N: DictionaryRelation> NameLookup<N> for NameCache<N> {
     /// publishing them sound, and a key no committed row holds is not
     /// remembered as absent.
     async fn names_of(&self, keys: &[N::Key]) -> Result<HashMap<N::Key, N>, NameLookupError> {
-        self.revalidate_epoch(&self.pool).await?;
+        self.revalidate_epoch(committed_schema_epoch(&self.pool)).await?;
         let (mut named, missing) = self.named_in_memory(keys);
         if missing.is_empty() {
             return Ok(named);
         }
-        let rows = key_select_query::<N>(&missing).to_query().fetch_all(&self.pool).await?;
+        let rows = committed_rows(&self.pool, &key_select_query::<N>(&missing)).await?;
         let found = decode::<N>(&rows)?;
         self.absorb(&found, CachePublication::Publish);
         named.extend(found.into_iter().map(|(name, key)| (key, name)));
@@ -370,7 +373,7 @@ impl<N: DictionaryRelation> NameLookup<N> for NameCache<N> {
     /// The caller's transaction may have interned a name it has not committed,
     /// so what the read finds answers this caller and is not published.
     async fn names_of_on(&self, connection: &mut PgConnection, keys: &[N::Key]) -> Result<HashMap<N::Key, N>, NameLookupError> {
-        self.revalidate_epoch(&mut *connection).await?;
+        self.revalidate_epoch(read_schema_epoch(&mut *connection)).await?;
         let (mut named, missing) = self.named_in_memory(keys);
         if missing.is_empty() {
             return Ok(named);
@@ -386,6 +389,7 @@ impl<N: DictionaryRelation> NameLookup<N> for NameCache<N> {
 #[cfg(test)]
 mod tests {
     use crate::{
+        committed_read::committed_schema_epoch,
         dictionary_relation::DictionaryRelation,
         dictionary_rows::CachePublication,
         dictionary_statements::{SNAPSHOT_IS_COMMITTED_COLUMN, held_select_query, key_select_query, name_insert_query, name_select_query, preload_query},
@@ -641,7 +645,7 @@ mod tests {
                 async fn a_warm_cache_does_not_probe_the_database_within_the_check_interval() {
                     let cache = cache::<$name>();
                     assert!(
-                        cache.revalidate_epoch(&cache.pool).await.is_ok(),
+                        cache.revalidate_epoch(committed_schema_epoch(&cache.pool)).await.is_ok(),
                         "a cache inside its check interval must not probe the database"
                     );
                 }

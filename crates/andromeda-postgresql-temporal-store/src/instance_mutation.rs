@@ -31,9 +31,11 @@ use andromeda_ngsi_ld_model::temporal::{TemporalValue, observation_metadata::Obs
 use andromeda_postgresql_attribute_instance::{name_keys::MentionedNames, name_resolution::resolve_mentioned, sub_attribute::SubAttributeRecord};
 use andromeda_postgresql_branch::schema_iden;
 use andromeda_postgresql_encoding::ewkb::EwkbError;
+use andromeda_postgresql_pool::idle_checkout::{begin_idle, read_idle};
 use andromeda_postgresql_seaquery::{
     external_arguments::{ExternalArguments, ExternallyBound},
     statement::Statement,
+    transaction::TransactionStart,
 };
 use andromeda_postgresql_stored_values::{
     attribute_kind_code::stored_attribute_kind,
@@ -77,7 +79,7 @@ impl TemporalRepository {
         let Some(attribute) = self.attribute_key(attribute_name).await? else {
             return Err(TemporalStoreError::NotFound(instance_not_found(instance)));
         };
-        let mut tx = self.pool.begin().await?;
+        let mut tx = begin_idle(&self.pool, &TransactionStart::default()).await?;
         let schema = schema_iden(target);
         let stream_keys = attribute_stream_keys(&mut tx, target, entity_id, attribute).await?;
         lock_stream_evolutions(&mut tx, schema.as_ref(), &stream_keys).await?;
@@ -117,7 +119,7 @@ impl TemporalRepository {
         let Some(attribute) = self.attribute_key(attribute_name).await? else {
             return Err(TemporalStoreError::NotFound(instance_not_found(instance)));
         };
-        let mut tx = self.pool.begin().await?;
+        let mut tx = begin_idle(&self.pool, &TransactionStart::default()).await?;
         let mut mentioned = MentionedNames::default();
         if let Some(metadata) = state.metadata {
             mention(metadata, &mut mentioned);
@@ -189,10 +191,11 @@ impl TemporalRepository {
         let Some(attribute) = self.attribute_key(attribute_name).await? else {
             return Ok(None);
         };
-        Ok(select_instance_statement(instance, target, entity_id, attribute)
-            .to_query()
-            .fetch_optional(&self.pool)
-            .await?)
+        let statement = &select_instance_statement(instance, target, entity_id, attribute);
+        Ok(read_idle(&self.pool, |mut connection| async move {
+            statement.to_query().fetch_optional(&mut *connection).await
+        })
+        .await?)
     }
 }
 

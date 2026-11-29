@@ -20,6 +20,7 @@ use andromeda_postgresql_context_query::csr::{
     information_row::{ri, ri_col},
     preselect::{ANY_TYPE, entity_types_or_wildcard},
 };
+use andromeda_postgresql_pool::idle_checkout::read_idle;
 use andromeda_postgresql_schema::{
     csr::{Csr, RegistrationInformation},
     name_dictionary::AttributeNames,
@@ -160,9 +161,12 @@ impl PostgresRegistrationStore {
     /// Every (entity types, attribute name) pair the live registrations
     /// declare, as their information rows hold them.
     async fn registered_pairs(&self) -> Result<Vec<RegisteredPair>, EntityError> {
-        let rows: Vec<(Vec<String>, Option<String>)> = registered_pairs_sql()
-            .to_query_as()
-            .fetch_all(&self.pool)
+        let statement = &registered_pairs_sql();
+        let rows: Vec<(Vec<String>, Option<String>)> =
+            read_idle(
+                &self.pool,
+                |mut connection| async move { statement.to_query_as().fetch_all(&mut *connection).await },
+            )
             .await
             .map_err(|error| persistence_error::<EntityError>(error))?;
         Ok(rows

@@ -6,9 +6,11 @@
 //! so durability-neutral tuning (idle reclaim, no warm minimum, the acquire
 //! deadline) is decided once rather than per call site, and so are the shares
 //! of a tenant pool that read requests and the writes queued on one lock may
-//! hold beside every other write, and how a read runs a statement as its
+//! hold beside every other write, how a read runs a statement as its
 //! planning asks, on sessions opened with its settings where a deployment
-//! keeps them. The crate also decides which driver errors
+//! keeps them, and how a request's read or transaction takes an idle
+//! connection without the acquire probe and runs once more on a probed one
+//! when the idle one turns out lost. The crate also decides which driver errors
 //! are retryable store conditions (saturation, a rolled back transaction, an
 //! unreachable store) rather than faults, how a tenant database's URL is
 //! derived from a base URL, which base a pending-work probe of a tenant
@@ -20,7 +22,7 @@
 
 /// The one acquire deadline a holder of a share waits within.
 mod acquire_deadline;
-/// Where a read share took a planned statement's connection from.
+/// Where a holder's connection came from, and what a failure on it means.
 mod connection_origin;
 /// Returning a connection to its pool after its request let go of it.
 pub mod connection_release;
@@ -29,6 +31,9 @@ pub mod database_url;
 /// A database error the tests can construct without a live driver connection.
 #[cfg(any(test, feature = "test-support"))]
 pub mod fake_database_error;
+/// A request's checkout of a pool, an idle connection taken without the
+/// acquire probe.
+pub mod idle_checkout;
 /// How a driver error a pending-work probe hit reaches the wake loop.
 pub mod pending_work_failure;
 /// How a `sqlx` error is classified into the failure a port carries.
@@ -42,6 +47,9 @@ pub mod planned_sessions;
 pub mod pool_options;
 /// The connections of a tenant pool one class of requests may hold.
 pub mod pool_share;
+/// Running an exchange once more on a probed connection when its idle one
+/// was lost.
+mod rerun;
 /// Whether a driver error is the pool or the pooler at capacity.
 pub mod saturation;
 /// How a failure met while changing a schema is classified.

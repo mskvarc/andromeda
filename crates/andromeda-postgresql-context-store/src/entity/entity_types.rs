@@ -14,11 +14,12 @@ use crate::{
 use andromeda_context_space::context_target::ContextTarget;
 use andromeda_ngsi_ld_lexicon::{entity_type_name::EntityTypeName, identifier::Identifier};
 use andromeda_postgresql_branch::table_of;
+use andromeda_postgresql_pool::pool_share::PoolLane;
 use andromeda_postgresql_schema::{
     current::{E, Entities, EntitySearch},
     name_dictionary::EntityTypeNames,
 };
-use andromeda_postgresql_seaquery::{pg_array::any, statement::Statement};
+use andromeda_postgresql_seaquery::pg_array::any;
 use sea_query::{Expr, ExprTrait, Iden, JoinType, Order, Query, SelectStatement};
 use sqlx::Row;
 
@@ -66,7 +67,7 @@ impl EntityRepository {
     /// Returns [`ContextStoreError`] when the read fails or a stored type name
     /// does not read back as one.
     pub async fn entity_types(&self, target: &ContextTarget, id: &Identifier) -> Result<Option<Vec<EntityTypeName>>, ContextStoreError> {
-        let rows = entity_types_statement(target, id.as_str()).to_query().fetch_all(&self.pool).await?;
+        let rows = self.fetch_on(PoolLane::Whole, &entity_types_statement(target, id.as_str())).await?;
         if rows.is_empty() {
             return Ok(None);
         }

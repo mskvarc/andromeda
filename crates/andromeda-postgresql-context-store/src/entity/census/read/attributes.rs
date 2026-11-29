@@ -99,9 +99,10 @@ impl EntityRepository {
     /// Returns [`ContextStoreError`] when the read fails or a dictionary name
     /// no longer parses.
     pub async fn census_attribute_entity_types(&self, target: &ContextTarget) -> Result<Vec<AttributeEntityTypes>, ContextStoreError> {
-        let rows: Vec<(String, Vec<String>)> = attribute_entity_types_statement(target)
-            .to_query_as()
-            .fetch_all(&mut **self.reads.acquire().await?)
+        let statement = &attribute_entity_types_statement(target);
+        let rows: Vec<(String, Vec<String>)> = self
+            .reads
+            .read(|mut connection| async move { statement.to_query_as().fetch_all(&mut *connection).await })
             .await?;
         rows.into_iter()
             .map(|(attribute, types)| {
@@ -124,9 +125,10 @@ impl EntityRepository {
         let Some(attribute_key) = self.attribute_names.lookup(from_ref(attribute)).await?.get(attribute) else {
             return Ok(None);
         };
-        let rows = attribute_summary_statement(target, attribute_key)
-            .to_query_as()
-            .fetch_all(&mut **self.reads.acquire().await?)
+        let statement = &attribute_summary_statement(target, attribute_key);
+        let rows = self
+            .reads
+            .read(|mut connection| async move { statement.to_query_as().fetch_all(&mut *connection).await })
             .await?;
         attribute_summary_of(attribute, &rows)
     }

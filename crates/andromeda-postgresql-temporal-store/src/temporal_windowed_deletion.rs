@@ -39,6 +39,7 @@ use andromeda_ngsi_ld_query::temporal::{
     window::TemporalWindow,
 };
 use andromeda_postgresql_branch::schema_iden;
+use andromeda_postgresql_pool::idle_checkout::{begin_idle, read_idle};
 use andromeda_postgresql_query::{dataset_predicate::dataset_condition, history_source::axis::axis_window};
 use andromeda_postgresql_schema::{
     current::Entities,
@@ -49,6 +50,7 @@ use andromeda_postgresql_seaquery::{
     branch::qualified,
     pg_array::{is_any_of, is_none_of},
     statement::Statement,
+    transaction::TransactionStart,
 };
 use andromeda_postgresql_stored_values::{attribute_name_key::AttributeNameKey, resolved_names::ResolvedNames};
 use andromeda_postgresql_temporal_query::alias::{Ah, S, Te};
@@ -81,18 +83,20 @@ impl TemporalRepository {
         if entity_ids.is_empty() {
             return Ok(0);
         }
-        let schema = schema_iden(target);
-        let mut connection = self.pool.acquire().await?;
-        let attributes = self.scoped_attributes(scope).await?;
-        let stream_keys = matching_stream_keys(&mut connection, schema.as_ref(), entity_ids, scope, &attributes).await?;
-        if stream_keys.is_empty() {
-            return Ok(0);
-        }
-        let row = windowed_count_statement(schema.as_ref(), &stream_keys, &scope.window)
-            .to_query()
-            .fetch_one(&mut *connection)
-            .await?;
-        let matched: i64 = row.try_get("matched")?;
+        let schema = &schema_iden(target);
+        let attributes = &self.scoped_attributes(scope).await?;
+        let matched = read_idle(&self.pool, |mut connection| async move {
+            let stream_keys = matching_stream_keys(&mut connection, schema.as_ref(), entity_ids, scope, attributes).await?;
+            if stream_keys.is_empty() {
+                return Ok(0);
+            }
+            let row = windowed_count_statement(schema.as_ref(), &stream_keys, &scope.window)
+                .to_query()
+                .fetch_one(&mut *connection)
+                .await?;
+            row.try_get::<i64, _>("matched")
+        })
+        .await?;
         Ok(u64::try_from(matched).map_err(|_| StoredCatalogError::NegativeCount { count: matched })?)
     }
 
@@ -111,7 +115,7 @@ impl TemporalRepository {
         if entity_ids.is_empty() {
             return Ok(0);
         }
-        let mut tx = self.pool.begin().await?;
+        let mut tx = begin_idle(&self.pool, &TransactionStart::default()).await?;
         let schema = schema_iden(target);
 
         // Lock the addressed entities so a concurrent temporal write cannot
@@ -179,11 +183,11 @@ async fn matching_stream_keys(
     entity_ids: &[Identifier],
     scope: &TemporalHistoryDeleteScope,
     attributes: &ResolvedNames<AttributeName>,
-) -> Result<Vec<i64>, TemporalStoreError> {
-    Ok(matching_streams_query(schema, entity_ids, scope, attributes)
+) -> Result<Vec<i64>, sqlx::Error> {
+    matching_streams_query(schema, entity_ids, scope, attributes)
         .to_query_scalar()
         .fetch_all(connection)
-        .await?)
+        .await
 }
 
 /// The streams the request scopes: those of the addressed entities that carry a

@@ -10,6 +10,7 @@ use andromeda_ngsi_ld_query::{
         grouping::{aggregation_grouping::AggregationGrouping, group_key::GroupKey},
     },
 };
+use andromeda_postgresql_pool::idle_checkout::read_idle;
 use andromeda_postgresql_query::{
     history_source::{
         HistoryBranch,
@@ -116,11 +117,13 @@ impl TemporalRepository {
         if walks_attribute_holders(compiled) {
             let keys = concerned_attribute_keys(compiled, &names.attributes);
             if !keys.is_empty() {
-                let rows = holder_types_query(branch.schema(), &keys)
-                    .to_query()
-                    .fetch_all(&self.pool)
-                    .await
-                    .map_err(TemporalStoreError::from)?;
+                let statement = &holder_types_query(branch.schema(), &keys);
+                let rows = read_idle(
+                    &self.pool,
+                    |mut connection| async move { statement.to_query().fetch_all(&mut *connection).await },
+                )
+                .await
+                .map_err(TemporalStoreError::from)?;
                 names.holders = AttributeHolders::new(rows.iter().map(census_holder).collect::<Result<Vec<_>, TemporalStoreError>>()?);
             }
         }

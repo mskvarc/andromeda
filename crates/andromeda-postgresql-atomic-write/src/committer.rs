@@ -45,6 +45,8 @@ use andromeda_postgresql_context_store::entity::{
     written_entities::WrittenEntities,
 };
 use andromeda_postgresql_name_dictionary::name_lookup::NameLookup;
+use andromeda_postgresql_pool::idle_checkout::begin_idle;
+use andromeda_postgresql_seaquery::transaction::TransactionStart;
 use chrono::{DateTime, Utc};
 use sqlx::{PgPool, Postgres, Transaction};
 use std::{collections::HashSet, sync::Arc};
@@ -260,7 +262,7 @@ impl PostgresAtomicCommitter {
             return Ok(Vec::new());
         }
         validate_submission(writes)?;
-        let mut tx = self.pool.begin().await.map_err(|error| database(&error))?;
+        let mut tx = begin_idle(&self.pool, &TransactionStart::default()).await.map_err(|error| database(&error))?;
         // Every fallible phase below borrows this owned transaction. SQLx
         // rolls it back when an early `?` drops it, so no entity mutation
         // can survive a failed history, notification or side-effect write,

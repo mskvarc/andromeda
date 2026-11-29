@@ -134,7 +134,11 @@ impl EntityRepository {
     /// Returns [`ContextStoreError`] when the read fails or a dictionary name
     /// is no longer a valid entity type name.
     pub async fn census_types(&self, target: &ContextTarget) -> Result<Vec<EntityTypeName>, ContextStoreError> {
-        let names: Vec<String> = types_statement(target).to_query_scalar().fetch_all(&mut **self.reads.acquire().await?).await?;
+        let statement = &types_statement(target);
+        let names: Vec<String> = self
+            .reads
+            .read(|mut connection| async move { statement.to_query_scalar().fetch_all(&mut *connection).await })
+            .await?;
         names.iter().map(String::as_str).map(stored_type_name).collect()
     }
 
@@ -146,9 +150,10 @@ impl EntityRepository {
     /// Returns [`ContextStoreError`] when the read fails or a dictionary name
     /// no longer parses.
     pub async fn census_entity_type_attributes(&self, target: &ContextTarget) -> Result<Vec<EntityTypeAttributes>, ContextStoreError> {
-        let rows: Vec<(String, Vec<String>)> = entity_type_attributes_statement(target)
-            .to_query_as()
-            .fetch_all(&mut **self.reads.acquire().await?)
+        let statement = &entity_type_attributes_statement(target);
+        let rows: Vec<(String, Vec<String>)> = self
+            .reads
+            .read(|mut connection| async move { statement.to_query_as().fetch_all(&mut *connection).await })
             .await?;
         rows.into_iter()
             .map(|(type_name, attributes)| {
@@ -175,9 +180,10 @@ impl EntityRepository {
         let Some(type_key) = self.entity_type_names.lookup(from_ref(entity_type)).await?.get(entity_type) else {
             return Ok(None);
         };
-        let rows = entity_type_summary_statement(target, type_key)
-            .to_query_as()
-            .fetch_all(&mut **self.reads.acquire().await?)
+        let statement = &entity_type_summary_statement(target, type_key);
+        let rows = self
+            .reads
+            .read(|mut connection| async move { statement.to_query_as().fetch_all(&mut *connection).await })
             .await?;
         type_summary_of(rows)
     }

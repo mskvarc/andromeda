@@ -15,6 +15,8 @@ use andromeda_entity_map::{
 };
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::entity_map::EntityMap;
+use andromeda_postgresql_pool::idle_checkout::begin_idle;
+use andromeda_postgresql_seaquery::transaction::TransactionStart;
 use chrono::{DateTime, Utc};
 
 impl EntityMapStore for EntityMapRepository {
@@ -23,7 +25,9 @@ impl EntityMapStore for EntityMapRepository {
             // The control record and its children land in one transaction, so
             // a follow-up page on another instance never sees a map without
             // its entries.
-            let mut transaction = self.pool().begin().await.map_err(|error| persistence_error::<EntityMapError>(error))?;
+            let mut transaction = begin_idle(self.pool(), &TransactionStart::default())
+                .await
+                .map_err(|error| persistence_error::<EntityMapError>(error))?;
             delete_map_row(&mut transaction, &map.id).await?;
             insert_map_row(&mut transaction, map).await?;
             insert_children(&mut transaction, map).await?;
