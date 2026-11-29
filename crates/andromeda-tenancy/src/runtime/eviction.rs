@@ -275,16 +275,20 @@ impl<D: TenantDatabase, F: TenantStateFactory> TenantRuntimeManager<D, F> {
     /// no unleased victim to take (every runtime is held by an in-flight request),
     /// so the caller defers rather than exceeding the connection budget.
     ///
-    /// A victim used between its choice and its removal is spared, as is an
-    /// idle runtime the janitor finds with work falling due soon; the next
-    /// victim is then tried, at most once per place, so a wake is deferred only
-    /// when no runtime may be unloaded.
+    /// The teardown slot is taken before the victim is chosen, so nothing is
+    /// awaited between the choice and the removal: the idle sweep counts work
+    /// falling due soon as use, and a victim chosen before a wait for a slot
+    /// would be found used by the time the slot frees. A victim used between
+    /// its choice and its removal is still spared; the next victim is then
+    /// tried, at most once per place, so a wake is deferred only when no
+    /// runtime may be unloaded.
     pub(super) async fn evict_one_for_wake(&self, woken: &TenantRef) -> bool {
         for _ in 0..self.config.residency.max_resident.get() {
-            let Some(victim) = self.lru_unleased_named(woken) else {
+            let permit = self.teardown_slot().await;
+            let Some((victim, chosen_at)) = self.lru_unleased_named(woken) else {
                 return false;
             };
-            if self.evict_all(vec![victim], EvictionReason::Excess).await > 0 {
+            if self.evict_holding(permit, victim, chosen_at).await {
                 return true;
             }
         }

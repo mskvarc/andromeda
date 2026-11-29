@@ -1894,6 +1894,40 @@ async fn a_due_wake_defers_only_when_every_runtime_is_leased() {
     assert!(manager.runtimes.contains_key(&TenantRef::Named(named("held"))), "the leased runtime is spared");
 }
 
+/// The idle sweep touches a runtime whose work falls due soon, so a runtime
+/// touched while a due wake waits for a teardown slot must still be unloadable
+/// once the slot frees.
+#[tokio::test(start_paused = true)]
+async fn a_due_wake_unloads_a_runtime_touched_while_the_wake_waits_for_a_teardown_slot() {
+    let registry = Arc::new(FakeRegistry::new(&["victim", "woken"]));
+    let factory = Arc::new(FakeFactory::new(Arc::new(AtomicUsize::new(0))));
+    let manager = TenantRuntimeManager::new(
+        bounded_config(1, 4, 1),
+        registry,
+        Arc::clone(&factory),
+        Arc::new(FakeProbe::due_at(SystemTime::now())),
+        Arc::new(FakeSchedule::inert()),
+        loading_slots(),
+    );
+    let victim = TenantRef::Named(named("victim"));
+    drop(manager.resolve_state(&victim, TenantCreationPolicy::MustExist).await.expect("resolves"));
+    manager.runtimes.get(&victim).expect("the victim is cached").backdate(Duration::from_secs(5));
+    let slot = Arc::clone(&manager.eviction_permits).acquire_owned().await.expect("the only teardown slot");
+    let waking = tokio::spawn({
+        let manager = Arc::clone(&manager);
+        async move { manager.wake(&named("woken")).await }
+    });
+    // The clock is paused, so this sleep ends only once the wake is parked on
+    // the teardown slot.
+    sleep(Duration::from_millis(50)).await;
+    manager.runtimes.get(&victim).expect("the victim is cached").touch();
+    drop(slot);
+
+    pretty_assertions::assert_eq!(waking.await.expect("the wake completes"), WakeOutcome::Loaded);
+    assert!(!manager.runtimes.contains_key(&victim), "the touched runtime made room");
+    assert!(manager.runtimes.contains_key(&TenantRef::Named(named("woken"))), "the woken tenant is cached");
+}
+
 /// A manager like [`wake_manager`] whose woken runtimes stay resident for
 /// `woken_lifetime`.
 fn wake_manager_with_lifetime(

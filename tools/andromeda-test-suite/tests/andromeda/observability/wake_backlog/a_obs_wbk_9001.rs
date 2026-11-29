@@ -23,15 +23,16 @@ const OBSERVED: Duration = Duration::from_secs(40);
 /// The time between two readings.
 const READING_INTERVAL: Duration = Duration::from_secs(5);
 
-/// Pins: on a broker keeping four tenants loaded, the default tenant among them, a woken tenant loaded for five seconds
+/// Pins: on a broker keeping two tenants loaded, the default tenant among them, a woken tenant loaded for five seconds
 /// and an unloaded tenant woken again a second later, forty tenants each with a Subscription with `timeInterval` 1
 /// leave wakes overdue: from 20 seconds on, every reading of the metrics over 40 seconds has
 /// `andromeda_tenant_overdue_wakes` and `andromeda_tenant_overdue_wake_max_age_seconds` above zero
 /// Clause: 5.8.6, 5.2.12
 /// Tenant: private, forty of them (the subject is more tenants with periodic work than the broker can load)
-/// Recorded: Andromeda configuration, not v1.9.1: with every place taken, a tenant loaded for a periodic notification
-/// holds one of the three places beside the default tenant until its notification is sent, so each of its wakes costs a
-/// load; forty tenants notified every second need forty loads a second, far more than three places serve
+/// Recorded: Andromeda configuration, not v1.9.1: with the place taken, a tenant loaded for a periodic notification
+/// holds the one place beside the default tenant until its notification is sent, so each of its wakes costs a load;
+/// forty tenants notified every second need forty loads a second, several times what one place serves, so no pass
+/// claims every wake due
 #[gtest]
 #[tokio::test]
 async fn a_obs_wbk_9001_periodic_subscriptions_of_more_tenants_than_the_broker_can_load_are_reported_overdue() -> Result<()> {
