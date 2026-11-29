@@ -20,9 +20,9 @@ const INTERVAL_SECONDS: u32 = 1;
 const SETTLE: Duration = Duration::from_secs(10);
 /// How long the window stays open.
 const OBSERVED: Duration = Duration::from_secs(30);
-/// The fewest tenants the window must load: three places, each held for a five-second woken lifetime, load 18 tenants
-/// in 30 seconds; a woken tenant that gives up its place once its notification is sent lets them load three times that.
-const FEWEST_LOADS: f64 = 54.0;
+/// The fewest tenants the window must load: one place, held for a five-second woken lifetime, loads 6 tenants in 30
+/// seconds; a woken tenant that gives up its place once its notification is sent lets it load three times that.
+const FEWEST_LOADS: f64 = 18.0;
 
 /// The wakes of the broker that resolved as `outcome` so far.
 async fn wakes(outcome: &str) -> Result<f64> {
@@ -32,10 +32,11 @@ async fn wakes(outcome: &str) -> Result<f64> {
         .unwrap_or_default())
 }
 
-/// Pins: on a broker keeping four tenants loaded, the default tenant among them, a woken tenant loaded for five seconds
+/// Pins: on a broker keeping two tenants loaded, the default tenant among them, a woken tenant loaded for five seconds
 /// and an unloaded tenant woken again a second later, forty tenants each with a Subscription with `timeInterval` 1 keep
-/// every place taken; from 10 seconds on, over 30 seconds, `andromeda_tenant_wakes_total{outcome="deferred"}` does not
-/// grow, wakes are still reported overdue, and `andromeda_tenant_wakes_total{outcome="loaded"}` grows by at least 54
+/// the place beside the default tenant taken; from 10 seconds on, over 30 seconds,
+/// `andromeda_tenant_wakes_total{outcome="deferred"}` does not grow, wakes are still reported overdue, and
+/// `andromeda_tenant_wakes_total{outcome="loaded"}` grows by at least 18
 /// Clause: 5.8.6, 5.2.12
 /// Tenant: private, forty of them (the subject is the broker's whole wake schedule)
 /// Recorded: Andromeda configuration, not v1.9.1: a wake pass claims only as many due tenants as it has places for,

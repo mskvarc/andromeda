@@ -394,10 +394,10 @@ services:
   postgres-backlog:
     <<: *postgres
 
-  # Four tenants loaded at once, the default tenant among them, a woken tenant kept loaded for five seconds and an
-  # unloaded tenant woken again after one: forty tenants notified every second need forty loads a second from three
-  # places, so wakes fall behind and the broker reports them overdue. Its metrics are read whole, so no other test may
-  # load tenants on it.
+  # Two tenants loaded at once, the default tenant among them, a woken tenant kept loaded for five seconds and an
+  # unloaded tenant woken again after one: forty tenants notified every second need forty loads a second from one place,
+  # several times what one place loads, so wakes stay behind and the broker reports them overdue. Its metrics are read
+  # whole, so no other test may load tenants on it.
   broker-backlog:
     extends:
       <<: *template
@@ -412,7 +412,7 @@ services:
       ANDROMEDA__FEDERATION__IDENTITY__SOURCE_ALIAS: "broker-backlog"
       ANDROMEDA__SERVER__PUBLIC_URL: "http://broker-backlog:1084"
       ANDROMEDA__OBSERVABILITY__METRICS__PROMETHEUS__MODE: "enabled"
-      ANDROMEDA__TENANCY__RESIDENCY__MAX_RESIDENT: "4"
+      ANDROMEDA__TENANCY__RESIDENCY__MAX_RESIDENT: "2"
       ANDROMEDA__TENANCY__RESIDENCY__MIN_WAKE_INTERVAL: "1s"
       ANDROMEDA__TENANCY__RESIDENCY__WOKEN_LIFETIME: "5s"
 
@@ -445,8 +445,8 @@ services:
     <<: *postgres
 
   # The backlog broker's places and wake timings: forty tenants notified every second need forty loads a second from
-  # three places, so every place stays taken and the waker has room only as a woken tenant's work drains or its
-  # lifetime ends. Its metrics are read whole, so no other test may load tenants on it.
+  # one place, so the place stays taken and the waker has room only as a woken tenant's work drains or its lifetime
+  # ends. Its metrics are read whole, so no other test may load tenants on it.
   broker-overloaded:
     extends:
       <<: *template
@@ -461,7 +461,7 @@ services:
       ANDROMEDA__FEDERATION__IDENTITY__SOURCE_ALIAS: "broker-overloaded"
       ANDROMEDA__SERVER__PUBLIC_URL: "http://broker-overloaded:1088"
       ANDROMEDA__OBSERVABILITY__METRICS__PROMETHEUS__MODE: "enabled"
-      ANDROMEDA__TENANCY__RESIDENCY__MAX_RESIDENT: "4"
+      ANDROMEDA__TENANCY__RESIDENCY__MAX_RESIDENT: "2"
       ANDROMEDA__TENANCY__RESIDENCY__MIN_WAKE_INTERVAL: "1s"
       ANDROMEDA__TENANCY__RESIDENCY__WOKEN_LIFETIME: "5s"
 
