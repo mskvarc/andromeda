@@ -10,6 +10,7 @@ use crate::{
 use andromeda_entity_map::{error::EntityMapError, store::EntityMapMutation};
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::entity_map::EntityMap;
+use andromeda_postgresql_pool::idle_checkout::read_idle;
 use andromeda_postgresql_schema::entity_map::{EntityMapEntries, EntityMapLinks, EntityMaps as EntityMapsTable};
 use andromeda_postgresql_seaquery::{
     clock::now,
@@ -212,15 +213,14 @@ pub(crate) async fn prune_entries(pool: &PgPool, id: &Identifier, entity_ids: &[
 /// A map's `(entity_id, source)` pairs in the order they were produced, which
 /// is the order of the table's key, so the read needs no sort.
 pub(crate) async fn read_entries(pool: &PgPool, id: &Identifier) -> Result<Vec<(String, String)>, EntityMapError> {
-    let rows = Query::select()
+    let select = &Query::select()
         .column(EntityMapEntries::EntityId)
         .column(EntityMapEntries::Source)
         .from(EntityMapEntries::Table)
         .and_where(Expr::col(EntityMapEntries::EntityMapKey).eq(entity_map_key_of(Expr::val(id.as_str()))))
         .order_by(EntityMapEntries::Position, Order::Asc)
-        .to_owned()
-        .to_query()
-        .fetch_all(pool)
+        .to_owned();
+    let rows = read_idle(pool, |mut connection| async move { select.to_query().fetch_all(&mut *connection).await })
         .await
         .map_err(|error| persistence_error::<EntityMapError>(error))?;
     rows.iter()
@@ -235,15 +235,14 @@ pub(crate) async fn read_entries(pool: &PgPool, id: &Identifier) -> Result<Vec<(
 
 /// A map's `(registration_id, linked_map_id)` pairs.
 pub(crate) async fn read_links(pool: &PgPool, id: &Identifier) -> Result<Vec<(String, String)>, EntityMapError> {
-    let rows = Query::select()
+    let select = &Query::select()
         .column(EntityMapLinks::RegistrationId)
         .column(EntityMapLinks::LinkedMapId)
         .from(EntityMapLinks::Table)
         .and_where(Expr::col(EntityMapLinks::EntityMapKey).eq(entity_map_key_of(Expr::val(id.as_str()))))
         .order_by(EntityMapLinks::RegistrationId, Order::Asc)
-        .to_owned()
-        .to_query()
-        .fetch_all(pool)
+        .to_owned();
+    let rows = read_idle(pool, |mut connection| async move { select.to_query().fetch_all(&mut *connection).await })
         .await
         .map_err(|error| persistence_error::<EntityMapError>(error))?;
     rows.iter()

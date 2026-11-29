@@ -1,10 +1,10 @@
 //! The one acquire deadline a holder of a share waits within, however many
 //! connections it waits for.
 //!
-//! A planned statement whose connection turns out lost waits for a second
-//! one. Counted from the statement's admission, both waits together stay
-//! within the share's acquire deadline, so no statement waits longer for
-//! connections than one that finds the pool saturated.
+//! A holder whose idle connection turns out lost waits for a second one.
+//! Counted from the holder's admission, both waits together stay within the
+//! acquire deadline, so no holder waits longer for connections than one that
+//! finds the pool saturated.
 
 use std::time::Duration;
 use tokio::time::Instant;

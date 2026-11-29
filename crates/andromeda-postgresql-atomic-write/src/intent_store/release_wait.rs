@@ -11,6 +11,7 @@ use crate::intent_store::{
 };
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_persistence_failure::persistence_failure::PersistenceFailure;
+use andromeda_postgresql_pool::idle_checkout::read_idle;
 use andromeda_postgresql_seaquery::statement::Statement;
 use andromeda_telemetry::statement::{ObservedStatement, observe_statement};
 use andromeda_temporal::{append_intent::TemporalIntentKey, error::TemporalError, port::temporal_intent_queue::EntityRelease};
@@ -45,9 +46,10 @@ pub(super) async fn await_release(pool: &PgPool, entity_id: &Identifier, through
 
 /// Read once what holds the intents of `entity_id` keyed at most `through`.
 async fn probe(pool: &PgPool, entity_id: &Identifier, through: TemporalIntentKey) -> Result<EntityRelease, TemporalError> {
+    let statement = &release_probe_statement(entity_id, through);
     let row = observe_statement(
         ObservedStatement::TemporalIntentReleaseProbe,
-        release_probe_statement(entity_id, through).to_query().fetch_one(pool),
+        read_idle(pool, |mut connection| async move { statement.to_query().fetch_one(&mut *connection).await }),
     )
     .await
     .map_err(|error| persistence(&error))?;

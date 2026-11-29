@@ -13,6 +13,7 @@ use andromeda_context_space::context_target::ContextTarget;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_query::{page_window::PageWindow, read_order::ReadOrder};
 use andromeda_postgresql_branch::table_of;
+use andromeda_postgresql_pool::idle_checkout::read_idle;
 use andromeda_postgresql_query::page_window::apply_identifier_window;
 use andromeda_postgresql_schema::subscriptions::Subscriptions;
 use andromeda_postgresql_seaquery::{aggregate::count_all, statement::Statement};
@@ -90,14 +91,12 @@ pub(super) fn one_of(id: &Identifier, kind: StoredKind) -> sea_query::Cond {
 /// Count the subscriptions of one family, the total both the offset and the
 /// keyset listing report (clause 6.3.13).
 pub(super) async fn count_of_kind(pool: &sqlx::PgPool, target: &ContextTarget, kind: StoredKind) -> Result<i64, SubscriptionError> {
-    let count = Query::select()
+    let count = &Query::select()
         .expr(count_all())
         .from(table_of(target, Subscriptions::Table))
         .and_where(of_kind(kind))
         .to_owned();
-    let row: (i64,) = count
-        .to_query_as()
-        .fetch_one(pool)
+    let row: (i64,) = read_idle(pool, |mut connection| async move { count.to_query_as().fetch_one(&mut *connection).await })
         .await
         .map_err(|error| persistence_error::<SubscriptionError>(error))?;
     Ok(row.0)

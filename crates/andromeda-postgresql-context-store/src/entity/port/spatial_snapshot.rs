@@ -45,6 +45,7 @@ use andromeda_entity::{
 use andromeda_ngsi_ld_geometry::geometry::Geometry;
 use andromeda_persistence_failure::persistence_failure::PersistenceFailure;
 use andromeda_postgresql_encoding::ewkb::Ewkb;
+use andromeda_postgresql_pool::idle_checkout::read_idle;
 use andromeda_postgresql_schema::current::{Entities, EntitySearch};
 use andromeda_postgresql_seaquery::{
     cast::{cast, typed_null},
@@ -206,12 +207,18 @@ fn read_transaction(filter: LocationFilter<'_>) -> TransactionStart {
 
 impl EntityRepository {
     /// Run one location read, in a transaction of its own begun as
-    /// [`read_transaction`] sets out.
+    /// [`read_transaction`] sets out, on an idle connection of the pool, and
+    /// once more on a probed one when the idle connection was lost.
     async fn location_rows(&self, filter: LocationFilter<'_>) -> Result<Vec<LocationRow>, sqlx::Error> {
-        let mut transaction = read_transaction(filter).begin_in(&self.pool).await?;
-        let rows = locations_statement(filter).to_query_as::<LocationRow>().fetch_all(&mut *transaction).await?;
-        transaction.commit().await?;
-        Ok(rows)
+        let start = &read_transaction(filter);
+        let statement = &locations_statement(filter);
+        read_idle(&self.pool, |mut connection| async move {
+            let mut transaction = start.begin_on(&mut connection).await?;
+            let rows = statement.to_query_as::<LocationRow>().fetch_all(&mut *transaction).await?;
+            transaction.commit().await?;
+            Ok(rows)
+        })
+        .await
     }
 
     /// Run one location read of every row it covers, and decode the rows on

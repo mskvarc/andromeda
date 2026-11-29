@@ -11,6 +11,7 @@
 use crate::{error::TemporalStoreError, repo::TemporalRepository};
 use andromeda_context_space::context_target::ContextTarget;
 use andromeda_postgresql_branch::schema_iden;
+use andromeda_postgresql_pool::idle_checkout::read_idle;
 use andromeda_postgresql_query::history_source::HistoryBranch;
 use andromeda_postgresql_schema::queue::TemporalAppendIntents;
 use andromeda_postgresql_seaquery::statement::Statement;
@@ -29,7 +30,11 @@ impl TemporalRepository {
         let unrecorded = match target {
             ContextTarget::Snapshot(_) => UnrecordedHistory::Absent,
             ContextTarget::Live => {
-                let first: Option<i64> = first_held_intent(reach).to_query_scalar().fetch_optional(&self.pool).await?;
+                let statement = &first_held_intent(reach);
+                let first: Option<i64> = read_idle(&self.pool, |mut connection| async move {
+                    statement.to_query_scalar().fetch_optional(&mut *connection).await
+                })
+                .await?;
                 if first.is_some() {
                     UnrecordedHistory::Held
                 } else {

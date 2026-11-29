@@ -14,8 +14,9 @@ use crate::{
 use andromeda_context_space::context_target::ContextTarget;
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Identifier};
 use andromeda_postgresql_branch::schema_iden;
+use andromeda_postgresql_pool::idle_checkout::begin_idle;
 use andromeda_postgresql_schema::{current::Entities, temporal::TemporalAttributeStreams};
-use andromeda_postgresql_seaquery::{branch::qualified, pg_array::is_any_of, statement::Statement};
+use andromeda_postgresql_seaquery::{branch::qualified, pg_array::is_any_of, statement::Statement, transaction::TransactionStart};
 use andromeda_postgresql_stored_values::{attribute_name_key::AttributeNameKey, dataset_key::DatasetKey};
 use andromeda_postgresql_temporal_query::alias::{S, Te};
 use sea_query::{DeleteStatement, DynIden, Expr, ExprTrait, LockType, Query, SelectStatement};
@@ -58,7 +59,7 @@ impl TemporalRepository {
             return Ok(0);
         };
         let select = select_attribute_streams_query(schema_iden(target).as_ref(), entity_id.as_str(), attribute, dataset_selector);
-        let mut tx = self.pool.begin().await?;
+        let mut tx = begin_idle(&self.pool, &TransactionStart::default()).await?;
         let stream_keys: Vec<i64> = select.to_query_scalar().fetch_all(&mut *tx).await?;
         if stream_keys.is_empty() {
             tx.rollback().await?;

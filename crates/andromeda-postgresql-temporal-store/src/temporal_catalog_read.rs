@@ -16,6 +16,7 @@ use crate::{error::TemporalStoreError, repo::TemporalRepository, stored_catalog_
 use andromeda_context_space::context_target::ContextTarget;
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, entity_type_name::EntityTypeName, identifier::Identifier};
 use andromeda_postgresql_branch::schema_iden;
+use andromeda_postgresql_pool::idle_checkout::read_idle;
 use andromeda_postgresql_query::history_source::{HistoryBranch, entity_rows::entity_rows};
 use andromeda_postgresql_schema::{current::Entities, name_dictionary::AttributeNames, temporal::TemporalAttributeStreams};
 use andromeda_postgresql_seaquery::{branch::qualified, pg_array::is_any_of, statement::Statement};
@@ -33,10 +34,11 @@ impl TemporalRepository {
     ///
     /// Returns [`TemporalStoreError::Database`] when the statement fails.
     pub(crate) async fn temporal_entity_exists(&self, branch: &HistoryBranch, entity_id: &Identifier) -> Result<bool, TemporalStoreError> {
-        let exists = temporal_entity_exists_query(branch, entity_id.as_str())
-            .to_query_scalar()
-            .fetch_one(&self.pool)
-            .await?;
+        let statement = &temporal_entity_exists_query(branch, entity_id.as_str());
+        let exists = read_idle(&self.pool, |mut connection| async move {
+            statement.to_query_scalar().fetch_one(&mut *connection).await
+        })
+        .await?;
         Ok(exists)
     }
 
@@ -61,7 +63,12 @@ impl TemporalRepository {
             return Ok(HashMap::new());
         }
         let identifiers: Vec<&str> = entity_ids.iter().map(Identifier::as_str).collect();
-        let rows = temporal_entity_types_query(branch, &identifiers).to_query().fetch_all(&self.pool).await?;
+        let statement = &temporal_entity_types_query(branch, &identifiers);
+        let rows = read_idle(
+            &self.pool,
+            |mut connection| async move { statement.to_query().fetch_all(&mut *connection).await },
+        )
+        .await?;
         let mut types_by_entity = HashMap::with_capacity(rows.len());
         for row in rows {
             let raw_id: String = row.try_get("id")?;
@@ -91,10 +98,11 @@ impl TemporalRepository {
         let Some(attribute) = self.attribute_key(attribute_name).await? else {
             return Ok(false);
         };
-        let exists = attribute_stream_exists_query(schema_iden(target).as_ref(), entity_id.as_str(), attribute)
-            .to_query_scalar()
-            .fetch_one(&self.pool)
-            .await?;
+        let statement = &attribute_stream_exists_query(schema_iden(target).as_ref(), entity_id.as_str(), attribute);
+        let exists = read_idle(&self.pool, |mut connection| async move {
+            statement.to_query_scalar().fetch_one(&mut *connection).await
+        })
+        .await?;
         Ok(exists)
     }
 
@@ -115,10 +123,12 @@ impl TemporalRepository {
         let Some(attribute) = self.attribute_key(attribute_name).await? else {
             return Ok(Vec::new());
         };
-        let rows = attribute_dataset_ids_query(schema_iden(target).as_ref(), entity_id.as_str(), attribute)
-            .to_query()
-            .fetch_all(&self.pool)
-            .await?;
+        let statement = &attribute_dataset_ids_query(schema_iden(target).as_ref(), entity_id.as_str(), attribute);
+        let rows = read_idle(
+            &self.pool,
+            |mut connection| async move { statement.to_query().fetch_all(&mut *connection).await },
+        )
+        .await?;
         rows.iter()
             .map(|row| {
                 Ok(DatasetKey::stored(row.try_get::<&str, _>(TemporalAttributeStreams::DatasetKey.unquoted())?)
@@ -136,10 +146,12 @@ impl TemporalRepository {
     /// [`TemporalStoreError::StoredCatalog`] when a stored name is not an
     /// attribute IRI.
     pub(crate) async fn temporal_attribute_names(&self, target: &ContextTarget, entity_id: &Identifier) -> Result<Vec<AttributeName>, TemporalStoreError> {
-        let rows = temporal_attribute_names_query(schema_iden(target).as_ref(), entity_id.as_str())
-            .to_query()
-            .fetch_all(&self.pool)
-            .await?;
+        let statement = &temporal_attribute_names_query(schema_iden(target).as_ref(), entity_id.as_str());
+        let rows = read_idle(
+            &self.pool,
+            |mut connection| async move { statement.to_query().fetch_all(&mut *connection).await },
+        )
+        .await?;
         rows.into_iter()
             .map(|row| {
                 let raw: String = row.try_get("attribute_name")?;

@@ -20,6 +20,7 @@ use crate::{
 use andromeda_context_space::{snapshot_branch::SnapshotBranch, snapshot_key::SnapshotKey};
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_postgresql_branch::SNAPSHOT_SCHEMA_PATTERN;
+use andromeda_postgresql_pool::idle_checkout::begin_idle;
 use andromeda_postgresql_schema::snapshot::Snapshots;
 use andromeda_postgresql_seaquery::{
     advisory_lock::try_advisory_xact_lock,
@@ -27,6 +28,7 @@ use andromeda_postgresql_seaquery::{
     operator::{regex_match, regex_substring},
     pg_type::PostgresType,
     statement::Statement,
+    transaction::TransactionStart,
 };
 use andromeda_retry::{retry_number::RetryNumber, retry_policy::RetryPolicy, schedule::BackoffSchedule, tokio_retry_delay::TokioRetryDelay};
 use andromeda_snapshot::error::SnapshotError;
@@ -81,7 +83,9 @@ pub(crate) async fn delete_snapshot(pool: &PgPool, id: &Identifier) -> Result<u6
 /// into or out of the Snapshot holds its control record for the length of the
 /// copy, so the copy's session is ended before the record is locked.
 async fn delete_snapshot_once(pool: &PgPool, id: &Identifier) -> Result<u64, SnapshotError> {
-    let mut transaction = pool.begin().await.map_err(|error| persistence_error::<SnapshotError>(error))?;
+    let mut transaction = begin_idle(pool, &TransactionStart::default())
+        .await
+        .map_err(|error| persistence_error::<SnapshotError>(error))?;
     end_copy_sessions(&mut transaction, id).await?;
     let statement = Query::select()
         .column(Snapshots::SnapshotKey)

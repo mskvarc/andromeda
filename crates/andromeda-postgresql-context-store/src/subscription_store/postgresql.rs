@@ -34,8 +34,12 @@ use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::subscription::{Subscription, SubscriptionStatus};
 use andromeda_ngsi_ld_query::page_window::PageWindow;
 use andromeda_postgresql_branch::table_of;
+use andromeda_postgresql_pool::{
+    idle_checkout::{begin_idle, read_idle},
+    pool_share::PoolShare,
+};
 use andromeda_postgresql_schema::subscriptions::Subscriptions;
-use andromeda_postgresql_seaquery::{literal::int_literal, statement::Statement};
+use andromeda_postgresql_seaquery::{literal::int_literal, statement::Statement, transaction::TransactionStart};
 use andromeda_subscription::{
     error::SubscriptionError,
     interval_schedule::{interval_duration, next_interval_due as next_interval_grid_due},
@@ -63,15 +67,17 @@ fn is_reaped_snapshot_branch(target: &ContextTarget, error: &sqlx::Error) -> boo
 /// through sea-query.
 ///
 /// `writes` names the repository field a create or a replacement begins its
-/// transaction on. A kind whose writes advance the context source change clock
-/// begins them through the tenant's clock-writer share, every other kind on the
-/// pool. `commit` ends the transaction of a write that found its row, given the
-/// row's surrogate key.
+/// transaction on, and `begin` how it begins there, on an idle connection
+/// whose `BEGIN` is the probe. A kind whose writes advance the context source
+/// change clock begins them through the tenant's clock-writer share, every
+/// other kind on the pool. `commit` ends the transaction of a write that found
+/// its row, given the row's surrogate key.
 macro_rules! impl_subscription_store {
     (
         $type:ty,
         kind: $kind:expr,
         writes: $writes:ident,
+        begin: $begin:path,
         create: $create:path,
         update: $update:path,
         commit: $commit:path
@@ -81,11 +87,12 @@ macro_rules! impl_subscription_store {
             async fn get(&self, target: &ContextTarget, id: &Identifier) -> Result<Option<StoredSubscription>, SubscriptionError> {
                 let mut select = projected_select(target);
                 select.cond_where(one_of(id, $kind));
-                let pg_row = select
-                    .to_query()
-                    .fetch_optional(&self.pool)
-                    .await
-                    .map_err(|error| persistence_error::<SubscriptionError>(error))?;
+                let select = &select;
+                let pg_row = read_idle(&self.pool, |mut connection| async move {
+                    select.to_query().fetch_optional(&mut *connection).await
+                })
+                .await
+                .map_err(|error| persistence_error::<SubscriptionError>(error))?;
                 match pg_row {
                     Some(pg) => {
                         let row = row_from_pg(&pg).map_err(|error| persistence_error::<SubscriptionError>(error))?;
@@ -99,11 +106,13 @@ macro_rules! impl_subscription_store {
                 let total = count_of_kind(&self.pool, target, $kind).await?;
 
                 let (select, read_order) = listing_page($kind, target, window);
-                let pg_rows = select
-                    .to_query()
-                    .fetch_all(&self.pool)
-                    .await
-                    .map_err(|error| persistence_error::<SubscriptionError>(error))?;
+                let select = &select;
+                let pg_rows = read_idle(
+                    &self.pool,
+                    |mut connection| async move { select.to_query().fetch_all(&mut *connection).await },
+                )
+                .await
+                .map_err(|error| persistence_error::<SubscriptionError>(error))?;
                 // A listing renders resources, so the surrogate key each row
                 // carries is dropped rather than threaded into the response.
                 let mut subscriptions: Vec<Subscription> = rows_to_stored_subscriptions(&pg_rows)
@@ -136,12 +145,12 @@ macro_rules! impl_subscription_store {
                     .from(table_of(target, Subscriptions::Table))
                     .cond_where(one_of(id, $kind))
                     .to_owned();
-                let statement = Query::select().expr(Expr::exists(inner)).to_owned();
-                let row: (bool,) = statement
-                    .to_query_as()
-                    .fetch_one(&self.pool)
-                    .await
-                    .map_err(|error| persistence_error::<SubscriptionError>(error))?;
+                let statement = &Query::select().expr(Expr::exists(inner)).to_owned();
+                let row: (bool,) = read_idle(&self.pool, |mut connection| async move {
+                    statement.to_query_as().fetch_one(&mut *connection).await
+                })
+                .await
+                .map_err(|error| persistence_error::<SubscriptionError>(error))?;
                 Ok(row.0)
             }
 
@@ -170,7 +179,12 @@ macro_rules! impl_subscription_store {
                 let statement = slot_claim_statement(target, id, $kind, gate);
                 let answer = match &statement {
                     SlotClaimStatement::Stamping(claim) => claim.to_query_as::<SlotClaimRow>().fetch_optional(&self.pool).await,
-                    SlotClaimStatement::Checking(claim) => claim.to_query_as::<SlotClaimRow>().fetch_optional(&self.pool).await,
+                    SlotClaimStatement::Checking(claim) => {
+                        read_idle(&self.pool, |mut connection| async move {
+                            claim.to_query_as::<SlotClaimRow>().fetch_optional(&mut *connection).await
+                        })
+                        .await
+                    }
                 };
                 match answer {
                     Ok(Some(row)) => Ok(row.into_slot(&statement)),
@@ -226,9 +240,7 @@ macro_rules! impl_subscription_store {
                 fields: &SubscriptionFields<'_>,
                 status: SubscriptionStatus,
             ) -> Result<(), SubscriptionError> {
-                let mut transaction = self
-                    .$writes
-                    .begin()
+                let mut transaction = $begin(&self.$writes, &TransactionStart::default())
                     .await
                     .map_err(|error| persistence_error::<SubscriptionError>(error))?;
                 let interned = intern_attribute_lists(self.attribute_names.as_ref(), &mut transaction, fields).await?;
@@ -258,9 +270,7 @@ macro_rules! impl_subscription_store {
                 status: SubscriptionStatus,
                 restart: NotifyingRestart,
             ) -> Result<u64, SubscriptionError> {
-                let mut transaction = self
-                    .$writes
-                    .begin()
+                let mut transaction = $begin(&self.$writes, &TransactionStart::default())
                     .await
                     .map_err(|error| persistence_error::<SubscriptionError>(error))?;
                 let interned = intern_attribute_lists(self.attribute_names.as_ref(), &mut transaction, fields).await?;
@@ -348,6 +358,7 @@ impl_subscription_store!(
     SubscriptionRepository,
     kind: StoredKind::Entity,
     writes: pool,
+    begin: begin_idle,
     create: entity_create,
     update: entity_update,
     commit: commit_entity_write
@@ -357,6 +368,7 @@ impl_subscription_store!(
     CsourceSubscriptionRepository,
     kind: StoredKind::Csource,
     writes: clock_writers,
+    begin: PoolShare::begin,
     create: csource_create,
     update: csource_update,
     commit: commit_csource_write

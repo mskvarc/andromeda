@@ -25,6 +25,7 @@ use crate::{
     stream_value_rows::stream_value_rows,
 };
 use andromeda_ngsi_ld_lexicon::attribute_name::AttributeName;
+use andromeda_postgresql_pool::idle_checkout::read_idle;
 use andromeda_postgresql_query::history_source::{
     HistoryBranch,
     HistoryOf,
@@ -116,7 +117,12 @@ impl TemporalRepository {
         if keys.is_empty() {
             return Ok(HashMap::new());
         }
-        let rows = recorded_attribute_shapes_query(branch, &keys).to_query().fetch_all(&self.pool).await?;
+        let statement = &recorded_attribute_shapes_query(branch, &keys);
+        let rows = read_idle(
+            &self.pool,
+            |mut connection| async move { statement.to_query().fetch_all(&mut *connection).await },
+        )
+        .await?;
         let mut shapes_by_attribute: HashMap<AttributeName, HashSet<StoredAttributeShape>> = HashMap::new();
         for row in rows {
             let raw_name: String = row.try_get(Iden::to_string(&AttributeNames::Name).as_str())?;

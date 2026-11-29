@@ -28,6 +28,7 @@ use andromeda_json_literal::JsonLiteral;
 use andromeda_jsonld::context_cache::DownloadedContext;
 use andromeda_ngsi_ld_lexicon::{identifier::Identifier, ngsi_ld_urn::JsonLdContextId};
 use andromeda_ngsi_ld_model::jsonld_context::ContextMetadata;
+use andromeda_postgresql_pool::idle_checkout::read_idle;
 use andromeda_postgresql_seaquery::statement::Statement;
 use andromeda_postgresql_stored_values::jsonld_context_kind::JsonldContextKindCode;
 use iri_rs::IriBuf;
@@ -50,11 +51,14 @@ impl ContextRegistryStore for JsonLdContextRepository {
         Box::pin(async move {
             let kind = query.kind.map(stored_kind);
             let (statement, read_order) = listing_page_query(query.detail_level, kind, &query.window.with_lookahead());
+            let statement = &statement;
             match query.detail_level {
                 ContextDetailLevel::Full => {
-                    let mut rows: Vec<ContextMetadataRow> = statement
-                        .to_query_as()
-                        .fetch_all(&self.pool)
+                    let mut rows: Vec<ContextMetadataRow> =
+                        read_idle(
+                            &self.pool,
+                            |mut connection| async move { statement.to_query_as().fetch_all(&mut *connection).await },
+                        )
                         .await
                         .map_err(|error| persistence_error::<ContextRegistryError>(error))?;
                     read_order.present(&mut rows);
@@ -72,9 +76,11 @@ impl ContextRegistryStore for JsonLdContextRepository {
                     })
                 }
                 ContextDetailLevel::Summary => {
-                    let mut rows: Vec<ContextSummaryRow> = statement
-                        .to_query_as()
-                        .fetch_all(&self.pool)
+                    let mut rows: Vec<ContextSummaryRow> =
+                        read_idle(
+                            &self.pool,
+                            |mut connection| async move { statement.to_query_as().fetch_all(&mut *connection).await },
+                        )
                         .await
                         .map_err(|error| persistence_error::<ContextRegistryError>(error))?;
                     read_order.present(&mut rows);
@@ -99,11 +105,12 @@ impl ContextRegistryStore for JsonLdContextRepository {
         Box::pin(async move {
             match detail_level {
                 ContextDetailLevel::Full => {
-                    let row: Option<ContextMetadataRow> = metadata_by_identifier_query(identifier.as_str())
-                        .to_query_as()
-                        .fetch_optional(&self.pool)
-                        .await
-                        .map_err(|error| persistence_error::<ContextRegistryError>(error))?;
+                    let statement = &metadata_by_identifier_query(identifier.as_str());
+                    let row: Option<ContextMetadataRow> = read_idle(&self.pool, |mut connection| async move {
+                        statement.to_query_as().fetch_optional(&mut *connection).await
+                    })
+                    .await
+                    .map_err(|error| persistence_error::<ContextRegistryError>(error))?;
                     let metadata = row
                         .as_ref()
                         .map(row_to_metadata)
@@ -112,11 +119,12 @@ impl ContextRegistryStore for JsonLdContextRepository {
                     Ok(metadata.map(|value| FetchedContext::Detailed(Box::new(value))))
                 }
                 ContextDetailLevel::Summary => {
-                    let row: Option<(Json<JsonLiteral>,)> = payload_by_identifier_query(identifier.as_str())
-                        .to_query_as()
-                        .fetch_optional(&self.pool)
-                        .await
-                        .map_err(|error| persistence_error::<ContextRegistryError>(error))?;
+                    let statement = &payload_by_identifier_query(identifier.as_str());
+                    let row: Option<(Json<JsonLiteral>,)> = read_idle(&self.pool, |mut connection| async move {
+                        statement.to_query_as().fetch_optional(&mut *connection).await
+                    })
+                    .await
+                    .map_err(|error| persistence_error::<ContextRegistryError>(error))?;
                     Ok(row.map(|value| FetchedContext::Payload(value.0.0)))
                 }
             }
@@ -136,11 +144,12 @@ impl ContextRegistryStore for JsonLdContextRepository {
 
     fn lookup<'a>(&'a self, identifier: &'a Identifier) -> ContextRegistryFuture<'a, Option<StoredContext>> {
         Box::pin(async move {
-            let row: Option<(String, i16, Option<String>)> = stored_context_query(identifier.as_str())
-                .to_query_as()
-                .fetch_optional(&self.pool)
-                .await
-                .map_err(|error| persistence_error::<ContextRegistryError>(error))?;
+            let statement = &stored_context_query(identifier.as_str());
+            let row: Option<(String, i16, Option<String>)> = read_idle(&self.pool, |mut connection| async move {
+                statement.to_query_as().fetch_optional(&mut *connection).await
+            })
+            .await
+            .map_err(|error| persistence_error::<ContextRegistryError>(error))?;
             row.map(|(identifier, kind, source_url)| {
                 let identifier = identifier
                     .parse::<Identifier>()

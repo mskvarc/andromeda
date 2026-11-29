@@ -25,6 +25,7 @@ use andromeda_ngsi_ld_entity::reads::attribute_instance_key::AttributeInstanceKe
 use andromeda_ngsi_ld_lexicon::{identifier::Identifier, scope::presence::ScopePresence};
 use andromeda_ngsi_ld_model::notification::{NotificationTrigger, effective_notification_triggers};
 use andromeda_postgresql_branch::table_of;
+use andromeda_postgresql_pool::{idle_checkout::read_idle, pool_share::PoolLane};
 use andromeda_postgresql_schema::{
     current::{CurrentAttributes, E, Entities, EntitySearch},
     name_dictionary::AttributeNames,
@@ -148,7 +149,7 @@ impl EntityRepository {
     /// Returns [`ContextStoreError`] when a read fails or a stored name, family
     /// or `datasetId` does not read back as its domain value.
     pub async fn deletion_outline(&self, target: &ContextTarget, id: &Identifier) -> Result<Option<DeletionOutline>, ContextStoreError> {
-        let type_rows = outline_types_statement(target, id.as_str()).to_query().fetch_all(&self.pool).await?;
+        let type_rows = self.fetch_on(PoolLane::Whole, &outline_types_statement(target, id.as_str())).await?;
         let Some(first) = type_rows.first() else {
             return Ok(None);
         };
@@ -166,7 +167,7 @@ impl EntityRepository {
             .map(|row| stored_type_name(row.try_get::<&str, _>(0)?))
             .collect::<Result<Vec<_>, ContextStoreError>>()?;
 
-        let instance_rows = outline_instances_statement(target, id.as_str()).to_query().fetch_all(&self.pool).await?;
+        let instance_rows = self.fetch_on(PoolLane::Whole, &outline_instances_statement(target, id.as_str())).await?;
         let instances = instance_rows
             .iter()
             .map(|row| {
@@ -191,7 +192,11 @@ impl EntityRepository {
     ///
     /// Returns [`ContextStoreError`] when the probe fails.
     pub async fn deletion_watchers(&self, target: &ContextTarget) -> Result<DeletionWatchers, ContextStoreError> {
-        let watched: bool = deletion_watchers_statement(target).to_query_scalar().fetch_one(&self.pool).await?;
+        let statement = &deletion_watchers_statement(target);
+        let watched: bool = read_idle(&self.pool, |mut connection| async move {
+            statement.to_query_scalar().fetch_one(&mut *connection).await
+        })
+        .await?;
         Ok(if watched { DeletionWatchers::Possible } else { DeletionWatchers::None })
     }
 }

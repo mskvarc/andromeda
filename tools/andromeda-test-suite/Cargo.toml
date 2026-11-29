@@ -219,6 +219,10 @@ name = "andromeda_common_behaviour"
 path = "tests/andromeda/common_behaviour/main.rs"
 
 [[test]]
+name = "andromeda_discovery"
+path = "tests/andromeda/discovery/main.rs"
+
+[[test]]
 name = "andromeda_distributed"
 path = "tests/andromeda/distributed/main.rs"
 

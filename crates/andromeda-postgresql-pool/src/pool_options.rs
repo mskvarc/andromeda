@@ -26,18 +26,28 @@ const POOL_IDLE_TIMEOUT: Duration = Duration::from_secs(30);
 /// connection borrowed from a transaction-pooling proxy inherits it without any
 /// session `SET` that the proxy could leak to the next client.
 ///
-/// A connection handed back while a statement still runs on it, because its
-/// request was dropped, is closed rather than waited for
-/// ([`released_connection`]).
+/// A connection handed back is readied by its release hook, which waits
+/// within [`RELEASE_READINESS_DEADLINE`] for every answer the server still
+/// owes it, the rollback a dropped transaction queued among them. The wait
+/// sends no `Sync` of its own, so a connection that owes nothing costs no
+/// round trip. One still running a statement its request was dropped from is
+/// closed rather than waited for, and one whose wait fails is broken and
+/// dropped ([`released_connection`]). The driver then pings the connection
+/// once before lending it again, and that ping is the one liveness round trip
+/// a checkout makes beside its statements.
 ///
 /// An acquire probes the idle connection it hands out with a round trip of
 /// its own, the driver's default, so a connection lost while it sat idle is
 /// closed, and another handed out, before its holder runs anything on it. A
-/// read share's planned statement takes an idle connection without that
-/// probe ([`PoolShare::acquire_planned`]).
+/// request's read or transaction takes an idle connection without that probe
+/// ([`read_idle`], [`begin_idle`], [`PoolShare`]); its first exchange is the
+/// probe, and it runs once more on a probed connection when that exchange
+/// finds the idle one lost.
 ///
 /// [`is_pool_saturated`]: crate::saturation::is_pool_saturated
-/// [`PoolShare::acquire_planned`]: crate::pool_share::PoolShare::acquire_planned
+/// [`read_idle`]: crate::idle_checkout::read_idle
+/// [`begin_idle`]: crate::idle_checkout::begin_idle
+/// [`PoolShare`]: crate::pool_share::PoolShare
 #[must_use]
 pub fn configure_pool_options(max_connections: u32, acquire_timeout: Duration) -> PgPoolOptions {
     PgPoolOptions::new()
@@ -47,7 +57,7 @@ pub fn configure_pool_options(max_connections: u32, acquire_timeout: Duration) -
         .acquire_timeout(acquire_timeout)
         .after_release(|connection, _metadata| {
             Box::pin(async move {
-                released_connection(connection.ping(), RELEASE_READINESS_DEADLINE)
+                released_connection(connection.flush(), RELEASE_READINESS_DEADLINE)
                     .await
                     .map(ReleasedConnection::is_kept)
             })

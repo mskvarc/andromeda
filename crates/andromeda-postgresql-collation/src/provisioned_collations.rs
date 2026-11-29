@@ -1,10 +1,14 @@
 //! The ICU collations already created on one tenant's database.
 
 use andromeda_ngsi_ld_query::ordering::icu_collation::IcuCollation;
-use andromeda_postgresql_pool::sql_state::{SqlState, violates_unique_constraint};
+use andromeda_postgresql_pool::{
+    idle_checkout::begin_idle,
+    sql_state::{SqlState, violates_unique_constraint},
+};
 use andromeda_postgresql_seaquery::{
     collation::{CreateIcuCollation, PostgresCollation},
     command::Command,
+    transaction::TransactionStart,
 };
 use dashmap::DashSet;
 use sqlx::postgres::PgPool;
@@ -107,7 +111,7 @@ impl ProvisionedCollations {
     /// hold for the creation and has to be gone before the connection returns
     /// to the pool.
     async fn create(&self, collation: &IcuCollation) -> Result<(), sqlx::Error> {
-        let mut transaction = self.pool.begin().await?;
+        let mut transaction = begin_idle(&self.pool, &TransactionStart::default()).await?;
         CreateIcuCollation::new(PostgresCollation::new(collation.as_str()), collation.as_str())
             .to_query()
             .execute(&mut *transaction)

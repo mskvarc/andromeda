@@ -21,7 +21,8 @@ use crate::{
     },
 };
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
-use andromeda_postgresql_seaquery::statement::Statement;
+use andromeda_postgresql_pool::idle_checkout::{begin_idle, read_idle};
+use andromeda_postgresql_seaquery::{statement::Statement, transaction::TransactionStart};
 use andromeda_registration::removal_hook::ForwardedSubscriptionCopy;
 use andromeda_subscription::forwarding_hook::ForwardedCopy;
 use andromeda_subscription_forwarding::{
@@ -53,9 +54,7 @@ impl SubscriptionForwardingStore for SubscriptionForwardingRepository {
         Box::pin(async move {
             // One transaction, so a companion just created never keeps what
             // the one it replaces owed the receiver.
-            let mut transaction = self
-                .pool()
-                .begin()
+            let mut transaction = begin_idle(self.pool(), &TransactionStart::default())
                 .await
                 .map_err(|error| persistence_error::<SubscriptionForwardingError>(error))?;
             link_companion_statement(local, companion)?
@@ -86,11 +85,12 @@ impl SubscriptionForwardingStore for SubscriptionForwardingRepository {
         Self: 'async_trait,
     {
         Box::pin(async move {
-            let row: Option<(String,)> = companion_of_statement(local)
-                .to_query_as()
-                .fetch_optional(self.pool())
-                .await
-                .map_err(|error| persistence_error::<SubscriptionForwardingError>(error))?;
+            let statement = &companion_of_statement(local);
+            let row: Option<(String,)> = read_idle(self.pool(), |mut connection| async move {
+                statement.to_query_as().fetch_optional(&mut *connection).await
+            })
+            .await
+            .map_err(|error| persistence_error::<SubscriptionForwardingError>(error))?;
             row.map(|(companion,)| uri(&companion)).transpose()
         })
     }
@@ -105,11 +105,12 @@ impl SubscriptionForwardingStore for SubscriptionForwardingRepository {
         Self: 'async_trait,
     {
         Box::pin(async move {
-            let row: Option<(String,)> = local_of_companion_statement(companion)
-                .to_query_as()
-                .fetch_optional(self.pool())
-                .await
-                .map_err(|error| persistence_error::<SubscriptionForwardingError>(error))?;
+            let statement = &local_of_companion_statement(companion);
+            let row: Option<(String,)> = read_idle(self.pool(), |mut connection| async move {
+                statement.to_query_as().fetch_optional(&mut *connection).await
+            })
+            .await
+            .map_err(|error| persistence_error::<SubscriptionForwardingError>(error))?;
             row.map(|(local,)| uri(&local)).transpose()
         })
     }
@@ -129,9 +130,7 @@ impl SubscriptionForwardingStore for SubscriptionForwardingRepository {
         Box::pin(async move {
             // One transaction, so a copy is never recorded without the claim
             // that tells a placement under way from one that has settled.
-            let mut transaction = self
-                .pool()
-                .begin()
+            let mut transaction = begin_idle(self.pool(), &TransactionStart::default())
                 .await
                 .map_err(|error| persistence_error::<SubscriptionForwardingError>(error))?;
             let recorded: Option<(String,)> = record_absent_copy_statement(local, copy)?
@@ -181,9 +180,7 @@ impl SubscriptionForwardingStore for SubscriptionForwardingRepository {
         Box::pin(async move {
             // One transaction, so a copy an earlier send left is never settled
             // without owing the current receiver.
-            let mut transaction = self
-                .pool()
-                .begin()
+            let mut transaction = begin_idle(self.pool(), &TransactionStart::default())
                 .await
                 .map_err(|error| persistence_error::<SubscriptionForwardingError>(error))?;
             settle_claim_statement(local, registration)
@@ -244,9 +241,7 @@ impl SubscriptionForwardingStore for SubscriptionForwardingRepository {
         Self: 'async_trait,
     {
         Box::pin(async move {
-            let mut transaction = self
-                .pool()
-                .begin()
+            let mut transaction = begin_idle(self.pool(), &TransactionStart::default())
                 .await
                 .map_err(|error| persistence_error::<SubscriptionForwardingError>(error))?;
             record_forwarded_statement(local, copy)?
@@ -277,11 +272,12 @@ impl SubscriptionForwardingStore for SubscriptionForwardingRepository {
         Self: 'async_trait,
     {
         Box::pin(async move {
-            let rows: Vec<(String, String)> = forwarded_of_statement(local)
-                .to_query_as()
-                .fetch_all(self.pool())
-                .await
-                .map_err(|error| persistence_error::<SubscriptionForwardingError>(error))?;
+            let statement = &forwarded_of_statement(local);
+            let rows: Vec<(String, String)> = read_idle(self.pool(), |mut connection| async move {
+                statement.to_query_as().fetch_all(&mut *connection).await
+            })
+            .await
+            .map_err(|error| persistence_error::<SubscriptionForwardingError>(error))?;
             rows.iter()
                 .map(|(registration, remote_subscription)| {
                     Ok(ForwardedCopy {
@@ -303,11 +299,12 @@ impl SubscriptionForwardingStore for SubscriptionForwardingRepository {
         Self: 'async_trait,
     {
         Box::pin(async move {
-            let rows: Vec<(String, String)> = forwarded_for_registration_statement(registration)
-                .to_query_as()
-                .fetch_all(self.pool())
-                .await
-                .map_err(|error| persistence_error::<SubscriptionForwardingError>(error))?;
+            let statement = &forwarded_for_registration_statement(registration);
+            let rows: Vec<(String, String)> = read_idle(self.pool(), |mut connection| async move {
+                statement.to_query_as().fetch_all(&mut *connection).await
+            })
+            .await
+            .map_err(|error| persistence_error::<SubscriptionForwardingError>(error))?;
             rows.iter()
                 .map(|(local_subscription, remote_subscription)| {
                     Ok(ForwardedSubscriptionCopy {
@@ -329,11 +326,12 @@ impl SubscriptionForwardingStore for SubscriptionForwardingRepository {
         Self: 'async_trait,
     {
         Box::pin(async move {
-            let row: Option<(String, String)> = local_of_forwarded_statement(remote_subscription)
-                .to_query_as()
-                .fetch_optional(self.pool())
-                .await
-                .map_err(|error| persistence_error::<SubscriptionForwardingError>(error))?;
+            let statement = &local_of_forwarded_statement(remote_subscription);
+            let row: Option<(String, String)> = read_idle(self.pool(), |mut connection| async move {
+                statement.to_query_as().fetch_optional(&mut *connection).await
+            })
+            .await
+            .map_err(|error| persistence_error::<SubscriptionForwardingError>(error))?;
             row.map(|(local, registration)| Ok((uri(&local)?, uri(&registration)?))).transpose()
         })
     }

@@ -17,6 +17,7 @@
 
 pub mod attribute_names;
 mod bounded_keys;
+mod committed_read;
 pub mod dictionary_relation;
 mod dictionary_rows;
 mod dictionary_statements;

@@ -11,6 +11,7 @@ use crate::{
 use andromeda_context_space::snapshot_key::SnapshotKey;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_postgresql_branch::SNAPSHOT_SCHEMA_PATTERN;
+use andromeda_postgresql_pool::idle_checkout::begin_idle;
 use andromeda_postgresql_schema::snapshot::{SnapshotPreparation, Snapshots};
 use andromeda_postgresql_seaquery::{
     advisory_lock::advisory_xact_lock,
@@ -22,6 +23,7 @@ use andromeda_postgresql_seaquery::{
     pg_type::PostgresType,
     statement::Statement,
     system_catalog::{PgClass, PgNamespace},
+    transaction::TransactionStart,
 };
 use andromeda_snapshot::{error::SnapshotError, snapshot_invariant::SnapshotInvariant};
 use sea_query::{Expr, ExprTrait, Func, JoinType, LockType, Query, SelectStatement};
@@ -45,7 +47,9 @@ pub(crate) async fn enforce_snapshot_quotas(pool: &PgPool, count_quota: Option<u
         .map(i64::try_from)
         .transpose()
         .map_err(|error| SnapshotError::from(undecodable(&error)))?;
-    let mut transaction = pool.begin().await.map_err(|error| persistence_error::<SnapshotError>(error))?;
+    let mut transaction = begin_idle(pool, &TransactionStart::default())
+        .await
+        .map_err(|error| persistence_error::<SnapshotError>(error))?;
     Query::select()
         .expr(advisory_xact_lock(Expr::val("andromeda.snapshot.quota")))
         .to_owned()

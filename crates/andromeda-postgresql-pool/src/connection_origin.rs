@@ -1,18 +1,19 @@
-//! Where a read share took a planned statement's connection from.
+//! Where a holder's connection came from: a planned session, an idle
+//! connection of the pool, or one the pool probed or opened.
 //!
-//! The origin decides how the statement's planning is put in force and what a
-//! failure of the statement means. A planned session carries the planning
-//! itself; any other connection sets it in a transaction when the planning
-//! sets anything. A connection taken without the probe an acquire runs may
-//! have been lost while it sat idle, so a failure saying the connection
-//! itself ended is that loss and the statement runs once more on a probed
-//! connection. A probed connection was live when the statement took it, so
-//! its failure is the statement's.
+//! The origin decides how a planned statement's planning is put in force and
+//! what a failure of the holder's exchange, a statement or a `BEGIN`, means. A
+//! planned session carries the planning itself; any other connection sets it
+//! in a transaction when the planning sets anything. A connection taken
+//! without the probe an acquire runs may have been lost while it sat idle, so
+//! a failure saying the connection itself ended is that loss and the exchange
+//! runs once more on a probed connection. A probed connection was live when
+//! the holder took it, so its failure is the exchange's.
 
 use crate::store_unavailability::is_connection_lost;
 use andromeda_postgresql_seaquery::{statement_planning::StatementPlanning, transaction::TransactionStart};
 
-/// Where a planned statement's connection came from.
+/// Where a holder's connection came from.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum ConnectionOrigin {
     /// An idle planned session, opened with the statement's planning in force
@@ -22,15 +23,16 @@ pub(crate) enum ConnectionOrigin {
     /// runs.
     IdlePool,
     /// A connection the pool probed as it handed it out, or opened for the
-    /// statement.
+    /// holder.
     Probed,
 }
 
-/// What a statement does once it failed on its connection.
+/// What an exchange, a statement or a `BEGIN`, does once it failed on its
+/// connection.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum FailedStatement {
-    /// The connection was lost before the statement could be answered, so
-    /// the statement runs once more on a probed connection.
+    /// The connection was lost before the exchange could be answered, so the
+    /// exchange runs once more on a probed connection.
     RunsAgain,
     /// The failure is returned as it is.
     Returned,
@@ -47,7 +49,7 @@ impl ConnectionOrigin {
         }
     }
 
-    /// What a statement that failed with `error` on a connection from here
+    /// What an exchange that failed with `error` on a connection from here
     /// does next: it runs again only when the connection was taken without
     /// the probe and `error` says the connection itself was lost
     /// ([`is_connection_lost`]).

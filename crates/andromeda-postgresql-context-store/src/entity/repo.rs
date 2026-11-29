@@ -17,10 +17,17 @@ use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, entity_type_name:
 use andromeda_ngsi_ld_query::ordering::result_ordering::ResultOrdering;
 use andromeda_postgresql_collation::provisioned_collations::ProvisionedCollations;
 use andromeda_postgresql_name_dictionary::name_lookup::NameLookup;
-use andromeda_postgresql_pool::pool_share::{PoolLane, PoolShare};
+use andromeda_postgresql_pool::{
+    idle_checkout::read_idle,
+    pool_share::{PoolLane, PoolShare},
+};
 use andromeda_postgresql_seaquery::statement::Statement;
 use sea_query::SelectStatement;
-use sqlx::postgres::{PgPool, PgRow};
+use sqlx::{
+    Postgres,
+    pool::PoolConnection,
+    postgres::{PgPool, PgRow},
+};
 use std::sync::Arc;
 
 /// Repository for persisting and querying NGSI-LD entities.
@@ -57,7 +64,8 @@ impl EntityRepository {
         }
     }
 
-    /// Run `statement` on a connection of `lane`.
+    /// Run `statement` on an idle connection of `lane`, and once more on a
+    /// probed one when the idle connection was lost.
     ///
     /// The connection is back in the pool when this returns, so the dictionary
     /// reads that assemble the rows never hold a second connection beside it.
@@ -67,10 +75,10 @@ impl EntityRepository {
     /// Returns the driver's error when no connection is free within the
     /// acquire deadline or the statement fails.
     pub(super) async fn fetch_on(&self, lane: PoolLane, statement: &SelectStatement) -> Result<Vec<PgRow>, sqlx::Error> {
-        let query = statement.to_query();
+        let read = |mut connection: PoolConnection<Postgres>| async move { statement.to_query().fetch_all(&mut *connection).await };
         match lane {
-            PoolLane::Whole => query.fetch_all(&self.pool).await,
-            PoolLane::Reads => query.fetch_all(&mut **self.reads.acquire().await?).await,
+            PoolLane::Whole => read_idle(&self.pool, read).await,
+            PoolLane::Reads => self.reads.read(read).await,
         }
     }
 

@@ -6,6 +6,7 @@ use crate::{entity_map::request_record::RequestRecord, store_fault::persistence_
 use andromeda_entity_map::{error::EntityMapError, store::EntityMapMutation};
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::entity_map::EntityMap;
+use andromeda_postgresql_pool::idle_checkout::read_idle;
 use andromeda_postgresql_schema::entity_map::EntityMaps;
 use andromeda_postgresql_seaquery::{clock::now, statement::Statement};
 use chrono::{DateTime, Utc};
@@ -104,7 +105,7 @@ pub(crate) async fn insert_map_row(connection: &mut PgConnection, map: &EntityMa
 
 /// The control record of a live map, or `None` when the map is absent or expired.
 pub(crate) async fn read_live_control(pool: &PgPool, id: &Identifier) -> Result<Option<MapControlRecord>, EntityMapError> {
-    let row = Query::select()
+    let select = &Query::select()
         .column((EntityMaps::Table, EntityMaps::ExpiresAt))
         .column((EntityMaps::Table, EntityMaps::RequestKind))
         .column((EntityMaps::Table, EntityMaps::QueryDigest))
@@ -112,9 +113,8 @@ pub(crate) async fn read_live_control(pool: &PgPool, id: &Identifier) -> Result<
         .from(EntityMaps::Table)
         .and_where(Expr::col((EntityMaps::Table, EntityMaps::Id)).eq(id.as_str()))
         .and_where(live())
-        .to_owned()
-        .to_query()
-        .fetch_optional(pool)
+        .to_owned();
+    let row = read_idle(pool, |mut connection| async move { select.to_query().fetch_optional(&mut *connection).await })
         .await
         .map_err(|error| persistence_error::<EntityMapError>(error))?;
     row.map(|row| {
