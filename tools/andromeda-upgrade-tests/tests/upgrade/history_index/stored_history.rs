@@ -104,6 +104,36 @@ impl StoredHistory {
     pub(crate) fn snapshot_rows(&self) -> BTreeMap<i64, StreamRows> {
         BTreeMap::from([(self.snapshot_stream, CAPTURED)])
     }
+
+    /// What removing every history row of [`ENTITY`]'s streams leaves of the
+    /// live branch, as seeded.
+    pub(crate) fn entity_removal(&self) -> EntityRemoval {
+        let mut kept = self.live_rows();
+        let removed: i64 = self.entity_streams.iter().filter_map(|stream| kept.remove(stream)).map(|rows| rows.rows).sum();
+        EntityRemoval {
+            kept,
+            removed: removed.unsigned_abs(),
+        }
+    }
+}
+
+/// The live branch once every history row of [`ENTITY`]'s streams is removed.
+pub(crate) struct EntityRemoval {
+    /// The rows each other stream still holds.
+    pub(crate) kept: BTreeMap<i64, StreamRows>,
+    /// The rows the removal deletes, deletions included.
+    pub(crate) removed: u64,
+}
+
+impl EntityRemoval {
+    /// Holds the live branch of `pool` to the streams and rows the removal
+    /// keeps, with the first chunk still in the columnstore and the later one
+    /// in the rowstore.
+    pub(crate) async fn assert_left_in(&self, pool: &PgPool) -> Result<(), UpgradeTestError> {
+        assert_eq!(rows_by_stream(pool).await?, self.kept);
+        assert_eq!(history_chunks_in_columnstore(pool).await?, [true, false]);
+        Ok(())
+    }
 }
 
 /// Records `rows` on `stream_key` at `recorded_at`, observations first, each
