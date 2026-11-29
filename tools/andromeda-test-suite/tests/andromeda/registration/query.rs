@@ -6,3 +6,4 @@ mod a_csr_qry_0005;
 mod a_csr_qry_0022;
 mod a_csr_qry_0023;
 mod a_csr_qry_9100;
+mod a_csr_qry_9101;
