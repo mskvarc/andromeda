@@ -94,14 +94,34 @@ impl WakeReadings {
     }
 
     /// Take the latest reading of `database` when it finished less than
-    /// `within` ago; an older one is dropped and its pool closed.
+    /// `within` ago.
+    ///
+    /// Every reading as old as `within`, of `database` or another, is dropped
+    /// and its pool closed, since no build takes it any more: a probe can keep
+    /// a reading for a tenant that is then never built, and the next build of
+    /// any tenant closes its pool.
     pub(crate) async fn take_fresh(&self, database: &TenantDatabaseName, within: Duration) -> Option<WakeReading> {
-        let (_, reading) = self.readings.remove(database)?;
-        if reading.is_fresh(within) {
-            return Some(reading);
+        let taken = self.readings.remove(database).map(|(_, reading)| reading);
+        // clone: the keys are removed once the iteration has let go of the map.
+        let stale: Vec<TenantDatabaseName> = self
+            .readings
+            .iter()
+            .filter(|entry| !entry.value().is_fresh(within))
+            .map(|entry| entry.key().clone())
+            .collect();
+        for key in stale {
+            if let Some((_, reading)) = self.readings.remove_if(&key, |_, reading| !reading.is_fresh(within)) {
+                reading.discard().await;
+            }
         }
-        reading.discard().await;
-        None
+        match taken {
+            Some(reading) if reading.is_fresh(within) => Some(reading),
+            Some(stale) => {
+                stale.discard().await;
+                None
+            }
+            None => None,
+        }
     }
 }
 
@@ -183,6 +203,26 @@ mod tests {
 
         assert!(readings.take_fresh(&database(), Duration::from_secs(5)).await.is_none());
         assert!(pool.is_closed(), "no build adopts a stale reading's pool");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_build_closes_the_pool_of_every_reading_no_build_takes_any_more() {
+        let readings = WakeReadings::default();
+        let orphaned = unconnected_pool();
+        let other = TenantDatabaseName::from("andromeda_tenant_other".to_string());
+        readings.keep(&other, reading(Some(orphaned.clone()))).await;
+        advance(Duration::from_secs(5)).await;
+        let fresh = unconnected_pool();
+        readings.keep(&database(), reading(Some(fresh.clone()))).await;
+
+        assert!(readings.take_fresh(&database(), Duration::from_secs(5)).await.is_some());
+
+        assert!(orphaned.is_closed(), "the reading of a tenant never built is closed by the next build");
+        assert!(!fresh.is_closed(), "the taken reading's pool stays open for its build");
+        assert!(
+            readings.take_fresh(&other, Duration::from_secs(60)).await.is_none(),
+            "the orphaned reading is gone"
+        );
     }
 
     #[tokio::test(start_paused = true)]
