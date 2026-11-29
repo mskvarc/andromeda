@@ -11,6 +11,12 @@ WITH
     "entities"."evolution_active_until" >= $1
   LIMIT
     10001
+),
+"candidates_count" AS MATERIALIZED (
+  SELECT
+    COUNT(*) AS "counted"
+  FROM
+    "candidates"
 )
 SELECT
   *
@@ -40,9 +46,9 @@ FROM
     WHERE
       (
         SELECT
-          COUNT(*)
+          "counted"
         FROM
-          "candidates"
+          "candidates_count"
       ) <= $2
       AND EXISTS (
         SELECT
@@ -117,9 +123,9 @@ UNION ALL
       WHERE
         (
           SELECT
-            COUNT(*)
+            "counted"
           FROM
-            "candidates"
+            "candidates_count"
         ) > $2
         AND EXISTS (
           SELECT

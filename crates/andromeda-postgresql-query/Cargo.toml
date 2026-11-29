@@ -25,6 +25,7 @@ andromeda-postgresql-stored-form.workspace = true
 andromeda-postgresql-stored-values.workspace = true
 cefact-units = "1.0.0"
 chrono = "0.4.45"
+derive_more = { version = "2.1.1", features = ["into"] }
 iri-rs = { version = "4.1.1", features = ["serde", "static"] }
 sea-query = { version = "1.0.2", features = ["backend-postgres", "with-bigdecimal", "with-chrono"] }
 strum = "0.28.0"

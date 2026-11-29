@@ -28,7 +28,13 @@
 //! Each step is one branch of a `UNION ALL` behind a
 //! [`one_time_gate`](andromeda_postgresql_query::one_time_gate). Every branch cuts the same window
 //! over the same order, so whichever runs returns the page the plain
-//! statement would.
+//! statement would. Each walk's matches and each trailing read's candidates
+//! are stored once ([`WalkMatches`],
+//! [`Candidates`](andromeda_postgresql_query::one_time_gate::candidates::Candidates)),
+//! with their count beside them when a gate tests it, and every such gate
+//! reads that one row, as every gate on a leading read reads the entry count
+//! it stores ([`IndexEntries`]). The page takes its reads as [`GatedReads`],
+//! each tried after the walks, before them, or both.
 //!
 //! The walks are a [`PageWalk`]'s. An index branch narrows the selection to
 //! its candidates as an array
@@ -49,6 +55,7 @@ use crate::{
     entity_conditions::{EntityConditions, GeoFilter, QFilter, build_entity_conditions, selection_conditions, tested_conditions},
     entity_page::{GatedStep, PageTotal, ProjectedPage, StepColumn, projected_page},
     entity_relations::EntityRelations,
+    gated_reads::{GatedReads, PageReads, page_reads},
     gated_steps::{GatedSteps, Total, named},
     page_walk::{PageWalk, continued_walk, full_walk, short_walk, walked_rows},
 };
@@ -61,10 +68,10 @@ use andromeda_ngsi_ld_query::{
 use andromeda_postgresql_query::{
     entity_row_refs::EntityRowRefs,
     error::RenderError,
-    one_time_gate::{CandidateBound, ContinuedWalkMatches, IndexEntries, ShortWalkMatches, count_of, materialized, wrapped},
+    one_time_gate::{CandidateBound, index_entries::IndexEntries, walk_matches::WalkMatches, wrapped},
     query_names::QueryNames,
 };
-use sea_query::{Condition, DynIden, ExprTrait, Query, SelectStatement, UnionType};
+use sea_query::{Condition, DynIden, Query, SelectStatement, UnionType};
 
 /// The statement a page is cut from: its relations, in the branch they are
 /// read in, and the query and window it answers.
@@ -137,49 +144,6 @@ impl PageSource<'_> {
     }
 }
 
-/// One read of a gated page's index step.
-pub(crate) struct IndexRead {
-    /// The candidates, unbounded: `SELECT "entity_key" …`.
-    pub(crate) candidates: SelectStatement,
-    /// The most candidates the read hands the page; past it the page tries
-    /// the next read, and a read taking them whole is the last one.
-    pub(crate) bound: CandidateBound,
-    /// Every filter the candidates do not answer.
-    pub(crate) narrowed: Condition,
-}
-
-/// A read a gated page tries before its walks, which counts the index
-/// entries bounding a term's candidates up to one past the short walk's
-/// length.
-///
-/// Within that length the candidates number no more, and cutting the page
-/// from them probes no more Entities than the short walk would, so the page
-/// reads them and answers without walking. Past it the page walks, having
-/// read no candidate.
-pub(crate) struct LeadingRead {
-    /// The index entries bounding the candidates, unbounded, as `SELECT * …`.
-    pub(crate) entries: SelectStatement,
-    /// The candidates, unbounded, as `SELECT "entity_key" …`.
-    pub(crate) candidates: SelectStatement,
-    /// Every filter the candidates do not answer.
-    pub(crate) narrowed: Condition,
-}
-
-/// The index reads of a gated page, by where they stand beside its walks.
-pub(crate) struct GatedReads {
-    /// The reads tried before the walks, in turn.
-    pub(crate) leading: Vec<LeadingRead>,
-    /// The reads tried in turn once the walks fell short of the page.
-    pub(crate) trailing: Vec<IndexRead>,
-}
-
-impl GatedReads {
-    /// `trailing` alone, every read tried once the walks fell short.
-    pub(crate) const fn after_walks(trailing: Vec<IndexRead>) -> GatedReads {
-        GatedReads { leading: Vec::new(), trailing }
-    }
-}
-
 /// What a gated page's rows carry beside the Entity's key and sort keys.
 #[derive(Clone, Copy)]
 pub(crate) struct GatedColumns {
@@ -192,9 +156,10 @@ pub(crate) struct GatedColumns {
 
 /// The projected page of `source` cut by the gated steps, which are each of
 /// the leading `reads` in turn, the short walk of `walk` and its continued
-/// walk, each of the trailing `reads` in turn, and the full walk of `walk`
-/// when every trailing read passed its bound. Returns the order its rows come
-/// back in, its rows carrying what `columns` asks for.
+/// walk, each of the trailing `reads` in turn up to the first taken whole,
+/// and the full walk of `walk` when none is and every trailing read passed
+/// its bound. Returns the order its rows come back in, its rows carrying what
+/// `columns` asks for.
 ///
 /// # Errors
 ///
@@ -210,43 +175,41 @@ pub(crate) fn gated_page(
     let (short, read_order) = short_walk(&walk, source.window, need)?;
     let ProjectedPage { select: short, order } = short;
     let continued = continued_walk(&walk, source.window, need, &order)?;
+    let short_length = u64::from(walk.short);
+    let PageReads { leading, trailing } = page_reads(reads, short_length);
+    let taken_whole = trailing.last().is_some_and(|trailing| trailing.read.bound == CandidateBound::Whole);
     let mut steps = GatedSteps::new(source, columns);
-    let leading = reads
-        .leading
+    let leading = leading
         .into_iter()
         .enumerate()
-        .map(|(position, read)| steps.leading(IndexEntries::at(position, u64::from(walk.short)), read))
+        .map(|(position, read)| steps.leading(IndexEntries::at(position, short_length), read))
         .collect::<Result<Vec<SelectStatement>, RenderError>>()?;
 
-    steps.ctes.cte(materialized(short, ShortWalkMatches));
-    let filled = vec![count_of(ShortWalkMatches).gte(need)];
-    let mut union = steps.walked(ShortWalkMatches, filled, &order, GatedStep::ShortWalk, "answered");
+    let [short, short_count] = WalkMatches::Short.counted(short);
+    steps.ctes.cte(short).cte(short_count);
+    let filled = vec![WalkMatches::Short.at_least(need)];
+    let mut union = steps.walked(WalkMatches::Short, filled, &order, GatedStep::ShortWalk, "answered");
     for branch in leading {
         union.union(UnionType::All, branch);
     }
     match continued {
         Some(continued) => {
-            steps.ctes.cte(materialized(continued, ContinuedWalkMatches));
-            let filled = vec![count_of(ShortWalkMatches).lt(need), count_of(ContinuedWalkMatches).gte(need)];
+            let [continued, continued_count] = WalkMatches::Continued.counted(continued);
+            steps.ctes.cte(continued).cte(continued_count);
+            let filled = vec![WalkMatches::Short.fewer_than(need), WalkMatches::Continued.at_least(need)];
             union.union(
                 UnionType::All,
-                steps.walked(ContinuedWalkMatches, filled, &order, GatedStep::ContinuedWalk, "continued"),
+                steps.walked(WalkMatches::Continued, filled, &order, GatedStep::ContinuedWalk, "continued"),
             );
-            steps.fell_short.push(count_of(ContinuedWalkMatches).lt(need));
+            steps.fell_short.push(WalkMatches::Continued.fewer_than(need));
         }
-        None => steps.fell_short.push(count_of(ShortWalkMatches).lt(need)),
+        None => steps.fell_short.push(WalkMatches::Short.fewer_than(need)),
     }
 
-    let mut walks = true;
-    for read in reads.trailing {
-        let bound = read.bound;
-        union.union(UnionType::All, steps.indexed(read.candidates, read.narrowed, bound)?);
-        if bound == CandidateBound::Whole {
-            walks = false;
-            break;
-        }
+    for read in trailing {
+        union.union(UnionType::All, steps.indexed(read)?);
     }
-    if walks {
+    if !taken_whole {
         let mut walk = wrapped(full_walk(walk, source.window, &steps.fell_short)?, "walk");
         named(&mut walk, columns, Total::Absent, GatedStep::FullWalk);
         union.union(UnionType::All, walk);

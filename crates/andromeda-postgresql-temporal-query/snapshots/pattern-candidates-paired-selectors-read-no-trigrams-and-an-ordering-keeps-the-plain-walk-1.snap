@@ -82,6 +82,12 @@ WITH
   LIMIT
     20
 ),
+"short_walk_count" AS MATERIALIZED (
+  SELECT
+    COUNT(*) AS "counted"
+  FROM
+    "short_walk"
+),
 "candidates" AS MATERIALIZED (
   SELECT
     "entities"."entity_key"
@@ -91,6 +97,12 @@ WITH
     "entities"."evolution_active_until" >= $3
   LIMIT
     10001
+),
+"candidates_count" AS MATERIALIZED (
+  SELECT
+    COUNT(*) AS "counted"
+  FROM
+    "candidates"
 )
 SELECT
   *
@@ -103,9 +115,9 @@ FROM
     WHERE
       (
         SELECT
-          COUNT(*)
+          "counted"
         FROM
-          "short_walk"
+          "short_walk_count"
       ) >= $4
     ORDER BY
       "entity_id" ASC
@@ -156,24 +168,24 @@ UNION ALL
             WHEN (
               (
                 SELECT
-                  COUNT(*)
+                  "counted"
                 FROM
-                  "short_walk"
+                  "short_walk_count"
               ) >= $4
             ) THEN FALSE
             WHEN (
               (
                 SELECT
-                  COUNT(*)
+                  "counted"
                 FROM
-                  "short_walk"
+                  "short_walk_count"
               ) >= $5
             ) THEN FALSE
             ELSE (
               SELECT
-                COUNT(*)
+                "counted"
               FROM
-                "candidates"
+                "candidates_count"
             ) <= $6
           END
         )
@@ -259,24 +271,24 @@ UNION ALL
             WHEN (
               (
                 SELECT
-                  COUNT(*)
+                  "counted"
                 FROM
-                  "short_walk"
+                  "short_walk_count"
               ) >= $4
             ) THEN FALSE
             WHEN (
               (
                 SELECT
-                  COUNT(*)
+                  "counted"
                 FROM
-                  "short_walk"
+                  "short_walk_count"
               ) >= $5
             ) THEN TRUE
             ELSE (
               SELECT
-                COUNT(*)
+                "counted"
               FROM
-                "candidates"
+                "candidates_count"
             ) > $6
           END
         )

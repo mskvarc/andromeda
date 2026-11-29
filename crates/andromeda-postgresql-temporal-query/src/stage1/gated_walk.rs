@@ -43,12 +43,12 @@ use andromeda_postgresql_query::{
     entity_ordering::sql_order,
     error::RenderError,
     history_source::{BesideComparison, HistoryBranch},
-    one_time_gate::{Candidates, ShortWalkMatches, bounded, count_of, materialized, within, wrapped},
+    one_time_gate::{bounded, candidates::Candidates, walk_matches::WalkMatches, wrapped},
     page_window::apply_identifier_window,
     query_names::QueryNames,
 };
 use andromeda_postgresql_schema::current::{E, Entities};
-use sea_query::{Asterisk, Condition, Expr, ExprTrait, IntoIden, Query, SelectStatement, SimpleExpr, TableRef, UnionType, WithClause};
+use sea_query::{Asterisk, Condition, Expr, IntoIden, Query, SelectStatement, SimpleExpr, TableRef, UnionType, WithClause};
 
 /// The page of stage 1 that `step` cuts, and the order its identifiers come
 /// back in.
@@ -87,14 +87,16 @@ pub(super) fn gated_walk(
     let mut ctes = WithClause::new();
     let mut union = match short {
         Some(short) => {
-            ctes.cte(materialized(short, ShortWalkMatches));
+            let [short, short_count] = WalkMatches::Short.counted(short);
+            ctes.cte(short).cte(short_count);
             let mut union = wrapped(answered(window, read_order, need), "answered");
             union.union(UnionType::All, wrapped(indexed, "indexed"));
             union
         }
         None => wrapped(indexed, "indexed"),
     };
-    ctes.cte(materialized(bounded(step.candidates(branch), step.bound()), Candidates::FIRST.iden()));
+    let [candidates, count] = Candidates::FIRST.counted(bounded(step.candidates(branch), step.bound()));
+    ctes.cte(candidates).cte(count);
     union.union(UnionType::All, wrapped(walk, "walk")).with_cte(ctes);
     Ok((union.take(), read_order))
 }
@@ -102,11 +104,9 @@ pub(super) fn gated_walk(
 /// The branch that returns the page from the short walk's matches, when
 /// they number at least the `need` the page has from where the walk starts.
 fn answered(window: &PageWindow, read_order: ReadOrder, need: u64) -> SelectStatement {
-    let mut answered = Query::select();
+    let mut answered = WalkMatches::Short.rows();
     answered
-        .column(Asterisk)
-        .from(ShortWalkMatches)
-        .and_where(count_of(ShortWalkMatches).gte(need))
+        .and_where(WalkMatches::Short.at_least(need))
         .order_by(EntityIdColumn, sql_order(read_order.into()));
     match window.start {
         PageStart::Offset(offset) => {
@@ -154,32 +154,22 @@ impl Gates {
         let bound = step.bound();
         if length.visited == 0 {
             return Gates {
-                indexed: vec![within(Candidates::FIRST.iden(), bound)],
-                walk: vec![count_of(Candidates::FIRST.iden()).gt(bound)],
+                indexed: vec![Candidates::FIRST.within(bound)],
+                walk: vec![Candidates::FIRST.beyond(bound)],
             };
         }
         let Some(least) = dense_matches(step.dense_walk(), length) else {
-            let walked_short = count_of(ShortWalkMatches).lt(length.need);
+            let walked_short = WalkMatches::Short.fewer_than(length.need);
             return Gates {
-                indexed: vec![walked_short.clone(), within(Candidates::FIRST.iden(), bound)],
-                walk: vec![walked_short, count_of(Candidates::FIRST.iden()).gt(bound)],
+                indexed: vec![walked_short.clone(), Candidates::FIRST.within(bound)],
+                walk: vec![walked_short, Candidates::FIRST.beyond(bound)],
             };
         };
-        let filled = || count_of(ShortWalkMatches).gte(length.need);
-        let dense = || count_of(ShortWalkMatches).gte(least);
+        let filled = || WalkMatches::Short.at_least(length.need);
+        let dense = || WalkMatches::Short.at_least(least);
         Gates {
-            indexed: vec![
-                Expr::case(filled(), false)
-                    .case(dense(), false)
-                    .finally(within(Candidates::FIRST.iden(), bound))
-                    .into(),
-            ],
-            walk: vec![
-                Expr::case(filled(), false)
-                    .case(dense(), true)
-                    .finally(count_of(Candidates::FIRST.iden()).gt(bound))
-                    .into(),
-            ],
+            indexed: vec![Expr::case(filled(), false).case(dense(), false).finally(Candidates::FIRST.within(bound)).into()],
+            walk: vec![Expr::case(filled(), false).case(dense(), true).finally(Candidates::FIRST.beyond(bound)).into()],
         }
     }
 }

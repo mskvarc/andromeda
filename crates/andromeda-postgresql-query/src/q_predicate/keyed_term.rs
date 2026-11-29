@@ -94,8 +94,11 @@ pub struct KeyedCandidates<'q> {
     /// `SELECT * …` over the index entries that bound the candidates from
     /// above, each counted by an index-only scan. They are the rows an
     /// equality on an own value or an ordering keeps, read through each typed
-    /// field's B-tree on its columns alone. `None` for a read a GIN gathers or
-    /// a hop joins, which no bound stops early.
+    /// field's B-tree on its columns alone, and an equality's structured
+    /// values that contain the operand, their members unread. A count of them
+    /// only bounds the candidates, so one above them sends the page on to its
+    /// walk and never cuts it from a set missing a match. `None` for a read a
+    /// GIN gathers or a hop joins, which no bound stops early.
     pub entries: Option<SelectStatement>,
     /// What the census says of how many candidates the read finds.
     pub census: CensusCount,

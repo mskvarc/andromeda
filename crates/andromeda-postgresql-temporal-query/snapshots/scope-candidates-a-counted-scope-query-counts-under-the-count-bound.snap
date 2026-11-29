@@ -12,6 +12,12 @@ WITH
     AND ("scope_history"."scope_path" ~ ($1::lquery))
   LIMIT
     10001
+),
+"candidates_count" AS MATERIALIZED (
+  SELECT
+    COUNT(*) AS "counted"
+  FROM
+    "candidates"
 )
 SELECT
   COUNT("e"."id")
@@ -45,9 +51,9 @@ FROM
         WHERE
           (
             SELECT
-              COUNT(*)
+              "counted"
             FROM
-              "candidates"
+              "candidates_count"
           ) <= $2
         UNION ALL
         (
@@ -67,9 +73,9 @@ FROM
           WHERE
             (
               SELECT
-                COUNT(*)
+                "counted"
               FROM
-                "candidates"
+                "candidates_count"
             ) > $2
         )
       ) AS "k"

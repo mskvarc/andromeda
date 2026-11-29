@@ -17,7 +17,7 @@ use andromeda_postgresql_query::{
         entity_rows::{WalkedKeys, entity_rows, type_member_rows},
         holder_rows::{attribute_holder_rows, attribute_holder_rows_by_key},
     },
-    one_time_gate::{Candidates, column_of},
+    one_time_gate::candidates::Candidates,
     query_names::QueryNames,
     type_membership::drives,
 };
@@ -100,7 +100,7 @@ impl Evolutions {
 /// every walk keeps the Evolutions whose identifier the candidates name.
 pub(super) fn evolution_rows(branch: &HistoryBranch, compiled: &CompiledTemporalQuery, names: &QueryNames, among: Among) -> Evolutions {
     let walked = match (among, branch.pending()) {
-        (Among::Candidates, PendingEntries::Absent) => WalkedKeys::Among(Box::new(column_of(Candidates::FIRST.iden(), Entities::EntityKey))),
+        (Among::Candidates, PendingEntries::Absent) => WalkedKeys::Among(Box::new(Candidates::FIRST.keys(Entities::EntityKey))),
         (Among::Every, PendingEntries::Absent | PendingEntries::Unioned) | (Among::Candidates, PendingEntries::Unioned) => WalkedKeys::Every,
     };
     let (evolutions, source) = walk(branch, compiled, names, &walked);
@@ -147,7 +147,7 @@ fn narrowed(walk: TableRef, column: Entities) -> TableRef {
     narrowed
         .column(Asterisk)
         .from(walk)
-        .and_where(Expr::col((E, column)).in_subquery(column_of(Candidates::FIRST.iden(), column)))
+        .and_where(Expr::col((E, column)).in_subquery(Candidates::FIRST.keys(column)))
         .order_by(Entities::Id, Order::Asc)
         .offset(0);
     TableRef::SubQuery(Box::new(narrowed.take()), E.into_iden())

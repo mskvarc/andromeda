@@ -20,7 +20,8 @@ use crate::{
     entity_conditions::EntityConditions,
     entity_page::{ProjectedPage, sort_column},
     entity_relations::{EntityRelations, RowSource},
-    gated_page::{GatedColumns, GatedReads, IndexRead, PageSource, gated_page},
+    gated_page::{GatedColumns, PageSource, gated_page},
+    gated_reads::{GatedReads, IndexRead},
     page_walk::{PageWalk, Walked},
 };
 use andromeda_ngsi_ld_query::{

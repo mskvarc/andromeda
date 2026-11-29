@@ -64,7 +64,7 @@ use andromeda_ngsi_ld_query::{
 use andromeda_postgresql_query::{
     entity_row_refs::EntityRowRefs,
     error::RenderError,
-    one_time_gate::{ShortWalkMatches, count_of, wrapped},
+    one_time_gate::{walk_matches::WalkMatches, wrapped},
     sort_key::KeyOrder,
 };
 use andromeda_postgresql_schema::current::EntitySearch;
@@ -136,7 +136,7 @@ pub(crate) fn short_walk(walk: &PageWalk<'_>, window: &PageWindow, need: u64) ->
     Ok((matches, read_order))
 }
 
-/// The continued walk over the short walk's matches ([`ShortWalkMatches`]),
+/// The continued walk over the short walk's matches ([`WalkMatches::Short`]),
 /// which holds those matches and then the Entities among the next
 /// `walk.continued` of the selection in page order that the filters and the
 /// probe keep, at most `need` together, ordered as `order` orders the page.
@@ -146,10 +146,10 @@ pub(crate) fn short_walk(walk: &PageWalk<'_>, window: &PageWindow, need: u64) ->
 ///
 /// The walk on runs only when the short walk fell short of `need` with
 /// matches enough to project the page full within the continued walk
-/// ([`projecting_matches`]). It needs the matches the short walk lacks, which
-/// the `LIMIT` of the whole stops it at when PostgreSQL merges the two walks
-/// in page order, and never more than the gate leaves the short walk
-/// lacking.
+/// ([`projecting_matches`]), both read off the short walk's stored count in
+/// one gate. It needs the matches the short walk lacks, which the `LIMIT` of
+/// the whole stops it at when PostgreSQL merges the two walks in page order,
+/// and never more than the gate leaves the short walk lacking.
 pub(crate) fn continued_walk(walk: &PageWalk<'_>, window: &PageWindow, need: u64, order: &[(Alias, KeyOrder)]) -> Result<Option<SelectStatement>, RenderError> {
     let Some(continued) = walk.continued else {
         return Ok(None);
@@ -158,7 +158,7 @@ pub(crate) fn continued_walk(walk: &PageWalk<'_>, window: &PageWindow, need: u64
     let Some(least) = projecting_matches(short, continued, need) else {
         return Ok(None);
     };
-    let gates = vec![count_of(ShortWalkMatches).lt(need), count_of(ShortWalkMatches).gte(least)];
+    let gates = vec![WalkMatches::Short.between(least, need)];
     let span = WalkSpan::Past {
         skipped: short,
         visited: continued,
@@ -166,8 +166,8 @@ pub(crate) fn continued_walk(walk: &PageWalk<'_>, window: &PageWindow, need: u64
     let (on, _) = walked_in_order(&walk.source, walk.walked.clone(), walk.probe.clone(), gates, window, span)?;
     let mut on = on.select;
     on.limit(need - least);
-    let mut walks = Query::select();
-    walks.column(Asterisk).from(ShortWalkMatches).union(UnionType::All, wrapped(on, "walked_on"));
+    let mut walks = WalkMatches::Short.rows();
+    walks.union(UnionType::All, wrapped(on, "walked_on"));
     let mut matches = wrapped(walks.take(), "walks");
     for (column, key_order) in order {
         key_order.order_by(&mut matches, Expr::col(column.clone()));

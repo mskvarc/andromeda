@@ -66,6 +66,12 @@ FROM
       LIMIT
         100
     ),
+    "short_walk_count" AS MATERIALIZED (
+      SELECT
+        COUNT(*) AS "counted"
+      FROM
+        "short_walk"
+    ),
     "candidates" AS MATERIALIZED (
       SELECT
         "entity_search"."entity_key"
@@ -75,6 +81,12 @@ FROM
         "entity_search"."attribute_name_keys" @> (ARRAY[28])
       LIMIT
         50001
+    ),
+    "candidates_count" AS MATERIALIZED (
+      SELECT
+        COUNT(*) AS "counted"
+      FROM
+        "candidates"
     )
     SELECT
       *
@@ -87,9 +99,9 @@ FROM
         WHERE
           (
             SELECT
-              COUNT(*)
+              "counted"
             FROM
-              "short_walk"
+              "short_walk_count"
           ) >= $3
         ORDER BY
           "sort_0" ASC
@@ -142,15 +154,15 @@ FROM
             )
             AND (
               SELECT
-                COUNT(*)
+                "counted"
               FROM
-                "short_walk"
+                "short_walk_count"
             ) < $3
             AND (
               SELECT
-                COUNT(*)
+                "counted"
               FROM
-                "candidates"
+                "candidates_count"
             ) <= $4
           ORDER BY
             "sort_0" ASC
@@ -212,15 +224,15 @@ FROM
           WHERE
             (
               SELECT
-                COUNT(*)
+                "counted"
               FROM
-                "short_walk"
+                "short_walk_count"
             ) < $3
             AND (
               SELECT
-                COUNT(*)
+                "counted"
               FROM
-                "candidates"
+                "candidates_count"
             ) > $4
           ORDER BY
             "walked"."sort_0" ASC

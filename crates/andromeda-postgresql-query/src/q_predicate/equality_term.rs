@@ -7,7 +7,7 @@ use crate::q_predicate::{
     language_map::{LanguageMap, LanguageSelection},
     language_term::some_string_in_range,
     own_value_arms::OwnValueArms,
-    structured_target::carries_operand,
+    structured_target::{carries_operand, contains_operand},
     typed_column::{typed_column_condition, typed_field_conditions, typed_field_keys},
     value_column::ValueColumn,
 };
@@ -66,11 +66,21 @@ fn carries_any_target_value(operand: &Operand, row: InstanceRow) -> Condition {
 pub struct EqualityArms {
     /// The equality on each typed field, one field each.
     pub fields: Vec<SimpleExpr>,
-    /// The equality on each typed field's columns alone
-    /// ([`typed_field_keys`]), one field each, which every row `fields` keeps
-    /// passes.
-    pub keys: Vec<SimpleExpr>,
     /// The operand carried as the target value of a structured value.
+    pub structured: Condition,
+}
+
+/// The index entries that bound the rows of an equality's arms from above,
+/// arm by arm, each answered by the index of its arm.
+#[derive(Debug, Clone)]
+pub struct EqualityKeys {
+    /// The equality on each typed field's columns alone
+    /// ([`typed_field_keys`]), one field each, which every row
+    /// [`EqualityArms::fields`] keeps passes.
+    pub fields: Vec<SimpleExpr>,
+    /// The structured value's containment tests alone
+    /// ([`contains_operand`]), which every row [`EqualityArms::structured`]
+    /// keeps passes.
     pub structured: Condition,
 }
 
@@ -90,8 +100,18 @@ pub(crate) fn equality_arms(operand: &Operand, row: InstanceRow) -> EqualityArms
     let column: SimpleExpr = row.value(ValueColumn::Field(ValueField::Object));
     EqualityArms {
         fields: typed_field_conditions(operand, Comparator::Equal, row),
-        keys: typed_field_keys(operand, Comparator::Equal, row),
         structured: carries_operand(&column, &row.value_type_key(), &row.attribute_family(), operand),
+    }
+}
+
+/// The index entries bounding the arms of an equality of the instance's own
+/// value with `operand`.
+#[must_use]
+pub(crate) fn equality_keys(operand: &Operand, row: InstanceRow) -> EqualityKeys {
+    let column: SimpleExpr = row.value(ValueColumn::Field(ValueField::Object));
+    EqualityKeys {
+        fields: typed_field_keys(operand, Comparator::Equal, row),
+        structured: contains_operand(&column, &row.value_type_key(), &row.attribute_family(), operand),
     }
 }
 

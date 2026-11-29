@@ -170,6 +170,12 @@ WITH
   LIMIT
     20
 ),
+"short_walk_count" AS MATERIALIZED (
+  SELECT
+    COUNT(*) AS "counted"
+  FROM
+    "short_walk"
+),
 "candidates" AS MATERIALIZED (
   SELECT
     "scope_history"."entity_key"
@@ -180,6 +186,12 @@ WITH
     AND ("scope_history"."scope_path" ~ ($11::lquery))
   LIMIT
     10001
+),
+"candidates_count" AS MATERIALIZED (
+  SELECT
+    COUNT(*) AS "counted"
+  FROM
+    "candidates"
 )
 SELECT
   *
@@ -192,9 +204,9 @@ FROM
     WHERE
       (
         SELECT
-          COUNT(*)
+          "counted"
         FROM
-          "short_walk"
+          "short_walk_count"
       ) >= $12
     ORDER BY
       "entity_id" ASC
@@ -324,15 +336,15 @@ UNION ALL
         )
         AND (
           SELECT
-            COUNT(*)
+            "counted"
           FROM
-            "short_walk"
+            "short_walk_count"
         ) < $12
         AND (
           SELECT
-            COUNT(*)
+            "counted"
           FROM
-            "candidates"
+            "candidates_count"
         ) <= $13
         AND EXISTS (
           SELECT
@@ -501,15 +513,15 @@ UNION ALL
         )
         AND (
           SELECT
-            COUNT(*)
+            "counted"
           FROM
-            "short_walk"
+            "short_walk_count"
         ) < $12
         AND (
           SELECT
-            COUNT(*)
+            "counted"
           FROM
-            "candidates"
+            "candidates_count"
         ) > $13
         AND EXISTS (
           SELECT

@@ -98,11 +98,34 @@ use sea_query::{CaseStatement, Condition, Expr as SeaExpr, ExprTrait, Query, Que
 /// `valueType` declares their members (clause 4.5.2).
 #[must_use]
 pub fn carries_operand(column: &SimpleExpr, value_type: &SimpleExpr, family: &SimpleExpr, operand: &Operand) -> Condition {
+    structured(column, value_type, family, operand, Members::Read)
+}
+
+/// The containment tests of [`carries_operand`] alone, the members of a
+/// candidate left unread: every row `carries_operand` keeps passes them, so
+/// the rows they keep bound its rows from above.
+#[must_use]
+pub fn contains_operand(column: &SimpleExpr, value_type: &SimpleExpr, family: &SimpleExpr, operand: &Operand) -> Condition {
+    structured(column, value_type, family, operand, Members::Unread)
+}
+
+/// Whether a structured-target test reads the members a containment test
+/// offers under their declarations.
+#[derive(Clone, Copy)]
+enum Members {
+    /// Read, so the test decides the term.
+    Read,
+    /// Left unread, so the test keeps every row the containment tests offer.
+    Unread,
+}
+
+/// [`carries_operand`], its members read as `members` says.
+fn structured(column: &SimpleExpr, value_type: &SimpleExpr, family: &SimpleExpr, operand: &Operand, members: Members) -> Condition {
     let declaring = declaring_value_type(value_type, family);
     Condition::all()
         // clone: sea-query owns every operand, and one column is read by several tests
         .add(family.clone().ne(int_literal(i64::from(AttributeKind::JsonProperty.code()))))
-        .add(carried(column, &declaring, family, operand))
+        .add(carried(column, &declaring, family, operand, members))
 }
 
 /// The `valueType` key that declares the members of the instance of the
@@ -115,8 +138,9 @@ fn declaring_value_type(value_type: &SimpleExpr, family: &SimpleExpr) -> SimpleE
 }
 
 /// [`carries_operand`] once the instance's family holds a structured target,
-/// `value_type` being the `valueType` key that declares its members.
-fn carried(column: &SimpleExpr, value_type: &SimpleExpr, family: &SimpleExpr, operand: &Operand) -> Condition {
+/// `value_type` being the `valueType` key that declares its members, read as
+/// `members` says.
+fn carried(column: &SimpleExpr, value_type: &SimpleExpr, family: &SimpleExpr, operand: &Operand, members: Members) -> Condition {
     match member_text(operand) {
         MemberText::Read { native, spellings } => {
             let probes = native
@@ -128,7 +152,10 @@ fn carried(column: &SimpleExpr, value_type: &SimpleExpr, family: &SimpleExpr, op
                     .add(contains(column, bare_element(probe.clone())))
                     .add(contains(column, value_element(probe)))
             });
-            let read = Condition::all().add(candidate).add(some_member_equals(column, value_type, operand));
+            let read = match members {
+                Members::Read => Condition::all().add(candidate).add(some_member_equals(column, value_type, operand)),
+                Members::Unread => candidate,
+            };
             match operand {
                 Operand::Uri(uri) => Condition::any()
                     .add(read)

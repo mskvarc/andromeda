@@ -105,6 +105,12 @@ WITH
   LIMIT
     20
 ),
+"short_walk_count" AS MATERIALIZED (
+  SELECT
+    COUNT(*) AS "counted"
+  FROM
+    "short_walk"
+),
 "candidates" AS MATERIALIZED (
   SELECT
     "entities"."entity_key"
@@ -115,6 +121,12 @@ WITH
     AND "entities"."evolution_created_at" IS NOT NULL
   LIMIT
     1001
+),
+"candidates_count" AS MATERIALIZED (
+  SELECT
+    COUNT(*) AS "counted"
+  FROM
+    "candidates"
 )
 SELECT
   *
@@ -127,9 +139,9 @@ FROM
     WHERE
       (
         SELECT
-          COUNT(*)
+          "counted"
         FROM
-          "short_walk"
+          "short_walk_count"
       ) >= $5
     ORDER BY
       "entity_id" ASC
@@ -193,15 +205,15 @@ UNION ALL
         )
         AND (
           SELECT
-            COUNT(*)
+            "counted"
           FROM
-            "short_walk"
+            "short_walk_count"
         ) < $5
         AND (
           SELECT
-            COUNT(*)
+            "counted"
           FROM
-            "candidates"
+            "candidates_count"
         ) <= $6
         AND EXISTS (
           SELECT
@@ -305,15 +317,15 @@ UNION ALL
         )
         AND (
           SELECT
-            COUNT(*)
+            "counted"
           FROM
-            "short_walk"
+            "short_walk_count"
         ) < $5
         AND (
           SELECT
-            COUNT(*)
+            "counted"
           FROM
-            "candidates"
+            "candidates_count"
         ) > $6
         AND EXISTS (
           SELECT

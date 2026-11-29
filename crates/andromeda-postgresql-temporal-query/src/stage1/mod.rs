@@ -501,7 +501,7 @@ mod tests {
         let page = page_statement.to_string(PostgresQueryBuilder);
         let count = count_statement.to_string(PostgresQueryBuilder);
         let walk = walk_of(&page).replace(
-            r#"(CASE WHEN ((SELECT COUNT(*) FROM "short_walk") >= 20) THEN FALSE WHEN ((SELECT COUNT(*) FROM "short_walk") >= 3) THEN TRUE ELSE (SELECT COUNT(*) FROM "candidates") > 10000 END) AND "#,
+            r#"(CASE WHEN ((SELECT "counted" FROM "short_walk_count") >= 20) THEN FALSE WHEN ((SELECT "counted" FROM "short_walk_count") >= 3) THEN TRUE ELSE (SELECT "counted" FROM "candidates_count") > 10000 END) AND "#,
             "",
         );
         let source = |sql: &str, head: &str| {

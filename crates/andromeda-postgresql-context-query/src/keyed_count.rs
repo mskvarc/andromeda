@@ -18,8 +18,10 @@
 //! [`one_time_gate`](andromeda_postgresql_query::one_time_gate): the first
 //! read that holds at most its bound holds every candidate of its term, and
 //! the selection narrowed to them is counted; when every read finds more, the
-//! selection is walked. A Linked Entity hop's candidates are read whole, as
-//! its page reads them, so the count never walks past one.
+//! selection is walked. Each bounded read has one gate, the arm of the `CASE`
+//! it answers, which counts the stored candidates itself
+//! ([`OnceGatedCandidates`]). A Linked Entity hop's candidates are read
+//! whole, as its page reads them, so the count never walks past one.
 //!
 //! A geo-query beside the terms is tested on each candidate by its key. As
 //! the set of every match it is read whole however few the candidates: among
@@ -31,7 +33,7 @@
 use crate::{entity_relations::EntityRelations, entity_total::count_over};
 use andromeda_postgresql_query::{
     entity_row_refs::EntityRowRefs,
-    one_time_gate::{COUNT_CANDIDATE_BOUND, CandidateBound, Candidates, column_of, materialized, narrowed_to, within},
+    one_time_gate::{COUNT_CANDIDATE_BOUND, CandidateBound, candidates::OnceGatedCandidates, narrowed_to},
     q_predicate::keyed_term::CandidateRead,
 };
 use andromeda_postgresql_schema::current::Entities;
@@ -70,16 +72,19 @@ pub(crate) fn keyed_count(
     let mut arms = Vec::new();
     let mut read_whole = None;
     for (position, read) in reads.into_iter().enumerate() {
-        let cte = Candidates::at(position);
+        let cte = OnceGatedCandidates::at(position);
         let bound = count_bound(read.read);
-        let narrowed = read
-            .remainder
-            .add(narrowed_to(rows.entity_key_column(), column_of(cte.iden(), Entities::EntityKey)));
+        let narrowed = read.remainder.add(narrowed_to(rows.entity_key_column(), cte.keys(Entities::EntityKey)));
         let indexed = count_over(relations.clone(), schema, rows.standing(), narrowed);
-        ctes.cte(materialized(bound.read(read.candidates), cte.iden()));
+        let candidates = bound.read(read.candidates);
         match bound {
-            CandidateBound::AtMost(most) => arms.push((within(cte.iden(), most), indexed)),
+            CandidateBound::AtMost(most) => {
+                let (stored, within) = cte.gated_once(candidates, most);
+                ctes.cte(stored);
+                arms.push((within, indexed));
+            }
             CandidateBound::Whole => {
+                ctes.cte(cte.stored(candidates));
                 read_whole = Some(indexed);
                 break;
             }

@@ -1,0 +1,45 @@
+---
+source: crates/andromeda-postgresql-query/src/one_time_gate/stored_count.rs
+---
+WITH
+"counted_rows" AS MATERIALIZED (
+  SELECT
+    COUNT(*) AS "counted"
+  FROM
+    "entities"
+)
+SELECT
+  (
+    SELECT
+      "counted"
+    FROM
+      "counted_rows"
+  ) <= $1,
+  (
+    SELECT
+      "counted"
+    FROM
+      "counted_rows"
+  ) > $1,
+  (
+    SELECT
+      "counted"
+    FROM
+      "counted_rows"
+  ) >= $2,
+  (
+    SELECT
+      "counted"
+    FROM
+      "counted_rows"
+  ) < $2,
+  (
+    SELECT
+      "counted" < $2
+      AND "counted" >= $3
+    FROM
+      "counted_rows"
+  )
+1: BigUnsigned 10
+2: BigUnsigned 5
+3: BigUnsigned 2

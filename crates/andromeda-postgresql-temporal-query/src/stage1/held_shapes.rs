@@ -38,7 +38,7 @@ use andromeda_postgresql_query::{
     dataset_predicate::dataset_condition,
     error::RenderError,
     history_source::{BesideComparison, EvolutionColumns, HistoryBranch, HistoryOf, PendingEntries, attribute_rows::attribute_rows},
-    one_time_gate::{Candidates, materialized},
+    one_time_gate::candidates::Candidates,
     query_names::QueryNames,
 };
 use andromeda_postgresql_schema::{
@@ -114,7 +114,7 @@ pub fn build_held_shapes_query(
         ShapeHolders::Selected => {
             statement.with_cte(
                 WithClause::new()
-                    .cte(materialized(candidates(branch, compiled, combinations), Candidates::FIRST.iden()))
+                    .cte(Candidates::FIRST.stored(candidates(branch, compiled, combinations)))
                     .to_owned(),
             );
         }

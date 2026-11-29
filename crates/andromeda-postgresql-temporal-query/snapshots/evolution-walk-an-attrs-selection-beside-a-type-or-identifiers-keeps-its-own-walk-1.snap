@@ -294,6 +294,12 @@ WITH
   LIMIT
     20
 ),
+"short_walk_count" AS MATERIALIZED (
+  SELECT
+    COUNT(*) AS "counted"
+  FROM
+    "short_walk"
+),
 "candidates" AS MATERIALIZED (
   SELECT
     "entities"."id"
@@ -310,6 +316,12 @@ WITH
   )
   LIMIT
     10001
+),
+"candidates_count" AS MATERIALIZED (
+  SELECT
+    COUNT(*) AS "counted"
+  FROM
+    "candidates"
 )
 SELECT
   *
@@ -322,9 +334,9 @@ FROM
     WHERE
       (
         SELECT
-          COUNT(*)
+          "counted"
         FROM
-          "short_walk"
+          "short_walk_count"
       ) >= $3
     ORDER BY
       "entity_id" ASC
@@ -466,24 +478,24 @@ UNION ALL
             WHEN (
               (
                 SELECT
-                  COUNT(*)
+                  "counted"
                 FROM
-                  "short_walk"
+                  "short_walk_count"
               ) >= $3
             ) THEN FALSE
             WHEN (
               (
                 SELECT
-                  COUNT(*)
+                  "counted"
                 FROM
-                  "short_walk"
+                  "short_walk_count"
               ) >= $4
             ) THEN FALSE
             ELSE (
               SELECT
-                COUNT(*)
+                "counted"
               FROM
-                "candidates"
+                "candidates_count"
             ) <= $5
           END
         )
@@ -781,24 +793,24 @@ UNION ALL
             WHEN (
               (
                 SELECT
-                  COUNT(*)
+                  "counted"
                 FROM
-                  "short_walk"
+                  "short_walk_count"
               ) >= $3
             ) THEN FALSE
             WHEN (
               (
                 SELECT
-                  COUNT(*)
+                  "counted"
                 FROM
-                  "short_walk"
+                  "short_walk_count"
               ) >= $4
             ) THEN TRUE
             ELSE (
               SELECT
-                COUNT(*)
+                "counted"
               FROM
-                "candidates"
+                "candidates_count"
             ) > $5
           END
         )

@@ -479,6 +479,12 @@ WITH
   LIMIT
     20
 ),
+"short_walk_count" AS MATERIALIZED (
+  SELECT
+    COUNT(*) AS "counted"
+  FROM
+    "short_walk"
+),
 "candidates" AS MATERIALIZED (
   SELECT
     "ri"."id"
@@ -499,6 +505,12 @@ WITH
   )
   LIMIT
     10001
+),
+"candidates_count" AS MATERIALIZED (
+  SELECT
+    COUNT(*) AS "counted"
+  FROM
+    "candidates"
 )
 SELECT
   *
@@ -511,9 +523,9 @@ FROM
     WHERE
       (
         SELECT
-          COUNT(*)
+          "counted"
         FROM
-          "short_walk"
+          "short_walk_count"
       ) >= $10
     ORDER BY
       "entity_id" ASC
@@ -838,15 +850,15 @@ UNION ALL
         )
         AND (
           SELECT
-            COUNT(*)
+            "counted"
           FROM
-            "short_walk"
+            "short_walk_count"
         ) < $10
         AND (
           SELECT
-            COUNT(*)
+            "counted"
           FROM
-            "candidates"
+            "candidates_count"
         ) <= $11
         AND EXISTS (
           SELECT
@@ -1324,15 +1336,15 @@ UNION ALL
         )
         AND (
           SELECT
-            COUNT(*)
+            "counted"
           FROM
-            "short_walk"
+            "short_walk_count"
         ) < $10
         AND (
           SELECT
-            COUNT(*)
+            "counted"
           FROM
-            "candidates"
+            "candidates_count"
         ) > $11
         AND EXISTS (
           SELECT
