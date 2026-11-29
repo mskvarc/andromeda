@@ -18,13 +18,15 @@ use ngsi_ld::{
 /// Pins: Query Subscriptions answering application/json over several pages carries one Link field line holding the
 /// @context link first, then the pagination links
 /// Clause: 6.3.6, 6.3.10, 5.8.4
+/// Tenant: private (the page is the first of the tenant's whole Subscription listing, which in the shared tenant holds
+/// the Subscriptions of every other file, some of which the typed model cannot read)
 /// Recorded: Andromeda answers the Link field on one line; RFC 9110 clause 5.3 makes one combined line and several
 /// lines equivalent, and the test pins the single line
 #[gtest]
 #[tokio::test]
 async fn o_sub_qry_2623_query_subscriptions_answers_one_link_line_with_the_context_link_first() -> Result<()> {
     let namespace = Namespace::fresh();
-    let broker = broker::front()?;
+    let broker = broker::private_tenant(&broker::front()?, &namespace).await?;
     let sink = NotificationSink::start().await?;
     let subscription_id = namespace.subscription_id(1)?;
     let building_type = namespace.entity_type("Building")?;

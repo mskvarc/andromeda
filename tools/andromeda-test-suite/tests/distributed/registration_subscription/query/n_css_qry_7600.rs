@@ -12,11 +12,13 @@ use ngsi_ld::{
 /// Pins: Query Context Source Registration Subscriptions on broker A with limit 1, after two subscriptions were
 /// created, answers an array of one, and with limit 0 answers 400 `BadRequestData`
 /// Clause: 5.11.5.4, 5.5.9
+/// Tenant: private (the page is one of the tenant's whole Registration Subscription listing, which in the shared
+/// tenant holds those of every other file)
 #[gtest]
 #[tokio::test]
 async fn n_css_qry_7600_limit_bounds_the_page_and_a_zero_limit_is_bad_request_data() -> Result<()> {
     let namespace = Namespace::fresh();
-    let broker = broker::front()?;
+    let broker = broker::private_tenant(&broker::front()?, &namespace).await?;
     let sink = NotificationSink::start().await?;
     let subscription_id = namespace.subscription_id(1)?;
     let vehicle_type = namespace.entity_type("Vehicle")?;

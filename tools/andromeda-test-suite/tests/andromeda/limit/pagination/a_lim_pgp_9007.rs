@@ -23,13 +23,15 @@ use ngsi_ld::{
 /// Source Registration Subscriptions, Query Context Source Registrations and List @contexts with limit 1 over at
 /// least two members each answer a next pointer starting with /broker/ngsi-ld/v1/ and the collection's path
 /// Clause: 5.5.9, 6.2, 6.3.10
+/// Tenant: private (the Subscription listings are the tenant's whole ones, which in the shared tenant hold the
+/// Subscriptions of every other file on the broker)
 /// Recorded: Andromeda extension, not v1.9.1: `server.public_url` is the apiRoot, and a pointer starts with its path
 /// (clause 6.2 allows a prefix string), so it resolves through the proxy that strips the prefix, as a Location does
 #[gtest]
 #[tokio::test]
 async fn a_lim_pgp_9007_with_a_configured_api_root_prefix_every_pointer_of_a_listing_starts_with_its_path() -> Result<()> {
     let namespace = Namespace::fresh();
-    let broker_prefixed = broker::client(BrokerRole::Prefixed)?;
+    let broker_prefixed = broker::private_tenant(&broker::client(BrokerRole::Prefixed)?, &namespace).await?;
     let config = SuiteConfig::get()?;
     let unreachable_notify = config.unreachable_origin().join("notify")?;
     let vehicle_type = namespace.entity_type("Vehicle")?;
