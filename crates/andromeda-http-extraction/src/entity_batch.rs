@@ -15,6 +15,7 @@ use crate::{
     batch_item_refusal::BatchItemRefusal,
     blocking_decode::{BlockingDecodePolicy, decode_payload},
     body_envelope::BodyEnvelope,
+    body_text::BodyText,
     classification::classify_context_link_error,
     content_kind::{ContentKind, admit_content_kind},
     content_length_precondition::{ContentLengthPreconditionError, declared_body_length},
@@ -33,9 +34,9 @@ use andromeda_jsonld::{
     request_context::RequestContext,
 };
 use andromeda_ngsi_ld_lexicon::identifier_length::IdentifierTooLong;
-use andromeda_ngsi_ld_number::json_value::text_admission::{JsonTextRefusal, admit_json_text};
+use andromeda_ngsi_ld_number::json_value::text_admission::JsonTextRefusal;
 use andromeda_ngsi_ld_problem_details::batch_operation::BatchEntityError;
-use andromeda_ngsi_ld_representation::embedded_context_admission::{EmbeddedContext, find_embedded_context};
+use andromeda_ngsi_ld_representation::embedded_context_admission::EmbeddedContext;
 use axum::{
     body::Bytes,
     extract::{FromRequest, Request},
@@ -174,25 +175,45 @@ pub struct ParsedBatch {
     pub errors: Vec<BatchEntityError>,
 }
 
-/// One batch array item: the slice of text it is, and the members at its top
-/// the batch rules ask about.
+/// One batch array item: the slice of text it is, the members at its top the
+/// batch rules ask about, and what the admission of its text found.
 struct BatchArrayItem<'b> {
     /// The item as written.
     text: &'b RawValue,
     /// The item at its top level.
     envelope: BodyEnvelope,
+    /// The first `@context` the item embedded below its own top level, or the
+    /// refusal of its text.
+    admitted: Result<Option<EmbeddedContext>, JsonTextRefusal>,
 }
 
 impl<'b> BatchArrayItem<'b> {
-    /// Read the top level of the item `text`.
+    /// Admit the item `text` and read its top level, in one walk over it.
     ///
     /// # Errors
     ///
     /// Returns the [`BatchBodyRefusal`] of an item that is no JSON, which an
     /// item of a body read as a JSON array never is.
     fn read(text: &'b RawValue) -> Result<BatchArrayItem<'b>, BatchBodyRefusal> {
-        let envelope = BodyEnvelope::read(text.get().as_bytes()).map_err(|source| BatchBodyRefusal::NotJson(NotJsonDocument(source)))?;
-        Ok(BatchArrayItem { text, envelope })
+        let not_json = |source| BatchBodyRefusal::NotJson(NotJsonDocument(source));
+        let (read, admitted) = BodyText::admit_item(text.get().as_bytes());
+        let (envelope, admitted) = match admitted {
+            // The walk stopped inside the item, at an object spelling out the
+            // reader's private number member, so the top level is read whole
+            // on its own.
+            Err(refused @ JsonTextRefusal::Syntax(_)) => (BodyEnvelope::read(text.get().as_bytes()).map_err(not_json)?, Err(refused)),
+            Ok(())
+            | Err(
+                JsonTextRefusal::OutOfRange(_)
+                | JsonTextRefusal::Unholdable { .. }
+                | JsonTextRefusal::ReservedMemberName { .. }
+                | JsonTextRefusal::DuplicateMember { .. },
+            ) => {
+                let (envelope, embedded) = read.into_parts().map_err(not_json)?;
+                (envelope, admitted.map(|()| embedded))
+            }
+        };
+        Ok(BatchArrayItem { text, envelope, admitted })
     }
 
     /// Admit the item and read the `@context` member it carried.
@@ -209,24 +230,16 @@ impl<'b> BatchArrayItem<'b> {
             BodyEnvelope::Object(object) => object.into_context(),
             BodyEnvelope::Array(_) | BodyEnvelope::Null | BodyEnvelope::Scalar => None,
         };
-        let outcome = admitted_text(self.text.get().as_bytes()).and_then(|embedded| match (content_kind, &own_context) {
-            (ContentKind::Json | ContentKind::MergePatchJson, Some(_)) => Err(BatchItemRefusal::ContextInJson),
-            (ContentKind::LdJson, None) => Err(BatchItemRefusal::NoContextInLdJson),
-            (ContentKind::Json | ContentKind::MergePatchJson, None) | (ContentKind::LdJson, Some(_)) => Ok(embedded),
-        });
+        let outcome = self
+            .admitted
+            .map_err(BatchItemRefusal::from)
+            .and_then(|embedded| match (content_kind, &own_context) {
+                (ContentKind::Json | ContentKind::MergePatchJson, Some(_)) => Err(BatchItemRefusal::ContextInJson),
+                (ContentKind::LdJson, None) => Err(BatchItemRefusal::NoContextInLdJson),
+                (ContentKind::Json | ContentKind::MergePatchJson, None) | (ContentKind::LdJson, Some(_)) => Ok(embedded),
+            });
         ItemAdmission { own_context, outcome }
     }
-}
-
-/// The first `@context` the item `text` embeds below its own top level.
-///
-/// # Errors
-///
-/// Returns the [`BatchItemRefusal`] of a number the model cannot represent or
-/// a string the broker cannot hold.
-fn admitted_text(text: &[u8]) -> Result<Option<EmbeddedContext>, BatchItemRefusal> {
-    admit_json_text(text)?;
-    Ok(find_embedded_context(text).map_err(JsonTextRefusal::Syntax)?)
 }
 
 /// Parse a batch request body with per-entity error handling.

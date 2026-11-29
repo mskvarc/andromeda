@@ -11,8 +11,8 @@
 //!
 //! The rule holds for every NGSI-LD document a client sends (an Entity, a
 //! Subscription, a Context Source Registration, a Query, an Entity Map or
-//! Snapshot update), so it is decided once, on the request text, by one
-//! streaming pass that builds nothing: the members of the root object, or of
+//! Snapshot update), so it is decided once, on the request text, in the walk
+//! that admits it, which builds nothing: the members of the root object, or of
 //! each element of a root array (a batch, whose elements are each a document
 //! with a top level of their own), may carry `@context`; any object deeper down
 //! that carries one is the finding. Which operations refuse the finding is the
@@ -26,13 +26,11 @@
 //! one, so a key spelled `@context` there is data.
 
 use andromeda_ngsi_ld_number::json_value::{
-    json_pointer::{JsonPointer, JsonPointerSegment},
-    value_census::MemberName,
+    json_pointer::{JsonPointer, PathSegment},
+    text_observer::{JsonValueKind, MemberValue, TextLocation, TextObserver},
 };
 use andromeda_ngsi_ld_vocabulary::{compact::properties as compact_properties, keyword};
-use serde::de::{DeserializeSeed, Deserializer, Error as DeserializeError, IgnoredAny, MapAccess, SeqAccess, Visitor};
-use serde_json::Deserializer as JsonReader;
-use std::{cell::RefCell, fmt};
+use serde_json::value::RawValue;
 use thiserror::Error;
 
 /// The compacted members the NGSI-LD Core `@context` coerces to
@@ -61,20 +59,6 @@ pub struct EmbeddedContext {
     pub path: JsonPointer,
 }
 
-/// Find the first `@context` embedded below the top level of the JSON text
-/// `text`, in document order.
-///
-/// # Errors
-///
-/// Returns the streaming reader's failure for a text that is not one JSON
-/// value, trailing content included.
-pub fn find_embedded_context(text: &[u8]) -> Result<Option<EmbeddedContext>, serde_json::Error> {
-    let walk = EmbeddedWalk::default();
-    let mut reader = JsonReader::from_slice(text);
-    EmbeddedSeed { walk: &walk }.deserialize(&mut reader).and_then(|()| reader.end())?;
-    Ok(walk.found.into_inner())
-}
-
 /// Whether a member's content is a native JSON literal the JSON-LD processor
 /// never expands (clause 5.5.7, closing note).
 #[must_use]
@@ -82,159 +66,75 @@ pub fn is_native_json_member(member: &str) -> bool {
     NATIVE_JSON_MEMBERS.contains(&member)
 }
 
-/// The state of one walk: where it stands, and the first finding it met.
+/// Whether the object at `object` stands at a document's top level: the root,
+/// or an element of a root array.
+#[must_use]
+pub fn at_document_top_level(object: TextLocation<'_, '_>) -> bool {
+    let mut steps = object.segments();
+    matches!((steps.next(), steps.next()), (None, _) | (Some(PathSegment::Index(_)), None))
+}
+
+/// The search for the first `@context` embedded below the top level of a
+/// document, in document order, run in the walk that admits its text.
 #[derive(Debug, Default)]
-struct EmbeddedWalk {
-    /// The location of the value being read, root first.
-    path: RefCell<Vec<JsonPointerSegment>>,
+pub struct EmbeddedContextSearch {
     /// The first embedded `@context` met.
-    found: RefCell<Option<EmbeddedContext>>,
+    found: Option<EmbeddedContext>,
 }
 
-impl EmbeddedWalk {
-    /// Whether the object being read stands at a document's top level: the
-    /// root, or an element of a root array.
-    fn at_top_level(&self) -> bool {
-        matches!(self.path.borrow().as_slice(), [] | [JsonPointerSegment::Index(_)])
-    }
-
-    /// Record the object being read as carrying an embedded `@context`, unless
-    /// an earlier finding stands.
-    fn find(&self) {
-        let mut found = self.found.borrow_mut();
-        if found.is_none() {
-            // clone: the finding owns the location the walk goes on to change
-            *found = Some(EmbeddedContext {
-                path: JsonPointer::from_segments(self.path.borrow().clone()),
-            });
+impl EmbeddedContextSearch {
+    /// Look at the member `name` of the object at `object`: a `@context` there
+    /// is the finding unless the object stands at a document's top level or
+    /// inside a native JSON literal, or an earlier finding stands.
+    pub fn member(&mut self, object: TextLocation<'_, '_>, name: &str) {
+        if name == keyword::CONTEXT && self.found.is_none() && !at_document_top_level(object) && !within_native_json(object) {
+            self.found = Some(EmbeddedContext { path: object.pointer() });
         }
     }
 
-    /// Read the value at `segment` below the current location with `read`.
-    fn below<T, E>(&self, segment: JsonPointerSegment, read: impl FnOnce() -> Result<T, E>) -> Result<T, E> {
-        self.path.borrow_mut().push(segment);
-        let read = read();
-        self.path.borrow_mut().pop();
-        read
+    /// The first embedded `@context` the walk met.
+    #[must_use]
+    pub fn found(self) -> Option<EmbeddedContext> {
+        self.found
     }
 }
 
-/// Reads one value and everything below it, looking for an embedded
-/// `@context`.
-#[derive(Clone, Copy, Debug)]
-struct EmbeddedSeed<'w> {
-    /// The walk this value belongs to.
-    walk: &'w EmbeddedWalk,
+impl<'de> TextObserver<'de> for EmbeddedContextSearch {
+    fn value(&mut self, _location: TextLocation<'_, 'de>, _kind: JsonValueKind) {}
+
+    fn member(&mut self, object: TextLocation<'_, 'de>, name: &str) -> MemberValue {
+        EmbeddedContextSearch::member(self, object, name);
+        MemberValue::Walked
+    }
+
+    fn captured(&mut self, _object: TextLocation<'_, 'de>, _name: &str, _value: &'de RawValue) {}
 }
 
-impl<'de> DeserializeSeed<'de> for EmbeddedSeed<'_> {
-    type Value = ();
-
-    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<(), D::Error> {
-        deserializer.deserialize_any(self)
-    }
-}
-
-impl<'de> Visitor<'de> for EmbeddedSeed<'_> {
-    type Value = ();
-
-    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("any JSON value")
-    }
-
-    fn visit_bool<E: DeserializeError>(self, _value: bool) -> Result<(), E> {
-        Ok(())
-    }
-
-    fn visit_i64<E: DeserializeError>(self, _value: i64) -> Result<(), E> {
-        Ok(())
-    }
-
-    fn visit_u64<E: DeserializeError>(self, _value: u64) -> Result<(), E> {
-        Ok(())
-    }
-
-    fn visit_f64<E: DeserializeError>(self, _value: f64) -> Result<(), E> {
-        Ok(())
-    }
-
-    fn visit_str<E: DeserializeError>(self, _value: &str) -> Result<(), E> {
-        Ok(())
-    }
-
-    fn visit_unit<E: DeserializeError>(self) -> Result<(), E> {
-        Ok(())
-    }
-
-    fn visit_seq<A: SeqAccess<'de>>(self, mut items: A) -> Result<(), A::Error> {
-        let mut index = 0;
-        while self.walk.below(JsonPointerSegment::Index(index), || items.next_element_seed(self))?.is_some() {
-            index += 1;
-        }
-        Ok(())
-    }
-
-    fn visit_map<A: MapAccess<'de>>(self, mut members: A) -> Result<(), A::Error> {
-        let Some(first) = members.next_key_seed(MemberNameText)? else {
-            return Ok(());
-        };
-        // The reader's spelling of one number, not an object.
-        if MemberName::of(&first) == MemberName::NumberToken {
-            members.next_value::<IgnoredAny>()?;
-            return Ok(());
-        }
-        let top_level = self.walk.at_top_level();
-        let mut name = first;
-        loop {
-            if &*name == keyword::CONTEXT && !top_level {
-                self.walk.find();
-            }
-            if is_native_json_member(&name) {
-                members.next_value::<IgnoredAny>()?;
-            } else {
-                self.walk.below(JsonPointerSegment::Member(name), || members.next_value_seed(self))?;
-            }
-            match members.next_key_seed(MemberNameText)? {
-                Some(next) => name = next,
-                None => return Ok(()),
-            }
-        }
-    }
-}
-
-/// Reads one member name as owned text.
-#[derive(Clone, Copy, Debug)]
-struct MemberNameText;
-
-impl<'de> DeserializeSeed<'de> for MemberNameText {
-    type Value = Box<str>;
-
-    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<Box<str>, D::Error> {
-        deserializer.deserialize_str(self)
-    }
-}
-
-impl Visitor<'_> for MemberNameText {
-    type Value = Box<str>;
-
-    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("a member name")
-    }
-
-    fn visit_str<E: DeserializeError>(self, name: &str) -> Result<Box<str>, E> {
-        Ok(Box::from(name))
-    }
+/// Whether the object at `object` stands inside the value of a native JSON
+/// member, at any depth.
+fn within_native_json(object: TextLocation<'_, '_>) -> bool {
+    object
+        .segments()
+        .any(|step| matches!(step, PathSegment::Member(name) if is_native_json_member(name)))
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::embedded_context_admission::find_embedded_context;
+    use crate::embedded_context_admission::{EmbeddedContext, EmbeddedContextSearch};
+    use andromeda_ngsi_ld_number::json_value::text_admission::{JsonTextRefusal, admit_observed_json_text};
     use serde_json::{Value, json};
+
+    /// The first embedded `@context` the walk admitting `text` meets.
+    fn search(text: &[u8]) -> Result<Option<EmbeddedContext>, JsonTextRefusal> {
+        let mut search = EmbeddedContextSearch::default();
+        admit_observed_json_text(text, &mut search)?;
+        Ok(search.found())
+    }
 
     /// Where the first embedded `@context` of `document` stands, if any.
     fn finding(document: &Value) -> Option<String> {
-        find_embedded_context(document.to_string().as_bytes())
-            .expect("valid JSON")
+        search(document.to_string().as_bytes())
+            .expect("an admitted text")
             .map(|found| found.path.to_string())
     }
 
@@ -311,7 +211,7 @@ mod tests {
     #[test]
     fn an_arbitrary_precision_number_is_not_an_object() {
         let text = br#"{"speed": {"type": "Property", "value": 0.100000000000000005, "n": [18446744073709551616]}}"#;
-        assert_eq!(find_embedded_context(text).expect("valid JSON"), None);
+        assert_eq!(search(text).expect("an admitted text"), None);
     }
 
     #[test]
@@ -329,6 +229,6 @@ mod tests {
 
     #[test]
     fn a_text_that_is_not_json_is_refused() {
-        assert!(find_embedded_context(b"[1,").is_err());
+        assert!(matches!(search(b"[1,"), Err(JsonTextRefusal::Syntax(_))));
     }
 }

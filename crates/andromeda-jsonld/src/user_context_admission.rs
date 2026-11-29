@@ -269,10 +269,8 @@ mod tests {
         test_documents::literal,
         user_context_admission::{AdmittedContext, SubmittedContext, admit_user_context},
     };
-    use andromeda_ngsi_ld_representation::{
-        context_terms::ContextTerms,
-        embedded_context_admission::{EmbeddedContext, find_embedded_context},
-    };
+    use andromeda_ngsi_ld_number::json_value::json_pointer::{JsonPointer, JsonPointerSegment};
+    use andromeda_ngsi_ld_representation::{context_terms::ContextTerms, embedded_context_admission::EmbeddedContext};
     use andromeda_ngsi_ld_vocabulary::NGSI_LD_CORE_CONTEXT_URL;
     use iri_rs::IriBuf;
     use serde_json::{Value, json};
@@ -592,9 +590,9 @@ mod tests {
 
     /// A finding locating `@context` under `/speed`, as the extractor makes it.
     fn embedded_under_speed() -> EmbeddedContext {
-        find_embedded_context(br#"{"speed": {"type": "Property", "value": 1, "@context": {}}}"#)
-            .expect("valid JSON")
-            .expect("an embedded context")
+        EmbeddedContext {
+            path: JsonPointer::from_segments(vec![JsonPointerSegment::Member(Box::from("speed"))]),
+        }
     }
 
     /// The admission of `context` submitted with the embedded finding.

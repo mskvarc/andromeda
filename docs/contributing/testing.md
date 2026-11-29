@@ -19,6 +19,7 @@ A file another tool or reader takes from a fixed path, such as the configuration
 Property tests use `proptest`, with the cases a strategy draws written out in the module documentation. `andromeda-ngsi-ld-query` checks that serialising a parsed `q` filter and parsing it again gives the same filter. Benchmarks use `criterion` and run on the host, with nothing else running beside them.
 
 ```sh
+cargo bench -p andromeda-http-extraction --bench request_body
 cargo bench -p andromeda-ngsi-ld-query --bench filter_compilation
 cargo bench -p andromeda-subscription --bench subscription_matching
 ```

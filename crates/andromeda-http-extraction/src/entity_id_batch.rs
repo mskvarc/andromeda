@@ -16,7 +16,7 @@ use crate::{
     batch_array::batch_items,
     batch_body_refusal::{BatchBodyRefusal, BatchMembers},
     batch_item_refusal::BatchItemRefusal,
-    body_admission::{AdmittedBody, TopLevel, admit_request_body, submitted_context},
+    body_admission::{AdmittedBody, TopLevel, admit_request_body},
     submitted_body::SubmittedBody,
 };
 use andromeda_http_response::{extraction_rejection::ExtractorRejection, request_refusal::RequestRefusal};
@@ -67,11 +67,12 @@ where
             |AdmittedBody {
                  text,
                  context,
+                 embedded,
                  uri,
                  blocking_decode,
                  ..
              }| {
-                let context = submitted_context(context, &text, &uri)?;
+                let context = SubmittedContext::new(context, embedded);
                 // An array of strings names no term a context could alias, so the
                 // items are read as written.
                 let batch = SubmittedBody::new(text, uri, blocking_decode, |text, _aliases, uri| {

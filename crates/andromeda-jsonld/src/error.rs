@@ -387,7 +387,8 @@ mod tests {
         error::{JsonLdError, context_error_of_compaction, context_error_of_expansion, context_error_of_processing, is_protected_term_redefinition},
         loader::error::{ContextUnavailable, InvalidContextDocument, LoaderError, LoaderErrorKind},
     };
-    use andromeda_ngsi_ld_representation::embedded_context_admission::find_embedded_context;
+    use andromeda_ngsi_ld_number::json_value::json_pointer::{JsonPointer, JsonPointerSegment};
+    use andromeda_ngsi_ld_representation::embedded_context_admission::EmbeddedContext;
     use andromeda_persistence_failure::persistence_failure::PersistenceFailure;
     use iri_rs::IriBuf;
     use jsonld::{
@@ -474,11 +475,9 @@ mod tests {
             JsonLdError::ScopedUserContext {
                 term: ContextTerm::new("speed"),
             },
-            JsonLdError::EmbeddedUserContext(
-                find_embedded_context(br#"{"speed": {"@context": {}}}"#)
-                    .expect("valid JSON")
-                    .expect("an embedded context"),
-            ),
+            JsonLdError::EmbeddedUserContext(EmbeddedContext {
+                path: JsonPointer::from_segments(vec![JsonPointerSegment::Member(Box::from("speed"))]),
+            }),
         ];
         for error in &internal {
             assert!(!error.is_context_not_available(), "{error} must not report as a loading failure");

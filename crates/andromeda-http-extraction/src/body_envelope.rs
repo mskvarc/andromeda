@@ -7,21 +7,20 @@
 //! the body alone. They are read from the text straight away, every other
 //! member skipped unread, so a body carrying a geometry of a million positions
 //! is never built into a JSON tree to find out whether it names a context. No
-//! JSON tree is built at all: the reader is the minimal typed scan the
+//! JSON tree is built at all: the envelope is the minimal typed reading the
 //! extractors need (an empty array, the presence, shape and value of the
-//! `@context`, and a string `id`). The `id` is found under the clause 4.4
-//! keyword spellings, or under the terms an admitted context defines for it.
+//! `@context`, and a string `id`). Before a context is admitted the `id` is
+//! found under the clause 4.4 keyword spellings, by the walk that admits the
+//! text ([`crate::body_text`]); once one is, under the terms it defines for
+//! `id`, by a scan of its own.
 
+use crate::top_level_member::{IdMember, TopLevelMember};
 use andromeda_json_literal::{JsonLiteral, piece::JsonKind};
 use andromeda_ngsi_ld_number::json_value::value_census::MemberName;
 use andromeda_ngsi_ld_representation::{aliased_deserializer::contained_members::ContainedMembers, compact_node::context_reading::ContextReading};
-use andromeda_ngsi_ld_vocabulary::keyword;
-use serde::{
-    Deserialize,
-    de::{DeserializeSeed, Deserializer, Error as DeserializeError, IgnoredAny, MapAccess, SeqAccess, Visitor},
-};
+use serde::de::{DeserializeSeed, Deserializer, Error as DeserializeError, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use serde_json::Deserializer as JsonReader;
-use std::{borrow::Cow, fmt};
+use std::fmt;
 use thiserror::Error;
 
 /// Why the `@context` of an `application/ld+json` body cannot be read.
@@ -49,6 +48,11 @@ pub(crate) struct ObjectEnvelope {
 }
 
 impl ObjectEnvelope {
+    /// The members the rules ask about, `context` and `id` as read.
+    pub(crate) const fn new(context: Option<JsonLiteral>, id: Option<String>) -> ObjectEnvelope {
+        ObjectEnvelope { context, id }
+    }
+
     /// The `@context` member, as written.
     pub(crate) const fn context(&self) -> Option<&JsonLiteral> {
         self.context.as_ref()
@@ -275,67 +279,6 @@ impl<'de> Visitor<'de> for ItemSeed<'_> {
     }
 }
 
-/// The `id` member of an object, when it is a string; any other value is read
-/// to its end and is no identifier.
-#[derive(Debug)]
-struct IdMember(Option<String>);
-
-impl<'de> Deserialize<'de> for IdMember {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<IdMember, D::Error> {
-        deserializer.deserialize_any(IdMemberVisitor)
-    }
-}
-
-/// Reads the `id` member of an object.
-#[derive(Clone, Copy, Debug)]
-struct IdMemberVisitor;
-
-impl<'de> Visitor<'de> for IdMemberVisitor {
-    type Value = IdMember;
-
-    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("any JSON value")
-    }
-
-    fn visit_bool<E: DeserializeError>(self, _value: bool) -> Result<IdMember, E> {
-        Ok(IdMember(None))
-    }
-
-    fn visit_i64<E: DeserializeError>(self, _value: i64) -> Result<IdMember, E> {
-        Ok(IdMember(None))
-    }
-
-    fn visit_u64<E: DeserializeError>(self, _value: u64) -> Result<IdMember, E> {
-        Ok(IdMember(None))
-    }
-
-    fn visit_f64<E: DeserializeError>(self, _value: f64) -> Result<IdMember, E> {
-        Ok(IdMember(None))
-    }
-
-    fn visit_str<E: DeserializeError>(self, value: &str) -> Result<IdMember, E> {
-        Ok(IdMember(Some(value.to_owned())))
-    }
-
-    fn visit_string<E: DeserializeError>(self, value: String) -> Result<IdMember, E> {
-        Ok(IdMember(Some(value)))
-    }
-
-    fn visit_unit<E: DeserializeError>(self) -> Result<IdMember, E> {
-        Ok(IdMember(None))
-    }
-
-    fn visit_seq<A: SeqAccess<'de>>(self, mut items: A) -> Result<IdMember, A::Error> {
-        while items.next_element::<IgnoredAny>()?.is_some() {}
-        Ok(IdMember(None))
-    }
-
-    fn visit_map<A: MapAccess<'de>>(self, mut members: A) -> Result<IdMember, A::Error> {
-        while members.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
-        Ok(IdMember(None))
-    }
-}
-
 /// Read the members of an object the rules ask about, the `id` under every
 /// term `reading` reads as `id`, every other member skipped unread; a member
 /// written twice counts as written last, as a parsed tree keeps it.
@@ -360,12 +303,10 @@ fn read_members<'de, A: MapAccess<'de>>(mut members: A, reading: ContextReading<
             return Ok(None);
         }
         first = false;
-        // JSON-LD 1.1 forbids an alias of `@context`, so only the `id` member
-        // depends on the aliases.
-        match reading.aliases().core_name(Cow::Borrowed(&name)).as_ref() {
-            keyword::CONTEXT => envelope.context = Some(members.next_value()?),
-            keyword::ID_ALIAS => envelope.id = members.next_value::<IdMember>()?.0,
-            _other => {
+        match TopLevelMember::of(&name, reading) {
+            TopLevelMember::Context => envelope.context = Some(members.next_value()?),
+            TopLevelMember::Id => envelope.id = members.next_value::<IdMember>()?.0,
+            TopLevelMember::Other => {
                 members.next_value::<IgnoredAny>()?;
             }
         }

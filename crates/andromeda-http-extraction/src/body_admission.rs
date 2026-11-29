@@ -3,19 +3,21 @@
 //! Every body extractor applies the same preconditions before it decodes
 //! anything: clauses 6.3.4 and 6.3.5 on the headers, the JSON value limit and
 //! the number range on the text, and the clause 6.3.5 rules on the top-level
-//! `@context`. The values are counted, the numbers checked and the context read
-//! without building the body, and the body is handed on as its text, decoded
-//! straight into its domain type once its context was admitted.
+//! `@context`. The values are counted, the numbers checked, the context read
+//! and a `@context` embedded below the top level looked for in one walk over
+//! the text ([`crate::body_text`]) that builds nothing, and the body is handed
+//! on as its text, decoded straight into its domain type once its context was
+//! admitted.
 
 use crate::{
     addressed_uri::addressed_request_uri,
     blocking_decode::{BlockingDecodePolicy, decode_payload},
     body_admission_refusal::BodyAdmissionRefusal,
-    body_envelope::BodyEnvelope,
+    body_text::BodyText,
     classification::classify_context_link_error,
     content_kind::{ContentKind, admit_content_kind},
     content_length_precondition::{ContentLengthPreconditionError, declared_body_length},
-    json_value_budget::refuse_values_past_budget,
+    json_value_budget::RequestJsonValueBudgetExceeded,
     not_json_document::NotJsonDocument,
     request_decode_bounds::RequestDecodeBounds,
     request_json_value_limit::RequestJsonValueLimit,
@@ -23,9 +25,9 @@ use crate::{
     request_payload::buffer_payload,
 };
 use andromeda_http_response::{extraction_rejection::ExtractorRejection, problem_response::ProblemResponse, request_refusal::RequestRefusal};
-use andromeda_jsonld::{context_spec::ContextSpec, request_context::RequestContext, user_context_admission::SubmittedContext};
-use andromeda_ngsi_ld_number::json_value::text_admission::admit_json_text;
-use andromeda_ngsi_ld_representation::embedded_context_admission::find_embedded_context;
+use andromeda_jsonld::{context_spec::ContextSpec, request_context::RequestContext};
+use andromeda_ngsi_ld_number::json_value::text_admission::LimitedTextRefusal;
+use andromeda_ngsi_ld_representation::embedded_context_admission::EmbeddedContext;
 use axum::{body::Bytes, extract::Request, http::Uri};
 use iri_rs::IriBuf;
 
@@ -36,6 +38,9 @@ pub(crate) struct AdmittedBody {
     pub(crate) text: Bytes,
     /// The extracted context specification from the body and/or Link header.
     pub(crate) context: ContextSpec,
+    /// The first `@context` the body embedded below a document's top level
+    /// (clause 5.5.7), which the user `@context` admission refuses.
+    pub(crate) embedded: Option<EmbeddedContext>,
     /// The request URI, the `instance` of any later rejection.
     pub(crate) uri: Uri,
     /// How the body is decoded beside the executor once its context was
@@ -56,19 +61,6 @@ pub(crate) enum TopLevel {
     /// A batch, a JSON array of items, whose reader refuses an empty one in
     /// the words of what the items are.
     Batch,
-}
-
-/// The user `@context` a client body submitted: the context it names and the
-/// first `@context` it embeds below a document's top level (clause 5.5.7),
-/// which the user `@context` admission refuses.
-///
-/// # Errors
-///
-/// Returns an `InvalidRequest` for a text that is no JSON, which the
-/// preceding preconditions refuse first.
-pub(crate) fn submitted_context(context: ContextSpec, text: &[u8], uri: &Uri) -> Result<SubmittedContext, ExtractorRejection> {
-    let embedded = find_embedded_context(text).map_err(|error| NotJsonDocument(error).into_rejection(uri.clone()))?;
-    Ok(SubmittedContext::new(context, embedded))
 }
 
 /// Apply every NGSI-LD body precondition to `req` (clauses 6.3.4 and 6.3.5,
@@ -133,8 +125,8 @@ impl ReadBody {
     }
 
     /// Count the payload's values against the request limit, check its
-    /// numbers, and read its `@context`, all from its text, its top level read
-    /// as `top_level`.
+    /// numbers, and read its `@context`, all in one walk over its text, its
+    /// top level read as `top_level`.
     fn admit(self, top_level: TopLevel) -> Result<AdmittedBody, ExtractorRejection> {
         let ReadBody {
             bytes,
@@ -148,10 +140,15 @@ impl ReadBody {
         } = self;
         // Counted before anything is built, so a payload of too many values
         // costs its bytes and nothing more.
-        refuse_values_past_budget(&bytes, value_limit)
-            .map_err(|refusal| ExtractorRejection::Classified(ProblemResponse::classified(refusal.report(), uri.clone())))?;
-        admit_json_text(&bytes).map_err(|refusal| BodyAdmissionRefusal::from(refusal).into_rejection(uri.clone()))?;
-        let envelope = BodyEnvelope::read(&bytes).map_err(|error| NotJsonDocument(error).into_rejection(uri.clone()))?;
+        let (read, admitted) = BodyText::admit(&bytes, value_limit);
+        admitted.map_err(|refusal| match refusal {
+            LimitedTextRefusal::OverLimit(exceeded) => {
+                let refusal = RequestJsonValueBudgetExceeded::from(exceeded.limit);
+                ExtractorRejection::Classified(ProblemResponse::classified(refusal.report(), uri.clone()))
+            }
+            LimitedTextRefusal::Refused(refusal) => BodyAdmissionRefusal::from(refusal).into_rejection(uri.clone()),
+        })?;
+        let (envelope, embedded) = read.into_parts().map_err(|error| NotJsonDocument(error).into_rejection(uri.clone()))?;
 
         // An empty array is no document; a batch reader refuses it as an
         // empty array of the items it reads.
@@ -187,6 +184,7 @@ impl ReadBody {
         Ok(AdmittedBody {
             text: bytes,
             context,
+            embedded,
             uri,
             blocking_decode,
             decode_bounds,

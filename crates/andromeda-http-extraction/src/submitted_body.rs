@@ -132,8 +132,9 @@ mod tests {
         context_spec::ContextSpec,
         user_context_admission::{AdmittedContext, SubmittedContext},
     };
+    use andromeda_ngsi_ld_number::json_value::json_pointer::{JsonPointer, JsonPointerSegment};
     use andromeda_ngsi_ld_problem_details::error_type::NgsiLdErrorType;
-    use andromeda_ngsi_ld_representation::embedded_context_admission::find_embedded_context;
+    use andromeda_ngsi_ld_representation::embedded_context_admission::EmbeddedContext;
     use axum::{body::Bytes, http::Uri};
     use std::{borrow::Cow, fmt::Debug, str};
 
@@ -143,8 +144,10 @@ mod tests {
 
     /// A context submitted with a `@context` embedded under `/speed`.
     fn embedding() -> SubmittedContext {
-        let found = find_embedded_context(br#"{"speed": {"@context": {}}}"#).expect("valid JSON");
-        SubmittedContext::new(ContextSpec::none(), found)
+        let found = EmbeddedContext {
+            path: JsonPointer::from_segments(vec![JsonPointerSegment::Member(Box::from("speed"))]),
+        };
+        SubmittedContext::new(ContextSpec::none(), Some(found))
     }
 
     /// A context submitted embedding nothing.

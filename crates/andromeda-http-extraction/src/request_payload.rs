@@ -17,21 +17,21 @@
 //!
 //! [`RequestPayload`] reads a JSON document an operation parses itself, so it
 //! also holds the payload to the JSON value limit the stack publishes, and its
-//! text to the request text admission every other body passes, before the
-//! operation builds a tree from it.
+//! text to the request text admission every other body passes, in one walk
+//! over the text, before the operation builds a tree from it.
 
 use crate::{
     addressed_uri::addressed_request_uri,
     body_admission_refusal::BodyAdmissionRefusal,
     content_kind::admit_content_kind,
     content_length_precondition::{DeclaredBodyLength, declared_body_length},
-    json_value_budget::refuse_values_past_budget,
+    json_value_budget::RequestJsonValueBudgetExceeded,
     request_body_limit::RequestBodyLimit,
     request_json_value_limit::RequestJsonValueLimit,
 };
 use andromeda_failure_classification::classified_report::ClassifiedReport;
 use andromeda_http_response::{extraction_rejection::ExtractorRejection, problem_response::ProblemResponse, request_refusal::RequestRefusal};
-use andromeda_ngsi_ld_number::json_value::text_admission::{JsonTextRefusal, admit_json_text};
+use andromeda_ngsi_ld_number::json_value::text_admission::{JsonTextRefusal, LimitedTextRefusal, admit_json_text, admit_json_text_within};
 use andromeda_ngsi_ld_problem_details::error_type::NgsiLdErrorType;
 use axum::{
     body::Bytes,
@@ -71,18 +71,24 @@ where
         let body = buffer_payload(request, state, declared, instance.clone()).await?;
         // Counted before the operation builds a tree, so a payload of too
         // many values costs its bytes and nothing more.
-        refuse_values_past_budget(&body, value_limit)
-            .map_err(|refusal| ExtractorRejection::Classified(ProblemResponse::classified(refusal.report(), instance.clone())))?;
+        let admitted = match value_limit {
+            Some(limit) => admit_json_text_within(&body, limit.limit(), &mut ()),
+            None => admit_json_text(&body).map_err(LimitedTextRefusal::Refused),
+        };
         // A text that is no JSON is left to the operation's parse, which words
         // that refusal itself.
-        match admit_json_text(&body) {
-            Ok(()) | Err(JsonTextRefusal::Syntax(_)) => Ok(RequestPayload(body)),
-            Err(
+        match admitted {
+            Ok(()) | Err(LimitedTextRefusal::Refused(JsonTextRefusal::Syntax(_))) => Ok(RequestPayload(body)),
+            Err(LimitedTextRefusal::OverLimit(exceeded)) => {
+                let refusal = RequestJsonValueBudgetExceeded::from(exceeded.limit);
+                Err(ExtractorRejection::Classified(ProblemResponse::classified(refusal.report(), instance)))
+            }
+            Err(LimitedTextRefusal::Refused(
                 refused @ (JsonTextRefusal::OutOfRange(_)
                 | JsonTextRefusal::Unholdable { .. }
                 | JsonTextRefusal::ReservedMemberName { .. }
                 | JsonTextRefusal::DuplicateMember { .. }),
-            ) => Err(BodyAdmissionRefusal::Inadmissible(refused).into_rejection(instance)),
+            )) => Err(BodyAdmissionRefusal::Inadmissible(refused).into_rejection(instance)),
         }
     }
 }
