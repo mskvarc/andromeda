@@ -23,14 +23,13 @@ FROM
               FROM
                 "attribute_history" AS "ah"
               WHERE
-                "ah"."stream_key" = ANY($2)
-                AND "ah"."stream_key" = "ps"."stream_key"
+                "ah"."stream_key" = "ps"."stream_key"
                 AND "ah"."created_at" IS NOT NULL
                 AND "ah"."value_kind" <> (0)
                 AND (
                   (
                     B '1'::bit(80) >> (
-                      (("ah"."attribute_kind" - $3) * (10)) + (
+                      (("ah"."attribute_kind" - $2) * (10)) + (
                         (
                           CASE
                             WHEN (
@@ -56,7 +55,7 @@ FROM
                             WHEN ("ah"."value_kind" = (6)) THEN 7::smallint
                             WHEN ("ah"."value_kind" = (7)) THEN 10::smallint
                           END
-                        ) - $4
+                        ) - $3
                       )
                     )
                   )
@@ -68,13 +67,12 @@ FROM
     FROM
       "temporal_attribute_streams" AS "ps"
     WHERE
-      "ps"."stream_key" = ANY($5)
+      "ps"."stream_key" = ANY($4)
   ) AS "kept"
 WHERE
   "temporal_attribute_streams"."stream_key" = "kept"."stream_key"
   AND "temporal_attribute_streams"."shape_mask" <> "kept"."shape_mask"
 1: Int 1
-2: Array ARRAY [4,5]
+2: Int 1
 3: Int 1
-4: Int 1
-5: Array ARRAY [4,5]
+4: Array ARRAY [4,5]

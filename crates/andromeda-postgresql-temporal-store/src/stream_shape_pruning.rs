@@ -172,17 +172,19 @@ fn evolution_streams_statement(evolutions: &[i64]) -> SelectStatement {
 /// their stream carries.
 ///
 /// Each combination a mask holds is probed on its own, and the probe stops at
-/// the first instance carrying it, so a combination still held costs one row
-/// read. The probe binds the streams inside as well: correlated alone, the
-/// planner reads every history row of the relation to hash it. The probe
-/// reads the stream's instances through its `createdAt` index, so its cost
-/// follows the instances of the stream, not the rows of the chunk. A mask
-/// that keeps every combination is left alone.
+/// the first instance carrying it. The probe is correlated by the stream's
+/// own key and states that the rows it reads carry a `createdAt`, so on a
+/// rowstore chunk and on a Snapshot's table it reads the stream's `createdAt`
+/// index by the stream key, bounded to the stream's instances, and its cost
+/// follows those instances, not the size of the batch or the rows of the
+/// chunk. On a converted chunk the key is a condition on the segmenting
+/// column. The batch's keys are bound once, on the catalogue side, since a
+/// list bound inside the probe would lengthen every probe's index condition
+/// by the whole batch. A mask that keeps every combination is left alone.
 fn prune_statement(schema: Option<&DynIden>, stream_keys: &[i64]) -> UpdateStatement {
     let carried = Query::select()
         .expr(int_literal(1))
         .from(qualified(schema, AttributeHistory::Table).alias(Ah))
-        .and_where(is_any_of(Expr::col((Ah, AttributeHistory::StreamKey)), stream_keys.iter().copied()))
         .and_where(Expr::col((Ah, AttributeHistory::StreamKey)).equals((Pruned, TemporalAttributeStreams::StreamKey)))
         .cond_where(stream_value_rows(Ah))
         .and_where(recorded_combination().eq(position_mask()))
@@ -216,7 +218,7 @@ mod tests {
 
     /// A combination goes only when no instance of its stream carries it:
     /// each held bit is probed against the family and the refined shape of
-    /// the rows of the pruned streams that carry a `createdAt` and are not
+    /// the rows of its own stream that carry a `createdAt` and are not
     /// tombstones, and a mask is rewritten only when it loses one.
     #[test]
     fn a_combination_goes_only_when_no_instance_of_its_stream_carries_it() {
