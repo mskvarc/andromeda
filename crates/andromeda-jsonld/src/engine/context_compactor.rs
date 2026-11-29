@@ -302,6 +302,7 @@ mod tests {
         loader::replaceable_row::ReplaceableRow,
         test_documents::{expanded_document, literal},
     };
+    use andromeda_ngsi_ld_representation::container_terms::TermContainer;
     use andromeda_ngsi_ld_vocabulary::core_context::NGSI_LD_CORE_CONTEXT_V16_URL;
     use iri_rs::{IriBuf, IriRefBuf};
     use jsonld::{
@@ -313,7 +314,7 @@ mod tests {
     use jstrict::{Print, parse::parse_str_value};
     use rdfx::vocabulary::{BlankIdIndex, IndexVocabulary, IriIndex};
     use serde_json::{Value, json};
-    use std::sync::Arc;
+    use std::{borrow::Cow, sync::Arc};
 
     const STRIP: CompactOptions = CompactOptions {
         strip_context: ContextStripping::Strip,
@@ -612,6 +613,34 @@ mod tests {
         )
         .expect("JSON");
         assert!(compacted.get("beta").is_some(), "compacted under the document read again: {compacted}");
+    }
+
+    /// The aliases and containers a compacted document is read through are
+    /// those of the document the loader holds, once it has read it again.
+    #[tokio::test]
+    async fn a_context_whose_document_is_read_again_is_read_through_the_terms_it_defines_now() {
+        let row = Arc::new(ReplaceableRow::new(&json!({ "@context": {
+            "kind": "@type",
+            "tags": {"@id": "http://example.org/tags", "@container": "@set"}
+        } })));
+        let engine = JsonLdEngine::builder()
+            .allow_remote(false)
+            .with_l2_cache(Arc::clone(&row) as Arc<dyn ContextCache>)
+            .build()
+            .expect("engine builds");
+        let url = iri_ref("https://example.org/stored.jsonld");
+        let spec = ContextSpec::from_link(url.clone());
+
+        let first = engine.compactor(&spec).processed_context().await.expect("the context processes");
+        row.replace(&json!({ "@context": { "sort": "@type" } }));
+        engine.invalidate_context(&url).await;
+        let reprocessed = engine.compactor(&spec).processed_context().await.expect("the context processes");
+
+        pretty_assertions::assert_eq!(first.terms().aliases().core_name(Cow::Borrowed("kind")), "type");
+        pretty_assertions::assert_eq!(first.terms().containers().container_of("tags"), Some(TermContainer::Set));
+        pretty_assertions::assert_eq!(reprocessed.terms().aliases().core_name(Cow::Borrowed("sort")), "type");
+        pretty_assertions::assert_eq!(reprocessed.terms().aliases().core_name(Cow::Borrowed("kind")), "kind");
+        pretty_assertions::assert_eq!(reprocessed.terms().containers().container_of("tags"), None);
     }
 
     /// A caller selecting terms itself reads the very context the compactor

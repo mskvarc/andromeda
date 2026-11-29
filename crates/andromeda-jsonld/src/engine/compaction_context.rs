@@ -5,16 +5,21 @@
 //! core context declares becomes a term definition, and the inverse context
 //! compaction selects terms through is derived from them. None of that depends
 //! on the document being compacted, so [`CompactionContext`] does it once and
-//! every document of the operation is compacted against the result.
+//! every document of the operation is compacted against the result. The terms
+//! a compacted document is read through (the context's aliases of core terms
+//! and its container terms) are read off every one of those definitions, so
+//! they are read once too, when the context is processed, and held beside it.
 
 use crate::{
     context_graph::check_context_graph,
     context_spec::ContextSpec,
+    context_terms::context_terms,
     document_context::{ReferenceReading, resolved_context},
     engine::{context_syntax::context_syntax, processing_warning::LoggedWarnings},
     error::JsonLdError,
     loader::{error::LoaderError, http::HttpContextLoader},
 };
+use andromeda_ngsi_ld_representation::context_terms::ContextTerms;
 use iri_rs::IriBuf;
 use jsonld::{
     Compact,
@@ -43,6 +48,9 @@ pub struct CompactionContext {
     /// The active context compaction selects terms from.
     #[debug(skip)]
     processed: ActiveContext<IriBuf, BlankIdBuf>,
+    /// The terms [`CompactionContext::processed`] defines for core terms and
+    /// the terms of it whose container reshapes what is compacted under them.
+    terms: ContextTerms,
 }
 
 impl CompactionContext {
@@ -76,7 +84,8 @@ impl CompactionContext {
             .await
             .map_err(|error| CompactionContextError::Processing(Box::new(CompactError::ContextProcessing(error))))?
             .into_processed();
-        Ok(CompactionContext { unprocessed, processed })
+        let terms = context_terms(&processed);
+        Ok(CompactionContext { unprocessed, processed, terms })
     }
 
     /// The active context: the term definitions and the inverse context IRI
@@ -84,6 +93,13 @@ impl CompactionContext {
     #[must_use]
     pub const fn active_context(&self) -> &ActiveContext<IriBuf, BlankIdBuf> {
         &self.processed
+    }
+
+    /// The aliases and containers of the context, which a document compacted
+    /// under it is read through.
+    #[must_use]
+    pub const fn terms(&self) -> &ContextTerms {
+        &self.terms
     }
 
     /// Compact an expanded document against this context.

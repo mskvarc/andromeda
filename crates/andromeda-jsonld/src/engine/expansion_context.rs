@@ -20,11 +20,10 @@
 #[cfg(test)]
 use crate::engine::processor::count_document_expansion;
 use crate::{
-    container_terms::container_terms,
     context_fault::FaultyContext,
     context_graph::check_context_graph,
     context_spec::ContextSpec,
-    core_term_aliases::core_term_aliases,
+    context_terms::context_terms,
     document_context::{ReferenceReading, resolved_context},
     engine::{
         context_syntax::context_syntax,
@@ -181,7 +180,7 @@ impl ExpansionContext {
             .map_err(|error| context_error_of_processing(&error, FaultyContext::named_by(spec)))?
             .into_processed();
         let property_scoped = property_scoped_contexts(&active, loader).await;
-        let terms = Arc::new(ContextTerms::new(core_term_aliases(&active), container_terms(&active)));
+        let terms = Arc::new(context_terms(&active));
         Ok(ExpansionContext {
             id: ExpansionContextId::fresh(),
             active,
