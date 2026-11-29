@@ -101,7 +101,9 @@ impl FederationService {
         target: &ContextTarget,
         request: &ForwardProvisionRequest<'_>,
     ) -> Result<RegistrationSelection, FederationError> {
-        if !target.permits_federation() {
+        // A tenant holding no registration has none for the write to reach, so
+        // neither a registration nor the local entity's types are read.
+        if !target.permits_federation() || self.census.holds_none() {
             return Ok(RegistrationSelection::default());
         }
         // Clause 6.3.18: an incoming request whose Via already names this

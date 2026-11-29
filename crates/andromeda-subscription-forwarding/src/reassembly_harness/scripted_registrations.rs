@@ -10,6 +10,7 @@ use andromeda_ngsi_ld_query::{
 };
 use andromeda_registration::{
     error::RegistrationError,
+    registration_census::RegistrationCensus,
     resolved_update::ResolvedCsrUpdate,
     store::{
         RegistrationStore,
@@ -75,6 +76,14 @@ impl ScriptedRegistrations {
             sender,
             failures_left: AtomicUsize::new(failures),
         }
+    }
+
+    /// A census counting every registration the store holds: the list, and
+    /// the sender's registration when the list does not hold it.
+    pub(crate) fn census(&self) -> RegistrationCensus {
+        let sender_apart = !self.registrations.iter().any(|registration| registration.id == self.sender.id);
+        let held = self.registrations.len() + usize::from(sender_apart);
+        RegistrationCensus::new(u64::try_from(held).expect("a registration count fits a u64"))
     }
 }
 

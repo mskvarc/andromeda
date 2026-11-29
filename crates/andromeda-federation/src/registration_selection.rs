@@ -136,6 +136,11 @@ impl FederationService {
         context: &ContextSpec,
         selection: RegistrationSelection<'_>,
     ) -> Result<Vec<ContextSourceRegistration>, FederationError> {
+        // A tenant holding no registration has none for the operation to
+        // reach, so no registration is read.
+        if self.census.holds_none() {
+            return Ok(Vec::new());
+        }
         // Registrations store expanded type IRIs, so each selector's compact
         // type is expanded before matching.
         let registrations = if let Some(map) = selection.entity_map.referenced() {

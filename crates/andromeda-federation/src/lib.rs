@@ -156,6 +156,9 @@ pub mod read_fan_out;
 mod received_fixture;
 /// A context source's answer of Temporal Evolutions, decoded.
 mod received_temporal_answer;
+/// A tenant holding no registration reads none for a single-entity read or write.
+#[cfg(test)]
+mod registration_census_forwarding_tests;
 /// The forwarded queries one registration receives.
 mod registration_narrowing;
 /// The context and representation one registration receives.
@@ -249,8 +252,8 @@ pub struct FederationService {
     guard: PrivateIpGuard,
     /// The registrations forwarded operations are matched against.
     csr_repo: Arc<dyn RegistrationStore>,
-    /// How many registrations the tenant holds; a batch in a tenant holding
-    /// none reads no registration.
+    /// How many registrations the tenant holds; an operation in a tenant
+    /// holding none reads no registration.
     census: RegistrationCensus,
     /// Resolves a locally-held entity's type so an attribute-level write whose
     /// request carries no `type` is matched against registrations by the type
