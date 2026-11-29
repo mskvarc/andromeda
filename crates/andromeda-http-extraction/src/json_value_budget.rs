@@ -21,7 +21,7 @@ use andromeda_ngsi_ld_problem_details::error_type::NgsiLdErrorType;
 use thiserror::Error;
 
 /// A payload holding more JSON values than the request limit admits.
-#[derive(Clone, Copy, Debug, Error, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Error, Eq, PartialEq, derive_more::From)]
 #[error("the request payload holds more than the {limit} JSON values this broker accepts in one request; {SPLIT_ADVICE}")]
 pub struct RequestJsonValueBudgetExceeded {
     /// The limit the payload exceeds.

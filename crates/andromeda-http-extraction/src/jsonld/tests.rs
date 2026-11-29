@@ -7,9 +7,12 @@ use andromeda_jsonld::{
     user_context_admission::{AdmittedContext, SubmittedContext},
 };
 use andromeda_ngsi_ld_model::{entity::Entity, request_body::RequestBody};
-use andromeda_ngsi_ld_number::json_value::value_census::JsonValueLimit;
+use andromeda_ngsi_ld_number::json_value::{
+    json_pointer::{JsonPointer, JsonPointerSegment},
+    value_census::JsonValueLimit,
+};
 use andromeda_ngsi_ld_problem_details::{error_type::NgsiLdErrorType, problem_detail::ProblemDetail};
-use andromeda_ngsi_ld_representation::embedded_context_admission::find_embedded_context;
+use andromeda_ngsi_ld_representation::embedded_context_admission::EmbeddedContext;
 use axum::{
     body::{Body, HttpBody, to_bytes},
     extract::FromRequest,
@@ -826,8 +829,9 @@ async fn a_typed_body_is_decoded_alike_on_both_decode_paths() {
 async fn a_subscription_embedding_a_context_carries_the_finding() {
     let body = r#"{"type": "Subscription", "entities": [{"type": "Device", "@context": {"Device": "https://example.org/Device"}}], "notification": {"endpoint": {"uri": "http://example.org/notify"}}}"#;
     let extracted = admit(json_request(body)).await.expect("the body is admitted for the admission to judge");
-    let expected = find_embedded_context(body.as_bytes()).expect("valid JSON");
-    pretty_assertions::assert_eq!(expected.as_ref().map(|found| found.path.to_string()).as_deref(), Some("/entities/0"));
+    let expected = Some(EmbeddedContext {
+        path: JsonPointer::from_segments(vec![JsonPointerSegment::Member(Box::from("entities")), JsonPointerSegment::Index(0)]),
+    });
     pretty_assertions::assert_eq!(
         extracted.context,
         SubmittedContext::new(ContextSpec::from_request(RequestContext::Default), expected)

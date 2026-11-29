@@ -276,8 +276,9 @@ mod tests {
         error::JsonLdError,
     };
     use andromeda_ngsi_ld_model::attribute::instance::AttributeValue;
+    use andromeda_ngsi_ld_number::json_value::json_pointer::{JsonPointer, JsonPointerSegment};
     use andromeda_ngsi_ld_problem_details::batch_operation::BatchEntityError;
-    use andromeda_ngsi_ld_representation::embedded_context_admission::find_embedded_context;
+    use andromeda_ngsi_ld_representation::embedded_context_admission::EmbeddedContext;
     use axum::body::Bytes;
     use iri_rs::IriBuf;
     use serde_json::{Value, json};
@@ -323,17 +324,20 @@ mod tests {
             .collect()
     }
 
+    /// A finding locating `@context` under `/speed`.
+    fn embedded_under_speed() -> EmbeddedContext {
+        EmbeddedContext {
+            path: JsonPointer::from_segments(vec![JsonPointerSegment::Member(Box::from("speed"))]),
+        }
+    }
+
     /// `items`, the entity `id`s in `embedding` carrying an `@context` under
     /// `/speed`.
     fn items_embedding(entities: &[(&str, &str)], embedding: &[&str]) -> Vec<BatchItem> {
         items(entities)
             .into_iter()
             .map(|item| BatchItem {
-                embedded: embedding.contains(&written(&item)).then(|| {
-                    find_embedded_context(br#"{"speed": {"@context": {}}}"#)
-                        .expect("valid JSON")
-                        .expect("an embedded context")
-                }),
+                embedded: embedding.contains(&written(&item)).then(embedded_under_speed),
                 ..item
             })
             .collect()
@@ -683,7 +687,7 @@ mod tests {
     async fn an_entity_embedding_a_context_is_refused_against_its_aliased_id() {
         let mut contexts = BatchContexts::per_entity();
         let mut item = aliased_item(&mut contexts, 0, "urn:ngsi-ld:Building:b", ALIASING);
-        item.embedded = find_embedded_context(br#"{"speed": {"@context": {}}}"#).expect("valid JSON");
+        item.embedded = Some(embedded_under_speed());
         let mut refused = Vec::new();
 
         let rendered = screened_batch_entities::<AttributeValue>(&FakeAdmission::default(), None, vec![item], None, &mut refused)

@@ -9,7 +9,7 @@
 //! its body is.
 
 use crate::{
-    body_admission::{AdmittedBody, TopLevel, admit_request_body, submitted_context},
+    body_admission::{AdmittedBody, TopLevel, admit_request_body},
     request_decode_bounds::{RequestDecodeBounds, read_within},
     submitted_body::SubmittedBody,
     undecodable_body::UndecodableBody,
@@ -58,11 +58,12 @@ where
             |AdmittedBody {
                  text,
                  context,
+                 embedded,
                  uri,
                  blocking_decode,
                  decode_bounds,
              }| {
-                let context = submitted_context(context, &text, &uri)?;
+                let context = SubmittedContext::new(context, embedded);
                 Ok(JsonLd {
                     body: SubmittedBody::new(text, uri, blocking_decode, move |text, reading, uri| {
                         read_request_body::<T>(text, reading, uri, decode_bounds)

@@ -1,10 +1,11 @@
 //! Admitting a request's JSON text before anything is built from it: no number
 //! outside the supported range, no string or member name the broker cannot
-//! hold, no reserved reader-token member name, no repeated member name.
+//! hold, no reserved reader-token member name, no repeated member name, and no
+//! more values than the request may hold.
 //!
 //! A request decoded straight from its text into a domain type has no tree to
 //! walk, and many of its numbers (the ordinates of a geometry, a typed
-//! member) never become a JSON number again. This walk drives `serde_json`'s
+//! member) never become a JSON number again. One walk drives `serde_json`'s
 //! streaming reader through every value of the text and refuses the first
 //! number [`JsonNumber`](crate::JsonNumber) cannot hold, at its RFC 6901
 //! location.
@@ -28,23 +29,26 @@
 //! repeats in the pass that checks its numbers, and no reader of it can
 //! disagree with another about which value a repeated name carries.
 //!
+//! A request held to a value limit has its values counted in the same pass,
+//! as the [value census](crate::json_value::value_census) counts them, and the
+//! walk stops at the first value past the limit, whatever it refused before.
+//! What else a reader needs of the text before it is decoded it learns from
+//! the same walk, as a [`TextObserver`], so a request body is read once before
+//! it is decoded.
+//!
 //! The walk reads the whole text even after a refusal, so a text that is not
 //! JSON at all is refused for its syntax, which a parse of it refuses first.
 
 use crate::{
     JsonNumberError,
-    checked_decimal_from_json,
-    held_text::{UnholdableCharacter, admit_held_text},
+    held_text::UnholdableCharacter,
     json_value::{
-        json_pointer::{JsonPointer, JsonPointerSegment},
-        reader_private_members::SERDE_JSON_PRIVATE_MEMBER_PREFIX,
-        value_census::MemberName,
+        admission_walk::walk_text,
+        json_pointer::JsonPointer,
+        text_observer::TextObserver,
+        value_census::{JsonValueLimit, ValueLimitExceeded, ValueTally},
     },
-    number_token::NumberToken,
 };
-use serde::de::{DeserializeSeed, Deserializer, Error as DeserializeError, MapAccess, SeqAccess, Visitor};
-use serde_json::Deserializer as JsonReader;
-use std::{cell::RefCell, collections::HashSet, fmt};
 use thiserror::Error;
 
 /// A rejected JSON number and its JSON Pointer location.
@@ -57,10 +61,6 @@ pub struct JsonNumberPathError {
     #[source]
     pub source: JsonNumberError,
 }
-
-/// The reader's refusal of a number token that follows no JSON number
-/// grammar.
-const UNREADABLE_TOKEN: &str = "invalid number";
 
 /// Why a request's JSON text is refused.
 #[derive(Debug, Error)]
@@ -111,17 +111,16 @@ pub enum TextSite {
     MemberName,
 }
 
-/// The first refusal one walk met.
-#[derive(Debug)]
-enum Refusal {
-    /// A number outside the supported range.
-    Number(JsonNumberPathError),
-    /// A string the broker cannot hold, at this location.
-    Unholdable(JsonPointer, TextSite, UnholdableCharacter),
-    /// A member named with the reader's reserved prefix, at this location.
-    ReservedMemberName(JsonPointer),
-    /// A member named twice in its object, at this location.
-    DuplicateMember(JsonPointer),
+/// Why a request text held to a value limit is refused.
+#[derive(Debug, Error)]
+pub enum LimitedTextRefusal {
+    /// The text holds more JSON values than the limit admits; the walk stopped
+    /// at the first value past it.
+    #[error(transparent)]
+    OverLimit(#[from] ValueLimitExceeded),
+    /// The text is refused as [`admit_json_text`] refuses it.
+    #[error(transparent)]
+    Refused(#[from] JsonTextRefusal),
 }
 
 /// Admit a JSON text: refuse one holding a number outside the supported range,
@@ -139,222 +138,45 @@ enum Refusal {
 /// locating a member named with the reader's reserved prefix, or
 /// [`JsonTextRefusal::DuplicateMember`] locating a repeated member.
 pub fn admit_json_text(text: &[u8]) -> Result<(), JsonTextRefusal> {
-    let walk = AdmissionWalk::default();
-    let mut reader = JsonReader::from_slice(text);
-    AdmissionSeed { walk: &walk }.deserialize(&mut reader).and_then(|()| reader.end())?;
-    match walk.refused.into_inner() {
-        None => Ok(()),
-        Some(Refusal::Number(refused)) => Err(JsonTextRefusal::OutOfRange(refused)),
-        Some(Refusal::Unholdable(path, site, source)) => Err(JsonTextRefusal::Unholdable { path, site, source }),
-        Some(Refusal::ReservedMemberName(path)) => Err(JsonTextRefusal::ReservedMemberName { path }),
-        Some(Refusal::DuplicateMember(path)) => Err(JsonTextRefusal::DuplicateMember { path }),
-    }
+    walk_text(text, None, &mut ())
 }
 
-/// The state of one walk: where it stands, and the first refusal it met.
-#[derive(Debug, Default)]
-struct AdmissionWalk {
-    /// The location of the value being read, root first.
-    path: RefCell<Vec<JsonPointerSegment>>,
-    /// The first refusal met.
-    refused: RefCell<Option<Refusal>>,
+/// Admit a JSON text as [`admit_json_text`] does, telling `observer` what the
+/// walk reads.
+///
+/// # Errors
+///
+/// As [`admit_json_text`].
+pub fn admit_observed_json_text<'de, O: TextObserver<'de>>(text: &'de [u8], observer: &mut O) -> Result<(), JsonTextRefusal> {
+    walk_text(text, None, observer)
 }
 
-impl AdmissionWalk {
-    /// Check one number token, recording the first refusal.
-    ///
-    /// A token without an exponent whose digits lie in range is accepted
-    /// without building its decimal, so a text of millions of ordinates is
-    /// checked without an allocation per number.
-    ///
-    /// # Errors
-    ///
-    /// Returns the reader's error for a token that is no JSON number at all,
-    /// which only an object spelling out the reader's private number member
-    /// can carry and which a parse of the text refuses as well.
-    fn check<E: DeserializeError>(&self, token: &str) -> Result<(), E> {
-        let Some(parsed) = NumberToken::parse(token) else {
-            return Err(E::custom(UNREADABLE_TOKEN));
-        };
-        if self.refused.borrow().is_some() || parsed.is_plainly_within_range() {
-            return Ok(());
-        }
-        if let Err(source) = checked_decimal_from_json(token) {
-            self.refuse(source);
-        }
-        Ok(())
-    }
-
-    /// Record `source` as the refusal of the number at the current location.
-    fn refuse(&self, source: JsonNumberError) {
-        let path = self.location();
-        *self.refused.borrow_mut() = Some(Refusal::Number(JsonNumberPathError { path, source }));
-    }
-
-    /// Refuse the member `name` of the object at the current location if it
-    /// holds a character the broker cannot hold or the reader reserves its
-    /// prefix, unless an earlier refusal stands.
-    fn check_name(&self, name: &str) {
-        if self.refused.borrow().is_some() {
-            return;
-        }
-        let refusal = match admit_held_text(name) {
-            Err(source) => Refusal::Unholdable(self.member_location(name), TextSite::MemberName, source),
-            Ok(()) if name.starts_with(SERDE_JSON_PRIVATE_MEMBER_PREFIX) => Refusal::ReservedMemberName(self.member_location(name)),
-            Ok(()) => return,
-        };
-        *self.refused.borrow_mut() = Some(refusal);
-    }
-
-    /// Refuse the string value `text` at the current location if it holds a
-    /// character the broker cannot hold, unless an earlier refusal stands.
-    fn check_text(&self, text: &str) {
-        if self.refused.borrow().is_none()
-            && let Err(source) = admit_held_text(text)
-        {
-            *self.refused.borrow_mut() = Some(Refusal::Unholdable(self.location(), TextSite::Value, source));
-        }
-    }
-
-    /// Refuse the member `name` of the object at the current location if
-    /// `seen`, the names of that object read before it, already holds it,
-    /// unless an earlier refusal stands.
-    fn check_repeat(&self, seen: &mut HashSet<Box<str>>, name: &str) {
-        // clone: the set keeps the name after the reader moves on to the member's value
-        let repeated = !seen.insert(Box::from(name));
-        if repeated && self.refused.borrow().is_none() {
-            *self.refused.borrow_mut() = Some(Refusal::DuplicateMember(self.member_location(name)));
-        }
-    }
-
-    /// The location of the member `name` of the object at the current
-    /// location.
-    fn member_location(&self, name: &str) -> JsonPointer {
-        // clone: the refusal keeps this snapshot, since the walk keeps changing the path
-        let mut path = self.path.borrow().clone();
-        path.push(JsonPointerSegment::Member(Box::from(name)));
-        JsonPointer::from_segments(path)
-    }
-
-    /// The location of the value being read.
-    fn location(&self) -> JsonPointer {
-        // clone: the refusal keeps this snapshot, since the walk keeps changing the path
-        JsonPointer::from_segments(self.path.borrow().clone())
-    }
-
-    /// Read the value at `segment` below the current location with `read`.
-    fn below<T, E>(&self, segment: JsonPointerSegment, read: impl FnOnce() -> Result<T, E>) -> Result<T, E> {
-        self.path.borrow_mut().push(segment);
-        let read = read();
-        self.path.borrow_mut().pop();
-        read
-    }
-}
-
-/// Reads one value and everything below it, checking every number, string and
-/// member name.
-#[derive(Clone, Copy, Debug)]
-struct AdmissionSeed<'w> {
-    /// The walk this value belongs to.
-    walk: &'w AdmissionWalk,
-}
-
-impl<'de> DeserializeSeed<'de> for AdmissionSeed<'_> {
-    type Value = ();
-
-    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<(), D::Error> {
-        deserializer.deserialize_any(self)
-    }
-}
-
-impl<'de> Visitor<'de> for AdmissionSeed<'_> {
-    type Value = ();
-
-    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("any JSON value")
-    }
-
-    fn visit_bool<E: DeserializeError>(self, _value: bool) -> Result<(), E> {
-        Ok(())
-    }
-
-    // A 64-bit integer reaches the visitor as itself rather than as a token,
-    // and every one of them lies within the supported range.
-    fn visit_i64<E: DeserializeError>(self, _value: i64) -> Result<(), E> {
-        Ok(())
-    }
-
-    fn visit_u64<E: DeserializeError>(self, _value: u64) -> Result<(), E> {
-        Ok(())
-    }
-
-    fn visit_str<E: DeserializeError>(self, value: &str) -> Result<(), E> {
-        self.walk.check_text(value);
-        Ok(())
-    }
-
-    fn visit_unit<E: DeserializeError>(self) -> Result<(), E> {
-        Ok(())
-    }
-
-    fn visit_seq<A: SeqAccess<'de>>(self, mut items: A) -> Result<(), A::Error> {
-        let mut index = 0;
-        while self.walk.below(JsonPointerSegment::Index(index), || items.next_element_seed(self))?.is_some() {
-            index += 1;
-        }
-        Ok(())
-    }
-
-    fn visit_map<A: MapAccess<'de>>(self, mut members: A) -> Result<(), A::Error> {
-        let Some(first) = members.next_key_seed(MemberNameText)? else {
-            return Ok(());
-        };
-        // The reader's spelling of one number, not an object.
-        if MemberName::of(&first) == MemberName::NumberToken {
-            let token = members.next_value_seed(MemberNameText)?;
-            return self.walk.check(&token);
-        }
-        let mut name = first;
-        let mut seen = HashSet::new();
-        loop {
-            self.walk.check_name(&name);
-            self.walk.check_repeat(&mut seen, &name);
-            self.walk.below(JsonPointerSegment::Member(name), || members.next_value_seed(self))?;
-            match members.next_key_seed(MemberNameText)? {
-                Some(next) => name = next,
-                None => return Ok(()),
-            }
-        }
-    }
-}
-
-/// Reads one member name, or the text of a number token, as owned text.
-#[derive(Clone, Copy, Debug)]
-struct MemberNameText;
-
-impl<'de> DeserializeSeed<'de> for MemberNameText {
-    type Value = Box<str>;
-
-    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<Box<str>, D::Error> {
-        deserializer.deserialize_str(self)
-    }
-}
-
-impl Visitor<'_> for MemberNameText {
-    type Value = Box<str>;
-
-    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("a member name")
-    }
-
-    fn visit_str<E: DeserializeError>(self, name: &str) -> Result<Box<str>, E> {
-        Ok(Box::from(name))
+/// Admit a JSON text as [`admit_observed_json_text`] does, its values counted
+/// against `limit` in the same pass.
+///
+/// # Errors
+///
+/// Returns [`LimitedTextRefusal::OverLimit`] once the text is found to hold
+/// more than `limit` values, before a later syntax error and whatever the walk
+/// refused before, and otherwise [`LimitedTextRefusal::Refused`] with the
+/// refusal of [`admit_json_text`].
+pub fn admit_json_text_within<'de, O: TextObserver<'de>>(text: &'de [u8], limit: JsonValueLimit, observer: &mut O) -> Result<(), LimitedTextRefusal> {
+    let tally = ValueTally::new(limit);
+    match walk_text(text, Some(&tally), observer) {
+        Err(_aborted) if tally.exceeded() => Err(LimitedTextRefusal::OverLimit(ValueLimitExceeded { limit })),
+        admitted => Ok(admitted?),
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::json_value::text_admission::{JsonTextRefusal, TextSite, admit_json_text};
+    use crate::json_value::{
+        text_admission::{JsonTextRefusal, LimitedTextRefusal, TextSite, admit_json_text, admit_json_text_within, admit_observed_json_text},
+        text_observer::{JsonValueKind, MemberValue, TextLocation, TextObserver},
+        value_census::{JsonValueLimit, count_values_within},
+    };
+    use serde_json::value::RawValue;
+    use std::num::NonZeroUsize;
 
     /// The refusal the text walk gives for `text`, rendered.
     fn text_refusal(text: &str) -> Option<String> {
@@ -565,5 +387,153 @@ mod tests {
             refused.to_string(),
             "the string at /name/value is refused: the text holds the character U+0000, which this broker cannot hold"
         );
+    }
+
+    /// A limit of `values`.
+    fn limit(values: usize) -> JsonValueLimit {
+        JsonValueLimit::new(NonZeroUsize::new(values).expect("a positive test limit"))
+    }
+
+    /// The outcome of admitting `text` within `values` values, the refusal
+    /// rendered.
+    fn within(text: &str, values: usize) -> Result<(), String> {
+        admit_json_text_within(text.as_bytes(), limit(values), &mut ()).map_err(|refused| match refused {
+            LimitedTextRefusal::OverLimit(exceeded) => format!("over {}", exceeded.limit),
+            LimitedTextRefusal::Refused(refused) => refused.to_string(),
+        })
+    }
+
+    /// The census counts what the walk counts: a text holding exactly the
+    /// census's count passes at that limit and is refused one below it.
+    #[test]
+    fn the_walk_counts_every_value_as_the_census_does() {
+        for text in [
+            r#"{"id":"urn:ngsi-ld:T:1","n":{"type":"Property","value":[1,2.5,null,true,"x",{"a":[]}]}}"#,
+            r#"[0.1,1e-400,7,{"$serde_json::private::Number":"5"}]"#,
+            r#"{"@context":["https://example.org/a",{"b":"https://example.org/b"}],"c":{}}"#,
+            "42",
+        ] {
+            let counted = count_values_within(text.as_bytes(), limit(usize::MAX)).expect("countable").get();
+            pretty_assertions::assert_eq!(within(text, counted), Ok(()), "{text}");
+            if counted > 1 {
+                pretty_assertions::assert_eq!(within(text, counted - 1), Err(format!("over {}", counted - 1)), "{text}");
+            }
+        }
+    }
+
+    /// A text past the limit is refused for its size whatever the walk refused
+    /// before the limit was passed, and before a later syntax error; a syntax
+    /// error before the limit is passed is a syntax error.
+    #[test]
+    fn the_limit_outranks_every_refusal_but_an_earlier_syntax_error() {
+        pretty_assertions::assert_eq!(within(r#"[1e-16384,{"a":1,"a":2},3,4]"#, 4), Err("over 4".to_owned()));
+        pretty_assertions::assert_eq!(within("[1,2,3,4,", 3), Err("over 3".to_owned()));
+        assert!(matches!(
+            admit_json_text_within(b"[1,", limit(10), &mut ()),
+            Err(LimitedTextRefusal::Refused(JsonTextRefusal::Syntax(_)))
+        ));
+        assert!(within(r#"[1e-16384,{"a":1,"a":2}]"#, 10).is_err_and(|refused| refused.starts_with("the JSON number at /0")));
+    }
+
+    /// What one walk told an observer, in order.
+    #[derive(Default)]
+    struct Told<'t> {
+        /// One line per value, member and capture.
+        lines: Vec<String>,
+        /// The members whose values are asked for as written.
+        capture: &'t [&'t str],
+    }
+
+    impl<'de> TextObserver<'de> for Told<'_> {
+        fn value(&mut self, location: TextLocation<'_, 'de>, kind: JsonValueKind) {
+            self.lines.push(format!("value {} {kind:?}", location.pointer()));
+        }
+
+        fn member(&mut self, object: TextLocation<'_, 'de>, name: &str) -> MemberValue {
+            self.lines.push(format!("member {} {name}", object.pointer()));
+            if self.capture.contains(&name) {
+                MemberValue::Captured
+            } else {
+                MemberValue::Walked
+            }
+        }
+
+        fn captured(&mut self, object: TextLocation<'_, 'de>, name: &str, value: &'de RawValue) {
+            self.lines.push(format!("captured {} {name} {}", object.pointer(), value.get()));
+        }
+    }
+
+    /// The observer is told of each value before what it holds, of each member
+    /// of an object at the object's location, and of a number token as a
+    /// number, in document order.
+    #[test]
+    fn an_observer_is_told_of_every_value_and_member_in_document_order() {
+        let mut told = Told::default();
+        admit_observed_json_text(br#"{"a":[1,0.5],"b~/":{"c":null},"d":{}}"#, &mut told).expect("an admitted text");
+        pretty_assertions::assert_eq!(
+            told.lines,
+            [
+                "value / Object",
+                "member / a",
+                "value /a Array",
+                "value /a/0 Number",
+                "value /a/1 Number",
+                "member / b~/",
+                "value /b~0~1 Object",
+                "member /b~0~1 c",
+                "value /b~0~1/c Null",
+                "member / d",
+                "value /d Object",
+            ]
+        );
+    }
+
+    /// A captured value is handed over as written, then walked: what it holds
+    /// is told, counted and admitted as the rest of the text is.
+    #[test]
+    fn a_captured_value_is_handed_over_as_written_then_walked() {
+        let mut told = Told {
+            capture: &["@context"],
+            ..Told::default()
+        };
+        admit_observed_json_text(br#"{"@context": ["x", {"t": 1}], "n": true}"#, &mut told).expect("an admitted text");
+        pretty_assertions::assert_eq!(
+            told.lines,
+            [
+                "value / Object",
+                "member / @context",
+                r#"captured / @context ["x", {"t": 1}]"#,
+                "value /@context Array",
+                "value /@context/0 String",
+                "value /@context/1 Object",
+                "member /@context/1 t",
+                "value /@context/1/t Number",
+                "member / n",
+                "value /n Boolean",
+            ]
+        );
+        let mut capturing = Told {
+            capture: &["@context"],
+            ..Told::default()
+        };
+        let refused = admit_observed_json_text(br#"{"@context": {"t": 1e-16384}}"#, &mut capturing).expect_err("out of range");
+        assert!(refused.to_string().starts_with("the JSON number at /@context/t is refused"), "{refused}");
+        let mut counting = Told {
+            capture: &["@context"],
+            ..Told::default()
+        };
+        assert!(matches!(
+            admit_json_text_within(br#"{"@context": [1, 2, 3]}"#, limit(4), &mut counting),
+            Err(LimitedTextRefusal::OverLimit(_))
+        ));
+    }
+
+    /// A text whose refusal is recorded is walked to its end, so its observer
+    /// has seen all of it.
+    #[test]
+    fn a_refused_text_is_still_told_whole() {
+        let mut told = Told::default();
+        assert!(admit_observed_json_text(br#"{"a":"\u0000","b":1}"#, &mut told).is_err());
+        pretty_assertions::assert_eq!(told.lines.last().map(String::as_str), Some("value /b Number"));
     }
 }
