@@ -266,14 +266,26 @@ enum IndexPath<'t> {
 impl<'t> IndexPath<'t> {
     /// The index path of `term`, `None` when no index answers it.
     ///
-    /// A hop is read inward, whatever its inner term compares. A complement
-    /// (`!=`, `!~=`) never narrows: an Entity holds when none of its values
-    /// pass the test, which no index of passing values can enumerate. The key
-    /// index answers an equality on a sub-attribute's own value, past no hop.
+    /// A hop is read inward only when an index answers its inner term on the
+    /// entities it links: the inward read starts at the linked entities the
+    /// inner term keeps, so an inner term no index answers is tested on every
+    /// Entity of the tenant before the first candidate.
     fn of(term: &'t ResolvedTerm<'_>) -> Option<IndexPath<'t>> {
-        if !term.hops().is_empty() {
-            return inward_hop(term).map(IndexPath::Inward);
+        let at_attribute = IndexPath::at_attribute(term)?;
+        if term.hops().is_empty() {
+            return Some(at_attribute);
         }
+        inward_hop(term).map(IndexPath::Inward)
+    }
+
+    /// The index path of `term`'s test on the Entity its path reaches, past
+    /// any hop, `None` when no index answers it there.
+    ///
+    /// A complement (`!=`, `!~=`) never narrows: an Entity holds when none of
+    /// its values pass the test, which no index of passing values can
+    /// enumerate. The key index answers an equality on a sub-attribute's own
+    /// value.
+    fn at_attribute(term: &'t ResolvedTerm<'_>) -> Option<IndexPath<'t>> {
         let reading: &'t TermReading = term.term();
         let value = match reading.test() {
             Test::Exists => return own_value_attribute(term).map(IndexPath::Carriers),
@@ -333,12 +345,13 @@ impl<'t> IndexPath<'t> {
     }
 }
 
-/// The attribute whose own value `term` tests, `None` when it tests a value
-/// past a hop, below a sub-attribute or inside the value: those are elements
-/// of an instance, which the indexes over a row's own value do not read.
+/// The attribute whose own value `term` tests on the Entity its path reaches,
+/// `None` when it tests a value below a sub-attribute or inside the value:
+/// those are elements of an instance, which the indexes over a row's own
+/// value do not read.
 fn own_value_attribute(term: &ResolvedTerm<'_>) -> Option<AttributeNameKey> {
     let reading: &TermReading = term.term();
-    (reading.hops().is_empty() && reading.sub_attributes().is_empty() && matches!(reading.terminal(), Terminal::OwnValue)).then(|| term.attribute())
+    (reading.sub_attributes().is_empty() && matches!(reading.terminal(), Terminal::OwnValue)).then(|| term.attribute())
 }
 
 #[cfg(test)]
@@ -510,6 +523,9 @@ mod tests {
             "\"https://example.com/name\"!~=\"text-71.*\"",
             "\"https://example.com/name\">\"m\"",
             "\"https://example.com/hasTrip\"{\"https://example.com/name\"}!=\"x\"",
+            "\"https://example.com/hasTrip\"{\"https://example.com/count\".\"https://example.com/source\"}==1..5",
+            "\"https://example.com/hasTrip\"{\"https://example.com/name\"}>\"m\"",
+            "\"https://example.com/hasTrip\"{\"https://example.com/count\"}==1,2",
         ] {
             assert_eq!(candidates(q), None, "{q}");
         }
@@ -654,6 +670,8 @@ mod tests {
             "\"https://example.com/count\"",
             "\"https://example.com/hasTrip\"{\"https://example.com/name\"}==\"x\"",
             "\"https://example.com/hasTrip\"{\"https://example.com/name\"}",
+            "\"https://example.com/hasTrip\"{\"https://example.com/count\"}>1",
+            "\"https://example.com/hasTrip\"{\"https://example.com/name\".\"https://example.com/source\"}==\"sensor-43\"",
             "\"https://example.com/count\"==1",
             "\"https://example.com/name\"==\"x\"",
             "\"https://example.com/count\">1",
