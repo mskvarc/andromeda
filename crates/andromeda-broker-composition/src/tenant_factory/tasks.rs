@@ -11,6 +11,7 @@ mod expiry_sweep;
 mod maintenance;
 mod mqtt_health_probe;
 mod notification_delivery;
+mod notification_events;
 mod notification_schedule;
 mod notification_worker_failure;
 mod periodic_evaluation;
@@ -42,8 +43,8 @@ use crate::{
             csource_notification::{CsourceNotificationStreams, register_csource_notification_workers},
             discovery_census::register_discovery_census_fold,
             entity_notification::{
-                EntityNotificationStreams,
                 IntervalDelivery,
+                change_evaluation,
                 compose_notification_processor,
                 compose_notification_query,
                 register_interval_notification,
@@ -52,7 +53,8 @@ use crate::{
             expiry::register_expiry_workers,
             maintenance::register_entity_side_effects,
             mqtt_health_probe::register_mqtt_health_probe,
-            notification_delivery::{DeliveryDrainDrive, delivery_queue},
+            notification_delivery::DeliveryDrainDrive,
+            notification_events::EntityNotificationStreams,
             periodic_evaluation::register_periodic_evaluations,
             placement_resumption::register_placement_resumption,
             pool_gauges::register_pool_gauges,
@@ -68,7 +70,6 @@ use andromeda_context_commit::{committer::ContextCommitter, subscription_key::Su
 use andromeda_delivery::dispatch::TransportDispatcher;
 use andromeda_ngsi_ld_model::notification::CsrChangeEvent;
 use andromeda_notification::pending_change::{PendingChange, PendingCommits};
-use andromeda_postgresql_context_store::subscription::repo::SubscriptionRepository;
 use andromeda_postgresql_temporal_store::{history_due::HistorySchedule, repo::TemporalRepository};
 use andromeda_snapshot::status_delivery_signal::StatusDeliverySignal;
 use andromeda_subscription::{
@@ -210,18 +211,12 @@ pub(super) fn snapshot_delivery_signal(wake: WakeHandle) -> Arc<dyn StatusDelive
     Arc::new(snapshot::StatusDeliveryWaker::new(wake))
 }
 
-/// Whether entity notifications are delivered live or through the durable queue.
-#[derive(Clone, Copy)]
-enum EntityNotificationDelivery {
-    /// Changes are queued in memory and evaluated by the resident processor's
-    /// lanes after commit.
-    Live,
-    /// Notifications are written in the commit and sent by the durable drain;
-    /// no evaluation lanes run.
-    Durable,
-}
-
 /// Spawn every background worker owned by a tenant.
+///
+/// Every worker reaches the database through the background stores, and
+/// `writes`, the background commit port; the live evaluation of committed
+/// changes runs over the serving stores beside the requests that committed
+/// them.
 ///
 /// # Errors
 ///
@@ -257,11 +252,12 @@ pub(super) fn supervise_tasks(
     register_storage_upkeep(&task_supervisor, config, storage, spatial_catch_up_wake, &pacer)?;
     register_entity_side_effects(&task_supervisor, config, storage, writes, &entity, side_effect_wake, Arc::clone(&pacer))?;
     register_mqtt_health_probe(&task_supervisor, &storage.tenant, transport)?;
-    let entity_subscriptions = Arc::new(SubscriptionRepository::new(&storage.pool, Arc::clone(&storage.attribute_names))) as Arc<dyn SubscriptionStore>;
-    let csource_subscriptions = Arc::new(storage.csource_subscription_repository()) as Arc<dyn SubscriptionStore>;
-    let notification_query = compose_notification_query(storage, &services.state.forwarding, config);
+    let entity_subscriptions = Arc::new(storage.background.subscription_repository()) as Arc<dyn SubscriptionStore>;
+    let csource_subscriptions = Arc::new(storage.background.csource_subscription_repository()) as Arc<dyn SubscriptionStore>;
+    let notification_query = compose_notification_query(storage, &storage.background, &services.state.forwarding, config);
     let notification_processor = compose_notification_processor(
         storage,
+        &storage.background,
         Arc::clone(&notification_query),
         transport,
         &entity_subscriptions,
@@ -270,9 +266,10 @@ pub(super) fn supervise_tasks(
     let interval_subscription_changes = subscription.clone();
     register_notification_workers(
         &task_supervisor,
-        delivery_queue(storage),
+        storage,
         &config.notifications,
         notification_processor,
+        change_evaluation(config, storage, &services.state.forwarding, transport, entity.commits()),
         EntityNotificationStreams {
             entity_changes: entity_receiver,
             handoffs: entity.handoffs().clone(),
@@ -284,8 +281,8 @@ pub(super) fn supervise_tasks(
             pacer: Arc::clone(&pacer),
         },
     )?;
-    register_expiry_workers(&task_supervisor, config, storage, &services.state, &registration, &pacer)?;
-    register_context_hit_flush(&task_supervisor, storage.hit_flush.as_ref(), Arc::clone(&pacer))?;
+    register_expiry_workers(&task_supervisor, config, storage, services, &registration, &pacer)?;
+    register_context_hit_flush(&task_supervisor, storage.hit_flush.as_ref())?;
     if let Some(forwarding) = &services.state.subscription_forwarding {
         register_placement_resumption(&task_supervisor, Arc::clone(&pacer), Arc::clone(forwarding))?;
     }
@@ -319,7 +316,7 @@ pub(super) fn supervise_tasks(
     )?;
     register_snapshot_workers(
         &task_supervisor,
-        &storage.pool,
+        &storage.background.pool,
         PreparationRecovery {
             preparation: Arc::clone(&services.snapshot_preparation),
             cadence: config.snapshot.preparation.recovery_interval.duration(),
@@ -336,8 +333,8 @@ pub(super) fn supervise_tasks(
 }
 
 /// Register the tasks that observe the tenant's storage and keep what is
-/// derived from it current: the pool and table-size gauges, the discovery
-/// census fold, the history sweeps and the spatial index's upkeep.
+/// derived from it current: the serving pool and table-size gauges, the
+/// discovery census fold, the history sweeps and the spatial index's upkeep.
 ///
 /// # Errors
 ///
@@ -350,10 +347,10 @@ fn register_storage_upkeep(
     spatial_catch_up_wake: DrainWakeReceiver,
     pacer: &Arc<BackgroundPacer>,
 ) -> Result<(), TenantAssemblyError> {
-    register_pool_gauges(supervisor, storage.pool.clone(), storage.planned_sessions.clone(), &storage.tenant)?;
-    register_table_size_gauges(supervisor, Arc::clone(pacer), storage.pool.clone(), &storage.tenant)?;
-    register_discovery_census_fold(supervisor, Arc::clone(pacer), storage.pool.clone())?;
-    register_history_sweeps(supervisor, &storage.temporal_repo, &config.temporal.storage, pacer)?;
+    register_pool_gauges(supervisor, storage.serving.pool.clone(), storage.planned_sessions.clone(), &storage.tenant)?;
+    register_table_size_gauges(supervisor, Arc::clone(pacer), storage.background.pool.clone(), &storage.tenant)?;
+    register_discovery_census_fold(supervisor, Arc::clone(pacer), storage.background.pool.clone())?;
+    register_history_sweeps(supervisor, &storage.background.temporal_repo, &config.temporal.storage, pacer)?;
     register_spatial_workers(supervisor, config, storage, spatial_catch_up_wake, Arc::clone(pacer))
 }
 

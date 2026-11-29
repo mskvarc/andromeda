@@ -1,5 +1,9 @@
-//! Opening one tenant's database: its serving pool and the checks an open
-//! runs before the tenant serves anything.
+//! Opening one tenant's database: its pools and the checks an open runs
+//! before the tenant serves anything.
+//!
+//! The checks run on the background pool, which the runtime's background work
+//! keeps using; the serving pool opens no connection until a request reaches
+//! for one, so it starts under whatever the checks brought into force.
 //!
 //! The checks are the session defaults, the schema contract (migrating a schema
 //! behind this binary), the stored pattern restatements, the edition probe and
@@ -10,6 +14,7 @@
 use crate::tenant_factory::{
     TenantFactoryConfig,
     assembly_invariant::AssemblyInvariant,
+    background_pool::open_background_pool,
     error::TenantAssemblyError,
     open_record::{TenantOpenRecord, TenantOpening},
     wake_reading::WakeReading,
@@ -25,7 +30,7 @@ use andromeda_postgresql_context_store::{
 use andromeda_postgresql_pool::pool_options::configure_pool_options;
 use andromeda_postgresql_temporal_store::{columnstore_capability::ColumnstoreSupport, repo::TemporalRepository};
 use andromeda_temporal::storage_policy::TemporalStoragePolicy;
-use sqlx::{PgPool, postgres::PgPoolOptions};
+use sqlx::PgPool;
 use std::time::Duration;
 use url::Url;
 
@@ -57,7 +62,8 @@ pub(super) struct TenantDatabaseAccess<'a> {
     /// skip its checks.
     pub(super) open_record: &'a TenantOpenRecord,
     /// What a wake probe read of the database a moment ago, after the record
-    /// vouched for its standing; `None` when no fresh reading was kept.
+    /// vouched for its standing, with the probe's pool when it kept it open;
+    /// `None` when no fresh reading was kept.
     pub(super) reading: Option<&'a WakeReading>,
 }
 
@@ -78,8 +84,8 @@ async fn verified_opening(pool: &PgPool, access: &TenantDatabaseAccess<'_>) -> O
     }
 }
 
-/// Bring the database's session defaults into force for the serving `pool`,
-/// opened under `options` against `serving_url`.
+/// Bring the database's session defaults into force for the background
+/// `pool`, opened against `url` within `connect_timeout`.
 ///
 /// A tenant database receives its defaults over a direct connection when it
 /// is provisioned or migrated, before any pooled session reaches it. They are
@@ -90,23 +96,18 @@ async fn verified_opening(pool: &PgPool, access: &TenantDatabaseAccess<'_>) -> O
 /// serves anything. Behind a transaction pooler that reopening reaches only
 /// new server sessions: the pooler's existing ones keep the old values until
 /// it replaces them.
-async fn reconcile_serving_defaults(
-    pool: PgPool,
-    options: PgPoolOptions,
-    serving_url: &Url,
-    defaults: &DatabaseDefaults,
-) -> Result<PgPool, TenantAssemblyError> {
+async fn reconcile_session_defaults(pool: PgPool, url: &Url, connect_timeout: Duration, defaults: &DatabaseDefaults) -> Result<PgPool, TenantAssemblyError> {
     match reconcile_database_defaults(&pool, defaults).await? {
         DefaultsReconciliation::Unchanged => Ok(pool),
         DefaultsReconciliation::Adjusted => {
             pool.close().await;
-            Ok(options.connect(serving_url.as_str()).await?)
+            Ok(open_background_pool(url, connect_timeout).await?)
         }
     }
 }
 
-/// Open the tenant's serving pool and run every check of an open its database
-/// needs.
+/// Open the tenant's background pool, or adopt the one the wake probe's
+/// reading kept open, and run every check of an open its database needs on it.
 ///
 /// A database still holding the standing its last complete open left needs
 /// none: every check would decide as it did then. Any other runs them all:
@@ -115,17 +116,19 @@ async fn reconcile_serving_defaults(
 /// session advisory lock, which a transaction-pooling proxy would break), the
 /// stored pattern restatements and the edition probe. The history storage
 /// policy is the last check, run once the temporal repository exists.
-pub(super) async fn open_checked_pool(
+pub(super) async fn open_checked_background_pool(
     config: &TenantFactoryConfig,
     access: &TenantDatabaseAccess<'_>,
-    max_connections: u32,
 ) -> Result<(PgPool, TenantOpening), TenantAssemblyError> {
-    let options = configure_pool_options(max_connections, config.database.acquire_timeout());
-    let pool = options.clone().connect(access.serving_url.as_str()).await?; // clone: the options are still needed to reopen the pool.
+    let connect_timeout = config.database.acquire_timeout();
+    let pool = match access.reading.and_then(WakeReading::background_pool) {
+        Some(adopted) => adopted.clone(),
+        None => open_background_pool(access.serving_url, connect_timeout).await?,
+    };
     if let Some(columnstore) = verified_opening(&pool, access).await {
         return Ok((pool, TenantOpening::Verified(columnstore)));
     }
-    let pool = reconcile_serving_defaults(pool, options, access.serving_url, &config.database_defaults).await?;
+    let pool = reconcile_session_defaults(pool, access.serving_url, connect_timeout, &config.database_defaults).await?;
     bring_schema_current(&pool, access.migration_url, &config.database_defaults, config.database.acquire_timeout()).await?;
     bring_pattern_forms_current(&pool).await?;
     // Probe the edition: the TSL build converts aged chunks to the hypercore
@@ -134,6 +137,17 @@ pub(super) async fn open_checked_pool(
     // Apache tenant never calls a procedure its edition does not ship.
     let columnstore = ColumnstoreSupport::detect(&pool).await?;
     Ok((pool, TenantOpening::Checked(columnstore)))
+}
+
+/// The tenant's serving pool of `max_connections` over `serving_url`, which
+/// opens no connection until a request reaches for one.
+///
+/// # Errors
+///
+/// Returns [`TenantAssemblyError::Database`] when `serving_url` is no
+/// PostgreSQL connection URL.
+pub(super) fn lazy_serving_pool(config: &TenantFactoryConfig, serving_url: &Url, max_connections: u32) -> Result<PgPool, TenantAssemblyError> {
+    Ok(configure_pool_options(max_connections, config.database.acquire_timeout()).connect_lazy(serving_url.as_str())?)
 }
 
 /// Render again the stored restatements of registered identifier patterns an
@@ -171,4 +185,75 @@ pub(super) async fn reconcile_temporal_storage(temporal_repo: &TemporalRepositor
         tracing::info!(outcome = ?outcome, event = "temporal_storage_policy_reconciled");
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::tenant_factory::{
+        TenantFactoryConfig,
+        background_pool::background_pool_options,
+        database_open::{TenantDatabaseAccess, lazy_serving_pool, open_checked_background_pool},
+        obligation_source::DueObligations,
+        open_record::{TenantOpenRecord, TenantOpening},
+        wake_reading::WakeReading,
+    };
+    use andromeda_configuration::{broker_config::BrokerConfig, schema::database::connection::PostgresConnection};
+    use andromeda_ngsi_ld_lexicon::{context_source_alias::ContextSourceAlias, tenant_database_name::TenantDatabaseName};
+    use andromeda_postgresql_context_store::tenant_extension_versions::PostgresTenantExtensionVersions;
+    use andromeda_postgresql_temporal_store::columnstore_capability::ColumnstoreSupport;
+    use sqlx::PgPool;
+    use std::sync::Arc;
+    use url::Url;
+    use url_macro::url;
+
+    /// The factory's configuration over a server no test reaches.
+    fn config() -> TenantFactoryConfig {
+        TenantFactoryConfig::new(
+            &BrokerConfig::new(PostgresConnection::new(url!("postgres://andromeda@unreachable.invalid:5432/andromeda"))),
+            ContextSourceAlias::new("broker.example.com").expect("a valid alias"),
+        )
+    }
+
+    /// A pool over `url` that never connects.
+    fn unconnected(url: &Url) -> PgPool {
+        background_pool_options().connect_lazy(url.as_str()).expect("a lazy pool")
+    }
+
+    /// The wake probe's open pool is the build's background pool: the open
+    /// takes the reading's verdict and opens no connection of its own.
+    #[tokio::test]
+    async fn a_build_adopts_the_pool_a_fresh_wake_reading_kept_open() {
+        let serving_url = url!("postgres://andromeda@unreachable.invalid:5432/andromeda_tenant_acme");
+        let kept = unconnected(&serving_url);
+        let reading = WakeReading::finished_now(ColumnstoreSupport::Absent, DueObligations::default(), Some(kept.clone()));
+        let record = TenantOpenRecord::new(Arc::new(PostgresTenantExtensionVersions::new(unconnected(&serving_url))));
+        let access = TenantDatabaseAccess {
+            name: &TenantDatabaseName::from("andromeda_tenant_acme".to_owned()),
+            serving_url: &serving_url,
+            migration_url: &serving_url,
+            open_record: &record,
+            reading: Some(&reading),
+        };
+
+        let (pool, opening) = open_checked_background_pool(&config(), &access)
+            .await
+            .expect("the reading vouches for the open");
+
+        pretty_assertions::assert_eq!(opening, TenantOpening::Verified(ColumnstoreSupport::Absent));
+        pretty_assertions::assert_eq!(pool.options().get_max_connections(), 1);
+        pool.close().await;
+        assert!(kept.is_closed(), "the background pool is the very pool the reading kept");
+    }
+
+    /// The serving pool keeps its size and opens nothing until a request
+    /// reaches for a connection.
+    #[tokio::test]
+    async fn the_serving_pool_opens_no_connection_until_a_request_reaches_for_one() {
+        let serving_url = url!("postgres://andromeda@unreachable.invalid:5432/andromeda_tenant_acme");
+
+        let pool = lazy_serving_pool(&config(), &serving_url, 4).expect("a serving pool");
+
+        pretty_assertions::assert_eq!(pool.options().get_max_connections(), 4);
+        pretty_assertions::assert_eq!(pool.size(), 0);
+    }
 }

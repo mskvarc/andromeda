@@ -276,7 +276,7 @@
               ]
             },
             "max_connections_per_tenant": {
-              "description": "The connections each named tenant's pool opens through the proxy, in place of `tenancy.databases.max_connections`. Keep it small: the proxy multiplexes every tenant onto its own backends, so a tenant needs only enough for its concurrent requests, and many loaded tenants do not exhaust the host's ports.",
+              "description": "The connections each named tenant's pool for requests opens through the proxy, in place of `tenancy.databases.max_connections`; each loaded tenant also holds one for its background work. Keep it small: the proxy multiplexes every tenant onto its own backends, so a tenant needs only enough for its concurrent requests, and many loaded tenants do not exhaust the host's ports.",
               "type": "integer",
               "format": "uint32",
               "minimum": 1
@@ -2869,7 +2869,7 @@
           "type": "object",
           "properties": {
             "max_connections": {
-              "description": "The most connections each named tenant's pool opens, in each broker process. Reached without a proxy, a tenant also opens the sessions `database.planned_sessions_percent` takes of its read connections, beside its pool. With `tenancy.residency.max_resident` this bounds the open connections at the residents times both, plus the default tenant's. Behind a proxy, `database.pooler.max_connections_per_tenant` applies instead.",
+              "description": "The most connections each named tenant's pool for requests opens, in each broker process. Each loaded tenant also holds one connection for its background work and, reached without a proxy, the sessions `database.planned_sessions_percent` takes of its read connections, beside its pool. With `tenancy.residency.max_resident` this bounds the open connections at the residents times all three, plus the default tenant's. Behind a proxy, `database.pooler.max_connections_per_tenant` applies instead.",
               "type": "integer",
               "format": "uint32",
               "minimum": 1
@@ -2887,7 +2887,7 @@
           "type": "object",
           "properties": {
             "max_connections": {
-              "description": "The most connections the default tenant's pool opens, in each broker process. Reached without a proxy, the default tenant also opens the sessions `database.planned_sessions_percent` takes of its read connections, beside its pool. Named tenants size theirs with `tenancy.databases.max_connections`.",
+              "description": "The most connections the default tenant's pool for requests opens, in each broker process. It also holds one connection for its background work and, reached without a proxy, the sessions `database.planned_sessions_percent` takes of its read connections, beside its pool. Named tenants size theirs with `tenancy.databases.max_connections`.",
               "type": "integer",
               "format": "uint32",
               "minimum": 1

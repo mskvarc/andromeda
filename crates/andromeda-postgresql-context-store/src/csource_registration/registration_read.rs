@@ -31,7 +31,7 @@ use andromeda_postgresql_context_query::csr::{
     registration_select::registration_select,
     statement as csr_sql,
 };
-use andromeda_postgresql_name_dictionary::name_lookup::NameLookup;
+use andromeda_postgresql_name_dictionary::name_lookup::{NameLookup, NameLookupError};
 use andromeda_postgresql_schema::csr::Csr;
 use andromeda_postgresql_seaquery::{
     aggregate::count_all,
@@ -74,22 +74,62 @@ fn identifiers(rows: &[PgRow]) -> Result<Vec<Identifier>, ContextStoreError> {
         .collect()
 }
 
+/// The identifiers and information rows a read's registration rows hold,
+/// with the name keys behind them.
+struct HeldRegistrations {
+    /// The `id` of each row, in row order.
+    ids: Vec<Identifier>,
+    /// The information rows on the registration rows.
+    information: RegistrationInformationRows,
+    /// Every attribute name key the information rows hold.
+    keys: Vec<AttributeNameKey>,
+}
+
+impl HeldRegistrations {
+    /// What `rows` hold.
+    fn of(rows: &[PgRow]) -> Result<HeldRegistrations, RegistrationError> {
+        let ids = identifiers(rows).map_err(|error| persistence_error::<RegistrationError>(error))?;
+        let information = RegistrationInformationRows::of(rows).map_err(|error| persistence_error::<RegistrationError>(error))?;
+        let keys = information
+            .held_keys()
+            .map_err(|error| persistence_error::<RegistrationError>(ContextStoreError::from(StoredRegistrationError::Information(error))))?;
+        Ok(HeldRegistrations { ids, information, keys })
+    }
+
+    /// The registrations `rows` hold under the `names` behind the keys.
+    fn assemble(&self, rows: &[PgRow], names: &HashMap<AttributeNameKey, AttributeName>) -> Result<Vec<ContextSourceRegistration>, RegistrationError> {
+        assemble(rows, &self.ids, &self.information, names).map_err(|error| persistence_error::<RegistrationError>(error))
+    }
+}
+
+/// A dictionary read that failed, as the registration port reports it.
+fn name_failure(error: NameLookupError) -> RegistrationError {
+    persistence_error::<RegistrationError>(ContextStoreError::from(error))
+}
+
 /// The registrations `rows` hold, each with the information rows it carries,
-/// their names looked up in `attribute_names`.
+/// their names looked up in `attribute_names` through its pool.
 pub(super) async fn registrations_of(
     attribute_names: &dyn NameLookup<AttributeName>,
     rows: &[PgRow],
 ) -> Result<Vec<ContextSourceRegistration>, RegistrationError> {
-    let ids = identifiers(rows).map_err(|error| persistence_error::<RegistrationError>(error))?;
-    let information = RegistrationInformationRows::of(rows).map_err(|error| persistence_error::<RegistrationError>(error))?;
-    let keys = information
-        .held_keys()
-        .map_err(|error| persistence_error::<RegistrationError>(ContextStoreError::from(StoredRegistrationError::Information(error))))?;
-    let names = attribute_names
-        .names_of(&keys)
-        .await
-        .map_err(|error| persistence_error::<RegistrationError>(ContextStoreError::from(error)))?;
-    assemble(rows, &ids, &information, &names).map_err(|error| persistence_error::<RegistrationError>(error))
+    let held = HeldRegistrations::of(rows)?;
+    let names = attribute_names.names_of(&held.keys).await.map_err(name_failure)?;
+    held.assemble(rows, &names)
+}
+
+/// The registrations `rows` hold, read in the transaction still open on
+/// `connection`, their names looked up in `attribute_names` on that
+/// connection, so the read takes no second connection of the pool while the
+/// transaction holds one.
+pub(super) async fn registrations_on(
+    connection: &mut PgConnection,
+    attribute_names: &dyn NameLookup<AttributeName>,
+    rows: &[PgRow],
+) -> Result<Vec<ContextSourceRegistration>, RegistrationError> {
+    let held = HeldRegistrations::of(rows)?;
+    let names = attribute_names.names_of_on(connection, &held.keys).await.map_err(name_failure)?;
+    held.assemble(rows, &names)
 }
 
 /// A transaction whose statements all read one snapshot of the tenant.

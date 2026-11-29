@@ -31,7 +31,7 @@ pub struct PoolerConfig {
     /// runtime cache does not exhaust the host's ephemeral ports on cold
     /// loads.
     #[schemars(
-        description = "The connections each named tenant's pool opens through the proxy, in place of `tenancy.databases.max_connections`. Keep it small: the proxy multiplexes every tenant onto its own backends, so a tenant needs only enough for its concurrent requests, and many loaded tenants do not exhaust the host's ports."
+        description = "The connections each named tenant's pool for requests opens through the proxy, in place of `tenancy.databases.max_connections`; each loaded tenant also holds one for its background work. Keep it small: the proxy multiplexes every tenant onto its own backends, so a tenant needs only enough for its concurrent requests, and many loaded tenants do not exhaust the host's ports."
     )]
     pub max_connections_per_tenant: NonZeroU32,
 }

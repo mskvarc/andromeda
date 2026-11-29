@@ -5,16 +5,16 @@ use crate::{
         subscription_change_sink::{BroadcastSubscriptionChangeSink, CoherentSubscriptionChangeSink},
         subscription_endpoint_validator::DeliverySubscriptionEndpointValidator,
     },
-    tenant_factory::{storage::TenantStorage, tasks::TenantSignals},
+    tenant_factory::{storage::TenantStorage, tasks::TenantSignals, tenant_stores::TenantStores},
 };
 use andromeda_configuration::schema::server::ServerConfig;
 use andromeda_delivery::dispatch::TransportDispatcher;
 use andromeda_entity::query::EntityQueryService;
 use andromeda_federation::FederationService;
-use andromeda_postgresql_context_store::{subscription::repo::SubscriptionRepository, subscription_forwarding::repo::SubscriptionForwardingRepository};
+use andromeda_jsonld::engine::processor::JsonLdEngine;
+use andromeda_postgresql_context_store::subscription_forwarding::repo::SubscriptionForwardingRepository;
 use andromeda_subscription::{
     csource::CsrSubscriptionVariant,
-    endpoint_admission::SubscriptionEndpointValidator,
     entity::EntitySubscriptionVariant,
     filter_admission::SubscriptionFilterAdmission,
     forwarding_hook::SubscriptionForwardingHook,
@@ -48,6 +48,19 @@ pub(super) struct SubscriptionServices {
     /// The distributed side of subscriptions, absent when nothing advertises
     /// an origin peers could deliver notifications back to.
     pub(super) forwarding: Option<Arc<SubscriptionForwardingService>>,
+}
+
+/// The subscription services a tenant's expiry sweeps delete through, over the
+/// background stores.
+///
+/// Each deletes as the request-facing one does: the same change sinks keep the
+/// notification workers' sets current, and the entity one withdraws an expired
+/// subscription's copies through the tenant's one forwarding service.
+pub(super) struct ExpiringSubscriptions {
+    /// Entity subscriptions (clause 5.8).
+    pub(super) entity: Arc<SubscriptionService<EntitySubscriptionVariant>>,
+    /// Context Source Registration subscriptions (clause 5.11).
+    pub(super) csource: Arc<SubscriptionService<CsrSubscriptionVariant>>,
 }
 
 /// The distributed edge one tenant's subscription forwarding is defined over.
@@ -106,38 +119,77 @@ pub(super) fn compose_subscription_services(
     filter_admission: SubscriptionFilterAdmission,
     request_deadline: Duration,
 ) -> SubscriptionServices {
-    let endpoint_validator: Arc<dyn SubscriptionEndpointValidator> = Arc::new(DeliverySubscriptionEndpointValidator);
-    let csource = Arc::new(SubscriptionService::new(
-        Arc::new(storage.csource_subscription_repository()),
-        storage.engine.clone(),
-        CsrSubscriptionVariant::new(storage.engine.clone()),
-        Some(Arc::new(BroadcastSubscriptionChangeSink::new(signals.csource_subscription.clone()))),
-        Arc::clone(&endpoint_validator),
-        filter_admission,
-    ));
-    let store = Arc::new(SubscriptionRepository::new(&storage.pool, Arc::clone(&storage.attribute_names))) as Arc<dyn SubscriptionStore>;
+    let csource = csource_subscription_service(&storage.serving, signals, filter_admission);
+    let store = Arc::new(storage.serving.subscription_repository()) as Arc<dyn SubscriptionStore>;
     let forwarding =
         edge.map(|edge| compose_subscription_forwarding(edge, storage, dispatcher, entity_query, &csource, &store, placement_lease(request_deadline)));
-    let mut entity = SubscriptionService::new(
+    SubscriptionServices {
+        entity: entity_subscription_service(storage, store, &storage.serving.engine, signals, filter_admission, forwarding.as_ref()),
+        csource,
+        forwarding,
+    }
+}
+
+/// Compose the subscription services the expiry sweeps delete through, over
+/// the background stores, the entity one withdrawing copies through
+/// `forwarding`.
+pub(super) fn compose_expiring_subscriptions(
+    storage: &TenantStorage,
+    signals: &TenantSignals,
+    filter_admission: SubscriptionFilterAdmission,
+    forwarding: Option<&Arc<SubscriptionForwardingService>>,
+) -> ExpiringSubscriptions {
+    let store = Arc::new(storage.background.subscription_repository()) as Arc<dyn SubscriptionStore>;
+    ExpiringSubscriptions {
+        entity: entity_subscription_service(storage, store, &storage.background.engine, signals, filter_admission, forwarding),
+        csource: csource_subscription_service(&storage.background, signals, filter_admission),
+    }
+}
+
+/// The Context Source Registration subscription service over `stores`, one
+/// of the tenant's two store sets.
+fn csource_subscription_service(
+    stores: &TenantStores,
+    signals: &TenantSignals,
+    filter_admission: SubscriptionFilterAdmission,
+) -> Arc<SubscriptionService<CsrSubscriptionVariant>> {
+    Arc::new(SubscriptionService::new(
+        Arc::new(stores.csource_subscription_repository()),
+        stores.engine.clone(),
+        CsrSubscriptionVariant::new(stores.engine.clone()),
+        Some(Arc::new(BroadcastSubscriptionChangeSink::new(signals.csource_subscription.clone()))),
+        Arc::new(DeliverySubscriptionEndpointValidator),
+        filter_admission,
+    ))
+}
+
+/// The entity subscription service over `store`, processing JSON-LD with
+/// `engine`, whose changes keep the tenant's one subscription cache current,
+/// with the distributed side of its lifecycle run by `forwarding`.
+fn entity_subscription_service(
+    storage: &TenantStorage,
+    store: Arc<dyn SubscriptionStore>,
+    engine: &JsonLdEngine,
+    signals: &TenantSignals,
+    filter_admission: SubscriptionFilterAdmission,
+    forwarding: Option<&Arc<SubscriptionForwardingService>>,
+) -> Arc<SubscriptionService<EntitySubscriptionVariant>> {
+    let service = SubscriptionService::new(
         Arc::clone(&store),
-        storage.engine.clone(),
-        EntitySubscriptionVariant::new(storage.engine.clone()),
+        engine.clone(),
+        EntitySubscriptionVariant::new(engine.clone()),
         Some(Arc::new(CoherentSubscriptionChangeSink::new(
             signals.subscription.clone(),
             Arc::clone(&storage.subscription_cache),
             store,
         ))),
-        endpoint_validator,
+        Arc::new(DeliverySubscriptionEndpointValidator),
         filter_admission,
     );
-    if let Some(forwarding_service) = &forwarding {
-        entity = entity.with_forwarding_hook(Arc::clone(forwarding_service) as Arc<dyn SubscriptionForwardingHook>);
-    }
-    SubscriptionServices {
-        entity: Arc::new(entity),
-        csource,
-        forwarding,
-    }
+    Arc::new(match forwarding {
+        Some(forwarding) => service.with_forwarding_hook(Arc::clone(forwarding) as Arc<dyn SubscriptionForwardingHook>),
+        None => service,
+    })
 }
 
 /// Compose the distributed side of subscriptions for one tenant, with copy
@@ -158,13 +210,13 @@ fn compose_subscription_forwarding(
             .tenant(storage.tenant.clone())
             .subscriptions(Arc::clone(subscriptions))
             .csource_subscriptions(Arc::clone(csource_subscriptions))
-            .mappings(Arc::new(SubscriptionForwardingRepository::new(&storage.pool)) as Arc<dyn SubscriptionForwardingStore>)
-            .redirects(Arc::new(SubscriptionForwardingRepository::new(&storage.pool)) as Arc<dyn RedirectLedger>)
+            .mappings(Arc::new(SubscriptionForwardingRepository::new(&storage.serving.pool)) as Arc<dyn SubscriptionForwardingStore>)
+            .redirects(Arc::new(SubscriptionForwardingRepository::new(&storage.serving.pool)) as Arc<dyn RedirectLedger>)
             .router(Arc::clone(edge.router))
             .federation(Arc::clone(edge.federation))
             .entity_query(Arc::clone(entity_query))
             .transport(Arc::clone(dispatcher))
-            .engine(storage.engine.clone())
+            .engine(storage.serving.engine.clone())
             .placement_lease(placement_lease)
             .build(),
     )

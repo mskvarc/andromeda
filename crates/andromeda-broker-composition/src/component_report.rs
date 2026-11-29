@@ -1,6 +1,6 @@
 //! Active-component assembly from composition metadata and selected adapters.
 
-use crate::{broker::MAINTENANCE_PLATFORM_POOL_CONNECTIONS, build_metadata};
+use crate::{broker::MAINTENANCE_PLATFORM_POOL_CONNECTIONS, build_metadata, tenant_factory::background_pool::BACKGROUND_POOL_CONNECTIONS};
 use andromeda_component_report::{
     BuildOperatingSystem,
     BuildTarget,
@@ -72,12 +72,13 @@ pub(crate) async fn collect(pool: &PgPool, config: &BrokerConfig) -> Result<Vec<
 /// its pass's connection into the tenant it visits, the repack task's sessions
 /// into the tenant whose table it repacks, and the peak of every cold build
 /// that may run at once. On the request path,
-/// unless a transaction pooler fronts it: the default tenant's serving pool,
-/// one serving pool per tenant the runtime cache holds while named tenancy is
-/// on, beside each of them the planned sessions its read share may hold, and
-/// the dormant-tenant probes, which the broker builds whether or not named
-/// tenancy is on. Behind a pooler those reach the pooler, whose own server
-/// connections are the pooler's to size.
+/// unless a transaction pooler fronts it: the default tenant's serving and
+/// background pools, one serving and one background pool per tenant the
+/// runtime cache holds while named tenancy is on, beside each serving pool the
+/// planned sessions its read share may hold, and the dormant-tenant probes,
+/// which the broker builds whether or not named tenancy is on. Behind a pooler
+/// those reach the pooler, whose own server connections are the pooler's to
+/// size.
 fn broker_connection_ceiling(config: &BrokerConfig) -> u32 {
     let database = &config.database;
     let tenancy = &config.tenancy;
@@ -99,8 +100,9 @@ fn broker_connection_ceiling(config: &BrokerConfig) -> u32 {
         .saturating_add(REQUEST_PROBE_CONNECTIONS)
 }
 
-/// The serving pools of the named tenants the runtime cache holds at once;
-/// none while named tenancy is off, since only the default tenant exists.
+/// The serving pools, their planned sessions and the background pools of the
+/// named tenants the runtime cache holds at once; none while named tenancy is
+/// off, since only the default tenant exists.
 fn named_tenant_connections(tenancy: &TenancyConfig, database: &DatabaseConfig) -> u32 {
     match tenancy.mode {
         FeatureMode::Disabled => 0,
@@ -111,11 +113,14 @@ fn named_tenant_connections(tenancy: &TenancyConfig, database: &DatabaseConfig) 
 }
 
 /// The connections one tenant reached straight at PostgreSQL holds at most:
-/// its serving pool of `max_connections` and the planned sessions beside it,
-/// their share of the read connections the write reserve leaves.
+/// its serving pool of `max_connections`, the planned sessions beside it,
+/// their share of the read connections the write reserve leaves, and its
+/// background pool.
 const fn tenant_connections(max_connections: u32, database: &DatabaseConfig) -> u32 {
     let reads = database.write_reserve_percent.read_connections(max_connections);
-    max_connections.saturating_add(database.planned_sessions_percent.sessions(reads))
+    max_connections
+        .saturating_add(database.planned_sessions_percent.sessions(reads))
+        .saturating_add(BACKGROUND_POOL_CONNECTIONS)
 }
 
 /// Construct the report for the running Andromeda build.
@@ -158,32 +163,34 @@ mod tests {
 
     /// Direct: platform 10, the health indicator's 1, maintenance 3 plus its
     /// pass's tenant connection 1 and its repack's 2, builds 4 x 2; request
-    /// path: default tenant 7 and its 3 planned sessions (the default 25
-    /// percent write reserve leaves 6 reads, half of them planned sessions),
-    /// cached tenants 20 x (3 + 1), probes 2.
+    /// path: default tenant 7, its 3 planned sessions (the default 25 percent
+    /// write reserve leaves 6 reads, half of them planned sessions) and its 1
+    /// background connection, cached tenants 20 x (3 + 1 + 1), probes 2.
     #[test]
     fn a_direct_broker_counts_every_pool_it_opens_against_postgresql() {
         let mut config = sized();
         config.tenancy.mode = FeatureMode::Enabled;
-        assert_eq!(broker_connection_ceiling(&config), 10 + 1 + 3 + 1 + 2 + 8 + 7 + 3 + 80 + 2);
+        assert_eq!(broker_connection_ceiling(&config), 10 + 1 + 3 + 1 + 2 + 8 + 7 + 3 + 1 + 100 + 2);
     }
 
-    /// With named tenancy off only the default tenant's pool serves requests,
-    /// so the 20 x 4 cached tenants' connections drop out and the probes stay.
+    /// With named tenancy off only the default tenant's pools reach its
+    /// database, so the 20 x (3 + 1 + 1) cached tenants' connections drop out
+    /// and the probes stay.
     #[test]
     fn with_named_tenancy_disabled_no_named_tenant_pool_counts() {
         let mut config = sized();
         config.tenancy.mode = FeatureMode::Disabled;
-        assert_eq!(broker_connection_ceiling(&config), 10 + 1 + 3 + 1 + 2 + 8 + 7 + 3 + 2);
+        assert_eq!(broker_connection_ceiling(&config), 10 + 1 + 3 + 1 + 2 + 8 + 7 + 3 + 1 + 2);
     }
 
-    /// No planned session share leaves each tenant its serving pool alone.
+    /// No planned session share leaves each tenant its serving and background
+    /// pools alone.
     #[test]
-    fn without_planned_sessions_a_tenant_counts_its_serving_pool_alone() {
+    fn without_planned_sessions_a_tenant_counts_its_serving_and_background_pools_alone() {
         let mut config = sized();
         config.tenancy.mode = FeatureMode::Enabled;
         config.database.planned_sessions_percent = PlannedSessionShare::try_from(0).expect("a share of no session");
-        assert_eq!(broker_connection_ceiling(&config), 10 + 1 + 3 + 1 + 2 + 8 + 7 + 60 + 2);
+        assert_eq!(broker_connection_ceiling(&config), 10 + 1 + 3 + 1 + 2 + 8 + 7 + 1 + 80 + 2);
     }
 
     /// Behind a pooler the request path reaches the pooler, so only the

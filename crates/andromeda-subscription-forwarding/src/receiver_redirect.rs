@@ -41,16 +41,6 @@ const REDIRECT_PAGE: u32 = 100;
 pub(crate) const REDIRECT_RETRY: Duration = Duration::from_secs(60);
 
 impl SubscriptionForwardingService {
-    /// Adopt the receiver this broker serves as the one the tenant's
-    /// companions and copies name, before the tenant serves a request.
-    ///
-    /// # Errors
-    ///
-    /// Propagates the redirect ledger's failure.
-    pub async fn adopt_receiver(&self) -> Result<(), SubscriptionForwardingError> {
-        self.redirects.adopt_receiver(&self.receiver).await
-    }
-
     /// Update every companion and copy whose update to the current receiver
     /// has fallen due, up to [`REDIRECT_PAGE`] of each, the longest overdue
     /// first.

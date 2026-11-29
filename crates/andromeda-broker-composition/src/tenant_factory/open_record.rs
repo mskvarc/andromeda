@@ -16,7 +16,8 @@
 //! completely again until it is, rather than loaded for its record forever.
 //!
 //! The record also keeps what a wake probe last read of a database it
-//! vouched for, until the build that follows the wake takes it.
+//! vouched for, with the probe's connection when a build follows at once,
+//! until the build that follows the wake takes it.
 
 use crate::tenant_factory::wake_reading::{WakeReading, WakeReadings};
 use andromeda_ngsi_ld_lexicon::tenant_database_name::TenantDatabaseName;
@@ -92,20 +93,21 @@ impl TenantOpenRecord {
     }
 
     /// Keep `reading`, which a wake probe took of `database` after this record
-    /// vouched for its standing, for the build that follows.
-    pub(crate) fn keep_reading(&self, database: &TenantDatabaseName, reading: WakeReading) {
-        self.readings.keep(database, reading);
+    /// vouched for its standing, for the build that follows; the pool of a
+    /// reading it replaces is closed.
+    pub(crate) async fn keep_reading(&self, database: &TenantDatabaseName, reading: WakeReading) {
+        self.readings.keep(database, reading).await;
     }
 
     /// Take the reading a wake probe kept of `database`, when it finished less
-    /// than `within` ago.
-    pub(crate) fn take_reading(&self, database: &TenantDatabaseName, within: Duration) -> Option<WakeReading> {
-        self.readings.take_fresh(database, within)
+    /// than `within` ago; an older one has its pool closed.
+    pub(crate) async fn take_reading(&self, database: &TenantDatabaseName, within: Duration) -> Option<WakeReading> {
+        self.readings.take_fresh(database, within).await
     }
 
-    /// Record the complete open of `database`, served by `pool`, that detected
-    /// `columnstore`: its extension versions on the platform, then its
-    /// standing in this process.
+    /// Record the complete open of `database`, read over `pool`, that
+    /// detected `columnstore`: its extension versions on the platform, then
+    /// its standing in this process.
     ///
     /// A failure only costs the next open its checks again, so it is logged
     /// and never fails the open.

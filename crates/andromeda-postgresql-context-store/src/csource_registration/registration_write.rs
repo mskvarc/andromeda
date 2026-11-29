@@ -7,7 +7,7 @@ use crate::{
     csource_registration::{
         information_write::{prepare_information, replace_registration_information},
         registration_columns::{RegistrationFields, registration_columns},
-        registration_read::{expired_select, registrations_of, written},
+        registration_read::{expired_select, registrations_on, written},
         registration_statements::{csr_create_statement, csr_update_statement, delivery_state_insert, health_update},
         registration_store::{PostgresRegistrationStore, create_error},
     },
@@ -62,7 +62,7 @@ pub(super) async fn delete_expired(store: &PostgresRegistrationStore, cutoff: Da
         .fetch_all(&mut *transaction)
         .await
         .map_err(|error| persistence_error::<RegistrationError>(error))?;
-    let expired = registrations_of(store.attribute_names.as_ref(), &rows).await?;
+    let expired = registrations_on(&mut transaction, store.attribute_names.as_ref(), &rows).await?;
 
     let mut expired_ids = Query::select();
     expired_ids

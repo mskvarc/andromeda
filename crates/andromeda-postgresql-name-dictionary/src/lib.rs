@@ -21,6 +21,7 @@ pub mod dictionary_relation;
 mod dictionary_rows;
 mod dictionary_statements;
 pub mod entity_type_names;
+mod name_batch;
 pub mod name_cache;
 pub mod name_lookup;
 pub mod schema_epoch;

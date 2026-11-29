@@ -27,7 +27,7 @@ pub(super) fn compose_snapshot_services(
     let snapshot = &config.snapshot;
     let preparation = Arc::new(SnapshotPreparation::new(
         sources,
-        Arc::clone(&storage.snapshot_store),
+        Arc::clone(&storage.serving.snapshot_store),
         Arc::clone(writes),
         SnapshotPreparationConfig {
             capture_page_size: snapshot.preparation.page_size.get(),
@@ -39,7 +39,7 @@ pub(super) fn compose_snapshot_services(
         },
     ));
     let service = Arc::new(SnapshotService::new(
-        Arc::clone(&storage.snapshot_store),
+        Arc::clone(&storage.serving.snapshot_store),
         Some(slotted_preparation_start(slots, Arc::clone(&preparation), Arc::clone(&delivery_signal))),
         Some(delivery_signal),
         SnapshotServiceConfig {

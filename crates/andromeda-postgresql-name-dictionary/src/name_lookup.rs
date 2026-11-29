@@ -119,6 +119,20 @@ pub trait NameLookup<N: InternedName>: Send + Sync + Debug {
     /// `Stored*` variants when a stored row is unreadable.
     #[must_use = "name lookups must be awaited"]
     async fn names_of(&self, keys: &[N::Key]) -> Result<HashMap<N::Key, N>, NameLookupError>;
+
+    /// Read dictionary keys back as names in `connection`'s transaction, as
+    /// [`NameLookup::names_of`] reads them.
+    ///
+    /// The caller passes the connection its own open transaction holds, so a
+    /// read that needs the names behind the rows it holds never waits for a
+    /// second connection of the pool while its transaction keeps one.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`NameLookupError::Statement`] when the read fails and one of the
+    /// `Stored*` variants when a stored row is unreadable.
+    #[must_use = "name lookups must be awaited"]
+    async fn names_of_on(&self, connection: &mut PgConnection, keys: &[N::Key]) -> Result<HashMap<N::Key, N>, NameLookupError>;
 }
 
 #[cfg(test)]

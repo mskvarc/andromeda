@@ -491,6 +491,10 @@ pub(crate) mod tests {
                 .push(keys.iter().map(|key| N::key_value(*key)).collect());
             Ok(HashMap::new())
         }
+
+        async fn names_of_on(&self, _connection: &mut PgConnection, keys: &[N::Key]) -> Result<HashMap<N::Key, N>, NameLookupError> {
+            self.names_of(keys).await
+        }
     }
 
     #[test]

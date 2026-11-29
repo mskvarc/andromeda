@@ -7,7 +7,7 @@ use crate::{
     },
     recording_ports::{GatedBlockingExecutor, InlineBlockingExecutor, RecordingSignal},
     spatial_reconciliation::RebuildOutcome,
-    spatial_watermark::{CatchUpPass, QUERY_CATCH_UP_BOUND, SpatialWatermark},
+    spatial_watermark::{CatchUpPass, QUERY_CATCH_UP_BOUND, SpatialWatermark, WatermarkSources},
     spatial_write_visibility::{
         geo_query::{placement, uri, vehicle_key},
         replicated_store::{Read, ReplicatedStore},
@@ -38,7 +38,10 @@ fn harness(executor: Arc<dyn BlockingExecutor>) -> Harness {
     let signal = Arc::new(RecordingSignal::default());
     let watermark = Arc::new(SpatialWatermark::new(
         Arc::new(SpatialEntityIndex::new()),
-        Arc::clone(&store) as Arc<dyn EntitySpatialSnapshotSource>,
+        WatermarkSources {
+            queries: Arc::clone(&store) as Arc<dyn EntitySpatialSnapshotSource>,
+            background: Arc::clone(&store) as Arc<dyn EntitySpatialSnapshotSource>,
+        },
         placement(),
         executor,
         Arc::clone(&signal) as Arc<dyn SpatialCatchUpSignal>,
@@ -394,4 +397,27 @@ async fn own_writes_wake_the_background_once_every_thousand() {
     assert_eq!(harness.signal.wakes(), 1, "a catch-up counts from when it read");
     harness.watermark.writes_committed(1);
     assert_eq!(harness.signal.wakes(), 2);
+}
+
+#[tokio::test]
+async fn a_handle_through_another_source_narrows_by_the_shared_index_and_steps_through_its_own_source() {
+    let harness = inline_harness();
+    harness.store.write("urn:ngsi-ld:Vehicle:seen", 0.0);
+    harness.watermark.rebuild().await.expect("the store is readable");
+    let other = Arc::new(ReplicatedStore::default());
+    let handle = harness.watermark.through(Arc::clone(&other) as Arc<dyn EntitySpatialSnapshotSource>);
+
+    let narrowed = near(&handle, 0.0).await;
+
+    assert_eq!(
+        narrowed,
+        Some(ids(&["urn:ngsi-ld:Vehicle:seen"])),
+        "the handle narrows by the index the other seeded"
+    );
+    assert_eq!(harness.store.reads(), vec![(Read::Full, 1)], "the step read nothing through the other's source");
+    assert!(
+        matches!(other.reads().as_slice(), [(Read::Within(_), 0)]),
+        "the step read through the handle's own source: {:?}",
+        other.reads()
+    );
 }

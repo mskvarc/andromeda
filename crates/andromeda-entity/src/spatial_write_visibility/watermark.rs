@@ -4,7 +4,7 @@ use crate::{
     port::{blocking_executor::BlockingExecutor, spatial_catch_up_signal::SpatialCatchUpSignal, spatial_snapshot::EntitySpatialSnapshotSource},
     recording_ports::{InlineBlockingExecutor, RecordingSignal},
     spatial_acceleration::SpatialAcceleration,
-    spatial_watermark::{QUERY_CATCH_UP_BOUND, SpatialWatermark},
+    spatial_watermark::{QUERY_CATCH_UP_BOUND, SpatialWatermark, WatermarkSources},
     spatial_write_visibility::{
         geo_query::{narrowed_ids, near_origin, placement, uri},
         replicated_store::ReplicatedStore,
@@ -18,7 +18,10 @@ use std::sync::Arc;
 async fn seeded_watermark(store: &Arc<ReplicatedStore>) -> Arc<SpatialWatermark> {
     let watermark = Arc::new(SpatialWatermark::new(
         Arc::new(SpatialEntityIndex::new()),
-        Arc::clone(store) as Arc<dyn EntitySpatialSnapshotSource>,
+        WatermarkSources {
+            queries: Arc::clone(store) as Arc<dyn EntitySpatialSnapshotSource>,
+            background: Arc::clone(store) as Arc<dyn EntitySpatialSnapshotSource>,
+        },
         placement(),
         Arc::new(InlineBlockingExecutor) as Arc<dyn BlockingExecutor>,
         Arc::new(RecordingSignal::default()) as Arc<dyn SpatialCatchUpSignal>,
