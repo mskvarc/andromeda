@@ -8,6 +8,7 @@ use andromeda_ngsi_ld_model::{csource_change_revision::CsourceChangeRevision, re
 pub struct ExpiredDeletion {
     /// The revision the sweep drew.
     pub revision: CsourceChangeRevision,
-    /// Each deleted registration as it stood before the deletion.
+    /// Each deleted registration as it stood before the deletion, at least
+    /// one.
     pub registrations: Vec<ContextSourceRegistration>,
 }

@@ -88,8 +88,9 @@ pub trait RegistrationStore: Send + Sync + 'static {
     ///
     /// Removes the stored `information` of every deleted registration in the
     /// same transaction as the deletion. The sweep draws one change revision
-    /// for every deletion it commits.
-    fn delete_expired<'life0, 'async_trait>(&'life0 self, cutoff: DateTime<Utc>) -> BoxFuture<'async_trait, Result<ExpiredDeletion, RegistrationError>>
+    /// for every deletion it commits. `None` when no registration is due: the
+    /// sweep then writes nothing and draws no revision.
+    fn delete_expired<'life0, 'async_trait>(&'life0 self, cutoff: DateTime<Utc>) -> BoxFuture<'async_trait, Result<Option<ExpiredDeletion>, RegistrationError>>
     where
         'life0: 'async_trait,
         Self: 'async_trait;

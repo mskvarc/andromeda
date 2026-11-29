@@ -100,7 +100,7 @@ pub(super) fn registration_count(total: i64) -> Result<u64, RegistrationError> {
 
 #[async_trait]
 impl RegistrationStore for PostgresRegistrationStore {
-    async fn delete_expired(&self, cutoff: DateTime<Utc>) -> Result<ExpiredDeletion, RegistrationError> {
+    async fn delete_expired(&self, cutoff: DateTime<Utc>) -> Result<Option<ExpiredDeletion>, RegistrationError> {
         registration_write::delete_expired(self, cutoff).await
     }
 

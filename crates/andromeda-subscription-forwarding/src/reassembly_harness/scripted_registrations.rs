@@ -89,11 +89,8 @@ impl ScriptedRegistrations {
 
 #[async_trait]
 impl RegistrationStore for ScriptedRegistrations {
-    async fn delete_expired(&self, _cutoff: DateTime<Utc>) -> Result<ExpiredDeletion, RegistrationError> {
-        Ok(ExpiredDeletion {
-            revision: CsourceChangeRevision::from(1),
-            registrations: Vec::new(),
-        })
+    async fn delete_expired(&self, _cutoff: DateTime<Utc>) -> Result<Option<ExpiredDeletion>, RegistrationError> {
+        Ok(None)
     }
 
     async fn find_expired(&self, _cutoff: DateTime<Utc>) -> Result<Vec<ContextSourceRegistration>, RegistrationError> {

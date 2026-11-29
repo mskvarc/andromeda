@@ -134,16 +134,11 @@ impl FixedRegistrationStore {
 }
 
 impl RegistrationStore for FixedRegistrationStore {
-    fn delete_expired<'life0, 'async_trait>(&'life0 self, _cutoff: DateTime<Utc>) -> BoxFuture<'async_trait, Result<ExpiredDeletion, RegistrationError>>
+    fn delete_expired<'life0, 'async_trait>(&'life0 self, _cutoff: DateTime<Utc>) -> BoxFuture<'async_trait, Result<Option<ExpiredDeletion>, RegistrationError>>
     where
         'life0: 'async_trait,
     {
-        Box::pin(async {
-            Ok(ExpiredDeletion {
-                revision: CsourceChangeRevision::from(1),
-                registrations: Vec::new(),
-            })
-        })
+        Box::pin(async { Ok(None) })
     }
 
     fn find_expired<'life0, 'async_trait>(

@@ -27,6 +27,7 @@ pub mod budget;
 pub mod cached_revision;
 pub mod callback_server;
 pub mod change_clock_lock;
+pub mod change_clock_revision;
 pub mod claimed_deletion;
 pub mod cleanup;
 pub mod clock_wait;

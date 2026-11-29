@@ -79,8 +79,16 @@ impl RegistrationExpiry {
     /// Returns [`RegistrationError::Persistence`] when the store cannot read or
     /// delete the due registrations.
     pub async fn execute(&self, cutoff: DateTime<Utc>) -> Result<RegistrationExpiryOutcome, RegistrationError> {
+        // The census counts a registration past its `expiresAt` until a sweep
+        // deletes it, so a tenant it finds holding none has nothing due and
+        // the store is not read.
+        if self.census.holds_none() {
+            return Ok(RegistrationExpiryOutcome { expired: Vec::new() });
+        }
         let teardowns = self.capture_teardowns(cutoff).await?;
-        let ExpiredDeletion { revision, registrations } = self.store.delete_expired(cutoff).await?;
+        let Some(ExpiredDeletion { revision, registrations }) = self.store.delete_expired(cutoff).await? else {
+            return Ok(RegistrationExpiryOutcome { expired: Vec::new() });
+        };
         self.census.release(registrations.len());
         if let Some(hook) = self.removal_hook.as_deref() {
             for teardown in teardowns
@@ -149,5 +157,16 @@ mod tests {
         let census = RegistrationCensus::new(1);
         sweep_deleting(0, &census).execute(cutoff()).await.expect("the sweep runs");
         assert_eq!(census.release(0), 1);
+    }
+
+    /// The census never counts fewer registrations than the store holds, so
+    /// one counting none has a store with nothing due, and a store that would
+    /// still answer a deletion is not asked.
+    #[tokio::test]
+    async fn a_sweep_in_a_tenant_holding_no_registration_reads_no_store() {
+        let census = RegistrationCensus::new(0);
+        let outcome = sweep_deleting(2, &census).execute(cutoff()).await.expect("the sweep runs");
+        assert_eq!(outcome.expired.len(), 0);
+        assert!(census.holds_none());
     }
 }
