@@ -13,7 +13,7 @@ use andromeda_entity::{
     spatial_catch_up_committer::SpatialCatchUpCommitter,
     spatial_indexing_committer::SpatialIndexingCommitter,
     spatial_placement::LocationPlacement,
-    spatial_watermark::SpatialWatermark,
+    spatial_watermark::{SpatialWatermark, WatermarkSources},
 };
 use andromeda_spatial_index::entity::index::SpatialEntityIndex;
 use andromeda_tenancy::tenant_ref::TenantRef;
@@ -27,8 +27,9 @@ use std::sync::Arc;
 /// evaluates every geo query until the index is seeded beside the tenant's
 /// requests: under `commit-synchronous` by the rebuild task's first pass,
 /// under `watermark` by the background catch-up the first geo query wakes.
-/// Under `watermark`, `catch_up` is what the watermark wakes its background
-/// catch-up through.
+/// Under `watermark`, a geo query's bounded step reads through `queries`, the
+/// background catch-up and every rebuild through `background`, and `catch_up`
+/// is what the watermark wakes its background catch-up through.
 ///
 /// # Errors
 ///
@@ -36,7 +37,8 @@ use std::sync::Arc;
 /// not a well-formed attribute name.
 pub(super) fn compose_spatial(
     consistency: SpatialConsistency,
-    source: &Arc<dyn EntitySpatialSnapshotSource>,
+    queries: &Arc<dyn EntitySpatialSnapshotSource>,
+    background: &Arc<dyn EntitySpatialSnapshotSource>,
     tenant: &TenantRef,
     catch_up: Arc<dyn SpatialCatchUpSignal>,
 ) -> Result<SpatialAcceleration, TenantAssemblyError> {
@@ -45,7 +47,10 @@ pub(super) fn compose_spatial(
         SpatialConsistency::CommitSynchronous => SpatialAcceleration::CommitSynchronous(Arc::new(SpatialEntityIndex::new())),
         SpatialConsistency::Watermark => SpatialAcceleration::Watermark(Arc::new(SpatialWatermark::new(
             Arc::new(SpatialEntityIndex::new()),
-            Arc::clone(source),
+            WatermarkSources {
+                queries: Arc::clone(queries),
+                background: Arc::clone(background),
+            },
             location_placement(tenant)?,
             Arc::new(TokioBlockingExecutor) as Arc<dyn BlockingExecutor>,
             catch_up,
@@ -162,7 +167,7 @@ mod tests {
     fn composed(consistency: SpatialConsistency) -> SpatialAcceleration {
         let source: Arc<dyn EntitySpatialSnapshotSource> = Arc::new(Unread);
         let (wake, _receiver) = wake_channel();
-        compose_spatial(consistency, &source, &TenantRef::UnnamedDefault, spatial_catch_up_signal(wake)).expect("the configuration composes")
+        compose_spatial(consistency, &source, &source, &TenantRef::UnnamedDefault, spatial_catch_up_signal(wake)).expect("the configuration composes")
     }
 
     /// The default composition catches the index up from the store, which

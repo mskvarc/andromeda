@@ -211,9 +211,9 @@ impl ObligationSource for NothingOwed {
     }
 }
 
-/// The tenant's own database, read over its serving pool.
+/// The tenant's own database, read over its background pool.
 pub(crate) struct TenantObligations {
-    /// The tenant's serving pool.
+    /// The tenant's background pool.
     pool: PgPool,
     /// The receiver the distributed subscription side has context sources
     /// notify, `None` when it does not run.

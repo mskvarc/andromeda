@@ -2,13 +2,11 @@
 //! by a supervised scheduled task.
 //!
 //! A flush the store refuses leaves every hit in the counter and is retried
-//! after one flush interval, its failure recorded in the task's health. A
-//! flush takes the tenant's background turn, so it never holds a connection
-//! beside another piece of background work of a tenant nobody uses.
+//! after one flush interval, its failure recorded in the task's health.
 
 use crate::{
     context_hit_flush::ContextHitFlush,
-    tenant_factory::{assembly_invariant::AssemblyInvariant, background_pacer::BackgroundPacer, error::TenantAssemblyError},
+    tenant_factory::{assembly_invariant::AssemblyInvariant, error::TenantAssemblyError},
 };
 use andromeda_context_registry::error::ContextRegistryError;
 use andromeda_retry::schedule::BackoffSchedule;
@@ -26,19 +24,14 @@ use andromeda_task_runtime::{
 use std::sync::Arc;
 
 /// Register the task that moves `flush`'s hits into the store every flush
-/// interval, the first one interval after the tenant loads, each in its turn on
-/// `pacer`'s lane; with no `flush`, the engine counts no hits and nothing is
-/// registered.
+/// interval, the first one interval after the tenant loads; with no `flush`,
+/// the engine counts no hits and nothing is registered.
 ///
 /// # Errors
 ///
 /// Returns [`TenantAssemblyError`] when the interval names no schedule, or the
 /// supervisor refuses the registration.
-pub(super) fn register_context_hit_flush(
-    supervisor: &TaskSupervisor,
-    flush: Option<&Arc<ContextHitFlush>>,
-    pacer: Arc<BackgroundPacer>,
-) -> Result<(), TenantAssemblyError> {
+pub(super) fn register_context_hit_flush(supervisor: &TaskSupervisor, flush: Option<&Arc<ContextHitFlush>>) -> Result<(), TenantAssemblyError> {
     let Some(flush) = flush.map(Arc::clone) else {
         return Ok(());
     };
@@ -53,8 +46,7 @@ pub(super) fn register_context_hit_flush(
     );
     let task = ScheduledTask::new(registration, schedule, move |_execution| {
         let flush = Arc::clone(&flush);
-        let pacer = Arc::clone(&pacer);
-        async move { pacer.run_serial(flush.flush()).await.map_err(classify_flush_failure) }
+        async move { flush.flush().await.map_err(classify_flush_failure) }
     });
     supervisor
         .register_scheduled(task)
@@ -83,10 +75,7 @@ const fn classify_flush_failure(error: ContextRegistryError) -> TaskFailure<Cont
 
 #[cfg(test)]
 mod tests {
-    use crate::{
-        context_hit_flush::ContextHitFlush,
-        tenant_factory::{background_pacer::BackgroundPacer, obligation_source::NothingOwed, tasks::context_hit_flush::register_context_hit_flush},
-    };
+    use crate::{context_hit_flush::ContextHitFlush, tenant_factory::tasks::context_hit_flush::register_context_hit_flush};
     use andromeda_context_registry::{
         error::ContextRegistryError,
         hit_store::{ContextHitStore, ContextHitStoreFuture},
@@ -140,8 +129,7 @@ mod tests {
         });
         let flush = ContextHitFlush::new(Arc::clone(&counter), Arc::clone(&store) as Arc<dyn ContextHitStore>, Duration::from_millis(10));
 
-        let pacer = Arc::new(BackgroundPacer::new(Duration::from_secs(30), Arc::new(NothingOwed)));
-        register_context_hit_flush(&supervisor, Some(&Arc::new(flush)), pacer).expect("the flush registers");
+        register_context_hit_flush(&supervisor, Some(&Arc::new(flush))).expect("the flush registers");
         let name = TaskName::try_from("context-hit-flush").expect("a valid task name");
         let health = timeout(Duration::from_secs(5), async {
             loop {

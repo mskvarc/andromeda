@@ -48,13 +48,11 @@
 //! cache's question whether a woken tenant's work has run is answered from the
 //! same verdict.
 //!
-//! While no request uses the tenant, its background work reaches the database
-//! one transaction at a time on the [`BackgroundLane`]: the read, every pass,
-//! and the work a pass hands off that [`BackgroundPacer::run_serial`] runs. A
-//! tenant loaded for its due work therefore holds one connection, through a
-//! transaction pooler one server, where its tasks starting together would
-//! hold one each. A pass of such a tenant waits for its turn, behind a read in
-//! flight too.
+//! The read and every pass reach the database through the tenant's
+//! background pool of one connection, which no request uses, so a tenant
+//! loaded for its due work holds one connection, through a transaction pooler
+//! one server, however many of its tasks start together: each statement waits
+//! for the one ahead of it.
 //!
 //! Work a producer asks for is never paced: a drain pass started by a
 //! commit's wake, or continuing a pass that found more work, always runs. Nor
@@ -78,7 +76,6 @@
 //! since a write leaves rows beside the chunks that age out with them.
 
 use crate::tenant_factory::{
-    background_lane::{BackgroundLane, LaneTurn},
     obligation_source::{DueObligations, Obligation, ObligationSource},
     pacer_activity::TenantActivity,
     pacer_verdict::{Owed, PassAdmission, ReadObligations, Standing, Verdict},
@@ -125,8 +122,6 @@ pub(crate) struct BackgroundPacer {
     /// Held by the one tick reading obligations; the others needing a read
     /// wait on it and then share that read's verdict.
     read_in_flight: Mutex<()>,
-    /// The turn the background work of the tenant takes while nobody uses it.
-    lane: BackgroundLane,
 }
 
 impl BackgroundPacer {
@@ -140,7 +135,6 @@ impl BackgroundPacer {
             reads_finished: AtomicU64::new(0),
             verdict: Mutex::new(Verdict::Unread),
             read_in_flight: Mutex::new(()),
-            lane: BackgroundLane::new(),
         }
     }
 
@@ -159,24 +153,6 @@ impl BackgroundPacer {
             verdict: Mutex::new(verdict),
             ..self
         }
-    }
-
-    /// The turn background work takes to reach the database now: the lane
-    /// while nobody uses the tenant, none while a request used it within the
-    /// cadence.
-    async fn turn(&self) -> LaneTurn {
-        if self.activity.used_within_cadence(Instant::now()) {
-            return LaneTurn::open();
-        }
-        self.lane.serial().await
-    }
-
-    /// Run `work`, which reaches the tenant's database outside any pass (a
-    /// cache a task loads as it starts, the database part of work a pass handed
-    /// off), in its turn.
-    pub(crate) async fn run_serial<T>(&self, work: impl Future<Output = T>) -> T {
-        let _turn = self.turn().await;
-        work.await
     }
 
     /// An observation for work only a write can create, taken now: work that
@@ -204,7 +180,7 @@ impl BackgroundPacer {
         if !self.activity.written_since(observed) {
             return Ok(());
         }
-        self.run_serial(sample).await
+        sample.await
     }
 
     /// Run one drain pass of work only a write can create: a pass a
@@ -221,9 +197,9 @@ impl BackgroundPacer {
         match cause {
             DrainCause::Wake | DrainCause::Continuation | DrainCause::Due => {
                 self.activity.observe(observed);
-                self.run_serial(pass).await
+                pass.await
             }
-            DrainCause::Fallback if self.activity.written_since(observed) => self.run_serial(pass).await,
+            DrainCause::Fallback if self.activity.written_since(observed) => pass.await,
             DrainCause::Fallback => Ok(DrainPassOutcome::Idle),
         }
     }
@@ -232,7 +208,7 @@ impl BackgroundPacer {
     /// once it has finished, so a verdict read while it ran, which cannot have
     /// seen what it wrote, does not outlive it.
     async fn run_changing<T>(&self, obligation: Obligation, pass: impl Future<Output = T>) -> T {
-        let outcome = self.run_serial(pass).await;
+        let outcome = pass.await;
         self.activity.record_change(obligation.reach());
         outcome
     }
@@ -300,7 +276,7 @@ impl BackgroundPacer {
     async fn read(&self) -> Standing {
         let seen_changes = self.activity.changes();
         let now = Instant::now();
-        let due = self.run_serial(self.obligations.due_obligations()).await;
+        let due = self.obligations.due_obligations().await;
         // Taken once the read is done: an obligation it found due now carries
         // the database's clock at its statement, later than any instant taken
         // before the read.
@@ -622,9 +598,7 @@ mod tests {
     }
 
     /// A pass may itself write an obligation (a delivery that failed and
-    /// scheduled its retry) that a verdict read while it ran never saw. Only
-    /// a pass of a tenant in use runs beside a read: it started without a
-    /// turn, and the read comes once the use is a cadence old.
+    /// scheduled its retry) that a verdict read while it ran never saw.
     #[tokio::test(start_paused = true)]
     async fn a_verdict_read_while_a_pass_ran_does_not_survive_the_pass() {
         let obligations = ScriptedObligations::answering(None);
@@ -813,48 +787,6 @@ mod tests {
             .expect("the due pass");
         pretty_assertions::assert_eq!(pacer.owed_now().await, Owed::NothingDue, "the pass served what was due");
         pretty_assertions::assert_eq!(obligations.reads(), 2);
-    }
-
-    /// The passes of a tenant nobody uses reach its database one at a time,
-    /// so a tenant loaded for its due work holds one connection.
-    #[tokio::test(start_paused = true)]
-    async fn the_passes_of_an_unused_tenant_take_turns_and_those_of_a_used_one_run_together() {
-        let obligations = ScriptedObligations::answering(None);
-        let pacer = pacer_over(&obligations);
-        let in_flight = AtomicUsize::new(0);
-        let most = AtomicUsize::new(0);
-        let pass = || async {
-            most.fetch_max(in_flight.fetch_add(1, Ordering::AcqRel) + 1, Ordering::AcqRel);
-            sleep(Duration::from_millis(10)).await;
-            in_flight.fetch_sub(1, Ordering::AcqRel);
-            Ok::<_, TaskFailure<Infallible>>(DrainPassOutcome::Idle)
-        };
-        join_all((0..4).map(|_| pacer.run_drain_pass(SCRIPTED, DrainCause::Wake, pass()))).await;
-        pretty_assertions::assert_eq!(most.load(Ordering::Acquire), 1, "an unused tenant's passes take turns");
-
-        pacer.record_activity();
-        join_all((0..4).map(|_| pacer.run_drain_pass(SCRIPTED, DrainCause::Wake, pass()))).await;
-        pretty_assertions::assert_eq!(most.load(Ordering::Acquire), 4, "a used tenant's passes run together");
-    }
-
-    /// The obligation read is database work like a pass, so on a tenant nobody
-    /// uses a pass waits for a read in flight.
-    #[tokio::test(start_paused = true)]
-    async fn a_pass_of_an_unused_tenant_waits_for_the_read_in_flight() {
-        let obligations = ScriptedObligations::answering_after(None, Duration::from_secs(2));
-        let pacer = Arc::new(pacer_over(&obligations));
-        let reading = tokio::spawn({
-            let pacer = Arc::clone(&pacer);
-            async move { pacer.admit(SCRIPTED).await }
-        });
-        yield_now().await;
-        let started = Instant::now();
-        pacer
-            .run_drain_pass(SCRIPTED, DrainCause::Due, async { Ok::<_, TaskFailure<Infallible>>(DrainPassOutcome::Idle) })
-            .await
-            .expect("the due pass runs");
-        pretty_assertions::assert_eq!(Instant::now() - started, Duration::from_secs(2));
-        assert!(matches!(reading.await.expect("the reading tick finishes"), PassAdmission::Rest { .. }));
     }
 
     #[tokio::test(start_paused = true)]

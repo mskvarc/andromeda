@@ -20,16 +20,17 @@ pub struct TenantDatabasesConfig {
         description = "The prefix every tenant database name starts with. Maintenance also uses it to recognise databases on the server that look like a tenant's but belong to none. Must match `[A-Za-z_][A-Za-z0-9_]*`, so the database names need no quoting, and be at most 44 bytes long, so a database name keeps room for the tenant's label and digest within PostgreSQL's 63 bytes."
     )]
     pub name_prefix: DbNamePrefix,
-    /// The most connections one tenant's pool opens.
+    /// The most connections one tenant's request pool opens.
     ///
-    /// Reached straight at PostgreSQL, a tenant also opens the planned
-    /// sessions `database.planned_sessions_percent` takes of its read
-    /// connections, beside its pool. With `tenancy.residency.max_resident`,
-    /// which caps how many tenants stay open at once, this bounds the live
-    /// connection count at `max_resident` times both (plus the platform pools),
-    /// so tenant churn cannot exhaust the server's connection limit.
+    /// Each loaded tenant also holds one connection for its background work,
+    /// and, reached straight at PostgreSQL, the planned sessions
+    /// `database.planned_sessions_percent` takes of its read connections,
+    /// beside its pool. With `tenancy.residency.max_resident`, which caps how
+    /// many tenants stay open at once, this bounds the live connection count
+    /// at `max_resident` times all three (plus the platform pools), so tenant
+    /// churn cannot exhaust the server's connection limit.
     #[schemars(
-        description = "The most connections each named tenant's pool opens, in each broker process. Reached without a proxy, a tenant also opens the sessions `database.planned_sessions_percent` takes of its read connections, beside its pool. With `tenancy.residency.max_resident` this bounds the open connections at the residents times both, plus the default tenant's. Behind a proxy, `database.pooler.max_connections_per_tenant` applies instead."
+        description = "The most connections each named tenant's pool for requests opens, in each broker process. Each loaded tenant also holds one connection for its background work and, reached without a proxy, the sessions `database.planned_sessions_percent` takes of its read connections, beside its pool. With `tenancy.residency.max_resident` this bounds the open connections at the residents times all three, plus the default tenant's. Behind a proxy, `database.pooler.max_connections_per_tenant` applies instead."
     )]
     pub max_connections: NonZeroU32,
 }
@@ -48,9 +49,10 @@ impl Default for TenantDatabasesConfig {
 #[schemars(description = "The tenant a request reaches when it names none in `NGSILD-Tenant`, whose data lives in `database.connection`.")]
 #[schemars(deny_unknown_fields)]
 pub struct DefaultTenantConfig {
-    /// The most connections the default tenant's pool opens.
+    /// The most connections the default tenant's request pool opens; it also
+    /// holds one connection for its background work.
     #[schemars(
-        description = "The most connections the default tenant's pool opens, in each broker process. Reached without a proxy, the default tenant also opens the sessions `database.planned_sessions_percent` takes of its read connections, beside its pool. Named tenants size theirs with `tenancy.databases.max_connections`."
+        description = "The most connections the default tenant's pool for requests opens, in each broker process. It also holds one connection for its background work and, reached without a proxy, the sessions `database.planned_sessions_percent` takes of its read connections, beside its pool. Named tenants size theirs with `tenancy.databases.max_connections`."
     )]
     pub max_connections: NonZeroU32,
 }

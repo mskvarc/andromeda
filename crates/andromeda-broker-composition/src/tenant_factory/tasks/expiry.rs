@@ -10,6 +10,7 @@ use crate::{
         background_pacer::BackgroundPacer,
         error::TenantAssemblyError,
         obligation_source::Obligation,
+        services::ConstructedServices,
         storage::TenantStorage,
         tasks::{
             expiry_sweep::register_expiry_sweep,
@@ -17,7 +18,6 @@ use crate::{
             snapshot::register_snapshot_expiry,
         },
     },
-    tenant_state::AndromedaState,
 };
 use andromeda_context_registry::cached_context_invalidation::CachedContextInvalidation;
 use andromeda_context_space::context_target::ContextTarget;
@@ -55,6 +55,12 @@ use std::{convert::Infallible, sync::Arc, time::Duration};
 /// paced by `pacer` so a tenant nobody is using sweeps only when something is
 /// due.
 ///
+/// Each reads and deletes through the background stores, but for the
+/// entities: an entity is deleted through the entity service every request
+/// writes through, whose per-entity locks keep a sweep's delete and a
+/// request's write to one entity apart, so only the candidates are read in the
+/// background.
+///
 /// # Errors
 ///
 /// Returns [`TenantAssemblyError`] when the configured sweep interval is
@@ -63,18 +69,19 @@ pub(super) fn register_expiry_workers(
     supervisor: &TaskSupervisor,
     config: &TenantFactoryConfig,
     storage: &TenantStorage,
-    state: &AndromedaState,
+    services: &ConstructedServices,
     registration_changes: &QueuedRegistrationChangeSink,
     pacer: &Arc<BackgroundPacer>,
 ) -> Result<(), TenantAssemblyError> {
     let interval = config.expiry.sweep_interval.duration();
     let shared_pacer = || Arc::clone(pacer);
+    let state = &services.state;
     register_subscription_expiry(
         supervisor,
         shared_pacer(),
         "subscription-expiry",
         state.live_target.clone(),
-        Arc::clone(&state.subscriptions),
+        Arc::clone(&services.expiring_subscriptions.entity),
         interval,
     )?;
     register_subscription_expiry(
@@ -82,13 +89,13 @@ pub(super) fn register_expiry_workers(
         shared_pacer(),
         "csource-subscription-expiry",
         state.live_target.clone(),
-        Arc::clone(&state.csr_subscriptions),
+        Arc::clone(&services.expiring_subscriptions.csource),
         interval,
     )?;
     register_registration_expiry(
         supervisor,
         shared_pacer(),
-        Arc::clone(&storage.registration_store),
+        Arc::clone(&storage.background.registrations) as Arc<dyn RegistrationStore>,
         storage.registration_census.clone(),
         Arc::new(registration_changes.clone()),
         state
@@ -102,14 +109,22 @@ pub(super) fn register_expiry_workers(
         shared_pacer(),
         state.live_target.clone(),
         Arc::clone(&state.entities),
-        Arc::clone(&storage.entity_ports.expiry),
+        Arc::clone(&storage.background.entity_ports.expiry),
         interval,
         EntityExpiryBatchSize::from(config.expiry.batch_size),
     )?;
-    register_snapshot_expiry(supervisor, shared_pacer(), Arc::clone(&storage.snapshot_store), interval)?;
-    register_entity_map_expiry(supervisor, shared_pacer(), Arc::clone(&storage.entity_map_store), interval)?;
-    register_posted_query_expiry(supervisor, shared_pacer(), Arc::clone(&storage.posted_query_store), interval)?;
-    register_cached_context_invalidation(supervisor, shared_pacer(), Arc::clone(&storage.cached_context_invalidation))
+    register_snapshot_expiry(supervisor, shared_pacer(), Arc::clone(&storage.background.snapshot_store), interval)?;
+    register_entity_map_expiry(supervisor, shared_pacer(), Arc::clone(&storage.background.entity_map_store), interval)?;
+    register_posted_query_expiry(supervisor, shared_pacer(), Arc::clone(&storage.background.posted_query_store), interval)?;
+    // Clause 5.13.1: "Implementations shall periodically invalidate the "Cached"
+    // @contexts." The obligation is the broker's and not the resolver's, so the
+    // pass runs unconditionally as a supervised scheduled task, whether or not
+    // a hit counter was attached.
+    register_cached_context_invalidation(
+        supervisor,
+        shared_pacer(),
+        Arc::clone(&storage.background.contexts) as Arc<dyn CachedContextInvalidation>,
+    )
 }
 
 /// Register the clause 5.13.1 pass that reclaims lapsed cached `@contexts`.

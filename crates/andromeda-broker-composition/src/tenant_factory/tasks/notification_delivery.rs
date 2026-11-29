@@ -14,8 +14,8 @@ use crate::tenant_factory::{
     background_pacer::BackgroundPacer,
     error::TenantAssemblyError,
     obligation_source::Obligation,
-    storage::TenantStorage,
     tasks::{notification_schedule::classify_notification_failure, retention::retention_duration},
+    tenant_stores::TenantStores,
 };
 use andromeda_configuration::schema::notifications::delivery::DeliveryConfig;
 use andromeda_notification::{
@@ -57,13 +57,13 @@ pub(super) struct DeliveryDrainDrive {
     pub(super) pacer: Arc<BackgroundPacer>,
 }
 
-/// The queue the tenant's database holds, reading the names its queued
-/// states hold through the tenant's dictionaries.
-pub(super) fn delivery_queue(storage: &TenantStorage) -> Arc<dyn DeliveryStore> {
+/// The queue the tenant's database holds, over `stores`, reading the names its
+/// queued states hold through the tenant's dictionaries.
+pub(super) fn delivery_queue(stores: &TenantStores) -> Arc<dyn DeliveryStore> {
     Arc::new(NotificationDeliveryQueue::new(
-        &storage.pool,
-        Arc::clone(&storage.attribute_names),
-        Arc::clone(&storage.entity_type_names),
+        &stores.pool,
+        Arc::clone(&stores.attribute_names),
+        Arc::clone(&stores.entity_type_names),
     ))
 }
 

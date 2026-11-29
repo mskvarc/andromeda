@@ -43,8 +43,8 @@ use andromeda_task_runtime::{
 use chrono::{DateTime, Utc};
 use std::{sync::Arc, time::Duration};
 
-/// Compose the tenant's durable side-effect drain and register the workers
-/// that service it.
+/// Compose the tenant's durable side-effect drain over the background stores,
+/// committing through `writes`, and register the workers that service it.
 ///
 /// The drain always runs: `Prefer: respond-async` enqueues a durable job
 /// whenever the request opts in, with or without a configured batch-size
@@ -79,9 +79,9 @@ pub(super) fn register_entity_side_effects(
     };
     let drain = Arc::new(EntitySideEffectDrain::new(
         Arc::new(PendingSideEffectsRepository::new(
-            &storage.pool,
-            Arc::clone(&storage.attribute_names),
-            Arc::clone(&storage.entity_type_names),
+            &storage.background.pool,
+            Arc::clone(&storage.background.attribute_names),
+            Arc::clone(&storage.background.entity_type_names),
         )),
         Arc::clone(writes),
         notifications,

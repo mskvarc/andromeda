@@ -6,7 +6,7 @@
 //! count it was read under and stands only while it holds; work only a write
 //! can create remembers the write count it last ran under and runs again only
 //! once it moved; a tenant a request used within the cadence holds connections
-//! already, so its ticks neither read nor take turns.
+//! already, so its ticks run without reading.
 
 use crate::tenant_factory::obligation_source::PassReach;
 use std::{
@@ -18,7 +18,7 @@ use tokio::time::Instant;
 /// The counts of one tenant's activity the pacer decides by.
 #[derive(Debug)]
 pub(super) struct TenantActivity {
-    /// How recent a use lets a tick run without reading or taking turns.
+    /// How recent a use lets a tick run without reading.
     cadence: Duration,
     /// The instant [`TenantActivity::last_used`] is measured from.
     origin: Instant,

@@ -7,31 +7,11 @@
 use crate::{
     configuration::section_admission::database_defaults,
     tenant_factory::{
-        background_pacer::BackgroundPacer,
-        commit_consequence::RuntimeCommitConsequencePublisher,
         database_open::TenantDatabaseAccess,
-        error::TenantAssemblyError,
-        obligation_source::{ObligationSource, TenantObligations},
-        open_record::{TenantOpenRecord, TenantOpening},
-        periodic_due::PeriodicDue,
+        open_record::TenantOpenRecord,
         runtime::BrokerTenantRuntime,
-        services::{TenantServiceCollaborators, construct_services},
-        spatial::indexed_commits,
-        storage::initialize_storage,
         subscription_services::advertised_receiver,
-        tasks::{
-            PeriodicPacing,
-            TenantSignals,
-            TenantTaskChannels,
-            history_schedule,
-            snapshot_delivery_signal,
-            snapshot_preparation_start::register_snapshot_preparation_slots,
-            spatial_maintenance::spatial_catch_up_signal,
-            supervise_tasks,
-        },
-        temporal_history::compose_temporal_history,
-        tenant_pools::TenantPools,
-        transport::construct_dispatcher,
+        tenant_build::build_tenant_state,
     },
     tenant_state::AndromedaState,
 };
@@ -53,14 +33,12 @@ use andromeda_configuration::{
         tenancy::TenancyConfig,
     },
 };
-use andromeda_context_commit::{commit_consequence_publisher::CommitConsequencePublisher, committer::ContextCommitter};
 use andromeda_delivery::mqtt::pool::MqttTransportPool;
 use andromeda_ngsi_ld_lexicon::{context_source_alias::ContextSourceAlias, tenant_database_name::TenantDatabaseName};
-use andromeda_postgresql_atomic_write::committer::PostgresAtomicCommitter;
 use andromeda_postgresql_context_store::database_defaults::DatabaseDefaults;
 use andromeda_postgresql_pool::database_url::DatabaseUrl;
 use andromeda_subscription_forwarding::{mapping::ForwardedSubscriptionRouter, receiver::ReceiverEndpoint};
-use andromeda_task_runtime::{supervisor::TaskSupervisor, wake_trigger::wake_channel};
+use andromeda_task_runtime::supervisor::TaskSupervisor;
 use andromeda_tenancy::{error::TenancyError, state_factory::TenantStateFactory, tenant_ref::TenantRef};
 use async_trait::async_trait;
 use std::{
@@ -72,8 +50,9 @@ use tracing::debug;
 use url::Url;
 
 mod assembly_invariant;
-mod background_lane;
 mod background_pacer;
+/// The one-connection pool of a tenant runtime's build and background work.
+pub(crate) mod background_pool;
 mod commit_consequence;
 mod database_open;
 mod due_work_check;
@@ -98,8 +77,10 @@ pub(crate) mod subscription_services;
 mod tasks;
 mod temporal_history;
 mod temporal_intent_task;
+mod tenant_build;
 /// The connection pools one tenant's runtime holds open and closes last.
 pub(crate) mod tenant_pools;
+mod tenant_stores;
 mod transport;
 pub(crate) mod wake_reading;
 
@@ -107,8 +88,9 @@ pub(crate) mod wake_reading;
 pub(crate) struct BrokerTenantFactory {
     /// Owner-provided configuration required to construct one tenant.
     config: Arc<TenantFactoryConfig>,
-    /// The request-path base URL each tenant's serving pool is derived from.
-    /// Reaches PostgreSQL through the pooler when one is configured.
+    /// The request-path base URL each tenant's serving and background pools
+    /// are derived from. Reaches PostgreSQL through the pooler when one is
+    /// configured.
     request_url: DatabaseUrl,
     /// The straight-to-PostgreSQL base URL each tenant's migration is derived
     /// from. Never a pooler: the migrator holds a session advisory lock.
@@ -231,7 +213,7 @@ impl TenantStateFactory for BrokerTenantFactory {
     async fn build(&self, tenant: &TenantRef, database: &TenantDatabaseName) -> Result<(Arc<AndromedaState>, BrokerTenantRuntime), TenancyError> {
         let serving_url = self.request_url.with_database_name(database);
         let migration_url = self.direct_url.with_database_name(database);
-        let reading = self.open_record.take_reading(database, self.config.expiry.sweep_interval.duration());
+        let reading = self.open_record.take_reading(database, self.config.expiry.sweep_interval.duration()).await;
         let access = TenantDatabaseAccess {
             name: database,
             serving_url: &serving_url,
@@ -270,136 +252,4 @@ fn tenant_jitter_seed(tenant: &TenantRef) -> u64 {
             hasher.finish()
         }
     }
-}
-
-/// Build every service, repository and worker one tenant needs.
-///
-/// Private to the factory: it is the factory's whole implementation, and the
-/// route table has no business calling it.
-async fn build_tenant_state(
-    config: &TenantFactoryConfig,
-    access: &TenantDatabaseAccess<'_>,
-    tenant: &TenantRef,
-    task_supervisor: TaskSupervisor,
-    subscription_router: &Arc<dyn ForwardedSubscriptionRouter>,
-) -> Result<(AndromedaState, BrokerTenantRuntime), TenantAssemblyError> {
-    let signals = TenantSignals::new(config.notifications.evaluation.max_queued_changes);
-    // The spatial catch-up drain's wake channel is created before the index it
-    // serves, which holds its handle from the seed on.
-    let (spatial_catch_up_wake, spatial_catch_up_receiver) = wake_channel();
-    let storage = initialize_storage(config, access, tenant, spatial_catch_up_signal(spatial_catch_up_wake)).await?;
-    let opening = storage.opening;
-    // One pacer for every background pass the tenant runs, created before the
-    // first of them is registered, so one obligation read decides for all of
-    // them while the tenant is quiet.
-    let obligations: Arc<dyn ObligationSource> = Arc::new(TenantObligations::new(
-        &storage.pool,
-        config.receiver.clone(),
-        history_schedule(&config.temporal.storage)?,
-        opening.columnstore(),
-    ));
-    let pacer = BackgroundPacer::new(config.expiry.sweep_interval.duration(), obligations);
-    // The wake probe's reading is the pacer's first verdict, so a tenant woken
-    // for its due work reads its obligations once.
-    let pacer = Arc::new(match access.reading {
-        Some(reading) => pacer.seeded(reading.obligations, reading.read_at, reading.read_at_wall),
-        None => pacer,
-    });
-    let periodic_due = Arc::new(PeriodicDue::default());
-    let temporal = compose_temporal_history(
-        &storage.pool,
-        &storage.temporal_repo,
-        &config.temporal.history,
-        config.request_limits.timeout.duration(),
-        &task_supervisor,
-        &pacer,
-    )?;
-    // Every write path reaches the `current_attributes` rows through this
-    // complete atomic commit implementation, which writes them in the
-    // transaction that mutates the entity.
-    // The consequence drains' wake channels are created here, before the drains
-    // are registered, so the committer can hold their wake handles while the
-    // drains are still being assembled; a commit that races assembly and wakes
-    // through a retained handle is not lost, and the drain reads it on its first
-    // pass. The receivers are handed to registration below. The
-    // notification-delivery drain runs under either delivery mode, for the
-    // deliveries the tenant database already queues; only a durable commit
-    // queues new ones, so only a durable committer holds its wake handle.
-    let (side_effect_wake, side_effect_receiver) = wake_channel();
-    let (notification_wake, notification_receiver) = wake_channel();
-    let committed_notification_wake = config.notifications.delivery.is_durable().then_some(notification_wake);
-    // The Snapshot status-delivery drain's wake channel follows the same
-    // pattern: created before the service and drain exist so the create-time and
-    // update paths can hold a wake handle while the drain is still assembling. A
-    // wake raised before the drain's first read is retained by the one-slot
-    // channel, so a Snapshot created the instant a tenant loads is not left to
-    // the drain's idle fallback.
-    let (snapshot_status_wake, snapshot_status_receiver) = wake_channel();
-    let snapshot_delivery_signal = snapshot_delivery_signal(snapshot_status_wake.clone());
-    let snapshot_preparation_slots = register_snapshot_preparation_slots(&task_supervisor, config.snapshot.preparation.max_concurrent)?;
-    let consequence_publisher: Arc<dyn CommitConsequencePublisher> =
-        Arc::new(RuntimeCommitConsequencePublisher::new(committed_notification_wake, side_effect_wake));
-    let writes: Arc<dyn ContextCommitter> = Arc::new(PostgresAtomicCommitter::new(
-        &storage.pool,
-        temporal.history_mode,
-        config.temporal.history.core_writes,
-        Arc::clone(&storage.attribute_names),
-        Arc::clone(&storage.entity_type_names),
-        consequence_publisher,
-    ));
-    let writes = indexed_commits(writes, &storage.spatial, tenant)?;
-    let dispatcher = construct_dispatcher(&config.notifications.delivery, config.link_field)?;
-    let services = construct_services(
-        config,
-        &storage,
-        &signals,
-        &dispatcher,
-        &temporal.ports,
-        TenantServiceCollaborators {
-            writes: &writes,
-            subscription_router,
-            snapshot_delivery_signal,
-            snapshot_preparation_slots,
-        },
-    )?;
-    // Before the tenant serves a request, so every companion and copy placed
-    // before a change of receiver owes the new one and none placed after it does.
-    if let Some(forwarding) = &services.state.subscription_forwarding {
-        forwarding.adopt_receiver().await?;
-    }
-    let channels = TenantTaskChannels {
-        signals,
-        notification_wake: notification_receiver,
-        side_effect_wake: side_effect_receiver,
-        snapshot_status_wake,
-        snapshot_status_receiver,
-        spatial_catch_up_wake: spatial_catch_up_receiver,
-        pacer: Arc::clone(&pacer),
-        periodic: PeriodicPacing {
-            ceiling: config.notifications.periodic.max_poll_interval.duration(),
-            pacer: Arc::clone(&pacer),
-            due: Arc::clone(&periodic_due),
-        },
-    };
-    // Before the tasks start, so the record's read never runs beside the
-    // tenant's first background passes.
-    match opening {
-        TenantOpening::Verified(_) => {}
-        TenantOpening::Checked(columnstore) => access.open_record.record_checked_open(access.name, &storage.pool, columnstore).await,
-    }
-    let supervision = supervise_tasks(config, &storage, &services, &writes, &dispatcher, task_supervisor, channels)?;
-    Ok((
-        services.state,
-        BrokerTenantRuntime::new(
-            storage.hit_flush,
-            supervision,
-            dispatcher,
-            TenantPools {
-                serving: storage.pool,
-                planned_sessions: storage.planned_sessions,
-            },
-            pacer,
-            periodic_due,
-        ),
-    ))
 }

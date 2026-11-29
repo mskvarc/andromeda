@@ -1,6 +1,6 @@
 //! Which spatial index, if any, a geo query may be narrowed through.
 
-use crate::spatial_watermark::SpatialWatermark;
+use crate::{port::spatial_snapshot::EntitySpatialSnapshotSource, spatial_watermark::SpatialWatermark};
 use andromeda_spatial_index::entity::index::SpatialEntityIndex;
 use std::sync::Arc;
 use tracing::warn;
@@ -21,6 +21,21 @@ pub enum SpatialAcceleration {
 }
 
 impl SpatialAcceleration {
+    /// This acceleration, a geo query's bounded catch-up step reading the
+    /// store through `queries`.
+    ///
+    /// The index is the same one; only that step of a `watermark` index reads
+    /// through `queries`, so a query service over another pool steps over its
+    /// own connections.
+    #[must_use]
+    pub fn through(&self, queries: Arc<dyn EntitySpatialSnapshotSource>) -> SpatialAcceleration {
+        match self {
+            SpatialAcceleration::StoreVerified => SpatialAcceleration::StoreVerified,
+            SpatialAcceleration::CommitSynchronous(index) => SpatialAcceleration::CommitSynchronous(Arc::clone(index)),
+            SpatialAcceleration::Watermark(watermark) => SpatialAcceleration::Watermark(Arc::new(watermark.through(queries))),
+        }
+    }
+
     /// Run `read` over the index a geo query arriving now may be narrowed
     /// through, or return `None` when the store must evaluate it in full.
     ///

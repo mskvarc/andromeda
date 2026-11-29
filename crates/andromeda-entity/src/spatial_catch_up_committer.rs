@@ -101,7 +101,7 @@ mod tests {
         port::{blocking_executor::BlockingExecutor, spatial_catch_up_signal::SpatialCatchUpSignal, spatial_snapshot::EntitySpatialSnapshotSource},
         recording_ports::{InlineBlockingExecutor, RecordingSignal, Script, ScriptedCommitter},
         spatial_catch_up_committer::SpatialCatchUpCommitter,
-        spatial_watermark::SpatialWatermark,
+        spatial_watermark::{SpatialWatermark, WatermarkSources},
         spatial_write_visibility::{
             geo_query::{placement, uri},
             replicated_store::ReplicatedStore,
@@ -127,9 +127,13 @@ mod tests {
     /// wakes `signal` records.
     fn counting(script: Script) -> (SpatialCatchUpCommitter, Arc<RecordingSignal>) {
         let signal = Arc::new(RecordingSignal::default());
+        let store = Arc::new(ReplicatedStore::default()) as Arc<dyn EntitySpatialSnapshotSource>;
         let watermark = Arc::new(SpatialWatermark::new(
             Arc::new(SpatialEntityIndex::new()),
-            Arc::new(ReplicatedStore::default()) as Arc<dyn EntitySpatialSnapshotSource>,
+            WatermarkSources {
+                queries: Arc::clone(&store),
+                background: store,
+            },
             placement(),
             Arc::new(InlineBlockingExecutor) as Arc<dyn BlockingExecutor>,
             Arc::clone(&signal) as Arc<dyn SpatialCatchUpSignal>,

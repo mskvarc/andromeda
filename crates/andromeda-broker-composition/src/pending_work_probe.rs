@@ -12,9 +12,16 @@
 //! answers fold into the tenant's earliest work due. A probe whose standing
 //! was vouched for reads each obligation as the tenant's pacer does, and keeps
 //! that reading for the build of the tenant that follows a wake.
+//!
+//! The probe's pool is a background pool, tuned as the runtime's. A probe of
+//! an established tenant that found work due as its read finished keeps the
+//! pool open in its reading, since the wake builds the runtime next and the
+//! build adopts it as the runtime's background pool; every other probe closes
+//! it.
 
 use crate::tenant_factory::{
-    obligation_source::{ObligationReadError, read_due_obligations},
+    background_pool::open_background_pool,
+    obligation_source::{DueObligations, ObligationReadError, read_due_obligations},
     open_record::TenantOpenRecord,
     subscription_services::advertised_receiver,
     wake_reading::WakeReading,
@@ -25,7 +32,7 @@ use andromeda_postgresql_context_store::{
     database_standing::read_database_standing,
     pending_work::{obligation_pending_work, obligations_readable, pending_work_error},
 };
-use andromeda_postgresql_pool::{pending_work_failure::pending_work_failure, pool_options::configure_pool_options, tenant_probe_urls::TenantProbeUrls};
+use andromeda_postgresql_pool::{pending_work_failure::pending_work_failure, tenant_probe_urls::TenantProbeUrls};
 use andromeda_postgresql_temporal_store::{
     columnstore_capability::ColumnstoreSupport,
     history_due::HistorySchedule,
@@ -41,7 +48,10 @@ use andromeda_tenancy::{
 };
 use async_trait::async_trait;
 use sqlx::PgPool;
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::Arc,
+    time::{Duration, SystemTime},
+};
 use thiserror::Error;
 
 /// `temporal.storage` names no usable sweep horizon, which configuration
@@ -54,6 +64,15 @@ pub(crate) enum PendingWorkProbeError {
     /// The retention horizon reaches past the representable instants.
     #[error("invalid configuration: {0}")]
     TemporalRetention(#[from] TemporalRetentionHorizonInvalid),
+}
+
+/// What becomes of a probe's pool once its read is done.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ProbePool {
+    /// The reading kept it open for the build that follows the wake.
+    HandedOff,
+    /// Nothing takes it over, so the probe closes it.
+    Released,
 }
 
 /// Reads a dormant tenant's own database for the earliest instant it has work
@@ -79,32 +98,55 @@ struct DormantTenantProbe {
 impl PendingWorkProbe for DormantTenantProbe {
     async fn earliest_pending_work(&self, database: &TenantDatabaseName, existence: TenantExistence) -> Result<PendingWork, PendingWorkError> {
         let url = self.urls.tenant_url(database, existence);
-        let pool = configure_pool_options(1, self.acquire_timeout)
-            .connect(url.as_str())
+        let pool = open_background_pool(&url, self.acquire_timeout)
             .await
             .map_err(|error| pending_work_failure(&error, database))?;
-        let earliest = self.earliest_over(&pool, database).await;
-        pool.close().await;
+        let (earliest, ending) = self.earliest_over(&pool, database, existence).await;
+        match ending {
+            ProbePool::HandedOff => {}
+            ProbePool::Released => pool.close().await,
+        }
         earliest
     }
 }
 
 impl DormantTenantProbe {
-    /// Vouch for the schema, then read what the tenant owes, over `pool`.
+    /// Vouch for the schema, then read what the tenant owes, over `pool`,
+    /// which reaches a tenant of `existence`, and say whether the reading kept
+    /// the pool.
     ///
     /// A standing the last complete open left vouches for the schema and names
     /// the edition: each obligation is then read as the tenant's pacer reads
     /// it, and the reading kept for the build that follows. Any other
     /// standing, or one that cannot be read, leaves the contract to be checked
     /// and the edition to be probed with the history, and keeps nothing.
-    async fn earliest_over(&self, pool: &PgPool, database: &TenantDatabaseName) -> Result<PendingWork, PendingWorkError> {
-        if let Some(columnstore) = self.vouched_columnstore(pool, database).await {
-            let obligations = read_due_obligations(pool, self.forwarding.as_ref(), self.history, columnstore)
-                .await
-                .map_err(|error| obligation_failure(error, database))?;
-            self.open_record.keep_reading(database, WakeReading::finished_now(columnstore, obligations));
-            return Ok(obligations.earliest().map_or(PendingWork::None, PendingWork::DueAt));
-        }
+    async fn earliest_over(
+        &self,
+        pool: &PgPool,
+        database: &TenantDatabaseName,
+        existence: TenantExistence,
+    ) -> (Result<PendingWork, PendingWorkError>, ProbePool) {
+        let Some(columnstore) = self.vouched_columnstore(pool, database).await else {
+            return (self.earliest_unvouched(pool, database).await, ProbePool::Released);
+        };
+        let obligations = match read_due_obligations(pool, self.forwarding.as_ref(), self.history, columnstore).await {
+            Ok(obligations) => obligations,
+            Err(error) => return (Err(obligation_failure(error, database)), ProbePool::Released),
+        };
+        let ending = handed_off(&obligations, existence, SystemTime::now());
+        let kept = match ending {
+            ProbePool::HandedOff => Some(pool.clone()),
+            ProbePool::Released => None,
+        };
+        self.open_record
+            .keep_reading(database, WakeReading::finished_now(columnstore, obligations, kept))
+            .await;
+        (Ok(obligations.earliest().map_or(PendingWork::None, PendingWork::DueAt)), ending)
+    }
+
+    /// Check the schema contract, then fold the context store's and the
+    /// history's answers, over `pool`.
+    async fn earliest_unvouched(&self, pool: &PgPool, database: &TenantDatabaseName) -> Result<PendingWork, PendingWorkError> {
         obligations_readable(pool, database).await?;
         PendingWorkFold::default()
             .with(obligation_pending_work(pool, database, self.forwarding.as_ref()).await)?
@@ -118,6 +160,20 @@ impl DormantTenantProbe {
     async fn vouched_columnstore(&self, pool: &PgPool, database: &TenantDatabaseName) -> Option<ColumnstoreSupport> {
         let standing = read_database_standing(pool).await.ok()?;
         self.open_record.verified(database, &standing)
+    }
+}
+
+/// Whether a probe that read `obligations` at `now` hands its pool to the
+/// build that follows.
+///
+/// A wake builds the runtime only for work due by the time it reads the
+/// probe's answer, so the pool is kept only when something was due at `now`.
+/// Only an established tenant's probe connects over the serving URL the
+/// runtime's background pool uses; a provisional tenant's connects directly.
+fn handed_off(obligations: &DueObligations, existence: TenantExistence, now: SystemTime) -> ProbePool {
+    match (existence, obligations.earliest()) {
+        (TenantExistence::Established, Some(due)) if due <= now => ProbePool::HandedOff,
+        (TenantExistence::Established | TenantExistence::Provisional, Some(_) | None) => ProbePool::Released,
     }
 }
 
@@ -150,4 +206,41 @@ pub(crate) fn pending_work_probe(
         history: HistorySchedule::try_from(&TemporalStoragePolicy::try_from(&config.temporal.storage)?)?,
         open_record,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{
+        pending_work_probe::{ProbePool, handed_off},
+        tenant_factory::obligation_source::{DueObligations, Obligation},
+    };
+    use andromeda_tenancy::tenant_existence::TenantExistence;
+    use std::time::{Duration, SystemTime};
+
+    fn now() -> SystemTime {
+        SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000)
+    }
+
+    #[test]
+    fn an_established_tenant_with_work_due_hands_its_pool_to_the_build() {
+        let due = DueObligations::only(Obligation::PeriodicNotification, now() - Duration::from_secs(1));
+        pretty_assertions::assert_eq!(handed_off(&due, TenantExistence::Established, now()), ProbePool::HandedOff);
+        let due_at_once = DueObligations::only(Obligation::PeriodicNotification, now());
+        pretty_assertions::assert_eq!(handed_off(&due_at_once, TenantExistence::Established, now()), ProbePool::HandedOff);
+    }
+
+    #[test]
+    fn a_probe_no_build_follows_releases_its_pool() {
+        let later = DueObligations::only(Obligation::PeriodicNotification, now() + Duration::from_secs(1));
+        pretty_assertions::assert_eq!(handed_off(&later, TenantExistence::Established, now()), ProbePool::Released);
+        pretty_assertions::assert_eq!(handed_off(&DueObligations::default(), TenantExistence::Established, now()), ProbePool::Released);
+    }
+
+    /// A provisional tenant's probe connects directly, never over the serving
+    /// URL the runtime's background pool uses.
+    #[test]
+    fn a_provisional_tenant_releases_its_pool_even_with_work_due() {
+        let due = DueObligations::only(Obligation::SideEffect, now() - Duration::from_secs(1));
+        pretty_assertions::assert_eq!(handed_off(&due, TenantExistence::Provisional, now()), ProbePool::Released);
+    }
 }

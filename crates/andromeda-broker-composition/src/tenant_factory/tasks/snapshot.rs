@@ -64,7 +64,8 @@ pub(super) struct PreparationRecovery {
 }
 
 /// Register snapshot preparation and the durable delivery of the lifecycle
-/// notifications it produces.
+/// notifications it produces, the delivery reading its outbox over `pool`,
+/// the background pool.
 ///
 /// # Errors
 ///

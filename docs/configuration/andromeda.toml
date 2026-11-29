@@ -656,10 +656,11 @@ synchronous_commit = "on"
 # `database.connection`.
 # connection = "postgres://andromeda:andromeda@localhost:6432/andromeda"
 
-# The connections each named tenant's pool opens through the proxy, in place of
-# `tenancy.databases.max_connections`. Keep it small: the proxy multiplexes
-# every tenant onto its own backends, so a tenant needs only enough for its
-# concurrent requests, and many loaded tenants do not exhaust the host's ports.
+# The connections each named tenant's pool for requests opens through the proxy,
+# in place of `tenancy.databases.max_connections`; each loaded tenant also holds
+# one for its background work. Keep it small: the proxy multiplexes every tenant
+# onto its own backends, so a tenant needs only enough for its concurrent
+# requests, and many loaded tenants do not exhaust the host's ports.
 #
 # Must be above zero, and at most `tenancy.databases.max_connections`.
 # max_connections_per_tenant = 2
@@ -747,10 +748,11 @@ provisional_tenant_lifetime = "10m"
 # The default tenant's pool.
 [tenancy.default_tenant]
 
-# The most connections the default tenant's pool opens, in each broker process.
-# Reached without a proxy, the default tenant also opens the sessions
-# `database.planned_sessions_percent` takes of its read connections, beside its
-# pool. Named tenants size theirs with `tenancy.databases.max_connections`.
+# The most connections the default tenant's pool for requests opens, in each
+# broker process. It also holds one connection for its background work and,
+# reached without a proxy, the sessions `database.planned_sessions_percent`
+# takes of its read connections, beside its pool. Named tenants size theirs with
+# `tenancy.databases.max_connections`.
 #
 # Must be above zero.
 max_connections = 32
@@ -765,11 +767,12 @@ max_connections = 32
 # tenant's label and digest within PostgreSQL's 63 bytes.
 name_prefix = "andromeda_tenant"
 
-# The most connections each named tenant's pool opens, in each broker process.
-# Reached without a proxy, a tenant also opens the sessions
+# The most connections each named tenant's pool for requests opens, in each
+# broker process. Each loaded tenant also holds one connection for its
+# background work and, reached without a proxy, the sessions
 # `database.planned_sessions_percent` takes of its read connections, beside its
 # pool. With `tenancy.residency.max_resident` this bounds the open connections
-# at the residents times both, plus the default tenant's. Behind a proxy,
+# at the residents times all three, plus the default tenant's. Behind a proxy,
 # `database.pooler.max_connections_per_tenant` applies instead.
 #
 # Must be above zero.

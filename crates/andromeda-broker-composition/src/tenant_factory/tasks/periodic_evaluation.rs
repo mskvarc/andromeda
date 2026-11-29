@@ -12,11 +12,9 @@
 //!
 //! An evaluation runs in three phases. Its two database phases, the
 //! preparation (matching read, slot claim, stored context read, payload) and
-//! the outcome record, each take the tenant's background turn, so a tenant
-//! nobody uses reaches its database one transaction at a time however many
-//! evaluations run. The send between them takes no turn: an endpoint that
-//! answers slowly holds back its own Subscription, never the tenant's other
-//! background work.
+//! the outcome record, reach the tenant's background connection; the send
+//! between them holds none, so an endpoint that answers slowly holds back its
+//! own Subscription, never the tenant's other background work.
 
 use crate::tenant_factory::{
     background_pacer::BackgroundPacer,
@@ -143,9 +141,8 @@ impl PeriodicEvaluation for CsourceIntervalNotificationOperation {
 ///
 /// `rerun` is called once an evaluation this pass found still in flight has
 /// ended, so the Subscription's owed grid point is not left waiting for the
-/// next grid point of the whole sweep. Each evaluation this pass started takes
-/// the turns of `pacer` for its database phases, and reports its end to
-/// `pacer` once it has recorded the grid point it answered.
+/// next grid point of the whole sweep. Each evaluation this pass started
+/// reports its end to `pacer` once it has recorded the grid point it answered.
 ///
 /// # Errors
 ///
@@ -174,15 +171,15 @@ where
     evaluation.next_due(cutoff).await
 }
 
-/// Evaluate `due`, found due at `cutoff`, to its end: prepare and record in
-/// turns of `pacer`, send between them outside any turn, then report the end.
+/// Evaluate `due`, found due at `cutoff`, to its end: prepare, send and
+/// record, then report the end to `pacer`.
 ///
 /// The report comes after the record, so a verdict `pacer` read before the
 /// record, which still holds the grid point due, does not outlive it.
 async fn evaluate<E: PeriodicEvaluation>(evaluation: &E, pacer: &BackgroundPacer, due: E::Due, cutoff: DateTime<Utc>) {
-    if let Some(prepared) = pacer.run_serial(evaluation.prepare(due, cutoff)).await {
+    if let Some(prepared) = evaluation.prepare(due, cutoff).await {
         let delivered = evaluation.send(prepared).await;
-        pacer.run_serial(evaluation.record(delivered)).await;
+        evaluation.record(delivered).await;
     }
     pacer.record_handed_off(Obligation::PeriodicNotification);
 }
@@ -203,13 +200,14 @@ pub(super) fn register_periodic_evaluations(supervisor: &TaskSupervisor) -> Resu
 mod tests {
     use crate::tenant_factory::{
         background_pacer::BackgroundPacer,
-        obligation_source::NothingOwed,
+        obligation_source::{DueObligations, ObligationReadError, ObligationSource},
         pacer_verdict::Owed,
         tasks::periodic_evaluation::{PeriodicEvaluation, periodic_pass, register_periodic_evaluations},
     };
     use andromeda_context_commit::subscription_key::SubscriptionKey;
     use andromeda_notification::error::NotificationError;
     use andromeda_task_runtime::{keyed_slots::KeyedSlots, supervisor::TaskSupervisor};
+    use async_trait::async_trait;
     use chrono::{DateTime, TimeDelta, Utc};
     use std::{
         future::ready,
@@ -223,14 +221,10 @@ mod tests {
     use tokio::{
         runtime::Handle,
         sync::{Notify, mpsc},
-        task::{JoinHandle, yield_now},
+        task::yield_now,
         time::timeout,
     };
     use tokio_util::sync::CancellationToken;
-
-    /// How long a test waits before concluding that work blocked on a held
-    /// turn has not run.
-    const BLOCKED: Duration = Duration::from_millis(200);
 
     /// How many reports of each kind [`TwoDue`] holds unread, more than any
     /// test produces.
@@ -320,46 +314,18 @@ mod tests {
         }
     }
 
-    /// A turn of a pacer's lane, held by a task of its own until released.
-    struct HeldTurn {
-        /// Ends the work holding the turn.
-        release: Arc<Notify>,
-        /// The task holding the turn.
-        holder: JoinHandle<()>,
+    /// A tenant owing nothing, counting how often its obligations are read.
+    #[derive(Default)]
+    struct CountedNothingOwed {
+        /// How many reads were made.
+        reads: AtomicUsize,
     }
 
-    impl HeldTurn {
-        /// Take a turn of the lane of `pacer`, an unused tenant's, returning
-        /// once it is held.
-        async fn take(pacer: &Arc<BackgroundPacer>) -> HeldTurn {
-            let held = Arc::new(Notify::new());
-            let release = Arc::new(Notify::new());
-            let holder = tokio::spawn({
-                let pacer = Arc::clone(pacer);
-                let held = Arc::clone(&held);
-                let release = Arc::clone(&release);
-                async move {
-                    pacer
-                        .run_serial(async {
-                            held.notify_one();
-                            release.notified().await;
-                        })
-                        .await;
-                }
-            });
-            timeout(Duration::from_secs(5), held.notified())
-                .await
-                .expect("the turn is taken within the timeout");
-            HeldTurn { release, holder }
-        }
-
-        /// Let the turn go and wait for its holder to end.
-        async fn release(self) {
-            self.release.notify_one();
-            timeout(Duration::from_secs(5), self.holder)
-                .await
-                .expect("the holder ends within the timeout")
-                .expect("the holder does not panic");
+    #[async_trait]
+    impl ObligationSource for CountedNothingOwed {
+        async fn due_obligations(&self) -> Result<DueObligations, ObligationReadError> {
+            self.reads.fetch_add(1, Ordering::AcqRel);
+            Ok(DueObligations::default())
         }
     }
 
@@ -372,16 +338,15 @@ mod tests {
         Voided,
     }
 
-    /// Whether the last verdict of `pacer` stands: a voided one is read again,
-    /// and that read waits for a turn held meanwhile.
-    async fn verdict_state(pacer: &Arc<BackgroundPacer>) -> VerdictState {
-        let held = HeldTurn::take(pacer).await;
-        let state = match timeout(BLOCKED, pacer.owed_now()).await {
-            Ok(_) => VerdictState::Standing,
-            Err(_) => VerdictState::Voided,
-        };
-        held.release().await;
-        state
+    /// Whether the last verdict of `pacer`, reading through `obligations`,
+    /// stands: a voided one is read again.
+    async fn verdict_state(pacer: &BackgroundPacer, obligations: &CountedNothingOwed) -> VerdictState {
+        let before = obligations.reads.load(Ordering::Acquire);
+        pacer.owed_now().await;
+        match obligations.reads.load(Ordering::Acquire) - before {
+            0 => VerdictState::Standing,
+            _ => VerdictState::Voided,
+        }
     }
 
     fn key(due: Due) -> SubscriptionKey {
@@ -398,7 +363,15 @@ mod tests {
 
     /// A pacer of a tenant nobody uses, owing nothing.
     fn pacer() -> Arc<BackgroundPacer> {
-        Arc::new(BackgroundPacer::new(Duration::from_secs(30), Arc::new(NothingOwed)))
+        counted_pacer().0
+    }
+
+    /// A pacer of a tenant nobody uses, owing nothing, and the obligations it
+    /// counts its reads of.
+    fn counted_pacer() -> (Arc<BackgroundPacer>, Arc<CountedNothingOwed>) {
+        let obligations = Arc::new(CountedNothingOwed::default());
+        let pacer = BackgroundPacer::new(Duration::from_secs(30), Arc::clone(&obligations) as Arc<dyn ObligationSource>);
+        (Arc::new(pacer), obligations)
     }
 
     async fn next_started(log: &mut mpsc::Receiver<Due>) -> Due {
@@ -495,7 +468,7 @@ mod tests {
         let gate = Arc::new(Notify::new());
         let (evaluation, mut log, _recorded) = TwoDue::new([Some(Arc::clone(&gate)), None]);
         let slots = slots();
-        let pacer = pacer();
+        let (pacer, obligations) = counted_pacer();
 
         periodic_pass(&evaluation, &slots, &|| {}, &pacer, Utc::now())
             .await
@@ -503,23 +476,26 @@ mod tests {
         let _ = [next_started(&mut log).await, next_started(&mut log).await];
         until_free(&slots, Due::Second).await;
         pretty_assertions::assert_eq!(pacer.owed_now().await, Owed::NothingDue, "a verdict read after the ungated evaluation ended");
-        pretty_assertions::assert_eq!(verdict_state(&pacer).await, VerdictState::Standing, "the gated evaluation has not ended");
+        pretty_assertions::assert_eq!(
+            verdict_state(&pacer, &obligations).await,
+            VerdictState::Standing,
+            "the gated evaluation has not ended"
+        );
 
         gate.notify_one();
         until_free(&slots, Due::First).await;
 
         pretty_assertions::assert_eq!(
-            verdict_state(&pacer).await,
+            verdict_state(&pacer, &obligations).await,
             VerdictState::Voided,
             "the gated evaluation reports its end once released"
         );
     }
 
-    /// The turn is the tenant's one connection while nobody uses it, so an
-    /// endpoint that never answers must not take it from the other
-    /// evaluations.
+    /// An endpoint that never answers holds back its own Subscription only:
+    /// another evaluation still prepares, sends and records.
     #[tokio::test]
-    async fn a_send_that_never_ends_leaves_the_turn_to_the_prepare_and_record_of_another_evaluation() {
+    async fn a_send_that_never_ends_holds_back_no_other_evaluation() {
         let (evaluation, mut log, mut recorded) = TwoDue::new([Some(Arc::new(Notify::new())), None]);
         let slots = slots();
         let pacer = pacer();
@@ -538,30 +514,6 @@ mod tests {
         pretty_assertions::assert_eq!(next_started(&mut log).await, Due::Second);
         pretty_assertions::assert_eq!(next_recorded(&mut recorded).await, Due::Second);
         assert!(slots.is_in_flight(&key(Due::First)), "the gated evaluation is still sending");
-    }
-
-    #[tokio::test]
-    async fn an_evaluation_prepares_and_records_only_in_its_turn_of_the_lane() {
-        let gate = Arc::new(Notify::new());
-        let (evaluation, mut log, mut recorded) = TwoDue::new([Some(Arc::clone(&gate)), None]);
-        let slots = slots();
-        let pacer = pacer();
-
-        let held = HeldTurn::take(&pacer).await;
-        periodic_pass(&evaluation, &slots, &|| {}, &pacer, Utc::now())
-            .await
-            .expect("the pass reads what is due");
-        assert!(timeout(BLOCKED, log.recv()).await.is_err(), "no evaluation prepares while the turn is held");
-        held.release().await;
-        let _ = [next_started(&mut log).await, next_started(&mut log).await];
-        pretty_assertions::assert_eq!(next_recorded(&mut recorded).await, Due::Second);
-
-        let held = HeldTurn::take(&pacer).await;
-        gate.notify_one();
-        assert!(timeout(BLOCKED, recorded.recv()).await.is_err(), "no evaluation records while the turn is held");
-        held.release().await;
-
-        pretty_assertions::assert_eq!(next_recorded(&mut recorded).await, Due::First);
     }
 
     #[tokio::test]

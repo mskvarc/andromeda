@@ -11,7 +11,7 @@ use crate::{
         error::TenantAssemblyError,
         snapshot_services::compose_snapshot_services,
         storage::TenantStorage,
-        subscription_services::{DistributedSubscriptionEdge, compose_subscription_services},
+        subscription_services::{DistributedSubscriptionEdge, ExpiringSubscriptions, compose_expiring_subscriptions, compose_subscription_services},
         tasks::TenantSignals,
         temporal_history::TemporalPorts,
     },
@@ -28,7 +28,7 @@ use andromeda_entity::{
     change_sink::EntityChangeSink,
     configured_policy::{filter_complexity_limits, geometry_census_limits, payload_budget},
     discovery::EntityDiscoveryService,
-    port::{attribute_history::AttributeDatasetHistory, service_ports::EntityServicePorts},
+    port::{attribute_history::AttributeDatasetHistory, registry_types::RegistryTypeSource, service_ports::EntityServicePorts},
     query::{EntityQueryService, remote_linked::RemoteLinkedEntitySource},
 };
 use andromeda_entity_map::service::EntityMapService;
@@ -42,8 +42,7 @@ use andromeda_ngsi_ld_query::{
     geo::{admission::GeoQueryAdmission, near_distance_band::NearDistanceBand},
 };
 use andromeda_posted_query::{retention::PostedQueryRetention, service::PostedQueryService};
-use andromeda_postgresql_context_store::jsonld_context::repo::JsonLdContextRepository;
-use andromeda_registration::{RegistrationService, entity_probe::RegisteredEntityProbe, removal_hook::RegistrationRemovalHook};
+use andromeda_registration::{RegistrationService, entity_probe::RegisteredEntityProbe, removal_hook::RegistrationRemovalHook, store::RegistrationStore};
 use andromeda_retry::tokio_retry_delay::TokioRetryDelay;
 use andromeda_snapshot::{
     executor::{SnapshotPreparation, capture_sources::SnapshotCaptureSources},
@@ -62,13 +61,16 @@ use andromeda_temporal::{
 use andromeda_tenancy::context_source_alias::ContextSourceAliases;
 use std::sync::Arc;
 
-/// Request-facing state and the scheduled snapshot preparation operation composed with it.
+/// Request-facing state and the scheduled operations composed with it.
 pub(super) struct ConstructedServices {
     /// The services every route of the tenant reaches.
     pub(super) state: AndromedaState,
     /// The preparation the scheduled sweep drives; the Snapshot service starts
     /// the same one at create time.
     pub(super) snapshot_preparation: Arc<SnapshotPreparation>,
+    /// The subscription services the expiry sweeps delete through, over the
+    /// background stores.
+    pub(super) expiring_subscriptions: ExpiringSubscriptions,
 }
 
 /// Broker-level collaborators handed down to every tenant's services: the atomic
@@ -116,10 +118,10 @@ pub(super) fn construct_services(
     // Linked Entity this broker does not hold through the same registrations.
     let forwarding = Arc::new(
         FederationService::new(
-            Arc::clone(&storage.registration_store),
+            Arc::clone(&storage.serving.registrations) as Arc<dyn RegistrationStore>,
             storage.registration_census.clone(),
-            Arc::new(EntityStoreTypeResolver::new(Arc::clone(&storage.entity_ports.entity_types))),
-            storage.engine.clone(),
+            Arc::new(EntityStoreTypeResolver::new(Arc::clone(&storage.serving.entity_ports.entity_types))),
+            storage.serving.engine.clone(),
             LocalSource::new(aliases, storage.tenant.clone()),
             &config.federation,
         )
@@ -127,8 +129,8 @@ pub(super) fn construct_services(
     );
     let temporal = compose_temporal_service(config, storage, temporal_ports, &notifier, writes, &forwarding);
     let entity_query = compose_entity_query_service(config, storage, &forwarding);
-    let context_store = Arc::new(JsonLdContextRepository::new(&storage.pool)) as Arc<dyn ContextRegistryStore>;
-    let contexts = Arc::new(ContextRegistryService::new(context_store, storage.engine.clone()));
+    let context_store = Arc::clone(&storage.serving.contexts) as Arc<dyn ContextRegistryStore>;
+    let contexts = Arc::new(ContextRegistryService::new(context_store, storage.serving.engine.clone()));
     let context_hosting = TenantContextHosting::new(contexts);
     let (snapshot_preparation, snapshots) = compose_snapshot_services(
         config,
@@ -144,27 +146,29 @@ pub(super) fn construct_services(
         snapshot_delivery_signal,
     );
     let edge = DistributedSubscriptionEdge::resolve(config.receiver.as_ref(), subscription_router, &forwarding, &storage.tenant);
+    let subscription_admission = SubscriptionFilterAdmission {
+        geo_q: geo_query_admission(config),
+        q_complexity: filter_complexity_limits(&config.request_limits),
+        language_targeting: EnabledExtensions::from(&config.extensions).language_targeting(),
+    };
     let subscriptions = compose_subscription_services(
         storage,
         signals,
         dispatcher,
         edge,
         &entity_query,
-        SubscriptionFilterAdmission {
-            geo_q: geo_query_admission(config),
-            q_complexity: filter_complexity_limits(&config.request_limits),
-            language_targeting: EnabledExtensions::from(&config.extensions).language_targeting(),
-        },
+        subscription_admission,
         config.request_limits.timeout.duration(),
     );
+    let expiring_subscriptions = compose_expiring_subscriptions(storage, signals, subscription_admission, subscriptions.forwarding.as_ref());
     let state = AndromedaState {
         live_target: storage.live_target.clone(),
         entities,
         entity_query,
         entity_discovery: Arc::new(EntityDiscoveryService::new(
-            Arc::clone(&storage.entity_ports.discovery),
-            Arc::clone(&storage.registry_type_source),
-            storage.engine.clone(),
+            Arc::clone(&storage.serving.entity_ports.discovery),
+            Arc::clone(&storage.serving.registrations) as Arc<dyn RegistryTypeSource>,
+            storage.serving.engine.clone(),
         )),
         temporal,
         subscriptions: subscriptions.entity,
@@ -181,15 +185,19 @@ pub(super) fn construct_services(
         ),
         csr_subscriptions: subscriptions.csource,
         forwarding,
-        entity_maps: Arc::new(EntityMapService::new(Arc::clone(&storage.entity_map_store))),
+        entity_maps: Arc::new(EntityMapService::new(Arc::clone(&storage.serving.entity_map_store))),
         posted_queries: Arc::new(PostedQueryService::new(
-            Arc::clone(&storage.posted_query_store),
+            Arc::clone(&storage.serving.posted_query_store),
             PostedQueryRetention::from(&config.posted_query),
         )),
         subscription_forwarding: subscriptions.forwarding,
         snapshots,
     };
-    Ok(ConstructedServices { state, snapshot_preparation })
+    Ok(ConstructedServices {
+        state,
+        snapshot_preparation,
+        expiring_subscriptions,
+    })
 }
 
 /// Compose the one notifier every policy that changes current state raises its
@@ -226,18 +234,18 @@ fn compose_entity_service(
     notifier: &Arc<ChangeNotifier>,
     writes: &Arc<dyn ContextCommitter>,
 ) -> Arc<EntityService> {
-    let attribute_history = Arc::clone(&storage.temporal_repo) as Arc<dyn AttributeDatasetHistory>;
+    let attribute_history = Arc::clone(&storage.serving.temporal_repo) as Arc<dyn AttributeDatasetHistory>;
     let batch = &config.entity.batch;
     Arc::new(EntityService::new(
         EntityServicePorts {
-            reader: Arc::clone(&storage.entity_ports.reader),
+            reader: Arc::clone(&storage.serving.entity_ports.reader),
             blocking_executor: Arc::new(TokioBlockingExecutor),
             retry_delay: Arc::new(TokioRetryDelay),
             attribute_history,
             writes: Arc::clone(writes),
-            deletion_outline: Arc::clone(&storage.entity_ports.deletion_outline),
+            deletion_outline: Arc::clone(&storage.serving.entity_ports.deletion_outline),
         },
-        storage.engine.clone(),
+        storage.serving.engine.clone(),
         Arc::clone(notifier),
         BatchExecutionConfig {
             chunk_concurrency: batch.max_concurrent_chunks.get(),
@@ -262,14 +270,14 @@ fn compose_temporal_service(
 ) -> Arc<TemporalService> {
     Arc::new(TemporalService::new(
         TemporalServicePorts {
-            entity_reader: Arc::clone(&storage.entity_ports.reader),
+            entity_reader: Arc::clone(&storage.serving.entity_ports.reader),
             reader: Arc::clone(&ports.reader),
             mutation_barrier: Arc::clone(&ports.mutation_barrier),
-            mutator: Arc::clone(&storage.temporal_repo) as Arc<dyn TemporalMutator>,
+            mutator: Arc::clone(&storage.serving.temporal_repo) as Arc<dyn TemporalMutator>,
             writes: Arc::clone(writes),
             retry_delay: Arc::new(TokioRetryDelay),
         },
-        storage.engine.clone(),
+        storage.serving.engine.clone(),
         Arc::clone(notifier),
         TemporalServiceLimits {
             instance_limits: TemporalInstanceLimits::from(&config.temporal.query),
@@ -326,9 +334,9 @@ fn geo_query_admission(config: &TenantFactoryConfig) -> GeoQueryAdmission {
 fn compose_entity_query_service(config: &TenantFactoryConfig, storage: &TenantStorage, forwarding: &Arc<FederationService>) -> Arc<EntityQueryService> {
     Arc::new(
         EntityQueryService::builder()
-            .reader(Arc::clone(&storage.entity_ports.reader))
-            .query_store(Arc::clone(&storage.entity_ports.query))
-            .engine(storage.engine.clone())
+            .reader(Arc::clone(&storage.serving.entity_ports.reader))
+            .query_store(Arc::clone(&storage.serving.entity_ports.query))
+            .engine(storage.serving.engine.clone())
             .spatial(storage.spatial.clone())
             .tenant(storage.tenant.clone())
             // Clause 4.5.23.1: an `objectType`-annotated Linked Entity this broker
@@ -355,15 +363,15 @@ fn compose_registration_service(
     filter_admission: FilterAdmission,
 ) -> Arc<RegistrationService> {
     let probe = Arc::new(EntityStoreRegistrationProbe::new(
-        Arc::clone(&storage.entity_ports.query),
-        storage.engine.clone(),
+        Arc::clone(&storage.serving.entity_ports.query),
+        storage.serving.engine.clone(),
         storage.live_target.clone(),
     )) as Arc<dyn RegisteredEntityProbe>;
     let service = RegistrationService::new(
-        Arc::clone(&storage.registration_store),
+        Arc::clone(&storage.serving.registrations) as Arc<dyn RegistrationStore>,
         storage.registration_census.clone(),
         probe,
-        storage.engine.clone(),
+        storage.serving.engine.clone(),
         Some(Arc::new(signals.registration.clone())),
         geo_admission,
         filter_admission,

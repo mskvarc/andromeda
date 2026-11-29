@@ -29,6 +29,11 @@
 //! reads it again. An entity deleted since stays in the index until the next
 //! rebuild. That only ever widens a candidate set, since the store re-verifies
 //! each candidate and drops it.
+//!
+//! A query's bounded step reads the store the way the query itself is served,
+//! and the background catch-up and every rebuild read it the way the rest of
+//! the background work does ([`WatermarkSources`]); both reach the same store,
+//! so a horizon either read takes holds for the other.
 
 /// Taking a change read into the index on a blocking worker.
 mod application;
@@ -82,6 +87,15 @@ pub enum CatchUpPass {
     MoreMayRemain,
 }
 
+/// Where a watermark reads the store.
+pub struct WatermarkSources {
+    /// What a geo query's bounded step reads the changes through.
+    pub queries: Arc<dyn EntitySpatialSnapshotSource>,
+    /// What the background catch-up, its bounded steps and every rebuild read
+    /// the store through.
+    pub background: Arc<dyn EntitySpatialSnapshotSource>,
+}
+
 /// How a bounded step left the index.
 enum Step {
     /// The index holds every change committed before the step's read.
@@ -94,39 +108,66 @@ enum Step {
 pub struct SpatialWatermark {
     /// The index this watermark keeps exact.
     index: Arc<SpatialEntityIndex>,
-    /// Where the index's entries are read from.
-    source: Arc<dyn EntitySpatialSnapshotSource>,
+    /// Where the index's entries are read from, by a query and by the
+    /// background.
+    sources: WatermarkSources,
     /// Which partitions an entity's location occupies.
     placement: LocationPlacement,
     /// Where the index takes reads in, off the async runtime.
     executor: Arc<dyn BlockingExecutor>,
-    /// When this process's writes wake the background catch-up.
-    trigger: CatchUpTrigger,
-    /// The number of geo queries that have arrived so far.
-    arrivals: AtomicU64,
+    /// When this process's writes wake the background catch-up, shared by
+    /// every handle on the index.
+    trigger: Arc<CatchUpTrigger>,
+    /// The number of geo queries that have arrived so far, through any handle
+    /// on the index.
+    arrivals: Arc<AtomicU64>,
     /// Where the index stands. Held across a bounded step, and by nothing that
     /// can take longer.
     state: Arc<Mutex<WatermarkState>>,
 }
 
 impl SpatialWatermark {
-    /// A watermark over `index`, not yet seeded.
+    /// A watermark over `index`, not yet seeded, reading the store through
+    /// `sources`.
     #[must_use]
     pub fn new(
         index: Arc<SpatialEntityIndex>,
-        source: Arc<dyn EntitySpatialSnapshotSource>,
+        sources: WatermarkSources,
         placement: LocationPlacement,
         executor: Arc<dyn BlockingExecutor>,
         signal: Arc<dyn SpatialCatchUpSignal>,
     ) -> SpatialWatermark {
         SpatialWatermark {
             index,
-            source,
+            sources,
             placement,
             executor,
-            trigger: CatchUpTrigger::new(signal),
-            arrivals: AtomicU64::new(0),
+            trigger: Arc::new(CatchUpTrigger::new(signal)),
+            arrivals: Arc::new(AtomicU64::new(0)),
             state: Arc::new(Mutex::new(WatermarkState::default())),
+        }
+    }
+
+    /// A handle on this watermark whose geo queries read their bounded step
+    /// through `queries`.
+    ///
+    /// Both keep one index exact: they share its entries, where it stands, the
+    /// queries that arrived and the writes that wake the catch-up, and the
+    /// catch-up and every rebuild read the store as this one does. `queries`
+    /// reaches the same store, through other connections.
+    #[must_use]
+    pub fn through(&self, queries: Arc<dyn EntitySpatialSnapshotSource>) -> SpatialWatermark {
+        SpatialWatermark {
+            index: Arc::clone(&self.index),
+            sources: WatermarkSources {
+                queries,
+                background: Arc::clone(&self.sources.background),
+            },
+            placement: self.placement.clone(),
+            executor: Arc::clone(&self.executor),
+            trigger: Arc::clone(&self.trigger),
+            arrivals: Arc::clone(&self.arrivals),
+            state: Arc::clone(&self.state),
         }
     }
 
@@ -158,7 +199,7 @@ impl SpatialWatermark {
                 self.trigger.wake();
                 Ok(None)
             }
-            Standing::Current(horizon) => match self.step(state, horizon).await? {
+            Standing::Current(horizon) => match self.step(state, horizon, self.sources.queries.as_ref()).await? {
                 Step::CaughtUp => Ok(Some(read(&self.index))),
                 Step::Behind => Ok(None),
             },
@@ -198,7 +239,7 @@ impl SpatialWatermark {
             }
             Standing::Current(horizon) => {
                 // clone: the step hands the state to the worker that records its read
-                match self.step(state, horizon.clone()).await? {
+                match self.step(state, horizon.clone(), self.sources.background.as_ref()).await? {
                     Step::CaughtUp => return Ok(CatchUpPass::Settled),
                     Step::Behind => horizon,
                 }
@@ -206,7 +247,7 @@ impl SpatialWatermark {
         };
         let round = self.arrivals.load(Ordering::SeqCst);
         self.trigger.reading();
-        let read = self.source.locations_changed_since(&horizon).await?;
+        let read = self.sources.background.locations_changed_since(&horizon).await?;
         let application = BacklogApplication {
             index: Arc::clone(&self.index),
             placement: self.placement.clone(), // clone: the blocking worker owns everything it reads
@@ -229,19 +270,25 @@ impl SpatialWatermark {
     /// install.
     pub async fn rebuild(&self) -> Result<RebuildOutcome, EntityError> {
         let round = self.arrivals.load(Ordering::SeqCst);
-        let snapshot = read_location_snapshot(&self.index, self.source.as_ref(), &self.placement).await?;
+        let snapshot = read_location_snapshot(&self.index, self.sources.background.as_ref(), &self.placement).await?;
         let outcome = install_location_snapshot(&self.index, &self.placement, snapshot, self.executor.as_ref()).await?;
         // clone: the outcome reports the horizon the state records
         self.state.lock().await.seeded(outcome.horizon.clone(), round);
         Ok(outcome)
     }
 
-    /// Read the changes above `horizon` when at most [`QUERY_CATCH_UP_BOUND`]
-    /// entities changed, and take them in, holding `state` throughout.
-    async fn step(&self, mut state: MutexGuardArc<WatermarkState>, horizon: ChangeHorizon) -> Result<Step, EntityError> {
+    /// Read the changes above `horizon` through `source` when at most
+    /// [`QUERY_CATCH_UP_BOUND`] entities changed, and take them in, holding
+    /// `state` throughout.
+    async fn step(
+        &self,
+        mut state: MutexGuardArc<WatermarkState>,
+        horizon: ChangeHorizon,
+        source: &dyn EntitySpatialSnapshotSource,
+    ) -> Result<Step, EntityError> {
         let round = self.arrivals.load(Ordering::SeqCst);
         self.trigger.reading();
-        match self.source.locations_changed_within(&horizon, QUERY_CATCH_UP_BOUND).await? {
+        match source.locations_changed_within(&horizon, QUERY_CATCH_UP_BOUND).await? {
             BoundedChangeRead::Exceeded => {
                 state.fell_behind();
                 drop(state);

@@ -8,7 +8,7 @@ impl ReassemblyScene {
     /// Adopt the receiver the service serves, as the tenant does before it
     /// serves a request.
     pub(crate) async fn adopt_receiver(&self) -> Result<(), SubscriptionForwardingError> {
-        self.service.adopt_receiver().await
+        self.service.redirects.adopt_receiver(&self.service.receiver).await
     }
 
     /// Run one pass of the background update of the companions and copies

@@ -3,22 +3,27 @@
 //!
 //! One tenant runs two of them and they share a delivery half: the resident
 //! processor answers a registration or subscription change, the scheduled
-//! sweep answers a `timeInterval` that has elapsed. Both address the same
-//! stores, and both compact what they notify through the JSON-LD engine, so
-//! they are composed together.
+//! sweep answers a `timeInterval` that has elapsed. Both compact what they
+//! notify through the JSON-LD engine, so they are composed together.
+//!
+//! The sweep is background work and runs on the background stores. The
+//! processor answers changes, which requests commit, so it runs on the serving
+//! stores beside them, and loads its Subscriptions the first time a change
+//! needs them: a tenant loaded for background work whose registrations and
+//! context source Subscriptions do not change opens no serving connection for
+//! it.
 
 use crate::{
     event::queued_handoff::settle,
     tenant_factory::{
         assembly_invariant::AssemblyInvariant,
-        background_pacer::BackgroundPacer,
         error::TenantAssemblyError,
         periodic_due::PeriodicSweep,
         storage::TenantStorage,
         tasks::{
             PeriodicSweepDrive,
             notification_schedule::{register_notification_schedule, register_periodic_wake},
-            notification_worker_failure::{ChangeChannel, channel_closed, worker_notification_failure},
+            notification_worker_failure::{ChangeChannel, NotificationWorkerFailure, channel_closed, worker_notification_failure},
             periodic_evaluation::periodic_pass,
         },
     },
@@ -39,6 +44,7 @@ use andromeda_retry::schedule::BackoffSchedule;
 use andromeda_subscription::{change::CsourceSubscriptionChange, store::SubscriptionStore};
 use andromeda_task_runtime::{
     criticality::TaskCriticality,
+    failure::TaskFailure,
     registration::TaskRegistration,
     resident_task::ResidentTask,
     restart_policy::RestartPolicy,
@@ -51,6 +57,7 @@ use andromeda_tenancy::tenant_ref::TenantRef;
 use std::{sync::Arc, time::Duration};
 use tokio::sync::{
     Mutex,
+    OnceCell,
     broadcast,
     broadcast::error::{RecvError, TryRecvError},
     mpsc,
@@ -101,7 +108,10 @@ struct CsourceNotificationPorts {
     tenant: TenantRef,
 }
 
-/// Register both context source notification workers for one tenant.
+/// Register both context source notification workers for one tenant: the
+/// processor over the serving stores of `storage`, the sweep over its
+/// background stores and `csource_subscriptions`, the background store of its
+/// context source Subscriptions.
 ///
 /// # Errors
 ///
@@ -124,14 +134,13 @@ pub(super) fn register_csource_notification_workers(
         supervisor,
         streams,
         interval_wake.clone(),
-        Arc::clone(&drive.pacing.pacer),
         CsourceNotificationPorts {
             target: storage.live_target.clone(),
-            subscriptions: Arc::clone(&csource_subscriptions),
-            registrations: Arc::clone(&storage.registration_store),
-            notified: Arc::new(NotifiedRegistrationLedger::new(&storage.pool)),
-            order: Arc::new(CsourceRevisionLedger::new(&storage.pool)),
-            engine: storage.engine.clone(),
+            subscriptions: Arc::new(storage.serving.csource_subscription_repository()) as Arc<dyn SubscriptionStore>,
+            registrations: Arc::clone(&storage.serving.registrations) as Arc<dyn RegistrationStore>,
+            notified: Arc::new(NotifiedRegistrationLedger::new(&storage.serving.pool)),
+            order: Arc::new(CsourceRevisionLedger::new(&storage.serving.pool)),
+            engine: storage.serving.engine.clone(),
             transport: Arc::clone(transport),
             tenant: storage.tenant.clone(),
         },
@@ -141,8 +150,8 @@ pub(super) fn register_csource_notification_workers(
         Arc::new(CsourceIntervalNotificationOperation::new(
             storage.live_target.clone(),
             csource_subscriptions,
-            Arc::clone(&storage.registration_store),
-            storage.engine.clone(),
+            Arc::clone(&storage.background.registrations) as Arc<dyn RegistrationStore>,
+            storage.background.engine.clone(),
             Arc::clone(transport),
             storage.tenant.clone(),
         )),
@@ -168,17 +177,16 @@ struct IntervalWake {
 /// Register the resident worker that evaluates committed registration changes
 /// against the cached context source Subscriptions (clause 5.11).
 ///
-/// Subscription changes keep the cache current, and pending ones are applied
-/// before each registration change is evaluated; a lagged stream reloads the
-/// cache. Each registration change also wakes the periodic sweep. On
-/// cancellation the queued registration changes are evaluated before the
-/// worker stops; a closed channel fails the attempt, retried after one second.
-/// Each reload of the cache takes its turn on `pacer`'s lane.
+/// Each attempt loads the cache the first time a change needs it. Subscription
+/// changes keep it current, and pending ones are applied before each
+/// registration change is evaluated; a lagged stream reloads a loaded cache.
+/// Each registration change also wakes the periodic sweep. On cancellation the
+/// queued registration changes are evaluated before the worker stops; a
+/// closed channel fails the attempt, retried after one second.
 fn register_csource_notification_processor(
     supervisor: &TaskSupervisor,
     streams: CsourceNotificationStreams,
     interval_wake: WakeHandle,
-    pacer: Arc<BackgroundPacer>,
     ports: CsourceNotificationPorts,
 ) -> Result<(), TenantAssemblyError> {
     let CsourceNotificationStreams {
@@ -210,7 +218,6 @@ fn register_csource_notification_processor(
         let interval_wake = interval_wake.clone();
         let handoffs = handoffs.clone();
         let mut subscription_receiver = subscription_changes.subscribe();
-        let pacer = Arc::clone(&pacer);
         let processor = CsourceNotificationProcessor::new(CsourceNotificationProcessorDeps {
             target: target.clone(), // clone: the closure runs once per attempt, so each attempt takes its own target.
             sub_repo: Arc::clone(&subscription_store),
@@ -223,33 +230,38 @@ fn register_csource_notification_processor(
         });
         async move {
             let mut registration_receiver = registration_changes.lock_owned().await;
-            pacer.run_serial(processor.reload_cache()).await.map_err(worker_notification_failure)?;
+            let cache = OnceCell::new();
             execution.mark_running();
             loop {
                 tokio::select! {
                     () = execution.cancellation().cancelled() => {
                         return settle(&handoffs, &mut registration_receiver, |event| async {
+                            loaded(&processor, &cache).await?;
                             processor.apply_registration_change(event).await;
                             Ok(())
                         })
                         .await;
                     }
                     received = subscription_receiver.recv() => match received {
-                        Ok(change) => processor.apply_subscription_change(change).await,
+                        Ok(change) => {
+                            loaded(&processor, &cache).await?;
+                            processor.apply_subscription_change(change).await;
+                        }
                         Err(RecvError::Lagged(skipped)) => {
                             tracing::debug!(skipped, "context-source subscription stream lagged; reloading policy cache");
-                            pacer.run_serial(processor.reload_cache()).await.map_err(worker_notification_failure)?;
+                            reload_loaded(&processor, &cache).await?;
                         }
                         Err(RecvError::Closed) => return Err(channel_closed(ChangeChannel::CsourceSubscription)),
                     },
                     received = registration_receiver.recv() => match received {
                         Some(event) => {
+                            loaded(&processor, &cache).await?;
                             loop {
                                 match subscription_receiver.try_recv() {
                                     Ok(change) => processor.apply_subscription_change(change).await,
                                     Err(TryRecvError::Lagged(skipped)) => {
                                         tracing::debug!(skipped, "context-source subscription stream lagged before registration evaluation; reloading policy cache");
-                                        pacer.run_serial(processor.reload_cache()).await.map_err(worker_notification_failure)?;
+                                        processor.reload_cache().await.map_err(worker_notification_failure)?;
                                     }
                                     Err(TryRecvError::Empty | TryRecvError::Closed) => break,
                                 }
@@ -269,6 +281,55 @@ fn register_csource_notification_processor(
         .register_resident(task)
         .map(drop)
         .map_err(|error| AssemblyInvariant::from(error).into())
+}
+
+/// Load `processor`'s cache unless `cache` records that this attempt has.
+///
+/// # Errors
+///
+/// Returns the worker failure the store's refusal to list the Subscriptions
+/// classifies as; the cache stays unloaded and the next change tries again.
+async fn loaded(processor: &CsourceNotificationProcessor, cache: &OnceCell<()>) -> Result<(), TaskFailure<NotificationWorkerFailure>> {
+    load_once(cache, || processor.reload_cache()).await.map_err(worker_notification_failure)
+}
+
+/// Reload `processor`'s cache if this attempt loaded it.
+///
+/// # Errors
+///
+/// Returns the worker failure the store's refusal to list the Subscriptions
+/// classifies as.
+async fn reload_loaded(processor: &CsourceNotificationProcessor, cache: &OnceCell<()>) -> Result<(), TaskFailure<NotificationWorkerFailure>> {
+    reload_if_loaded(cache, || processor.reload_cache()).await.map_err(worker_notification_failure)
+}
+
+/// Run `load` unless `cache` records that it once ran to completion.
+///
+/// # Errors
+///
+/// Returns the error `load` fails with; `cache` then records nothing, so the
+/// next call runs `load` again.
+async fn load_once<E, Fut>(cache: &OnceCell<()>, load: impl FnOnce() -> Fut) -> Result<(), E>
+where
+    Fut: Future<Output = Result<(), E>>,
+{
+    cache.get_or_try_init(load).await.map(drop)
+}
+
+/// Run `load` again if `cache` records that it once ran to completion: what
+/// was never loaded is read current when a change first needs it.
+///
+/// # Errors
+///
+/// Returns the error `load` fails with.
+async fn reload_if_loaded<E, Fut>(cache: &OnceCell<()>, load: impl FnOnce() -> Fut) -> Result<(), E>
+where
+    Fut: Future<Output = Result<(), E>>,
+{
+    match cache.get() {
+        Some(()) => load().await,
+        None => Ok(()),
+    }
 }
 
 /// Register the periodic context source sweep, woken early by every context
@@ -319,4 +380,47 @@ fn register_csource_interval_notification(
             }
         },
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::tenant_factory::tasks::csource_notification::{load_once, reload_if_loaded};
+    use pretty_assertions::assert_eq;
+    use std::{
+        future,
+        sync::atomic::{AtomicUsize, Ordering},
+    };
+    use tokio::sync::OnceCell;
+
+    /// A load that counts its runs and answers `outcome`.
+    fn counted(runs: &AtomicUsize, outcome: Result<(), &'static str>) -> impl FnOnce() -> future::Ready<Result<(), &'static str>> {
+        move || {
+            runs.fetch_add(1, Ordering::SeqCst);
+            future::ready(outcome)
+        }
+    }
+
+    #[tokio::test]
+    async fn the_cache_is_read_only_when_a_change_first_needs_it_and_then_once() {
+        let (cache, runs) = (OnceCell::new(), AtomicUsize::new(0));
+
+        reload_if_loaded(&cache, counted(&runs, Ok(()))).await.expect("nothing to reload");
+        assert_eq!(runs.load(Ordering::SeqCst), 0, "a lag before any change reads nothing");
+        load_once(&cache, counted(&runs, Ok(()))).await.expect("the load succeeds");
+        load_once(&cache, counted(&runs, Ok(()))).await.expect("the cache is loaded");
+        assert_eq!(runs.load(Ordering::SeqCst), 1, "later changes find the cache loaded");
+        reload_if_loaded(&cache, counted(&runs, Ok(()))).await.expect("the reload succeeds");
+        assert_eq!(runs.load(Ordering::SeqCst), 2, "a lag after the load reads the cache again");
+    }
+
+    #[tokio::test]
+    async fn a_load_that_failed_leaves_the_cache_unloaded_for_the_next_change() {
+        let (cache, runs) = (OnceCell::new(), AtomicUsize::new(0));
+
+        assert_eq!(load_once(&cache, counted(&runs, Err("refused"))).await, Err("refused"));
+        reload_if_loaded(&cache, counted(&runs, Ok(()))).await.expect("nothing to reload");
+        assert_eq!(runs.load(Ordering::SeqCst), 1, "a cache that never loaded is not reloaded");
+        load_once(&cache, counted(&runs, Ok(()))).await.expect("the load succeeds");
+        assert_eq!(runs.load(Ordering::SeqCst), 2, "the next change loads it");
+    }
 }

@@ -15,19 +15,23 @@ use crate::{
     dictionary_relation::DictionaryRelation,
     dictionary_rows::{CachePublication, decode, held_publication},
     dictionary_statements::{held_select_query, key_select_query, name_insert_query, name_select_query, preload_query},
+    name_batch::{distinct_text, names_not_yet_held},
     name_lookup::{NameLookup, NameLookupError},
     schema_epoch::{EPOCH_CHECK_INTERVAL, UNKNOWN_EPOCH, now_millis, read_schema_epoch},
 };
 use andromeda_configuration::schema::database::name_cache::NameCacheConfig;
 use andromeda_postgresql_seaquery::statement::Statement;
-use andromeda_postgresql_stored_values::{interned_name::InternedName, resolved_names::ResolvedNames};
+use andromeda_postgresql_stored_values::resolved_names::ResolvedNames;
 use andromeda_telemetry::name_dictionary::{DictionaryEntries, record_inserted, record_lookups};
 use moka::sync::Cache;
 use sqlx::{Executor, PgConnection, Postgres, postgres::PgPool};
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     fmt::Debug,
-    sync::atomic::{AtomicI64, AtomicU64, Ordering},
+    sync::{
+        Arc,
+        atomic::{AtomicI64, AtomicU64, Ordering},
+    },
     time::Duration,
 };
 
@@ -46,16 +50,21 @@ use std::{
 /// stored (see [`CachePublication`]); it is published by the first read that
 /// provably sees a committed snapshot, which is either a pool-side lookup or a
 /// minting resolution made by a transaction that has not written yet.
+///
+/// The memory is held by handle: a cache made [`NameCache::through`] another
+/// pool answers from, fills and invalidates the same memory, and only the
+/// reads it makes of the dictionary go to its own pool.
 #[derive(Debug)]
 pub struct NameCache<N: DictionaryRelation> {
     /// The tenant database pool, used only by reads that need a committed
     /// snapshot. Minting runs on the caller's own connection.
     pool: PgPool,
     /// Cached mappings from expanded IRI text to dictionary key, bounded by
-    /// the configured byte budget and idle timeout.
+    /// the configured byte budget and idle timeout; every cache made through
+    /// another pool holds the same map.
     keys: Cache<N, N::Key>,
-    /// The same committed mappings from key to name, bounded the same way and
-    /// filled at the same points.
+    /// The same committed mappings from key to name, bounded the same way,
+    /// filled at the same points and held the same way.
     names: Cache<N::Key, N>,
     /// How many rows a preload reads at most, derived from the byte budget.
     preload_rows: u64,
@@ -64,14 +73,16 @@ pub struct NameCache<N: DictionaryRelation> {
     /// established. A fresh migration re-stamps it, so it advances whenever the
     /// schema was dropped and recreated, whether by dropping the database or
     /// the schema, which is exactly when every cached key goes stale. See
-    /// [`NameCache::revalidate_epoch`].
-    schema_epoch: AtomicI64,
-    /// Milliseconds since [`EPOCH`] at the last schema-stamp probe, throttling
-    /// the staleness check to at most once per [`EPOCH_CHECK_INTERVAL`].
-    epoch_checked_at: AtomicU64,
+    /// [`NameCache::revalidate_epoch`]. One stamp for the memory, whichever
+    /// pool probed it.
+    schema_epoch: Arc<AtomicI64>,
+    /// Milliseconds since [`EPOCH`] at the last schema-stamp probe through any
+    /// pool, throttling the staleness check to at most once per
+    /// [`EPOCH_CHECK_INTERVAL`].
+    epoch_checked_at: Arc<AtomicU64>,
     /// This cache's share of the dictionary's entries gauge, taken back out
-    /// when the cache is dropped with its tenant.
-    entries: DictionaryEntries,
+    /// when the last handle on the memory is dropped with its tenant.
+    entries: Arc<DictionaryEntries>,
 }
 
 impl<N: DictionaryRelation> NameCache<N> {
@@ -84,12 +95,32 @@ impl<N: DictionaryRelation> NameCache<N> {
             keys: bounded_keys(config),
             names: bounded_names(config),
             preload_rows: preload_row_limit(config),
-            schema_epoch: AtomicI64::new(UNKNOWN_EPOCH),
+            schema_epoch: Arc::new(AtomicI64::new(UNKNOWN_EPOCH)),
             // Seeded to now, not zero: a cache is inside its check interval the
             // moment it is built, so its first resolutions serve cached hits
             // without a catalogue probe until the interval first elapses.
-            epoch_checked_at: AtomicU64::new(now_millis()),
-            entries: DictionaryEntries::new(N::KIND.into()),
+            epoch_checked_at: Arc::new(AtomicU64::new(now_millis())),
+            entries: Arc::new(DictionaryEntries::new(N::KIND.into())),
+        }
+    }
+
+    /// This cache, reading what it misses, its preload and its schema-stamp
+    /// probes through `pool` instead.
+    ///
+    /// Both answer from one memory: a name either publishes is a hit for the
+    /// other, a stamp either sees changed clears it for both, and the
+    /// throttle counts the probes of both. `pool` reaches the same tenant
+    /// database, through its own connections.
+    #[must_use]
+    pub fn through(&self, pool: &PgPool) -> NameCache<N> {
+        NameCache {
+            pool: pool.clone(),
+            keys: self.keys.clone(),
+            names: self.names.clone(),
+            preload_rows: self.preload_rows,
+            schema_epoch: Arc::clone(&self.schema_epoch),
+            epoch_checked_at: Arc::clone(&self.epoch_checked_at),
+            entries: Arc::clone(&self.entries),
         }
     }
 
@@ -138,6 +169,24 @@ impl<N: DictionaryRelation> NameCache<N> {
         }
         record_lookups(N::KIND.into(), resolved.len(), missing.len());
         (resolved, missing)
+    }
+
+    /// The names the cache holds for `keys`, and the distinct values of the
+    /// keys it does not, sorted.
+    fn named_in_memory(&self, keys: &[N::Key]) -> (HashMap<N::Key, N>, Vec<i32>) {
+        let mut named = HashMap::with_capacity(keys.len());
+        let mut missing = Vec::new();
+        for key in keys {
+            match self.names.get(key) {
+                Some(name) => {
+                    named.insert(*key, name);
+                }
+                None => missing.push(N::key_value(*key)),
+            }
+        }
+        missing.sort_unstable();
+        missing.dedup();
+        (named, missing)
     }
 
     /// Record what one read resolved, publishing it only when the read saw a
@@ -304,50 +353,34 @@ impl<N: DictionaryRelation> NameLookup<N> for NameCache<N> {
     /// remembered as absent.
     async fn names_of(&self, keys: &[N::Key]) -> Result<HashMap<N::Key, N>, NameLookupError> {
         self.revalidate_epoch(&self.pool).await?;
-        let mut named = HashMap::with_capacity(keys.len());
-        let mut missing = Vec::new();
-        for key in keys {
-            match self.names.get(key) {
-                Some(name) => {
-                    named.insert(*key, name);
-                }
-                None => missing.push(N::key_value(*key)),
-            }
-        }
+        let (mut named, missing) = self.named_in_memory(keys);
         if missing.is_empty() {
             return Ok(named);
         }
-        missing.sort_unstable();
-        missing.dedup();
         let rows = key_select_query::<N>(&missing).to_query().fetch_all(&self.pool).await?;
         let found = decode::<N>(&rows)?;
         self.absorb(&found, CachePublication::Publish);
         named.extend(found.into_iter().map(|(name, key)| (key, name)));
         Ok(named)
     }
-}
 
-/// The text of every distinct name a read has to ask the dictionary for.
-///
-/// Sorted, so that two transactions minting overlapping sets of new names take
-/// the unique index's conflict waits in the same order and neither can hold what
-/// the other is waiting for. Deduplicated, so that one name repeated across an
-/// entity's members is asked for and minted once.
-fn distinct_text<'a, N: InternedName>(missing: &[&'a N]) -> Vec<&'a str> {
-    let mut text: Vec<&'a str> = missing.iter().map(|name| InternedName::as_str(*name)).collect();
-    text.sort_unstable();
-    text.dedup();
-    text
-}
-
-/// The names of a batch the dictionary does not hold yet, in the order the
-/// batch was sorted into.
-///
-/// These are the names a minting resolution inserts: a name the dictionary
-/// already holds creates nothing, whether or not this process had it cached.
-fn names_not_yet_held<'a, N: InternedName>(wanted: &[&'a str], held: &[(N, N::Key)]) -> Vec<&'a str> {
-    let held: HashSet<&str> = held.iter().map(|(name, _)| InternedName::as_str(name)).collect();
-    wanted.iter().filter(|name| !held.contains(*name)).copied().collect()
+    /// Read keys back as names on the caller's connection, answering cached
+    /// keys without a statement.
+    ///
+    /// The caller's transaction may have interned a name it has not committed,
+    /// so what the read finds answers this caller and is not published.
+    async fn names_of_on(&self, connection: &mut PgConnection, keys: &[N::Key]) -> Result<HashMap<N::Key, N>, NameLookupError> {
+        self.revalidate_epoch(&mut *connection).await?;
+        let (mut named, missing) = self.named_in_memory(keys);
+        if missing.is_empty() {
+            return Ok(named);
+        }
+        let rows = key_select_query::<N>(&missing).to_query().fetch_all(&mut *connection).await?;
+        let found = decode::<N>(&rows)?;
+        self.absorb(&found, CachePublication::Withhold);
+        named.extend(found.into_iter().map(|(name, key)| (key, name)));
+        Ok(named)
+    }
 }
 
 #[cfg(test)]
@@ -356,7 +389,8 @@ mod tests {
         dictionary_relation::DictionaryRelation,
         dictionary_rows::CachePublication,
         dictionary_statements::{SNAPSHOT_IS_COMMITTED_COLUMN, held_select_query, key_select_query, name_insert_query, name_select_query, preload_query},
-        name_cache::{NameCache, distinct_text, names_not_yet_held},
+        name_batch::{distinct_text, names_not_yet_held},
+        name_cache::NameCache,
         name_lookup::NameLookup,
     };
     use andromeda_configuration::schema::database::name_cache::NameCacheConfig;
@@ -368,7 +402,7 @@ mod tests {
     };
     use sea_query::PostgresQueryBuilder;
     use sqlx::postgres::{PgConnectOptions, PgPool};
-    use std::error::Error;
+    use std::{error::Error, slice};
 
     /// A cache over a pool that can never connect.
     ///
@@ -648,6 +682,20 @@ mod tests {
             .find_map(|line| line.strip_prefix(&prefix))
             .and_then(|value| value.parse::<f64>().ok());
         assert!(held.is_some_and(|held| held >= 1.0), "{rendered}");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_cache_made_through_another_pool_answers_from_and_fills_the_same_memory() -> Result<(), Box<dyn Error>> {
+        let cache = cache::<AttributeName>();
+        let other = cache.through(&PgPool::connect_lazy_with(PgConnectOptions::new().host("invalid.invalid").port(2)));
+        let published: AttributeName = "https://example.com/speed".parse()?;
+        cache.absorb(&[(published.clone(), AttributeNameKey::from(7))], CachePublication::Publish);
+        // The other pool points nowhere too, so the hit can only come from the memory.
+        let resolved = other.lookup(slice::from_ref(&published)).await?;
+        pretty_assertions::assert_eq!(resolved.get(&published), Some(AttributeNameKey::from(7)));
+        other.keys.invalidate(&published);
+        assert!(!cache.keys.contains_key(&published), "an entry one handle drops is gone for the other");
         Ok(())
     }
 
