@@ -202,7 +202,9 @@ pub fn narrowed_to(column: SimpleExpr, keys: SelectStatement) -> SimpleExpr {
 /// it.
 #[must_use]
 pub fn materialized(query: SelectStatement, name: impl Iden + 'static) -> CommonTableExpression {
-    CommonTableExpression::new().query(query).table_name(name).materialized(true).to_owned()
+    let mut cte = CommonTableExpression::new();
+    cte.query(query).table_name(name).materialized(true);
+    cte
 }
 
 /// `SELECT * FROM (<branch>) AS <alias>`, so a branch of a `UNION ALL` keeps

@@ -106,6 +106,13 @@ impl ElementLevel {
 }
 
 impl InstanceRow {
+    /// One instance of each kind: the current row, the history row and the
+    /// element a sub-attribute path unnests first.
+    #[cfg(test)]
+    pub(crate) const fn one_of_each() -> [InstanceRow; 3] {
+        [InstanceRow::Current, InstanceRow::History, InstanceRow::Element(ElementLevel::at(0))]
+    }
+
     /// A value field of the instance.
     #[must_use]
     pub fn value(self, column: ValueColumn) -> SimpleExpr {

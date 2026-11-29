@@ -30,11 +30,11 @@ pub(crate) fn quoted_text(value: &str) -> String {
     let opening = if value.contains('\\') { "E'" } else { "'" };
     let mut literal = String::with_capacity(value.len() + opening.len() + 1);
     literal.push_str(opening);
-    for character in value.chars() {
-        if matches!(character, '\'' | '\\') {
-            literal.push(character);
+    for run in value.split_inclusive(['\'', '\\']) {
+        literal.push_str(run);
+        if let Some(doubled @ ('\'' | '\\')) = run.chars().next_back() {
+            literal.push(doubled);
         }
-        literal.push(character);
     }
     literal.push('\'');
     literal

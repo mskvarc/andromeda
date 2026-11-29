@@ -15,6 +15,12 @@
 //! operand, while PostgreSQL orders it above every `numeric`, so the number
 //! reading leaves it out: it then fails `==` and every ordering, and the total
 //! negation `!=` compiles to holds for it.
+//!
+//! Each reading is a `CASE` that binds no value of its own. It is rendered
+//! once where it is built ([`spliced_case`]) when its inputs bind no value
+//! either, and stays a `CASE` when one does. A page reads one in every probe of
+//! a structured value and every read of a term's candidates, each over columns
+//! and inline literals that bind none.
 
 use crate::temporal_operand::declares_time_value;
 use andromeda_ngsi_ld_lexicon::datatype::declared_value::{BOOLEAN_DATATYPE, NUMERIC_DATATYPES};
@@ -25,6 +31,7 @@ use andromeda_postgresql_seaquery::{
     literal::text_literal,
     operator::negate_total,
     pg_type::PostgresType,
+    spliced_case::spliced_case,
 };
 use sea_query::{CaseStatement, ExprTrait, SimpleExpr};
 
@@ -60,10 +67,11 @@ pub fn number_reading(stored: SimpleExpr, datatype: SimpleExpr) -> SimpleExpr {
         .and(declares_number(datatype))
         .and(text.clone().ne(text_literal("NaN")))
         .and(pg_input_is_valid(text.clone(), PostgresType::Numeric));
-    CaseStatement::new()
-        .case(jsonb_type_is(stored, JsonType::Number), cast_compound(text.clone(), PostgresType::Numeric))
-        .case(declared, cast_compound(text, PostgresType::Numeric))
-        .into()
+    spliced_case(
+        CaseStatement::new()
+            .case(jsonb_type_is(stored, JsonType::Number), cast_compound(text.clone(), PostgresType::Numeric))
+            .case(declared, cast_compound(text, PostgresType::Numeric)),
+    )
 }
 
 /// `stored` read as the `numeric` it orders as: a JSON number, or a JSON string
@@ -78,10 +86,11 @@ pub fn number_order_reading(stored: SimpleExpr, datatype: SimpleExpr) -> SimpleE
     let declared = jsonb_type_is(stored.clone(), JsonType::String)
         .and(declares_number(datatype))
         .and(pg_input_is_valid(text.clone(), PostgresType::Numeric));
-    CaseStatement::new()
-        .case(jsonb_type_is(stored, JsonType::Number), cast_compound(text.clone(), PostgresType::Numeric))
-        .case(declared, cast_compound(text, PostgresType::Numeric))
-        .into()
+    spliced_case(
+        CaseStatement::new()
+            .case(jsonb_type_is(stored, JsonType::Number), cast_compound(text.clone(), PostgresType::Numeric))
+            .case(declared, cast_compound(text, PostgresType::Numeric)),
+    )
 }
 
 /// `stored` read as a `boolean`: a JSON boolean, or a JSON string declared as
@@ -92,10 +101,11 @@ pub fn boolean_reading(stored: SimpleExpr, datatype: SimpleExpr) -> SimpleExpr {
     let declared = jsonb_type_is(stored.clone(), JsonType::String)
         .and(declares_boolean(datatype))
         .and(pg_input_is_valid(text.clone(), PostgresType::Boolean));
-    CaseStatement::new()
-        .case(jsonb_type_is(stored, JsonType::Boolean), cast_compound(text.clone(), PostgresType::Boolean))
-        .case(declared, cast_compound(text, PostgresType::Boolean))
-        .into()
+    spliced_case(
+        CaseStatement::new()
+            .case(jsonb_type_is(stored, JsonType::Boolean), cast_compound(text.clone(), PostgresType::Boolean))
+            .case(declared, cast_compound(text, PostgresType::Boolean)),
+    )
 }
 
 /// `stored` read as text: a JSON string its datatype gives no other data type;
@@ -103,16 +113,15 @@ pub fn boolean_reading(stored: SimpleExpr, datatype: SimpleExpr) -> SimpleExpr {
 #[must_use]
 pub fn string_reading(stored: SimpleExpr, datatype: SimpleExpr) -> SimpleExpr {
     let string = jsonb_type_is(stored.clone(), JsonType::String).and(negate_total(declares_other_data_type(datatype))); // clone: the guard reads the value the cast then reads
-    CaseStatement::new()
-        .case(string, cast_compound(jsonb_whole_text(stored), PostgresType::Text))
-        .into()
+    spliced_case(CaseStatement::new().case(string, cast_compound(jsonb_whole_text(stored), PostgresType::Text)))
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::declared_operand::{boolean_reading, number_reading, string_reading};
-    use andromeda_postgresql_seaquery::assert_statement_snapshot;
-    use sea_query::{Alias, Expr, Query, SelectStatement, SimpleExpr};
+    use crate::declared_operand::{boolean_reading, number_order_reading, number_reading, string_reading};
+    use andromeda_ngsi_ld_vocabulary::keyword;
+    use andromeda_postgresql_seaquery::{assert_statement_snapshot, literal::text_literal, pg_operator::PgBinaryOperator};
+    use sea_query::{Alias, Expr, Func, Query, SelectStatement, SimpleExpr};
 
     fn stored() -> SimpleExpr {
         Expr::col(Alias::new("stored"))
@@ -122,8 +131,43 @@ mod tests {
         Expr::col(Alias::new("datatype"))
     }
 
+    /// A member of a structured value read the way a probe reads one: its
+    /// `@value`, or the member itself.
+    fn member() -> SimpleExpr {
+        Func::coalesce([stored().json_get(text_literal(keyword::VALUE)), stored()]).into()
+    }
+
+    /// The datatype a probe reads a member under: the `valueType`, or the
+    /// member's own `@type`.
+    fn member_datatype() -> SimpleExpr {
+        Func::coalesce([datatype(), stored().json_get_text(text_literal(keyword::TYPE))]).into()
+    }
+
     fn render(expr: SimpleExpr) -> SelectStatement {
         Query::select().expr(expr).to_owned()
+    }
+
+    fn every_reading(stored: impl Fn() -> SimpleExpr, datatype: impl Fn() -> SimpleExpr) -> [SimpleExpr; 4] {
+        [
+            number_reading(stored(), datatype()),
+            number_order_reading(stored(), datatype()),
+            boolean_reading(stored(), datatype()),
+            string_reading(stored(), datatype()),
+        ]
+    }
+
+    #[test]
+    fn every_reading_over_columns_and_inline_literals_is_spliced() {
+        for reading in every_reading(stored, datatype).into_iter().chain(every_reading(member, member_datatype)) {
+            assert!(matches!(reading, SimpleExpr::Keyword(_)), "{reading:?}");
+        }
+    }
+
+    #[test]
+    fn every_reading_over_a_bound_datatype_stays_a_case() {
+        for reading in every_reading(stored, || Expr::val("https://example.org/datatype")) {
+            assert!(matches!(reading, SimpleExpr::Case(_)), "{reading:?}");
+        }
     }
 
     #[test]

@@ -91,6 +91,7 @@ pub mod sequence;
 pub mod session_termination;
 pub mod setting;
 pub mod spherical_distance;
+pub mod spliced_case;
 pub mod statement;
 mod statement_arguments;
 pub mod statement_planning;

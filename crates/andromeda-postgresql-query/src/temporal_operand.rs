@@ -17,6 +17,12 @@
 //! `CASE`'s `WHEN` is always safe to evaluate, whatever order PostgreSQL
 //! evaluates its conjuncts in, and a row that fails either does not match, in
 //! either polarity.
+//!
+//! Each lift is a `CASE` that binds no value of its own. It is rendered once
+//! where it is built ([`spliced_case`]) when its text and datatype bind no
+//! value either, and stays a `CASE` when one does. A page reads one at every
+//! place it compares the value, over columns and inline literals that bind
+//! none.
 
 use andromeda_ngsi_ld_lexicon::time::value::TimeValueForm;
 use andromeda_postgresql_seaquery::{
@@ -25,6 +31,7 @@ use andromeda_postgresql_seaquery::{
     literal::text_literal,
     pg_operator::PgBinaryOperator,
     pg_type::PostgresType,
+    spliced_case::spliced_case,
 };
 use sea_query::{CaseStatement, ExprTrait, SimpleExpr};
 use strum::IntoEnumIterator;
@@ -60,7 +67,7 @@ pub fn declares_time_value(datatype: SimpleExpr) -> SimpleExpr {
 pub fn declared_date_time(text: SimpleExpr, datatype: SimpleExpr) -> SimpleExpr {
     let text = with_iso_year_zero(text);
     let guard = declares(datatype, TimeValueForm::DateTime).and(pg_input_is_valid(text.clone(), PostgresType::Timestamptz)); // clone: the guard and the cast read one text
-    CaseStatement::new().case(guard, cast_compound(text, PostgresType::Timestamptz)).into()
+    spliced_case(CaseStatement::new().case(guard, cast_compound(text, PostgresType::Timestamptz)))
 }
 
 /// A text declared as a `Date`, as itself; `NULL` otherwise.
@@ -69,7 +76,7 @@ pub fn declared_date_time(text: SimpleExpr, datatype: SimpleExpr) -> SimpleExpr 
 /// is chronological order.
 #[must_use]
 pub fn declared_date(text: SimpleExpr, datatype: SimpleExpr) -> SimpleExpr {
-    CaseStatement::new().case(declares(datatype, TimeValueForm::Date), text).into()
+    spliced_case(CaseStatement::new().case(declares(datatype, TimeValueForm::Date), text))
 }
 
 /// A text declared as a `Time`, in its fixed-width storage encoding
@@ -87,17 +94,23 @@ pub fn declared_time(text: SimpleExpr, datatype: SimpleExpr) -> SimpleExpr {
         STORED_TIME_TEMPLATE,
     )
     .concat_text(text_literal("Z"));
-    CaseStatement::new().case(guard, fixed_width).into()
+    spliced_case(CaseStatement::new().case(guard, fixed_width))
 }
 
 #[cfg(test)]
 mod tests {
     use crate::temporal_operand::{declared_date, declared_date_time, declared_time};
-    use andromeda_postgresql_seaquery::assert_statement_snapshot;
+    use andromeda_postgresql_seaquery::{assert_statement_snapshot, json_type::jsonb_whole_text};
     use sea_query::{Alias, Expr, Query, SelectStatement, SimpleExpr};
 
     fn text() -> SimpleExpr {
         Expr::col(Alias::new("text"))
+    }
+
+    /// The text of a JSON value, as a comparison against one hands it to a
+    /// lift.
+    fn json_text() -> SimpleExpr {
+        jsonb_whole_text(Expr::col(Alias::new("stored")))
     }
 
     fn datatype() -> SimpleExpr {
@@ -106,6 +119,28 @@ mod tests {
 
     fn render(expr: SimpleExpr) -> SelectStatement {
         Query::select().expr(expr).to_owned()
+    }
+
+    fn every_lift(text: impl Fn() -> SimpleExpr, datatype: impl Fn() -> SimpleExpr) -> [SimpleExpr; 3] {
+        [
+            declared_date_time(text(), datatype()),
+            declared_date(text(), datatype()),
+            declared_time(text(), datatype()),
+        ]
+    }
+
+    #[test]
+    fn every_lift_over_columns_and_inline_literals_is_spliced() {
+        for lift in every_lift(text, datatype).into_iter().chain(every_lift(json_text, datatype)) {
+            assert!(matches!(lift, SimpleExpr::Keyword(_)), "{lift:?}");
+        }
+    }
+
+    #[test]
+    fn every_lift_over_a_bound_datatype_stays_a_case() {
+        for lift in every_lift(text, || Expr::val("https://example.org/datatype")) {
+            assert!(matches!(lift, SimpleExpr::Case(_)), "{lift:?}");
+        }
     }
 
     /// Annex C.6: a value is a time value only when it is declared as one, so

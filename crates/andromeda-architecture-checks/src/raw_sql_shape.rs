@@ -22,7 +22,7 @@ pub enum RawSqlShape {
         /// The static's identifier.
         name: Ident,
     },
-    /// A sea-query escape hatch such as `Func::cust`.
+    /// A sea-query escape hatch such as `Func::cust` or `Keyword::Custom`.
     #[error("{name} spells a raw SQL fragment")]
     CustomFragment {
         /// The escape hatch's name.
