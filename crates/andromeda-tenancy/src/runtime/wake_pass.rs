@@ -34,8 +34,10 @@
 //! built and room opens. Any other pass leaves nothing due, and the next runs
 //! at the earliest wake the schedule holds.
 //!
-//! Every pass reports the wakes it leaves overdue: those it left unclaimed and
-//! those deferred because a request took the room the pass counted on.
+//! Every pass reports the wakes it leaves overdue: those deferred because a
+//! request took the room the pass counted on, and those it left unclaimed that
+//! were already due when the pass before it ran. A wake that fell due since is
+//! claimed in turn by the next pass, which runs at once.
 
 use crate::{
     catch_up::{CatchUpCandidates, CatchUpError},
@@ -148,9 +150,10 @@ impl<D: TenantDatabase, F: TenantStateFactory> TenantRuntimeManager<D, F> {
     /// fails, after the scheduled wakes ran and the overdue ones were reported.
     pub async fn run_wake_pass(&self, catch_up: &dyn CatchUpCandidates, now: SystemTime, lease_until: SystemTime) -> Result<WakePassReport, WakePassError> {
         self.alarm.begin_pass();
+        let passed_over_before = self.pass_cutoffs.begin(now);
         let places = match self.wake_room() {
             WakeRoom::Free(places) => places,
-            WakeRoom::Full(_) => match self.make_room_for_due_wakes(now).await? {
+            WakeRoom::Full(_) => match self.make_room_for_due_wakes(now, passed_over_before).await? {
                 FullCache::Made(places) => places,
                 FullCache::Waiting(report) => return Ok(report),
             },
@@ -159,7 +162,7 @@ impl<D: TenantDatabase, F: TenantStateFactory> TenantRuntimeManager<D, F> {
         let due = self.schedule.claim_due(now, lease_until, budget).await?;
         join_all(due.iter().map(|tenant| self.wake(tenant))).await;
         let budget_use = if due.len() == budget { BudgetUse::Spent } else { BudgetUse::LeftOver };
-        let overdue = self.overdue_after_pass(now, budget_use).await?;
+        let overdue = self.overdue_after_pass(now, passed_over_before, budget_use).await?;
         self.overdue_report.publish(now, overdue);
         let caught_up = self.catch_up_pass(catch_up, now, lease_until, budget.saturating_sub(due.len())).await?;
         let next = match budget_use {
@@ -186,10 +189,12 @@ impl<D: TenantDatabase, F: TenantStateFactory> TenantRuntimeManager<D, F> {
     /// probes nothing, so no tenant is probed only to be deferred, every due
     /// wake keeps its instant and the one due longest is claimed first once a
     /// place frees.
-    async fn make_room_for_due_wakes(&self, now: SystemTime) -> Result<FullCache, WakePassError> {
-        let overdue = self.overdue_after_pass(now, BudgetUse::Spent).await?;
-        if overdue.is_none() {
-            self.overdue_report.publish(now, overdue);
+    async fn make_room_for_due_wakes(&self, now: SystemTime, passed_over_before: SystemTime) -> Result<FullCache, WakePassError> {
+        // Every wake due now, passed over or not, decides whether a place is
+        // worth making.
+        let due = self.overdue_after_pass(now, now, BudgetUse::Spent).await?;
+        if due.is_none() {
+            self.overdue_report.publish(now, None);
             let next = match self.alarm.sleep_until(self.schedule.earliest_wake().await?) {
                 Some(at) => NextWakePass::At(at),
                 None => NextWakePass::WhenRecorded,
@@ -197,7 +202,7 @@ impl<D: TenantDatabase, F: TenantStateFactory> TenantRuntimeManager<D, F> {
             return Ok(FullCache::Waiting(WakePassReport {
                 scheduled: 0,
                 caught_up: 0,
-                overdue,
+                overdue: None,
                 next,
             }));
         }
@@ -205,6 +210,11 @@ impl<D: TenantDatabase, F: TenantStateFactory> TenantRuntimeManager<D, F> {
         let opening = match self.wake_room() {
             WakeRoom::Free(places) => return Ok(FullCache::Made(places)),
             WakeRoom::Full(opening) => opening,
+        };
+        let overdue = if passed_over_before < now {
+            self.overdue_after_pass(now, passed_over_before, BudgetUse::Spent).await?
+        } else {
+            due
         };
         self.overdue_report.publish(now, overdue);
         Ok(FullCache::Waiting(WakePassReport {
@@ -233,12 +243,12 @@ impl<D: TenantDatabase, F: TenantStateFactory> TenantRuntimeManager<D, F> {
     }
 
     /// The wakes overdue after a pass that ran at `now`: those this process
-    /// deferred, and, when the pass claimed its whole budget, the due wakes it
-    /// left unclaimed. A pass that claimed less than its budget claimed every
-    /// wake due at `now`.
-    async fn overdue_after_pass(&self, now: SystemTime, claimed: BudgetUse) -> Result<Option<OverdueWakes>, WakeScheduleError> {
+    /// deferred, and, when the pass claimed its whole budget, the wakes due
+    /// since before `passed_over_before` it left unclaimed. A pass that claimed
+    /// less than its budget claimed every wake due at `now`.
+    async fn overdue_after_pass(&self, now: SystemTime, passed_over_before: SystemTime, claimed: BudgetUse) -> Result<Option<OverdueWakes>, WakeScheduleError> {
         let unclaimed = match claimed {
-            BudgetUse::Spent => self.schedule.overdue(now).await?,
+            BudgetUse::Spent => self.schedule.overdue(passed_over_before).await?,
             BudgetUse::LeftOver => None,
         };
         Ok(self.backlog.pending_at(now).into_iter().chain(unclaimed).reduce(OverdueWakes::and))

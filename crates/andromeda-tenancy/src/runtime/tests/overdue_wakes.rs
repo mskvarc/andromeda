@@ -1,6 +1,7 @@
 //! The wakes a pass reports overdue: left unclaimed by a pass that spent its
-//! whole budget or had no room for them, or deferred because a request took
-//! the room, each overdue since its work fell due.
+//! whole budget or had no room for them although they were due when the pass
+//! before it ran, or a process's first pass found them due, or deferred
+//! because a request took the room, each overdue since its work fell due.
 
 use crate::{
     runtime::{
@@ -122,4 +123,52 @@ async fn a_wake_left_for_want_of_room_is_overdue_until_a_later_pass_loads_its_te
 
     assert_eq!(leaving.overdue, overdue(1, due));
     assert_eq!((serving.scheduled, serving.overdue), (1, None), "the first woken lifetime ended and made room");
+}
+
+/// `count` tenants `due1` to `due<count>`, the n-th due `n` seconds after
+/// `start`, written to `schedule`.
+fn due_after(schedule: &TimedSchedule, start: SystemTime, count: u64) -> Vec<String> {
+    (1..=count)
+        .map(|index| {
+            let name = format!("due{index}");
+            schedule.write(&named(&name), Some(start + Duration::from_secs(index)));
+            name
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn wakes_that_fell_due_since_the_previous_pass_are_claimed_in_turn_and_never_overdue() {
+    let start = SystemTime::now() - Duration::from_mins(1);
+    let schedule = Arc::new(TimedSchedule::default());
+    let names = due_after(&schedule, start, 6);
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let manager = manager(&names, 64, HumanDuration::from_secs(60), start, Arc::clone(&schedule));
+    assert_eq!(pass(&manager, start).await.scheduled, 0, "nothing is due yet");
+
+    let spending = pass(&manager, start + Duration::from_secs(10)).await;
+    let serving = pass(&manager, start + Duration::from_secs(11)).await;
+
+    assert_eq!((spending.scheduled, spending.overdue), (4, None), "the two left fell due after the pass before");
+    assert_eq!((serving.scheduled, serving.overdue), (2, None), "the next pass claims them in turn");
+}
+
+#[tokio::test]
+async fn wakes_a_pass_passed_over_are_overdue_since_their_work_fell_due() {
+    let start = SystemTime::now() - Duration::from_mins(1);
+    let schedule = Arc::new(TimedSchedule::default());
+    let names = due_after(&schedule, start, 10);
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let manager = manager(&names, 64, HumanDuration::from_secs(60), start, Arc::clone(&schedule));
+    assert_eq!(pass(&manager, start).await.scheduled, 0, "nothing is due yet");
+
+    let first = pass(&manager, start + Duration::from_secs(20)).await;
+    let second = pass(&manager, start + Duration::from_secs(21)).await;
+
+    assert_eq!((first.scheduled, first.overdue), (4, None), "the six left fell due after the pass before");
+    assert_eq!(
+        (second.scheduled, second.overdue),
+        (4, overdue(2, start + Duration::from_secs(9))),
+        "the two still left were due when the pass before ran"
+    );
 }

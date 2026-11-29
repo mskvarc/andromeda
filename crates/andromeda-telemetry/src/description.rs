@@ -294,7 +294,7 @@ const DESCRIPTIONS: [MetricDescription; 54] = [
     MetricDescription::gauge(
         TENANT_OVERDUE_WAKES,
         None,
-        "Tenant wakes overdue as the last wake pass ended: deferred, or due and left for the next pass.",
+        "Tenant wakes overdue as the last wake pass ended: deferred, or due when the pass before it ran and still unclaimed.",
     ),
     MetricDescription::gauge(
         TENANT_OVERDUE_WAKE_MAX_AGE_SECONDS,
