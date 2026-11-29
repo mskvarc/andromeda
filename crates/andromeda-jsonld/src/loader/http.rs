@@ -39,8 +39,7 @@ use crate::{
         remote_document::fetch_and_parse,
     },
 };
-use iri_rs::{Iri, IriBuf};
-use jsonld::{LoadError, Loader, RemoteDocument};
+use iri_rs::IriBuf;
 use moka::future::Cache;
 use std::sync::{
     Arc,
@@ -138,6 +137,27 @@ impl HttpContextLoader {
     pub(crate) fn with_hit_counter(mut self, counter: Arc<HitCounter>) -> HttpContextLoader {
         self.hit_counter = Some(counter);
         self
+    }
+
+    /// This loader, reading and writing the durable cache through `l2_cache`
+    /// instead.
+    ///
+    /// Both answer from one in-process cache and count into one hit counter: a
+    /// document either resolves is held for the other, one either invalidates
+    /// is gone for both, and a resolution under way in one is joined by the
+    /// other.
+    pub(crate) fn through(&self, l2_cache: Arc<dyn ContextCache>) -> HttpContextLoader {
+        HttpContextLoader {
+            client: self.client.clone(),
+            cache: self.cache.clone(),
+            registry: Arc::clone(&self.registry),
+            l2_cache: Some(l2_cache),
+            hit_counter: self.hit_counter.clone(),
+            allow_remote: self.allow_remote,
+            lifetimes: self.lifetimes,
+            max_context_bytes: self.max_context_bytes,
+            hosted: Arc::clone(&self.hosted),
+        }
     }
 
     /// The recogniser of the tenant's own stored `@context`s.
@@ -260,7 +280,7 @@ impl HttpContextLoader {
     /// [`run_in_batch_scope`](crate::batch_failure_scope::run_in_batch_scope))
     /// a reference that already failed fails again at once, with no attempt of
     /// its own.
-    async fn load_entry(&self, requested: &IriBuf) -> Result<LoadedContext, Arc<LoaderError>> {
+    pub(super) async fn load_entry(&self, requested: &IriBuf) -> Result<LoadedContext, Arc<LoaderError>> {
         let loaded = resolve_within_batch(requested, || async move {
             match self.resolution_of(requested)? {
                 Resolution::Stored(identifier) => match self.load_stored(&identifier).await? {
@@ -365,22 +385,6 @@ impl HttpContextLoader {
             document: fetched.value,
             document_url: fetched.document_url,
         })
-    }
-}
-
-impl Loader for HttpContextLoader {
-    type Error = LoaderError;
-
-    async fn load(&self, url: Iri<&str>) -> Result<RemoteDocument<IriBuf>, LoadError<Self::Error>> {
-        let url_iri = IriBuf::from(url);
-        let loaded = self.load_entry(&url_iri).await.map_err(|error| {
-            LoadError::new(url_iri.clone(), (*error).clone()) // clone: the cache keeps the shared error for every other waiter, so this one is copied out
-        })?;
-        // The document's base is the URL it was finally read from, after
-        // redirects and an alternate hop; a copy held without one is based on
-        // the URL the request named.
-        let base = loaded.document_url(&url_iri).clone(); // clone: the remote document owns its URL
-        Ok(loaded.document.remote_document(base))
     }
 }
 
@@ -523,6 +527,38 @@ mod tests {
         );
         pretty_assertions::assert_eq!(l2.reads.load(Ordering::Relaxed), 2, "the evicted entry is read from the durable cache again");
         pretty_assertions::assert_eq!(counter.pending(&url), 1, "one operation counts the context once");
+    }
+
+    #[tokio::test]
+    async fn a_loader_made_through_another_durable_cache_answers_from_the_same_memory_and_reads_only_its_own_cache() {
+        let url = IriBuf::new("https://example.com/wrapper.jsonld".to_owned()).expect("valid URL");
+        let (serving, serving_l2, counter) = counting_loader(&url);
+        let background_l2 = Arc::new(CountingL2 {
+            url: url.clone(),
+            payload: literal(&json!({ "@context": "https://example.com/terms.jsonld" })),
+            reads: AtomicUsize::new(0),
+        });
+        let background = serving.through(Arc::clone(&background_l2) as Arc<dyn ContextCache>);
+
+        run_in_operation_scope(background.load_document(&url))
+            .await
+            .expect("the background loader resolves the document");
+        serving.load_document(&url).await.expect("the serving loader finds the document held");
+        pretty_assertions::assert_eq!(
+            background_l2.reads.load(Ordering::Relaxed),
+            1,
+            "the resolving loader read its own durable cache"
+        );
+        pretty_assertions::assert_eq!(serving_l2.reads.load(Ordering::Relaxed), 0, "the other found the document in the shared memory");
+        assert!(counter.pending(&url) >= 1, "the background resolution counts into the one hit counter");
+
+        serving.invalidate(&url).await;
+        background.load_document(&url).await.expect("the background loader resolves the document again");
+        pretty_assertions::assert_eq!(
+            background_l2.reads.load(Ordering::Relaxed),
+            2,
+            "an entry one loader invalidates is gone for the other"
+        );
     }
 
     /// Clause 5.5.6: a document whose tail cannot be read because it cannot be
