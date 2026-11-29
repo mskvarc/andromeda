@@ -8,7 +8,7 @@
 //! text it reads with its own non-recursive reader.
 
 use crate::{
-    context_cache::DownloadedContext,
+    context_cache::{ContextCache, DownloadedContext},
     context_spec::ContextSpec,
     engine::{
         builder::JsonLdEngineBuilder,
@@ -64,6 +64,26 @@ impl JsonLdEngine {
     #[must_use]
     pub fn builder() -> JsonLdEngineBuilder {
         JsonLdEngineBuilder::new()
+    }
+
+    /// This engine, reading and writing the durable `@context` cache through
+    /// `l2_cache` instead of its own.
+    ///
+    /// Both answer from one memory: the loader's in-process cache, the term
+    /// cache, the processed and scanned contexts and the hit counter are
+    /// shared, so a context either resolves is held for the other, and only
+    /// the reads and writes that reach the durable cache go to `l2_cache`.
+    /// `l2_cache` holds the same rows, reached through other connections.
+    #[must_use]
+    pub fn through(&self, l2_cache: Arc<dyn ContextCache>) -> JsonLdEngine {
+        JsonLdEngine {
+            loader: Arc::new(self.loader.through(l2_cache)),
+            term_cache: self.term_cache.clone(),
+            hit_counter: self.hit_counter.clone(),
+            user_context_scans: Arc::clone(&self.user_context_scans),
+            compaction_contexts: Arc::clone(&self.compaction_contexts),
+            expansion_contexts: Arc::clone(&self.expansion_contexts),
+        }
     }
 
     /// The shared access counter, when one is attached.
