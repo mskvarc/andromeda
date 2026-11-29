@@ -1,21 +1,16 @@
-//! The page of a selection ordered by one Attribute whose every instance
-//! holds a number, or whose every instance holds a `DateTime` (clause 4.23).
+//! The page of a selection by identifiers, types and `attrs` alone, ordered by
+//! one Attribute whose every instance holds a number, or whose every instance
+//! holds a `DateTime` (clause 4.23).
 //!
-//! The plain page reads each Entity's ordered value through a lateral and
-//! sorts the whole selection on keys computed from it (the clause 4.23.2 rank
-//! of the value's datatype, then the value as each datatype compares), which
-//! no index orders, so a page of a hundred costs the selection. When every
-//! instance of the Attribute holds a number, every Entity carrying it ranks as
-//! a Number and compares on `value_number`; when every instance holds a
-//! `DateTime`, every carrier ranks as a `DateTime` and compares on the instant
-//! in `value_date_time` (clause 4.23.1). The Attribute's value index holds
-//! either in order. The page is then a `UNION ALL` of branches, each behind a
-//! one-time gate on the columns the Attribute's instances occupy:
+//! The plain page sorts the whole selection on keys no index orders, so a page
+//! of a hundred costs the selection. Read in the order of the Attribute's
+//! value index instead, the first page over 719 663 Entities takes 4.2 ms. The
+//! page is a `UNION ALL` of branches, each behind a one-time gate on the
+//! columns the Attribute's instances occupy:
 //!
-//! 1. the number walk and the `DateTime` walk: the instances of the Attribute
-//!    in value order, each kept when it is its Entity's first standing
-//!    instance in written order and its Entity is selected, ties broken by
-//!    identifier. Each is gated on its column holding every instance, so at
+//! 1. the number walk and the `DateTime` walk: the carriers of the Attribute
+//!    in value order among the selected Entities, each its Entity's first
+//!    standing instance and gated on its column holding every instance, so at
 //!    most one reads anything. The planner walks the value index or sorts the
 //!    selection's instances, whichever its estimates price lower, and reads as
 //!    many as the window needs;
@@ -27,45 +22,34 @@
 //! The statement decides at run time which branch answers, so an Attribute
 //! with no instance left opens both gates: the walks read nothing and the
 //! Entities without it fill the page. A walk in value order probes each
-//! instance it visits for its Entity's earlier instances and its selection,
-//! where the plain page reads each selected Entity once, so a window ending
-//! past [`VALUE_WALK_BOUND`] keeps the plain page.
+//! instance it visits for its Entity's earlier instances, where the plain page
+//! reads each selected Entity once, so a window ending past
+//! [`VALUE_WALK_BOUND`] keeps the plain page. A `q`, a geo-query or a `scopeQ`
+//! filters the carriers a walk visits, and a selective one would have this
+//! page visit most of the index for a page of a hundred. A `q` with a keyed
+//! term is cut by the keyed page instead, whose bounded walks read in value
+//! order, and every other filtered selection keeps the plain page.
 
 use crate::{
     entity_conditions::{GeoFilter, QFilter},
-    entity_page::{PageTotal, ProjectedPage, projected_page},
+    entity_page::ProjectedPage,
     gated_page::PageSource,
-    occupied_columns::{OccupiedColumns, held_alone, occupied_columns},
+    occupied_columns::held_alone,
+    value_order::ValueOrder,
     walked_column::{WalkedCarriers, WalkedColumn},
 };
 use andromeda_ngsi_ld_query::{
     entity::compiled::CompiledEntityQuery,
     entity_selection::ConsideredEntities,
-    ordering::{expanded_ordering_target::ExpandedOrderingTarget, sort_direction::SortDirection},
     page_window::{PageStart, PageWindow},
     read_order::ReadOrder,
 };
 use andromeda_postgresql_query::{
-    entity_ordering::ordering_collation,
-    entity_row_refs::EntityRowRefs,
     error::RenderError,
     one_time_gate::{count_of, materialized, wrapped},
-    ordering::result_ordering::{RankedValue, identifier_tiebreak, ranked_keys},
-    q_predicate::projection_probe::{Ca, of_attribute, projection_column, standing},
     query_names::QueryNames,
-    sort_key::SortKey,
-    standing_instant::instant_of,
 };
-use andromeda_postgresql_schema::current::CurrentAttributes;
-use andromeda_postgresql_seaquery::{
-    cast::typed_null,
-    collation::{PostgresCollation, collate},
-    literal::int_literal,
-    pg_type::PostgresType,
-};
-use andromeda_postgresql_stored_form::expiry::unexpired;
-use andromeda_postgresql_stored_values::attribute_name_key::AttributeNameKey;
-use sea_query::{Alias, Asterisk, Condition, Expr, ExprTrait, Iden, JoinType, Query, SelectStatement, UnionType, WithClause};
+use sea_query::{Alias, Asterisk, Condition, Expr, ExprTrait, Query, UnionType, WithClause};
 
 /// The furthest row a walk reads, the window's offset and its limit together,
 /// for the page to walk the value index rather than sort the selection.
@@ -73,35 +57,21 @@ use sea_query::{Alias, Asterisk, Condition, Expr, ExprTrait, Iden, JoinType, Que
 /// A client window ending at 10,000 reads one row more, the one whose
 /// presence tells whether the collection continues (clause 5.5.9), so the
 /// bound counts it.
-pub const VALUE_WALK_BOUND: u64 = 10_001;
+pub(crate) const VALUE_WALK_BOUND: u64 = 10_001;
 
-/// The name an instance of the same Entity's Attribute written before the
-/// carrier is read under.
-#[derive(Iden, Clone, Copy)]
-#[iden = "earlier"]
-struct Earlier;
-
-/// An ordering the value walk page may answer: one term on the own value of
-/// an Attribute the dictionary has recorded, over an offset window ending
-/// within [`VALUE_WALK_BOUND`].
+/// An ordering the value walk page answers: a [`ValueOrder`] over an offset
+/// window ending within [`VALUE_WALK_BOUND`].
 pub(crate) struct ValueWalkOrder {
-    /// The ordered Attribute.
-    attribute: AttributeNameKey,
-    /// The direction the term runs in.
-    direction: SortDirection,
-    /// The collation the term compares text under, which the plain page's
-    /// text key carries and every branch's must match.
-    collation: PostgresCollation,
+    /// The order the walks read the carriers in.
+    value: ValueOrder,
     /// How many Entities the window skips.
     offset: u32,
 }
 
 /// The ordering `query` asks for over `window`, when the value walk page may
-/// answer it.
-///
-/// Only a selection by identifiers, types and `attrs` is paged this way: a
-/// `q`, a geo-query or a scope query filters the Entities the walk visits, and
-/// a selective one would have it visit most of the index for a page.
+/// answer it: a selection by identifiers, types and `attrs` alone, ordered as
+/// a [`ValueOrder`] accepts, over an offset window ending within
+/// [`VALUE_WALK_BOUND`].
 pub(crate) fn value_walk_order(query: &CompiledEntityQuery, names: &QueryNames, window: &PageWindow) -> Option<ValueWalkOrder> {
     let offset = match window.start {
         PageStart::Offset(offset) if u64::from(offset) + u64::from(window.limit) <= VALUE_WALK_BOUND => offset,
@@ -112,24 +82,11 @@ pub(crate) fn value_walk_order(query: &CompiledEntityQuery, names: &QueryNames, 
         ConsideredEntities::Selected => selection.q.is_none() && selection.geo.is_none() && selection.scope_q.is_none(),
         ConsideredEntities::NoEntity => false,
     };
-    let [term] = query.ordering.terms.as_slice() else {
-        return None;
-    };
-    let path = match &term.target {
-        ExpandedOrderingTarget::Attribute(path) => path,
-        ExpandedOrderingTarget::Id
-        | ExpandedOrderingTarget::Type
-        | ExpandedOrderingTarget::Scope
-        | ExpandedOrderingTarget::CreatedAt
-        | ExpandedOrderingTarget::ModifiedAt => return None,
-    };
-    if !unfiltered || !path.is_simple() || term.direction.is_distance() {
+    if !unfiltered {
         return None;
     }
     Some(ValueWalkOrder {
-        attribute: names.attributes.get_str(path.attribute.as_str())?,
-        direction: SortDirection::from(term.direction),
-        collation: ordering_collation(term.collation.as_ref()),
+        value: ValueOrder::of(query, names)?,
         offset,
     })
 }
@@ -145,18 +102,18 @@ pub(crate) fn value_walk_page(source: &PageSource<'_>, order: &ValueWalkOrder) -
     let need = source.need();
     let whole = source.condition(QFilter::Whole, GeoFilter::Matched)?;
     let mut ctes = WithClause::new();
-    ctes.cte(materialized(occupied_columns(source.rows, order.attribute), OccupiedColumns));
+    ctes.cte(order.value.occupied(source.rows));
     let mut walked = Condition::any();
     let mut sorted = whole.clone();
     for column in WalkedColumn::ALL {
+        let carriers = order.value.carriers(source, column, source.relations.clone(), whole.clone(), need, None);
+        ctes.cte(materialized(carriers.select, column.carriers()));
         let gate = held_alone(column.held());
-        let carriers = carriers(source, order, column, whole.clone().add(gate.clone()), need);
-        ctes.cte(materialized(carriers, column.carriers()));
         walked = walked.add(gate.clone());
         sorted = sorted.add(gate.not());
     }
     let carried = count_of(WalkedCarriers::Numbers).add(count_of(WalkedCarriers::Instants));
-    let without = without_attribute(source, order, whole.add(walked).add(carried.lt(need)), need);
+    let without = order.value.without_attribute(source, whole.add(walked).add(carried.lt(need)), need);
     let (plain, read_order) = source.page(sorted, source.window)?;
 
     let mut ranked = Query::select();
@@ -184,76 +141,13 @@ pub(crate) fn value_walk_page(source: &PageSource<'_>, order: &ValueWalkOrder) -
     ))
 }
 
-/// The first `need` carriers of the Attribute in `column` among the Entities
-/// `condition` keeps, in the term's order, projected under the plain page's
-/// sort columns.
-fn carriers(source: &PageSource<'_>, order: &ValueWalkOrder, column: WalkedColumn, condition: Condition, need: u64) -> SelectStatement {
-    let rows = source.rows;
-    let mut page = Query::select();
-    source.relations.clone().apply_from(&mut page, source.schema, rows.standing());
-    page.join(
-        JoinType::InnerJoin,
-        rows.table(CurrentAttributes::Table).alias(Ca),
-        projection_column(CurrentAttributes::EntityKey).eq(rows.entity_key_column()),
-    )
-    .cond_where(
-        condition
-            .add(of_attribute(order.attribute))
-            .add(projection_column(column.held().column()).is_not_null())
-            .add(standing(rows))
-            .add(Expr::exists(earlier_instance(rows, order.attribute)).not()),
-    )
-    .limit(need);
-    let value = column.ranked_value(order.direction, &order.collation);
-    projected_page(page, rows, keys(value, order, rows), PageTotal::Omitted).select
-}
-
-/// The first `need` Entities `condition` keeps that carry no standing instance
-/// of the Attribute, in identifier order, projected under the plain page's
-/// sort columns with no value, which clause 4.23.2 ranks last.
-fn without_attribute(source: &PageSource<'_>, order: &ValueWalkOrder, condition: Condition, need: u64) -> SelectStatement {
-    let rows = source.rows;
-    let mut carried = Query::select();
-    carried
-        .expr(int_literal(1))
-        .from(rows.table(CurrentAttributes::Table).alias(Ca))
-        .and_where(projection_column(CurrentAttributes::EntityKey).eq(rows.entity_key_column()))
-        .and_where(of_attribute(order.attribute))
-        .and_where(standing(rows));
-    let mut page = Query::select();
-    source.relations.clone().apply_from(&mut page, source.schema, rows.standing());
-    page.cond_where(condition.add(Expr::exists(carried.take()).not())).limit(need);
-    let value = RankedValue {
-        rank: typed_null(PostgresType::Integer),
-        number: typed_null(PostgresType::Numeric),
-        instant: typed_null(PostgresType::Timestamptz),
-        text: collate(typed_null(PostgresType::Text), &order.collation),
-    };
-    projected_page(page, rows, keys(value, order, rows), PageTotal::Omitted).select
-}
-
-/// The keys a branch orders `value` by: the term's four, then the identifier.
-fn keys(value: RankedValue, order: &ValueWalkOrder, rows: &EntityRowRefs) -> Vec<SortKey> {
-    ranked_keys(value, order.direction).into_iter().chain([identifier_tiebreak(rows)]).collect()
-}
-
-/// A standing instance of the carrier's Entity's Attribute written before it:
-/// the ordered value is the first standing instance's in written order.
-fn earlier_instance(rows: &EntityRowRefs, attribute: AttributeNameKey) -> SelectStatement {
-    let column = |column: CurrentAttributes| Expr::col((Earlier, column));
-    Query::select()
-        .expr(int_literal(1))
-        .from(rows.table(CurrentAttributes::Table).alias(Earlier))
-        .and_where(column(CurrentAttributes::EntityKey).eq(projection_column(CurrentAttributes::EntityKey)))
-        .and_where(column(CurrentAttributes::AttributeNameKey).eq(attribute.get()))
-        .and_where(unexpired(column(CurrentAttributes::ExpiresAt), instant_of(rows.standing())))
-        .and_where(column(CurrentAttributes::Ordinal).lt(projection_column(CurrentAttributes::Ordinal)))
-        .take()
-}
-
 #[cfg(test)]
 mod tests {
-    use crate::{entity::build_query, entity_total::EntityTotal};
+    use crate::{
+        entity::build_query,
+        entity_total::EntityTotal,
+        geo_page_fixtures::{head_order, ordering_term, own_value},
+    };
     use andromeda_context_space::context_target::ContextTarget;
     use andromeda_ngsi_ld_geometry::geometry::Geometry;
     use andromeda_ngsi_ld_query::{
@@ -261,7 +155,7 @@ mod tests {
         entity::compiled::CompiledEntityQuery,
         entity_constraint::EntityConstraint,
         entity_selection::EntitySelection,
-        filter::{Filter, compiled_filter::CompiledFilter, language_matching::LanguageMatching, value_path::ValuePath},
+        filter::{Filter, compiled_filter::CompiledFilter, language_matching::LanguageMatching},
         name_stage::Written,
         namespace_expander::EXAMPLE_NAMESPACE,
         ordering::{
@@ -278,7 +172,7 @@ mod tests {
     use andromeda_postgresql_stored_values::{attribute_name_key::AttributeNameKey, entity_type_name_key::EntityTypeNameKey, resolved_names::ResolvedNames};
     use iri_rs::IriBuf;
     use pretty_assertions::assert_eq;
-    use sea_query::{PostgresQueryBuilder, SelectStatement};
+    use sea_query::SelectStatement;
 
     const SPEED: &str = "https://example.com/speed";
 
@@ -291,14 +185,6 @@ mod tests {
             ),
             types: ResolvedNames::from_pairs([("https://example.com/Vehicle".parse().expect("valid type name"), EntityTypeNameKey::from(1))]),
             ..QueryNames::default()
-        }
-    }
-
-    fn term(attribute: &str, direction: OrderingDirection) -> CompiledOrderingTerm {
-        CompiledOrderingTerm {
-            target: ExpandedOrderingTarget::Attribute(ValuePath::simple(attribute.parse().expect("valid attribute name"))),
-            direction,
-            collation: None,
         }
     }
 
@@ -321,17 +207,14 @@ mod tests {
             .select
     }
 
-    /// The order the head statement restates on the page's columns.
-    fn head_order(select: &SelectStatement) -> String {
-        let sql = select.to_string(PostgresQueryBuilder);
-        sql.rsplit_once(r#"AS "stored" ON TRUE "#).map_or(sql.as_str(), |(_, order)| order).to_owned()
-    }
-
     #[test]
     fn a_number_ordering_reads_the_carriers_in_value_order() {
         assert_statement_snapshot!(
             "value-walk-page-a-number-ordering-reads-the-carriers-in-value-order",
-            statement(&vehicles_by(vec![term(SPEED, OrderingDirection::Asc)]), &PageWindow::offset(100, 0))
+            statement(
+                &vehicles_by(vec![ordering_term(own_value(SPEED), OrderingDirection::Asc)]),
+                &PageWindow::offset(100, 0)
+            )
         );
     }
 
@@ -340,7 +223,10 @@ mod tests {
     fn a_date_time_ordering_reads_the_carriers_in_instant_order() {
         assert_statement_snapshot!(
             "value-walk-page-a-date-time-ordering-reads-the-carriers-in-instant-order",
-            statement(&vehicles_by(vec![term(SPEED, OrderingDirection::Asc)]), &PageWindow::offset(100, 0))
+            statement(
+                &vehicles_by(vec![ordering_term(own_value(SPEED), OrderingDirection::Asc)]),
+                &PageWindow::offset(100, 0)
+            )
         );
     }
 
@@ -348,7 +234,10 @@ mod tests {
     fn each_walk_is_gated_on_its_column_held_alone() {
         assert_statement_snapshot!(
             "value-walk-page-each-walk-is-gated-on-its-column-held-alone",
-            statement(&vehicles_by(vec![term(SPEED, OrderingDirection::Asc)]), &PageWindow::offset(100, 0))
+            statement(
+                &vehicles_by(vec![ordering_term(own_value(SPEED), OrderingDirection::Asc)]),
+                &PageWindow::offset(100, 0)
+            )
         );
     }
 
@@ -356,7 +245,10 @@ mod tests {
     fn the_occupied_columns_are_read_once() {
         assert_statement_snapshot!(
             "value-walk-page-the-occupied-columns-are-read-once",
-            statement(&vehicles_by(vec![term(SPEED, OrderingDirection::Asc)]), &PageWindow::offset(100, 0))
+            statement(
+                &vehicles_by(vec![ordering_term(own_value(SPEED), OrderingDirection::Asc)]),
+                &PageWindow::offset(100, 0)
+            )
         );
     }
 
@@ -367,7 +259,10 @@ mod tests {
     fn a_carrier_is_its_entitys_first_standing_instance_in_written_order() {
         assert_statement_snapshot!(
             "value-walk-page-a-carrier-is-its-entitys-first-standing-instance-in-written-order",
-            statement(&vehicles_by(vec![term(SPEED, OrderingDirection::Asc)]), &PageWindow::offset(100, 0))
+            statement(
+                &vehicles_by(vec![ordering_term(own_value(SPEED), OrderingDirection::Asc)]),
+                &PageWindow::offset(100, 0)
+            )
         );
     }
 
@@ -377,7 +272,10 @@ mod tests {
     fn entities_without_the_attribute_follow_only_when_both_walks_fall_short() {
         assert_statement_snapshot!(
             "value-walk-page-entities-without-the-attribute-follow-only-when-both-walks-fall-short",
-            statement(&vehicles_by(vec![term(SPEED, OrderingDirection::Asc)]), &PageWindow::offset(20, 40))
+            statement(
+                &vehicles_by(vec![ordering_term(own_value(SPEED), OrderingDirection::Asc)]),
+                &PageWindow::offset(20, 40)
+            )
         );
     }
 
@@ -385,14 +283,17 @@ mod tests {
     fn the_plain_page_answers_when_neither_column_is_held_alone() {
         assert_statement_snapshot!(
             "value-walk-page-the-plain-page-answers-when-neither-column-is-held-alone",
-            statement(&vehicles_by(vec![term(SPEED, OrderingDirection::Asc)]), &PageWindow::offset(100, 0))
+            statement(
+                &vehicles_by(vec![ordering_term(own_value(SPEED), OrderingDirection::Asc)]),
+                &PageWindow::offset(100, 0)
+            )
         );
     }
 
     /// Each gate beside the selection's own filters must stay one term.
     #[test]
     fn the_gate_is_one_term_beside_the_selections_other_filters() {
-        let mut query = vehicles_by(vec![term(SPEED, OrderingDirection::Asc)]);
+        let mut query = vehicles_by(vec![ordering_term(own_value(SPEED), OrderingDirection::Asc)]);
         query.selection.attrs = vec![IriBuf::new(SPEED.to_owned()).expect("valid IRI")];
         assert_statement_snapshot!(
             "value-walk-page-the-gate-is-one-term-beside-the-selections-other-filters",
@@ -407,7 +308,10 @@ mod tests {
     fn a_descending_number_ordering_ranks_numbers_in_the_reversed_sequence_and_keeps_the_identifier_ascending() {
         assert_statement_snapshot!(
             "value-walk-page-a-descending-number-ordering-ranks-numbers-in-the-reversed-sequence-and-keeps-the-identifier-ascending",
-            statement(&vehicles_by(vec![term(SPEED, OrderingDirection::Desc)]), &PageWindow::offset(100, 0))
+            statement(
+                &vehicles_by(vec![ordering_term(own_value(SPEED), OrderingDirection::Desc)]),
+                &PageWindow::offset(100, 0)
+            )
         );
     }
 
@@ -418,7 +322,10 @@ mod tests {
     fn a_descending_date_time_ordering_ranks_date_times_first_and_keeps_the_identifier_ascending() {
         assert_statement_snapshot!(
             "value-walk-page-a-descending-date-time-ordering-ranks-date-times-first-and-keeps-the-identifier-ascending",
-            statement(&vehicles_by(vec![term(SPEED, OrderingDirection::Desc)]), &PageWindow::offset(100, 0))
+            statement(
+                &vehicles_by(vec![ordering_term(own_value(SPEED), OrderingDirection::Desc)]),
+                &PageWindow::offset(100, 0)
+            )
         );
     }
 
@@ -427,7 +334,7 @@ mod tests {
     #[test]
     fn a_value_walk_restates_the_order_of_the_plain_page() {
         for (index, direction) in [OrderingDirection::Asc, OrderingDirection::Desc].into_iter().enumerate() {
-            let query = vehicles_by(vec![term(SPEED, direction)]);
+            let query = vehicles_by(vec![ordering_term(own_value(SPEED), direction)]);
             let walked = statement(&query, &PageWindow::offset(100, 0));
             assert_statement_snapshot!(
                 format!("value-walk-page-a-value-walk-restates-the-order-of-the-plain-page-{}", index * 2 + 1),
@@ -446,7 +353,7 @@ mod tests {
     /// window a client asks for ending at 10,000 is walked.
     #[test]
     fn a_client_window_ending_at_the_bound_is_walked() {
-        let query = vehicles_by(vec![term(SPEED, OrderingDirection::Asc)]);
+        let query = vehicles_by(vec![ordering_term(own_value(SPEED), OrderingDirection::Asc)]);
         assert_statement_snapshot!(
             "value-walk-page-a-client-window-ending-at-the-bound-is-walked-1",
             statement(&query, &PageWindow::offset(100, 9_900).with_lookahead())
@@ -459,7 +366,7 @@ mod tests {
 
     #[test]
     fn an_unfiltered_selection_reads_the_carriers_beside_the_entities() {
-        let mut query = vehicles_by(vec![term(SPEED, OrderingDirection::Asc)]);
+        let mut query = vehicles_by(vec![ordering_term(own_value(SPEED), OrderingDirection::Asc)]);
         query.selection.selectors = vec![EntityConstraint::builder().build()];
         assert_statement_snapshot!(
             "value-walk-page-an-unfiltered-selection-reads-the-carriers-beside-the-entities",
@@ -469,15 +376,18 @@ mod tests {
 
     #[test]
     fn an_ordering_the_value_index_cannot_serve_keeps_the_plain_page() {
-        let mut filtered = vehicles_by(vec![term(SPEED, OrderingDirection::Asc)]);
+        let mut filtered = vehicles_by(vec![ordering_term(own_value(SPEED), OrderingDirection::Asc)]);
         filtered.selection.q = Some(CompiledFilter::new(
             EXAMPLE_NAMESPACE
                 .expanded("\"https://example.com/speed\"!=1".parse::<Filter<Written>>().expect("valid q"))
                 .expect("the names expand"),
             LanguageMatching::TagEquality,
         ));
-        let two_terms = vehicles_by(vec![term(SPEED, OrderingDirection::Asc), term(SPEED, OrderingDirection::Desc)]);
-        let mut sub_attribute = vehicles_by(vec![term(SPEED, OrderingDirection::Asc)]);
+        let two_terms = vehicles_by(vec![
+            ordering_term(own_value(SPEED), OrderingDirection::Asc),
+            ordering_term(own_value(SPEED), OrderingDirection::Desc),
+        ]);
+        let mut sub_attribute = vehicles_by(vec![ordering_term(own_value(SPEED), OrderingDirection::Asc)]);
         if let Some(CompiledOrderingTerm {
             target: ExpandedOrderingTarget::Attribute(path),
             ..
@@ -485,17 +395,12 @@ mod tests {
         {
             path.sub_attributes = vec!["https://example.com/accuracy".parse().expect("valid attribute name")];
         }
-        let mut distance = vehicles_by(vec![term("https://example.com/location", OrderingDirection::DistAsc)]);
+        let mut distance = vehicles_by(vec![ordering_term(own_value("https://example.com/location"), OrderingDirection::DistAsc)]);
         distance.ordering.geometry = Some(OrderingGeometry::new(
             serde_json::from_value::<Geometry>(serde_json::json!({ "type": "Point", "coordinates": [13.4, 52.5] })).expect("point parses"),
         ));
-        let unrecorded = vehicles_by(vec![term("https://example.com/neverWritten", OrderingDirection::Asc)]);
-        let mut by_identifier = vehicles_by(vec![]);
-        by_identifier.ordering.terms = vec![CompiledOrderingTerm {
-            target: ExpandedOrderingTarget::Id,
-            direction: OrderingDirection::Asc,
-            collation: None,
-        }];
+        let unrecorded = vehicles_by(vec![ordering_term(own_value("https://example.com/neverWritten"), OrderingDirection::Asc)]);
+        let by_identifier = vehicles_by(vec![ordering_term(ExpandedOrderingTarget::Id, OrderingDirection::Asc)]);
         for (index, query) in [filtered, two_terms, sub_attribute, distance, unrecorded, by_identifier]
             .into_iter()
             .enumerate()
@@ -515,7 +420,7 @@ mod tests {
     fn a_value_walk_is_planned_with_its_bound_values_and_runs_serially() {
         let built = build_query(
             &ContextTarget::Live,
-            &vehicles_by(vec![term(SPEED, OrderingDirection::Asc)]),
+            &vehicles_by(vec![ordering_term(own_value(SPEED), OrderingDirection::Asc)]),
             &PageWindow::offset(100, 0),
             CountPolicy::Omit,
             &names(),
@@ -531,7 +436,7 @@ mod tests {
     fn a_counted_value_walk_counts_the_selection_on_its_own() {
         let built = build_query(
             &ContextTarget::Live,
-            &vehicles_by(vec![term(SPEED, OrderingDirection::Asc)]),
+            &vehicles_by(vec![ordering_term(own_value(SPEED), OrderingDirection::Asc)]),
             &PageWindow::offset(100, 0),
             CountPolicy::Emit,
             &names(),

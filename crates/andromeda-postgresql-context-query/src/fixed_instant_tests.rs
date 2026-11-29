@@ -5,6 +5,7 @@
 use crate::{
     entity::{EntityQuery, build_ids_query, build_query},
     entity_total::{EntityTotal, TotalCount},
+    geo_page_fixtures::ordering_term,
 };
 use andromeda_context_space::context_target::ContextTarget;
 use andromeda_ngsi_ld_geometry::{geo_rel::GeoRel, geometry::Geometry, positive_distance::PositiveDistance};
@@ -17,12 +18,7 @@ use andromeda_ngsi_ld_query::{
     geo::compiled_geo_query::CompiledGeoQuery,
     name_stage::{Expanded, Written},
     namespace_expander::EXAMPLE_NAMESPACE,
-    ordering::{
-        compiled_ordering_term::CompiledOrderingTerm,
-        expanded_ordering_target::ExpandedOrderingTarget,
-        ordering_direction::OrderingDirection,
-        ordering_geometry::OrderingGeometry,
-    },
+    ordering::{expanded_ordering_target::ExpandedOrderingTarget, ordering_direction::OrderingDirection, ordering_geometry::OrderingGeometry},
     page_window::{PageStart, PageWindow},
     pattern::Pattern,
     scope::scope_query::ScopeQuery,
@@ -97,11 +93,7 @@ fn filtered(q: &str) -> CompiledEntityQuery {
 
 fn ordered_by(direction: OrderingDirection, path: ValuePath<Expanded>) -> CompiledEntityQuery {
     let mut ordered = query(EntitySelection::builder().selectors(vec![of_type("Vehicle")]).build());
-    ordered.ordering.terms = vec![CompiledOrderingTerm {
-        target: ExpandedOrderingTarget::Attribute(path),
-        direction,
-        collation: None,
-    }];
+    ordered.ordering.terms = vec![ordering_term(ExpandedOrderingTarget::Attribute(path), direction)];
     ordered
 }
 
@@ -169,6 +161,8 @@ fn every_page_shape() -> Vec<(&'static str, CompiledEntityQuery, PageWindow, Cou
     by_distance.ordering.geometry = Some(OrderingGeometry::new(point()));
     let mut by_sub_attribute = attribute("speed");
     by_sub_attribute.sub_attributes = vec!["https://example.com/accuracy".parse().expect("valid attribute name")];
+    let mut ordered_keyed = ordered_by(OrderingDirection::Asc, attribute("temperature"));
+    ordered_keyed.selection.q = filtered("\"https://example.com/speed\">1").selection.q;
     let mut shapes = vec![
         ("plain", query(EntitySelection::builder().build()), first_page(), CountPolicy::Emit),
         (
@@ -194,6 +188,7 @@ fn every_page_shape() -> Vec<(&'static str, CompiledEntityQuery, PageWindow, Cou
             CountPolicy::Emit,
         ),
         ("keyed existence", filtered(&format!("\"{TEMPERATURE}\"")), first_page(), CountPolicy::Emit),
+        ("keyed in value order", ordered_keyed, first_page(), CountPolicy::Omit),
         (
             "carrier",
             query(

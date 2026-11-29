@@ -30,6 +30,7 @@ use crate::{
     gated_page::{GatedColumns, PageSource, gated_page},
     gated_reads::{GatedReads, IndexRead},
     page_walk::{PageWalk, Walked},
+    walk_selection::WalkOrder,
 };
 use andromeda_ngsi_ld_query::{count_policy::CountPolicy, entity::compiled::CompiledEntityQuery, entity_selection::ConsideredEntities, read_order::ReadOrder};
 use andromeda_postgresql_query::{entity_row_refs::EntityRowRefs, error::RenderError, one_time_gate::CandidateBound, query_names::QueryNames};
@@ -114,6 +115,7 @@ pub(crate) fn carrier_page(source: &PageSource<'_>, carriers: SelectStatement, c
         probe: Condition::all().add(Expr::exists(probe.take())),
         short: CARRIER_SHORT_WALK,
         continued: None,
+        order: WalkOrder::Page,
     };
     let read = IndexRead {
         candidates: carriers,
@@ -131,7 +133,7 @@ pub(crate) fn carrier_page(source: &PageSource<'_>, carriers: SelectStatement, c
 
 #[cfg(test)]
 mod tests {
-    use crate::{entity::build_query, entity_total::EntityTotal};
+    use crate::{entity::build_query, entity_total::EntityTotal, geo_page_fixtures::ordering_term};
     use andromeda_context_space::context_target::ContextTarget;
     use andromeda_ngsi_ld_query::{
         count_policy::CountPolicy,
@@ -141,7 +143,7 @@ mod tests {
         filter::{Filter, compiled_filter::CompiledFilter, language_matching::LanguageMatching},
         name_stage::Written,
         namespace_expander::EXAMPLE_NAMESPACE,
-        ordering::{compiled_ordering_term::CompiledOrderingTerm, expanded_ordering_target::ExpandedOrderingTarget, ordering_direction::OrderingDirection},
+        ordering::{expanded_ordering_target::ExpandedOrderingTarget, ordering_direction::OrderingDirection},
         page_window::PageWindow,
         type_selection::TypeSelection,
     };
@@ -282,11 +284,7 @@ mod tests {
             LanguageMatching::TagEquality,
         ));
         let mut ordered = by_attrs(&["headSign"]);
-        ordered.ordering.terms = vec![CompiledOrderingTerm {
-            target: ExpandedOrderingTarget::ModifiedAt,
-            direction: OrderingDirection::Desc,
-            collation: None,
-        }];
+        ordered.ordering.terms = vec![ordering_term(ExpandedOrderingTarget::ModifiedAt, OrderingDirection::Desc)];
         for (index, query) in [filtered, ordered, by_attrs(&["neverWritten"])].into_iter().enumerate() {
             let built = build_query(&ContextTarget::Live, &query, &PageWindow::offset(100, 0), CountPolicy::Omit, &names()).expect("valid entity query");
             assert_statement_snapshot!(

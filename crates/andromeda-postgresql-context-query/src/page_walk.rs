@@ -1,5 +1,5 @@
-//! The walks of a gated page: the selection read in page order, each Entity
-//! it yields tested and probed on its own.
+//! The walks of a gated page: the Entities of the selection visited in the
+//! walk's order, each it yields tested and probed on its own.
 //!
 //! The short walk visits the first Entities of the selection, the continued
 //! walk the next ones when the short walk's matches project the page full
@@ -8,15 +8,34 @@
 //! the skipped Entities without probing them, and hands on the short walk's
 //! matches with its own.
 //!
+//! The short and the continued walk visit the selection in the walk's order
+//! ([`WalkOrder`]), and the full walk in page order. Page order is the order
+//! the page is cut in, which under an `orderBy` on an Attribute is the clause
+//! 4.23.2 sort key: no index yields it, so a bounded walk in page order reads
+//! and sorts every member of the selection before its first probe. A keyed
+//! page of `status=="fail"` among 500 000 Sensors ordered by a number takes 776
+//! to 879 ms that way, and the page of one stop's 1 078 times among 719 663
+//! ordered by a String 1 152 to 1 312 ms. A walk in value order reads instead,
+//! for each column a value index orders, the carriers of the Attribute in that
+//! order, each probed and tested as a walk in page order probes its Entities
+//! and capped at what the walk needs, and keeps their `UNION ALL`. Each
+//! column's read opens only while its column holds every instance, so at most
+//! one keeps anything, and a String or a mix of kinds leaves both walks empty.
+//! An Entity without the Attribute ranks after every value (clause 4.23.2) and
+//! no carrier read visits it, so the full walk, which must reach it, stays in
+//! page order.
+//!
 //! The walk of several types is one stream per alternative, each in
 //! identifier order and disjoint from the others, which PostgreSQL never
-//! merges in order without sorting every member first. The short and the
-//! continued walk read each stream up to the end of their span and visit the
-//! span of the merge in page order, so a short walk of 1 000 Entities reads
-//! at most 1 000 of each type. The full walk walks each stream on its own up
-//! to the matches the page needs, and merges what they keep.
+//! merges in order without sorting every member first. In page order the
+//! short and the continued walk read each stream up to the end of their span
+//! and visit the span of the merge, so a short walk of 1 000 Entities reads at
+//! most 1 000 of each type. In value order they read the carriers among the
+//! union of the streams, which the value index orders whatever stream a
+//! carrier's Entity is in. The full walk walks each stream on its own up to
+//! the matches the page needs, and merges what they keep.
 //!
-//! Every walk reads the selection as a subquery in page order and probes each
+//! Every walk reads the selection as a subquery in its order and probes each
 //! Entity it yields in a lateral subquery behind `OFFSET 0`, which the
 //! planner can neither merge into the walk nor turn into a join. Probed as a
 //! filter of the walk, a term the planner prices as rare becomes a hash of
@@ -52,15 +71,15 @@
 
 use crate::{
     entity_conditions::{EntityConditions, all_of},
-    entity_page::{PageTotal, ProjectedPage},
+    entity_page::ProjectedPage,
     entity_relations::EntityRelations,
     gated_page::PageSource,
-    walk_streams::{merged, streamed_page},
+    value_order::varying_keys,
+    walk_selection::{WalkOrder, WalkSpan, every_in_page_order, in_page_order, in_value_order, walk_start},
+    walk_streams::merged,
+    walked_column::WalkedColumn,
 };
-use andromeda_ngsi_ld_query::{
-    page_window::{PageStart, PageWindow},
-    read_order::ReadOrder,
-};
+use andromeda_ngsi_ld_query::{page_window::PageWindow, read_order::ReadOrder};
 use andromeda_postgresql_query::{
     entity_row_refs::EntityRowRefs,
     error::RenderError,
@@ -94,8 +113,8 @@ pub(crate) fn walked_rows(rows: &EntityRowRefs) -> EntityRowRefs {
     EntityRowRefs::unaliased(rows.schema().cloned()).keyed_by(Walked).standing_at(rows.standing())
 }
 
-/// The walks of a gated page: the selection in page order, each Entity it
-/// yields probed for the filter.
+/// The walks of a gated page: the selection in the walk's order, each Entity
+/// it yields probed for the filter.
 pub(crate) struct PageWalk<'a> {
     /// What the walks read: the selection's relations, or fewer when the
     /// probe reads the rest.
@@ -113,35 +132,29 @@ pub(crate) struct PageWalk<'a> {
     /// the short walk's matches project the page full within them; `None`
     /// when the page never walks on.
     pub(crate) continued: Option<u32>,
+    /// The order the short and the continued walk visit the selection in;
+    /// the full walk visits it in page order whatever this says.
+    pub(crate) order: WalkOrder,
 }
 
-/// The short walk: the first `walk.short` Entities of the selection in page
-/// order, from where `window` starts, that the filters and the probe keep, at
-/// most `need` of them, and the order its rows come back in.
+/// The short walk: the first `walk.short` Entities of the selection in the
+/// walk's order, from where `window` starts, that the filters and the probe
+/// keep, at most `need` of them, and the order its rows come back in.
 ///
 /// The filters and the probe test the Entities the walk yields rather than
 /// the walk itself, so the walk visits `walk.short` Entities at most whatever
 /// they keep. A walk shorter than `need` cannot fill the page, so it visits
 /// none.
 pub(crate) fn short_walk(walk: &PageWalk<'_>, window: &PageWindow, need: u64) -> Result<(ProjectedPage, ReadOrder), RenderError> {
-    let (mut matches, read_order) = walked_in_order(
-        &walk.source,
-        walk.walked.clone(),
-        walk.probe.clone(),
-        Vec::new(),
-        window,
-        WalkSpan::First(short_length(walk, need)),
-    )?;
-    matches.select.limit(need);
-    Ok((matches, read_order))
+    bounded_walk(walk, window, WalkSpan::First(short_length(walk, need)), Vec::new(), need)
 }
 
 /// The continued walk over the short walk's matches ([`WalkMatches::Short`]),
 /// which holds those matches and then the Entities among the next
-/// `walk.continued` of the selection in page order that the filters and the
-/// probe keep, at most `need` together, ordered as `order` orders the page.
-/// `None` when the page never walks on, its short walk visits no Entity, or
-/// no number of the short walk's matches short of `need` projects the page
+/// `walk.continued` of the selection in the walk's order that the filters and
+/// the probe keep, at most `need` together, ordered as `order` orders the
+/// page. `None` when the page never walks on, its short walk visits no Entity,
+/// or no number of the short walk's matches short of `need` projects the page
 /// full.
 ///
 /// The walk on runs only when the short walk fell short of `need` with
@@ -163,11 +176,9 @@ pub(crate) fn continued_walk(walk: &PageWalk<'_>, window: &PageWindow, need: u64
         skipped: short,
         visited: continued,
     };
-    let (on, _) = walked_in_order(&walk.source, walk.walked.clone(), walk.probe.clone(), gates, window, span)?;
-    let mut on = on.select;
-    on.limit(need - least);
+    let (on, _) = bounded_walk(walk, window, span, gates, need - least)?;
     let mut walks = WalkMatches::Short.rows();
-    walks.union(UnionType::All, wrapped(on, "walked_on"));
+    walks.union(UnionType::All, wrapped(on.select, "walked_on"));
     let mut matches = wrapped(walks.take(), "walks");
     for (column, key_order) in order {
         key_order.order_by(&mut matches, Expr::col(column.clone()));
@@ -210,8 +221,13 @@ pub(crate) fn full_walk(walk: PageWalk<'_>, window: &PageWindow, fell_short: &[S
     let PageWalk { source, walked, probe, .. } = walk;
     let walk_stream = |relations: &EntityRelations, walked: EntityConditions, probe: Condition| -> Result<ProjectedPage, RenderError> {
         let stream = PageSource { relations, ..source };
-        let (matches, _) = walked_in_order(&stream, walked, probe, fell_short.to_vec(), window, WalkSpan::Every)?;
-        Ok(matches)
+        let EntityConditions { selection, tested } = walked;
+        let (every, _) = every_in_page_order(&stream, relations.walked(stream.query), all_of(selection), walk_start(window))?;
+        let ProjectedPage { select, order } = every;
+        Ok(ProjectedPage {
+            select: probed(stream.rows, select, &order, tested, probe, fell_short.to_vec()),
+            order,
+        })
     };
     let (first, rest) = source.relations.clone().streams();
     let rest = rest
@@ -222,88 +238,91 @@ pub(crate) fn full_walk(walk: PageWalk<'_>, window: &PageWindow, fell_short: &[S
     Ok(merged(walk_stream(&first, walked, probe)?, rest, window, 0).select)
 }
 
-/// Which Entities of the selection a walk visits, in page order from where
-/// the window starts.
-#[derive(Clone, Copy)]
-enum WalkSpan {
-    /// The first this many.
-    First(u32),
-    /// `visited` of them past the first `skipped`.
-    Past {
-        /// How many the walk passes over unprobed.
-        skipped: u32,
-        /// How many it visits after them.
-        visited: u32,
-    },
-    /// Every one.
-    Every,
+/// The walk of `walk` over `span` from where `window` starts, in the walk's
+/// order, each Entity it visits kept when the filters and the probe hold over
+/// [`walked_rows`] and each of `gates` holds, at most `cap` of them, and the
+/// order its rows come back in, its rows projected under the page's sort
+/// columns.
+///
+/// The selection is read by its selectors alone, through the walked
+/// relations ([`EntityRelations::walked`]), so a search row it reads is looked
+/// up for each Entity it yields. In value order the walk is one walk per
+/// column a value index orders, each capped at `cap` on its own and opened
+/// only while its column holds every instance, so their `UNION ALL` holds at
+/// most `cap` matches.
+///
+/// A column's walk orders its matches by the column's value and the
+/// identifier alone ([`varying_keys`]). Within the read of one column's
+/// carriers the rank and the other values are the same constant for every
+/// row, so the read yields its rows in the order of those two keys, and the
+/// walk takes them in the order they come and stops at the page's matches.
+/// The statement reading the walk's matches orders them by every sort column,
+/// as every other branch's rows are.
+fn bounded_walk(walk: &PageWalk<'_>, window: &PageWindow, span: WalkSpan, gates: Vec<SimpleExpr>, cap: u64) -> Result<(ProjectedPage, ReadOrder), RenderError> {
+    let source = &walk.source;
+    let start = walk_start(window);
+    let relations = source.relations.walked(source.query);
+    // clone: the short and the continued walk each read the page's filters into a statement of their own
+    let EntityConditions { selection, tested } = walk.walked.clone();
+    let selectors = all_of(selection);
+    match &walk.order {
+        WalkOrder::Page => {
+            let (visited, read_order) = in_page_order(source, relations, selectors, start, span)?;
+            let ProjectedPage { select, order } = visited;
+            let mut matches = probed(source.rows, select, &order, tested, walk.probe.clone(), gates);
+            matches.limit(cap);
+            Ok((ProjectedPage { select: matches, order }, read_order))
+        }
+        WalkOrder::Value(value) => {
+            let read_order = start.read_order();
+            let column_walk = |column: WalkedColumn, relations: EntityRelations, selectors: Condition, tested: Vec<Condition>, gates: Vec<SimpleExpr>| {
+                let ProjectedPage { select, order } = in_value_order(source, value, column, relations, selectors, span);
+                let mut matches = probed(source.rows, select, varying_keys(column, &order), tested, walk.probe.clone(), gates);
+                matches.limit(cap);
+                ProjectedPage { select: matches, order }
+            };
+            let [first, last] = WalkedColumn::ALL;
+            // clone: each column's walk reads the selection under the same filters and gates, which the last column takes
+            let first = column_walk(first, relations.clone(), selectors.clone(), tested.clone(), gates.clone());
+            let last = column_walk(last, relations, selectors, tested, gates);
+            let ProjectedPage { select: first, order } = first;
+            let mut matches = wrapped(first, "column_walk");
+            matches.union(UnionType::All, wrapped(last.select, "column_walk"));
+            Ok((ProjectedPage { select: matches, order }, read_order))
+        }
+    }
 }
 
-/// The selection `walked` reads, in page order from where `window` starts,
-/// the Entities of it `span` names, each it yields kept when the rest of
-/// `walked` and `probe` hold over [`walked_rows`], ordered as the page is,
-/// behind `gates`.
+/// Each Entity `selection` yields, kept when `tested` and `probe` hold over
+/// the [`walked_rows`] of `rows` and each of `gates` holds, ordered by the
+/// sort columns `ordered_by` names.
 ///
-/// The selection is a subquery behind its `LIMIT`, or behind `OFFSET 0`
-/// without one, and the filters and the probe lateral subqueries behind
+/// `selection` is read as a subquery behind its `LIMIT`, or behind `OFFSET 0`
+/// without one, and the filters and the probe as lateral subqueries behind
 /// `OFFSET 0`, which keeps the planner from merging any into another: it
-/// visits the Entities in page order, tests each in turn, and stops once the
-/// statement has its rows. The selection reads the walked relations
-/// ([`EntityRelations::walked`]) by its selectors, so a search row it reads
-/// is looked up for each Entity it yields. A span with a length reads each
-/// stream of a type walk of several alternatives up to its end
-/// ([`streamed_page`]); every Entity is walked one stream at a time
-/// ([`full_walk`]).
-fn walked_in_order(
-    source: &PageSource<'_>,
-    walked: EntityConditions,
+/// visits the Entities in order, tests each in turn, and stops once the
+/// statement has its rows.
+fn probed<'k>(
+    rows: &EntityRowRefs,
+    selection: SelectStatement,
+    ordered_by: impl IntoIterator<Item = &'k (Alias, KeyOrder)>,
+    tested: Vec<Condition>,
     probe: Condition,
     gates: Vec<SimpleExpr>,
-    window: &PageWindow,
-    span: WalkSpan,
-) -> Result<(ProjectedPage, ReadOrder), RenderError> {
-    let start = match &window.start {
-        PageStart::Offset(_) => PageStart::Offset(0),
-        PageStart::Cursor(cursor) => PageStart::Cursor(cursor.clone()),
-    };
-    let EntityConditions { selection: selectors, tested } = walked;
-    let relations = source.relations.walked(source.query);
-    let selectors = all_of(selectors);
-    let (selection, read_order) = match span {
-        WalkSpan::First(limit) => streamed_page(source, relations, selectors, &PageWindow { limit, start }, 0, PageTotal::Omitted)?,
-        WalkSpan::Past { skipped, visited } => streamed_page(
-            source,
-            relations,
-            selectors,
-            &PageWindow { limit: visited, start },
-            u64::from(skipped),
-            PageTotal::Omitted,
-        )?,
-        WalkSpan::Every => {
-            let (mut every, read_order) = source.page_through(relations, selectors, &PageWindow { limit: 0, start }, PageTotal::Omitted)?;
-            every.select.reset_limit().offset(0);
-            (every, read_order)
-        }
-    };
-    let ProjectedPage { select: selection, order } = selection;
+) -> SelectStatement {
     let mut matches = Query::select();
     matches.column((Walked, Asterisk)).from_subquery(selection, Walked);
     if !tested.is_empty() {
-        matches.join_lateral(
-            JoinType::InnerJoin,
-            searched(&walked_rows(source.rows), all_of(tested)),
-            Filtered,
-            Condition::all(),
-        );
+        matches.join_lateral(JoinType::InnerJoin, searched(&walked_rows(rows), all_of(tested)), Filtered, Condition::all());
     }
     matches.join_lateral(JoinType::InnerJoin, fenced(probe), Kept, Condition::all());
     for gate in gates {
         matches.and_where(gate);
     }
-    for (column, key_order) in &order {
+    for (column, key_order) in ordered_by {
         key_order.order_by(&mut matches, Expr::col((Walked, column.clone())));
     }
-    Ok((ProjectedPage { select: matches.take(), order }, read_order))
+    matches.take()
 }
 
 /// `SELECT 1` when `condition` holds, behind `OFFSET 0`, which the planner can

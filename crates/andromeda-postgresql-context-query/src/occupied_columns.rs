@@ -20,15 +20,17 @@
 //!   are probed with an `EXISTS` that also names the value kind the row pins
 //!   to the column. The statistics on the Attribute's key and the value kind
 //!   keep their most common pairs, so the planner sees how few of the
-//!   Attribute's instances hold that kind.
+//!   Attribute's instances hold that kind. Every probe writes the Attribute's
+//!   key into the statement, so a generic plan sees the pair as well.
 //!
 //! Every probe reads every instance, standing or not: an expired instance of
 //! another kind closes a walk, which keeps the probes on their indexes. The
 //! probes run once, in a materialised CTE every gate of the statement reads.
 
+use crate::ordered_attribute::instance_of;
 use andromeda_postgresql_query::{
     entity_row_refs::EntityRowRefs,
-    q_predicate::projection_probe::{Ca, of_attribute, projection_column},
+    q_predicate::projection_probe::{Ca, projection_column},
 };
 use andromeda_postgresql_schema::current::CurrentAttributes;
 use andromeda_postgresql_seaquery::literal::int_literal;
@@ -150,7 +152,7 @@ fn occupied_probe(rows: &EntityRowRefs, attribute: AttributeNameKey, column: Hel
     instance
         .expr(int_literal(1))
         .from(rows.table(CurrentAttributes::Table).alias(Ca))
-        .and_where(of_attribute(attribute));
+        .and_where(instance_of(attribute));
     match column.probe() {
         Probe::Ordered(order) => {
             instance

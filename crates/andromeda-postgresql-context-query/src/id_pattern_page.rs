@@ -23,6 +23,7 @@ use crate::{
     gated_page::{GatedColumns, PageSource, gated_page},
     gated_reads::{GatedReads, IndexRead},
     page_walk::{PageWalk, Walked},
+    walk_selection::WalkOrder,
 };
 use andromeda_ngsi_ld_query::{
     entity::compiled::CompiledEntityQuery,
@@ -109,6 +110,7 @@ pub(crate) fn id_pattern_page(source: &PageSource<'_>, matches: PatternMatches<'
         probe: Condition::all().add(pattern_predicate(walked_identifier, matches.pattern, PatternIndexes::None)),
         short: ID_PATTERN_SHORT_WALK,
         continued: None,
+        order: WalkOrder::Page,
     };
     let read = IndexRead {
         candidates: matches.select,
@@ -125,6 +127,7 @@ mod tests {
     use crate::{
         entity::{EntityQuery, build_query},
         entity_total::EntityTotal,
+        geo_page_fixtures::ordering_term,
     };
     use andromeda_context_space::context_target::ContextTarget;
     use andromeda_ngsi_ld_query::{
@@ -135,7 +138,7 @@ mod tests {
         filter::{Filter, compiled_filter::CompiledFilter, language_matching::LanguageMatching},
         name_stage::{Expanded, Written},
         namespace_expander::EXAMPLE_NAMESPACE,
-        ordering::{compiled_ordering_term::CompiledOrderingTerm, expanded_ordering_target::ExpandedOrderingTarget, ordering_direction::OrderingDirection},
+        ordering::{expanded_ordering_target::ExpandedOrderingTarget, ordering_direction::OrderingDirection},
         page_window::PageWindow,
         pattern::Pattern,
         type_selection::TypeSelection,
@@ -235,11 +238,7 @@ mod tests {
         let mut by_attrs = by_pattern(".*_1196287$");
         by_attrs.selection.attrs = vec![IriBuf::new("https://example.com/headSign".to_string()).expect("valid IRI")];
         let mut ordered = by_pattern(".*_1196287$");
-        ordered.ordering.terms = vec![CompiledOrderingTerm {
-            target: ExpandedOrderingTarget::ModifiedAt,
-            direction: OrderingDirection::Desc,
-            collation: None,
-        }];
+        ordered.ordering.terms = vec![ordering_term(ExpandedOrderingTarget::ModifiedAt, OrderingDirection::Desc)];
         let mut paired = by_pattern(".*_1196287$");
         paired.selection.selectors.push(selector(Some("Trip"), ".*_1$"));
         // The paired selectors walk two types, whose streams the plain page

@@ -192,14 +192,13 @@ mod tests {
         entity::{EntityQuery, build_query},
         entity_total::EntityTotal,
         filter_reads::counted_attributes,
-        geo_page_fixtures::{filtered, first_page, iri, names, sensors, sensors_within_square},
+        geo_page_fixtures::{filtered, first_page, iri, names, ordering_term, own_value, sensors, sensors_within_square},
     };
     use andromeda_context_space::context_target::ContextTarget;
     use andromeda_ngsi_ld_query::{
         count_policy::CountPolicy,
         entity::compiled::CompiledEntityQuery,
-        filter::value_path::ValuePath,
-        ordering::{compiled_ordering_term::CompiledOrderingTerm, expanded_ordering_target::ExpandedOrderingTarget, ordering_direction::OrderingDirection},
+        ordering::ordering_direction::OrderingDirection,
         scope::scope_query::ScopeQuery,
     };
     use andromeda_postgresql_query::{attribute_carriers::AttributeCarriers, query_names::QueryNames};
@@ -427,11 +426,7 @@ mod tests {
         let beside = carrying(sensors_within_square(), &["calibration"]);
         assert_eq!(counted_on(&beside, CountPolicy::Emit), Vec::<i32>::new());
         let mut ordered = beside;
-        ordered.ordering.terms = vec![CompiledOrderingTerm {
-            target: ExpandedOrderingTarget::Attribute(ValuePath::simple("https://example.com/temperature".parse().expect("valid attribute name"))),
-            direction: OrderingDirection::Asc,
-            collation: None,
-        }];
+        ordered.ordering.terms = vec![ordering_term(own_value("https://example.com/temperature"), OrderingDirection::Asc)];
         assert_eq!(counted(&ordered), Vec::<i32>::new());
     }
 

@@ -1,7 +1,9 @@
 //! The queries the page shape, geo page, keyed page, filter read, keyed
 //! count and walk stream tests share: the Entities of type `Sensor`, those of
 //! type `Sensor` or `Gateway`, and those within the square from `[0, 40]` to
-//! `[10, 50]`, read against a dictionary that has recorded `location`.
+//! `[10, 50]`, read against a dictionary that has recorded `location`; the
+//! ordering terms the ordered page tests build; and the order a head
+//! statement restates, which they compare.
 
 use crate::entity::{EntityQuery, build_query};
 use andromeda_context_space::context_target::ContextTarget;
@@ -11,10 +13,11 @@ use andromeda_ngsi_ld_query::{
     entity::compiled::CompiledEntityQuery,
     entity_constraint::EntityConstraint,
     entity_selection::EntitySelection,
-    filter::{Filter, compiled_filter::CompiledFilter, language_matching::LanguageMatching},
+    filter::{Filter, compiled_filter::CompiledFilter, language_matching::LanguageMatching, value_path::ValuePath},
     geo::compiled_geo_query::CompiledGeoQuery,
     name_stage::Written,
     namespace_expander::EXAMPLE_NAMESPACE,
+    ordering::{compiled_ordering_term::CompiledOrderingTerm, expanded_ordering_target::ExpandedOrderingTarget, ordering_direction::OrderingDirection},
     page_window::PageWindow,
     type_selection::TypeSelection,
 };
@@ -22,6 +25,7 @@ use andromeda_ngsi_ld_vocabulary::expanded::properties::LOCATION;
 use andromeda_postgresql_query::query_names::QueryNames;
 use andromeda_postgresql_stored_values::{attribute_name_key::AttributeNameKey, entity_type_name_key::EntityTypeNameKey, resolved_names::ResolvedNames};
 use iri_rs::IriBuf;
+use sea_query::{PostgresQueryBuilder, SelectStatement};
 
 /// The expanded `observationSpace`, a `GeoProperty` the core context names.
 pub(crate) const OBSERVATION_SPACE: &str = "https://uri.etsi.org/ngsi-ld/observationSpace";
@@ -121,4 +125,25 @@ pub(crate) fn past_first_sensor() -> PageWindow {
 /// asks for.
 pub(crate) fn built(query: &CompiledEntityQuery, window: &PageWindow, count: CountPolicy) -> EntityQuery {
     build_query(&ContextTarget::Live, query, window, count, &names()).expect("valid entity query")
+}
+
+/// A term ordering by `target` in `direction`, under the default collation.
+pub(crate) fn ordering_term(target: ExpandedOrderingTarget, direction: OrderingDirection) -> CompiledOrderingTerm {
+    CompiledOrderingTerm {
+        target,
+        direction,
+        collation: None,
+    }
+}
+
+/// The own value of the Attribute whose expanded name is `attribute`.
+pub(crate) fn own_value(attribute: &str) -> ExpandedOrderingTarget {
+    ExpandedOrderingTarget::Attribute(ValuePath::simple(attribute.parse().expect("valid attribute name")))
+}
+
+/// The order the head statement `select` restates on the columns its page
+/// projected its keys under.
+pub(crate) fn head_order(select: &SelectStatement) -> String {
+    let sql = select.to_string(PostgresQueryBuilder);
+    sql.rsplit_once(r#"AS "stored" ON TRUE "#).map_or(sql.as_str(), |(_, order)| order).to_owned()
 }
