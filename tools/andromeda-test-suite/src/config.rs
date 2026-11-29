@@ -123,6 +123,9 @@ pub enum BrokerRole {
     Outage,
     /// The management listener of the broker reaching its PostgreSQL server through a proxy.
     OutageManagement,
+    /// The andromeda stack broker with the waker broker's places and wake timings, only the test of a broker stopped
+    /// while it holds a tenant loaded for its due work uses, since it stops the broker and starts it again.
+    Restarted,
     /// The pgbouncer stack broker keeping at most 32 tenants resident and delivering notifications durably, whose
     /// evicted tenants the dormant tests watch.
     Dormant,

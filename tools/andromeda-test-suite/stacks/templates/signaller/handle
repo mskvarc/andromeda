@@ -1,0 +1,39 @@
+#!/bin/sh
+# Answers one request of the signaller: sends SIGTERM to the container of a broker SIGNALLED names, or starts it again.
+read -r _ target _ || exit 0
+while read -r header; do
+  [ "$header" = "$(printf '\r')" ] && break
+  [ -z "$header" ] && break
+done
+not_found() {
+  printf 'HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n'
+  exit 0
+}
+case "$target" in
+  /terminate-*) action=terminate; name=${target#/terminate-} ;;
+  /start-*) action=start; name=${target#/start-} ;;
+  *) not_found ;;
+esac
+# Only the brokers whose tests stop them are signalled, each named by its service without the `broker-` prefix.
+case " $SIGNALLED " in
+  *" $name "*) ;;
+  *) not_found ;;
+esac
+# The broker of this signaller's own Compose project, whatever the project is named.
+project=$(docker inspect --format '{{index .Config.Labels "com.docker.compose.project"}}' "$(hostname)")
+container=$(docker ps -aq --filter "label=com.docker.compose.project=$project" --filter "label=com.docker.compose.service=broker-$name")
+# A container still draining after SIGTERM is running, and starting a running container does nothing.
+wait_stopped() {
+  for _ in $(seq 1 240); do
+    [ "$(docker inspect --format '{{.State.Running}}' "$container")" = false ] && return 0
+    sleep 0.5
+  done
+  echo "the container did not stop"
+  return 1
+}
+status='200 OK'
+case "$action" in
+  terminate) body=$(docker kill --signal TERM "$container" 2>&1) || status='500 Internal Server Error' ;;
+  start) body=$(wait_stopped && docker start "$container" 2>&1) || status='500 Internal Server Error' ;;
+esac
+printf 'HTTP/1.1 %s\r\nContent-Type: text/plain\r\nContent-Length: %s\r\nConnection: close\r\n\r\n%s' "$status" "${#body}" "$body"

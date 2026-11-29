@@ -11,7 +11,7 @@ name: test-suite-andromeda
 x-template: &template
   file: ../templates/docker-compose.yaml
 
-# Nineteen servers share one host. A server sizes its buffers and its work memory from the memory it sees, so each
+# Twenty servers share one host. A server sizes its buffers and its work memory from the memory it sees, so each
 # would size itself for the whole host and together they would outgrow it; tuned for 512 MB, they fit beside the
 # brokers on a host of 8 GB.
 x-postgres: &postgres
@@ -581,6 +581,36 @@ services:
       ANDROMEDA__FEDERATION__IDENTITY__SOURCE_ALIAS: "broker-outage"
       ANDROMEDA__SERVER__PUBLIC_URL: "http://broker-outage:1091"
 
+  postgres-restarted:
+    <<: *postgres
+
+  # The waker broker's places and wake timings. The test of a broker stopped while it holds a tenant loaded for its due
+  # work stops it and starts it again, which every other test on it would see.
+  broker-restarted:
+    extends:
+      <<: *template
+      service: broker
+    depends_on:
+      postgres-restarted:
+        condition: service_healthy
+    environment:
+      ANDROMEDA__SERVER__PORT: "1092"
+      ANDROMEDA__DATABASE__CONNECTION: "postgres://andromeda:andromeda@postgres-restarted:5432/andromeda"
+      ANDROMEDA__FEDERATION__IDENTITY__SOURCE_ID: "urn:ngsi-ld:ContextSourceIdentity:broker-restarted"
+      ANDROMEDA__FEDERATION__IDENTITY__SOURCE_ALIAS: "broker-restarted"
+      ANDROMEDA__SERVER__PUBLIC_URL: "http://broker-restarted:1092"
+      ANDROMEDA__TENANCY__RESIDENCY__MAX_RESIDENT: "4"
+      ANDROMEDA__TENANCY__RESIDENCY__MIN_WAKE_INTERVAL: "5s"
+      ANDROMEDA__TENANCY__RESIDENCY__WOKEN_LIFETIME: "1s"
+
+  # Sends SIGTERM to broker-restarted and starts it again.
+  signaller:
+    extends:
+      <<: *template
+      service: signaller
+    environment:
+      SIGNALLED: "restarted"
+
   runner:
     extends:
       <<: *template
@@ -625,6 +655,10 @@ services:
       broker-platform-pool:
         condition: service_healthy
       broker-outage:
+        condition: service_healthy
+      broker-restarted:
+        condition: service_healthy
+      signaller:
         condition: service_healthy
       mosquitto-capped:
         condition: service_healthy

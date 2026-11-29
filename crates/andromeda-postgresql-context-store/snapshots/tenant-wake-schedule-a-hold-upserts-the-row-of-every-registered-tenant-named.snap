@@ -1,0 +1,22 @@
+---
+source: crates/andromeda-postgresql-context-store/src/tenant_wake_schedule.rs
+---
+INSERT INTO
+  "tenant_wake_schedule" ("tenant_key", "probed_at", "wake_at")
+SELECT
+  "tenant_key",
+  $1,
+  $2
+FROM
+  "tenants"
+WHERE
+  "name" IN ($3, $4)
+ON CONFLICT
+  ("tenant_key")
+DO UPDATE SET
+  "probed_at" = "excluded"."probed_at",
+  "wake_at" = "excluded"."wake_at"
+1: ChronoDateTimeUtc '1970-01-01 00:16:40.000000 +00:00'
+2: ChronoDateTimeUtc '1970-01-01 00:17:10.000000 +00:00'
+3: String 'acme'
+4: String 'beta'

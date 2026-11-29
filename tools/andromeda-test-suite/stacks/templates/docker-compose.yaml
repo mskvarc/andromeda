@@ -51,6 +51,21 @@ services:
       retries: 60
       start_period: 5s
 
+  # Sends SIGTERM to a broker of the stack and starts it again, for the tests that stop a broker: busybox nc runs
+  # signaller/handle for each request, driving the container runtime through its socket. SIGNALLED lists the brokers a
+  # stack lets it signal, each by its service name without the `broker-` prefix.
+  signaller:
+    image: docker:29-cli
+    entrypoint: ["nc", "-lk", "-p", "8080", "-e", "/signaller/handle"]
+    volumes:
+      - ./signaller:/signaller:ro
+      - /var/run/docker.sock:/var/run/docker.sock
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z 127.0.0.1 8080 || exit 1"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
   # The repository is mounted read-only; builds go to the target volume, and the registry volume keeps dependencies
   # between runs. Every stack shares both volumes, so a target compiled for one stack serves the others.
   runner:

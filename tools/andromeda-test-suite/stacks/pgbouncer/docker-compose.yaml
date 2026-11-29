@@ -478,18 +478,13 @@ services:
       ANDROMEDA__TENANCY__RESIDENCY__MAX_RESIDENT: "32"
 
   # Sends SIGTERM to broker-dormant-live and starts it again, for the test of a broker stopped while changes still wait
-  # for evaluation: busybox nc runs one script for each request, driving the container runtime through its socket.
+  # for evaluation.
   signaller:
-    image: docker:29-cli
-    entrypoint: ["nc", "-lk", "-p", "8080", "-e", "/signaller/handle"]
-    volumes:
-      - ./signaller:/signaller:ro
-      - /var/run/docker.sock:/var/run/docker.sock
-    healthcheck:
-      test: ["CMD-SHELL", "nc -z 127.0.0.1 8080 || exit 1"]
-      interval: 2s
-      timeout: 3s
-      retries: 30
+    extends:
+      <<: *template
+      service: signaller
+    environment:
+      SIGNALLED: "dormant-live"
 
   runner:
     extends:

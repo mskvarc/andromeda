@@ -111,6 +111,15 @@ impl TenantWakeSchedule for PostgresTenantWakeSchedule {
         self.record(tenant, probed_at, wake_at).await
     }
 
+    async fn hold(&self, tenants: &[TenantName], held_at: SystemTime, wake_at: SystemTime) -> Result<(), WakeScheduleError> {
+        if tenants.is_empty() {
+            return Ok(());
+        }
+        let statement = hold_statement(tenants, held_at, wake_at).map_err(|error| arity_error(&error))?;
+        statement.to_query().execute(&self.main_pool).await.map_err(|error| store_error(&error))?;
+        Ok(())
+    }
+
     async fn next_unprobed(&self, limit: usize) -> Result<Vec<TenantName>, WakeScheduleError> {
         let names: Vec<String> = next_unprobed_query(statement_limit(limit)?)
             .to_query_scalar()
@@ -156,6 +165,30 @@ fn upsert_statement(tenant: &TenantName, probed_at: SystemTime, wake_at: Option<
         .into_table(WakeScheduleTable::Table)
         .columns([WakeScheduleTable::TenantKey, WakeScheduleTable::ProbedAt, WakeScheduleTable::WakeAt])
         .values([tenant_key, Expr::val(probed), Expr::val(wake)])?
+        .on_conflict(
+            OnConflict::column(WakeScheduleTable::TenantKey)
+                .update_columns([WakeScheduleTable::ProbedAt, WakeScheduleTable::WakeAt])
+                .to_owned(),
+        );
+    Ok(statement)
+}
+
+/// Upsert the schedule row of every registered tenant among `tenants`: held at
+/// `held_at`, due at `wake_at`, keyed on each tenant's surrogate id. A name no
+/// longer registered selects no row.
+fn hold_statement(tenants: &[TenantName], held_at: SystemTime, wake_at: SystemTime) -> Result<InsertStatement, SeaQueryError> {
+    let held = Query::select()
+        .column(Tenants::TenantKey)
+        .expr(Expr::val(DateTime::<Utc>::from(held_at)))
+        .expr(Expr::val(DateTime::<Utc>::from(wake_at)))
+        .from(Tenants::Table)
+        .and_where(Expr::col(Tenants::Name).is_in(tenants.iter().map(TenantName::as_str)))
+        .to_owned();
+    let mut statement = Query::insert();
+    statement
+        .into_table(WakeScheduleTable::Table)
+        .columns([WakeScheduleTable::TenantKey, WakeScheduleTable::ProbedAt, WakeScheduleTable::WakeAt])
+        .select_from(held)?
         .on_conflict(
             OnConflict::column(WakeScheduleTable::TenantKey)
                 .update_columns([WakeScheduleTable::ProbedAt, WakeScheduleTable::WakeAt])
@@ -250,8 +283,9 @@ fn next_unprobed_query(limit: u64) -> SelectStatement {
 
 #[cfg(test)]
 mod tests {
-    use crate::tenant_wake_schedule::{claim_statement, earliest_wake_query, next_unprobed_query, overdue_query, upsert_statement};
+    use crate::tenant_wake_schedule::{claim_statement, earliest_wake_query, hold_statement, next_unprobed_query, overdue_query, upsert_statement};
     use andromeda_ngsi_ld_lexicon::tenant::TenantName;
+    use andromeda_postgresql_seaquery::assert_statement_snapshot;
     use sea_query::PostgresQueryBuilder;
     use std::time::{Duration, SystemTime};
 
@@ -270,6 +304,18 @@ mod tests {
             "the tenant key is resolved by name: {sql}"
         );
         assert!(sql.contains("ON CONFLICT (\"tenant_key\") DO UPDATE"), "{sql}");
+    }
+
+    /// Every loaded tenant's row is held in one statement, its probe instant
+    /// refreshed beside its wake.
+    #[test]
+    fn a_hold_upserts_the_row_of_every_registered_tenant_named_in_one_statement() {
+        let held_at = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000);
+        let tenants = [tenant(), TenantName::try_from("beta".to_string()).expect("valid tenant name")];
+        assert_statement_snapshot!(
+            "tenant-wake-schedule-a-hold-upserts-the-row-of-every-registered-tenant-named",
+            hold_statement(&tenants, held_at, held_at + Duration::from_secs(30)).expect("arity")
+        );
     }
 
     #[test]

@@ -87,6 +87,25 @@ impl WakerPolicy {
         now + self.min_dormancy
     }
 
+    /// The wake a loaded tenant's row holds from `now`: one `min_dormancy`
+    /// out, the earliest an unload at `now` would record.
+    ///
+    /// A broker that stops or dies unloads none of the tenants it holds, so
+    /// each is woken by its hold within `min_dormancy` of the hold's last
+    /// renewal, as an unload then would have woken it.
+    #[must_use]
+    pub fn held_wake(&self, now: SystemTime) -> SystemTime {
+        now + self.min_dormancy
+    }
+
+    /// When holds renewed at `renewed_at` are renewed again: half a
+    /// `min_dormancy` on, so a pass between then and their lapse renews them
+    /// before they fall due, and back-to-back passes renew them once.
+    #[must_use]
+    pub fn hold_renewal(&self, renewed_at: SystemTime) -> SystemTime {
+        renewed_at + self.min_dormancy / 2
+    }
+
     /// When a wake deferred for want of room is retried.
     ///
     /// `room_in` is how long until the first runtime that only its woken
@@ -158,6 +177,14 @@ mod tests {
         let now = SystemTime::UNIX_EPOCH + Duration::from_secs(10_000);
         // The retry is a real instant one min_dormancy out, never None.
         assert_eq!(policy.retry_wake(now), now + Duration::from_secs(30));
+    }
+
+    #[test]
+    fn a_loaded_tenant_holds_a_wake_one_min_dormancy_out_renewed_halfway_to_it() {
+        let policy = policy();
+        let now = SystemTime::UNIX_EPOCH + Duration::from_secs(10_000);
+        assert_eq!(policy.held_wake(now), now + Duration::from_secs(30));
+        assert_eq!(policy.hold_renewal(now), now + Duration::from_secs(15));
     }
 
     #[test]

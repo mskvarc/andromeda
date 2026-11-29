@@ -273,6 +273,9 @@ impl<D: TenantDatabase, F: TenantStateFactory> TenantRuntimeManager<D, F> {
                 };
                 drop(vacant.insert(cached));
                 self.record_cache_size();
+                if let TenantRef::Named(name) = tenant {
+                    self.hold_wake(name).await;
+                }
                 Ok(LeasedState {
                     state,
                     lease: RuntimeLease::hold(leased),

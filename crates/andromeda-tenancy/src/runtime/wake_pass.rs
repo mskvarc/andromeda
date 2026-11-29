@@ -38,6 +38,12 @@
 //! request took the room the pass counted on, and those it left unclaimed that
 //! were already due when the pass before it ran. A wake that fell due since is
 //! claimed in turn by the next pass, which runs at once.
+//!
+//! Before it claims, a pass renews the wakes the tenants this broker keeps
+//! loaded hold, once half a `min_wake_interval` has passed since the last
+//! renewal. The waker sleeps no later than the earliest wake, so a pass runs by
+//! the time a hold would lapse, and a loaded tenant is neither claimed for
+//! nothing nor counted overdue.
 
 use crate::{
     catch_up::{CatchUpCandidates, CatchUpError},
@@ -135,10 +141,11 @@ enum CatchUpAttempt {
 }
 
 impl<D: TenantDatabase, F: TenantStateFactory> TenantRuntimeManager<D, F> {
-    /// Wake the tenants due at `now`, as many as the cache has room for and all
-    /// at once, leasing each claim to `lease_until`, then spend what is left of
-    /// the pass budget on the tenants `catch_up` lists whose wake falls after
-    /// both `lease_until` and one retry interval from `now`. A tenant whose
+    /// Renew the wakes the loaded tenants hold when due, wake the tenants due
+    /// at `now`, as many as the cache has room for and all at once, leasing
+    /// each claim to `lease_until`, then spend what is left of the pass budget
+    /// on the tenants `catch_up` lists whose wake falls after both
+    /// `lease_until` and one retry interval from `now`. A tenant whose
     /// build failed holds a retry wake no further out than that, so it is left
     /// to the wake rather than taking the head of every catch-up.
     ///
@@ -150,6 +157,7 @@ impl<D: TenantDatabase, F: TenantStateFactory> TenantRuntimeManager<D, F> {
     /// fails, after the scheduled wakes ran and the overdue ones were reported.
     pub async fn run_wake_pass(&self, catch_up: &dyn CatchUpCandidates, now: SystemTime, lease_until: SystemTime) -> Result<WakePassReport, WakePassError> {
         self.alarm.begin_pass();
+        self.renew_holds(now).await;
         let passed_over_before = self.pass_cutoffs.begin(now);
         let places = match self.wake_room() {
             WakeRoom::Free(places) => places,
