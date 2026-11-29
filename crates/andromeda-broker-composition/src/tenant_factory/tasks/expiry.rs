@@ -9,6 +9,7 @@ use crate::{
         assembly_invariant::AssemblyInvariant,
         background_pacer::BackgroundPacer,
         error::TenantAssemblyError,
+        obligation_source::Obligation,
         storage::TenantStorage,
         tasks::{
             expiry_sweep::register_expiry_sweep,
@@ -115,9 +116,10 @@ pub(super) fn register_expiry_workers(
 ///
 /// It ticks every [`CACHED_CONTEXT_INVALIDATION_INTERVAL`] on its own clock,
 /// so a broker that never writes another cache row still invalidates the rows
-/// it holds, and a tick runs when the tenant's pacer finds something due: the
-/// earliest expiration of a `"Cached"` entry is one of the obligations it
-/// reads, so the pass runs on the first tick after an entry lapses. A lapsed
+/// it holds, and a tick runs when the tenant's pacer finds a cached entry's
+/// expiration due: the earliest expiration of a `"Cached"` entry is one of the
+/// obligations it reads, so the pass runs on the first tick after an entry
+/// lapses. A lapsed
 /// row it has not reclaimed yet is never served in the meantime, because every
 /// read passes over it; the pass logs and swallows a failure for the same
 /// reason.
@@ -140,7 +142,7 @@ fn register_cached_context_invalidation(
         let pacer = Arc::clone(&pacer);
         async move {
             pacer
-                .run(async move {
+                .run(Obligation::CachedContextExpiry, async move {
                     invalidate_once(store.as_ref()).await;
                     Ok::<(), TaskFailure<Infallible>>(())
                 })
@@ -180,7 +182,7 @@ fn register_entity_expiry(
         let pacer = Arc::clone(&pacer);
         async move {
             pacer
-                .run(async move {
+                .run(Obligation::EntityExpiry, async move {
                     let cutoff = DateTime::<Utc>::from(execution.cutoff());
                     let EntityExpiryOutcome {
                         expired_entities,
@@ -224,7 +226,7 @@ where
         let pacer = Arc::clone(&pacer);
         async move {
             pacer
-                .run(async move {
+                .run(Obligation::SubscriptionExpiry, async move {
                     let cutoff = DateTime::<Utc>::from(execution.cutoff());
                     let outcome = expiry.execute(cutoff).await.map_err(classify_subscription_expiry_failure)?;
                     tracing::info!(expired = outcome.expired.len(), task = task_name, "subscription expiry completed");
@@ -272,7 +274,7 @@ fn register_registration_expiry(
         let pacer = Arc::clone(&pacer);
         async move {
             pacer
-                .run(async move {
+                .run(Obligation::RegistrationExpiry, async move {
                     let cutoff = DateTime::<Utc>::from(execution.cutoff());
                     let outcome = expiry.execute(cutoff).await.map_err(classify_registration_expiry_failure)?;
                     tracing::info!(expired = outcome.expired.len(), "registration expiry completed");
@@ -297,7 +299,7 @@ fn register_entity_map_expiry(
     cadence: Duration,
 ) -> Result<(), TenantAssemblyError> {
     let expiry = Arc::new(EntityMapExpiry::new(store));
-    register_expiry_sweep(supervisor, pacer, "entity-map-expiry", cadence, move |cutoff| {
+    register_expiry_sweep(supervisor, pacer, Obligation::EntityMapExpiry, "entity-map-expiry", cadence, move |cutoff| {
         let expiry = Arc::clone(&expiry);
         async move { expiry.execute(cutoff).await.map_err(classify_entity_map_failure) }
     })
@@ -313,10 +315,17 @@ fn register_posted_query_expiry(
     cadence: Duration,
 ) -> Result<(), TenantAssemblyError> {
     let expiry = Arc::new(PostedQueryExpiry::new(store));
-    register_expiry_sweep(supervisor, pacer, "posted-query-expiry", cadence, move |cutoff| {
-        let expiry = Arc::clone(&expiry);
-        async move { expiry.execute(cutoff).await.map_err(classify_posted_query_failure) }
-    })
+    register_expiry_sweep(
+        supervisor,
+        pacer,
+        Obligation::PostedQueryExpiry,
+        "posted-query-expiry",
+        cadence,
+        move |cutoff| {
+            let expiry = Arc::clone(&expiry);
+            async move { expiry.execute(cutoff).await.map_err(classify_posted_query_failure) }
+        },
+    )
 }
 
 /// Classify an Entity Map expiry failure: store faults are transient, an

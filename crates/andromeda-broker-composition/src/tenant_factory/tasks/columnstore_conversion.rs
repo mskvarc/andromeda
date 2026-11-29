@@ -3,14 +3,23 @@
 //! On an edition with a columnstore, every tenant converts its aged history
 //! chunks itself, beside retention, instead of relying on a `TimescaleDB`
 //! background job that a server with more databases than background workers
-//! never runs. The first sweep runs when the tenant is opened, so a tenant the
+//! never runs. The first tick comes when the tenant is opened, so a tenant the
 //! wake loop loaded for a chunk past the horizon converts it while it stays
-//! loaded.
+//! loaded. A tick sweeps when the tenant's pacer finds a chunk past the
+//! horizon, or the tenant changed since the last sweep, which may have left a
+//! rebuild deferred; a tenant loaded for other work owes no sweep before its
+//! history is due.
 //! A sweep stops between chunks once its tenant is shutting down. After the
 //! chunks it then rebuilds the rowstore indexes converted chunks left at full
 //! size.
 
-use crate::tenant_factory::{assembly_invariant::AssemblyInvariant, error::TenantAssemblyError, tasks::temporal_sweep_failure::classify_sweep_failure};
+use crate::tenant_factory::{
+    assembly_invariant::AssemblyInvariant,
+    background_pacer::BackgroundPacer,
+    error::TenantAssemblyError,
+    obligation_source::Obligation,
+    tasks::temporal_sweep_failure::classify_sweep_failure,
+};
 use andromeda_configuration::schema::temporal::storage::ColumnstoreConfig;
 use andromeda_postgresql_temporal_store::{
     columnstore_capability::ColumnstoreSupport,
@@ -66,6 +75,7 @@ pub(super) fn register_columnstore_conversion(
     repository: Arc<TemporalRepository>,
     horizon: ColumnstoreHorizon,
     config: &ColumnstoreConfig,
+    pacer: Arc<BackgroundPacer>,
 ) -> Result<(), TenantAssemblyError> {
     match repository.columnstore() {
         ColumnstoreSupport::Absent => return Ok(()),
@@ -80,44 +90,51 @@ pub(super) fn register_columnstore_conversion(
         RestartPolicy::transient(u32::MAX, BackoffSchedule::constant(cadence)),
         ShutdownPolicy::new(cadence),
     );
+    let observed = Arc::new(pacer.written_observation());
     let task = ScheduledTask::new(registration, schedule, move |execution| {
         let repository = Arc::clone(&repository);
+        let pacer = Arc::clone(&pacer);
+        let observed = Arc::clone(&observed);
         async move {
-            let candidates = repository
-                .columnstore_conversion_candidates(horizon, Utc::now())
+            pacer
+                .run_when_due_or_written(Obligation::HistoryConversion, &observed, async {
+                    let candidates = repository
+                        .columnstore_conversion_candidates(horizon, Utc::now())
+                        .await
+                        .map_err(classify_sweep_failure)?;
+                    let ConversionCandidates::Due { cutoff, chunks } = candidates else {
+                        return Ok(());
+                    };
+                    let tally = convert_each(&chunks, execution.cancellation(), |chunk| repository.convert_chunk_to_columnstore(chunk))
+                        .await
+                        .map_err(classify_sweep_failure)?;
+                    if !tally.is_empty() {
+                        tracing::info!(
+                            %cutoff,
+                            converted = tally.converted,
+                            kept = tally.kept,
+                            passed_over = tally.passed_over,
+                            deferred = tally.deferred,
+                            unattempted = tally.unattempted,
+                            event = "temporal_columnstore_converted",
+                            "temporal history chunks past the columnstore horizon converted"
+                        );
+                    }
+                    if execution.cancellation().is_cancelled() {
+                        return Ok(());
+                    }
+                    let reclaim = repository.reclaim_converted_rowstores().await.map_err(classify_sweep_failure)?;
+                    if reclaim != RowstoreReclaim::default() {
+                        tracing::info!(
+                            rebuilt = reclaim.rebuilt,
+                            deferred = reclaim.deferred,
+                            event = "temporal_rowstore_indexes_reclaimed",
+                            "rowstore indexes of converted history chunks rebuilt"
+                        );
+                    }
+                    Ok(())
+                })
                 .await
-                .map_err(classify_sweep_failure)?;
-            let ConversionCandidates::Due { cutoff, chunks } = candidates else {
-                return Ok(());
-            };
-            let tally = convert_each(&chunks, execution.cancellation(), |chunk| repository.convert_chunk_to_columnstore(chunk))
-                .await
-                .map_err(classify_sweep_failure)?;
-            if !tally.is_empty() {
-                tracing::info!(
-                    %cutoff,
-                    converted = tally.converted,
-                    kept = tally.kept,
-                    passed_over = tally.passed_over,
-                    deferred = tally.deferred,
-                    unattempted = tally.unattempted,
-                    event = "temporal_columnstore_converted",
-                    "temporal history chunks past the columnstore horizon converted"
-                );
-            }
-            if execution.cancellation().is_cancelled() {
-                return Ok(());
-            }
-            let reclaim = repository.reclaim_converted_rowstores().await.map_err(classify_sweep_failure)?;
-            if reclaim != RowstoreReclaim::default() {
-                tracing::info!(
-                    rebuilt = reclaim.rebuilt,
-                    deferred = reclaim.deferred,
-                    event = "temporal_rowstore_indexes_reclaimed",
-                    "rowstore indexes of converted history chunks rebuilt"
-                );
-            }
-            Ok(())
         }
     });
     supervisor

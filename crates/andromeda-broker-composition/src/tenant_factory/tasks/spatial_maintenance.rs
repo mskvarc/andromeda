@@ -163,12 +163,14 @@ fn register_spatial_catch_up(
         RestartPolicy::transient(u32::MAX, fallback.schedule()),
         ShutdownPolicy::new(CATCH_UP_FALLBACK_FLOOR),
     );
+    let observed = Arc::new(pacer.written_observation());
     let task = DrainTask::new(registration, fallback, move |execution| {
         let watermark = Arc::clone(&watermark);
         let pacer = Arc::clone(&pacer);
+        let observed = Arc::clone(&observed);
         async move {
             pacer
-                .run_drain_pass(execution.cause(), async move {
+                .run_drain_pass_when_written(&observed, execution.cause(), async move {
                     match watermark.catch_up().await.map_err(classify_entity_expiry_failure)? {
                         CatchUpPass::Settled => Ok(DrainPassOutcome::Idle),
                         CatchUpPass::MoreMayRemain => Ok(DrainPassOutcome::WorkMayRemain),

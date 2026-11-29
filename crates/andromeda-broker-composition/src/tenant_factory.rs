@@ -23,6 +23,7 @@ use crate::{
             PeriodicPacing,
             TenantSignals,
             TenantTaskChannels,
+            history_schedule,
             snapshot_delivery_signal,
             snapshot_preparation_start::register_snapshot_preparation_slots,
             spatial_maintenance::spatial_catch_up_signal,
@@ -82,6 +83,7 @@ mod name_dictionaries;
 mod obligation_source;
 /// The record of the tenant databases the broker opened completely.
 pub(crate) mod open_record;
+mod pacer_verdict;
 mod periodic_due;
 /// Runtime ownership and ordered shutdown.
 pub(crate) mod runtime;
@@ -289,8 +291,13 @@ async fn build_tenant_state(
     // One pacer for every background pass the tenant runs, created before the
     // first of them is registered, so one obligation read decides for all of
     // them while the tenant is quiet.
-    let obligations: Arc<dyn ObligationSource> = Arc::new(TenantObligations::new(&storage.pool, config.receiver.clone()));
-    let pacer = Arc::new(BackgroundPacer::new(config.expiry.sweep_interval.duration(), Arc::clone(&obligations)));
+    let obligations: Arc<dyn ObligationSource> = Arc::new(TenantObligations::new(
+        &storage.pool,
+        config.receiver.clone(),
+        history_schedule(&config.temporal.storage)?,
+        opening.columnstore(),
+    ));
+    let pacer = Arc::new(BackgroundPacer::new(config.expiry.sweep_interval.duration(), obligations));
     let periodic_due = Arc::new(PeriodicDue::default());
     let temporal = compose_temporal_history(
         &storage.pool,
@@ -379,7 +386,6 @@ async fn build_tenant_state(
                 planned_sessions: storage.planned_sessions,
             },
             pacer,
-            obligations,
             periodic_due,
         ),
         opening,

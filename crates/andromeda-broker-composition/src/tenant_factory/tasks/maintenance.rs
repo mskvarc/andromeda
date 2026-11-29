@@ -8,6 +8,7 @@ use crate::{
         assembly_invariant::{AssemblyInvariant, RetentionSetting},
         background_pacer::BackgroundPacer,
         error::TenantAssemblyError,
+        obligation_source::Obligation,
         storage::TenantStorage,
         tasks::retention::retention_duration,
     },
@@ -140,7 +141,7 @@ fn register_entity_side_effect_drain(
         let pacer = Arc::clone(&pacer);
         async move {
             pacer
-                .run_drain_pass(execution.cause(), async move {
+                .run_drain_pass(Obligation::SideEffect, execution.cause(), async move {
                     let outcome = drain.execute().await.map_err(classify_entity_expiry_failure)?;
                     if outcome.work_may_remain {
                         Ok(DrainPassOutcome::WorkMayRemain)

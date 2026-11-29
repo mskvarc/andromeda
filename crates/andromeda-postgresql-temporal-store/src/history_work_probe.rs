@@ -9,7 +9,7 @@
 
 use crate::{
     columnstore_capability::ColumnstoreSupport,
-    history_due::{HistorySchedule, earliest_history_due},
+    history_due::{HistorySchedule, history_due},
 };
 use andromeda_ngsi_ld_lexicon::tenant_database_name::TenantDatabaseName;
 use andromeda_postgresql_pool::pending_work_failure::pending_work_failure;
@@ -53,5 +53,5 @@ async fn history_due_over(
         Some(support) => support,
         None => ColumnstoreSupport::detect(&mut *connection).await?,
     };
-    earliest_history_due(connection, support, schedule).await
+    Ok(history_due(connection, support, schedule).await?.earliest())
 }

@@ -7,6 +7,7 @@ use crate::{
         assembly_invariant::AssemblyInvariant,
         background_pacer::BackgroundPacer,
         error::TenantAssemblyError,
+        obligation_source::Obligation,
         tasks::expiry_sweep::register_expiry_sweep,
     },
 };
@@ -117,7 +118,7 @@ pub(super) fn register_snapshot_expiry(
     cadence: Duration,
 ) -> Result<(), TenantAssemblyError> {
     let expiry = Arc::new(SnapshotExpiry::new(store));
-    register_expiry_sweep(supervisor, pacer, "snapshot-expiry", cadence, move |cutoff| {
+    register_expiry_sweep(supervisor, pacer, Obligation::SnapshotExpiry, "snapshot-expiry", cadence, move |cutoff| {
         let expiry = Arc::clone(&expiry);
         async move { expiry.execute(cutoff).await.map_err(classify_snapshot_failure) }
     })
@@ -142,7 +143,7 @@ fn register_snapshot_preparation(supervisor: &TaskSupervisor, recovery: Preparat
         let pacer = Arc::clone(&pacer);
         async move {
             pacer
-                .run(async move {
+                .run(Obligation::SnapshotPreparation, async move {
                     match preparation.execute().await.map_err(classify_snapshot_failure)? {
                         SnapshotPreparationOutcome::Idle => {}
                         SnapshotPreparationOutcome::Prepared { count } => {
@@ -219,7 +220,7 @@ fn register_snapshot_status_delivery(
         let pacer = Arc::clone(&pacer);
         async move {
             pacer
-                .run_drain_pass(execution.cause(), async move {
+                .run_drain_pass(Obligation::SnapshotStatusDelivery, execution.cause(), async move {
                     let outcome = drain.execute().await.map_err(classify_snapshot_failure)?;
                     if outcome.claimed > 0 {
                         tracing::info!(

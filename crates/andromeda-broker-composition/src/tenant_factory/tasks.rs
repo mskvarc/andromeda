@@ -353,12 +353,22 @@ fn register_storage_upkeep(
     register_pool_gauges(supervisor, storage.pool.clone(), storage.planned_sessions.clone(), &storage.tenant)?;
     register_table_size_gauges(supervisor, Arc::clone(pacer), storage.pool.clone(), &storage.tenant)?;
     register_discovery_census_fold(supervisor, Arc::clone(pacer), storage.pool.clone())?;
-    register_history_sweeps(supervisor, &storage.temporal_repo, &config.temporal.storage)?;
+    register_history_sweeps(supervisor, &storage.temporal_repo, &config.temporal.storage, pacer)?;
     register_spatial_workers(supervisor, config, storage, spatial_catch_up_wake, Arc::clone(pacer))
 }
 
+/// The horizons the history sweeps act on, as `storage` names them.
+///
+/// # Errors
+///
+/// Returns [`TenantAssemblyError::Invariant`] when `storage` names no usable
+/// horizon, which configuration validation refuses first.
+pub(super) fn history_schedule(storage: &TemporalStorageConfig) -> Result<HistorySchedule, TenantAssemblyError> {
+    Ok(HistorySchedule::try_from(&TemporalStoragePolicy::try_from(storage).map_err(AssemblyInvariant::from)?).map_err(AssemblyInvariant::from)?)
+}
+
 /// Register the history sweeps, conversion and retention, under the horizons
-/// `storage` names.
+/// `storage` names, each run when `pacer` finds its chunks due.
 ///
 /// # Errors
 ///
@@ -368,10 +378,11 @@ fn register_history_sweeps(
     supervisor: &TaskSupervisor,
     repository: &Arc<TemporalRepository>,
     storage: &TemporalStorageConfig,
+    pacer: &Arc<BackgroundPacer>,
 ) -> Result<(), TenantAssemblyError> {
-    let history = HistorySchedule::try_from(&TemporalStoragePolicy::try_from(storage).map_err(AssemblyInvariant::from)?).map_err(AssemblyInvariant::from)?;
-    register_temporal_retention(supervisor, Arc::clone(repository), history.retention, &storage.retention)?;
-    register_columnstore_conversion(supervisor, Arc::clone(repository), history.columnstore, &storage.columnstore)
+    let history = history_schedule(storage)?;
+    register_temporal_retention(supervisor, Arc::clone(repository), history.retention, &storage.retention, Arc::clone(pacer))?;
+    register_columnstore_conversion(supervisor, Arc::clone(repository), history.columnstore, &storage.columnstore, Arc::clone(pacer))
 }
 
 #[cfg(test)]
