@@ -333,7 +333,7 @@ pub(super) fn supervise_tasks(
 }
 
 /// Register the tasks that observe the tenant's storage and keep what is
-/// derived from it current: the serving pool and table-size gauges, the
+/// derived from it current: the pool and table-size gauges, the
 /// discovery census fold, the history sweeps and the spatial index's upkeep.
 ///
 /// # Errors
@@ -347,7 +347,13 @@ fn register_storage_upkeep(
     spatial_catch_up_wake: DrainWakeReceiver,
     pacer: &Arc<BackgroundPacer>,
 ) -> Result<(), TenantAssemblyError> {
-    register_pool_gauges(supervisor, storage.serving.pool.clone(), storage.planned_sessions.clone(), &storage.tenant)?;
+    register_pool_gauges(
+        supervisor,
+        storage.serving.pool.clone(),
+        storage.planned_sessions.clone(),
+        storage.background.pool.clone(),
+        &storage.tenant,
+    )?;
     register_table_size_gauges(supervisor, Arc::clone(pacer), storage.background.pool.clone(), &storage.tenant)?;
     register_discovery_census_fold(supervisor, Arc::clone(pacer), storage.background.pool.clone())?;
     register_history_sweeps(supervisor, &storage.background.temporal_repo, &config.temporal.storage, pacer)?;

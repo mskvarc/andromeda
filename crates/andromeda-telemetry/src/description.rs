@@ -145,8 +145,16 @@ const DESCRIPTIONS: [MetricDescription; 54] = [
         "Time spent awaiting one database statement, by statement.",
     ),
     MetricDescription::counter(POSTGRESQL_STATEMENT_FAILURES_TOTAL, "Database statements that returned an error, by statement."),
-    MetricDescription::gauge(POSTGRESQL_POOL_CONNECTIONS, None, "Open connections in a tenant's pool, idle ones included."),
-    MetricDescription::gauge(POSTGRESQL_POOL_IDLE_CONNECTIONS, None, "Idle connections in a tenant's pool."),
+    MetricDescription::gauge(
+        POSTGRESQL_POOL_CONNECTIONS,
+        None,
+        "Open connections in a tenant's pools, for requests and for its background work, idle ones included.",
+    ),
+    MetricDescription::gauge(
+        POSTGRESQL_POOL_IDLE_CONNECTIONS,
+        None,
+        "Idle connections in a tenant's pools, for requests and for its background work.",
+    ),
     MetricDescription::gauge(
         POSTGRESQL_TABLE_BYTES,
         Some(Unit::Bytes),
