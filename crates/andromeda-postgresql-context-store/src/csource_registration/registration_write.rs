@@ -46,8 +46,8 @@ fn swept_select(cutoff: DateTime<Utc>) -> SelectStatement {
     select
 }
 
-/// Delete every registration due at or before `cutoff`, returning the deleted rows and the revision the sweep drew; their information rows go in the same transaction.
-pub(super) async fn delete_expired(store: &PostgresRegistrationStore, cutoff: DateTime<Utc>) -> Result<ExpiredDeletion, RegistrationError> {
+/// Delete every registration due at or before `cutoff`, returning the deleted rows and the revision the sweep drew; their information rows go in the same transaction. `None` when none is due, the change clock then left at its revision.
+pub(super) async fn delete_expired(store: &PostgresRegistrationStore, cutoff: DateTime<Utc>) -> Result<Option<ExpiredDeletion>, RegistrationError> {
     let mut transaction = store
         .clock_writers
         .begin()
@@ -62,6 +62,12 @@ pub(super) async fn delete_expired(store: &PostgresRegistrationStore, cutoff: Da
         .fetch_all(&mut *transaction)
         .await
         .map_err(|error| persistence_error::<RegistrationError>(error))?;
+    // A sweep that finds nothing due neither deletes nor advances the clock,
+    // so its transaction, which wrote nothing, ends in the rollback its drop
+    // queues.
+    if rows.is_empty() {
+        return Ok(None);
+    }
     let expired = registrations_on(&mut transaction, store.attribute_names.as_ref(), &rows).await?;
 
     let mut expired_ids = Query::select();
@@ -92,10 +98,10 @@ pub(super) async fn delete_expired(store: &PostgresRegistrationStore, cutoff: Da
         .map_err(|error| persistence_error::<RegistrationError>(error))?;
 
     let revision = advance_and_commit::<RegistrationError>(transaction).await?;
-    Ok(ExpiredDeletion {
+    Ok(Some(ExpiredDeletion {
         revision,
         registrations: expired,
-    })
+    }))
 }
 
 /// Persist a new registration, its delivery state and its information rows

@@ -3,6 +3,7 @@
 //! their answers, against the brokers of the andromeda stack.
 
 mod create;
+mod expiry;
 mod query;
 mod retrieve;
 mod update;
