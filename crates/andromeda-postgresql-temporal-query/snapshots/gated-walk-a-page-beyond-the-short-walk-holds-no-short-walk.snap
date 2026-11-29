@@ -12,6 +12,12 @@ WITH
     AND "entities"."evolution_created_at" IS NOT NULL
   LIMIT
     1001
+),
+"candidates_count" AS MATERIALIZED (
+  SELECT
+    COUNT(*) AS "counted"
+  FROM
+    "candidates"
 )
 SELECT
   *
@@ -45,9 +51,9 @@ FROM
     WHERE
       (
         SELECT
-          COUNT(*)
+          "counted"
         FROM
-          "candidates"
+          "candidates_count"
       ) <= $2
       AND EXISTS (
         SELECT
@@ -121,9 +127,9 @@ UNION ALL
         ((("e"."id") COLLATE "default") ~ $1)
         AND (
           SELECT
-            COUNT(*)
+            "counted"
           FROM
-            "candidates"
+            "candidates_count"
         ) > $2
         AND EXISTS (
           SELECT

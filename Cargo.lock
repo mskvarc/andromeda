@@ -2013,6 +2013,7 @@ dependencies = [
  "andromeda-q-corpus",
  "cefact-units",
  "chrono",
+ "derive_more",
  "insta",
  "iri-rs",
  "langtag",

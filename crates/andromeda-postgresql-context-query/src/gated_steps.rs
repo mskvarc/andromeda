@@ -4,17 +4,18 @@
 
 use crate::{
     entity_page::{GATED_STEP_COLUMN, GatedStep, StepColumn, TOTAL_COUNT_COLUMN},
-    gated_page::{GatedColumns, LeadingRead, PageSource, cut},
+    gated_page::{GatedColumns, PageSource, cut},
+    gated_reads::{IndexRead, LeadingRead, TrailingRead},
 };
 use andromeda_ngsi_ld_query::count_policy::CountPolicy;
 use andromeda_postgresql_query::{
     error::RenderError,
-    one_time_gate::{CandidateBound, Candidates, IndexEntries, beyond, column_of, materialized, narrowed_to, within, wrapped},
+    one_time_gate::{CandidateBound, index_entries::IndexEntries, narrowed_to, walk_matches::WalkMatches, wrapped},
     sort_key::KeyOrder,
 };
 use andromeda_postgresql_schema::current::Entities;
 use andromeda_postgresql_seaquery::aggregate::count_over_all;
-use sea_query::{Alias, Asterisk, Condition, Expr, Iden, Query, SelectStatement, SimpleExpr, Value, WithClause};
+use sea_query::{Alias, Condition, Expr, SelectStatement, SimpleExpr, Value, WithClause};
 
 /// The CTEs a gated page reads and the gates of its steps so far, as its
 /// branches are added in the order the page tries them.
@@ -23,14 +24,12 @@ pub(crate) struct GatedSteps<'p, 'a> {
     source: &'p PageSource<'a>,
     /// What the page's rows carry.
     columns: GatedColumns,
-    /// The entry counts, candidates and walk matches the branches read.
+    /// The entry counts, candidates and walk matches the branches read, and
+    /// the counts stored beside the candidates and the walk matches.
     pub(crate) ctes: WithClause,
     /// One gate per step so far, each holding when that step fell short of
     /// the page, so each later step runs only when every earlier one did.
     pub(crate) fell_short: Vec<SimpleExpr>,
-    /// How many index reads the page tries before the next, which names that
-    /// read's CTE.
-    reads: usize,
 }
 
 impl<'p, 'a> GatedSteps<'p, 'a> {
@@ -42,7 +41,6 @@ impl<'p, 'a> GatedSteps<'p, 'a> {
             columns,
             ctes: WithClause::new(),
             fell_short: Vec::new(),
-            reads: 0,
         }
     }
 
@@ -62,44 +60,42 @@ impl<'p, 'a> GatedSteps<'p, 'a> {
         Ok(wrapped(indexed, "indexed"))
     }
 
-    /// The branch that cuts the page from `candidates`, read up to `bound`,
-    /// under `narrowed`, open when every earlier step fell short and the read
-    /// stays within the bound. The read's CTE is added, and past its bound a
-    /// gate every later step shares.
-    pub(crate) fn indexed(&mut self, candidates: SelectStatement, narrowed: Condition, bound: CandidateBound) -> Result<SelectStatement, RenderError> {
-        let cte = Candidates::at(self.reads);
-        self.reads += 1;
-        let keys = narrowed_to(self.source.rows.entity_key_column(), column_of(cte.iden(), Entities::EntityKey));
+    /// The branch that cuts the page from the candidates of `trailing`, read
+    /// up to its bound, under the filters they do not answer, open when every
+    /// earlier step fell short and the read stays within the bound. The CTE
+    /// the read stores is added, beside the count its gates read when the
+    /// bound stops it, and past its bound a gate every later step shares.
+    pub(crate) fn indexed(&mut self, trailing: TrailingRead) -> Result<SelectStatement, RenderError> {
+        let TrailingRead {
+            stored: cte,
+            read: IndexRead { candidates, bound, narrowed },
+        } = trailing;
+        let keys = narrowed_to(self.source.rows.entity_key_column(), cte.keys(Entities::EntityKey));
         let mut narrowed = self.fell_short.iter().cloned().fold(narrowed.add(keys), Condition::add);
+        let read = bound.read(candidates);
         match bound {
             CandidateBound::AtMost(most) => {
-                narrowed = narrowed.add(within(cte.iden(), most));
-                self.fell_short.push(beyond(cte.iden(), most));
+                narrowed = narrowed.add(cte.within(most));
+                self.fell_short.push(cte.beyond(most));
+                let [stored, count] = cte.counted(read);
+                self.ctes.cte(stored).cte(count);
             }
-            CandidateBound::Whole => {}
+            CandidateBound::Whole => {
+                self.ctes.cte(cte.stored(read));
+            }
         }
         let (indexed, _) = self.source.page(narrowed, self.source.window)?;
         let mut indexed = indexed.select;
         named(&mut indexed, self.columns, Total::Counted, GatedStep::Candidates);
-        self.ctes.cte(materialized(bound.read(candidates), cte.iden()));
         Ok(wrapped(indexed, "indexed"))
     }
 
     /// The branch `alias` that cuts the page from the walk matches `matches`
     /// holds, ordered as `order` orders the page, open when every earlier
     /// step fell short and each of `gates` holds, its rows naming `step`.
-    pub(crate) fn walked(
-        &self,
-        matches: impl Iden + 'static,
-        gates: Vec<SimpleExpr>,
-        order: &[(Alias, KeyOrder)],
-        step: GatedStep,
-        alias: &str,
-    ) -> SelectStatement {
-        let mut answered = Query::select();
-        answered.column(Asterisk);
+    pub(crate) fn walked(&self, matches: WalkMatches, gates: Vec<SimpleExpr>, order: &[(Alias, KeyOrder)], step: GatedStep, alias: &str) -> SelectStatement {
+        let mut answered = matches.rows();
         named(&mut answered, self.columns, Total::Absent, step);
-        answered.from(matches);
         for gate in self.fell_short.iter().cloned().chain(gates) {
             answered.and_where(gate);
         }

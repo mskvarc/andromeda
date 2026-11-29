@@ -1,0 +1,17 @@
+---
+source: crates/andromeda-postgresql-query/src/one_time_gate/candidates.rs
+---
+SELECT
+  (
+    SELECT
+      "counted"
+    FROM
+      "candidates_count"
+  ) <= $1,
+  (
+    SELECT
+      "counted"
+    FROM
+      "candidates_2_count"
+  ) <= $1
+1: BigUnsigned 5

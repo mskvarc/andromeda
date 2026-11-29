@@ -27,7 +27,8 @@ use crate::{
     entity_page::{ProjectedPage, StepColumn},
     entity_relations::{Demand, EntityRelations, RowSource},
     filter_reads::search_keys,
-    gated_page::{GatedColumns, GatedReads, IndexRead, PageSource, gated_page},
+    gated_page::{GatedColumns, PageSource, gated_page},
+    gated_reads::{GatedReads, IndexRead},
     page_walk::{PageWalk, Walked},
 };
 use andromeda_ngsi_ld_query::{count_policy::CountPolicy, entity::compiled::CompiledEntityQuery, entity_selection::ConsideredEntities, read_order::ReadOrder};

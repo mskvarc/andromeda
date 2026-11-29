@@ -87,6 +87,12 @@ FROM
       LIMIT
         20
     ),
+    "short_walk_count" AS MATERIALIZED (
+      SELECT
+        COUNT(*) AS "counted"
+      FROM
+        "short_walk"
+    ),
     "continued_walk" AS MATERIALIZED (
       SELECT
         *
@@ -149,16 +155,11 @@ FROM
                 WHERE
                   (
                     SELECT
-                      COUNT(*)
+                      "counted" < $3
+                      AND "counted" >= $4
                     FROM
-                      "short_walk"
-                  ) < $3
-                  AND (
-                    SELECT
-                      COUNT(*)
-                    FROM
-                      "short_walk"
-                  ) >= $4
+                      "short_walk_count"
+                  )
                 ORDER BY
                   "walked"."sort_0" ASC
                 LIMIT
@@ -170,6 +171,12 @@ FROM
         "sort_0" ASC
       LIMIT
         20
+    ),
+    "continued_walk_count" AS MATERIALIZED (
+      SELECT
+        COUNT(*) AS "counted"
+      FROM
+        "continued_walk"
     ),
     "candidates" AS MATERIALIZED (
       SELECT
@@ -193,6 +200,12 @@ FROM
         ) AS "matches"
       LIMIT
         10001
+    ),
+    "candidates_count" AS MATERIALIZED (
+      SELECT
+        COUNT(*) AS "counted"
+      FROM
+        "candidates"
     )
     SELECT
       *
@@ -211,9 +224,9 @@ FROM
           ) > $5
           AND (
             SELECT
-              COUNT(*)
+              "counted"
             FROM
-              "short_walk"
+              "short_walk_count"
           ) >= $3
         ORDER BY
           "sort_0" ASC
@@ -243,22 +256,7 @@ FROM
                 SELECT
                   "entity_key"
                 FROM
-                  (
-                    SELECT
-                      "ca"."entity_key"
-                    FROM
-                      "current_attributes" AS "ca"
-                    WHERE
-                      "ca"."attribute_name_key" = $1
-                      AND (
-                        "ca"."expires_at" IS NULL
-                        OR "ca"."expires_at" > NOW()
-                      )
-                      AND (
-                        "ca"."value_number" > $2
-                        AND "ca"."value_number" <> ('NaN'::numeric)
-                      )
-                  ) AS "matches"
+                  "candidates"
               )
             )
             AND (
@@ -292,15 +290,15 @@ FROM
             ) > $5
             AND (
               SELECT
-                COUNT(*)
+                "counted"
               FROM
-                "short_walk"
+                "short_walk_count"
             ) < $3
             AND (
               SELECT
-                COUNT(*)
+                "counted"
               FROM
-                "continued_walk"
+                "continued_walk_count"
             ) >= $3
           ORDER BY
             "sort_0" ASC
@@ -342,15 +340,15 @@ FROM
             ) > $5
             AND (
               SELECT
-                COUNT(*)
+                "counted"
               FROM
-                "continued_walk"
+                "continued_walk_count"
             ) < $3
             AND (
               SELECT
-                COUNT(*)
+                "counted"
               FROM
-                "candidates"
+                "candidates_count"
             ) <= $6
           ORDER BY
             "sort_0" ASC
@@ -415,15 +413,15 @@ FROM
             ) > $5
             AND (
               SELECT
-                COUNT(*)
+                "counted"
               FROM
-                "continued_walk"
+                "continued_walk_count"
             ) < $3
             AND (
               SELECT
-                COUNT(*)
+                "counted"
               FROM
-                "candidates"
+                "candidates_count"
             ) > $6
           ORDER BY
             "walked"."sort_0" ASC

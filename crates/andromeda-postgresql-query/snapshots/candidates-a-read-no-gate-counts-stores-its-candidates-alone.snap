@@ -1,0 +1,14 @@
+---
+source: crates/andromeda-postgresql-query/src/one_time_gate/candidates.rs
+---
+WITH
+"candidates" AS MATERIALIZED (
+  SELECT
+    "entity_key"
+  FROM
+    "entities"
+)
+SELECT
+  *
+FROM
+  "entities"

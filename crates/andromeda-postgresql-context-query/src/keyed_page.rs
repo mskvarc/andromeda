@@ -12,8 +12,10 @@
 //!    its candidates, up to [`SHORT_WALK`] + 1 of them, through an index-only
 //!    scan of each typed field's B-tree. When they number at most
 //!    [`SHORT_WALK`], the candidates are read and the page is cut from them,
-//!    under the rest of `q`, so a term that rare never pays a walk. Among
-//!    719 663 stop times the 15 of one trip cut their page in 0.17 ms, where
+//!    under the rest of `q`, so a term that rare never pays a walk. They come
+//!    from the CTE the term's read after the walks stores them in, or as the
+//!    term renders them when the carriers of `attrs` answer in place of that
+//!    read. Among 719 663 stop times the 15 of one trip cut their page in 0.17 ms, where
 //!    walking the selection first costs 2.9 to 5.7 ms. A count past the bound stops
 //!    after 1 001 entries without visiting the heap, 0.2 ms for an equality
 //!    100 000 of 500 000 Sensors hold, whose candidates PostgreSQL reads
@@ -71,7 +73,8 @@ use crate::{
     entity_conditions::{GeoFilter, QFilter},
     entity_page::ProjectedPage,
     filter_reads::filter_read_before,
-    gated_page::{GatedColumns, GatedReads, IndexRead, LeadingRead, PageSource, gated_page},
+    gated_page::{GatedColumns, PageSource, gated_page},
+    gated_reads::{GatedRead, GatedReads, IndexRead},
     geo_page::{GeoMatches, GeoWalk, geo_probe, geo_read},
     page_walk::{PageWalk, walked_rows},
 };
@@ -92,6 +95,7 @@ use andromeda_postgresql_query::{
 };
 use andromeda_postgresql_seaquery::statement_planning::StatementPlanning;
 use sea_query::Condition;
+use std::iter::once;
 
 /// How many Entities the short walk probes, and how many index entries a
 /// leading read counts before the page walks.
@@ -223,11 +227,8 @@ pub(crate) fn keyed_page(source: &PageSource<'_>, reads: KeyedReads<'_>, columns
                 short: SHORT_WALK,
                 continued: walk_on(columns),
             };
-            let (leading, trailing) = term_reads(source, terms, GeoFilter::Matched)?;
-            let reads = GatedReads {
-                leading,
-                trailing: filter_read_before(source, GeoFilter::Matched, trailing, census)?,
-            };
+            let reads = term_reads(source, terms, GeoFilter::Matched)?;
+            let reads = GatedReads(filter_read_before(source, GeoFilter::Matched, reads, census)?);
             gated_page(source, walk, reads, columns)
         }
         Some(matches) => {
@@ -240,15 +241,11 @@ pub(crate) fn keyed_page(source: &PageSource<'_>, reads: KeyedReads<'_>, columns
                 short: SHORT_WALK,
                 continued: walk_on(columns),
             };
-            let (leading, trailing) = term_reads(source, terms, GeoFilter::Probed)?;
-            let reads = GatedReads {
-                leading,
-                trailing: [geo_read(source, matches)?]
-                    .into_iter()
-                    .chain(filter_read_before(source, GeoFilter::Probed, trailing, census)?)
-                    .collect(),
-            };
-            gated_page(source, walk, reads, columns)
+            let reads = term_reads(source, terms, GeoFilter::Probed)?;
+            let reads = once(GatedRead::after_walks(geo_read(source, matches)?))
+                .chain(filter_read_before(source, GeoFilter::Probed, reads, census)?)
+                .collect();
+            gated_page(source, walk, GatedReads(reads), columns)
         }
     }
 }
@@ -278,32 +275,23 @@ fn walk_probe(source: &PageSource<'_>, q: &CompiledFilter, terms: &[KeyedCandida
     }
 }
 
-/// The reads of `terms`: the ones the page tries before its walks, of the
-/// terms whose index entries a B-tree counts, so a count bounded by the short
-/// walk's length stops after as many entries, and the one of each term the
-/// page tries after them. Each branch is filtered by every filter but its
-/// term, the geo-query as `geo` says, compiled once for both reads of a term.
-fn term_reads(source: &PageSource<'_>, terms: Vec<KeyedCandidates<'_>>, geo: GeoFilter) -> Result<(Vec<LeadingRead>, Vec<IndexRead>), RenderError> {
-    let mut leading = Vec::new();
-    let mut trailing = Vec::with_capacity(terms.len());
-    for keyed in terms {
-        let narrowed = source.condition(QFilter::Except(keyed.term), geo)?;
-        if let Some(entries) = keyed.entries {
-            leading.push(LeadingRead {
-                entries,
-                // clone: the trailing read of the same term takes the candidates under its own bound
-                candidates: keyed.select.clone(),
-                // clone: the trailing read of the term filters its candidates under this condition too
-                narrowed: narrowed.clone(),
-            });
-        }
-        trailing.push(IndexRead {
-            candidates: keyed.select,
-            bound: page_bound(keyed.read),
-            narrowed,
-        });
-    }
-    Ok((leading, trailing))
+/// The reads of `terms`, each tried after the walks and, for a term whose
+/// index entries a B-tree counts, before them as well, so a count bounded by
+/// the short walk's length stops after as many entries. Each read is filtered
+/// by every filter but its term, the geo-query as `geo` says, compiled once
+/// for both reads of a term.
+fn term_reads(source: &PageSource<'_>, terms: Vec<KeyedCandidates<'_>>, geo: GeoFilter) -> Result<Vec<GatedRead>, RenderError> {
+    terms
+        .into_iter()
+        .map(|keyed| {
+            let read = IndexRead {
+                candidates: keyed.select,
+                bound: page_bound(keyed.read),
+                narrowed: source.condition(QFilter::Except(keyed.term), geo)?,
+            };
+            Ok(GatedRead::AfterWalks { read, entries: keyed.entries })
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -400,6 +388,56 @@ mod tests {
         )
         .expect("valid entity query");
         assert_statement_snapshot!("keyed-page-a-rare-term-is-cut-from-its-leading-read-before-any-walk", built.select);
+    }
+
+    /// Both conjuncts lead and are read after the walks, so each leading
+    /// branch narrows to the candidates its term's trailing read stores, and
+    /// no candidates are rendered inside a branch.
+    #[test]
+    fn each_leading_read_reads_the_candidates_its_trailing_read_stores() {
+        let built = build_query(
+            &ContextTarget::Live,
+            &sensors("\"https://example.com/speed\">107;\"https://example.com/status\"==\"moving\""),
+            &first_hundred(),
+            CountPolicy::Omit,
+            &names(),
+        )
+        .expect("valid entity query");
+        let sql = built.select.to_string(PostgresQueryBuilder);
+        for cte in ["candidates", "candidates_2"] {
+            assert_eq!(sql.matches(&format!("= ANY(ARRAY (SELECT \"entity_key\" FROM \"{cte}\"))")).count(), 2, "{sql}");
+        }
+        assert!(!sql.contains("AS \"matches\"))"), "{sql}");
+    }
+
+    /// Each walk's matches and each bounded read's candidates are counted
+    /// once, beside them, and every gate reads that count: the short walk's
+    /// in the branch it answers, the continued walk's two gates and the
+    /// continued branch, the continued walk's in its branch and every later
+    /// one.
+    #[test]
+    fn every_gate_on_a_walk_or_a_read_reads_the_count_stored_beside_it() {
+        let built = build_query(
+            &ContextTarget::Live,
+            &sensors("\"https://example.com/speed\">107;\"https://example.com/status\"==\"moving\""),
+            &first_hundred(),
+            CountPolicy::Omit,
+            &names(),
+        )
+        .expect("valid entity query");
+        let sql = built.select.to_string(PostgresQueryBuilder);
+        for cte in ["short_walk", "continued_walk", "candidates", "candidates_2"] {
+            assert!(!sql.contains(&format!("(SELECT COUNT(*) FROM \"{cte}\")")), "{sql}");
+            assert_eq!(sql.matches(&format!("(SELECT COUNT(*) AS \"counted\" FROM \"{cte}\")")).count(), 1, "{sql}");
+            assert!(sql.contains(&format!("\"{cte}_count\" AS")), "{sql}");
+        }
+        assert_eq!(sql.matches("FROM \"short_walk_count\")").count(), 3, "{sql}");
+        assert_eq!(
+            sql.matches("(SELECT \"counted\" < 101 AND \"counted\" >= 21 FROM \"short_walk_count\")")
+                .count(),
+            1,
+            "{sql}"
+        );
     }
 
     /// Both conjuncts are read through a B-tree, so both lead. A short walk

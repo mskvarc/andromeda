@@ -33,7 +33,7 @@ use andromeda_ngsi_ld_query::temporal::compiled::CompiledTemporalQuery;
 use andromeda_postgresql_query::{
     error::RenderError,
     history_source::{BesideComparison, HistoryBranch, entity_rows::entity_rows},
-    one_time_gate::{Candidates, beyond, bounded, materialized, within},
+    one_time_gate::{bounded, candidates::Candidates},
     query_names::QueryNames,
 };
 use andromeda_postgresql_schema::current::{E, Entities};
@@ -61,17 +61,14 @@ pub(super) fn gated_count(
     let conditions = build_entity_conditions_for_temporal(branch, compiled, names, walked.type_test, PatternTest::Tested)?;
     let key = walked_key(branch);
     let mut keys = keys_of(narrowed.counted, key);
-    keys.and_where(within(Candidates::FIRST.iden(), bound));
+    keys.and_where(Candidates::FIRST.within(bound));
     let mut walked_keys = keys_of(walked.counted, key);
-    walked_keys.and_where(beyond(Candidates::FIRST.iden(), bound));
+    walked_keys.and_where(Candidates::FIRST.beyond(bound));
     keys.union(UnionType::All, walked_keys);
     let window_match = temporal_match_subquery(branch, compiled, names, BesideComparison::Key);
     let mut count = counted_ids(looked_up(branch, keys, key), conditions, window_match);
-    count.with_cte(
-        WithClause::new()
-            .cte(materialized(bounded(step.candidates(branch), bound), Candidates::FIRST.iden()))
-            .to_owned(),
-    );
+    let [candidates, stored_count] = Candidates::FIRST.counted(bounded(step.candidates(branch), bound));
+    count.with_cte(WithClause::new().cte(candidates).cte(stored_count).to_owned());
     Ok(count)
 }
 

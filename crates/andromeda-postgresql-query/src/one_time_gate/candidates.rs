@@ -1,0 +1,209 @@
+//! The candidates one keyed read of a gated statement stores, and the gates
+//! over how many they are.
+
+use crate::one_time_gate::{count_of, materialized, ordinal_name, stored_count::StoredCount};
+use derive_more::Into;
+use sea_query::{Alias, CommonTableExpression, Condition, ExprTrait, Iden, Query, SelectStatement, SimpleExpr};
+use std::num::NonZeroUsize;
+
+/// The CTE holding the candidates one keyed read yields, read up to one more
+/// than the statement's bound for that read.
+///
+/// A statement names each read by its place in the order it tries them: the
+/// first `candidates`, every later one `candidates_<n>`. A branch reads their
+/// keys ([`Candidates::keys`]). A statement gated on how many they are stores
+/// that count beside them as `<name>_count` ([`Candidates::counted`]), and
+/// each gate reads it, so no gate counts the candidates themselves.
+/// Candidates a statement tests with one gate at most are held as
+/// [`OnceGatedCandidates`] instead, whose one gate counts them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Candidates(NonZeroUsize);
+
+impl Candidates {
+    /// The candidates of a statement's only read, or of the first it tries.
+    pub const FIRST: Candidates = Candidates(NonZeroUsize::MIN);
+
+    /// The candidates of the read at `position` in the order a statement
+    /// tries them, the first at 0.
+    #[must_use]
+    pub const fn at(position: usize) -> Candidates {
+        Candidates(NonZeroUsize::MIN.saturating_add(position))
+    }
+
+    /// `SELECT <column> FROM <name>`: the keys of the candidates, in the key
+    /// column the walk they narrow carries.
+    #[must_use]
+    pub fn keys(self, column: impl Iden + 'static) -> SelectStatement {
+        Query::select().column(column).from(self.iden()).take()
+    }
+
+    /// `<name> AS MATERIALIZED (<candidates>)`, for a statement that reads
+    /// the candidates and gates nothing on how many they are.
+    #[must_use]
+    pub fn stored(self, candidates: SelectStatement) -> CommonTableExpression {
+        materialized(candidates, self.iden())
+    }
+
+    /// `<name> AS MATERIALIZED (<candidates>)` and then `<name>_count AS
+    /// MATERIALIZED (SELECT COUNT(*) AS "counted" FROM <name>)`, for a
+    /// statement whose gates read how many the candidates are.
+    #[must_use]
+    pub fn counted(self, candidates: SelectStatement) -> [CommonTableExpression; 2] {
+        [self.stored(candidates), self.count().of(self.iden())]
+    }
+
+    /// `(SELECT "counted" FROM <name>_count) <= <bound>`: the bounded read
+    /// holds every candidate that qualifies.
+    #[must_use]
+    pub fn within(self, bound: u64) -> SimpleExpr {
+        self.count().at_most(bound)
+    }
+
+    /// `(SELECT "counted" FROM <name>_count) > <bound>`: the bounded read
+    /// stopped short of a candidate that qualifies.
+    #[must_use]
+    pub fn beyond(self, bound: u64) -> SimpleExpr {
+        self.count().more_than(bound)
+    }
+
+    /// The CTE's name.
+    fn iden(self) -> Alias {
+        ordinal_name("candidates", self.0)
+    }
+
+    /// The count of the candidates, stored as `<name>_count`.
+    fn count(self) -> StoredCount {
+        StoredCount::named(Alias::new(format!("{}_count", self.iden().unquoted())))
+    }
+}
+
+/// The CTE holding the candidates of one keyed read a statement tests with
+/// one gate at most, which counts them itself.
+///
+/// A count stored for a single gate adds a scan of its CTE to the plan and
+/// spares no aggregate. The handle offers no gate that reads a stored count,
+/// is neither `Copy` nor `Clone`, and storing the candidates consumes it, so
+/// they are stored once and carry at most the one [`SoleGate`].
+#[derive(Debug)]
+pub struct OnceGatedCandidates(Candidates);
+
+impl OnceGatedCandidates {
+    /// The candidates of the read at `position` in the order a statement
+    /// tries them, the first at 0, named as [`Candidates::at`] names them.
+    #[must_use]
+    pub const fn at(position: usize) -> OnceGatedCandidates {
+        OnceGatedCandidates(Candidates::at(position))
+    }
+
+    /// `SELECT <column> FROM <name>`: the keys of the candidates, in the key
+    /// column the walk they narrow carries.
+    #[must_use]
+    pub fn keys(&self, column: impl Iden + 'static) -> SelectStatement {
+        self.0.keys(column)
+    }
+
+    /// `<name> AS MATERIALIZED (<candidates>)`, for a read no gate tests.
+    #[must_use]
+    pub fn stored(self, candidates: SelectStatement) -> CommonTableExpression {
+        self.0.stored(candidates)
+    }
+
+    /// `<name> AS MATERIALIZED (<candidates>)` and its one gate,
+    /// `(SELECT COUNT(*) FROM <name>) <= <bound>`: the bounded read holds
+    /// every candidate that qualifies.
+    #[must_use]
+    pub fn gated_once(self, candidates: SelectStatement, bound: u64) -> (CommonTableExpression, SoleGate) {
+        (self.0.stored(candidates), SoleGate(count_of(self.0.iden()).lte(bound)))
+    }
+}
+
+/// The one gate on [`OnceGatedCandidates`], `(SELECT COUNT(*) FROM <name>) <=
+/// <bound>`, which a statement places by converting it into its condition.
+///
+/// Neither `Copy` nor `Clone`, and the conversion takes it by value, so the
+/// count it renders stands in one place.
+#[derive(Debug, Into)]
+#[into(Condition)]
+pub struct SoleGate(SimpleExpr);
+
+#[cfg(test)]
+mod tests {
+    use crate::one_time_gate::candidates::{Candidates, OnceGatedCandidates};
+    use andromeda_postgresql_schema::current::Entities;
+    use andromeda_postgresql_seaquery::assert_statement_snapshot;
+    use pretty_assertions::assert_eq;
+    use sea_query::{Asterisk, Iden, Query, WithClause};
+
+    #[test]
+    fn the_gate_admits_a_read_that_stayed_within_its_bound() {
+        let gate = Query::select().expr(Candidates::FIRST.within(1000)).take();
+        assert_statement_snapshot!("one-time-gate-the-gate-admits-a-read-that-stayed-within-its-bound", gate);
+    }
+
+    #[test]
+    fn the_gate_past_the_bound_admits_a_read_that_stopped_short() {
+        let gate = Query::select().expr(Candidates::FIRST.beyond(1000)).take();
+        assert_statement_snapshot!("one-time-gate-the-gate-past-the-bound-admits-a-read-that-stopped-short", gate);
+    }
+
+    #[test]
+    fn the_candidate_column_is_the_one_the_caller_names() {
+        assert_statement_snapshot!(
+            "one-time-gate-the-candidate-column-is-the-one-the-caller-names",
+            Candidates::FIRST.keys(Entities::EntityKey)
+        );
+    }
+
+    #[test]
+    fn each_read_has_its_own_candidates() {
+        assert_eq!(
+            [0, 1, 2].map(|position| Candidates::at(position).iden().unquoted().to_owned()),
+            ["candidates", "candidates_2", "candidates_3"]
+        );
+        assert_eq!(Candidates::at(0), Candidates::FIRST);
+    }
+
+    #[test]
+    fn each_read_is_counted_under_its_own_name() {
+        let gates = Query::select().expr(Candidates::at(0).within(5)).expr(Candidates::at(1).within(5)).take();
+        assert_statement_snapshot!("candidates-each-read-is-counted-under-its-own-name", gates);
+    }
+
+    #[test]
+    fn a_counted_read_stores_its_count_and_every_gate_reads_that_count() {
+        let candidates = Candidates::at(1);
+        let [stored, count] = candidates.counted(Query::select().column(Entities::EntityKey).from(Entities::Table).take());
+        let gated = Query::select()
+            .expr(candidates.within(10_000))
+            .expr(candidates.beyond(10_000))
+            .with_cte(WithClause::new().cte(stored).cte(count).to_owned())
+            .take();
+        assert_statement_snapshot!("candidates-a-counted-read-stores-its-count-and-every-gate-reads-that-count", gated);
+    }
+
+    #[test]
+    fn a_read_gated_once_is_counted_by_its_one_gate() {
+        let (stored, within) = OnceGatedCandidates::at(1).gated_once(Query::select().column(Entities::EntityKey).from(Entities::Table).take(), 10_000);
+        let gated = Query::select()
+            .column(Entities::EntityKey)
+            .from(Entities::Table)
+            .cond_where(within)
+            .with_cte(WithClause::new().cte(stored).to_owned())
+            .take();
+        assert_statement_snapshot!("candidates-a-read-gated-once-is-counted-by-its-one-gate", gated);
+    }
+
+    #[test]
+    fn a_read_no_gate_counts_stores_its_candidates_alone() {
+        let stored = Query::select()
+            .column(Asterisk)
+            .from(Entities::Table)
+            .with_cte(
+                WithClause::new()
+                    .cte(Candidates::FIRST.stored(Query::select().column(Entities::EntityKey).from(Entities::Table).take()))
+                    .to_owned(),
+            )
+            .take();
+        assert_statement_snapshot!("candidates-a-read-no-gate-counts-stores-its-candidates-alone", stored);
+    }
+}

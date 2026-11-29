@@ -52,7 +52,8 @@ use crate::{
     entity_page::ProjectedPage,
     entity_relations::EntityRelations,
     filter_reads::filter_read_before,
-    gated_page::{GatedColumns, GatedReads, IndexRead, PageSource, gated_page},
+    gated_page::{GatedColumns, PageSource, gated_page},
+    gated_reads::{GatedRead, GatedReads, IndexRead},
     page_shape::carried_on_rows,
     page_walk::{PageWalk, walked_rows},
 };
@@ -255,10 +256,10 @@ pub(crate) fn geo_page(source: &PageSource<'_>, matches: GeoMatches<'_>, columns
         short: GEO_SHORT_WALK,
         continued: None,
     };
-    let reads = once(geo_read(source, matches)?)
+    let reads = once(GatedRead::after_walks(geo_read(source, matches)?))
         .chain(filter_read_before(source, GeoFilter::Probed, Vec::new(), CensusCount::Unbounded)?)
         .collect();
-    gated_page(source, walk, GatedReads::after_walks(reads), columns)
+    gated_page(source, walk, GatedReads(reads), columns)
 }
 
 #[cfg(test)]

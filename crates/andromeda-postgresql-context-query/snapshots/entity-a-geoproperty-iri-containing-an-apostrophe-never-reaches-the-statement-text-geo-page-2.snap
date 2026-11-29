@@ -73,6 +73,12 @@ FROM
       LIMIT
         20
     ),
+    "short_walk_count" AS MATERIALIZED (
+      SELECT
+        COUNT(*) AS "counted"
+      FROM
+        "short_walk"
+    ),
     "candidates" AS MATERIALIZED (
       SELECT
         "geo_instance"."entity_key"
@@ -102,6 +108,12 @@ FROM
         )
       LIMIT
         10001
+    ),
+    "candidates_count" AS MATERIALIZED (
+      SELECT
+        COUNT(*) AS "counted"
+      FROM
+        "candidates"
     )
     SELECT
       *
@@ -114,9 +126,9 @@ FROM
         WHERE
           (
             SELECT
-              COUNT(*)
+              "counted"
             FROM
-              "short_walk"
+              "short_walk_count"
           ) >= $9
         ORDER BY
           "sort_0" ASC
@@ -151,15 +163,15 @@ FROM
             )
             AND (
               SELECT
-                COUNT(*)
+                "counted"
               FROM
-                "short_walk"
+                "short_walk_count"
             ) < $9
             AND (
               SELECT
-                COUNT(*)
+                "counted"
               FROM
-                "candidates"
+                "candidates_count"
             ) <= $10
           ORDER BY
             "sort_0" ASC
@@ -228,15 +240,15 @@ FROM
           WHERE
             (
               SELECT
-                COUNT(*)
+                "counted"
               FROM
-                "short_walk"
+                "short_walk_count"
             ) < $9
             AND (
               SELECT
-                COUNT(*)
+                "counted"
               FROM
-                "candidates"
+                "candidates_count"
             ) > $10
           ORDER BY
             "walked"."sort_0" ASC

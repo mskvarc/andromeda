@@ -1,0 +1,30 @@
+---
+source: crates/andromeda-postgresql-query/src/one_time_gate/candidates.rs
+---
+WITH
+"candidates_2" AS MATERIALIZED (
+  SELECT
+    "entity_key"
+  FROM
+    "entities"
+),
+"candidates_2_count" AS MATERIALIZED (
+  SELECT
+    COUNT(*) AS "counted"
+  FROM
+    "candidates_2"
+)
+SELECT
+  (
+    SELECT
+      "counted"
+    FROM
+      "candidates_2_count"
+  ) <= $1,
+  (
+    SELECT
+      "counted"
+    FROM
+      "candidates_2_count"
+  ) > $1
+1: BigUnsigned 10000

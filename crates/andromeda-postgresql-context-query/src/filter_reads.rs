@@ -42,7 +42,8 @@
 use crate::{
     carried_names::attrs_carriers,
     entity_conditions::{GeoFilter, QFilter, scope_paths_condition},
-    gated_page::{IndexRead, PageSource},
+    gated_page::PageSource,
+    gated_reads::{GatedRead, IndexRead},
     geo_page::geo_page_query,
     keyed_page::CANDIDATE_BOUND,
 };
@@ -75,10 +76,11 @@ pub const SCOPE_BOUND: u64 = 10_000;
 /// before `later`, whose first read the census says `later_census` of:
 /// `later` alone when the census fits that read to its bound, since it
 /// answers; else the carriers of `attrs` when the census bounds them within
-/// [`CANDIDATE_BOUND`], since they answer, followed only by a hop's whole
-/// read from `later`; else the matches of `scopeQ`, then `later`; `later`
-/// alone when the query names neither. A filter read's branch keeps the whole
-/// filter, the geo-query as `geo` says.
+/// [`CANDIDATE_BOUND`], since they answer, followed after the walks only by a
+/// hop's whole read from `later`, every other read of `later` keeping only
+/// its read before the walks ([`GatedRead::left_out`]); else the matches of
+/// `scopeQ`, then `later`; `later` alone when the query names neither. A
+/// filter read's branch keeps the whole filter, the geo-query as `geo` says.
 ///
 /// # Errors
 ///
@@ -87,9 +89,9 @@ pub const SCOPE_BOUND: u64 = 10_000;
 pub(crate) fn filter_read_before(
     source: &PageSource<'_>,
     geo: GeoFilter,
-    later: Vec<IndexRead>,
+    later: Vec<GatedRead>,
     later_census: CensusCount,
-) -> Result<Vec<IndexRead>, RenderError> {
+) -> Result<Vec<GatedRead>, RenderError> {
     match later_census {
         CensusCount::WithinBound => return Ok(later),
         CensusCount::Unbounded => {}
@@ -104,9 +106,11 @@ pub(crate) fn filter_read_before(
             bound: CARRIERS_BOUND,
             narrowed: source.condition(QFilter::Whole, geo)?,
         };
-        return Ok(once(read)
-            .chain(later.into_iter().filter(|later| later.bound == CandidateBound::Whole))
-            .collect());
+        let after = later.into_iter().filter_map(|later| match later.bound() {
+            Some(CandidateBound::Whole) => Some(later),
+            Some(CandidateBound::AtMost(_)) | None => later.left_out(),
+        });
+        return Ok(once(GatedRead::after_walks(read)).chain(after).collect());
     }
     let scope = selection
         .scope_q
@@ -120,7 +124,7 @@ pub(crate) fn filter_read_before(
         bound: CandidateBound::AtMost(SCOPE_BOUND),
         narrowed: source.condition(QFilter::Whole, geo)?,
     };
-    Ok(once(read).chain(later).collect())
+    Ok(once(GatedRead::after_walks(read)).chain(later).collect())
 }
 
 /// The most carriers the `attrs` read hands the page, and the census count
@@ -274,6 +278,17 @@ mod tests {
             "filter-reads-a-keyed-page-beside-attrs-the-census-bounds-reads-their-carriers-alone",
             built.select
         );
+    }
+
+    /// The carriers answer in place of the keyed term's trailing read, so its
+    /// leading read has no stored candidates of the term to read and renders
+    /// its own.
+    #[test]
+    fn a_term_whose_trailing_read_the_carriers_take_the_place_of_leads_from_its_own_candidates() {
+        let query = carrying(filtered(sensors(), STATUS_FAILS), &["calibration"]);
+        let sql = page(&query, &census(&[(16, 50)]), CountPolicy::Omit).select.to_string(PostgresQueryBuilder);
+        assert_eq!(sql.matches("= ANY(ARRAY (SELECT \"entity_key\" FROM \"candidates\"))").count(), 1, "{sql}");
+        assert_eq!(sql.matches("AS \"matches\"))").count(), 1, "{sql}");
     }
 
     #[test]

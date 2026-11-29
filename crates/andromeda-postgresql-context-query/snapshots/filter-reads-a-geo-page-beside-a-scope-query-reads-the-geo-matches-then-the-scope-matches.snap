@@ -116,6 +116,12 @@ FROM
       LIMIT
         100
     ),
+    "short_walk_count" AS MATERIALIZED (
+      SELECT
+        COUNT(*) AS "counted"
+      FROM
+        "short_walk"
+    ),
     "candidates" AS MATERIALIZED (
       SELECT
         "geo_default"."entity_key"
@@ -168,6 +174,12 @@ FROM
       LIMIT
         10001
     ),
+    "candidates_count" AS MATERIALIZED (
+      SELECT
+        COUNT(*) AS "counted"
+      FROM
+        "candidates"
+    ),
     "candidates_2" AS MATERIALIZED (
       SELECT
         "entity_search"."entity_key"
@@ -177,6 +189,12 @@ FROM
         "entity_search"."scope_paths" ~ ($1::lquery)
       LIMIT
         10001
+    ),
+    "candidates_2_count" AS MATERIALIZED (
+      SELECT
+        COUNT(*) AS "counted"
+      FROM
+        "candidates_2"
     )
     SELECT
       *
@@ -189,9 +207,9 @@ FROM
         WHERE
           (
             SELECT
-              COUNT(*)
+              "counted"
             FROM
-              "short_walk"
+              "short_walk_count"
           ) >= $4
         ORDER BY
           "sort_0" ASC
@@ -230,15 +248,15 @@ FROM
             )
             AND (
               SELECT
-                COUNT(*)
+                "counted"
               FROM
-                "short_walk"
+                "short_walk_count"
             ) < $4
             AND (
               SELECT
-                COUNT(*)
+                "counted"
               FROM
-                "candidates"
+                "candidates_count"
             ) <= $5
           ORDER BY
             "sort_0" ASC
@@ -331,21 +349,21 @@ FROM
             )
             AND (
               SELECT
-                COUNT(*)
+                "counted"
               FROM
-                "short_walk"
+                "short_walk_count"
             ) < $4
             AND (
               SELECT
-                COUNT(*)
+                "counted"
               FROM
-                "candidates"
+                "candidates_count"
             ) > $5
             AND (
               SELECT
-                COUNT(*)
+                "counted"
               FROM
-                "candidates_2"
+                "candidates_2_count"
             ) <= $5
           ORDER BY
             "sort_0" ASC
@@ -457,21 +475,21 @@ FROM
           WHERE
             (
               SELECT
-                COUNT(*)
+                "counted"
               FROM
-                "short_walk"
+                "short_walk_count"
             ) < $4
             AND (
               SELECT
-                COUNT(*)
+                "counted"
               FROM
-                "candidates"
+                "candidates_count"
             ) > $5
             AND (
               SELECT
-                COUNT(*)
+                "counted"
               FROM
-                "candidates_2"
+                "candidates_2_count"
             ) > $5
           ORDER BY
             "walked"."sort_0" ASC
