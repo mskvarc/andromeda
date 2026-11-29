@@ -261,6 +261,9 @@ fn windowed_delete_statement(schema: Option<&DynIden>, stream_keys: &[i64], wind
 /// concurrent writer slipped a row in before the entity lock was taken. The
 /// guard binds the resolved streams inside the probe as well: correlated
 /// alone, the planner reads every history row of the relation to hash it.
+/// The probe names the stream alone, so a deletion counts as a surviving row,
+/// and reads each stream through the `createdAt` stream index, which holds
+/// every row of a stream.
 fn empty_stream_cleanup_statement(schema: Option<&DynIden>, stream_keys: &[i64]) -> DeleteStatement {
     let surviving_history = Query::select()
         .expr(Expr::val(1))

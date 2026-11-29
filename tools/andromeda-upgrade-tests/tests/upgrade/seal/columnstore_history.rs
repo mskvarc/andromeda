@@ -5,7 +5,7 @@
 use crate::fixtures::{
     columnstore::{bound_decompression, convert_history_to_columnstore, history_chunks_in_columnstore},
     current_state::insert_entity,
-    history::{InstanceIdentity, insert_history_row, insert_stream},
+    history::{InstanceIdentity, RECORDED_AT, insert_history_row, insert_stream},
     observed::assert_typed_seal,
     rehearsal::{at_v1_0_0, intern_seal_attribute},
     statements::{read_column, read_documents},
@@ -38,12 +38,13 @@ async fn seals_in_history_the_columnstore_holds_are_converted_past_the_decompres
         insert_history_row(
             database.pool(),
             temperature_stream,
+            RECORDED_AT,
             &InstanceIdentity::Generated(instance),
             slice::from_ref(&seal),
         )
         .await?;
     }
-    insert_history_row(database.pool(), seal_stream, &InstanceIdentity::Generated(TOP_LEVEL_INSTANCE), &[]).await?;
+    insert_history_row(database.pool(), seal_stream, RECORDED_AT, &InstanceIdentity::Generated(TOP_LEVEL_INSTANCE), &[]).await?;
     convert_history_to_columnstore(database.pool()).await?;
     assert_eq!(history_chunks_in_columnstore(database.pool()).await?, [true]);
     bound_decompression(database.pool(), 1).await?;

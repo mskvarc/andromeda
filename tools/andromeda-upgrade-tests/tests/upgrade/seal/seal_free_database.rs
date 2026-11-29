@@ -4,7 +4,7 @@
 use crate::fixtures::{
     census_ledger::{count_instance, count_stream, instances_by_attribute, instances_by_type_and_attribute, streams_by_type_and_attribute},
     current_state::{insert_entity_search, insert_evolving_entity, insert_number_attribute, insert_type_member, intern_attribute},
-    history::{InstanceIdentity, insert_history_row, insert_stream},
+    history::{InstanceIdentity, RECORDED_AT, insert_history_row, insert_stream},
     queues::{QueuedChange, entity_state, insert_append_intent, insert_notification_event, insert_pending_change, temporal_entry},
     rehearsal::at_v1_0_0,
     statements::{count_rows, read_column, read_documents},
@@ -135,6 +135,7 @@ async fn a_database_holding_no_seal_upgrades_with_nothing_changed() -> Result<()
     insert_history_row(
         database.pool(),
         stream,
+        RECORDED_AT,
         &InstanceIdentity::Generated("00000000-0000-4000-8000-0000000000f1"),
         &elements,
     )

@@ -1,0 +1,34 @@
+-- ============================================================================
+-- 0049: The createdAt index over every history row
+-- ============================================================================
+-- Spec: ETSI GS CIM 009 v1.9.1 clauses 5.6.13 and 5.6.16
+--
+-- Deleting the Temporal Evolution of an Entity or of one attribute removes
+-- the history of whole streams, named by their keys alone. So does an
+-- unbounded `deleteAll` of the temporal delete-by-query extension, which then
+-- checks that no row of an emptied stream survives before it removes the
+-- stream. Each stream-led index that holds only the rows carrying its column
+-- has a predicate the stream key alone does not imply, so none of them serves
+-- those statements, and each reads every row of a rowstore chunk.
+--
+-- The `createdAt` index holds every row instead. An observation carries the
+-- write instant on `createdAt`, and a deletion, which carries none, sorts
+-- after the observations of its stream. A deletion is one row per deleted
+-- attribute, so the index gains few entries, and every read on the
+-- `createdAt` axis states a bound on the column or its presence, which the
+-- index answers without reaching them.
+--
+-- A condition that a row carries one of its two instance identifiers would
+-- let those statements combine the two identifier indexes instead.
+-- TimescaleDB removes a compressed batch of a converted chunk without
+-- decompressing it only when every condition names the segmenting stream
+-- key, so that condition would decompress every batch of each stream the
+-- statements remove.
+--
+-- The index is built inside the migrator's transaction, before the broker
+-- serves the schema, on every rowstore chunk of the live history and on the
+-- history table of each Snapshot.
+-- ============================================================================
+drop index idx_attribute_history_stream_created_at;
+
+create index idx_attribute_history_stream_created_at on attribute_history (stream_key, created_at);

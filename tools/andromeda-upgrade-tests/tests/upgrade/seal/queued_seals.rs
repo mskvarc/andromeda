@@ -4,7 +4,7 @@
 
 use crate::fixtures::{
     current_state::{insert_entity, intern_attribute},
-    history::{InstanceIdentity, insert_history_row, insert_stream},
+    history::{InstanceIdentity, RECORDED_AT, insert_history_row, insert_stream},
     observed::{assert_typed_seal, field_of_each, single},
     queues::{
         ChangedInstance,
@@ -55,6 +55,7 @@ async fn a_seal_in_a_history_row_becomes_a_typed_seal() -> Result<(), UpgradeTes
     insert_history_row(
         database.pool(),
         stream,
+        RECORDED_AT,
         &InstanceIdentity::Generated("00000000-0000-4000-8000-0000000000f1"),
         &[seal],
     )

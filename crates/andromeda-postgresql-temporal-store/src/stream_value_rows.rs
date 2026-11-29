@@ -1,13 +1,12 @@
 //! The history rows of a stream that carry a value, as a read of one stream's
 //! rows states them.
 //!
-//! Every stream-led index of the history is partial, and the stream key and
-//! the value kind alone imply the predicate of none of them, so a read stating
-//! only those reads every row of each chunk to find a stream's few. The broker
-//! stamps a `createdAt` on every instance carrying a value (clause 4.8), and a
-//! modification keeps it, so the rows carrying a value are those that also
-//! carry a `createdAt`, and stating that is the predicate of the stream's
-//! `createdAt` index, which the read then walks.
+//! The broker stamps a `createdAt` on every instance carrying a value (clause
+//! 4.8), and a modification keeps it, so the rows carrying a value are those
+//! that also carry a `createdAt`. The stream's `createdAt` index holds every
+//! row of the stream and sorts its deletions, which carry none, after the
+//! rest, so stating that bounds the read on the index to the stream's
+//! instances, and the walk stops before its deletions.
 
 use andromeda_ngsi_ld_lexicon::time_prop::TimeProp;
 use andromeda_postgresql_query::history_source::axis::axis_present;

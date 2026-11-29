@@ -7,10 +7,10 @@
 //! carries no value on the requested axis is outside every bounded window on it,
 //! and the operational `recorded_at` never stands in for a missing one.
 //!
-//! Each axis has a stream-led index holding the rows that carry it, keyed on
-//! the column and then on the write that recorded the row, so a read ordered
-//! and bounded on the column is a range of that index. The bound on the column
-//! is also what excludes a columnstore chunk by its range on the axis.
+//! Each axis has a stream-led index holding every row that carries it, keyed
+//! on the column, so a read ordered and bounded on the column is a range of
+//! that index. The bound on the column is also what excludes a columnstore
+//! chunk by its range on the axis.
 
 use crate::time_interval_predicate::within_interval;
 use andromeda_ngsi_ld_lexicon::time_prop::TimeProp;
@@ -36,9 +36,10 @@ pub fn axis_order(row: impl IntoIden, timeproperty: TimeProp) -> SimpleExpr {
     Expr::col((row.into_iden(), axis_column(timeproperty)))
 }
 
-/// The rows under `row` that carry an instant on `timeproperty`, which is the
-/// predicate of the axis's stream-led index, so a read the window leaves
-/// unbounded still reads that index.
+/// The rows under `row` that carry an instant on `timeproperty`. The axis's
+/// stream-led index holds every such row, and its predicate, where it has
+/// one, is this condition, so a read the window leaves unbounded still reads
+/// that index.
 #[must_use]
 pub fn axis_present(row: impl IntoIden, timeproperty: TimeProp) -> Condition {
     Condition::all().add(Expr::expr(axis_order(row, timeproperty)).is_not_null())
@@ -152,26 +153,6 @@ mod tests {
                 select.cond_where(axis_present(ah(), prop));
             });
             assert_statement_snapshot!(format!("axis-presence-on-an-axis-is-stated-on-its-column-{}", index + 1), statement);
-        }
-    }
-
-    /// Each axis's stream-led index holds only the rows carrying the axis.
-    /// `observedAt` and `deletedAt` key the column and then the write that
-    /// recorded the row, descending in the order a `lastN` reads; `createdAt`
-    /// and `modifiedAt` key the write instant alone, which every instance of
-    /// one write shares, ascending in the order a stream receives it.
-    #[test]
-    fn the_migration_indexes_each_axis_by_its_column_over_the_rows_carrying_it() {
-        let migration = include_str!("../../../../migrations/branch/0018_attribute_history.sql");
-        for (column, key) in [
-            ("observed_at", "observed_at desc, write_id desc, write_ordinal desc"),
-            ("created_at", "created_at"),
-            ("modified_at", "modified_at"),
-            ("deleted_at", "deleted_at desc, write_id desc, write_ordinal desc"),
-        ] {
-            let index =
-                format!("create index idx_attribute_history_stream_{column} on attribute_history (stream_key, {key})\nwhere\n    {column} is not null;");
-            assert!(migration.contains(&index), "the migration declares {index}");
         }
     }
 }

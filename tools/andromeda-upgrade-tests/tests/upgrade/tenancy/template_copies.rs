@@ -6,7 +6,7 @@
 use crate::fixtures::{
     current_state::{insert_entity, intern_attribute},
     database_catalog::{database_oid, first_migration_applied_at, last_migration_applied_at, stamp_instant},
-    history::{InstanceIdentity, insert_history_row, insert_stream},
+    history::{InstanceIdentity, RECORDED_AT, insert_history_row, insert_stream},
     ledgers::{last_tenant_migration, public_applied_through},
     registry::{PROVISIONAL, drop_registry_template, fresh_prefix, insert_v1_0_0_tenant, open_registry, open_tenant_pool},
     statements::count_rows,
@@ -164,7 +164,14 @@ async fn a_copy_records_temporal_history_in_chunks_of_its_own() -> Result<(), Up
     let attribute_key = intern_attribute(&pool, "https://example.org/temperature").await?;
     let entity_key = insert_entity(&pool, "urn:ngsi-ld:Sensor:1").await?;
     let stream_key = insert_stream(&pool, entity_key, attribute_key).await?;
-    insert_history_row(&pool, stream_key, &InstanceIdentity::Generated("00000000-0000-4000-8000-0000000000b1"), &[]).await?;
+    insert_history_row(
+        &pool,
+        stream_key,
+        RECORDED_AT,
+        &InstanceIdentity::Generated("00000000-0000-4000-8000-0000000000b1"),
+        &[],
+    )
+    .await?;
 
     assert_eq!(count_rows(&pool, "attribute_history").await?, 1);
 

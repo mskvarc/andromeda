@@ -89,7 +89,7 @@ pub(crate) enum UpgradeTestError {
     /// A stored filter names a name that is no absolute IRI.
     #[error("a stored filter names no absolute IRI")]
     TermExpansion(#[from] TermExpansionError),
-    /// The temporal store refused to bring history to its storage policy.
+    /// The broker's temporal store refused a step.
     #[error("the temporal store failed")]
     Temporal(#[from] TemporalStoreError),
     /// The broker's delivery queue refused a round.
