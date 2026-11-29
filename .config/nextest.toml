@@ -157,6 +157,7 @@ package(andromeda-test-suite) & binary(~ngsi_ld_) & (
   | test(/(^|::)(o_ten_imp_0001|o_ten_imp_0002|o_ten_imp_0003|o_ten_imp_0004|o_ten_imp_0005|o_ten_imp_9001|o_ten_imp_9002|o_ten_imp_9003)_/)
   | test(/(^|::)(o_ten_imp_9004|o_ten_imp_9005|o_ten_imp_9006|o_ten_imp_9007|o_ten_imp_9008|o_ten_iso_0001|o_ten_iso_0002|o_tmp_qry_0025)_/)
   | test(/(^|::)(o_tmp_qry_0026|o_tmp_qry_0027|o_tmp_qry_9079)_/)
+  | test(/(^|::)(n_sub_qry_9001|o_cmn_cnt_9001|o_sub_qry_2623)_/)
 )'''
 test-group = 'private-tenants'
 
@@ -169,6 +170,7 @@ package(andromeda-test-suite) & binary(~andromeda_) & (
   | test(/(^|::)(a_ntf_dlv_9007|a_ntf_dlv_9009|a_ntf_dlv_9012|a_ntf_trg_9017|a_obs_wbk_9001|a_obs_wbk_9002|a_sub_qry_0008|a_sub_qry_9084|a_tmp_cwh_0029)_/)
   | test(/(^|::)(a_ntf_rty_9007|a_ntf_rty_9008|a_ntf_rty_9009|a_obs_wbk_9003|a_qry_pag_9095|a_snp_scp_8100)_/)
   | test(/(^|::)(a_ntf_rty_9016|a_qry_ent_9008|a_sub_qry_9088)_/)
+  | test(/(^|::)(a_lim_pgp_9007)_/)
 )'''
 test-group = 'private-tenants'
 
@@ -181,6 +183,7 @@ package(andromeda-test-suite) & binary(~distributed_) & (
   | test(/(^|::)(n_map_qen_9315|n_map_qen_9316|n_map_qen_9317|n_map_qen_9397|n_map_qte_9312|n_map_qte_9313|n_map_qte_9314|n_map_qte_9315)_/)
   | test(/(^|::)(n_map_qte_9397|n_ntf_dlv_7600|n_ntf_trg_6800|n_snp_qry_6402|n_sub_cre_6814|n_sub_upd_6811|n_ten_hdr_7200|n_ten_iso_6001|o_fed_dsc_7400)_/)
   | test(/(^|::)(o_fed_dsc_7401|o_fed_dsc_7402|o_fed_dsc_7403|o_snp_qry_6403)_/)
+  | test(/(^|::)(n_css_qry_7600|n_sub_cre_8001|n_sub_qry_9119)_/)
 )'''
 test-group = 'private-tenants'
 

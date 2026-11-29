@@ -17,11 +17,13 @@ use ngsi_ld::{
 /// header whose prev link names offset 0 and whose next link names offset 2, both on the subscriptions endpoint
 /// with limit 1
 /// Clause: 5.5.9, 6.3.10, 6.10.3.2
+/// Tenant: private (the page is one of the tenant's whole Subscription listing, which in the shared tenant holds the
+/// Subscriptions of every other file, some of which the typed model cannot read)
 #[gtest]
 #[tokio::test]
 async fn n_sub_qry_9001_a_middle_page_links_the_previous_and_the_next_page() -> Result<()> {
     let namespace = Namespace::fresh();
-    let broker = broker::front()?;
+    let broker = broker::private_tenant(&broker::front()?, &namespace).await?;
     let config = SuiteConfig::get()?;
     let unreachable = config.unreachable_origin().origin().ascii_serialization();
     let subscription_pagination_a_id = namespace.subscription_id("pagination-a")?;
