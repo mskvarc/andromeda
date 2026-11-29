@@ -28,6 +28,7 @@ mod n_fed_wrt_5003;
 mod n_fed_wrt_5004;
 mod n_fed_wrt_5005;
 mod n_fed_wrt_5006;
+mod n_fed_wrt_5007;
 mod n_fed_wrt_5101;
 mod n_fed_wrt_5102;
 mod n_fed_wrt_5103;
