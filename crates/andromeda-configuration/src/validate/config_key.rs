@@ -1,7 +1,8 @@
-//! The key paths a configuration rule names.
+//! The key paths a configuration rule or a refusal names.
 //!
 //! A violation names the keys it is about by these values rather than by text,
-//! so a rule and its test agree on a key by type, and the dotted path an
+//! and so does a refusal that names the setting bounding it, so a rule, a
+//! refusal and their tests agree on a key by type, and the dotted path an
 //! operator reads is spelled once.
 
 use derive_more::Display;
@@ -36,7 +37,42 @@ pub enum QueueKey {
     MaxRetryInterval,
 }
 
-/// A configuration key a rule names, displayed as its dotted path.
+/// A key of the `snapshot` table, by its path inside the table.
+#[derive(Clone, Copy, Debug, Display, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub enum SnapshotKey {
+    /// `default_lifetime`.
+    #[display("default_lifetime")]
+    DefaultLifetime,
+    /// `max_lifetime`.
+    #[display("max_lifetime")]
+    MaxLifetime,
+    /// `quota.max_storage_per_tenant`.
+    #[display("quota.max_storage_per_tenant")]
+    MaxStoragePerTenant,
+    /// `preparation.lease_timeout`.
+    #[display("preparation.lease_timeout")]
+    PreparationLeaseTimeout,
+    /// `preparation.recovery_interval`.
+    #[display("preparation.recovery_interval")]
+    PreparationRecoveryInterval,
+    /// `preparation.scoped_operation_timeout`.
+    #[display("preparation.scoped_operation_timeout")]
+    PreparationScopedOperationTimeout,
+}
+
+/// A key of the `extensions` table, by its path inside the table.
+#[derive(Clone, Copy, Debug, Display, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub enum ExtensionKey {
+    /// `temporal_delete_by_query.max_matches`.
+    #[display("temporal_delete_by_query.max_matches")]
+    TemporalDeleteByQueryMaxMatches,
+    /// `temporal_aggregation_grouping.max_groups`.
+    #[display("temporal_aggregation_grouping.max_groups")]
+    TemporalAggregationGroupingMaxGroups,
+}
+
+/// A configuration key a rule or a refusal names, displayed as its dotted
+/// path.
 #[derive(Clone, Copy, Debug, Display, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub enum ConfigKey {
     /// `server.port`.
@@ -306,30 +342,18 @@ pub enum ConfigKey {
     /// `federation.cooldown.max_retry_interval`.
     #[display("federation.cooldown.max_retry_interval")]
     FederationCooldownMaxRetryInterval,
-    /// `snapshot.default_lifetime`.
-    #[display("snapshot.default_lifetime")]
-    SnapshotDefaultLifetime,
-    /// `snapshot.max_lifetime`.
-    #[display("snapshot.max_lifetime")]
-    SnapshotMaxLifetime,
-    /// `snapshot.quota.max_storage_per_tenant`.
-    #[display("snapshot.quota.max_storage_per_tenant")]
-    SnapshotMaxStoragePerTenant,
-    /// `snapshot.preparation.lease_timeout`.
-    #[display("snapshot.preparation.lease_timeout")]
-    SnapshotPreparationLeaseTimeout,
-    /// `snapshot.preparation.recovery_interval`.
-    #[display("snapshot.preparation.recovery_interval")]
-    SnapshotPreparationRecoveryInterval,
-    /// `snapshot.preparation.scoped_operation_timeout`.
-    #[display("snapshot.preparation.scoped_operation_timeout")]
-    SnapshotPreparationScopedOperationTimeout,
+    /// A key of the `snapshot` table.
+    #[display("snapshot.{_0}")]
+    Snapshot(SnapshotKey),
     /// `posted_query.lifetime`.
     #[display("posted_query.lifetime")]
     PostedQueryLifetime,
     /// `posted_query.quota.max_storage_per_tenant`.
     #[display("posted_query.quota.max_storage_per_tenant")]
     PostedQueryMaxStoragePerTenant,
+    /// A key of the `extensions` table.
+    #[display("extensions.{_0}")]
+    Extension(ExtensionKey),
     /// `observability.metrics.prometheus.mode`.
     #[display("observability.metrics.prometheus.mode")]
     ObservabilityMetricsPrometheusMode,
@@ -337,7 +361,7 @@ pub enum ConfigKey {
 
 #[cfg(test)]
 mod tests {
-    use crate::validate::config_key::{ConfigKey, QueueKey, QueueName};
+    use crate::validate::config_key::{ConfigKey, ExtensionKey, QueueKey, QueueName, SnapshotKey};
     use pretty_assertions::assert_eq;
 
     #[test]
@@ -345,6 +369,23 @@ mod tests {
         assert_eq!(
             ConfigKey::Queue(QueueName::NotificationDelivery, QueueKey::MaxRetryInterval).to_string(),
             "notifications.delivery.queue.max_retry_interval"
+        );
+    }
+
+    #[test]
+    fn a_nested_table_key_is_its_table_path_and_its_path_inside_the_table() {
+        assert_eq!(
+            [
+                ConfigKey::Snapshot(SnapshotKey::MaxStoragePerTenant),
+                ConfigKey::Extension(ExtensionKey::TemporalDeleteByQueryMaxMatches),
+                ConfigKey::Extension(ExtensionKey::TemporalAggregationGroupingMaxGroups),
+            ]
+            .map(|key| key.to_string()),
+            [
+                "snapshot.quota.max_storage_per_tenant",
+                "extensions.temporal_delete_by_query.max_matches",
+                "extensions.temporal_aggregation_grouping.max_groups",
+            ]
         );
     }
 

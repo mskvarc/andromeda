@@ -6,12 +6,14 @@ use crate::{
     human_duration::HumanDuration,
     schema::{
         durable_queue::DurableQueue,
+        extensions::ExtensionsConfig,
         management::{ManagementConfig, ManagementMode},
+        snapshot::SnapshotConfig,
         temporal::storage::DEFAULT_CHUNK_INTERVAL,
     },
     validate::{
         bound::Quantity,
-        config_key::{ConfigKey, QueueKey, QueueName},
+        config_key::{ConfigKey, ExtensionKey, QueueKey, QueueName, SnapshotKey},
     },
 };
 
@@ -115,15 +117,32 @@ impl ConfigKey {
             ConfigKey::FederationQueryMaxSourceRows => Some(count(config.federation.query.max_source_rows.get())),
             ConfigKey::FederationCooldownRetryInterval => Some(span(config.federation.cooldown.retry_interval)),
             ConfigKey::FederationCooldownMaxRetryInterval => Some(span(config.federation.cooldown.max_retry_interval)),
-            ConfigKey::SnapshotDefaultLifetime => Some(span(config.snapshot.default_lifetime)),
-            ConfigKey::SnapshotMaxLifetime => Some(span(config.snapshot.max_lifetime)),
-            ConfigKey::SnapshotMaxStoragePerTenant => config.snapshot.quota.max_storage_per_tenant.limit().map(size),
-            ConfigKey::SnapshotPreparationLeaseTimeout => Some(span(config.snapshot.preparation.lease_timeout)),
-            ConfigKey::SnapshotPreparationRecoveryInterval => Some(span(config.snapshot.preparation.recovery_interval)),
-            ConfigKey::SnapshotPreparationScopedOperationTimeout => Some(span(config.snapshot.preparation.scoped_operation_timeout)),
+            ConfigKey::Snapshot(key) => snapshot_reading(&config.snapshot, key),
             ConfigKey::PostedQueryLifetime => Some(span(config.posted_query.lifetime)),
             ConfigKey::PostedQueryMaxStoragePerTenant => config.posted_query.quota.max_storage_per_tenant.limit().map(size),
+            ConfigKey::Extension(key) => Some(extension_reading(&config.extensions, key)),
         }
+    }
+}
+
+/// The value one key of the `snapshot` table holds; `None` for a storage
+/// quota left unlimited.
+fn snapshot_reading(snapshot: &SnapshotConfig, key: SnapshotKey) -> Option<Quantity> {
+    match key {
+        SnapshotKey::DefaultLifetime => Some(span(snapshot.default_lifetime)),
+        SnapshotKey::MaxLifetime => Some(span(snapshot.max_lifetime)),
+        SnapshotKey::MaxStoragePerTenant => snapshot.quota.max_storage_per_tenant.limit().map(size),
+        SnapshotKey::PreparationLeaseTimeout => Some(span(snapshot.preparation.lease_timeout)),
+        SnapshotKey::PreparationRecoveryInterval => Some(span(snapshot.preparation.recovery_interval)),
+        SnapshotKey::PreparationScopedOperationTimeout => Some(span(snapshot.preparation.scoped_operation_timeout)),
+    }
+}
+
+/// The value one key of the `extensions` table holds.
+fn extension_reading(extensions: &ExtensionsConfig, key: ExtensionKey) -> Quantity {
+    match key {
+        ExtensionKey::TemporalDeleteByQueryMaxMatches => count(extensions.temporal_delete_by_query.max_matches.get()),
+        ExtensionKey::TemporalAggregationGroupingMaxGroups => count(extensions.temporal_aggregation_grouping.max_groups.get()),
     }
 }
 

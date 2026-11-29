@@ -6,7 +6,7 @@ use crate::{
         bound::Relation,
         choice_value::ChoiceValue,
         compound_rule::{CompoundRule, Condition, Obligation},
-        config_key::{ConfigKey, QueueKey, QueueName},
+        config_key::{ConfigKey, QueueKey, QueueName, SnapshotKey},
         rule::{Limit, Rule},
     },
 };
@@ -64,7 +64,7 @@ pub(crate) fn rules() -> impl Iterator<Item = Rule> {
             limit: Limit::Key(ConfigKey::RequestLimitsTimeout),
         },
         Rule::Ordered {
-            key: ConfigKey::SnapshotPreparationScopedOperationTimeout,
+            key: ConfigKey::Snapshot(SnapshotKey::PreparationScopedOperationTimeout),
             relation: Relation::Below,
             limit: Limit::Key(ConfigKey::RequestLimitsTimeout),
         },

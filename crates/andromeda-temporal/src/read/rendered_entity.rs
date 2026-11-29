@@ -116,7 +116,7 @@ impl TemporalService {
     ///
     /// Returns [`TemporalError`] when the history cannot be read, a page would
     /// carry more instances of one attribute sharing one instant than
-    /// `temporal.max_edge_group`, or an aggregate's names cannot be compacted. Each caller decides
+    /// `temporal.query.max_edge_group`, or an aggregate's names cannot be compacted. Each caller decides
     /// whether that ends the operation or merely drops one entity from it.
     pub(crate) async fn render_one_temporal_entity(
         &self,
@@ -189,7 +189,7 @@ impl TemporalService {
     ///
     /// Returns [`TemporalError::TooManyResults`] when a page would carry more
     /// instances of one attribute sharing one instant than
-    /// `temporal.max_edge_group`: such a group is the one part of a page its
+    /// `temporal.query.max_edge_group`: such a group is the one part of a page its
     /// size does not bound (clause 5.5.6 leaves the threshold to the
     /// implementation).
     pub(crate) fn common_page_cut(&self, compiled: &CompiledTemporalQuery, pages: &[EntityHistoryPage]) -> Result<Option<ResponseCut>, TemporalError> {
@@ -437,8 +437,8 @@ mod tests {
     }
 
     /// Clause 5.5.6 leaves the threshold of `TooManyResults` to the
-    /// implementation: a group of 25 over an edge group bound of 20 is refused,
-    /// and the refusal names the setting.
+    /// implementation: a group of 25 over an edge group bound of 20 is refused
+    /// under that bound.
     #[test]
     fn an_edge_group_above_the_bound_is_too_many_results_naming_the_bound() {
         let service = service(20);
@@ -456,7 +456,6 @@ mod tests {
             ),
             "{refusal:?}"
         );
-        assert!(refusal.to_string().contains("temporal.max_edge_group"), "{refusal}");
     }
 
     /// One response is cut at one instant across its entities: vehicle 1 was

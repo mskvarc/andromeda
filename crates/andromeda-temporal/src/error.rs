@@ -30,14 +30,17 @@ pub enum TemporalError {
     NotFound(#[from] TemporalNotFoundReason),
     /// A temporal operation counts more than a configured bound admits.
     ///
-    /// The operation is refused whole rather than partially executed: the
-    /// `temporal_delete_by_query` bound on the history instances a purge would
-    /// remove, counted before any is removed; the
-    /// `temporal_aggregation_grouping` bound on the distinct groups a grouped
-    /// aggregation would emit; and `temporal.max_edge_group` on the instances
-    /// of one attribute sharing the instant at a page edge, which a page
-    /// carries whole. Classified as `TooManyResults` (403), the clause 5.5.6
-    /// refusal whose threshold is the implementation's.
+    /// The operation is refused whole rather than partially executed, and
+    /// `bound` names what was counted and the key that sets the bound:
+    /// `extensions.temporal_delete_by_query.max_matches` on the history
+    /// instances a purge would remove, counted before any is removed;
+    /// `extensions.temporal_aggregation_grouping.max_groups` on the distinct
+    /// groups a grouped aggregation would emit; `temporal.query.max_last_n`
+    /// on the periods one page of an aggregated read holds per attribute
+    /// stream; and `temporal.query.max_edge_group` on the instances of one
+    /// attribute sharing the instant at a page edge, which a page carries
+    /// whole. Classified as `TooManyResults` (403), the clause 5.5.6 refusal
+    /// whose threshold is the implementation's.
     #[error("temporal operation counts {matched} {bound}, over the configured maximum of {maximum}")]
     TooManyResults {
         /// The number the operation counted.
