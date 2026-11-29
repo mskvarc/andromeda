@@ -5,7 +5,9 @@
 //! chunk whole.
 
 mod created_at_index;
+mod delete_by_query;
 mod evolution_deletion;
 mod stored_history;
 mod stream_removal_plan;
 mod upgraded_history;
+mod windowed_deletion;

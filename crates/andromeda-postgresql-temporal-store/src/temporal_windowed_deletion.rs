@@ -238,6 +238,12 @@ fn windowed_rows(stream_keys: &[i64], window: &TemporalWindow) -> Condition {
 }
 
 /// Count the history instances the streams and window select.
+///
+/// Without a window the count names no column but the stream key, as the
+/// delete does, its empty window rendering as a `TRUE` the planner folds
+/// away, so it reads each stream of a rowstore chunk through the `createdAt`
+/// stream index, which holds every row of a stream, deletions included, and
+/// decompresses no batch of a converted chunk that it does not count.
 fn windowed_count_statement(schema: Option<&DynIden>, stream_keys: &[i64], window: &TemporalWindow) -> SelectStatement {
     Query::select()
         .expr_as(count_all(), Matched)
@@ -456,6 +462,20 @@ mod tests {
         let predicate = r#"WHERE "ah"."stream_key" = 3 AND "ah"."observed_at" < '2024-01-01 00:00:00.000000 +00:00'"#;
         let count = windowed_count_statement(None, &[3], &window).to_string(PostgresQueryBuilder);
         let delete = windowed_delete_statement(None, &[3], &window).to_string(PostgresQueryBuilder);
+        assert_eq!(count, format!(r#"SELECT COUNT(*) AS "matched" FROM "attribute_history" AS "ah" {predicate}"#));
+        assert_eq!(delete, format!(r#"DELETE FROM "attribute_history" AS "ah" {predicate}"#));
+    }
+
+    /// The delete removes a converted chunk's compressed batches whole only
+    /// when every condition names the segmenting `stream_key`, and the count
+    /// shares its predicate. The empty window renders as `TRUE`, which names
+    /// no column and which the planner folds away.
+    #[test]
+    fn without_a_window_the_count_and_the_delete_name_the_streams_alone() {
+        let window = scope(AttributeDeleteScope::All, DatasetFilter::Unfiltered, TimeInterval::Unbounded, true).window;
+        let predicate = r#"WHERE "ah"."stream_key" = ANY(ARRAY [1,2]) AND TRUE"#;
+        let count = windowed_count_statement(None, &[1, 2], &window).to_string(PostgresQueryBuilder);
+        let delete = windowed_delete_statement(None, &[1, 2], &window).to_string(PostgresQueryBuilder);
         assert_eq!(count, format!(r#"SELECT COUNT(*) AS "matched" FROM "attribute_history" AS "ah" {predicate}"#));
         assert_eq!(delete, format!(r#"DELETE FROM "attribute_history" AS "ah" {predicate}"#));
     }

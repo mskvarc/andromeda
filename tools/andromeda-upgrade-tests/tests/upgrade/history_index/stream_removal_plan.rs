@@ -1,10 +1,11 @@
 //! The statements that read history by streams alone reach a rowstore chunk
 //! through the chunk's copy of the `createdAt` index once the upgrade has
 //! built it over every row: the removal Delete Temporal Evolution and Delete
-//! Attribute from Temporal Evolution run, and the probe an unbounded
-//! `deleteAll` of the temporal delete-by-query extension runs before it
-//! removes the streams it emptied. The streams imply the predicate of no index
-//! a v1.0.0 tenant holds on history, so there, even with sequential scans
+//! Attribute from Temporal Evolution run, and two statements of an unbounded
+//! `deleteAll` of the temporal delete-by-query extension, the pre-count that
+//! holds its matches to `max_matches` and the probe it runs before it removes
+//! the streams it emptied. The streams imply the predicate of no index a
+//! v1.0.0 tenant holds on history, so there, even with sequential scans
 //! disabled, the chunk is read whole.
 
 use crate::{
@@ -15,6 +16,7 @@ use crate::{
     },
     history_index::{
         created_at_index::chunk_copy,
+        delete_by_query::unbounded_match_count,
         stored_history::{StoredHistory, stored_history},
     },
 };
@@ -57,7 +59,7 @@ fn emptied_stream_removal(streams: &[i64]) -> DeleteStatement {
 /// The plan of `statement`, planned with its bound values and with sequential
 /// scans disabled in its transaction, one text row per plan line. The plan is
 /// only read, and the transaction is rolled back.
-async fn plan_without_sequential_scans(pool: &PgPool, statement: DeleteStatement) -> Result<Vec<String>, UpgradeTestError> {
+async fn plan_without_sequential_scans<S: Statement>(pool: &PgPool, statement: S) -> Result<Vec<String>, UpgradeTestError> {
     let mut transaction = pool.begin().await?;
     SettingAssignment::new(Setting::EnableSeqscan, "off", SettingScope::Transaction)
         .to_query()
@@ -110,7 +112,7 @@ fn reads_through_created_at_index(plan: &[String], chunk: &RowstoreChunk) -> boo
 /// Holds the plan `statement` builds over the rowstore chunk of the group's
 /// history to a read of the whole chunk before the upgrade, and to a read
 /// through the chunk's copy of the `createdAt` index after it.
-async fn assert_rowstore_chunk_read_through_created_at_index(statement: fn(&[i64]) -> DeleteStatement) -> Result<(), UpgradeTestError> {
+async fn assert_rowstore_chunk_read_through_created_at_index<S: Statement>(statement: fn(&[i64]) -> S) -> Result<(), UpgradeTestError> {
     let StoredHistory {
         mut database, entity_streams, ..
     } = stored_history().await?;
@@ -131,6 +133,11 @@ async fn assert_rowstore_chunk_read_through_created_at_index(statement: fn(&[i64
 #[tokio::test]
 async fn a_removal_naming_streams_alone_reads_a_rowstore_chunk_through_its_created_at_index_once_upgraded() -> Result<(), UpgradeTestError> {
     assert_rowstore_chunk_read_through_created_at_index(stream_removal).await
+}
+
+#[tokio::test]
+async fn the_pre_count_of_an_unbounded_delete_all_reads_a_rowstore_chunk_through_its_created_at_index_once_upgraded() -> Result<(), UpgradeTestError> {
+    assert_rowstore_chunk_read_through_created_at_index(unbounded_match_count).await
 }
 
 #[tokio::test]
