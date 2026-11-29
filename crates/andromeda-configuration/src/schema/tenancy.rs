@@ -109,9 +109,10 @@ pub struct ResidencyConfig {
     /// be unloaded to make room; one unloaded all the same notifies up to this
     /// interval late, as long as the waker keeps up with the tenants due.
     /// When it does not (see `max_resident`), notifications fall behind
-    /// without bound.
+    /// without bound. A tenant loaded when the broker stops or fails is
+    /// loaded again for its due work within this interval of the next start.
     #[schemars(
-        description = "The shortest wait before a tenant that was just unloaded is loaded again for due work, such as an expiry or a periodic notification. A due time sooner than this is pushed back to it, so a tenant that is only a little overdue is not unloaded and reloaded in a loop. A failed check for due work is retried this far out. A tenant with a periodic notification due within this interval is the last to be unloaded to make room. If it is unloaded all the same, that notification can be late by up to this interval, unless the tenants with due work need more places than `tenancy.residency.max_resident` leaves, as described there."
+        description = "The shortest wait before a tenant that was just unloaded is loaded again for due work, such as an expiry or a periodic notification. A due time sooner than this is pushed back to it, so a tenant that is only a little overdue is not unloaded and reloaded in a loop. A failed check for due work is retried this far out. A tenant with a periodic notification due within this interval is the last to be unloaded to make room. If it is unloaded all the same, that notification can be late by up to this interval, unless the tenants with due work need more places than `tenancy.residency.max_resident` leaves, as described there. A tenant that is loaded when the broker stops or fails is loaded again for its due work within this interval of the next start."
     )]
     pub min_wake_interval: HumanDuration,
     /// How long a runtime woken for its due work stays open, in

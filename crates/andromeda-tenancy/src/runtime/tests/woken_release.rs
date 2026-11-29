@@ -161,7 +161,8 @@ async fn a_full_cache_with_no_wake_due_asks_no_woken_runtime() {
 
     let report = pass(&manager).await;
 
-    assert_eq!((report.scheduled, report.overdue, report.next), (0, None, NextWakePass::WhenRecorded));
+    let held = schedule.wake_of("woken").expect("the loaded tenant holds a wake");
+    assert_eq!((report.scheduled, report.overdue, report.next), (0, None, NextWakePass::At(held)));
     assert_eq!(factory.due_work(&tenant("woken")).asked(), 0, "no due wake would take the place");
     assert!(resident(&manager, "woken"));
 }

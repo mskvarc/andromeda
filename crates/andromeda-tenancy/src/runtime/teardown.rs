@@ -43,7 +43,10 @@ impl<D: TenantDatabase, F: TenantStateFactory> TenantRuntimeManager<D, F> {
     /// number loaded. Each runtime stops its tasks by `deadline`, and a
     /// teardown still running then is abandoned and logged with its tenant.
     /// Teardowns a request-path trim left running are joined by the same
-    /// deadline.
+    /// deadline. No wake is recorded for the tenants removed: each keeps the
+    /// wake it holds while loaded, which falls due within `min_wake_interval`
+    /// of its last renewal, so the next broker wakes it as it would wake a
+    /// tenant unloaded then.
     pub async fn shutdown_all(&self, deadline: Instant) {
         let tenants = self.runtimes.iter().map(|entry| entry.key().clone()).collect::<Vec<_>>();
         let mut teardowns = JoinSet::new();

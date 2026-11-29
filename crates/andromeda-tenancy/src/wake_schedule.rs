@@ -8,6 +8,14 @@
 //! `FOR UPDATE SKIP LOCKED` reservations: no replica takes a fleet-wide lock,
 //! and a replica that crashes mid-wake leaves a leased row that re-fires once
 //! the lease lapses.
+//!
+//! A loaded tenant runs its own work and records its next wake only when it is
+//! unloaded, so while it is loaded its row holds a wake one
+//! `min_wake_interval` out, the earliest an unload would record, and the
+//! broker renews that hold before it falls due. A broker that stops or dies
+//! unloads none of the tenants it holds: their holds lapse within
+//! `min_wake_interval` of the last renewal and wake each of them as an unload
+//! then would have.
 
 use crate::wake_backlog::OverdueWakes;
 use andromeda_ngsi_ld_lexicon::tenant::TenantName;
@@ -86,6 +94,20 @@ pub trait TenantWakeSchedule: Send + Sync + 'static {
     /// Returns [`WakeScheduleError::Store`] when the update fails.
     #[must_use = "settling a wake must be awaited"]
     async fn settle(&self, tenant: &TenantName, probed_at: SystemTime, wake_at: Option<SystemTime>) -> Result<(), WakeScheduleError>;
+
+    /// Record that this broker holds each of `tenants` loaded at `held_at`,
+    /// and that each falls due at `wake_at` should the broker stop holding it
+    /// without unloading it.
+    ///
+    /// Upserts every row in one statement, its probe instant included, so the
+    /// reconciliation sweep reaches a loaded tenant last. A tenant no longer
+    /// registered is skipped.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`WakeScheduleError::Store`] when the upsert fails.
+    #[must_use = "holding wakes must be awaited"]
+    async fn hold(&self, tenants: &[TenantName], held_at: SystemTime, wake_at: SystemTime) -> Result<(), WakeScheduleError>;
 
     /// The registered tenants least recently probed, up to `limit`, for the
     /// crash-recovery reconciliation sweep to round-robin over.

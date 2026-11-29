@@ -39,6 +39,8 @@ const LEASE: Duration = Duration::from_mins(1);
 pub(super) struct TimedSchedule {
     /// Each tenant's next wake, `None` when it has none.
     wakes: StdMutex<HashMap<String, Option<SystemTime>>>,
+    /// Every tenant claimed, in order.
+    claimed: StdMutex<Vec<String>>,
 }
 
 impl TimedSchedule {
@@ -52,6 +54,13 @@ impl TimedSchedule {
     /// `tenant`'s next wake, a claim's lease included, `None` when it has none.
     pub(super) fn wake_of(&self, tenant: &str) -> Option<SystemTime> {
         self.wakes.lock().ok().and_then(|wakes| wakes.get(tenant).copied().flatten())
+    }
+
+    /// How many times `tenant` was claimed.
+    pub(super) fn claims_of(&self, tenant: &str) -> usize {
+        self.claimed
+            .lock()
+            .map_or_default(|claimed| claimed.iter().filter(|claimed| *claimed == tenant).count())
     }
 }
 
@@ -75,6 +84,9 @@ impl TenantWakeSchedule for TimedSchedule {
         for (_, tenant) in &due {
             wakes.insert(tenant.clone(), Some(lease_until));
         }
+        if let Ok(mut claimed) = self.claimed.lock() {
+            claimed.extend(due.iter().map(|(_, tenant)| tenant.clone()));
+        }
         Ok(due.into_iter().map(|(_, tenant)| named(&tenant)).collect())
     }
 
@@ -94,6 +106,13 @@ impl TenantWakeSchedule for TimedSchedule {
 
     async fn settle(&self, tenant: &TenantName, _probed_at: SystemTime, wake_at: Option<SystemTime>) -> Result<(), WakeScheduleError> {
         self.write(tenant, wake_at);
+        Ok(())
+    }
+
+    async fn hold(&self, tenants: &[TenantName], _held_at: SystemTime, wake_at: SystemTime) -> Result<(), WakeScheduleError> {
+        for tenant in tenants {
+            self.write(tenant, Some(wake_at));
+        }
         Ok(())
     }
 

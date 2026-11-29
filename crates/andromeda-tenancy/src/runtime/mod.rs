@@ -19,6 +19,7 @@ mod teardown;
 #[cfg(test)]
 mod tests;
 mod wake;
+mod wake_hold;
 pub mod wake_pass;
 mod wake_room;
 mod woken_place;
@@ -42,6 +43,7 @@ use crate::{
         overdue_report::OverdueReport,
         pass_cutoffs::PassCutoffs,
         shed_report::report_shed,
+        wake_hold::HoldRenewal,
         woken_place::WokenPlaces,
     },
     state_factory::{TenantRuntime, TenantStateFactory},
@@ -159,6 +161,8 @@ pub struct TenantRuntimeManager<D: TenantDatabase, F: TenantStateFactory> {
     /// When the wake pass next reads the tenants behind the server's extension
     /// versions.
     catch_up_rest: CatchUpRest,
+    /// When the wake pass last renewed the wakes the loaded tenants hold.
+    hold_renewal: HoldRenewal,
 }
 
 impl<D: TenantDatabase, F: TenantStateFactory> TenantRuntimeManager<D, F> {
@@ -209,6 +213,7 @@ impl<D: TenantDatabase, F: TenantStateFactory> TenantRuntimeManager<D, F> {
             pass_cutoffs: PassCutoffs::default(),
             overdue_report: OverdueReport::default(),
             catch_up_rest: CatchUpRest::default(),
+            hold_renewal: HoldRenewal::default(),
         })
     }
 

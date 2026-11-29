@@ -60,6 +60,7 @@ mod flight;
 mod overdue_wakes;
 mod periodic_eviction;
 mod reconcile;
+mod restart;
 mod shutdown;
 mod wake_pass;
 mod wake_room;
@@ -158,6 +159,8 @@ struct FakeSchedule {
     recorded: StdMutex<Vec<(String, Option<SystemTime>)>>,
     /// Every `settle` call's tenant and next wake.
     settled: StdMutex<Vec<(String, Option<SystemTime>)>>,
+    /// Every tenant a `hold` call held, with the wake it holds.
+    held: StdMutex<Vec<(String, SystemTime)>>,
     /// The tenants held due, handed out by `claim_due` up to its limit.
     due: StdMutex<Vec<String>>,
     /// What `earliest_wake` answers.
@@ -175,6 +178,7 @@ impl FakeSchedule {
         FakeSchedule {
             recorded: StdMutex::new(Vec::new()),
             settled: StdMutex::new(Vec::new()),
+            held: StdMutex::new(Vec::new()),
             due: StdMutex::new(due.iter().map(|name| (*name).to_string()).collect()),
             earliest: StdMutex::new(None),
         }
@@ -195,6 +199,11 @@ impl FakeSchedule {
     /// Every `record` call's tenant name and recorded wake instant.
     fn recorded(&self) -> Vec<(String, Option<SystemTime>)> {
         self.recorded.lock().map_or_default(|recorded| recorded.clone())
+    }
+
+    /// Every tenant a `hold` call held, with the wake it holds.
+    fn held(&self) -> Vec<(String, SystemTime)> {
+        self.held.lock().map_or_default(|held| held.clone())
     }
 }
 
@@ -226,6 +235,13 @@ impl TenantWakeSchedule for FakeSchedule {
     async fn settle(&self, tenant: &TenantName, _probed_at: SystemTime, wake_at: Option<SystemTime>) -> Result<(), WakeScheduleError> {
         if let Ok(mut settled) = self.settled.lock() {
             settled.push((tenant.as_str().to_string(), wake_at));
+        }
+        Ok(())
+    }
+
+    async fn hold(&self, tenants: &[TenantName], _held_at: SystemTime, wake_at: SystemTime) -> Result<(), WakeScheduleError> {
+        if let Ok(mut held) = self.held.lock() {
+            held.extend(tenants.iter().map(|tenant| (tenant.as_str().to_string(), wake_at)));
         }
         Ok(())
     }
@@ -1797,7 +1813,7 @@ async fn an_excess_evicted_runtime_that_knows_what_its_tenant_owes_records_the_w
 }
 
 #[tokio::test]
-async fn waking_a_cached_tenant_settles_the_row_without_touching_last_used() {
+async fn waking_a_cached_tenant_holds_its_wake_without_touching_last_used() {
     let schedule = Arc::new(FakeSchedule::inert());
     let (manager, factory, _shutdowns) = wake_manager(&["acme"], 64, Arc::new(FakeProbe::none()), Arc::clone(&schedule));
     let acme = TenantRef::Named(named("acme"));
@@ -1809,7 +1825,9 @@ async fn waking_a_cached_tenant_settles_the_row_without_touching_last_used() {
     pretty_assertions::assert_eq!(outcome, WakeOutcome::AlreadyCached);
     let after = manager.runtimes.get(&acme).expect("still cached").last_used();
     pretty_assertions::assert_eq!(before, after, "waking a cached tenant does not touch its last use");
-    pretty_assertions::assert_eq!(schedule.settle_count(), 1, "the schedule row is settled");
+    let held: Vec<String> = schedule.held().into_iter().map(|(tenant, _)| tenant).collect();
+    pretty_assertions::assert_eq!(held, ["acme", "acme"], "the cold build and the wake each hold its wake");
+    pretty_assertions::assert_eq!(schedule.settle_count(), 0, "the row of a loaded tenant is held, not settled");
     pretty_assertions::assert_eq!(factory.built.load(Ordering::Relaxed), 1, "a cached tenant is not rebuilt");
 }
 

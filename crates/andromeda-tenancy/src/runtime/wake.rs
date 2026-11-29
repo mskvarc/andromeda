@@ -126,10 +126,10 @@ impl<D: TenantDatabase, F: TenantStateFactory> TenantRuntimeManager<D, F> {
     /// Read what a dormant tenant owes: its registry row, then its probe,
     /// settling the schedule for every answer that leaves nothing to load.
     async fn read_wake(&self, tenant: &TenantName, tenant_ref: &TenantRef, now: SystemTime) -> WakeReading {
-        // A cached tenant runs its own drains; clear its schedule without
-        // touching its last use, so a wake never keeps it artificially resident.
+        // A cached tenant runs its own drains; hold its wake without touching
+        // its last use, so a wake never keeps it artificially resident.
         if self.runtimes.contains_key(tenant_ref) {
-            self.settle_schedule(tenant, now, None).await;
+            self.hold_wake(tenant).await;
             return WakeReading::Settled(WakeOutcome::AlreadyCached);
         }
 
@@ -274,14 +274,14 @@ impl<D: TenantDatabase, F: TenantStateFactory> TenantRuntimeManager<D, F> {
             // A request cold-loaded the tenant while we built; discard ours.
             WokenInsertion::Lost(runtime) => {
                 runtime.shutdown(TeardownBound::GracePeriods).await;
-                self.settle_schedule(tenant, now, None).await;
+                self.hold_wake(tenant).await;
                 WakeOutcome::AlreadyCached
             }
             WokenInsertion::Inserted => {
                 self.record_cache_size();
-                // Resident now and running its drains; clear the wake so it is
-                // not re-claimed until its next eviction re-probes it.
-                self.settle_schedule(tenant, now, None).await;
+                // Resident now and running its drains: the claim's lease gives
+                // way to the wake a loaded tenant holds.
+                self.hold_wake(tenant).await;
                 WakeOutcome::Loaded
             }
         }

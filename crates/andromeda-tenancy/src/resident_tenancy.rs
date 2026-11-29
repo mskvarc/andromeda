@@ -240,6 +240,10 @@ impl TenantWakeSchedule for NoWakes {
         Ok(())
     }
 
+    async fn hold(&self, _tenants: &[TenantName], _held_at: SystemTime, _wake_at: SystemTime) -> Result<(), WakeScheduleError> {
+        Ok(())
+    }
+
     async fn next_unprobed(&self, _limit: usize) -> Result<Vec<TenantName>, WakeScheduleError> {
         Ok(Vec::new())
     }

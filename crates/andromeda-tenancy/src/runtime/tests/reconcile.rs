@@ -73,7 +73,7 @@ async fn reconciling_a_tenant_with_nothing_due_clears_its_schedule() {
 }
 
 #[tokio::test]
-async fn reconciling_a_resident_tenant_clears_its_schedule() {
+async fn reconciling_a_resident_tenant_holds_its_wake_one_min_wake_interval_out() {
     let (manager, factory, schedule) = harness("resident", FakeProbe::due_at(SystemTime::now()));
     drop(
         manager
@@ -82,10 +82,17 @@ async fn reconciling_a_resident_tenant_clears_its_schedule() {
             .expect("the tenant resolves"),
     );
     schedule.write(&named("resident"), Some(SystemTime::now()));
+    let before = SystemTime::now();
 
     manager.reconcile(&named("resident")).await;
 
-    assert_eq!(schedule.wake_of("resident"), None, "a resident tenant runs its own drains");
+    let min_wake = config(true, 64).residency.min_wake_interval.duration();
+    assert!(
+        schedule
+            .wake_of("resident")
+            .is_some_and(|at| at >= before + min_wake && at <= SystemTime::now() + min_wake),
+        "a resident tenant runs its own drains and holds the wake an unload would record"
+    );
     assert_eq!(factory.built.load(Ordering::Relaxed), 1);
 }
 
