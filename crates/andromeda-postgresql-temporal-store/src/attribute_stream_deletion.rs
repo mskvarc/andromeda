@@ -1,4 +1,4 @@
-//! Deleting the Temporal Evolution of one attribute (clause 5.6.17).
+//! Deleting the Temporal Evolution of one attribute (clause 5.6.13).
 //!
 //! The addressed streams are found through the temporal catalogue alone, never
 //! through current state, so an attribute whose entity was deleted (clause
@@ -33,7 +33,7 @@ pub enum AttributeStreamScope {
 impl TemporalRepository {
     /// Remove the addressed attribute streams and every observation they hold.
     ///
-    /// Clause 5.6.17 deletes the Temporal Evolution of one attribute, so the
+    /// Clause 5.6.13 deletes the Temporal Evolution of one attribute, so the
     /// history goes with the stream rather than being tombstoned; nothing in the
     /// database sequences that, so the order is stated here inside one
     /// transaction.

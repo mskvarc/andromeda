@@ -6,14 +6,11 @@
 
 use crate::fixtures::{
     current_state::{insert_entity, intern_attribute},
-    history::{InstanceIdentity, insert_history_row, insert_stream},
+    history::{InstanceIdentity, RECORDED_AT, insert_history_row, insert_stream},
     registry::open_tenant_pool,
+    temporal_store::temporal_store,
     test_error::UpgradeTestError,
 };
-use andromeda_configuration::schema::database::{name_cache::NameCacheConfig, write_reserve::WriteReserve};
-use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, entity_type_name::EntityTypeName};
-use andromeda_postgresql_name_dictionary::name_cache::NameCache;
-use andromeda_postgresql_pool::pool_share::PoolShare;
 use andromeda_postgresql_seaquery::{
     chunk_skipping::{SkippingColumn, chunk_skipping_columns_statement, enable_chunk_skipping},
     command::Command,
@@ -21,18 +18,13 @@ use andromeda_postgresql_seaquery::{
     setting::Setting,
     statement::Statement,
 };
-use andromeda_postgresql_temporal_store::{
-    columnstore_capability::ColumnstoreSupport,
-    hypertable_policy::HypertableName,
-    repo::TemporalRepository,
-    storage_policy::PolicyReconciliation,
-};
+use andromeda_postgresql_temporal_store::{hypertable_policy::HypertableName, storage_policy::PolicyReconciliation};
 use andromeda_temporal::storage_policy::TemporalStoragePolicy;
 use andromeda_upgrade_tests::{upgrade_database::UpgradeDatabase, upgrade_server::UpgradeServer};
 use pretty_assertions::assert_eq;
 use sea_query::{Alias, Iden, Query};
 use sqlx::{Error, PgExecutor, PgPool, Row};
-use std::{num::NonZeroU32, sync::Arc};
+use std::num::NonZeroU32;
 
 /// The storage policy a tenant opens under: a columnstore lag of seven days,
 /// no chunk interval or retention of the operator's.
@@ -61,18 +53,6 @@ async fn record_ranges_by_default(database: &UpgradeDatabase) -> Result<(), Upgr
         .execute(database.pool())
         .await?;
     Ok(())
-}
-
-/// The temporal store a tenant opened on `pool` reconciles history through.
-async fn temporal_store(pool: &PgPool) -> Result<TemporalRepository, UpgradeTestError> {
-    let columnstore = ColumnstoreSupport::detect(pool).await?;
-    Ok(TemporalRepository::new(
-        pool,
-        PoolShare::of_reads(pool, WriteReserve::DEFAULT),
-        Arc::new(NameCache::<AttributeName>::new(pool, &NameCacheConfig::default())),
-        Arc::new(NameCache::<EntityTypeName>::new(pool, &NameCacheConfig::default())),
-        columnstore,
-    ))
 }
 
 /// Registers `column` of history for chunk skipping, as a release opening the
@@ -112,7 +92,14 @@ async fn seed_stream(pool: &PgPool) -> Result<i64, UpgradeTestError> {
 /// Writes one history row on `stream_key`, which creates history's first
 /// chunk.
 async fn write_history(pool: &PgPool, stream_key: i64) -> Result<(), UpgradeTestError> {
-    insert_history_row(pool, stream_key, &InstanceIdentity::Generated("00000000-0000-4000-8000-0000000000c1"), &[]).await
+    insert_history_row(
+        pool,
+        stream_key,
+        RECORDED_AT,
+        &InstanceIdentity::Generated("00000000-0000-4000-8000-0000000000c1"),
+        &[],
+    )
+    .await
 }
 
 /// The unique key of the catalogue's chunk ranges, one row per hypertable,

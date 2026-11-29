@@ -72,7 +72,7 @@ pub struct SchemaObjects {
     pub(crate) created: Vec<CreatedObject>,
     /// Every relation named without being created.
     pub(crate) references: Vec<RelationReference>,
-    /// Every table, function and schema dropped.
+    /// Every table, index, function and schema dropped.
     pub(crate) dropped: Vec<DroppedObject>,
 }
 
@@ -155,8 +155,19 @@ impl SchemaObjects {
             self.created.push(CreatedObject::new(ObjectKind::Schema, schema.schemaname.as_str(), origin));
         } else if let NodeEnum::DropStmt(drop) = node {
             for dropped in DroppedObject::read_all(drop, context) {
-                if dropped.kind() == ObjectKind::Table {
-                    self.forget_table(dropped.name().name());
+                match dropped.kind() {
+                    ObjectKind::Table => self.forget_table(dropped.name().name()),
+                    ObjectKind::Index => self.indexes.retain(|index| index.name() != dropped.name().name()),
+                    ObjectKind::View
+                    | ObjectKind::CompositeType
+                    | ObjectKind::Domain
+                    | ObjectKind::Column
+                    | ObjectKind::Constraint
+                    | ObjectKind::Statistics
+                    | ObjectKind::Function
+                    | ObjectKind::Trigger
+                    | ObjectKind::Extension
+                    | ObjectKind::Schema => {}
                 }
                 self.dropped.push(dropped);
             }
@@ -372,4 +383,63 @@ pub enum SchemaReadError {
     /// A syntax tree could not be walked.
     #[error("a syntax tree could not be walked: {0}")]
     Walk(serde_json::Error),
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{
+        declared_schema::{created_object::ObjectKind, index::DeclaredIndex},
+        rule::rule_fixture::{FixtureError, schema},
+    };
+    use pretty_assertions::assert_eq;
+
+    const TABLE: &str = "create table readings (\n    stream_key bigint not null,\n    created_at timestamptz\n);\n\ncreate index idx_readings_stream_created_at on readings (stream_key, created_at)\nwhere\n    created_at is not null;\n";
+
+    const REBUILT: &str = "drop index idx_readings_stream_created_at;\n\ncreate index idx_readings_stream_created_at on readings (stream_key, created_at);\n";
+
+    #[test]
+    fn an_index_dropped_and_created_again_is_read_as_the_new_index_alone() -> Result<(), FixtureError> {
+        let schema = schema(&[("branch/0001_readings.sql", TABLE), ("branch/0002_readings_index.sql", REBUILT)])?;
+        let indexes: Vec<(&str, Option<&str>)> = schema.indexes().iter().map(|index| (index.name(), index.predicate())).collect();
+        assert_eq!(indexes, [("idx_readings_stream_created_at", None)]);
+        let dropped: Vec<(ObjectKind, &str)> = schema.dropped().iter().map(|dropped| (dropped.kind(), dropped.name().name())).collect();
+        assert_eq!(dropped, [(ObjectKind::Index, "idx_readings_stream_created_at")]);
+        Ok(())
+    }
+
+    #[test]
+    fn one_drop_forgets_every_index_it_names_qualified_or_not_and_if_exists() -> Result<(), FixtureError> {
+        let second = "create index idx_readings_created_at on readings (created_at);\n\ncreate index idx_readings_stream_key on readings (stream_key);\n";
+        let dropped = "drop index if exists public.idx_readings_stream_created_at, idx_readings_created_at;\n";
+        let schema = schema(&[
+            ("branch/0001_readings.sql", TABLE),
+            ("branch/0002_readings_indexes.sql", second),
+            ("branch/0003_readings_dropped.sql", dropped),
+        ])?;
+        let indexes: Vec<&str> = schema.indexes().iter().map(DeclaredIndex::name).collect();
+        assert_eq!(indexes, ["idx_readings_stream_key"]);
+        let dropped: Vec<(ObjectKind, &str)> = schema.dropped().iter().map(|dropped| (dropped.kind(), dropped.name().name())).collect();
+        assert_eq!(
+            dropped,
+            [
+                (ObjectKind::Index, "idx_readings_stream_created_at"),
+                (ObjectKind::Index, "idx_readings_created_at")
+            ]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_dropped_index_leaves_the_other_indexes_of_its_table() -> Result<(), FixtureError> {
+        let dropped = "drop index idx_readings_stream_created_at;\n";
+        let second = "create index idx_readings_created_at on readings (created_at);\n";
+        let schema = schema(&[
+            ("branch/0001_readings.sql", TABLE),
+            ("branch/0002_readings_created_at.sql", second),
+            ("branch/0003_readings_index.sql", dropped),
+        ])?;
+        let indexes: Vec<&str> = schema.indexes().iter().map(DeclaredIndex::name).collect();
+        assert_eq!(indexes, ["idx_readings_created_at"]);
+        Ok(())
+    }
 }

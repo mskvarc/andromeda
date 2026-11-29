@@ -5,10 +5,11 @@
 //! agree on what the migrations contain: the tables and their replica
 //! identities, columns, composite types, domains, constraints, indexes,
 //! statistics objects, functions, schemas, triggers and `do` blocks, the
-//! tables, functions and schemas dropped, every relation named, those the
-//! statements of a PL/pgSQL routine name included, and every token, the tokens
-//! of routine bodies included. A dropped table's declarations are forgotten,
-//! so a table created again is read as the new table alone.
+//! tables, indexes, functions and schemas dropped, every relation named, those
+//! the statements of a PL/pgSQL routine name included, and every token, the
+//! tokens of routine bodies included. A dropped table's declarations and a
+//! dropped index are forgotten, so a table or an index created again is read
+//! as the new one alone.
 
 /// The bounds a check expression puts on its columns.
 pub mod check_bound;
@@ -24,7 +25,7 @@ pub mod declared_type;
 pub mod do_block;
 /// A domain.
 pub mod domain;
-/// A table, function or schema a migration drops.
+/// A table, index, function or schema a migration drops.
 pub mod dropped_object;
 /// The SQL statements a PL/pgSQL routine embeds.
 pub mod embedded_statement;
@@ -262,7 +263,7 @@ impl DeclaredSchema {
         &self.objects.references
     }
 
-    /// Every table, function and schema dropped, in the order written.
+    /// Every table, index, function and schema dropped, in the order written.
     #[must_use]
     pub fn dropped(&self) -> &[DroppedObject] {
         &self.objects.dropped

@@ -7,8 +7,9 @@ assume_in_transaction = true
 excluded_rules = [
     # A migration runs exactly once, inside a transaction, so IF NOT EXISTS guards add nothing.
     "prefer-robust-stmts",
-    # Indexes are created with their table, before any row or reader exists.
+    # The migrator runs each migration inside its own transaction, where no index can be built or dropped concurrently, and the broker migrates a schema before it serves it, so no reader or writer waits on the lock a build or a drop takes.
     "require-concurrent-index-creation",
+    "require-concurrent-index-deletion",
     # Statement and lock timeouts are the migration runner's to set, not each file's.
     "require-statement-timeout",
     "require-lock-timeout",

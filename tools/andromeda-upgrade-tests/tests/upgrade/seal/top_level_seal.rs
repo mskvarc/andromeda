@@ -14,7 +14,7 @@ use crate::fixtures::{
         intern_attribute,
         intern_type,
     },
-    history::{InstanceIdentity, insert_claim, insert_history_row, insert_stream},
+    history::{InstanceIdentity, RECORDED_AT, insert_claim, insert_history_row, insert_stream},
     rehearsal::{at_v1_0_0, intern_seal_attribute},
     statements::{count_rows, read_column},
     test_error::UpgradeTestError,
@@ -71,11 +71,12 @@ async fn a_top_level_seal_nets_out_of_the_census_ledgers() -> Result<(), Upgrade
     insert_history_row(
         database.pool(),
         temperature_stream,
+        RECORDED_AT,
         &InstanceIdentity::Generated("00000000-0000-4000-8000-0000000000f1"),
         &[],
     )
     .await?;
-    insert_history_row(database.pool(), seal_stream, &InstanceIdentity::Verbatim(SEAL_INSTANCE), &[]).await?;
+    insert_history_row(database.pool(), seal_stream, RECORDED_AT, &InstanceIdentity::Verbatim(SEAL_INSTANCE), &[]).await?;
     insert_claim(database.pool(), entity_key, seal_key, SEAL_INSTANCE).await?;
 
     database.migrate_to_current().await?;
@@ -142,11 +143,12 @@ async fn a_top_level_seal_takes_its_history_streams_rows_and_claims_with_it() ->
     insert_history_row(
         database.pool(),
         temperature_stream,
+        RECORDED_AT,
         &InstanceIdentity::Generated("00000000-0000-4000-8000-0000000000f1"),
         &[],
     )
     .await?;
-    insert_history_row(database.pool(), seal_stream, &InstanceIdentity::Verbatim(SEAL_INSTANCE), &[]).await?;
+    insert_history_row(database.pool(), seal_stream, RECORDED_AT, &InstanceIdentity::Verbatim(SEAL_INSTANCE), &[]).await?;
     insert_claim(database.pool(), entity_key, seal_key, SEAL_INSTANCE).await?;
 
     database.migrate_to_current().await?;

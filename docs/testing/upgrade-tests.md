@@ -8,7 +8,7 @@ The tests never reach a broker over the network, and they don't need one. They n
 
 ## What is covered
 
-The crate's one test target, `upgrade`, has eight groups of tests.
+The crate's one test target, `upgrade`, has ten groups of tests.
 
 `seal` covers the conversion of data-integrity seals (see [Data-integrity seals](../data-integrity-seals.md)), which migrations 0032, 0033 and 0034 perform.
 
@@ -108,6 +108,15 @@ The crate's one test target, `upgrade`, has eight groups of tests.
 - An exhausted probe with nothing of its Subscription left queued deletes the hold.
 - An exhausted delivery that was in flight beside the probe since before the hold leaves the probe's due instant and the hold as they were.
 - A hold v1.0.0 left with a later change as its probe and the earliest change set aside is brought to the rule by the upgrade: the earliest change rejoins the claim order, the stored probe is set aside, a delivery in flight keeps its lease and stays out of the set aside, the hold stays without a probe column, and a claim takes the earliest change.
+
+`history_index` covers the `createdAt` stream index of history, which migration 0049 builds again without its predicate, so it holds every row of a stream, deletions included, in the live history and in the history of every Snapshot branch (see [Schema](../database/schema.md#stream-removal)). The tenant a test upgrades holds the observations and deletions of two Entities in a chunk converted to the columnstore with the layout the broker gives it and in a later chunk the rowstore holds, and a Snapshot branch holding history of its own in its plain table.
+
+- The upgrade brings `public` and the Snapshot branch to the last migration of their sets.
+- The `createdAt` index of the hypertable, its copy on the rowstore chunk and the index of the Snapshot's history each key the stream and `created_at` and carry no predicate.
+- Every history row reads back after the upgrade, so each stream holds as many rows and as many deletions as before, in the live history and in the Snapshot's.
+- A removal naming streams alone, the statement Delete Temporal Evolution and Delete Attribute from Temporal Evolution run, reads the rowstore chunk through the chunk's copy of the index, with sequential scans disabled in its transaction. Before the upgrade no index serves it, and the same plan reads the chunk whole.
+- The probe an unbounded `deleteAll` of the temporal delete-by-query extension runs before it removes the streams it emptied, which looks for a surviving history row of each stream, reads the rowstore chunk through the same copy of the index, with sequential scans disabled in its transaction. Before the upgrade the same plan reads the chunk whole.
+- Delete Temporal Evolution through the broker's own temporal store removes every history row of an Entity from both chunks, its deletions included, and leaves the other Entity's history, while the session lets one statement decompress a single row. The removal names the streams alone, so the converted chunk's batches of those streams go whole, and the chunk stays in the columnstore.
 
 The suite's upgrade tests carry the same upgrade end to end, against a broker upgraded from v1.0.0 on its database, as [Test suite](test-suite.md#the-upgrade-stack) describes.
 

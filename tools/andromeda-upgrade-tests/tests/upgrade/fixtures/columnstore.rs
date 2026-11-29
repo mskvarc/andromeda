@@ -9,11 +9,20 @@ use andromeda_postgresql_seaquery::{
     command::Command,
     setting::{Setting, SettingAssignment, SettingScope},
     statement::Statement,
-    timescale::{ChunkIsCompressed, ChunkRelationColumn, chunk_states_statement},
+    timescale::{ChunkIsCompressed, ChunkNameColumn, ChunkRelationColumn, ChunkSchemaColumn, chunk_states_statement},
 };
 use andromeda_postgresql_temporal_store::hypertable_policy::HypertableName;
 use sea_query::Iden;
 use sqlx::{PgPool, Row};
+
+/// A chunk of history the columnstore does not hold.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct RowstoreChunk {
+    /// The schema the chunk relation lives in.
+    pub(crate) schema: String,
+    /// The chunk relation's name, unqualified.
+    pub(crate) name: String,
+}
 
 /// Turns the columnstore of history on with the layout the broker gives it,
 /// and converts every chunk of history to it.
@@ -40,6 +49,24 @@ pub(crate) async fn history_chunks_in_columnstore(pool: &PgPool) -> Result<Vec<b
         .fetch_all(pool)
         .await?;
     Ok(rows.iter().map(|row| row.try_get(ChunkIsCompressed.unquoted())).collect::<Result<_, _>>()?)
+}
+
+/// The chunks of history the columnstore does not hold, in range order.
+pub(crate) async fn rowstore_history_chunks(pool: &PgPool) -> Result<Vec<RowstoreChunk>, UpgradeTestError> {
+    let mut chunks = Vec::new();
+    for row in chunk_states_statement(HypertableName::AttributeHistory.into())
+        .to_query()
+        .fetch_all(pool)
+        .await?
+    {
+        if !row.try_get::<bool, _>(ChunkIsCompressed.unquoted())? {
+            chunks.push(RowstoreChunk {
+                schema: row.try_get(ChunkSchemaColumn.unquoted())?,
+                name: row.try_get(ChunkNameColumn.unquoted())?,
+            });
+        }
+    }
+    Ok(chunks)
 }
 
 /// Lets one statement of the session decompress at most `rows` rows, as an

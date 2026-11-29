@@ -12,6 +12,8 @@ mod extension;
 #[cfg(test)]
 mod fixtures;
 #[cfg(test)]
+mod history_index;
+#[cfg(test)]
 mod lockstep;
 #[cfg(test)]
 mod query_name;

@@ -6,7 +6,11 @@
 //! value and the statement returns nothing; anything else decompresses each
 //! batch it reaches, row by row, under a per-transaction limit that a long
 //! stream exceeds. So the segment is bound as values here, never as a
-//! subquery.
+//! subquery, and no other column is named: a condition on one would have
+//! every batch of the streams decompressed. On a rowstore chunk the streams'
+//! rows are read through the `createdAt` stream index, which holds every row
+//! of a stream, deletions included, so a removal costs the rows of its
+//! streams, not the rows of the chunk.
 
 use crate::error::TemporalStoreError;
 use andromeda_postgresql_schema::temporal::{AttributeHistory, ScopeHistory};
