@@ -1,4 +1,4 @@
-//! Tripled client concurrency opens no backend beyond the tenants' pools.
+//! Tripled client concurrency opens no backend beyond the tenants' connections.
 
 use andromeda_test_suite::{
     backend_sampler::BackendSampler,
@@ -21,6 +21,9 @@ const TENANTS: usize = 24;
 /// The connections each tenant's pool opens through the pooler (`database.pooler.max_connections_per_tenant`).
 const CONNECTIONS_PER_TENANT: u64 = 2;
 
+/// The connection each loaded tenant holds for its background work, beside its pool.
+const BACKGROUND_CONNECTIONS_PER_TENANT: u64 = 1;
+
 /// The workers of the first run.
 const WORKERS: usize = 16;
 
@@ -29,15 +32,15 @@ const TRIPLED_WORKERS: usize = 48;
 
 /// Pins: 16 workers, then 48, retrieving the Devices of 24 resident tenants for the scale tests' load duration each
 /// through a transaction pooler have every request answered with a success, and in the second run the client backends
-/// on tenant databases never pass the tenants' pools, two connections each; an Entity then created in one of them
-/// (201) is retrieved with a success
+/// on tenant databases never pass the tenants' connections, two in each pool and one for each tenant's background
+/// work; an Entity then created in one of them (201) is retrieved with a success
 /// Clause: 5.7.1, 5.6.1
 /// Tenant: private (the subject is the backends of whole tenant databases)
 /// Recorded: Andromeda deployment, not v1.9.1: the broker serves its requests through a transaction-pooling `PgBouncer`,
-/// two connections per tenant
+/// two pool connections and one background connection per tenant
 #[gtest]
 #[tokio::test]
-async fn p_scl_bkd_0002_tripled_client_concurrency_opens_no_backend_beyond_the_tenants_pools() -> Result<()> {
+async fn p_scl_bkd_0002_tripled_client_concurrency_opens_no_backend_beyond_the_tenants_connections() -> Result<()> {
     let pooling = SuiteConfig::get()?.pooling()?;
     let concurrency = broker::quiet_client(BrokerRole::Concurrency)?;
     let namespace = Namespace::fresh();
@@ -50,7 +53,10 @@ async fn p_scl_bkd_0002_tripled_client_concurrency_opens_no_backend_beyond_the_t
     println!("first {first}; tripled {tripled}; tenant backends {series:?}");
     expect_that!(first.unsuccessful(), eq(0));
     expect_that!(tripled.unsuccessful(), eq(0));
-    expect_that!(series.peak, le(u64::try_from(TENANTS)? * CONNECTIONS_PER_TENANT));
+    expect_that!(
+        series.peak,
+        le(u64::try_from(TENANTS)? * (CONNECTIONS_PER_TENANT + BACKGROUND_CONNECTIONS_PER_TENANT))
+    );
     let written = Entity::builder()
         .id(namespace.urn("Device", "written")?)
         .entity_type(namespace.entity_type("Device")?)
