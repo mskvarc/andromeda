@@ -10,6 +10,7 @@ mod eviction_rank;
 pub mod flight;
 mod last_used;
 mod overdue_report;
+mod pass_cutoffs;
 mod process_epoch;
 mod provisional_sweep;
 mod resident_view;
@@ -39,6 +40,7 @@ use crate::{
         flight::{FlightSlot, Flights},
         lease::{LeaseOrigin, RuntimeLease},
         overdue_report::OverdueReport,
+        pass_cutoffs::PassCutoffs,
         shed_report::report_shed,
         woken_place::WokenPlaces,
     },
@@ -148,6 +150,9 @@ pub struct TenantRuntimeManager<D: TenantDatabase, F: TenantStateFactory> {
     woken_places: WokenPlaces,
     /// The wakes this process deferred and has not since served.
     backlog: WakeBacklog,
+    /// The cutoff of the last wake pass, which tells a wake a pass passed over
+    /// from one that fell due during it.
+    pass_cutoffs: PassCutoffs,
     /// The gauges and the warning the overdue wakes of each pass are reported
     /// by.
     overdue_report: OverdueReport,
@@ -201,6 +206,7 @@ impl<D: TenantDatabase, F: TenantStateFactory> TenantRuntimeManager<D, F> {
             alarm: Arc::new(WakeAlarm::new()),
             woken_places: WokenPlaces::default(),
             backlog: WakeBacklog::default(),
+            pass_cutoffs: PassCutoffs::default(),
             overdue_report: OverdueReport::default(),
             catch_up_rest: CatchUpRest::default(),
         })
