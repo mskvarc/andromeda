@@ -8,7 +8,7 @@ SELECT
     FROM
       "current_attributes" AS "ca"
     WHERE
-      "ca"."attribute_name_key" = $1
+      "ca"."attribute_name_key" = (7)
       AND "ca"."value_number" IS NOT NULL
     ORDER BY
       "ca"."value_number" ASC
@@ -21,7 +21,7 @@ SELECT
     FROM
       "current_attributes" AS "ca"
     WHERE
-      "ca"."attribute_name_key" = $1
+      "ca"."attribute_name_key" = (7)
       AND "ca"."value_string" IS NOT NULL
     ORDER BY
       "ca"."value_string" ASC
@@ -34,7 +34,7 @@ SELECT
     FROM
       "current_attributes" AS "ca"
     WHERE
-      "ca"."attribute_name_key" = $1
+      "ca"."attribute_name_key" = (7)
       AND "ca"."value_kind" = (2)
       AND "ca"."value_long_text" IS NOT NULL
   ) AS "value_long_text",
@@ -44,7 +44,7 @@ SELECT
     FROM
       "current_attributes" AS "ca"
     WHERE
-      "ca"."attribute_name_key" = $1
+      "ca"."attribute_name_key" = (7)
       AND "ca"."value_boolean" IS NOT NULL
     ORDER BY
       "ca"."value_boolean" ASC
@@ -57,7 +57,7 @@ SELECT
     FROM
       "current_attributes" AS "ca"
     WHERE
-      "ca"."attribute_name_key" = $1
+      "ca"."attribute_name_key" = (7)
       AND "ca"."value_geometry" IS NOT NULL
     ORDER BY
       "ca"."entity_key" ASC
@@ -70,7 +70,7 @@ SELECT
     FROM
       "current_attributes" AS "ca"
     WHERE
-      "ca"."attribute_name_key" = $1
+      "ca"."attribute_name_key" = (7)
       AND "ca"."value_kind" = (5)
       AND "ca"."value_object" IS NOT NULL
   ) AS "value_object",
@@ -80,7 +80,7 @@ SELECT
     FROM
       "current_attributes" AS "ca"
     WHERE
-      "ca"."attribute_name_key" = $1
+      "ca"."attribute_name_key" = (7)
       AND "ca"."value_date_time" IS NOT NULL
     ORDER BY
       "ca"."value_date_time" ASC
@@ -93,7 +93,7 @@ SELECT
     FROM
       "current_attributes" AS "ca"
     WHERE
-      "ca"."attribute_name_key" = $1
+      "ca"."attribute_name_key" = (7)
       AND "ca"."value_uri" IS NOT NULL
     ORDER BY
       "ca"."value_uri" ASC
@@ -106,8 +106,7 @@ SELECT
     FROM
       "current_attributes" AS "ca"
     WHERE
-      "ca"."attribute_name_key" = $1
+      "ca"."attribute_name_key" = (7)
       AND "ca"."value_kind" = (7)
       AND "ca"."value_long_uri" IS NOT NULL
   ) AS "value_long_uri"
-1: Int 7

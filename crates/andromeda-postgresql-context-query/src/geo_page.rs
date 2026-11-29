@@ -56,6 +56,7 @@ use crate::{
     gated_reads::{GatedRead, GatedReads, IndexRead},
     page_shape::carried_on_rows,
     page_walk::{PageWalk, walked_rows},
+    walk_selection::WalkOrder,
 };
 use andromeda_ngsi_ld_query::{
     count_policy::CountPolicy,
@@ -255,6 +256,7 @@ pub(crate) fn geo_page(source: &PageSource<'_>, matches: GeoMatches<'_>, columns
         probe: geo_probe(source, matches.geo, source.query.selection.q.as_ref().map(|q| walked_q(source, q)))?,
         short: GEO_SHORT_WALK,
         continued: None,
+        order: WalkOrder::Page,
     };
     let reads = once(GatedRead::after_walks(geo_read(source, matches)?))
         .chain(filter_read_before(source, GeoFilter::Probed, Vec::new(), CensusCount::Unbounded)?)

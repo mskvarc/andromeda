@@ -21,7 +21,8 @@
 //!    100 000 of 500 000 Sensors hold, whose candidates PostgreSQL reads
 //!    through a bitmap of every one of them in 10 ms, estimating 12 800;
 //! 2. the short walk probes the first [`SHORT_WALK`] Entities of the
-//!    selection in page order for the whole `q`, its first keyed conjunct
+//!    selection in page order, or under an Attribute ordering the first
+//!    carriers in value order, for the whole `q`, its first keyed conjunct
 //!    first;
 //! 3. the continued walk probes the next [`CONTINUED_WALK`] the same way,
 //!    when the short walk's matches project the page full within them;
@@ -68,6 +69,39 @@
 //! `attrs` the census bounds, which answer, else the matches of a `scopeQ`.
 //! A common term beside a scope no Entity holds then answers in 1.4 ms, where
 //! the walk visits every Entity in 633 ms.
+//!
+//! Under an `orderBy` on one Attribute's own value, page order is the clause
+//! 4.23.2 sort key, which no index yields, so a short walk in page order reads
+//! and sorts every member before its first probe: `status=="fail"` among
+//! 500 000 Sensors ordered by a number `temperature` takes 776 to 879 ms that
+//! way, and one stop's 1 078 times among 719 663 stop times ordered by a
+//! String `departureTime` 1 152 to 1 312 ms. Over an offset window whose
+//! offset and limit together, the row read past the page included, stay
+//! within the short walk's [`SHORT_WALK`], the short and the continued walk
+//! visit the carriers of the Attribute in the order of its value index
+//! instead, one walk per column a value index orders,
+//! each opened only while its column holds every instance. A deeper window's
+//! short walk visits none and nothing walks on, so its walks keep page order.
+//! Every branch keeps the plain page's sort keys, so each page returns what
+//! the plain sort returns:
+//!
+//! - a column held alone opens its walks, and the Sensor page fills within the
+//!   short walk from about 500 carriers in value order, one Sensor in five
+//!   holding `status=="fail"`. Clause 4.23.2 ranks an Entity without the
+//!   Attribute after every value, so a walk over carriers that falls short
+//!   leaves the page to the reads and the full walk, whose page order places
+//!   such Entities, and neither the short nor the continued walk visits one;
+//! - when no column is held alone, as for a String or a mix of kinds, both
+//!   walks read nothing, so the page reads its bounded candidates before
+//!   anything sorts the selection, each read cut and sorted by the plain
+//!   keys, and only when every read passes its bound does the full walk sort
+//!   the whole selection. The stop's page is cut from its 1 078 candidates
+//!   without the sort of 719 663 stop times;
+//! - an Attribute with no instance opens both gates, both walks read nothing,
+//!   and the reads and the full walk answer.
+//!
+//! A cursor window, a deeper window and any other ordering keep the walks in
+//! page order.
 
 use crate::{
     entity_conditions::{GeoFilter, QFilter},
@@ -77,11 +111,14 @@ use crate::{
     gated_reads::{GatedRead, GatedReads, IndexRead},
     geo_page::{GeoMatches, GeoWalk, geo_probe, geo_read},
     page_walk::{PageWalk, walked_rows},
+    value_order::ValueOrder,
+    walk_selection::WalkOrder,
 };
 use andromeda_ngsi_ld_query::{
     count_policy::CountPolicy,
     entity::compiled::CompiledEntityQuery,
     filter::compiled_filter::CompiledFilter,
+    page_window::{PageStart, PageWindow},
     read_order::ReadOrder,
 };
 use andromeda_postgresql_query::{
@@ -92,6 +129,7 @@ use andromeda_postgresql_query::{
         keyed_term::{CandidateRead, CensusCount, KeyedCandidates},
         projection::{compile, compile_led_by},
     },
+    query_names::QueryNames,
 };
 use andromeda_postgresql_seaquery::statement_planning::StatementPlanning;
 use sea_query::Condition;
@@ -156,8 +194,9 @@ pub(crate) const fn page_bound(read: CandidateRead) -> CandidateBound {
     }
 }
 
-/// What a keyed page reads: its `q`, the terms an index answers, and the
-/// matches of a geo-query beside them.
+/// What a keyed page reads: its `q`, the terms an index answers, the matches
+/// of a geo-query beside them, and the order its bounded walks visit the
+/// selection in.
 pub(crate) struct KeyedReads<'q> {
     /// The query's `q`.
     pub(crate) q: &'q CompiledFilter,
@@ -166,6 +205,9 @@ pub(crate) struct KeyedReads<'q> {
     /// The matches of the query's geo-query, read before the terms; `None`
     /// when the query has no geo-query with matches to read.
     pub(crate) geo: Option<GeoMatches<'q>>,
+    /// The value order the short and the continued walk visit the selection
+    /// in, `None` for page order.
+    pub(crate) order: Option<ValueOrder>,
 }
 
 impl KeyedReads<'_> {
@@ -175,12 +217,20 @@ impl KeyedReads<'_> {
     /// reads is an equality or an ordering on an attribute's own value, `q`
     /// crosses no Linked Entity, and `query` has neither a geo-query nor a
     /// `scopeQ`. Every read then takes one access path whatever the request
-    /// binds: the selection's types and every limit are literals, the walks
+    /// binds: the selection's types, the key of an Attribute the walks read in
+    /// value order and every limit are literals, the walks
     /// probe each Entity by its key behind fences the planner cannot flatten,
     /// and each count and read of a term goes through the B-tree over the
     /// columns it compares. Planned with its values, the page of one trip
     /// among 719 663 stop times spends 1.5 ms planning on every request and
-    /// executes on the same plan in 0.3 ms.
+    /// executes on the same plan in 0.3 ms. Walks in value order change
+    /// neither: every gate on them is an uncorrelated scalar subquery over the
+    /// stored occupied columns, a one-time filter decided when the statement
+    /// runs, under a generic plan as under a custom one. Their reads name the
+    /// ordered Attribute by its key written into the statement, so a generic
+    /// plan prices the occupied columns' probes with the Attribute's
+    /// statistics on its value kinds, and the read of its carriers with their
+    /// number, as a custom plan does.
     ///
     /// Any other keyed page is planned with its bound values, which change
     /// what it reads. Only a literal pattern is read as a B-tree range over its
@@ -215,9 +265,10 @@ impl KeyedReads<'_> {
 /// Fails as rendering the plain page fails: a reference geometry with no EWKB
 /// spelling, or a query-language rule a renderer decides first.
 pub(crate) fn keyed_page(source: &PageSource<'_>, reads: KeyedReads<'_>, columns: GatedColumns) -> Result<(ProjectedPage, ReadOrder), RenderError> {
-    let KeyedReads { q, terms, geo } = reads;
+    let KeyedReads { q, terms, geo, order } = reads;
     let census = terms.first().map_or(CensusCount::Unbounded, |keyed| keyed.census);
     let probe = walk_probe(source, q, &terms);
+    let order = order.map_or(WalkOrder::Page, WalkOrder::Value);
     match geo {
         None => {
             let walk = PageWalk {
@@ -226,6 +277,7 @@ pub(crate) fn keyed_page(source: &PageSource<'_>, reads: KeyedReads<'_>, columns
                 probe,
                 short: SHORT_WALK,
                 continued: walk_on(columns),
+                order,
             };
             let reads = term_reads(source, terms, GeoFilter::Matched)?;
             let reads = GatedReads(filter_read_before(source, GeoFilter::Matched, reads, census)?);
@@ -240,6 +292,7 @@ pub(crate) fn keyed_page(source: &PageSource<'_>, reads: KeyedReads<'_>, columns
                 probe: geo_probe(source, matches.geo, Some(probe))?,
                 short: SHORT_WALK,
                 continued: walk_on(columns),
+                order,
             };
             let reads = term_reads(source, terms, GeoFilter::Probed)?;
             let reads = once(GatedRead::after_walks(geo_read(source, matches)?))
@@ -247,6 +300,22 @@ pub(crate) fn keyed_page(source: &PageSource<'_>, reads: KeyedReads<'_>, columns
                 .collect();
             gated_page(source, walk, GatedReads(reads), columns)
         }
+    }
+}
+
+/// The value order the bounded walks of a keyed page of `query` over `window`
+/// visit the selection in: the order [`ValueOrder`] gives the query's
+/// ordering, over an offset window needing at most [`SHORT_WALK`] matches,
+/// the row read past the page counted. `None` keeps page order.
+///
+/// A page needing more than the short walk's length cannot fill within it, so
+/// its short walk visits none and nothing walks on, and a value order would
+/// add only the read of the occupied columns. A cursor's position is an
+/// identifier no value order walks from.
+pub(crate) fn walked_value_order(query: &CompiledEntityQuery, names: &QueryNames, window: &PageWindow) -> Option<ValueOrder> {
+    match window.start {
+        PageStart::Offset(offset) if u64::from(offset) + u64::from(window.limit) <= u64::from(SHORT_WALK) => ValueOrder::of(query, names),
+        PageStart::Offset(_) | PageStart::Cursor(_) => None,
     }
 }
 
@@ -298,8 +367,8 @@ fn term_reads(source: &PageSource<'_>, terms: Vec<KeyedCandidates<'_>>, geo: Geo
 mod tests {
     use crate::{
         entity::build_query,
-        entity_total::EntityTotal,
-        geo_page_fixtures::{built, filtered, first_page, past_first_sensor, sensors_within_square},
+        entity_total::{EntityTotal, TotalCount},
+        geo_page_fixtures::{built, filtered, first_page, head_order, ordering_term, own_value, past_first_sensor, sensors_within_square},
     };
     use andromeda_context_space::context_target::ContextTarget;
     use andromeda_ngsi_ld_query::{
@@ -310,6 +379,7 @@ mod tests {
         filter::{Filter, compiled_filter::CompiledFilter, language_matching::LanguageMatching},
         name_stage::Written,
         namespace_expander::EXAMPLE_NAMESPACE,
+        ordering::ordering_direction::OrderingDirection,
         page_window::PageWindow,
         scope::scope_query::ScopeQuery,
         type_selection::TypeSelection,
@@ -319,7 +389,7 @@ mod tests {
     use andromeda_postgresql_stored_values::{attribute_name_key::AttributeNameKey, entity_type_name_key::EntityTypeNameKey, resolved_names::ResolvedNames};
     use iri_rs::IriBuf;
     use pretty_assertions::assert_eq;
-    use sea_query::PostgresQueryBuilder;
+    use sea_query::{PostgresQueryBuilder, SelectStatement};
 
     fn names() -> QueryNames {
         QueryNames {
@@ -1039,5 +1109,129 @@ mod tests {
             let built = build_query(&ContextTarget::Live, &query(q), &PageWindow::offset(100, 0), CountPolicy::Omit, &names()).expect("valid entity query");
             assert_eq!(built.planning, StatementPlanning::Cached, "{q}");
         }
+    }
+
+    /// `query` ordered by the own value of `temperature` in `direction`.
+    fn by_temperature(mut query: CompiledEntityQuery, direction: OrderingDirection) -> CompiledEntityQuery {
+        query.ordering.terms = vec![ordering_term(own_value("https://example.com/temperature"), direction)];
+        query
+    }
+
+    /// `q=status=="fail"` over the Sensors, ordered by `temperature` in
+    /// `direction`.
+    fn failing_by_temperature(direction: OrderingDirection) -> CompiledEntityQuery {
+        by_temperature(sensors("\"https://example.com/status\"==\"fail\""), direction)
+    }
+
+    /// The page statement of `query` over `window`, uncounted.
+    fn page_of(query: &CompiledEntityQuery, window: &PageWindow) -> SelectStatement {
+        build_query(&ContextTarget::Live, query, window, CountPolicy::Omit, &names())
+            .expect("valid entity query")
+            .select
+    }
+
+    /// Clause 4.23.2 reverses the datatype order for a descending term and
+    /// keeps the absent Attribute last, the identifier breaking ties
+    /// ascending either way. The walks' gates read the stored occupied
+    /// columns, one-time filters under either plan, so the page keeps one
+    /// generic plan per connection.
+    #[test]
+    fn an_ordered_keyed_page_walks_the_carriers_of_its_attribute_in_value_order() {
+        for (name, direction) in [("ascending", OrderingDirection::Asc), ("descending", OrderingDirection::Desc)] {
+            let built = build_query(
+                &ContextTarget::Live,
+                &failing_by_temperature(direction),
+                &first_hundred(),
+                CountPolicy::Omit,
+                &names(),
+            )
+            .expect("valid entity query");
+            assert_eq!(built.planning, StatementPlanning::GenericGatedBranches, "{name}");
+            assert_statement_snapshot!(
+                format!("keyed-page-an-ordered-keyed-page-walks-the-carriers-of-its-attribute-in-value-order-{name}"),
+                built.select
+            );
+        }
+    }
+
+    /// Every branch projects the plain page's sort columns, so the head
+    /// statement restates one order whether the walks visit the selection in
+    /// value order or, past the short walk, in page order.
+    #[test]
+    fn an_ordered_keyed_page_restates_the_order_its_page_order_walks_restate() {
+        for direction in [OrderingDirection::Asc, OrderingDirection::Desc] {
+            let query = failing_by_temperature(direction);
+            assert_eq!(
+                head_order(&page_of(&query, &first_hundred())),
+                head_order(&page_of(&query, &PageWindow::offset(101, 900))),
+                "{direction:?}"
+            );
+        }
+    }
+
+    /// A pattern is read through a GIN only after the walks, so nothing reads
+    /// before the walks in value order.
+    #[test]
+    fn an_ordered_keyed_page_without_a_leading_read_walks_first() {
+        let query = by_temperature(sensors("\"https://example.com/status\"~=\"fai.*\""), OrderingDirection::Asc);
+        let select = page_of(&query, &first_hundred());
+        let sql = select.to_string(PostgresQueryBuilder);
+        assert!(!sql.contains("\"entries\""), "{sql}");
+        assert_statement_snapshot!("keyed-page-an-ordered-keyed-page-without-a-leading-read-walks-first", select);
+    }
+
+    /// A page needing 2 101 matches cannot fill within the short walk's
+    /// 1 000 Entities, so its walks visit none in page order and nothing
+    /// walks on.
+    #[test]
+    fn an_ordered_keyed_page_deeper_than_the_short_walk_walks_in_page_order() {
+        assert_statement_snapshot!(
+            "keyed-page-an-ordered-keyed-page-deeper-than-the-short-walk-walks-in-page-order",
+            page_of(&failing_by_temperature(OrderingDirection::Asc), &PageWindow::offset(101, 2000))
+        );
+    }
+
+    /// Clause 6.3.13: the index branches read every candidate before they cut
+    /// the window, so their rows carry the total, the walks' rows a null one,
+    /// and every branch names its step. An order changes no match, so the
+    /// count run when the page carries none is the unordered page's.
+    #[test]
+    fn a_counted_ordered_keyed_page_carries_its_total_on_its_index_branches() {
+        let counted =
+            |query: &CompiledEntityQuery| build_query(&ContextTarget::Live, query, &first_hundred(), CountPolicy::Emit, &names()).expect("valid entity query");
+        let ordered = counted(&failing_by_temperature(OrderingDirection::Asc));
+        let unordered = counted(&sensors("\"https://example.com/status\"==\"fail\""));
+        let ordered_sql = ordered.select.to_string(PostgresQueryBuilder);
+        let unordered_sql = unordered.select.to_string(PostgresQueryBuilder);
+        for column in ["COUNT(*) OVER ()", "AS \"gated_step\""] {
+            assert_eq!(ordered_sql.matches(column).count(), unordered_sql.matches(column).count(), "{column}");
+        }
+        assert!(!ordered_sql.contains("\"continued_walk\""), "{ordered_sql}");
+        assert_statement_snapshot!(
+            "keyed-page-a-counted-ordered-keyed-page-carries-its-total-on-its-index-branches-1",
+            ordered.select
+        );
+        let (EntityTotal::OnPageRows { uncounted: ordered_total }, EntityTotal::OnPageRows { uncounted: unordered_total }) = (ordered.total, unordered.total)
+        else {
+            panic!("a counted first keyed page carries its total when an index branch answers");
+        };
+        assert_statement_snapshot!(
+            "keyed-page-a-counted-ordered-keyed-page-carries-its-total-on-its-index-branches-2",
+            ordered_total.count
+        );
+        let counts = |total: TotalCount| (total.count, total.walked.map(|walked| (walked.select, walked.after)));
+        assert_eq!(counts(ordered_total), counts(unordered_total));
+    }
+
+    /// The walks read the membership of the Sensors and probe each carrier
+    /// for `q` and the geo-query, whose matches are read first after the
+    /// walks.
+    #[test]
+    fn an_ordered_keyed_page_beside_a_geo_query_walks_its_members_in_value_order() {
+        let query = by_temperature(failing_within_square(), OrderingDirection::Asc);
+        assert_statement_snapshot!(
+            "keyed-page-an-ordered-keyed-page-beside-a-geo-query-walks-its-members-in-value-order",
+            built(&query, &first_hundred(), CountPolicy::Omit).select
+        );
     }
 }

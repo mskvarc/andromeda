@@ -30,10 +30,13 @@ pub mod id_pattern_page;
 pub mod keyed_count;
 pub mod keyed_page;
 mod occupied_columns;
+mod ordered_attribute;
 mod page_shape;
 mod page_walk;
 pub mod selector_predicate;
-pub mod value_walk_page;
+mod value_order;
+mod value_walk_page;
+mod walk_selection;
 mod walk_streams;
 mod walked_column;
 

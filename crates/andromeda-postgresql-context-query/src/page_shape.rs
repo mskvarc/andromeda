@@ -11,7 +11,7 @@ use crate::{
     gated_page::{GatedColumns, PageSource},
     geo_page::{GeoMatches, geo_matches, geo_page, matches_of},
     id_pattern_page::{PatternMatches, id_pattern_page, pattern_matches},
-    keyed_page::{KeyedReads, keyed_page, page_bound},
+    keyed_page::{KeyedReads, keyed_page, page_bound, walked_value_order},
     value_walk_page::{ValueWalkOrder, value_walk_order, value_walk_page},
     walk_streams::streamed_page,
 };
@@ -76,6 +76,10 @@ impl<'q> PageShape<'q> {
     /// ordering a value walk serves or an unanchored `idPattern` gives the
     /// page an index to read, plain otherwise.
     ///
+    /// A keyed page's bounded walks visit the selection in the order of the
+    /// ordered Attribute's value index as [`walked_value_order`] decides, and
+    /// in page order otherwise.
+    ///
     /// # Errors
     ///
     /// Fails as rendering the matches of a geo-query fails: a reference
@@ -100,6 +104,7 @@ impl<'q> PageShape<'q> {
                 q,
                 terms,
                 geo: matches_of(query, names, rows)?,
+                order: walked_value_order(query, names, window),
             }));
         }
         if let Some(matches) = geo_matches(query, names, window, count, rows)? {
@@ -314,7 +319,7 @@ mod tests {
     use crate::{
         entity_relations::EntityRelations,
         entity_total::EntityTotal,
-        geo_page_fixtures::{built, filtered, first_page, names, past_first_sensor, sensors_within_square},
+        geo_page_fixtures::{built, filtered, first_page, names, ordering_term, own_value, past_first_sensor, sensors, sensors_within_square},
         keyed_page::KeyedReads,
         page_shape::PageShape,
     };
@@ -322,15 +327,18 @@ mod tests {
         count_policy::CountPolicy,
         entity::compiled::CompiledEntityQuery,
         entity_selection::ConsideredEntities,
-        filter::value_path::ValuePath,
         ordering::{compiled_ordering_term::CompiledOrderingTerm, expanded_ordering_target::ExpandedOrderingTarget, ordering_direction::OrderingDirection},
         page_window::{PageStart, PageWindow},
     };
+    use andromeda_ngsi_ld_vocabulary::expanded::properties::LOCATION;
     use andromeda_postgresql_seaquery::assert_statement_snapshot;
     use pretty_assertions::assert_eq;
 
     /// An equality the value indexes answer.
     const FAILING: &str = "\"https://example.com/status\"==\"fail\"";
+
+    /// The expanded `temperature`.
+    const TEMPERATURE: &str = "https://example.com/temperature";
 
     /// How the page of `query` over `window` is cut when `count` asks for its
     /// total, on the live branch.
@@ -381,11 +389,7 @@ mod tests {
     #[test]
     fn a_geo_query_under_an_ordering_keeps_the_plain_page() {
         let mut query = sensors_within_square();
-        query.ordering.terms = vec![CompiledOrderingTerm {
-            target: ExpandedOrderingTarget::Attribute(ValuePath::simple("https://example.com/temperature".parse().expect("valid attribute name"))),
-            direction: OrderingDirection::Asc,
-            collation: None,
-        }];
+        query.ordering.terms = vec![ordering_term(own_value(TEMPERATURE), OrderingDirection::Asc)];
         assert!(matches!(shape_of(&query, &first_page(), CountPolicy::Omit), PageShape::Plain));
     }
 
@@ -432,5 +436,78 @@ mod tests {
         let mut query = sensors_within_square();
         query.selection.considered = ConsideredEntities::NoEntity;
         assert!(matches!(shape_of(&query, &first_page(), CountPolicy::Omit), PageShape::Plain));
+    }
+
+    /// `status=="fail"` over the Sensors, ordered by `terms`.
+    fn failing_ordered_by(terms: Vec<CompiledOrderingTerm>) -> CompiledEntityQuery {
+        let mut query = filtered(sensors(), FAILING);
+        query.ordering.terms = terms;
+        query
+    }
+
+    /// Whether the keyed page of `query` over `window` walks the selection in
+    /// the order of an Attribute's value index.
+    fn walks_in_value_order(query: &CompiledEntityQuery, window: &PageWindow) -> bool {
+        matches!(shape_of(query, window, CountPolicy::Omit), PageShape::Keyed(KeyedReads { order: Some(_), .. }))
+    }
+
+    /// The kind an Attribute's instances hold is read from the columns they
+    /// occupy when the statement runs, so an Attribute of numbers
+    /// (`temperature`), of `DateTime` values (`calibration`), of Strings
+    /// (`status`) or of several kinds (`inspection`) gets the value order
+    /// alike.
+    #[test]
+    fn an_attribute_ordering_over_an_offset_window_walks_the_keyed_page_in_value_order() {
+        for attribute in ["temperature", "calibration", "status", "inspection"] {
+            for direction in [OrderingDirection::Asc, OrderingDirection::Desc] {
+                let query = failing_ordered_by(vec![ordering_term(own_value(&format!("https://example.com/{attribute}")), direction)]);
+                assert!(walks_in_value_order(&query, &first_page()), "{attribute} {direction:?}");
+            }
+        }
+    }
+
+    /// A window needing 1 000 matches, the short walk's length, walks it; one
+    /// needing 1 001 cannot fill within it, so its short walk visits none and
+    /// nothing walks on. A cursor's position is an identifier no value order
+    /// walks from.
+    #[test]
+    fn a_cursor_window_or_one_past_the_short_walk_walks_the_keyed_page_in_page_order() {
+        let query = failing_ordered_by(vec![ordering_term(own_value(TEMPERATURE), OrderingDirection::Asc)]);
+        assert!(walks_in_value_order(&query, &PageWindow::offset(101, 899)));
+        assert!(!walks_in_value_order(&query, &PageWindow::offset(101, 900)));
+        assert!(!walks_in_value_order(&query, &past_first_sensor()));
+    }
+
+    #[test]
+    fn an_ordering_no_value_index_serves_walks_the_keyed_page_in_page_order() {
+        let mut sub_attribute = own_value(TEMPERATURE);
+        if let ExpandedOrderingTarget::Attribute(path) = &mut sub_attribute {
+            path.sub_attributes = vec!["https://example.com/source".parse().expect("valid attribute name")];
+        }
+        let orderings = [
+            (
+                "two terms",
+                vec![
+                    ordering_term(own_value(TEMPERATURE), OrderingDirection::Asc),
+                    ordering_term(own_value("https://example.com/status"), OrderingDirection::Asc),
+                ],
+            ),
+            ("sub-attribute", vec![ordering_term(sub_attribute, OrderingDirection::Asc)]),
+            ("distance", vec![ordering_term(own_value(LOCATION.as_str()), OrderingDirection::DistAsc)]),
+            (
+                "unrecorded",
+                vec![ordering_term(own_value("https://example.com/neverWritten"), OrderingDirection::Asc)],
+            ),
+            ("identifier", vec![ordering_term(ExpandedOrderingTarget::Id, OrderingDirection::Asc)]),
+            (
+                "system attribute",
+                vec![ordering_term(ExpandedOrderingTarget::CreatedAt, OrderingDirection::Desc)],
+            ),
+        ];
+        for (ordering, terms) in orderings {
+            let query = failing_ordered_by(terms);
+            assert!(matches!(shape_of(&query, &first_page(), CountPolicy::Omit), PageShape::Keyed(_)), "{ordering}");
+            assert!(!walks_in_value_order(&query, &first_page()), "{ordering}");
+        }
     }
 }

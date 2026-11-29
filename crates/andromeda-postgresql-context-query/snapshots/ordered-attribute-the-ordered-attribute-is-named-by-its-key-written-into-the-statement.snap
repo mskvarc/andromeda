@@ -1,0 +1,5 @@
+---
+source: crates/andromeda-postgresql-context-query/src/ordered_attribute.rs
+---
+SELECT
+  "ca"."attribute_name_key" = (7)

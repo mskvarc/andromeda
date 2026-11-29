@@ -386,18 +386,21 @@ fn reads_search_row(term: &CompiledOrderingTerm) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use crate::entity_relations::{Demand, EntityRelations, RowSource};
+    use crate::{
+        entity_relations::{Demand, EntityRelations, RowSource},
+        geo_page_fixtures::{ordering_term, own_value},
+    };
     use andromeda_ngsi_ld_geometry::{geo_rel::GeoRel, geometry::Geometry};
     use andromeda_ngsi_ld_lexicon::entity_type_name::EntityTypeName;
     use andromeda_ngsi_ld_query::{
         entity::compiled::CompiledEntityQuery,
         entity_constraint::EntityConstraint,
         entity_selection::{ConsideredEntities, EntitySelection},
-        filter::{Filter, compiled_filter::CompiledFilter, language_matching::LanguageMatching, value_path::ValuePath},
+        filter::{Filter, compiled_filter::CompiledFilter, language_matching::LanguageMatching},
         geo::compiled_geo_query::CompiledGeoQuery,
         name_stage::Written,
         namespace_expander::EXAMPLE_NAMESPACE,
-        ordering::{compiled_ordering_term::CompiledOrderingTerm, expanded_ordering_target::ExpandedOrderingTarget, ordering_direction::OrderingDirection},
+        ordering::{expanded_ordering_target::ExpandedOrderingTarget, ordering_direction::OrderingDirection},
         pattern::Pattern,
         scope::scope_query::ScopeQuery,
         standing_instant::StandingInstant,
@@ -413,14 +416,6 @@ mod tests {
 
     fn empty_query() -> CompiledEntityQuery {
         CompiledEntityQuery::builder().selection(EntitySelection::builder().build()).build()
-    }
-
-    fn term(target: ExpandedOrderingTarget, direction: OrderingDirection) -> CompiledOrderingTerm {
-        CompiledOrderingTerm {
-            target,
-            direction,
-            collation: None,
-        }
     }
 
     fn joined(search: Demand) -> EntityRelations {
@@ -503,12 +498,9 @@ mod tests {
         let mut scope = empty_query();
         scope.selection.scope_q = Some("/a".parse::<ScopeQuery>().expect("valid scope query"));
         let mut by_type = empty_query();
-        by_type.ordering.terms = vec![term(ExpandedOrderingTarget::Type, OrderingDirection::Asc)];
+        by_type.ordering.terms = vec![ordering_term(ExpandedOrderingTarget::Type, OrderingDirection::Asc)];
         let mut by_distance = empty_query();
-        by_distance.ordering.terms = vec![term(
-            ExpandedOrderingTarget::Attribute(ValuePath::simple(LOCATION.as_str().parse().expect("valid attribute name"))),
-            OrderingDirection::DistAsc,
-        )];
+        by_distance.ordering.terms = vec![ordering_term(own_value(LOCATION.as_str()), OrderingDirection::DistAsc)];
         let mut typed_by_identifier = typed_query();
         typed_by_identifier.selection.selectors[0].ids = vec!["urn:a".parse().expect("valid URI")];
         for query in [attrs, geo, scope, by_type, by_distance, typed_by_identifier] {
@@ -580,7 +572,7 @@ mod tests {
     #[test]
     fn a_created_at_sort_joins_the_entities_row_to_the_walk() {
         let mut query = typed_query();
-        query.ordering.terms = vec![term(ExpandedOrderingTarget::CreatedAt, OrderingDirection::Asc)];
+        query.ordering.terms = vec![ordering_term(ExpandedOrderingTarget::CreatedAt, OrderingDirection::Asc)];
         let relations = relations(&query);
         assert!(matches!(relations.source, RowSource::TypeMembers { entities: Demand::Joined, .. }));
         assert_statement_snapshot!("entity-relations-a-created-at-sort-joins-the-entities-row-to-the-walk", from_clause(relations));
@@ -605,10 +597,7 @@ mod tests {
     #[test]
     fn an_attribute_ordering_joins_nothing() {
         let mut ordered = empty_query();
-        ordered.ordering.terms = vec![term(
-            ExpandedOrderingTarget::Attribute(ValuePath::simple("https://example.com/speed".parse().expect("valid attribute name"))),
-            OrderingDirection::Asc,
-        )];
+        ordered.ordering.terms = vec![ordering_term(own_value("https://example.com/speed"), OrderingDirection::Asc)];
         assert_eq!(relations(&ordered), joined(Demand::NotJoined));
     }
 
@@ -618,7 +607,7 @@ mod tests {
     fn a_system_time_ordering_joins_nothing() {
         for target in [ExpandedOrderingTarget::ModifiedAt, ExpandedOrderingTarget::CreatedAt] {
             let mut query = empty_query();
-            query.ordering.terms = vec![term(target, OrderingDirection::Desc)];
+            query.ordering.terms = vec![ordering_term(target, OrderingDirection::Desc)];
             assert_eq!(relations(&query), joined(Demand::NotJoined));
         }
     }
@@ -628,7 +617,7 @@ mod tests {
     #[test]
     fn a_modified_at_sort_joins_the_entities_row_to_the_walk() {
         let mut query = typed_query();
-        query.ordering.terms = vec![term(ExpandedOrderingTarget::ModifiedAt, OrderingDirection::Asc)];
+        query.ordering.terms = vec![ordering_term(ExpandedOrderingTarget::ModifiedAt, OrderingDirection::Asc)];
         assert!(matches!(relations(&query).source, RowSource::TypeMembers { entities: Demand::Joined, .. }));
     }
 
@@ -651,7 +640,7 @@ mod tests {
     #[test]
     fn the_count_of_a_walked_selection_counts_the_walk() {
         let mut query = typed_query();
-        query.ordering.terms = vec![term(ExpandedOrderingTarget::CreatedAt, OrderingDirection::Asc)];
+        query.ordering.terms = vec![ordering_term(ExpandedOrderingTarget::CreatedAt, OrderingDirection::Asc)];
         let count = EntityRelations::for_count(&query, &types(), None);
         assert!(matches!(
             count.source,
@@ -680,7 +669,7 @@ mod tests {
     #[test]
     fn a_membership_walk_joins_the_search_row_of_each_member() {
         let mut query = typed_query();
-        query.ordering.terms = vec![term(ExpandedOrderingTarget::Type, OrderingDirection::Asc)];
+        query.ordering.terms = vec![ordering_term(ExpandedOrderingTarget::Type, OrderingDirection::Asc)];
         let walked = relations(&query).walked(&query);
         assert_eq!(walked.search, Demand::JoinedPerRow);
         assert!(matches!(

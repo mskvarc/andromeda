@@ -13,11 +13,13 @@
 //!    length and, when they number at most that length, cutting the page from
 //!    the selection narrowed to its candidates. A term so rare never pays a
 //!    walk;
-//! 2. a short walk of the first Entities of the selection in page order,
+//! 2. a short walk of the first Entities of the selection in the walk's
+//!    order, page order or the order of an ordered Attribute's value index,
 //!    each probed for the filter. A term most Entities pass fills the page
 //!    here;
-//! 3. on a page that has one, a continued walk of the next Entities in page
-//!    order, when the short walk's matches project the page full within them;
+//! 3. on a page that has one, a continued walk of the next Entities in the
+//!    same order, when the short walk's matches project the page full within
+//!    them;
 //! 4. the trailing reads, one term after another, each reading its
 //!    candidates up to one past a bound and cutting the page from the
 //!    selection narrowed to them when they number at most the bound;
@@ -36,8 +38,11 @@
 //! it stores ([`IndexEntries`]). The page takes its reads as [`GatedReads`],
 //! each tried after the walks, before them, or both.
 //!
-//! The walks are a [`PageWalk`]'s. An index branch narrows the selection to
-//! its candidates as an array
+//! The walks are a [`PageWalk`]'s. Walked in the order of the ordered
+//! Attribute's value index, they read which value columns its instances
+//! occupy, and the statement stores that row once, as a materialised CTE
+//! ahead of every CTE, since PostgreSQL lets a CTE read only those before it.
+//! An index branch narrows the selection to its candidates as an array
 //! ([`narrowed_to`](andromeda_postgresql_query::one_time_gate::narrowed_to)),
 //! looked up one by one, and keeps the plain join of the search row and the
 //! filters, since it looks each candidate up by its key.
@@ -58,6 +63,7 @@ use crate::{
     gated_reads::{GatedReads, PageReads, page_reads},
     gated_steps::{GatedSteps, Total, named},
     page_walk::{PageWalk, continued_walk, full_walk, short_walk, walked_rows},
+    walk_selection::WalkOrder,
 };
 use andromeda_ngsi_ld_query::{
     count_policy::CountPolicy,
@@ -179,6 +185,12 @@ pub(crate) fn gated_page(
     let PageReads { leading, trailing } = page_reads(reads, short_length);
     let taken_whole = trailing.last().is_some_and(|trailing| trailing.read.bound == CandidateBound::Whole);
     let mut steps = GatedSteps::new(source, columns);
+    match &walk.order {
+        WalkOrder::Page => {}
+        WalkOrder::Value(value) => {
+            steps.ctes.cte(value.occupied(source.rows));
+        }
+    }
     let leading = leading
         .into_iter()
         .enumerate()
