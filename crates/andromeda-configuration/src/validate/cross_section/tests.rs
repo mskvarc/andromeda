@@ -15,7 +15,7 @@ use crate::{
     validate::{
         bound::{Bound, Quantity, Relation},
         choice_value::ChoiceValue,
-        config_key::{ConfigKey, QueueKey, QueueName},
+        config_key::{ConfigKey, QueueKey, QueueName, SnapshotKey},
         rule_tests::{assert_accepted, refusals},
         violation::{ConfigurationViolation, HeldChoice, Requirement},
     },
@@ -149,7 +149,7 @@ fn a_scoped_operation_timeout_at_the_request_timeout_is_refused_and_one_step_bel
     assert_eq!(
         refusals(&config),
         [against_request_timeout(
-            ConfigKey::SnapshotPreparationScopedOperationTimeout,
+            ConfigKey::Snapshot(SnapshotKey::PreparationScopedOperationTimeout),
             Duration::from_secs(30),
             Relation::Below,
             Duration::from_secs(30)

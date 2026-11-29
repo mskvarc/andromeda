@@ -2,7 +2,7 @@
 
 use crate::validate::{
     bound::Relation,
-    config_key::ConfigKey,
+    config_key::{ConfigKey, SnapshotKey},
     rule::{Limit, Rule},
 };
 
@@ -11,17 +11,17 @@ use crate::validate::{
 /// bytes would refuse every Snapshot.
 pub(crate) fn rules() -> impl Iterator<Item = Rule> {
     [
-        Rule::Positive(ConfigKey::SnapshotDefaultLifetime),
-        Rule::Positive(ConfigKey::SnapshotMaxLifetime),
+        Rule::Positive(ConfigKey::Snapshot(SnapshotKey::DefaultLifetime)),
+        Rule::Positive(ConfigKey::Snapshot(SnapshotKey::MaxLifetime)),
         Rule::Ordered {
-            key: ConfigKey::SnapshotDefaultLifetime,
+            key: ConfigKey::Snapshot(SnapshotKey::DefaultLifetime),
             relation: Relation::AtMost,
-            limit: Limit::Key(ConfigKey::SnapshotMaxLifetime),
+            limit: Limit::Key(ConfigKey::Snapshot(SnapshotKey::MaxLifetime)),
         },
-        Rule::Positive(ConfigKey::SnapshotPreparationLeaseTimeout),
-        Rule::Positive(ConfigKey::SnapshotPreparationRecoveryInterval),
-        Rule::Positive(ConfigKey::SnapshotPreparationScopedOperationTimeout),
-        Rule::Positive(ConfigKey::SnapshotMaxStoragePerTenant),
+        Rule::Positive(ConfigKey::Snapshot(SnapshotKey::PreparationLeaseTimeout)),
+        Rule::Positive(ConfigKey::Snapshot(SnapshotKey::PreparationRecoveryInterval)),
+        Rule::Positive(ConfigKey::Snapshot(SnapshotKey::PreparationScopedOperationTimeout)),
+        Rule::Positive(ConfigKey::Snapshot(SnapshotKey::MaxStoragePerTenant)),
     ]
     .into_iter()
 }
@@ -35,7 +35,7 @@ mod tests {
         schema::ceiling::Ceiling,
         validate::{
             bound::{Bound, Quantity, Relation},
-            config_key::ConfigKey,
+            config_key::{ConfigKey, SnapshotKey},
             rule_tests::{assert_accepted, assert_positive_duration, refusals},
             violation::ConfigurationViolation,
         },
@@ -45,18 +45,21 @@ mod tests {
 
     #[test]
     fn a_zero_default_lifetime_or_preparation_duration_is_refused() {
-        assert_positive_duration(|config, value| config.snapshot.default_lifetime = value, ConfigKey::SnapshotDefaultLifetime);
+        assert_positive_duration(
+            |config, value| config.snapshot.default_lifetime = value,
+            ConfigKey::Snapshot(SnapshotKey::DefaultLifetime),
+        );
         assert_positive_duration(
             |config, value| config.snapshot.preparation.lease_timeout = value,
-            ConfigKey::SnapshotPreparationLeaseTimeout,
+            ConfigKey::Snapshot(SnapshotKey::PreparationLeaseTimeout),
         );
         assert_positive_duration(
             |config, value| config.snapshot.preparation.recovery_interval = value,
-            ConfigKey::SnapshotPreparationRecoveryInterval,
+            ConfigKey::Snapshot(SnapshotKey::PreparationRecoveryInterval),
         );
         assert_positive_duration(
             |config, value| config.snapshot.preparation.scoped_operation_timeout = value,
-            ConfigKey::SnapshotPreparationScopedOperationTimeout,
+            ConfigKey::Snapshot(SnapshotKey::PreparationScopedOperationTimeout),
         );
     }
 
@@ -69,13 +72,13 @@ mod tests {
             refusals(&config),
             [
                 ConfigurationViolation::Zero {
-                    key: ConfigKey::SnapshotMaxLifetime
+                    key: ConfigKey::Snapshot(SnapshotKey::MaxLifetime)
                 },
                 ConfigurationViolation::OutOfRange {
-                    key: ConfigKey::SnapshotDefaultLifetime,
+                    key: ConfigKey::Snapshot(SnapshotKey::DefaultLifetime),
                     value: Quantity::Duration(Duration::from_secs(3_600)),
                     relation: Relation::AtMost,
-                    bound: Bound::setting(ConfigKey::SnapshotMaxLifetime, Duration::ZERO),
+                    bound: Bound::setting(ConfigKey::Snapshot(SnapshotKey::MaxLifetime), Duration::ZERO),
                 },
             ]
         );
@@ -89,10 +92,10 @@ mod tests {
         assert_eq!(
             refusals(&config),
             [ConfigurationViolation::OutOfRange {
-                key: ConfigKey::SnapshotDefaultLifetime,
+                key: ConfigKey::Snapshot(SnapshotKey::DefaultLifetime),
                 value: Quantity::Duration(Duration::from_millis(3_600_001)),
                 relation: Relation::AtMost,
-                bound: Bound::setting(ConfigKey::SnapshotMaxLifetime, Duration::from_secs(3_600)),
+                bound: Bound::setting(ConfigKey::Snapshot(SnapshotKey::MaxLifetime), Duration::from_secs(3_600)),
             }]
         );
         config.snapshot.default_lifetime = HumanDuration::from_secs(3_600);
@@ -106,7 +109,7 @@ mod tests {
         assert_eq!(
             refusals(&config),
             [ConfigurationViolation::Zero {
-                key: ConfigKey::SnapshotMaxStoragePerTenant
+                key: ConfigKey::Snapshot(SnapshotKey::MaxStoragePerTenant)
             }]
         );
         config.snapshot.quota.max_storage_per_tenant = Ceiling::At(HumanByteSize::b(1));

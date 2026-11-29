@@ -8,7 +8,7 @@ use crate::{
         InvalidConfiguration,
         address_width::AddressWidth,
         compound_rules,
-        config_key::ConfigKey,
+        config_key::{ConfigKey, SnapshotKey},
         declared_rules,
         validate,
         violation::ConfigurationViolation,
@@ -67,7 +67,7 @@ fn a_configuration_breaking_three_rules_is_refused_for_all_three() {
                 key: ConfigKey::ExpirySweepInterval
             },
             ConfigurationViolation::Zero {
-                key: ConfigKey::SnapshotPreparationLeaseTimeout
+                key: ConfigKey::Snapshot(SnapshotKey::PreparationLeaseTimeout)
             },
         ]
     );

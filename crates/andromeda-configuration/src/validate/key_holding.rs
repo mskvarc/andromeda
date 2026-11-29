@@ -7,7 +7,10 @@ use crate::{
         http::cors::{ExposeRule, HeaderRule, MethodRule, OriginRule},
         jsonld::PreloadedContext,
     },
-    validate::{choice_value::ChoiceValue, config_key::ConfigKey},
+    validate::{
+        choice_value::ChoiceValue,
+        config_key::{ConfigKey, ExtensionKey, QueueKey, SnapshotKey},
+    },
 };
 
 /// What a key holds, as a compound rule reads it.
@@ -126,7 +129,6 @@ impl ConfigKey {
             | ConfigKey::EntitySpatialIndexRebuildInterval
             | ConfigKey::EntitySideEffectsDeadLetterAfter
             | ConfigKey::EntitySideEffectsRetentionSweepInterval
-            | ConfigKey::Queue(..)
             | ConfigKey::TemporalQueryDefaultLastN
             | ConfigKey::TemporalQueryMaxLastN
             | ConfigKey::TemporalQueryMaxEdgeGroup
@@ -154,15 +156,41 @@ impl ConfigKey {
             | ConfigKey::FederationQueryMaxSourceRows
             | ConfigKey::FederationCooldownRetryInterval
             | ConfigKey::FederationCooldownMaxRetryInterval
-            | ConfigKey::SnapshotDefaultLifetime
-            | ConfigKey::SnapshotMaxLifetime
-            | ConfigKey::SnapshotMaxStoragePerTenant
-            | ConfigKey::SnapshotPreparationLeaseTimeout
-            | ConfigKey::SnapshotPreparationRecoveryInterval
-            | ConfigKey::SnapshotPreparationScopedOperationTimeout
             | ConfigKey::PostedQueryLifetime
             | ConfigKey::PostedQueryMaxStoragePerTenant => None,
+            ConfigKey::Queue(_, key) => queue_holding(key),
+            ConfigKey::Snapshot(key) => snapshot_holding(key),
+            ConfigKey::Extension(key) => extension_holding(key),
         }
+    }
+}
+
+/// What a key of a durable queue table holds: every one is a duration, which
+/// [`ConfigKey::reading`] reads instead, whichever queue it belongs to.
+const fn queue_holding(key: QueueKey) -> Option<Holding<'static>> {
+    match key {
+        QueueKey::PollInterval | QueueKey::MaxPollInterval | QueueKey::LeaseTimeout | QueueKey::RetryInterval | QueueKey::MaxRetryInterval => None,
+    }
+}
+
+/// What a key of the `snapshot` table holds: every one is a duration or a
+/// size, which [`ConfigKey::reading`] reads instead.
+const fn snapshot_holding(key: SnapshotKey) -> Option<Holding<'static>> {
+    match key {
+        SnapshotKey::DefaultLifetime
+        | SnapshotKey::MaxLifetime
+        | SnapshotKey::MaxStoragePerTenant
+        | SnapshotKey::PreparationLeaseTimeout
+        | SnapshotKey::PreparationRecoveryInterval
+        | SnapshotKey::PreparationScopedOperationTimeout => None,
+    }
+}
+
+/// What a key of the `extensions` table holds: every one is a count, which
+/// [`ConfigKey::reading`] reads instead.
+const fn extension_holding(key: ExtensionKey) -> Option<Holding<'static>> {
+    match key {
+        ExtensionKey::TemporalDeleteByQueryMaxMatches | ExtensionKey::TemporalAggregationGroupingMaxGroups => None,
     }
 }
 

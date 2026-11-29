@@ -66,7 +66,7 @@ mod tests {
             InvalidConfiguration,
             address_width::AddressWidth,
             bound::{Bound, Quantity, Relation},
-            config_key::ConfigKey,
+            config_key::{ConfigKey, SnapshotKey},
             rule_tests::{assert_accepted, compound_refusals, refusals},
             validate_for,
             violation::ConfigurationViolation,
@@ -128,7 +128,7 @@ mod tests {
                     bound: zero,
                 },
                 ConfigurationViolation::OutOfRange {
-                    key: ConfigKey::SnapshotPreparationScopedOperationTimeout,
+                    key: ConfigKey::Snapshot(SnapshotKey::PreparationScopedOperationTimeout),
                     value: Quantity::Duration(Duration::from_secs(20)),
                     relation: Relation::Below,
                     bound: zero,
