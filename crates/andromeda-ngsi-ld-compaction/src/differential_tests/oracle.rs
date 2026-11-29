@@ -8,15 +8,14 @@
 
 use andromeda_json_literal::piece::JsonPiece;
 use andromeda_jsonld::{
-    container_terms::container_terms,
     context_spec::ContextSpec,
-    core_term_aliases::core_term_aliases,
+    context_terms::context_terms,
     engine::{context_compactor::ContextCompactor, expanded_text::ExpandedText, options::CompactOptions, processor::JsonLdEngine},
 };
 use andromeda_ngsi_ld_lexicon::identifier::IdentifierParseError;
 use andromeda_ngsi_ld_model::entity::Entity;
 use andromeda_ngsi_ld_representation::{
-    compact_node::{CompactNode, NodeShape, context_reading::ContextReading},
+    compact_node::{CompactNode, NodeShape},
     sys_attrs::SysAttrsInclusion,
 };
 use andromeda_ngsi_ld_vocabulary::expanded::properties;
@@ -46,9 +45,8 @@ pub(crate) async fn processor_entity(
         NodeShape::Null | NodeShape::Boolean(_) | NodeShape::Number(_) | NodeShape::String(_) | NodeShape::Object(_) | NodeShape::Geometry(_) => compacted,
     };
     let processed = compactor.processed_context().await.map_err(|error| error.to_string())?;
-    let aliases = core_term_aliases(processed.active_context());
-    let containers = container_terms(processed.active_context());
-    let mut entity = <Entity>::from_node(ContextReading::new(&aliases, &containers).read(object)).map_err(|error| error.to_string())?;
+    let terms = context_terms(processed.active_context());
+    let mut entity = <Entity>::from_node(terms.reading().read(object)).map_err(|error| error.to_string())?;
     if let Some(id) = id_override {
         entity.id = id.parse().map_err(|error: IdentifierParseError| error.to_string())?;
     }

@@ -38,9 +38,9 @@
 //!
 //! Which terms of a processed context stand for core NGSI-LD terms is a
 //! property of that context alone, so [`core_term_aliases`] reads it once for
-//! the request body reader and the compacted-entity reader alike, and
+//! the request body reader and the compacted-entity reader alike,
 //! [`container_terms`] reads which of its terms reshape what is compacted under
-//! them.
+//! them, and [`context_terms`] reads both for a context when it is processed.
 //!
 //! Four ports point outward and are declared here because this crate or its
 //! callers reach through them: [`context_cache::ContextCache`], the durable
@@ -66,6 +66,7 @@ pub mod context_spec;
 pub mod context_subtree;
 pub mod context_tail;
 pub mod context_term;
+pub mod context_terms;
 pub mod context_validation;
 pub mod context_value;
 pub mod core_context;
