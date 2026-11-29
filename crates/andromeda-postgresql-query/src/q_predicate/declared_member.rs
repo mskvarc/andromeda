@@ -12,7 +12,10 @@
 //! candidates, and each member of a candidate is read the way one JSON value
 //! is read ([`lift_comparison`]) to decide it.
 
-use crate::{jsonb::lift_comparison, operator::compare};
+use crate::{
+    jsonb::{LiftedComparison, lift_comparison},
+    operator::compare,
+};
 use andromeda_ngsi_ld_query::filter::reading::{comparator::Comparator, operand::Operand};
 use andromeda_ngsi_ld_vocabulary::keyword;
 use andromeda_postgresql_schema::name_dictionary::EntityTypeNames;
@@ -21,6 +24,7 @@ use andromeda_postgresql_seaquery::{
     jsonb::jsonb_array_elements,
     literal::{int_literal, text_literal},
     pg_operator::PgBinaryOperator,
+    spliced_case::spliced_case,
 };
 use sea_query::{Alias, CaseStatement, Expr as SeaExpr, ExprTrait, Func, JoinType, Query, SimpleExpr};
 
@@ -45,16 +49,10 @@ const VALUE_TYPE: &str = "dmt";
 /// than yielding no rows.
 #[must_use]
 pub fn some_member_equals(column: &SimpleExpr, value_type: &SimpleExpr, operand: &Operand) -> SimpleExpr {
-    // clone: sea-query owns every operand, and one column is read by several tests
-    let array = CaseStatement::new().case(jsonb_type_is(column.clone(), JsonType::Array), column.clone());
-    let member = || SimpleExpr::from(SeaExpr::col((Alias::new(MEMBER), Alias::new(MEMBER_VALUE))));
-    let stored = SimpleExpr::from(Func::coalesce([member().json_get(text_literal(keyword::VALUE)), member()]));
-    let declared_by_value_type = SimpleExpr::from(SeaExpr::col((Alias::new(VALUE_TYPE), EntityTypeNames::Name)));
-    let datatype = SimpleExpr::from(Func::coalesce([declared_by_value_type, member().json_get_text(text_literal(keyword::TYPE))]));
-    let lifted = lift_comparison(operand, stored, datatype);
+    let lifted = member_comparison(operand);
     let mut scan = Query::select();
     scan.expr(int_literal(1))
-        .from_function(jsonb_array_elements(array.into()), Alias::new(MEMBER))
+        .from_function(jsonb_array_elements(member_array(column)), Alias::new(MEMBER))
         .join_as(
             JoinType::LeftJoin,
             EntityTypeNames::Table,
@@ -66,12 +64,36 @@ pub fn some_member_equals(column: &SimpleExpr, value_type: &SimpleExpr, operand:
     SeaExpr::exists(scan)
 }
 
+/// The structured value in `column` when it is an array, NULL otherwise.
+fn member_array(column: &SimpleExpr) -> SimpleExpr {
+    // clone: sea-query owns every operand, and one column is read by several tests
+    spliced_case(CaseStatement::new().case(jsonb_type_is(column.clone(), JsonType::Array), column.clone()))
+}
+
+/// The member the scan reads and `operand`, lifted into the domain the
+/// operand's kind is ordered in: the member's `@value` when it is a value node
+/// and the member itself otherwise, declared by the instance's `valueType`
+/// before its own `@type`.
+fn member_comparison(operand: &Operand) -> LiftedComparison {
+    let member = || SimpleExpr::from(SeaExpr::col((Alias::new(MEMBER), Alias::new(MEMBER_VALUE))));
+    let stored = SimpleExpr::from(Func::coalesce([member().json_get(text_literal(keyword::VALUE)), member()]));
+    let declared_by_value_type = SimpleExpr::from(SeaExpr::col((Alias::new(VALUE_TYPE), EntityTypeNames::Name)));
+    let datatype = SimpleExpr::from(Func::coalesce([declared_by_value_type, member().json_get_text(text_literal(keyword::TYPE))]));
+    lift_comparison(operand, stored, datatype)
+}
+
 #[cfg(test)]
 mod tests {
-    use crate::q_predicate::declared_member::some_member_equals;
+    use crate::q_predicate::{
+        declared_member::{member_array, member_comparison, some_member_equals},
+        instance_row::InstanceRow,
+        value_column::ValueColumn,
+    };
+    use andromeda_ngsi_ld_lexicon::time::{date::NgsiLdDate, date_time::NgsiLdDateTime, time_of_day::NgsiLdTime};
     use andromeda_ngsi_ld_number::JsonNumber;
     use andromeda_ngsi_ld_query::filter::reading::operand::Operand;
     use andromeda_postgresql_seaquery::assert_statement_snapshot;
+    use andromeda_postgresql_stored_values::value_placement::ValueField;
     use sea_query::{Alias, Expr as SeaExpr, Query, SelectStatement, SimpleExpr};
 
     fn render(expr: SimpleExpr) -> SelectStatement {
@@ -110,5 +132,31 @@ mod tests {
     fn a_string_member_leaves_out_a_string_declared_as_another_data_type() {
         let statement = render(some_member_equals(&column(), &value_type(), &Operand::Text("4".to_owned())));
         assert_statement_snapshot!("declared-member-a-string-member-leaves-out-a-string-declared-as-another-data-type", statement);
+    }
+
+    #[test]
+    fn the_reading_of_a_member_is_spliced_for_every_operand_kind() {
+        let instant = "2024-01-01T00:00:00Z".parse::<NgsiLdDateTime>().expect("valid date-time").get();
+        let date = "2024-01-01".parse::<NgsiLdDate>().expect("valid full-date").get();
+        let time = "12:00:00Z".parse::<NgsiLdTime>().expect("valid time").get();
+        for operand in [
+            Operand::Number(JsonNumber::from(4)),
+            Operand::Boolean(true),
+            Operand::Text("4".to_owned()),
+            Operand::DateTime(instant),
+            Operand::Date(date),
+            Operand::Time(time),
+        ] {
+            let stored = member_comparison(&operand).stored;
+            assert!(matches!(stored, SimpleExpr::Keyword(_)), "{operand:?}: {stored:?}");
+        }
+    }
+
+    #[test]
+    fn the_member_array_of_every_instance_row_is_spliced() {
+        for row in InstanceRow::one_of_each() {
+            let array = member_array(&row.value(ValueColumn::Field(ValueField::Object)));
+            assert!(matches!(array, SimpleExpr::Keyword(_)), "{row:?}: {array:?}");
+        }
     }
 }

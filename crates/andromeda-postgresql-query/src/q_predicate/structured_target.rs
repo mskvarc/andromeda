@@ -75,6 +75,7 @@ use andromeda_postgresql_seaquery::{
     literal::{int_literal, text_literal},
     pg_operator::PgBinaryOperator,
     pg_type::PostgresType,
+    spliced_case::spliced_case,
 };
 use andromeda_postgresql_stored_values::{attribute_kind::AttributeKind, attribute_kind_code::stored_attribute_kind};
 use sea_query::{CaseStatement, Condition, Expr as SeaExpr, ExprTrait, Query, QueryStatementBuilder, SimpleExpr};
@@ -110,7 +111,7 @@ pub fn carries_operand(column: &SimpleExpr, value_type: &SimpleExpr, family: &Si
 fn declaring_value_type(value_type: &SimpleExpr, family: &SimpleExpr) -> SimpleExpr {
     let declaring = [AttributeKind::Property, AttributeKind::ListProperty].map(|kind| int_literal(i64::from(kind.code())));
     // clone: sea-query owns every operand, and one column is read by several tests
-    CaseStatement::new().case(family.clone().is_in(declaring), value_type.clone()).into()
+    spliced_case(CaseStatement::new().case(family.clone().is_in(declaring), value_type.clone()))
 }
 
 /// [`carries_operand`] once the instance's family holds a structured target,
@@ -294,7 +295,10 @@ fn member_text(operand: &Operand) -> MemberText {
 
 #[cfg(test)]
 mod tests {
-    use crate::q_predicate::structured_target::carries_operand;
+    use crate::q_predicate::{
+        instance_row::InstanceRow,
+        structured_target::{carries_operand, declaring_value_type},
+    };
     use andromeda_ngsi_ld_lexicon::time::{date::NgsiLdDate, date_time::NgsiLdDateTime, time_of_day::NgsiLdTime};
     use andromeda_ngsi_ld_number::JsonNumber;
     use andromeda_ngsi_ld_query::filter::reading::operand::Operand;
@@ -422,5 +426,13 @@ mod tests {
         let date = "2024-01-01".parse::<NgsiLdDate>().expect("valid date").get();
         let statement = render(carries_operand(&column(), &value_type(), &family(), &Operand::Date(date)));
         assert_statement_snapshot!("structured-target-a-date-operand-is-contained-as-its-one-text", statement);
+    }
+
+    #[test]
+    fn the_declaring_value_type_of_every_instance_row_is_spliced() {
+        for row in InstanceRow::one_of_each() {
+            let declaring = declaring_value_type(&row.value_type_key(), &row.attribute_family());
+            assert!(matches!(declaring, SimpleExpr::Keyword(_)), "{row:?}: {declaring:?}");
+        }
     }
 }

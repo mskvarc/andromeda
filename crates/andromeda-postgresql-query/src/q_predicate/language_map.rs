@@ -32,6 +32,7 @@ use andromeda_postgresql_seaquery::{
     literal::{int_literal, text_literal},
     pg_operator::PgBinaryOperator,
     pg_type::PostgresType,
+    spliced_case::spliced_case,
 };
 use andromeda_postgresql_stored_values::{attribute_kind::AttributeKind, value_placement::ValueField};
 use sea_query::{Alias, CaseStatement, Expr as SeaExpr, ExprTrait, Func, Query, SelectStatement, SimpleExpr};
@@ -70,7 +71,7 @@ impl LanguageMap {
     pub fn of_instance(row: InstanceRow) -> LanguageMap {
         let language_property = int_literal(i64::from(AttributeKind::LanguageProperty.code()));
         let map = CaseStatement::new().case(row.attribute_family().eq(language_property), row.value(ValueColumn::Field(ValueField::Object)));
-        LanguageMap(map.into())
+        LanguageMap(spliced_case(map))
     }
 
     /// A map held by an arbitrary expression, for tests that need no scan.
@@ -229,5 +230,13 @@ mod tests {
     fn no_target_language_reads_every_string() {
         let statement = render(column_map().some_string(LanguageSelection::AnyLanguage, equals_door));
         assert_statement_snapshot!("language-map-no-target-language-reads-every-string", statement);
+    }
+
+    #[test]
+    fn the_map_of_every_instance_row_is_spliced() {
+        for row in InstanceRow::one_of_each() {
+            let LanguageMap(map) = LanguageMap::of_instance(row);
+            assert!(matches!(map, SimpleExpr::Keyword(_)), "{row:?}: {map:?}");
+        }
     }
 }

@@ -1,0 +1,137 @@
+---
+source: crates/andromeda-postgresql-seaquery/src/spliced_case.rs
+---
+SELECT
+  (
+    CASE
+      WHEN ("kind" IN (1, 7)) THEN "value_type_key"
+    END
+  ),
+  (
+    CASE
+      WHEN ("kind" IN (1, 7)) THEN "value_type_key"
+    END
+  )::text,
+  (
+    (
+      CASE
+        WHEN ("kind" IN (1, 7)) THEN "value_type_key"
+      END
+    )
+  )::text,
+  (
+    (
+      CASE
+        WHEN ("kind" IN (1, 7)) THEN "value_type_key"
+      END
+    )
+  ) COLLATE "C",
+  COALESCE(
+    (
+      CASE
+        WHEN ("kind" IN (1, 7)) THEN "value_type_key"
+      END
+    ),
+    "fallback"
+  ),
+  (
+    CASE
+      WHEN ("kind" IN (1, 7)) THEN "value_type_key"
+    END
+  ) || ('Z'),
+  ('T') || (
+    CASE
+      WHEN ("kind" IN (1, 7)) THEN "value_type_key"
+    END
+  ),
+  (
+    CASE
+      WHEN (
+        (
+          CASE
+            WHEN ("kind" IN (1, 7)) THEN "value_type_key"
+          END
+        ) IS NOT NULL
+      ) THEN (
+        CASE
+          WHEN ("kind" IN (1, 7)) THEN "value_type_key"
+        END
+      )
+      ELSE (
+        CASE
+          WHEN ("kind" IN (1, 7)) THEN "value_type_key"
+        END
+      )
+    END
+  )
+FROM
+  "rows"
+  INNER JOIN "names" ON "names"."key" = (
+    CASE
+      WHEN ("kind" IN (1, 7)) THEN "value_type_key"
+    END
+  )
+WHERE
+  "key" = (
+    CASE
+      WHEN ("kind" IN (1, 7)) THEN "value_type_key"
+    END
+  )
+  AND (
+    CASE
+      WHEN ("kind" IN (1, 7)) THEN "value_type_key"
+    END
+  ) IN ('a', 'b')
+  AND "key" IN (
+    (
+      CASE
+        WHEN ("kind" IN (1, 7)) THEN "value_type_key"
+      END
+    ),
+    "fallback"
+  )
+  AND EXISTS (
+    SELECT
+      1
+    FROM
+      "rows"
+    WHERE
+      (
+        CASE
+          WHEN ("kind" IN (1, 7)) THEN "value_type_key"
+        END
+      ) = "key"
+      AND (
+        CASE
+          WHEN ("kind" IN (1, 7)) THEN "value_type_key"
+        END
+      ) IS NOT NULL
+      AND (
+        NOT (
+          CASE
+            WHEN ("kind" IN (1, 7)) THEN "value_type_key"
+          END
+        ) = $1
+      )
+      AND (
+        CASE
+          WHEN ("kind" IN (1, 7)) THEN "value_type_key"
+        END
+      ) IS (TRUE)
+      AND (
+        (
+          "key" = (
+            CASE
+              WHEN ("kind" IN (1, 7)) THEN "value_type_key"
+            END
+          )
+        ) IS TRUE
+      )
+  )
+ORDER BY
+  (
+    CASE
+      WHEN ("kind" IN (1, 7)) THEN "value_type_key"
+    END
+  ) ASC
+1: String 'urn:a'

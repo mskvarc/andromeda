@@ -36,7 +36,8 @@ use syn::{
     Lit,
     Macro,
     Type,
-    visit::{Visit, visit_expr_method_call, visit_item, visit_item_const, visit_item_static, visit_item_use, visit_macro, visit_path},
+    UseRename,
+    visit::{Visit, visit_expr_method_call, visit_item, visit_item_const, visit_item_static, visit_item_use, visit_macro, visit_path, visit_use_rename},
 };
 
 /// The path prefixes where SQL is spelled on purpose: the adapter itself, and
@@ -64,7 +65,20 @@ const DRIVER_TEXT_ITEMS: &[&str] = &[
 const DRIVER_TEXT_CRATES: &[&str] = &["sea_query_sqlx", "sqlx_core"];
 
 /// The sea-query escape hatches that spell SQL by hand.
-const CUSTOM_SQL_ITEMS: &[&str] = &["cust", "cust_with_expr", "cust_with_exprs", "cust_with_values", "raw_query", "raw_sql"];
+const CUSTOM_SQL_ITEMS: &[&str] = &[
+    "cust",
+    "cust_with_expr",
+    "cust_with_exprs",
+    "cust_with_values",
+    "custom_keyword",
+    "raw_query",
+    "raw_sql",
+];
+
+/// The sea-query types whose `Custom` variant writes the text it holds into the
+/// statement as given: an expression, a keyword and a function name.
+/// `Function` is sea-query's other name for `Func`.
+const CUSTOM_VARIANT_OWNERS: &[&str] = &["Expr", "Func", "Function", "Keyword", "SimpleExpr"];
 
 /// The methods that take or produce statement text.
 const TEXT_METHODS: &[&str] = &["begin_with", "build_any_sqlx", "build_sqlx", "copy_in_raw"];
@@ -104,6 +118,7 @@ pub fn raw_sql_sites(workspace_root: &str) -> Vec<RawSqlSite> {
     for source in every_workspace_source(root) {
         let mut visitor = DriverTextVisitor {
             path: &source.workspace_path,
+            custom_variant_owners: custom_variant_owners(&source.syntax),
             sites: Vec::new(),
         };
         visitor.visit_file(&source.syntax);
@@ -152,11 +167,41 @@ fn reported(name: &str) -> Ident {
     Ident::new(name, Span::call_site())
 }
 
+/// The names one source gives the sea-query types whose `Custom` variant
+/// spells SQL by hand: each type's own name, and every name a `use` renames
+/// one to, wherever in the source the `use` stands.
+fn custom_variant_owners(syntax: &syn::File) -> Vec<String> {
+    let mut renames = OwnerRenames {
+        names: CUSTOM_VARIANT_OWNERS.iter().map(|owner| (*owner).to_owned()).collect(),
+    };
+    renames.visit_file(syntax);
+    renames.names
+}
+
+/// Collects the names the `use` items of one source rename a
+/// [`CUSTOM_VARIANT_OWNERS`] type to.
+struct OwnerRenames {
+    /// The owners' own names, then each rename found.
+    names: Vec<String>,
+}
+
+impl<'ast> Visit<'ast> for OwnerRenames {
+    fn visit_use_rename(&mut self, rename: &'ast UseRename) {
+        if CUSTOM_VARIANT_OWNERS.iter().any(|owner| rename.ident == owner) {
+            self.names.push(rename.rename.to_string());
+        }
+        visit_use_rename(self, rename);
+    }
+}
+
 /// Collects the sites that hand statement text to the driver in one source,
 /// test code included.
 struct DriverTextVisitor<'path> {
     /// Workspace-relative path currently scanned.
     path: &'path str,
+    /// The names the source gives the types whose `Custom` variant spells SQL
+    /// by hand ([`custom_variant_owners`]).
+    custom_variant_owners: Vec<String>,
     /// Sites found in the file.
     sites: Vec<RawSqlSite>,
 }
@@ -180,7 +225,7 @@ impl DriverTextVisitor<'_> {
             || segments.iter().any(|segment| segment == "SqlxBinder")
             || (names("sqlx") && DRIVER_TEXT_ITEMS.contains(&last.as_str()));
         let custom_fragment = (segments.len() > 1 && CUSTOM_SQL_ITEMS.contains(&last.as_str()))
-            || (last == "Custom" && segments.iter().rev().nth(1).is_some_and(|owner| owner == "Expr" || owner == "SimpleExpr"));
+            || (last == "Custom" && segments.iter().rev().nth(1).is_some_and(|owner| self.custom_variant_owners.contains(owner)));
         if driver_text {
             self.record(RawSqlShape::DriverText { name: reported(last) });
         } else if custom_fragment {
@@ -332,7 +377,7 @@ fn first_string_literal(mac: &Macro) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use crate::raw_sql::{DriverTextVisitor, SqlTextVisitor, is_sanctioned};
+    use crate::raw_sql::{DriverTextVisitor, SqlTextVisitor, custom_variant_owners, is_sanctioned};
     use pretty_assertions::assert_eq;
     use syn::visit::Visit;
 
@@ -340,6 +385,7 @@ mod tests {
         let syntax = syn::parse_file(source).unwrap_or_else(|error| panic!("fixture parses: {error}"));
         let mut visitor = DriverTextVisitor {
             path: "fixture.rs",
+            custom_variant_owners: custom_variant_owners(&syntax),
             sites: Vec::new(),
         };
         visitor.visit_file(&syntax);
@@ -404,6 +450,60 @@ mod tests {
         assert_eq!(driver_text("fn run() { Expr::cust_with_exprs(\"$1 ? $2\", args); }").len(), 1);
         assert_eq!(driver_text("fn run() { Func::cust(name); }").len(), 1);
         assert_eq!(driver_text("fn run() { let custom = SimpleExpr::Custom(text); }").len(), 1);
+    }
+
+    #[test]
+    fn a_custom_keyword_is_a_violation() {
+        assert_eq!(
+            driver_text("fn run() { SimpleExpr::Keyword(Keyword::Custom(text.into())); }"),
+            ["Custom spells a raw SQL fragment"]
+        );
+        assert_eq!(
+            driver_text("fn run() { Expr::custom_keyword(text); }"),
+            ["custom_keyword spells a raw SQL fragment"]
+        );
+        assert_eq!(driver_text("fn run() { readings.map(sea_query::Keyword::Custom); }").len(), 1);
+    }
+
+    #[test]
+    fn a_custom_function_name_is_a_violation() {
+        assert_eq!(
+            driver_text("fn run() { FunctionCall::new(Func::Custom(name)); }"),
+            ["Custom spells a raw SQL fragment"]
+        );
+        assert_eq!(driver_text("fn run() { FunctionCall::new(Function::Custom(name)); }").len(), 1);
+    }
+
+    #[test]
+    fn an_imported_custom_variant_is_a_violation() {
+        assert_eq!(driver_text("use sea_query::Keyword::Custom;"), ["Custom spells a raw SQL fragment"]);
+        assert_eq!(driver_text("use sea_query::{Func::Custom as Named};").len(), 1);
+    }
+
+    #[test]
+    fn a_custom_variant_reached_through_a_renamed_owner_is_a_violation() {
+        assert_eq!(
+            driver_text("use sea_query::Keyword as SeaKeyword; fn run() { SeaKeyword::Custom(text); }"),
+            ["Custom spells a raw SQL fragment"]
+        );
+        assert_eq!(
+            driver_text("fn run() { SeaExpr::Custom(text); } mod inner { use sea_query::Expr as SeaExpr; }").len(),
+            1
+        );
+        assert_eq!(
+            driver_text("use sea_query::{Func as F, Keyword as K}; fn run() { (F::Custom(a), K::Custom(b)); }").len(),
+            2
+        );
+    }
+
+    #[test]
+    fn a_keyword_or_custom_variant_spelling_no_sql_is_no_violation() {
+        assert_eq!(driver_text("fn run() { SimpleExpr::Keyword(Keyword::Null); }"), [] as [String; 0]);
+        assert_eq!(driver_text("fn run() { Shape::Custom(text); }"), [] as [String; 0]);
+        assert_eq!(
+            driver_text("use crate::shape::Shape as Kind; fn run() { Kind::Custom(text); }"),
+            [] as [String; 0]
+        );
     }
 
     #[test]
