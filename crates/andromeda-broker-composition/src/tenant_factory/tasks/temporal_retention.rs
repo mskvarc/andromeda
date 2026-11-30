@@ -88,6 +88,7 @@ pub(super) fn register_temporal_retention(
                                 tracing::info!(
                                     cutoff = %sweep.cutoff,
                                     attribute_history_chunks = sweep.attribute_history_chunks,
+                                    stream_buckets = sweep.stream_buckets,
                                     scope_events = sweep.scope_events,
                                     streams = sweep.streams,
                                     narrowed_shape_masks = sweep.narrowed_shape_masks,

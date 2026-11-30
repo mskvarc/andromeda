@@ -38,6 +38,9 @@ andromeda-ngsi-ld-lexicon.workspace = true
 andromeda-ngsi-ld-model.workspace = true
 andromeda-ngsi-ld-request.workspace = true
 andromeda-postgresql-schema.workspace = true
+andromeda-postgresql-seaquery = { workspace = true, features = ["test-support"] }
+andromeda-postgresql-stored-form.workspace = true
 andromeda-postgresql-stored-values.workspace = true
 pretty_assertions = "1.4.1"
+sea-query = { version = "1.0.2", features = ["backend-postgres"] }
 tempfile = "3.27.0"

@@ -1,7 +1,8 @@
 //! The relations only a temporal statement reads.
 //!
-//! The stream catalogue, the history hypertables, the instance claims and the
-//! history chunks kept in the rowstore. The
+//! The stream catalogue and its buckets of `observedAt`, the history
+//! hypertables, the instance claims and the history chunks kept in the
+//! rowstore. The
 //! Entity a Temporal Evolution belongs to is its `entities` row, which a core
 //! deletion (clause 5.6.6) keeps while the Evolution exists and a Temporal
 //! Evolution deletion (clause 5.6.16) gives up.
@@ -30,6 +31,32 @@ pub enum TemporalAttributeStreams {
     /// stream's instances carry, one bit each, which clause 5.7.4.4 decides
     /// aggregation eligibility from
     ShapeMask,
+}
+
+/// The `temporal_stream_buckets` table - one row per stream and bucket of
+/// `observedAt` the stream recorded a geometry in, holding the box of those
+/// geometries, which a temporal geo-query reads its candidates and its probe
+/// through.
+#[derive(Iden, Clone, Copy)]
+pub enum TemporalStreamBuckets {
+    /// Table name: `temporal_stream_buckets`
+    Table,
+    /// The `temporal_attribute_streams` key of the stream the bucket summarises
+    StreamKey,
+    /// The first instant of the bucket of `observedAt`, on the bucket grid
+    /// from the Unix epoch
+    BucketStart,
+    /// The end of the bucket-long step of the write clock holding the latest
+    /// `recorded_at` among the history rows that grew the bucket; retention
+    /// deletes the bucket once every chunk such a row can lie in is dropped
+    RecordedThrough,
+    /// The stream's attribute key, so the box index answers a geo-query on
+    /// one `GeoProperty` alone
+    AttributeNameKey,
+    /// The box of every geometry the bucket recorded, each read by its
+    /// great-circle reach where it has one, widened outwards to a grid; it
+    /// only grows, so it holds every geometry of the bucket the stream holds
+    Extent,
 }
 
 /// The `stream_type_census` table - a signed-delta ledger of how many streams
@@ -190,8 +217,31 @@ pub enum ScopeHistory {
 
 #[cfg(test)]
 mod tests {
-    use crate::temporal::{AttributeHistory, ScopeHistory, StreamTypeCensus, TemporalAttributeStreams};
+    use crate::temporal::{AttributeHistory, ScopeHistory, StreamTypeCensus, TemporalAttributeStreams, TemporalStreamBuckets};
     use sea_query::Iden;
+
+    #[test]
+    fn temporal_stream_bucket_names() {
+        pretty_assertions::assert_eq!(
+            [
+                TemporalStreamBuckets::Table,
+                TemporalStreamBuckets::StreamKey,
+                TemporalStreamBuckets::BucketStart,
+                TemporalStreamBuckets::RecordedThrough,
+                TemporalStreamBuckets::AttributeNameKey,
+                TemporalStreamBuckets::Extent,
+            ]
+            .map(|column| column.to_string()),
+            [
+                "temporal_stream_buckets",
+                "stream_key",
+                "bucket_start",
+                "recorded_through",
+                "attribute_name_key",
+                "extent"
+            ]
+        );
+    }
 
     #[test]
     fn temporal_attribute_stream_names() {

@@ -1,0 +1,23 @@
+---
+source: crates/andromeda-postgresql-stored-form/src/stream_bucket.rs
+---
+SELECT
+  ST_MakeEnvelope(
+    LEAST(
+      ST_XMin("b"."extent"),
+      floor(ST_XMin("b"."extent") / (0.01)) * (0.01)
+    ),
+    LEAST(
+      ST_YMin("b"."extent"),
+      floor(ST_YMin("b"."extent") / (0.01)) * (0.01)
+    ),
+    GREATEST(
+      ST_XMax("b"."extent"),
+      ceil(ST_XMax("b"."extent") / (0.01)) * (0.01)
+    ),
+    GREATEST(
+      ST_YMax("b"."extent"),
+      ceil(ST_YMax("b"."extent") / (0.01)) * (0.01)
+    ),
+    4326
+  )

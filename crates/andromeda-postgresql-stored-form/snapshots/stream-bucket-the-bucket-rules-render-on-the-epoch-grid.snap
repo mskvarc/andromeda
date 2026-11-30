@@ -1,0 +1,17 @@
+---
+source: crates/andromeda-postgresql-stored-form/src/stream_bucket.rs
+---
+SELECT
+  date_bin(
+    interval '15 minutes',
+    "b"."observed_at",
+    'epoch'::timestamptz
+  ) AS "bucket_start",
+  "b"."bucket_start" + (interval '15 minutes') AS "bucket_end",
+  "b"."bucket_start" > $1 - (interval '15 minutes') AS "ends_after",
+  date_bin(
+    interval '15 minutes',
+    "b"."recorded_at",
+    'epoch'::timestamptz
+  ) + (interval '15 minutes') AS "recorded_through"
+1: String '2026-11-30T10:00:00Z'

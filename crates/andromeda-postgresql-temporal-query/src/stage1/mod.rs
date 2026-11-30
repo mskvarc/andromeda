@@ -26,6 +26,7 @@
 //! clause 5.7.4.5 reduces the Entity after step S8, so whether the projection
 //! leaves it a member depends on the instances S8 kept.
 
+mod bucket_candidates;
 mod candidate_step;
 mod contributed_candidates;
 mod entity_conditions;

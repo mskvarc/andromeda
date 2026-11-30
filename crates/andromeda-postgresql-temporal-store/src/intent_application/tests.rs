@@ -3,6 +3,7 @@ use crate::{
         StepRole,
         StepStatement,
         application_steps,
+        history_statements::stream_buckets_statement,
         intent_source::{EntryReads, IntentSource, StagedSource, reach_statement},
     },
     temporal_entry_record::{
@@ -14,6 +15,7 @@ use andromeda_context_commit::{write_id::WriteId, write_record::WriteRecord};
 use andromeda_ngsi_ld_lexicon::{attribute_type::AttributeType, identifier::Identifier, instance_identity::InstanceIdentity, scope::path::ScopePath};
 use andromeda_ngsi_ld_model::temporal::TemporalValue;
 use andromeda_ngsi_ld_number::JsonNumber;
+use andromeda_postgresql_seaquery::assert_statement_snapshot;
 use andromeda_postgresql_stored_values::temporal_intent_reach::TemporalIntentReach;
 use andromeda_temporal::{
     append_intent::{TemporalAppendEntry, TemporalAppendIntent},
@@ -21,7 +23,7 @@ use andromeda_temporal::{
     scope_observation::ScopeObservation,
 };
 use pretty_assertions::assert_eq;
-use sea_query::{Alias, DynIden, Expr, IntoIden, PostgresQueryBuilder, Query};
+use sea_query::{Alias, DynIden, Expr, InsertStatement, IntoIden, PostgresQueryBuilder, Query};
 use std::{collections::BTreeSet, sync::LazyLock};
 
 /// The queue rows the drain reads, as every statement names them.
@@ -1225,6 +1227,7 @@ fn only_the_statements_after_the_evolutions_name_the_created_keys() {
                 (StepRole::Write, true),
                 (StepRole::Write, true),
                 (StepRole::Write, true),
+                (StepRole::Write, true),
                 (StepRole::Write, false),
             ]
         );
@@ -1268,7 +1271,7 @@ fn a_stream_is_inserted_with_the_shapes_and_extent_of_its_entries() {
         grains.contains(r#"COALESCE(bit_or((B'1'::bit(80) >> ((("ah"."attribute_kind" - 1) * (10))"#),
         "{grains}"
     );
-    assert!(grains.contains(r#"ST_Envelope(ST_Collect("ah"."extent_geometry"))"#), "{grains}");
+    assert!(grains.contains(r#"ST_Envelope(ST_Collect(ST_Force2D("ah"."extent_geometry")))"#), "{grains}");
     assert!(
         evolving.contains(r#"SELECT "grains"."entity_key", "grains"."attribute_name_key", "grains"."dataset_key", "grains"."shape_mask", "grains"."value_extent" FROM "grains""#),
         "{evolving}"
@@ -1430,7 +1433,7 @@ fn the_extent_grows_from_the_reach_else_the_geometry_the_history_row_stores() {
         sql.starts_with(concat!(
             r#"UPDATE "temporal_attribute_streams" SET "value_extent" = "#,
             r#"ST_Envelope(ST_Collect("temporal_attribute_streams"."value_extent", "grown"."extent")) FROM (SELECT "s"."stream_key", "#,
-            r#"ST_Envelope(ST_Collect(COALESCE("e"."value_geometry_reach", "e"."value_geometry"))) AS "extent" FROM "#
+            r#"ST_Envelope(ST_Collect(ST_Force2D(COALESCE("e"."value_geometry_reach", "e"."value_geometry")))) AS "extent" FROM "#
         )),
         "{sql}"
     );
@@ -1454,14 +1457,35 @@ fn an_extent_covering_the_write_is_left_alone() {
     );
 }
 
-/// A tombstone records no value, and a value of another kind no geometry, so
-/// neither has a box to grow an extent by.
+/// A tombstone records no value, a value of another kind no geometry, and an
+/// empty geometry (IETF RFC 7946 section 3.1) no coordinates, so none has a
+/// box to grow an extent by.
 #[test]
-fn a_tombstone_or_a_non_geometry_entry_never_grows_an_extent() {
+fn a_tombstone_a_non_geometry_entry_or_an_empty_geometry_never_grows_an_extent() {
     let sql = growth();
     let grouped = &sql[sql.find(r"FROM (SELECT").expect("the grouped entries")..sql.find(r#") AS "grown""#).expect("the grouped entries end")];
-    assert!(grouped.contains(r#"AND "e"."value_geometry" IS NOT NULL GROUP BY"#), "{grouped}");
+    assert!(
+        grouped.contains(r#"AND "e"."value_geometry" IS NOT NULL AND (NOT ST_IsEmpty("e"."value_geometry")) GROUP BY"#),
+        "{grouped}"
+    );
     assert!(grouped.contains(r#""e"."entry_kind" IN (1, 2)"#), "{grouped}");
+}
+
+/// IETF RFC 7946 section 3.1.1 makes altitude optional per position, so one
+/// application can record a geometry with altitude beside one without on one
+/// stream, which `ST_Collect` gathers only flattened.
+#[test]
+fn geometries_with_and_without_altitude_grow_an_extent_and_a_bucket_by_their_flat_box() {
+    let extent = growth();
+    assert!(
+        extent.contains(r#"ST_Collect(ST_Force2D(COALESCE("e"."value_geometry_reach", "e"."value_geometry")))"#),
+        "{extent}"
+    );
+    let buckets = writing("temporal_stream_buckets");
+    assert!(
+        buckets.contains(r#"ST_Collect(ST_Force2D(COALESCE("ah"."value_geometry_reach", "ah"."value_geometry")))"#),
+        "{buckets}"
+    );
 }
 
 #[test]
@@ -1497,4 +1521,54 @@ fn attribute_history_is_inserted_without_a_conflict_target_and_scope_history_und
         "{history}"
     );
     assert!(scope.contains(r#""e"."scope_path"::ltree"#), "{scope}");
+}
+
+/// The prefix of the bucket growth, in the live branch.
+const BUCKET_GROWTH: &str = r#"INSERT INTO "temporal_stream_buckets""#;
+
+/// The bucket growth of an application over the queued intents 3 and 5 in
+/// the branch `schema` names.
+fn bucket_growth_over(schema: Option<&DynIden>) -> InsertStatement {
+    let source = IntentSource::Queued {
+        keys: &[3, 5],
+        reach: TemporalIntentReach::ALL.to_vec(),
+    };
+    let staged = StagedSource::new(&source, EntryReads::Everything, &CREATED);
+    stream_buckets_statement(&staged, schema).expect("the bucket growth builds")
+}
+
+/// Clause 5.7.4.4 step S3 reads a temporal geo-query's candidates through the
+/// buckets, so the application grows them in the transaction recording the
+/// history rows they summarise, one row per stream and bucket of
+/// `observedAt`.
+#[test]
+fn an_application_upserts_the_bucket_of_each_stream_and_observed_bucket() {
+    let history = position(r#"INSERT INTO "attribute_history""#);
+    assert!(history < position(BUCKET_GROWTH), "{:?}", rendered_steps());
+    let statement = bucket_growth_over(None);
+    assert_statement_snapshot!(
+        "intent-application-an-application-upserts-the-bucket-of-each-stream-and-observed-bucket",
+        statement
+    );
+}
+
+/// A tombstone records no value, a value of another kind no geometry and an
+/// empty geometry (IETF RFC 7946 section 3.1) no coordinates, so none has a
+/// box to grow a bucket by, and clause 4.11 places an instance without
+/// `observedAt` in no window on it.
+#[test]
+fn a_tombstone_a_non_geometry_entry_an_empty_geometry_or_an_entry_without_observed_at_writes_no_bucket() {
+    let sql = writing("temporal_stream_buckets");
+    let grouped = &sql[sql.find(r"FROM (SELECT").expect("the grouped entries")..sql.find(r#") AS "grown""#).expect("the grouped entries end")];
+    assert!(
+        grouped.contains(r#"WHERE "ah"."value_geometry" IS NOT NULL AND (NOT ST_IsEmpty("ah"."value_geometry")) AND "ah"."observed_at" IS NOT NULL GROUP BY"#),
+        "{grouped}"
+    );
+    assert!(grouped.contains(r#""e"."entry_kind" IN (1, 2)"#), "{grouped}");
+}
+
+#[test]
+fn a_snapshot_application_writes_its_own_buckets() {
+    let statement = bucket_growth_over(Some(&Alias::new("snap_4").into_iden()));
+    assert_statement_snapshot!("intent-application-a-snapshot-application-writes-its-own-buckets", statement);
 }

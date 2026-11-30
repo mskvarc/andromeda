@@ -161,8 +161,8 @@ WHERE
         )
       )
       AND "qh"."value_kind" <> (0)
-      AND "qh"."observed_at" IS NOT NULL
-      AND "qh"."observed_at" < $10
+      AND "qh"."created_at" IS NOT NULL
+      AND "qh"."created_at" < $10
   )
   AND EXISTS (
     SELECT
@@ -206,7 +206,7 @@ WHERE
           JOIN "temporal_attribute_streams" AS "rs" ON "rs"."stream_key" = "rh"."stream_key"
       ) AS "ah"
     WHERE
-      "ah"."observed_at" < $10
+      "ah"."created_at" < $10
       AND "ah"."entity_key" = "e"."entity_key"
   )
 1: Int 2

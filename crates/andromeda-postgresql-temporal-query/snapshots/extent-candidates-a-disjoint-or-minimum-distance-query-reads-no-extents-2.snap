@@ -79,8 +79,8 @@ WITH
           ST_MakeValid(ST_GeomFromEWKB($2))::geography
         ) >= $3
         AND "qh"."value_kind" <> (0)
-        AND "qh"."observed_at" IS NOT NULL
-        AND "qh"."observed_at" >= $4
+        AND "qh"."created_at" IS NOT NULL
+        AND "qh"."created_at" >= $4
     )
     AND EXISTS (
       SELECT
@@ -125,7 +125,7 @@ WITH
             JOIN "entities" AS "re" ON "re"."entity_key" = "rs"."entity_key"
         ) AS "ah"
       WHERE
-        "ah"."observed_at" >= $4
+        "ah"."created_at" >= $4
         AND "ah"."entity_id" = "e"."id"
     )
   ORDER BY
@@ -256,8 +256,8 @@ UNION ALL
               ST_MakeValid(ST_GeomFromEWKB($2))::geography
             ) >= $3
             AND "qh"."value_kind" <> (0)
-            AND "qh"."observed_at" IS NOT NULL
-            AND "qh"."observed_at" >= $4
+            AND "qh"."created_at" IS NOT NULL
+            AND "qh"."created_at" >= $4
         )
         AND (
           CASE
@@ -328,7 +328,7 @@ UNION ALL
                 JOIN "entities" AS "re" ON "re"."entity_key" = "rs"."entity_key"
             ) AS "ah"
           WHERE
-            "ah"."observed_at" >= $4
+            "ah"."created_at" >= $4
             AND "ah"."entity_id" = "e"."id"
         )
       ORDER BY
@@ -410,8 +410,8 @@ UNION ALL
               ST_MakeValid(ST_GeomFromEWKB($2))::geography
             ) >= $3
             AND "qh"."value_kind" <> (0)
-            AND "qh"."observed_at" IS NOT NULL
-            AND "qh"."observed_at" >= $4
+            AND "qh"."created_at" IS NOT NULL
+            AND "qh"."created_at" >= $4
         )
         AND (
           CASE
@@ -482,7 +482,7 @@ UNION ALL
                 JOIN "entities" AS "re" ON "re"."entity_key" = "rs"."entity_key"
             ) AS "ah"
           WHERE
-            "ah"."observed_at" >= $4
+            "ah"."created_at" >= $4
             AND "ah"."entity_id" = "e"."id"
         )
       ORDER BY

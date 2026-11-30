@@ -28,7 +28,7 @@ use andromeda_postgresql_schema::{
     current::{CurrentAttributes, Entities, EntitySearch, EntityTypeMembers},
     notification::{NotificationDeliveries, NotificationDeliveryHolds, NotificationEvents},
     subscriptions::{SubscriptionDeliveryState, Subscriptions},
-    temporal::{AttributeHistory, AttributeHistoryInstanceClaims, ScopeHistory, StreamTypeCensus, TemporalAttributeStreams},
+    temporal::{AttributeHistory, AttributeHistoryInstanceClaims, ScopeHistory, StreamTypeCensus, TemporalAttributeStreams, TemporalStreamBuckets},
 };
 use andromeda_postgresql_seaquery::{
     command::Command,
@@ -45,7 +45,7 @@ use sqlx::PgConnection;
 /// (parents before children), which the relations a clone copies keep. The
 /// branch migrations create them; this list only orders the truncation and
 /// the copies.
-pub(crate) fn branch_tables() -> [DynIden; 17] {
+pub(crate) fn branch_tables() -> [DynIden; 18] {
     [
         Entities::Table.into_iden(),
         Subscriptions::Table.into_iden(),
@@ -57,6 +57,7 @@ pub(crate) fn branch_tables() -> [DynIden; 17] {
         EntityTypeMembers::Table.into_iden(),
         CurrentAttributes::Table.into_iden(),
         TemporalAttributeStreams::Table.into_iden(),
+        TemporalStreamBuckets::Table.into_iden(),
         StreamTypeCensus::Table.into_iden(),
         AttributeHistory::Table.into_iden(),
         ScopeHistory::Table.into_iden(),

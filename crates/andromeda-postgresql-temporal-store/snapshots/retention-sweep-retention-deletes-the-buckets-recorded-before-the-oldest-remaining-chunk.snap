@@ -1,0 +1,18 @@
+---
+source: crates/andromeda-postgresql-temporal-store/src/retention_sweep.rs
+---
+DELETE FROM
+  "temporal_stream_buckets"
+WHERE
+  "recorded_through" <= COALESCE(
+    (
+      SELECT
+        MIN("range_start")
+      FROM
+        "timescaledb_information"."chunks"
+      WHERE
+        "hypertable_name" = $1
+    ),
+    'infinity'::timestamptz
+  )
+1: String 'attribute_history'

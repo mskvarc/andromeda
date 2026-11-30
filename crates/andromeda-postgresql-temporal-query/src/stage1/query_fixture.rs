@@ -237,6 +237,33 @@ pub(super) fn near_query(longitude: f64, metres: &str) -> CompiledTemporalQuery 
     )
 }
 
+/// A query of the `Sensor` type with `georel=within` the square 0.02 degree
+/// wide around 4.5, 52.5 on `location`, over the hour from
+/// 2026-11-30T10:00:00Z on `observedAt`.
+pub(super) fn within_the_hour() -> CompiledTemporalQuery {
+    let mut compiled = sensors();
+    compiled.window.interval = TimeInterval::Between {
+        from: instant("2026-11-30T10:00:00Z"),
+        to: instant("2026-11-30T11:00:00Z"),
+    };
+    compiled.entities.geo = Some(CompiledGeoQuery::new(
+        GeoRel::Within,
+        serde_json::from_value::<Geometry>(serde_json::json!({
+            "type": "Polygon",
+            "coordinates": [[[4.49, 52.49], [4.51, 52.49], [4.51, 52.51], [4.49, 52.51], [4.49, 52.49]]],
+        }))
+        .expect("polygon parses"),
+        "https://uri.etsi.org/ngsi-ld/location".parse().expect("valid attribute name"),
+    ));
+    compiled
+}
+
+/// `compiled` with its window on `axis`.
+pub(super) fn on_axis(mut compiled: CompiledTemporalQuery, axis: TimeProp) -> CompiledTemporalQuery {
+    compiled.window.timeproperty = axis;
+    compiled
+}
+
 /// The counted stage 1 of `compiled` over `branch` and `window`, under
 /// [`sensor_names`].
 pub(super) fn stage1_on(branch: &HistoryBranch, compiled: &CompiledTemporalQuery, window: &PageWindow) -> Stage1Query {

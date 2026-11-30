@@ -17,6 +17,7 @@
 use crate::{
     history_value_columns::HistoryValueColumns,
     horizon_raise::{horizon_raise_statement, project_horizon},
+    stream_bucket_growth::bucket_growth_statement,
     stream_shape_growth::shape_growth_statement,
 };
 use andromeda_context_space::context_target::ContextTarget;
@@ -25,7 +26,7 @@ use andromeda_postgresql_attribute_instance::sub_attribute::EwkbGeometry;
 use andromeda_postgresql_branch::table_of;
 use andromeda_postgresql_schema::{
     current::Entities,
-    temporal::{AttributeHistory, AttributeHistoryInstanceClaims, TemporalAttributeStreams},
+    temporal::{AttributeHistory, AttributeHistoryInstanceClaims, TemporalAttributeStreams, TemporalStreamBuckets},
 };
 use andromeda_postgresql_seaquery::{
     cast::cast,
@@ -39,7 +40,20 @@ use andromeda_postgresql_stored_form::evolution_horizon::horizon_of;
 use andromeda_postgresql_stored_values::attribute_name_key::AttributeNameKey;
 use andromeda_postgresql_temporal_query::alias::{Ah, S, Te};
 use chrono::{DateTime, Utc};
-use sea_query::{Condition, DeleteStatement, Expr, ExprTrait, Func, JoinType, Query, SelectStatement, SimpleExpr, UpdateStatement};
+use sea_query::{
+    Condition,
+    DeleteStatement,
+    Expr,
+    ExprTrait,
+    Func,
+    InsertStatement,
+    JoinType,
+    Query,
+    SelectStatement,
+    SimpleExpr,
+    UpdateStatement,
+    error::Error as SeaQueryError,
+};
 
 /// The `attribute_history` column the identity is addressed through: the bare
 /// UUID of a broker-minted identifier, or the verbatim text of a client's.
@@ -258,6 +272,35 @@ pub(crate) fn grow_stream_extent_statement(target: &ContextTarget, stream_keys: 
         .to_owned()
 }
 
+/// Grow the bucket of the modified instance's `observedAt`, among the streams
+/// `modified` the modification returned, by the geometry the stored row
+/// carries, read with its `recorded_at`, which the modification leaves alone.
+///
+/// The bucket of the `observedAt` the instance held before is left alone: a
+/// box too large still holds every geometry of its bucket.
+///
+/// # Errors
+///
+/// Returns [`SeaQueryError`] when the insert cannot be built.
+pub(crate) fn grow_stream_buckets_statement(instance: &InstanceIdentity, target: &ContextTarget, modified: &[i64]) -> Result<InsertStatement, SeaQueryError> {
+    let rows = Query::select()
+        .from(table_of(target, AttributeHistory::Table).alias(Ah))
+        .join_as(
+            JoinType::InnerJoin,
+            table_of(target, TemporalAttributeStreams::Table),
+            S,
+            Expr::col((S, TemporalAttributeStreams::StreamKey)).equals((Ah, AttributeHistory::StreamKey)),
+        )
+        .and_where(Expr::col((Ah, identity_column(instance))).eq(identity_value(instance)))
+        .and_where(is_any_of(Expr::col((Ah, AttributeHistory::StreamKey)), modified.iter().copied()))
+        .take();
+    bucket_growth_statement(
+        table_of(target, TemporalStreamBuckets::Table),
+        rows,
+        Expr::col((S, TemporalAttributeStreams::AttributeNameKey)),
+    )
+}
+
 /// Grow the shape mask of the modified instance's stream, among the streams
 /// `modified` the modification returned, by the combination of family and
 /// value shape the stored row carries.
@@ -305,6 +348,7 @@ mod tests {
             InstanceReplacement,
             attribute_stream_keys_statement,
             delete_instance_statement,
+            grow_stream_buckets_statement,
             grow_stream_extent_statement,
             grow_stream_shapes_statement,
             instance_horizon_statement,
@@ -317,9 +361,11 @@ mod tests {
     use andromeda_ngsi_ld_geometry::geometry::Geometry;
     use andromeda_ngsi_ld_lexicon::{identifier::Identifier, instance_identity::InstanceIdentity};
     use andromeda_postgresql_attribute_instance::stored_value::StoredValue;
+    use andromeda_postgresql_seaquery::assert_statement_snapshot;
     use andromeda_postgresql_stored_values::attribute_name_key::AttributeNameKey;
     use pretty_assertions::assert_eq;
     use sea_query::{Expr, PostgresQueryBuilder};
+    use uuid::Uuid;
 
     fn entity() -> Identifier {
         "urn:ngsi-ld:Vehicle:1".parse().expect("a valid identifier")
@@ -372,6 +418,28 @@ mod tests {
             )
         );
         assert_eq!(values.0.len(), 3);
+    }
+
+    /// Clause 5.6.14 replaces the instance whole, so the bucket of its new
+    /// `observedAt` grows by its new geometry, read off the stored row among
+    /// the streams the modification returned, under the row's own write
+    /// clock.
+    #[test]
+    fn an_instance_modification_upserts_the_bucket_of_its_replacing_geometry() {
+        let identities = [
+            InstanceIdentity::Generated(Uuid::from_u128(0x0190_0000_0000_7000_8000_0000_0000_1079)),
+            InstanceIdentity::Verbatim("urn:x:instance".parse().expect("a valid identifier")),
+        ];
+        for (index, instance) in identities.iter().enumerate() {
+            let statement = grow_stream_buckets_statement(instance, &ContextTarget::Live, &[4, 5]).expect("the growth builds");
+            assert_statement_snapshot!(
+                format!(
+                    "instance-statements-an-instance-modification-upserts-the-bucket-of-its-replacing-geometry-{}",
+                    index + 1
+                ),
+                statement
+            );
+        }
     }
 
     /// Clause 5.6.14 lets a replacement declare any `observedAt`, so the

@@ -2066,6 +2066,7 @@ dependencies = [
  "andromeda-postgresql-stored-values",
  "insta",
  "pretty_assertions",
+ "proptest",
  "sea-query",
 ]
 
@@ -2308,6 +2309,8 @@ dependencies = [
  "andromeda-ngsi-ld-request",
  "andromeda-postgresql-context-store",
  "andromeda-postgresql-schema",
+ "andromeda-postgresql-seaquery",
+ "andromeda-postgresql-stored-form",
  "andromeda-postgresql-stored-values",
  "clap",
  "derive_more",
@@ -2317,6 +2320,7 @@ dependencies = [
  "miette",
  "pg_query",
  "pretty_assertions",
+ "sea-query",
  "semver",
  "serde",
  "serde_json",

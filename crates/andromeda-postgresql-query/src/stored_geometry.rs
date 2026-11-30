@@ -11,16 +11,17 @@
 //! planar relations lose nothing to it either.
 //!
 //! Every box test is rendered here, against a [`GeometryBox`], which only a
-//! [`StoredGeometry`] or a stream extent grown from reaches yields: a bare
-//! geometry column never reaches a box test. A workspace architecture check
-//! refuses the box operators anywhere else.
+//! [`StoredGeometry`], a stream extent or a stream bucket grown from reaches
+//! yields: a bare geometry column never reaches a box test. A workspace
+//! architecture check refuses the box operators anywhere else.
 
 use crate::{error::RenderError, geo_reference::GeoReference};
 use andromeda_ngsi_ld_geometry::{geo_rel::GeoRel, great_circle::great_circle_bounds, near_envelope::NearEnvelope};
 use andromeda_postgresql_seaquery::{
     cast::cast,
     pg_type::PostgresType,
-    postgis::{bounding_boxes_overlap, judged_geometry, reach_or_geometry, st_make_envelope, unindexed_bounding_boxes_overlap},
+    postgis::{bounding_boxes_overlap, judged_geometry, reach_or_geometry, unindexed_bounding_boxes_overlap},
+    postgis_envelope::st_make_envelope,
 };
 use sea_query::{ExprTrait, SimpleExpr};
 
@@ -89,6 +90,14 @@ impl GeometryBox {
     /// from each recorded geometry's reach, else from the geometry.
     #[must_use]
     pub const fn stream_extent(extent: SimpleExpr) -> GeometryBox {
+        GeometryBox(extent)
+    }
+
+    /// The box of a stream's bucket of `observedAt`, which the write path
+    /// grows from each recorded geometry's reach, else from the geometry, and
+    /// widens outwards to a grid.
+    #[must_use]
+    pub const fn stream_bucket(extent: SimpleExpr) -> GeometryBox {
         GeometryBox(extent)
     }
 }

@@ -25,6 +25,7 @@
 
 pub mod attribute_carriers;
 pub mod attribute_instance_correlation;
+pub mod bucket_window;
 pub mod dataset_predicate;
 pub mod declared_operand;
 pub mod entity_ordering;

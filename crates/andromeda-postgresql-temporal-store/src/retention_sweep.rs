@@ -8,7 +8,8 @@
 //! to keep. Retention is therefore off unless an operator turns it on.
 //!
 //! The sweep has four parts, in order: attribute history chunks older than the
-//! horizon are dropped, the stream shapes no retained instance carries are
+//! horizon are dropped, and with them the stream buckets of `observedAt` that
+//! only their rows grew, the stream shapes no retained instance carries are
 //! pruned, the Scope events no instance retained after the horizon is read
 //! under are deleted, and the streams and Temporal Evolutions whose history
 //! left with them are garbage-collected. Each statement runs in a
@@ -36,9 +37,14 @@ use crate::{
 };
 use andromeda_postgresql_schema::{
     current::Entities,
-    temporal::{AttributeHistory, ScopeHistory, TemporalAttributeStreams},
+    temporal::{AttributeHistory, ScopeHistory, TemporalAttributeStreams, TemporalStreamBuckets},
 };
-use andromeda_postgresql_seaquery::{pg_array::is_any_of, statement::Statement, timescale::drop_chunks};
+use andromeda_postgresql_seaquery::{
+    open_instant::or_end_of_time,
+    pg_array::is_any_of,
+    statement::Statement,
+    timescale::{drop_chunks, oldest_chunk_start},
+};
 use andromeda_postgresql_stored_form::entity_sides::holds_evolution;
 use andromeda_postgresql_temporal_query::alias::{Ah, S};
 use chrono::{DateTime, TimeDelta, Utc};
@@ -55,6 +61,9 @@ struct Sh;
 #[derive(Iden, Clone, Copy)]
 #[iden = "sn"]
 struct Sn;
+
+/// The attribute history hypertable the sweep drops chunks of.
+const ATTRIBUTE_HISTORY: &str = "attribute_history";
 
 /// The axes a Scope event must be superseded on before the sweep deletes it.
 const SUPERSEDED_AXES: [ScopeHistory; 2] = [ScopeHistory::RecordedAt, ScopeHistory::ObservedAt];
@@ -131,6 +140,9 @@ pub struct TemporalRetentionSweep {
     pub cutoff: DateTime<Utc>,
     /// Attribute history chunks dropped.
     pub attribute_history_chunks: usize,
+    /// Stream buckets deleted because every row that grew them left with a
+    /// dropped chunk.
+    pub stream_buckets: u64,
     /// Scope events deleted: superseded at or before the cutoff, or of an
     /// Entity whose attribute history has left storage.
     pub scope_events: u64,
@@ -158,7 +170,11 @@ impl TemporalRepository {
             TemporalRetention::Enabled { horizon } => horizon,
         };
         let cutoff = horizon.cutoff(now).map_err(TemporalStoreError::RetentionHorizon)?;
-        let attribute_history_chunks = self.drop_chunks("attribute_history", cutoff).await?;
+        let attribute_history_chunks = self.drop_chunks(ATTRIBUTE_HISTORY, cutoff).await?;
+        let stream_buckets = match departed_stream_buckets(attribute_history_chunks) {
+            Some(deletion) => self.delete(&deletion).await?,
+            None => 0,
+        };
         let streams = self.remove_streams(collect_empty_streams()).await?;
         // A sweep that dropped no chunk removed no instance, so every
         // combination a stream holds is still carried by one.
@@ -172,6 +188,7 @@ impl TemporalRepository {
         Ok(TemporalRetentionOutcome::Swept(TemporalRetentionSweep {
             cutoff,
             attribute_history_chunks,
+            stream_buckets,
             scope_events,
             streams,
             narrowed_shape_masks,
@@ -247,6 +264,25 @@ impl TemporalRepository {
 // chunk interval. That is the intended behaviour: retention ages attribute
 // storage out at chunk granularity and never rewrites a chunk to trim rows out
 // of it.
+
+/// Delete the stream buckets whose every growing row left with one of the
+/// `dropped_chunks` chunks the sweep dropped: those whose `recorded_through`
+/// lies at or before the start of the oldest chunk the history keeps, and
+/// every one when it keeps none. `None` when the sweep dropped no chunk, which
+/// removed no row a bucket summarises.
+///
+/// A bucket's `recorded_through` ends the step of the write clock holding its
+/// latest growing row, so each of its rows was recorded before that start,
+/// where no kept chunk reaches. A bucket some of whose rows remain stays: a
+/// box too large still holds every geometry of its bucket.
+fn departed_stream_buckets(dropped_chunks: usize) -> Option<DeleteStatement> {
+    (dropped_chunks > 0).then(|| {
+        Query::delete()
+            .from_table(TemporalStreamBuckets::Table)
+            .and_where(Expr::col(TemporalStreamBuckets::RecordedThrough).lte(or_end_of_time(oldest_chunk_start(ATTRIBUTE_HISTORY))))
+            .to_owned()
+    })
+}
 
 /// Garbage-collect stream catalogue rows no history row names.
 ///
@@ -345,15 +381,34 @@ mod tests {
         TemporalRetentionHorizon,
         TemporalRetentionHorizonInvalid,
         collect_empty_streams,
+        departed_stream_buckets,
         empty_evolutions,
         streamless_scope_events,
         superseded_scope_events,
     };
     use andromeda_ngsi_ld_lexicon::time::{date_time::NgsiLdDateTime, rendering::instant_text};
-    use andromeda_postgresql_seaquery::timescale::drop_chunks;
+    use andromeda_postgresql_seaquery::{assert_statement_snapshot, timescale::drop_chunks};
     use chrono::{DateTime, TimeDelta, Utc};
     use pretty_assertions::assert_eq;
     use sea_query::{Expr, PostgresQueryBuilder, Query};
+
+    /// Every row that grew a bucket was recorded before the bucket's
+    /// `recorded_through`, so a bucket at or before the start of the oldest
+    /// kept chunk summarises only rows of dropped chunks, and with no chunk
+    /// kept every bucket does.
+    #[test]
+    fn retention_deletes_the_buckets_recorded_before_the_oldest_remaining_chunk() {
+        let statement = departed_stream_buckets(1).expect("a sweep that dropped a chunk deletes buckets");
+        assert_statement_snapshot!(
+            "retention-sweep-retention-deletes-the-buckets-recorded-before-the-oldest-remaining-chunk",
+            statement
+        );
+    }
+
+    #[test]
+    fn retention_that_dropped_no_chunk_deletes_no_bucket() {
+        assert!(departed_stream_buckets(0).is_none());
+    }
 
     /// The fixed instant the cutoff cases are measured from.
     fn now() -> Result<DateTime<Utc>, String> {

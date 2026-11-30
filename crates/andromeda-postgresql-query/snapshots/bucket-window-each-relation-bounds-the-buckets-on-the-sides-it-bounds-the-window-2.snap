@@ -1,0 +1,9 @@
+---
+source: crates/andromeda-postgresql-query/src/bucket_window.rs
+---
+SELECT
+  $1
+WHERE
+  "b"."bucket_start" > $2 - (interval '15 minutes')
+1: Int 1
+2: ChronoDateTimeUtc '2026-11-30 10:00:00.000000 +00:00'

@@ -8,7 +8,10 @@
 //! that interval. Each is a correlated existential over the history of the
 //! temporal entity `e` names. Stage 1 conjoins them into its selection, and a
 //! split query reads each leaf of them on its own (`crate::split_filter_leaves`),
-//! so both render the same leaves from here.
+//! so both render the same leaves from here. Stage 1 alone reads the
+//! geoquery's recorded instances through the stream buckets of `observedAt`,
+//! which pays where it probes many Evolutions; a split query probes the few
+//! it names.
 //!
 //! Every walk stage 1 reads carries the Evolution's surrogate key beside its
 //! identifier, so stage 1 reads each probe's history for the Evolution by
@@ -40,6 +43,11 @@ use sea_query::{Condition, Expr as SeaExpr, SimpleExpr};
 /// part elsewhere, so the filters decide it here; a contributed one passes, and
 /// the parts are judged together once they are gathered.
 ///
+/// The geoquery reads the recorded instances through the stream buckets of
+/// `observedAt` where they summarise the window, so an Evolution none of
+/// whose buckets in the window meets the relation's box is rejected without
+/// reading a history row.
+///
 /// # Errors
 ///
 /// Returns [`RenderError`] exactly as [`temporal_geo_existential`] does.
@@ -55,8 +63,8 @@ pub(crate) fn value_filter_condition(branch: &HistoryBranch, compiled: &Compiled
         ));
         present = true;
     }
-    if let Some(geo) = temporal_geo_existential(branch, compiled, names, &of)? {
-        filters = filters.add(geo);
+    if let Some(geo) = &compiled.entities.geo {
+        filters = filters.add(windowed_instances(branch, compiled, &of).exists_geo_through_buckets(names.attributes.get_str(geo.geoproperty.as_str()), geo)?);
         present = true;
     }
     if let Some(scope_q) = &compiled.entities.scope_q {

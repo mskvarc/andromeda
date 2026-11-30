@@ -23,6 +23,7 @@ mod scope_history_index;
 mod snapshot_branch;
 mod storage_bound;
 mod storage_parameter;
+mod stream_buckets;
 mod surviving_routines;
 mod temporal_catalog;
 mod temporal_intent_needs;

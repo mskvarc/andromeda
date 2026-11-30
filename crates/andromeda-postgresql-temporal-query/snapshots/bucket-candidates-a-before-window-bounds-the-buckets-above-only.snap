@@ -1,0 +1,24 @@
+---
+source: crates/andromeda-postgresql-temporal-query/src/stage1/bucket_candidates.rs
+---
+SELECT
+  "rs"."entity_key"
+FROM
+  (
+    SELECT
+      "rb"."stream_key"
+    FROM
+      "temporal_stream_buckets" AS "rb"
+    WHERE
+      "rb"."attribute_name_key" = $1
+      AND (
+        "rb"."extent" && ST_MakeValid(ST_GeomFromEWKB($2))
+      )
+      AND "rb"."bucket_start" < $3
+    LIMIT
+      10001
+  ) AS "rb"
+  JOIN "temporal_attribute_streams" AS "rs" ON "rs"."stream_key" = "rb"."stream_key"
+1: Int 2
+2: Bytes '\x0103000020E61000000100000005000000F6285C8FC2F511401F85EB51B83E4A400AD7A3703D0A12401F85EB51B83E4A400AD7A3703D0A1240E17A14AE47414A40F6285C8FC2F51140E17A14AE47414A40F6285C8FC2F511401F85EB51B83E4A40'
+3: ChronoDateTimeUtc '2026-11-30 10:00:00.000000 +00:00'

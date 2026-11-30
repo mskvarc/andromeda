@@ -82,6 +82,8 @@ andromeda_architecture_checks::dependency_boundary! {
         "andromeda-ngsi-ld-model",
         "andromeda-ngsi-ld-request",
         "andromeda-postgresql-schema",
+        "andromeda-postgresql-seaquery",
+        "andromeda-postgresql-stored-form",
         "andromeda-postgresql-stored-values",
     ],
     allow_production_dependencies: all,

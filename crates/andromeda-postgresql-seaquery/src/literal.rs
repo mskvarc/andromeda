@@ -82,11 +82,30 @@ pub fn int_literal(value: i64) -> SimpleExpr {
     Expr::cust(value.to_string())
 }
 
+/// A finite number rendered inline rather than bound, as the shortest decimal
+/// that reads back as the same double.
+///
+/// For a broker-minted constant of a fixed rule, never caller-supplied data,
+/// so the rule's text is the same in every statement and migration that
+/// spells it. PostgreSQL reads the decimal as a `numeric` constant, which it
+/// casts to `double precision` beside a double.
+#[must_use]
+pub fn decimal_literal(value: f64) -> SimpleExpr {
+    Expr::cust(value.to_string())
+}
+
 #[cfg(test)]
 mod tests {
-    use crate::literal::{quoted_text, text_literal};
+    use crate::literal::{decimal_literal, quoted_text, text_literal};
     use pretty_assertions::assert_eq;
     use sea_query::{PostgresQueryBuilder, Query};
+
+    #[test]
+    fn a_decimal_literal_is_the_shortest_decimal_of_its_double_rendered_inline() {
+        let (sql, values) = Query::select().expr(decimal_literal(0.01)).to_owned().build(PostgresQueryBuilder);
+        assert_eq!(sql, "SELECT 0.01");
+        assert_eq!(values.0.len(), 0, "a literal is rendered inline, not bound: {sql}");
+    }
 
     #[test]
     fn a_value_without_a_backslash_is_a_plain_literal_with_its_apostrophe_doubled() {
