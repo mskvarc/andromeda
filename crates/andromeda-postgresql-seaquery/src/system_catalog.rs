@@ -106,7 +106,16 @@ pub enum PgDatabase {
     Datistemplate,
     /// Whether sessions may connect to it.
     Datallowconn,
+    /// The most sessions it admits at once, `-1` for no limit, or
+    /// [`INVALID_DATABASE_CONNECTION_LIMIT`] while it is invalid.
+    Datconnlimit,
 }
+
+/// The `pg_database.datconnlimit` of a database a `DROP DATABASE` began
+/// removing and never finished, as an interrupted drop or a server restart
+/// during one leaves it. PostgreSQL refuses every connection to such a
+/// database and lets only another `DROP DATABASE` act on it.
+pub const INVALID_DATABASE_CONNECTION_LIMIT: i32 = -2;
 
 /// `pg_stat_activity`: one row per server process.
 #[derive(Iden, Clone, Copy)]

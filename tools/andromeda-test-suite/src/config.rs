@@ -126,6 +126,10 @@ pub enum BrokerRole {
     /// The andromeda stack broker with the waker broker's places and wake timings, only the test of a broker stopped
     /// while it holds a tenant loaded for its due work uses, since it stops the broker and starts it again.
     Restarted,
+    /// The andromeda stack broker retiring a provisional tenant untouched for 31 seconds and unloading a tenant idle
+    /// for two, swept every second, only the test of a provisional tenant whose database an unfinished drop left
+    /// invalid uses, since a tenant unloaded that soon would be loaded again between the requests of any other test.
+    Retiring,
     /// The pgbouncer stack broker keeping at most 32 tenants resident and delivering notifications durably, whose
     /// evicted tenants the dormant tests watch.
     Dormant,

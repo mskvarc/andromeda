@@ -3,7 +3,7 @@
 //! prepares on the server.
 
 use crate::fixtures::{
-    statements::{insert, smallint},
+    statements::{insert, name, smallint},
     test_error::UpgradeTestError,
 };
 use andromeda_configuration::schema::{database::SynchronousCommit, db_name_prefix::DbNamePrefix, tenancy::TenantDatabasesConfig};
@@ -16,8 +16,9 @@ use andromeda_postgresql_context_store::{
     tenant_template::{template_name::template_database_name, template_retirement::retire_template},
 };
 use andromeda_postgresql_pool::pool_options::configure_pool_options;
+use andromeda_postgresql_seaquery::statement::Statement;
 use andromeda_upgrade_tests::{upgrade_database::UpgradeDatabase, upgrade_server::UpgradeServer};
-use sea_query::Expr;
+use sea_query::{Expr, ExprTrait, Query};
 use sqlx::PgPool;
 use std::time::Duration;
 use uuid::Uuid;
@@ -62,6 +63,20 @@ pub(crate) async fn insert_v1_0_0_tenant(pool: &PgPool, tenant_name: &str, datab
         ],
     )
     .await
+}
+
+/// Records the tenant `tenant_name` as active, as the registry records a
+/// provisional tenant once its database holds information.
+pub(crate) async fn record_established(pool: &PgPool, tenant_name: &str) -> Result<(), UpgradeTestError> {
+    Query::update()
+        .table(name("tenants"))
+        .value(name("status"), smallint(ACTIVE))
+        .and_where(Expr::col(name("name")).eq(tenant_name))
+        .to_owned()
+        .to_query()
+        .execute(pool)
+        .await?;
+    Ok(())
 }
 
 /// The registry on `database`, opened as the broker opens it when it starts,

@@ -10,7 +10,7 @@
 //! tenant exists exactly when one of those tables holds a row on the live
 //! branch. An Entity and a Temporal Evolution share one identity row.
 
-use crate::error::ContextStoreError;
+use crate::{error::ContextStoreError, tenant_database::DatabasePresence};
 use andromeda_context_space::context_target::ContextTarget;
 use andromeda_ngsi_ld_lexicon::tenant_database_name::TenantDatabaseName;
 use andromeda_postgresql_branch::table_of;
@@ -24,18 +24,25 @@ use sqlx::{Connection, PgConnection};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Occupancy {
     /// No information: the database holds none of the rows a creating
-    /// operation writes, is not migrated yet, or does not exist.
+    /// operation writes, is not migrated yet, does not exist, or is invalid.
     Empty,
     /// At least one row a creating operation writes.
     HoldsInformation,
 }
 
-/// Read what the tenant database `database` holds, over a connection of its
-/// own on the direct URL that is closed before returning.
+/// Read what the tenant database `database`, whose catalogue row reads as
+/// `presence`, holds, over a connection of its own on the direct URL that is
+/// closed before returning.
 ///
 /// A database that does not exist, or whose schema is not migrated yet, holds
-/// nothing: both are what an interrupted provisioning leaves.
-pub(super) async fn occupancy(direct_url: &DatabaseUrl, database: &TenantDatabaseName) -> Result<Occupancy, ContextStoreError> {
+/// nothing: both are what an interrupted provisioning leaves. An invalid
+/// database holds nothing any request can read and refuses every connection,
+/// so it is read as empty without one; an interrupted retirement leaves it.
+pub(super) async fn occupancy(direct_url: &DatabaseUrl, database: &TenantDatabaseName, presence: DatabasePresence) -> Result<Occupancy, ContextStoreError> {
+    match presence {
+        DatabasePresence::Missing | DatabasePresence::Invalid => return Ok(Occupancy::Empty),
+        DatabasePresence::Valid => {}
+    }
     let url = direct_url.with_database_name(database);
     let mut conn = match PgConnection::connect(url.as_str()).await {
         Ok(conn) => conn,

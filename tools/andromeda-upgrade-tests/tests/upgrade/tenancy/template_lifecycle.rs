@@ -2,11 +2,12 @@
 //! database and on one v1.0.0 left alike: built as `template_<prefix>` and left
 //! locked with no session on it, kept in place across starts, brought forward
 //! in place when it is behind the migrations or was left unlocked, built again
-//! when this build refuses its schema, the tenants v1.0.0 established left as
-//! they are, and a template gone missing leaving new tenants created empty.
+//! when this build refuses its schema or an unfinished `DROP DATABASE` left it
+//! invalid, the tenants v1.0.0 established left as they are, and a template
+//! gone missing leaving new tenants created empty.
 
 use crate::fixtures::{
-    database_catalog::{database_oid, first_migration_applied_at, sessions_on, template_flags},
+    database_catalog::{connection_limit, database_oid, first_migration_applied_at, mark_invalid, sessions_on, template_flags},
     ledgers::{last_tenant_migration, public_applied_through},
     registry::{ACTIVE, drop_registry_template, fresh_prefix, insert_v1_0_0_tenant, open_registry, open_tenant_pool},
     statements::name,
@@ -23,6 +24,7 @@ use andromeda_postgresql_seaquery::{
     command::Command,
     database_definition::DatabaseDefinition,
     statement::Statement,
+    system_catalog::INVALID_DATABASE_CONNECTION_LIMIT,
     timescale_scheduler::stop_background_workers,
 };
 use andromeda_tenancy::database::TenantDatabase;
@@ -243,6 +245,34 @@ async fn a_template_stamped_with_another_migration_set_at_this_version_is_built_
     open_registry(&platform, &prefix).await?.main_pool().close().await;
 
     assert_ne!(database_oid(platform.pool(), &template).await?, foreign_oid);
+    assert_eq!(template_flags(platform.pool(), &template).await?, Some((true, false)));
+    assert_new_tenant_is_current(&server, &platform, &prefix).await?;
+
+    drop_registry_template(&server, &prefix).await?;
+    platform.drop_database().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_template_an_unfinished_drop_left_invalid_is_built_again() -> Result<(), UpgradeTestError> {
+    let server = UpgradeServer::from_environment()?;
+    let platform = UpgradeDatabase::create(&server).await?;
+    let prefix = fresh_prefix()?;
+    open_registry(&platform, &prefix).await?.main_pool().close().await;
+    let template = template_database_name(&prefix);
+    // Dropping the template unlocks it first, so a drop cut short leaves it
+    // unlocked as well as invalid.
+    DatabaseDefinition::unlock_template(Alias::new(template.as_str()))
+        .to_query()
+        .execute(platform.pool())
+        .await?;
+    mark_invalid(platform.pool(), &template).await?;
+    let invalid_oid = database_oid(platform.pool(), &template).await?;
+
+    open_registry(&platform, &prefix).await?.main_pool().close().await;
+
+    assert_ne!(database_oid(platform.pool(), &template).await?, invalid_oid);
+    assert_ne!(connection_limit(platform.pool(), &template).await?, Some(INVALID_DATABASE_CONNECTION_LIMIT));
     assert_eq!(template_flags(platform.pool(), &template).await?, Some((true, false)));
     assert_new_tenant_is_current(&server, &platform, &prefix).await?;
 

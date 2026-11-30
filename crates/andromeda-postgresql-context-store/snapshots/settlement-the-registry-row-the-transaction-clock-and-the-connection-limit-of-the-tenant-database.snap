@@ -1,0 +1,22 @@
+---
+source: crates/andromeda-postgresql-context-store/src/tenant_registry/statements.rs
+---
+SELECT
+  "status",
+  "database_name",
+  "modified_at",
+  NOW() AS "observed_at",
+  (
+    SELECT
+      "datconnlimit"
+    FROM
+      "pg_database"
+    WHERE
+      "pg_database"."datname" = "tenants"."database_name"
+  ) AS "database_connection_limit"
+FROM
+  "tenants"
+WHERE
+  "name" = $1
+  AND "is_unnamed_default" = FALSE
+1: String 'acme'
