@@ -21,7 +21,9 @@ dashmap = { version = "6.2.1", features = ["inline"] }
 iri-rs = { version = "4.1.1", features = ["serde", "static"] }
 parking_lot = "0.13.0"
 rstar = "0.14.0"
+smallvec = { version = "1.16.6", features = ["union"] }
 
 [dev-dependencies]
 andromeda-architecture-checks.workspace = true
 pretty_assertions = "1.4.1"
+proptest = "1.12.0"

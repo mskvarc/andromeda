@@ -11,8 +11,8 @@
 //! union of two index-driven arms:
 //!
 //! - the hoisted default instance, through `idx_entity_search_location`, or,
-//!   when an in-memory spatial index already answered for the default
-//!   instance, through the candidates it named, looked up by identifier;
+//!   when an in-memory spatial index already named every candidate default
+//!   instance, through those candidates, looked up by identifier;
 //! - every instance carrying a `datasetId`, through
 //!   `idx_ca_dataset_value_geometry`, which holds no other instance: a box
 //!   that holds thousands of default instances reads none of them twice.
@@ -20,10 +20,15 @@
 //! Each arm tests the box its index keys, the instance's great-circle reach
 //! first, then the selection's types on the instances that pass it
 //! ([`GeoArm`]). The candidates' box test reads no index, so the planner never
-//! scans the spatial index beside them. An index names a few dozen candidates
-//! at most
-//! ([`LocationCandidates::MAX`](andromeda_ngsi_ld_query::geo::default_location_narrowing::LocationCandidates::MAX)),
-//! since past them the scan reads less.
+//! scans the spatial index beside them. The arm takes an index's candidates
+//! only when they are every one, read from an end of the identifier order,
+//! and number a few dozen at most
+//! ([`OrderedCandidates::looked_up`](andromeda_ngsi_ld_query::geo::default_location_narrowing::OrderedCandidates::looked_up)),
+//! since past them the scan reads less. A prefix of the candidates, or the
+//! candidates of a page continued past a cursor, which a page reading them in
+//! order merges with the `datasetId` matches within the same identifiers
+//! ([`dataset_matches`]), narrow no arm, since the arm answers for every
+//! identifier and a total is among its readers.
 //!
 //! Each arm excludes an instance past its own clause 4.22 `expiresAt`: the
 //! hoisted arm through `entity_search.location_expires_at`, the default
@@ -56,6 +61,8 @@ use crate::{
     error::RenderError,
     geo_arm::{ArmRead, ArmRelation, GeoArm, Judgement},
     geo_predicate::restriction,
+    geo_reference::{GeoReference, ReferenceReading},
+    identifier_reach::IdentifierReach,
     selected_types::SelectedTypes,
     standing_instant::instant_of,
     stored_geometry::BoxIndexing,
@@ -84,6 +91,13 @@ const INSTANCE_ALIAS: &str = "geo_location_instance";
 /// Alias the union of the arms is read under.
 const MATCHED_ALIAS: &str = "geo_matched";
 
+/// Alias the `datasetId` matches of a page reading an index's candidates are
+/// read under.
+const DATASET_MATCHED_ALIAS: &str = "geo_dataset_matched";
+
+/// Alias the `entities` row of each `datasetId` match is read under.
+const DATASET_ENTITY_ALIAS: &str = "geo_dataset_entity";
+
 /// The entities one of whose `location` instances meets `geo`, each arm's
 /// box hits tested for `types` before the relation runs on them.
 ///
@@ -103,6 +117,7 @@ pub fn any_location_instance(
 ) -> Result<Condition, RenderError> {
     let read = ArmRead {
         geo,
+        reference: GeoReference::inline(geo.geometry()),
         types,
         judgement: Judgement::Relation,
     };
@@ -136,10 +151,53 @@ pub fn location_candidates(
 ) -> Result<Option<SelectStatement>, RenderError> {
     let read = ArmRead {
         geo,
+        reference: GeoReference::inline(geo.geometry()),
         types,
         judgement: Judgement::BoxHits,
     };
     location_arms(read, rows, default_location, location_key)
+}
+
+/// The identifier of every Entity of `types` one of whose `location`
+/// instances carrying a `datasetId` meets `geo`, within `reach`, once per
+/// such instance and in no order, the reference read as `reading` says.
+///
+/// The instances are the `datasetId` arm's, read through its spatial index
+/// and judged by the relation, and each one's Entity is looked up by its key
+/// for the identifier `reach` bounds. An index of the default instances names
+/// none of these matches, so a page reading its candidates merges them in.
+///
+/// # Errors
+///
+/// Returns [`RenderError`] exactly as [`restriction`] does.
+pub(crate) fn dataset_matches(
+    geo: &CompiledGeoQuery,
+    rows: &EntityRowRefs,
+    location_key: AttributeNameKey,
+    types: Option<&SelectedTypes<'_>>,
+    reach: &IdentifierReach<'_>,
+    reading: ReferenceReading,
+) -> Result<SelectStatement, RenderError> {
+    let read = ArmRead {
+        geo,
+        reference: GeoReference::new(geo.geometry(), reading),
+        types,
+        judgement: Judgement::Relation,
+    };
+    let matched = Alias::new(DATASET_MATCHED_ALIAS);
+    let entity = Alias::new(DATASET_ENTITY_ALIAS);
+    let id = SeaExpr::col((entity.clone(), Entities::Id)); // clone: the alias names the joined row and qualifies its columns
+    let mut ids = Query::select();
+    ids.expr(id.clone()) // clone: the identifier is projected and bounded alike
+        .from_subquery(dataset_instance_arm(rows, location_key).read(rows, read)?, matched.clone())
+        .join_as(
+            JoinType::Join,
+            rows.table(Entities::Table),
+            entity.clone(),
+            SeaExpr::col((entity, Entities::EntityKey)).equals((matched, CurrentAttributes::EntityKey)),
+        )
+        .cond_where(reach.condition(&id));
+    Ok(ids.take())
 }
 
 /// The `UNION ALL` of the arms that can hold an instance, each read for
@@ -159,15 +217,21 @@ fn location_arms(
 }
 
 /// Whether one of the `location` instances of the entity `rows` names meets
-/// `geo`: its hoisted default instance, or one of its `datasetId` instances
-/// when the dictionary has recorded `location` under `location_key`.
+/// `geo` against `reference`: its hoisted default instance, or one of its
+/// `datasetId` instances when the dictionary has recorded `location` under
+/// `location_key`.
 ///
 /// # Errors
 ///
 /// Returns [`RenderError`] exactly as [`restriction`] does.
-pub fn location_probe(geo: &CompiledGeoQuery, rows: &EntityRowRefs, location_key: Option<AttributeNameKey>) -> Result<Condition, RenderError> {
-    let hoisted = default_instance_probe(geo, rows)?;
-    let named = location_key.map(|key| dataset_instance_probe(geo, rows, key)).transpose()?;
+pub fn location_probe(
+    geo: &CompiledGeoQuery,
+    reference: &GeoReference<'_>,
+    rows: &EntityRowRefs,
+    location_key: Option<AttributeNameKey>,
+) -> Result<Condition, RenderError> {
+    let hoisted = default_instance_probe(geo, reference, rows)?;
+    let named = location_key.map(|key| dataset_instance_probe(geo, reference, rows, key)).transpose()?;
     Ok(Condition::any().add(SeaExpr::exists(hoisted)).add_option(named.map(SeaExpr::exists)))
 }
 
@@ -184,12 +248,21 @@ fn matched_in_key_order(matching: SelectStatement) -> SelectStatement {
 
 /// The arm of the hoisted default instances, or `None` when an index already
 /// established that none meets the geo-query.
+///
+/// The arm looks an index's candidates up when they are every one there is
+/// and few
+/// ([`OrderedCandidates::looked_up`](andromeda_ngsi_ld_query::geo::default_location_narrowing::OrderedCandidates::looked_up)),
+/// and reads its spatial index otherwise.
 fn default_instance_arm(rows: &EntityRowRefs, default_location: &DefaultLocationNarrowing) -> Option<GeoArm> {
     let search = Alias::new(DEFAULT_ALIAS);
     let mut scan = Query::select();
-    let indexing = match default_location {
-        DefaultLocationNarrowing::Candidates(candidates) if candidates.is_empty() => return None,
-        DefaultLocationNarrowing::Candidates(candidates) => {
+    let looked_up = match default_location {
+        DefaultLocationNarrowing::Candidates(candidates) => candidates.looked_up(),
+        DefaultLocationNarrowing::Unnarrowed => None,
+    };
+    let indexing = match looked_up {
+        Some([]) => return None,
+        Some(candidates) => {
             let candidate = Alias::new(CANDIDATE_ALIAS);
             scan.from_as(rows.table(Entities::Table), candidate.clone())
                 .join_as(
@@ -203,7 +276,7 @@ fn default_instance_arm(rows: &EntityRowRefs, default_location: &DefaultLocation
             // planner scan the spatial index as well and join the two reads.
             BoxIndexing::Unindexed
         }
-        DefaultLocationNarrowing::Unnarrowed => {
+        None => {
             scan.from_as(rows.table(EntitySearch::Table), search);
             BoxIndexing::Indexed
         }
@@ -218,8 +291,8 @@ fn default_instance_arm(rows: &EntityRowRefs, default_location: &DefaultLocation
 }
 
 /// `SELECT 1` when the hoisted default instance of the entity `rows` names
-/// meets `geo`, read by its key.
-fn default_instance_probe(geo: &CompiledGeoQuery, rows: &EntityRowRefs) -> Result<SelectStatement, RenderError> {
+/// meets `geo` against `reference`, read by its key.
+fn default_instance_probe(geo: &CompiledGeoQuery, reference: &GeoReference<'_>, rows: &EntityRowRefs) -> Result<SelectStatement, RenderError> {
     let search = Alias::new(DEFAULT_ALIAS);
     let mut probe = Query::select();
     probe
@@ -228,7 +301,7 @@ fn default_instance_probe(geo: &CompiledGeoQuery, rows: &EntityRowRefs) -> Resul
         .and_where(SeaExpr::col((search, EntitySearch::EntityKey)).eq(rows.entity_key_column()));
     restrict_to_standing_default_instances(&mut probe, rows.standing());
     let stored = ArmRelation::SearchRow.stored(DEFAULT_ALIAS);
-    probe.cond_where(restriction(&geo.georel, geo.geometry(), &stored, BoxIndexing::Unindexed)?);
+    probe.cond_where(restriction(&geo.georel, reference, &stored, BoxIndexing::Unindexed)?);
     Ok(probe.take())
 }
 
@@ -259,8 +332,13 @@ fn dataset_instance_arm(rows: &EntityRowRefs, location_key: AttributeNameKey) ->
 }
 
 /// `SELECT 1` when one of the `location` instances carrying a `datasetId` of
-/// the entity `rows` names meets `geo`, read by its key.
-fn dataset_instance_probe(geo: &CompiledGeoQuery, rows: &EntityRowRefs, location_key: AttributeNameKey) -> Result<SelectStatement, RenderError> {
+/// the entity `rows` names meets `geo` against `reference`, read by its key.
+fn dataset_instance_probe(
+    geo: &CompiledGeoQuery,
+    reference: &GeoReference<'_>,
+    rows: &EntityRowRefs,
+    location_key: AttributeNameKey,
+) -> Result<SelectStatement, RenderError> {
     let instance = Alias::new(INSTANCE_ALIAS);
     let mut probe = Query::select();
     probe
@@ -270,7 +348,7 @@ fn dataset_instance_probe(geo: &CompiledGeoQuery, rows: &EntityRowRefs, location
     restrict_to_standing_dataset_instances(&mut probe, location_key, rows.standing());
     probe.cond_where(restriction(
         &geo.georel,
-        geo.geometry(),
+        reference,
         &instance_stored_geometry(INSTANCE_ALIAS),
         BoxIndexing::Unindexed,
     )?);
@@ -294,24 +372,28 @@ fn restrict_to_standing_dataset_instances(scan: &mut SelectStatement, location_k
 mod tests {
     use crate::{
         entity_row_refs::EntityRowRefs,
-        location_instances::{any_location_instance, location_candidates},
+        geo_reference::ReferenceReading,
+        identifier_reach::IdentifierReach,
+        location_instances::{any_location_instance, dataset_matches, location_candidates},
         selected_types::SelectedTypes,
     };
     use andromeda_ngsi_ld_geometry::{geo_rel::GeoRel, geometry::Geometry, positive_distance::PositiveDistance};
     use andromeda_ngsi_ld_lexicon::{entity_type_name::EntityTypeName, identifier::Identifier};
     use andromeda_ngsi_ld_query::{
+        cursor::PageCursor,
         entity_constraint::EntityConstraint,
         entity_selection::EntitySelection,
         geo::{
             compiled_geo_query::CompiledGeoQuery,
-            default_location_narrowing::{DefaultLocationNarrowing, LocationCandidates},
+            default_location_narrowing::{CandidateExtent, DefaultLocationNarrowing, OrderedCandidates},
         },
+        page_window::PageStart,
         type_selection::TypeSelection,
     };
     use andromeda_postgresql_schema::current::Entities;
     use andromeda_postgresql_seaquery::assert_statement_snapshot;
     use andromeda_postgresql_stored_values::{attribute_name_key::AttributeNameKey, entity_type_name_key::EntityTypeNameKey, resolved_names::ResolvedNames};
-    use pretty_assertions::assert_eq;
+    use pretty_assertions::{assert_eq, assert_ne};
     use sea_query::{Alias, Condition, Query, SelectStatement};
     use std::str::FromStr;
 
@@ -359,12 +441,71 @@ mod tests {
         EntityRowRefs::unaliased(None)
     }
 
-    /// The narrowing an index hands over when it found `candidates`.
+    /// The narrowing an index hands over when it found every one of
+    /// `candidates`.
     fn narrowed_to(candidates: Vec<Identifier>) -> DefaultLocationNarrowing {
-        DefaultLocationNarrowing::Candidates(LocationCandidates::new(candidates).expect("within the bound"))
+        narrowed_to_extent(candidates, CandidateExtent::Complete)
+    }
+
+    /// The narrowing an index hands over when it named `candidates` for the
+    /// first offset page, every one or a prefix as `extent` says.
+    fn narrowed_to_extent(candidates: Vec<Identifier>, extent: CandidateExtent) -> DefaultLocationNarrowing {
+        DefaultLocationNarrowing::Candidates(OrderedCandidates::new(candidates, &PageStart::Offset(0), extent))
+    }
+
+    /// `count` vehicles in identifier order.
+    fn vehicles_named(count: usize) -> Vec<Identifier> {
+        (0..count)
+            .map(|n| format!("urn:ngsi-ld:V:{n:03}").parse().expect("a well-formed URI"))
+            .collect()
     }
 
     const LOCATION_KEY: i32 = 9;
+
+    /// A prefix of the candidates may miss matches past its last, candidates
+    /// read past a cursor miss every match before it, and more than 64 are
+    /// read faster through the spatial index, so none of them narrows the
+    /// hoisted arm, which reads its spatial index as with no narrowing.
+    #[test]
+    fn a_prefix_candidates_past_a_cursor_or_more_than_sixty_four_leave_the_hoisted_arm_unnarrowed() {
+        let semi_join = |narrowing: &DefaultLocationNarrowing| {
+            render(any_location_instance(&geo(GeoRel::Within), &unaliased(), narrowing, Some(AttributeNameKey::from(LOCATION_KEY)), None).expect("renders"))
+        };
+        let unnarrowed = semi_join(&DefaultLocationNarrowing::Unnarrowed);
+        assert_eq!(semi_join(&narrowed_to_extent(vehicles_named(3), CandidateExtent::Prefix)), unnarrowed);
+        assert_eq!(semi_join(&narrowed_to(vehicles_named(65))), unnarrowed);
+        assert_ne!(semi_join(&narrowed_to(vehicles_named(64))), unnarrowed);
+        let past = PageStart::Cursor(Some(PageCursor::After("urn:ngsi-ld:U:1".parse().expect("a well-formed URI"))));
+        let past_cursor = DefaultLocationNarrowing::Candidates(OrderedCandidates::new(vehicles_named(3), &past, CandidateExtent::Complete));
+        assert_eq!(semi_join(&past_cursor), unnarrowed);
+    }
+
+    /// The `datasetId` matches of a page reading a prefix of the candidates
+    /// past a cursor: the instance arm's box hits of the type judged by the
+    /// relation, each one's Entity looked up for its identifier, which lies
+    /// past the cursor and up to the prefix's last candidate. The reference
+    /// is read once.
+    #[test]
+    fn the_dataset_matches_of_a_prefix_reach_its_last_candidate_past_the_cursor() {
+        let selection = vehicles();
+        let names = vehicle_key();
+        let types = SelectedTypes::of(&selection, &names).expect("a typed selection");
+        let start = PageStart::Cursor(Some(PageCursor::After("urn:ngsi-ld:U:1".parse().expect("a well-formed URI"))));
+        let candidates = OrderedCandidates::new(vehicles_named(2), &start, CandidateExtent::Prefix);
+        let statement = dataset_matches(
+            &geo(near("500")),
+            &unaliased(),
+            AttributeNameKey::from(LOCATION_KEY),
+            Some(&types),
+            &IdentifierReach::new(&start, &candidates),
+            ReferenceReading::Once,
+        )
+        .expect("renders");
+        assert_statement_snapshot!(
+            "location-instances-the-dataset-matches-of-a-prefix-reach-its-last-candidate-past-the-cursor",
+            statement
+        );
+    }
 
     /// Clause 5.7.2.4: any instance meeting the restriction is enough, so the
     /// hoisted default instance and every `datasetId` instance are both arms of

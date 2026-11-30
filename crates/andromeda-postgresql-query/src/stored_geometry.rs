@@ -15,15 +15,14 @@
 //! geometry column never reaches a box test. A workspace architecture check
 //! refuses the box operators anywhere else.
 
-use crate::error::RenderError;
-use andromeda_ngsi_ld_geometry::{geo_rel::GeoRel, geometry::Geometry, great_circle::great_circle_bounds, near_envelope::NearEnvelope};
-use andromeda_postgresql_encoding::ewkb::encode;
+use crate::{error::RenderError, geo_reference::GeoReference};
+use andromeda_ngsi_ld_geometry::{geo_rel::GeoRel, great_circle::great_circle_bounds, near_envelope::NearEnvelope};
 use andromeda_postgresql_seaquery::{
     cast::cast,
     pg_type::PostgresType,
-    postgis::{bounding_boxes_overlap, judged_geometry, reach_or_geometry, st_make_envelope, unindexed_bounding_boxes_overlap, validated_geom_from_ewkb},
+    postgis::{bounding_boxes_overlap, judged_geometry, reach_or_geometry, st_make_envelope, unindexed_bounding_boxes_overlap},
 };
-use sea_query::{Expr as SeaExpr, ExprTrait, SimpleExpr};
+use sea_query::{ExprTrait, SimpleExpr};
 
 /// One stored geometry: what a relation judges, and the box its index keys.
 #[derive(Debug, Clone)]
@@ -117,13 +116,14 @@ pub enum BoxIndexing {
 /// each need the two geometries to share a point, so their boxes overlap: the
 /// test is the overlap with the reference as the relation reads it.
 /// `disjoint` and a `near` with only a `minDistance` match geometries
-/// arbitrarily far from the reference.
+/// arbitrarily far from the reference. The reference is read as `reference`
+/// says.
 ///
 /// # Errors
 ///
 /// Returns [`RenderError::ReferenceGeometryEncoding`] when the reference
 /// geometry has no EWKB spelling the store can bind.
-pub fn box_test(georel: &GeoRel, reference: &Geometry, subject: &GeometryBox, indexing: BoxIndexing) -> Result<Option<SimpleExpr>, RenderError> {
+pub fn box_test(georel: &GeoRel, reference: &GeoReference<'_>, subject: &GeometryBox, indexing: BoxIndexing) -> Result<Option<SimpleExpr>, RenderError> {
     let overlap = match indexing {
         BoxIndexing::Indexed => bounding_boxes_overlap,
         BoxIndexing::Unindexed => unindexed_bounding_boxes_overlap,
@@ -132,7 +132,7 @@ pub fn box_test(georel: &GeoRel, reference: &Geometry, subject: &GeometryBox, in
         GeoRel::Near {
             max_distance: Some(max_distance),
             ..
-        } => Ok(great_circle_bounds(&reference.planar()).and_then(|bounds| {
+        } => Ok(great_circle_bounds(&reference.geometry().planar()).and_then(|bounds| {
             NearEnvelope::around(bounds, *max_distance)
                 .rects()
                 .iter()
@@ -141,9 +141,8 @@ pub fn box_test(georel: &GeoRel, reference: &Geometry, subject: &GeometryBox, in
                 .reduce(ExprTrait::or)
         })),
         GeoRel::Within | GeoRel::Contains | GeoRel::Intersects | GeoRel::Overlaps | GeoRel::Equals => {
-            let encoded = encode(reference.form())?;
             // clone: the test owns its operand
-            Ok(Some(overlap(subject.0.clone(), validated_geom_from_ewkb(SeaExpr::val(encoded.to_vec())))))
+            Ok(Some(overlap(subject.0.clone(), reference.encoded()?.planar())))
         }
         GeoRel::Near { max_distance: None, .. } | GeoRel::Disjoint => Ok(None),
     }
@@ -151,7 +150,10 @@ pub fn box_test(georel: &GeoRel, reference: &Geometry, subject: &GeometryBox, in
 
 #[cfg(test)]
 mod tests {
-    use crate::stored_geometry::{BoxIndexing, GeometryBox, StoredGeometry, box_test};
+    use crate::{
+        geo_reference::GeoReference,
+        stored_geometry::{BoxIndexing, GeometryBox, StoredGeometry, box_test},
+    };
     use andromeda_ngsi_ld_geometry::{geo_rel::GeoRel, geometry::Geometry, positive_distance::PositiveDistance};
     use andromeda_postgresql_seaquery::assert_statement_snapshot;
     use sea_query::{Alias, Expr, Query, SelectStatement, SimpleExpr};
@@ -194,9 +196,14 @@ mod tests {
         assert_statement_snapshot!(
             "stored-geometry-a-written-geometry-judges-its-repair-and-keys-its-reach-first-3",
             render(
-                box_test(&GeoRel::Within, &point(1.0, 2.0), &stored.indexed_box(), BoxIndexing::Indexed)
-                    .expect("renders")
-                    .expect("a box"),
+                box_test(
+                    &GeoRel::Within,
+                    &GeoReference::inline(&point(1.0, 2.0)),
+                    &stored.indexed_box(),
+                    BoxIndexing::Indexed
+                )
+                .expect("renders")
+                .expect("a box"),
             )
         );
     }
@@ -211,9 +218,14 @@ mod tests {
         assert_statement_snapshot!(
             "stored-geometry-a-valid-geometry-judges-itself-and-keys-its-reach-first-2",
             render(
-                box_test(&near(Some("1000"), None), &point(0.0, 63.43), &stored.indexed_box(), BoxIndexing::Indexed)
-                    .expect("renders")
-                    .expect("a box"),
+                box_test(
+                    &near(Some("1000"), None),
+                    &GeoReference::inline(&point(0.0, 63.43)),
+                    &stored.indexed_box(),
+                    BoxIndexing::Indexed
+                )
+                .expect("renders")
+                .expect("a box"),
             )
         );
     }
@@ -227,9 +239,14 @@ mod tests {
             assert_statement_snapshot!(
                 format!("stored-geometry-every-area-relation-admits-the-reference-box-{}", index + 1),
                 render(
-                    box_test(&georel, &point(1.0, 2.0), &instance().indexed_box(), BoxIndexing::Indexed)
-                        .expect("renders")
-                        .expect("an area box"),
+                    box_test(
+                        &georel,
+                        &GeoReference::inline(&point(1.0, 2.0)),
+                        &instance().indexed_box(),
+                        BoxIndexing::Indexed
+                    )
+                    .expect("renders")
+                    .expect("an area box"),
                 )
             );
         }
@@ -239,9 +256,14 @@ mod tests {
     fn disjoint_and_a_minimum_distance_alone_admit_no_box() {
         for georel in [GeoRel::Disjoint, near(None, Some("10"))] {
             assert!(
-                box_test(&georel, &point(1.0, 2.0), &instance().indexed_box(), BoxIndexing::Indexed)
-                    .expect("renders")
-                    .is_none(),
+                box_test(
+                    &georel,
+                    &GeoReference::inline(&point(1.0, 2.0)),
+                    &instance().indexed_box(),
+                    BoxIndexing::Indexed
+                )
+                .expect("renders")
+                .is_none(),
                 "{georel:?}"
             );
         }
@@ -253,9 +275,14 @@ mod tests {
         assert_statement_snapshot!(
             "stored-geometry-a-near-box-is-the-near-envelope-of-the-reference",
             render(
-                box_test(&near(Some("2000"), None), &reference, &instance().indexed_box(), BoxIndexing::Indexed)
-                    .expect("renders")
-                    .expect("a box"),
+                box_test(
+                    &near(Some("2000"), None),
+                    &GeoReference::inline(&reference),
+                    &instance().indexed_box(),
+                    BoxIndexing::Indexed
+                )
+                .expect("renders")
+                .expect("a box"),
             )
         );
     }
@@ -267,7 +294,7 @@ mod tests {
             render(
                 box_test(
                     &near(Some("300"), None),
-                    &point(179.999, -17.0),
+                    &GeoReference::inline(&point(179.999, -17.0)),
                     &instance().indexed_box(),
                     BoxIndexing::Indexed,
                 )
@@ -285,9 +312,14 @@ mod tests {
         assert_statement_snapshot!(
             "stored-geometry-a-near-box-covers-the-spheroidal-reach-of-the-reference",
             render(
-                box_test(&near(Some("5000"), None), &point(0.0, 0.0), &instance().indexed_box(), BoxIndexing::Indexed)
-                    .expect("renders")
-                    .expect("a box"),
+                box_test(
+                    &near(Some("5000"), None),
+                    &GeoReference::inline(&point(0.0, 0.0)),
+                    &instance().indexed_box(),
+                    BoxIndexing::Indexed
+                )
+                .expect("renders")
+                .expect("a box"),
             )
         );
     }
@@ -297,9 +329,14 @@ mod tests {
         assert_statement_snapshot!(
             "stored-geometry-an-unindexed-box-compares-box2d-values",
             render(
-                box_test(&near(Some("2000"), None), &point(4.5, 52.5), &instance().indexed_box(), BoxIndexing::Unindexed)
-                    .expect("renders")
-                    .expect("a box"),
+                box_test(
+                    &near(Some("2000"), None),
+                    &GeoReference::inline(&point(4.5, 52.5)),
+                    &instance().indexed_box(),
+                    BoxIndexing::Unindexed
+                )
+                .expect("renders")
+                .expect("a box"),
             )
         );
     }
@@ -311,7 +348,7 @@ mod tests {
             render(
                 box_test(
                     &GeoRel::Intersects,
-                    &point(1.0, 2.0),
+                    &GeoReference::inline(&point(1.0, 2.0)),
                     &GeometryBox::stream_extent(column("value_extent")),
                     BoxIndexing::Indexed,
                 )

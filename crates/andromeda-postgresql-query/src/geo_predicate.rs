@@ -41,26 +41,24 @@ use crate::{
     entity_row_refs::EntityRowRefs,
     error::RenderError,
     geo_arm::{ArmRead, ArmRelation, GeoArm, Judgement},
-    location_instances::{any_location_instance, location_candidates, location_probe},
+    geo_reference::{GeoReference, ReferenceReading},
+    identifier_reach::IdentifierReach,
+    location_instances::{any_location_instance, dataset_matches, location_candidates, location_probe},
     near_measure::near_expression,
     selected_types::SelectedTypes,
     stored_geometry::{BoxIndexing, StoredGeometry, box_test},
 };
 use andromeda_ngsi_ld_geometry::{
     geo_rel::GeoRel,
-    geometry::Geometry,
     positive_distance::PositiveDistance,
     relation_reading::{AreaCondition, Operand, RelationReading, SpatialTest, TopologicalTest},
 };
 use andromeda_ngsi_ld_lexicon::attribute_name::AttributeName;
 use andromeda_ngsi_ld_query::geo::{compiled_geo_query::CompiledGeoQuery, default_location_narrowing::DefaultLocationNarrowing};
 use andromeda_ngsi_ld_vocabulary::expanded::properties::LOCATION;
-use andromeda_postgresql_encoding::ewkb::encode;
 use andromeda_postgresql_seaquery::{
-    cast::cast,
     literal::false_literal,
-    pg_type::PostgresType,
-    postgis::{exact_contains, exact_equals, exact_intersects, exact_overlaps, exact_within, st_disjoint, validated_geom_from_ewkb},
+    postgis::{exact_contains, exact_equals, exact_intersects, exact_overlaps, exact_within, st_disjoint},
 };
 use andromeda_postgresql_stored_values::{attribute_name_key::AttributeNameKey, resolved_names::ResolvedNames};
 use sea_query::{Condition, Expr as SeaExpr, ExprTrait, SelectStatement, SimpleExpr};
@@ -98,7 +96,9 @@ pub fn condition(
 ) -> Result<Condition, RenderError> {
     match GeoTarget::of(geo, attribute_names) {
         GeoTarget::Location(location_key) => any_location_instance(geo, rows, default_location, location_key, types),
-        GeoTarget::Instances(attribute_name_key) => any_instance_meets(geo, rows, attribute_name_key, BoxIndexing::Indexed),
+        GeoTarget::Instances(attribute_name_key) => {
+            any_instance_meets(geo, &GeoReference::inline(geo.geometry()), rows, attribute_name_key, BoxIndexing::Indexed)
+        }
         // The predicate is constant: no Entity conveys the GeoProperty.
         GeoTarget::Unrecorded => Ok(Condition::all().add(false_literal())),
     }
@@ -139,6 +139,7 @@ pub fn candidates(
             };
             let read = ArmRead {
                 geo,
+                reference: GeoReference::inline(geo.geometry()),
                 types,
                 judgement: Judgement::BoxHits,
             };
@@ -150,7 +151,8 @@ pub fn candidates(
 
 /// Whether the entity `rows` names holds an instance of `geo`'s
 /// `GeoProperty` that meets the restriction, each instance looked up by the
-/// entity's key and its box tested with [`BoxIndexing::Unindexed`].
+/// entity's key and its box tested with [`BoxIndexing::Unindexed`], the
+/// reference read as `reading` says.
 ///
 /// The answer for an entity is the one [`condition`] gives it, and the
 /// predicate is constant `FALSE` for a `GeoProperty` the dictionary never
@@ -159,23 +161,58 @@ pub fn candidates(
 /// # Errors
 ///
 /// The failures of [`condition`].
-pub fn probe(geo: &CompiledGeoQuery, rows: &EntityRowRefs, attribute_names: &ResolvedNames<AttributeName>) -> Result<Condition, RenderError> {
+pub fn probe(
+    geo: &CompiledGeoQuery,
+    rows: &EntityRowRefs,
+    attribute_names: &ResolvedNames<AttributeName>,
+    reading: ReferenceReading,
+) -> Result<Condition, RenderError> {
+    let reference = GeoReference::new(geo.geometry(), reading);
     match GeoTarget::of(geo, attribute_names) {
-        GeoTarget::Location(location_key) => location_probe(geo, rows, location_key),
-        GeoTarget::Instances(attribute_name_key) => any_instance_meets(geo, rows, attribute_name_key, BoxIndexing::Unindexed),
+        GeoTarget::Location(location_key) => location_probe(geo, &reference, rows, location_key),
+        GeoTarget::Instances(attribute_name_key) => any_instance_meets(geo, &reference, rows, attribute_name_key, BoxIndexing::Unindexed),
         GeoTarget::Unrecorded => Ok(Condition::all().add(false_literal())),
     }
 }
 
+/// The identifier of every Entity of `types` one of whose `location`
+/// instances carrying a `datasetId` meets `geo`, within `reach`, read through
+/// the instances' spatial index, once per such instance and in no order, the
+/// reference read as `reading` says: `None` when no such instance can be read,
+/// because the geo-query targets another `GeoProperty` or the dictionary has
+/// never recorded `location`.
+///
+/// These are the matches an in-memory index of the default instances cannot
+/// name, which a page reading its candidates merges in.
+///
+/// # Errors
+///
+/// The failures of [`condition`].
+pub fn dataset_location_matches(
+    geo: &CompiledGeoQuery,
+    rows: &EntityRowRefs,
+    attribute_names: &ResolvedNames<AttributeName>,
+    types: Option<&SelectedTypes<'_>>,
+    reach: &IdentifierReach<'_>,
+    reading: ReferenceReading,
+) -> Result<Option<SelectStatement>, RenderError> {
+    match GeoTarget::of(geo, attribute_names) {
+        GeoTarget::Location(Some(location_key)) => dataset_matches(geo, rows, location_key, types, reach, reading).map(Some),
+        GeoTarget::Location(None) | GeoTarget::Instances(_) | GeoTarget::Unrecorded => Ok(None),
+    }
+}
+
 /// Whether one of the instances of the entity `rows` names, stored under
-/// `attribute_name_key`, meets `geo`, its box tested with `indexing`.
+/// `attribute_name_key`, meets `geo` against `reference`, its box tested
+/// with `indexing`.
 fn any_instance_meets(
     geo: &CompiledGeoQuery,
+    reference: &GeoReference<'_>,
     rows: &EntityRowRefs,
     attribute_name_key: AttributeNameKey,
     indexing: BoxIndexing,
 ) -> Result<Condition, RenderError> {
-    let spatial = restriction(&geo.georel, geo.geometry(), &instance_stored_geometry(INSTANCE_ALIAS), indexing)?;
+    let spatial = restriction(&geo.georel, reference, &instance_stored_geometry(INSTANCE_ALIAS), indexing)?;
     // Clause 5.7.2.4: it is enough that one instance of the GeoProperty meets
     // the restriction, which is exactly an existential over the instance rows.
     let mut probe = geometry_instances_of(rows, INSTANCE_ALIAS, attribute_name_key);
@@ -192,9 +229,10 @@ fn any_instance_meets(
 ///
 /// The failures of [`relation_expression`].
 pub fn registration_area(geo: &CompiledGeoQuery, subject: &StoredGeometry) -> Result<Option<Condition>, RenderError> {
+    let reference = GeoReference::inline(geo.geometry());
     match RelationReading::of(&geo.georel).registration {
-        AreaCondition::Relation(georel) => restriction(&georel, geo.geometry(), subject, BoxIndexing::Indexed).map(Some),
-        AreaCondition::NotWithin => relation_expression(&GeoRel::Within, subject, geo.geometry()).map(|within| Some(Condition::all().add(within.not()))),
+        AreaCondition::Relation(georel) => restriction(&georel, &reference, subject, BoxIndexing::Indexed).map(Some),
+        AreaCondition::NotWithin => relation_expression(&GeoRel::Within, subject, &reference).map(|within| Some(Condition::all().add(within.not()))),
         AreaCondition::Unconstrained => Ok(None),
     }
 }
@@ -211,7 +249,7 @@ pub fn registration_area(geo: &CompiledGeoQuery, subject: &StoredGeometry) -> Re
 /// # Errors
 ///
 /// The failures of [`box_test`] and [`relation_expression`].
-pub fn restriction(georel: &GeoRel, reference: &Geometry, subject: &StoredGeometry, indexing: BoxIndexing) -> Result<Condition, RenderError> {
+pub fn restriction(georel: &GeoRel, reference: &GeoReference<'_>, subject: &StoredGeometry, indexing: BoxIndexing) -> Result<Condition, RenderError> {
     let boxed = box_test(georel, reference, &subject.indexed_box(), indexing)?;
     Ok(Condition::all().add_option(boxed).add(relation_expression(georel, subject, reference)?))
 }
@@ -225,7 +263,8 @@ pub fn restriction(georel: &GeoRel, reference: &Geometry, subject: &StoredGeomet
 /// [`condition`] so a caller that reads its subject geometry from rows this
 /// module does not model (the `attribute_history` instances a clause 5.7.4.4
 /// temporal geo query filters) applies the identical relation rather than a
-/// second, drifting copy of it.
+/// second, drifting copy of it. The reference is read as `reference` says,
+/// spelled into the test or read once per execution.
 ///
 /// # Errors
 ///
@@ -233,17 +272,14 @@ pub fn restriction(georel: &GeoRel, reference: &Geometry, subject: &StoredGeomet
 /// geometry has no EWKB spelling the store can bind, and [`RenderError::Query`]
 /// carrying [`GeoQueryError::NearWithoutDistance`](andromeda_ngsi_ld_query::geo::geo_query_error::GeoQueryError::NearWithoutDistance) when `georel=near` names neither
 /// `maxDistance` nor `minDistance`.
-pub fn relation_expression(georel: &GeoRel, subject: &StoredGeometry, geometry: &Geometry) -> Result<SimpleExpr, RenderError> {
-    let reference = encode(geometry.form())?;
-    // Built fresh per relation so the EWKB it binds is not shared as an owned
-    // value between the two operands a `near` relation carries.
-    let reference_geom = || validated_geom_from_ewkb(SeaExpr::val(reference.to_vec()));
+pub fn relation_expression(georel: &GeoRel, subject: &StoredGeometry, reference: &GeoReference<'_>) -> Result<SimpleExpr, RenderError> {
+    let encoded = reference.encoded()?;
     let spatial = match RelationReading::of(georel).test {
-        SpatialTest::Topological(test) => topological_expression(test, subject.planar(), reference_geom()),
+        SpatialTest::Topological(test) => topological_expression(test, subject.planar(), encoded.planar()),
         SpatialTest::Distance { max_distance, min_distance } => near_expression(
             subject,
-            || cast(reference_geom(), PostgresType::Geography),
-            geometry.form(),
+            || encoded.geographic(),
+            reference.geometry().form(),
             max_distance.map(PositiveDistance::metres),
             min_distance.map(PositiveDistance::metres),
         )?,
@@ -304,6 +340,7 @@ mod tests {
         entity_row_refs::EntityRowRefs,
         error::RenderError,
         geo_predicate::{candidates, condition, probe},
+        geo_reference::ReferenceReading,
         selected_types::SelectedTypes,
     };
     use andromeda_ngsi_ld_geometry::{dimension::GeometryDimension, geo_rel::GeoRel, geometry::Geometry, positive_distance::PositiveDistance};
@@ -895,7 +932,7 @@ mod tests {
     #[test]
     fn the_location_probe_tests_one_entitys_hoisted_instance_and_its_dataset_instances() {
         let geo = point_query(GeoRel::Within, LOCATION);
-        let statement = render(probe(&geo, &WALKED, &resolved_location()).expect("renders"));
+        let statement = render(probe(&geo, &WALKED, &resolved_location(), ReferenceReading::Inline).expect("renders"));
         assert_statement_snapshot!(
             "geo-predicate-the-location-probe-tests-one-entitys-hoisted-instance-and-its-dataset-instances",
             statement
@@ -907,14 +944,14 @@ mod tests {
     #[test]
     fn an_unrecorded_location_probe_tests_the_hoisted_instance_alone() {
         let geo = point_query(GeoRel::Within, LOCATION);
-        let statement = render(probe(&geo, &WALKED, &resolved_none()).expect("renders"));
+        let statement = render(probe(&geo, &WALKED, &resolved_none(), ReferenceReading::Inline).expect("renders"));
         assert_statement_snapshot!("geo-predicate-an-unrecorded-location-probe-tests-the-hoisted-instance-alone", statement);
     }
 
     #[test]
     fn a_custom_geoproperty_probe_tests_the_instances_of_one_entity() {
         let geo = point_query(GeoRel::Within, CUSTOM_GEOPROPERTY);
-        let statement = render(probe(&geo, &WALKED, &resolved_custom()).expect("renders"));
+        let statement = render(probe(&geo, &WALKED, &resolved_custom(), ReferenceReading::Inline).expect("renders"));
         assert_statement_snapshot!("geo-predicate-a-custom-geoproperty-probe-tests-the-instances-of-one-entity", statement);
     }
 
@@ -923,7 +960,7 @@ mod tests {
     #[test]
     fn the_probe_of_an_unknown_geoproperty_matches_nothing() {
         let geo = point_query(GeoRel::Within, "https://example.com/neverRecorded");
-        let statement = render(probe(&geo, &WALKED, &resolved_none()).expect("renders"));
+        let statement = render(probe(&geo, &WALKED, &resolved_none(), ReferenceReading::Inline).expect("renders"));
         assert_statement_snapshot!("geo-predicate-the-probe-of-an-unknown-geoproperty-matches-nothing", statement);
     }
 
@@ -940,7 +977,7 @@ mod tests {
             let geo = point_query(georel, LOCATION);
             assert_statement_snapshot!(
                 format!("geo-predicate-every-georel-renders-its-probe-on-one-entity-{}", index + 1),
-                render(probe(&geo, &WALKED, &resolved_location()).expect("renders"))
+                render(probe(&geo, &WALKED, &resolved_location(), ReferenceReading::Inline).expect("renders"))
             );
         }
     }
@@ -960,7 +997,7 @@ mod tests {
         };
         for geoproperty in [LOCATION, CUSTOM_GEOPROPERTY] {
             let geo = point_query(unbounded.clone(), geoproperty);
-            let probed = probe(&geo, &WALKED, &names).expect_err("the probe must refuse");
+            let probed = probe(&geo, &WALKED, &names, ReferenceReading::Inline).expect_err("the probe must refuse");
             assert!(
                 matches!(probed, RenderError::Query(QueryError::GeoQuery(GeoQueryError::NearWithoutDistance))),
                 "{geoproperty}: got {probed:?}"
@@ -983,9 +1020,10 @@ mod tests {
             let flat = point_query(georel.clone(), LOCATION);
             let elevated = point_query_3d(georel, LOCATION);
 
-            let (flat_probe, flat_probe_values) = render_parameterised(probe(&flat, &WALKED, &resolved_location()).expect("flat probe renders"));
+            let (flat_probe, flat_probe_values) =
+                render_parameterised(probe(&flat, &WALKED, &resolved_location(), ReferenceReading::Inline).expect("flat probe renders"));
             let (elevated_probe, elevated_probe_values) =
-                render_parameterised(probe(&elevated, &WALKED, &resolved_location()).expect("elevated probe renders"));
+                render_parameterised(probe(&elevated, &WALKED, &resolved_location(), ReferenceReading::Inline).expect("elevated probe renders"));
             assert_eq!(
                 elevated_probe, flat_probe,
                 "{:?} probe must not vary with the reference dimensionality",

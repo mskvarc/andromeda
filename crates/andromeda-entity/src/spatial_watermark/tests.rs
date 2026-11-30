@@ -20,7 +20,10 @@ use andromeda_ngsi_ld_geometry::{
     position::Position,
 };
 use andromeda_ngsi_ld_lexicon::identifier_spelling::IdentifierSpelling;
-use andromeda_spatial_index::entity::index::{Admitted, SpatialEntityIndex};
+use andromeda_spatial_index::entity::{
+    index::{Admitted, SpatialEntityIndex},
+    ordered_read::{CandidateChunk, OrderedFrom},
+};
 use futures::{channel::oneshot, future::BoxFuture, poll};
 use pretty_assertions::assert_eq;
 use std::{collections::HashSet, sync::Arc};
@@ -68,19 +71,31 @@ fn square(longitude: f64) -> GeometryForm {
     ]))
 }
 
+/// Every candidate of an ordered read, from the first identifier.
+const EVERY: CandidateChunk<'static> = CandidateChunk {
+    admitted: Admitted::Every,
+    from: OrderedFrom::First,
+    size: usize::MAX,
+};
+
+/// The vehicles `index` holds within a degree of `(longitude, 0)`.
+fn within_a_degree(index: &SpatialEntityIndex, longitude: f64) -> Option<HashSet<IdentifierSpelling>> {
+    index
+        .ordered(&vehicle_key(), &GeoRel::Within, &square(longitude), EVERY)
+        .map(|answer| answer.ids.into_iter().collect())
+}
+
 /// The vehicles the index holds within a degree of `(longitude, 0)`, read
 /// without catching up.
 fn held_near(watermark: &SpatialWatermark, longitude: f64) -> Option<HashSet<IdentifierSpelling>> {
-    watermark
-        .index
-        .query(&vehicle_key(), &GeoRel::Within, &square(longitude), Admitted::Every, usize::MAX)
+    within_a_degree(&watermark.index, longitude)
 }
 
 /// The vehicles a geo query within a degree of `(longitude, 0)` is narrowed
 /// to, or `None` when the store must answer it in full.
 async fn near(watermark: &SpatialWatermark, longitude: f64) -> Option<HashSet<IdentifierSpelling>> {
     watermark
-        .narrow(|index| index.query(&vehicle_key(), &GeoRel::Within, &square(longitude), Admitted::Every, usize::MAX))
+        .narrow(|index| within_a_degree(index, longitude))
         .await
         .expect("the store is readable")
         .map(|found| found.expect("a seeded scope answers"))

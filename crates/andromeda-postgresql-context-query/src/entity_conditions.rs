@@ -19,6 +19,7 @@ use andromeda_postgresql_query::{
     entity_row_refs::EntityRowRefs,
     error::RenderError,
     geo_predicate as geo_sql,
+    geo_reference::ReferenceReading,
     q_predicate::{instance_scan::InstanceScan, projection as q_filter},
     query_names::QueryNames,
     scope_predicate::{ScopeTarget, condition as scope_condition},
@@ -202,7 +203,7 @@ pub(crate) fn tested_conditions(
                 &names.attributes,
                 SelectedTypes::of(&query.selection, &names.types).as_ref(),
             )?),
-            GeoFilter::Probed => tested.push(geo_sql::probe(geo_query, rows, &names.attributes)?),
+            GeoFilter::Probed => tested.push(geo_sql::probe(geo_query, rows, &names.attributes, ReferenceReading::Inline)?),
             GeoFilter::Omitted => {}
         }
     }

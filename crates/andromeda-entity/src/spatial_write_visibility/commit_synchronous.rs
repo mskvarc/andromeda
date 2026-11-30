@@ -7,7 +7,7 @@ use crate::{
     side_effect::SideEffectPlacement,
     spatial_acceleration::SpatialAcceleration,
     spatial_write_visibility::{
-        geo_query::{create, narrowed_ids, near_origin, near_origin_among, uri, vehicle_at, warm_index},
+        geo_query::{create, first_page, narrowed_ids, narrowed_on, near_origin, near_origin_among, uri, vehicle_at, warm_index},
         write_service::indexed_service,
     },
     write_kind::{BatchCreate, MergeEntity},
@@ -19,17 +19,18 @@ use andromeda_ngsi_ld_model::{
     attribute::merge_member::MergeMember,
     entity::{Entity, EntityPatch},
 };
-use andromeda_ngsi_ld_query::geo::default_location_narrowing::LocationCandidates;
+use andromeda_ngsi_ld_query::geo::default_location_narrowing::CandidateExtent;
 use pretty_assertions::assert_eq;
 use serde_json::json;
-use std::{collections::HashSet, sync::Arc};
+use std::sync::Arc;
 
-/// The vehicles `fleet-<from>` to `fleet-<to - 1>`, each 0.0001 degrees of
-/// longitude east of the one before, from the origin.
+/// The vehicles `fleet-<from>` to `fleet-<to - 1>`, each 0.00001 degrees of
+/// longitude east of the one before, from the origin: the 405th lies 450 m
+/// east of it.
 fn fleet(from: usize, to: usize) -> Vec<Entity> {
     (from..to)
         .map(|n| {
-            let longitude = 0.0001 * f64::from(u32::try_from(n).expect("a small fleet"));
+            let longitude = 0.00001 * f64::from(u32::try_from(n).expect("a small fleet"));
             serde_json::from_value(vehicle_at(&format!("urn:ngsi-ld:Vehicle:fleet-{n}"), longitude)).expect("a valid entity")
         })
         .collect()
@@ -121,46 +122,46 @@ async fn under_commit_synchronous_an_enqueued_batch_create_is_a_candidate_before
     );
 }
 
-/// The store reads its own spatial index for more candidates than a narrowing
-/// names, so the index stops at the first one past them and narrows nothing.
+/// A page of 100 read with the row past it needs 101 matches, and the index
+/// names four candidates for each: the first 404 in identifier order, and
+/// whether more follow.
 #[tokio::test]
-async fn under_commit_synchronous_a_geo_query_more_entities_meet_than_a_narrowing_names_is_left_unnarrowed() {
+async fn under_commit_synchronous_a_page_of_100_is_narrowed_to_its_first_404_candidates() {
     let index = warm_index();
     let service = indexed_service(&index);
     let every_vehicle = near_origin_among(Vec::new());
-    let admitted = admitted_batch(&service, BatchCreate, fleet(0, LocationCandidates::MAX), &ContextSpec::core_only()).await;
+    let admitted = admitted_batch(&service, BatchCreate, fleet(0, 404), &ContextSpec::core_only()).await;
     service
         .batch_create(SideEffectPlacement::DeferredOnLive, admitted)
         .await
         .expect("the batch create lands");
-    assert_eq!(
-        narrowed_ids(SpatialAcceleration::CommitSynchronous(Arc::clone(&index)), &every_vehicle)
-            .await
-            .map(|candidates| candidates.len()),
-        Some(LocationCandidates::MAX)
-    );
+    let (every, extent) = narrowed_on(SpatialAcceleration::CommitSynchronous(Arc::clone(&index)), &every_vehicle, &first_page())
+        .await
+        .expect("the index narrows the page");
+    assert_eq!((every.len(), extent), (404, CandidateExtent::Complete));
 
-    let admitted = admitted_batch(
-        &service,
-        BatchCreate,
-        fleet(LocationCandidates::MAX, LocationCandidates::MAX + 1),
-        &ContextSpec::core_only(),
-    )
-    .await;
+    let admitted = admitted_batch(&service, BatchCreate, fleet(404, 405), &ContextSpec::core_only()).await;
     service
         .batch_create(SideEffectPlacement::DeferredOnLive, admitted)
         .await
         .expect("the batch create lands");
-    assert_eq!(narrowed_ids(SpatialAcceleration::CommitSynchronous(index), &every_vehicle).await, None);
+    let (first, extent) = narrowed_on(SpatialAcceleration::CommitSynchronous(index), &every_vehicle, &first_page())
+        .await
+        .expect("the index narrows the page");
+    assert_eq!((first.len(), extent), (404, CandidateExtent::Prefix));
+    assert!(
+        first.is_sorted_by(|left, right| left.as_str() < right.as_str()),
+        "the candidates run in identifier order"
+    );
 }
 
 /// A request naming its entities is answered by no other, so the index names
 /// the named ones however many others meet the geo-query.
 #[tokio::test]
-async fn under_commit_synchronous_a_geo_query_naming_its_entities_counts_only_them_against_the_bound() {
+async fn under_commit_synchronous_a_geo_query_naming_its_entities_names_only_them() {
     let index = warm_index();
     let service = indexed_service(&index);
-    let admitted = admitted_batch(&service, BatchCreate, fleet(0, LocationCandidates::MAX + 1), &ContextSpec::core_only()).await;
+    let admitted = admitted_batch(&service, BatchCreate, fleet(0, 65), &ContextSpec::core_only()).await;
     service
         .batch_create(SideEffectPlacement::DeferredOnLive, admitted)
         .await
@@ -169,7 +170,7 @@ async fn under_commit_synchronous_a_geo_query_naming_its_entities_counts_only_th
     let narrowed = narrowed_ids(SpatialAcceleration::CommitSynchronous(index), &near_origin_among(named.clone()))
         .await
         .expect("the named vehicles narrow the query");
-    assert_eq!(narrowed.into_iter().collect::<HashSet<_>>(), named.into_iter().collect::<HashSet<_>>());
+    assert_eq!(narrowed, named);
 }
 
 /// Clause 5.7.2.4: any `location` instance meeting the restriction is enough.

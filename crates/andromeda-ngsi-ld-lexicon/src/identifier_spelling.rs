@@ -22,7 +22,11 @@ use std::borrow::Borrow;
 ///
 /// A spelling is made only from an [`Identifier`], so its text is always one an
 /// identifier spells.
-#[derive(Clone, Debug, Display, Eq, Hash, PartialEq)]
+///
+/// Spellings order by the bytes of their text, the order the store's `"C"`
+/// collation gives the identifiers it holds, so a structure kept in this order
+/// is read in the order the store pages them.
+#[derive(Clone, Debug, Display, Eq, Hash, Ord, PartialEq, PartialOrd)]
 #[display("{_0}")]
 pub struct IdentifierSpelling(ArcStr);
 
@@ -51,9 +55,9 @@ impl TryFrom<&IdentifierSpelling> for Identifier {
     }
 }
 
-// No derive produces `Borrow`. Sound because the derived `Hash` and `Eq` forward
-// to the text, so a map keyed by spellings can be probed with an identifier's
-// own spelling without allocating a second one.
+// No derive produces `Borrow`. Sound because the derived `Hash`, `Eq` and `Ord`
+// forward to the text, so a map keyed by spellings can be probed with an
+// identifier's own spelling without allocating a second one.
 impl Borrow<str> for IdentifierSpelling {
     fn borrow(&self) -> &str {
         self.0.as_str()
@@ -101,6 +105,35 @@ mod tests {
         let fragment = identifier("urn:ngsi-ld:Vehicle:A#front");
         assert_eq!(plain, fragment);
         assert_ne!(IdentifierSpelling::from(&plain), IdentifierSpelling::from(&fragment));
+    }
+
+    /// UTF-8 keeps code point order in its bytes, so `z` (0x7A) sorts before
+    /// `é` (0xC3 0xA9) before U+10000 (0xF0 ...), and `h` before `u`.
+    #[test]
+    fn spellings_order_by_the_bytes_the_store_collates() {
+        let spellings = [
+            "urn:ngsi-ld:V:\u{10000}",
+            "urn:ngsi-ld:a",
+            "urn:ngsi-ld:V:\u{e9}",
+            "https://a/b",
+            "urn:ngsi-ld:V:z",
+        ]
+        .map(identifier);
+        let mut ordered: Vec<IdentifierSpelling> = spellings.iter().map(IdentifierSpelling::from).collect();
+        ordered.sort();
+        let mut written: Vec<&str> = spellings.iter().map(Identifier::as_str).collect();
+        written.sort_by(|left, right| left.as_bytes().cmp(right.as_bytes()));
+        assert_eq!(ordered.iter().map(IdentifierSpelling::as_str).collect::<Vec<_>>(), written);
+        assert_eq!(
+            written,
+            vec![
+                "https://a/b",
+                "urn:ngsi-ld:V:z",
+                "urn:ngsi-ld:V:\u{e9}",
+                "urn:ngsi-ld:V:\u{10000}",
+                "urn:ngsi-ld:a"
+            ]
+        );
     }
 
     #[test]

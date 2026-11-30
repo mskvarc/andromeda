@@ -1,0 +1,596 @@
+//! A partition's candidates in identifier order, from where a page starts.
+//!
+//! A geo page reads its candidates in identifier order (clause 5.5.9) and
+//! stops once it is full, so the index hands it the first `chunk` of them past
+//! the page's start, and whether more follow ([`CandidateExtent`]). An
+//! identifier orders by the bytes of its spelling, as the store collates it.
+//!
+//! Two reads give the same answer at different costs. The sparse read
+//! collects the R-tree's hits past the start and sorts them by identifier, 25
+//! to 45 ns a hit. The dense read walks the identifier order from the start,
+//! testing each entry's boxes against the reach, 1.2 to 4.4 ns an entry, and
+//! stops past `chunk`. Walking `chunk × N / H` entries beats sorting `H` hits
+//! once `H` passes about a quarter of `sqrt(chunk × N)`, `N` being the
+//! partition's objects, so a partition reads sparse while its hits stay within
+//! that and turns to the walk at the first hit past it. Among 80 000 points a
+//! chunk of 404 turns at 1 422 hits: a 2 % square of 1 571 hits walks in 30 µs
+//! against 51 µs sorted, and a viewport walks in 4 µs against 447 µs sorted.
+//!
+//! A request that names its Entities is answered by no other, so only the
+//! named ones are looked up, in order.
+
+use crate::{
+    entity::{entry::SpatialEntry, index::Admitted, reach::Reach},
+    partitioned_rtree::{Indexed, id_order::KeptIdOrder, packed_rtree::PackedRTree},
+};
+use andromeda_ngsi_ld_lexicon::{identifier::Identifier, identifier_spelling::IdentifierSpelling};
+use andromeda_ngsi_ld_query::{cursor::PageCursor, geo::default_location_narrowing::CandidateExtent, page_window::PageStart, read_order::ReadOrder};
+use std::{cmp::Ordering, collections::HashSet, ops::Bound};
+
+/// Where an ordered read starts in identifier order, and which way it runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OrderedFrom<'a> {
+    /// From the first identifier, ascending.
+    First,
+    /// Past this identifier, ascending.
+    After(&'a Identifier),
+    /// Before this identifier, descending.
+    Before(&'a Identifier),
+    /// From the last identifier, descending.
+    Last,
+}
+
+impl<'a> OrderedFrom<'a> {
+    /// Where a page starting at `start` reads its candidates from: an offset
+    /// page from the first identifier, since the store skips the offset among
+    /// the matches, and a cursor page from its cursor.
+    #[must_use]
+    pub const fn of(start: &'a PageStart) -> OrderedFrom<'a> {
+        match start {
+            PageStart::Offset(_) | PageStart::Cursor(None) => OrderedFrom::First,
+            PageStart::Cursor(Some(PageCursor::After(boundary))) => OrderedFrom::After(boundary),
+            PageStart::Cursor(Some(PageCursor::Before(boundary))) => OrderedFrom::Before(boundary),
+            PageStart::Cursor(Some(PageCursor::End)) => OrderedFrom::Last,
+        }
+    }
+
+    /// The order the read runs in.
+    #[must_use]
+    pub const fn read_order(self) -> ReadOrder {
+        match self {
+            OrderedFrom::First | OrderedFrom::After(_) => ReadOrder::Ascending,
+            OrderedFrom::Before(_) | OrderedFrom::Last => ReadOrder::Descending,
+        }
+    }
+
+    /// Whether `id` lies past where the read starts, in the order it runs.
+    fn passes(self, id: &IdentifierSpelling) -> bool {
+        match self {
+            OrderedFrom::First | OrderedFrom::Last => true,
+            OrderedFrom::After(boundary) => id.as_str() > boundary.as_str(),
+            OrderedFrom::Before(boundary) => id.as_str() < boundary.as_str(),
+        }
+    }
+}
+
+/// The candidates an ordered read of the index asks for.
+#[derive(Debug, Clone, Copy)]
+pub struct CandidateChunk<'a> {
+    /// The Entities the read may name.
+    pub admitted: Admitted<'a>,
+    /// Where the read starts.
+    pub from: OrderedFrom<'a>,
+    /// The most candidates it names.
+    pub size: usize,
+}
+
+/// The first candidates of a partition from where a read starts.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OrderedAnswer {
+    /// The candidates in the read's order, each once.
+    pub ids: Vec<IdentifierSpelling>,
+    /// Whether they are every candidate past the start.
+    pub extent: CandidateExtent,
+}
+
+impl OrderedAnswer {
+    /// The answer of a partition holding no candidate.
+    #[must_use]
+    pub const fn none() -> OrderedAnswer {
+        OrderedAnswer {
+            ids: Vec::new(),
+            extent: CandidateExtent::Complete,
+        }
+    }
+
+    /// The answers of several partitions read from one start in `order`, as
+    /// one: their candidates in that order, each Entity once, the first `size`
+    /// of them.
+    ///
+    /// An Entity of two of the types sits in both their partitions. A
+    /// partition that answered with a prefix holds more candidates past its
+    /// last one, so the union reaches no further than the earliest such last
+    /// candidate in `order`, and it is complete only when every answer was and
+    /// it fits within `size`.
+    #[must_use]
+    pub fn merged(answers: Vec<OrderedAnswer>, order: ReadOrder, size: usize) -> OrderedAnswer {
+        let prefixes = || answers.iter().filter(|answer| answer.extent == CandidateExtent::Prefix);
+        if prefixes().any(|answer| answer.ids.is_empty()) {
+            return OrderedAnswer {
+                ids: Vec::new(),
+                extent: CandidateExtent::Prefix,
+            };
+        }
+        // clone: the candidates move out of the answers the reach is read from
+        let reach = prefixes()
+            .filter_map(|answer| answer.ids.last())
+            .min_by(|left, right| ranked(left, right, order))
+            .cloned();
+        let mut ids: Vec<IdentifierSpelling> = answers
+            .into_iter()
+            .flat_map(|answer| answer.ids)
+            .filter(|id| reach.as_ref().is_none_or(|reach| ranked(id, reach, order) != Ordering::Greater))
+            .collect();
+        ids.sort_unstable_by(|left, right| ranked(left, right, order));
+        ids.dedup();
+        let extent = if reach.is_some() || ids.len() > size {
+            CandidateExtent::Prefix
+        } else {
+            CandidateExtent::Complete
+        };
+        ids.truncate(size);
+        OrderedAnswer { ids, extent }
+    }
+}
+
+/// An ordered read of one partition: the chunk it asks for, among the
+/// entries a relation's reach leaves.
+pub(crate) struct OrderedRead<'a> {
+    /// The region every candidate's box meets.
+    pub(crate) reach: Reach,
+    /// The candidates asked for.
+    pub(crate) chunk: CandidateChunk<'a>,
+}
+
+impl OrderedRead<'_> {
+    /// The chunk's candidates among the entries `tree` holds and `order`
+    /// holds by identifier, read sparse while the R-tree's hits number at
+    /// most `sparse_at_most` and by walking the order past them.
+    pub(crate) fn answer(&self, tree: &PackedRTree<SpatialEntry>, order: &KeptIdOrder<IdentifierSpelling>, sparse_at_most: usize) -> OrderedAnswer {
+        match self.chunk.admitted {
+            Admitted::Among(named) => self.among(order, named),
+            Admitted::Every => self.sparse(tree, sparse_at_most).unwrap_or_else(|| self.dense(order)),
+        }
+    }
+
+    /// The chunk read from the R-tree's hits past the start, sorted, or `None`
+    /// at the first hit past `at_most`. Every entry is a hit of a reach over
+    /// the whole partition, which the walk reads in order at once.
+    fn sparse(&self, tree: &PackedRTree<SpatialEntry>, at_most: usize) -> Option<OrderedAnswer> {
+        let Reach::Boxes(boxes) = &self.reach else {
+            return None;
+        };
+        let from = self.chunk.from;
+        let mut hits = boxes
+            .iter()
+            .flat_map(|reached| tree.intersecting(*reached))
+            .map(Indexed::id)
+            .filter(|id| from.passes(id))
+            .try_fold(Vec::new(), |mut hits, id| {
+                (hits.len() < at_most).then(|| {
+                    hits.push(id);
+                    hits
+                })
+            })?;
+        hits.sort_unstable_by(|left, right| ranked(left, right, from.read_order()));
+        hits.dedup();
+        // clone: the answer outlives the partition's read lock
+        Some(first(hits.into_iter().cloned(), self.chunk.size))
+    }
+
+    /// The chunk read by walking the identifier order from the start, each
+    /// object kept when one of its boxes lies within reach.
+    fn dense(&self, order: &KeptIdOrder<IdentifierSpelling>) -> OrderedAnswer {
+        // clone: the answer outlives the partition's read lock
+        let reached = |(id, boxes): (&IdentifierSpelling, &[_])| boxes.iter().any(|envelope| self.reach.meets(envelope)).then(|| id.clone());
+        let size = self.chunk.size;
+        match self.chunk.from {
+            OrderedFrom::First => first(order.range::<str>(..).filter_map(reached), size),
+            OrderedFrom::After(boundary) => first(
+                order.range::<str>((Bound::Excluded(boundary.as_str()), Bound::Unbounded)).filter_map(reached),
+                size,
+            ),
+            OrderedFrom::Before(boundary) => first(
+                order
+                    .range::<str>((Bound::Unbounded, Bound::Excluded(boundary.as_str())))
+                    .rev()
+                    .filter_map(reached),
+                size,
+            ),
+            OrderedFrom::Last => first(order.range::<str>(..).rev().filter_map(reached), size),
+        }
+    }
+
+    /// The chunk among the `named` Entities alone, each looked up in order.
+    fn among(&self, order: &KeptIdOrder<IdentifierSpelling>, named: &HashSet<IdentifierSpelling>) -> OrderedAnswer {
+        let from = self.chunk.from;
+        let mut ids: Vec<&IdentifierSpelling> = named.iter().filter(|id| from.passes(id)).collect();
+        ids.sort_unstable_by(|left, right| ranked(left, right, from.read_order()));
+        let reached = ids
+            .into_iter()
+            .filter(|id| order.boxes_of(*id).is_some_and(|boxes| boxes.iter().any(|envelope| self.reach.meets(envelope))));
+        // clone: the answer outlives the partition's read lock
+        first(reached.cloned(), self.chunk.size)
+    }
+}
+
+/// The most R-tree hits a partition of `objects` sorts for a chunk of `size`
+/// before it walks its identifier order instead: a quarter of
+/// `sqrt(size × objects)`, rounded up.
+pub(crate) const fn sparse_at_most(size: usize, objects: usize) -> usize {
+    size.saturating_mul(objects).isqrt().div_ceil(4)
+}
+
+/// How `left` ranks against `right` in `order`.
+fn ranked(left: &IdentifierSpelling, right: &IdentifierSpelling, order: ReadOrder) -> Ordering {
+    match order {
+        ReadOrder::Ascending => left.cmp(right),
+        ReadOrder::Descending => right.cmp(left),
+    }
+}
+
+/// The first `size` of `candidates`, and whether they are every one: one
+/// more is read to tell.
+fn first(candidates: impl Iterator<Item = IdentifierSpelling>, size: usize) -> OrderedAnswer {
+    let mut ids: Vec<IdentifierSpelling> = candidates.take(size.saturating_add(1)).collect();
+    let extent = if ids.len() > size {
+        ids.truncate(size);
+        CandidateExtent::Prefix
+    } else {
+        CandidateExtent::Complete
+    };
+    OrderedAnswer { ids, extent }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{
+        entity::{
+            entry::SpatialEntry,
+            index::Admitted,
+            ordered_read::{CandidateChunk, OrderedAnswer, OrderedFrom, OrderedRead, sparse_at_most},
+            reach::Reach,
+        },
+        partitioned_rtree::{
+            Indexed,
+            id_order::{IdOrder, KeptIdOrder},
+            packed_rtree::PackedRTree,
+        },
+    };
+    use andromeda_ngsi_ld_geometry::{
+        form::{GeometryForm, PolygonRings},
+        linear_ring::LinearRing,
+        position::Position,
+    };
+    use andromeda_ngsi_ld_lexicon::{identifier::Identifier, identifier_spelling::IdentifierSpelling};
+    use andromeda_ngsi_ld_query::{geo::default_location_narrowing::CandidateExtent, read_order::ReadOrder};
+    use pretty_assertions::assert_eq;
+    use proptest::{collection::vec, option::weighted, prelude::*, sample::select};
+    use rstar::{AABB, RTreeObject};
+    use smallvec::smallvec;
+    use std::collections::HashSet;
+
+    /// Spellings whose byte order differs from their character count and
+    /// from any order a parser might impose: one byte, two, four, and an
+    /// `https` IRI before every URN.
+    const SPELLINGS: [&str; 10] = [
+        "urn:ngsi-ld:V:a",
+        "urn:ngsi-ld:V:b",
+        "urn:ngsi-ld:V:z",
+        "urn:ngsi-ld:V:\u{e9}",
+        "urn:ngsi-ld:V:\u{10000}",
+        "urn:ngsi-ld:V:a1",
+        "urn:ngsi-ld:V:A",
+        "urn:ngsi-ld:V:10",
+        "urn:ngsi-ld:V:9",
+        "https://a/b",
+    ];
+
+    fn identifier(raw: &str) -> Identifier {
+        raw.parse().expect("a well-formed identifier")
+    }
+
+    fn spelled(raw: &str) -> IdentifierSpelling {
+        IdentifierSpelling::from(&identifier(raw))
+    }
+
+    fn position(longitude: f64, latitude: f64) -> Position {
+        Position::try_new(longitude, latitude, None).expect("a test position lies on the CRS84 axes")
+    }
+
+    /// The polygon of the box between two corners.
+    fn rectangle(west: f64, south: f64, east: f64, north: f64) -> PolygonRings {
+        let ring = [(west, south), (east, south), (east, north), (west, north), (west, south)]
+            .into_iter()
+            .map(|(longitude, latitude)| position(longitude, latitude))
+            .collect();
+        PolygonRings::new(vec![LinearRing::try_new(ring).expect("a test box is closed")])
+    }
+
+    /// A point at `(west, south)`, or the square of side `width` from there.
+    fn geometry(west: f64, south: f64, width: Option<f64>) -> GeometryForm {
+        width.map_or_else(
+            || GeometryForm::Point(position(west, south)),
+            |width| GeometryForm::Polygon(rectangle(west, south, west + width, south + width)),
+        )
+    }
+
+    /// The candidates a brute force over every entry finds: those within
+    /// reach, admitted and past the start, each once, in the read's order,
+    /// the first `size` of them.
+    fn brute_force(entries: &[SpatialEntry], read: &OrderedRead<'_>) -> OrderedAnswer {
+        let CandidateChunk { admitted, from, size } = read.chunk;
+        let mut found: Vec<&str> = entries
+            .iter()
+            .filter(|entry| read.reach.meets(&entry.envelope()))
+            .map(Indexed::id)
+            .filter(|id| match admitted {
+                Admitted::Every => true,
+                Admitted::Among(named) => named.contains(*id),
+            })
+            .filter(|id| match from {
+                OrderedFrom::First | OrderedFrom::Last => true,
+                OrderedFrom::After(boundary) => id.as_str().as_bytes() > boundary.as_str().as_bytes(),
+                OrderedFrom::Before(boundary) => id.as_str().as_bytes() < boundary.as_str().as_bytes(),
+            })
+            .map(IdentifierSpelling::as_str)
+            .collect();
+        found.sort_by(|left, right| left.as_bytes().cmp(right.as_bytes()));
+        found.dedup();
+        if from.read_order() == ReadOrder::Descending {
+            found.reverse();
+        }
+        let extent = if found.len() > size {
+            CandidateExtent::Prefix
+        } else {
+            CandidateExtent::Complete
+        };
+        OrderedAnswer {
+            ids: found.into_iter().take(size).map(spelled).collect(),
+            extent,
+        }
+    }
+
+    /// A partition of `entries`: its tree and its identifier order.
+    fn partition(entries: &[SpatialEntry]) -> (PackedRTree<SpatialEntry>, KeptIdOrder<IdentifierSpelling>) {
+        (PackedRTree::bulk_load(entries.to_vec()), KeptIdOrder::of(entries))
+    }
+
+    /// One test case: entries, a reach, a start, a chunk size and the named
+    /// Entities when the request names some.
+    #[derive(Debug, Clone)]
+    struct Case {
+        /// The spelling and geometry of each entry, several sharing a
+        /// spelling.
+        entries: Vec<(usize, f64, f64, Option<f64>)>,
+        /// The reach's boxes, `None` for the whole partition.
+        reach: Option<Vec<(f64, f64, f64, f64)>>,
+        /// The start: 0 first, 1 after, 2 before, 3 last, and the boundary.
+        from: (u8, usize),
+        /// The chunk's size.
+        size: usize,
+        /// The named Entities, `None` when the request names none.
+        named: Option<Vec<usize>>,
+    }
+
+    fn cases() -> impl Strategy<Value = Case> {
+        let spelling = 0..SPELLINGS.len();
+        let entry = (
+            spelling.clone(),
+            -10.0..10.0_f64,
+            -10.0..10.0_f64,
+            select(vec![None, None, Some(0.5), Some(3.0)]),
+        );
+        let reached = (-12.0..12.0_f64, -12.0..12.0_f64, 0.0..15.0_f64, 0.0..15.0_f64);
+        (
+            vec(entry, 0..40),
+            weighted(0.9, vec(reached, 1..=2)),
+            (0..4_u8, spelling.clone()),
+            0..15_usize,
+            weighted(0.2, vec(spelling, 0..6)),
+        )
+            .prop_map(|(entries, reach, from, size, named)| Case {
+                entries,
+                reach,
+                from,
+                size,
+                named,
+            })
+    }
+
+    fn entries_of(case: &Case) -> Vec<SpatialEntry> {
+        case.entries
+            .iter()
+            .map(|&(spelling, west, south, width)| {
+                SpatialEntry::new(spelled(SPELLINGS[spelling]), &geometry(west, south, width)).expect("a test geometry has a box")
+            })
+            .collect()
+    }
+
+    fn reach_of(case: &Case) -> Reach {
+        case.reach.as_ref().map_or(Reach::WholePartition, |boxes| {
+            Reach::Boxes(
+                boxes
+                    .iter()
+                    .map(|&(west, south, width, height)| AABB::from_corners([west, south], [west + width, south + height]))
+                    .collect(),
+            )
+        })
+    }
+
+    /// Run `check` on the read `case` describes.
+    fn read_case(case: &Case, check: impl FnOnce(&[SpatialEntry], &OrderedRead<'_>)) {
+        let boundary = identifier(SPELLINGS[case.from.1]);
+        let from = match case.from.0 {
+            0 => OrderedFrom::First,
+            1 => OrderedFrom::After(&boundary),
+            2 => OrderedFrom::Before(&boundary),
+            3.. => OrderedFrom::Last,
+        };
+        let named: Option<HashSet<IdentifierSpelling>> = case
+            .named
+            .as_ref()
+            .map(|named| named.iter().map(|&spelling| spelled(SPELLINGS[spelling])).collect());
+        let admitted = named.as_ref().map_or(Admitted::Every, Admitted::Among);
+        let read = OrderedRead {
+            reach: reach_of(case),
+            chunk: CandidateChunk {
+                admitted,
+                from,
+                size: case.size,
+            },
+        };
+        check(&entries_of(case), &read);
+    }
+
+    proptest! {
+        #[test]
+        fn an_ordered_answer_is_the_sorted_envelope_hits_past_the_start(case in cases()) {
+            read_case(&case, |entries, read| {
+                let (tree, order) = partition(entries);
+                let answer = read.answer(&tree, &order, sparse_at_most(read.chunk.size, order.len()));
+                assert_eq!(answer, brute_force(entries, read));
+            });
+        }
+
+        #[test]
+        fn the_sparse_and_the_dense_read_answer_alike(case in cases()) {
+            read_case(&case, |entries, read| {
+                let (tree, order) = partition(entries);
+                assert_eq!(read.answer(&tree, &order, 0), read.answer(&tree, &order, usize::MAX));
+            });
+        }
+    }
+
+    fn chunk(from: OrderedFrom<'_>, size: usize) -> CandidateChunk<'_> {
+        CandidateChunk {
+            admitted: Admitted::Every,
+            from,
+            size,
+        }
+    }
+
+    fn whole(from: OrderedFrom<'_>, size: usize) -> OrderedRead<'_> {
+        OrderedRead {
+            reach: Reach::WholePartition,
+            chunk: chunk(from, size),
+        }
+    }
+
+    fn points(spellings: &[&str]) -> Vec<SpatialEntry> {
+        spellings
+            .iter()
+            .map(|raw| SpatialEntry::new(spelled(raw), &geometry(0.0, 0.0, None)).expect("a point has a box"))
+            .collect()
+    }
+
+    #[test]
+    fn identifiers_order_by_their_bytes() {
+        let entries = points(&["urn:a", "urn:ngsi-ld:V:\u{10000}", "https://a/b", "urn:ngsi-ld:V:\u{e9}", "urn:ngsi-ld:V:z"]);
+        let (tree, order) = partition(&entries);
+        let answer = whole(OrderedFrom::First, 10).answer(&tree, &order, usize::MAX);
+        assert_eq!(
+            answer.ids,
+            ["https://a/b", "urn:a", "urn:ngsi-ld:V:z", "urn:ngsi-ld:V:\u{e9}", "urn:ngsi-ld:V:\u{10000}"].map(spelled)
+        );
+    }
+
+    #[test]
+    fn a_backward_cursor_reads_descending_before_its_identifier() {
+        let entries = points(&["urn:ngsi-ld:V:1", "urn:ngsi-ld:V:2", "urn:ngsi-ld:V:3", "urn:ngsi-ld:V:4"]);
+        let (tree, order) = partition(&entries);
+        let boundary = identifier("urn:ngsi-ld:V:4");
+        let read = OrderedRead {
+            reach: Reach::Boxes(smallvec![AABB::from_corners([-1.0, -1.0], [1.0, 1.0])]),
+            chunk: chunk(OrderedFrom::Before(&boundary), 2),
+        };
+        for sparse in [0, usize::MAX] {
+            assert_eq!(
+                read.answer(&tree, &order, sparse),
+                OrderedAnswer {
+                    ids: vec![spelled("urn:ngsi-ld:V:3"), spelled("urn:ngsi-ld:V:2")],
+                    extent: CandidateExtent::Prefix,
+                }
+            );
+        }
+    }
+
+    #[test]
+    fn a_split_envelope_by_the_antimeridian_names_an_entry_once() {
+        let cut = GeometryForm::MultiPolygon(vec![
+            rectangle(179.999, -17.0005, 180.0, -16.9995),
+            rectangle(-180.0, -17.0005, -179.999, -16.9995),
+        ]);
+        let straddling = SpatialEntry::new(spelled("urn:ngsi-ld:V:straddling"), &cut).expect("a multipolygon has a box");
+        let (tree, order) = partition(&[straddling]);
+        let read = OrderedRead {
+            reach: Reach::Boxes(smallvec![
+                AABB::from_corners([179.0, -18.0], [180.0, -16.0]),
+                AABB::from_corners([-180.0, -18.0], [-179.0, -16.0])
+            ]),
+            chunk: chunk(OrderedFrom::First, 1),
+        };
+        assert!(read.reach.meets(&AABB::from_point([179.5, -17.0])));
+        for sparse in [0, usize::MAX] {
+            assert_eq!(
+                read.answer(&tree, &order, sparse),
+                OrderedAnswer {
+                    ids: vec![spelled("urn:ngsi-ld:V:straddling")],
+                    extent: CandidateExtent::Complete,
+                }
+            );
+        }
+    }
+
+    fn answer(ids: &[&str], extent: CandidateExtent) -> OrderedAnswer {
+        OrderedAnswer {
+            ids: ids.iter().map(|raw| spelled(raw)).collect(),
+            extent,
+        }
+    }
+
+    /// The Vehicle partition holds more past `urn:ngsi-ld:V:3`, so `5` from
+    /// the Building partition may not be the next candidate, and `2` sits in
+    /// both.
+    #[test]
+    fn a_union_of_partitions_names_each_entity_once_up_to_the_earliest_prefix_end() {
+        let vehicles = answer(&["urn:ngsi-ld:V:1", "urn:ngsi-ld:V:2", "urn:ngsi-ld:V:3"], CandidateExtent::Prefix);
+        let buildings = answer(&["urn:ngsi-ld:V:2", "urn:ngsi-ld:V:5"], CandidateExtent::Complete);
+        assert_eq!(
+            OrderedAnswer::merged(vec![vehicles, buildings], ReadOrder::Ascending, 10),
+            answer(&["urn:ngsi-ld:V:1", "urn:ngsi-ld:V:2", "urn:ngsi-ld:V:3"], CandidateExtent::Prefix)
+        );
+    }
+
+    #[test]
+    fn a_union_of_complete_answers_is_complete_while_it_fits() {
+        let vehicles = || answer(&["urn:ngsi-ld:V:3", "urn:ngsi-ld:V:1"], CandidateExtent::Complete);
+        let buildings = || answer(&["urn:ngsi-ld:V:4", "urn:ngsi-ld:V:3"], CandidateExtent::Complete);
+        assert_eq!(
+            OrderedAnswer::merged(vec![vehicles(), buildings()], ReadOrder::Descending, 3),
+            answer(&["urn:ngsi-ld:V:4", "urn:ngsi-ld:V:3", "urn:ngsi-ld:V:1"], CandidateExtent::Complete)
+        );
+        assert_eq!(
+            OrderedAnswer::merged(vec![vehicles(), buildings()], ReadOrder::Descending, 2),
+            answer(&["urn:ngsi-ld:V:4", "urn:ngsi-ld:V:3"], CandidateExtent::Prefix)
+        );
+    }
+
+    /// `sqrt(404 × 80 000)` is 5 685.07, and a quarter of it 1 421.27.
+    #[test]
+    fn a_chunk_of_404_among_80_000_turns_to_the_walk_past_1422_hits() {
+        assert_eq!(sparse_at_most(404, 80_000), 1422);
+        assert_eq!(sparse_at_most(0, 80_000), 0);
+        assert_eq!(sparse_at_most(usize::MAX, 2), usize::MAX.isqrt().div_ceil(4));
+    }
+}

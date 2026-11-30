@@ -27,6 +27,7 @@
 use crate::{
     error::RenderError,
     geo_predicate::restriction,
+    geo_reference::GeoReference,
     history_source::{
         HistoryBranch,
         HistoryOf,
@@ -189,7 +190,7 @@ impl HistoryWindow {
             aliases.instance_column(AttributeHistory::ValueGeometryValid),
             aliases.instance_column(AttributeHistory::ValueGeometry),
         );
-        let relation = restriction(&geo.georel, geo.geometry(), &stored, BoxIndexing::Unindexed)?;
+        let relation = restriction(&geo.georel, &GeoReference::inline(geo.geometry()), &stored, BoxIndexing::Unindexed)?;
         Ok(self.exists(geoproperty, relation, &aliases))
     }
 

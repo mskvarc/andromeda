@@ -1,15 +1,19 @@
-//! The entity half of the spatial index: which entities a `georel` matches.
+//! The entity half of the spatial index: which entities a `georel` can
+//! match, named in identifier order from where a page starts.
 
 use crate::{
-    entity::entry::SpatialEntry,
+    entity::{
+        entry::SpatialEntry,
+        ordered_read::{CandidateChunk, OrderedAnswer, OrderedRead, sparse_at_most},
+        reach::Reach,
+    },
     key::SpatialKey,
-    partitioned_rtree::{Indexed, PartitionedRTree, WriteTracking, packed_rtree::PackedRTree},
+    partitioned_rtree::{PartitionedRTree, WriteTracking, id_order::KeptIdOrder},
 };
-use andromeda_ngsi_ld_geometry::{form::GeometryForm, geo_rel::GeoRel, great_circle::great_circle_bounds, near_envelope::NearEnvelope, planar::PlanarGeometry};
+use andromeda_ngsi_ld_geometry::{form::GeometryForm, geo_rel::GeoRel, planar::PlanarGeometry};
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Identifier, identifier_spelling::IdentifierSpelling};
 use andromeda_tenancy::tenant_ref::TenantRef;
 use dashmap::DashSet;
-use rstar::AABB;
 use std::collections::{HashMap, HashSet};
 
 /// The set of partitions one rebuild covers: every entity type of one tenant
@@ -25,21 +29,25 @@ struct SeedScope {
 /// Thread-safe R-tree cache of entity geometries.
 ///
 /// A thin reading over the shared [`PartitionedRTree`]: the storage,
-/// back-index, and rebuild machinery all live there, and this type adds the two
-/// things that are entity-specific (the region of a partition a caller-supplied
-/// `georel` can reach, and knowing which partitions are complete enough to
-/// answer one).
+/// back-index, and rebuild machinery all live there, and this type adds the
+/// things that are entity-specific (the region of a partition a
+/// caller-supplied `georel` can reach, the candidates within it in identifier
+/// order, and knowing which partitions are complete enough to answer one).
+/// Each partition keeps its entries in identifier order beside its R-tree
+/// ([`KeptIdOrder`]).
 ///
 /// A partition answers only once a [`SpatialEntityIndex::rebuild`] has seeded
 /// its `(tenant, geoproperty)` scope from the store. Live mutations keep a
 /// seeded scope current, but live mutations alone never make a scope complete:
 /// an entity stored before the broker started, or written by another broker
 /// sharing the store, reaches the index only through a rebuild. Until then
-/// [`SpatialEntityIndex::query`] declines, and the store evaluates the relation.
+/// [`SpatialEntityIndex::ordered`] declines, and the store evaluates the
+/// relation.
 #[derive(Debug)]
 pub struct SpatialEntityIndex {
-    /// Entity geometries, partitioned by `(tenant, type, geoproperty)`.
-    tree: PartitionedRTree<SpatialEntry>,
+    /// Entity geometries, partitioned by `(tenant, type, geoproperty)`, each
+    /// partition in identifier order as well.
+    tree: PartitionedRTree<SpatialEntry, KeptIdOrder<IdentifierSpelling>>,
     /// The `(tenant, geoproperty)` scopes a rebuild has seeded.
     seeded: DashSet<SeedScope>,
 }
@@ -52,7 +60,7 @@ impl Default for SpatialEntityIndex {
     }
 }
 
-/// The entities a query of the index may name, and count against its bound.
+/// The entities a query of the index may name.
 #[derive(Debug, Clone, Copy)]
 pub enum Admitted<'a> {
     /// Every entity of the partition.
@@ -60,16 +68,6 @@ pub enum Admitted<'a> {
     /// Only the entities among these, for a request that names its entities
     /// and so is answered by no other.
     Among(&'a HashSet<IdentifierSpelling>),
-}
-
-impl Admitted<'_> {
-    /// Whether a query may name the entity `id`.
-    fn admits(self, id: &IdentifierSpelling) -> bool {
-        match self {
-            Admitted::Every => true,
-            Admitted::Among(ids) => ids.contains(id),
-        }
-    }
 }
 
 impl SpatialEntityIndex {
@@ -89,35 +87,26 @@ impl SpatialEntityIndex {
         self.tree.current_generation()
     }
 
-    /// The entities of one partition that `admitted` admits and whose envelope
-    /// meets the region a `georel` filter can reach, at most `at_most` of them,
-    /// for the store to decide.
+    /// The first `chunk.size` entities of one partition, past where `chunk`
+    /// starts and in the order it reads, that `chunk` admits and whose
+    /// envelope meets the region a `georel` filter can reach, for the store
+    /// to decide, and whether they are every such entity.
     ///
     /// The index never decides the relation itself: every entity whose
     /// envelope meets the region is a candidate, and the store applies the
     /// relation to each, so the index cannot leave out an entity the store
     /// would answer. `None` means the index declines to narrow, which is not
-    /// the same answer as an empty set: the caller falls through to the store
+    /// the same answer as no candidate: the caller falls through to the store
     /// rather than reporting that nothing matched. It declines when the
-    /// partition's scope has not been seeded, for `disjoint` and for a `near`
-    /// with only a `minDistance`, which match away from the reference so that
-    /// no envelope bounds them, and when more than `at_most` admitted entities
-    /// are candidates, which it knows at the first entity past them: a filter
-    /// most of a partition meets costs `at_most + 1` envelope tests, not one
-    /// per entry. An entity `admitted` leaves out is neither named nor
-    /// counted. A
-    /// seeded scope with no partition for the key answers with the empty set,
-    /// because its rebuild found no entity of that type conveying the
-    /// `GeoProperty`. An entity is named by the spelling the store tells it
-    /// apart by.
-    pub fn query(
-        &self,
-        key: &SpatialKey,
-        georel: &GeoRel,
-        reference: &GeometryForm,
-        admitted: Admitted<'_>,
-        at_most: usize,
-    ) -> Option<HashSet<IdentifierSpelling>> {
+    /// partition's scope has not been seeded, and for `disjoint` and for a
+    /// `near` with only a `minDistance`, which match away from the reference
+    /// so that no envelope bounds them. An entity `chunk` leaves out is
+    /// neither named nor counted. A seeded scope with no partition for the key
+    /// answers with no candidate, because its rebuild found no entity of that
+    /// type conveying the `GeoProperty`. An entity is named once, by the
+    /// spelling the store tells it apart by, and the spellings order by their
+    /// bytes, as the store collates identifiers.
+    pub fn ordered(&self, key: &SpatialKey, georel: &GeoRel, reference: &GeometryForm, chunk: CandidateChunk<'_>) -> Option<OrderedAnswer> {
         let scope = SeedScope {
             tenant: key.tenant.clone(),
             geoproperty: key.geoproperty.clone(),
@@ -125,10 +114,14 @@ impl SpatialEntityIndex {
         if !self.seeded.contains(&scope) {
             return None;
         }
-        let candidates = candidates_for(georel, &PlanarGeometry::project(reference))?;
-        self.tree
-            .read_partition(key, |tree| evaluate(tree, &candidates, admitted, at_most))
-            .unwrap_or_else(|| Some(HashSet::new()))
+        let read = OrderedRead {
+            reach: Reach::of(georel, &PlanarGeometry::project(reference))?,
+            chunk,
+        };
+        let answer = self
+            .tree
+            .read_partition(key, |tree, order| read.answer(tree, order, sparse_at_most(chunk.size, order.len())));
+        Some(answer.unwrap_or_else(OrderedAnswer::none))
     }
 
     /// Replace every entry of one entity with the geometries it now conveys,
@@ -191,100 +184,16 @@ fn entries_of<'g>(
         .collect()
 }
 
-/// Which entries of a partition the store has to decide a relation for.
-///
-/// The R-tree can only rule out entries whose box misses a region the relation
-/// can reach, which is sound for the relations that need the geometries to
-/// meet and for `near` up to a `maxDistance`, and unsound for the ones that
-/// match *away* from the reference.
-enum Candidates {
-    /// Every entry in the partition, for a reference with no region.
-    WholePartition,
-    /// Only the entries whose envelope meets the region.
-    Envelope(NearEnvelope),
-}
-
-/// The candidate set a relation admits, or `None` when the index should not
-/// narrow at all.
-///
-/// A reference with no coordinates has no region, so every entry is a
-/// candidate.
-fn candidates_for(georel: &GeoRel, reference: &PlanarGeometry) -> Option<Candidates> {
-    match georel {
-        // `disjoint` matches entries anywhere outside the reference, and a
-        // `minDistance` alone entries arbitrarily far from it, so no envelope
-        // bounds either, and every entry of the partition would be a candidate
-        // the store has to bind and re-check. Declining lets the store evaluate
-        // the relation over its own rows instead.
-        GeoRel::Disjoint | GeoRel::Near { max_distance: None, .. } => None,
-        // Clause 4.10 `near` with a `maxDistance` reaches only what lies within
-        // that distance of the reference, measured along great-circle edges on
-        // the spheroid; the envelope covers all of it.
-        GeoRel::Near {
-            max_distance: Some(max_distance),
-            ..
-        } => Some(great_circle_bounds(reference).map_or(Candidates::WholePartition, |rect| {
-            Candidates::Envelope(NearEnvelope::around(rect, *max_distance))
-        })),
-        GeoRel::Within | GeoRel::Contains | GeoRel::Intersects | GeoRel::Equals | GeoRel::Overlaps => Some(
-            reference
-                .bounding_rect()
-                .map_or(Candidates::WholePartition, |rect| Candidates::Envelope(NearEnvelope::Single(rect))),
-        ),
-    }
-}
-
-/// The entities of whichever candidates the relation admits, at most
-/// `at_most` of them that `admitted` admits, or `None` once one more is a
-/// candidate.
-///
-/// The index decides no relation itself, however close an in-memory reading
-/// of it comes to the store's: two implementations of one predicate can part
-/// on a pair whose crossings round differently, and an index that answered by
-/// its own reading would then leave out an entity the store matches.
-fn evaluate(tree: &PackedRTree<SpatialEntry>, candidates: &Candidates, admitted: Admitted<'_>, at_most: usize) -> Option<HashSet<IdentifierSpelling>> {
-    match candidates {
-        Candidates::WholePartition => admitted_among(tree.iter(), admitted, at_most),
-        Candidates::Envelope(envelope) => admitted_among(
-            envelope
-                .rects()
-                .iter()
-                .flat_map(|rect| tree.intersecting(AABB::from_corners([rect.min().x, rect.min().y], [rect.max().x, rect.max().y]))),
-            admitted,
-            at_most,
-        ),
-    }
-}
-
-/// The entities of `entries` that `admitted` admits, read lazily and at most
-/// `at_most` of them, or `None` at the first entity past them.
-///
-/// An entry that straddles the antimeridian can meet both halves of a split
-/// envelope, and an entity can hold one entry per instance; the set reports it
-/// once and counts it once.
-fn admitted_among<'t>(entries: impl Iterator<Item = &'t SpatialEntry>, admitted: Admitted<'_>, at_most: usize) -> Option<HashSet<IdentifierSpelling>> {
-    entries
-        .filter(|entry| admitted.admits(entry.id()))
-        .try_fold(HashSet::new(), |mut found, entry| {
-            if !found.contains(entry.id()) {
-                if found.len() == at_most {
-                    return None;
-                }
-                // clone: the returned set owns its identifiers, which outlive the tree borrow
-                found.insert(entry.id().clone());
-            }
-            Some(found)
-        })
-}
-
 #[cfg(test)]
 mod tests {
     use crate::{
         entity::{
             entry::SpatialEntry,
             index::{Admitted, SpatialEntityIndex},
+            ordered_read::{CandidateChunk, OrderedAnswer, OrderedFrom},
         },
         key::SpatialKey,
+        partitioned_rtree::Indexed,
     };
     use andromeda_ngsi_ld_geometry::{
         form::{GeometryForm, PolygonRings},
@@ -295,9 +204,12 @@ mod tests {
         positive_distance::PositiveDistance,
     };
     use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Identifier, identifier_spelling::IdentifierSpelling};
+    use andromeda_ngsi_ld_query::geo::default_location_narrowing::CandidateExtent;
     use andromeda_tenancy::tenant_ref::TenantRef;
     use iri_rs::{IriBuf, iri};
     use pretty_assertions::assert_eq;
+    use proptest::{collection::vec, prelude::*};
+    use rstar::{AABB, RTreeObject};
     use std::{
         collections::{HashMap, HashSet},
         str::FromStr,
@@ -319,9 +231,30 @@ mod tests {
         IdentifierSpelling::from(&identifier(raw))
     }
 
-    /// The set a query answers with when it finds exactly these entities.
-    fn identifiers<const N: usize>(ids: [IdentifierSpelling; N]) -> HashSet<IdentifierSpelling> {
-        HashSet::from(ids)
+    /// The answer naming exactly these entities, in identifier order, and
+    /// every candidate.
+    fn complete<const N: usize>(ids: [IdentifierSpelling; N]) -> OrderedAnswer {
+        OrderedAnswer {
+            ids: Vec::from(ids),
+            extent: CandidateExtent::Complete,
+        }
+    }
+
+    /// Every candidate of the partition `key` names under `georel` against
+    /// `reference`, from the first identifier.
+    fn found_under(index: &SpatialEntityIndex, key: &SpatialKey, georel: &GeoRel, reference: &GeometryForm) -> Option<OrderedAnswer> {
+        let chunk = CandidateChunk {
+            admitted: Admitted::Every,
+            from: OrderedFrom::First,
+            size: usize::MAX,
+        };
+        index.ordered(key, georel, reference, chunk)
+    }
+
+    /// Every candidate of the `Vehicle` partition under `georel` against
+    /// `reference`.
+    fn found(index: &SpatialEntityIndex, georel: &GeoRel, reference: &GeometryForm) -> Option<OrderedAnswer> {
+        found_under(index, &key(), georel, reference)
     }
 
     fn point(x: f64, y: f64) -> GeometryForm {
@@ -352,19 +285,12 @@ mod tests {
     fn an_unseeded_scope_declines_to_answer_even_with_live_entries() {
         let index = SpatialEntityIndex::new();
         index.replace_entity(uri("urn:ngsi-ld:Vehicle:A"), [(key(), &point(0.0, 0.0))]);
-        assert!(
-            index
-                .query(&key(), &GeoRel::Intersects, &square(0.0, 0.0, 1.0), Admitted::Every, usize::MAX)
-                .is_none()
-        );
+        assert_eq!(found(&index, &GeoRel::Intersects, &square(0.0, 0.0, 1.0)), None);
     }
 
     #[test]
     fn a_seeded_scope_answers_empty_for_a_type_it_holds_nothing_of() {
-        assert_eq!(
-            seeded().query(&key(), &GeoRel::Intersects, &point(0.0, 0.0), Admitted::Every, usize::MAX),
-            Some(HashSet::new())
-        );
+        assert_eq!(found(&seeded(), &GeoRel::Intersects, &point(0.0, 0.0)), Some(OrderedAnswer::none()));
     }
 
     #[test]
@@ -375,11 +301,7 @@ mod tests {
             IriBuf::from(iri!("https://example.org/Vehicle")),
             "https://example.org/area".parse().expect("valid attribute name"),
         );
-        assert!(
-            index
-                .query(&other, &GeoRel::Intersects, &point(0.0, 0.0), Admitted::Every, usize::MAX)
-                .is_none()
-        );
+        assert_eq!(found_under(&index, &other, &GeoRel::Intersects, &point(0.0, 0.0)), None);
     }
 
     #[test]
@@ -387,10 +309,7 @@ mod tests {
         let index = seeded();
         let id = uri("https://example.org/vehicles/1");
         index.replace_entity(id.clone(), [(key(), &point(0.0, 0.0))]);
-        assert_eq!(
-            index.query(&key(), &GeoRel::Within, &square(0.0, 0.0, 1.0), Admitted::Every, usize::MAX),
-            Some(identifiers([id]))
-        );
+        assert_eq!(found(&index, &GeoRel::Within, &square(0.0, 0.0, 1.0)), Some(complete([id])));
     }
 
     #[test]
@@ -398,10 +317,7 @@ mod tests {
         let index = seeded();
         let id = uri("urn:ngsi-ld:Vehicle:A");
         index.replace_entity(id.clone(), [(key(), &point(0.0, 0.0))]);
-        assert_eq!(
-            index.query(&key(), &GeoRel::Within, &square(0.0, 0.0, 1.0), Admitted::Every, usize::MAX),
-            Some(identifiers([id]))
-        );
+        assert_eq!(found(&index, &GeoRel::Within, &square(0.0, 0.0, 1.0)), Some(complete([id])));
     }
 
     #[test]
@@ -409,10 +325,7 @@ mod tests {
         let index = seeded();
         index.replace_entity(uri("urn:ngsi-ld:Vehicle:A"), [(key(), &square(0.0, 0.0, 2.0))]);
         index.replace_entity(uri("urn:ngsi-ld:Vehicle:B"), [(key(), &square(50.0, 50.0, 1.0))]);
-        assert_eq!(
-            index.query(&key(), &GeoRel::Disjoint, &square(0.0, 0.0, 1.0), Admitted::Every, usize::MAX),
-            None
-        );
+        assert_eq!(found(&index, &GeoRel::Disjoint, &square(0.0, 0.0, 1.0)), None);
     }
 
     /// A triangle whose box holds points the triangle does not.
@@ -438,11 +351,7 @@ mod tests {
         index.replace_entity(beside.clone(), [(key(), &point(1.8, 1.8))]);
         index.replace_entity(uri("urn:ngsi-ld:Vehicle:far"), [(key(), &point(30.0, 30.0))]);
         for georel in [GeoRel::Within, GeoRel::Contains, GeoRel::Intersects, GeoRel::Equals, GeoRel::Overlaps] {
-            assert_eq!(
-                index.query(&key(), &georel, &triangle(), Admitted::Every, usize::MAX),
-                Some(identifiers([beside.clone()])),
-                "{georel:?}"
-            );
+            assert_eq!(found(&index, &georel, &triangle()), Some(complete([beside.clone()])), "{georel:?}");
         }
     }
 
@@ -495,10 +404,7 @@ mod tests {
             (17.049_634_933_471_7, 48.196_449_279_785_2),
             (17.052_634_9, 48.198_449_3),
         ]);
-        assert_eq!(
-            index.query(&key(), &GeoRel::Overlaps, &reference, Admitted::Every, usize::MAX),
-            Some(identifiers([crossing_back, control]))
-        );
+        assert_eq!(found(&index, &GeoRel::Overlaps, &reference), Some(complete([control, crossing_back])));
     }
 
     #[test]
@@ -508,20 +414,8 @@ mod tests {
         // 2 km east at the equator is ~0.01797 degrees of longitude.
         index.replace_entity(id.clone(), [(key(), &point(0.01797, 0.0))]);
 
-        let tight = GeoRel::Near {
-            max_distance: Some(PositiveDistance::from_str("1000").expect("positive distance")),
-            min_distance: None,
-        };
-        let loose = GeoRel::Near {
-            max_distance: Some(PositiveDistance::from_str("3000").expect("positive distance")),
-            min_distance: None,
-        };
-
-        assert_eq!(index.query(&key(), &tight, &point(0.0, 0.0), Admitted::Every, usize::MAX), Some(HashSet::new()));
-        assert_eq!(
-            index.query(&key(), &loose, &point(0.0, 0.0), Admitted::Every, usize::MAX),
-            Some(identifiers([id]))
-        );
+        assert_eq!(found(&index, &near(Some("1000"), None), &point(0.0, 0.0)), Some(OrderedAnswer::none()));
+        assert_eq!(found(&index, &near(Some("3000"), None), &point(0.0, 0.0)), Some(complete([id])));
     }
 
     fn near(max_distance: Option<&str>, min_distance: Option<&str>) -> GeoRel {
@@ -567,8 +461,8 @@ mod tests {
         index.replace_entity(uri("urn:ngsi-ld:Vehicle:2000m"), [(key(), &point(0.018, 0.0))]);
 
         assert_eq!(
-            index.query(&key(), &near(Some("1000"), Some("300")), &point(0.0, 0.0), Admitted::Every, usize::MAX),
-            Some(identifiers([close, inside]))
+            found(&index, &near(Some("1000"), Some("300")), &point(0.0, 0.0)),
+            Some(complete([close, inside]))
         );
     }
 
@@ -581,10 +475,7 @@ mod tests {
         let id = uri("urn:ngsi-ld:Building:east");
         let east_square = GeometryForm::Polygon(boxes(&[(8.808_693, 53.075_171, 8.810_783, 53.076_429)]).remove(0));
         index.replace_entity(id.clone(), [(key(), &east_square)]);
-        assert_eq!(
-            index.query(&key(), &near(Some("150"), None), &bremen(), Admitted::Every, usize::MAX),
-            Some(identifiers([id]))
-        );
+        assert_eq!(found(&index, &near(Some("150"), None), &bremen()), Some(complete([id])));
     }
 
     /// Whether an envelope candidate is within the distance is the store's
@@ -595,17 +486,14 @@ mod tests {
         // About 184 m from Bremen, in the corner of the 150 m box.
         let id = uri("urn:ngsi-ld:Building:corner");
         index.replace_entity(id.clone(), [(key(), &point(8.8091, 53.0770))]);
-        assert_eq!(
-            index.query(&key(), &near(Some("150"), None), &bremen(), Admitted::Every, usize::MAX),
-            Some(identifiers([id]))
-        );
+        assert_eq!(found(&index, &near(Some("150"), None), &bremen()), Some(complete([id])));
     }
 
     #[test]
     fn a_min_distance_only_near_declines_to_narrow() {
         let index = seeded();
         index.replace_entity(uri("urn:ngsi-ld:Building:any"), [(key(), &bremen())]);
-        assert_eq!(index.query(&key(), &near(None, Some("150")), &bremen(), Admitted::Every, usize::MAX), None);
+        assert_eq!(found(&index, &near(None, Some("150")), &bremen()), None);
     }
 
     #[test]
@@ -615,10 +503,7 @@ mod tests {
         let west = uri("urn:ngsi-ld:Building:west-of-180");
         index.replace_entity(east.clone(), [(key(), &point(179.9995, -17.0))]);
         index.replace_entity(west.clone(), [(key(), &point(-179.9995, -17.0))]);
-        assert_eq!(
-            index.query(&key(), &near(Some("300"), None), &point(179.999, -17.0), Admitted::Every, usize::MAX),
-            Some(identifiers([east, west]))
-        );
+        assert_eq!(found(&index, &near(Some("300"), None), &point(179.999, -17.0)), Some(complete([east, west])));
     }
 
     /// The two points on the seam are 106 m from the `near` reference, one
@@ -634,18 +519,9 @@ mod tests {
         index.replace_entity(pole.clone(), [(key(), &point(45.0, 90.0))]);
 
         let against_the_seam = GeometryForm::Polygon(boxes(&[(179.0, -18.0, 180.0, -16.0)]).remove(0));
-        assert_eq!(
-            index.query(&key(), &GeoRel::Intersects, &against_the_seam, Admitted::Every, usize::MAX),
-            Some(identifiers([east.clone()]))
-        );
-        assert_eq!(
-            index.query(&key(), &near(Some("300"), None), &point(179.999, -17.0), Admitted::Every, usize::MAX),
-            Some(identifiers([east, west]))
-        );
-        assert_eq!(
-            index.query(&key(), &near(Some("300"), None), &point(-135.0, 89.999), Admitted::Every, usize::MAX),
-            Some(identifiers([pole]))
-        );
+        assert_eq!(found(&index, &GeoRel::Intersects, &against_the_seam), Some(complete([east.clone()])));
+        assert_eq!(found(&index, &near(Some("300"), None), &point(179.999, -17.0)), Some(complete([east, west])));
+        assert_eq!(found(&index, &near(Some("300"), None), &point(-135.0, 89.999)), Some(complete([pole])));
     }
 
     #[test]
@@ -654,52 +530,70 @@ mod tests {
         let id = uri("urn:ngsi-ld:Building:straddling");
         let cut = GeometryForm::MultiPolygon(boxes(&[(179.9990, -17.0005, 180.0, -16.9995), (-180.0, -17.0005, -179.9990, -16.9995)]));
         index.replace_entity(id.clone(), [(key(), &cut)]);
-        assert_eq!(
-            index.query(&key(), &near(Some("300"), None), &point(179.999, -17.0), Admitted::Every, usize::MAX),
-            Some(identifiers([id]))
-        );
+        assert_eq!(found(&index, &near(Some("300"), None), &point(179.999, -17.0)), Some(complete([id])));
+    }
+
+    /// The chunk of `size` past the first identifier, among `admitted`.
+    fn chunk_of(admitted: Admitted<'_>, size: usize) -> CandidateChunk<'_> {
+        CandidateChunk {
+            admitted,
+            from: OrderedFrom::First,
+            size,
+        }
     }
 
     #[test]
-    fn a_query_more_entities_meet_than_its_bound_declines() {
+    fn a_chunk_names_the_first_candidates_and_whether_more_follow() {
         let index = seeded();
         let ids = [uri("urn:ngsi-ld:Vehicle:A"), uri("urn:ngsi-ld:Vehicle:B"), uri("urn:ngsi-ld:Vehicle:C")];
         for (offset, id) in [0.1, 0.2, 0.3].into_iter().zip(&ids) {
             index.replace_entity(id.clone(), [(key(), &point(offset, offset))]);
         }
-        assert_eq!(index.query(&key(), &GeoRel::Within, &square(0.0, 0.0, 1.0), Admitted::Every, 2), None);
         assert_eq!(
-            index.query(&key(), &GeoRel::Within, &square(0.0, 0.0, 1.0), Admitted::Every, 3),
-            Some(identifiers(ids))
+            index.ordered(&key(), &GeoRel::Within, &square(0.0, 0.0, 1.0), chunk_of(Admitted::Every, 2)),
+            Some(OrderedAnswer {
+                ids: ids[..2].to_vec(),
+                extent: CandidateExtent::Prefix,
+            })
+        );
+        assert_eq!(
+            index.ordered(&key(), &GeoRel::Within, &square(0.0, 0.0, 1.0), chunk_of(Admitted::Every, 3)),
+            Some(complete(ids))
         );
     }
 
-    /// A request naming its entities is answered by no other, so the bound
-    /// counts the named ones alone.
+    /// A request naming its entities is answered by no other, so the chunk
+    /// names and counts the named ones alone.
     #[test]
-    fn a_query_among_named_entities_counts_only_them_against_its_bound() {
+    fn a_query_among_named_entities_names_and_counts_only_them() {
         let index = seeded();
         let ids = [uri("urn:ngsi-ld:Vehicle:A"), uri("urn:ngsi-ld:Vehicle:B"), uri("urn:ngsi-ld:Vehicle:C")];
         for (offset, id) in [0.1, 0.2, 0.3].into_iter().zip(&ids) {
             index.replace_entity(id.clone(), [(key(), &point(offset, offset))]);
         }
         let named = HashSet::from([ids[2].clone()]);
-        assert_eq!(index.query(&key(), &GeoRel::Within, &square(0.0, 0.0, 1.0), Admitted::Every, 1), None);
         assert_eq!(
-            index.query(&key(), &GeoRel::Within, &square(0.0, 0.0, 1.0), Admitted::Among(&named), 1),
-            Some(identifiers([ids[2].clone()]))
+            index.ordered(&key(), &GeoRel::Within, &square(0.0, 0.0, 1.0), chunk_of(Admitted::Every, 1)),
+            Some(OrderedAnswer {
+                ids: vec![ids[0].clone()],
+                extent: CandidateExtent::Prefix,
+            })
+        );
+        assert_eq!(
+            index.ordered(&key(), &GeoRel::Within, &square(0.0, 0.0, 1.0), chunk_of(Admitted::Among(&named), 1)),
+            Some(complete([ids[2].clone()]))
         );
     }
 
     #[test]
-    fn an_entry_meeting_both_halves_of_a_split_envelope_counts_once_against_the_bound() {
+    fn an_entry_meeting_both_halves_of_a_split_envelope_fills_a_chunk_of_one() {
         let index = seeded();
         let id = uri("urn:ngsi-ld:Building:straddling");
         let cut = GeometryForm::MultiPolygon(boxes(&[(179.9990, -17.0005, 180.0, -16.9995), (-180.0, -17.0005, -179.9990, -16.9995)]));
         index.replace_entity(id.clone(), [(key(), &cut)]);
         assert_eq!(
-            index.query(&key(), &near(Some("300"), None), &point(179.999, -17.0), Admitted::Every, 1),
-            Some(identifiers([id]))
+            index.ordered(&key(), &near(Some("300"), None), &point(179.999, -17.0), chunk_of(Admitted::Every, 1)),
+            Some(complete([id]))
         );
     }
 
@@ -709,10 +603,7 @@ mod tests {
         let id = identifier("urn:ngsi-ld:Vehicle:A");
         index.replace_entity(IdentifierSpelling::from(&id), [(key(), &point(0.0, 0.0))]);
         index.remove(&id);
-        assert_eq!(
-            index.query(&key(), &GeoRel::Intersects, &square(-10.0, -10.0, 20.0), Admitted::Every, usize::MAX),
-            Some(HashSet::new())
-        );
+        assert_eq!(found(&index, &GeoRel::Intersects, &square(-10.0, -10.0, 20.0)), Some(OrderedAnswer::none()));
     }
 
     /// IETF RFC 8141 section 3 makes two URNs that differ only in an
@@ -726,14 +617,14 @@ mod tests {
         index.replace_entity(IdentifierSpelling::from(&plain), [(key(), &point(0.0, 0.0))]);
         index.replace_entity(IdentifierSpelling::from(&fragment), [(key(), &point(0.5, 0.5))]);
         assert_eq!(
-            index.query(&key(), &GeoRel::Within, &square(0.0, 0.0, 1.0), Admitted::Every, usize::MAX),
-            Some(identifiers([IdentifierSpelling::from(&plain), IdentifierSpelling::from(&fragment)]))
+            found(&index, &GeoRel::Within, &square(0.0, 0.0, 1.0)),
+            Some(complete([IdentifierSpelling::from(&plain), IdentifierSpelling::from(&fragment)]))
         );
 
         index.remove(&plain);
         assert_eq!(
-            index.query(&key(), &GeoRel::Within, &square(0.0, 0.0, 1.0), Admitted::Every, usize::MAX),
-            Some(identifiers([IdentifierSpelling::from(&fragment)]))
+            found(&index, &GeoRel::Within, &square(0.0, 0.0, 1.0)),
+            Some(complete([IdentifierSpelling::from(&fragment)]))
         );
     }
 
@@ -757,8 +648,8 @@ mod tests {
 
         let reference = square(0.01, 0.0, 0.005);
         assert_eq!(
-            replaced.query(&key(), &GeoRel::Intersects, &reference, Admitted::Every, usize::MAX),
-            rebuilt.query(&key(), &GeoRel::Intersects, &reference, Admitted::Every, usize::MAX)
+            found(&replaced, &GeoRel::Intersects, &reference),
+            found(&rebuilt, &GeoRel::Intersects, &reference)
         );
     }
 
@@ -774,10 +665,7 @@ mod tests {
 
         index.rebuild(&TenantRef::UnnamedDefault, &location(), HashMap::new(), snapshot);
 
-        assert_eq!(
-            index.query(&key(), &GeoRel::Intersects, &square(0.0, 0.0, 0.5), Admitted::Every, usize::MAX),
-            Some(identifiers([id]))
-        );
+        assert_eq!(found(&index, &GeoRel::Intersects, &square(0.0, 0.0, 0.5)), Some(complete([id])));
     }
 
     #[test]
@@ -787,24 +675,12 @@ mod tests {
         index.replace_entity(id.clone(), [(key(), &point(0.0, 0.0))]);
         index.anticipate_entity(id.clone(), [(key(), &point(10.0, 10.0))]);
 
-        assert_eq!(
-            index.query(&key(), &GeoRel::Intersects, &square(0.0, 0.0, 0.5), Admitted::Every, usize::MAX),
-            Some(identifiers([id.clone()]))
-        );
-        assert_eq!(
-            index.query(&key(), &GeoRel::Intersects, &square(10.0, 10.0, 0.5), Admitted::Every, usize::MAX),
-            Some(identifiers([id.clone()]))
-        );
+        assert_eq!(found(&index, &GeoRel::Intersects, &square(0.0, 0.0, 0.5)), Some(complete([id.clone()])));
+        assert_eq!(found(&index, &GeoRel::Intersects, &square(10.0, 10.0, 0.5)), Some(complete([id.clone()])));
 
         index.replace_entity(id.clone(), [(key(), &point(10.0, 10.0))]);
-        assert_eq!(
-            index.query(&key(), &GeoRel::Intersects, &square(0.0, 0.0, 0.5), Admitted::Every, usize::MAX),
-            Some(HashSet::new())
-        );
-        assert_eq!(
-            index.query(&key(), &GeoRel::Intersects, &square(10.0, 10.0, 0.5), Admitted::Every, usize::MAX),
-            Some(identifiers([id]))
-        );
+        assert_eq!(found(&index, &GeoRel::Intersects, &square(0.0, 0.0, 0.5)), Some(OrderedAnswer::none()));
+        assert_eq!(found(&index, &GeoRel::Intersects, &square(10.0, 10.0, 0.5)), Some(complete([id])));
     }
 
     #[test]
@@ -812,10 +688,7 @@ mod tests {
         let index = seeded();
         let id = uri("urn:ngsi-ld:Building:Hall");
         index.replace_entity(id.clone(), [(key(), &square(0.0, 0.0, 1.0))]);
-        assert_eq!(
-            index.query(&key(), &GeoRel::Contains, &point(0.5, 0.5), Admitted::Every, usize::MAX),
-            Some(identifiers([id]))
-        );
+        assert_eq!(found(&index, &GeoRel::Contains, &point(0.5, 0.5)), Some(complete([id])));
     }
 
     /// `equals` is the store's to decide: the index keeps every entry whose
@@ -827,18 +700,9 @@ mod tests {
         let id = uri("urn:ngsi-ld:Region:A");
         index.replace_entity(id.clone(), [(key(), &square(0.0, 0.0, 1.0))]);
 
-        assert_eq!(
-            index.query(&key(), &GeoRel::Equals, &square(0.0, 0.0, 1.0), Admitted::Every, usize::MAX),
-            Some(identifiers([id.clone()]))
-        );
-        assert_eq!(
-            index.query(&key(), &GeoRel::Equals, &square(0.0, 0.0, 2.0), Admitted::Every, usize::MAX),
-            Some(identifiers([id]))
-        );
-        assert_eq!(
-            index.query(&key(), &GeoRel::Equals, &square(50.0, 50.0, 1.0), Admitted::Every, usize::MAX),
-            Some(HashSet::new())
-        );
+        assert_eq!(found(&index, &GeoRel::Equals, &square(0.0, 0.0, 1.0)), Some(complete([id.clone()])));
+        assert_eq!(found(&index, &GeoRel::Equals, &square(0.0, 0.0, 2.0)), Some(complete([id])));
+        assert_eq!(found(&index, &GeoRel::Equals, &square(50.0, 50.0, 1.0)), Some(OrderedAnswer::none()));
     }
 
     /// Clause 4.10: an entity matches when any instance of the target
@@ -850,18 +714,9 @@ mod tests {
         let id = uri("urn:ngsi-ld:Region:A");
         index.replace_entity(id.clone(), [(key(), &square(0.0, 0.0, 1.0)), (key(), &square(40.0, 40.0, 1.0))]);
 
-        assert_eq!(
-            index.query(&key(), &GeoRel::Within, &square(0.0, 0.0, 5.0), Admitted::Every, usize::MAX),
-            Some(identifiers([id.clone()]))
-        );
-        assert_eq!(
-            index.query(&key(), &GeoRel::Within, &square(40.0, 40.0, 5.0), Admitted::Every, usize::MAX),
-            Some(identifiers([id.clone()]))
-        );
-        assert_eq!(
-            index.query(&key(), &GeoRel::Intersects, &square(0.0, 0.0, 80.0), Admitted::Every, usize::MAX),
-            Some(identifiers([id]))
-        );
+        assert_eq!(found(&index, &GeoRel::Within, &square(0.0, 0.0, 5.0)), Some(complete([id.clone()])));
+        assert_eq!(found(&index, &GeoRel::Within, &square(40.0, 40.0, 5.0)), Some(complete([id.clone()])));
+        assert_eq!(found(&index, &GeoRel::Intersects, &square(0.0, 0.0, 80.0)), Some(complete([id])));
     }
 
     #[test]
@@ -871,14 +726,8 @@ mod tests {
         index.replace_entity(id.clone(), [(key(), &square(0.0, 0.0, 1.0)), (key(), &square(40.0, 40.0, 1.0))]);
         index.replace_entity(id.clone(), [(key(), &square(0.0, 0.0, 1.0))]);
 
-        assert_eq!(
-            index.query(&key(), &GeoRel::Within, &square(40.0, 40.0, 5.0), Admitted::Every, usize::MAX),
-            Some(HashSet::new())
-        );
-        assert_eq!(
-            index.query(&key(), &GeoRel::Within, &square(0.0, 0.0, 5.0), Admitted::Every, usize::MAX),
-            Some(identifiers([id]))
-        );
+        assert_eq!(found(&index, &GeoRel::Within, &square(40.0, 40.0, 5.0)), Some(OrderedAnswer::none()));
+        assert_eq!(found(&index, &GeoRel::Within, &square(0.0, 0.0, 5.0)), Some(complete([id])));
     }
 
     #[test]
@@ -886,9 +735,135 @@ mod tests {
         let index = seeded();
         let id = uri("urn:ngsi-ld:Region:A");
         index.replace_entity(id.clone(), [(key(), &square(0.0, 0.0, 1.0))]);
-        assert_eq!(
-            index.query(&key(), &GeoRel::Overlaps, &square(0.5, 0.5, 1.0), Admitted::Every, usize::MAX),
-            Some(identifiers([id]))
-        );
+        assert_eq!(found(&index, &GeoRel::Overlaps, &square(0.5, 0.5, 1.0)), Some(complete([id])));
+    }
+
+    /// The partitions the mutation sequences write to: two types under
+    /// `location`.
+    fn keys() -> [SpatialKey; 2] {
+        [
+            key(),
+            SpatialKey::new(TenantRef::UnnamedDefault, IriBuf::from(iri!("https://example.org/Building")), location()),
+        ]
+    }
+
+    /// One mutation of a property test's sequence, on entities and partitions
+    /// named by their index.
+    #[derive(Debug, Clone)]
+    enum Step {
+        /// Replace every entry of an entity with points in partitions.
+        Replace(usize, Vec<(usize, f64, f64)>),
+        /// Add points an entity may be about to convey.
+        Anticipate(usize, Vec<(usize, f64, f64)>),
+        /// Remove every entry of an entity.
+        Remove(usize),
+        /// Capture the generation the next rebuild's snapshot is read at.
+        Capture,
+        /// Rebuild the scope from a snapshot of entity points by partition.
+        Rebuild(Vec<(usize, usize, f64, f64)>),
+    }
+
+    fn steps() -> impl Strategy<Value = Vec<Step>> {
+        let entity = 0..6_usize;
+        let placed = || vec((0..2_usize, -5.0..5.0_f64, -5.0..5.0_f64), 0..3);
+        let step = prop_oneof![
+            (entity.clone(), placed()).prop_map(|(entity, placements)| Step::Replace(entity, placements)),
+            (entity.clone(), placed()).prop_map(|(entity, placements)| Step::Anticipate(entity, placements)),
+            entity.clone().prop_map(Step::Remove),
+            Just(Step::Capture),
+            vec((entity, 0..2_usize, -5.0..5.0_f64, -5.0..5.0_f64), 0..8).prop_map(Step::Rebuild),
+        ];
+        vec(step, 1..30)
+    }
+
+    fn entity_of(entity: usize) -> IdentifierSpelling {
+        uri(&format!("urn:ngsi-ld:V:{entity}"))
+    }
+
+    /// The points of `placements`, each in the partition it names.
+    fn placed(placements: &[(usize, f64, f64)]) -> Vec<(SpatialKey, GeometryForm)> {
+        placements.iter().map(|&(partition, x, y)| (keys()[partition].clone(), point(x, y))).collect()
+    }
+
+    /// Apply `step` to `index`, `generation` holding the last captured one.
+    fn apply(index: &SpatialEntityIndex, step: &Step, generation: &mut u64) {
+        match step {
+            Step::Replace(entity, placements) => {
+                let placed = placed(placements);
+                index.replace_entity(entity_of(*entity), placed.iter().map(|(key, geometry)| (key.clone(), geometry)));
+            }
+            Step::Anticipate(entity, placements) => {
+                let placed = placed(placements);
+                index.anticipate_entity(entity_of(*entity), placed.iter().map(|(key, geometry)| (key.clone(), geometry)));
+            }
+            Step::Remove(entity) => index.remove(&identifier(entity_of(*entity).as_str())),
+            Step::Capture => *generation = index.current_generation(),
+            Step::Rebuild(snapshot) => {
+                let mut entries: HashMap<SpatialKey, Vec<SpatialEntry>> = HashMap::new();
+                for &(entity, partition, x, y) in snapshot {
+                    entries
+                        .entry(keys()[partition].clone())
+                        .or_default()
+                        .extend(SpatialEntry::new(entity_of(entity), &point(x, y)));
+                }
+                index.rebuild(&TenantRef::UnnamedDefault, &location(), entries, *generation);
+            }
+        }
+    }
+
+    /// The identifier and the box of every entry, as the tree yields them
+    /// and as its identifier order holds them, each sorted.
+    type Held = Vec<(String, [f64; 2], [f64; 2])>;
+
+    fn held(index: &SpatialEntityIndex, key: &SpatialKey) -> (Held, Held) {
+        let sorted = |mut held: Held| {
+            held.sort_by(|left, right| {
+                left.0
+                    .cmp(&right.0)
+                    .then(left.1[0].total_cmp(&right.1[0]))
+                    .then(left.1[1].total_cmp(&right.1[1]))
+            });
+            held
+        };
+        index
+            .tree
+            .read_partition(key, |tree, order| {
+                let in_tree = tree
+                    .iter()
+                    .map(|entry| (entry.id().to_string(), entry.envelope().lower(), entry.envelope().upper()));
+                let in_order = order
+                    .range::<str>(..)
+                    .flat_map(|(id, boxes)| boxes.iter().map(move |envelope| (id.to_string(), envelope.lower(), envelope.upper())));
+                (sorted(in_tree.collect()), sorted(in_order.collect()))
+            })
+            .unwrap_or_default()
+    }
+
+    proptest! {
+        #[test]
+        fn the_ordered_view_holds_every_entry_the_tree_holds(steps in steps()) {
+            let index = SpatialEntityIndex::new();
+            let mut generation = index.current_generation();
+            for step in &steps {
+                apply(&index, step, &mut generation);
+                for key in keys() {
+                    let (in_tree, in_order) = held(&index, &key);
+                    assert_eq!(in_order, in_tree, "{step:?} in {key:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn an_answer_names_an_entity_held_under_its_old_and_new_box_once() {
+        let index = seeded();
+        let id = uri("urn:ngsi-ld:Vehicle:A");
+        index.replace_entity(id.clone(), [(key(), &point(0.0, 0.0))]);
+        index.anticipate_entity(id.clone(), [(key(), &point(0.1, 0.1))]);
+        assert_eq!(found(&index, &GeoRel::Intersects, &square(0.0, 0.0, 1.0)), Some(complete([id])));
+        let boxes = index
+            .tree
+            .read_partition(&key(), |_, order| order.boxes_of("urn:ngsi-ld:Vehicle:A").map(<[AABB<[f64; 2]>]>::len));
+        assert_eq!(boxes, Some(Some(2)));
     }
 }

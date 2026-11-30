@@ -17,6 +17,7 @@ use andromeda_ngsi_ld_query::{
     count_policy::CountPolicy,
     entity::compiled::CompiledEntityQuery,
     filter::compiled_filter::CompiledFilter,
+    geo::default_location_narrowing::DefaultLocationNarrowing,
     page_window::PageWindow,
     projection::returned_attributes::ReturnedAttributes,
 };
@@ -56,6 +57,13 @@ impl EntityRepository {
     /// from-end cursor page, read descending so one index scan serves it, is
     /// reversed here.
     ///
+    /// A page cut from a prefix of an in-memory index's candidates that comes
+    /// back short of its window can miss a match past the prefix
+    /// ([`PageAnswer::FinalWhenFull`](andromeda_postgresql_context_query::entity::PageAnswer::FinalWhenFull)),
+    /// so the query is read again with no
+    /// narrowing of its default `location` instances, and that page is the
+    /// answer.
+    ///
     /// # Errors
     ///
     /// Returns [`ContextStoreError`] when a name the query reads cannot be
@@ -75,6 +83,15 @@ impl EntityRepository {
         let built = entity_sql::build_query(target, compiled, window, count, &names)?;
 
         let head_rows = self.reads.acquire_planned(built.planning).await?.fetch(&built.select).await?;
+        let (built, head_rows) = if built.answer.answered_by(head_rows.len()) {
+            (built, head_rows)
+        } else {
+            let mut unnarrowed = compiled.clone(); // clone: the query the caller holds keeps its narrowing
+            unnarrowed.selection.default_location = DefaultLocationNarrowing::Unnarrowed;
+            let built = entity_sql::build_query(target, &unnarrowed, window, count, &names)?;
+            let head_rows = self.reads.acquire_planned(built.planning).await?.fetch(&built.select).await?;
+            (built, head_rows)
+        };
         let window_count = page_total(&head_rows, matches!(built.total, EntityTotal::OnPageRows { .. }))?;
         let step = match &built.total {
             EntityTotal::OnPageRows { uncounted: total } | EntityTotal::Counted(total) if total.walked.is_some() => page_step(&head_rows)?,

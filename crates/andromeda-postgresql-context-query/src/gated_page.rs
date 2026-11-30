@@ -123,7 +123,20 @@ impl PageSource<'_> {
         window: &PageWindow,
         total: PageTotal,
     ) -> Result<(ProjectedPage, ReadOrder), RenderError> {
-        let mut page = Query::select();
+        self.page_beside(Query::select(), relations, condition, window, total)
+    }
+
+    /// The page [`PageSource::page_through`] cuts, its selection read beside
+    /// the relations `page` already reads, which come first in its `FROM`
+    /// list.
+    pub(crate) fn page_beside(
+        &self,
+        mut page: SelectStatement,
+        relations: EntityRelations,
+        condition: Condition,
+        window: &PageWindow,
+        total: PageTotal,
+    ) -> Result<(ProjectedPage, ReadOrder), RenderError> {
         relations.apply_from(&mut page, self.schema, self.rows.standing());
         page.cond_where(condition);
         let (keys, read_order) = window_and_sort_keys(&mut page, self.rows, self.query, window, &self.names.attributes)?;
@@ -143,15 +156,6 @@ impl PageSource<'_> {
             selection: selection_conditions(self.query, self.names, self.rows, &self.relations.source),
             tested: tested_conditions(self.query, self.names, &walked_rows(self.rows), q, geo)?,
         })
-    }
-
-    /// How many matches the page needs from where the walk starts: every
-    /// Entity an offset skips and the page itself, or the page past a cursor.
-    pub(crate) fn need(&self) -> u64 {
-        match self.window.start {
-            PageStart::Offset(offset) => u64::from(offset) + u64::from(self.window.limit),
-            PageStart::Cursor(_) => u64::from(self.window.limit),
-        }
     }
 }
 
@@ -182,7 +186,7 @@ pub(crate) fn gated_page(
     reads: GatedReads,
     columns: GatedColumns,
 ) -> Result<(ProjectedPage, ReadOrder), RenderError> {
-    let need = source.need();
+    let need = source.window.need();
     let (short, read_order) = short_walk(walk, source.window, need)?;
     let ProjectedPage { select: short, order } = short;
     let continued = continued_walk(walk, source.window, need, &order)?;

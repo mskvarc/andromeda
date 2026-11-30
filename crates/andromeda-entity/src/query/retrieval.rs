@@ -211,7 +211,7 @@ impl EntityQueryService {
     ) -> Result<QueryOutcome, EntityError> {
         // The spatial index narrows only the default `location` instances,
         // so the store still evaluates the geo-query over what it narrowed.
-        let narrowed = self.spatial_prefilter(target, compiled).await;
+        let narrowed = self.spatial_prefilter(target, compiled, window).await;
         let mut outcome = self.query_store.query_compiled(target, &narrowed, window, count).await?;
         for row in &mut outcome.rows {
             if let StoredEntry::Read(row) = row {

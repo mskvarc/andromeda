@@ -2293,7 +2293,9 @@ dependencies = [
  "iri-rs",
  "parking_lot 0.13.0",
  "pretty_assertions",
+ "proptest",
  "rstar 0.14.0",
+ "smallvec",
 ]
 
 [[package]]

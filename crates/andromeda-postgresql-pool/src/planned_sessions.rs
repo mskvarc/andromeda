@@ -57,8 +57,8 @@ impl PlannedSessions {
     /// [`StatementPlanning::GenericGatedBranches`], at most `max_connections`
     /// of them, each acquired within `acquire_timeout`.
     ///
-    /// Those are the gated pages and candidate reads that keep one generic
-    /// plan per connection. Such a page binds and executes in a fraction of a
+    /// Those are the Entity pages and temporal candidate reads that keep one
+    /// generic plan per connection. Such a page binds and executes in a fraction of a
     /// millisecond, so opening a transaction to set its planning costs about
     /// as much as the page.
     ///

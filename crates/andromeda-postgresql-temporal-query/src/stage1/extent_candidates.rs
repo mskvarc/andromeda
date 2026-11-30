@@ -25,6 +25,7 @@ use crate::{
 use andromeda_ngsi_ld_query::temporal::{compiled::CompiledTemporalQuery, contributed_entities::ContributedEntities};
 use andromeda_postgresql_query::{
     error::RenderError,
+    geo_reference::GeoReference,
     history_source::{HistoryBranch, PendingEntries},
     query_names::QueryNames,
     stored_geometry::{BoxIndexing, GeometryBox, box_test},
@@ -83,7 +84,7 @@ impl<'q> ExtentRead<'q> {
         };
         Ok(box_test(
             &geo.georel,
-            geo.geometry(),
+            &GeoReference::inline(geo.geometry()),
             &GeometryBox::stream_extent(Expr::col((Rs, TemporalAttributeStreams::ValueExtent))),
             BoxIndexing::Indexed,
         )?

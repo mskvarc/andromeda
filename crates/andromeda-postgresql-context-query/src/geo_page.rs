@@ -80,6 +80,7 @@ use andromeda_postgresql_query::{
     entity_row_refs::EntityRowRefs,
     error::RenderError,
     geo_predicate as geo_sql,
+    geo_reference::ReferenceReading,
     one_time_gate::CandidateBound,
     q_predicate::{instance_scan::InstanceScan, keyed_term::CensusCount, projection::compile},
     query_names::QueryNames,
@@ -231,19 +232,22 @@ impl GeoWalk {
 
 /// The probe of a walk of `source` that leaves `geo` to each Entity it
 /// yields, `geo` over [`walked_rows`] beside `q`, the condition a `q`
-/// compiles to over them when the query has one.
+/// compiles to over them when the query has one, the reference read as
+/// `reading` says.
 ///
 /// # Errors
 ///
 /// Fails as rendering the geo-query fails: a reference geometry with no EWKB
 /// spelling, or `georel=near` naming no distance.
-pub(crate) fn geo_probe(source: &PageSource<'_>, geo: &CompiledGeoQuery, q: Option<Condition>) -> Result<Condition, RenderError> {
+pub(crate) fn geo_probe(source: &PageSource<'_>, geo: &CompiledGeoQuery, q: Option<Condition>, reading: ReferenceReading) -> Result<Condition, RenderError> {
     let walked = walked_rows(source.rows);
-    Ok(Condition::all().add_option(q).add(geo_sql::probe(geo, &walked, &source.names.attributes)?))
+    Ok(Condition::all()
+        .add_option(q)
+        .add(geo_sql::probe(geo, &walked, &source.names.attributes, reading)?))
 }
 
 /// `q` over [`walked_rows`] of `source`, as a geo page's walks probe it.
-fn walked_q(source: &PageSource<'_>, q: &CompiledFilter) -> Condition {
+pub(crate) fn walked_q(source: &PageSource<'_>, q: &CompiledFilter) -> Condition {
     compile(q.reading(), &InstanceScan::Walked(&walked_rows(source.rows)), source.names)
 }
 
@@ -285,7 +289,12 @@ pub(crate) fn geo_page(source: &PageSource<'_>, candidates: GeoCandidates<'_>, c
     let walk = PageWalk {
         source: walked_source,
         walked: walked_source.conditions(QFilter::Omitted, GeoFilter::Omitted)?,
-        probe: geo_probe(source, candidates.geo, source.query.selection.q.as_ref().map(|q| walked_q(source, q)))?,
+        probe: geo_probe(
+            source,
+            candidates.geo,
+            source.query.selection.q.as_ref().map(|q| walked_q(source, q)),
+            ReferenceReading::Inline,
+        )?,
         short: GEO_SHORT_WALK,
         continued: Some(GEO_CONTINUED_WALK),
         order: WalkOrder::Page,

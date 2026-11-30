@@ -14,6 +14,11 @@
 //! read only while the column holds every instance of the Attribute, under the
 //! same selectors and projected under the same sort columns, so the walk's
 //! rows order as the page's do.
+//!
+//! A walk of the identifiers an index named reads them first, already in page
+//! order, and looks each Entity up by its identifier ([`in_named_order`]): the
+//! identifiers' order is the page's, so nothing past their own sort is sorted
+//! and the walk stops at the rows the page needs.
 
 use crate::{
     entity_page::{PageTotal, ProjectedPage},
@@ -28,7 +33,14 @@ use andromeda_ngsi_ld_query::{
     read_order::ReadOrder,
 };
 use andromeda_postgresql_query::error::RenderError;
-use sea_query::Condition;
+use andromeda_postgresql_schema::current::Entities;
+use sea_query::{Condition, Expr, ExprTrait, Iden, Query, SelectStatement};
+
+/// The identifiers an index named, sorted in page order, as a walk reads
+/// them.
+#[derive(Iden, Clone, Copy)]
+#[iden = "named"]
+pub(crate) struct Named;
 
 /// The order a walk visits the Entities of its selection in.
 pub(crate) enum WalkOrder {
@@ -108,6 +120,33 @@ pub(crate) fn every_in_page_order(
     start: PageStart,
 ) -> Result<(ProjectedPage, ReadOrder), RenderError> {
     let (mut every, read_order) = source.page_through(relations, selectors, &PageWindow { limit: 0, start }, PageTotal::Omitted)?;
+    every.select.reset_limit().offset(0);
+    Ok((every, read_order))
+}
+
+/// Every Entity of the selection `relations` read under `selectors` whose
+/// identifier `named` lists, in page order from `start`, behind `OFFSET 0`,
+/// and the order they come back in.
+///
+/// `named` is `SELECT "id" …` sorted in the order the page is read in behind
+/// `OFFSET 0`. It is read first, and each Entity is looked up by its
+/// identifier, which the identifiers' order already puts in page order.
+///
+/// # Errors
+///
+/// Fails as rendering the page's sort keys fails: a reference geometry with no
+/// EWKB spelling, or a distance ordering with no reference geometry.
+pub(crate) fn in_named_order(
+    source: &PageSource<'_>,
+    relations: EntityRelations,
+    selectors: Condition,
+    named: SelectStatement,
+    start: PageStart,
+) -> Result<(ProjectedPage, ReadOrder), RenderError> {
+    let mut read = Query::select();
+    read.from_subquery(named, Named);
+    let looked_up = selectors.add(source.rows.identity_column(Entities::Id).eq(Expr::col((Named, Entities::Id))));
+    let (mut every, read_order) = source.page_beside(read, relations, looked_up, &PageWindow { limit: 0, start }, PageTotal::Omitted)?;
     every.select.reset_limit().offset(0);
     Ok((every, read_order))
 }
