@@ -21,21 +21,22 @@ use crate::{
     alias::Rs,
     stage1::{
         contributed_candidates::contributed_candidates,
+        geometry_overlap::GeometryOverlap,
         queued_candidates::{queued_candidates, stream_holder},
     },
 };
 use andromeda_ngsi_ld_query::temporal::{compiled::CompiledTemporalQuery, contributed_entities::ContributedEntities};
 use andromeda_postgresql_query::{
     error::RenderError,
-    geo_reference::GeoReference,
+    geo_reference::ReferenceReading,
     history_source::{HistoryBranch, PendingEntries},
     query_names::QueryNames,
-    stored_geometry::{BoxIndexing, GeometryBox, box_test},
+    stored_geometry::GeometryBox,
 };
 use andromeda_postgresql_schema::temporal::TemporalAttributeStreams;
 use andromeda_postgresql_seaquery::branch::qualified;
 use andromeda_postgresql_stored_values::attribute_name_key::AttributeNameKey;
-use sea_query::{Expr, ExprTrait, Query, SelectStatement, SimpleExpr, UnionType};
+use sea_query::{Expr, ExprTrait, Query, SelectStatement, UnionType};
 
 /// How many Evolutions a geo page walks before it reads the candidates.
 ///
@@ -63,7 +64,7 @@ pub(super) struct ExtentRead<'q> {
     /// The dictionary key of the `GeoProperty` the query names.
     geoproperty: AttributeNameKey,
     /// The box test over the stream extent under `rs`.
-    overlap: SimpleExpr,
+    overlap: GeometryOverlap,
     /// The Entities a Context Source contributed to a split query.
     contributed: &'q ContributedEntities,
 }
@@ -84,17 +85,13 @@ impl<'q> ExtentRead<'q> {
         let Some(geoproperty) = names.attributes.get_str(geo.geoproperty.as_str()) else {
             return Ok(None);
         };
-        Ok(box_test(
-            &geo.georel,
-            &GeoReference::inline(geo.geometry()),
-            &GeometryBox::stream_extent(Expr::col((Rs, TemporalAttributeStreams::ValueExtent))),
-            BoxIndexing::Indexed,
-        )?
-        .map(|overlap| ExtentRead {
-            geoproperty,
-            overlap,
-            contributed: &compiled.contributed,
-        }))
+        Ok(
+            GeometryOverlap::of(geo, &GeometryBox::stream_extent(Expr::col((Rs, TemporalAttributeStreams::ValueExtent))))?.map(|overlap| ExtentRead {
+                geoproperty,
+                overlap,
+                contributed: &compiled.contributed,
+            }),
+        )
     }
 
     /// The Evolutions of `branch` holding a stream of the `GeoProperty` whose
@@ -102,13 +99,14 @@ impl<'q> ExtentRead<'q> {
     /// their surrogate keys over recorded rows alone; where the branch reads
     /// its queue, their identifiers beside every queued Entity, whose queued
     /// geometries no extent holds.
-    pub(super) fn candidates(&self, branch: &HistoryBranch) -> SelectStatement {
+    pub(super) fn candidates(&self, branch: &HistoryBranch, reading: ReferenceReading) -> SelectStatement {
         let mut candidates = Query::select();
         candidates.from(qualified(branch.schema(), TemporalAttributeStreams::Table).alias(Rs));
         stream_holder(&mut candidates, branch);
         candidates
             .and_where(Expr::col((Rs, TemporalAttributeStreams::AttributeNameKey)).eq(self.geoproperty.get()))
-            .and_where(self.overlap.clone());
+            // clone: the test stays available to the statement of another reading
+            .and_where(self.overlap.read(reading).clone());
         if let Some(contributed) = contributed_candidates(branch, self.contributed) {
             candidates.union(UnionType::All, contributed);
         }
@@ -140,7 +138,7 @@ mod tests {
             window::TimeInterval,
         },
     };
-    use andromeda_postgresql_query::{history_source::HistoryBranch, query_names::QueryNames};
+    use andromeda_postgresql_query::{geo_reference::ReferenceReading, history_source::HistoryBranch, query_names::QueryNames};
     use andromeda_postgresql_seaquery::{assert_statement_snapshot, statement_planning::StatementPlanning};
     use andromeda_postgresql_stored_values::{entity_type_name_key::EntityTypeNameKey, resolved_names::ResolvedNames};
     use pretty_assertions::assert_eq;
@@ -186,18 +184,37 @@ mod tests {
         assert_statement_snapshot!("extent-candidates-a-near-query-over-a-type-walk-reads-the-stream-extents", statement);
     }
 
+    /// The page is planned once per connection, so it reads the reference
+    /// and the envelope around it once per execution; its count is planned
+    /// with its values and spells them in.
+    #[test]
+    fn the_page_reads_the_reference_once_and_its_count_spells_it_in() {
+        let stage1 = recorded_stage1(&created(near_query(4.5, "2000")));
+        assert_eq!(stage1.planning, StatementPlanning::GenericGatedBranches);
+        assert_eq!(stage1.count_planning, StatementPlanning::BoundValues);
+        let page = stage1.select.to_string(PostgresQueryBuilder);
+        let count = stage1.count.expect("count requested").to_string(PostgresQueryBuilder);
+        for expression in ["ST_MakeValid(ST_GeomFromEWKB(", "ST_MakeEnvelope("] {
+            let once = format!("(SELECT {expression}");
+            assert!(page.contains(expression), "{expression}: {page}");
+            assert_eq!(page.matches(&once).count(), page.matches(expression).count(), "{expression}: {page}");
+            assert!(count.contains(expression), "{expression}: {count}");
+            assert_eq!(count.matches(&once).count(), 0, "{expression}: {count}");
+        }
+    }
+
     #[test]
     fn the_near_envelope_is_the_entity_geo_querys() {
         let compiled = near_query(4.5, "2000");
         let read = ExtentRead::of(&compiled, &sensor_names()).expect("renders").expect("a near box");
-        let single = read.candidates(&HistoryBranch::live_recorded());
+        let single = read.candidates(&HistoryBranch::live_recorded(), ReferenceReading::Inline);
         assert_statement_snapshot!("extent-candidates-the-near-envelope-is-the-entity-geo-querys-1", single);
         let (_, values) = single.build(PostgresQueryBuilder);
         assert_eq!(doubles(&values), envelope_bounds(4.5, "2000"));
 
         let compiled = near_query(179.99, "2000");
         let read = ExtentRead::of(&compiled, &sensor_names()).expect("renders").expect("a near box");
-        let split = read.candidates(&HistoryBranch::live_recorded());
+        let split = read.candidates(&HistoryBranch::live_recorded(), ReferenceReading::Inline);
         assert_statement_snapshot!("extent-candidates-the-near-envelope-is-the-entity-geo-querys-2", split);
         let (_, values) = split.build(PostgresQueryBuilder);
         assert_eq!(doubles(&values), envelope_bounds(179.99, "2000"));
@@ -322,7 +339,7 @@ mod tests {
         for (index, axis) in [TimeProp::Created, TimeProp::Modified, TimeProp::Deleted].into_iter().enumerate() {
             let statement = recorded_stage1(&on_axis(near_query(4.5, "2000"), axis)).select;
             let sql = statement.to_string(PostgresQueryBuilder);
-            assert!(sql.contains(r#""rs"."value_extent" && ST_MakeEnvelope("#), "{axis}: {sql}");
+            assert!(sql.contains(r#""rs"."value_extent" && (SELECT ST_MakeEnvelope("#), "{axis}: {sql}");
             assert!(!sql.contains("temporal_stream_buckets"), "{axis}: {sql}");
             assert_statement_snapshot!(
                 format!("extent-candidates-a-created-modified-or-deleted-window-reads-the-extents-{}", index + 1),

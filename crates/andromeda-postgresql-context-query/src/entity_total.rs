@@ -13,6 +13,7 @@ use andromeda_ngsi_ld_query::{count_policy::CountPolicy, entity::compiled::Compi
 use andromeda_postgresql_query::{
     entity_row_refs::EntityRowRefs,
     error::RenderError,
+    geo_reference::ReferenceReading,
     id_pattern_trigrams::ID_PATTERN_CANDIDATE_BOUND,
     one_time_gate::CandidateBound,
     q_predicate::keyed_term::{CandidateRead, KeyedCandidates},
@@ -113,6 +114,9 @@ pub(crate) struct TotalSource<'a> {
     /// The relation the page is driven by, which decides what of the
     /// selectors the whole filter is left to test.
     pub(crate) filtered: &'a RowSource,
+    /// How the statement counting the total reads the geo-query's reference,
+    /// which its planning decides.
+    pub(crate) reading: ReferenceReading,
 }
 
 /// The total `count` asks for, carried on the page's rows when
@@ -140,7 +144,15 @@ pub(crate) fn entity_total(
     }
     let whole = match whole {
         Some(whole) => whole,
-        None => build_entity_conditions(source.query, source.names, source.rows, source.filtered, QFilter::Whole, GeoFilter::Matched)?,
+        None => build_entity_conditions(
+            source.query,
+            source.names,
+            source.rows,
+            source.filtered,
+            QFilter::Whole,
+            GeoFilter::Matched,
+            source.reading,
+        )?,
     };
     let relations = EntityRelations::for_count(source.query, &source.names.types, source.schema);
     let total = match candidates {
@@ -163,6 +175,7 @@ pub(crate) fn entity_total(
                                     &relations.source,
                                     QFilter::Except(term),
                                     GeoFilter::Probed,
+                                    source.reading,
                                 )?,
                                 candidates: select,
                                 read,

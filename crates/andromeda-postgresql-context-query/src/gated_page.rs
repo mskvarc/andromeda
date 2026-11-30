@@ -79,6 +79,7 @@ use andromeda_ngsi_ld_query::{
 use andromeda_postgresql_query::{
     entity_row_refs::EntityRowRefs,
     error::RenderError,
+    geo_reference::ReferenceReading,
     one_time_gate::{CandidateBound, index_entries::IndexEntries, walk_matches::WalkMatches, wrapped},
     query_names::QueryNames,
 };
@@ -100,6 +101,9 @@ pub(crate) struct PageSource<'a> {
     pub(crate) window: &'a PageWindow,
     /// The dictionary keys the query reads.
     pub(crate) names: &'a QueryNames,
+    /// How the statement reads the geo-query's reference, which its planning
+    /// decides.
+    pub(crate) reading: ReferenceReading,
 }
 
 impl PageSource<'_> {
@@ -139,13 +143,14 @@ impl PageSource<'_> {
     ) -> Result<(ProjectedPage, ReadOrder), RenderError> {
         relations.apply_from(&mut page, self.schema, self.rows.standing());
         page.cond_where(condition);
-        let (keys, read_order) = window_and_sort_keys(&mut page, self.rows, self.query, window, &self.names.attributes)?;
+        let (keys, read_order) = window_and_sort_keys(&mut page, self.rows, self.query, window, &self.names.attributes, self.reading)?;
         Ok((projected_page(page, self.rows, keys, total), read_order))
     }
 
-    /// The selection filtered as `q` and `geo` say.
+    /// The selection filtered as `q` and `geo` say, the geo-query's reference
+    /// read as the statement reads it.
     pub(crate) fn condition(&self, q: QFilter<'_>, geo: GeoFilter) -> Result<Condition, RenderError> {
-        build_entity_conditions(self.query, self.names, self.rows, &self.relations.source, q, geo)
+        build_entity_conditions(self.query, self.names, self.rows, &self.relations.source, q, geo, self.reading)
     }
 
     /// The filters of [`PageSource::condition`], split as a walk reads them:
@@ -154,7 +159,7 @@ impl PageSource<'_> {
     pub(crate) fn conditions(&self, q: QFilter<'_>, geo: GeoFilter) -> Result<EntityConditions, RenderError> {
         Ok(EntityConditions {
             selection: selection_conditions(self.query, self.names, self.rows, &self.relations.source),
-            tested: tested_conditions(self.query, self.names, &walked_rows(self.rows), q, geo)?,
+            tested: tested_conditions(self.query, self.names, &walked_rows(self.rows), q, geo, self.reading)?,
         })
     }
 }

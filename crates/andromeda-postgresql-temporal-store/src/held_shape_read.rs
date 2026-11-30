@@ -6,9 +6,9 @@ use crate::{error::TemporalStoreError, reader::stored_attribute_shape, repo::Tem
 use andromeda_ngsi_ld_lexicon::attribute_name::AttributeName;
 use andromeda_ngsi_ld_query::temporal::compiled::CompiledTemporalQuery;
 use andromeda_postgresql_query::history_source::HistoryBranch;
-use andromeda_postgresql_seaquery::statement_planning::StatementPlanning;
 use andromeda_postgresql_temporal_query::stage1::held_shapes::{
     CombinationColumn,
+    HELD_SHAPES_PLANNING,
     ShapeCombination,
     ShapeHolders as StatementHolders,
     build_held_shapes_query,
@@ -66,10 +66,8 @@ impl TemporalRepository {
         let Some(statement) = build_held_shapes_query(branch, holders, compiled, &names, &combinations).map_err(TemporalStoreError::Render)? else {
             return Ok(HashMap::new());
         };
-        // The candidates a combination names range from none to most of the
-        // branch, so the plan is chosen for the combinations bound.
         let rows = self
-            .execute_temporal_query(ObservedStatement::TemporalAggregationShapeCheck, &statement, StatementPlanning::BoundValues)
+            .execute_temporal_query(ObservedStatement::TemporalAggregationShapeCheck, &statement, HELD_SHAPES_PLANNING)
             .await?;
         let mut held: HashMap<AttributeName, HashSet<RecordedAttributeShape>> = HashMap::new();
         for row in rows {

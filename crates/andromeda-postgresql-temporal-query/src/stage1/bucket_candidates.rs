@@ -25,6 +25,7 @@ use crate::{
     stage1::{
         contributed_candidates::contributed_candidates,
         extent_candidates::EXTENT_SHORT_WALK,
+        geometry_overlap::GeometryOverlap,
         queued_candidates::{queued_candidates, stream_holder},
     },
 };
@@ -32,16 +33,16 @@ use andromeda_ngsi_ld_query::temporal::{compiled::CompiledTemporalQuery, contrib
 use andromeda_postgresql_query::{
     bucket_window::BucketWindow,
     error::RenderError,
-    geo_reference::GeoReference,
+    geo_reference::ReferenceReading,
     history_source::{HistoryBranch, PendingEntries},
     one_time_gate::bounded,
     query_names::QueryNames,
-    stored_geometry::{BoxIndexing, GeometryBox, box_test},
+    stored_geometry::GeometryBox,
 };
 use andromeda_postgresql_schema::temporal::{TemporalAttributeStreams, TemporalStreamBuckets};
 use andromeda_postgresql_seaquery::branch::qualified;
 use andromeda_postgresql_stored_values::attribute_name_key::AttributeNameKey;
-use sea_query::{Expr, ExprTrait, JoinType, Query, SelectStatement, SimpleExpr, UnionType};
+use sea_query::{Expr, ExprTrait, JoinType, Query, SelectStatement, UnionType};
 
 /// How many Evolutions a geo page whose window the buckets summarise walks
 /// before it reads the candidates: as many as a page reading the extents
@@ -62,7 +63,7 @@ pub(super) struct BucketRead<'q> {
     /// The dictionary key of the `GeoProperty` the query names.
     geoproperty: AttributeNameKey,
     /// The box test over the bucket's box under `rb`.
-    overlap: SimpleExpr,
+    overlap: GeometryOverlap,
     /// The window the buckets meet.
     window: BucketWindow,
     /// The Entities a Context Source contributed to a split query.
@@ -89,18 +90,14 @@ impl<'q> BucketRead<'q> {
         let Some(geoproperty) = names.attributes.get_str(geo.geoproperty.as_str()) else {
             return Ok(None);
         };
-        Ok(box_test(
-            &geo.georel,
-            &GeoReference::inline(geo.geometry()),
-            &GeometryBox::stream_bucket(Expr::col((Rb, TemporalStreamBuckets::Extent))),
-            BoxIndexing::Indexed,
-        )?
-        .map(|overlap| BucketRead {
-            geoproperty,
-            overlap,
-            window,
-            contributed: &compiled.contributed,
-        }))
+        Ok(
+            GeometryOverlap::of(geo, &GeometryBox::stream_bucket(Expr::col((Rb, TemporalStreamBuckets::Extent))))?.map(|overlap| BucketRead {
+                geoproperty,
+                overlap,
+                window,
+                contributed: &compiled.contributed,
+            }),
+        )
     }
 
     /// The Evolutions of `branch` holding a stream of the `GeoProperty` with
@@ -109,13 +106,14 @@ impl<'q> BucketRead<'q> {
     /// contributed: their surrogate keys over recorded rows alone; where the
     /// branch reads its queue, their identifiers beside every queued Entity,
     /// whose queued geometries no bucket holds.
-    pub(super) fn candidates(&self, branch: &HistoryBranch) -> SelectStatement {
+    pub(super) fn candidates(&self, branch: &HistoryBranch, reading: ReferenceReading) -> SelectStatement {
         let mut buckets = Query::select();
         buckets
             .column((Rb, TemporalStreamBuckets::StreamKey))
             .from(qualified(branch.schema(), TemporalStreamBuckets::Table).alias(Rb))
             .and_where(Expr::col((Rb, TemporalStreamBuckets::AttributeNameKey)).eq(self.geoproperty.get()))
-            .and_where(self.overlap.clone())
+            // clone: the test stays available to the statement of another reading
+            .and_where(self.overlap.read(reading).clone())
             .cond_where(self.window.buckets(&Expr::col((Rb, TemporalStreamBuckets::BucketStart))));
         let mut candidates = Query::select();
         candidates.from_subquery(bounded(buckets, BUCKET_ROW_BOUND), Rb).join_as(
@@ -153,7 +151,7 @@ mod tests {
             window::TimeInterval,
         },
     };
-    use andromeda_postgresql_query::history_source::HistoryBranch;
+    use andromeda_postgresql_query::{geo_reference::ReferenceReading, history_source::HistoryBranch};
     use andromeda_postgresql_seaquery::{assert_statement_snapshot, statement_planning::StatementPlanning};
     use pretty_assertions::assert_eq;
     use sea_query::{Alias, IntoIden, PostgresQueryBuilder, SelectStatement, Value, Values};
@@ -188,7 +186,7 @@ mod tests {
         BucketRead::of(compiled, &sensor_names())
             .expect("renders")
             .expect("a bucket read")
-            .candidates(&HistoryBranch::live_recorded())
+            .candidates(&HistoryBranch::live_recorded(), ReferenceReading::Inline)
     }
 
     /// `compiled` over `interval` on `observedAt`.
@@ -203,6 +201,24 @@ mod tests {
         assert_eq!(stage1.planning, StatementPlanning::GenericGatedBranches);
         let statement = stage1.select;
         assert_statement_snapshot!("bucket-candidates-a-within-query-over-a-between-window-reads-the-buckets", statement);
+    }
+
+    /// The page is planned once per connection, so it reads the reference
+    /// once per execution; its count is planned with its values and spells
+    /// it in.
+    #[test]
+    fn the_page_reads_the_reference_once_and_its_count_spells_it_in() {
+        let stage1 = recorded_stage1(&within_the_hour());
+        assert_eq!(stage1.planning, StatementPlanning::GenericGatedBranches);
+        assert_eq!(stage1.count_planning, StatementPlanning::BoundValues);
+        let page = stage1.select.to_string(PostgresQueryBuilder);
+        let count = stage1.count.expect("count requested").to_string(PostgresQueryBuilder);
+        let reference = "ST_MakeValid(ST_GeomFromEWKB(";
+        let once = format!("(SELECT {reference}");
+        assert!(page.contains(reference), "{page}");
+        assert_eq!(page.matches(&once).count(), page.matches(reference).count(), "{page}");
+        assert!(count.contains(reference), "{count}");
+        assert_eq!(count.matches(&once).count(), 0, "{count}");
     }
 
     #[test]

@@ -13,6 +13,7 @@ use andromeda_ngsi_ld_query::{
 };
 use andromeda_postgresql_query::{
     error::RenderError,
+    geo_reference::ReferenceReading,
     history_source::HistoryBranch,
     operator::{PatternIndexes, pattern as pattern_predicate},
     query_names::QueryNames,
@@ -34,13 +35,14 @@ pub(super) enum PatternTest {
 }
 
 /// Build entity-level conditions for temporal queries, over the Evolutions
-/// under the `e` alias.
+/// under the `e` alias, the geo-query's reference read as `reading` says.
 pub(super) fn build_entity_conditions_for_temporal(
     branch: &HistoryBranch,
     compiled: &CompiledTemporalQuery,
     names: &QueryNames,
     type_test: TypeTest,
     pattern_test: PatternTest,
+    reading: ReferenceReading,
 ) -> Result<Condition, RenderError> {
     let mut condition = Condition::all();
 
@@ -76,14 +78,14 @@ pub(super) fn build_entity_conditions_for_temporal(
 
     // Clause 5.7.4.4 S5 to S7: the value, geo and scope filters, from which
     // the entities a Context Source contributed to a split query are exempt.
-    if let Some(filters) = value_filter_condition(branch, compiled, names)? {
+    if let Some(filters) = value_filter_condition(branch, compiled, names, reading)? {
         condition = condition.add(filters);
     }
 
     // Clauses 5.7.4.5 and 6.3.13: an entity the `pick` / `omit` projection
     // would reduce to no member is not selected, so it is left out here, where
     // the count and the page are taken.
-    if let Some(members) = projected_member_condition(branch, compiled, names)? {
+    if let Some(members) = projected_member_condition(branch, compiled, names, reading)? {
         condition = condition.add(members);
     }
 

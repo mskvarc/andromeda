@@ -32,6 +32,7 @@ use crate::stage1::{
 use andromeda_ngsi_ld_query::temporal::compiled::CompiledTemporalQuery;
 use andromeda_postgresql_query::{
     error::RenderError,
+    geo_reference::ReferenceReading,
     history_source::{BesideComparison, HistoryBranch, entity_rows::entity_rows},
     one_time_gate::{bounded, candidates::Candidates},
     query_names::QueryNames,
@@ -56,9 +57,10 @@ pub(super) fn gated_count(
     step: &CandidateStep<'_>,
     bound: u64,
 ) -> Result<SelectStatement, RenderError> {
+    let reading = ReferenceReading::under(step.count_read().planning());
     let walked = evolution_rows(branch, compiled, names, Among::Every);
     let narrowed = evolution_rows(branch, compiled, names, Among::Candidates);
-    let conditions = build_entity_conditions_for_temporal(branch, compiled, names, walked.type_test, PatternTest::Tested)?;
+    let conditions = build_entity_conditions_for_temporal(branch, compiled, names, walked.type_test, PatternTest::Tested, reading)?;
     let key = walked_key(branch);
     let mut keys = keys_of(narrowed.counted, key);
     keys.and_where(Candidates::FIRST.within(bound));
@@ -67,7 +69,7 @@ pub(super) fn gated_count(
     keys.union(UnionType::All, walked_keys);
     let window_match = temporal_match_subquery(branch, compiled, names, BesideComparison::Key);
     let mut count = counted_ids(looked_up(branch, keys, key), conditions, window_match);
-    let [candidates, stored_count] = Candidates::FIRST.counted(bounded(step.candidates(branch), bound));
+    let [candidates, stored_count] = Candidates::FIRST.counted(bounded(step.candidates(branch, reading), bound));
     count.with_cte(WithClause::new().cte(candidates).cte(stored_count).to_owned());
     Ok(count)
 }

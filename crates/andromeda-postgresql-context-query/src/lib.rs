@@ -21,6 +21,7 @@ pub mod filter_reads;
 #[cfg(test)]
 mod fixed_instant_tests;
 mod gated_page;
+mod gated_page_planning;
 mod gated_reads;
 mod gated_steps;
 mod geo_page;

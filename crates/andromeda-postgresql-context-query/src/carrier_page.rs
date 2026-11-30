@@ -103,8 +103,16 @@ pub(crate) fn carrier_page(source: &PageSource<'_>, carriers: SelectStatement, c
     let probed = EntityRowRefs::aliased(source.schema.cloned(), Walked, Probed).standing_at(source.rows.standing());
     let mut probe = Query::select();
     probe.expr(Expr::val(1)).from_as(probed.table(EntitySearch::Table), Probed).cond_where(
-        build_entity_conditions(source.query, source.names, &probed, &RowSource::Entities, QFilter::Whole, GeoFilter::Matched)?
-            .add(Expr::col((Probed, EntitySearch::EntityKey)).eq(probed.entity_key_column())),
+        build_entity_conditions(
+            source.query,
+            source.names,
+            &probed,
+            &RowSource::Entities,
+            QFilter::Whole,
+            GeoFilter::Matched,
+            source.reading,
+        )?
+        .add(Expr::col((Probed, EntitySearch::EntityKey)).eq(probed.entity_key_column())),
     );
     let walk = PageWalk {
         source: PageSource {

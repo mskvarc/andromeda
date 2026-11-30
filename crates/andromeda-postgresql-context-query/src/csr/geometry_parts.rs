@@ -12,9 +12,14 @@
 //! disjoint, so a registration is never counted twice.
 
 use andromeda_ngsi_ld_query::geo::{compiled_geo_query::CompiledGeoQuery, registration_area::RegistrationGeometry};
-use andromeda_postgresql_query::{error::RenderError, geo_predicate::registration_area, stored_geometry::StoredGeometry};
+use andromeda_postgresql_query::{error::RenderError, geo_predicate::registration_area, geo_reference::ReferenceReading, stored_geometry::StoredGeometry};
 use andromeda_postgresql_schema::csr::Csr;
+use andromeda_postgresql_seaquery::statement_planning::StatementPlanning;
 use sea_query::{Condition, Expr as SeaExpr, ExprTrait};
+
+/// How PostgreSQL plans a discovery statement: any plan the plan cache
+/// chooses, so the reference is spelled into each test.
+const DISCOVERY_PLANNING: StatementPlanning = StatementPlanning::Cached;
 
 /// The registrations a geoquery keeps, as two disjoint conditions over the
 /// registration's own columns.
@@ -38,7 +43,7 @@ pub fn geometry_parts(geo: &CompiledGeoQuery) -> Result<Option<GeometryParts>, R
     // Clause 4.7.2 stores an invalid geometry as written; the relation judges
     // its repaired form, and the box test reads the box the index keys.
     let stored = StoredGeometry::written(SeaExpr::col(reach), SeaExpr::col(repaired), SeaExpr::col(written));
-    let Some(area) = registration_area(geo, &stored)? else {
+    let Some(area) = registration_area(geo, &stored, ReferenceReading::under(DISCOVERY_PLANNING))? else {
         return Ok(None);
     };
     Ok(Some(GeometryParts {

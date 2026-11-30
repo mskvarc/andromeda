@@ -26,6 +26,7 @@ use andromeda_ngsi_ld_query::{
 };
 use andromeda_postgresql_query::{
     error::RenderError,
+    geo_reference::ReferenceReading,
     history_source::{HistoryBranch, HistoryOf, entity_rows::entity_rows},
     q_predicate::{instance_scan::InstanceScan, projection as q_filter},
     query_names::QueryNames,
@@ -33,8 +34,12 @@ use andromeda_postgresql_query::{
     window_reach::WindowReach,
 };
 use andromeda_postgresql_schema::current::{E, Entities};
-use andromeda_postgresql_seaquery::{literal::false_literal, pg_array::is_any_of};
+use andromeda_postgresql_seaquery::{literal::false_literal, pg_array::is_any_of, statement_planning::StatementPlanning};
 use sea_query::{Alias, Expr as SeaExpr, SelectStatement};
+
+/// How PostgreSQL may plan the statement [`build_filter_leaf_truths`] builds:
+/// any plan the plan cache chooses.
+pub const LEAF_TRUTHS_PLANNING: StatementPlanning = StatementPlanning::Cached;
 
 /// Build the statement reading, for every entity of `entity_ids` this broker
 /// holds a Temporal Evolution of, its identifier and then one boolean column
@@ -53,24 +58,31 @@ pub fn build_filter_leaf_truths(
     entity_ids: &[Identifier],
     names: &QueryNames,
 ) -> Result<SelectStatement, RenderError> {
+    let reading = ReferenceReading::under(LEAF_TRUTHS_PLANNING);
     let mut select = SelectStatement::new();
     select.column((E, Entities::Id)).from(entity_rows(branch, E));
     for (position, leaf) in SplitFilter::of(&compiled.entities).leaves().enumerate() {
-        select.expr_as(leaf_expression(branch, compiled, leaf, names)?, Alias::new(format!("leaf_{position}")));
+        select.expr_as(leaf_expression(branch, compiled, leaf, names, reading)?, Alias::new(format!("leaf_{position}")));
     }
     select.and_where(is_any_of(SeaExpr::col((E, Entities::Id)), entity_ids.iter().map(Identifier::to_string)));
     Ok(select.take())
 }
 
 /// One leaf rendered over the temporal entity `e` names.
-fn leaf_expression(branch: &HistoryBranch, compiled: &CompiledTemporalQuery, leaf: FilterLeaf<'_>, names: &QueryNames) -> Result<SeaExpr, RenderError> {
+fn leaf_expression(
+    branch: &HistoryBranch,
+    compiled: &CompiledTemporalQuery,
+    leaf: FilterLeaf<'_>,
+    names: &QueryNames,
+    reading: ReferenceReading,
+) -> Result<SeaExpr, RenderError> {
     let of = HistoryOf::Entity(SeaExpr::col((E, Entities::Id)));
     match leaf {
         FilterLeaf::Term(term) => {
             let window = windowed_instances(branch, compiled, &of);
             Ok(q_filter::compile_term(term, &InstanceScan::History(&window), names).into())
         }
-        FilterLeaf::Geo(_) => Ok(temporal_geo_existential(branch, compiled, names, &of)?.map_or_else(false_literal, Into::into)),
+        FilterLeaf::Geo(_) => Ok(temporal_geo_existential(branch, compiled, names, &of, reading)?.map_or_else(false_literal, Into::into)),
         FilterLeaf::ScopeRequirement(pattern) => Ok(pattern_condition(pattern, &scope_history_target(branch, compiled, &of, WindowReach::Inside))),
     }
 }

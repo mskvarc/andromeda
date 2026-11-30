@@ -16,6 +16,7 @@ use crate::{
     entity_ordering::{entity_identifier_key, ordering_collation},
     entity_row_refs::EntityRowRefs,
     error::RenderError,
+    geo_reference::ReferenceReading,
     ordering::{attribute_value_order::AttributeValue, order_geography::geo_order_distance},
     sort_key::{KeyOrder, NullPlacement, SortKey},
 };
@@ -52,11 +53,15 @@ use sea_query::{Expr as SeaExpr, JoinType, SelectStatement, SimpleExpr};
 /// [`RenderError::Query`] carrying [`OrderingError::DistanceWithoutReference`]
 /// for a distance term with no `orderFrom` to measure from, which Table
 /// 6.4.3.2-1 makes mandatory for a distance ordering.
+///
+/// A distance term's `orderFrom` reference is read as `reading` says, which
+/// follows the planning of the statement the keys sort.
 pub fn sort_keys(
     select: &mut SelectStatement,
     rows: &EntityRowRefs,
     ordering: &ResultOrdering,
     attribute_names: &ResolvedNames<AttributeName>,
+    reading: ReferenceReading,
 ) -> Result<Vec<SortKey>, RenderError> {
     let mut keys = Vec::new();
     for (position, term) in ordering.terms.iter().enumerate() {
@@ -101,7 +106,7 @@ pub fn sort_keys(
                 let distance = reference
                     .as_deref()
                     .filter(|_| path.is_simple())
-                    .and_then(|reference| geo_order_distance(&path.attribute, attribute_names, rows, reference));
+                    .and_then(|reference| geo_order_distance(&path.attribute, attribute_names, rows, reference, reading));
                 let value = AttributeValue::at(position);
                 select.join_lateral(
                     JoinType::LeftJoin,

@@ -21,6 +21,7 @@ use andromeda_postgresql_branch::schema_iden;
 use andromeda_postgresql_query::{
     entity_row_refs::EntityRowRefs,
     error::RenderError,
+    geo_reference::ReferenceReading,
     ordering::result_ordering,
     page_window::bound_to_window,
     query_names::QueryNames,
@@ -43,11 +44,11 @@ pub struct EntityQuery {
     /// The order the page's rows come back in, which the store presents
     /// ascending.
     pub read_order: ReadOrder,
-    /// How PostgreSQL may plan and run `select`: a keyed page whose reads
-    /// take one access path whatever is bound once per connection without
-    /// its values, every other gated page with its bound values, and each
-    /// gated page without the parallel workers a gated-off branch would
-    /// launch.
+    /// How PostgreSQL may plan and run `select`: a geo page, and a keyed page
+    /// whose reads take one access path whatever is bound (none changes with
+    /// a `scopeQ` or a Linked Entity hop), once per connection without their
+    /// values, every other gated page with its bound values, and each gated
+    /// page without the parallel workers a gated-off branch would launch.
     pub planning: StatementPlanning,
     /// How PostgreSQL may plan the statement `total` runs: a keyed count with
     /// its bound values, for the same pricing.
@@ -129,6 +130,7 @@ pub fn build_query(
         query,
         window,
         names,
+        reading: shape.reading(),
     };
     let page = shape.cut(&source, count)?;
 
@@ -138,6 +140,7 @@ pub fn build_query(
         rows: &rows,
         schema: schema.as_ref(),
         filtered: &relations.source,
+        reading: ReferenceReading::under(page.total_planning),
     };
     let total = entity_total(&total_source, count, page.counted_on_page, page.whole, page.total_candidates)?;
 
@@ -170,19 +173,20 @@ pub fn build_ids_query(target: &ContextTarget, query: &CompiledEntityQuery, wind
     let schema = schema_iden(target);
     let relations = EntityRelations::for_query(query, &names.types, schema.as_ref());
     let rows = relations.rows(schema.clone(), query.selection.standing);
-    let condition = build_entity_conditions(query, names, &rows, &relations.source, QFilter::Whole, GeoFilter::Matched)?;
+    let planning = match relations.stream_count() {
+        StreamCount::One => StatementPlanning::Cached,
+        StreamCount::Several => StatementPlanning::BoundedStreams,
+    };
+    let reading = ReferenceReading::under(planning);
+    let condition = build_entity_conditions(query, names, &rows, &relations.source, QFilter::Whole, GeoFilter::Matched, reading)?;
     let identifiers = |stream: EntityRelations| -> Result<(ProjectedPage, ReadOrder), RenderError> {
         let mut select = Query::select();
         select.expr_as(rows.identity_column(Entities::Id), Entities::Id);
         stream.apply_from(&mut select, schema.as_ref(), query.selection.standing);
         // clone: every stream is read under the same filter
         select.cond_where(condition.clone());
-        let (keys, read_order) = window_and_sort_keys(&mut select, &rows, query, window, &names.attributes)?;
+        let (keys, read_order) = window_and_sort_keys(&mut select, &rows, query, window, &names.attributes, reading)?;
         Ok((projected_page(select, &rows, keys, PageTotal::Omitted), read_order))
-    };
-    let planning = match relations.stream_count() {
-        StreamCount::One => StatementPlanning::Cached,
-        StreamCount::Several => StatementPlanning::BoundedStreams,
     };
     let (first, rest) = relations.streams();
     let (first, read_order) = identifiers(first)?;
@@ -214,17 +218,21 @@ pub fn build_ids_query(target: &ContextTarget, query: &CompiledEntityQuery, wind
 /// Propagates the [`RenderError`] a distance `orderBy` term raises when it has
 /// no reference geometry to measure from (clause 4.23); a cursor window carries
 /// no `orderBy` and so never fails here.
+///
+/// A distance term's `orderFrom` reference is read as `reading` says, which
+/// follows the planning of the statement `select` is part of.
 pub(crate) fn window_and_sort_keys(
     select: &mut SelectStatement,
     rows: &EntityRowRefs,
     query: &CompiledEntityQuery,
     window: &PageWindow,
     attributes: &ResolvedNames<AttributeName>,
+    reading: ReferenceReading,
 ) -> Result<(Vec<SortKey>, ReadOrder), RenderError> {
     let identifier = rows.identity_column(Entities::Id);
     let read_order = bound_to_window(select, &identifier, window);
     let keys = match window.start {
-        PageStart::Offset(_) => result_ordering::sort_keys(select, rows, &query.ordering, attributes)?,
+        PageStart::Offset(_) => result_ordering::sort_keys(select, rows, &query.ordering, attributes, reading)?,
         PageStart::Cursor(_) => vec![SortKey::new(identifier, KeyOrder::new(read_order.into(), NullPlacement::Unstated))],
     };
     Ok((keys, read_order))

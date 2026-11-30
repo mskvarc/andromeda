@@ -68,14 +68,18 @@ FROM
                     "geo_instance"."value_geometry_reach",
                     "geo_instance"."value_geometry_valid",
                     "geo_instance"."value_geometry"
-                  )::box2d && ST_MakeValid(ST_GeomFromEWKB($2))::box2d
+                  )::box2d && (
+                    SELECT
+                      ST_MakeValid(ST_GeomFromEWKB($2)))::box2d
                 )
                 AND _ST_Within(
                   COALESCE(
                     "geo_instance"."value_geometry_valid",
                     "geo_instance"."value_geometry"
                   ),
-                  ST_MakeValid(ST_GeomFromEWKB($2))
+                  (
+                    SELECT
+                      ST_MakeValid(ST_GeomFromEWKB($2)))
                 )
             ) OFFSET 0
         ) AS "kept" ON TRUE
@@ -159,14 +163,18 @@ FROM
                               "geo_instance"."value_geometry_reach",
                               "geo_instance"."value_geometry_valid",
                               "geo_instance"."value_geometry"
-                            )::box2d && ST_MakeValid(ST_GeomFromEWKB($2))::box2d
+                            )::box2d && (
+                              SELECT
+                                ST_MakeValid(ST_GeomFromEWKB($2)))::box2d
                           )
                           AND _ST_Within(
                             COALESCE(
                               "geo_instance"."value_geometry_valid",
                               "geo_instance"."value_geometry"
                             ),
-                            ST_MakeValid(ST_GeomFromEWKB($2))
+                            (
+                              SELECT
+                                ST_MakeValid(ST_GeomFromEWKB($2)))
                           )
                       ) OFFSET 0
                   ) AS "kept" ON TRUE
@@ -217,7 +225,9 @@ FROM
                 "geo_instance"."value_geometry_reach",
                 "geo_instance"."value_geometry_valid",
                 "geo_instance"."value_geometry"
-              ) && ST_MakeValid(ST_GeomFromEWKB($2))
+              ) && (
+                SELECT
+                  ST_MakeValid(ST_GeomFromEWKB($2)))
             ) OFFSET 0
         ) AS "geo_instance"
         JOIN "entity_search" AS "geo_entity_search" ON "geo_entity_search"."entity_key" = "geo_instance"."entity_key"
@@ -347,14 +357,18 @@ FROM
                         "geo_instance"."value_geometry_reach",
                         "geo_instance"."value_geometry_valid",
                         "geo_instance"."value_geometry"
-                      )::box2d && ST_MakeValid(ST_GeomFromEWKB($2))::box2d
+                      )::box2d && (
+                        SELECT
+                          ST_MakeValid(ST_GeomFromEWKB($2)))::box2d
                     )
                     AND _ST_Within(
                       COALESCE(
                         "geo_instance"."value_geometry_valid",
                         "geo_instance"."value_geometry"
                       ),
-                      ST_MakeValid(ST_GeomFromEWKB($2))
+                      (
+                        SELECT
+                          ST_MakeValid(ST_GeomFromEWKB($2)))
                     )
                 ) OFFSET 0
             ) AS "kept" ON TRUE
@@ -435,14 +449,18 @@ FROM
                         "geo_instance"."value_geometry_reach",
                         "geo_instance"."value_geometry_valid",
                         "geo_instance"."value_geometry"
-                      )::box2d && ST_MakeValid(ST_GeomFromEWKB($2))::box2d
+                      )::box2d && (
+                        SELECT
+                          ST_MakeValid(ST_GeomFromEWKB($2)))::box2d
                     )
                     AND _ST_Within(
                       COALESCE(
                         "geo_instance"."value_geometry_valid",
                         "geo_instance"."value_geometry"
                       ),
-                      ST_MakeValid(ST_GeomFromEWKB($2))
+                      (
+                        SELECT
+                          ST_MakeValid(ST_GeomFromEWKB($2)))
                     )
                 ) OFFSET 0
             ) AS "kept" ON TRUE

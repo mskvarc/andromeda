@@ -77,14 +77,19 @@ WITH
               "qh"."value_geometry_reach",
               "qh"."value_geometry_valid",
               "qh"."value_geometry"
-            )::box2d && ST_MakeEnvelope($2, $3, $4, $5, $6)::box2d
+            )::box2d && (
+              SELECT
+                ST_MakeEnvelope($2, $3, $4, $5, $6))::box2d
           )
           AND _ST_DWithin(
             COALESCE(
               "qh"."value_geometry_valid",
               "qh"."value_geometry"
             )::geography,
-            ST_MakeValid(ST_GeomFromEWKB($7))::geography,
+            (
+              SELECT
+                ST_MakeValid(ST_GeomFromEWKB($7))::geography
+            ),
             $8
           )
         )
@@ -128,7 +133,9 @@ WITH
   WHERE
     "rs"."attribute_name_key" = $1
     AND (
-      "rs"."value_extent" && ST_MakeEnvelope($2, $3, $4, $5, $6)
+      "rs"."value_extent" && (
+        SELECT
+          ST_MakeEnvelope($2, $3, $4, $5, $6))
     )
   LIMIT
     10001
@@ -238,14 +245,19 @@ UNION ALL
                   "qh"."value_geometry_reach",
                   "qh"."value_geometry_valid",
                   "qh"."value_geometry"
-                )::box2d && ST_MakeEnvelope($2, $3, $4, $5, $6)::box2d
+                )::box2d && (
+                  SELECT
+                    ST_MakeEnvelope($2, $3, $4, $5, $6))::box2d
               )
               AND _ST_DWithin(
                 COALESCE(
                   "qh"."value_geometry_valid",
                   "qh"."value_geometry"
                 )::geography,
-                ST_MakeValid(ST_GeomFromEWKB($7))::geography,
+                (
+                  SELECT
+                    ST_MakeValid(ST_GeomFromEWKB($7))::geography
+                ),
                 $8
               )
             )
@@ -359,14 +371,19 @@ UNION ALL
                   "qh"."value_geometry_reach",
                   "qh"."value_geometry_valid",
                   "qh"."value_geometry"
-                )::box2d && ST_MakeEnvelope($2, $3, $4, $5, $6)::box2d
+                )::box2d && (
+                  SELECT
+                    ST_MakeEnvelope($2, $3, $4, $5, $6))::box2d
               )
               AND _ST_DWithin(
                 COALESCE(
                   "qh"."value_geometry_valid",
                   "qh"."value_geometry"
                 )::geography,
-                ST_MakeValid(ST_GeomFromEWKB($7))::geography,
+                (
+                  SELECT
+                    ST_MakeValid(ST_GeomFromEWKB($7))::geography
+                ),
                 $8
               )
             )

@@ -37,6 +37,7 @@ use andromeda_ngsi_ld_query::{dataset_selector::DatasetFilter, temporal::compile
 use andromeda_postgresql_query::{
     dataset_predicate::dataset_condition,
     error::RenderError,
+    geo_reference::ReferenceReading,
     history_source::{BesideComparison, EvolutionColumns, HistoryBranch, HistoryOf, PendingEntries, attribute_rows::attribute_rows},
     one_time_gate::candidates::Candidates,
     query_names::QueryNames,
@@ -45,7 +46,7 @@ use andromeda_postgresql_schema::{
     current::{E, Entities},
     temporal::{AttributeHistory, TemporalAttributeStreams},
 };
-use andromeda_postgresql_seaquery::{branch::qualified, literal::int_literal};
+use andromeda_postgresql_seaquery::{branch::qualified, literal::int_literal, statement_planning::StatementPlanning};
 use andromeda_postgresql_stored_form::{history_grain::HistoryGrain, tombstone::carries_a_value};
 use andromeda_postgresql_stored_values::{attribute_kind::AttributeKind, attribute_name_key::AttributeNameKey, recorded_shape::RecordedShape};
 use sea_query::{Condition, Expr, ExprTrait, Iden, JoinType, Query, SelectStatement, UnionType, WithClause};
@@ -67,6 +68,12 @@ pub struct ShapeCombination {
     /// The refined shape its value was recorded in.
     pub shape: RecordedShape,
 }
+
+/// How PostgreSQL may plan the statement [`build_held_shapes_query`] builds.
+///
+/// The candidates a combination names range from none to most of the branch,
+/// so the plan is chosen for the combinations bound.
+pub const HELD_SHAPES_PLANNING: StatementPlanning = StatementPlanning::BoundValues;
 
 /// The Entities whose instances the statement looks among.
 #[derive(Debug, Clone, Copy)]
@@ -92,11 +99,14 @@ pub fn build_held_shapes_query(
     names: &QueryNames,
     combinations: &[ShapeCombination],
 ) -> Result<Option<SelectStatement>, RenderError> {
+    let reading = ReferenceReading::under(HELD_SHAPES_PLANNING);
     let mut branches = Vec::with_capacity(combinations.len());
     for (position, combination) in (0_i64..).zip(combinations.iter().copied()) {
         let carried = match holders {
-            ShapeHolders::Entity(entity_id) => carrying_instance(branch, &HistoryOf::Entity(Expr::val(entity_id.as_str())), compiled, names, combination)?,
-            ShapeHolders::Selected => selected_holder(branch, compiled, names, combination)?,
+            ShapeHolders::Entity(entity_id) => {
+                carrying_instance(branch, &HistoryOf::Entity(Expr::val(entity_id.as_str())), compiled, names, combination, reading)?
+            }
+            ShapeHolders::Selected => selected_holder(branch, compiled, names, combination, reading)?,
         };
         let mut held = Query::select();
         held.expr_as(int_literal(position), CombinationColumn).and_where(Expr::exists(carried));
@@ -133,9 +143,10 @@ fn selected_holder(
     compiled: &CompiledTemporalQuery,
     names: &QueryNames,
     combination: ShapeCombination,
+    reading: ReferenceReading,
 ) -> Result<SelectStatement, RenderError> {
     let narrowed = evolution_rows(branch, compiled, names, Among::Candidates);
-    let conditions = build_entity_conditions_for_temporal(branch, compiled, names, narrowed.type_test, PatternTest::Tested)?;
+    let conditions = build_entity_conditions_for_temporal(branch, compiled, names, narrowed.type_test, PatternTest::Tested, reading)?;
     let evolution = HistoryOf::Evolution(EvolutionColumns {
         id: Expr::col((E, Entities::Id)),
         key: Expr::col((E, Entities::EntityKey)),
@@ -146,7 +157,7 @@ fn selected_holder(
         .from(narrowed.counted)
         .cond_where(conditions)
         .and_where(Expr::exists(temporal_match_subquery(branch, compiled, names, BesideComparison::Key)))
-        .and_where(Expr::exists(carrying_instance(branch, &evolution, compiled, names, combination)?));
+        .and_where(Expr::exists(carrying_instance(branch, &evolution, compiled, names, combination, reading)?));
     Ok(holder.take())
 }
 
@@ -160,12 +171,13 @@ fn carrying_instance(
     compiled: &CompiledTemporalQuery,
     names: &QueryNames,
     combination: ShapeCombination,
+    reading: ReferenceReading,
 ) -> Result<SelectStatement, RenderError> {
     let mut instance = Query::select();
     instance.expr(int_literal(1));
     instance
         .from(attribute_rows(branch, of, Ah))
-        .cond_where(represented_instances(branch, of, compiled, names)?)
+        .cond_where(represented_instances(branch, of, compiled, names, reading)?)
         .and_where(Expr::col((Ah, HistoryGrain::AttributeNameKey)).eq(combination.attribute.get()))
         .and_where(Expr::col((Ah, AttributeHistory::AttributeKind)).eq(combination.kind.code()))
         .and_where(carries_a_value(Ah))

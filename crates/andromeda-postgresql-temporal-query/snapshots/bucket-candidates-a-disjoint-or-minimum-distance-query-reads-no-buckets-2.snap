@@ -76,7 +76,10 @@ WITH
             "qh"."value_geometry_valid",
             "qh"."value_geometry"
           )::geography,
-          ST_MakeValid(ST_GeomFromEWKB($2))::geography
+          (
+            SELECT
+              ST_MakeValid(ST_GeomFromEWKB($2))::geography
+          )
         ) >= $3
         AND "qh"."value_kind" <> (0)
         AND "qh"."observed_at" IS NOT NULL
@@ -253,7 +256,10 @@ UNION ALL
                 "qh"."value_geometry_valid",
                 "qh"."value_geometry"
               )::geography,
-              ST_MakeValid(ST_GeomFromEWKB($2))::geography
+              (
+                SELECT
+                  ST_MakeValid(ST_GeomFromEWKB($2))::geography
+              )
             ) >= $3
             AND "qh"."value_kind" <> (0)
             AND "qh"."observed_at" IS NOT NULL
@@ -407,7 +413,10 @@ UNION ALL
                 "qh"."value_geometry_valid",
                 "qh"."value_geometry"
               )::geography,
-              ST_MakeValid(ST_GeomFromEWKB($2))::geography
+              (
+                SELECT
+                  ST_MakeValid(ST_GeomFromEWKB($2))::geography
+              )
             ) >= $3
             AND "qh"."value_kind" <> (0)
             AND "qh"."observed_at" IS NOT NULL

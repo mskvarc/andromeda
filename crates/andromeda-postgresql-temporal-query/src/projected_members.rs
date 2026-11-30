@@ -19,6 +19,7 @@ use andromeda_ngsi_ld_query::{
 };
 use andromeda_postgresql_query::{
     error::RenderError,
+    geo_reference::ReferenceReading,
     history_source::{HistoryBranch, HistoryOf, attribute_rows::attribute_rows, scope_rows::scope_rows},
     query_names::QueryNames,
     scope_validity::{ScopeEvent, overlaps_window, positioned_on_axis, scope_history_axis},
@@ -36,10 +37,17 @@ use sea_query::{Condition, Expr, Query, SelectStatement, SimpleExpr};
 /// The condition an entity of the stage 1 `e` relation has to satisfy for the
 /// query's projection to leave it a member; `None` when every entity does.
 ///
+/// The geo-query's reference is read as `reading` says.
+///
 /// # Errors
 ///
 /// Returns [`RenderError`] as rendering the geo-query does.
-pub fn projected_member_condition(branch: &HistoryBranch, compiled: &CompiledTemporalQuery, names: &QueryNames) -> Result<Option<Condition>, RenderError> {
+pub fn projected_member_condition(
+    branch: &HistoryBranch,
+    compiled: &CompiledTemporalQuery,
+    names: &QueryNames,
+    reading: ReferenceReading,
+) -> Result<Option<Condition>, RenderError> {
     let projected = &compiled.entities.projected_members;
     // The projected names are compared by the dictionary keys they resolved
     // to: a name never keyed names no recorded attribute, so it neither keeps
@@ -51,7 +59,7 @@ pub fn projected_member_condition(branch: &HistoryBranch, compiled: &CompiledTem
         ProjectedMembers::AnyOf { scope, .. } => (is_any_of(attribute, keys), *scope),
         ProjectedMembers::AnyBesides { scope, .. } => (is_none_of(attribute, keys), *scope),
     };
-    let attribute = Expr::exists(represented_attribute(branch, compiled, names, kept_names)?);
+    let attribute = Expr::exists(represented_attribute(branch, compiled, names, kept_names, reading)?);
     Ok(Some(match scope {
         ScopeRetention::Kept if scope_is_selected(compiled) => Condition::any().add(attribute).add(Expr::exists(represented_scope(branch, compiled))),
         ScopeRetention::Kept | ScopeRetention::Removed => Condition::all().add(attribute),
@@ -65,13 +73,14 @@ fn represented_attribute(
     compiled: &CompiledTemporalQuery,
     names: &QueryNames,
     kept_names: SimpleExpr,
+    reading: ReferenceReading,
 ) -> Result<SelectStatement, RenderError> {
     let of = of_selected_entity();
     let mut probe = Query::select();
     probe
         .expr(int_literal(1))
         .from(attribute_rows(branch, &of, Ah))
-        .cond_where(represented_instances(branch, &of, compiled, names)?)
+        .cond_where(represented_instances(branch, &of, compiled, names, reading)?)
         .cond_where(kept_names);
     Ok(probe.take())
 }
@@ -116,7 +125,7 @@ mod tests {
         },
     };
     use andromeda_ngsi_ld_representation::sys_attrs::SysAttrsInclusion;
-    use andromeda_postgresql_query::{history_source::HistoryBranch, query_names::QueryNames};
+    use andromeda_postgresql_query::{geo_reference::ReferenceReading, history_source::HistoryBranch, query_names::QueryNames};
     use andromeda_postgresql_seaquery::assert_statement_snapshot;
     use andromeda_postgresql_stored_values::{attribute_name_key::AttributeNameKey, resolved_names::ResolvedNames};
     use iri_rs::IriBuf;
@@ -160,7 +169,7 @@ mod tests {
     }
 
     fn rendered(compiled: &CompiledTemporalQuery) -> Option<SelectStatement> {
-        projected_member_condition(&HistoryBranch::live(), compiled, &names())
+        projected_member_condition(&HistoryBranch::live(), compiled, &names(), ReferenceReading::Inline)
             .expect("a renderable projection")
             .map(|condition| Query::select().cond_where(condition).to_owned())
     }

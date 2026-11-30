@@ -8,8 +8,7 @@ use andromeda_ngsi_ld_query::{
     temporal::compiled::CompiledTemporalQuery,
 };
 use andromeda_postgresql_query::history_source::HistoryBranch;
-use andromeda_postgresql_seaquery::statement_planning::StatementPlanning;
-use andromeda_postgresql_temporal_query::split_filter_leaves::build_filter_leaf_truths;
+use andromeda_postgresql_temporal_query::split_filter_leaves::{LEAF_TRUTHS_PLANNING, build_filter_leaf_truths};
 use andromeda_telemetry::statement::ObservedStatement;
 use andromeda_temporal::error::TemporalError;
 use sqlx::{Row, postgres::PgRow};
@@ -37,7 +36,7 @@ impl TemporalRepository {
         let names = self.resolve_query_names(compiled).await?;
         let statement = build_filter_leaf_truths(branch, compiled, entity_ids, &names).map_err(TemporalStoreError::Render)?;
         let rows = self
-            .execute_temporal_query(ObservedStatement::TemporalSourceFilterEvaluation, &statement, StatementPlanning::Cached)
+            .execute_temporal_query(ObservedStatement::TemporalSourceFilterEvaluation, &statement, LEAF_TRUTHS_PLANNING)
             .await?;
         let leaves = filter.leaf_count();
         rows.iter()

@@ -42,6 +42,7 @@ use andromeda_ngsi_ld_query::{
 use andromeda_postgresql_query::{
     entity_ordering::sql_order,
     error::RenderError,
+    geo_reference::ReferenceReading,
     history_source::{BesideComparison, HistoryBranch},
     one_time_gate::{bounded, candidates::Candidates, walk_matches::WalkMatches, wrapped},
     page_window::apply_identifier_window,
@@ -68,10 +69,11 @@ pub(super) fn gated_walk(
         PageStart::Cursor(_) => u64::from(window.limit),
     };
     let window_match = || temporal_match_subquery(branch, compiled, names, BesideComparison::Identifier);
+    let reading = ReferenceReading::under(step.page_planning());
     let walked = evolution_rows(branch, compiled, names, Among::Every);
-    let whole = build_entity_conditions_for_temporal(branch, compiled, names, walked.type_test, PatternTest::Tested)?;
+    let whole = build_entity_conditions_for_temporal(branch, compiled, names, walked.type_test, PatternTest::Tested, reading)?;
     let narrowed = evolution_rows(branch, compiled, names, Among::Candidates);
-    let residual = build_entity_conditions_for_temporal(branch, compiled, names, narrowed.type_test, step.pattern_test())?;
+    let residual = build_entity_conditions_for_temporal(branch, compiled, names, narrowed.type_test, step.pattern_test(), reading)?;
 
     // A walk shorter than the page needs cannot fill it, so it visits none.
     let visited = if need > u64::from(step.short_walk()) { 0 } else { step.short_walk() };
@@ -95,7 +97,7 @@ pub(super) fn gated_walk(
         }
         None => wrapped(indexed, "indexed"),
     };
-    let [candidates, count] = Candidates::FIRST.counted(bounded(step.candidates(branch), step.bound()));
+    let [candidates, count] = Candidates::FIRST.counted(bounded(step.candidates(branch, reading), step.bound()));
     ctes.cte(candidates).cte(count);
     union.union(UnionType::All, wrapped(walk, "walk")).with_cte(ctes);
     Ok((union.take(), read_order))

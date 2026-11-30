@@ -131,11 +131,15 @@ FROM
                   COALESCE(
                     "geo_default"."location_reach",
                     "geo_default"."location"
-                  )::box2d && ST_MakeValid(ST_GeomFromEWKB($1))::box2d
+                  )::box2d && (
+                    SELECT
+                      ST_MakeValid(ST_GeomFromEWKB($1)))::box2d
                 )
                 AND _ST_Within(
                   "geo_default"."location",
-                  ST_MakeValid(ST_GeomFromEWKB($1))
+                  (
+                    SELECT
+                      ST_MakeValid(ST_GeomFromEWKB($1)))
                 )
             )
             OR EXISTS (
@@ -157,14 +161,18 @@ FROM
                     "geo_location_instance"."value_geometry_reach",
                     "geo_location_instance"."value_geometry_valid",
                     "geo_location_instance"."value_geometry"
-                  )::box2d && ST_MakeValid(ST_GeomFromEWKB($1))::box2d
+                  )::box2d && (
+                    SELECT
+                      ST_MakeValid(ST_GeomFromEWKB($1)))::box2d
                 )
                 AND _ST_Within(
                   COALESCE(
                     "geo_location_instance"."value_geometry_valid",
                     "geo_location_instance"."value_geometry"
                   ),
-                  ST_MakeValid(ST_GeomFromEWKB($1))
+                  (
+                    SELECT
+                      ST_MakeValid(ST_GeomFromEWKB($1)))
                 )
             ) OFFSET 0
         ) AS "kept" ON TRUE
@@ -311,11 +319,15 @@ FROM
                             COALESCE(
                               "geo_default"."location_reach",
                               "geo_default"."location"
-                            )::box2d && ST_MakeValid(ST_GeomFromEWKB($1))::box2d
+                            )::box2d && (
+                              SELECT
+                                ST_MakeValid(ST_GeomFromEWKB($1)))::box2d
                           )
                           AND _ST_Within(
                             "geo_default"."location",
-                            ST_MakeValid(ST_GeomFromEWKB($1))
+                            (
+                              SELECT
+                                ST_MakeValid(ST_GeomFromEWKB($1)))
                           )
                       )
                       OR EXISTS (
@@ -337,14 +349,18 @@ FROM
                               "geo_location_instance"."value_geometry_reach",
                               "geo_location_instance"."value_geometry_valid",
                               "geo_location_instance"."value_geometry"
-                            )::box2d && ST_MakeValid(ST_GeomFromEWKB($1))::box2d
+                            )::box2d && (
+                              SELECT
+                                ST_MakeValid(ST_GeomFromEWKB($1)))::box2d
                           )
                           AND _ST_Within(
                             COALESCE(
                               "geo_location_instance"."value_geometry_valid",
                               "geo_location_instance"."value_geometry"
                             ),
-                            ST_MakeValid(ST_GeomFromEWKB($1))
+                            (
+                              SELECT
+                                ST_MakeValid(ST_GeomFromEWKB($1)))
                           )
                       ) OFFSET 0
                   ) AS "kept" ON TRUE
@@ -394,7 +410,9 @@ FROM
               COALESCE(
                 "geo_default"."location_reach",
                 "geo_default"."location"
-              ) && ST_MakeValid(ST_GeomFromEWKB($1))
+              ) && (
+                SELECT
+                  ST_MakeValid(ST_GeomFromEWKB($1)))
             ) OFFSET 0
         ) AS "geo_default"
       WHERE
@@ -427,7 +445,9 @@ FROM
                   "geo_location_instance"."value_geometry_reach",
                   "geo_location_instance"."value_geometry_valid",
                   "geo_location_instance"."value_geometry"
-                ) && ST_MakeValid(ST_GeomFromEWKB($1))
+                ) && (
+                  SELECT
+                    ST_MakeValid(ST_GeomFromEWKB($1)))
               ) OFFSET 0
           ) AS "geo_location_instance"
           JOIN "entity_search" AS "geo_entity_search" ON "geo_entity_search"."entity_key" = "geo_location_instance"."entity_key"
@@ -568,11 +588,15 @@ FROM
                               COALESCE(
                                 "geo_default"."location_reach",
                                 "geo_default"."location"
-                              )::box2d && ST_MakeValid(ST_GeomFromEWKB($1))::box2d
+                              )::box2d && (
+                                SELECT
+                                  ST_MakeValid(ST_GeomFromEWKB($1)))::box2d
                             )
                             AND _ST_Within(
                               "geo_default"."location",
-                              ST_MakeValid(ST_GeomFromEWKB($1))
+                              (
+                                SELECT
+                                  ST_MakeValid(ST_GeomFromEWKB($1)))
                             )
                         )
                         OR EXISTS (
@@ -594,14 +618,18 @@ FROM
                                 "geo_location_instance"."value_geometry_reach",
                                 "geo_location_instance"."value_geometry_valid",
                                 "geo_location_instance"."value_geometry"
-                              )::box2d && ST_MakeValid(ST_GeomFromEWKB($1))::box2d
+                              )::box2d && (
+                                SELECT
+                                  ST_MakeValid(ST_GeomFromEWKB($1)))::box2d
                             )
                             AND _ST_Within(
                               COALESCE(
                                 "geo_location_instance"."value_geometry_valid",
                                 "geo_location_instance"."value_geometry"
                               ),
-                              ST_MakeValid(ST_GeomFromEWKB($1))
+                              (
+                                SELECT
+                                  ST_MakeValid(ST_GeomFromEWKB($1)))
                             )
                         ) OFFSET 0
                     ) AS "kept" ON TRUE
@@ -703,11 +731,15 @@ FROM
                                 COALESCE(
                                   "geo_default"."location_reach",
                                   "geo_default"."location"
-                                )::box2d && ST_MakeValid(ST_GeomFromEWKB($1))::box2d
+                                )::box2d && (
+                                  SELECT
+                                    ST_MakeValid(ST_GeomFromEWKB($1)))::box2d
                               )
                               AND _ST_Within(
                                 "geo_default"."location",
-                                ST_MakeValid(ST_GeomFromEWKB($1))
+                                (
+                                  SELECT
+                                    ST_MakeValid(ST_GeomFromEWKB($1)))
                               )
                           )
                           OR EXISTS (
@@ -729,14 +761,18 @@ FROM
                                   "geo_location_instance"."value_geometry_reach",
                                   "geo_location_instance"."value_geometry_valid",
                                   "geo_location_instance"."value_geometry"
-                                )::box2d && ST_MakeValid(ST_GeomFromEWKB($1))::box2d
+                                )::box2d && (
+                                  SELECT
+                                    ST_MakeValid(ST_GeomFromEWKB($1)))::box2d
                               )
                               AND _ST_Within(
                                 COALESCE(
                                   "geo_location_instance"."value_geometry_valid",
                                   "geo_location_instance"."value_geometry"
                                 ),
-                                ST_MakeValid(ST_GeomFromEWKB($1))
+                                (
+                                  SELECT
+                                    ST_MakeValid(ST_GeomFromEWKB($1)))
                               )
                           ) OFFSET 0
                       ) AS "kept" ON TRUE
@@ -829,11 +865,15 @@ FROM
                               COALESCE(
                                 "geo_default"."location_reach",
                                 "geo_default"."location"
-                              )::box2d && ST_MakeValid(ST_GeomFromEWKB($1))::box2d
+                              )::box2d && (
+                                SELECT
+                                  ST_MakeValid(ST_GeomFromEWKB($1)))::box2d
                             )
                             AND _ST_Within(
                               "geo_default"."location",
-                              ST_MakeValid(ST_GeomFromEWKB($1))
+                              (
+                                SELECT
+                                  ST_MakeValid(ST_GeomFromEWKB($1)))
                             )
                         )
                         OR EXISTS (
@@ -855,14 +895,18 @@ FROM
                                 "geo_location_instance"."value_geometry_reach",
                                 "geo_location_instance"."value_geometry_valid",
                                 "geo_location_instance"."value_geometry"
-                              )::box2d && ST_MakeValid(ST_GeomFromEWKB($1))::box2d
+                              )::box2d && (
+                                SELECT
+                                  ST_MakeValid(ST_GeomFromEWKB($1)))::box2d
                             )
                             AND _ST_Within(
                               COALESCE(
                                 "geo_location_instance"."value_geometry_valid",
                                 "geo_location_instance"."value_geometry"
                               ),
-                              ST_MakeValid(ST_GeomFromEWKB($1))
+                              (
+                                SELECT
+                                  ST_MakeValid(ST_GeomFromEWKB($1)))
                             )
                         ) OFFSET 0
                     ) AS "kept" ON TRUE
@@ -956,11 +1000,15 @@ FROM
                                 COALESCE(
                                   "geo_default"."location_reach",
                                   "geo_default"."location"
-                                )::box2d && ST_MakeValid(ST_GeomFromEWKB($1))::box2d
+                                )::box2d && (
+                                  SELECT
+                                    ST_MakeValid(ST_GeomFromEWKB($1)))::box2d
                               )
                               AND _ST_Within(
                                 "geo_default"."location",
-                                ST_MakeValid(ST_GeomFromEWKB($1))
+                                (
+                                  SELECT
+                                    ST_MakeValid(ST_GeomFromEWKB($1)))
                               )
                           )
                           OR EXISTS (
@@ -982,14 +1030,18 @@ FROM
                                   "geo_location_instance"."value_geometry_reach",
                                   "geo_location_instance"."value_geometry_valid",
                                   "geo_location_instance"."value_geometry"
-                                )::box2d && ST_MakeValid(ST_GeomFromEWKB($1))::box2d
+                                )::box2d && (
+                                  SELECT
+                                    ST_MakeValid(ST_GeomFromEWKB($1)))::box2d
                               )
                               AND _ST_Within(
                                 COALESCE(
                                   "geo_location_instance"."value_geometry_valid",
                                   "geo_location_instance"."value_geometry"
                                 ),
-                                ST_MakeValid(ST_GeomFromEWKB($1))
+                                (
+                                  SELECT
+                                    ST_MakeValid(ST_GeomFromEWKB($1)))
                               )
                           ) OFFSET 0
                       ) AS "kept" ON TRUE

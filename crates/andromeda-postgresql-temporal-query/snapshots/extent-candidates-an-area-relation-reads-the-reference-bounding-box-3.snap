@@ -77,14 +77,18 @@ WITH
               "qh"."value_geometry_reach",
               "qh"."value_geometry_valid",
               "qh"."value_geometry"
-            )::box2d && ST_MakeValid(ST_GeomFromEWKB($2))::box2d
+            )::box2d && (
+              SELECT
+                ST_MakeValid(ST_GeomFromEWKB($2)))::box2d
           )
           AND _ST_Contains(
             COALESCE(
               "qh"."value_geometry_valid",
               "qh"."value_geometry"
             ),
-            ST_MakeValid(ST_GeomFromEWKB($2))
+            (
+              SELECT
+                ST_MakeValid(ST_GeomFromEWKB($2)))
           )
         )
         AND "qh"."value_kind" <> (0)
@@ -156,7 +160,9 @@ WITH
   WHERE
     "rs"."attribute_name_key" = $1
     AND (
-      "rs"."value_extent" && ST_MakeValid(ST_GeomFromEWKB($2))
+      "rs"."value_extent" && (
+        SELECT
+          ST_MakeValid(ST_GeomFromEWKB($2)))
     )
   LIMIT
     10001
@@ -266,14 +272,18 @@ UNION ALL
                   "qh"."value_geometry_reach",
                   "qh"."value_geometry_valid",
                   "qh"."value_geometry"
-                )::box2d && ST_MakeValid(ST_GeomFromEWKB($2))::box2d
+                )::box2d && (
+                  SELECT
+                    ST_MakeValid(ST_GeomFromEWKB($2)))::box2d
               )
               AND _ST_Contains(
                 COALESCE(
                   "qh"."value_geometry_valid",
                   "qh"."value_geometry"
                 ),
-                ST_MakeValid(ST_GeomFromEWKB($2))
+                (
+                  SELECT
+                    ST_MakeValid(ST_GeomFromEWKB($2)))
               )
             )
             AND "qh"."value_kind" <> (0)
@@ -415,14 +425,18 @@ UNION ALL
                   "qh"."value_geometry_reach",
                   "qh"."value_geometry_valid",
                   "qh"."value_geometry"
-                )::box2d && ST_MakeValid(ST_GeomFromEWKB($2))::box2d
+                )::box2d && (
+                  SELECT
+                    ST_MakeValid(ST_GeomFromEWKB($2)))::box2d
               )
               AND _ST_Contains(
                 COALESCE(
                   "qh"."value_geometry_valid",
                   "qh"."value_geometry"
                 ),
-                ST_MakeValid(ST_GeomFromEWKB($2))
+                (
+                  SELECT
+                    ST_MakeValid(ST_GeomFromEWKB($2)))
               )
             )
             AND "qh"."value_kind" <> (0)

@@ -55,6 +55,18 @@
 //! the census bounds, else the matches of a `scopeQ`. Within all of 500 000
 //! scoped Entities beside a scope none of them holds, the page answers in
 //! 4.5 ms where the walk takes 629 ms.
+//!
+//! Each branch takes one access path whatever is bound: the walks probe each
+//! Entity by its key behind fences the planner cannot flatten, the box hits
+//! are read through the spatial index under a bound written into the
+//! statement, and each gate is a one-time filter decided when the statement
+//! runs. Planned with its values, the page spends 0.63 to 0.78 ms planning on
+//! every request, 60 to 70 % of what a page of a handful of matches costs, so
+//! it is planned once per connection and reads the reference geometry once
+//! per execution ([`gated_page_planning`](crate::gated_page_planning::gated_page_planning)). A `scopeQ`, or a Linked Entity
+//! hop in `q` (also inside a disjunction), is read through a plan made with
+//! its values, which the page then plans with, spelling the reference into
+//! every test.
 
 use crate::{
     entity_conditions::{GeoFilter, QFilter},
@@ -133,7 +145,8 @@ pub(crate) struct GeoCandidates<'q> {
 }
 
 /// The box hits of the query's geo-query, read in the branch and at the
-/// instant of `rows`, when the geo page cuts the page.
+/// instant of `rows`, the reference read as `reading` says, when the geo page
+/// cuts the page.
 ///
 /// That is when the selection holds a geo-query, considers some Entity and
 /// has no `orderBy`, the page's rows carry no total (`count` omitted, or a
@@ -152,9 +165,10 @@ pub(crate) fn geo_candidates<'q>(
     window: &PageWindow,
     count: CountPolicy,
     rows: &EntityRowRefs,
+    reading: ReferenceReading,
 ) -> Result<Option<GeoCandidates<'q>>, RenderError> {
     match geo_page_query(query, window, count) {
-        Some(_) => candidates_of(query, names, rows),
+        Some(_) => candidates_of(query, names, rows, reading),
         None => Ok(None),
     }
 }
@@ -178,16 +192,22 @@ pub(crate) fn geo_page_query<'q>(query: &'q CompiledEntityQuery, window: &PageWi
 }
 
 /// The box hits of the query's geo-query of the selection's types
-/// ([`SelectedTypes`]), read in the branch and at the instant of `rows`, when
-/// the selection holds a geo-query, considers some Entity, and the geo-query
-/// has instances to read: a `GeoProperty` the dictionary never recorded, or a
-/// `location` with no arm that can hold an instance, has none.
+/// ([`SelectedTypes`]), read in the branch and at the instant of `rows`, the
+/// reference read as `reading` says, when the selection holds a geo-query,
+/// considers some Entity, and the geo-query has instances to read: a
+/// `GeoProperty` the dictionary never recorded, or a `location` with no arm
+/// that can hold an instance, has none.
 ///
 /// # Errors
 ///
 /// Fails as rendering the geo-query fails: a reference geometry with no EWKB
 /// spelling, or `georel=near` naming no distance.
-pub(crate) fn candidates_of<'q>(query: &'q CompiledEntityQuery, names: &QueryNames, rows: &EntityRowRefs) -> Result<Option<GeoCandidates<'q>>, RenderError> {
+pub(crate) fn candidates_of<'q>(
+    query: &'q CompiledEntityQuery,
+    names: &QueryNames,
+    rows: &EntityRowRefs,
+    reading: ReferenceReading,
+) -> Result<Option<GeoCandidates<'q>>, RenderError> {
     let selection = &query.selection;
     let Some(geo) = &selection.geo else {
         return Ok(None);
@@ -197,7 +217,7 @@ pub(crate) fn candidates_of<'q>(query: &'q CompiledEntityQuery, names: &QueryNam
         ConsideredEntities::NoEntity => return Ok(None),
     }
     let types = SelectedTypes::of(selection, &names.types);
-    let candidates = geo_sql::candidates(geo, rows, &selection.default_location, &names.attributes, types.as_ref())?;
+    let candidates = geo_sql::candidates(geo, rows, &selection.default_location, &names.attributes, types.as_ref(), reading)?;
     Ok(candidates.map(|candidates| GeoCandidates { geo, candidates }))
 }
 
@@ -232,18 +252,18 @@ impl GeoWalk {
 
 /// The probe of a walk of `source` that leaves `geo` to each Entity it
 /// yields, `geo` over [`walked_rows`] beside `q`, the condition a `q`
-/// compiles to over them when the query has one, the reference read as
-/// `reading` says.
+/// compiles to over them when the query has one, the reference read as the
+/// statement reads it.
 ///
 /// # Errors
 ///
 /// Fails as rendering the geo-query fails: a reference geometry with no EWKB
 /// spelling, or `georel=near` naming no distance.
-pub(crate) fn geo_probe(source: &PageSource<'_>, geo: &CompiledGeoQuery, q: Option<Condition>, reading: ReferenceReading) -> Result<Condition, RenderError> {
+pub(crate) fn geo_probe(source: &PageSource<'_>, geo: &CompiledGeoQuery, q: Option<Condition>) -> Result<Condition, RenderError> {
     let walked = walked_rows(source.rows);
     Ok(Condition::all()
         .add_option(q)
-        .add(geo_sql::probe(geo, &walked, &source.names.attributes, reading)?))
+        .add(geo_sql::probe(geo, &walked, &source.names.attributes, source.reading)?))
 }
 
 /// `q` over [`walked_rows`] of `source`, as a geo page's walks probe it.
@@ -289,12 +309,7 @@ pub(crate) fn geo_page(source: &PageSource<'_>, candidates: GeoCandidates<'_>, c
     let walk = PageWalk {
         source: walked_source,
         walked: walked_source.conditions(QFilter::Omitted, GeoFilter::Omitted)?,
-        probe: geo_probe(
-            source,
-            candidates.geo,
-            source.query.selection.q.as_ref().map(|q| walked_q(source, q)),
-            ReferenceReading::Inline,
-        )?,
+        probe: geo_probe(source, candidates.geo, source.query.selection.q.as_ref().map(|q| walked_q(source, q)))?,
         short: GEO_SHORT_WALK,
         continued: Some(GEO_CONTINUED_WALK),
         order: WalkOrder::Page,
@@ -309,9 +324,21 @@ pub(crate) fn geo_page(source: &PageSource<'_>, candidates: GeoCandidates<'_>, c
 mod tests {
     use crate::{
         entity_total::EntityTotal,
-        geo_page_fixtures::{OBSERVATION_SPACE, built, filtered, first_page, iri, past_first_sensor, sensors_within_square},
+        geo_page_fixtures::{
+            OBSERVATION_SPACE,
+            built,
+            envelope_reading,
+            filtered,
+            first_page,
+            iri,
+            past_first_sensor,
+            reference_reading,
+            sensors_near_point,
+            sensors_within_square,
+        },
     };
     use andromeda_ngsi_ld_query::count_policy::CountPolicy;
+    use andromeda_postgresql_query::geo_reference::ReferenceReading;
     use andromeda_postgresql_seaquery::{assert_statement_snapshot, statement_planning::StatementPlanning};
     use pretty_assertions::assert_eq;
 
@@ -381,16 +408,52 @@ mod tests {
         );
     }
 
-    /// Clause 6.3.13: past a cursor the total is a count of its own, over the
-    /// whole filter, planned like any other.
+    /// The page's branches each take one access path whatever is bound, so it
+    /// runs on the sessions opened with the generic plan and without parallel
+    /// workers in force, and every test of the reference reads it from a
+    /// scalar subquery, evaluated once per execution. Clause 6.3.13: past a
+    /// cursor the total is a count of its own, over the whole filter, planned
+    /// like any other.
     #[test]
-    fn a_geo_page_is_planned_per_request_and_counts_as_before() {
+    fn a_geo_page_is_planned_once_per_connection() {
         let uncounted = built(&sensors_within_square(), &first_page(), CountPolicy::Omit);
-        assert_eq!(uncounted.planning, StatementPlanning::GatedBranches);
+        assert_eq!(uncounted.planning, StatementPlanning::GenericGatedBranches);
+        assert_eq!(reference_reading(&uncounted.select), ReferenceReading::Once);
         assert!(matches!(uncounted.total, EntityTotal::Omitted));
         let counted = built(&sensors_within_square(), &past_first_sensor(), CountPolicy::Emit);
-        assert_eq!(counted.planning, StatementPlanning::GatedBranches);
-        assert!(matches!(counted.total, EntityTotal::Counted(_)));
+        assert_eq!(counted.planning, StatementPlanning::GenericGatedBranches);
+        assert_eq!(reference_reading(&counted.select), ReferenceReading::Once);
         assert_eq!(counted.total_planning, StatementPlanning::Cached);
+        let EntityTotal::Counted(total) = counted.total else {
+            panic!("past a cursor the total is a count of its own");
+        };
+        assert_eq!(reference_reading(&total.count), ReferenceReading::Inline);
+    }
+
+    /// The box hits and the probes of a named `GeoProperty` read its
+    /// instance rows, and every test of the reference among them reads it
+    /// once.
+    #[test]
+    fn a_geo_page_of_a_custom_geoproperty_is_planned_once_per_connection() {
+        let mut query = sensors_within_square();
+        query.selection.geo.as_mut().expect("a geo-query").geoproperty = OBSERVATION_SPACE.parse().expect("valid attribute name");
+        let page = built(&query, &first_page(), CountPolicy::Omit);
+        assert_eq!(page.planning, StatementPlanning::GenericGatedBranches);
+        assert_eq!(reference_reading(&page.select), ReferenceReading::Once);
+    }
+
+    /// The box a `near` relation tests is an envelope around the reference,
+    /// which a page planned once per connection builds once per execution and
+    /// a page planned with its values spells into its test.
+    #[test]
+    fn the_envelope_of_a_near_page_is_read_as_its_reference_is() {
+        let generic = built(&sensors_near_point(), &first_page(), CountPolicy::Omit);
+        assert_eq!(generic.planning, StatementPlanning::GenericGatedBranches);
+        assert_eq!(envelope_reading(&generic.select), ReferenceReading::Once);
+        assert_eq!(reference_reading(&generic.select), ReferenceReading::Once);
+        let counted = built(&sensors_near_point(), &first_page(), CountPolicy::Emit);
+        assert_eq!(counted.planning, StatementPlanning::Cached);
+        assert_eq!(envelope_reading(&counted.select), ReferenceReading::Inline);
+        assert_eq!(reference_reading(&counted.select), ReferenceReading::Inline);
     }
 }

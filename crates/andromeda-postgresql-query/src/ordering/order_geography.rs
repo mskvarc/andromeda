@@ -3,6 +3,7 @@
 use crate::{
     attribute_instance_correlation::{geometry_instances_of, instance_geometry_column},
     entity_row_refs::EntityRowRefs,
+    geo_reference::ReferenceReading,
     standing_instant::instant_of,
 };
 use andromeda_ngsi_ld_lexicon::{attribute_iri::AttributeIri, attribute_name::AttributeName};
@@ -15,7 +16,9 @@ use sea_query::{CaseStatement, Expr as SeaExpr, Func, Keyword, QueryStatementBui
 
 /// The expression measuring an entity's distance to the reference geometry a
 /// distance ordering sorts by (clause 4.23), with the reference geometry bound
-/// as EWKB.
+/// as EWKB and read as `reading` says: spelled into the measurement, or read
+/// once per execution where a statement planned without its values would
+/// otherwise repair it again for every Entity it sorts.
 ///
 /// Clause 4.23.1 defines sort by distance as "calculating spherical distance
 /// using the Haversine formula", so the measurement is the great-circle one
@@ -45,9 +48,10 @@ pub fn geo_order_distance(
     attribute_names: &ResolvedNames<AttributeName>,
     outer: &EntityRowRefs,
     reference: &[u8],
+    reading: ReferenceReading,
 ) -> Option<SimpleExpr> {
     // Built fresh per branch so the EWKB it binds is not shared as an owned value.
-    let reference_geometry = || validated_geom_from_ewkb(SeaExpr::val(reference.to_vec()));
+    let reference_geometry = || reading.read(validated_geom_from_ewkb(SeaExpr::val(reference.to_vec())));
     match order_subject(geoproperty, attribute_names) {
         OrderSubject::None => None,
         // Clause 4.22: past its own `expiresAt` the hoisted instance holds no
@@ -99,7 +103,7 @@ fn order_subject(geoproperty: &AttributeIri, attribute_names: &ResolvedNames<Att
 
 #[cfg(test)]
 mod tests {
-    use crate::{entity_row_refs::EntityRowRefs, ordering::order_geography::geo_order_distance};
+    use crate::{entity_row_refs::EntityRowRefs, geo_reference::ReferenceReading, ordering::order_geography::geo_order_distance};
     use andromeda_ngsi_ld_lexicon::{attribute_iri::AttributeIri, attribute_name::AttributeName};
     use andromeda_ngsi_ld_vocabulary::expanded::properties::LOCATION;
     use andromeda_postgresql_seaquery::assert_statement_snapshot;
@@ -144,7 +148,14 @@ mod tests {
     #[test]
     fn the_distance_is_measured_on_a_sphere_and_not_on_the_spheroid() {
         let select = render(
-            geo_order_distance(&name(LOCATION.as_str()), &ResolvedNames::default(), &outer(), REFERENCE).expect("the default GeoProperty is measurable"),
+            geo_order_distance(
+                &name(LOCATION.as_str()),
+                &ResolvedNames::default(),
+                &outer(),
+                REFERENCE,
+                ReferenceReading::Inline,
+            )
+            .expect("the default GeoProperty is measurable"),
         );
         assert_statement_snapshot!("order-geography-the-distance-is-measured-on-a-sphere-and-not-on-the-spheroid", select);
     }
@@ -152,7 +163,14 @@ mod tests {
     #[test]
     fn the_default_geoproperty_measures_from_its_dedicated_geometry_column() {
         let select = render(
-            geo_order_distance(&name(LOCATION.as_str()), &ResolvedNames::default(), &outer(), REFERENCE).expect("the default GeoProperty is measurable"),
+            geo_order_distance(
+                &name(LOCATION.as_str()),
+                &ResolvedNames::default(),
+                &outer(),
+                REFERENCE,
+                ReferenceReading::Inline,
+            )
+            .expect("the default GeoProperty is measurable"),
         );
         assert_statement_snapshot!("order-geography-the-default-geoproperty-measures-from-its-dedicated-geometry-column", select);
     }
@@ -162,8 +180,10 @@ mod tests {
     /// instance rows and takes the smallest distance among them.
     #[test]
     fn a_custom_geoproperty_measures_from_its_nearest_attribute_instance() {
-        let select =
-            render(geo_order_distance(&name(CUSTOM_GEOPROPERTY), &resolved_custom(), &outer(), REFERENCE).expect("a recorded GeoProperty is measurable"));
+        let select = render(
+            geo_order_distance(&name(CUSTOM_GEOPROPERTY), &resolved_custom(), &outer(), REFERENCE, ReferenceReading::Inline)
+                .expect("a recorded GeoProperty is measurable"),
+        );
         assert_statement_snapshot!("order-geography-a-custom-geoproperty-measures-from-its-nearest-attribute-instance", select);
     }
 
@@ -171,11 +191,20 @@ mod tests {
     /// whichever `entity_key` column the enclosing statement happens to expose.
     #[test]
     fn the_ordering_subquery_correlates_through_the_outer_row_it_is_given() {
-        let custom =
-            render(geo_order_distance(&name(CUSTOM_GEOPROPERTY), &resolved_custom(), &aliased(), REFERENCE).expect("a recorded GeoProperty is measurable"));
+        let custom = render(
+            geo_order_distance(&name(CUSTOM_GEOPROPERTY), &resolved_custom(), &aliased(), REFERENCE, ReferenceReading::Inline)
+                .expect("a recorded GeoProperty is measurable"),
+        );
         assert_statement_snapshot!("order-geography-the-ordering-subquery-correlates-through-the-outer-row-it-is-given-1", custom);
         let default = render(
-            geo_order_distance(&name(LOCATION.as_str()), &ResolvedNames::default(), &aliased(), REFERENCE).expect("the default GeoProperty is measurable"),
+            geo_order_distance(
+                &name(LOCATION.as_str()),
+                &ResolvedNames::default(),
+                &aliased(),
+                REFERENCE,
+                ReferenceReading::Inline,
+            )
+            .expect("the default GeoProperty is measurable"),
         );
         assert_statement_snapshot!("order-geography-the-ordering-subquery-correlates-through-the-outer-row-it-is-given-2", default);
     }
@@ -185,8 +214,14 @@ mod tests {
     #[test]
     fn every_measuring_branch_binds_the_reference_geometry_first() {
         let cases = [
-            geo_order_distance(&name(LOCATION.as_str()), &ResolvedNames::default(), &outer(), REFERENCE),
-            geo_order_distance(&name(CUSTOM_GEOPROPERTY), &resolved_custom(), &outer(), REFERENCE),
+            geo_order_distance(
+                &name(LOCATION.as_str()),
+                &ResolvedNames::default(),
+                &outer(),
+                REFERENCE,
+                ReferenceReading::Inline,
+            ),
+            geo_order_distance(&name(CUSTOM_GEOPROPERTY), &resolved_custom(), &outer(), REFERENCE, ReferenceReading::Inline),
         ];
         for (index, expr) in cases.into_iter().enumerate() {
             let select = render(expr.expect("a measurable GeoProperty"));
@@ -205,8 +240,10 @@ mod tests {
             "https://example.com/o'brien".parse().expect("valid attribute name"),
             AttributeNameKey::from(9_i32),
         )]);
-        let select =
-            render(geo_order_distance(&name("https://example.com/o'brien"), &names, &outer(), REFERENCE).expect("a recorded GeoProperty is measurable"));
+        let select = render(
+            geo_order_distance(&name("https://example.com/o'brien"), &names, &outer(), REFERENCE, ReferenceReading::Inline)
+                .expect("a recorded GeoProperty is measurable"),
+        );
         assert_statement_snapshot!("order-geography-no-geoproperty-iri-reaches-the-statement-text", select);
     }
 
@@ -215,6 +252,35 @@ mod tests {
     /// comparison by value rather than measuring to a silent `NULL`.
     #[test]
     fn an_unknown_geoproperty_yields_no_distance_expression_at_all() {
-        assert!(geo_order_distance(&name("https://example.com/neverRecorded"), &ResolvedNames::default(), &outer(), REFERENCE).is_none());
+        assert!(
+            geo_order_distance(
+                &name("https://example.com/neverRecorded"),
+                &ResolvedNames::default(),
+                &outer(),
+                REFERENCE,
+                ReferenceReading::Inline
+            )
+            .is_none()
+        );
+    }
+
+    /// A statement planned without its values reads the reference once per
+    /// execution, so each measuring branch takes it from a scalar subquery.
+    #[test]
+    fn a_reference_read_once_is_a_scalar_subquery_in_every_measuring_branch() {
+        let cases = [
+            geo_order_distance(&name(LOCATION.as_str()), &ResolvedNames::default(), &outer(), REFERENCE, ReferenceReading::Once),
+            geo_order_distance(&name(CUSTOM_GEOPROPERTY), &resolved_custom(), &outer(), REFERENCE, ReferenceReading::Once),
+        ];
+        for (index, expr) in cases.into_iter().enumerate() {
+            let select = render(expr.expect("a measurable GeoProperty"));
+            assert_statement_snapshot!(
+                format!(
+                    "order-geography-a-reference-read-once-is-a-scalar-subquery-in-every-measuring-branch-{}",
+                    index + 1
+                ),
+                select
+            );
+        }
     }
 }

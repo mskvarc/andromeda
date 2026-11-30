@@ -19,6 +19,7 @@ use andromeda_ngsi_ld_lexicon::attribute_iri::AttributeIri;
 use andromeda_ngsi_ld_query::temporal::{compiled::CompiledTemporalQuery, instance_restriction::InstanceRestriction};
 use andromeda_postgresql_query::{
     error::RenderError,
+    geo_reference::ReferenceReading,
     history_source::{HistoryBranch, HistoryOf},
     q_predicate::{instance_scan::InstanceScan, projection as q_filter},
     query_names::QueryNames,
@@ -33,6 +34,8 @@ use sea_query::{Condition, Expr, ExprTrait};
 /// Attribute reduced to it; `None` when neither names an Attribute the
 /// dictionary keyed.
 ///
+/// The geo-query's reference is read as `reading` says.
+///
 /// # Errors
 ///
 /// Returns [`RenderError`] as rendering the geo-query does.
@@ -41,9 +44,10 @@ pub(crate) fn met_restrictions(
     of: &HistoryOf,
     compiled: &CompiledTemporalQuery,
     names: &QueryNames,
+    reading: ReferenceReading,
 ) -> Result<Option<Condition>, RenderError> {
     let restriction = InstanceRestriction::of(&compiled.entities);
-    let reading = restriction.q();
+    let q_reading = restriction.q();
     let geo = restriction.geo();
     let reduced_keys = dictionary_keys(&restriction.narrowed_attributes(), names);
     if reduced_keys.is_empty() {
@@ -55,11 +59,11 @@ pub(crate) fn met_restrictions(
     for key in reduced_keys {
         let reduced = window.reduced_to(key, Ah);
         let mut holds = Condition::all().add(attribute().eq(key.get()));
-        if let Some(reading) = reading {
-            holds = holds.add(q_filter::compile(reading, &InstanceScan::History(&reduced), names));
+        if let Some(q_reading) = q_reading {
+            holds = holds.add(q_filter::compile(q_reading, &InstanceScan::History(&reduced), names));
         }
         if let Some(geo) = geo {
-            holds = holds.add(reduced.exists_geo(names.attributes.get_str(geo.geoproperty.as_str()), geo)?);
+            holds = holds.add(reduced.exists_geo(names.attributes.get_str(geo.geoproperty.as_str()), geo, reading)?);
         }
         met = met.add(holds);
     }
@@ -93,6 +97,7 @@ mod tests {
     };
     use andromeda_ngsi_ld_representation::sys_attrs::SysAttrsInclusion;
     use andromeda_postgresql_query::{
+        geo_reference::ReferenceReading,
         history_source::{EvolutionColumns, HistoryBranch, HistoryOf},
         query_names::QueryNames,
     };
@@ -170,6 +175,7 @@ mod tests {
             &HistoryOf::Entity(Expr::val("urn:ngsi-ld:Vehicle:1")),
             compiled,
             &names(),
+            ReferenceReading::Inline,
         )
         .expect("renders")
         .map(|condition| Query::select().expr(Expr::val(1)).cond_where(condition).to_owned())
@@ -232,9 +238,15 @@ mod tests {
             id: Expr::col((Alias::new("e"), Alias::new("id"))),
             key: Expr::col((Alias::new("e"), Alias::new("entity_key"))),
         });
-        let condition = met_restrictions(&HistoryBranch::live_recorded(), &of, &with_q(&format!("\"{SPEED}\">50")), &names())
-            .expect("renders")
-            .expect("a narrowing");
+        let condition = met_restrictions(
+            &HistoryBranch::live_recorded(),
+            &of,
+            &with_q(&format!("\"{SPEED}\">50")),
+            &names(),
+            ReferenceReading::Inline,
+        )
+        .expect("renders")
+        .expect("a narrowing");
         let statement = Query::select().expr(Expr::val(1)).cond_where(condition).to_owned();
         assert_statement_snapshot!("represented-filters-an-evolution-read-by-its-key-reduces-through-the-keyed-rows", statement);
     }
@@ -260,7 +272,7 @@ mod tests {
             id: Expr::col((Alias::new("e"), Alias::new("id"))),
             key: Expr::col((Alias::new("e"), Alias::new("entity_key"))),
         });
-        let condition = met_restrictions(&HistoryBranch::live_recorded(), &of, &compiled, &names())
+        let condition = met_restrictions(&HistoryBranch::live_recorded(), &of, &compiled, &names(), ReferenceReading::Inline)
             .expect("renders")
             .expect("a narrowing");
         let statement = Query::select().expr(Expr::val(1)).cond_where(condition).to_owned();
