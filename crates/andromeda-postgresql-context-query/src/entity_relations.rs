@@ -15,13 +15,13 @@
 //! ([`EntityRelations::streams`]): PostgreSQL merges no two ranges of one index
 //! in order, so the union in page order sorts every member of the types
 //! before its first row. A geo-query keeps `entities` driving a statement
-//! narrowed to its matches, as the plain page and the index branch of a geo
-//! page are. Its matches come from the spatial index as a set of keys, so the
-//! statement starts from them and tests the type on the search row the
-//! geo-query joins anyway. The walks of a geo page probe each
-//! Entity they visit for the geo-query instead, so they take the membership
-//! walk when the selectors are types alone, and join the search row only for
-//! the other filters that read it. `entity_search` is joined only when some
+//! narrowed to its matches, as the plain page is. Its matches come from the
+//! spatial index as a set of keys, so the statement starts from them and tests
+//! the type on the search row the geo-query joins anyway. The walks of a geo
+//! page, the walk of its box hits among them, probe each Entity they visit for
+//! the geo-query instead, so they take the membership walk when the selectors
+//! are types alone, and join the search row only for the other filters that
+//! read it. `entity_search` is joined only when some
 //! axis of the query reads an indexed column of it. A `q` expression and a
 //! sort on an attribute value read `current_attributes` rows through probes
 //! and laterals correlated on the entity key, so they join nothing. What the

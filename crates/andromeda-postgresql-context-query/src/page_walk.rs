@@ -3,10 +3,11 @@
 //!
 //! The short walk visits the first Entities of the selection, the continued
 //! walk the next ones when the short walk's matches project the page full
-//! within them, and the full walk every Entity. The continued walk skips what
-//! the short walk visited through the `OFFSET` of its selection, which reads
-//! the skipped Entities without probing them, and hands on the short walk's
-//! matches with its own.
+//! within them, and the full walk every Entity, or every candidate of a read
+//! whose candidates hold every match of the probe and more. The continued
+//! walk skips what the short walk visited through the `OFFSET` of its
+//! selection, which reads the skipped Entities without probing them, and
+//! hands on the short walk's matches with its own.
 //!
 //! The short and the continued walk visit the selection in the walk's order
 //! ([`WalkOrder`]), and the full walk in page order. Page order is the order
@@ -209,33 +210,43 @@ fn short_length(walk: &PageWalk<'_>, need: u64) -> u32 {
     if need > u64::from(walk.short) { 0 } else { walk.short }
 }
 
-/// The full walk: every Entity of the selection in page order the filters
-/// and the probe keep, cut to `window`, behind the gates `fell_short` of
-/// every earlier step.
+/// The full walk: every Entity of the selection in page order, of those
+/// `narrowing` keeps when it is given, that the filters and the probe keep,
+/// cut to `window`, behind `gates`, each holding when an earlier step fell
+/// short.
+///
+/// The full walk of the page narrows nothing. The index branch of a read
+/// whose candidates hold every match of the probe and more narrows the
+/// selection to them: it visits the candidates in page order, probing each,
+/// and stops once the page is full, where cutting the page from them sorts
+/// and judges every one.
 ///
 /// A type walk of several alternatives is walked stream by stream, each
 /// walk stopping at the matches the window reaches, and their matches merged
 /// ([`merged`]): walked as one, the union of the streams would be sorted
 /// whole before its first probe.
-pub(crate) fn full_walk(walk: PageWalk<'_>, window: &PageWindow, fell_short: &[SimpleExpr]) -> Result<SelectStatement, RenderError> {
+pub(crate) fn full_walk(
+    walk: &PageWalk<'_>,
+    window: &PageWindow,
+    narrowing: Option<&SimpleExpr>,
+    gates: &[SimpleExpr],
+) -> Result<SelectStatement, RenderError> {
     let PageWalk { source, walked, probe, .. } = walk;
-    let walk_stream = |relations: &EntityRelations, walked: EntityConditions, probe: Condition| -> Result<ProjectedPage, RenderError> {
-        let stream = PageSource { relations, ..source };
-        let EntityConditions { selection, tested } = walked;
-        let (every, _) = every_in_page_order(&stream, relations.walked(stream.query), all_of(selection), walk_start(window))?;
+    let walk_stream = |relations: &EntityRelations| -> Result<ProjectedPage, RenderError> {
+        let stream = PageSource { relations, ..*source };
+        // clone: every stream is walked under the page's filters, narrowing and probe, each into a statement of its own
+        let EntityConditions { selection, tested } = walked.clone();
+        let selectors = all_of(selection).add_option(narrowing.cloned());
+        let (every, _) = every_in_page_order(&stream, relations.walked(stream.query), selectors, walk_start(window))?;
         let ProjectedPage { select, order } = every;
         Ok(ProjectedPage {
-            select: probed(stream.rows, select, &order, tested, probe, fell_short.to_vec()),
+            select: probed(stream.rows, select, &order, tested, probe.clone(), gates.to_vec()),
             order,
         })
     };
     let (first, rest) = source.relations.clone().streams();
-    let rest = rest
-        .iter()
-        // clone: every stream is walked under the same filters and probe, which the first stream takes last
-        .map(|relations| walk_stream(relations, walked.clone(), probe.clone()))
-        .collect::<Result<Vec<ProjectedPage>, RenderError>>()?;
-    Ok(merged(walk_stream(&first, walked, probe)?, rest, window, 0).select)
+    let rest = rest.iter().map(walk_stream).collect::<Result<Vec<ProjectedPage>, RenderError>>()?;
+    Ok(merged(walk_stream(&first)?, rest, window, 0).select)
 }
 
 /// The walk of `walk` over `span` from where `window` starts, in the walk's

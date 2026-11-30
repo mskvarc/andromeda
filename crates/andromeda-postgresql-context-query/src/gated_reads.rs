@@ -17,10 +17,33 @@
 //! read. A read taken whole ends the reads after the walks, and no read with
 //! entries follows one: the terms stop at their first hop, and the reads of a
 //! geo-query, a `scopeQ` and the carriers are bounded.
+//!
+//! A read's candidates are its term's matches, or a set that holds them and
+//! leaves the term to the walks' probe: the box hits of a geo-query, which
+//! hold every Entity meeting the relation and more. The branch of each cuts
+//! the page from its candidates as its [`IndexCut`] says. A read with entries
+//! is a term's, whose candidates are its matches, so both of its branches
+//! sort them ([`CountedRead`]).
 
 use andromeda_postgresql_query::one_time_gate::{CandidateBound, candidates::Candidates};
 use andromeda_postgresql_schema::current::Entities;
 use sea_query::{Condition, SelectStatement};
+
+/// How an index branch cuts the page from its read's candidates.
+pub(crate) enum IndexCut {
+    /// The branch narrows the selection to the candidates and sorts those
+    /// this condition keeps: every filter the candidates do not answer. Its
+    /// rows carry the total, since the branch reads every candidate before it
+    /// cuts the window.
+    Sorted(Condition),
+    /// The branch walks the selection narrowed to the candidates in page
+    /// order, as the page's full walk walks it, each Entity probed and tested
+    /// as the walks probe and test it, and stops once the page is full. For
+    /// candidates that hold every match of the walks' probe and Entities that
+    /// fail it besides, on a page whose rows carry no total: the branch sees
+    /// part of the candidates, so its rows carry none.
+    Walked,
+}
 
 /// One read of a gated page's index step.
 pub(crate) struct IndexRead {
@@ -29,8 +52,8 @@ pub(crate) struct IndexRead {
     /// The most candidates the read hands the page; past it the page tries
     /// the next read, and a read taking them whole is the last one.
     pub(crate) bound: CandidateBound,
-    /// Every filter the candidates do not answer.
-    pub(crate) narrowed: Condition,
+    /// How the read's branch cuts the page from the candidates.
+    pub(crate) cut: IndexCut,
 }
 
 /// A read a gated page tries before its walks, which counts the index
@@ -49,38 +72,42 @@ pub(crate) struct LeadingRead {
     /// branch can have ([`leading_candidates`]), else every candidate,
     /// unbounded.
     pub(crate) candidates: SelectStatement,
-    /// Every filter the candidates do not answer.
+    /// Every filter the candidates do not answer, which the branch sorts the
+    /// candidates under.
     pub(crate) narrowed: Condition,
+}
+
+/// A term's read that a gated page tries before its walks and once they fell
+/// short, a B-tree counting the index entries bounding its candidates.
+///
+/// The candidates are the term's matches, so both of its branches sort them
+/// under the filters they do not answer.
+pub(crate) struct CountedRead {
+    /// The read before the walks, its candidates every candidate, unbounded,
+    /// which the read after the walks takes up to `bound`.
+    pub(crate) leading: LeadingRead,
+    /// The most candidates the read after the walks hands the page.
+    pub(crate) bound: CandidateBound,
 }
 
 /// One read of a gated page, by where the page tries it beside its walks.
 pub(crate) enum GatedRead {
-    /// Tried once the walks fell short of the page, and before them as well
-    /// when a B-tree counts the entries bounding its candidates.
-    AfterWalks {
-        /// The read after the walks.
-        read: IndexRead,
-        /// The index entries bounding the candidates, unbounded, as `SELECT *
-        /// …`, which a read before the walks counts; `None` when no B-tree's
-        /// entries bound them.
-        entries: Option<SelectStatement>,
-    },
+    /// Tried once the walks fell short of the page, and never before them.
+    AfterWalks(IndexRead),
+    /// Tried before the walks, a B-tree counting the entries bounding its
+    /// candidates, and once they fell short of the page.
+    Counted(CountedRead),
     /// Tried before the walks alone, the page having left its trailing read
     /// out behind a read that answers.
     BeforeWalks(LeadingRead),
 }
 
 impl GatedRead {
-    /// `read`, tried once the walks fell short and never before them.
-    pub(crate) const fn after_walks(read: IndexRead) -> GatedRead {
-        GatedRead::AfterWalks { read, entries: None }
-    }
-
     /// The bound of the read after the walks, `None` for a read before them
     /// alone.
     pub(crate) const fn bound(&self) -> Option<CandidateBound> {
         match self {
-            GatedRead::AfterWalks { read, .. } => Some(read.bound),
+            GatedRead::AfterWalks(IndexRead { bound, .. }) | GatedRead::Counted(CountedRead { bound, .. }) => Some(*bound),
             GatedRead::BeforeWalks(_) => None,
         }
     }
@@ -90,14 +117,8 @@ impl GatedRead {
     /// when it has none.
     pub(crate) fn left_out(self) -> Option<GatedRead> {
         match self {
-            GatedRead::AfterWalks { read, entries } => entries.map(|entries| {
-                GatedRead::BeforeWalks(LeadingRead {
-                    entries,
-                    candidates: read.candidates,
-                    narrowed: read.narrowed,
-                })
-            }),
-            GatedRead::BeforeWalks(read) => Some(GatedRead::BeforeWalks(read)),
+            GatedRead::AfterWalks(_) => None,
+            GatedRead::Counted(CountedRead { leading, .. }) | GatedRead::BeforeWalks(leading) => Some(GatedRead::BeforeWalks(leading)),
         }
     }
 }
@@ -108,7 +129,7 @@ pub(crate) struct GatedReads(pub(crate) Vec<GatedRead>);
 impl GatedReads {
     /// `reads`, each tried once the walks fell short.
     pub(crate) fn after_walks(reads: Vec<IndexRead>) -> GatedReads {
-        GatedReads(reads.into_iter().map(GatedRead::after_walks).collect())
+        GatedReads(reads.into_iter().map(GatedRead::AfterWalks).collect())
     }
 }
 
@@ -147,17 +168,22 @@ pub(crate) fn page_reads(reads: GatedReads, short: u64) -> PageReads {
     let left_out = reads.split_off(tried);
     let mut page = PageReads::default();
     for read in reads.into_iter().chain(left_out.into_iter().filter_map(GatedRead::left_out)) {
+        let stored = Candidates::at(page.trailing.len());
         match read {
-            GatedRead::AfterWalks { read, entries } => {
-                let stored = Candidates::at(page.trailing.len());
-                if let Some(entries) = entries {
-                    page.leading.push(LeadingRead {
-                        entries,
-                        candidates: leading_candidates(&read, stored, short),
-                        // clone: the trailing read filters its candidates under this condition too
-                        narrowed: read.narrowed.clone(),
-                    });
-                }
+            GatedRead::AfterWalks(read) => page.trailing.push(TrailingRead { stored, read }),
+            GatedRead::Counted(CountedRead { leading, bound }) => {
+                let LeadingRead { entries, candidates, narrowed } = leading;
+                page.leading.push(LeadingRead {
+                    entries,
+                    candidates: leading_candidates(&candidates, bound, stored, short),
+                    // clone: the trailing read sorts its candidates under this condition too
+                    narrowed: narrowed.clone(),
+                });
+                let read = IndexRead {
+                    candidates,
+                    bound,
+                    cut: IndexCut::Sorted(narrowed),
+                };
                 page.trailing.push(TrailingRead { stored, read });
             }
             GatedRead::BeforeWalks(read) => page.leading.push(read),
@@ -166,26 +192,26 @@ pub(crate) fn page_reads(reads: GatedReads, short: u64) -> PageReads {
     page
 }
 
-/// The candidates the leading read of `read`'s term takes, `read` storing
-/// them as `stored`: the keys `stored` holds when `read`'s bound admits
-/// `short` candidates, else every candidate `read` names.
+/// The candidates the leading read of a term takes whose trailing read takes
+/// `candidates` up to `bound`, storing them as `stored`: the keys `stored`
+/// holds when `bound` admits `short` candidates, else every candidate.
 ///
 /// A leading branch opens only when its term's entries number at most
 /// `short`, and the entries bound the candidates from above, so the
 /// candidates of an open branch number at most `short`: a read whose bound
 /// admits as many holds every one of them in its CTE.
-fn leading_candidates(read: &IndexRead, stored: Candidates, short: u64) -> SelectStatement {
-    if read.bound.admits(short) {
+fn leading_candidates(candidates: &SelectStatement, bound: CandidateBound, stored: Candidates, short: u64) -> SelectStatement {
+    if bound.admits(short) {
         stored.keys(Entities::EntityKey)
     } else {
         // clone: the trailing read takes the same candidates under its own bound
-        read.candidates.clone()
+        candidates.clone()
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::gated_reads::{GatedRead, GatedReads, IndexRead, PageReads, page_reads};
+    use crate::gated_reads::{CountedRead, GatedRead, GatedReads, IndexCut, IndexRead, LeadingRead, PageReads, TrailingRead, page_reads};
     use andromeda_postgresql_query::one_time_gate::{CandidateBound, candidates::Candidates};
     use andromeda_postgresql_schema::current::Entities;
     use pretty_assertions::assert_eq;
@@ -199,15 +225,19 @@ mod tests {
         IndexRead {
             candidates: candidates(name),
             bound,
-            narrowed: Condition::all(),
+            cut: IndexCut::Sorted(Condition::all()),
         }
     }
 
     fn counted(name: &str, bound: CandidateBound) -> GatedRead {
-        GatedRead::AfterWalks {
-            read: read(name, bound),
-            entries: Some(Query::select().from(Alias::new(format!("{name}_entries"))).take()),
-        }
+        GatedRead::Counted(CountedRead {
+            leading: LeadingRead {
+                entries: Query::select().from(Alias::new(format!("{name}_entries"))).take(),
+                candidates: candidates(name),
+                narrowed: Condition::all(),
+            },
+            bound,
+        })
     }
 
     fn split(reads: Vec<GatedRead>, short: u64) -> (Vec<SelectStatement>, Vec<SelectStatement>) {
@@ -221,9 +251,9 @@ mod tests {
     #[test]
     fn each_trailing_read_stores_its_candidates_at_its_place_among_them() {
         let reads = vec![
-            GatedRead::after_walks(read("geo", CandidateBound::AtMost(10_000))),
+            GatedRead::AfterWalks(read("geo", CandidateBound::AtMost(10_000))),
             counted("term", CandidateBound::AtMost(10_000)),
-            GatedRead::after_walks(read("hop", CandidateBound::Whole)),
+            GatedRead::AfterWalks(read("hop", CandidateBound::Whole)),
         ];
         let stored: Vec<Candidates> = page_reads(GatedReads(reads), 1000)
             .trailing
@@ -238,7 +268,7 @@ mod tests {
     #[test]
     fn a_leading_read_takes_the_keys_its_trailing_read_stores_at_that_reads_place() {
         let reads = vec![
-            GatedRead::after_walks(read("filter", CandidateBound::AtMost(10_000))),
+            GatedRead::AfterWalks(read("filter", CandidateBound::AtMost(10_000))),
             counted("term", CandidateBound::AtMost(10_000)),
         ];
         assert_eq!(
@@ -266,8 +296,8 @@ mod tests {
     fn the_reads_past_one_taken_whole_keep_only_their_leading_reads_with_their_own_candidates() {
         let reads = vec![
             counted("first", CandidateBound::AtMost(10_000)),
-            GatedRead::after_walks(read("hop", CandidateBound::Whole)),
-            GatedRead::after_walks(read("pattern", CandidateBound::AtMost(10_000))),
+            GatedRead::AfterWalks(read("hop", CandidateBound::Whole)),
+            GatedRead::AfterWalks(read("pattern", CandidateBound::AtMost(10_000))),
             counted("last", CandidateBound::AtMost(10_000)),
         ];
         assert_eq!(
@@ -301,7 +331,34 @@ mod tests {
     }
 
     #[test]
+    fn a_walked_read_keeps_its_walk_and_a_counted_read_sorts_after_the_walks() {
+        let walked = IndexRead {
+            candidates: candidates("geo"),
+            bound: CandidateBound::AtMost(10_000),
+            cut: IndexCut::Walked,
+        };
+        let reads = vec![GatedRead::AfterWalks(walked), counted("term", CandidateBound::AtMost(10_000))];
+        let trailing = page_reads(GatedReads(reads), 1000).trailing;
+        assert!(
+            matches!(
+                trailing.as_slice(),
+                [
+                    TrailingRead {
+                        read: IndexRead { cut: IndexCut::Walked, .. },
+                        ..
+                    },
+                    TrailingRead {
+                        read: IndexRead { cut: IndexCut::Sorted(_), .. },
+                        ..
+                    },
+                ]
+            ),
+            "a geo read walks its box hits and a term's read sorts its matches"
+        );
+    }
+
+    #[test]
     fn a_left_out_read_without_entries_is_read_nowhere() {
-        assert!(GatedRead::after_walks(read("pattern", CandidateBound::AtMost(10_000))).left_out().is_none());
+        assert!(GatedRead::AfterWalks(read("pattern", CandidateBound::AtMost(10_000))).left_out().is_none());
     }
 }

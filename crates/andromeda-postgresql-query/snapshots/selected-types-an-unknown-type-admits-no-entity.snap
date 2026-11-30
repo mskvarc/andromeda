@@ -1,0 +1,8 @@
+---
+source: crates/andromeda-postgresql-query/src/selected_types.rs
+---
+SELECT
+  $1
+WHERE
+  FALSE
+1: Int 1

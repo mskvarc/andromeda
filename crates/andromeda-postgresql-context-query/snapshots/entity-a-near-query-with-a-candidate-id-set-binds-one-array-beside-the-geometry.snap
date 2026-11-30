@@ -41,6 +41,7 @@ FROM
                 "geo_default"."location_expires_at" IS NULL
                 OR "geo_default"."location_expires_at" > NOW()
               )
+              AND "geo_default"."location" IS NOT NULL
               AND (
                 COALESCE(
                   "geo_default"."location_reach",

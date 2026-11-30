@@ -22,6 +22,7 @@ use andromeda_postgresql_query::{
     q_predicate::{instance_scan::InstanceScan, projection as q_filter},
     query_names::QueryNames,
     scope_predicate::{ScopeTarget, condition as scope_condition},
+    selected_types::SelectedTypes,
 };
 use andromeda_postgresql_schema::current::EntitySearch;
 use andromeda_postgresql_seaquery::literal::false_literal;
@@ -42,15 +43,17 @@ pub(crate) enum QFilter<'q> {
 /// Whether a statement filters by the query's geo-query.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum GeoFilter {
-    /// The selection is narrowed to the Entities the geo-query matches.
+    /// The selection is narrowed to the Entities the geo-query matches. On
+    /// the default `location` that is a semi-join over the box hits of the
+    /// selection's types, judged by the relation; on any other `GeoProperty`
+    /// a correlated `EXISTS` over the Entity's instances.
     Matched,
     /// Each Entity the statement reads is tested for the geo-query by its
     /// key, for a statement that looks its Entities up one by one, where the
     /// set of every match would be read whole however few they are.
     Probed,
     /// The geo-query is left out, since each Entity the statement yields is
-    /// probed for it further out, or the statement reads its matches as
-    /// candidates.
+    /// probed for it further out.
     Omitted,
 }
 
@@ -192,7 +195,13 @@ pub(crate) fn tested_conditions(
 
     if let Some(geo_query) = &query.selection.geo {
         match geo {
-            GeoFilter::Matched => tested.push(geo_sql::condition(geo_query, rows, &query.selection.default_location, &names.attributes)?),
+            GeoFilter::Matched => tested.push(geo_sql::condition(
+                geo_query,
+                rows,
+                &query.selection.default_location,
+                &names.attributes,
+                SelectedTypes::of(&query.selection, &names.types).as_ref(),
+            )?),
             GeoFilter::Probed => tested.push(geo_sql::probe(geo_query, rows, &names.attributes)?),
             GeoFilter::Omitted => {}
         }

@@ -12,7 +12,7 @@ WHERE
     FROM
       (
         SELECT
-          "geo_candidate"."entity_key"
+          "geo_default"."entity_key"
         FROM
           "entities" AS "geo_candidate"
           JOIN "entity_search" AS "geo_default" ON "geo_default"."entity_key" = "geo_candidate"."entity_key"

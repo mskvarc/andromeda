@@ -1,0 +1,58 @@
+---
+source: crates/andromeda-postgresql-query/src/location_instances.rs
+---
+SELECT
+  "id"
+FROM
+  "entities"
+WHERE
+  "entities"."entity_key" IN (
+    SELECT DISTINCT
+      "geo_matched"."entity_key"
+    FROM
+      (
+        SELECT
+          "geo_default"."entity_key"
+        FROM
+          "entity_search" AS "geo_default"
+        WHERE
+          (
+            "geo_default"."location_expires_at" IS NULL
+            OR "geo_default"."location_expires_at" > NOW()
+          )
+          AND "geo_default"."location" IS NOT NULL
+          AND (
+            COALESCE(
+              "geo_default"."location_reach",
+              "geo_default"."location"
+            ) && ST_MakeEnvelope($1, $2, $3, $4, $5)
+          )
+          AND (
+            CASE
+              WHEN (
+                NOT _ST_DWithin(
+                  "geo_default"."location"::geography,
+                  ST_MakeValid(ST_GeomFromEWKB($6))::geography,
+                  $7
+                )
+              ) THEN FALSE
+              WHEN (ST_Dimension("geo_default"."location") = (0)) THEN TRUE
+              ELSE _ST_DWithinUnCached(
+                "geo_default"."location"::geography,
+                ST_MakeValid(ST_GeomFromEWKB($6))::geography,
+                $7,
+                TRUE
+              )
+            END
+          )
+      ) AS "geo_matched"
+    ORDER BY
+      "geo_matched"."entity_key" ASC
+  )
+1: Double 0.9954743561533523
+2: Double 1.9954771526145392
+3: Double 1.0145256438466477
+4: Double 2.014522855032509
+5: Int 4326
+6: Bytes '\x0103000020E61000000100000005000000000000000000F03F0000000000000040295C8FC2F528F03F0000000000000040295C8FC2F528F03F14AE47E17A140040000000000000F03F14AE47E17A140040000000000000F03F0000000000000040'
+7: Double 500

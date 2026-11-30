@@ -28,7 +28,7 @@ use crate::{
     entity_relations::{Demand, EntityRelations, RowSource},
     filter_reads::search_keys,
     gated_page::{GatedColumns, PageSource, gated_page},
-    gated_reads::{GatedReads, IndexRead},
+    gated_reads::{GatedReads, IndexCut, IndexRead},
     page_walk::{PageWalk, Walked},
     walk_selection::WalkOrder,
 };
@@ -120,7 +120,7 @@ pub(crate) fn carrier_page(source: &PageSource<'_>, carriers: SelectStatement, c
     let read = IndexRead {
         candidates: carriers,
         bound: CandidateBound::AtMost(CARRIER_BOUND),
-        narrowed: source.condition(QFilter::Whole, GeoFilter::Matched)?,
+        cut: IndexCut::Sorted(source.condition(QFilter::Whole, GeoFilter::Matched)?),
     };
     // The total is the plain count over the carriers whichever step answers,
     // so the rows name none.
@@ -128,7 +128,7 @@ pub(crate) fn carrier_page(source: &PageSource<'_>, carriers: SelectStatement, c
         total: carried,
         step: StepColumn::Unnamed,
     };
-    gated_page(source, walk, GatedReads::after_walks(vec![read]), columns)
+    gated_page(source, &walk, GatedReads::after_walks(vec![read]), columns)
 }
 
 #[cfg(test)]

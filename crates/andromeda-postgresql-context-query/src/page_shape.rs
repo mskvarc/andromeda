@@ -9,7 +9,7 @@ use crate::{
     entity_relations::{EntityRelations, StreamCount},
     entity_total::{TotalCandidates, TotalSource, selection_count},
     gated_page::{GatedColumns, PageSource},
-    geo_page::{GeoMatches, geo_matches, geo_page, matches_of},
+    geo_page::{GeoCandidates, candidates_of, geo_candidates, geo_page},
     id_pattern_page::{PatternMatches, id_pattern_page, pattern_matches},
     keyed_page::{KeyedReads, keyed_page, page_bound, walked_value_order},
     value_walk_page::{ValueWalkOrder, value_walk_order, value_walk_page},
@@ -31,11 +31,11 @@ pub(crate) enum PageShape<'q> {
     /// to the planner.
     Plain,
     /// The gated page of a `q` whose conjuncts an index answers, read in the
-    /// order listed after the matches of a geo-query beside them.
+    /// order listed after the box hits of a geo-query beside them.
     Keyed(KeyedReads<'q>),
     /// The gated page of a selection filtered by a geo-query, the statement
-    /// reading the geo-query's matches.
-    Geo(GeoMatches<'q>),
+    /// reading the box hits of the selection's types.
+    Geo(GeoCandidates<'q>),
     /// The gated page of a selection by `attrs` alone, the statement reading
     /// the Entities that carry one of the Attributes.
     Carriers(SelectStatement),
@@ -82,7 +82,7 @@ impl<'q> PageShape<'q> {
     ///
     /// # Errors
     ///
-    /// Fails as rendering the matches of a geo-query fails: a reference
+    /// Fails as rendering the box hits of a geo-query fails: a reference
     /// geometry with no EWKB spelling, or `georel=near` naming no distance.
     pub(crate) fn of(
         query: &'q CompiledEntityQuery,
@@ -103,12 +103,12 @@ impl<'q> PageShape<'q> {
             return Ok(PageShape::Keyed(KeyedReads {
                 q,
                 terms,
-                geo: matches_of(query, names, rows)?,
+                geo: candidates_of(query, names, rows)?,
                 order: walked_value_order(query, names, window),
             }));
         }
-        if let Some(matches) = geo_matches(query, names, window, count, rows)? {
-            return Ok(PageShape::Geo(matches));
+        if let Some(candidates) = geo_candidates(query, names, window, count, rows)? {
+            return Ok(PageShape::Geo(candidates));
         }
         Ok(carriers(query, names, schema)
             .map(PageShape::Carriers)
@@ -147,14 +147,14 @@ impl<'q> PageShape<'q> {
                 let (page, read_order) = keyed_page(source, reads, gated_columns(count, carried))?;
                 (page, read_order, carried, StatementPlanning::BoundValues, keyed_total)
             }
-            PageShape::Geo(matches) => {
+            PageShape::Geo(candidates) => {
                 // The total is the plain count of the whole filter whichever
                 // step answers, so the rows name none.
                 let columns = GatedColumns {
                     total: carried,
                     step: StepColumn::Unnamed,
                 };
-                let (page, read_order) = geo_page(source, matches, columns)?;
+                let (page, read_order) = geo_page(source, candidates, columns)?;
                 (page, read_order, carried, StatementPlanning::Cached, None)
             }
             PageShape::Carriers(carriers) => {
@@ -367,7 +367,7 @@ mod tests {
     }
 
     #[test]
-    fn a_keyed_term_beside_an_unrecorded_geoproperty_reads_no_geo_matches() {
+    fn a_keyed_term_beside_an_unrecorded_geoproperty_reads_no_geo_candidates() {
         let mut query = filtered(sensors_within_square(), FAILING);
         query.selection.geo.as_mut().expect("a geo-query").geoproperty = "https://example.com/neverRecorded".parse().expect("valid attribute name");
         assert!(matches!(
@@ -377,7 +377,7 @@ mod tests {
     }
 
     #[test]
-    fn a_keyed_term_beside_a_geo_query_of_no_entity_reads_no_geo_matches() {
+    fn a_keyed_term_beside_a_geo_query_of_no_entity_reads_no_geo_candidates() {
         let mut query = filtered(sensors_within_square(), FAILING);
         query.selection.considered = ConsideredEntities::NoEntity;
         assert!(matches!(
