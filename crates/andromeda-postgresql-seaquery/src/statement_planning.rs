@@ -85,13 +85,6 @@ const SERIAL: PlanningSetting = PlanningSetting {
     value: "0",
 };
 
-/// A transaction whose every statement is planned with the values bound to
-/// it, whatever the server, database or role sets.
-#[must_use]
-pub fn planned_with_bound_values() -> TransactionStart {
-    TransactionStart::at(Isolation::ReadCommitted).with_local(CUSTOM_PLANS.setting, CUSTOM_PLANS.value)
-}
-
 impl StatementPlanning {
     /// The settings a statement planned this way runs under, whatever the
     /// server, database or role sets; none when it runs on the pool as it
