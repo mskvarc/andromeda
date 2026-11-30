@@ -52,8 +52,7 @@ FROM
 FOR KEY SHARE
   OF "s"
 ON CONFLICT
-  ("event_key", "subscription_key")
-DO NOTHING
+  ("event_key", "subscription_key") DO NOTHING
 1: Int 1
 2: Array ARRAY [42,42,43]
 3: Array ARRAY [0,0,1]
