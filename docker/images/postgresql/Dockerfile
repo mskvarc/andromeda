@@ -49,6 +49,10 @@ RUN set -eux; \
 # this server, so PostGIS and pg_repack are pinned to the PGDG revision built
 # for it: PostGIS 3.7.0's revision pgdg13+2 and pg_repack 1.5.3's revision 2
 # are the builds for 18.7.
+#
+# tini is the init the entrypoint runs the server under. It comes from the
+# distribution at whatever version the base image's release carries, as the
+# base image's own packages do.
 ARG TIMESCALEDB_VERSION=2.32.1
 ARG POSTGIS_VERSION=3.7.0
 ARG POSTGIS_REVISION=1.pgdg13+2
@@ -65,7 +69,8 @@ RUN set -eux; \
         "postgresql-18-repack=${PG_REPACK_VERSION}-${PG_REPACK_REVISION}" \
         "timescaledb-2-postgresql-18=${TIMESCALEDB_VERSION}~*" \
         "timescaledb-2-loader-postgresql-18=${TIMESCALEDB_VERSION}~*" \
-        "timescaledb-tools=${TIMESCALEDB_TUNE_VERSION}~*"; \
+        "timescaledb-tools=${TIMESCALEDB_TUNE_VERSION}~*" \
+        tini; \
     rm -rf /var/lib/apt/lists/*
 
 # apache: strip the TSL module and skip the TSL-licensed toolkit. The license
