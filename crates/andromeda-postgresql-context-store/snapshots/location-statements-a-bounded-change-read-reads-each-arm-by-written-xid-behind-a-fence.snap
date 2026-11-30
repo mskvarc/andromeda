@@ -1,0 +1,100 @@
+---
+source: crates/andromeda-postgresql-context-store/src/entity/port/spatial_snapshot/location_statements.rs
+---
+SELECT
+  pg_snapshot_xmax(pg_current_snapshot())::text::bigint,
+  ARRAY (
+    SELECT
+      pg_snapshot_xip(pg_current_snapshot())::text::bigint
+  ),
+  NULL::text,
+  NULL::text[],
+  NULL::bytea
+UNION ALL
+(
+  SELECT
+    NULL::bigint,
+    NULL::bigint[],
+    (
+      SELECT
+        "entities"."id"
+      FROM
+        "entities"
+      WHERE
+        "entities"."entity_key" = "above"."entity_key"
+    ),
+    ARRAY (
+      SELECT
+        "entity_type_names"."name"
+      FROM
+        "entity_type_names"
+      WHERE
+        "entity_type_names"."entity_type_name_key" = ANY("above"."entity_type_name_keys")
+      ORDER BY
+        array_position(
+          "above"."entity_type_name_keys",
+          "entity_type_names"."entity_type_name_key"
+        ) ASC
+    ),
+    "above"."location"::bytea
+  FROM
+    (
+      SELECT
+        "entity_search"."entity_key",
+        "entity_search"."entity_type_name_keys",
+        "entity_search"."location"
+      FROM
+        "entity_search"
+      WHERE
+        "entity_search"."written_xid" >= ($1::text::xid8)
+        AND "entity_search"."written_xid" < pg_snapshot_xmax(pg_current_snapshot())
+      ORDER BY
+        "entity_search"."written_xid" ASC
+      LIMIT
+        10001
+    ) AS "above"
+)
+UNION ALL
+(
+  SELECT
+    NULL::bigint,
+    NULL::bigint[],
+    (
+      SELECT
+        "entities"."id"
+      FROM
+        "entities"
+      WHERE
+        "entities"."entity_key" = "in_progress"."entity_key"
+    ),
+    ARRAY (
+      SELECT
+        "entity_type_names"."name"
+      FROM
+        "entity_type_names"
+      WHERE
+        "entity_type_names"."entity_type_name_key" = ANY("in_progress"."entity_type_name_keys")
+      ORDER BY
+        array_position(
+          "in_progress"."entity_type_name_keys",
+          "entity_type_names"."entity_type_name_key"
+        ) ASC
+    ),
+    "in_progress"."location"::bytea
+  FROM
+    (
+      SELECT
+        "entity_search"."entity_key",
+        "entity_search"."entity_type_name_keys",
+        "entity_search"."location"
+      FROM
+        "entity_search"
+      WHERE
+        "entity_search"."written_xid" = ANY($2::text[]::xid8[])
+        AND "entity_search"."written_xid" < pg_snapshot_xmax(pg_current_snapshot())
+      LIMIT
+        10001
+    ) AS "in_progress"
+)
+1: BigInt 42
+2: Array ARRAY [17,40]
