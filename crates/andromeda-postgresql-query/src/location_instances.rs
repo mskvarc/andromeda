@@ -99,7 +99,8 @@ const DATASET_MATCHED_ALIAS: &str = "geo_dataset_matched";
 const DATASET_ENTITY_ALIAS: &str = "geo_dataset_entity";
 
 /// The entities one of whose `location` instances meets `geo`, each arm's
-/// box hits tested for `types` before the relation runs on them.
+/// box hits tested for `types` before the relation runs on them, the
+/// reference read as `reading` says.
 ///
 /// `location_key` is the `attribute_names` key of `location`, or `None` when
 /// the dictionary has never recorded it, in which case no instance row exists
@@ -114,10 +115,11 @@ pub fn any_location_instance(
     default_location: &DefaultLocationNarrowing,
     location_key: Option<AttributeNameKey>,
     types: Option<&SelectedTypes<'_>>,
+    reading: ReferenceReading,
 ) -> Result<Condition, RenderError> {
     let read = ArmRead {
         geo,
-        reference: GeoReference::inline(geo.geometry()),
+        reference: GeoReference::new(geo.geometry(), reading),
         types,
         judgement: Judgement::Relation,
     };
@@ -137,7 +139,8 @@ pub fn any_location_instance(
 ///
 /// The box hits hold every instance meeting `geo`. `rows` names the branch
 /// and the instant the arms read; nothing correlates to it. `location_key`
-/// is as [`any_location_instance`] takes it.
+/// is as [`any_location_instance`] takes it, and the reference is read as
+/// `reading` says.
 ///
 /// # Errors
 ///
@@ -148,10 +151,11 @@ pub fn location_candidates(
     default_location: &DefaultLocationNarrowing,
     location_key: Option<AttributeNameKey>,
     types: Option<&SelectedTypes<'_>>,
+    reading: ReferenceReading,
 ) -> Result<Option<SelectStatement>, RenderError> {
     let read = ArmRead {
         geo,
-        reference: GeoReference::inline(geo.geometry()),
+        reference: GeoReference::new(geo.geometry(), reading),
         types,
         judgement: Judgement::BoxHits,
     };
@@ -469,7 +473,17 @@ mod tests {
     #[test]
     fn a_prefix_candidates_past_a_cursor_or_more_than_sixty_four_leave_the_hoisted_arm_unnarrowed() {
         let semi_join = |narrowing: &DefaultLocationNarrowing| {
-            render(any_location_instance(&geo(GeoRel::Within), &unaliased(), narrowing, Some(AttributeNameKey::from(LOCATION_KEY)), None).expect("renders"))
+            render(
+                any_location_instance(
+                    &geo(GeoRel::Within),
+                    &unaliased(),
+                    narrowing,
+                    Some(AttributeNameKey::from(LOCATION_KEY)),
+                    None,
+                    ReferenceReading::Inline,
+                )
+                .expect("renders"),
+            )
         };
         let unnarrowed = semi_join(&DefaultLocationNarrowing::Unnarrowed);
         assert_eq!(semi_join(&narrowed_to_extent(vehicles_named(3), CandidateExtent::Prefix)), unnarrowed);
@@ -519,6 +533,7 @@ mod tests {
                 &DefaultLocationNarrowing::Unnarrowed,
                 Some(AttributeNameKey::from(LOCATION_KEY)),
                 None,
+                ReferenceReading::Inline,
             )
             .expect("renders"),
         );
@@ -529,7 +544,17 @@ mod tests {
     /// so only the hoisted arm is read.
     #[test]
     fn an_unrecorded_location_reads_the_hoisted_arm_alone() {
-        let statement = render(any_location_instance(&geo(GeoRel::Within), &unaliased(), &DefaultLocationNarrowing::Unnarrowed, None, None).expect("renders"));
+        let statement = render(
+            any_location_instance(
+                &geo(GeoRel::Within),
+                &unaliased(),
+                &DefaultLocationNarrowing::Unnarrowed,
+                None,
+                None,
+                ReferenceReading::Inline,
+            )
+            .expect("renders"),
+        );
         assert_statement_snapshot!("location-instances-an-unrecorded-location-reads-the-hoisted-arm-alone", statement);
     }
 
@@ -545,6 +570,7 @@ mod tests {
                 &candidates,
                 Some(AttributeNameKey::from(LOCATION_KEY)),
                 None,
+                ReferenceReading::Inline,
             )
             .expect("renders"),
         );
@@ -559,7 +585,7 @@ mod tests {
     #[test]
     fn index_candidates_test_the_hoisted_box_without_the_spatial_index() {
         let candidates = narrowed_to(vec!["urn:ngsi-ld:V:1".parse().expect("uri")]);
-        let statement = render(any_location_instance(&geo(near("1000")), &unaliased(), &candidates, None, None).expect("renders"));
+        let statement = render(any_location_instance(&geo(near("1000")), &unaliased(), &candidates, None, None, ReferenceReading::Inline).expect("renders"));
         assert_statement_snapshot!("location-instances-index-candidates-test-the-hoisted-box-without-the-spatial-index", statement);
     }
 
@@ -575,6 +601,7 @@ mod tests {
                 &narrowed_to(Vec::new()),
                 Some(AttributeNameKey::from(LOCATION_KEY)),
                 None,
+                ReferenceReading::Inline,
             )
             .expect("renders"),
         );
@@ -592,6 +619,7 @@ mod tests {
                 &DefaultLocationNarrowing::Unnarrowed,
                 Some(AttributeNameKey::from(LOCATION_KEY)),
                 None,
+                ReferenceReading::Inline,
             )
             .expect("renders"),
         );
@@ -602,7 +630,17 @@ mod tests {
     /// instance row exists.
     #[test]
     fn no_arm_at_all_matches_nothing() {
-        let statement = render(any_location_instance(&geo(GeoRel::Within), &unaliased(), &narrowed_to(Vec::new()), None, None).expect("renders"));
+        let statement = render(
+            any_location_instance(
+                &geo(GeoRel::Within),
+                &unaliased(),
+                &narrowed_to(Vec::new()),
+                None,
+                None,
+                ReferenceReading::Inline,
+            )
+            .expect("renders"),
+        );
         assert_statement_snapshot!("location-instances-no-arm-at-all-matches-nothing", statement);
     }
 
@@ -618,6 +656,7 @@ mod tests {
                 &DefaultLocationNarrowing::Unnarrowed,
                 Some(AttributeNameKey::from(LOCATION_KEY)),
                 None,
+                ReferenceReading::Inline,
             )
             .expect("renders"),
         );
@@ -642,7 +681,8 @@ mod tests {
             .expect("polygon parses"),
             LOCATION.parse().expect("valid attribute name"),
         );
-        let statement = render(any_location_instance(&geo, &unaliased(), &DefaultLocationNarrowing::Unnarrowed, None, None).expect("renders"));
+        let statement =
+            render(any_location_instance(&geo, &unaliased(), &DefaultLocationNarrowing::Unnarrowed, None, None, ReferenceReading::Inline).expect("renders"));
         assert_statement_snapshot!(
             "location-instances-a-near-semi-join-against-a-polygon-states-its-hoisted-instance-is-located",
             statement
@@ -665,6 +705,7 @@ mod tests {
                 &DefaultLocationNarrowing::Unnarrowed,
                 Some(AttributeNameKey::from(LOCATION_KEY)),
                 None,
+                ReferenceReading::Inline,
             )
             .expect("renders"),
         );
@@ -686,6 +727,7 @@ mod tests {
                 &DefaultLocationNarrowing::Unnarrowed,
                 Some(AttributeNameKey::from(LOCATION_KEY)),
                 None,
+                ReferenceReading::Inline,
             )
             .expect("renders"),
         );
@@ -705,6 +747,7 @@ mod tests {
             &DefaultLocationNarrowing::Unnarrowed,
             Some(AttributeNameKey::from(LOCATION_KEY)),
             None,
+            ReferenceReading::Inline,
         )
         .expect("renders")
         .expect("both arms can hold a box hit");
@@ -715,9 +758,16 @@ mod tests {
     /// so its candidates are the hoisted arm's.
     #[test]
     fn the_location_candidates_of_an_unrecorded_location_are_its_hoisted_arm() {
-        let statement = location_candidates(&geo(GeoRel::Within), &unaliased(), &DefaultLocationNarrowing::Unnarrowed, None, None)
-            .expect("renders")
-            .expect("the hoisted arm can hold a box hit");
+        let statement = location_candidates(
+            &geo(GeoRel::Within),
+            &unaliased(),
+            &DefaultLocationNarrowing::Unnarrowed,
+            None,
+            None,
+            ReferenceReading::Inline,
+        )
+        .expect("renders")
+        .expect("the hoisted arm can hold a box hit");
         assert_statement_snapshot!(
             "location-instances-the-location-candidates-of-an-unrecorded-location-are-its-hoisted-arm",
             statement
@@ -728,7 +778,15 @@ mod tests {
     /// dictionary has never recorded, leaves no arm to read.
     #[test]
     fn no_arm_has_no_location_candidates() {
-        let candidates = location_candidates(&geo(GeoRel::Within), &unaliased(), &narrowed_to(Vec::new()), None, None).expect("renders");
+        let candidates = location_candidates(
+            &geo(GeoRel::Within),
+            &unaliased(),
+            &narrowed_to(Vec::new()),
+            None,
+            None,
+            ReferenceReading::Inline,
+        )
+        .expect("renders");
         assert_eq!(candidates, None);
     }
 
@@ -748,6 +806,7 @@ mod tests {
                 &DefaultLocationNarrowing::Unnarrowed,
                 Some(AttributeNameKey::from(LOCATION_KEY)),
                 Some(&types),
+                ReferenceReading::Inline,
             )
             .expect("renders"),
         );
@@ -766,14 +825,15 @@ mod tests {
         let names = vehicle_key();
         let types = SelectedTypes::of(&selection, &names).expect("a typed selection");
         let candidates = narrowed_to(vec!["urn:ngsi-ld:V:1".parse().expect("uri")]);
-        let read = location_candidates(&geo(GeoRel::Within), &unaliased(), &candidates, None, Some(&types))
+        let read = location_candidates(&geo(GeoRel::Within), &unaliased(), &candidates, None, Some(&types), ReferenceReading::Inline)
             .expect("renders")
             .expect("the hoisted arm can hold a box hit");
         assert_statement_snapshot!(
             "location-instances-the-identifier-narrowed-hoisted-arm-tests-the-types-on-its-joined-search-row-1",
             read
         );
-        let semi_join = render(any_location_instance(&geo(GeoRel::Within), &unaliased(), &candidates, None, Some(&types)).expect("renders"));
+        let semi_join =
+            render(any_location_instance(&geo(GeoRel::Within), &unaliased(), &candidates, None, Some(&types), ReferenceReading::Inline).expect("renders"));
         assert_statement_snapshot!(
             "location-instances-the-identifier-narrowed-hoisted-arm-tests-the-types-on-its-joined-search-row-2",
             semi_join

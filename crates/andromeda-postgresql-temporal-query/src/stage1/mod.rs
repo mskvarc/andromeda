@@ -34,6 +34,7 @@ pub mod evolution_walk;
 mod extent_candidates;
 mod gated_count;
 mod gated_walk;
+mod geometry_overlap;
 pub mod held_shapes;
 mod pattern_candidates;
 #[cfg(test)]
@@ -63,6 +64,7 @@ use andromeda_ngsi_ld_query::{
 use andromeda_postgresql_query::{
     entity_ordering::{entity_identifier_key, ordering_collation},
     error::RenderError,
+    geo_reference::ReferenceReading,
     history_source::{BesideComparison, HistoryBranch},
     page_window::apply_identifier_window,
     query_names::QueryNames,
@@ -70,6 +72,11 @@ use andromeda_postgresql_query::{
 use andromeda_postgresql_schema::current::{E, Entities};
 use andromeda_postgresql_seaquery::statement_planning::StatementPlanning;
 use sea_query::{Condition, Expr as SeaExpr, Func, SelectStatement, TableRef};
+
+/// How PostgreSQL may plan a walk of the Evolutions, and the count of one: it
+/// takes one access path whatever values are bound to it, so any plan the
+/// cache holds serves.
+const WALK_PLANNING: StatementPlanning = StatementPlanning::Cached;
 
 /// The Stage 1 statement and its optional count, each a statement tree the store
 /// binds and executes on its own.
@@ -129,7 +136,8 @@ pub fn build_stage1_entity_ids(
     }
     let Evolutions { paged, type_test, .. } = evolution_rows(branch, compiled, names, Among::Every);
     // Entity-level conditions, applied to the Evolutions under alias "e".
-    let entity_conditions = build_entity_conditions_for_temporal(branch, compiled, names, type_test, PatternTest::Tested)?;
+    let entity_conditions =
+        build_entity_conditions_for_temporal(branch, compiled, names, type_test, PatternTest::Tested, ReferenceReading::under(WALK_PLANNING))?;
 
     let mut select = selected_ids(
         paged,
@@ -170,14 +178,12 @@ pub fn build_stage1_entity_ids(
         CountPolicy::Omit => None,
     };
 
-    // A walk of the Evolutions takes one access path whatever values are
-    // bound to it, so any plan the cache holds serves the page and the count.
     Ok(Stage1Query {
         select: select.take(),
         count: count_statement,
         read_order,
-        planning: StatementPlanning::Cached,
-        count_planning: StatementPlanning::Cached,
+        planning: WALK_PLANNING,
+        count_planning: WALK_PLANNING,
     })
 }
 
@@ -189,7 +195,7 @@ pub fn build_stage1_entity_ids(
 /// Fails as rendering the entity conditions fails.
 fn walked_count(branch: &HistoryBranch, compiled: &CompiledTemporalQuery, names: &QueryNames) -> Result<SelectStatement, RenderError> {
     let Evolutions { counted, type_test, .. } = evolution_rows(branch, compiled, names, Among::Every);
-    let conditions = build_entity_conditions_for_temporal(branch, compiled, names, type_test, PatternTest::Tested)?;
+    let conditions = build_entity_conditions_for_temporal(branch, compiled, names, type_test, PatternTest::Tested, ReferenceReading::under(WALK_PLANNING))?;
     Ok(counted_ids(
         counted,
         conditions,

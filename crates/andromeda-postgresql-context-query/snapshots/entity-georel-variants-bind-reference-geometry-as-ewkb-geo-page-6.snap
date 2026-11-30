@@ -53,11 +53,15 @@ FROM
                   COALESCE(
                     "geo_default"."location_reach",
                     "geo_default"."location"
-                  )::box2d && ST_MakeValid(ST_GeomFromEWKB($1))::box2d
+                  )::box2d && (
+                    SELECT
+                      ST_MakeValid(ST_GeomFromEWKB($1)))::box2d
                 )
                 AND _ST_Overlaps(
                   "geo_default"."location",
-                  ST_MakeValid(ST_GeomFromEWKB($1))
+                  (
+                    SELECT
+                      ST_MakeValid(ST_GeomFromEWKB($1)))
                 )
             ) OFFSET 0
         ) AS "kept" ON TRUE
@@ -126,11 +130,15 @@ FROM
                             COALESCE(
                               "geo_default"."location_reach",
                               "geo_default"."location"
-                            )::box2d && ST_MakeValid(ST_GeomFromEWKB($1))::box2d
+                            )::box2d && (
+                              SELECT
+                                ST_MakeValid(ST_GeomFromEWKB($1)))::box2d
                           )
                           AND _ST_Overlaps(
                             "geo_default"."location",
-                            ST_MakeValid(ST_GeomFromEWKB($1))
+                            (
+                              SELECT
+                                ST_MakeValid(ST_GeomFromEWKB($1)))
                           )
                       ) OFFSET 0
                   ) AS "kept" ON TRUE
@@ -175,7 +183,9 @@ FROM
           COALESCE(
             "geo_default"."location_reach",
             "geo_default"."location"
-          ) && ST_MakeValid(ST_GeomFromEWKB($1))
+          ) && (
+            SELECT
+              ST_MakeValid(ST_GeomFromEWKB($1)))
         )
       LIMIT
         10001
@@ -286,11 +296,15 @@ FROM
                       COALESCE(
                         "geo_default"."location_reach",
                         "geo_default"."location"
-                      )::box2d && ST_MakeValid(ST_GeomFromEWKB($1))::box2d
+                      )::box2d && (
+                        SELECT
+                          ST_MakeValid(ST_GeomFromEWKB($1)))::box2d
                     )
                     AND _ST_Overlaps(
                       "geo_default"."location",
-                      ST_MakeValid(ST_GeomFromEWKB($1))
+                      (
+                        SELECT
+                          ST_MakeValid(ST_GeomFromEWKB($1)))
                     )
                 ) OFFSET 0
             ) AS "kept" ON TRUE
@@ -356,11 +370,15 @@ FROM
                       COALESCE(
                         "geo_default"."location_reach",
                         "geo_default"."location"
-                      )::box2d && ST_MakeValid(ST_GeomFromEWKB($1))::box2d
+                      )::box2d && (
+                        SELECT
+                          ST_MakeValid(ST_GeomFromEWKB($1)))::box2d
                     )
                     AND _ST_Overlaps(
                       "geo_default"."location",
-                      ST_MakeValid(ST_GeomFromEWKB($1))
+                      (
+                        SELECT
+                          ST_MakeValid(ST_GeomFromEWKB($1)))
                     )
                 ) OFFSET 0
             ) AS "kept" ON TRUE

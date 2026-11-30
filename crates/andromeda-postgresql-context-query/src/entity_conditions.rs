@@ -107,7 +107,8 @@ pub(crate) fn all_of(conditions: impl IntoIterator<Item = Condition>) -> Conditi
 /// are qualified with, not by a predicate, so no branch term appears here; the
 /// `rows` carry that schema to any subquery a filter opens, and `source` is
 /// the relation the statement is driven by, which decides what of the
-/// selectors is left to filter.
+/// selectors is left to filter. The geo-query's reference is read as
+/// `reading` says, which the statement's planning decides.
 pub(crate) fn build_entity_conditions(
     query: &CompiledEntityQuery,
     names: &QueryNames,
@@ -115,8 +116,9 @@ pub(crate) fn build_entity_conditions(
     source: &RowSource,
     q: QFilter<'_>,
     geo: GeoFilter,
+    reading: ReferenceReading,
 ) -> Result<Condition, RenderError> {
-    Ok(entity_conditions(query, names, rows, source, q, geo)?.whole())
+    Ok(entity_conditions(query, names, rows, source, q, geo, reading)?.whole())
 }
 
 /// The filters of [`build_entity_conditions`], split into the selection and
@@ -128,10 +130,11 @@ pub(crate) fn entity_conditions(
     source: &RowSource,
     q: QFilter<'_>,
     geo: GeoFilter,
+    reading: ReferenceReading,
 ) -> Result<EntityConditions, RenderError> {
     Ok(EntityConditions {
         selection: selection_conditions(query, names, rows, source),
-        tested: tested_conditions(query, names, rows, q, geo)?,
+        tested: tested_conditions(query, names, rows, q, geo, reading)?,
     })
 }
 
@@ -158,8 +161,9 @@ pub(crate) fn selection_conditions(query: &CompiledEntityQuery, names: &QueryNam
 }
 
 /// What each Entity a statement reads through `rows` is tested by: `attrs`,
-/// the projected members, `q` and the geo-query as `q` and `geo` say, and
-/// `scopeQ`, the last read off the search row named `entity_search`.
+/// the projected members, `q` and the geo-query as `q` and `geo` say, its
+/// reference read as `reading` says, and `scopeQ`, the last read off the
+/// search row named `entity_search`.
 ///
 /// # Errors
 ///
@@ -171,6 +175,7 @@ pub(crate) fn tested_conditions(
     rows: &EntityRowRefs,
     q: QFilter<'_>,
     geo: GeoFilter,
+    reading: ReferenceReading,
 ) -> Result<Vec<Condition>, RenderError> {
     let mut tested = Vec::new();
 
@@ -202,8 +207,9 @@ pub(crate) fn tested_conditions(
                 &query.selection.default_location,
                 &names.attributes,
                 SelectedTypes::of(&query.selection, &names.types).as_ref(),
+                reading,
             )?),
-            GeoFilter::Probed => tested.push(geo_sql::probe(geo_query, rows, &names.attributes, ReferenceReading::Inline)?),
+            GeoFilter::Probed => tested.push(geo_sql::probe(geo_query, rows, &names.attributes, reading)?),
             GeoFilter::Omitted => {}
         }
     }

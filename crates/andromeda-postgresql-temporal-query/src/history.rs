@@ -14,7 +14,7 @@
 use crate::{
     aggregation::{build_aggregation_query, in_listing_order},
     alias::{Ah, An},
-    entity_reads::{each_entity, read_entity_of},
+    entity_reads::{each_entity, entity_read_planning, read_entity_of},
     represented_filters::met_restrictions,
     stream_page::{Walk, in_rendering_order, last_n_history, project_whole_streams, walked_history},
 };
@@ -26,6 +26,7 @@ use andromeda_ngsi_ld_query::{
 use andromeda_postgresql_query::{
     dataset_predicate::dataset_condition,
     error::RenderError,
+    geo_reference::ReferenceReading,
     history_source::{
         HistoryBranch,
         HistoryOf,
@@ -67,7 +68,8 @@ pub fn build_temporal_history_query(
     // The ranked, unranked and aggregated shapes read the same entity's rows
     // among the same represented instances, so none can reach a row the others
     // cannot.
-    let condition = represented_instances(branch, &read_entity_of(), compiled, names)?;
+    let reading = ReferenceReading::under(entity_read_planning(entity_ids));
+    let condition = represented_instances(branch, &read_entity_of(), compiled, names, reading)?;
     let mut select = match compiled.representation.format {
         // The grouped extension format runs the same aggregation pipeline; the
         // builder adds the group-key columns when `representation.grouping` is set.
@@ -102,7 +104,8 @@ pub fn build_temporal_history_query(
 /// axis itself rather than by a sentinel value.
 ///
 /// The rows are the history of the Evolution `of` names, read under [`Ah`],
-/// which `q` and the geo-query narrow as [`met_restrictions`] says.
+/// which `q` and the geo-query narrow as [`met_restrictions`] says, the
+/// geo-query's reference read as `reading` says.
 ///
 /// # Errors
 ///
@@ -112,6 +115,7 @@ pub(crate) fn represented_instances(
     of: &HistoryOf,
     compiled: &CompiledTemporalQuery,
     names: &QueryNames,
+    reading: ReferenceReading,
 ) -> Result<Condition, RenderError> {
     let timeproperty = compiled.window.timeproperty;
     let mut condition = Condition::all()
@@ -139,7 +143,7 @@ pub(crate) fn represented_instances(
     // The last step of clause 5.7.4.4 keeps the instances that meet "the
     // temporal, query and geoquery restrictions"; a Scope query selects
     // Entities only (clauses 4.19 and 5.7.4.4 step S4), so it narrows nothing.
-    Ok(condition.add_option(met_restrictions(branch, of, compiled, names)?))
+    Ok(condition.add_option(met_restrictions(branch, of, compiled, names, reading)?))
 }
 
 /// The attribute rows `of` reads beside the name of their attribute, shared by
@@ -236,10 +240,12 @@ fn whole_history(branch: &HistoryBranch, of: &HistoryOf, condition: Condition) -
 #[cfg(test)]
 mod tests {
     use crate::history::build_temporal_history_query;
+    use andromeda_ngsi_ld_geometry::{geo_rel::GeoRel, geometry::Geometry, positive_distance::PositiveDistance};
     use andromeda_ngsi_ld_lexicon::{aggr_method::AggrMethod, identifier::Identifier, temporal_format::TemporalFormat, time_prop::TimeProp};
     use andromeda_ngsi_ld_query::{
         dataset_selector::DatasetSelector,
         entity_selection::EntitySelection,
+        geo::compiled_geo_query::CompiledGeoQuery,
         scope::scope_query::ScopeQuery,
         temporal::{
             aggregation_period::AggregationPeriod,
@@ -255,8 +261,8 @@ mod tests {
     use andromeda_postgresql_seaquery::assert_statement_snapshot;
     use andromeda_postgresql_stored_values::{attribute_name_key::AttributeNameKey, resolved_names::ResolvedNames};
     use iri_rs::IriBuf;
-    use sea_query::{Alias, IntoIden, SelectStatement};
-    use std::{num::NonZeroU32, slice};
+    use sea_query::{Alias, IntoIden, PostgresQueryBuilder, SelectStatement};
+    use std::{num::NonZeroU32, slice, str::FromStr};
 
     /// The one entity these tests build a history statement for.
     fn vehicle_id() -> Identifier {
@@ -783,5 +789,39 @@ mod tests {
     fn the_whole_history_reads_every_instance() {
         let statement = statement_of(&minimal_compiled());
         assert_statement_snapshot!("history-the-whole-history-reads-every-instance", statement);
+    }
+
+    /// The read of several entities is planned once per connection, so it
+    /// reads the geo-query's reference once per execution; the read of one
+    /// takes the plan the cache chooses and spells it in.
+    #[test]
+    fn a_history_read_reads_the_reference_as_its_planning_says() {
+        let location = "https://uri.etsi.org/ngsi-ld/location";
+        let mut compiled = minimal_compiled();
+        compiled.entities.geo = Some(CompiledGeoQuery::new(
+            GeoRel::Near {
+                max_distance: Some(PositiveDistance::from_str("2000").expect("a positive distance")),
+                min_distance: None,
+            },
+            Geometry::from_geojson_text(r#"{"type": "Point", "coordinates": [4.5, 52.5]}"#).expect("a point"),
+            location.parse().expect("valid attribute name"),
+        ));
+        let names = QueryNames {
+            attributes: ResolvedNames::from_pairs([(location.parse().expect("valid attribute name"), AttributeNameKey::from(3))]),
+            ..QueryNames::default()
+        };
+        let reference = "ST_MakeValid(ST_GeomFromEWKB(";
+        let once = format!("(SELECT {reference}");
+        let sql_of = |entities: &[Identifier]| {
+            build_temporal_history_query(&HistoryBranch::live_recorded(), entities, &compiled, &names)
+                .expect("a renderable history read")
+                .to_string(PostgresQueryBuilder)
+        };
+        let several = sql_of(&[vehicle_id(), "urn:ngsi-ld:Vehicle:2".parse().expect("valid entity id")]);
+        assert!(several.contains(reference), "{several}");
+        assert_eq!(several.matches(&once).count(), several.matches(reference).count(), "{several}");
+        let single = sql_of(slice::from_ref(&vehicle_id()));
+        assert!(single.contains(reference), "{single}");
+        assert_eq!(single.matches(&once).count(), 0, "{single}");
     }
 }

@@ -76,7 +76,9 @@ WITH
             "qh"."value_geometry_valid",
             "qh"."value_geometry"
           ),
-          ST_MakeValid(ST_GeomFromEWKB($2))
+          (
+            SELECT
+              ST_MakeValid(ST_GeomFromEWKB($2)))
         )
         AND "qh"."value_kind" <> (0)
         AND "qh"."created_at" IS NOT NULL
@@ -253,7 +255,9 @@ UNION ALL
                 "qh"."value_geometry_valid",
                 "qh"."value_geometry"
               ),
-              ST_MakeValid(ST_GeomFromEWKB($2))
+              (
+                SELECT
+                  ST_MakeValid(ST_GeomFromEWKB($2)))
             )
             AND "qh"."value_kind" <> (0)
             AND "qh"."created_at" IS NOT NULL
@@ -407,7 +411,9 @@ UNION ALL
                 "qh"."value_geometry_valid",
                 "qh"."value_geometry"
               ),
-              ST_MakeValid(ST_GeomFromEWKB($2))
+              (
+                SELECT
+                  ST_MakeValid(ST_GeomFromEWKB($2)))
             )
             AND "qh"."value_kind" <> (0)
             AND "qh"."created_at" IS NOT NULL

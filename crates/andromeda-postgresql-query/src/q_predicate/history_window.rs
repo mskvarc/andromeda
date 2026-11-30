@@ -28,7 +28,7 @@ use crate::{
     bucket_window::BucketWindow,
     error::RenderError,
     geo_predicate::restriction,
-    geo_reference::GeoReference,
+    geo_reference::{GeoReference, ReferenceReading},
     history_source::{
         HistoryBranch,
         HistoryOf,
@@ -175,20 +175,21 @@ impl HistoryWindow {
     /// great-circle reach, as a box no geometry index serves: the probe reads
     /// one Evolution's rows through its stream index, and an indexable box
     /// would have the planner AND a geometry index into every probe. The exact
-    /// relation then runs only on the rows the box keeps.
+    /// relation then runs only on the rows the box keeps. The reference is
+    /// read as `reading` says.
     ///
     /// # Errors
     ///
     /// Returns [`RenderError`] when the reference geometry cannot be encoded or
     /// the relation cannot be rendered.
-    pub fn exists_geo(&self, geoproperty: Option<AttributeNameKey>, geo: &CompiledGeoQuery) -> Result<Condition, RenderError> {
+    pub fn exists_geo(&self, geoproperty: Option<AttributeNameKey>, geo: &CompiledGeoQuery, reading: ReferenceReading) -> Result<Condition, RenderError> {
         let Some(geoproperty) = geoproperty else {
             return Ok(Condition::all().add(false_literal()));
         };
         let aliases = HistoryAliases::top_level();
         let relation = restriction(
             &geo.georel,
-            &GeoReference::inline(geo.geometry()),
+            &GeoReference::new(geo.geometry(), reading),
             &stored_geometry(&aliases),
             BoxIndexing::Unindexed,
         )?;
@@ -212,19 +213,25 @@ impl HistoryWindow {
     ///
     /// A window on another Temporal Property, an unbounded one, a relation
     /// that admits no box, and a window reduced to one row are probed as
-    /// [`Self::exists_geo`] probes them.
+    /// [`Self::exists_geo`] probes them. The reference is read as `reading`
+    /// says.
     ///
     /// # Errors
     ///
     /// Returns [`RenderError`] when the reference geometry cannot be encoded or
     /// the relation cannot be rendered.
-    pub fn exists_geo_through_buckets(&self, geoproperty: Option<AttributeNameKey>, geo: &CompiledGeoQuery) -> Result<Condition, RenderError> {
+    pub fn exists_geo_through_buckets(
+        &self,
+        geoproperty: Option<AttributeNameKey>,
+        geo: &CompiledGeoQuery,
+        reading: ReferenceReading,
+    ) -> Result<Condition, RenderError> {
         let (Some(attribute), Some(window), None) = (geoproperty, BucketWindow::of(self.timeproperty, self.interval), &self.reduced) else {
-            return self.exists_geo(geoproperty, geo);
+            return self.exists_geo(geoproperty, geo, reading);
         };
-        let reference = GeoReference::inline(geo.geometry());
+        let reference = GeoReference::new(geo.geometry(), reading);
         let Some(bucket_box) = box_test(&geo.georel, &reference, &probed_bucket_box(), BoxIndexing::Unindexed)? else {
-            return self.exists_geo(geoproperty, geo);
+            return self.exists_geo(geoproperty, geo, reading);
         };
         let aliases = HistoryAliases::top_level();
         let relation = restriction(&geo.georel, &reference, &stored_geometry(&aliases), BoxIndexing::Unindexed)?;

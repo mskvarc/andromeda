@@ -51,7 +51,9 @@ FROM
                 )
                 AND ST_Disjoint(
                   "geo_default"."location",
-                  ST_MakeValid(ST_GeomFromEWKB($1))
+                  (
+                    SELECT
+                      ST_MakeValid(ST_GeomFromEWKB($1)))
                 )
             ) OFFSET 0
         ) AS "kept" ON TRUE
@@ -118,7 +120,9 @@ FROM
                           )
                           AND ST_Disjoint(
                             "geo_default"."location",
-                            ST_MakeValid(ST_GeomFromEWKB($1))
+                            (
+                              SELECT
+                                ST_MakeValid(ST_GeomFromEWKB($1)))
                           )
                       ) OFFSET 0
                   ) AS "kept" ON TRUE
@@ -266,7 +270,9 @@ FROM
                     )
                     AND ST_Disjoint(
                       "geo_default"."location",
-                      ST_MakeValid(ST_GeomFromEWKB($1))
+                      (
+                        SELECT
+                          ST_MakeValid(ST_GeomFromEWKB($1)))
                     )
                 ) OFFSET 0
             ) AS "kept" ON TRUE
@@ -330,7 +336,9 @@ FROM
                     )
                     AND ST_Disjoint(
                       "geo_default"."location",
-                      ST_MakeValid(ST_GeomFromEWKB($1))
+                      (
+                        SELECT
+                          ST_MakeValid(ST_GeomFromEWKB($1)))
                     )
                 ) OFFSET 0
             ) AS "kept" ON TRUE

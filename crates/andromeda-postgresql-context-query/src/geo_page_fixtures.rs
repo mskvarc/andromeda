@@ -1,13 +1,14 @@
 //! The queries the page shape, geo page, keyed page, filter read, keyed
 //! count and walk stream tests share: the Entities of type `Sensor`, those of
 //! type `Sensor` or `Gateway`, and those within the square from `[0, 40]` to
-//! `[10, 50]`, read against a dictionary that has recorded `location`; the
-//! ordering terms the ordered page tests build; and the order a head
-//! statement restates, which they compare.
+//! `[10, 50]` or within 5 km of a point, read against a dictionary that has
+//! recorded `location`; the ordering terms the ordered page tests build; the
+//! order a head statement restates, which they compare; and how a statement
+//! reads its reference geometry and the envelope built around it.
 
 use crate::entity::{EntityQuery, build_query};
 use andromeda_context_space::context_target::ContextTarget;
-use andromeda_ngsi_ld_geometry::{geo_rel::GeoRel, geometry::Geometry};
+use andromeda_ngsi_ld_geometry::{geo_rel::GeoRel, geometry::Geometry, positive_distance::PositiveDistance};
 use andromeda_ngsi_ld_query::{
     count_policy::CountPolicy,
     entity::compiled::CompiledEntityQuery,
@@ -22,10 +23,11 @@ use andromeda_ngsi_ld_query::{
     type_selection::TypeSelection,
 };
 use andromeda_ngsi_ld_vocabulary::expanded::properties::LOCATION;
-use andromeda_postgresql_query::query_names::QueryNames;
+use andromeda_postgresql_query::{geo_reference::ReferenceReading, query_names::QueryNames};
 use andromeda_postgresql_stored_values::{attribute_name_key::AttributeNameKey, entity_type_name_key::EntityTypeNameKey, resolved_names::ResolvedNames};
 use iri_rs::IriBuf;
 use sea_query::{PostgresQueryBuilder, SelectStatement};
+use std::str::FromStr;
 
 /// The expanded `observationSpace`, a `GeoProperty` the core context names.
 pub(crate) const OBSERVATION_SPACE: &str = "https://uri.etsi.org/ngsi-ld/observationSpace";
@@ -100,6 +102,22 @@ pub(crate) fn sensors_within_square() -> CompiledEntityQuery {
     query
 }
 
+/// The Entities of type `Sensor` whose `location` lies within 5 km of a point,
+/// a relation whose box test builds an envelope around the reference.
+pub(crate) fn sensors_near_point() -> CompiledEntityQuery {
+    let point = serde_json::from_value::<Geometry>(serde_json::json!({ "type": "Point", "coordinates": [4.5, 52.5] })).expect("point parses");
+    let mut query = sensors();
+    query.selection.geo = Some(CompiledGeoQuery::new(
+        GeoRel::Near {
+            max_distance: Some(PositiveDistance::from_str("5000").expect("positive distance")),
+            min_distance: None,
+        },
+        point,
+        LOCATION.as_str().parse().expect("valid attribute name"),
+    ));
+    query
+}
+
 /// `query` filtered by the `q` expression `q`.
 pub(crate) fn filtered(mut query: CompiledEntityQuery, q: &str) -> CompiledEntityQuery {
     query.selection.q = Some(CompiledFilter::new(
@@ -146,4 +164,33 @@ pub(crate) fn own_value(attribute: &str) -> ExpandedOrderingTarget {
 pub(crate) fn head_order(select: &SelectStatement) -> String {
     let sql = select.to_string(PostgresQueryBuilder);
     sql.rsplit_once(r#"AS "stored" ON TRUE "#).map_or(sql.as_str(), |(_, order)| order).to_owned()
+}
+
+/// How `select` reads its geo-query's reference geometry: once per execution
+/// when every test of it reads a scalar subquery, inline when none does. A
+/// statement that tests no reference, or reads it both ways, fails the test.
+pub(crate) fn reference_reading(select: &SelectStatement) -> ReferenceReading {
+    reading_of(select, "ST_MakeValid(ST_GeomFromEWKB(")
+}
+
+/// How `select` reads the envelope a `near` box test builds around its
+/// geo-query's reference, as [`reference_reading`] reads the reference.
+pub(crate) fn envelope_reading(select: &SelectStatement) -> ReferenceReading {
+    reading_of(select, "ST_MakeEnvelope(")
+}
+
+/// How `select` reads each spelling of `expression`, a call that is built
+/// from the reference alone.
+fn reading_of(select: &SelectStatement, expression: &str) -> ReferenceReading {
+    let sql = select.to_string(PostgresQueryBuilder);
+    let tested = sql.matches(expression).count();
+    let once = sql.matches(&format!("(SELECT {expression}")).count();
+    assert!(tested > 0, "the statement reads no {expression}: {sql}");
+    if once == tested {
+        ReferenceReading::Once
+    } else if once == 0 {
+        ReferenceReading::Inline
+    } else {
+        panic!("{once} of {tested} reads of {expression} come from a scalar subquery: {sql}");
+    }
 }

@@ -78,7 +78,8 @@ use sea_query::{Condition, Expr as SeaExpr, ExprTrait, SelectStatement, SimpleEx
 ///
 /// The reference geometry is encoded here rather than by each caller: it is
 /// already parsed and validated on [`CompiledGeoQuery`], so every target binds the same
-/// bytes for the same query by construction.
+/// bytes for the same query by construction. The statement reads it as
+/// `reading` says.
 ///
 /// # Errors
 ///
@@ -93,11 +94,12 @@ pub fn condition(
     default_location: &DefaultLocationNarrowing,
     attribute_names: &ResolvedNames<AttributeName>,
     types: Option<&SelectedTypes<'_>>,
+    reading: ReferenceReading,
 ) -> Result<Condition, RenderError> {
     match GeoTarget::of(geo, attribute_names) {
-        GeoTarget::Location(location_key) => any_location_instance(geo, rows, default_location, location_key, types),
+        GeoTarget::Location(location_key) => any_location_instance(geo, rows, default_location, location_key, types, reading),
         GeoTarget::Instances(attribute_name_key) => {
-            any_instance_meets(geo, &GeoReference::inline(geo.geometry()), rows, attribute_name_key, BoxIndexing::Indexed)
+            any_instance_meets(geo, &GeoReference::new(geo.geometry(), reading), rows, attribute_name_key, BoxIndexing::Indexed)
         }
         // The predicate is constant: no Entity conveys the GeoProperty.
         GeoTarget::Unrecorded => Ok(Condition::all().add(false_literal())),
@@ -116,7 +118,7 @@ pub fn condition(
 /// only a `minDistance`) reads every located instance of `types`. `rows`
 /// names the branch and the instant the instances are read at; nothing
 /// correlates to it. `default_location` narrows the default `location` as it
-/// does for [`condition`].
+/// does for [`condition`], and the reference is read as `reading` says.
 ///
 /// # Errors
 ///
@@ -127,9 +129,10 @@ pub fn candidates(
     default_location: &DefaultLocationNarrowing,
     attribute_names: &ResolvedNames<AttributeName>,
     types: Option<&SelectedTypes<'_>>,
+    reading: ReferenceReading,
 ) -> Result<Option<SelectStatement>, RenderError> {
     match GeoTarget::of(geo, attribute_names) {
-        GeoTarget::Location(location_key) => location_candidates(geo, rows, default_location, location_key, types),
+        GeoTarget::Location(location_key) => location_candidates(geo, rows, default_location, location_key, types, reading),
         GeoTarget::Instances(attribute_name_key) => {
             let arm = GeoArm {
                 relation: ArmRelation::InstanceRows,
@@ -139,7 +142,7 @@ pub fn candidates(
             };
             let read = ArmRead {
                 geo,
-                reference: GeoReference::inline(geo.geometry()),
+                reference: GeoReference::new(geo.geometry(), reading),
                 types,
                 judgement: Judgement::BoxHits,
             };
@@ -223,13 +226,13 @@ fn any_instance_meets(
 /// The relation a registration's geometry has to meet for an Entity inside it
 /// to possibly match `geo` (clause 5.10.2.4), behind the box test it admits,
 /// or `None` when the reduction constrains no geometry. A null geometry meets
-/// none of them.
+/// none of them. The reference is read as `reading` says.
 ///
 /// # Errors
 ///
 /// The failures of [`relation_expression`].
-pub fn registration_area(geo: &CompiledGeoQuery, subject: &StoredGeometry) -> Result<Option<Condition>, RenderError> {
-    let reference = GeoReference::inline(geo.geometry());
+pub fn registration_area(geo: &CompiledGeoQuery, subject: &StoredGeometry, reading: ReferenceReading) -> Result<Option<Condition>, RenderError> {
+    let reference = GeoReference::new(geo.geometry(), reading);
     match RelationReading::of(&geo.georel).registration {
         AreaCondition::Relation(georel) => restriction(&georel, &reference, subject, BoxIndexing::Indexed).map(Some),
         AreaCondition::NotWithin => relation_expression(&GeoRel::Within, subject, &reference).map(|within| Some(Condition::all().add(within.not()))),
@@ -548,7 +551,7 @@ mod tests {
             },
             LOCATION,
         );
-        let error = condition(&geo, &UNALIASED, &UNNARROWED, &resolved_custom(), None).expect_err("must reject");
+        let error = condition(&geo, &UNALIASED, &UNNARROWED, &resolved_custom(), None, ReferenceReading::Inline).expect_err("must reject");
         assert!(
             matches!(error, RenderError::Query(QueryError::GeoQuery(GeoQueryError::NearWithoutDistance))),
             "got {error:?}"
@@ -564,14 +567,14 @@ mod tests {
             },
             LOCATION,
         );
-        let statement = render(condition(&geo, &UNALIASED, &UNNARROWED, &resolved_custom(), None).unwrap());
+        let statement = render(condition(&geo, &UNALIASED, &UNNARROWED, &resolved_custom(), None, ReferenceReading::Inline).unwrap());
         assert_statement_snapshot!("geo-predicate-near-with-both-distances-renders-a-conjunction", statement);
     }
 
     #[test]
     fn a_search_alias_reaches_the_semi_join_and_each_instance_carries_its_own_expiry_guard() {
         let geo = point_query(GeoRel::Within, LOCATION);
-        let statement = render(condition(&geo, &ALIASED, &UNNARROWED, &resolved_custom(), None).unwrap());
+        let statement = render(condition(&geo, &ALIASED, &UNNARROWED, &resolved_custom(), None, ReferenceReading::Inline).unwrap());
         assert_statement_snapshot!(
             "geo-predicate-a-search-alias-reaches-the-semi-join-and-each-instance-carries-its-own-expiry-guard",
             statement
@@ -585,7 +588,7 @@ mod tests {
     #[test]
     fn a_custom_geoproperty_is_read_from_its_attribute_instance_rows() {
         let geo = point_query(GeoRel::Within, CUSTOM_GEOPROPERTY);
-        let statement = render(condition(&geo, &UNALIASED, &UNNARROWED, &resolved_custom(), None).unwrap());
+        let statement = render(condition(&geo, &UNALIASED, &UNNARROWED, &resolved_custom(), None, ReferenceReading::Inline).unwrap());
         assert_statement_snapshot!("geo-predicate-a-custom-geoproperty-is-read-from-its-attribute-instance-rows", statement);
     }
 
@@ -595,7 +598,7 @@ mod tests {
     #[test]
     fn an_area_relation_tests_the_indexed_reach_box_before_the_relation() {
         let geo = point_query(GeoRel::Within, CUSTOM_GEOPROPERTY);
-        let statement = render(condition(&geo, &UNALIASED, &UNNARROWED, &resolved_custom(), None).expect("renders"));
+        let statement = render(condition(&geo, &UNALIASED, &UNNARROWED, &resolved_custom(), None, ReferenceReading::Inline).expect("renders"));
         assert_statement_snapshot!("geo-predicate-an-area-relation-tests-the-indexed-reach-box-before-the-relation", statement);
     }
 
@@ -607,7 +610,7 @@ mod tests {
     #[test]
     fn a_multi_instance_geoproperty_matches_when_any_one_instance_does() {
         let geo = point_query(GeoRel::Within, CUSTOM_GEOPROPERTY);
-        let statement = render(condition(&geo, &UNALIASED, &UNNARROWED, &resolved_custom(), None).unwrap());
+        let statement = render(condition(&geo, &UNALIASED, &UNNARROWED, &resolved_custom(), None, ReferenceReading::Inline).unwrap());
         assert_statement_snapshot!("geo-predicate-a-multi-instance-geoproperty-matches-when-any-one-instance-does", statement);
     }
 
@@ -624,7 +627,7 @@ mod tests {
             let geo = point_query(GeoRel::Within, iri);
             assert_statement_snapshot!(
                 format!("geo-predicate-a-spec-defined-geoproperty-takes-the-same-route-as-a-custom-one-{}", index + 1),
-                render(condition(&geo, &UNALIASED, &UNNARROWED, &names, None).unwrap())
+                render(condition(&geo, &UNALIASED, &UNNARROWED, &names, None, ReferenceReading::Inline).unwrap())
             );
         }
     }
@@ -636,7 +639,7 @@ mod tests {
     fn the_default_geoproperty_reads_its_hoisted_instance_and_every_dataset_instance() {
         let geo = point_query(GeoRel::Within, LOCATION);
         let names = ResolvedNames::from_pairs([(name(LOCATION), AttributeNameKey::from(3_i32))]);
-        let statement = render(condition(&geo, &UNALIASED, &UNNARROWED, &names, None).unwrap());
+        let statement = render(condition(&geo, &UNALIASED, &UNNARROWED, &names, None, ReferenceReading::Inline).unwrap());
         assert_statement_snapshot!(
             "geo-predicate-the-default-geoproperty-reads-its-hoisted-instance-and-every-dataset-instance",
             statement
@@ -648,7 +651,7 @@ mod tests {
     #[test]
     fn an_unrecorded_default_geoproperty_reads_its_hoisted_instance_alone() {
         let geo = point_query(GeoRel::Within, LOCATION);
-        let statement = render(condition(&geo, &UNALIASED, &UNNARROWED, &resolved_none(), None).unwrap());
+        let statement = render(condition(&geo, &UNALIASED, &UNNARROWED, &resolved_none(), None, ReferenceReading::Inline).unwrap());
         assert_statement_snapshot!("geo-predicate-an-unrecorded-default-geoproperty-reads-its-hoisted-instance-alone", statement);
     }
 
@@ -658,7 +661,7 @@ mod tests {
     #[test]
     fn an_unknown_geoproperty_matches_nothing_without_failing() {
         let geo = point_query(GeoRel::Within, "https://example.com/neverRecorded");
-        let statement = render(condition(&geo, &UNALIASED, &UNNARROWED, &resolved_none(), None).expect("renders"));
+        let statement = render(condition(&geo, &UNALIASED, &UNNARROWED, &resolved_none(), None, ReferenceReading::Inline).expect("renders"));
         assert_statement_snapshot!("geo-predicate-an-unknown-geoproperty-matches-nothing-without-failing", statement);
     }
 
@@ -673,7 +676,7 @@ mod tests {
             },
             CUSTOM_GEOPROPERTY,
         );
-        let statement = render(condition(&geo, &UNALIASED, &UNNARROWED, &resolved_custom(), None).unwrap());
+        let statement = render(condition(&geo, &UNALIASED, &UNNARROWED, &resolved_custom(), None, ReferenceReading::Inline).unwrap());
         assert_statement_snapshot!("geo-predicate-a-near-relation-casts-the-instance-geometry-to-geography", statement);
     }
 
@@ -695,7 +698,7 @@ mod tests {
     #[test]
     fn a_near_prefilter_across_the_antimeridian_tests_both_halves() {
         let geo = near_query(179.999, -17.0, Some("300"), None);
-        let statement = render(condition(&geo, &UNALIASED, &UNNARROWED, &resolved_custom(), None).expect("renders"));
+        let statement = render(condition(&geo, &UNALIASED, &UNNARROWED, &resolved_custom(), None, ReferenceReading::Inline).expect("renders"));
         assert_statement_snapshot!("geo-predicate-a-near-prefilter-across-the-antimeridian-tests-both-halves", statement);
     }
 
@@ -705,14 +708,14 @@ mod tests {
     #[test]
     fn a_near_prefilter_covers_the_spheroidal_reach_of_the_reference() {
         let geo = near_query(0.0, 0.0, Some("5000"), None);
-        let statement = render(condition(&geo, &UNALIASED, &UNNARROWED, &resolved_custom(), None).expect("renders"));
+        let statement = render(condition(&geo, &UNALIASED, &UNNARROWED, &resolved_custom(), None, ReferenceReading::Inline).expect("renders"));
         assert_statement_snapshot!("geo-predicate-a-near-prefilter-covers-the-spheroidal-reach-of-the-reference", statement);
     }
 
     #[test]
     fn a_min_distance_only_near_renders_no_prefilter() {
         let geo = near_query(1.0, 2.0, None, Some("1000"));
-        let statement = render(condition(&geo, &UNALIASED, &UNNARROWED, &resolved_custom(), None).expect("renders"));
+        let statement = render(condition(&geo, &UNALIASED, &UNNARROWED, &resolved_custom(), None, ReferenceReading::Inline).expect("renders"));
         assert_statement_snapshot!("geo-predicate-a-min-distance-only-near-renders-no-prefilter", statement);
     }
 
@@ -722,14 +725,14 @@ mod tests {
     #[test]
     fn an_instance_subquery_correlates_through_the_table_alias() {
         let geo = point_query(GeoRel::Within, CUSTOM_GEOPROPERTY);
-        let statement = render(condition(&geo, &ALIASED, &UNNARROWED, &resolved_custom(), None).unwrap());
+        let statement = render(condition(&geo, &ALIASED, &UNNARROWED, &resolved_custom(), None, ReferenceReading::Inline).unwrap());
         assert_statement_snapshot!("geo-predicate-an-instance-subquery-correlates-through-the-table-alias", statement);
     }
 
     #[test]
     fn an_entity_without_a_location_does_not_match_a_geo_filter() {
         let geo = point_query(GeoRel::Within, LOCATION);
-        let statement = render(condition(&geo, &UNALIASED, &UNNARROWED, &resolved_custom(), None).unwrap());
+        let statement = render(condition(&geo, &UNALIASED, &UNNARROWED, &resolved_custom(), None, ReferenceReading::Inline).unwrap());
         assert_statement_snapshot!("geo-predicate-an-entity-without-a-location-does-not-match-a-geo-filter", statement);
     }
 
@@ -739,7 +742,7 @@ mod tests {
             let geo = point_query(georel, LOCATION);
             assert_statement_snapshot!(
                 format!("geo-predicate-every-georel-renders-its-postgis-function-on-an-entity-{}", index + 1),
-                render(condition(&geo, &UNALIASED, &UNNARROWED, &resolved_custom(), None).unwrap())
+                render(condition(&geo, &UNALIASED, &UNNARROWED, &resolved_custom(), None, ReferenceReading::Inline).unwrap())
             );
         }
     }
@@ -755,8 +758,8 @@ mod tests {
             },
             LOCATION,
         );
-        let entity = render(condition(&geo, &UNALIASED, &UNNARROWED, &resolved_custom(), None).unwrap());
-        let temporal = render(condition(&geo, &ALIASED, &UNNARROWED, &resolved_custom(), None).unwrap());
+        let entity = render(condition(&geo, &UNALIASED, &UNNARROWED, &resolved_custom(), None, ReferenceReading::Inline).unwrap());
+        let temporal = render(condition(&geo, &ALIASED, &UNNARROWED, &resolved_custom(), None, ReferenceReading::Inline).unwrap());
         let entity_sql = entity.to_string(PostgresQueryBuilder);
         let temporal_sql = temporal.to_string(PostgresQueryBuilder);
         assert_statement_snapshot!("geo-predicate-entity-and-temporal-render-the-same-geo-predicate-1", entity);
@@ -778,9 +781,11 @@ mod tests {
         for georel in every_georel() {
             let flat = point_query(georel.clone(), LOCATION);
             let elevated = point_query_3d(georel, LOCATION);
-            let (flat_sql, flat_values) = render_parameterised(condition(&flat, &UNALIASED, &UNNARROWED, &resolved_custom(), None).expect("flat renders"));
-            let (elevated_sql, elevated_values) =
-                render_parameterised(condition(&elevated, &UNALIASED, &UNNARROWED, &resolved_custom(), None).expect("elevated renders"));
+            let (flat_sql, flat_values) =
+                render_parameterised(condition(&flat, &UNALIASED, &UNNARROWED, &resolved_custom(), None, ReferenceReading::Inline).expect("flat renders"));
+            let (elevated_sql, elevated_values) = render_parameterised(
+                condition(&elevated, &UNALIASED, &UNNARROWED, &resolved_custom(), None, ReferenceReading::Inline).expect("elevated renders"),
+            );
 
             assert_eq!(elevated_sql, flat_sql, "{:?} must not vary with the reference dimensionality", flat.georel);
             assert_ne!(
@@ -802,7 +807,7 @@ mod tests {
         let decoded = Geometry::try_from(&ewkb).expect("the bound bytes decode");
         assert_eq!(decoded.dimension(), GeometryDimension::ThreeD);
 
-        let statement = render(condition(&geo, &UNALIASED, &UNNARROWED, &resolved_custom(), None).expect("renders"));
+        let statement = render(condition(&geo, &UNALIASED, &UNNARROWED, &resolved_custom(), None, ReferenceReading::Inline).expect("renders"));
         assert_statement_snapshot!("geo-predicate-a-three-dimensional-reference-binds-as-three-dimensional-ewkb", statement);
     }
 
@@ -817,7 +822,7 @@ mod tests {
         let selection = selecting(vec![Some(single("Vehicle"))]);
         let names = type_keys();
         let types = SelectedTypes::of(&selection, &names).expect("a typed selection");
-        let statement = candidates(&geo, &UNALIASED, &UNNARROWED, &resolved_custom(), Some(&types))
+        let statement = candidates(&geo, &UNALIASED, &UNNARROWED, &resolved_custom(), Some(&types), ReferenceReading::Inline)
             .expect("renders")
             .expect("a recorded GeoProperty has instances");
         assert_statement_snapshot!(
@@ -831,7 +836,10 @@ mod tests {
     #[test]
     fn an_unrecorded_geoproperty_has_no_candidates() {
         let geo = point_query(GeoRel::Within, CUSTOM_GEOPROPERTY);
-        assert_eq!(candidates(&geo, &UNALIASED, &UNNARROWED, &resolved_none(), None).expect("renders"), None);
+        assert_eq!(
+            candidates(&geo, &UNALIASED, &UNNARROWED, &resolved_none(), None, ReferenceReading::Inline).expect("renders"),
+            None
+        );
     }
 
     /// The candidates of a typed `location` query are the box hits of its
@@ -844,7 +852,7 @@ mod tests {
         let selection = selecting(vec![Some(single("Vehicle"))]);
         let names = type_keys();
         let types = SelectedTypes::of(&selection, &names).expect("a typed selection");
-        let statement = candidates(&geo, &UNALIASED, &UNNARROWED, &resolved_location(), Some(&types))
+        let statement = candidates(&geo, &UNALIASED, &UNNARROWED, &resolved_location(), Some(&types), ReferenceReading::Inline)
             .expect("renders")
             .expect("location has instances");
         assert_statement_snapshot!(
@@ -858,7 +866,7 @@ mod tests {
     #[test]
     fn the_candidates_of_an_untyped_query_are_every_box_hit() {
         let geo = point_query(near_within("500"), LOCATION);
-        let statement = candidates(&geo, &UNALIASED, &UNNARROWED, &resolved_location(), None)
+        let statement = candidates(&geo, &UNALIASED, &UNNARROWED, &resolved_location(), None, ReferenceReading::Inline)
             .expect("renders")
             .expect("location has instances");
         assert_statement_snapshot!("geo-predicate-the-candidates-of-an-untyped-query-are-every-box-hit", statement);
@@ -883,7 +891,7 @@ mod tests {
                     "geo-predicate-a-relation-admitting-no-box-reads-every-located-instance-of-the-types-{}",
                     index + 1
                 ),
-                candidates(&geo, &UNALIASED, &UNNARROWED, &resolved_location(), Some(&types))
+                candidates(&geo, &UNALIASED, &UNNARROWED, &resolved_location(), Some(&types), ReferenceReading::Inline)
                     .expect("renders")
                     .expect("location has instances")
             );
@@ -902,7 +910,7 @@ mod tests {
         let names = type_keys();
         let types = SelectedTypes::of(&selection, &names).expect("a typed selection");
         let geo = point_query(GeoRel::Within, LOCATION);
-        let statement = candidates(&geo, &UNALIASED, &UNNARROWED, &resolved_none(), Some(&types))
+        let statement = candidates(&geo, &UNALIASED, &UNNARROWED, &resolved_none(), Some(&types), ReferenceReading::Inline)
             .expect("renders")
             .expect("the hoisted arm has instances");
         assert_statement_snapshot!("geo-predicate-a-union-of-selectors-tests-each-selectors-types", statement);
@@ -914,13 +922,13 @@ mod tests {
     fn a_selector_without_a_type_or_the_wildcard_leaves_the_box_hits_untested() {
         let geo = point_query(near_within("500"), LOCATION);
         let names = type_keys();
-        let untyped = candidates(&geo, &UNALIASED, &UNNARROWED, &resolved_location(), None).expect("renders");
+        let untyped = candidates(&geo, &UNALIASED, &UNNARROWED, &resolved_location(), None, ReferenceReading::Inline).expect("renders");
         for second in [None, Some(TypeSelection::Wildcard)] {
             let selection = selecting(vec![Some(single("Vehicle")), second]);
             let types = SelectedTypes::of(&selection, &names);
             assert!(types.is_none(), "{selection:?}");
             assert_eq!(
-                candidates(&geo, &UNALIASED, &UNNARROWED, &resolved_location(), types.as_ref()).expect("renders"),
+                candidates(&geo, &UNALIASED, &UNNARROWED, &resolved_location(), types.as_ref(), ReferenceReading::Inline).expect("renders"),
                 untyped
             );
         }
@@ -982,6 +990,33 @@ mod tests {
         }
     }
 
+    /// Read once, the reference is tested from a scalar subquery wherever a
+    /// read of the geo-query tests it: the semi-join, the box hits and the
+    /// probe, on `location` and on a custom `GeoProperty` alike.
+    #[test]
+    fn a_reference_read_once_is_tested_from_a_scalar_subquery_by_every_read() {
+        let names = ResolvedNames::from_pairs([
+            (name(LOCATION), AttributeNameKey::from(LOCATION_KEY)),
+            (name(CUSTOM_GEOPROPERTY), AttributeNameKey::from(CUSTOM_GEOPROPERTY_ID)),
+        ]);
+        for geoproperty in [LOCATION, CUSTOM_GEOPROPERTY] {
+            let geo = point_query(GeoRel::Within, geoproperty);
+            let reads = [
+                render(condition(&geo, &UNALIASED, &UNNARROWED, &names, None, ReferenceReading::Once).expect("renders")),
+                candidates(&geo, &UNALIASED, &UNNARROWED, &names, None, ReferenceReading::Once)
+                    .expect("renders")
+                    .expect("a recorded GeoProperty has instances"),
+                render(probe(&geo, &WALKED, &names, ReferenceReading::Once).expect("renders")),
+            ];
+            for read in reads {
+                let sql = read.to_string(PostgresQueryBuilder);
+                let tested = sql.matches("ST_MakeValid(ST_GeomFromEWKB(").count();
+                assert!(tested > 0, "{geoproperty}: {sql}");
+                assert_eq!(sql.matches("(SELECT ST_MakeValid(ST_GeomFromEWKB(").count(), tested, "{geoproperty}: {sql}");
+            }
+        }
+    }
+
     /// Clause 4.10 requires `near` to name at least one distance, whichever
     /// way the relation is read, the box hits that never measure one
     /// included.
@@ -1002,7 +1037,7 @@ mod tests {
                 matches!(probed, RenderError::Query(QueryError::GeoQuery(GeoQueryError::NearWithoutDistance))),
                 "{geoproperty}: got {probed:?}"
             );
-            let read = candidates(&geo, &UNALIASED, &UNNARROWED, &names, None).expect_err("the candidates must refuse");
+            let read = candidates(&geo, &UNALIASED, &UNNARROWED, &names, None, ReferenceReading::Inline).expect_err("the candidates must refuse");
             assert!(
                 matches!(read, RenderError::Query(QueryError::GeoQuery(GeoQueryError::NearWithoutDistance))),
                 "{geoproperty}: got {read:?}"
@@ -1037,7 +1072,7 @@ mod tests {
             );
 
             let read = |geo: &CompiledGeoQuery| {
-                candidates(geo, &UNALIASED, &UNNARROWED, &resolved_location(), None)
+                candidates(geo, &UNALIASED, &UNNARROWED, &resolved_location(), None, ReferenceReading::Inline)
                     .expect("candidates render")
                     .expect("location has instances")
                     .build(PostgresQueryBuilder)

@@ -9,6 +9,7 @@
 //! values that a numeric write could afford to keep.
 
 use crate::stage1::{
+    WALK_PLANNING,
     bucket_candidates::{BUCKET_ROW_BOUND, BUCKET_SHORT_WALK, BucketRead},
     entity_conditions::PatternTest,
     extent_candidates::{EXTENT_CANDIDATE_BOUND, EXTENT_SHORT_WALK, ExtentRead},
@@ -24,6 +25,7 @@ use andromeda_ngsi_ld_query::{
 };
 use andromeda_postgresql_query::{
     error::RenderError,
+    geo_reference::ReferenceReading,
     history_source::HistoryBranch,
     id_pattern_trigrams::{ID_PATTERN_CANDIDATE_BOUND, ID_PATTERN_SHORT_WALK, trigram_pattern},
     one_time_gate::COUNT_CANDIDATE_BOUND,
@@ -77,7 +79,7 @@ impl CountRead {
         match self {
             // The count's arm is chosen by a bound only its values decide.
             CountRead::Gated(_) => StatementPlanning::BoundValues,
-            CountRead::Walked => StatementPlanning::Cached,
+            CountRead::Walked => WALK_PLANNING,
         }
     }
 }
@@ -210,13 +212,15 @@ impl<'q> CandidateStep<'q> {
 
     /// The candidates of `branch`, unbounded but for the bucket rows the
     /// bucket read stops one past its bound at: surrogate keys over recorded
-    /// rows alone, identifiers where the branch reads its queue.
-    pub(super) fn candidates(&self, branch: &HistoryBranch) -> SelectStatement {
+    /// rows alone, identifiers where the branch reads its queue. The
+    /// geometry reads take the reference as `reading` says, which follows the
+    /// planning of the statement they are part of.
+    pub(super) fn candidates(&self, branch: &HistoryBranch, reading: ReferenceReading) -> SelectStatement {
         match self {
             CandidateStep::IdPattern(pattern) => pattern_candidates(branch, pattern),
             CandidateStep::ScopePaths(scope_q, contributed) => scope_candidates(branch, scope_q, contributed),
-            CandidateStep::GeometryBuckets(buckets) => buckets.candidates(branch),
-            CandidateStep::GeometryExtents(extents) => extents.candidates(branch),
+            CandidateStep::GeometryBuckets(buckets) => buckets.candidates(branch, reading),
+            CandidateStep::GeometryExtents(extents) => extents.candidates(branch, reading),
             CandidateStep::Window(window) => window.candidates(branch),
         }
     }

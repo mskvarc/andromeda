@@ -24,6 +24,7 @@ use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_query::temporal::{compiled::CompiledTemporalQuery, contributed_entities::ContributedEntities};
 use andromeda_postgresql_query::{
     error::RenderError,
+    geo_reference::ReferenceReading,
     history_source::{EvolutionColumns, HistoryBranch, HistoryOf},
     q_predicate::{history_window::HistoryWindow, instance_scan::InstanceScan, projection as q_filter},
     query_names::QueryNames,
@@ -46,12 +47,17 @@ use sea_query::{Condition, Expr as SeaExpr, SimpleExpr};
 /// The geoquery reads the recorded instances through the stream buckets of
 /// `observedAt` where they summarise the window, so an Evolution none of
 /// whose buckets in the window meets the relation's box is rejected without
-/// reading a history row.
+/// reading a history row. The geoquery's reference is read as `reading` says.
 ///
 /// # Errors
 ///
 /// Returns [`RenderError`] exactly as [`temporal_geo_existential`] does.
-pub(crate) fn value_filter_condition(branch: &HistoryBranch, compiled: &CompiledTemporalQuery, names: &QueryNames) -> Result<Option<Condition>, RenderError> {
+pub(crate) fn value_filter_condition(
+    branch: &HistoryBranch,
+    compiled: &CompiledTemporalQuery,
+    names: &QueryNames,
+    reading: ReferenceReading,
+) -> Result<Option<Condition>, RenderError> {
     let of = stage1_evolution();
     let mut filters = Condition::all();
     let mut present = false;
@@ -64,7 +70,11 @@ pub(crate) fn value_filter_condition(branch: &HistoryBranch, compiled: &Compiled
         present = true;
     }
     if let Some(geo) = &compiled.entities.geo {
-        filters = filters.add(windowed_instances(branch, compiled, &of).exists_geo_through_buckets(names.attributes.get_str(geo.geoproperty.as_str()), geo)?);
+        filters = filters.add(windowed_instances(branch, compiled, &of).exists_geo_through_buckets(
+            names.attributes.get_str(geo.geoproperty.as_str()),
+            geo,
+            reading,
+        )?);
         present = true;
     }
     if let Some(scope_q) = &compiled.entities.scope_q {
@@ -125,7 +135,8 @@ pub(crate) fn windowed_instances(branch: &HistoryBranch, compiled: &CompiledTemp
 /// reaches them uniformly through the Evolution's history rather than through
 /// the single hoisted current-state `location` column, which holds only one
 /// instant and answers a different question. The instances are the window's
-/// own, read exactly as the `q` filter reads them.
+/// own, read exactly as the `q` filter reads them. The reference is read as
+/// `reading` says.
 ///
 /// # Errors
 ///
@@ -136,12 +147,13 @@ pub(crate) fn temporal_geo_existential(
     compiled: &CompiledTemporalQuery,
     names: &QueryNames,
     of: &HistoryOf,
+    reading: ReferenceReading,
 ) -> Result<Option<Condition>, RenderError> {
     let Some(geo) = &compiled.entities.geo else {
         return Ok(None);
     };
     windowed_instances(branch, compiled, of)
-        .exists_geo(names.attributes.get_str(geo.geoproperty.as_str()), geo)
+        .exists_geo(names.attributes.get_str(geo.geoproperty.as_str()), geo, reading)
         .map(Some)
 }
 
@@ -170,7 +182,7 @@ mod tests {
         type_selection::TypeSelection,
     };
     use andromeda_ngsi_ld_representation::sys_attrs::SysAttrsInclusion;
-    use andromeda_postgresql_query::{history_source::HistoryBranch, query_names::QueryNames};
+    use andromeda_postgresql_query::{geo_reference::ReferenceReading, history_source::HistoryBranch, query_names::QueryNames};
     use andromeda_postgresql_seaquery::assert_statement_snapshot;
     use andromeda_postgresql_stored_values::{attribute_name_key::AttributeNameKey, entity_type_name_key::EntityTypeNameKey, resolved_names::ResolvedNames};
     use chrono::{DateTime, Utc};
@@ -275,13 +287,15 @@ mod tests {
 
     /// The value, geo and scope filters stage 1 conjoins, alone.
     fn filters(branch: &HistoryBranch, compiled: &CompiledTemporalQuery) -> SelectStatement {
-        let condition = value_filter_condition(branch, compiled, &names()).expect("renders").expect("a filter");
+        let condition = value_filter_condition(branch, compiled, &names(), ReferenceReading::Inline)
+            .expect("renders")
+            .expect("a filter");
         Query::select().expr(Expr::val(1)).cond_where(condition).to_owned()
     }
 
     /// The geo filter of `compiled` alone.
     fn geo_filter(branch: &HistoryBranch, compiled: &CompiledTemporalQuery, names: &QueryNames) -> SelectStatement {
-        let condition = temporal_geo_existential(branch, compiled, names, &stage1_evolution())
+        let condition = temporal_geo_existential(branch, compiled, names, &stage1_evolution(), ReferenceReading::Inline)
             .expect("renders")
             .expect("a geo query");
         Query::select().expr(Expr::val(1)).cond_where(condition).to_owned()

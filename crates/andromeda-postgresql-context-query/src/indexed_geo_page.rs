@@ -24,10 +24,15 @@
 //! viewport of 0.05° and of Bremen footprints in a block take 0.5 to 1.0 ms
 //! this way, planning included, where the geo page reads its own box hits in
 //! 1.2 to 1.9 ms. The statement takes one access path whatever is bound, so it
-//! is planned once per connection, which saves 0.4 to 0.5 ms of planning a
-//! request, and runs without parallel workers, on the sessions a keyed page
-//! planned that way runs on. It reads the reference geometry once per
-//! execution ([`ReferenceReading::Once`]).
+//! is planned once per connection as the geo page is
+//! ([`gated_page_planning`](crate::gated_page_planning::gated_page_planning)),
+//! which saves 0.4 to 0.5 ms of planning a request, and runs without parallel
+//! workers, on the sessions a keyed page planned that way runs on. It reads
+//! the reference geometry once per execution, as every statement so planned
+//! does
+//! ([`ReferenceReading::under`](andromeda_postgresql_query::geo_reference::ReferenceReading::under)).
+//! A `scopeQ` or a Linked Entity hop in `q` is planned with its values, as
+//! the geo page plans it.
 //!
 //! The candidates of a page continued past a cursor name no Entity before it,
 //! so this page alone reads them. Its total, which counts every match, reads
@@ -60,7 +65,6 @@ use andromeda_ngsi_ld_query::{
 use andromeda_postgresql_query::{
     error::RenderError,
     geo_predicate::dataset_location_matches,
-    geo_reference::ReferenceReading,
     identifier_reach::IdentifierReach,
     selected_types::SelectedTypes,
 };
@@ -119,16 +123,9 @@ pub(crate) fn indexed_geo_candidates<'q>(query: &'q CompiledEntityQuery, window:
 pub(crate) fn indexed_geo_page(source: &PageSource<'_>, indexed: &IndexedGeoCandidates<'_>) -> Result<(ProjectedPage, ReadOrder), RenderError> {
     let reach = IdentifierReach::new(&source.window.start, indexed.candidates);
     let types = SelectedTypes::of(&source.query.selection, &source.names.types);
-    let dataset = dataset_location_matches(
-        indexed.geo,
-        source.rows,
-        &source.names.attributes,
-        types.as_ref(),
-        &reach,
-        ReferenceReading::Once,
-    )?;
+    let dataset = dataset_location_matches(indexed.geo, source.rows, &source.names.attributes, types.as_ref(), &reach, source.reading)?;
     let q = source.query.selection.q.as_ref().map(|q| walked_q(source, q));
-    let probe = geo_probe(source, indexed.geo, q, ReferenceReading::Once)?;
+    let probe = geo_probe(source, indexed.geo, q)?;
     let conditions = source.conditions(QFilter::Omitted, GeoFilter::Omitted)?;
     let read_order = source.window.start.read_order();
     let page = named_walk(source, conditions, probe, named(indexed.candidates, dataset, read_order))?;

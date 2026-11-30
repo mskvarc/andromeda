@@ -47,7 +47,9 @@ WITH
         "qs"."entity_key" = "e"."entity_key"
         AND "qs"."attribute_name_key" = $3
         AND (
-          "qb"."extent"::box2d && ST_MakeValid(ST_GeomFromEWKB($4))::box2d
+          "qb"."extent"::box2d && (
+            SELECT
+              ST_MakeValid(ST_GeomFromEWKB($4)))::box2d
         )
         AND "qh"."observed_at" >= "qb"."bucket_start"
         AND "qh"."observed_at" < "qb"."bucket_start" + (interval '15 minutes')
@@ -57,14 +59,18 @@ WITH
               "qh"."value_geometry_reach",
               "qh"."value_geometry_valid",
               "qh"."value_geometry"
-            )::box2d && ST_MakeValid(ST_GeomFromEWKB($4))::box2d
+            )::box2d && (
+              SELECT
+                ST_MakeValid(ST_GeomFromEWKB($4)))::box2d
           )
           AND _ST_Within(
             COALESCE(
               "qh"."value_geometry_valid",
               "qh"."value_geometry"
             ),
-            ST_MakeValid(ST_GeomFromEWKB($4))
+            (
+              SELECT
+                ST_MakeValid(ST_GeomFromEWKB($4)))
           )
         )
         AND "qh"."value_kind" <> (0)
@@ -142,7 +148,9 @@ WITH
       WHERE
         "rb"."attribute_name_key" = $3
         AND (
-          "rb"."extent" && ST_MakeValid(ST_GeomFromEWKB($4))
+          "rb"."extent" && (
+            SELECT
+              ST_MakeValid(ST_GeomFromEWKB($4)))
         )
         AND "rb"."bucket_start" > $1 - (interval '15 minutes')
         AND "rb"."bucket_start" < $2
@@ -228,7 +236,9 @@ UNION ALL
             "qs"."entity_key" = "e"."entity_key"
             AND "qs"."attribute_name_key" = $3
             AND (
-              "qb"."extent"::box2d && ST_MakeValid(ST_GeomFromEWKB($4))::box2d
+              "qb"."extent"::box2d && (
+                SELECT
+                  ST_MakeValid(ST_GeomFromEWKB($4)))::box2d
             )
             AND "qh"."observed_at" >= "qb"."bucket_start"
             AND "qh"."observed_at" < "qb"."bucket_start" + (interval '15 minutes')
@@ -238,14 +248,18 @@ UNION ALL
                   "qh"."value_geometry_reach",
                   "qh"."value_geometry_valid",
                   "qh"."value_geometry"
-                )::box2d && ST_MakeValid(ST_GeomFromEWKB($4))::box2d
+                )::box2d && (
+                  SELECT
+                    ST_MakeValid(ST_GeomFromEWKB($4)))::box2d
               )
               AND _ST_Within(
                 COALESCE(
                   "qh"."value_geometry_valid",
                   "qh"."value_geometry"
                 ),
-                ST_MakeValid(ST_GeomFromEWKB($4))
+                (
+                  SELECT
+                    ST_MakeValid(ST_GeomFromEWKB($4)))
               )
             )
             AND "qh"."value_kind" <> (0)
@@ -359,7 +373,9 @@ UNION ALL
             "qs"."entity_key" = "e"."entity_key"
             AND "qs"."attribute_name_key" = $3
             AND (
-              "qb"."extent"::box2d && ST_MakeValid(ST_GeomFromEWKB($4))::box2d
+              "qb"."extent"::box2d && (
+                SELECT
+                  ST_MakeValid(ST_GeomFromEWKB($4)))::box2d
             )
             AND "qh"."observed_at" >= "qb"."bucket_start"
             AND "qh"."observed_at" < "qb"."bucket_start" + (interval '15 minutes')
@@ -369,14 +385,18 @@ UNION ALL
                   "qh"."value_geometry_reach",
                   "qh"."value_geometry_valid",
                   "qh"."value_geometry"
-                )::box2d && ST_MakeValid(ST_GeomFromEWKB($4))::box2d
+                )::box2d && (
+                  SELECT
+                    ST_MakeValid(ST_GeomFromEWKB($4)))::box2d
               )
               AND _ST_Within(
                 COALESCE(
                   "qh"."value_geometry_valid",
                   "qh"."value_geometry"
                 ),
-                ST_MakeValid(ST_GeomFromEWKB($4))
+                (
+                  SELECT
+                    ST_MakeValid(ST_GeomFromEWKB($4)))
               )
             )
             AND "qh"."value_kind" <> (0)

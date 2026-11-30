@@ -126,7 +126,6 @@ use andromeda_ngsi_ld_query::{
 };
 use andromeda_postgresql_query::{
     error::RenderError,
-    geo_reference::ReferenceReading,
     one_time_gate::CandidateBound,
     q_predicate::{
         instance_scan::InstanceScan,
@@ -135,7 +134,6 @@ use andromeda_postgresql_query::{
     },
     query_names::QueryNames,
 };
-use andromeda_postgresql_seaquery::statement_planning::StatementPlanning;
 use sea_query::Condition;
 use std::iter::once;
 
@@ -214,52 +212,6 @@ pub(crate) struct KeyedReads<'q> {
     pub(crate) order: Option<ValueOrder>,
 }
 
-impl KeyedReads<'_> {
-    /// How PostgreSQL may plan the page these reads cut from `query`.
-    ///
-    /// The page keeps one generic plan per connection when every term it
-    /// reads is an equality or an ordering on an attribute's own value, `q`
-    /// crosses no Linked Entity, and `query` has neither a geo-query nor a
-    /// `scopeQ`. Every read then takes one access path whatever the request
-    /// binds: the selection's types, the key of an Attribute the walks read in
-    /// value order and every limit are literals, the walks
-    /// probe each Entity by its key behind fences the planner cannot flatten,
-    /// and each count and read of a term goes through the B-tree over the
-    /// columns it compares. Planned with its values, the page of one trip
-    /// among 719 663 stop times spends 1.5 ms planning on every request and
-    /// executes on the same plan in 0.3 ms. Walks in value order change
-    /// neither: every gate on them is an uncorrelated scalar subquery over the
-    /// stored occupied columns, a one-time filter decided when the statement
-    /// runs, under a generic plan as under a custom one. Their reads name the
-    /// ordered Attribute by its key written into the statement, so a generic
-    /// plan prices the occupied columns' probes with the Attribute's
-    /// statistics on its value kinds, and the read of its carriers with their
-    /// number, as a custom plan does.
-    ///
-    /// Any other keyed page is planned with its bound values, which change
-    /// what it reads. Only a literal pattern is read as a B-tree range over its
-    /// anchored prefix or through the trigrams it holds, where a parameter
-    /// reads every value of the attribute: among the trips
-    /// `direction==0;headSign~="^Vaj.*"` takes 10 ms planned with its values
-    /// and 21 ms without them. Only a literal reference geometry is made valid
-    /// once rather than on every Entity a walk probes, and only a literal
-    /// `scopeQ` lets a probe reject an Entity through the scope index. Without
-    /// the operand of a hop's inner term, the planner reads that term's index
-    /// on every probe instead of following the walked Entity's Relationship,
-    /// so `hasTrip{headSign}=="Vajnory"` takes 88 ms where 19 ms suffice. A
-    /// sub-attribute equality and an existence, read through a GIN as a
-    /// pattern is, are planned with their values as well.
-    pub(crate) fn planning(&self, query: &CompiledEntityQuery) -> StatementPlanning {
-        let selection = &query.selection;
-        let b_tree_reads = self.terms.iter().all(|keyed| keyed.entries.is_some());
-        if b_tree_reads && selection.geo.is_none() && selection.scope_q.is_none() && !self.q.filter().contains_linked_hop() {
-            StatementPlanning::GenericGatedBranches
-        } else {
-            StatementPlanning::GatedBranches
-        }
-    }
-}
-
 /// The projected page of `source` for a `q` with keyed terms, read in the
 /// order `reads` lists them after the geo-query's box hits it names, and the
 /// order its rows come back in, its rows carrying what `columns` asks for.
@@ -293,7 +245,7 @@ pub(crate) fn keyed_page(source: &PageSource<'_>, reads: KeyedReads<'_>, columns
             let walk = PageWalk {
                 source: walked_source,
                 walked: walked_source.conditions(QFilter::Omitted, GeoFilter::Omitted)?,
-                probe: geo_probe(source, candidates.geo, Some(probe), ReferenceReading::Inline)?,
+                probe: geo_probe(source, candidates.geo, Some(probe))?,
                 short: SHORT_WALK,
                 continued: walk_on(columns),
                 order,
@@ -381,9 +333,9 @@ fn term_reads(source: &PageSource<'_>, terms: Vec<KeyedCandidates<'_>>, geo: Geo
 #[cfg(test)]
 mod tests {
     use crate::{
-        entity::build_query,
+        entity::{EntityQuery, build_query},
         entity_total::{EntityTotal, TotalCount},
-        geo_page_fixtures::{built, filtered, first_page, head_order, ordering_term, own_value, past_first_sensor, sensors_within_square},
+        geo_page_fixtures::{built, filtered, first_page, head_order, ordering_term, own_value, past_first_sensor, reference_reading, sensors_within_square},
     };
     use andromeda_context_space::context_target::ContextTarget;
     use andromeda_ngsi_ld_query::{
@@ -399,7 +351,7 @@ mod tests {
         scope::scope_query::ScopeQuery,
         type_selection::TypeSelection,
     };
-    use andromeda_postgresql_query::{attribute_carriers::AttributeCarriers, query_names::QueryNames};
+    use andromeda_postgresql_query::{attribute_carriers::AttributeCarriers, geo_reference::ReferenceReading, query_names::QueryNames};
     use andromeda_postgresql_seaquery::{assert_statement_snapshot, statement_planning::StatementPlanning};
     use andromeda_postgresql_stored_values::{attribute_name_key::AttributeNameKey, entity_type_name_key::EntityTypeNameKey, resolved_names::ResolvedNames};
     use iri_rs::IriBuf;
@@ -916,8 +868,8 @@ mod tests {
 
     /// A pattern, a sub-attribute equality, an existence and a hop, read or
     /// only probed, take another access path without their values, as does a
-    /// geo-query or a `scopeQ` beside an equality, so each such page is
-    /// planned with its bound values, and runs serially.
+    /// `scopeQ` beside an equality, so each such page is planned with its
+    /// bound values, and runs serially.
     #[test]
     fn a_keyed_page_whose_values_change_its_reads_is_planned_with_them() {
         let mut scoped = query("\"https://example.com/status\"==\"fail\"");
@@ -942,12 +894,52 @@ mod tests {
                 query.selection.q.as_ref().map(CompiledFilter::filter)
             );
         }
-        let beside_geo = built(
-            &filtered(sensors_within_square(), "\"https://example.com/status\"==\"fail\""),
-            &first_page(),
-            CountPolicy::Omit,
+    }
+
+    /// The box hits of a geo-query take one access path whatever is bound,
+    /// as the reads of an equality do, so a page reading both keeps one
+    /// generic plan per connection, and every test of the reference reads it
+    /// from a scalar subquery, evaluated once per execution.
+    #[test]
+    fn an_equality_page_beside_a_geo_query_is_planned_once_per_connection() {
+        let beside_geo = built(&failing_within_square(), &first_page(), CountPolicy::Omit);
+        assert_eq!(beside_geo.planning, StatementPlanning::GenericGatedBranches);
+        assert_eq!(reference_reading(&beside_geo.select), ReferenceReading::Once);
+    }
+
+    /// The page of `q` beside the shared geo-query, built over the first
+    /// page with no total.
+    fn beside_the_square(q: &str) -> EntityQuery {
+        built(&filtered(sensors_within_square(), q), &first_page(), CountPolicy::Omit)
+    }
+
+    /// A hop takes another access path without its inner term's operand,
+    /// beside a geo-query as without one, so the page is planned with its
+    /// values and spells the reference into every test. The hop sits in a
+    /// disjunction beside a B-tree term, so the hop alone decides.
+    #[test]
+    fn a_keyed_page_beside_a_geo_query_and_a_hop_keeps_its_bound_values() {
+        let page = beside_the_square(
+            "\"https://example.com/status\"==\"fail\";(\"https://example.com/speed\"==1|\"https://example.com/hasTrip\"{\"https://example.com/temperature\"}==\"x\")",
         );
-        assert_eq!(beside_geo.planning, StatementPlanning::GatedBranches);
+        assert_eq!(page.planning, StatementPlanning::GatedBranches);
+        assert_eq!(reference_reading(&page.select), ReferenceReading::Inline);
+    }
+
+    #[test]
+    fn a_keyed_page_beside_a_geo_query_and_a_scope_query_keeps_its_bound_values() {
+        let mut query = failing_within_square();
+        query.selection.scope_q = Some("/Madrid/#".parse::<ScopeQuery>().expect("valid scope query"));
+        let page = built(&query, &first_page(), CountPolicy::Omit);
+        assert_eq!(page.planning, StatementPlanning::GatedBranches);
+        assert_eq!(reference_reading(&page.select), ReferenceReading::Inline);
+    }
+
+    #[test]
+    fn a_keyed_page_beside_a_geo_query_and_a_pattern_keeps_its_bound_values() {
+        let page = beside_the_square("\"https://example.com/status\"~=\"^fai.*\"");
+        assert_eq!(page.planning, StatementPlanning::GatedBranches);
+        assert_eq!(reference_reading(&page.select), ReferenceReading::Inline);
     }
 
     /// The index branch looks each candidate up by key, so it keeps the plain

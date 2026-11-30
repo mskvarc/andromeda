@@ -53,11 +53,16 @@ FROM
                   COALESCE(
                     "geo_default"."location_reach",
                     "geo_default"."location"
-                  )::box2d && ST_MakeEnvelope($1, $2, $3, $4, $5)::box2d
+                  )::box2d && (
+                    SELECT
+                      ST_MakeEnvelope($1, $2, $3, $4, $5))::box2d
                 )
                 AND _ST_DWithin(
                   "geo_default"."location"::geography,
-                  ST_MakeValid(ST_GeomFromEWKB($6))::geography,
+                  (
+                    SELECT
+                      ST_MakeValid(ST_GeomFromEWKB($6))::geography
+                  ),
                   $7
                 )
             ) OFFSET 0
@@ -127,11 +132,16 @@ FROM
                             COALESCE(
                               "geo_default"."location_reach",
                               "geo_default"."location"
-                            )::box2d && ST_MakeEnvelope($1, $2, $3, $4, $5)::box2d
+                            )::box2d && (
+                              SELECT
+                                ST_MakeEnvelope($1, $2, $3, $4, $5))::box2d
                           )
                           AND _ST_DWithin(
                             "geo_default"."location"::geography,
-                            ST_MakeValid(ST_GeomFromEWKB($6))::geography,
+                            (
+                              SELECT
+                                ST_MakeValid(ST_GeomFromEWKB($6))::geography
+                            ),
                             $7
                           )
                       ) OFFSET 0
@@ -177,7 +187,9 @@ FROM
           COALESCE(
             "geo_default"."location_reach",
             "geo_default"."location"
-          ) && ST_MakeEnvelope($1, $2, $3, $4, $5)
+          ) && (
+            SELECT
+              ST_MakeEnvelope($1, $2, $3, $4, $5))
         )
       LIMIT
         10001
@@ -288,11 +300,16 @@ FROM
                       COALESCE(
                         "geo_default"."location_reach",
                         "geo_default"."location"
-                      )::box2d && ST_MakeEnvelope($1, $2, $3, $4, $5)::box2d
+                      )::box2d && (
+                        SELECT
+                          ST_MakeEnvelope($1, $2, $3, $4, $5))::box2d
                     )
                     AND _ST_DWithin(
                       "geo_default"."location"::geography,
-                      ST_MakeValid(ST_GeomFromEWKB($6))::geography,
+                      (
+                        SELECT
+                          ST_MakeValid(ST_GeomFromEWKB($6))::geography
+                      ),
                       $7
                     )
                 ) OFFSET 0
@@ -359,11 +376,16 @@ FROM
                       COALESCE(
                         "geo_default"."location_reach",
                         "geo_default"."location"
-                      )::box2d && ST_MakeEnvelope($1, $2, $3, $4, $5)::box2d
+                      )::box2d && (
+                        SELECT
+                          ST_MakeEnvelope($1, $2, $3, $4, $5))::box2d
                     )
                     AND _ST_DWithin(
                       "geo_default"."location"::geography,
-                      ST_MakeValid(ST_GeomFromEWKB($6))::geography,
+                      (
+                        SELECT
+                          ST_MakeValid(ST_GeomFromEWKB($6))::geography
+                      ),
                       $7
                     )
                 ) OFFSET 0
