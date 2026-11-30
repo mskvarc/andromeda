@@ -23,25 +23,47 @@ cleanup() {
 }
 trap cleanup EXIT
 
+# usage: wait_for CONTAINER STATE COMMAND [ARGS...]
+# Runs COMMAND every half second until it succeeds. Fails the check with the
+# container's log when the container stops first or 60s pass.
+wait_for() {
+	local container="$1" state="$2"
+	shift 2
+	for _ in $(seq 1 120); do
+		if "$@"; then
+			return 0
+		fi
+		if [ "$(docker inspect -f '{{.State.Running}}' "$container")" != true ]; then
+			docker logs "$container" >&2
+			printf 'FAIL %s exited before it was %s\n' "$container" "$state" >&2
+			exit 1
+		fi
+		sleep 0.5
+	done
+	docker logs "$container" >&2
+	printf 'FAIL %s not %s after 60s\n' "$container" "$state" >&2
+	exit 1
+}
+
+# usage: is_healthy CONTAINER
+is_healthy() {
+	[ "$(docker inspect -f '{{.State.Health.Status}}' "$1")" = healthy ]
+}
+
 # usage: wait_ready CONTAINER
 # Waits for the image's health check, which probes over TCP and so never passes
 # the socket-only server of first-start initialisation. A probe of its own here
 # would log a failed connection the health check assertions count.
 wait_ready() {
-	for _ in $(seq 1 120); do
-		if [ "$(docker inspect -f '{{.State.Health.Status}}' "$1")" = healthy ]; then
-			return 0
-		fi
-		if [ "$(docker inspect -f '{{.State.Running}}' "$1")" != true ]; then
-			docker logs "$1" >&2
-			printf 'FAIL %s exited before it was healthy\n' "$1" >&2
-			exit 1
-		fi
-		sleep 0.5
-	done
-	docker logs "$1" >&2
-	printf 'FAIL %s not healthy after 60s\n' "$1" >&2
-	exit 1
+	wait_for "$1" healthy is_healthy "$1"
+}
+
+# usage: wait_accepting CONTAINER
+# Waits for the real server by probing it over TCP, for a container whose
+# health check never passes.
+wait_accepting() {
+	wait_for "$1" 'accepting connections' \
+		docker exec -u postgres "$1" pg_isready -q -h 127.0.0.1 -U andromeda -d andromeda
 }
 
 # usage: start NAME [docker-run-args...] -- [server-args...]
@@ -149,6 +171,12 @@ scheduler_started() {
 	printf 'no'
 }
 
+# usage: orphans_ended NAME; prints how many children of the orphaning probe
+# have ended.
+orphans_ended() {
+	docker exec "$prefix-$1" sh -c 'cat /tmp/orphan-parents 2> /dev/null | wc -l'
+}
+
 # usage: exit_code NAME; prints the exit code of a container that stops within
 # 60s, or running.
 exit_code() {
@@ -196,8 +224,8 @@ expect_true '2g work_mem below the tuner'"'"'s' \
 	"$(( $(sql limits-2g "SELECT pg_size_bytes(current_setting('work_mem'))") < $(tuned limits-2g work_mem --memory=2048MB --cpus=2 --max-conns=200) * 1048576 ))"
 expect '2g work_mem fits the memory' "$(sql limits-2g "SELECT pg_size_bytes(current_setting('work_mem')) / 1024")" 2457
 expect '2g logs no memory budget warning' "$(logs_mention limits-2g "$budget_warning")" no
-expect '2g postmaster environment holds no POSTGRES_ variable' \
-	"$(docker exec -u postgres "$prefix-limits-2g" sh -c "tr '\\0' '\\n' < /proc/1/environ | grep -c '^POSTGRES_'" || :)" 0
+expect '2g the init and the server hold no POSTGRES_ variable in their environment' \
+	"$(docker exec -u postgres "$prefix-limits-2g" sh -c 'for pid in 1 "$(head -n 1 "$PGDATA/postmaster.pid")"; do tr "\0" "\n" < "/proc/$pid/environ"; done | grep -c "^POSTGRES_"' || :)" 0
 # Docker's default /dev/shm is 64MB.
 expect '2g logs the /dev/shm warning' "$(logs_mention limits-2g 'warning: /dev/shm holds 64MB')" yes
 
@@ -419,6 +447,35 @@ expect 'POSTGRES_USER_FILE names the superuser' \
 	"$(sql_as user-file fromfile "SELECT count(*) FROM pg_roles WHERE rolname = 'fromfile' AND rolsuper")" 1
 expect 'the health check connects as the POSTGRES_USER_FILE role' "$(logs_mention user-file 'does not exist')" no
 
+# The runtime kills a probe at its timeout, and what the probe started is left
+# to PID 1. This probe's child outlives the timeout, records the parent it ends
+# under and exits 2, as a pg_isready that got no response does. PostgreSQL
+# restarts every backend when it reaps such a child, so the checkpointer keeps
+# its process only if the server reaps none. The probe never passes, so the
+# server is probed directly.
+containers+=( "$prefix-orphaned-probe" )
+docker run -d --name "$prefix-orphaned-probe" -e POSTGRES_PASSWORD=check --health-timeout 1s \
+	--health-cmd 'bash -c "sleep 10; read -r _ _ _ parent _ < /proc/\$\$/stat; echo \$parent >> /tmp/orphan-parents; exit 2"; true' \
+	"${run_args[@]}" "$image" postgres > /dev/null
+wait_accepting "$prefix-orphaned-probe"
+checkpointer="$(sql orphaned-probe "SELECT pid FROM pg_stat_activity WHERE backend_type = 'checkpointer'")"
+# Probes start at least two seconds apart, so once two more children have
+# ended, the first of them has been reaped.
+ended="$(orphans_ended orphaned-probe)"
+for _ in $(seq 1 120); do
+	if [ "$(orphans_ended orphaned-probe)" -ge $(( ended + 2 )) ]; then
+		break
+	fi
+	sleep 0.5
+done
+expect_true 'children of a probe killed at its timeout end while the server runs' \
+	"$(( $(orphans_ended orphaned-probe) >= ended + 2 ))"
+expect 'a probe killed at its timeout leaves its child to PID 1' \
+	"$(docker exec "$prefix-orphaned-probe" sort -u /tmp/orphan-parents)" 1
+expect 'the server reaps no child of a probe' "$(logs_mention orphaned-probe 'untracked child process')" no
+expect 'a probe'"'"'s child that exits 2 restarts no backend' \
+	"$(sql orphaned-probe "SELECT pid FROM pg_stat_activity WHERE backend_type = 'checkpointer'")" "$checkpointer"
+
 # The tuner alone stays within budget (128kB work_mem for 400 connections in 1GB);
 # a work_mem override undoes it.
 start budget --memory 1g -- -c max_connections=400 -c work_mem=64MB
@@ -429,6 +486,9 @@ docker run -d --name "$prefix-volume" -e POSTGRES_PASSWORD=check -v "$volume:/va
 	"${run_args[@]}" "$image" postgres > /dev/null
 wait_ready "$prefix-volume"
 docker stop "$prefix-volume" > /dev/null
+# The stop signal reaches the server through the init. A server it did not
+# reach is killed once the stop times out, and the container exits with 137.
+expect 'docker stop shuts the server down' "$(docker inspect -f '{{.State.ExitCode}}' "$prefix-volume")" 0
 conf_hash() {
 	docker run --rm --entrypoint sh -v "$volume:/var/lib/postgresql" "${run_args[@]}" "$image" \
 		-c 'sha256sum "$PGDATA/postgresql.conf"'

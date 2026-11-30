@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Runs the base image's entrypoint steps, names the superuser and the initial
 # database andromeda, and tunes the server to the container's limits on every
-# start before handing over to postgres. Sourced, it only defines its steps, as
-# the base image's entrypoint does.
+# start before handing over to postgres, which it runs under an init when it is
+# the container's first process. Sourced, it only defines its steps, as the base
+# image's entrypoint does.
 set -Eeo pipefail
 
 # The base image's entrypoint defines its steps as functions and runs none of
@@ -66,9 +67,19 @@ andromeda_main() {
 		fi
 
 		andromeda_tune "$@"
-		# The postmaster keeps the environment it is started with, readable in
-		# /proc/1/environ, so the password and the rest of the setup go first.
+		# The server and the init above it keep the environment they are
+		# started with, readable under /proc, so the password and the rest of
+		# the setup go first.
 		unset "${!POSTGRES_@}"
+		# PID 1 inherits every orphan of the container, such as the child of a
+		# health probe the runtime kills at its timeout. PostgreSQL restarts
+		# every backend when a child it did not start exits with a status above
+		# 1, as a pg_isready that got no response does. So the server never
+		# holds PID 1: an init takes it, reaps the orphans and passes signals
+		# on to the server.
+		if [ "$$" = 1 ]; then
+			set -- tini -- "$@"
+		fi
 	fi
 
 	exec "$@"
