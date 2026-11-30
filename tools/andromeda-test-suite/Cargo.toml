@@ -291,6 +291,10 @@ name = "andromeda_temporal"
 path = "tests/andromeda/temporal/main.rs"
 
 [[test]]
+name = "andromeda_tenancy"
+path = "tests/andromeda/tenancy/main.rs"
+
+[[test]]
 name = "andromeda_transport"
 path = "tests/andromeda/transport/main.rs"
 

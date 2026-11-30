@@ -216,6 +216,7 @@ pub mod temporal_delete_by_query;
 pub mod temporal_map_retrieval;
 pub mod temporal_page_body;
 pub mod temporal_prefer_vehicle;
+pub mod tenant_catalogue;
 pub mod tenant_management;
 pub mod tenant_picker;
 pub mod tenant_resource;

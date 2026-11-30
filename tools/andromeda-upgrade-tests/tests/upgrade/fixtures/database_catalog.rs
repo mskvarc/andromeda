@@ -1,7 +1,8 @@
 //! What the server's catalogue and a tenant database's own bookkeeping say
-//! about a database: whether it is a template, which database it is, how many
-//! sessions hold it, when its schema was stamped and when its migrations were
-//! applied.
+//! about a database: whether it is a template, whether it is valid, which
+//! database it is, how many sessions hold it, when its schema was stamped and
+//! when its migrations were applied, and the catalogue row an unfinished
+//! `DROP DATABASE` leaves.
 
 use crate::fixtures::{statements::name, test_error::UpgradeTestError};
 use andromeda_ngsi_ld_lexicon::tenant_database_name::TenantDatabaseName;
@@ -10,7 +11,7 @@ use andromeda_postgresql_seaquery::{
     cast::cast,
     pg_type::PostgresType,
     statement::Statement,
-    system_catalog::{PgDatabase, PgStatActivity},
+    system_catalog::{INVALID_DATABASE_CONNECTION_LIMIT, PgDatabase, PgStatActivity},
 };
 use sea_query::{Expr, ExprTrait, Func, Order, Query};
 use sqlx::PgPool;
@@ -24,6 +25,32 @@ pub(crate) async fn template_flags(pool: &PgPool, database: &TenantDatabaseName)
         .and_where(Expr::col(PgDatabase::Datname).eq(database.as_str()))
         .to_owned();
     Ok(select.to_query_as::<(bool, bool)>().fetch_optional(pool).await?)
+}
+
+/// The connection limit the catalogue records for the database `database`,
+/// [`INVALID_DATABASE_CONNECTION_LIMIT`] once it is invalid, `None` when the
+/// server holds no such database.
+pub(crate) async fn connection_limit(pool: &PgPool, database: &TenantDatabaseName) -> Result<Option<i32>, UpgradeTestError> {
+    let select = Query::select()
+        .column(PgDatabase::Datconnlimit)
+        .from(PgDatabase::Table)
+        .and_where(Expr::col(PgDatabase::Datname).eq(database.as_str()))
+        .to_owned();
+    Ok(select.to_query_scalar::<i32>().fetch_optional(pool).await?)
+}
+
+/// Marks the database `database` invalid, as a `DROP DATABASE` the server
+/// stopped part way, by a restart or a terminated session, leaves it.
+pub(crate) async fn mark_invalid(pool: &PgPool, database: &TenantDatabaseName) -> Result<(), UpgradeTestError> {
+    Query::update()
+        .table(PgDatabase::Table)
+        .value(PgDatabase::Datconnlimit, INVALID_DATABASE_CONNECTION_LIMIT)
+        .and_where(Expr::col(PgDatabase::Datname).eq(database.as_str()))
+        .to_owned()
+        .to_query()
+        .execute(pool)
+        .await?;
+    Ok(())
 }
 
 /// How many sessions are connected to the database `database`, background

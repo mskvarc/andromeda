@@ -603,6 +603,31 @@ services:
       ANDROMEDA__TENANCY__RESIDENCY__MIN_WAKE_INTERVAL: "5s"
       ANDROMEDA__TENANCY__RESIDENCY__WOKEN_LIFETIME: "1s"
 
+  postgres-retiring:
+    <<: *postgres
+
+  # Retires a provisional tenant untouched for 31 seconds, one more than the request deadline it must outlast, and
+  # unloads a tenant idle for two, swept every second, so a tenant a refused first write left behind is retired within
+  # a test. A woken tenant's lifetime stays below that idle bound, as the configuration requires. Any other test's
+  # tenant would be unloaded and loaded again between its requests.
+  broker-retiring:
+    extends:
+      <<: *template
+      service: broker
+    depends_on:
+      postgres-retiring:
+        condition: service_healthy
+    environment:
+      ANDROMEDA__SERVER__PORT: "1093"
+      ANDROMEDA__DATABASE__CONNECTION: "postgres://andromeda:andromeda@postgres-retiring:5432/andromeda"
+      ANDROMEDA__FEDERATION__IDENTITY__SOURCE_ID: "urn:ngsi-ld:ContextSourceIdentity:broker-retiring"
+      ANDROMEDA__FEDERATION__IDENTITY__SOURCE_ALIAS: "broker-retiring"
+      ANDROMEDA__SERVER__PUBLIC_URL: "http://broker-retiring:1093"
+      ANDROMEDA__TENANCY__PROVISIONAL_TENANT_LIFETIME: "31s"
+      ANDROMEDA__TENANCY__RESIDENCY__IDLE_EVICTION_AFTER: "2s"
+      ANDROMEDA__TENANCY__RESIDENCY__WOKEN_LIFETIME: "1s"
+      ANDROMEDA__TENANCY__RESIDENCY__SWEEP_INTERVAL: "1s"
+
   # Sends SIGTERM to broker-restarted and starts it again.
   signaller:
     extends:
@@ -657,6 +682,8 @@ services:
       broker-outage:
         condition: service_healthy
       broker-restarted:
+        condition: service_healthy
+      broker-retiring:
         condition: service_healthy
       signaller:
         condition: service_healthy

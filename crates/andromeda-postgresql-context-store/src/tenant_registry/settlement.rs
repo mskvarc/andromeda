@@ -10,11 +10,11 @@
 
 use crate::{
     error::ContextStoreError,
-    tenant_database::{DatabaseDrop, drop_database_unless_in_use},
+    tenant_database::{DatabaseDrop, DatabasePresence, drop_database_unless_in_use},
     tenant_registry::{
         PostgresTenantRegistry,
         occupancy::{Occupancy, occupancy},
-        statements::{OBSERVED_AT, advisory_lock_query, establish_update, provisional_delete, settlement_query},
+        statements::{DATABASE_CONNECTION_LIMIT, OBSERVED_AT, advisory_lock_query, establish_update, provisional_delete, settlement_query},
         status_code::{StoredStanding, standing_of},
     },
 };
@@ -32,6 +32,8 @@ struct SettlementRow {
     standing: StoredStanding,
     /// Where the tenant's data lives.
     database: TenantDatabaseName,
+    /// What the server's catalogue holds under the database's name.
+    presence: DatabasePresence,
     /// How long ago the tenant was last provisioned, or established or
     /// administered, on the database's clock; zero for a stamp ahead of it.
     untouched_for: Duration,
@@ -50,8 +52,9 @@ impl PostgresTenantRegistry {
             Some(SettlementRow {
                 standing: StoredStanding::Provisional,
                 database,
+                presence,
                 ..
-            }) => match occupancy(&self.direct_url, &database).await? {
+            }) => match occupancy(&self.direct_url, &database, presence).await? {
                 Occupancy::HoldsInformation => {
                     establish_update(name.as_str()).to_query().execute(&mut *tx).await?;
                     Establishment::Established
@@ -69,8 +72,10 @@ impl PostgresTenantRegistry {
     /// instead, however recently it was touched.
     ///
     /// The row goes only once the database is gone, so an interrupted
-    /// retirement leaves a provisional row whose database is missing, which
-    /// reads as empty and is retired again.
+    /// retirement leaves a provisional row whose database is missing or, when
+    /// the drop itself was cut short, invalid. Either reads as empty without a
+    /// connection to it, and the tenant is retired again: PostgreSQL drops an
+    /// invalid database as it drops any other.
     pub(super) async fn retire_inner(&self, name: &TenantName, idle_for: Duration) -> Result<Retirement, ContextStoreError> {
         let mut tx = self.locked(name).await?;
         let retirement = match settlement_row(&mut tx, name).await? {
@@ -82,8 +87,9 @@ impl PostgresTenantRegistry {
             Some(SettlementRow {
                 standing: StoredStanding::Provisional,
                 database,
+                presence,
                 untouched_for,
-            }) => match occupancy(&self.direct_url, &database).await? {
+            }) => match occupancy(&self.direct_url, &database, presence).await? {
                 Occupancy::HoldsInformation => {
                     establish_update(name.as_str()).to_query().execute(&mut *tx).await?;
                     Retirement::Established
@@ -119,9 +125,11 @@ async fn settlement_row(tx: &mut Transaction<'static, Postgres>, name: &TenantNa
     let database_name: String = row.try_get("database_name")?;
     let modified_at: DateTime<Utc> = row.try_get("modified_at")?;
     let observed_at: DateTime<Utc> = row.try_get(OBSERVED_AT)?;
+    let connection_limit: Option<i32> = row.try_get(DATABASE_CONNECTION_LIMIT)?;
     Ok(Some(SettlementRow {
         standing: standing_of(TenantStatusCode::try_from(status).map_err(ContextStoreError::StoredTenantStatus)?),
         database: TenantDatabaseName::from(database_name),
+        presence: DatabasePresence::of_connection_limit(connection_limit),
         untouched_for: (observed_at - modified_at).to_std().unwrap_or(Duration::ZERO),
     }))
 }

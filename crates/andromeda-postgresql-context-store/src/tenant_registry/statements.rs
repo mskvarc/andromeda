@@ -1,7 +1,8 @@
 //! The `SeaQuery` statements the tenant registry runs against the `tenants` table.
 
+use crate::tenant_database::connection_limit_query;
 use andromeda_postgresql_schema::tenancy::Tenants;
-use andromeda_postgresql_seaquery::{advisory_lock::advisory_xact_lock, aggregate::count_all, clock::now};
+use andromeda_postgresql_seaquery::{advisory_lock::advisory_xact_lock, aggregate::count_all, clock::now, scalar_subquery::scalar_subquery};
 use andromeda_postgresql_stored_values::tenant_status::TenantStatusCode;
 use andromeda_tenancy::tenant_page_start::TenantPageStart;
 use sea_query::{
@@ -64,11 +65,15 @@ pub(super) fn registered_tenant_query(name: &str) -> SelectStatement {
 
 /// The status, database and last provisioning of the named tenant called
 /// `name`, with the transaction's clock beside it as `observed_at`, so the
-/// age of a provisional tenant is measured on one clock.
+/// age of a provisional tenant is measured on one clock, and the catalogue's
+/// connection limit of its database as `database_connection_limit`, NULL when
+/// the server holds no such database.
 pub(super) fn settlement_query(name: &str) -> SelectStatement {
+    let connection_limit = connection_limit_query(Expr::col((Tenants::Table, Tenants::DatabaseName)));
     Query::select()
         .columns([Tenants::Status, Tenants::DatabaseName, Tenants::ModifiedAt])
         .expr_as(now(), Alias::new(OBSERVED_AT))
+        .expr_as(scalar_subquery(connection_limit), Alias::new(DATABASE_CONNECTION_LIMIT))
         .from(Tenants::Table)
         .and_where(Expr::col(Tenants::Name).eq(name))
         .and_where(Expr::col(Tenants::IsUnnamedDefault).eq(false))
@@ -77,6 +82,10 @@ pub(super) fn settlement_query(name: &str) -> SelectStatement {
 
 /// The alias [`settlement_query`] reads the transaction's clock under.
 pub(super) const OBSERVED_AT: &str = "observed_at";
+
+/// The alias [`settlement_query`] reads the connection limit of the tenant's
+/// database under.
+pub(super) const DATABASE_CONNECTION_LIMIT: &str = "database_connection_limit";
 
 /// The names of every provisional tenant, in name order.
 pub(super) fn provisional_tenants_query() -> SelectStatement {
@@ -267,6 +276,7 @@ mod tests {
         tenant_records_page_query,
     };
     use andromeda_ngsi_ld_lexicon::tenant::TenantName;
+    use andromeda_postgresql_seaquery::assert_statement_snapshot;
     use andromeda_postgresql_stored_values::tenant_status::TenantStatusCode;
     use andromeda_tenancy::tenant_page_start::TenantPageStart;
     use pretty_assertions::assert_eq;
@@ -327,12 +337,15 @@ mod tests {
         }
     }
 
+    /// The catalogue row is read with the registry row, so a database an
+    /// unfinished `DROP DATABASE` left invalid is known before any connection
+    /// to it is tried.
     #[test]
-    fn the_settlement_read_carries_the_transaction_clock_beside_the_last_provisioning() {
-        let sql = select_sql(&settlement_query("acme"));
-        assert!(sql.contains("\"status\", \"database_name\", \"modified_at\""), "{sql}");
-        assert!(sql.contains("NOW() AS \"observed_at\""), "{sql}");
-        assert!(sql.contains("\"is_unnamed_default\" = FALSE"), "{sql}");
+    fn the_settlement_read_carries_the_clock_and_the_database_connection_limit_beside_the_last_provisioning() {
+        assert_statement_snapshot!(
+            "settlement-the-registry-row-the-transaction-clock-and-the-connection-limit-of-the-tenant-database",
+            settlement_query("acme")
+        );
     }
 
     #[test]

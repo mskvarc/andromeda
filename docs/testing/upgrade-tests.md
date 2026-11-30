@@ -59,8 +59,12 @@ The crate's one test target, `upgrade`, has ten groups of tests.
 - A template whose stamp is ahead of this build, or names another migration set at this build's version, is dropped and built again.
 - Two tenants provisioned one after the other are both copies, sharing the template's ledger instants, and each carries a schema stamp instant of its own. Four tenants provisioned side by side are all copies of the one template.
 - A provisional tenant whose database an earlier provisioning left at the v1.0.0 schema is migrated in that database, which keeps its identity and its v1.0.0 ledger rows.
+- A provisional tenant whose database an unfinished `DROP DATABASE` left invalid, as a server restart during its retirement leaves it, reads as empty. A retirement within the tenant's time to live keeps it, and one past it drops the database and removes the row, after which the tenant is provisioned into a valid database at the current schema.
+- A provisional tenant whose database is invalid is provisioned into a database created afresh under the same name.
+- An established tenant whose database is invalid is kept by a retirement, its database and its row left in place.
 - A copy whose provisioning stopped before its stamp was renewed is given a stamp instant of its own when the tenant is provisioned again.
 - A copy records a history row, so its hypertable takes a chunk of its own.
+- A template an unfinished `DROP DATABASE` left invalid, unlocked as a drop leaves it, is built again when the registry starts, and locked.
 - A template dropped behind the registry's back leaves the next tenant created empty and migrated to the current schema.
 - A template a session holds leaves the next tenant created empty and migrated to the current schema, and a template a session holds when this build must build it again is left in place while the registry serves and creates new tenants empty.
 
