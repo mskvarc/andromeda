@@ -51,18 +51,21 @@
 //! hold pays their postings before the walk.
 //!
 //! A geo-query beside the keyed terms is read the way the geo page reads it:
-//! its matches first, at most 10 001 of them, and the walks probe it on each
-//! Entity they yield. Each keyed read's branch tests it
-//! on each candidate by its key. Tested as the set of every match, it is
-//! hashed whole for the walks and read whole by an index branch however few
-//! its candidates, and the short walk visits every Entity before it fills its
-//! page when the matches are few: among 500 000 Entities `status=="fail"` (100 000 holders) beside a
-//! geo-query 111 meet takes 1 050 ms that way and 3.3 ms read this way, and
-//! `temperature>39.99` (47) beside one all of them meet 974 ms against
-//! 5.8 ms. The geo read comes first because it costs the least when it
-//! passes its bound, 4.5 to 20 ms, where a keyed read costs 6 to 28 ms and a
-//! broad pattern 70 to 150 ms: the slowest of these pages takes 40 ms read
-//! that way and 54 ms read the other way.
+//! its box hits of the selection's types first, at most 10 001 of them, and
+//! the walks probe it on each Entity they yield. The box hits hold every
+//! match, so an uncounted page walks the selection narrowed to them, each
+//! probed for the whole `q` and the geo-query, and a counted one cuts the
+//! page from them, each probed for the geo-query and filtered by `q`. Each
+//! keyed read's branch tests the geo-query on each candidate by its key.
+//! Tested as the set of every match, it is hashed whole for the walks and
+//! read whole by an index branch however few its candidates, and the short
+//! walk visits every Entity before it fills its page when the matches are
+//! few: among 500 000 Entities `status=="fail"` (100 000 holders) beside a
+//! geo-query 111 meet takes 1 050 ms that way, and `temperature>39.99` (47)
+//! beside one all of them meet 974 ms. The geo read comes first because its
+//! box hits cost little to read past its bound, 9.4 ms for the 9 980 box hits
+//! of a dense viewport, where a keyed read costs 6 to 28 ms and a broad
+//! pattern 70 to 150 ms.
 //!
 //! The filters the walks test on each Entity they yield are read next, before
 //! the keyed terms ([`filter_reads`](crate::filter_reads)): the carriers of an
@@ -108,8 +111,8 @@ use crate::{
     entity_page::ProjectedPage,
     filter_reads::filter_read_before,
     gated_page::{GatedColumns, PageSource, gated_page},
-    gated_reads::{GatedRead, GatedReads, IndexRead},
-    geo_page::{GeoMatches, GeoWalk, geo_probe, geo_read},
+    gated_reads::{CountedRead, GatedRead, GatedReads, IndexCut, IndexRead, LeadingRead},
+    geo_page::{GeoCandidates, GeoWalk, geo_probe, geo_read},
     page_walk::{PageWalk, walked_rows},
     value_order::ValueOrder,
     walk_selection::WalkOrder,
@@ -194,7 +197,7 @@ pub(crate) const fn page_bound(read: CandidateRead) -> CandidateBound {
     }
 }
 
-/// What a keyed page reads: its `q`, the terms an index answers, the matches
+/// What a keyed page reads: its `q`, the terms an index answers, the box hits
 /// of a geo-query beside them, and the order its bounded walks visit the
 /// selection in.
 pub(crate) struct KeyedReads<'q> {
@@ -202,9 +205,9 @@ pub(crate) struct KeyedReads<'q> {
     pub(crate) q: &'q CompiledFilter,
     /// The terms of `q` an index answers, in the order the page reads them.
     pub(crate) terms: Vec<KeyedCandidates<'q>>,
-    /// The matches of the query's geo-query, read before the terms; `None`
-    /// when the query has no geo-query with matches to read.
-    pub(crate) geo: Option<GeoMatches<'q>>,
+    /// The box hits of the query's geo-query, read before the terms; `None`
+    /// when the query has no geo-query with instances to read.
+    pub(crate) geo: Option<GeoCandidates<'q>>,
     /// The value order the short and the continued walk visit the selection
     /// in, `None` for page order.
     pub(crate) order: Option<ValueOrder>,
@@ -257,8 +260,8 @@ impl KeyedReads<'_> {
 }
 
 /// The projected page of `source` for a `q` with keyed terms, read in the
-/// order `reads` lists them after the geo matches it names, and the order its
-/// rows come back in, its rows carrying what `columns` asks for.
+/// order `reads` lists them after the geo-query's box hits it names, and the
+/// order its rows come back in, its rows carrying what `columns` asks for.
 ///
 /// # Errors
 ///
@@ -281,24 +284,24 @@ pub(crate) fn keyed_page(source: &PageSource<'_>, reads: KeyedReads<'_>, columns
             };
             let reads = term_reads(source, terms, GeoFilter::Matched)?;
             let reads = GatedReads(filter_read_before(source, GeoFilter::Matched, reads, census)?);
-            gated_page(source, walk, reads, columns)
+            gated_page(source, &walk, reads, columns)
         }
-        Some(matches) => {
+        Some(candidates) => {
             let geo_walk = GeoWalk::of(source);
             let walked_source = geo_walk.source(source);
             let walk = PageWalk {
                 source: walked_source,
                 walked: walked_source.conditions(QFilter::Omitted, GeoFilter::Omitted)?,
-                probe: geo_probe(source, matches.geo, Some(probe))?,
+                probe: geo_probe(source, candidates.geo, Some(probe))?,
                 short: SHORT_WALK,
                 continued: walk_on(columns),
                 order,
             };
             let reads = term_reads(source, terms, GeoFilter::Probed)?;
-            let reads = once(GatedRead::after_walks(geo_read(source, matches)?))
+            let reads = once(GatedRead::AfterWalks(geo_read(source, candidates, columns.total)?))
                 .chain(filter_read_before(source, GeoFilter::Probed, reads, census)?)
                 .collect();
-            gated_page(source, walk, GatedReads(reads), columns)
+            gated_page(source, &walk, GatedReads(reads), columns)
         }
     }
 }
@@ -346,19 +349,30 @@ fn walk_probe(source: &PageSource<'_>, q: &CompiledFilter, terms: &[KeyedCandida
 
 /// The reads of `terms`, each tried after the walks and, for a term whose
 /// index entries a B-tree counts, before them as well, so a count bounded by
-/// the short walk's length stops after as many entries. Each read is filtered
-/// by every filter but its term, the geo-query as `geo` says, compiled once
-/// for both reads of a term.
+/// the short walk's length stops after as many entries. Each read sorts its
+/// term's matches under every filter but its term, the geo-query as `geo`
+/// says, compiled once for both reads of a term.
 fn term_reads(source: &PageSource<'_>, terms: Vec<KeyedCandidates<'_>>, geo: GeoFilter) -> Result<Vec<GatedRead>, RenderError> {
     terms
         .into_iter()
         .map(|keyed| {
-            let read = IndexRead {
-                candidates: keyed.select,
-                bound: page_bound(keyed.read),
-                narrowed: source.condition(QFilter::Except(keyed.term), geo)?,
-            };
-            Ok(GatedRead::AfterWalks { read, entries: keyed.entries })
+            let narrowed = source.condition(QFilter::Except(keyed.term), geo)?;
+            let bound = page_bound(keyed.read);
+            Ok(match keyed.entries {
+                Some(entries) => GatedRead::Counted(CountedRead {
+                    leading: LeadingRead {
+                        entries,
+                        candidates: keyed.select,
+                        narrowed,
+                    },
+                    bound,
+                }),
+                None => GatedRead::AfterWalks(IndexRead {
+                    candidates: keyed.select,
+                    bound,
+                    cut: IndexCut::Sorted(narrowed),
+                }),
+            })
         })
         .collect()
 }
@@ -967,33 +981,32 @@ mod tests {
 
     /// Every walk tests `attrs` on each Entity it visits behind a fence of its
     /// own, which the planner cannot turn into a semi-join over every `attrs`
-    /// row; a walk with nothing beside its selectors has no fence, and a walk
-    /// beside a geo-query probes it instead.
+    /// row: the short, continued and full walks of `status=="fail"` among the
+    /// Sensors beside `attrs`. Without `attrs` the walks have no such fence.
+    /// Beside a geo-query the walks probe it, and beside `attrs` as well the
+    /// walk of the geo-query's box hits tests `attrs` on each of them too.
     #[test]
     fn a_walk_tests_its_filters_on_each_entity_it_visits() {
-        let fences = |query: &CompiledEntityQuery| {
+        let page = |query: &CompiledEntityQuery| {
             build_query(&ContextTarget::Live, query, &PageWindow::offset(100, 0), CountPolicy::Omit, &names())
                 .expect("valid entity query")
                 .select
-                .to_string(PostgresQueryBuilder)
-                .matches(r#"AS "filtered" ON TRUE"#)
-                .count()
         };
-        assert_eq!(fences(&failing_beside_attrs(&["Sensor"])), 3);
         let mut typed = failing_beside_attrs(&["Sensor"]);
         typed.selection.attrs = Vec::new();
-        assert_eq!(fences(&typed), 0);
-        let geo_fences = |query: &CompiledEntityQuery| {
-            built(query, &first_page(), CountPolicy::Omit)
-                .select
-                .to_string(PostgresQueryBuilder)
-                .matches(r#"AS "filtered" ON TRUE"#)
-                .count()
-        };
-        assert_eq!(geo_fences(&failing_within_square()), 0);
-        let mut beside_attrs = failing_within_square();
-        beside_attrs.selection.attrs = vec![iri("temperature")];
-        assert_eq!(geo_fences(&beside_attrs), 3);
+        let mut geo_beside_attrs = failing_within_square();
+        geo_beside_attrs.selection.attrs = vec![iri("temperature")];
+        for (index, select) in [
+            page(&failing_beside_attrs(&["Sensor"])),
+            page(&typed),
+            built(&failing_within_square(), &first_page(), CountPolicy::Omit).select,
+            built(&geo_beside_attrs, &first_page(), CountPolicy::Omit).select,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            assert_statement_snapshot!(format!("keyed-page-a-walk-tests-its-filters-on-each-entity-it-visits-{}", index + 1), select);
+        }
     }
 
     /// The walks test their filters on each Entity they yield, through its
@@ -1032,15 +1045,17 @@ mod tests {
         filtered(sensors_within_square(), "\"https://example.com/status\"==\"fail\"")
     }
 
-    /// The walks probe the geo-query on each Member they visit, the geo
-    /// matches are read first and their branch filtered by `q`, and the keyed
-    /// branch tests the geo-query on each candidate, so no branch reads the
-    /// set of every match.
+    /// The walks probe the geo-query on each Member they visit. The box hits
+    /// of the Sensors are read first, and the page walks the Sensors narrowed
+    /// to them, each probed for `q` and the geo-query as the walks probe. The
+    /// keyed branch tests the geo-query on each candidate, so no branch reads
+    /// the set of every match.
     #[test]
-    fn a_keyed_page_beside_a_geo_query_reads_the_geo_matches_first() {
-        let select = built(&failing_within_square(), &first_page(), CountPolicy::Omit).select;
-        assert!(!select.to_string(PostgresQueryBuilder).contains("SELECT DISTINCT"));
-        assert_statement_snapshot!("keyed-page-a-keyed-page-beside-a-geo-query-reads-the-geo-matches-first", select);
+    fn an_uncounted_keyed_page_beside_a_geo_query_walks_the_box_hits() {
+        assert_statement_snapshot!(
+            "keyed-page-an-uncounted-keyed-page-beside-a-geo-query-walks-the-box-hits",
+            built(&failing_within_square(), &first_page(), CountPolicy::Omit).select
+        );
     }
 
     #[test]
@@ -1063,29 +1078,29 @@ mod tests {
         );
     }
 
-    /// A hop's candidates are read whole, so the geo matches are read before
-    /// it and the page has no full walk.
+    /// A hop's candidates are read whole, so the geo-query's box hits are
+    /// read before it and the page has no full walk.
     #[test]
-    fn a_hop_beside_a_geo_query_reads_the_geo_matches_before_the_hop() {
+    fn a_hop_beside_a_geo_query_reads_the_geo_box_hits_before_the_hop() {
         let query = filtered(
             sensors_within_square(),
             "\"https://example.com/hasTrip\"{\"https://example.com/temperature\"}==\"x\"",
         );
         assert_statement_snapshot!(
-            "keyed-page-a-hop-beside-a-geo-query-reads-the-geo-matches-before-the-hop",
+            "keyed-page-a-hop-beside-a-geo-query-reads-the-geo-box-hits-before-the-hop",
             built(&query, &first_page(), CountPolicy::Omit).select
         );
     }
 
-    /// Clause 6.3.13: the geo branch reads every match within its bound before
-    /// it cuts the window, as the keyed branches read their candidates, so
-    /// the leading keyed read, the geo read and the trailing keyed read each
-    /// carry the total.
+    /// Clause 6.3.13: the total needs every match, so the geo branch sorts
+    /// every box hit within its bound, probes the geo-query on each and
+    /// filters it by `q` before it cuts the window, as the keyed branches read
+    /// their candidates. The leading keyed read, the geo read and the
+    /// trailing keyed read each carry the total.
     #[test]
     fn a_counted_keyed_page_beside_a_geo_query_carries_its_total_on_every_index_branch() {
         let page = built(&failing_within_square(), &first_page(), CountPolicy::Emit);
         assert!(matches!(page.total, EntityTotal::OnPageRows { .. }), "a first page carries the total it can");
-        assert_eq!(page.select.to_string(PostgresQueryBuilder).matches("COUNT(*) OVER ()").count(), 3);
         assert_statement_snapshot!(
             "keyed-page-a-counted-keyed-page-beside-a-geo-query-carries-its-total-on-every-index-branch",
             page.select
@@ -1224,7 +1239,7 @@ mod tests {
     }
 
     /// The walks read the membership of the Sensors and probe each carrier
-    /// for `q` and the geo-query, whose matches are read first after the
+    /// for `q` and the geo-query, whose box hits are read first after the
     /// walks.
     #[test]
     fn an_ordered_keyed_page_beside_a_geo_query_walks_its_members_in_value_order() {

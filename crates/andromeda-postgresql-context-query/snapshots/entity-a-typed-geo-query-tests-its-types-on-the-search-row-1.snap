@@ -42,17 +42,34 @@ FROM
             SELECT
               "geo_default"."entity_key"
             FROM
-              "entity_search" AS "geo_default"
+              (
+                SELECT
+                  "geo_default"."entity_key",
+                  "geo_default"."entity_type_name_keys",
+                  "geo_default"."location"
+                FROM
+                  "entity_search" AS "geo_default"
+                WHERE
+                  (
+                    "geo_default"."location_expires_at" IS NULL
+                    OR "geo_default"."location_expires_at" > NOW()
+                  )
+                  AND "geo_default"."location" IS NOT NULL
+                  AND (
+                    COALESCE(
+                      "geo_default"."location_reach",
+                      "geo_default"."location"
+                    ) && ST_MakeEnvelope($1, $2, $3, $4, $5)
+                  ) OFFSET 0
+              ) AS "geo_default"
             WHERE
               (
-                "geo_default"."location_expires_at" IS NULL
-                OR "geo_default"."location_expires_at" > NOW()
-              )
-              AND (
-                COALESCE(
-                  "geo_default"."location_reach",
-                  "geo_default"."location"
-                ) && ST_MakeEnvelope($1, $2, $3, $4, $5)
+                (
+                  "geo_default"."entity_type_name_keys" @> (ARRAY[1])
+                )
+                OR (
+                  "geo_default"."entity_type_name_keys" @> (ARRAY[2])
+                )
               )
               AND _ST_DWithin(
                 "geo_default"."location"::geography,

@@ -1,0 +1,31 @@
+---
+source: crates/andromeda-postgresql-query/src/geo_predicate.rs
+---
+SELECT
+  "geo_instance"."entity_key"
+FROM
+  (
+    SELECT
+      "geo_instance"."entity_key"
+    FROM
+      "current_attributes" AS "geo_instance"
+    WHERE
+      "geo_instance"."attribute_name_key" = $1
+      AND "geo_instance"."value_geometry" IS NOT NULL
+      AND (
+        "geo_instance"."expires_at" IS NULL
+        OR "geo_instance"."expires_at" > NOW()
+      )
+      AND (
+        COALESCE(
+          "geo_instance"."value_geometry_reach",
+          "geo_instance"."value_geometry_valid",
+          "geo_instance"."value_geometry"
+        ) && ST_MakeValid(ST_GeomFromEWKB($2))
+      ) OFFSET 0
+  ) AS "geo_instance"
+  JOIN "entity_search" AS "geo_entity_search" ON "geo_entity_search"."entity_key" = "geo_instance"."entity_key"
+WHERE
+  "geo_entity_search"."entity_type_name_keys" @> (ARRAY[5])
+1: Int 42
+2: Bytes '\x0101000020E6100000000000000000F03F0000000000000040'

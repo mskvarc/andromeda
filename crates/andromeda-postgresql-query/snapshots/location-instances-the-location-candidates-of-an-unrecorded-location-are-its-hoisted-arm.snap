@@ -10,14 +10,11 @@ WHERE
     "geo_default"."location_expires_at" IS NULL
     OR "geo_default"."location_expires_at" > NOW()
   )
+  AND "geo_default"."location" IS NOT NULL
   AND (
     COALESCE(
       "geo_default"."location_reach",
       "geo_default"."location"
     ) && ST_MakeValid(ST_GeomFromEWKB($1))
-  )
-  AND _ST_Within(
-    "geo_default"."location",
-    ST_MakeValid(ST_GeomFromEWKB($1))
   )
 1: Bytes '\x0101000020E6100000000000000000F03F0000000000000040'

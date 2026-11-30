@@ -18,42 +18,47 @@
 //!   that holds thousands of default instances reads none of them twice.
 //!
 //! Each arm tests the box its index keys, the instance's great-circle reach
-//! first, before the exact relation. The candidates' box test reads no index,
-//! so the planner never scans the spatial index beside them. An index names a
-//! few dozen candidates at most
+//! first, then the selection's types on the instances that pass it
+//! ([`GeoArm`]). The candidates' box test reads no index, so the planner never
+//! scans the spatial index beside them. An index names a few dozen candidates
+//! at most
 //! ([`LocationCandidates::MAX`](andromeda_ngsi_ld_query::geo::default_location_narrowing::LocationCandidates::MAX)),
 //! since past them the scan reads less.
 //!
-//! An entity is in the answer when either arm finds one of its instances. The
-//! outer statement reads the union once per entity and in `entity_key` order:
-//! a wide geo-query matches tens of thousands of entities, and the outer
-//! statement probes the entity tables' primary keys for each, which stay local
-//! in key order and land at random in the hash order the planner otherwise
-//! deduplicates them in. Each arm excludes an instance past its own clause 4.22
-//! `expiresAt`: the hoisted arm through `entity_search.location_expires_at`,
-//! the default instance's own expiry, and the instance arm through the row's
-//! `expires_at`.
+//! Each arm excludes an instance past its own clause 4.22 `expiresAt`: the
+//! hoisted arm through `entity_search.location_expires_at`, the default
+//! instance's own expiry, and the instance arm through the row's `expires_at`.
 //!
-//! The arms are read three ways. [`any_location_instance`] is the semi-join a
-//! statement filters by. [`location_matches`] is the union alone, for a page
-//! that reads the matching entities as candidates before it reads the entities
-//! themselves. [`location_probe`] tests one entity's instances, looked up by
-//! its key: the hoisted default instance through the search row's primary key,
-//! the `datasetId` instances through `idx_ca_entity_geometry`. An arm and its
-//! probe add one set of predicates, so the two cannot judge an instance
-//! differently. The probe tests the box without its index, since an indexable
-//! box test lets the planner AND a geometry `GiST` into each per-entity
-//! primary-key lookup. It reads no in-memory narrowing either: the narrowing
-//! only names the entities the store re-verifies, and the probe judges the
-//! entity's own instance exactly.
+//! The arms are read three ways. [`location_candidates`] is their union of
+//! box hits of the selection's types, for a page that reads them as
+//! candidates and probes each Entity it walks for the relation.
+//! [`any_location_instance`] is the semi-join a statement filters by: the same
+//! box hits, judged by the exact relation. An entity is in the answer when
+//! either arm finds one of its instances. The statement reads the union once
+//! per entity and in `entity_key` order: a wide geo-query matches tens of
+//! thousands of entities, and the statement probes the entity tables' primary
+//! keys for each, which stay local in key order and land at random in the
+//! hash order the planner otherwise deduplicates them in.
+//! [`location_probe`] tests one entity's instances, looked up by its key: the
+//! hoisted default instance through the search row's primary key, the
+//! `datasetId` instances through `idx_ca_entity_geometry`. An arm and its
+//! probe read the instances under one restriction and judge them by one box
+//! test and one relation, so the two cannot judge an instance differently.
+//! The probe tests the box without its index, since an indexable box test
+//! lets the planner AND a geometry `GiST` into each per-entity primary-key
+//! lookup. It reads no in-memory narrowing either: the narrowing only names
+//! the entities the store re-verifies, and the probe judges the entity's own
+//! instance exactly.
 
 use crate::{
     attribute_instance_correlation::{existence_marker, instance_stored_geometry},
     entity_row_refs::EntityRowRefs,
     error::RenderError,
+    geo_arm::{ArmRead, ArmRelation, GeoArm, Judgement},
     geo_predicate::restriction,
+    selected_types::SelectedTypes,
     standing_instant::instant_of,
-    stored_geometry::{BoxIndexing, StoredGeometry},
+    stored_geometry::BoxIndexing,
 };
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_query::{
@@ -79,7 +84,8 @@ const INSTANCE_ALIAS: &str = "geo_location_instance";
 /// Alias the union of the arms is read under.
 const MATCHED_ALIAS: &str = "geo_matched";
 
-/// The entities one of whose `location` instances meets `geo`.
+/// The entities one of whose `location` instances meets `geo`, each arm's
+/// box hits tested for `types` before the relation runs on them.
 ///
 /// `location_key` is the `attribute_names` key of `location`, or `None` when
 /// the dictionary has never recorded it, in which case no instance row exists
@@ -93,8 +99,14 @@ pub fn any_location_instance(
     rows: &EntityRowRefs,
     default_location: &DefaultLocationNarrowing,
     location_key: Option<AttributeNameKey>,
+    types: Option<&SelectedTypes<'_>>,
 ) -> Result<Condition, RenderError> {
-    let Some(matching) = location_matches(geo, rows, default_location, location_key)? else {
+    let read = ArmRead {
+        geo,
+        types,
+        judgement: Judgement::Relation,
+    };
+    let Some(matching) = location_arms(read, rows, default_location, location_key)? else {
         // No arm can hold a matching instance: the index found no default
         // instance and the dictionary has never recorded `location`.
         return Ok(Condition::all().add(false_literal()));
@@ -102,28 +114,47 @@ pub fn any_location_instance(
     Ok(Condition::all().add(rows.entity_key_column().in_subquery(matched_in_key_order(matching))))
 }
 
-/// The `entity_key` of every entity one of whose `location` instances meets
-/// `geo`, once per matching instance and in no order: the `UNION ALL` of the
-/// arms, or `None` when no arm can hold a match because the index found no
-/// default instance and the dictionary has never recorded `location`.
+/// The `entity_key` of every entity one of whose `location` instances has an
+/// indexed box passing `geo`'s box test and is of `types`, once per such
+/// instance and in no order: the `UNION ALL` of the arms' box hits, or `None`
+/// when no arm can hold one because the index found no default instance and
+/// the dictionary has never recorded `location`.
 ///
-/// `rows` names the branch and the instant the arms read; nothing correlates
-/// to it. `location_key` is as [`any_location_instance`] takes it.
+/// The box hits hold every instance meeting `geo`. `rows` names the branch
+/// and the instant the arms read; nothing correlates to it. `location_key`
+/// is as [`any_location_instance`] takes it.
 ///
 /// # Errors
 ///
 /// Returns [`RenderError`] exactly as [`restriction`] does.
-pub fn location_matches(
+pub fn location_candidates(
     geo: &CompiledGeoQuery,
     rows: &EntityRowRefs,
     default_location: &DefaultLocationNarrowing,
     location_key: Option<AttributeNameKey>,
+    types: Option<&SelectedTypes<'_>>,
 ) -> Result<Option<SelectStatement>, RenderError> {
-    let hoisted = default_instance_arm(geo, rows, default_location)?;
-    let named = location_key.map(|key| dataset_instance_arm(geo, rows, key)).transpose()?;
-    Ok(hoisted.into_iter().chain(named).reduce(|mut matching, arm| {
-        matching.union(UnionType::All, arm);
-        matching
+    let read = ArmRead {
+        geo,
+        types,
+        judgement: Judgement::BoxHits,
+    };
+    location_arms(read, rows, default_location, location_key)
+}
+
+/// The `UNION ALL` of the arms that can hold an instance, each read for
+/// `read`, or `None` when none can.
+fn location_arms(
+    read: ArmRead<'_>,
+    rows: &EntityRowRefs,
+    default_location: &DefaultLocationNarrowing,
+    location_key: Option<AttributeNameKey>,
+) -> Result<Option<SelectStatement>, RenderError> {
+    let hoisted = default_instance_arm(rows, default_location).map(|arm| arm.read(rows, read)).transpose()?;
+    let named = location_key.map(|key| dataset_instance_arm(rows, key).read(rows, read)).transpose()?;
+    Ok(hoisted.into_iter().chain(named).reduce(|mut arms, arm| {
+        arms.union(UnionType::All, arm);
+        arms
     }))
 }
 
@@ -151,21 +182,16 @@ fn matched_in_key_order(matching: SelectStatement) -> SelectStatement {
         .take()
 }
 
-/// The entities whose hoisted default instance meets `geo`, or `None` when an
-/// index already established that none does.
-fn default_instance_arm(
-    geo: &CompiledGeoQuery,
-    rows: &EntityRowRefs,
-    default_location: &DefaultLocationNarrowing,
-) -> Result<Option<SelectStatement>, RenderError> {
+/// The arm of the hoisted default instances, or `None` when an index already
+/// established that none meets the geo-query.
+fn default_instance_arm(rows: &EntityRowRefs, default_location: &DefaultLocationNarrowing) -> Option<GeoArm> {
     let search = Alias::new(DEFAULT_ALIAS);
-    let mut arm = Query::select();
+    let mut scan = Query::select();
     let indexing = match default_location {
-        DefaultLocationNarrowing::Candidates(candidates) if candidates.is_empty() => return Ok(None),
+        DefaultLocationNarrowing::Candidates(candidates) if candidates.is_empty() => return None,
         DefaultLocationNarrowing::Candidates(candidates) => {
             let candidate = Alias::new(CANDIDATE_ALIAS);
-            arm.column((candidate.clone(), Entities::EntityKey))
-                .from_as(rows.table(Entities::Table), candidate.clone())
+            scan.from_as(rows.table(Entities::Table), candidate.clone())
                 .join_as(
                     JoinType::Join,
                     rows.table(EntitySearch::Table),
@@ -178,13 +204,17 @@ fn default_instance_arm(
             BoxIndexing::Unindexed
         }
         DefaultLocationNarrowing::Unnarrowed => {
-            arm.column((search.clone(), EntitySearch::EntityKey))
-                .from_as(rows.table(EntitySearch::Table), search);
+            scan.from_as(rows.table(EntitySearch::Table), search);
             BoxIndexing::Indexed
         }
     };
-    restrict_to_meeting_default_instances(&mut arm, geo, rows.standing(), indexing)?;
-    Ok(Some(arm.take()))
+    restrict_to_standing_default_instances(&mut scan, rows.standing());
+    Some(GeoArm {
+        relation: ArmRelation::SearchRow,
+        alias: DEFAULT_ALIAS,
+        scan: scan.take(),
+        indexing,
+    })
 }
 
 /// `SELECT 1` when the hoisted default instance of the entity `rows` names
@@ -196,43 +226,36 @@ fn default_instance_probe(geo: &CompiledGeoQuery, rows: &EntityRowRefs) -> Resul
         .expr(existence_marker())
         .from_as(rows.table(EntitySearch::Table), search.clone()) // clone: the alias names the relation and qualifies the correlation
         .and_where(SeaExpr::col((search, EntitySearch::EntityKey)).eq(rows.entity_key_column()));
-    restrict_to_meeting_default_instances(&mut probe, geo, rows.standing(), BoxIndexing::Unindexed)?;
+    restrict_to_standing_default_instances(&mut probe, rows.standing());
+    let stored = ArmRelation::SearchRow.stored(DEFAULT_ALIAS);
+    probe.cond_where(restriction(&geo.georel, geo.geometry(), &stored, BoxIndexing::Unindexed)?);
     Ok(probe.take())
 }
 
 /// Restrict `scan`, which reads `entity_search` as the hoisted-instance arm's
-/// alias, to the hoisted default instances that stand at `standing` and meet
-/// `geo`.
-fn restrict_to_meeting_default_instances(
-    scan: &mut SelectStatement,
-    geo: &CompiledGeoQuery,
-    standing: StandingInstant,
-    indexing: BoxIndexing,
-) -> Result<(), RenderError> {
-    let search = Alias::new(DEFAULT_ALIAS);
-    // The hoisted instance is stored already repaired.
-    let stored = StoredGeometry::valid(
-        SeaExpr::col((search.clone(), EntitySearch::LocationReach)), // clone: the alias qualifies every column
-        SeaExpr::col((search.clone(), EntitySearch::Location)),
-    );
+/// alias, to the hoisted default instances that stand at `standing`.
+fn restrict_to_standing_default_instances(scan: &mut SelectStatement, standing: StandingInstant) {
     // Clause 4.22: the hoisted default instance matches only while it stands.
-    scan.and_where(unexpired(SeaExpr::col((search, EntitySearch::LocationExpiresAt)), instant_of(standing)))
-        .cond_where(restriction(&geo.georel, geo.geometry(), &stored, indexing)?);
-    Ok(())
+    scan.and_where(unexpired(
+        SeaExpr::col((Alias::new(DEFAULT_ALIAS), EntitySearch::LocationExpiresAt)),
+        instant_of(standing),
+    ));
 }
 
-/// The entities one of whose `location` instances carrying a `datasetId` meets
-/// `geo`.
+/// The arm of the `location` instances carrying a `datasetId`.
 ///
 /// The hoisted instance of an entity whose every instance carries a
 /// `datasetId` is read by both arms, and the entity is answered once.
-fn dataset_instance_arm(geo: &CompiledGeoQuery, rows: &EntityRowRefs, location_key: AttributeNameKey) -> Result<SelectStatement, RenderError> {
-    let instance = Alias::new(INSTANCE_ALIAS);
-    let mut arm = Query::select();
-    arm.column((instance.clone(), CurrentAttributes::EntityKey)) // clone: the alias qualifies the column and names the relation
-        .from_as(rows.table(CurrentAttributes::Table), instance);
-    restrict_to_meeting_dataset_instances(&mut arm, geo, location_key, rows.standing(), BoxIndexing::Indexed)?;
-    Ok(arm.take())
+fn dataset_instance_arm(rows: &EntityRowRefs, location_key: AttributeNameKey) -> GeoArm {
+    let mut scan = Query::select();
+    scan.from_as(rows.table(CurrentAttributes::Table), Alias::new(INSTANCE_ALIAS));
+    restrict_to_standing_dataset_instances(&mut scan, location_key, rows.standing());
+    GeoArm {
+        relation: ArmRelation::InstanceRows,
+        alias: INSTANCE_ALIAS,
+        scan: scan.take(),
+        indexing: BoxIndexing::Indexed,
+    }
 }
 
 /// `SELECT 1` when one of the `location` instances carrying a `datasetId` of
@@ -244,51 +267,74 @@ fn dataset_instance_probe(geo: &CompiledGeoQuery, rows: &EntityRowRefs, location
         .expr(existence_marker())
         .from_as(rows.table(CurrentAttributes::Table), instance.clone()) // clone: the alias names the relation and qualifies the correlation
         .and_where(SeaExpr::col((instance, CurrentAttributes::EntityKey)).eq(rows.entity_key_column()));
-    restrict_to_meeting_dataset_instances(&mut probe, geo, location_key, rows.standing(), BoxIndexing::Unindexed)?;
+    restrict_to_standing_dataset_instances(&mut probe, location_key, rows.standing());
+    probe.cond_where(restriction(
+        &geo.georel,
+        geo.geometry(),
+        &instance_stored_geometry(INSTANCE_ALIAS),
+        BoxIndexing::Unindexed,
+    )?);
     Ok(probe.take())
 }
 
 /// Restrict `scan`, which reads `current_attributes` as the
 /// `datasetId`-instance arm's alias, to the `location` instances carrying a
-/// `datasetId` that stand at `standing` and meet `geo`.
-fn restrict_to_meeting_dataset_instances(
-    scan: &mut SelectStatement,
-    geo: &CompiledGeoQuery,
-    location_key: AttributeNameKey,
-    standing: StandingInstant,
-    indexing: BoxIndexing,
-) -> Result<(), RenderError> {
+/// `datasetId` that hold a geometry and stand at `standing`.
+fn restrict_to_standing_dataset_instances(scan: &mut SelectStatement, location_key: AttributeNameKey, standing: StandingInstant) {
     let instance = Alias::new(INSTANCE_ALIAS);
     scan.and_where(SeaExpr::col((instance.clone(), CurrentAttributes::AttributeNameKey)).eq(location_key.get())) // clone: the alias qualifies every column
         .and_where(is_named_instance(SeaExpr::col((instance.clone(), CurrentAttributes::DatasetKey))))
         .and_where(unexpired(SeaExpr::col((instance.clone(), CurrentAttributes::ExpiresAt)), instant_of(standing)))
         // With the `datasetId` test, the predicate the partial
         // `idx_ca_dataset_value_geometry` is restricted by.
-        .and_where(SeaExpr::col((instance, CurrentAttributes::ValueGeometry)).is_not_null())
-        .cond_where(restriction(&geo.georel, geo.geometry(), &instance_stored_geometry(INSTANCE_ALIAS), indexing)?);
-    Ok(())
+        .and_where(SeaExpr::col((instance, CurrentAttributes::ValueGeometry)).is_not_null());
 }
 
 #[cfg(test)]
 mod tests {
     use crate::{
         entity_row_refs::EntityRowRefs,
-        location_instances::{any_location_instance, location_matches},
+        location_instances::{any_location_instance, location_candidates},
+        selected_types::SelectedTypes,
     };
     use andromeda_ngsi_ld_geometry::{geo_rel::GeoRel, geometry::Geometry, positive_distance::PositiveDistance};
-    use andromeda_ngsi_ld_lexicon::identifier::Identifier;
-    use andromeda_ngsi_ld_query::geo::{
-        compiled_geo_query::CompiledGeoQuery,
-        default_location_narrowing::{DefaultLocationNarrowing, LocationCandidates},
+    use andromeda_ngsi_ld_lexicon::{entity_type_name::EntityTypeName, identifier::Identifier};
+    use andromeda_ngsi_ld_query::{
+        entity_constraint::EntityConstraint,
+        entity_selection::EntitySelection,
+        geo::{
+            compiled_geo_query::CompiledGeoQuery,
+            default_location_narrowing::{DefaultLocationNarrowing, LocationCandidates},
+        },
+        type_selection::TypeSelection,
     };
     use andromeda_postgresql_schema::current::Entities;
     use andromeda_postgresql_seaquery::assert_statement_snapshot;
-    use andromeda_postgresql_stored_values::attribute_name_key::AttributeNameKey;
+    use andromeda_postgresql_stored_values::{attribute_name_key::AttributeNameKey, entity_type_name_key::EntityTypeNameKey, resolved_names::ResolvedNames};
     use pretty_assertions::assert_eq;
     use sea_query::{Alias, Condition, Query, SelectStatement};
     use std::str::FromStr;
 
     const LOCATION: &str = "https://uri.etsi.org/ngsi-ld/location";
+
+    /// The selection of the Entities of type `Vehicle`.
+    fn vehicles() -> EntitySelection {
+        EntitySelection::builder()
+            .selectors(vec![
+                EntityConstraint::builder()
+                    .type_selection(Some(TypeSelection::single("https://example.com/Vehicle".parse().expect("valid IRI"))))
+                    .build(),
+            ])
+            .build()
+    }
+
+    /// A dictionary that has recorded `Vehicle` at key 5.
+    fn vehicle_key() -> ResolvedNames<EntityTypeName> {
+        ResolvedNames::from_pairs([(
+            "https://example.com/Vehicle".parse::<EntityTypeName>().expect("valid type name"),
+            EntityTypeNameKey::from(5),
+        )])
+    }
 
     fn geo(georel: GeoRel) -> CompiledGeoQuery {
         CompiledGeoQuery::new(
@@ -331,6 +377,7 @@ mod tests {
                 &unaliased(),
                 &DefaultLocationNarrowing::Unnarrowed,
                 Some(AttributeNameKey::from(LOCATION_KEY)),
+                None,
             )
             .expect("renders"),
         );
@@ -341,7 +388,7 @@ mod tests {
     /// so only the hoisted arm is read.
     #[test]
     fn an_unrecorded_location_reads_the_hoisted_arm_alone() {
-        let statement = render(any_location_instance(&geo(GeoRel::Within), &unaliased(), &DefaultLocationNarrowing::Unnarrowed, None).expect("renders"));
+        let statement = render(any_location_instance(&geo(GeoRel::Within), &unaliased(), &DefaultLocationNarrowing::Unnarrowed, None, None).expect("renders"));
         assert_statement_snapshot!("location-instances-an-unrecorded-location-reads-the-hoisted-arm-alone", statement);
     }
 
@@ -350,8 +397,16 @@ mod tests {
     #[test]
     fn index_candidates_restrict_the_hoisted_arm_and_leave_the_dataset_instances_alone() {
         let candidates = narrowed_to(vec!["urn:ngsi-ld:V:1".parse().expect("uri"), "urn:ngsi-ld:V:2".parse().expect("uri")]);
-        let statement =
-            render(any_location_instance(&geo(GeoRel::Within), &unaliased(), &candidates, Some(AttributeNameKey::from(LOCATION_KEY))).expect("renders"));
+        let statement = render(
+            any_location_instance(
+                &geo(GeoRel::Within),
+                &unaliased(),
+                &candidates,
+                Some(AttributeNameKey::from(LOCATION_KEY)),
+                None,
+            )
+            .expect("renders"),
+        );
         assert_statement_snapshot!(
             "location-instances-index-candidates-restrict-the-hoisted-arm-and-leave-the-dataset-instances-alone",
             statement
@@ -363,7 +418,7 @@ mod tests {
     #[test]
     fn index_candidates_test_the_hoisted_box_without_the_spatial_index() {
         let candidates = narrowed_to(vec!["urn:ngsi-ld:V:1".parse().expect("uri")]);
-        let statement = render(any_location_instance(&geo(near("1000")), &unaliased(), &candidates, None).expect("renders"));
+        let statement = render(any_location_instance(&geo(near("1000")), &unaliased(), &candidates, None, None).expect("renders"));
         assert_statement_snapshot!("location-instances-index-candidates-test-the-hoisted-box-without-the-spatial-index", statement);
     }
 
@@ -378,6 +433,7 @@ mod tests {
                 &unaliased(),
                 &narrowed_to(Vec::new()),
                 Some(AttributeNameKey::from(LOCATION_KEY)),
+                None,
             )
             .expect("renders"),
         );
@@ -394,6 +450,7 @@ mod tests {
                 &unaliased(),
                 &DefaultLocationNarrowing::Unnarrowed,
                 Some(AttributeNameKey::from(LOCATION_KEY)),
+                None,
             )
             .expect("renders"),
         );
@@ -404,7 +461,7 @@ mod tests {
     /// instance row exists.
     #[test]
     fn no_arm_at_all_matches_nothing() {
-        let statement = render(any_location_instance(&geo(GeoRel::Within), &unaliased(), &narrowed_to(Vec::new()), None).expect("renders"));
+        let statement = render(any_location_instance(&geo(GeoRel::Within), &unaliased(), &narrowed_to(Vec::new()), None, None).expect("renders"));
         assert_statement_snapshot!("location-instances-no-arm-at-all-matches-nothing", statement);
     }
 
@@ -419,11 +476,34 @@ mod tests {
                 &unaliased(),
                 &DefaultLocationNarrowing::Unnarrowed,
                 Some(AttributeNameKey::from(LOCATION_KEY)),
+                None,
             )
             .expect("renders"),
         );
         assert_statement_snapshot!(
             "location-instances-near-prefilters-both-arms-by-their-reach-box-and-measures-on-the-spheroid",
+            statement
+        );
+    }
+
+    /// The relation of `near` against a Polygon is a `CASE`, from which the
+    /// planner proves no row located, so the hoisted arm of the semi-join
+    /// states `location IS NOT NULL`, the restriction of its partial spatial
+    /// index.
+    #[test]
+    fn a_near_semi_join_against_a_polygon_states_its_hoisted_instance_is_located() {
+        let geo = CompiledGeoQuery::new(
+            near("500"),
+            serde_json::from_value::<Geometry>(serde_json::json!({
+                "type": "Polygon",
+                "coordinates": [[[1.0, 2.0], [1.01, 2.0], [1.01, 2.01], [1.0, 2.01], [1.0, 2.0]]]
+            }))
+            .expect("polygon parses"),
+            LOCATION.parse().expect("valid attribute name"),
+        );
+        let statement = render(any_location_instance(&geo, &unaliased(), &DefaultLocationNarrowing::Unnarrowed, None, None).expect("renders"));
+        assert_statement_snapshot!(
+            "location-instances-a-near-semi-join-against-a-polygon-states-its-hoisted-instance-is-located",
             statement
         );
     }
@@ -443,6 +523,7 @@ mod tests {
                 &unaliased(),
                 &DefaultLocationNarrowing::Unnarrowed,
                 Some(AttributeNameKey::from(LOCATION_KEY)),
+                None,
             )
             .expect("renders"),
         );
@@ -463,37 +544,41 @@ mod tests {
                 &rows,
                 &DefaultLocationNarrowing::Unnarrowed,
                 Some(AttributeNameKey::from(LOCATION_KEY)),
+                None,
             )
             .expect("renders"),
         );
         assert_statement_snapshot!("location-instances-both-arms-read-the-statements-branch", statement);
     }
 
-    /// The matches are the arms alone, read through the spatial indexes: a
-    /// page reading them as candidates bounds them itself and needs neither
-    /// one row per entity nor an order.
+    /// The candidates are the box hits of every arm, read through the
+    /// spatial indexes: a page reading them bounds them itself, probes each
+    /// Entity it keeps for the relation, and needs neither one row per entity
+    /// nor an order. The hoisted arm states that its instance is located, the
+    /// restriction of its partial spatial index.
     #[test]
-    fn the_location_matches_are_every_arm_unioned() {
-        let statement = location_matches(
+    fn the_location_candidates_are_the_box_hits_of_every_arm() {
+        let statement = location_candidates(
             &geo(GeoRel::Within),
             &unaliased(),
             &DefaultLocationNarrowing::Unnarrowed,
             Some(AttributeNameKey::from(LOCATION_KEY)),
+            None,
         )
         .expect("renders")
-        .expect("both arms can hold a match");
-        assert_statement_snapshot!("location-instances-the-location-matches-are-every-arm-unioned", statement);
+        .expect("both arms can hold a box hit");
+        assert_statement_snapshot!("location-instances-the-location-candidates-are-the-box-hits-of-every-arm", statement);
     }
 
     /// A `location` the dictionary has never recorded has no instance rows,
-    /// so its matches are the hoisted arm's.
+    /// so its candidates are the hoisted arm's.
     #[test]
-    fn the_location_matches_of_an_unrecorded_location_are_its_hoisted_arm() {
-        let statement = location_matches(&geo(GeoRel::Within), &unaliased(), &DefaultLocationNarrowing::Unnarrowed, None)
+    fn the_location_candidates_of_an_unrecorded_location_are_its_hoisted_arm() {
+        let statement = location_candidates(&geo(GeoRel::Within), &unaliased(), &DefaultLocationNarrowing::Unnarrowed, None, None)
             .expect("renders")
-            .expect("the hoisted arm can hold a match");
+            .expect("the hoisted arm can hold a box hit");
         assert_statement_snapshot!(
-            "location-instances-the-location-matches-of-an-unrecorded-location-are-its-hoisted-arm",
+            "location-instances-the-location-candidates-of-an-unrecorded-location-are-its-hoisted-arm",
             statement
         );
     }
@@ -501,8 +586,56 @@ mod tests {
     /// An index that found no default instance, beside a `location` the
     /// dictionary has never recorded, leaves no arm to read.
     #[test]
-    fn no_arm_has_no_location_matches() {
-        let matches = location_matches(&geo(GeoRel::Within), &unaliased(), &narrowed_to(Vec::new()), None).expect("renders");
-        assert_eq!(matches, None);
+    fn no_arm_has_no_location_candidates() {
+        let candidates = location_candidates(&geo(GeoRel::Within), &unaliased(), &narrowed_to(Vec::new()), None, None).expect("renders");
+        assert_eq!(candidates, None);
+    }
+
+    /// The relation runs on the box hits of the type alone: the hoisted arm
+    /// tests the type of each box hit behind `OFFSET 0`, the `datasetId` arm
+    /// on the search row of each box hit's Entity, and then each judges what
+    /// is left.
+    #[test]
+    fn the_semi_join_of_a_typed_query_tests_the_types_on_the_box_hits_before_the_relation() {
+        let selection = vehicles();
+        let names = vehicle_key();
+        let types = SelectedTypes::of(&selection, &names).expect("a typed selection");
+        let statement = render(
+            any_location_instance(
+                &geo(near("500")),
+                &unaliased(),
+                &DefaultLocationNarrowing::Unnarrowed,
+                Some(AttributeNameKey::from(LOCATION_KEY)),
+                Some(&types),
+            )
+            .expect("renders"),
+        );
+        assert_statement_snapshot!(
+            "location-instances-the-semi-join-of-a-typed-query-tests-the-types-on-the-box-hits-before-the-relation",
+            statement
+        );
+    }
+
+    /// An index's candidates drive the hoisted arm and its box test reads no
+    /// spatial index, so the arm has no read to fence and tests the type on
+    /// the search row it joins, the candidates read and the semi-join alike.
+    #[test]
+    fn the_identifier_narrowed_hoisted_arm_tests_the_types_on_its_joined_search_row() {
+        let selection = vehicles();
+        let names = vehicle_key();
+        let types = SelectedTypes::of(&selection, &names).expect("a typed selection");
+        let candidates = narrowed_to(vec!["urn:ngsi-ld:V:1".parse().expect("uri")]);
+        let read = location_candidates(&geo(GeoRel::Within), &unaliased(), &candidates, None, Some(&types))
+            .expect("renders")
+            .expect("the hoisted arm can hold a box hit");
+        assert_statement_snapshot!(
+            "location-instances-the-identifier-narrowed-hoisted-arm-tests-the-types-on-its-joined-search-row-1",
+            read
+        );
+        let semi_join = render(any_location_instance(&geo(GeoRel::Within), &unaliased(), &candidates, None, Some(&types)).expect("renders"));
+        assert_statement_snapshot!(
+            "location-instances-the-identifier-narrowed-hoisted-arm-tests-the-types-on-its-joined-search-row-2",
+            semi_join
+        );
     }
 }

@@ -1,0 +1,15 @@
+---
+source: crates/andromeda-postgresql-query/src/selected_types.rs
+---
+SELECT
+  $1
+WHERE
+  (
+    ("entity_type_name_keys" @> (ARRAY[1]))
+    AND ("entity_type_name_keys" @> (ARRAY[2]))
+  )
+  OR (
+    ("entity_type_name_keys" @> (ARRAY[2]))
+    OR ("entity_type_name_keys" @> (ARRAY[3]))
+  )
+1: Int 1

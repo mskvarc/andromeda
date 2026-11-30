@@ -21,8 +21,10 @@
 //!    same order, when the short walk's matches project the page full within
 //!    them;
 //! 4. the trailing reads, one term after another, each reading its
-//!    candidates up to one past a bound and cutting the page from the
-//!    selection narrowed to them when they number at most the bound;
+//!    candidates up to one past a bound and, when they number at most the
+//!    bound, cutting the page from the selection narrowed to them, or
+//!    walking it in page order when the candidates hold Entities the walks'
+//!    probe rejects ([`IndexCut`](crate::gated_reads::IndexCut));
 //! 5. the full walk of the selection in page order, each Entity probed for
 //!    the filter, when every trailing read found more candidates than its
 //!    bound.
@@ -44,16 +46,19 @@
 //! ahead of every CTE, since PostgreSQL lets a CTE read only those before it.
 //! An index branch narrows the selection to its candidates as an array
 //! ([`narrowed_to`](andromeda_postgresql_query::one_time_gate::narrowed_to)),
-//! looked up one by one, and keeps the plain join of the search row and the
-//! filters, since it looks each candidate up by its key.
+//! looked up one by one. A branch that sorts them keeps the plain join of the
+//! search row and the filters, since it looks each candidate up by its key. A
+//! branch that walks them narrows the walk's selection the same way and
+//! probes and tests each Entity as the full walk does.
 //!
 //! A counted page's index branch carries the total (clause 6.3.13) as
 //! `COUNT(*) OVER ()`: it reads every candidate before it cuts the window,
-//! so the count costs no second read of them. The walks carry no total, the
-//! short and continued walks having seen part of the selection and the full
-//! walk stopping once the page is cut. Each branch can also name itself on
-//! its rows ([`GatedStep`]), so the count run when the page carries no total
-//! knows what the page found.
+//! so the count costs no second read of them, and it sorts its candidates
+//! whatever they are. The walks carry no total, the short and continued
+//! walks having seen part of the selection and the full walk stopping once
+//! the page is cut. Each branch can also name itself on its rows
+//! ([`GatedStep`]), so the count run when the page carries no total knows
+//! what the page found.
 
 use crate::{
     entity::window_and_sort_keys,
@@ -173,14 +178,14 @@ pub(crate) struct GatedColumns {
 /// spelling, or a query-language rule a renderer decides first.
 pub(crate) fn gated_page(
     source: &PageSource<'_>,
-    walk: PageWalk<'_>,
+    walk: &PageWalk<'_>,
     reads: GatedReads,
     columns: GatedColumns,
 ) -> Result<(ProjectedPage, ReadOrder), RenderError> {
     let need = source.need();
-    let (short, read_order) = short_walk(&walk, source.window, need)?;
+    let (short, read_order) = short_walk(walk, source.window, need)?;
     let ProjectedPage { select: short, order } = short;
-    let continued = continued_walk(&walk, source.window, need, &order)?;
+    let continued = continued_walk(walk, source.window, need, &order)?;
     let short_length = u64::from(walk.short);
     let PageReads { leading, trailing } = page_reads(reads, short_length);
     let taken_whole = trailing.last().is_some_and(|trailing| trailing.read.bound == CandidateBound::Whole);
@@ -219,10 +224,10 @@ pub(crate) fn gated_page(
     }
 
     for read in trailing {
-        union.union(UnionType::All, steps.indexed(read)?);
+        union.union(UnionType::All, steps.indexed(read, walk)?);
     }
     if !taken_whole {
-        let mut walk = wrapped(full_walk(walk, source.window, &steps.fell_short)?, "walk");
+        let mut walk = wrapped(full_walk(walk, source.window, None, &steps.fell_short)?, "walk");
         named(&mut walk, columns, Total::Absent, GatedStep::FullWalk);
         union.union(UnionType::All, walk);
     }

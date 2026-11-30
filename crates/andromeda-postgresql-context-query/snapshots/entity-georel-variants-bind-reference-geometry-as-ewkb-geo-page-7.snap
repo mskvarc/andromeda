@@ -79,6 +79,101 @@ FROM
       FROM
         "short_walk"
     ),
+    "continued_walk" AS MATERIALIZED (
+      SELECT
+        *
+      FROM
+        (
+          SELECT
+            *
+          FROM
+            "short_walk"
+          UNION ALL
+          (
+            SELECT
+              *
+            FROM
+              (
+                SELECT
+                  "walked".*
+                FROM
+                  (
+                    SELECT
+                      "entities"."entity_key",
+                      "entities"."id" AS "sort_0"
+                    FROM
+                      "entities"
+                    WHERE
+                      "entities"."created_at" IS NOT NULL
+                      AND (
+                        "entities"."expires_at" IS NULL
+                        OR "entities"."expires_at" > NOW()
+                      )
+                    ORDER BY
+                      "sort_0" ASC
+                    LIMIT
+                      2000 OFFSET 200
+                  ) AS "walked"
+                  INNER JOIN LATERAL (
+                    SELECT
+                      1
+                    WHERE
+                      EXISTS (
+                        SELECT
+                          1
+                        FROM
+                          "entity_search" AS "geo_default"
+                        WHERE
+                          "geo_default"."entity_key" = "walked"."entity_key"
+                          AND (
+                            "geo_default"."location_expires_at" IS NULL
+                            OR "geo_default"."location_expires_at" > NOW()
+                          )
+                          AND (
+                            COALESCE(
+                              "geo_default"."location_reach",
+                              "geo_default"."location"
+                            )::box2d && ST_MakeEnvelope($1, $2, $3, $4, $5)::box2d
+                          )
+                          AND (
+                            _ST_DWithin(
+                              "geo_default"."location"::geography,
+                              ST_MakeValid(ST_GeomFromEWKB($6))::geography,
+                              $7
+                            )
+                            AND ST_Distance(
+                              "geo_default"."location"::geography,
+                              ST_MakeValid(ST_GeomFromEWKB($6))::geography
+                            ) >= $8
+                          )
+                      ) OFFSET 0
+                  ) AS "kept" ON TRUE
+                WHERE
+                  (
+                    SELECT
+                      "counted" < $9
+                      AND "counted" >= $10
+                    FROM
+                      "short_walk_count"
+                  )
+                ORDER BY
+                  "walked"."sort_0" ASC
+                LIMIT
+                  18
+              ) AS "walked_on"
+          )
+        ) AS "walks"
+      ORDER BY
+        "sort_0" ASC
+      LIMIT
+        20
+    ),
+    "continued_walk_count" AS MATERIALIZED (
+      SELECT
+        COUNT(*) AS "counted"
+      FROM
+        "continued_walk"
+    ),
     "candidates" AS MATERIALIZED (
       SELECT
         "geo_default"."entity_key"
@@ -89,22 +184,12 @@ FROM
           "geo_default"."location_expires_at" IS NULL
           OR "geo_default"."location_expires_at" > NOW()
         )
+        AND "geo_default"."location" IS NOT NULL
         AND (
           COALESCE(
             "geo_default"."location_reach",
             "geo_default"."location"
           ) && ST_MakeEnvelope($1, $2, $3, $4, $5)
-        )
-        AND (
-          _ST_DWithin(
-            "geo_default"."location"::geography,
-            ST_MakeValid(ST_GeomFromEWKB($6))::geography,
-            $7
-          )
-          AND ST_Distance(
-            "geo_default"."location"::geography,
-            ST_MakeValid(ST_GeomFromEWKB($6))::geography
-          ) >= $8
         )
       LIMIT
         10001
@@ -142,26 +227,11 @@ FROM
       FROM
         (
           SELECT
-            "entities"."entity_key",
-            "entities"."id" AS "sort_0"
+            *
           FROM
-            "entities"
-            JOIN "entity_search" ON "entity_search"."entity_key" = "entities"."entity_key"
+            "continued_walk"
           WHERE
-            "entities"."created_at" IS NOT NULL
-            AND (
-              "entities"."expires_at" IS NULL
-              OR "entities"."expires_at" > NOW()
-            )
-            AND "entities"."entity_key" = ANY(
-              ARRAY (
-                SELECT
-                  "entity_key"
-                FROM
-                  "candidates"
-              )
-            )
-            AND (
+            (
               SELECT
                 "counted"
               FROM
@@ -171,10 +241,95 @@ FROM
               SELECT
                 "counted"
               FROM
-                "candidates_count"
-            ) <= $10
+                "continued_walk_count"
+            ) >= $9
           ORDER BY
             "sort_0" ASC
+          LIMIT
+            20 OFFSET 0
+        ) AS "continued"
+    )
+    UNION ALL
+    (
+      SELECT
+        *
+      FROM
+        (
+          SELECT
+            "walked".*
+          FROM
+            (
+              SELECT
+                "entities"."entity_key",
+                "entities"."id" AS "sort_0"
+              FROM
+                "entities"
+              WHERE
+                "entities"."created_at" IS NOT NULL
+                AND (
+                  "entities"."expires_at" IS NULL
+                  OR "entities"."expires_at" > NOW()
+                )
+                AND "entities"."entity_key" = ANY(
+                  ARRAY (
+                    SELECT
+                      "entity_key"
+                    FROM
+                      "candidates"
+                  )
+                )
+              ORDER BY
+                "sort_0" ASC OFFSET 0
+            ) AS "walked"
+            INNER JOIN LATERAL (
+              SELECT
+                1
+              WHERE
+                EXISTS (
+                  SELECT
+                    1
+                  FROM
+                    "entity_search" AS "geo_default"
+                  WHERE
+                    "geo_default"."entity_key" = "walked"."entity_key"
+                    AND (
+                      "geo_default"."location_expires_at" IS NULL
+                      OR "geo_default"."location_expires_at" > NOW()
+                    )
+                    AND (
+                      COALESCE(
+                        "geo_default"."location_reach",
+                        "geo_default"."location"
+                      )::box2d && ST_MakeEnvelope($1, $2, $3, $4, $5)::box2d
+                    )
+                    AND (
+                      _ST_DWithin(
+                        "geo_default"."location"::geography,
+                        ST_MakeValid(ST_GeomFromEWKB($6))::geography,
+                        $7
+                      )
+                      AND ST_Distance(
+                        "geo_default"."location"::geography,
+                        ST_MakeValid(ST_GeomFromEWKB($6))::geography
+                      ) >= $8
+                    )
+                ) OFFSET 0
+            ) AS "kept" ON TRUE
+          WHERE
+            (
+              SELECT
+                "counted"
+              FROM
+                "continued_walk_count"
+            ) < $9
+            AND (
+              SELECT
+                "counted"
+              FROM
+                "candidates_count"
+            ) <= $11
+          ORDER BY
+            "walked"."sort_0" ASC
           LIMIT
             20 OFFSET 0
         ) AS "indexed"
@@ -242,14 +397,14 @@ FROM
               SELECT
                 "counted"
               FROM
-                "short_walk_count"
+                "continued_walk_count"
             ) < $9
             AND (
               SELECT
                 "counted"
               FROM
                 "candidates_count"
-            ) > $10
+            ) > $11
           ORDER BY
             "walked"."sort_0" ASC
           LIMIT
@@ -286,4 +441,5 @@ ORDER BY
 7: Double 1000
 8: Double 10
 9: BigUnsigned 20
-10: BigUnsigned 10000
+10: BigUnsigned 2
+11: BigUnsigned 10000

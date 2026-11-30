@@ -21,7 +21,7 @@ use crate::{
     entity_page::{ProjectedPage, sort_column},
     entity_relations::{EntityRelations, RowSource},
     gated_page::{GatedColumns, PageSource, gated_page},
-    gated_reads::{GatedReads, IndexRead},
+    gated_reads::{GatedReads, IndexCut, IndexRead},
     page_walk::{PageWalk, Walked},
     walk_selection::WalkOrder,
 };
@@ -117,9 +117,9 @@ pub(crate) fn id_pattern_page(source: &PageSource<'_>, matches: PatternMatches<'
         bound: CandidateBound::AtMost(ID_PATTERN_CANDIDATE_BOUND),
         // The pattern is the one filter, and every match the index yields is
         // rechecked against it.
-        narrowed: Condition::all(),
+        cut: IndexCut::Sorted(Condition::all()),
     };
-    gated_page(source, walk, GatedReads::after_walks(vec![read]), columns)
+    gated_page(source, &walk, GatedReads::after_walks(vec![read]), columns)
 }
 
 #[cfg(test)]

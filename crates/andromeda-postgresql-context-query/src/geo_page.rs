@@ -11,18 +11,28 @@
 //! 1. the short walk probes the first [`GEO_SHORT_WALK`] Entities of the
 //!    selection in identifier order for the geo-query, and for `q` when the
 //!    query has one;
-//! 2. the index reads at most [`GEO_CANDIDATE_BOUND`] + 1 matches through the
-//!    spatial indexes, and the page is cut from the selection narrowed to
-//!    them, under every other filter;
-//! 3. the full walk probes every Entity of the selection in identifier order,
-//!    when the matches pass the bound.
+//! 2. the continued walk probes the next [`GEO_CONTINUED_WALK`] the same way,
+//!    when the short walk's matches project the page full within them;
+//! 3. the index reads at most [`GEO_CANDIDATE_BOUND`] + 1 box hits of the
+//!    selection's types through the spatial indexes: the instances of
+//!    Entities of those types whose indexed box meets the reference's, read
+//!    without the relation. The box hits hold every match, so the page walks
+//!    the selection narrowed to them in identifier order, each probed as the
+//!    walks probe, and stops once the page is full;
+//! 4. the full walk probes every Entity of the selection in identifier order,
+//!    when the box hits pass the bound.
 //!
-//! A broad geo-query fills its page within the short walk, in 0.4 ms. One a
-//! tenth of the Entities meet reads the bound's matches and walks, in 8.3 ms.
-//! A rare geo-query pays the short walk and a costlier plan before its
-//! matches answer, 0.8 ms for 111 matches where the plain page takes 0.5 ms,
-//! and one a hundredth of the Entities meet costs what the plain page costs,
-//! within its spread from run to run.
+//! A broad geo-query fills its page within the short walk, in 0.4 ms. Among
+//! 200 000 located Entities of three types (80 000 stations and 80 000
+//! vehicles at points, 40 000 buildings as polygons), stations within 500 m of
+//! a point have 471 box hits of their type among 1 212 of every type, read in
+//! 0.92 ms, and the index branch walks them into a page of 100 in 1.85 ms,
+//! where judging and looking up every box hit of every type takes 5.35 ms.
+//! Buildings in a block of 0.01° are paged in 1.20 ms the same way. A dense
+//! box is left to the continued walk: a page of vehicles in a viewport of
+//! 0.05°, one vehicle in eight inside, fills after about 880 members walked in
+//! 1.65 ms, where reading its 9 980 box hits costs 9.4 ms and walking them
+//! 15.9 ms.
 //!
 //! The walks probe each Entity they visit by its key, the hoisted default
 //! `location` through the search row's primary key and every other instance
@@ -30,8 +40,7 @@
 //! index. A probe costs about a microsecond beside the type-membership walk
 //! and 1.6 to 1.7 µs beside `entities`, so the walks take the membership walk
 //! when the selectors are types alone ([`EntityRelations::for_geo_walk`]). The
-//! index branch keeps `entities` driving, narrowed to the matches, each looked
-//! up by its key.
+//! index branch walks the same relations, narrowed to the box hits.
 //!
 //! Only a page whose rows carry no total is cut this way. Counting the whole
 //! selection costs about what the plain page costs, 0.8 to 1.0 s for a
@@ -41,9 +50,9 @@
 //! geo-query the same way ahead of its keyed terms: its walks are a
 //! [`GeoWalk`] probed by [`geo_probe`], and its first read is [`geo_read`].
 //!
-//! After the matches the page reads the filters its walks test on each Entity
-//! ([`filter_reads`](crate::filter_reads)): the carriers of an `attrs` the
-//! census bounds, else the matches of a `scopeQ`. Within all of 500 000
+//! After the box hits the page reads the filters its walks test on each
+//! Entity ([`filter_reads`](crate::filter_reads)): the carriers of an `attrs`
+//! the census bounds, else the matches of a `scopeQ`. Within all of 500 000
 //! scoped Entities beside a scope none of them holds, the page answers in
 //! 4.5 ms where the walk takes 629 ms.
 
@@ -53,7 +62,7 @@ use crate::{
     entity_relations::EntityRelations,
     filter_reads::filter_read_before,
     gated_page::{GatedColumns, PageSource, gated_page},
-    gated_reads::{GatedRead, GatedReads, IndexRead},
+    gated_reads::{GatedRead, GatedReads, IndexCut, IndexRead},
     page_shape::carried_on_rows,
     page_walk::{PageWalk, walked_rows},
     walk_selection::WalkOrder,
@@ -74,6 +83,7 @@ use andromeda_postgresql_query::{
     one_time_gate::CandidateBound,
     q_predicate::{instance_scan::InstanceScan, keyed_term::CensusCount, projection::compile},
     query_names::QueryNames,
+    selected_types::SelectedTypes,
 };
 use sea_query::{Condition, SelectStatement};
 use std::iter::once;
@@ -82,55 +92,68 @@ use std::iter::once;
 ///
 /// A geo-query half the Entities meet fills a page of a hundred within it. A
 /// probe of one Entity's instances costs about a microsecond, so a walk that
-/// falls short costs 0.2 to 0.4 ms before the matches are read, which a rare
+/// falls short costs 0.2 to 0.4 ms before the box hits are read, which a rare
 /// geo-query pays beside its read.
 pub(crate) const GEO_SHORT_WALK: u32 = 200;
 
-/// The most matches the index step reads before the selection is walked.
+/// How many Entities past the short walk the continued walk probes, when the
+/// short walk's matches project the page full within them.
 ///
-/// The spatial indexes yield 10 000 matches in about 7 ms. The bound trades
-/// two placements of the matches, which no count tells apart before the read.
-/// Matches holding the last identifiers of the selection make the walk probe
-/// every Entity, about 0.5 s among 500 000 members of a type, where the index
-/// answers the bound's matches. Matches spread through the selection fill the
-/// page soon into the walk, so a geo-query a tenth of 500 000 Entities meet
-/// reads the bound's matches and walks, in 8.3 ms against 122 ms for the
-/// plain page.
+/// A page of a hundred walks on from 10 matches in the short walk, one Entity
+/// in 20. A dense box fills its page here before its box hits are read: a
+/// page of vehicles in a viewport of 0.05°, one vehicle in eight inside, fills
+/// after about 880 members walked in 1.65 ms, where reading its 9 980 box hits
+/// costs 9.4 ms and walking them 15.9 ms. A walk on that falls short costs
+/// about 4 ms.
+pub(crate) const GEO_CONTINUED_WALK: u32 = 2_000;
+
+/// The most box hits of the selection's types the index step reads before
+/// the selection is walked in full.
+///
+/// The box hits are the instances of Entities of the types whose indexed box
+/// meets the reference's, read without the relation, so the bound counts them
+/// rather than the matches. It trades two placements of the matches, which no count
+/// tells apart before the read. Box hits holding the last identifiers of the
+/// selection make the full walk probe every Entity, about 0.5 s among 500 000
+/// members of a type, where the index branch walks the bound's box hits.
+/// Reading them costs about as much as walking a dense box: the 9 980 box
+/// hits of a viewport cost 9.4 ms to read and 15.9 ms to walk.
 pub(crate) const GEO_CANDIDATE_BOUND: u64 = 10_000;
 
-/// A geo-query and the Entities its matches name.
-pub(crate) struct GeoMatches<'q> {
+/// A geo-query and the box hits of the selection's types it is read by.
+pub(crate) struct GeoCandidates<'q> {
     /// The geo-query each walked Entity is probed for.
     pub(crate) geo: &'q CompiledGeoQuery,
     /// `SELECT "entity_key" …` of every instance of the geo-query's
-    /// `GeoProperty` that meets it, read through the spatial indexes, once per
-    /// matching instance and in no order.
+    /// `GeoProperty` whose indexed box passes the relation's box test, of an
+    /// Entity of the selection's types, read through the spatial indexes, once
+    /// per instance and in no order.
     pub(crate) candidates: SelectStatement,
 }
 
-/// The matches of the query's geo-query, read in the branch and at the
+/// The box hits of the query's geo-query, read in the branch and at the
 /// instant of `rows`, when the geo page cuts the page.
 ///
 /// That is when the selection holds a geo-query, considers some Entity and
 /// has no `orderBy`, the page's rows carry no total (`count` omitted, or a
-/// page past a cursor), and the geo-query has matches to read. A `GeoProperty`
-/// the dictionary never recorded, or a `location` with no arm that can hold a
-/// match, leaves the plain page its constant `FALSE`. A `q` with a keyed term
-/// is cut by the keyed page, which is tried first.
+/// page past a cursor), and the geo-query has instances to read. A
+/// `GeoProperty` the dictionary never recorded, or a `location` with no arm
+/// that can hold an instance, leaves the plain page its constant `FALSE`. A
+/// `q` with a keyed term is cut by the keyed page, which is tried first.
 ///
 /// # Errors
 ///
 /// Fails as rendering the geo-query fails: a reference geometry with no EWKB
 /// spelling, or `georel=near` naming no distance.
-pub(crate) fn geo_matches<'q>(
+pub(crate) fn geo_candidates<'q>(
     query: &'q CompiledEntityQuery,
     names: &QueryNames,
     window: &PageWindow,
     count: CountPolicy,
     rows: &EntityRowRefs,
-) -> Result<Option<GeoMatches<'q>>, RenderError> {
+) -> Result<Option<GeoCandidates<'q>>, RenderError> {
     match geo_page_query(query, window, count) {
-        Some(_) => matches_of(query, names, rows),
+        Some(_) => candidates_of(query, names, rows),
         None => Ok(None),
     }
 }
@@ -138,8 +161,8 @@ pub(crate) fn geo_matches<'q>(
 /// The geo-query of `query` when a page over `window` whose total `count`
 /// asks for can be a geo page: the selection holds a geo-query and considers
 /// some Entity, and the page has no `orderBy` and carries no total on its
-/// rows. Whether the geo-query has matches to read is left to
-/// [`matches_of`].
+/// rows. Whether the geo-query has instances to read is left to
+/// [`candidates_of`].
 pub(crate) fn geo_page_query<'q>(query: &'q CompiledEntityQuery, window: &PageWindow, count: CountPolicy) -> Option<&'q CompiledGeoQuery> {
     let selection = &query.selection;
     let considered = match selection.considered {
@@ -153,17 +176,17 @@ pub(crate) fn geo_page_query<'q>(query: &'q CompiledEntityQuery, window: &PageWi
     selection.geo.as_ref().filter(|_| considered && uncounted && query.ordering.terms.is_empty())
 }
 
-/// The matches of the query's geo-query, read in the branch and at the
-/// instant of `rows`, when the selection holds a geo-query, considers some
-/// Entity, and the geo-query has matches to read: a `GeoProperty` the
-/// dictionary never recorded, or a `location` with no arm that can hold a
-/// match, has none.
+/// The box hits of the query's geo-query of the selection's types
+/// ([`SelectedTypes`]), read in the branch and at the instant of `rows`, when
+/// the selection holds a geo-query, considers some Entity, and the geo-query
+/// has instances to read: a `GeoProperty` the dictionary never recorded, or a
+/// `location` with no arm that can hold an instance, has none.
 ///
 /// # Errors
 ///
 /// Fails as rendering the geo-query fails: a reference geometry with no EWKB
 /// spelling, or `georel=near` naming no distance.
-pub(crate) fn matches_of<'q>(query: &'q CompiledEntityQuery, names: &QueryNames, rows: &EntityRowRefs) -> Result<Option<GeoMatches<'q>>, RenderError> {
+pub(crate) fn candidates_of<'q>(query: &'q CompiledEntityQuery, names: &QueryNames, rows: &EntityRowRefs) -> Result<Option<GeoCandidates<'q>>, RenderError> {
     let selection = &query.selection;
     let Some(geo) = &selection.geo else {
         return Ok(None);
@@ -172,8 +195,9 @@ pub(crate) fn matches_of<'q>(query: &'q CompiledEntityQuery, names: &QueryNames,
         ConsideredEntities::Selected => {}
         ConsideredEntities::NoEntity => return Ok(None),
     }
-    let candidates = geo_sql::matches(geo, rows, &selection.default_location, &names.attributes)?;
-    Ok(candidates.map(|candidates| GeoMatches { geo, candidates }))
+    let types = SelectedTypes::of(selection, &names.types);
+    let candidates = geo_sql::candidates(geo, rows, &selection.default_location, &names.attributes, types.as_ref())?;
+    Ok(candidates.map(|candidates| GeoCandidates { geo, candidates }))
 }
 
 /// The relations a walk reads when it probes the geo-query on each Entity it
@@ -223,45 +247,53 @@ fn walked_q(source: &PageSource<'_>, q: &CompiledFilter) -> Condition {
     compile(q.reading(), &InstanceScan::Walked(&walked_rows(source.rows)), source.names)
 }
 
-/// The read of a geo-query's `matches` for a page of `source`: at most
-/// [`GEO_CANDIDATE_BOUND`] of them, the page cut from them under every filter
-/// but the geo-query they answer.
+/// The read of a geo-query's `candidates` for a page of `source` whose rows
+/// carry the total as `total` says: at most [`GEO_CANDIDATE_BOUND`] box hits,
+/// which hold every match of the walks' probe and Entities that fail it
+/// besides. A page whose rows carry no total walks the selection narrowed to
+/// them ([`IndexCut::Walked`]). One whose rows carry it needs every match, so
+/// it sorts them under every filter, the geo-query probed on each
+/// ([`IndexCut::Sorted`]).
 ///
 /// # Errors
 ///
 /// Fails as rendering the plain page's filter fails: a reference geometry
 /// with no EWKB spelling, or a query-language rule a renderer decides first.
-pub(crate) fn geo_read(source: &PageSource<'_>, matches: GeoMatches<'_>) -> Result<IndexRead, RenderError> {
+pub(crate) fn geo_read(source: &PageSource<'_>, candidates: GeoCandidates<'_>, total: CountPolicy) -> Result<IndexRead, RenderError> {
+    let cut = match total {
+        CountPolicy::Emit => IndexCut::Sorted(source.condition(QFilter::Whole, GeoFilter::Probed)?),
+        CountPolicy::Omit => IndexCut::Walked,
+    };
     Ok(IndexRead {
-        candidates: matches.candidates,
+        candidates: candidates.candidates,
         bound: CandidateBound::AtMost(GEO_CANDIDATE_BOUND),
-        narrowed: source.condition(QFilter::Whole, GeoFilter::Omitted)?,
+        cut,
     })
 }
 
-/// The projected page of `source`, filtered by a geo-query, cut from its
-/// `matches`, and the order its rows come back in, its rows carrying what
-/// `columns` asks for.
+/// The projected page of `source`, filtered by a geo-query, cut from the box
+/// hits `candidates` names, and the order its rows come back in, its rows
+/// carrying what `columns` asks for.
 ///
 /// # Errors
 ///
 /// Fails as rendering the plain page fails: a reference geometry with no EWKB
 /// spelling, or a query-language rule a renderer decides first.
-pub(crate) fn geo_page(source: &PageSource<'_>, matches: GeoMatches<'_>, columns: GatedColumns) -> Result<(ProjectedPage, ReadOrder), RenderError> {
+pub(crate) fn geo_page(source: &PageSource<'_>, candidates: GeoCandidates<'_>, columns: GatedColumns) -> Result<(ProjectedPage, ReadOrder), RenderError> {
     let geo_walk = GeoWalk::of(source);
     let walked_source = geo_walk.source(source);
     let walk = PageWalk {
         source: walked_source,
         walked: walked_source.conditions(QFilter::Omitted, GeoFilter::Omitted)?,
-        probe: geo_probe(source, matches.geo, source.query.selection.q.as_ref().map(|q| walked_q(source, q)))?,
+        probe: geo_probe(source, candidates.geo, source.query.selection.q.as_ref().map(|q| walked_q(source, q)))?,
         short: GEO_SHORT_WALK,
-        continued: None,
+        continued: Some(GEO_CONTINUED_WALK),
         order: WalkOrder::Page,
     };
-    let reads = once(GatedRead::after_walks(geo_read(source, matches)?))
+    let reads = once(GatedRead::AfterWalks(geo_read(source, candidates, columns.total)?))
         .chain(filter_read_before(source, GeoFilter::Probed, Vec::new(), CensusCount::Unbounded)?)
         .collect();
-    gated_page(source, walk, GatedReads(reads), columns)
+    gated_page(source, &walk, GatedReads(reads), columns)
 }
 
 #[cfg(test)]
@@ -274,6 +306,10 @@ mod tests {
     use andromeda_postgresql_seaquery::{assert_statement_snapshot, statement_planning::StatementPlanning};
     use pretty_assertions::assert_eq;
 
+    /// The short walk probes the first 200 Sensors, the continued walk the
+    /// next 2 000 once 10 of them match, the index reads the box hits of the
+    /// Sensors and walks the Sensors narrowed to them, each probed behind its
+    /// fence, and the full walk probes every Sensor.
     #[test]
     fn a_geo_page_walks_the_type_members_and_probes_each_for_the_relation() {
         assert_statement_snapshot!(
@@ -283,7 +319,8 @@ mod tests {
     }
 
     /// The walk reads `entities` alone, since the probe reads each Entity's
-    /// own instances and no other filter reads the search row.
+    /// own instances and no other filter reads the search row, and the index
+    /// reads every box hit, of every type, with no fence.
     #[test]
     fn a_geo_page_without_a_type_walks_every_entity_in_identifier_order() {
         let mut query = sensors_within_square();
@@ -305,7 +342,7 @@ mod tests {
     }
 
     /// No index answers `!=`, so the walks probe `q` beside the relation and
-    /// the index branch filters its matches by it.
+    /// the index branch probes it on each box hit it walks.
     #[test]
     fn an_unkeyed_q_is_probed_beside_the_relation_and_filters_the_index_branch() {
         let query = filtered(sensors_within_square(), "\"https://example.com/status\"!=\"fail\"");
@@ -315,12 +352,14 @@ mod tests {
         );
     }
 
+    /// The box hits of `observationSpace` are its instance rows, each tested
+    /// for the Sensor type on the search row of its Entity.
     #[test]
-    fn a_custom_geoproperty_page_reads_its_instance_matches() {
+    fn a_custom_geoproperty_page_reads_the_box_hits_of_its_instances() {
         let mut query = sensors_within_square();
         query.selection.geo.as_mut().expect("a geo-query").geoproperty = OBSERVATION_SPACE.parse().expect("valid attribute name");
         assert_statement_snapshot!(
-            "geo-page-a-custom-geoproperty-page-reads-its-instance-matches",
+            "geo-page-a-custom-geoproperty-page-reads-the-box-hits-of-its-instances",
             built(&query, &first_page(), CountPolicy::Omit).select
         );
     }

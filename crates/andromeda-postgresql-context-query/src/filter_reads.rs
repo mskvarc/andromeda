@@ -28,7 +28,7 @@
 //! before the keyed terms. After the geo read, a scope read costs a broad
 //! geo-query 3 to 6 ms and spares a small one its matches: beside a geo-query
 //! 111 Entities meet, a scope 5 000 Entities hold costs 0.8 ms read after the
-//! geo matches and 16.6 ms before them. Before the keyed terms, a selective
+//! geo read and 16.6 ms before it. Before the keyed terms, a selective
 //! scope answers without the bound's keyed candidates (1.4 ms beside a common
 //! term, against 13.7 ms read after them), and the slowest page takes 52 ms
 //! where reading the scope last takes 67 ms. A rare keyed term beside a scope
@@ -43,7 +43,7 @@ use crate::{
     carried_names::attrs_carriers,
     entity_conditions::{GeoFilter, QFilter, scope_paths_condition},
     gated_page::PageSource,
-    gated_reads::{GatedRead, IndexRead},
+    gated_reads::{GatedRead, IndexCut, IndexRead},
     geo_page::geo_page_query,
     keyed_page::CANDIDATE_BOUND,
 };
@@ -104,13 +104,13 @@ pub(crate) fn filter_read_before(
         let read = IndexRead {
             candidates,
             bound: CARRIERS_BOUND,
-            narrowed: source.condition(QFilter::Whole, geo)?,
+            cut: IndexCut::Sorted(source.condition(QFilter::Whole, geo)?),
         };
         let after = later.into_iter().filter_map(|later| match later.bound() {
             Some(CandidateBound::Whole) => Some(later),
             Some(CandidateBound::AtMost(_)) | None => later.left_out(),
         });
-        return Ok(once(GatedRead::after_walks(read)).chain(after).collect());
+        return Ok(once(GatedRead::AfterWalks(read)).chain(after).collect());
     }
     let scope = selection
         .scope_q
@@ -122,9 +122,9 @@ pub(crate) fn filter_read_before(
     let read = IndexRead {
         candidates,
         bound: CandidateBound::AtMost(SCOPE_BOUND),
-        narrowed: source.condition(QFilter::Whole, geo)?,
+        cut: IndexCut::Sorted(source.condition(QFilter::Whole, geo)?),
     };
-    Ok(once(GatedRead::after_walks(read)).chain(later).collect())
+    Ok(once(GatedRead::AfterWalks(read)).chain(later).collect())
 }
 
 /// The most carriers the `attrs` read hands the page, and the census count
@@ -325,30 +325,26 @@ mod tests {
         assert!(!sql.contains("\"candidates_2\""), "{sql}");
     }
 
-    /// The geo matches are read first; the scope matches after them, their
-    /// branch testing the geo-query on each candidate.
+    /// The geo-query's box hits are read first, as `candidates`, and the
+    /// scope matches after them, as `candidates_2`, their branch testing the
+    /// geo-query on each candidate.
     #[test]
-    fn a_geo_page_beside_a_scope_query_reads_the_geo_matches_then_the_scope_matches() {
+    fn a_geo_page_beside_a_scope_query_reads_the_geo_box_hits_then_the_scope_matches() {
         let query = scoped(sensors_within_square(), "/Rare/Fifty");
-        let built = page(&query, &names(), CountPolicy::Omit);
-        let sql = built.select.to_string(PostgresQueryBuilder);
-        assert!(cte(&sql, "candidates").contains("\"location\""), "{sql}");
-        assert!(cte(&sql, "candidates_2").contains("\"scope_paths\" ~"), "{sql}");
         assert_statement_snapshot!(
-            "filter-reads-a-geo-page-beside-a-scope-query-reads-the-geo-matches-then-the-scope-matches",
-            built.select
+            "filter-reads-a-geo-page-beside-a-scope-query-reads-the-geo-box-hits-then-the-scope-matches",
+            page(&query, &names(), CountPolicy::Omit).select
         );
     }
 
+    /// The geo-query's box hits are read first, as `candidates`, and the
+    /// carriers of `calibration` after them, as `candidates_2`.
     #[test]
-    fn a_geo_page_beside_attrs_the_census_bounds_reads_the_geo_matches_then_the_carriers() {
+    fn a_geo_page_beside_attrs_the_census_bounds_reads_the_geo_box_hits_then_the_carriers() {
         let query = carrying(sensors_within_square(), &["calibration"]);
-        let built = page(&query, &census(&[(16, 50)]), CountPolicy::Omit);
-        let sql = built.select.to_string(PostgresQueryBuilder);
-        assert!(cte(&sql, "candidates_2").contains("\"attribute_name_keys\" @>"), "{sql}");
         assert_statement_snapshot!(
-            "filter-reads-a-geo-page-beside-attrs-the-census-bounds-reads-the-geo-matches-then-the-carriers",
-            built.select
+            "filter-reads-a-geo-page-beside-attrs-the-census-bounds-reads-the-geo-box-hits-then-the-carriers",
+            page(&query, &census(&[(16, 50)]), CountPolicy::Omit).select
         );
     }
 

@@ -27,8 +27,8 @@
 //! the set of every match it is read whole however few the candidates: among
 //! 500 000 Entities the 47 of `temperature>39.99` beside a geo-query all of
 //! them meet count in 199.8 ms that way and in 0.2 ms probed. The count
-//! leaves the geo matches unread, since reading them first costs the rare
-//! terms more than it saves the common ones.
+//! leaves the geo-query's box hits unread, since reading them first costs the
+//! rare terms more than it saves the common ones.
 
 use crate::{entity_relations::EntityRelations, entity_total::count_over};
 use andromeda_postgresql_query::{
