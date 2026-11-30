@@ -1,5 +1,16 @@
 //! Narrowing a geo-query's default `location` instances through the in-memory
-//! spatial index.
+//! spatial index, to the candidates a page reads in identifier order.
+//!
+//! A page needs `need` matches from where it starts: its offset and its rows,
+//! one past the page included, or its rows past a cursor. The index names the
+//! first `chunk` candidates from there, `chunk` being four times the need,
+//! held to at least [`OrderedCandidates::LOOKED_UP`] and at most 2 000, and
+//! whether more follow. Four times covers a relation that keeps a quarter of
+//! its box hits, about a `near` circle in its box at 76 % or a block at 82 %.
+//! The store judges candidates at the same cost from twice to eight times the
+//! need, and binds an identifier in about 0.16 µs, 0.07 ms for the 404 of a
+//! page of 100 and 0.31 ms at 2 000. A page needing more than 1 000 matches
+//! would hold less than twice its need, so the index leaves it to the store.
 
 use crate::query::EntityQueryService;
 use andromeda_context_space::context_target::ContextTarget;
@@ -9,17 +20,30 @@ use andromeda_ngsi_ld_query::{
     entity_constraint::EntityConstraint,
     geo::{
         compiled_geo_query::CompiledGeoQuery,
-        default_location_narrowing::{DefaultLocationNarrowing, LocationCandidates},
+        default_location_narrowing::{DefaultLocationNarrowing, OrderedCandidates},
     },
     name_stage::Expanded,
+    page_window::PageWindow,
 };
 use andromeda_ngsi_ld_vocabulary::expanded::properties::LOCATION;
 use andromeda_spatial_index::{
-    entity::index::{Admitted, SpatialEntityIndex},
+    entity::{
+        index::{Admitted, SpatialEntityIndex},
+        ordered_read::{CandidateChunk, OrderedAnswer, OrderedFrom},
+    },
     key::{SpatialKey, flatten_or_type_iris},
 };
 use iri_rs::IriBuf;
 use std::{collections::HashSet, sync::Arc};
+
+/// The most matches a page may need for the index to name its candidates.
+const NEED_AT_MOST: u64 = 1_000;
+
+/// How many candidates a chunk holds for each match the page needs.
+const CANDIDATES_PER_MATCH: u64 = 4;
+
+/// The most candidates a chunk holds.
+const CHUNK_AT_MOST: u64 = 2_000;
 
 /// The part of a query the index can answer: one geo filter over an
 /// enumerable set of entity types.
@@ -49,13 +73,24 @@ fn accelerable(compiled: &CompiledEntityQuery) -> Option<Accelerable<'_>> {
     Some(Accelerable { geo, selector, type_iris })
 }
 
-/// The identifiers the index's candidates spell, or `None` when one spelling
-/// does not parse back into an identifier.
+/// How many candidates the index names for a page over `window`, `None` when
+/// the page needs more than [`NEED_AT_MOST`] matches.
+fn chunk_size(window: &PageWindow) -> Option<usize> {
+    let need = window.need();
+    if need > NEED_AT_MOST {
+        return None;
+    }
+    let floor = u64::try_from(OrderedCandidates::LOOKED_UP).ok()?;
+    usize::try_from(need.saturating_mul(CANDIDATES_PER_MATCH).clamp(floor, CHUNK_AT_MOST)).ok()
+}
+
+/// The identifiers the index's candidates spell, in their order, or `None`
+/// when one spelling does not parse back into an identifier.
 ///
 /// Every spelling the index holds was made from an identifier, so a failure
 /// breaks that invariant. The query is then left to the store in full, which
 /// can only cost time, rather than narrowed without the entity.
-fn identified(candidates: &HashSet<IdentifierSpelling>) -> Option<Vec<Identifier>> {
+fn identified(candidates: &[IdentifierSpelling]) -> Option<Vec<Identifier>> {
     candidates
         .iter()
         .map(|spelling| {
@@ -68,8 +103,8 @@ fn identified(candidates: &HashSet<IdentifierSpelling>) -> Option<Vec<Identifier
 
 impl EntityQueryService {
     /// Consult the spatial index for the entities whose default `location`
-    /// instance can satisfy the geo-query, and hand them to the store as a
-    /// [`DefaultLocationNarrowing`].
+    /// instance can satisfy the geo-query, from where `window` starts, and
+    /// hand them to the store as a [`DefaultLocationNarrowing`].
     ///
     /// Clause 5.7.2.4 lets any instance of `location` match, and the index holds
     /// one per entity: the default instance, exactly as the store hoists it. Its
@@ -84,60 +119,252 @@ impl EntityQueryService {
     ///
     /// Returns the query unchanged when it is not geo-accelerable, when no index
     /// may narrow it, when the index declines the relation, a `near` with
-    /// only a `minDistance`, which no envelope bounds, when more entities the
-    /// request can name may meet it than a narrowing names
-    /// ([`LocationCandidates::MAX`]), which the index knows at the first one
-    /// past them, or for a Snapshot branch, which the live index does not
-    /// describe; the store then evaluates every instance in full. A request
-    /// that names its entities is answered by no other, so the index names
-    /// and counts only those.
+    /// only a `minDistance`, which no envelope bounds, when the page needs more
+    /// than [`NEED_AT_MOST`] matches, or for a Snapshot branch, which the live
+    /// index does not describe; the store then evaluates every instance in
+    /// full. A request that names its entities is answered by no other, so the
+    /// index names and counts only those.
     ///
     /// [`SpatialAcceleration`]: crate::spatial_acceleration::SpatialAcceleration
-    pub(crate) async fn spatial_prefilter(&self, target: &ContextTarget, compiled: &Arc<CompiledEntityQuery>) -> Arc<CompiledEntityQuery> {
+    pub(crate) async fn spatial_prefilter(&self, target: &ContextTarget, compiled: &Arc<CompiledEntityQuery>, window: &PageWindow) -> Arc<CompiledEntityQuery> {
         if target.snapshot().is_some() {
             return Arc::clone(compiled);
         }
         let Some(accelerable) = accelerable(compiled) else {
             return Arc::clone(compiled);
         };
-        let requested: HashSet<IdentifierSpelling> = accelerable.selector.ids.iter().map(IdentifierSpelling::from).collect();
-        let admitted = if requested.is_empty() { Admitted::Every } else { Admitted::Among(&requested) };
-        let Some(Some(candidates)) = self.spatial.narrow(|index| self.candidates(index, &accelerable, admitted)).await else {
+        let Some(size) = chunk_size(window) else {
             return Arc::clone(compiled);
         };
-        let Some(candidates) = identified(&candidates).and_then(LocationCandidates::new) else {
+        let requested: HashSet<IdentifierSpelling> = accelerable.selector.ids.iter().map(IdentifierSpelling::from).collect();
+        let chunk = CandidateChunk {
+            admitted: if requested.is_empty() { Admitted::Every } else { Admitted::Among(&requested) },
+            from: OrderedFrom::of(&window.start),
+            size,
+        };
+        let Some(Some(answer)) = self.spatial.narrow(|index| self.candidates(index, &accelerable, chunk)).await else {
+            return Arc::clone(compiled);
+        };
+        let Some(ids) = identified(&answer.ids) else {
             return Arc::clone(compiled);
         };
         tracing::debug!(
-            "spatial prefilter hit: {} default-location candidate(s) for geoQ={:?}",
-            candidates.len(),
+            "spatial prefilter hit: {} default-location candidate(s), {:?}, for geoQ={:?}",
+            ids.len(),
+            answer.extent,
             accelerable.geo.georel
         );
         let mut narrowed = (**compiled).clone(); // clone: the cached query is shared and must not be mutated in place
-        narrowed.selection.default_location = DefaultLocationNarrowing::Candidates(candidates);
+        narrowed.selection.default_location = DefaultLocationNarrowing::Candidates(OrderedCandidates::new(ids, &window.start, answer.extent));
         Arc::new(narrowed)
     }
 
-    /// The union of every type partition's candidates that `admitted` admits,
-    /// at most [`LocationCandidates::MAX`] of them, or `None` when any one
-    /// partition declines to answer or finds more than the union has room
-    /// for.
-    ///
-    /// An entity of two of the types counts against each partition it is
-    /// found in, so a union near the bound can decline where its distinct
-    /// candidates would fit; the store then evaluates every instance, which
-    /// answers the same.
-    fn candidates(&self, index: &SpatialEntityIndex, accelerable: &Accelerable<'_>, admitted: Admitted<'_>) -> Option<HashSet<IdentifierSpelling>> {
-        let mut union: HashSet<IdentifierSpelling> = HashSet::new();
-        for type_iri in &accelerable.type_iris {
-            let key = SpatialKey::new(self.tenant.clone(), type_iri.clone(), AttributeName::from(accelerable.geo.geoproperty.clone()));
-            let room = LocationCandidates::MAX.saturating_sub(union.len());
-            // A partition that declines for any one type would otherwise
-            // contribute an empty candidate set, which is indistinguishable from
-            // that type having no default instance in range. The store then
-            // evaluates every instance in full.
-            union.extend(index.query(&key, &accelerable.geo.georel, accelerable.geo.geometry().form(), admitted, room)?);
+    /// The candidates `chunk` asks for among every type partition's, merged
+    /// in its order with each entity once, or `None` when any one partition
+    /// declines to answer.
+    fn candidates(&self, index: &SpatialEntityIndex, accelerable: &Accelerable<'_>, chunk: CandidateChunk<'_>) -> Option<OrderedAnswer> {
+        let answers = accelerable
+            .type_iris
+            .iter()
+            .map(|type_iri| {
+                let key = SpatialKey::new(self.tenant.clone(), type_iri.clone(), AttributeName::from(accelerable.geo.geoproperty.clone()));
+                // A partition that declines for any one type would otherwise
+                // contribute no candidate, which is indistinguishable from
+                // that type having no default instance in range. The store
+                // then evaluates every instance in full.
+                index.ordered(&key, &accelerable.geo.georel, accelerable.geo.geometry().form(), chunk)
+            })
+            .collect::<Option<Vec<OrderedAnswer>>>()?;
+        Some(OrderedAnswer::merged(answers, chunk.from.read_order(), chunk.size))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{
+        query::{service_test_double::service_narrowing_through, spatial_prefilter::chunk_size},
+        spatial_acceleration::SpatialAcceleration,
+    };
+    use andromeda_context_space::{context_target::ContextTarget, snapshot_key::SnapshotKey, snapshot_target::SnapshotTarget};
+    use andromeda_ngsi_ld_geometry::{form::GeometryForm, geo_rel::GeoRel, geometry::Geometry, position::Position, positive_distance::PositiveDistance};
+    use andromeda_ngsi_ld_lexicon::{entity_type_iri::EntityTypeIri, identifier::Identifier, identifier_spelling::IdentifierSpelling};
+    use andromeda_ngsi_ld_query::{
+        cursor::PageCursor,
+        entity::compiled::CompiledEntityQuery,
+        entity_constraint::EntityConstraint,
+        entity_selection::EntitySelection,
+        geo::{
+            compiled_geo_query::CompiledGeoQuery,
+            default_location_narrowing::{CandidateExtent, DefaultLocationNarrowing, OrderedCandidates},
+        },
+        page_window::{PageStart, PageWindow},
+        read_order::ReadOrder,
+        type_selection::TypeSelection,
+    };
+    use andromeda_ngsi_ld_vocabulary::expanded::properties::LOCATION;
+    use andromeda_spatial_index::{
+        entity::{entry::SpatialEntry, index::SpatialEntityIndex},
+        key::SpatialKey,
+    };
+    use andromeda_tenancy::tenant_ref::TenantRef;
+    use iri_rs::IriBuf;
+    use pretty_assertions::assert_eq;
+    use std::{collections::HashMap, str::FromStr, sync::Arc};
+
+    const VEHICLE: &str = "https://example.org/Vehicle";
+    const BUILDING: &str = "https://example.org/Building";
+
+    /// The types of an Entity that is a Vehicle alone.
+    const A_VEHICLE: &[&str] = &[VEHICLE];
+
+    /// The types of an Entity that is a Building alone.
+    const A_BUILDING: &[&str] = &[BUILDING];
+
+    /// The types of an Entity that is both.
+    const BOTH: &[&str] = &[VEHICLE, BUILDING];
+
+    fn uri(raw: &str) -> Identifier {
+        raw.parse().expect("a well-formed URI")
+    }
+
+    fn point(longitude: f64) -> Geometry {
+        Geometry::new(GeometryForm::Point(
+            Position::try_new(longitude, 0.0, None).expect("a test position lies on the CRS84 axes"),
+        ))
+    }
+
+    fn key(type_iri: &str) -> SpatialKey {
+        SpatialKey::new(
+            TenantRef::UnnamedDefault,
+            IriBuf::new(type_iri.to_owned()).expect("a well-formed IRI"),
+            LOCATION.as_str().parse().expect("valid attribute name"),
+        )
+    }
+
+    /// An index whose `location` scope a rebuild seeded with `placed`: each
+    /// entity at a longitude on the equator, in the partition of each of its
+    /// types.
+    fn seeded(placed: &[(&str, f64, &[&str])]) -> Arc<SpatialEntityIndex> {
+        let index = Arc::new(SpatialEntityIndex::new());
+        let mut entries: HashMap<SpatialKey, Vec<SpatialEntry>> = HashMap::new();
+        for (id, longitude, types) in placed {
+            for type_iri in *types {
+                let spelling = IdentifierSpelling::from(&uri(id));
+                entries
+                    .entry(key(type_iri))
+                    .or_default()
+                    .extend(SpatialEntry::new(spelling, point(*longitude).form()));
+            }
         }
-        Some(union)
+        index.rebuild(
+            &TenantRef::UnnamedDefault,
+            &LOCATION.as_str().parse().expect("valid attribute name"),
+            entries,
+            index.current_generation(),
+        );
+        index
+    }
+
+    /// Entities of one of `types` within 1 km of the origin.
+    fn near_origin_of(types: &[&str]) -> Arc<CompiledEntityQuery> {
+        let alternatives = types.iter().map(|raw| vec![raw.parse::<EntityTypeIri>().expect("a well-formed IRI")]).collect();
+        let selection = EntitySelection {
+            selectors: vec![EntityConstraint {
+                ids: Vec::new(),
+                id_pattern: None,
+                type_selection: TypeSelection::of_alternatives(alternatives),
+            }],
+            geo: Some(CompiledGeoQuery::new(
+                GeoRel::Near {
+                    max_distance: Some(PositiveDistance::from_str("1000").expect("a positive distance")),
+                    min_distance: None,
+                },
+                point(0.0),
+                LOCATION.as_str().parse().expect("an absolute IRI"),
+            )),
+            ..EntitySelection::default()
+        };
+        Arc::new(CompiledEntityQuery::builder().selection(selection).build())
+    }
+
+    async fn narrowing(
+        index: Arc<SpatialEntityIndex>,
+        target: &ContextTarget,
+        query: &Arc<CompiledEntityQuery>,
+        window: &PageWindow,
+    ) -> DefaultLocationNarrowing {
+        let service = service_narrowing_through(SpatialAcceleration::CommitSynchronous(index));
+        service.spatial_prefilter(target, query, window).await.selection.default_location.clone()
+    }
+
+    /// The first page of 100, read with the row past it.
+    fn first_page() -> PageWindow {
+        PageWindow::offset(101, 0)
+    }
+
+    #[tokio::test]
+    async fn a_union_of_types_merges_their_ordered_candidates_once_each() {
+        let index = seeded(&[
+            ("urn:ngsi-ld:Thing:c", 0.001, A_VEHICLE),
+            ("urn:ngsi-ld:Thing:b", 0.002, BOTH),
+            ("urn:ngsi-ld:Thing:a", 0.003, A_BUILDING),
+            ("urn:ngsi-ld:Thing:far", 50.0, A_BUILDING),
+        ]);
+        let narrowed = narrowing(index, &ContextTarget::Live, &near_origin_of(BOTH), &first_page()).await;
+        assert_eq!(
+            narrowed,
+            DefaultLocationNarrowing::Candidates(OrderedCandidates::new(
+                vec![uri("urn:ngsi-ld:Thing:a"), uri("urn:ngsi-ld:Thing:b"), uri("urn:ngsi-ld:Thing:c")],
+                &first_page().start,
+                CandidateExtent::Complete,
+            ))
+        );
+    }
+
+    #[tokio::test]
+    async fn a_backward_cursor_page_names_its_candidates_descending_before_the_cursor() {
+        let index = seeded(&[
+            ("urn:ngsi-ld:Thing:a", 0.001, A_VEHICLE),
+            ("urn:ngsi-ld:Thing:b", 0.002, A_VEHICLE),
+            ("urn:ngsi-ld:Thing:c", 0.003, A_VEHICLE),
+        ]);
+        let window = PageWindow {
+            limit: 2,
+            start: PageStart::Cursor(Some(PageCursor::Before(uri("urn:ngsi-ld:Thing:c")))),
+        };
+        let narrowed = narrowing(index, &ContextTarget::Live, &near_origin_of(A_VEHICLE), &window).await;
+        let expected = OrderedCandidates::new(
+            vec![uri("urn:ngsi-ld:Thing:b"), uri("urn:ngsi-ld:Thing:a")],
+            &window.start,
+            CandidateExtent::Complete,
+        );
+        assert_eq!(expected.order(), ReadOrder::Descending);
+        assert_eq!(expected.looked_up(), None, "candidates past a cursor narrow no reader but the page");
+        assert_eq!(narrowed, DefaultLocationNarrowing::Candidates(expected));
+    }
+
+    #[test]
+    fn a_page_of_100_reads_a_chunk_of_404_and_a_small_page_at_least_64() {
+        assert_eq!(chunk_size(&first_page()), Some(404));
+        assert_eq!(chunk_size(&PageWindow::offset(11, 0)), Some(64));
+        assert_eq!(chunk_size(&PageWindow::offset(101, 400)), Some(2_000));
+    }
+
+    #[tokio::test]
+    async fn a_page_needing_more_than_a_thousand_rows_is_left_to_the_store() {
+        assert_eq!(chunk_size(&PageWindow::offset(101, 899)), Some(2_000));
+        assert_eq!(chunk_size(&PageWindow::offset(101, 900)), None);
+        let index = seeded(&[("urn:ngsi-ld:Thing:a", 0.001, A_VEHICLE)]);
+        let narrowed = narrowing(index, &ContextTarget::Live, &near_origin_of(A_VEHICLE), &PageWindow::offset(101, 900)).await;
+        assert_eq!(narrowed, DefaultLocationNarrowing::Unnarrowed);
+    }
+
+    #[tokio::test]
+    async fn a_snapshot_branch_is_not_narrowed() {
+        let index = seeded(&[("urn:ngsi-ld:Thing:a", 0.001, A_VEHICLE)]);
+        let key = SnapshotKey::try_from(7).expect("a positive key");
+        let snapshot = ContextTarget::Snapshot(SnapshotTarget::published(key, uri("urn:ngsi-ld:Snapshot:1")));
+        let narrowed = narrowing(index, &snapshot, &near_origin_of(A_VEHICLE), &first_page()).await;
+        assert_eq!(narrowed, DefaultLocationNarrowing::Unnarrowed);
     }
 }

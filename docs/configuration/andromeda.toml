@@ -617,10 +617,10 @@ platform_max_connections = 32
 write_reserve_percent = 25
 
 # The percentage of a tenant's read connections that may be sessions the tenant
-# opens beside its pool for its keyed Entity pages and temporal candidate pages
-# that keep one generic plan per connection, with that planning in force, so
-# such a page starts without a transaction to set it. They count against the
-# reads `database.write_reserve_percent` leaves, so they add connections but no
+# opens beside its pool for its Entity pages and temporal candidate pages that
+# keep one generic plan per connection, with that planning in force, so such a
+# page starts without a transaction to set it. They count against the reads
+# `database.write_reserve_percent` leaves, so they add connections but no
 # concurrent reads, and a page that finds none of them idle runs on the pool in
 # a transaction of its own. Rounded down to whole sessions, so a small read
 # share may open none. A transaction-pooling proxy keeps no setting of a

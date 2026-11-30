@@ -3,7 +3,7 @@
 
 use crate::{
     key::SpatialKey,
-    partitioned_rtree::{Indexed, PartitionedRTree, WriteTracking, packed_rtree::PackedRTree},
+    partitioned_rtree::{Indexed, PartitionedRTree, WriteTracking, id_order::UnkeptIdOrder, packed_rtree::PackedRTree},
     subscription::entry::SubEntry,
 };
 use andromeda_ngsi_ld_geometry::{geo_rel::GeoRel, great_circle::great_circle_bounds, planar::PlanarGeometry, relation::matches};
@@ -18,11 +18,14 @@ use rstar::{AABB, Envelope};
 /// adds only the candidate evaluation, which is where the two indexes differ:
 /// each entry carries its own `georel`, so the match is applied per entry
 /// rather than against one caller-supplied relation.
+///
+/// A change is matched by place alone, so the partitions keep no identifier
+/// order.
 #[derive(Debug)]
 pub struct SpatialSubscriptionIndex {
     /// Subscription reference geometries, partitioned by
     /// `(tenant, type, geoproperty)`.
-    tree: PartitionedRTree<SubEntry>,
+    tree: PartitionedRTree<SubEntry, UnkeptIdOrder>,
 }
 
 // Manual because the partitioned tree must be told not to record live
@@ -63,7 +66,7 @@ impl SpatialSubscriptionIndex {
         let envelope = AABB::from_corners([rect.min().x, rect.min().y], [rect.max().x, rect.max().y]);
 
         self.tree
-            .read_partition(key, |tree| candidates_in(tree, entity_geometry, &envelope))
+            .read_partition(key, |tree, _| candidates_in(tree, entity_geometry, &envelope))
             .unwrap_or_default()
     }
 
@@ -119,6 +122,7 @@ fn candidates_in(tree: &PackedRTree<SubEntry>, entity_geometry: &PlanarGeometry,
 mod tests {
     use crate::{
         key::SpatialKey,
+        partitioned_rtree::{PartitionedRTree, id_order::UnkeptIdOrder},
         subscription::{entry::SubEntry, index::SpatialSubscriptionIndex},
     };
     use andromeda_ngsi_ld_geometry::{
@@ -137,6 +141,18 @@ mod tests {
 
     fn uri(id: &str) -> Identifier {
         format!("urn:ngsi-ld:Subscription:{id}").parse().expect("a valid subscription URI")
+    }
+
+    /// A change is matched by place alone, so the subscription partitions
+    /// hold no second copy of their boxes.
+    #[test]
+    fn the_subscription_index_keeps_no_order() {
+        let index = SpatialSubscriptionIndex::new();
+        let tree: &PartitionedRTree<SubEntry, UnkeptIdOrder> = &index.tree;
+        let reference = Arc::new(PlanarGeometry::project(&square(0.0, 0.0, 1.0)));
+        index.insert(key(), SubEntry::new(uri("1"), reference, GeoRel::Within).expect("a square has a box"));
+        pretty_assertions::assert_eq!(tree.read_partition(&key(), |_, order| *order), Some(UnkeptIdOrder));
+        pretty_assertions::assert_eq!(size_of::<UnkeptIdOrder>(), 0);
     }
 
     fn key() -> SpatialKey {

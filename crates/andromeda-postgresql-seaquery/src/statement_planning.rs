@@ -38,9 +38,10 @@ pub enum StatementPlanning {
     /// `UNION ALL` of branches each gated by a one-time filter.
     GatedBranches,
     /// Planned once per connection without its values, and run without
-    /// parallel workers: a `UNION ALL` of gated branches each of whose reads
-    /// takes one access path whatever values are bound, so a plan made with
-    /// them would cost its planning on every execution and buy nothing.
+    /// parallel workers: a `UNION ALL` of gated branches, or a walk of the
+    /// identifiers an in-memory index named, each of whose reads takes one
+    /// access path whatever values are bound, so a plan made with them would
+    /// cost its planning on every execution and buy nothing.
     GenericGatedBranches,
     /// Any plan the plan cache chooses serves it, run without parallel
     /// workers: a merge of streams each read in order up to a bound. The

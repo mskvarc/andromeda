@@ -52,6 +52,34 @@ pub struct EntityQuery {
     /// How PostgreSQL may plan the statement `total` runs: a keyed count with
     /// its bound values, for the same pricing.
     pub total_planning: StatementPlanning,
+    /// Whether the rows `select` reads are the page.
+    pub answer: PageAnswer,
+}
+
+/// Whether the rows a page statement reads are the page the query selects.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PageAnswer {
+    /// They are, however many there are.
+    Final,
+    /// They are when they number `rows`, the window's limit. The page was cut
+    /// from a prefix of an in-memory index's candidates, and fewer rows can
+    /// miss a match past the prefix's last candidate: the page is then the
+    /// one the query selects read without that narrowing.
+    FinalWhenFull {
+        /// The rows a full page holds.
+        rows: u32,
+    },
+}
+
+impl PageAnswer {
+    /// Whether a page statement that read `read` rows read the page.
+    #[must_use]
+    pub fn answered_by(self, read: usize) -> bool {
+        match self {
+            PageAnswer::Final => true,
+            PageAnswer::FinalWhenFull { rows } => usize::try_from(rows).is_ok_and(|rows| read >= rows),
+        }
+    }
 }
 
 /// A compiled identifier-only entity query.
@@ -119,6 +147,7 @@ pub fn build_query(
         read_order: page.read_order,
         planning: page.planning,
         total_planning: page.total_planning,
+        answer: page.answer,
     })
 }
 

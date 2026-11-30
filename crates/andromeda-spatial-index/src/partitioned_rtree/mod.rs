@@ -20,6 +20,11 @@
 //! now is, never absent in between, and a rebuild holding the lock finds every
 //! entry a live mutation placed through the back-index.
 //!
+//! A tree whose partitions are read in identifier order keeps that order
+//! beside each partition's R-tree ([`IdOrder`]), chosen by the tree's type, so
+//! a tree read by place alone pays nothing for it. The order takes and gives
+//! up every entry with the R-tree, under the same lock.
+//!
 //! Concurrency invariants:
 //!
 //! - No method ever holds a `buckets` guard and a `placements` guard at the same
@@ -33,6 +38,7 @@
 //!   other adds it to; every caller in the broker already applies one object's
 //!   changes in commit order, one at a time.
 
+pub mod id_order;
 pub mod packed_rtree;
 mod partition;
 mod placement;
@@ -41,6 +47,7 @@ mod rebuild;
 use crate::{
     key::SpatialKey,
     partitioned_rtree::{
+        id_order::IdOrder,
         packed_rtree::PackedRTree,
         partition::Partition,
         placement::{Placement, Placements},
@@ -91,11 +98,11 @@ pub enum WriteTracking {
 
 /// One partition, and the key every placement in it shares.
 #[derive(Debug)]
-struct Bucket<E: RTreeObject + Indexed> {
+struct Bucket<E: RTreeObject + Indexed, O> {
     /// The partition's key, one allocation however many placements name it.
     key: Arc<SpatialKey>,
-    /// The partition's tree and its write records.
-    partition: RwLock<Partition<E>>,
+    /// The partition's entries and its write records.
+    partition: RwLock<Partition<E, O>>,
 }
 
 /// Which of an object's entries a mutation takes out.
@@ -110,14 +117,15 @@ enum Leaving {
 }
 
 /// A thread-safe R-tree partitioned by [`SpatialKey`], with a back-index for
-/// scan-free removal and per-object generations for rebuild safety.
+/// scan-free removal and per-object generations for rebuild safety, each
+/// partition keeping its entries in the identifier order `O` as well.
 #[derive(Debug)]
-pub struct PartitionedRTree<E>
+pub struct PartitionedRTree<E, O>
 where
     E: RTreeObject + Indexed,
 {
     /// One tree per partition.
-    buckets: DashMap<SpatialKey, Arc<Bucket<E>>>,
+    buckets: DashMap<SpatialKey, Arc<Bucket<E, O>>>,
     /// Where each object's entries currently sit.
     placements: DashMap<<E as Indexed>::Id, Placements>,
     /// Monotonic clock stamping every mutation, so a rebuild can tell which
@@ -127,13 +135,14 @@ where
     tracking: WriteTracking,
 }
 
-impl<E> PartitionedRTree<E>
+impl<E, O> PartitionedRTree<E, O>
 where
     E: RTreeObject<Envelope = AABB<[f64; 2]>> + Indexed,
+    O: IdOrder<E>,
 {
     /// An empty tree.
     #[must_use]
-    pub fn new(tracking: WriteTracking) -> PartitionedRTree<E> {
+    pub fn new(tracking: WriteTracking) -> PartitionedRTree<E, O> {
         PartitionedRTree {
             buckets: DashMap::new(),
             placements: DashMap::new(),
@@ -201,11 +210,12 @@ where
         self.transition(id, Leaving::Every, Vec::new());
     }
 
-    /// Read one partition's tree under its lock, if the partition exists.
-    pub fn read_partition<R>(&self, key: &SpatialKey, read: impl FnOnce(&PackedRTree<E>) -> R) -> Option<R> {
+    /// Read one partition's tree and the identifier order kept beside it under
+    /// its lock, if the partition exists.
+    pub fn read_partition<R>(&self, key: &SpatialKey, read: impl FnOnce(&PackedRTree<E>, &O) -> R) -> Option<R> {
         let bucket = self.existing(key)?;
         let partition = bucket.partition.read();
-        Some(read(&partition.tree))
+        Some(read(&partition.entries.tree, &partition.entries.order))
     }
 
     /// Rewrite an object's back-index record, keyed from now on by `id`, and
@@ -276,7 +286,7 @@ where
             self.bucket(key)
         };
         let mut partition = bucket.partition.write();
-        let Partition { tree, written } = &mut *partition;
+        let Partition { entries, written } = &mut *partition;
         if self.tracking == WriteTracking::Recorded {
             written.insert(id.clone(), generation); // clone: the back-index record takes the identifier itself
         }
@@ -286,20 +296,20 @@ where
                 Leaving::Nothing => Placements::default(),
             };
             for placement in left {
-                tree.remove(id, placement.corner);
+                entries.remove(id, placement.corner);
             }
             for entry in arriving {
                 placements.push(Placement {
                     key: Arc::clone(&bucket.key),
                     corner: entry.envelope().lower(),
                 });
-                tree.insert(entry);
+                entries.insert(entry);
             }
         });
     }
 
     /// The partition a key names, created empty when it does not exist yet.
-    fn bucket(&self, key: &SpatialKey) -> Arc<Bucket<E>> {
+    fn bucket(&self, key: &SpatialKey) -> Arc<Bucket<E, O>> {
         self.existing(key).unwrap_or_else(|| {
             // clone: the map takes ownership of its key, so the borrowed key is copied here
             let bucket = self.buckets.entry(key.clone()).or_insert_with(|| {
@@ -313,7 +323,7 @@ where
     }
 
     /// The partition a key names, if it exists.
-    fn existing(&self, key: &SpatialKey) -> Option<Arc<Bucket<E>>> {
+    fn existing(&self, key: &SpatialKey) -> Option<Arc<Bucket<E, O>>> {
         self.buckets.get(key).map(|bucket| Arc::clone(bucket.value()))
     }
 }
@@ -327,6 +337,7 @@ mod tests {
             Indexed,
             PartitionedRTree,
             WriteTracking,
+            id_order::KeptIdOrder,
             placement::{Placement, Placements},
         },
     };
@@ -374,13 +385,13 @@ mod tests {
         )
     }
 
-    fn count(index: &PartitionedRTree<SpatialEntry>, key: &SpatialKey) -> usize {
-        index.read_partition(key, |tree| tree.iter().count()).unwrap_or(0)
+    fn count(index: &PartitionedRTree<SpatialEntry, KeptIdOrder<IdentifierSpelling>>, key: &SpatialKey) -> usize {
+        index.read_partition(key, |tree, _| tree.iter().count()).unwrap_or(0)
     }
 
-    fn located(index: &PartitionedRTree<SpatialEntry>, key: &SpatialKey) -> Vec<(String, [f64; 2])> {
+    fn located(index: &PartitionedRTree<SpatialEntry, KeptIdOrder<IdentifierSpelling>>, key: &SpatialKey) -> Vec<(String, [f64; 2])> {
         let mut located = index
-            .read_partition(key, |tree| {
+            .read_partition(key, |tree, _| {
                 tree.iter().map(|entry| (entry.id().to_string(), entry.envelope().lower())).collect::<Vec<_>>()
             })
             .unwrap_or_default();
@@ -390,7 +401,7 @@ mod tests {
 
     #[test]
     fn inserting_an_object_under_one_key_leaves_another_key_untouched() {
-        let index: PartitionedRTree<SpatialEntry> = PartitionedRTree::new(WriteTracking::Unrecorded);
+        let index: PartitionedRTree<SpatialEntry, KeptIdOrder<IdentifierSpelling>> = PartitionedRTree::new(WriteTracking::Unrecorded);
         index.insert_all(key_a(), uri("urn:ngsi-ld:X:1"), vec![entry("urn:ngsi-ld:X:1", 0.0, 0.0)]);
         index.insert_all(key_b(), uri("urn:ngsi-ld:X:1"), vec![entry("urn:ngsi-ld:X:1", 1.0, 1.0)]);
         pretty_assertions::assert_eq!(count(&index, &key_a()), 1);
@@ -399,7 +410,7 @@ mod tests {
 
     #[test]
     fn removing_one_object_from_a_partition_leaves_the_rest() {
-        let index: PartitionedRTree<SpatialEntry> = PartitionedRTree::new(WriteTracking::Unrecorded);
+        let index: PartitionedRTree<SpatialEntry, KeptIdOrder<IdentifierSpelling>> = PartitionedRTree::new(WriteTracking::Unrecorded);
         index.insert_all(key_a(), uri("urn:ngsi-ld:X:1"), vec![entry("urn:ngsi-ld:X:1", 0.0, 0.0)]);
         index.insert_all(key_a(), uri("urn:ngsi-ld:X:2"), vec![entry("urn:ngsi-ld:X:2", 5.0, 5.0)]);
         index.remove(&uri("urn:ngsi-ld:X:1"));
@@ -408,7 +419,7 @@ mod tests {
 
     #[test]
     fn replacing_an_object_moves_it_between_partitions() {
-        let index: PartitionedRTree<SpatialEntry> = PartitionedRTree::new(WriteTracking::Recorded);
+        let index: PartitionedRTree<SpatialEntry, KeptIdOrder<IdentifierSpelling>> = PartitionedRTree::new(WriteTracking::Recorded);
         let id = uri("urn:ngsi-ld:X:1");
         index.replace(id.clone(), vec![(key_a(), vec![entry("urn:ngsi-ld:X:1", 0.0, 0.0)])]);
         index.replace(id, vec![(key_b(), vec![entry("urn:ngsi-ld:X:1", 1.0, 1.0)])]);
@@ -418,7 +429,7 @@ mod tests {
 
     #[test]
     fn augmenting_keeps_the_old_entry_until_a_replacement_settles_it() {
-        let index: PartitionedRTree<SpatialEntry> = PartitionedRTree::new(WriteTracking::Recorded);
+        let index: PartitionedRTree<SpatialEntry, KeptIdOrder<IdentifierSpelling>> = PartitionedRTree::new(WriteTracking::Recorded);
         let id = uri("urn:ngsi-ld:X:1");
         index.replace(id.clone(), vec![(key_a(), vec![entry("urn:ngsi-ld:X:1", 0.0, 0.0)])]);
         index.augment(id.clone(), vec![(key_a(), vec![entry("urn:ngsi-ld:X:1", 3.0, 3.0)])]);
@@ -432,7 +443,7 @@ mod tests {
 
     #[test]
     fn a_rebuild_keeps_a_live_insert_newer_than_its_snapshot() {
-        let index: PartitionedRTree<SpatialEntry> = PartitionedRTree::new(WriteTracking::Recorded);
+        let index: PartitionedRTree<SpatialEntry, KeptIdOrder<IdentifierSpelling>> = PartitionedRTree::new(WriteTracking::Recorded);
         let snapshot_generation = index.current_generation();
         index.replace(uri("urn:ngsi-ld:X:new"), vec![(key_a(), vec![entry("urn:ngsi-ld:X:new", 0.0, 0.0)])]);
         let snapshot = HashMap::from([(key_a(), vec![entry("urn:ngsi-ld:X:old", 9.0, 9.0)])]);
@@ -445,7 +456,7 @@ mod tests {
 
     #[test]
     fn a_rebuild_keeps_a_live_move_newer_than_its_snapshot() {
-        let index: PartitionedRTree<SpatialEntry> = PartitionedRTree::new(WriteTracking::Recorded);
+        let index: PartitionedRTree<SpatialEntry, KeptIdOrder<IdentifierSpelling>> = PartitionedRTree::new(WriteTracking::Recorded);
         let id = uri("urn:ngsi-ld:X:1");
         index.replace(id.clone(), vec![(key_a(), vec![entry("urn:ngsi-ld:X:1", 0.0, 0.0)])]);
         let snapshot_generation = index.current_generation();
@@ -457,7 +468,7 @@ mod tests {
 
     #[test]
     fn a_rebuild_keeps_a_live_removal_newer_than_its_snapshot() {
-        let index: PartitionedRTree<SpatialEntry> = PartitionedRTree::new(WriteTracking::Recorded);
+        let index: PartitionedRTree<SpatialEntry, KeptIdOrder<IdentifierSpelling>> = PartitionedRTree::new(WriteTracking::Recorded);
         let id = uri("urn:ngsi-ld:X:1");
         index.replace(id.clone(), vec![(key_a(), vec![entry("urn:ngsi-ld:X:1", 0.0, 0.0)])]);
         let snapshot_generation = index.current_generation();
@@ -469,7 +480,7 @@ mod tests {
 
     #[test]
     fn a_rebuild_replaces_what_no_live_write_touched_since_its_snapshot() {
-        let index: PartitionedRTree<SpatialEntry> = PartitionedRTree::new(WriteTracking::Recorded);
+        let index: PartitionedRTree<SpatialEntry, KeptIdOrder<IdentifierSpelling>> = PartitionedRTree::new(WriteTracking::Recorded);
         index.replace(uri("urn:ngsi-ld:X:gone"), vec![(key_a(), vec![entry("urn:ngsi-ld:X:gone", 0.0, 0.0)])]);
         index.replace(uri("urn:ngsi-ld:X:moved"), vec![(key_b(), vec![entry("urn:ngsi-ld:X:moved", 0.0, 0.0)])]);
         let snapshot_generation = index.current_generation();
@@ -486,7 +497,7 @@ mod tests {
 
     #[test]
     fn a_rebuild_leaves_partitions_outside_its_scope_alone() {
-        let index: PartitionedRTree<SpatialEntry> = PartitionedRTree::new(WriteTracking::Recorded);
+        let index: PartitionedRTree<SpatialEntry, KeptIdOrder<IdentifierSpelling>> = PartitionedRTree::new(WriteTracking::Recorded);
         index.replace(uri("urn:ngsi-ld:X:1"), vec![(key_b(), vec![entry("urn:ngsi-ld:X:1", 0.0, 0.0)])]);
         let snapshot_generation = index.current_generation();
         let key = key_a();
@@ -496,7 +507,7 @@ mod tests {
 
     #[test]
     fn a_rebuild_forgets_the_back_index_record_of_an_object_it_no_longer_holds() {
-        let index: PartitionedRTree<SpatialEntry> = PartitionedRTree::new(WriteTracking::Recorded);
+        let index: PartitionedRTree<SpatialEntry, KeptIdOrder<IdentifierSpelling>> = PartitionedRTree::new(WriteTracking::Recorded);
         index.replace(uri("urn:ngsi-ld:X:gone"), vec![(key_a(), vec![entry("urn:ngsi-ld:X:gone", 0.0, 0.0)])]);
         let snapshot_generation = index.current_generation();
         index.rebuild(|_| true, HashMap::new(), snapshot_generation);
@@ -505,7 +516,7 @@ mod tests {
 
     #[test]
     fn removing_an_object_leaves_another_indexed_under_the_same_envelope() {
-        let index: PartitionedRTree<SpatialEntry> = PartitionedRTree::new(WriteTracking::Unrecorded);
+        let index: PartitionedRTree<SpatialEntry, KeptIdOrder<IdentifierSpelling>> = PartitionedRTree::new(WriteTracking::Unrecorded);
         index.insert_all(key_a(), uri("urn:ngsi-ld:X:1"), vec![entry("urn:ngsi-ld:X:1", 2.0, 2.0)]);
         index.insert_all(key_a(), uri("urn:ngsi-ld:X:2"), vec![entry("urn:ngsi-ld:X:2", 2.0, 2.0)]);
         index.remove(&uri("urn:ngsi-ld:X:1"));
@@ -514,7 +525,7 @@ mod tests {
 
     #[test]
     fn replacing_an_object_removes_every_entry_it_had_under_one_envelope() {
-        let index: PartitionedRTree<SpatialEntry> = PartitionedRTree::new(WriteTracking::Recorded);
+        let index: PartitionedRTree<SpatialEntry, KeptIdOrder<IdentifierSpelling>> = PartitionedRTree::new(WriteTracking::Recorded);
         let id = uri("urn:ngsi-ld:X:1");
         index.replace(
             id.clone(),
@@ -525,7 +536,7 @@ mod tests {
     }
 
     /// The placements the back-index holds for `id`, which must be several.
-    fn listed(index: &PartitionedRTree<SpatialEntry>, id: &str) -> Vec<(SpatialKey, [f64; 2])> {
+    fn listed(index: &PartitionedRTree<SpatialEntry, KeptIdOrder<IdentifierSpelling>>, id: &str) -> Vec<(SpatialKey, [f64; 2])> {
         let record = index.placements.get(&uri(id)).expect("the object is indexed");
         let Placements::Several(held) = record.value() else {
             panic!("{id} has several placements");
@@ -535,7 +546,7 @@ mod tests {
 
     #[test]
     fn an_object_of_one_entry_holds_its_record_in_its_map_slot() {
-        let index: PartitionedRTree<SpatialEntry> = PartitionedRTree::new(WriteTracking::Recorded);
+        let index: PartitionedRTree<SpatialEntry, KeptIdOrder<IdentifierSpelling>> = PartitionedRTree::new(WriteTracking::Recorded);
         let snapshot_generation = index.current_generation();
         index.replace(uri("urn:ngsi-ld:X:live"), vec![(key_a(), vec![entry("urn:ngsi-ld:X:live", 0.0, 0.0)])]);
         index.rebuild(
@@ -551,7 +562,7 @@ mod tests {
 
     #[test]
     fn an_entity_of_three_types_holds_all_three_placements() {
-        let index: PartitionedRTree<SpatialEntry> = PartitionedRTree::new(WriteTracking::Recorded);
+        let index: PartitionedRTree<SpatialEntry, KeptIdOrder<IdentifierSpelling>> = PartitionedRTree::new(WriteTracking::Recorded);
         index.replace(
             uri("urn:ngsi-ld:X:1"),
             vec![
@@ -570,7 +581,7 @@ mod tests {
 
     #[test]
     fn moving_an_entity_from_three_partitions_to_one_shrinks_its_record_back_into_its_map_slot() {
-        let index: PartitionedRTree<SpatialEntry> = PartitionedRTree::new(WriteTracking::Recorded);
+        let index: PartitionedRTree<SpatialEntry, KeptIdOrder<IdentifierSpelling>> = PartitionedRTree::new(WriteTracking::Recorded);
         let id = uri("urn:ngsi-ld:X:1");
         index.replace(
             id.clone(),
@@ -596,7 +607,7 @@ mod tests {
 
     #[test]
     fn a_rebuild_records_every_partition_it_seeds_an_entity_in() {
-        let index: PartitionedRTree<SpatialEntry> = PartitionedRTree::new(WriteTracking::Recorded);
+        let index: PartitionedRTree<SpatialEntry, KeptIdOrder<IdentifierSpelling>> = PartitionedRTree::new(WriteTracking::Recorded);
         let snapshot_generation = index.current_generation();
         index.rebuild(
             |_| true,
@@ -617,7 +628,7 @@ mod tests {
 
     #[test]
     fn replacing_a_box_removes_it_by_its_corner() {
-        let index: PartitionedRTree<SpatialEntry> = PartitionedRTree::new(WriteTracking::Recorded);
+        let index: PartitionedRTree<SpatialEntry, KeptIdOrder<IdentifierSpelling>> = PartitionedRTree::new(WriteTracking::Recorded);
         let id = uri("urn:ngsi-ld:X:1");
         let square = GeometryForm::Polygon(PolygonRings::new(vec![
             LinearRing::try_new(
@@ -637,7 +648,7 @@ mod tests {
 
     #[test]
     fn a_rewritten_object_is_named_by_the_identifier_its_tree_entry_holds() {
-        let index: PartitionedRTree<SpatialEntry> = PartitionedRTree::new(WriteTracking::Recorded);
+        let index: PartitionedRTree<SpatialEntry, KeptIdOrder<IdentifierSpelling>> = PartitionedRTree::new(WriteTracking::Recorded);
         index.replace(uri("urn:ngsi-ld:X:1"), vec![(key_a(), vec![entry("urn:ngsi-ld:X:1", 0.0, 0.0)])]);
         let snapshot_generation = index.current_generation();
         index.rebuild(
@@ -646,7 +657,7 @@ mod tests {
             snapshot_generation,
         );
         let held = index
-            .read_partition(&key_a(), |tree| tree.iter().map(|entry| entry.id().clone()).collect::<Vec<_>>())
+            .read_partition(&key_a(), |tree, _| tree.iter().map(|entry| entry.id().clone()).collect::<Vec<_>>())
             .expect("the partition exists");
         let record = index.placements.get(&uri("urn:ngsi-ld:X:1")).expect("the object is indexed");
         assert!(

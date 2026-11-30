@@ -229,6 +229,7 @@ mod tests {
         entity::{
             entry::SpatialEntry,
             index::{Admitted, SpatialEntityIndex},
+            ordered_read::{CandidateChunk, OrderedFrom},
         },
         key::SpatialKey,
         partitioned_rtree::Indexed,
@@ -384,13 +385,14 @@ mod tests {
 
     /// The vehicles the index holds within a degree of `(longitude, 0)`.
     fn vehicles_near(index: &SpatialEntityIndex, longitude: f64) -> Option<HashSet<IdentifierSpelling>> {
-        index.query(
-            &key("https://example.org/Vehicle"),
-            &GeoRel::Within,
-            &square(longitude),
-            Admitted::Every,
-            usize::MAX,
-        )
+        let every = CandidateChunk {
+            admitted: Admitted::Every,
+            from: OrderedFrom::First,
+            size: usize::MAX,
+        };
+        index
+            .ordered(&key("https://example.org/Vehicle"), &GeoRel::Within, &square(longitude), every)
+            .map(|answer| answer.ids.into_iter().collect())
     }
 
     #[tokio::test]

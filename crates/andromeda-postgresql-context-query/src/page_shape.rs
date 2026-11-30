@@ -4,6 +4,7 @@
 
 use crate::{
     carrier_page::{carrier_page, carriers},
+    entity::PageAnswer,
     entity_conditions::{Filtering, GeoFilter, QFilter, entity_conditions},
     entity_page::{PageTotal, StepColumn, heads_over},
     entity_relations::{EntityRelations, StreamCount},
@@ -11,6 +12,7 @@ use crate::{
     gated_page::{GatedColumns, PageSource},
     geo_page::{GeoCandidates, candidates_of, geo_candidates, geo_page},
     id_pattern_page::{PatternMatches, id_pattern_page, pattern_matches},
+    indexed_geo_page::{IndexedGeoCandidates, indexed_geo_candidates, indexed_geo_page},
     keyed_page::{KeyedReads, keyed_page, page_bound, walked_value_order},
     value_walk_page::{ValueWalkOrder, value_walk_order, value_walk_page},
     walk_streams::streamed_page,
@@ -36,6 +38,9 @@ pub(crate) enum PageShape<'q> {
     /// The gated page of a selection filtered by a geo-query, the statement
     /// reading the box hits of the selection's types.
     Geo(GeoCandidates<'q>),
+    /// The page of a selection filtered by a geo-query whose candidates an
+    /// in-memory index named, the statement walking them in page order.
+    IndexedGeo(IndexedGeoCandidates<'q>),
     /// The gated page of a selection by `attrs` alone, the statement reading
     /// the Entities that carry one of the Attributes.
     Carriers(SelectStatement),
@@ -68,13 +73,16 @@ pub(crate) struct CutPage<'q> {
     /// counts under; `None` for a gated page and a value walk page alike,
     /// whose total compiles the filter itself when it counts one.
     pub(crate) whole: Option<Condition>,
+    /// Whether the rows `select` reads are the page.
+    pub(crate) answer: PageAnswer,
 }
 
 impl<'q> PageShape<'q> {
     /// How the page of `query` over `window` is cut when `count` asks for its
     /// total: gated when a term of `q`, a geo-query, the request's `attrs`, an
     /// ordering a value walk serves or an unanchored `idPattern` gives the
-    /// page an index to read, plain otherwise.
+    /// page an index to read, plain otherwise. A geo page whose candidates an
+    /// in-memory index named walks them instead of reading its own.
     ///
     /// A keyed page's bounded walks visit the selection in the order of the
     /// ordered Attribute's value index as [`walked_value_order`] decides, and
@@ -107,6 +115,9 @@ impl<'q> PageShape<'q> {
                 order: walked_value_order(query, names, window),
             }));
         }
+        if let Some(indexed) = indexed_geo_candidates(query, window, count) {
+            return Ok(PageShape::IndexedGeo(indexed));
+        }
         if let Some(candidates) = geo_candidates(query, names, window, count, rows)? {
             return Ok(PageShape::Geo(candidates));
         }
@@ -137,6 +148,12 @@ impl<'q> PageShape<'q> {
     pub(crate) fn cut(self, source: &PageSource<'_>, count: CountPolicy) -> Result<CutPage<'q>, RenderError> {
         let planning = self.planning(source);
         let carried = carried_on_rows(count, source.window);
+        let answer = match &self {
+            PageShape::IndexedGeo(indexed) => indexed.answer(source.window),
+            PageShape::Plain | PageShape::Keyed(_) | PageShape::Geo(_) | PageShape::Carriers(_) | PageShape::ValueWalk(_) | PageShape::IdPattern(_) => {
+                PageAnswer::Final
+            }
+        };
         let (page, read_order, counted_on_page, total_planning, total_candidates) = match self {
             PageShape::Plain => return plain_page(source, count, planning),
             PageShape::Keyed(reads) => {
@@ -155,6 +172,10 @@ impl<'q> PageShape<'q> {
                     step: StepColumn::Unnamed,
                 };
                 let (page, read_order) = geo_page(source, candidates, columns)?;
+                (page, read_order, carried, StatementPlanning::Cached, None)
+            }
+            PageShape::IndexedGeo(indexed) => {
+                let (page, read_order) = indexed_geo_page(source, &indexed)?;
                 (page, read_order, carried, StatementPlanning::Cached, None)
             }
             PageShape::Carriers(carriers) => {
@@ -186,6 +207,7 @@ impl<'q> PageShape<'q> {
             total_planning,
             total_candidates,
             whole: None,
+            answer,
         })
     }
 
@@ -197,13 +219,17 @@ impl<'q> PageShape<'q> {
     /// parallel workers, since a `Gather` under a branch whose gate fails
     /// still launches them. A keyed page is planned as its reads allow
     /// ([`KeyedReads::planning`]), and every other gated page with its bound
-    /// values.
+    /// values. The walk of an index's candidates takes one access path
+    /// whatever is bound, so it is planned once per connection and run
+    /// without parallel workers, as a keyed page planned that way is, on the
+    /// sessions opened with that planning in force.
     fn planning(&self, source: &PageSource<'_>) -> StatementPlanning {
         match self {
             PageShape::Plain => match source.relations.stream_count() {
                 StreamCount::One => StatementPlanning::Cached,
                 StreamCount::Several => StatementPlanning::BoundedStreams,
             },
+            PageShape::IndexedGeo(_) => StatementPlanning::GenericGatedBranches,
             PageShape::Keyed(reads) => reads.planning(source.query),
             PageShape::Geo(_) | PageShape::Carriers(_) | PageShape::ValueWalk(_) | PageShape::IdPattern(_) => StatementPlanning::GatedBranches,
         }
@@ -253,6 +279,7 @@ fn plain_page<'q>(source: &PageSource<'_>, count: CountPolicy, planning: Stateme
         total_planning: StatementPlanning::Cached,
         total_candidates: None,
         whole: Some(condition),
+        answer: PageAnswer::Final,
     })
 }
 

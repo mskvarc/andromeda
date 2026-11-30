@@ -7,7 +7,10 @@
 //! whose candidates hold every match of the probe and more. The continued
 //! walk skips what the short walk visited through the `OFFSET` of its
 //! selection, which reads the skipped Entities without probing them, and
-//! hands on the short walk's matches with its own.
+//! hands on the short walk's matches with its own. The walk of the
+//! identifiers an index named visits them in page order, each looked up by
+//! its identifier and probed and tested as the full walk's Entities are
+//! ([`named_walk`]).
 //!
 //! The short and the continued walk visit the selection in the walk's order
 //! ([`WalkOrder`]), and the full walk in page order. Page order is the order
@@ -74,9 +77,9 @@ use crate::{
     entity_conditions::{EntityConditions, all_of},
     entity_page::ProjectedPage,
     entity_relations::EntityRelations,
-    gated_page::PageSource,
+    gated_page::{PageSource, cut},
     value_order::varying_keys,
-    walk_selection::{WalkOrder, WalkSpan, every_in_page_order, in_page_order, in_value_order, walk_start},
+    walk_selection::{WalkOrder, WalkSpan, every_in_page_order, in_named_order, in_page_order, in_value_order, walk_start},
     walk_streams::merged,
     walked_column::WalkedColumn,
 };
@@ -247,6 +250,34 @@ pub(crate) fn full_walk(
     let (first, rest) = source.relations.clone().streams();
     let rest = rest.iter().map(walk_stream).collect::<Result<Vec<ProjectedPage>, RenderError>>()?;
     Ok(merged(walk_stream(&first)?, rest, window, 0).select)
+}
+
+/// The walk of the identifiers `named` lists, sorted in page order: each
+/// Entity of `source`'s selection among them, looked up by its identifier,
+/// kept when `conditions` and `probe` hold over [`walked_rows`] as the full
+/// walk keeps what it visits, cut to the source's window.
+///
+/// The selection is read through the walked relations
+/// ([`EntityRelations::walked`]), so a search row the selectors read is looked
+/// up for each Entity, and the walk stops once the window is cut.
+///
+/// # Errors
+///
+/// Fails as rendering the page's sort keys fails: a reference geometry with no
+/// EWKB spelling, or a distance ordering with no reference geometry.
+pub(crate) fn named_walk(
+    source: &PageSource<'_>,
+    conditions: EntityConditions,
+    probe: Condition,
+    named: SelectStatement,
+) -> Result<ProjectedPage, RenderError> {
+    let EntityConditions { selection, tested } = conditions;
+    let relations = source.relations.walked(source.query);
+    let (every, _) = in_named_order(source, relations, all_of(selection), named, walk_start(source.window))?;
+    let ProjectedPage { select, order } = every;
+    let mut matches = probed(source.rows, select, &order, tested, probe, Vec::new());
+    cut(&mut matches, source.window, 0);
+    Ok(ProjectedPage { select: matches, order })
 }
 
 /// The walk of `walk` over `span` from where `window` starts, in the walk's

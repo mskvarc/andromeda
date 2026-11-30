@@ -73,6 +73,17 @@ impl PageWindow {
         }
     }
 
+    /// How many elements a reader takes from where its read starts to reach
+    /// this page's end: every element an offset skips and the page itself, or
+    /// the page past a cursor.
+    #[must_use]
+    pub fn need(&self) -> u64 {
+        match self.start {
+            PageStart::Offset(offset) => u64::from(offset) + u64::from(self.limit),
+            PageStart::Cursor(_) => u64::from(self.limit),
+        }
+    }
+
     /// The window a reader reads for this page: one element more, the one past the page in the direction it is read, whose presence is what tells whether the collection continues there (clause 5.5.9.1). [`PageWindow::settle`] takes it off again.
     #[must_use]
     pub fn with_lookahead(&self) -> PageWindow {
@@ -354,6 +365,13 @@ mod tests {
     #[test]
     fn an_after_window_continues_past_its_boundary() {
         assert_eq!(PageWindow::after(2, uri("urn:e:6")).cut(collection(), String::as_str), ids(&[7, 8]));
+    }
+
+    #[test]
+    fn an_offset_page_needs_what_it_skips_and_a_cursor_page_its_own_length() {
+        assert_eq!(PageWindow::offset(101, 300).need(), 401);
+        assert_eq!(PageWindow::offset(u32::MAX, u32::MAX).need(), 2 * u64::from(u32::MAX));
+        assert_eq!(PageWindow::after(101, uri("urn:e:4")).need(), 101);
     }
 
     #[test]

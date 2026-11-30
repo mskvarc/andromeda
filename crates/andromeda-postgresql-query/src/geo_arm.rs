@@ -35,6 +35,7 @@ use crate::{
     entity_row_refs::EntityRowRefs,
     error::RenderError,
     geo_predicate::relation_expression,
+    geo_reference::GeoReference,
     selected_types::SelectedTypes,
     stored_geometry::{BoxIndexing, StoredGeometry, box_test},
 };
@@ -65,6 +66,8 @@ pub(crate) enum Judgement {
 pub(crate) struct ArmRead<'q> {
     /// The geo-query.
     pub(crate) geo: &'q CompiledGeoQuery,
+    /// The geo-query's reference, as the statement reads it.
+    pub(crate) reference: GeoReference<'q>,
     /// The types the box hits are tested for, `None` when the selection
     /// admits every type.
     pub(crate) types: Option<&'q SelectedTypes<'q>>,
@@ -187,16 +190,21 @@ impl GeoArm {
             mut scan,
             indexing,
         } = self;
-        let ArmRead { geo, types, judgement } = read;
+        let ArmRead {
+            geo,
+            reference,
+            types,
+            judgement,
+        } = read;
         let stored = relation.stored(alias);
         let judged = match judgement {
             Judgement::BoxHits => {
                 refuse_near_without_distance(&geo.georel)?;
                 None
             }
-            Judgement::Relation => Some(relation_expression(&geo.georel, &stored, geo.geometry())?),
+            Judgement::Relation => Some(relation_expression(&geo.georel, &stored, &reference)?),
         };
-        let boxed = box_test(&geo.georel, geo.geometry(), &stored.indexed_box(), indexing)?;
+        let boxed = box_test(&geo.georel, &reference, &stored.indexed_box(), indexing)?;
         let index_read = match indexing {
             BoxIndexing::Indexed => boxed.is_some(),
             BoxIndexing::Unindexed => false,

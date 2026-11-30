@@ -27,6 +27,7 @@ mod geo_page;
 #[cfg(test)]
 mod geo_page_fixtures;
 pub mod id_pattern_page;
+mod indexed_geo_page;
 pub mod keyed_count;
 pub mod keyed_page;
 mod occupied_columns;

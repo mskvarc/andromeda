@@ -233,7 +233,10 @@ mod tests {
     };
     use andromeda_ngsi_ld_lexicon::{identifier::Identifier, identifier_spelling::IdentifierSpelling, time::system_instant::SystemInstant};
     use andromeda_spatial_index::{
-        entity::index::{Admitted, SpatialEntityIndex},
+        entity::{
+            index::{Admitted, SpatialEntityIndex},
+            ordered_read::{CandidateChunk, OrderedFrom},
+        },
         key::SpatialKey,
     };
     use andromeda_tenancy::tenant_ref::TenantRef;
@@ -318,7 +321,14 @@ mod tests {
             ])
             .expect("a test square is a closed ring"),
         ]));
-        index.query(&key, &GeoRel::Within, &square, Admitted::Every, usize::MAX)
+        let every = CandidateChunk {
+            admitted: Admitted::Every,
+            from: OrderedFrom::First,
+            size: usize::MAX,
+        };
+        index
+            .ordered(&key, &GeoRel::Within, &square, every)
+            .map(|answer| answer.ids.into_iter().collect())
     }
 
     fn deleted() -> WriteOutcome {

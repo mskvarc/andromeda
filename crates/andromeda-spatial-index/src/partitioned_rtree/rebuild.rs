@@ -1,14 +1,14 @@
 //! Rebuilding partitions from a snapshot while their readers and writers carry
 //! on.
 //!
-//! A partition's new tree is bulk-loaded from the snapshot with no lock held,
-//! however large the partition is. Only the swap takes the partition's write
-//! lock, and under it only the objects mutated since the snapshot are
-//! reconciled: their snapshot entries leave the new tree, and their live
-//! entries move into it from the old one, found through the back-index, which
-//! a live mutation rewrites under the same lock. The lock is held for work in
-//! proportion to the partition's mutations since its last rebuild, never to
-//! the partition.
+//! A partition's new tree and its identifier order are bulk-loaded from the
+//! snapshot with no lock held, however large the partition is. Only the swap
+//! takes the partition's write lock, and under it only the objects mutated
+//! since the snapshot are reconciled: their snapshot entries leave the new
+//! entries, and their live entries move into them from the old ones, found
+//! through the back-index, which a live mutation rewrites under the same lock.
+//! The lock is held for work in proportion to the partition's mutations since
+//! its last rebuild, never to the partition.
 //!
 //! The back-index is brought in step after the swap, with no lock held. A live
 //! mutation of an object in between can leave an entry its record does not
@@ -17,7 +17,14 @@
 
 use crate::{
     key::SpatialKey,
-    partitioned_rtree::{Bucket, Indexed, PartitionedRTree, packed_rtree::PackedRTree, partition::Partition, placement::Placement},
+    partitioned_rtree::{
+        Bucket,
+        Indexed,
+        PartitionedRTree,
+        id_order::IdOrder,
+        partition::{Partition, PartitionEntries},
+        placement::Placement,
+    },
 };
 use rstar::{AABB, RTreeObject};
 use std::{
@@ -37,22 +44,22 @@ struct Installed<Id> {
     corner: [f64; 2],
 }
 
-/// A partition's snapshot, loaded into a tree of its own.
-struct LoadedSnapshot<E: RTreeObject + Indexed> {
+/// A partition's snapshot, loaded into entries of its own.
+struct LoadedSnapshot<E: RTreeObject + Indexed, O> {
     /// The snapshot's entries, bulk-loaded.
-    tree: PackedRTree<E>,
-    /// Every entry of `tree`, ordered by the hash of its object's identifier,
-    /// so the entries of one object are found without a walk.
+    entries: PartitionEntries<E, O>,
+    /// Every entry of `entries`, ordered by the hash of its object's
+    /// identifier, so the entries of one object are found without a walk.
     installed: Vec<Installed<<E as Indexed>::Id>>,
     /// The hasher `installed` is ordered by.
     hashing: RandomState,
 }
 
 /// What a swap leaves for the back-index to settle.
-struct Swapped<E: RTreeObject + Indexed> {
-    /// The tree swapped out, still holding every entry of each object not
+struct Swapped<E: RTreeObject + Indexed, O> {
+    /// The entries swapped out, still holding every entry of each object not
     /// mutated since the snapshot.
-    old: PackedRTree<E>,
+    old: PartitionEntries<E, O>,
     /// The objects mutated since the snapshot, whose live entries the
     /// partition keeps.
     live: HashSet<<E as Indexed>::Id>,
@@ -60,9 +67,9 @@ struct Swapped<E: RTreeObject + Indexed> {
     installed: Vec<Installed<<E as Indexed>::Id>>,
 }
 
-impl<E: RTreeObject<Envelope = AABB<[f64; 2]>> + Indexed> LoadedSnapshot<E> {
-    /// Bulk-load `snapshot` into a tree of its own.
-    fn load(snapshot: Vec<E>) -> LoadedSnapshot<E> {
+impl<E: RTreeObject<Envelope = AABB<[f64; 2]>> + Indexed, O: IdOrder<E>> LoadedSnapshot<E, O> {
+    /// Bulk-load `snapshot` into entries of its own.
+    fn load(snapshot: Vec<E>) -> LoadedSnapshot<E, O> {
         let hashing = RandomState::new();
         let mut installed: Vec<Installed<<E as Indexed>::Id>> = snapshot
             .iter()
@@ -74,16 +81,17 @@ impl<E: RTreeObject<Envelope = AABB<[f64; 2]>> + Indexed> LoadedSnapshot<E> {
             .collect();
         installed.sort_unstable_by_key(|entry| entry.hash);
         LoadedSnapshot {
-            tree: PackedRTree::bulk_load(snapshot),
+            entries: PartitionEntries::bulk_load(snapshot),
             installed,
             hashing,
         }
     }
 }
 
-impl<E> PartitionedRTree<E>
+impl<E, O> PartitionedRTree<E, O>
 where
     E: RTreeObject<Envelope = AABB<[f64; 2]>> + Indexed,
+    O: IdOrder<E>,
 {
     /// Replace the contents of every partition `in_scope` selects with a
     /// snapshot of them, keeping whatever live mutation is newer than it.
@@ -97,10 +105,10 @@ where
     /// snapshot no longer holds.
     ///
     /// Each partition's new tree is bulk-loaded, a far better layout than
-    /// one-at-a-time inserts, with no lock held, and swapped in whole, so a
-    /// reader sees either the old tree or the new one. The partition's write
-    /// lock is held for the swap and for moving the entries of the objects
-    /// mutated since the snapshot.
+    /// one-at-a-time inserts, with its identifier order, with no lock held,
+    /// and swapped in whole, so a reader sees either the old entries or the
+    /// new ones. The partition's write lock is held for the swap and for
+    /// moving the entries of the objects mutated since the snapshot.
     ///
     /// Only sound under [`WriteTracking::Recorded`](crate::partitioned_rtree::WriteTracking::Recorded):
     /// without the records a live mutation newer than the snapshot would be
@@ -129,15 +137,15 @@ where
     /// entry of the object at such a corner moves, so an entry the record lost
     /// track of can only come along, never be moved in place of the one it
     /// names.
-    fn swap(&self, bucket: &Bucket<E>, snapshot: LoadedSnapshot<E>, snapshot_generation: u64) -> Swapped<E> {
+    fn swap(&self, bucket: &Bucket<E, O>, snapshot: LoadedSnapshot<E, O>, snapshot_generation: u64) -> Swapped<E, O> {
         let LoadedSnapshot {
-            mut tree,
+            mut entries,
             mut installed,
             hashing,
         } = snapshot;
         let mut withdrawn: Vec<usize> = Vec::new();
         let mut partition = bucket.partition.write();
-        let Partition { tree: current, written } = &mut *partition;
+        let Partition { entries: current, written } = &mut *partition;
         let newer: HashMap<<E as Indexed>::Id, u64> = written.extract_if(|_, generation| *generation > snapshot_generation).collect();
         let superseded = mem::replace(written, newer);
         // clone: the live objects are settled after the lock is released
@@ -147,7 +155,7 @@ where
             let start = installed.partition_point(|entry| entry.hash < hash);
             for (offset, entry) in installed[start..].iter().take_while(|entry| entry.hash == hash).enumerate() {
                 if entry.id == *id {
-                    tree.remove(id, entry.corner);
+                    entries.remove(id, entry.corner);
                     withdrawn.push(start + offset);
                 }
             }
@@ -156,11 +164,11 @@ where
             };
             for placement in record.value().iter().filter(|placement| placement.key == bucket.key) {
                 while let Some(entry) = current.remove(id, placement.corner) {
-                    tree.insert(entry);
+                    entries.insert(entry);
                 }
             }
         }
-        let old = mem::replace(current, tree);
+        let old = mem::replace(current, entries);
         drop(partition);
         drop(superseded);
         // Highest first, so a swap only ever moves an entry that stays.
@@ -178,7 +186,7 @@ where
     /// recorded, so an object the snapshot dropped is forgotten and one it
     /// holds is placed where the snapshot put it. A live object's record is
     /// left as its own mutations wrote it.
-    fn settle(&self, key: &Arc<SpatialKey>, swapped: Swapped<E>) {
+    fn settle(&self, key: &Arc<SpatialKey>, swapped: Swapped<E, O>) {
         let Swapped { old, live, installed } = swapped;
         for entry in old.into_entries().filter(|entry| !live.contains(entry.id())) {
             self.placements.remove_if_mut(entry.id(), |_, placements| {
@@ -202,6 +210,7 @@ mod tests {
             Indexed,
             PartitionedRTree,
             WriteTracking,
+            id_order::KeptIdOrder,
             placement::{Placement, Placements},
         },
     };
@@ -323,15 +332,26 @@ mod tests {
         )
     }
 
-    fn located(index: &PartitionedRTree<Marker>) -> Vec<(u32, f64)> {
+    fn located(index: &PartitionedRTree<Marker, KeptIdOrder<u32>>) -> Vec<(u32, f64)> {
         let mut located = index
-            .read_partition(&key(), |tree| tree.iter().map(|entry| (entry.id, entry.at[0])).collect::<Vec<_>>())
+            .read_partition(&key(), |tree, order| {
+                let located = tree.iter().map(|entry| (entry.id, entry.at[0])).collect::<Vec<_>>();
+                let mut ordered: Vec<(u32, f64)> = order
+                    .range::<u32>(..)
+                    .flat_map(|(id, boxes)| boxes.iter().map(move |envelope| (*id, envelope.lower()[0])))
+                    .collect();
+                ordered.sort_by(|left, right| left.0.cmp(&right.0).then(left.1.total_cmp(&right.1)));
+                let mut sorted = located.clone();
+                sorted.sort_by(|left, right| left.0.cmp(&right.0).then(left.1.total_cmp(&right.1)));
+                assert_eq!(ordered, sorted, "the identifier order holds the entries the tree holds");
+                located
+            })
             .unwrap_or_default();
         located.sort_by(|left, right| left.0.cmp(&right.0).then(left.1.total_cmp(&right.1)));
         located
     }
 
-    fn record(index: &PartitionedRTree<Marker>, id: u32) -> Option<Vec<f64>> {
+    fn record(index: &PartitionedRTree<Marker, KeptIdOrder<u32>>, id: u32) -> Option<Vec<f64>> {
         index
             .placements
             .get(&id)
@@ -343,7 +363,7 @@ mod tests {
     /// its own, and return what `meanwhile` returned, or `None` when it did not
     /// return within ten seconds.
     fn while_loading<R: Send>(
-        index: &PartitionedRTree<Marker>,
+        index: &PartitionedRTree<Marker, KeptIdOrder<u32>>,
         gate: &Gate,
         snapshot: Vec<Marker>,
         snapshot_generation: u64,
@@ -363,7 +383,7 @@ mod tests {
 
     #[test]
     fn a_partition_is_read_and_written_while_its_rebuild_loads_the_snapshot() {
-        let index: PartitionedRTree<Marker> = PartitionedRTree::new(WriteTracking::Recorded);
+        let index: PartitionedRTree<Marker, KeptIdOrder<u32>> = PartitionedRTree::new(WriteTracking::Recorded);
         index.replace(1, vec![(key(), vec![marker(1, 1.0)])]);
         let snapshot_generation = index.current_generation();
         let gate = Gate::shut();
@@ -380,7 +400,7 @@ mod tests {
 
     #[test]
     fn an_object_moved_while_its_rebuild_loads_the_snapshot_is_only_at_its_new_place() {
-        let index: PartitionedRTree<Marker> = PartitionedRTree::new(WriteTracking::Recorded);
+        let index: PartitionedRTree<Marker, KeptIdOrder<u32>> = PartitionedRTree::new(WriteTracking::Recorded);
         index.replace(1, vec![(key(), vec![marker(1, 1.0)])]);
         let snapshot_generation = index.current_generation();
         let gate = Gate::shut();
@@ -403,7 +423,7 @@ mod tests {
 
     #[test]
     fn an_object_removed_while_its_rebuild_loads_the_snapshot_stays_removed() {
-        let index: PartitionedRTree<Marker> = PartitionedRTree::new(WriteTracking::Recorded);
+        let index: PartitionedRTree<Marker, KeptIdOrder<u32>> = PartitionedRTree::new(WriteTracking::Recorded);
         index.replace(1, vec![(key(), vec![marker(1, 1.0)])]);
         let snapshot_generation = index.current_generation();
         let gate = Gate::shut();
@@ -419,7 +439,7 @@ mod tests {
 
     #[test]
     fn an_object_the_snapshot_moved_is_recorded_at_the_snapshot_place() {
-        let index: PartitionedRTree<Marker> = PartitionedRTree::new(WriteTracking::Recorded);
+        let index: PartitionedRTree<Marker, KeptIdOrder<u32>> = PartitionedRTree::new(WriteTracking::Recorded);
         index.replace(1, vec![(key(), vec![marker(1, 1.0)])]);
         let snapshot_generation = index.current_generation();
 
@@ -440,7 +460,7 @@ mod tests {
 
     #[test]
     fn every_live_entry_of_an_object_at_one_corner_moves_into_the_rebuilt_tree() {
-        let index: PartitionedRTree<Marker> = PartitionedRTree::new(WriteTracking::Recorded);
+        let index: PartitionedRTree<Marker, KeptIdOrder<u32>> = PartitionedRTree::new(WriteTracking::Recorded);
         let snapshot_generation = index.current_generation();
         index.replace(1, vec![(key(), vec![marker(1, 1.0), marker(1, 1.0)])]);
 

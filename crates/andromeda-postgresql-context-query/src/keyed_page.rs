@@ -126,6 +126,7 @@ use andromeda_ngsi_ld_query::{
 };
 use andromeda_postgresql_query::{
     error::RenderError,
+    geo_reference::ReferenceReading,
     one_time_gate::CandidateBound,
     q_predicate::{
         instance_scan::InstanceScan,
@@ -292,7 +293,7 @@ pub(crate) fn keyed_page(source: &PageSource<'_>, reads: KeyedReads<'_>, columns
             let walk = PageWalk {
                 source: walked_source,
                 walked: walked_source.conditions(QFilter::Omitted, GeoFilter::Omitted)?,
-                probe: geo_probe(source, candidates.geo, Some(probe))?,
+                probe: geo_probe(source, candidates.geo, Some(probe), ReferenceReading::Inline)?,
                 short: SHORT_WALK,
                 continued: walk_on(columns),
                 order,

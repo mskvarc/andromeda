@@ -16,7 +16,11 @@ use andromeda_ngsi_ld_query::{
     entity::compiled::CompiledEntityQuery,
     entity_constraint::EntityConstraint,
     entity_selection::EntitySelection,
-    geo::{compiled_geo_query::CompiledGeoQuery, default_location_narrowing::DefaultLocationNarrowing},
+    geo::{
+        compiled_geo_query::CompiledGeoQuery,
+        default_location_narrowing::{CandidateExtent, DefaultLocationNarrowing},
+    },
+    page_window::PageWindow,
     type_selection::TypeSelection,
 };
 use andromeda_spatial_index::{
@@ -103,14 +107,25 @@ pub(super) fn near_origin_among(ids: Vec<Identifier>) -> Arc<CompiledEntityQuery
     Arc::new(CompiledEntityQuery::builder().selection(selection).build())
 }
 
+/// The first page of 100 Entities, read with the one past it.
+pub(super) fn first_page() -> PageWindow {
+    PageWindow::offset(101, 0)
+}
+
 /// What the index hands the store about the query's default `location`
-/// instances: `None` when it narrowed nothing, or the candidates it found.
+/// instances for the page `window` selects: `None` when it narrowed nothing,
+/// or the candidates it found, in identifier order, and whether they are
+/// every one.
 ///
 /// Whatever it holds, the narrowing leaves the request's own identifiers and
 /// the geo-query itself untouched, so the store still evaluates every
 /// `location` instance carrying a `datasetId`.
-pub(super) async fn narrowed_ids(spatial: SpatialAcceleration, query: &Arc<CompiledEntityQuery>) -> Option<Vec<Identifier>> {
-    let narrowed = service_narrowing_through(spatial).spatial_prefilter(&ContextTarget::Live, query).await;
+pub(super) async fn narrowed_on(
+    spatial: SpatialAcceleration,
+    query: &Arc<CompiledEntityQuery>,
+    window: &PageWindow,
+) -> Option<(Vec<Identifier>, CandidateExtent)> {
+    let narrowed = service_narrowing_through(spatial).spatial_prefilter(&ContextTarget::Live, query, window).await;
     assert_eq!(
         narrowed.selection.selectors[0].ids, query.selection.selectors[0].ids,
         "the request's identifiers are never narrowed"
@@ -118,8 +133,16 @@ pub(super) async fn narrowed_ids(spatial: SpatialAcceleration, query: &Arc<Compi
     assert_eq!(narrowed.selection.geo, query.selection.geo, "the store still evaluates the geo-query");
     match &narrowed.selection.default_location {
         DefaultLocationNarrowing::Unnarrowed => None,
-        DefaultLocationNarrowing::Candidates(candidates) => Some(candidates.to_vec()),
+        DefaultLocationNarrowing::Candidates(candidates) => Some((candidates.ids().to_vec(), candidates.extent())),
     }
+}
+
+/// The candidates [`narrowed_on`] finds for the [`first_page`], which every
+/// test's few vehicles fill completely.
+pub(super) async fn narrowed_ids(spatial: SpatialAcceleration, query: &Arc<CompiledEntityQuery>) -> Option<Vec<Identifier>> {
+    let (ids, extent) = narrowed_on(spatial, query, &first_page()).await?;
+    assert_eq!(extent, CandidateExtent::Complete, "a few vehicles are every candidate");
+    Some(ids)
 }
 
 /// Create the entity `payload` describes through the entity service.

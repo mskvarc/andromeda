@@ -99,7 +99,7 @@ pub(crate) fn value_walk_order(query: &CompiledEntityQuery, names: &QueryNames, 
 /// Fails as rendering the plain page fails: a reference geometry with no EWKB
 /// spelling, or a query-language rule a renderer decides first.
 pub(crate) fn value_walk_page(source: &PageSource<'_>, order: &ValueWalkOrder) -> Result<(ProjectedPage, ReadOrder), RenderError> {
-    let need = source.need();
+    let need = source.window.need();
     let whole = source.condition(QFilter::Whole, GeoFilter::Matched)?;
     let mut ctes = WithClause::new();
     ctes.cte(order.value.occupied(source.rows));
