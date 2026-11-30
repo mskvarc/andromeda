@@ -1,6 +1,8 @@
-//! The candidates of a temporal geo query (clause 4.10): the Evolutions
-//! holding a stream of the `GeoProperty` whose extent meets the box the
-//! relation admits, read from the partial extent index.
+//! The candidates of a temporal geo query (clause 4.10) whose window the
+//! stream buckets do not summarise, one on `createdAt`, `modifiedAt` or
+//! `deletedAt` or an unbounded one: the Evolutions holding a stream of the
+//! `GeoProperty` whose extent meets the box the relation admits, read from the
+//! partial extent index.
 //!
 //! Clause 5.7.4.4 step S3 keeps an Entity one of whose in-window instances of
 //! the `GeoProperty` meets the relation. Every geometry a stream holds lies
@@ -125,15 +127,17 @@ mod tests {
     use crate::stage1::{
         build_stage1_entity_ids,
         extent_candidates::ExtentRead,
-        query_fixture::{geo_query, ids, near_query, opened, point, recorded_stage1, sensor_names, stage1_on},
+        query_fixture::{geo_query, ids, near_query, on_axis, opened, point, recorded_stage1, sensor_names, stage1_on},
     };
     use andromeda_ngsi_ld_geometry::{geo_rel::GeoRel, great_circle::great_circle_bounds, near_envelope::NearEnvelope, positive_distance::PositiveDistance};
+    use andromeda_ngsi_ld_lexicon::time_prop::TimeProp;
     use andromeda_ngsi_ld_query::{
         count_policy::CountPolicy,
         page_window::PageWindow,
         temporal::{
             compiled::CompiledTemporalQuery,
             contributed_entities::{ContributedEntities, ContributedRendering},
+            window::TimeInterval,
         },
     };
     use andromeda_postgresql_query::{history_source::HistoryBranch, query_names::QueryNames};
@@ -143,9 +147,15 @@ mod tests {
     use sea_query::{Alias, IntoIden, PostgresQueryBuilder, SelectStatement, Value, Values};
     use std::str::FromStr;
 
-    /// The page of `query` over the `Sensor` walk.
+    /// `compiled` over its window on `createdAt`, which no stream bucket
+    /// summarises.
+    fn created(compiled: CompiledTemporalQuery) -> CompiledTemporalQuery {
+        on_axis(compiled, TimeProp::Created)
+    }
+
+    /// The page of `query` over the `Sensor` walk, its window on `createdAt`.
     fn type_page(query: &CompiledTemporalQuery) -> SelectStatement {
-        recorded_stage1(query).select
+        recorded_stage1(&created(query.clone())).select
     }
 
     /// The doubles `values` binds, in order.
@@ -170,7 +180,7 @@ mod tests {
 
     #[test]
     fn a_near_query_over_a_type_walk_reads_the_stream_extents() {
-        let stage1 = recorded_stage1(&near_query(4.5, "2000"));
+        let stage1 = recorded_stage1(&created(near_query(4.5, "2000")));
         assert_eq!(stage1.planning, StatementPlanning::GenericGatedBranches);
         let statement = stage1.select;
         assert_statement_snapshot!("extent-candidates-a-near-query-over-a-type-walk-reads-the-stream-extents", statement);
@@ -269,7 +279,7 @@ mod tests {
 
     #[test]
     fn a_queued_branch_admits_every_queued_entity_for_its_geometry() {
-        let statement = stage1_on(&HistoryBranch::live(), &near_query(4.5, "2000"), &PageWindow::offset(20, 0)).select;
+        let statement = stage1_on(&HistoryBranch::live(), &created(near_query(4.5, "2000")), &PageWindow::offset(20, 0)).select;
         assert_statement_snapshot!("extent-candidates-a-queued-branch-admits-every-queued-entity-for-its-geometry", statement);
     }
 
@@ -277,7 +287,7 @@ mod tests {
     fn a_snapshot_reads_its_own_extent_index() {
         let statement = stage1_on(
             &HistoryBranch::recorded_in(Alias::new("snap_7").into_iden()),
-            &near_query(4.5, "2000"),
+            &created(near_query(4.5, "2000")),
             &PageWindow::offset(20, 0),
         )
         .select;
@@ -297,9 +307,39 @@ mod tests {
 
     #[test]
     fn a_counted_geo_query_counts_under_the_count_bound() {
-        let stage1 = recorded_stage1(&near_query(4.5, "2000"));
+        let stage1 = recorded_stage1(&created(near_query(4.5, "2000")));
         assert_eq!(stage1.count_planning, StatementPlanning::BoundValues);
         let statement = stage1.count.expect("count requested");
         assert_statement_snapshot!("extent-candidates-a-counted-geo-query-counts-under-the-count-bound", statement);
+    }
+
+    /// `createdAt`, `modifiedAt` and `deletedAt` carry the write instant,
+    /// which no stream bucket keys, so a geo-query over a window on one of
+    /// them reads its candidates from the extents and probes every instance
+    /// in the window.
+    #[test]
+    fn a_created_modified_or_deleted_window_reads_the_extents() {
+        for (index, axis) in [TimeProp::Created, TimeProp::Modified, TimeProp::Deleted].into_iter().enumerate() {
+            let statement = recorded_stage1(&on_axis(near_query(4.5, "2000"), axis)).select;
+            let sql = statement.to_string(PostgresQueryBuilder);
+            assert!(sql.contains(r#""rs"."value_extent" && ST_MakeEnvelope("#), "{axis}: {sql}");
+            assert!(!sql.contains("temporal_stream_buckets"), "{axis}: {sql}");
+            assert_statement_snapshot!(
+                format!("extent-candidates-a-created-modified-or-deleted-window-reads-the-extents-{}", index + 1),
+                statement
+            );
+        }
+    }
+
+    /// Every bucket meets an unbounded window, so the buckets narrow nothing
+    /// and the query reads the extents.
+    #[test]
+    fn an_unbounded_window_reads_the_extents() {
+        let mut compiled = near_query(4.5, "2000");
+        compiled.window.interval = TimeInterval::Unbounded;
+        let statement = recorded_stage1(&compiled).select;
+        let sql = statement.to_string(PostgresQueryBuilder);
+        assert!(!sql.contains("temporal_stream_buckets"), "{sql}");
+        assert_statement_snapshot!("extent-candidates-an-unbounded-window-reads-the-extents", statement);
     }
 }

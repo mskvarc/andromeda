@@ -1,5 +1,5 @@
-//! The history rows, stream extents and shape masks, Scope rows and instance claims
-//! an application records from the entries of its source.
+//! The history rows, stream extents, buckets and shape masks, Scope rows and
+//! instance claims an application records from the entries of its source.
 //!
 //! Each statement joins the entries to their Entity's Temporal Evolution, so an
 //! entry of an Entity without one records nothing; the catalogue statements
@@ -28,17 +28,19 @@ use crate::{
         },
         scope_judgement::recorded_scope_entry,
     },
+    stream_bucket_growth::bucket_growth_statement,
     stream_shape_growth::shape_growth_statement,
 };
 use andromeda_postgresql_schema::{
     current::Entities,
     queue::TemporalAppendIntents,
-    temporal::{AttributeHistory, AttributeHistoryInstanceClaims, ScopeHistory, TemporalAttributeStreams},
+    temporal::{AttributeHistory, AttributeHistoryInstanceClaims, ScopeHistory, TemporalAttributeStreams, TemporalStreamBuckets},
     temporal_intent::TemporalEntry,
 };
 use andromeda_postgresql_seaquery::{
     branch::qualified,
-    postgis::{bounding_box_contains, st_collect, st_collect_rows, st_envelope},
+    postgis::{bounding_box_contains, st_collect, st_envelope},
+    postgis_envelope::{has_bounding_box, planar_box_of_rows},
 };
 use andromeda_postgresql_stored_form::{
     entity_sides::holds_evolution,
@@ -246,21 +248,22 @@ pub(crate) fn horizon_statement(source: &StagedSource<'_>, schema: Option<&DynId
 /// Grow the extent of every stream an entry of the source records a geometry
 /// on to cover it.
 ///
-/// The box each stream's entries span is taken from the great-circle reach
+/// The 2D box each stream's entries span is taken from the great-circle reach
 /// each history row stores, else from its written geometry, so the extent
 /// covers what was recorded as `near` reads it. The reach also bounds the
 /// repaired form a spatial predicate judges, which `ST_MakeValid` builds by
-/// adding vertices on the written edges. A stream whose
-/// extent already covers the box is left alone, so a write inside it updates
-/// no row. An extent never shrinks: one too large still holds every geometry
-/// of its stream.
+/// adding vertices on the written edges. An empty geometry has no box and
+/// grows nothing. A stream whose extent already covers the box is left alone,
+/// so a write inside it updates no row. An extent never shrinks: one too large
+/// still holds every geometry of its stream.
 pub(crate) fn extent_growth_statement(source: &StagedSource<'_>, schema: Option<&DynIden>) -> UpdateStatement {
     let geometry = recorded_extent(entry);
     let mut grown = entries_with_stream(source, schema);
     grown
         .column((S, TemporalAttributeStreams::StreamKey))
-        .expr_as(st_envelope(st_collect_rows(geometry)), Extent)
+        .expr_as(planar_box_of_rows(geometry), Extent)
         .and_where(entry(TemporalEntry::ValueGeometry).is_not_null())
+        .and_where(has_bounding_box(entry(TemporalEntry::ValueGeometry)))
         .group_by_col((S, TemporalAttributeStreams::StreamKey));
     let extent = || Expr::col((TemporalAttributeStreams::Table, TemporalAttributeStreams::ValueExtent));
     let box_of = || Expr::col((Grown, Extent));
@@ -271,6 +274,36 @@ pub(crate) fn extent_growth_statement(source: &StagedSource<'_>, schema: Option<
         .and_where(Expr::col((TemporalAttributeStreams::Table, TemporalAttributeStreams::StreamKey)).equals((Grown, TemporalAttributeStreams::StreamKey)))
         .cond_where(Condition::any().add(extent().is_null()).add(bounding_box_contains(extent(), box_of()).not()))
         .to_owned()
+}
+
+/// Grow the bucket of `observedAt` of every stream an entry of the source
+/// records a geometry on by the box of that geometry's reach, else of the
+/// geometry, in the transaction that records the history row, so a temporal
+/// geo-query (clause 5.7.4.4 step S3) reading its candidates through the
+/// buckets finds the row once it is recorded.
+///
+/// The entries are read as the history rows they become: the stream, the
+/// write clock of their intent, and the `observedAt`, geometry and reach the
+/// history insert records as each entry holds them.
+///
+/// # Errors
+///
+/// Returns [`SeaQueryError`] when the insert cannot be built.
+pub(crate) fn stream_buckets_statement(source: &StagedSource<'_>, schema: Option<&DynIden>) -> Result<InsertStatement, SeaQueryError> {
+    let mut entries = entries_with_stream(source, schema);
+    entries
+        .column((S, TemporalAttributeStreams::StreamKey))
+        .expr_as(entry(TemporalEntry::AttributeNameKey), TemporalStreamBuckets::AttributeNameKey)
+        .expr_as(intent(TemporalAppendIntents::RecordedAt), AttributeHistory::RecordedAt)
+        .expr_as(entry(TemporalEntry::ObservedAt), AttributeHistory::ObservedAt)
+        .expr_as(entry(TemporalEntry::ValueGeometry), AttributeHistory::ValueGeometry)
+        .expr_as(entry(TemporalEntry::ValueGeometryReach), AttributeHistory::ValueGeometryReach);
+    let rows = Query::select().from_subquery(entries, Ah).take();
+    bucket_growth_statement(
+        qualified(schema, TemporalStreamBuckets::Table),
+        rows,
+        Expr::col((Ah, TemporalStreamBuckets::AttributeNameKey)),
+    )
 }
 
 /// Grow the shape mask of every stream an attribute entry of the source

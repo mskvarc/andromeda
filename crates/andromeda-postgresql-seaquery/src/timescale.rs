@@ -12,6 +12,7 @@ use crate::{
     literal::text_literal,
     maintenance::total_relation_size,
     pg_type::PostgresType,
+    scalar_subquery::scalar_subquery,
 };
 use sea_query::{Asterisk, CaseStatement, Expr, ExprTrait, Func, Iden, JoinType, Keyword, Order, Query, SelectStatement, SimpleExpr};
 
@@ -207,6 +208,20 @@ pub fn chunk_span_statement(hypertables: &[&str]) -> SelectStatement {
         .to_owned()
 }
 
+/// The earliest `range_start` of any chunk of `hypertable`, as a value: NULL
+/// when it holds no chunk. Reads `timescaledb_information.chunks`; the
+/// hypertable name is a fixed catalogue name bound as a value.
+#[must_use]
+pub fn oldest_chunk_start(hypertable: &str) -> SimpleExpr {
+    scalar_subquery(
+        Query::select()
+            .expr(Func::min(Expr::col(Chunks::RangeStart)))
+            .from((TimescaleInformation, Chunks::Table))
+            .and_where(Expr::col(Chunks::HypertableName).eq(hypertable))
+            .to_owned(),
+    )
+}
+
 /// The largest chunk of each of `hypertables` still in the rowstore and not
 /// listed by `kept`, in total bytes with indexes and TOAST.
 ///
@@ -290,12 +305,26 @@ mod tests {
             chunk_span_statement,
             chunk_states_statement,
             drop_chunks,
+            oldest_chunk_start,
             rowstore_chunk_size_statement,
             set_chunk_time_interval,
         },
     };
     use pretty_assertions::assert_eq;
     use sea_query::{Alias, Expr, IntoIden, PostgresQueryBuilder, Query};
+
+    #[test]
+    fn the_oldest_chunk_start_is_a_value_read_from_the_named_hypertables_chunks() {
+        let (sql, values) = Query::select()
+            .expr(oldest_chunk_start("attribute_history"))
+            .to_owned()
+            .build(PostgresQueryBuilder);
+        assert_eq!(
+            sql,
+            r#"SELECT (SELECT MIN("range_start") FROM "timescaledb_information"."chunks" WHERE "hypertable_name" = $1)"#
+        );
+        assert_eq!(values.0.len(), 1, "{sql}");
+    }
 
     #[test]
     fn the_chunk_interval_is_read_from_the_time_dimension_of_the_named_hypertable() {

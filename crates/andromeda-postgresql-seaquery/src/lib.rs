@@ -70,6 +70,7 @@ pub mod pg_operator;
 pub mod pg_type;
 pub mod pooler_console;
 pub mod postgis;
+pub mod postgis_envelope;
 #[cfg(feature = "test-support")]
 pub mod query_name_rewrite;
 pub mod queue;
@@ -79,6 +80,7 @@ pub mod relation_truncation;
 pub mod repack;
 pub mod repack_catalog;
 pub mod returning_image;
+pub mod rounding;
 pub mod row_rejection;
 pub mod rowstore_chunk;
 pub mod scalar_subquery;
@@ -106,6 +108,7 @@ pub mod temporary_table;
 pub mod test_extension;
 #[cfg(feature = "test-support")]
 pub mod test_role;
+pub mod time_bin;
 pub mod timescale;
 pub mod timescale_job;
 pub mod timescale_scheduler;

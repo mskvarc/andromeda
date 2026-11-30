@@ -9,6 +9,7 @@ use crate::{
         InstanceReplacement,
         attribute_stream_keys_statement,
         delete_instance_statement,
+        grow_stream_buckets_statement,
         grow_stream_extent_statement,
         grow_stream_shapes_statement,
         instance_horizon_statement,
@@ -169,6 +170,10 @@ impl TemporalRepository {
                 .to_query()
                 .execute(&mut *tx)
                 .await?;
+            // A replacement without `observedAt` falls in no bucket.
+            if state.observed_at.is_some() {
+                grow_stream_buckets_statement(instance, target, &modified)?.to_query().execute(&mut *tx).await?;
+            }
         }
         prune_stream_shapes(&mut tx, schema.as_ref(), &modified).await?;
         grow_stream_shapes_statement(instance, target, &modified).to_query().execute(&mut *tx).await?;

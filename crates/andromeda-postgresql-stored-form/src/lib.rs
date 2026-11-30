@@ -6,10 +6,11 @@
 //! an identity row a statement serves, the activity horizon a write rounds to,
 //! whether a Scope assertion restates the Scope in force, how a write moves the
 //! type-membership relation and merges type lists, which history columns a
-//! queued entry is recorded in, how a column of dictionary keys reads back as
-//! names, and how the default instance's grain key is told apart. A writer and
-//! a reader that disagreed on one of them would store one thing and read
-//! another, so both render the same fragment.
+//! queued entry is recorded in, which bucket of `observedAt` summarises a
+//! recorded geometry and how wide its box is, how a column of dictionary keys
+//! reads back as names, and how the default instance's grain key is told
+//! apart. A writer and a reader that disagreed on one of them would store one
+//! thing and read another, so both render the same fragment.
 //!
 //! The values these fragments compare and the relation identifiers they name
 //! live below this crate. The query languages, which read the stored form
@@ -24,6 +25,7 @@ pub mod history_grain;
 pub mod memberships;
 pub mod names_in_key_order;
 pub mod scope_assertion;
+pub mod stream_bucket;
 pub mod tombstone;
 pub mod type_list_union;
 pub mod type_membership_moves;

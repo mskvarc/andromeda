@@ -48,6 +48,8 @@ pub mod attribute_rows;
 /// The column a Temporal Property is held in and the bounds a stream read on
 /// it carries.
 pub mod axis;
+/// The recorded geometries of one Evolution read through its stream buckets.
+pub(crate) mod bucketed_geometries;
 /// The Temporal Evolutions and the types they are recorded under.
 pub mod entity_rows;
 /// The holders of the attributes a temporal selection by attribute alone names.

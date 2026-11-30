@@ -305,8 +305,8 @@ WITH
           )
         )
         AND "qh"."value_kind" <> (0)
-        AND "qh"."observed_at" IS NOT NULL
-        AND "qh"."observed_at" < $9
+        AND "qh"."created_at" IS NOT NULL
+        AND "qh"."created_at" < $9
     )
     AND EXISTS (
       SELECT
@@ -472,7 +472,7 @@ WITH
           )
         ) AS "ah"
       WHERE
-        "ah"."observed_at" < $9
+        "ah"."created_at" < $9
     )
   ORDER BY
     "e"."id" ASC
@@ -845,8 +845,8 @@ UNION ALL
               )
             )
             AND "qh"."value_kind" <> (0)
-            AND "qh"."observed_at" IS NOT NULL
-            AND "qh"."observed_at" < $9
+            AND "qh"."created_at" IS NOT NULL
+            AND "qh"."created_at" < $9
         )
         AND (
           SELECT
@@ -1024,7 +1024,7 @@ UNION ALL
               )
             ) AS "ah"
           WHERE
-            "ah"."observed_at" < $9
+            "ah"."created_at" < $9
         )
       ORDER BY
         "e"."id" ASC
@@ -1331,8 +1331,8 @@ UNION ALL
               )
             )
             AND "qh"."value_kind" <> (0)
-            AND "qh"."observed_at" IS NOT NULL
-            AND "qh"."observed_at" < $9
+            AND "qh"."created_at" IS NOT NULL
+            AND "qh"."created_at" < $9
         )
         AND (
           SELECT
@@ -1510,7 +1510,7 @@ UNION ALL
               )
             ) AS "ah"
           WHERE
-            "ah"."observed_at" < $9
+            "ah"."created_at" < $9
         )
       ORDER BY
         "e"."id" ASC

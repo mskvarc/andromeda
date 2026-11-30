@@ -18,7 +18,7 @@ use andromeda_postgresql_seaquery::{
     bit_string::bit_union_of_rows,
     branch::qualified,
     pg_array::{any, array_of_subquery, has_elements},
-    postgis::{st_collect_rows, st_envelope},
+    postgis_envelope::planar_box_of_rows,
     unnest::unnest_of,
 };
 use andromeda_postgresql_stored_form::{
@@ -126,11 +126,11 @@ fn with_recorded_values(entries: &mut SelectStatement) {
 
 /// The [`SEEDED_COLUMNS`] of the stream of each grain the rows `ah` are grouped
 /// by: every combination of family and value shape the grain's instances
-/// carry, a deletion carrying none, and the box of every geometry they hold.
+/// carry, a deletion carrying none, and the 2D box of every geometry they hold.
 fn seeded_values(grains: &mut SelectStatement) {
     grains
         .expr(Func::coalesce([bit_union_of_rows(recorded_combination()), no_shapes()]))
-        .expr(st_envelope(st_collect_rows(Expr::col((Ah, ExtentGeometry)))));
+        .expr(planar_box_of_rows(Expr::col((Ah, ExtentGeometry))));
 }
 
 /// The Temporal Evolution of every Entity an intent states types for, created

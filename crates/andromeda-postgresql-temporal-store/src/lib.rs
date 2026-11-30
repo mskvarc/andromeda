@@ -115,6 +115,8 @@ pub mod stored_catalog_error;
 pub mod stored_history_error;
 /// Splitting one stored instance identity across its two history columns.
 pub mod stored_instance_columns;
+/// Growing the buckets of `observedAt` that summarise recorded geometries.
+pub(crate) mod stream_bucket_growth;
 pub(crate) mod stream_census;
 pub(crate) mod stream_shape_growth;
 /// Removing the families and value shapes a stream no longer holds.

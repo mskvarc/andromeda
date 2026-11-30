@@ -25,21 +25,23 @@
 //! recorded ones.
 
 use crate::{
+    bucket_window::BucketWindow,
     error::RenderError,
     geo_predicate::restriction,
     geo_reference::GeoReference,
     history_source::{
         HistoryBranch,
         HistoryOf,
-        attribute_rows::{IDENTITY_COLUMNS, attribute_rows},
+        attribute_rows::{IDENTITY_COLUMNS, attribute_rows, pending_attribute_rows},
         axis::{axis_order, axis_present, axis_window},
+        bucketed_geometries::{bucketed_geometries, probed_bucket_box},
         entity_rows::entity_rows,
     },
     q_predicate::{
         history_aliases::HistoryAliases,
         instance_test::{InstanceTest, non_empty},
     },
-    stored_geometry::{BoxIndexing, StoredGeometry},
+    stored_geometry::{BoxIndexing, StoredGeometry, box_test},
 };
 use andromeda_ngsi_ld_lexicon::time_prop::TimeProp;
 use andromeda_ngsi_ld_query::{geo::compiled_geo_query::CompiledGeoQuery, temporal::window::TimeInterval};
@@ -48,6 +50,7 @@ use andromeda_postgresql_seaquery::literal::{false_literal, int_literal};
 use andromeda_postgresql_stored_form::{history_grain::HistoryGrain, tombstone::carries_a_value};
 use andromeda_postgresql_stored_values::attribute_name_key::AttributeNameKey;
 use sea_query::{Condition, DynIden, Expr as SeaExpr, ExprTrait, IntoIden, Query, SelectStatement, SimpleExpr, TableRef};
+use std::iter;
 use typed_builder::TypedBuilder;
 
 /// The instances of one Temporal Evolution a temporal `q` is checked against.
@@ -183,15 +186,57 @@ impl HistoryWindow {
             return Ok(Condition::all().add(false_literal()));
         };
         let aliases = HistoryAliases::top_level();
-        // Clause 4.7.2 stores an invalid geometry as written; the relation
-        // judges its repaired form.
-        let stored = StoredGeometry::written(
-            aliases.instance_column(AttributeHistory::ValueGeometryReach),
-            aliases.instance_column(AttributeHistory::ValueGeometryValid),
-            aliases.instance_column(AttributeHistory::ValueGeometry),
-        );
-        let relation = restriction(&geo.georel, &GeoReference::inline(geo.geometry()), &stored, BoxIndexing::Unindexed)?;
+        let relation = restriction(
+            &geo.georel,
+            &GeoReference::inline(geo.geometry()),
+            &stored_geometry(&aliases),
+            BoxIndexing::Unindexed,
+        )?;
         Ok(self.exists(geoproperty, relation, &aliases))
+    }
+
+    /// Whether one instance of the `GeoProperty` keyed `geoproperty` inside
+    /// the window meets the relation `geo` states, the recorded instances
+    /// read through the stream buckets of `observedAt` where they summarise
+    /// the window.
+    ///
+    /// A window on `observedAt` that opens or closes at an instant reads, of
+    /// each stream of the `GeoProperty`, only the buckets meeting the window
+    /// whose box meets the relation's box, and of each such bucket only its
+    /// rows inside the window, which the box test and the exact relation then
+    /// judge as [`Self::exists_geo`] judges every row. Every geometry a
+    /// bucket recorded lies inside its box, so a bucket whose box misses the
+    /// relation's holds no instance that meets it. Where the branch reads its
+    /// queue, the queued entries, which no bucket holds yet, are probed as
+    /// [`Self::exists_geo`] probes them.
+    ///
+    /// A window on another Temporal Property, an unbounded one, a relation
+    /// that admits no box, and a window reduced to one row are probed as
+    /// [`Self::exists_geo`] probes them.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RenderError`] when the reference geometry cannot be encoded or
+    /// the relation cannot be rendered.
+    pub fn exists_geo_through_buckets(&self, geoproperty: Option<AttributeNameKey>, geo: &CompiledGeoQuery) -> Result<Condition, RenderError> {
+        let (Some(attribute), Some(window), None) = (geoproperty, BucketWindow::of(self.timeproperty, self.interval), &self.reduced) else {
+            return self.exists_geo(geoproperty, geo);
+        };
+        let reference = GeoReference::inline(geo.geometry());
+        let Some(bucket_box) = box_test(&geo.georel, &reference, &probed_bucket_box(), BoxIndexing::Unindexed)? else {
+            return self.exists_geo(geoproperty, geo);
+        };
+        let aliases = HistoryAliases::top_level();
+        let relation = restriction(&geo.georel, &reference, &stored_geometry(&aliases), BoxIndexing::Unindexed)?;
+        // clone: the queued entries are judged by the same relation.
+        let judged = iter::once(Condition::all().add(relation.clone())).chain(self.placement(&aliases));
+        let recorded = bucketed_geometries(&self.branch, &self.of, attribute, &window, bucket_box, judged, &aliases.instance().into_iden());
+        let mut any = Condition::any().add(SeaExpr::exists(recorded));
+        if let Some(queued) = pending_attribute_rows(&self.branch, &self.of, aliases.instance()) {
+            let test = Condition::all().add(self.of_attribute(attribute, &aliases)).add(relation);
+            any = any.add(SeaExpr::exists(self.probe_over(queued, test, &aliases)));
+        }
+        Ok(Condition::all().add(any))
     }
 
     /// The window's correlated probe over the instances of one attribute,
@@ -220,16 +265,40 @@ impl HistoryWindow {
     /// so no read on the axis represents it, and the filters judge the
     /// instances the read represents.
     fn probe(&self, test: Condition, aliases: &HistoryAliases) -> SelectStatement {
+        self.probe_over(attribute_rows(&self.branch, &self.of, aliases.instance()), test, aliases)
+    }
+
+    /// The instances of `source`, narrowed to those inside the interval that
+    /// pass `test` and carry a value.
+    fn probe_over(&self, source: TableRef, test: Condition, aliases: &HistoryAliases) -> SelectStatement {
         let mut probe = Query::select();
-        probe
-            .expr(int_literal(1))
-            .from(attribute_rows(&self.branch, &self.of, aliases.instance()))
-            .cond_where(test)
-            .and_where(carries_a_value(aliases.instance()))
-            .cond_where(axis_present(aliases.instance(), self.timeproperty))
-            .cond_where(axis_window(aliases.instance(), self.timeproperty, &self.interval));
+        probe.expr(int_literal(1)).from(source).cond_where(test);
+        for placed in self.placement(aliases) {
+            probe.cond_where(placed);
+        }
         probe
     }
+
+    /// What an instance under `aliases` meets to be read: it carries a value,
+    /// and it lies on the axis and inside the interval.
+    fn placement(&self, aliases: &HistoryAliases) -> [Condition; 3] {
+        [
+            Condition::all().add(carries_a_value(aliases.instance())),
+            axis_present(aliases.instance(), self.timeproperty),
+            axis_window(aliases.instance(), self.timeproperty, &self.interval),
+        ]
+    }
+}
+
+/// The geometry of the instance under `aliases` as a geo-query reads it.
+/// Clause 4.7.2 stores an invalid geometry as written, and the relation
+/// judges its repaired form.
+fn stored_geometry(aliases: &HistoryAliases) -> StoredGeometry {
+    StoredGeometry::written(
+        aliases.instance_column(AttributeHistory::ValueGeometryReach),
+        aliases.instance_column(AttributeHistory::ValueGeometryValid),
+        aliases.instance_column(AttributeHistory::ValueGeometry),
+    )
 }
 
 #[cfg(test)]

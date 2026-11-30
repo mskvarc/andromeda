@@ -9,6 +9,7 @@
 //! values that a numeric write could afford to keep.
 
 use crate::stage1::{
+    bucket_candidates::{BUCKET_ROW_BOUND, BUCKET_SHORT_WALK, BucketRead},
     entity_conditions::PatternTest,
     extent_candidates::{EXTENT_CANDIDATE_BOUND, EXTENT_SHORT_WALK, ExtentRead},
     pattern_candidates::pattern_candidates,
@@ -43,9 +44,16 @@ pub(super) enum CandidateStep<'q> {
     /// Context Source contributed to a split query, which the Scope query
     /// does not decide locally.
     ScopePaths(&'q ScopeQuery, &'q ContributedEntities),
-    /// The geoquery (clause 4.10), when its relation admits a box: the stream
-    /// extent index yields the Evolutions holding a stream of the
-    /// `GeoProperty` whose extent meets it, beside the contributed Entities.
+    /// The geoquery (clause 4.10), when its relation admits a box and its
+    /// window is on `observedAt` and opens or closes at an instant: the
+    /// stream bucket index yields the Evolutions holding a stream of the
+    /// `GeoProperty` with a bucket in the window whose box meets it, beside
+    /// the contributed Entities.
+    GeometryBuckets(BucketRead<'q>),
+    /// The geoquery (clause 4.10), when its relation admits a box and its
+    /// window is one the buckets do not summarise: the stream extent index
+    /// yields the Evolutions holding a stream of the `GeoProperty` whose
+    /// extent meets it, beside the contributed Entities.
     GeometryExtents(ExtentRead<'q>),
     /// The window (clause 4.11) when it opens at an instant: the horizon
     /// index yields the Evolutions whose instances may reach the window.
@@ -79,11 +87,12 @@ impl<'q> CandidateStep<'q> {
     /// alone.
     ///
     /// The cheapest bounded read that applies is taken: the identifier
-    /// pattern, then the Scope paths, then the geometry extents, then the
-    /// window. A requested ordering cuts the page in an order no candidates
-    /// are read in, so it keeps the walk. The identifier pattern applies when one selector
-    /// carries it: several selectors pair each pattern with its own type,
-    /// which one read of the trigrams cannot.
+    /// pattern, then the Scope paths, then the geometry buckets, then the
+    /// geometry extents, then the window. A requested ordering cuts the page
+    /// in an order no candidates are read in, so it keeps the walk. The
+    /// identifier pattern applies when one selector carries it: several
+    /// selectors pair each pattern with its own type, which one read of the
+    /// trigrams cannot.
     ///
     /// # Errors
     ///
@@ -107,6 +116,9 @@ impl<'q> CandidateStep<'q> {
         if let Some(scope_q) = compiled.entities.scope_q.as_ref() {
             return Ok(Some(CandidateStep::ScopePaths(scope_q, &compiled.contributed)));
         }
+        if let Some(buckets) = BucketRead::of(compiled, names)? {
+            return Ok(Some(CandidateStep::GeometryBuckets(buckets)));
+        }
         if let Some(extents) = ExtentRead::of(compiled, names)? {
             return Ok(Some(CandidateStep::GeometryExtents(extents)));
         }
@@ -119,16 +131,19 @@ impl<'q> CandidateStep<'q> {
         match self {
             CandidateStep::IdPattern(_) => ID_PATTERN_SHORT_WALK,
             CandidateStep::ScopePaths(..) => SCOPE_SHORT_WALK,
+            CandidateStep::GeometryBuckets(_) => BUCKET_SHORT_WALK,
             CandidateStep::GeometryExtents(_) => EXTENT_SHORT_WALK,
             CandidateStep::Window(_) => WINDOW_SHORT_WALK,
         }
     }
 
-    /// The most candidates a page reads before it walks instead.
+    /// The most candidates a page reads before it walks instead; the most
+    /// bucket rows, for the geometry buckets.
     pub(super) const fn bound(&self) -> u64 {
         match self {
             CandidateStep::IdPattern(_) => ID_PATTERN_CANDIDATE_BOUND,
             CandidateStep::ScopePaths(..) => SCOPE_CANDIDATE_BOUND,
+            CandidateStep::GeometryBuckets(_) => BUCKET_ROW_BOUND,
             CandidateStep::GeometryExtents(_) => EXTENT_CANDIDATE_BOUND,
             CandidateStep::Window(_) => WINDOW_CANDIDATE_BOUND,
         }
@@ -141,11 +156,11 @@ impl<'q> CandidateStep<'q> {
     ///
     /// Only the window's read costs what it reads rather than what the
     /// filter keeps: it yields every Evolution written since the hour before
-    /// the window's start, while the trigram, Scope path and extent reads
-    /// yield close to the Evolutions their filter keeps.
+    /// the window's start, while the trigram, Scope path, bucket and extent
+    /// reads yield close to the Evolutions their filter keeps.
     pub(super) const fn dense_walk(&self) -> Option<u32> {
         match self {
-            CandidateStep::IdPattern(_) | CandidateStep::ScopePaths(..) | CandidateStep::GeometryExtents(_) => None,
+            CandidateStep::IdPattern(_) | CandidateStep::ScopePaths(..) | CandidateStep::GeometryBuckets(_) | CandidateStep::GeometryExtents(_) => None,
             CandidateStep::Window(_) => Some(WINDOW_DENSE_WALK),
         }
     }
@@ -162,16 +177,23 @@ impl<'q> CandidateStep<'q> {
         match self {
             // A gated-off branch still launches the workers of a Gather under
             // it, so the index reads run serially.
-            CandidateStep::IdPattern(_) | CandidateStep::ScopePaths(..) | CandidateStep::GeometryExtents(_) | CandidateStep::Window(_) => {
-                StatementPlanning::GenericGatedBranches
-            }
+            CandidateStep::IdPattern(_)
+            | CandidateStep::ScopePaths(..)
+            | CandidateStep::GeometryBuckets(_)
+            | CandidateStep::GeometryExtents(_)
+            | CandidateStep::Window(_) => StatementPlanning::GenericGatedBranches,
         }
     }
 
     /// How the count is read.
+    ///
+    /// The bucket read bounds the rows it reads by its own bound, so the
+    /// count gates on that bound: a gate at another one would take a read cut
+    /// short for every candidate.
     pub(super) const fn count_read(&self) -> CountRead {
         match self {
             CandidateStep::IdPattern(_) | CandidateStep::ScopePaths(..) | CandidateStep::GeometryExtents(_) => CountRead::Gated(COUNT_CANDIDATE_BOUND),
+            CandidateStep::GeometryBuckets(_) => CountRead::Gated(BUCKET_ROW_BOUND),
             CandidateStep::Window(_) => CountRead::Walked,
         }
     }
@@ -180,16 +202,20 @@ impl<'q> CandidateStep<'q> {
     pub(super) const fn pattern_test(&self) -> PatternTest {
         match self {
             CandidateStep::IdPattern(_) => PatternTest::Answered,
-            CandidateStep::ScopePaths(..) | CandidateStep::GeometryExtents(_) | CandidateStep::Window(_) => PatternTest::Tested,
+            CandidateStep::ScopePaths(..) | CandidateStep::GeometryBuckets(_) | CandidateStep::GeometryExtents(_) | CandidateStep::Window(_) => {
+                PatternTest::Tested
+            }
         }
     }
 
-    /// The candidates of `branch`, unbounded: surrogate keys over recorded
+    /// The candidates of `branch`, unbounded but for the bucket rows the
+    /// bucket read stops one past its bound at: surrogate keys over recorded
     /// rows alone, identifiers where the branch reads its queue.
     pub(super) fn candidates(&self, branch: &HistoryBranch) -> SelectStatement {
         match self {
             CandidateStep::IdPattern(pattern) => pattern_candidates(branch, pattern),
             CandidateStep::ScopePaths(scope_q, contributed) => scope_candidates(branch, scope_q, contributed),
+            CandidateStep::GeometryBuckets(buckets) => buckets.candidates(branch),
             CandidateStep::GeometryExtents(extents) => extents.candidates(branch),
             CandidateStep::Window(window) => window.candidates(branch),
         }
@@ -200,7 +226,8 @@ impl<'q> CandidateStep<'q> {
 mod tests {
     use crate::stage1::{
         build_stage1_entity_ids,
-        query_fixture::{id_pattern, instant, near_query, opened, recorded_stage1, sensor_names, sensors},
+        candidate_step::CandidateStep,
+        query_fixture::{id_pattern, instant, near_query, on_axis, opened, recorded_stage1, sensor_names, sensors},
     };
     use andromeda_ngsi_ld_lexicon::time_prop::TimeProp;
     use andromeda_ngsi_ld_query::{
@@ -257,10 +284,28 @@ mod tests {
 
     #[test]
     fn the_scope_paths_take_precedence_over_the_geometry_extents() {
-        let mut compiled = near_query(4.5, "2000");
+        let mut compiled = on_axis(near_query(4.5, "2000"), TimeProp::Created);
         compiled.entities.scope_q = Some("/city/moved1".parse::<ScopeQuery>().expect("valid scope query"));
         let statement = recorded_stage1(&compiled).select;
         assert_statement_snapshot!("candidate-step-the-scope-paths-take-precedence-over-the-geometry-extents", statement);
+    }
+
+    #[test]
+    fn the_scope_paths_take_precedence_over_the_geometry_buckets() {
+        let mut compiled = near_query(4.5, "2000");
+        compiled.entities.scope_q = Some("/city/moved1".parse::<ScopeQuery>().expect("valid scope query"));
+        let statement = recorded_stage1(&compiled).select;
+        assert_statement_snapshot!("candidate-step-the-scope-paths-take-precedence-over-the-geometry-buckets", statement);
+    }
+
+    #[test]
+    fn the_geometry_buckets_take_precedence_over_the_geometry_extents() {
+        let near = near_query(4.5, "2000");
+        let observed = CandidateStep::chosen(&near, &sensor_names()).expect("renders");
+        assert!(matches!(observed, Some(CandidateStep::GeometryBuckets(_))), "{observed:?}");
+        let created = on_axis(near_query(4.5, "2000"), TimeProp::Created);
+        let step = CandidateStep::chosen(&created, &sensor_names()).expect("renders");
+        assert!(matches!(step, Some(CandidateStep::GeometryExtents(_))), "{step:?}");
     }
 
     #[test]

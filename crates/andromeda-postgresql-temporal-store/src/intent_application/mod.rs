@@ -5,15 +5,15 @@
 //! statements that read the intents where they are: the claimed rows of the
 //! queue for the drain, the commit's own intents bound as one array for a
 //! commit that records natively. The statements write the Temporal Evolutions
-//! and streams, the instance replacements and claims, the
-//! history rows, the stream extents covering their geometries and the stream
-//! shapes their values carry, and the Scope rows; nothing is read back into
-//! the broker beyond the keys of the evolutions the application created, which
-//! the statements after them are sent, the types the existing evolutions
-//! gained, whose streams the stream census counts next, and the rows a
-//! replacement removes. The
-//! drain runs the sequence in the transaction that also removes the intents, so a
-//! reader sees each entry queued or recorded, never both.
+//! and streams, the instance replacements and claims, the history rows, the
+//! stream extents and the buckets of `observedAt` covering their geometries
+//! and the stream shapes their values carry, and the Scope rows; nothing is
+//! read back into the broker beyond the keys of the evolutions the application
+//! created, which the statements after them are sent, the types the existing
+//! evolutions gained, whose streams the stream census counts next, and the
+//! rows a replacement removes. The drain runs the sequence in the transaction
+//! that also removes the intents, so a reader sees each entry queued or
+//! recorded, never both.
 
 /// The catalogue an application establishes first.
 mod catalog_statements;
@@ -23,8 +23,8 @@ mod deletion_judgement;
 mod established_evolutions;
 /// The Temporal Evolutions an application writes, and their type memberships.
 mod evolution_upsert;
-/// The history and Scope rows, the stream extents and shapes and the instance
-/// claims an application records.
+/// The history and Scope rows, the stream extents, buckets and shapes and the
+/// instance claims an application records.
 mod history_statements;
 /// The intents an application reads, and their entries.
 pub mod intent_source;
@@ -46,6 +46,7 @@ use crate::{
             released_claims_statement,
             replaced_instances_statement,
             scope_history_statement,
+            stream_buckets_statement,
             stream_shapes_statement,
         },
         intent_source::{E, EntryReads, Input, IntentSource, StagedSource},
@@ -186,8 +187,8 @@ impl Step {
 /// references them, the refusal of an untyped observation after the
 /// evolutions the source itself creates, the streams of the intents stating
 /// no type after that refusal, the instance replacements before the claims
-/// and rows that take their place, the stream extents and shapes after the
-/// history rows whose geometries and values they cover, and the activity
+/// and rows that take their place, the stream extents, buckets and shapes
+/// after the history rows whose geometries and values they cover, and the activity
 /// horizons beside the history rows whose instants they bound. Every statement
 /// reading attribute entries after the evolutions are written reads the keys
 /// of the ones the application created, which decide the ends of an instance
@@ -227,6 +228,9 @@ fn application_steps() -> Vec<Step> {
         }),
         Step::of(StepRole::Write, Some(TemporalIntentReach::AttributeEntry), everything, |source, schema| {
             Ok(extent_growth_statement(source, schema).into())
+        }),
+        Step::of(StepRole::Write, Some(TemporalIntentReach::AttributeEntry), everything, |source, schema| {
+            stream_buckets_statement(source, schema).map(StepStatement::from)
         }),
         Step::of(StepRole::Write, Some(TemporalIntentReach::AttributeEntry), everything, |source, schema| {
             Ok(stream_shapes_statement(source, schema).into())

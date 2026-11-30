@@ -90,8 +90,8 @@ WITH
             )
           )
           AND "qh"."value_kind" <> (0)
-          AND "qh"."observed_at" IS NOT NULL
-          AND "qh"."observed_at" < $9
+          AND "qh"."created_at" IS NOT NULL
+          AND "qh"."created_at" < $9
       )
       OR "e"."id" = $10
     )
@@ -138,7 +138,7 @@ WITH
             JOIN "entities" AS "re" ON "re"."entity_key" = "rs"."entity_key"
         ) AS "ah"
       WHERE
-        "ah"."observed_at" < $9
+        "ah"."created_at" < $9
         AND "ah"."entity_id" = "e"."id"
     )
   ORDER BY
@@ -293,8 +293,8 @@ UNION ALL
                 )
               )
               AND "qh"."value_kind" <> (0)
-              AND "qh"."observed_at" IS NOT NULL
-              AND "qh"."observed_at" < $9
+              AND "qh"."created_at" IS NOT NULL
+              AND "qh"."created_at" < $9
           )
           OR "e"."id" = $10
         )
@@ -353,7 +353,7 @@ UNION ALL
                 JOIN "entities" AS "re" ON "re"."entity_key" = "rs"."entity_key"
             ) AS "ah"
           WHERE
-            "ah"."observed_at" < $9
+            "ah"."created_at" < $9
             AND "ah"."entity_id" = "e"."id"
         )
       ORDER BY
@@ -446,8 +446,8 @@ UNION ALL
                 )
               )
               AND "qh"."value_kind" <> (0)
-              AND "qh"."observed_at" IS NOT NULL
-              AND "qh"."observed_at" < $9
+              AND "qh"."created_at" IS NOT NULL
+              AND "qh"."created_at" < $9
           )
           OR "e"."id" = $10
         )
@@ -506,7 +506,7 @@ UNION ALL
                 JOIN "entities" AS "re" ON "re"."entity_key" = "rs"."entity_key"
             ) AS "ah"
           WHERE
-            "ah"."observed_at" < $9
+            "ah"."created_at" < $9
             AND "ah"."entity_id" = "e"."id"
         )
       ORDER BY

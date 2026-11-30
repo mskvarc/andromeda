@@ -63,9 +63,6 @@ enum PostgisFunction {
     /// `ST_IsValid(geom)`.
     #[iden = "ST_IsValid"]
     IsValid,
-    /// `ST_MakeEnvelope(xmin, ymin, xmax, ymax, srid)`.
-    #[iden = "ST_MakeEnvelope"]
-    MakeEnvelope,
     /// `ST_Envelope(geom)`.
     #[iden = "ST_Envelope"]
     Envelope,
@@ -101,7 +98,7 @@ const BOUNDING_BOXES_OVERLAP: &str = "&&";
 const BOUNDING_BOX_CONTAINS: &str = "~";
 
 /// The spatial reference system every stored geometry is in (WGS 84).
-const WGS84_SRID: i32 = 4326;
+pub(crate) const WGS84_SRID: i32 = 4326;
 
 /// Build a spatial function call from its two geometry operands.
 fn binary_spatial(function: PostgisFunction, geo_col: SimpleExpr, ref_geom: SimpleExpr) -> SimpleExpr {
@@ -213,23 +210,6 @@ pub fn st_disjoint(geo_col: SimpleExpr, ref_geom: SimpleExpr) -> SimpleExpr {
     binary_spatial(PostgisFunction::Disjoint, geo_col, ref_geom)
 }
 
-/// `PostGIS`: `ST_MakeEnvelope(min_x, min_y, max_x, max_y, 4326)` - the WGS 84
-/// rectangle spanning two longitude/latitude corners.
-///
-/// The corners are computed from a request, so they bind as parameters.
-#[must_use]
-pub fn st_make_envelope(min: [f64; 2], max: [f64; 2]) -> SimpleExpr {
-    Func::cust(PostgisFunction::MakeEnvelope)
-        .args([
-            Expr::val(min[0]),
-            Expr::val(min[1]),
-            Expr::val(max[0]),
-            Expr::val(max[1]),
-            Expr::val(WGS84_SRID),
-        ])
-        .into()
-}
-
 /// `PostGIS`: `geometry && envelope` - whether the two bounding boxes overlap.
 ///
 /// The one test a geometry `GiST` index answers directly, so it is what a
@@ -279,9 +259,11 @@ pub fn st_collect(a: SimpleExpr, b: SimpleExpr) -> SimpleExpr {
 }
 
 /// `PostGIS`: the aggregate `ST_Collect(geom)` - the collection of the
-/// geometries of every row of a group, `NULL` ones left out.
+/// geometries of every row of a group, `NULL` ones left out. It refuses
+/// geometries of mixed dimensions, so a statement boxes a group's geometries
+/// through `planar_box_of_rows`, which flattens them first.
 #[must_use]
-pub fn st_collect_rows(geom: SimpleExpr) -> SimpleExpr {
+pub(crate) fn st_collect_rows(geom: SimpleExpr) -> SimpleExpr {
     Func::cust(PostgisFunction::Collect).args([geom]).into()
 }
 
@@ -388,28 +370,30 @@ pub fn st_zmflag(geometry: SimpleExpr) -> SimpleExpr {
 
 #[cfg(test)]
 mod tests {
-    use crate::postgis::{
-        bounding_box_contains,
-        bounding_boxes_overlap,
-        exact_contains,
-        exact_dwithin,
-        exact_equals,
-        exact_intersects,
-        exact_overlaps,
-        exact_within,
-        judged_geometry,
-        repaired_when_invalid,
-        st_as_text,
-        st_collect,
-        st_collect_rows,
-        st_disjoint,
-        st_envelope,
-        st_geom_from_text_wgs84,
-        st_make_envelope,
-        st_point_wgs84,
-        st_zmflag,
-        unindexed_bounding_boxes_overlap,
-        validated_geom_from_ewkb,
+    use crate::{
+        postgis::{
+            bounding_box_contains,
+            bounding_boxes_overlap,
+            exact_contains,
+            exact_dwithin,
+            exact_equals,
+            exact_intersects,
+            exact_overlaps,
+            exact_within,
+            judged_geometry,
+            repaired_when_invalid,
+            st_as_text,
+            st_collect,
+            st_collect_rows,
+            st_disjoint,
+            st_envelope,
+            st_geom_from_text_wgs84,
+            st_point_wgs84,
+            st_zmflag,
+            unindexed_bounding_boxes_overlap,
+            validated_geom_from_ewkb,
+        },
+        postgis_envelope::st_make_envelope,
     };
     use sea_query::{Expr, PostgresQueryBuilder, Query, SimpleExpr};
 
