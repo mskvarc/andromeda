@@ -6,9 +6,11 @@
 //! over one Entity of twenty Attributes, one change against a thousand to a
 //! hundred thousand Subscriptions sharing ten filters, one change against
 //! Subscriptions whose filters each need an Attribute the Entity lacks, and
-//! one change against many `geoQ` Subscriptions placed over a city.
+//! one change against many `geoQ` Subscriptions placed over a city, and how
+//! long a reload of the subscription cache keeps a matcher waiting.
 
 mod geo_match;
+mod reload;
 
 use andromeda_context_commit::{
     change_event::ChangeEvent,
@@ -50,6 +52,7 @@ use andromeda_ngsi_ld_representation::sys_attrs::SysAttrsInclusion;
 use andromeda_subscription::{
     candidate_index::CandidateIndex,
     compiled::CompiledSubscription,
+    error::SubscriptionError,
     geo_filter::SubscriptionGeoFilter,
     geo_routing::Placement,
     indexed_subscription::IndexedSubscription,
@@ -61,7 +64,11 @@ use andromeda_tenancy::tenant_ref::TenantRef;
 use chrono::{DateTime, Utc};
 use criterion::{BenchmarkId, Criterion};
 use iri_rs::{Iri, iri};
-use std::{hint::black_box, num::NonZeroU32, sync::Arc};
+use std::{
+    hint::black_box,
+    num::{NonZeroU32, TryFromIntError},
+    sync::Arc,
+};
 use url::Url;
 
 /// The vocabulary every benchmark attribute is a term of.
@@ -125,6 +132,26 @@ enum SetupError {
     /// The endpoint is not a URL.
     #[error("the endpoint is not a URL")]
     Endpoint(#[from] url::ParseError),
+    /// A listed `geoQ` does not read as a geo-query.
+    #[error("a listed geoQ does not read")]
+    ListedGeoQ(#[from] serde_json::Error),
+    /// The cache could not reload the listing.
+    #[error("the cache could not reload")]
+    Reload(#[from] SubscriptionError),
+    /// A Subscription count does not fit the platform's sizes.
+    #[error("a subscription count does not fit")]
+    Count(#[from] TryFromIntError),
+    /// The cache holds another number of Subscriptions than the listing it reloaded.
+    #[error("the cache holds {cached} Subscriptions after reloading a listing of {listed}")]
+    Cached {
+        /// How many Subscriptions the listing holds.
+        listed: usize,
+        /// How many Subscriptions the cache holds.
+        cached: usize,
+    },
+    /// The reader beside a reload panicked.
+    #[error("the reader beside a reload panicked")]
+    Reader,
 }
 
 /// The `q` text `filter` with every attribute name written as an expanded
@@ -353,6 +380,7 @@ fn main() -> Result<(), SetupError> {
     one_change_against_many_subscriptions(&mut criterion, &fixture)?;
     one_change_against_subscriptions_needing_an_absent_attribute(&mut criterion, &fixture)?;
     geo_match::one_change_against_many_placed_subscriptions(&mut criterion, &fixture.terms)?;
+    reload::one_reload_beside_a_matcher(&mut criterion)?;
     criterion.final_summary();
     Ok(())
 }
