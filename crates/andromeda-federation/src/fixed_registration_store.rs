@@ -1,4 +1,4 @@
-//! A fixed in-memory registration store, local-type resolver and geoquery terms for the forwarding tests. Registration matching reads candidates through [`RegistrationStore::find_matching`], which answers the whole fixed list as the superset preselect it is allowed to be and records the specifications it was asked with, and a read by identifier answers the fixed registration of that identifier as stored, expired or not; every other read answers nothing, a creation is refused as an unavailable store, and an update or deletion finds no registration.
+//! A fixed in-memory registration store, local-type resolver and geoquery terms for the forwarding tests. Registration matching reads candidates through [`RegistrationStore::find_matching`], which answers the whole fixed list as the superset preselect it is allowed to be and records the specifications and the geoquery it was asked with, and a read by identifier answers the fixed registration of that identifier as stored, expired or not; every other read answers nothing, a creation is refused as an unavailable store, and an update or deletion finds no registration.
 
 use crate::{FederationService, local_entity_type::LocalEntityTypeResolver, local_source::LocalSource};
 use andromeda_configuration::schema::federation::FederationConfig;
@@ -14,8 +14,8 @@ use andromeda_ngsi_ld_lexicon::{
 use andromeda_ngsi_ld_model::{csource_change_revision::CsourceChangeRevision, registration::ContextSourceRegistration};
 use andromeda_ngsi_ld_number::json_value::value_census::JsonValueLimit;
 use andromeda_ngsi_ld_query::{
-    csr::{compiled::CompiledCsrQuery, expanded_entity_specification::ExpandedEntitySpecification},
-    geo::{admission::GeoQueryAdmission, near_distance_band::NearDistanceBand},
+    csr::compiled::CompiledCsrQuery,
+    geo::{admission::GeoQueryAdmission, compiled_geo_query::CompiledGeoQuery, near_distance_band::NearDistanceBand},
     page_window::PageWindow,
 };
 use andromeda_registration::{
@@ -29,6 +29,7 @@ use andromeda_registration::{
         forwarding_outcome::ForwardingOutcome,
         mutation::RegistrationMutation,
         page::RegistrationPage,
+        preselect::RegistrationPreselect,
         written_registration::WrittenRegistration,
     },
 };
@@ -47,7 +48,13 @@ use std::{
 /// A forwarding service choosing among `registrations`, holding no entity of
 /// its own and resolving only embedded contexts, never the network.
 pub(crate) fn offline_service(registrations: Vec<ContextSourceRegistration>) -> FederationService {
-    let store = Arc::new(FixedRegistrationStore::new(registrations));
+    offline_service_over(Arc::new(FixedRegistrationStore::new(registrations)))
+}
+
+/// A forwarding service choosing among the registrations `store` holds, so a
+/// test can read what the store was asked; it holds no entity of its own and
+/// resolves only embedded contexts, never the network.
+pub(crate) fn offline_service_over(store: Arc<FixedRegistrationStore>) -> FederationService {
     let census = store.census();
     FederationService::new(
         store,
@@ -104,6 +111,9 @@ pub(crate) struct FixedRegistrationStore {
     /// The clause 5.12 specifications each matching query asked with, in
     /// their debug rendering, one entry per query.
     asked_specifications: Mutex<Vec<Vec<String>>>,
+    /// The geoquery each matching query asked with, one entry per query,
+    /// `None` for a query that named none.
+    asked_geo: Mutex<Vec<Option<CompiledGeoQuery>>>,
 }
 
 impl FixedRegistrationStore {
@@ -113,6 +123,7 @@ impl FixedRegistrationStore {
             registrations,
             recorded_outcomes: AtomicUsize::new(0),
             asked_specifications: Mutex::new(Vec::new()),
+            asked_geo: Mutex::new(Vec::new()),
         }
     }
 
@@ -130,6 +141,11 @@ impl FixedRegistrationStore {
     /// entry per query, each specification in its debug rendering.
     pub(crate) fn asked_specifications(&self) -> Vec<Vec<String>> {
         self.asked_specifications.lock().expect("the record is not poisoned").clone() // clone: the caller reads a snapshot of the record
+    }
+
+    /// The geoquery every matching query asked with, one entry per query.
+    pub(crate) fn asked_geo(&self) -> Vec<Option<CompiledGeoQuery>> {
+        self.asked_geo.lock().expect("the record is not poisoned").clone()
     }
 }
 
@@ -217,7 +233,7 @@ impl RegistrationStore for FixedRegistrationStore {
 
     fn find_matching<'life0, 'life1, 'life2, 'async_trait>(
         &'life0 self,
-        entities: &'life1 [ExpandedEntitySpecification<'life2>],
+        preselect: &'life1 RegistrationPreselect<'life2>,
     ) -> BoxFuture<'async_trait, Result<Vec<ContextSourceRegistration>, RegistrationError>>
     where
         'life0: 'async_trait,
@@ -227,7 +243,8 @@ impl RegistrationStore for FixedRegistrationStore {
         self.asked_specifications
             .lock()
             .expect("the record is not poisoned")
-            .push(entities.iter().map(|specification| format!("{specification:?}")).collect());
+            .push(preselect.entities.iter().map(|specification| format!("{specification:?}")).collect());
+        self.asked_geo.lock().expect("the record is not poisoned").push(preselect.geo.cloned());
         let registrations = self.registrations.clone(); // clone: every query answers its own copy of the fixed list
         Box::pin(async { Ok(registrations) })
     }

@@ -60,6 +60,8 @@ mod n_fed_qry_8005;
 mod n_fed_qry_8006;
 mod n_fed_qry_8007;
 mod n_fed_qry_8008;
+mod n_fed_qry_8009;
+mod n_fed_qry_8010;
 mod n_fed_qry_9397;
 mod n_fed_qry_9398;
 mod n_fed_qry_9399;

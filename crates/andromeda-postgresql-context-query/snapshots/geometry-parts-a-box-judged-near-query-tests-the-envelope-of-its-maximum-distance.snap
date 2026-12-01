@@ -1,0 +1,17 @@
+---
+source: crates/andromeda-postgresql-context-query/src/csr/geometry_parts.rs
+---
+SELECT
+  "id"
+FROM
+  "context_source_registrations"
+WHERE
+  "location" IS NOT NULL
+  AND (
+    COALESCE("location_reach", "location_valid", "location") && ST_MakeEnvelope($1, $2, $3, $4, $5)
+  )
+1: Double 13.39257028915225
+2: Double 52.49547715261454
+3: Double 13.407429710847751
+4: Double 52.50452284738546
+5: Int 4326

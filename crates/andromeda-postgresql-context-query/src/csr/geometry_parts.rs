@@ -10,12 +10,30 @@
 //! the geometry and those whose geometry meets the reduced relation as two
 //! parts, each through its own partial index, and merges them. The parts are
 //! disjoint, so a registration is never counted twice.
+//!
+//! The selection of the registrations a forwarded query contacts reads the
+//! same two parts with the box test alone ([`Judgement::BoxHits`]): the typed
+//! judgement of each registration it reads stays the authority, so its
+//! preselect only has to keep every registration that judgement keeps.
 
-use andromeda_ngsi_ld_query::geo::{compiled_geo_query::CompiledGeoQuery, registration_area::RegistrationGeometry};
-use andromeda_postgresql_query::{error::RenderError, geo_predicate::registration_area, geo_reference::ReferenceReading, stored_geometry::StoredGeometry};
+use andromeda_ngsi_ld_query::{
+    geo::{compiled_geo_query::CompiledGeoQuery, registration_area::RegistrationGeometry},
+    page_window::PageWindow,
+};
+use andromeda_postgresql_query::{
+    error::RenderError,
+    geo_predicate::registration_area,
+    geo_reference::ReferenceReading,
+    judgement::Judgement,
+    page_window::apply_identifier_window,
+    stored_geometry::StoredGeometry,
+};
 use andromeda_postgresql_schema::csr::Csr;
-use andromeda_postgresql_seaquery::statement_planning::StatementPlanning;
-use sea_query::{Condition, Expr as SeaExpr, ExprTrait};
+use andromeda_postgresql_seaquery::{
+    pg_array::{array_cat, array_of_subquery},
+    statement_planning::StatementPlanning,
+};
+use sea_query::{Condition, Expr as SeaExpr, ExprTrait, Query, SimpleExpr};
 
 /// How PostgreSQL plans a discovery statement: any plan the plan cache
 /// chooses, so the reference is spelled into each test.
@@ -27,23 +45,62 @@ pub struct GeometryParts {
     /// The registrations that declare no geometry of the kind the query names.
     pub absent: Condition,
     /// The registrations whose geometry meets the relation the query reduces
-    /// to, behind the box test that reaches the spatial index.
+    /// to, behind the box test that reaches the spatial index, or whose box
+    /// passes that test alone under [`Judgement::BoxHits`].
     pub present: Condition,
 }
 
-/// The two parts `geo` splits discovery into, or `None` when its reduction
+/// How much of each part [`GeometryParts::member_ids`] reads.
+#[derive(Debug, Clone, Copy)]
+pub enum PartWindow<'w> {
+    /// Every registration the part keeps, in no order.
+    Whole,
+    /// The registrations of the part that can fall on the page the window
+    /// selects: the part read in identifier order through the window widened
+    /// to reach the page's end, so the page cut from the merged parts is the
+    /// page of their union.
+    Through(&'w PageWindow),
+}
+
+impl GeometryParts {
+    /// `array_cat(ARRAY(<absent ids>), ARRAY(<present ids>))`: the
+    /// identifiers of the registrations `base` keeps in each part, read as
+    /// `window` says, for an `id = ANY(...)` test. Each part reads its own
+    /// partial index.
+    #[must_use]
+    pub fn member_ids(&self, base: &Condition, window: PartWindow<'_>) -> SimpleExpr {
+        array_cat(part_ids(base, &self.absent, window), part_ids(base, &self.present, window))
+    }
+}
+
+/// `ARRAY(SELECT id ... WHERE base AND part)`, read as `window` says.
+fn part_ids(base: &Condition, part: &Condition, window: PartWindow<'_>) -> SimpleExpr {
+    let mut select = Query::select();
+    // clone: each part's subquery owns the shared filter and its own part
+    select.column(Csr::Id).from(Csr::Table).cond_where(base.clone().add(part.clone()));
+    match window {
+        PartWindow::Whole => {}
+        PartWindow::Through(window) => {
+            apply_identifier_window(&mut select, SeaExpr::col(Csr::Id), &window.through_page_end());
+        }
+    }
+    array_of_subquery(select.take())
+}
+
+/// The two parts `geo` splits a registration read into, the present one
+/// judged as `judgement` asks, or `None` when the reduction so judged
 /// constrains no geometry and every registration is kept.
 ///
 /// # Errors
 ///
 /// Returns [`RenderError::ReferenceGeometryEncoding`] when the reference
 /// geometry has no EWKB spelling the store can bind.
-pub fn geometry_parts(geo: &CompiledGeoQuery) -> Result<Option<GeometryParts>, RenderError> {
+pub fn geometry_parts(geo: &CompiledGeoQuery, judgement: Judgement) -> Result<Option<GeometryParts>, RenderError> {
     let (written, repaired, reach) = registration_geometry_columns(geo);
     // Clause 4.7.2 stores an invalid geometry as written; the relation judges
     // its repaired form, and the box test reads the box the index keys.
     let stored = StoredGeometry::written(SeaExpr::col(reach), SeaExpr::col(repaired), SeaExpr::col(written));
-    let Some(area) = registration_area(geo, &stored, ReferenceReading::under(DISCOVERY_PLANNING))? else {
+    let Some(area) = registration_area(geo, &stored, ReferenceReading::under(DISCOVERY_PLANNING), judgement)? else {
         return Ok(None);
     };
     Ok(Some(GeometryParts {
@@ -69,6 +126,7 @@ mod tests {
     use crate::csr::geometry_parts::{GeometryParts, geometry_parts};
     use andromeda_ngsi_ld_geometry::{geo_rel::GeoRel, geometry::Geometry, positive_distance::PositiveDistance};
     use andromeda_ngsi_ld_query::geo::compiled_geo_query::CompiledGeoQuery;
+    use andromeda_postgresql_query::judgement::Judgement;
     use andromeda_postgresql_schema::csr::Csr;
     use andromeda_postgresql_seaquery::assert_statement_snapshot;
     use sea_query::{Condition, PostgresQueryBuilder, Query, SelectStatement};
@@ -96,7 +154,7 @@ mod tests {
     }
 
     fn parts(geo: &CompiledGeoQuery) -> (SelectStatement, SelectStatement) {
-        let GeometryParts { absent, present } = geometry_parts(geo).expect("renders").expect("constrains the geometry");
+        let GeometryParts { absent, present } = geometry_parts(geo, Judgement::Relation).expect("renders").expect("constrains the geometry");
         (render(absent), render(present))
     }
 
@@ -153,7 +211,7 @@ mod tests {
         let (_, bounded) = parts(&query(near(Some("500"), Some("100")), LOCATION, &serde_json::json!([13.4, 52.5])));
         assert_statement_snapshot!("geometry-parts-a-near-relation-is-tested-against-its-maximum-distance-only", bounded);
         assert!(
-            geometry_parts(&query(near(None, Some("100")), LOCATION, &serde_json::json!([13.4, 52.5])))
+            geometry_parts(&query(near(None, Some("100")), LOCATION, &serde_json::json!([13.4, 52.5])), Judgement::Relation)
                 .expect("renders")
                 .is_none(),
             "a minimum distance alone keeps every registration"
@@ -180,15 +238,82 @@ mod tests {
         assert_statement_snapshot!("geometry-parts-a-topological-relation-is-prefiltered-by-its-reduced-relations-box-2", disjoint);
     }
 
+    /// Clause 5.10.2.4 keeps a registration whose location "possibly
+    /// contains" a match; under the box judgement the present part is that
+    /// location's box overlapping the reference, with no exact relation.
+    #[test]
+    fn a_box_judged_part_tests_the_box_alone() {
+        let GeometryParts { absent, present } = geometry_parts(&query(GeoRel::Within, LOCATION, &serde_json::json!([1.0, 2.0])), Judgement::BoxHits)
+            .expect("renders")
+            .expect("constrains the geometry");
+        assert_statement_snapshot!("geometry-parts-a-box-judged-part-tests-the-box-alone-1", render(absent));
+        assert_statement_snapshot!("geometry-parts-a-box-judged-part-tests-the-box-alone-2", render(present));
+    }
+
+    /// `disjoint` reduces to "not within", which a geometry arbitrarily far
+    /// from the reference meets, so no box bounds the registrations it keeps.
+    #[test]
+    fn a_box_judged_disjoint_query_has_no_parts() {
+        assert!(
+            geometry_parts(&query(GeoRel::Disjoint, LOCATION, &serde_json::json!([1.0, 2.0])), Judgement::BoxHits)
+                .expect("renders")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn a_box_judged_minimum_distance_only_query_has_no_parts() {
+        assert!(
+            geometry_parts(&query(near(None, Some("100")), LOCATION, &serde_json::json!([13.4, 52.5])), Judgement::BoxHits)
+                .expect("renders")
+                .is_none()
+        );
+    }
+
+    /// A `near` reads the reach box the spatial index keys against the
+    /// envelope of the maximum distance, the minimum distance excluding none.
+    #[test]
+    fn a_box_judged_near_query_tests_the_envelope_of_its_maximum_distance() {
+        let GeometryParts { present, .. } = geometry_parts(
+            &query(near(Some("500"), Some("100")), LOCATION, &serde_json::json!([13.4, 52.5])),
+            Judgement::BoxHits,
+        )
+        .expect("renders")
+        .expect("constrains the geometry");
+        assert_statement_snapshot!(
+            "geometry-parts-a-box-judged-near-query-tests-the-envelope-of-its-maximum-distance",
+            render(present)
+        );
+    }
+
+    /// `contains`, `equals` and `overlaps` reduce to the relations whose box
+    /// test a registration's geometry has to pass, and under the box judgement
+    /// the present part is that test alone.
+    #[test]
+    fn a_box_judged_contains_equals_and_overlaps_query_tests_the_box_of_its_reduction() {
+        for (index, georel) in [GeoRel::Contains, GeoRel::Equals, GeoRel::Overlaps].into_iter().enumerate() {
+            let GeometryParts { present, .. } = geometry_parts(&query(georel, LOCATION, &serde_json::json!([1.0, 2.0])), Judgement::BoxHits)
+                .expect("renders")
+                .expect("constrains the geometry");
+            assert_statement_snapshot!(
+                format!(
+                    "geometry-parts-a-box-judged-contains-equals-and-overlaps-query-tests-the-box-of-its-reduction-{}",
+                    index + 1
+                ),
+                render(present)
+            );
+        }
+    }
+
     /// Clause 4.10 defines every `georel` on the horizontal plane, so an
     /// altitude on the reference leaves the statement unchanged.
     #[test]
     fn a_three_dimensional_reference_renders_the_same_parts_as_a_two_dimensional_one() {
         for georel in [GeoRel::Within, GeoRel::Contains, GeoRel::Disjoint, near(Some("500"), Some("10"))] {
-            let flat = geometry_parts(&query(georel.clone(), LOCATION, &serde_json::json!([1.0, 2.0])))
+            let flat = geometry_parts(&query(georel.clone(), LOCATION, &serde_json::json!([1.0, 2.0])), Judgement::Relation)
                 .expect("renders")
                 .expect("constrains the geometry");
-            let elevated = geometry_parts(&query(georel, LOCATION, &serde_json::json!([1.0, 2.0, 3.0])))
+            let elevated = geometry_parts(&query(georel, LOCATION, &serde_json::json!([1.0, 2.0, 3.0])), Judgement::Relation)
                 .expect("renders")
                 .expect("constrains the geometry");
             let shape = |condition: Condition| {

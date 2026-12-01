@@ -27,11 +27,13 @@ chrono = "0.4.45"
 derive_more = { version = "2.1.1", features = ["try_from"] }
 iri-rs = { version = "4.1.1", features = ["serde", "static"] }
 sea-query = { version = "1.0.2", features = ["backend-postgres", "with-chrono"] }
+tracing = "0.1.44"
 
 [dev-dependencies]
 andromeda-architecture-checks.workspace = true
 andromeda-ngsi-ld-geometry.workspace = true
 andromeda-ngsi-ld-query = { workspace = true, features = ["test-support"] }
+andromeda-postgresql-encoding.workspace = true
 andromeda-postgresql-seaquery = { workspace = true, features = ["test-support"] }
 criterion = "0.8.2"
 insta = "1.49.0"
