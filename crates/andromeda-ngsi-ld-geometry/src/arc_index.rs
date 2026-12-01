@@ -7,7 +7,7 @@ use geo::{Line, Rect};
 use rstar::{AABB, RTree, RTreeObject};
 
 /// One great-circle arc of a geometry, under the box that covers it.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(crate) struct IndexedArc {
     /// The arc.
     pub(crate) arc: Line<f64>,

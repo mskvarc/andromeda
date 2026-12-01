@@ -34,7 +34,8 @@
 //! threshold, and the geodesic is computed only inside it.
 //!
 //! Only the arcs near enough to a vertex to matter are measured: each geometry's
-//! arcs are held in an R-tree under their great-circle bounds, and a vertex
+//! arcs are held in an R-tree under their great-circle bounds, built once per
+//! projection ([`PlanarGeometry`]), and a vertex
 //! looks only at those inside its [`NearEnvelope`], which shrinks as closer
 //! pairs are found. A pair whose longest possible geodesic is already within
 //! the distance answers the question, so the scan stops there; only a closest
@@ -47,14 +48,14 @@
 //! spherical Haversine distance, and the store renders it as such.
 
 use crate::{
-    arc_index::{IndexedArc, aabb, arc_tree},
+    arc_index::{IndexedArc, aabb},
     near_envelope::NearEnvelope,
+    planar::PlanarGeometry,
     positive_distance::PositiveDistance,
     sphere_contact::share_a_point,
 };
 use geo::{Closest, CoordsIter, Distance, Geodesic, Haversine, HaversineClosestPoint, Line, Point, Rect};
 use rstar::RTree;
-use std::cell::OnceCell;
 
 /// The least ratio of a WGS 84 geodesic to the spherical (`geo`'s Haversine,
 /// radius 6 371 008.8 m) distance between the same two positions, rounded
@@ -89,20 +90,17 @@ pub enum Boundary {
 /// distances.
 ///
 /// Built once per pair, so a `near` carrying both a `maxDistance` and a
-/// `minDistance` decides whether the two geometries share a point once and
-/// indexes each one's arcs at most once.
+/// `minDistance` decides whether the two geometries share a point once. Each
+/// geometry's arcs are indexed by its [`PlanarGeometry`], once for its life,
+/// so a reference judged against many subjects indexes its arcs once.
 #[derive(Debug)]
 pub struct Proximity<'a> {
     /// The geometry read off the entity or registration.
-    subject: &'a geo::Geometry<f64>,
+    subject: &'a PlanarGeometry,
     /// The geometry the query supplied.
-    reference: &'a geo::Geometry<f64>,
+    reference: &'a PlanarGeometry,
     /// Whether the two share a point.
     separation: Separation,
-    /// The subject's arcs, indexed on first use.
-    subject_arcs: OnceCell<RTree<IndexedArc>>,
-    /// The reference's arcs, indexed on first use.
-    reference_arcs: OnceCell<RTree<IndexedArc>>,
 }
 
 /// Whether two geometries share a point.
@@ -120,12 +118,11 @@ impl<'a> Proximity<'a> {
     /// (clause 4.10 counts an Entity without the target `GeoProperty` as
     /// non-matching, and an empty geometry conveys no more than that).
     #[must_use]
-    pub fn between(subject: &'a geo::Geometry<f64>, reference: &'a geo::Geometry<f64>) -> Option<Proximity<'a>> {
-        if subject.coords_count() == 0 || reference.coords_count() == 0 {
+    pub fn between(subject: &'a PlanarGeometry, reference: &'a PlanarGeometry) -> Option<Proximity<'a>> {
+        if subject.as_geo().coords_count() == 0 || reference.as_geo().coords_count() == 0 {
             return None;
         }
-        let reference_arcs = OnceCell::new();
-        let separation = if share_a_point(subject, reference, reference_arcs.get_or_init(|| arc_tree(reference))) {
+        let separation = if share_a_point(subject.as_geo(), reference.as_geo(), reference.arcs()) {
             Separation::Touching
         } else {
             Separation::Apart
@@ -134,8 +131,6 @@ impl<'a> Proximity<'a> {
             subject,
             reference,
             separation,
-            subject_arcs: OnceCell::new(),
-            reference_arcs,
         })
     }
 
@@ -148,9 +143,7 @@ impl<'a> Proximity<'a> {
             Separation::Touching => true,
             Separation::Apart => {
                 let mut search = ClosestPairSearch::new(distance.metres(), boundary);
-                search.scan(self.subject, self.reference_arcs.get_or_init(|| arc_tree(self.reference)))
-                    || search.scan(self.reference, self.subject_arcs.get_or_init(|| arc_tree(self.subject)))
-                    || search.settle()
+                search.scan(self.subject.as_geo(), self.reference.arcs()) || search.scan(self.reference.as_geo(), self.subject.arcs()) || search.settle()
             }
         }
     }
@@ -289,6 +282,7 @@ fn within(spherical: f64, geodesic: impl FnOnce() -> f64, distance: f64, boundar
 #[cfg(test)]
 mod tests {
     use crate::{
+        planar::PlanarGeometry,
         positive_distance::PositiveDistance,
         proximity::{Boundary, Proximity, SPHEROID_OVER_SPHERE_MAX, SPHEROID_OVER_SPHERE_MIN, within},
     };
@@ -326,10 +320,11 @@ mod tests {
     /// Whether `subject` comes within `distance` of `reference`, threshold
     /// included, read both ways round.
     fn within_inclusive(subject: &Geometry<f64>, reference: &Geometry<f64>, distance: &str) -> bool {
-        let forward = Proximity::between(subject, reference)
+        let (subject, reference) = (PlanarGeometry::from(subject.clone()), PlanarGeometry::from(reference.clone()));
+        let forward = Proximity::between(&subject, &reference)
             .expect("non-empty geometries")
             .comes_within(metres(distance), Boundary::Inclusive);
-        let backward = Proximity::between(reference, subject)
+        let backward = Proximity::between(&reference, &subject)
             .expect("non-empty geometries")
             .comes_within(metres(distance), Boundary::Inclusive);
         pretty_assertions::assert_eq!(forward, backward, "the separation is symmetric");
@@ -481,11 +476,12 @@ mod tests {
 
     #[test]
     fn an_empty_geometry_has_no_proximity() {
-        let empty_polygon = Geometry::Polygon(Polygon::new(LineString::new(Vec::new()), Vec::new()));
-        let empty_points = Geometry::MultiPoint(MultiPoint::new(Vec::new()));
+        let empty_polygon = PlanarGeometry::from(Geometry::Polygon(Polygon::new(LineString::new(Vec::new()), Vec::new())));
+        let empty_points = PlanarGeometry::from(Geometry::MultiPoint(MultiPoint::new(Vec::new())));
+        let bremen = PlanarGeometry::from(bremen());
         for empty in [&empty_polygon, &empty_points] {
-            assert!(Proximity::between(empty, &bremen()).is_none(), "{empty:?}");
-            assert!(Proximity::between(&bremen(), empty).is_none(), "{empty:?}");
+            assert!(Proximity::between(empty, &bremen).is_none(), "{empty:?}");
+            assert!(Proximity::between(&bremen, empty).is_none(), "{empty:?}");
         }
     }
 

@@ -1,8 +1,8 @@
 //! In-memory evaluation of a clause 4.10 spatial relation.
 //!
 //! One evaluator, used by every in-memory matcher in the broker (the entity
-//! spatial index, the subscription spatial index and subscription matching),
-//! so each test of [`RelationReading`] is evaluated once.
+//! spatial index and subscription matching), so each test of
+//! [`RelationReading`] is evaluated once.
 //!
 //! The topological tests are evaluated over the horizontal projection of both
 //! geometries, which the caller supplies as [`PlanarGeometry`] values so that
@@ -32,9 +32,8 @@ use geo::algorithm::{Contains, Intersects, Relate};
 /// registration; `reference` is the projection of the one the query supplied.
 #[must_use]
 pub fn matches(georel: &GeoRel, subject: &PlanarGeometry, reference: &PlanarGeometry) -> bool {
-    let (subject, reference) = (subject.as_geo(), reference.as_geo());
     match RelationReading::of(georel).test {
-        SpatialTest::Topological(test) => topological(test, subject, reference),
+        SpatialTest::Topological(test) => topological(test, subject.as_geo(), reference.as_geo()),
         // A geometry with no coordinates is nowhere, so it is near nothing.
         SpatialTest::Distance { max_distance, min_distance } => Proximity::between(subject, reference).is_some_and(|proximity| {
             max_distance.is_none_or(|max| proximity.comes_within(max, Boundary::Inclusive))

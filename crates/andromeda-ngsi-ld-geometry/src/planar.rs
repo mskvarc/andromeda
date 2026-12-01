@@ -20,22 +20,38 @@
 //! A projection is computed when a spatial operation asks for one and is not
 //! kept beside the geometry it was projected from: a stored geometry would
 //! otherwise hold every coordinate twice. Code that evaluates one geometry
-//! against many others projects it once and reuses the [`PlanarGeometry`].
+//! against many others projects it once and reuses the [`PlanarGeometry`],
+//! which also keeps the arc index a `near` test builds over it, so that index
+//! is built once for the projection's life rather than once per pair.
 
 use crate::{
+    arc_index::{IndexedArc, arc_tree},
     form::{GeometryForm, PolygonRings},
     line_string_coordinates::LineStringCoordinates,
     position::Position,
 };
+use derive_where::derive_where;
 use geo::{BoundingRect, Coord, Geometry as GeoGeometry, LineString, MultiLineString, MultiPoint, MultiPolygon, Point, Polygon, Rect};
+use rstar::RTree;
+use std::sync::OnceLock;
 
 /// A geometry projected onto the horizontal plane, the form every clause 4.10
 /// relation is evaluated over.
 ///
 /// The projection is a distinct value, not a view: the form it was projected
-/// from keeps every altitude it arrived with.
-#[derive(Debug, Clone, PartialEq)]
-pub struct PlanarGeometry(GeoGeometry<f64>);
+/// from keeps every altitude it arrived with. Equality is over the projected
+/// geometry alone; whether its arcs are indexed yet changes nothing about it.
+#[derive(Clone)]
+#[derive_where(Debug, PartialEq)]
+pub struct PlanarGeometry {
+    /// The projected geometry.
+    geometry: GeoGeometry<f64>,
+    /// The great-circle arcs of the geometry in an R-tree, built by the first
+    /// `near` test that measures against them. Boxed so a projection no `near`
+    /// reaches pays one pointer for it, and kept by a clone.
+    #[derive_where(skip)]
+    arcs: OnceLock<Box<RTree<IndexedArc>>>,
+}
 
 impl PlanarGeometry {
     /// Project a geometry form onto the horizontal plane.
@@ -44,19 +60,33 @@ impl PlanarGeometry {
     /// RFC 7946 permits.
     #[must_use]
     pub fn project(form: &GeometryForm) -> PlanarGeometry {
-        PlanarGeometry(project(form))
+        PlanarGeometry::of(project(form))
+    }
+
+    /// A projection holding `geometry`, its arcs not yet indexed.
+    const fn of(geometry: GeoGeometry<f64>) -> PlanarGeometry {
+        PlanarGeometry {
+            geometry,
+            arcs: OnceLock::new(),
+        }
     }
 
     /// The projection as the `geo` geometry the evaluators compute over.
     pub(crate) const fn as_geo(&self) -> &GeoGeometry<f64> {
-        &self.0
+        &self.geometry
+    }
+
+    /// The great-circle arcs of the projection indexed by their bounds, built
+    /// on the first call and shared by every later one.
+    pub(crate) fn arcs(&self) -> &RTree<IndexedArc> {
+        self.arcs.get_or_init(|| Box::new(arc_tree(&self.geometry)))
     }
 
     /// Axis-aligned bounding rectangle of the projection, or `None` for a
     /// geometry with no coordinates, such as a Polygon with no rings.
     #[must_use]
     pub fn bounding_rect(&self) -> Option<Rect<f64>> {
-        self.0.bounding_rect()
+        self.geometry.bounding_rect()
     }
 }
 
@@ -94,7 +124,7 @@ impl PlanarPoint {
 // geometry, and a projected point becomes one inside a `Point`.
 impl From<PlanarPoint> for PlanarGeometry {
     fn from(point: PlanarPoint) -> PlanarGeometry {
-        PlanarGeometry(GeoGeometry::Point(Point(point.0)))
+        PlanarGeometry::of(GeoGeometry::Point(Point(point.0)))
     }
 }
 
@@ -146,7 +176,16 @@ mod tests {
         planar::{PlanarGeometry, PlanarPoint, project},
         position::Position,
     };
-    use geo::{Geometry as GeoGeometry, Point};
+    use geo::{Geometry as GeoGeometry, LineString, Point, Polygon};
+    use std::ptr;
+
+    // Written by hand: fixtures across this crate build a projection straight
+    // from a `geo` geometry, which production code never does.
+    impl From<GeoGeometry<f64>> for PlanarGeometry {
+        fn from(geometry: GeoGeometry<f64>) -> PlanarGeometry {
+            PlanarGeometry::of(geometry)
+        }
+    }
 
     fn tall(longitude: f64, latitude: f64, altitude: f64) -> Position {
         Position::try_new(longitude, latitude, Some(altitude)).expect("a test position lies on the CRS84 axes")
@@ -204,5 +243,31 @@ mod tests {
             panic!("expected a Polygon");
         };
         pretty_assertions::assert_eq!(projected.interiors().len(), 1);
+    }
+
+    fn square() -> PlanarGeometry {
+        PlanarGeometry::from(GeoGeometry::Polygon(Polygon::new(
+            LineString::from(vec![(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0), (0.0, 0.0)]),
+            Vec::new(),
+        )))
+    }
+
+    #[test]
+    fn a_projection_indexes_its_arcs_once() {
+        let projection = square();
+        let first = projection.arcs();
+        assert!(ptr::eq(first, projection.arcs()), "the second call reads the tree the first built");
+        // The square's four edges, each one arc.
+        pretty_assertions::assert_eq!(first.size(), 4);
+    }
+
+    #[test]
+    fn a_projection_with_built_arcs_equals_one_without() {
+        let built = square();
+        pretty_assertions::assert_eq!(built.arcs().size(), 4);
+        let kept = built.clone();
+        pretty_assertions::assert_eq!(kept, square());
+        assert!(kept.arcs.get().is_some(), "a clone keeps the tree already built");
+        pretty_assertions::assert_eq!(kept, built);
     }
 }
