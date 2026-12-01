@@ -4,7 +4,7 @@
 //! evicting one subscription costs its own fan-out rather than the whole
 //! index size.
 
-use crate::selector_routing::SelectorRouting;
+use crate::{geo_routing::PlaceSlots, selector_routing::SelectorRouting};
 use andromeda_ngsi_ld_lexicon::{attribute_iri::AttributeIri, entity_type_iri::EntityTypeIri, identifier::Identifier};
 use andromeda_ngsi_ld_model::notification::NotificationTrigger;
 
@@ -22,6 +22,9 @@ pub struct Membership {
     /// Whether the subscription is in the watch-all bucket, meaning it carries
     /// no `watchedAttributes` restriction.
     pub watch_all: bool,
+    /// The place partitions the subscription occupies, `None` when it is
+    /// routed by type.
+    pub places: Option<PlaceSlots>,
 }
 
 impl Membership {

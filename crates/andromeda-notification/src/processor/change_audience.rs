@@ -8,8 +8,10 @@ use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::entity_change::EntityLifecycle;
 use andromeda_subscription::{
     cache::SubscriptionCache,
-    change_filters::{ChangedStates, HopResolution, narrow_by_change_filters},
+    change_filters::{HopResolution, narrow_by_change_filters},
+    change_readings::{ChangeReadings, ChangedStates},
     compiled::CompiledSubscription,
+    geo_routing::Placement,
     notifying_since::SelectionJudged,
 };
 use chrono::Utc;
@@ -90,21 +92,24 @@ pub(crate) enum CommitFilters {
 /// whether it is still notified of changes is read: an update that moved what
 /// it selects since does not withdraw the notification already owed, while a
 /// subscription deleted, paused, expired or turned periodic since is notified
-/// of nothing.
+/// of nothing. A live change reaches the subscriptions routed by place as
+/// `placement` says.
 pub(crate) fn addressed(
     audience: ChangeAudience<'_>,
     cache: &SubscriptionCache,
     target: &ContextTarget,
     event: &ChangeEvent,
     committed_at: StoreInstant,
+    placement: Placement<'_, '_>,
 ) -> Vec<Arc<CompiledSubscription>> {
     match audience {
         ChangeAudience::Live => {
-            let outcome = cache.find_matching_committed_at(target, event, committed_at);
+            let outcome = cache.find_matching_committed_at(target, event, committed_at, placement);
             debug!(
                 entity = %event.entity_id,
                 triggers = ?event.change.triggers(),
                 active = outcome.funnel.active,
+                placed = outcome.funnel.placed,
                 routed = outcome.funnel.routed,
                 watched = outcome.funnel.watched,
                 evaluated = outcome.funnel.evaluated,
@@ -145,27 +150,16 @@ pub(crate) fn owed_since_commit(
 ///
 /// The commit cannot read the entities a `rel{…}` hop crosses into, so it
 /// records a subscription whose filters hop undecided; its queued delivery
-/// decides every filter of it here, on the states queued with it.
+/// decides every filter of it here, on the states queued with it, read from
+/// `readings`.
 pub(crate) fn admitted_by_entity_filters(
     audience: ChangeAudience<'_>,
     cache: &SubscriptionCache,
-    target: &ContextTarget,
-    event: &ChangeEvent,
     candidates: Vec<Arc<CompiledSubscription>>,
-    states: ChangedStates<'_>,
+    readings: &mut ChangeReadings<'_>,
     linked: &LinkedStates,
 ) -> Vec<Arc<CompiledSubscription>> {
-    let narrow = |candidates| {
-        narrow_by_change_filters(
-            cache,
-            target,
-            candidates,
-            &event.change,
-            states,
-            &event.entity_types,
-            HopResolution::Resolved(linked),
-        )
-    };
+    let mut narrow = |candidates| narrow_by_change_filters(cache, candidates, readings, HopResolution::Resolved(linked));
     match audience {
         ChangeAudience::Live
         | ChangeAudience::Queued {

@@ -49,9 +49,10 @@ use andromeda_ngsi_ld_query::{filter::Filter, name_stage::Expanded};
 use andromeda_retry::retry_delay::RetryDelay;
 use andromeda_subscription::{
     cache::SubscriptionCache,
-    change_filters::ChangedStates,
+    change_readings::{ChangeReadings, ChangedStates},
     compiled::CompiledSubscription,
     error::SubscriptionError,
+    geo_routing::Placement,
     notification_slot::Withholding,
     store::SubscriptionStore,
 };
@@ -246,16 +247,39 @@ impl NotificationProcessor {
             attributes = ?event.change.attributes(),
             "Change event received"
         );
-        let candidates = self.candidate_subscriptions(&target, &event, committed_at, audience);
+        // A live change of a type some subscription is routed by place for is
+        // matched through the instances of the state it is notified with, so
+        // that state is read first; any other change reads it only once a
+        // subscription is a candidate.
+        let read_first = matches!(audience, ChangeAudience::Live) && self.cache.places_by_geo(&target, &event.entity_types);
+        let early = if read_first {
+            notified_state(self.entity_reader.as_ref(), &target, &event).await
+        } else {
+            None
+        };
+        let routed_by_type = (!read_first).then(|| self.candidate_subscriptions(&target, &event, committed_at, audience, Placement::Unprobed));
+        if routed_by_type.as_ref().is_some_and(Vec::is_empty) {
+            debug!(entity = %event.entity_id, "No matching subscriptions for the change");
+            return NotificationEvaluationOutcome::default();
+        }
+        // The entity is read once and shared by every notification the change produces.
+        let notified = if read_first {
+            early
+        } else {
+            notified_state(self.entity_reader.as_ref(), &target, &event).await
+        };
+        let states = changed_states(&event, notified.as_deref());
+        let mut readings = ChangeReadings::of(&event.change, states, Utc::now());
+        let candidates = routed_by_type.unwrap_or_else(|| {
+            readings.project_carried();
+            self.candidate_subscriptions(&target, &event, committed_at, audience, Placement::Probed(&readings))
+        });
         if candidates.is_empty() {
             debug!(entity = %event.entity_id, "No matching subscriptions for the change");
             return NotificationEvaluationOutcome::default();
         }
         debug!("Found {} matching subscriptions for event {}", candidates.len(), event.entity_id);
 
-        // The entity is read once and shared by every notification the change produces.
-        let notified = notified_state(self.entity_reader.as_ref(), &target, &event).await;
-        let states = changed_states(&event, notified.as_deref());
         let linked = match self.linked_states_for(&target, &event, &candidates, states).await {
             Ok(linked) => linked,
             // The hops cannot be decided without their linked entities; a
@@ -271,7 +295,7 @@ impl NotificationProcessor {
         let matching = in_force_versions(
             &self.cache,
             &target,
-            admitted_by_entity_filters(audience, &self.cache, &target, &event, candidates, states, &linked),
+            admitted_by_entity_filters(audience, &self.cache, candidates, &mut readings, &linked),
         );
         if matching.is_empty() {
             return NotificationEvaluationOutcome::default();
@@ -333,8 +357,9 @@ impl NotificationProcessor {
         event: &ChangeEvent,
         committed_at: StoreInstant,
         audience: ChangeAudience<'_>,
+        placement: Placement<'_, '_>,
     ) -> Vec<Arc<CompiledSubscription>> {
-        owed_since_commit(audience, committed_at, addressed(audience, &self.cache, target, event, committed_at))
+        owed_since_commit(audience, committed_at, addressed(audience, &self.cache, target, event, committed_at, placement))
     }
 
     /// The entities the `rel{…}` hops of the candidates' filters cross into
@@ -395,9 +420,10 @@ mod tests {
     use andromeda_ngsi_ld_representation::sys_attrs::SysAttrsInclusion;
     use andromeda_subscription::{
         cache::SubscriptionCache,
-        change_filters::ChangedStates,
+        change_readings::{ChangeReadings, ChangedStates},
         compiled::CompiledSubscription,
         geo_filter::SubscriptionGeoFilter,
+        geo_routing::Placement,
         matching::{matches_entity_filters, matches_subscription},
         notifying_since::NotifyingSince,
         subscription_query::SubscriptionQuery,
@@ -777,7 +803,7 @@ mod tests {
     }
 
     fn addressed_ids(audience: ChangeAudience<'_>, cache: &SubscriptionCache, event: &ChangeEvent) -> Vec<String> {
-        addressed(audience, cache, &ContextTarget::Live, event, StoreInstant::new(Utc::now()))
+        addressed(audience, cache, &ContextTarget::Live, event, StoreInstant::new(Utc::now()), Placement::Unprobed)
             .iter()
             .map(|candidate| candidate.id.to_string())
             .collect()
@@ -857,7 +883,7 @@ mod tests {
         let owed = owed_since_commit(
             ChangeAudience::Live,
             at(1_500),
-            addressed(ChangeAudience::Live, &cache, &ContextTarget::Live, &event, at(1_500)),
+            addressed(ChangeAudience::Live, &cache, &ContextTarget::Live, &event, at(1_500), Placement::Unprobed),
         );
         pretty_assertions::assert_eq!(watched(&owed), vec!["https://example.com/speed".to_owned()]);
         pretty_assertions::assert_eq!(
@@ -868,7 +894,7 @@ mod tests {
         let later = owed_since_commit(
             ChangeAudience::Live,
             at(2_500),
-            addressed(ChangeAudience::Live, &cache, &ContextTarget::Live, &event, at(2_500)),
+            addressed(ChangeAudience::Live, &cache, &ContextTarget::Live, &event, at(2_500), Placement::Unprobed),
         );
         pretty_assertions::assert_eq!(later.len(), 0, "a speed update after the reselection is not owed");
     }
@@ -880,6 +906,20 @@ mod tests {
         let cache = SubscriptionCache::new(TenantRef::UnnamedDefault, LanguageMatching::TagEquality);
         let matched = Arc::new(vehicle_watching_since("speed", 1_000));
         pretty_assertions::assert_eq!(in_force_versions(&cache, &ContextTarget::Live, vec![matched]).len(), 0);
+    }
+
+    /// The candidates [`admitted_by_entity_filters`] keeps for `event` and
+    /// `audience`, its Entity read from `states`.
+    fn admitted_on(
+        audience: ChangeAudience<'_>,
+        cache: &SubscriptionCache,
+        event: &ChangeEvent,
+        candidates: Vec<Arc<CompiledSubscription>>,
+        states: ChangedStates<'_>,
+        linked: &LinkedStates,
+    ) -> Vec<Arc<CompiledSubscription>> {
+        let mut readings = ChangeReadings::of(&event.change, states, Utc::now());
+        admitted_by_entity_filters(audience, cache, candidates, &mut readings, linked)
     }
 
     /// The states a modification leaving `state` is filtered against.
@@ -1017,30 +1057,14 @@ mod tests {
             vec!["https://example.com/speed"],
         );
 
-        let live = admitted_by_entity_filters(
-            ChangeAudience::Live,
-            &cache,
-            &ContextTarget::Live,
-            &event,
-            candidates.clone(),
-            current(&state),
-            &LinkedStates::new(),
-        );
+        let live = admitted_on(ChangeAudience::Live, &cache, &event, candidates.clone(), current(&state), &LinkedStates::new());
         assert!(live.is_empty(), "a live change is filtered by the q it fails");
 
         let decided = ChangeAudience::Queued {
             subscription: &subscription_id,
             filters: CommitFilters::Decided,
         };
-        let queued = admitted_by_entity_filters(
-            decided,
-            &cache,
-            &ContextTarget::Live,
-            &event,
-            candidates.clone(),
-            current(&state),
-            &LinkedStates::new(),
-        );
+        let queued = admitted_on(decided, &cache, &event, candidates.clone(), current(&state), &LinkedStates::new());
         pretty_assertions::assert_eq!(queued.iter().map(|sub| &sub.id).collect::<Vec<_>>(), vec![&subscription_id]);
 
         // A commit that had no state to read admitted the change undecided, so
@@ -1049,18 +1073,7 @@ mod tests {
             subscription: &subscription_id,
             filters: CommitFilters::Undecided,
         };
-        assert!(
-            admitted_by_entity_filters(
-                undecided,
-                &cache,
-                &ContextTarget::Live,
-                &event,
-                candidates,
-                current(&state),
-                &LinkedStates::new()
-            )
-            .is_empty()
-        );
+        assert!(admitted_on(undecided, &cache, &event, candidates, current(&state), &LinkedStates::new()).is_empty());
     }
 
     /// The commit cannot read the entities a `rel{…}` hop crosses into, so it
@@ -1123,25 +1136,9 @@ mod tests {
             subscription: &subscription_id,
             filters: CommitFilters::Decided,
         };
-        let residential = admitted_by_entity_filters(
-            decided,
-            &cache,
-            &ContextTarget::Live,
-            &event,
-            candidates.clone(),
-            current(&vehicle),
-            &parking("residential"),
-        );
+        let residential = admitted_on(decided, &cache, &event, candidates.clone(), current(&vehicle), &parking("residential"));
         assert!(residential.is_empty(), "the hop is decided at delivery, and fails");
-        let commercial = admitted_by_entity_filters(
-            decided,
-            &cache,
-            &ContextTarget::Live,
-            &event,
-            candidates,
-            current(&vehicle),
-            &parking("commercial"),
-        );
+        let commercial = admitted_on(decided, &cache, &event, candidates, current(&vehicle), &parking("commercial"));
         pretty_assertions::assert_eq!(commercial.iter().map(|sub| &sub.id).collect::<Vec<_>>(), vec![&subscription_id]);
     }
 }

@@ -11,7 +11,11 @@ use andromeda_context_space::context_target::ContextTarget;
 use andromeda_ngsi_ld_entity::entity_state::EntityState;
 use andromeda_ngsi_ld_lexicon::{entity_type_name::EntityTypeName, identifier::Identifier};
 use andromeda_ngsi_ld_model::{entity_change::EntityChange, notification::ChangeOrigin};
-use andromeda_subscription::change_filters::{ChangedStates, HopResolution, narrow_by_change_filters};
+use andromeda_subscription::{
+    change_filters::{HopResolution, narrow_by_change_filters},
+    change_readings::{ChangeReadings, ChangedStates},
+    geo_routing::Placement,
+};
 use chrono::Utc;
 use std::sync::Arc;
 use tracing::debug;
@@ -57,7 +61,9 @@ impl ChangeNotifier {
     /// at commit and a live one is matched by the notification worker against
     /// the published change, and both render the removed state. The cache can
     /// hold a subscription the shared store's probe does not yet show this
-    /// transaction, and a candidate here is reason enough to read.
+    /// transaction, and a candidate here is reason enough to read. The removed
+    /// state is what is being decided on, so a subscription routed by place is
+    /// a candidate wherever it is placed.
     pub(crate) fn cached_deletion_watchers(&self, entity: ChangedEntity<'_>, change: &EntityChange) -> DeletionWatchers {
         let Some(subscription_cache) = self.subscription_cache() else {
             return DeletionWatchers::None;
@@ -69,7 +75,7 @@ impl ChangeNotifier {
             .occurred_at(Utc::now())
             .origin(ChangeOrigin::Local)
             .build();
-        if subscription_cache.find_matching(entity.target, &event).matched.is_empty() {
+        if subscription_cache.find_matching(entity.target, &event, Placement::Unprobed).matched.is_empty() {
             DeletionWatchers::None
         } else {
             DeletionWatchers::Possible
@@ -110,11 +116,24 @@ impl NotificationWriteConfig {
             .origin(ChangeOrigin::Local)
             .build();
 
-        let outcome = subscription_cache.find_matching(target, &event);
+        // The states are at hand before matching, so a subscription routed by
+        // place is found through the instances it is judged on, each projected
+        // once for both and before the routing takes its lock.
+        let entity_snapshot = current_supply.materialize();
+        let states = ChangedStates {
+            current: entity_snapshot.as_deref(),
+            previous: previous_snapshot.map(|previous| &**previous),
+        };
+        let mut readings = ChangeReadings::of(change, states, Utc::now());
+        if subscription_cache.places_by_geo(target, entity_types) {
+            readings.project_carried();
+        }
+        let outcome = subscription_cache.find_matching(target, &event, Placement::Probed(&readings));
         debug!(
             entity = %entity_id,
             triggers = ?change.triggers(),
             active = outcome.funnel.active,
+            placed = outcome.funnel.placed,
             routed = outcome.funnel.routed,
             watched = outcome.funnel.watched,
             evaluated = outcome.funnel.evaluated,
@@ -122,30 +141,16 @@ impl NotificationWriteConfig {
             "Subscription candidate funnel"
         );
         outcome.funnel.record();
-        // A change no subscription is a candidate for owes nothing, and the
-        // state a match is notified with is not built for it.
+        // A change no subscription is a candidate for owes nothing.
         if outcome.matched.is_empty() {
             return Vec::new();
         }
 
-        let entity_snapshot = current_supply.materialize();
         let sys_attrs_snapshot = current_supply.sys_attrs();
-        let states = ChangedStates {
-            current: entity_snapshot.as_deref(),
-            previous: previous_snapshot.map(|previous| &**previous),
-        };
         // The match is recorded inside the write's transaction, where the
         // entities a `rel{…}` hop crosses into cannot be read: a subscription
         // whose filters hop is recorded undecided, and its delivery decides it.
-        let matching = narrow_by_change_filters(
-            subscription_cache,
-            target,
-            outcome.matched,
-            change,
-            states,
-            entity_types,
-            HopResolution::Deferred,
-        );
+        let matching = narrow_by_change_filters(subscription_cache, outcome.matched, &mut readings, HopResolution::Deferred);
         matching
             .into_iter()
             .map(|sub| {

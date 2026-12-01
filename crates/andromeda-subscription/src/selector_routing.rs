@@ -9,8 +9,17 @@
 //! bucket. The authoritative matcher re-checks the full selector on every
 //! candidate, so a conjunction filed under one of its types still rejects an
 //! Entity carrying that type alone.
+//!
+//! A subscription whose `geoQ` has a box is filed by place instead where its
+//! selector names types only: under the place partition of each covering type,
+//! and under the any-type partition in place of the wildcard bucket. A
+//! selector naming ids keeps its buckets, since an identifier is narrower than
+//! any box.
 
-use crate::compiled::CompiledSubscription;
+use crate::{
+    compiled::CompiledSubscription,
+    geo_routing::{Placed, PlacedType},
+};
 use andromeda_context_commit::subscription_key::SubscriptionKey;
 use andromeda_ngsi_ld_lexicon::{entity_type_iri::EntityTypeIri, identifier::Identifier};
 
@@ -48,6 +57,9 @@ pub struct SelectorRouting {
     pub by_type: Vec<(EntityTypeIri, SelectorRef)>,
     /// Id-bucket placements.
     pub by_entity_id: Vec<(Identifier, SelectorRef)>,
+    /// The place partitions the subscription's type-only selectors are filed
+    /// under, each once; empty unless it is filed by place.
+    pub by_place: Vec<PlacedType>,
 }
 
 impl SelectorRouting {
@@ -59,12 +71,13 @@ impl SelectorRouting {
     /// type selection one type covers is placed under that type and its ids
     /// together. One with exact ids and several covering types is placed by
     /// its ids alone, since they are the more selective half and the matcher
-    /// re-checks the type.
+    /// re-checks the type. Under [`Placed::ByPlace`] a selector naming types
+    /// only, and the wildcard, are filed by place.
     #[must_use]
-    pub fn of(compiled: &CompiledSubscription) -> SelectorRouting {
+    pub fn of(compiled: &CompiledSubscription, placed: Placed) -> SelectorRouting {
         let mut routing = SelectorRouting::default();
         if compiled.selectors.is_empty() {
-            routing.wildcard = true;
+            routing.route_everywhere(placed);
             return routing;
         }
         for (ordinal, selector) in compiled.selectors.iter().enumerate() {
@@ -84,22 +97,42 @@ impl SelectorRouting {
                         .by_entity_id
                         .extend(ids.iter().map(|id| (id.clone(), placement(SelectorShape::TypeAndId))));
                 }
-                (Some(types), []) => {
+                (Some(types), []) => match placed {
                     // clone: the index takes owned keys while the compiled subscription keeps its own
-                    routing.by_type.extend(
+                    Placed::ByType => routing.by_type.extend(
                         types
                             .iter()
                             .map(|type_name| (EntityTypeIri::clone(type_name), placement(SelectorShape::TypeOnly))),
-                    );
-                }
+                    ),
+                    // clone: the routing takes owned keys while the compiled subscription keeps its own
+                    Placed::ByPlace => types
+                        .iter()
+                        .for_each(|type_name| routing.place(PlacedType::Type(EntityTypeIri::clone(type_name)))),
+                },
                 (Some([] | [_, _, ..]) | None, ids @ [_, ..]) => {
                     // clone: the index takes owned keys while the compiled subscription keeps its own
                     routing.by_entity_id.extend(ids.iter().map(|id| (id.clone(), placement(SelectorShape::IdOnly))));
                 }
-                (None, []) => routing.wildcard = true,
+                (None, []) => routing.route_everywhere(placed),
             }
         }
         routing
+    }
+
+    /// Route the subscription for every change: through the wildcard bucket,
+    /// or by place through the any-type partition.
+    fn route_everywhere(&mut self, placed: Placed) {
+        match placed {
+            Placed::ByType => self.wildcard = true,
+            Placed::ByPlace => self.place(PlacedType::Any),
+        }
+    }
+
+    /// File the subscription under the place partition of `placed_type`, once.
+    fn place(&mut self, placed_type: PlacedType) {
+        if !self.by_place.contains(&placed_type) {
+            self.by_place.push(placed_type);
+        }
     }
 }
 
@@ -109,6 +142,7 @@ mod tests {
         compiled::CompiledSubscription,
         error::SubscriptionError,
         geo_filter::SubscriptionGeoFilter,
+        geo_routing::{Placed, PlacedType},
         notifying_since::NotifyingSince,
         selector_routing::{SelectorRouting, SelectorShape},
     };
@@ -139,6 +173,12 @@ mod tests {
             id_pattern: id_pattern.map(str::parse).transpose().map_err(|error| internal(&error))?,
             type_: type_expression.parse().map_err(|error| internal(&error))?,
         })
+    }
+
+    /// The routing of `compiled` by type, as a subscription without a boxed
+    /// `geoQ` is filed.
+    fn routed(compiled: &CompiledSubscription) -> SelectorRouting {
+        SelectorRouting::of(compiled, Placed::ByType)
     }
 
     fn subscription(selectors: Vec<EntitySelector<Expanded>>) -> Result<CompiledSubscription, SubscriptionError> {
@@ -184,7 +224,7 @@ mod tests {
 
     #[test]
     fn a_subscription_without_selectors_is_placed_in_the_wildcard_bucket_only() -> Result<(), SubscriptionError> {
-        let routing = SelectorRouting::of(&subscription(Vec::new())?);
+        let routing = routed(&subscription(Vec::new())?);
         assert!(routing.wildcard);
         assert!(routing.by_type.is_empty() && routing.by_entity_id.is_empty());
         Ok(())
@@ -192,7 +232,7 @@ mod tests {
 
     #[test]
     fn a_single_type_with_an_exact_id_is_placed_in_both_buckets_with_the_conjunctive_shape() -> Result<(), SubscriptionError> {
-        let routing = SelectorRouting::of(&subscription(vec![selector("https://example.com/Building", &["urn:ngsi-ld:E:1"], None)?])?);
+        let routing = routed(&subscription(vec![selector("https://example.com/Building", &["urn:ngsi-ld:E:1"], None)?])?);
         assert!(!routing.wildcard);
         assert_eq!(routing.by_type.len(), 1);
         assert_eq!(routing.by_entity_id.len(), 1);
@@ -205,7 +245,7 @@ mod tests {
     /// reached through the bucket of each.
     #[test]
     fn a_selector_listing_several_ids_is_placed_in_the_bucket_of_each() -> Result<(), SubscriptionError> {
-        let routing = SelectorRouting::of(&subscription(vec![
+        let routing = routed(&subscription(vec![
             selector("https://example.com/Building", &["urn:ngsi-ld:E:1", "urn:ngsi-ld:E:2"], None)?,
             selector(
                 "https://example.com/Building|https://example.com/Vehicle",
@@ -245,7 +285,7 @@ mod tests {
     /// The type placements of a subscription with the one selector of the
     /// type `type_expression` and no id.
     fn placed_types(type_expression: &str) -> Result<Vec<(String, usize, SelectorShape)>, SubscriptionError> {
-        let routing = SelectorRouting::of(&subscription(vec![selector(type_expression, &[], None)?])?);
+        let routing = routed(&subscription(vec![selector(type_expression, &[], None)?])?);
         assert!(!routing.wildcard, "{type_expression} names types, so it routes only the events on them");
         assert_eq!(routing.by_entity_id, Vec::new());
         Ok(by_type(&routing)
@@ -298,11 +338,11 @@ mod tests {
     /// Clause 4.17: `*` selects every entity type, so only an id narrows it.
     #[test]
     fn the_wildcard_type_routes_every_event_unless_it_names_an_id() -> Result<(), SubscriptionError> {
-        let routing = SelectorRouting::of(&subscription(vec![selector("*", &[], None)?])?);
+        let routing = routed(&subscription(vec![selector("*", &[], None)?])?);
         assert!(routing.wildcard);
         assert!(routing.by_type.is_empty() && routing.by_entity_id.is_empty());
 
-        let routing = SelectorRouting::of(&subscription(vec![selector("*", &["urn:ngsi-ld:E:1"], None)?])?);
+        let routing = routed(&subscription(vec![selector("*", &["urn:ngsi-ld:E:1"], None)?])?);
         assert!(!routing.wildcard);
         assert_eq!(routing.by_type, Vec::new());
         assert_eq!(routing.by_entity_id.len(), 1);
@@ -314,7 +354,7 @@ mod tests {
     /// as a single type is, under the type and the id together.
     #[test]
     fn a_conjunction_with_an_id_is_placed_under_its_covering_type_and_the_id() -> Result<(), SubscriptionError> {
-        let routing = SelectorRouting::of(&subscription(vec![selector(
+        let routing = routed(&subscription(vec![selector(
             "(https://example.com/Home;https://example.com/Vehicle)",
             &["urn:ngsi-ld:E:1"],
             None,
@@ -328,7 +368,7 @@ mod tests {
 
     #[test]
     fn an_id_pattern_does_not_index_and_a_boolean_type_is_placed_under_its_covering_types() -> Result<(), SubscriptionError> {
-        let routing = SelectorRouting::of(&subscription(vec![
+        let routing = routed(&subscription(vec![
             selector("https://example.com/Building", &[], Some("urn:ngsi-ld:E:.*"))?,
             selector("https://example.com/Building|https://example.com/Vehicle", &["urn:ngsi-ld:E:2"], None)?,
             selector("https://example.com/Building|https://example.com/Vehicle", &[], Some(".*"))?,
@@ -345,6 +385,34 @@ mod tests {
         assert_eq!(routing.by_entity_id.len(), 1);
         assert_eq!(routing.by_entity_id[0].1.shape, SelectorShape::IdOnly);
         assert_eq!(routing.by_entity_id[0].1.ordinal, 1);
+        Ok(())
+    }
+
+    /// A selector naming types only is filed under its place, one partition
+    /// per covering type; one naming an id keeps its type and id buckets, and
+    /// no selector at all is filed under the any-type partition.
+    #[test]
+    fn a_placed_subscription_files_its_type_only_selectors_by_place() -> Result<(), SubscriptionError> {
+        let routing = SelectorRouting::of(
+            &subscription(vec![
+                selector("https://example.com/Building|https://example.com/Tower", &[], None)?,
+                selector("https://example.com/Building", &["urn:ngsi-ld:E:1"], None)?,
+            ])?,
+            Placed::ByPlace,
+        );
+        assert!(!routing.wildcard);
+        assert_eq!(by_type(&routing), [("https://example.com/Building", 1, SelectorShape::TypeAndId)]);
+        assert_eq!(routing.by_entity_id.len(), 1);
+        assert_eq!(
+            routing.by_place,
+            vec![
+                PlacedType::Type("https://example.com/Building".parse().expect("an IRI")),
+                PlacedType::Type("https://example.com/Tower".parse().expect("an IRI")),
+            ]
+        );
+        let unselective = SelectorRouting::of(&subscription(Vec::new())?, Placed::ByPlace);
+        assert!(!unselective.wildcard);
+        assert_eq!(unselective.by_place, vec![PlacedType::Any]);
         Ok(())
     }
 }

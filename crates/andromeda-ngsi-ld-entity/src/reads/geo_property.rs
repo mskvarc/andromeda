@@ -8,11 +8,20 @@
 
 use crate::{attribute_instances::AttributeInstances, entity_state::EntityState, geo_value::GeoValue};
 use andromeda_ngsi_ld_geometry::form::GeometryForm;
-use andromeda_ngsi_ld_lexicon::time::date_time::NgsiLdDateTime;
+use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, time::date_time::NgsiLdDateTime};
 use andromeda_ngsi_ld_vocabulary::expanded::properties;
 use chrono::{DateTime, Utc};
 
 impl EntityState {
+    /// The name of every attribute with an instance whose value is a geometry,
+    /// in stored order.
+    pub fn geo_property_names(&self) -> impl Iterator<Item = &AttributeName> {
+        self.attributes()
+            .iter()
+            .filter(|(_, instances)| instances.iter().any(|(_, instance)| instance.value().geometry().is_some()))
+            .map(|(name, _)| name)
+    }
+
     /// The geometry of every instance of the `GeoProperty` `name`, in stored
     /// order (clause 4.10 any-instance matching).
     pub fn geo_property_geometries(&self, name: &str) -> impl Iterator<Item = &GeometryForm> {
@@ -50,7 +59,7 @@ impl EntityState {
 mod tests {
     use crate::entity_state::EntityState;
     use andromeda_ngsi_ld_geometry::form::GeometryForm;
-    use andromeda_ngsi_ld_lexicon::time::date_time::NgsiLdDateTime;
+    use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, time::date_time::NgsiLdDateTime};
     use chrono::{DateTime, Utc};
     use serde_json::{Value, json};
 
@@ -89,6 +98,19 @@ mod tests {
 
     fn instant(raw: &str) -> DateTime<Utc> {
         raw.parse::<NgsiLdDateTime>().expect("instant parses").get()
+    }
+
+    #[test]
+    fn only_an_attribute_with_a_geometry_instance_is_named_a_geoproperty() {
+        let document = json!([{
+            "@id": "urn:ngsi-ld:Building:001",
+            "@type": ["https://ex.org/Building"],
+            LOCATION: [instance(&point(1.0, 2.0), None, None)],
+            "https://ex.org/name": [{"@type": ["https://uri.etsi.org/ngsi-ld/Property"], "https://uri.etsi.org/ngsi-ld/hasValue": [{"@value": "tower"}]}]
+        }]);
+        let entity = EntityState::from_slice(&serde_json::to_vec(&document).expect("JSON")).expect("a state");
+        let names: Vec<&str> = entity.geo_property_names().map(AttributeName::as_str).collect();
+        pretty_assertions::assert_eq!(names, vec![LOCATION]);
     }
 
     #[test]

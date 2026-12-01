@@ -1,89 +1,30 @@
 //! Which candidate subscriptions an entity change satisfies the entity filters
 //! of (clause 5.8.6).
 //!
-//! The subscribed Entities "that changed and that match [...] the query,
-//! geoquery and Scope query conditions" are read after the write, except an
-//! Entity the write deleted, which only its previous state describes. A change
-//! that removed instances also matches through the state before the write for a
-//! subscription that removal is owed to (`attributeDeleted`, listed or through
-//! `entityUpdated`, on a watched Attribute): the removal is the news, so a
-//! subscription filtering on the removed Attribute still hears of it. Any other
-//! subscription, a Replace Entity's `attributeUpdated` one among them, is read
-//! after the write alone, so an Entity the write left outside its filters is
-//! not notified. The durable path that queues a notification in the write's
+//! Each candidate is judged once per state it reads, against the states and
+//! the projected `GeoProperty` instances its [`ChangeReadings`] hold, so the
+//! routing of the change by place and this judgement project an instance once
+//! between them. The durable path that queues a notification in the write's
 //! transaction and the live path that sends it at once both decide it here.
 
-use crate::{cache::SubscriptionCache, compiled::CompiledSubscription, matching::matches_entity_filters_memoised, spatial_narrowing::SpatialReach};
-use andromeda_context_space::context_target::ContextTarget;
+use crate::{
+    cache::SubscriptionCache,
+    change_readings::ChangeReadings,
+    compiled::CompiledSubscription,
+    matching::{matches_entity_filters_memoised, matches_geo_filter},
+};
 use andromeda_ngsi_ld_entity::{entity_state::EntityState, queried::linked_states::LinkedStates};
-use andromeda_ngsi_ld_lexicon::entity_type_name::EntityTypeName;
-use andromeda_ngsi_ld_model::entity_change::{EntityChange, EntityLifecycle};
+use andromeda_ngsi_ld_geometry::planar::PlanarGeometry;
 use andromeda_ngsi_ld_query_evaluation::{q::term_memo::TermMemo, queried_entity::linked_entities::NoLinkedEntities};
-use chrono::Utc;
 use std::sync::Arc;
-
-/// The states of the Entity an entity change is filtered against.
-#[derive(Clone, Copy, Debug)]
-pub struct ChangedStates<'a> {
-    /// The Entity as the write left it, absent for a deletion.
-    pub current: Option<&'a EntityState>,
-    /// The Entity as it stood before the write, absent for a creation.
-    pub previous: Option<&'a EntityState>,
-}
-
-impl<'a> ChangedStates<'a> {
-    /// The states the filters of `change` read, for any candidate.
-    #[must_use]
-    pub fn filtered(self, change: &EntityChange) -> Vec<&'a EntityState> {
-        self.readings(change).into_iter().map(|(state, _)| state).collect()
-    }
-
-    /// The states the filters of `change` read, each with the candidates it is
-    /// read for: a deletion the state it removed, any other change the state it
-    /// left and, when it removed instances, the state before it for the
-    /// candidates that removal is owed to.
-    fn readings(self, change: &EntityChange) -> Vec<(&'a EntityState, Readers)> {
-        match change.lifecycle {
-            EntityLifecycle::Deleted => self.previous.or(self.current).map(|state| (state, Readers::Every)).into_iter().collect(),
-            EntityLifecycle::Created | EntityLifecycle::Modified => self
-                .current
-                .map(|state| (state, Readers::Every))
-                .into_iter()
-                .chain(
-                    self.previous
-                        .filter(|_| change.deletes_instances())
-                        .map(|state| (state, Readers::OwedTheRemoval)),
-                )
-                .collect(),
-        }
-    }
-}
-
-/// The candidates one filtered state is read for.
-#[derive(Clone, Copy, Debug)]
-enum Readers {
-    /// Every candidate.
-    Every,
-    /// Only a candidate the change's removed instances are owed to.
-    OwedTheRemoval,
-}
-
-impl Readers {
-    /// Whether `subscription` reads its filters on the state for `change`.
-    fn include(self, subscription: &CompiledSubscription, change: &EntityChange) -> bool {
-        match self {
-            Readers::Every => true,
-            Readers::OwedTheRemoval => change.is_deletion_owed_to(&subscription.triggers, subscription.watched_attrs.as_ref()),
-        }
-    }
-}
 
 /// How the `rel{…}` hops of a subscription's filters are decided (clause 4.9).
 #[derive(Clone, Copy, Debug)]
 pub enum HopResolution<'a> {
     /// The linked entities cannot be read where the change is filtered: the
     /// commit filters inside the write's transaction. A subscription whose
-    /// filters hop is admitted undecided, and its delivery decides it.
+    /// filters hop is admitted with its `q` undecided, and its delivery
+    /// decides it; its `geoQ` never hops and is judged here.
     Deferred,
     /// The linked entities the hops reach, read from the store.
     Resolved(&'a LinkedStates),
@@ -93,33 +34,36 @@ pub enum HopResolution<'a> {
 /// change is filtered against, in candidate order.
 ///
 /// With no state to read, no filter can be evaluated and the candidates stand.
-/// Either state is read as it stands now, without its expired instances
-/// (clause 4.22); a state with none expired is read as it is, uncopied. A
-/// candidate whose filters hop is decided as `hops` says.
+/// A candidate whose filters hop is decided as `hops` says.
 #[must_use]
 pub fn narrow_by_change_filters(
     cache: &SubscriptionCache,
-    target: &ContextTarget,
     candidates: Vec<Arc<CompiledSubscription>>,
-    change: &EntityChange,
-    states: ChangedStates<'_>,
-    entity_types: &[EntityTypeName],
+    readings: &mut ChangeReadings<'_>,
     hops: HopResolution<'_>,
 ) -> Vec<Arc<CompiledSubscription>> {
-    let readings = states.readings(change);
     if readings.is_empty() {
         return candidates;
     }
-    let now = Utc::now();
+    for geo_q in candidates.iter().filter_map(|candidate| candidate.compiled_geo_q.restriction()) {
+        readings.project(&geo_q.geoproperty);
+    }
+    let readings = &*readings;
     let mut matching: Vec<Arc<CompiledSubscription>> = Vec::with_capacity(candidates.len());
     let mut remaining = candidates;
     let mut memo = cache.take_memo();
-    for (state, readers) in readings.into_iter().map(|(state, readers)| (state.standing_at(now), readers)) {
+    for reading in 0..readings.len() {
+        let Some(state) = readings.state(reading) else {
+            continue;
+        };
         memo.begin_pass();
-        let mut reach = SpatialReach::new(cache, target, &state, entity_types);
-        let (admitted_here, rest): (Vec<Arc<CompiledSubscription>>, Vec<Arc<CompiledSubscription>>) = remaining
-            .into_iter()
-            .partition(|subscription| readers.include(subscription, change) && reach.admits(subscription) && admitted(subscription, &state, hops, &mut memo));
+        let (admitted_here, rest): (Vec<Arc<CompiledSubscription>>, Vec<Arc<CompiledSubscription>>) = remaining.into_iter().partition(|subscription| {
+            let located = subscription
+                .compiled_geo_q
+                .restriction()
+                .and_then(|geo_q| readings.projected(reading, &geo_q.geoproperty));
+            readings.reads_for(reading, subscription) && admitted(subscription, state, located, hops, &mut memo)
+        });
         matching.extend(admitted_here);
         remaining = rest;
     }
@@ -127,14 +71,21 @@ pub fn narrow_by_change_filters(
     matching
 }
 
-/// Whether one candidate's entity filters admit `state`.
-fn admitted(subscription: &CompiledSubscription, state: &EntityState, hops: HopResolution<'_>, memo: &mut TermMemo) -> bool {
+/// Whether one candidate's entity filters admit `state`, its `geoQ` read over
+/// `located`, the projected instances of the `GeoProperty` it names.
+fn admitted(
+    subscription: &CompiledSubscription,
+    state: &EntityState,
+    located: Option<&[PlanarGeometry]>,
+    hops: HopResolution<'_>,
+    memo: &mut TermMemo,
+) -> bool {
     if !subscription.filters_hop() {
-        return matches_entity_filters_memoised(subscription, state, NoLinkedEntities, memo);
+        return matches_entity_filters_memoised(subscription, state, NoLinkedEntities, memo, located);
     }
     match hops {
-        HopResolution::Deferred => true,
-        HopResolution::Resolved(linked) => matches_entity_filters_memoised(subscription, state, linked, memo),
+        HopResolution::Deferred => matches_geo_filter(subscription, state, located),
+        HopResolution::Resolved(linked) => matches_entity_filters_memoised(subscription, state, linked, memo, located),
     }
 }
 
@@ -142,14 +93,15 @@ fn admitted(subscription: &CompiledSubscription, state: &EntityState, hops: HopR
 mod tests {
     use crate::{
         cache::SubscriptionCache,
-        change_filters::{ChangedStates, HopResolution, narrow_by_change_filters},
+        change_filters::{HopResolution, narrow_by_change_filters},
+        change_readings::{ChangeReadings, ChangedStates},
         compiled::CompiledSubscription,
         geo_filter::SubscriptionGeoFilter,
+        geo_fixture::{FAR, HERE, LOCATION, entity, geo_q, instance as geo_instance, point, square},
         notifying_since::NotifyingSince,
         subscription_query::SubscriptionQuery,
     };
     use andromeda_context_commit::{store_instant::StoreInstant, subscription_key::SubscriptionKey};
-    use andromeda_context_space::context_target::ContextTarget;
     use andromeda_ngsi_ld_entity::{
         entity_state::EntityState,
         queried::linked_states::LinkedStates,
@@ -187,6 +139,12 @@ mod tests {
 
     /// A subscription filtering on `q`, keyed `key`, listening to `triggers`.
     fn listening(key: i64, q: &str, triggers: Vec<NotificationTrigger>) -> Arc<CompiledSubscription> {
+        placed(key, q, triggers, SubscriptionGeoFilter::Unrestricted)
+    }
+
+    /// A subscription filtering on `q` and `geo_q`, keyed `key`, listening to
+    /// `triggers`.
+    fn placed(key: i64, q: &str, triggers: Vec<NotificationTrigger>, geo_q: SubscriptionGeoFilter) -> Arc<CompiledSubscription> {
         Arc::new(CompiledSubscription {
             id: format!("urn:ngsi-ld:Subscription:{key}").parse().expect("valid URI"),
             key: SubscriptionKey::try_from(key).expect("a valid key"),
@@ -220,7 +178,7 @@ mod tests {
                     .expect("the names expand"),
                 LanguageMatching::TagEquality,
             ))),
-            compiled_geo_q: SubscriptionGeoFilter::Unrestricted,
+            compiled_geo_q: geo_q,
             compiled_scope_q: None,
             dataset_id: None,
             notification_join: None,
@@ -284,7 +242,9 @@ mod tests {
             current: Some(&current),
             previous: None,
         };
-        narrow_by_change_filters(&cache, &ContextTarget::Live, candidates, &creation(), states, &[], hops)
+        let creation = creation();
+        let mut readings = ChangeReadings::of(&creation, states, Utc::now());
+        narrow_by_change_filters(&cache, candidates, &mut readings, hops)
             .into_iter()
             .map(|subscription| subscription.id.to_string())
             .collect()
@@ -298,6 +258,38 @@ mod tests {
             admitted_keys(vec![subscription(1, COMMERCIAL_HOP)], HopResolution::Deferred),
             vec!["urn:ngsi-ld:Subscription:1".to_owned()]
         );
+    }
+
+    /// The geoQ never hops, so a commit that cannot read the linked Parking
+    /// still judges it: a write inside the square a `disjoint` geoQ excludes is
+    /// not admitted, one outside it is.
+    #[test]
+    fn a_deferred_hop_still_judges_the_geo_q() {
+        let hopping = || {
+            placed(
+                1,
+                COMMERCIAL_HOP,
+                vec![NotificationTrigger::EntityCreated],
+                geo_q("disjoint", &square(HERE, 0.01), LOCATION),
+            )
+        };
+        let written_at = |at: [f64; 2]| {
+            let vehicle = entity(
+                "urn:ngsi-ld:Vehicle:1",
+                &["https://example.com/Vehicle"],
+                &[(LOCATION, vec![geo_instance(&point(at), None)])],
+            );
+            let cache = SubscriptionCache::new(TenantRef::UnnamedDefault, LanguageMatching::TagEquality);
+            let states = ChangedStates {
+                current: Some(&vehicle),
+                previous: None,
+            };
+            let creation = creation();
+            let mut readings = ChangeReadings::of(&creation, states, Utc::now());
+            narrow_by_change_filters(&cache, vec![hopping()], &mut readings, HopResolution::Deferred).len()
+        };
+        pretty_assertions::assert_eq!(written_at(HERE), 0);
+        pretty_assertions::assert_eq!(written_at(FAR), 1);
     }
 
     /// Clause 4.9 EXAMPLE 13: with the Parking read, the hop decides.
@@ -341,7 +333,8 @@ mod tests {
             previous: Some(previous),
         };
         let change = EntityChange::new(EntityLifecycle::Modified, instances);
-        narrow_by_change_filters(&cache, &ContextTarget::Live, candidates, &change, states, &[], HopResolution::Deferred)
+        let mut readings = ChangeReadings::of(&change, states, Utc::now());
+        narrow_by_change_filters(&cache, candidates, &mut readings, HopResolution::Deferred)
             .into_iter()
             .map(|subscription| subscription.id.to_string())
             .collect()

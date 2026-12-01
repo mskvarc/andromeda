@@ -12,6 +12,7 @@ use crate::{
     compiled::CompiledSubscription,
     error::SubscriptionError,
     geo_filter::SubscriptionGeoFilter,
+    geo_routing::Placement,
     indexed_subscription::IndexedSubscription,
     matching::matches_subscription,
     notifying_since::NotifyingSince,
@@ -285,7 +286,7 @@ proptest! {
         }
         for desc in &events {
             let event = build_event(desc).map_err(|error| fail(&error))?;
-            let outcome = index.find_matching(&event);
+            let outcome = index.find_matching(&event, Placement::Unprobed);
             prop_assert_eq!(matched_ids(&outcome.matched), full_scan(&compiled, &event));
             let funnel = outcome.funnel;
             prop_assert!(
@@ -323,8 +324,8 @@ proptest! {
         prop_assert_eq!(pruned.len(), rebuilt.len());
         for desc in &events {
             let event = build_event(desc).map_err(|error| fail(&error))?;
-            let from_pruned = pruned.find_matching(&event);
-            let from_rebuilt = rebuilt.find_matching(&event);
+            let from_pruned = pruned.find_matching(&event, Placement::Unprobed);
+            let from_rebuilt = rebuilt.find_matching(&event, Placement::Unprobed);
             prop_assert_eq!(matched_ids(&from_pruned.matched), matched_ids(&from_rebuilt.matched));
             prop_assert_eq!(from_pruned.funnel, from_rebuilt.funnel);
         }
@@ -358,7 +359,7 @@ fn routed_and_matched(index: &CandidateIndex, types: &[usize]) -> Result<(usize,
         lifecycle: EntityLifecycle::Created,
         instances: Vec::new(),
     })?;
-    let funnel = index.find_matching(&event).funnel;
+    let funnel = index.find_matching(&event, Placement::Unprobed).funnel;
     Ok((funnel.routed, funnel.matched))
 }
 

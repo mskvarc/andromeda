@@ -8,19 +8,21 @@
 //!
 //! Nothing here decides what a relation *means*. A candidate that survives the
 //! bounding-box prefilter is either handed to the store, which applies the
-//! clause 4.10 relation to every entity candidate, or, for a subscription, put
-//! through [`andromeda_ngsi_ld_geometry::relation::matches`], the in-memory
-//! evaluation of the one clause 4.10 reading every matcher shares; the tree is
-//! only ever an optimisation.
+//! clause 4.10 relation to every entity candidate, or, for a subscription,
+//! handed back to the subscription matcher, which judges it once through
+//! [`andromeda_ngsi_ld_geometry::relation::matches`], the in-memory evaluation
+//! of the one clause 4.10 reading every matcher shares; the tree is only ever
+//! an optimisation.
 //!
 //! The boxes are great-circle bounds and `near` envelopes that cover every
 //! point within the distance on the WGS 84 spheroid, wrapping across the
 //! antimeridian, because `near` is measured there. Two relations get no
 //! prefilter at all, and that is deliberate rather than missing: `disjoint`
 //! matches precisely the entries a bounding-box test discards, and `near` with
-//! only a `minDistance` matches entries arbitrarily far from the reference. The
-//! subscription index scans its partition in full for them, and the entity
-//! index declines to narrow them at all.
+//! only a `minDistance` matches entries arbitrarily far from the reference. A
+//! subscription with either has no place in the subscription index and is
+//! routed by its type instead, and the entity index declines to narrow them at
+//! all.
 
 pub mod entity;
 pub mod key;

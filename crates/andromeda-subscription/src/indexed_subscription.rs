@@ -1,12 +1,12 @@
-//! A compiled subscription with the work of filing its `geoQ` already done.
+//! A compiled subscription with the work of placing its `geoQ` already done.
 //!
-//! The candidate index changes the version in force and the filing of its
-//! `geoQ` under one exclusive guard. What costs time and needs no guard, the
-//! envelope and reach of the reference geometry, is built here before the guard
-//! is taken. The placement is built from the subscription it travels with, so
-//! the filing cannot diverge from the version put in force.
+//! The candidate index changes the version in force and its routing by place
+//! under one exclusive guard. What costs time and needs no guard, the box of
+//! the reference geometry, is built here before the guard is taken. The
+//! placement is built from the subscription it travels with, so the routing
+//! cannot diverge from the version put in force.
 
-use crate::{compiled::CompiledSubscription, geo_filing::GeoPlacement};
+use crate::{compiled::CompiledSubscription, geo_routing::PlacedGeoQ};
 use std::sync::Arc;
 
 /// A compiled subscription ready to be put in force in a candidate index.
@@ -14,20 +14,21 @@ use std::sync::Arc;
 pub struct IndexedSubscription {
     /// The subscription to put in force.
     compiled: Arc<CompiledSubscription>,
-    /// Where its `geoQ` is filed, `None` when it has none to file.
-    placement: Option<GeoPlacement>,
+    /// Its `geoQ` with the box it is routed by, `None` when it is routed by
+    /// type.
+    placed: Option<PlacedGeoQ>,
 }
 
 impl IndexedSubscription {
-    /// `compiled` with the placement of its `geoQ`.
+    /// `compiled` with its `geoQ` placed.
     #[must_use]
     pub fn new(compiled: Arc<CompiledSubscription>) -> IndexedSubscription {
-        let placement = GeoPlacement::of(&compiled);
-        IndexedSubscription { compiled, placement }
+        let placed = PlacedGeoQ::of(&compiled);
+        IndexedSubscription { compiled, placed }
     }
 
-    /// The subscription and the placement of its `geoQ`.
-    pub(crate) fn into_parts(self) -> (Arc<CompiledSubscription>, Option<GeoPlacement>) {
-        (self.compiled, self.placement)
+    /// The subscription and its placed `geoQ`.
+    pub(crate) fn into_parts(self) -> (Arc<CompiledSubscription>, Option<PlacedGeoQ>) {
+        (self.compiled, self.placed)
     }
 }
