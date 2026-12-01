@@ -349,8 +349,9 @@ mod tests {
         !filtered(subscription, vec![entity], at, &LinkedStates::new()).is_empty()
     }
 
-    /// Whether the creation of the entity notifies the subscription. A
-    /// Snapshot branch has no spatial index, so the `geoQ` predicate decides.
+    /// Whether the creation of the entity notifies the subscription. The
+    /// subscription is not cached, so the `geoQ` filing does not narrow it and
+    /// the `geoQ` predicate decides.
     fn change_notifies(subscription: Subscription, entity: &EntityState) -> bool {
         let target = ContextTarget::Snapshot(SnapshotTarget::published(
             SnapshotKey::try_from(3).expect("positive key"),

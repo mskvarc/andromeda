@@ -52,8 +52,12 @@ pub mod filter_admission;
 mod filter_opt_ins;
 /// The distributed side of the subscription lifecycle, as a port.
 pub mod forwarding_hook;
+/// The `geoQ` of each subscription in force on one branch, filed by place.
+mod geo_filing;
 /// A subscription's `geoQ`, read once for admission and matching.
 pub mod geo_filter;
+/// A compiled subscription with its `geoQ` placement built.
+pub mod indexed_subscription;
 
 /// The grid a periodic (`timeInterval`) subscription notifies on.
 pub mod interval_schedule;

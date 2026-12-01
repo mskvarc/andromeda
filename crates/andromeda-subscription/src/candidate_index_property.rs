@@ -12,6 +12,7 @@ use crate::{
     compiled::CompiledSubscription,
     error::SubscriptionError,
     geo_filter::SubscriptionGeoFilter,
+    indexed_subscription::IndexedSubscription,
     matching::matches_subscription,
     notifying_since::NotifyingSince,
 };
@@ -29,6 +30,7 @@ use andromeda_ngsi_ld_model::{
 };
 use andromeda_ngsi_ld_query::projection::expanded_projection::ExpandedProjection;
 use andromeda_ngsi_ld_representation::sys_attrs::SysAttrsInclusion;
+use andromeda_tenancy::tenant_ref::TenantRef;
 use chrono::{DateTime, Utc};
 use proptest::{
     bool::ANY,
@@ -277,9 +279,9 @@ proptest! {
             .map(|(ordinal, desc)| build_subscription(ordinal, desc).map(Arc::new))
             .collect::<Result<_, _>>()
             .map_err(|error| fail(&error))?;
-        let mut index = CandidateIndex::default();
+        let mut index = CandidateIndex::new(TenantRef::UnnamedDefault);
         for subscription in &compiled {
-            index.insert(Arc::clone(subscription));
+            index.insert(IndexedSubscription::new(Arc::clone(subscription)));
         }
         for desc in &events {
             let event = build_event(desc).map_err(|error| fail(&error))?;
@@ -306,16 +308,16 @@ proptest! {
             .map(|(ordinal, desc)| build_subscription(ordinal, desc).map(Arc::new))
             .collect::<Result<_, _>>()
             .map_err(|error| fail(&error))?;
-        let mut pruned = CandidateIndex::default();
-        let mut rebuilt = CandidateIndex::default();
+        let mut pruned = CandidateIndex::new(TenantRef::UnnamedDefault);
+        let mut rebuilt = CandidateIndex::new(TenantRef::UnnamedDefault);
         for subscription in &compiled {
-            pruned.insert(Arc::clone(subscription));
+            pruned.insert(IndexedSubscription::new(Arc::clone(subscription)));
         }
         for (subscription, remove) in compiled.iter().zip(&removed) {
             if *remove {
                 pruned.remove(&subscription.id);
             } else {
-                rebuilt.insert(Arc::clone(subscription));
+                rebuilt.insert(IndexedSubscription::new(Arc::clone(subscription)));
             }
         }
         prop_assert_eq!(pruned.len(), rebuilt.len());
@@ -332,7 +334,7 @@ proptest! {
 /// An index of `count` Subscriptions, each with the one selector
 /// `type_selection` and notified of creations.
 fn index_on(type_selection: &TypeDesc, count: usize) -> Result<CandidateIndex, SubscriptionError> {
-    let mut index = CandidateIndex::default();
+    let mut index = CandidateIndex::new(TenantRef::UnnamedDefault);
     for ordinal in 0..count {
         let desc = SubscriptionDesc {
             selectors: vec![SelectorDesc {
@@ -343,7 +345,7 @@ fn index_on(type_selection: &TypeDesc, count: usize) -> Result<CandidateIndex, S
             triggers: vec![NotificationTrigger::EntityCreated],
             watched: None,
         };
-        index.insert(Arc::new(build_subscription(ordinal, &desc)?));
+        index.insert(IndexedSubscription::new(Arc::new(build_subscription(ordinal, &desc)?)));
     }
     Ok(index)
 }

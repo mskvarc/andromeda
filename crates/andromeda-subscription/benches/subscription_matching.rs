@@ -47,10 +47,12 @@ use andromeda_subscription::{
     candidate_index::CandidateIndex,
     compiled::CompiledSubscription,
     geo_filter::SubscriptionGeoFilter,
+    indexed_subscription::IndexedSubscription,
     matching::{matches_entity_filters, matches_entity_filters_memoised},
     notifying_since::NotifyingSince,
     subscription_query::SubscriptionQuery,
 };
+use andromeda_tenancy::tenant_ref::TenantRef;
 use chrono::{DateTime, Utc};
 use criterion::{BenchmarkId, Criterion};
 use iri_rs::{Iri, iri};
@@ -216,9 +218,9 @@ fn subscription(key: i64, q: Filter<Expanded>, terms: &TermInterner) -> Result<A
 
 /// An index of `count` Subscriptions whose filters cycle through `filters`.
 fn index_of(count: i64, filters: &[Filter<Expanded>], terms: &TermInterner) -> Result<CandidateIndex, SetupError> {
-    let mut index = CandidateIndex::default();
+    let mut index = CandidateIndex::new(TenantRef::UnnamedDefault);
     for (key, filter) in (1..=count).zip(filters.iter().cycle()) {
-        index.insert(subscription(key, filter.clone(), terms)?);
+        index.insert(IndexedSubscription::new(subscription(key, filter.clone(), terms)?));
     }
     Ok(index)
 }

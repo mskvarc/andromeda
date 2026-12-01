@@ -1,10 +1,10 @@
-//! Narrowing matched subscriptions by the shared spatial subscription index.
+//! Narrowing matched subscriptions by the cache's `geoQ` filing.
 //!
-//! The index is a superset filter over `geoQ`: a subscription it does not
+//! The filing is a superset filter over `geoQ`: a subscription it does not
 //! return for the entity's geometry cannot match, while one it does return is
 //! still re-checked by the exact predicate in `matches_entity_filters`.
 //!
-//! The index is asked once per `GeoProperty` the candidates filter on, and the
+//! The filing is asked once per `GeoProperty` the candidates filter on, and the
 //! answer is shared by every candidate filtering on it, so one change costs one
 //! probe per `GeoProperty` rather than one per geo subscription.
 
@@ -12,30 +12,23 @@ use crate::{cache::SubscriptionCache, compiled::CompiledSubscription};
 use andromeda_context_space::context_target::ContextTarget;
 use andromeda_ngsi_ld_entity::entity_state::EntityState;
 use andromeda_ngsi_ld_geometry::planar::PlanarGeometry;
-use andromeda_ngsi_ld_lexicon::{attribute_iri::AttributeIri, attribute_name::AttributeName, entity_type_name::EntityTypeName, identifier::Identifier};
-use andromeda_spatial_index::key::SpatialKey;
-use iri_rs::IriBuf;
-use std::{
-    collections::{HashMap, HashSet},
-    iter,
-};
+use andromeda_ngsi_ld_lexicon::{attribute_iri::AttributeIri, entity_type_name::EntityTypeName, identifier::Identifier};
+use std::collections::{HashMap, HashSet};
 
-/// Which subscriptions the spatial index has one entity state in scope of.
+/// Which subscriptions the `geoQ` filing has one entity state in scope of.
 ///
 /// Subscriptions whose `geoQ` restricts by no compiled geoquery are admitted;
 /// the exact predicate refuses an unusable one. The entity is probed with
 /// every instance of the target `GeoProperty` rather than with its default
 /// one: clause 4.10 counts one instance meeting the restriction as enough, so
 /// a subscription reached only by a `datasetId`-tagged instance must be
-/// admitted. Off the live branch the index holds nothing and every candidate
-/// is admitted.
+/// admitted. Every branch files the `geoQ` of its own subscriptions, so the
+/// probe reads the filing of the branch the change landed in.
 pub struct SpatialReach<'a> {
-    /// The cache whose spatial index is probed.
+    /// The cache whose `geoQ` filing is probed.
     cache: &'a SubscriptionCache,
     /// The branch the change landed in.
     target: &'a ContextTarget,
-    /// Whether the index covers the branch the change landed in.
-    indexed: bool,
     /// The entity state probed.
     entity: &'a EntityState,
     /// The types the entity is probed under.
@@ -51,20 +44,23 @@ impl<'a> SpatialReach<'a> {
         SpatialReach {
             cache,
             target,
-            indexed: target.permits_federation(),
             entity,
             entity_types,
             reached: HashMap::new(),
         }
     }
 
-    /// Whether the index has the entity in scope of `subscription`'s `geoQ`.
+    /// Whether the filing has the entity in scope of `subscription`'s `geoQ`.
     ///
-    /// The index holds the `geoQ` of the versions in force only, so a
-    /// superseded selection the index does not reach is admitted, and the
-    /// exact predicate decides it.
+    /// The filing holds the `geoQ` of the versions in force only, so a
+    /// superseded selection the probe does not reach is admitted, and the
+    /// exact predicate decides it. The probe and the in-force check each take
+    /// the cache's shared guard, the probe first: an update switching versions
+    /// between them leaves the candidate superseded, so it is admitted for the
+    /// exact predicate, and no order of the two pairs a version in force with
+    /// another version's geometry.
     pub fn admits(&mut self, subscription: &CompiledSubscription) -> bool {
-        let Some(geo_q) = subscription.compiled_geo_q.restriction().filter(|_| self.indexed) else {
+        let Some(geo_q) = subscription.compiled_geo_q.restriction() else {
             return true;
         };
         if !self.reached.contains_key(&geo_q.geoproperty) {
@@ -74,30 +70,15 @@ impl<'a> SpatialReach<'a> {
         self.reached.get(&geo_q.geoproperty).is_some_and(|ids| ids.contains(&subscription.id)) || !self.cache.is_in_force(self.target, subscription)
     }
 
-    /// Every subscription the index admits for some instance of the entity's
-    /// `GeoProperty` `geoproperty`, under any of its types or the wildcard
-    /// partition.
+    /// Every subscription the filing admits for some instance of the
+    /// entity's `GeoProperty` `geoproperty`, under any of its types or the
+    /// any-type partition.
     ///
-    /// An entity carrying no instance of the property reaches none (clause
-    /// 4.10). A geo subscription with no selector or one of the wildcard type
-    /// is indexed under the wildcard partition, which no concrete-type key
-    /// reaches, so that partition is always probed too.
+    /// The instances are projected before the cache's guard is taken, so the
+    /// guard covers the tree lookups alone.
     fn probe(&self, geoproperty: &AttributeIri) -> HashSet<Identifier> {
-        let spatial = self.cache.spatial();
-        let tenant = self.cache.tenant();
-        // clone: every spatial key owns its tenant and property name
-        let keys: Vec<SpatialKey> = self
-            .entity_types
-            .iter()
-            .filter_map(|type_name| IriBuf::new(type_name.clone()).ok())
-            .map(|type_iri| SpatialKey::new(tenant.clone(), type_iri, AttributeName::from(geoproperty.clone())))
-            .chain(iter::once(SpatialKey::any_type(tenant.clone(), AttributeName::from(geoproperty.clone()))))
-            .collect();
-        let mut reached = HashSet::new();
-        for geometry in self.entity.geo_property_geometries(geoproperty.as_str()).map(PlanarGeometry::project) {
-            reached.extend(keys.iter().flat_map(|key| spatial.candidates(key, &geometry)));
-        }
-        reached
+        let geometries: Vec<PlanarGeometry> = self.entity.geo_property_geometries(geoproperty.as_str()).map(PlanarGeometry::project).collect();
+        self.cache.geo_candidates(self.target, self.entity_types, geoproperty, &geometries)
     }
 }
 
@@ -111,7 +92,7 @@ mod tests {
         spatial_narrowing::SpatialReach,
     };
     use andromeda_context_commit::{store_instant::StoreInstant, subscription_key::SubscriptionKey};
-    use andromeda_context_space::context_target::ContextTarget;
+    use andromeda_context_space::{context_target::ContextTarget, snapshot_key::SnapshotKey, snapshot_target::SnapshotTarget};
     use andromeda_ngsi_ld_entity::entity_state::EntityState;
     use andromeda_ngsi_ld_lexicon::entity_type_name::EntityTypeName;
     use andromeda_ngsi_ld_model::{
@@ -450,5 +431,33 @@ mod tests {
         let mut reach = SpatialReach::new(&cache, &live, &entity, &types);
         assert!(reach.admits(&superseded[0]));
         assert!(!reach.admits(&in_force), "the selection in force is still narrowed by the index");
+    }
+
+    #[test]
+    fn a_snapshot_branch_narrows_by_the_filing_of_its_own_subscriptions() {
+        let cache = SubscriptionCache::new(TenantRef::UnnamedDefault, LanguageMatching::TagEquality);
+        let snapshot = ContextTarget::Snapshot(SnapshotTarget::published(
+            SnapshotKey::try_from(7).expect("a positive key"),
+            "urn:ngsi-ld:Snapshot:geo".parse().expect("a valid snapshot identifier"),
+        ));
+        cache.insert(
+            &snapshot,
+            subscription(
+                1,
+                true,
+                Some(Near {
+                    at: HERE,
+                    geoproperty: LOCATION,
+                }),
+            ),
+        );
+        let cached = cache
+            .get(&snapshot, &"urn:ngsi-ld:Subscription:1".parse().expect("valid URI"))
+            .expect("the subscription is cached");
+        let types = building_type();
+        let near = building(&[(LOCATION, vec![point([13.4001, 52.52], None)])]);
+        let away = building(&[(LOCATION, vec![point(AWAY, None)])]);
+        assert!(SpatialReach::new(&cache, &snapshot, &near, &types).admits(&cached));
+        assert!(!SpatialReach::new(&cache, &snapshot, &away, &types).admits(&cached));
     }
 }
