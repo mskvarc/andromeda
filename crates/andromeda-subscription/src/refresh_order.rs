@@ -10,6 +10,10 @@
 //! slow read can neither overwrite a newer answer nor clear the mark a newer
 //! failed read set.
 //!
+//! A reload's listing reads every subscription at once. It draws a ticket of
+//! its own from the same counter before it is sent, and the outcomes are
+//! ordered against it as they are among themselves.
+//!
 //! A subscription is tracked only while a read of it is pending or its newest
 //! read could not reach the store, so nothing is held for one at rest.
 
@@ -19,9 +23,10 @@ use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use dashmap::DashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-/// The place of one read of a subscription in the order its reads began.
+/// The place of one read of a subscription in the order its reads began, or
+/// of a reload's listing, which reads them all.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
-struct RefreshTicket(u64);
+pub(crate) struct RefreshTicket(u64);
 
 /// What one read of a subscription leaves the cache with.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -57,9 +62,10 @@ impl Reads {
 /// that could not reach the store.
 #[derive(Debug, Default)]
 pub(crate) struct RefreshOrder {
-    /// The ticket the next read takes. Tickets are compared only between reads
-    /// of one subscription, each taken under that subscription's entry, so the
-    /// counter needs no ordering of its own.
+    /// The ticket the next read or listing takes. Every ticket is one
+    /// read-modify-write of this counter, and those are totally ordered, so a
+    /// ticket drawn after another is larger, whichever subscriptions they
+    /// are of.
     next_ticket: AtomicU64,
     /// The reads of each subscription, keyed by its target and identifier.
     subscriptions: DashMap<(ContextTarget, Identifier), Reads>,
@@ -72,9 +78,16 @@ impl RefreshOrder {
         let ticket = {
             let mut reads = self.subscriptions.entry(key.clone()).or_default(); // clone: the order keeps the key while a read is pending
             reads.pending = reads.pending.saturating_add(1);
-            RefreshTicket(self.next_ticket.fetch_add(1, Ordering::Relaxed))
+            self.ticket()
         };
         PendingRead { order: self, key, ticket }
+    }
+
+    /// A ticket for an outcome known now rather than read: a subscription
+    /// put in force or taken out of it directly, or a reload's listing, drawn
+    /// before the listing is sent.
+    pub(crate) fn ticket(&self) -> RefreshTicket {
+        RefreshTicket(self.next_ticket.fetch_add(1, Ordering::Relaxed))
     }
 
     /// The subscriptions whose newest read could not reach the store.
@@ -108,6 +121,12 @@ pub(crate) struct PendingRead<'order> {
 }
 
 impl PendingRead<'_> {
+    /// The read's ticket, which its outcome is ordered by against a reload's
+    /// listing.
+    pub(crate) const fn ticket(&self) -> RefreshTicket {
+        self.ticket
+    }
+
     /// Settle the read with the store's answer, running `apply` to index what
     /// it read when it takes effect.
     pub(crate) fn answered(self, apply: impl FnOnce()) {

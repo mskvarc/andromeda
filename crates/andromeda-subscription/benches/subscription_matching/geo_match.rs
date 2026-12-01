@@ -48,7 +48,7 @@ fn middle(cell: u32) -> (f64, f64) {
 }
 
 /// The grid point `cell` names, shifted by `shift` steps along both axes.
-fn corner(cell: u32, shift: f64) -> (f64, f64) {
+pub(crate) fn corner(cell: u32, shift: f64) -> (f64, f64) {
     let (column, row) = (f64::from(cell % SIDE), f64::from(cell / SIDE % SIDE));
     (ORIGIN.0 + (column + shift) * STEP.0, ORIGIN.1 + (row + shift) * STEP.1)
 }

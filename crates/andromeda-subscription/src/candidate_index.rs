@@ -2,7 +2,7 @@
 //! change event can match.
 //!
 //! Every stage here is a superset filter: it must never drop a subscription
-//! [`matches_subscription`] would accept, and it may keep ones it would
+//! [`matches_subscription`](crate::matching::matches_subscription) would accept, and it may keep ones it would
 //! reject. The matcher stays authoritative; the index only decides how many
 //! subscriptions it has to look at.
 //!
@@ -12,7 +12,7 @@
 //! both and never neither.
 //!
 //! A subscription whose `geoQ` has a box is routed by its place rather than its
-//! type ([`GeoRouting`]), and its place moves in the same mutation that
+//! type (the place routing), and its place moves in the same mutation that
 //! changes the version in force. One matching pass reads the routing by type
 //! and by place under the one shared guard, so a change sees one generation of
 //! both: an update moving a subscription between them can never leave it in
@@ -127,9 +127,14 @@ impl CandidateIndex {
         self.keys_by_id.get(id).and_then(|key| self.entries.get(key))
     }
 
-    /// Drop every subscription, its place routing included.
-    pub fn clear(&mut self) {
-        *self = CandidateIndex::new(self.geo.tenant().clone());
+    /// An index of `subscriptions` whose place routing partitions its keys by
+    /// `tenant`, filled without any lock, for a reload to put in place of a
+    /// branch's index at once.
+    #[must_use]
+    pub fn built(tenant: TenantRef, subscriptions: impl IntoIterator<Item = IndexedSubscription>) -> CandidateIndex {
+        let mut index = CandidateIndex::new(tenant);
+        subscriptions.into_iter().for_each(|subscription| index.insert(subscription));
+        index
     }
 
     /// Index a compiled subscription, replacing any earlier entry with the same

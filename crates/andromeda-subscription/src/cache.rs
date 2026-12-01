@@ -3,11 +3,22 @@
 //! One instance per tenant, used by both the notification worker (event
 //! matching) and the entity service (notification-event generation). The
 //! compiled subscriptions and every routing bucket, the place routing of their
-//! `geoQ` among them, live in one [`CandidateIndex`] per branch, behind a
+//! `geoQ` among them, live in one [`CandidateIndex`](crate::candidate_index::CandidateIndex) per branch, behind a
 //! single read-write lock, so nothing reaches a routing without the guard that
 //! decides which version of a subscription is in force.
+//!
+//! A reload builds the branch's new index off that lock and swaps it in under
+//! one short exclusive guard; the mutations applied while it builds are
+//! ordered against its listing by the tickets of their reads.
+
+mod branch_reload;
+mod reload_pass;
 
 use crate::{
+    cache::{
+        branch_reload::{Admission, BranchReload, JournaledChange},
+        reload_pass::ReloadPass,
+    },
     candidate_funnel::MatchOutcome,
     candidate_index::CandidateIndex,
     change::SubscriptionChange,
@@ -16,7 +27,7 @@ use crate::{
     error::SubscriptionError,
     geo_routing::Placement,
     indexed_subscription::IndexedSubscription,
-    refresh_order::RefreshOrder,
+    refresh_order::{RefreshOrder, RefreshTicket},
     store::SubscriptionStore,
 };
 use andromeda_context_commit::{change_event::ChangeEvent, store_instant::StoreInstant};
@@ -27,6 +38,7 @@ use andromeda_ngsi_ld_query_evaluation::q::term_memo::{TermInterner, TermMemo};
 use andromeda_retry::{growth::Growth, retry_delay::RetryDelay, retry_policy::RetryPolicy, schedule::BackoffSchedule};
 use andromeda_tenancy::tenant_ref::TenantRef;
 use chrono::Utc;
+use dashmap::DashMap;
 use parking_lot::{Mutex, RwLock};
 use std::{collections::HashMap, num::NonZeroU32, ops::ControlFlow, sync::Arc, time::Duration};
 use tracing::{error, warn};
@@ -48,6 +60,11 @@ const REFRESH_RETRY: RetryPolicy = RetryPolicy {
 pub struct SubscriptionCache {
     /// One candidate index per branch the tenant's subscriptions live on.
     indices: RwLock<HashMap<ContextTarget, CandidateIndex>>,
+    /// The reload state of each branch reloaded at least once: the listing in
+    /// force and the mutations journaled while a reload builds. An entry is
+    /// changed under the exclusive index guard or by a reload opening or
+    /// closing its journal.
+    reloads: DashMap<ContextTarget, BranchReload>,
     /// The tenant each branch's place routing partitions its keys by.
     tenant: TenantRef,
     /// The broker's mode every cached subscription's target languages select
@@ -71,6 +88,7 @@ impl SubscriptionCache {
     pub fn new(tenant: TenantRef, language_matching: LanguageMatching) -> SubscriptionCache {
         SubscriptionCache {
             indices: RwLock::new(HashMap::new()),
+            reloads: DashMap::new(),
             tenant,
             language_matching,
             refreshes: RefreshOrder::default(),
@@ -92,8 +110,13 @@ impl SubscriptionCache {
 
     /// Reload the entire cache from the subscription repository.
     ///
-    /// Clears existing entries and replaces them with all currently active
-    /// subscriptions. Failed compilations are logged and skipped.
+    /// Replaces the index of `target` with one built from every currently
+    /// active subscription. The index is built without the lock and swapped
+    /// in under one exclusive guard, so a matcher sees the whole index before
+    /// or the whole index after. A subscription put in force or removed while
+    /// the reload builds, by a read begun after the listing's mark, is
+    /// replayed onto the built index; the selections updates superseded go
+    /// with the index replaced.
     ///
     /// # Errors
     ///
@@ -103,18 +126,17 @@ impl SubscriptionCache {
     /// longer reads back as a subscription). The cache is left untouched in
     /// either case.
     pub async fn reload(&self, target: &ContextTarget, repo: &(impl SubscriptionStore + ?Sized)) -> Result<(), SubscriptionError> {
+        let mut pass = ReloadPass::begin(self, target);
         let subscriptions = repo.list_active(target).await?;
-        let indexed: Vec<IndexedSubscription> = subscriptions
-            .iter()
-            .map(|stored| compile_subscription(stored, self.language_matching))
-            .map(|compiled| IndexedSubscription::new(Arc::new(self.numbered(compiled))))
-            .collect();
-        let mut indices = self.indices.write();
-        let index = self.branch_index(&mut indices, target);
-        index.clear();
-        for subscription in indexed {
-            index.insert(subscription);
-        }
+        let mut built = CandidateIndex::built(
+            self.tenant.clone(),
+            subscriptions
+                .into_iter()
+                .map(|stored| compile_subscription(&stored, self.language_matching))
+                .map(|compiled| IndexedSubscription::new(Arc::new(self.numbered(compiled)))),
+        );
+        pass.catch_up(&mut built);
+        pass.swap(built);
         Ok(())
     }
 
@@ -135,7 +157,9 @@ impl SubscriptionCache {
         match change {
             SubscriptionChange::Upserted { target, id } => self.refresh(target, id, repo).await,
             SubscriptionChange::Deleted { target, id } => {
-                self.refreshes.begin(target, id).answered(|| self.remove(target, id));
+                let removal = self.refreshes.begin(target, id);
+                let ticket = removal.ticket();
+                removal.answered(|| self.take_out_of_force(target, ticket, id));
                 Ok(())
             }
         }
@@ -160,14 +184,15 @@ impl SubscriptionCache {
     /// caller can tell a subscription that is gone from one it could not see.
     pub async fn refresh(&self, target: &ContextTarget, id: &Identifier, repo: &(impl SubscriptionStore + ?Sized)) -> Result<(), SubscriptionError> {
         let read = self.refreshes.begin(target, id);
+        let ticket = read.ticket();
         match repo.get(target, id).await {
             Ok(stored) => {
                 let notified = stored
                     .filter(|stored| stored.subscription.lifecycle.standing.notifies_at(Utc::now()))
                     .map(|stored| compile_subscription(&stored, self.language_matching));
                 read.answered(|| match notified {
-                    Some(compiled) => self.insert(target, compiled),
-                    None => self.remove(target, id),
+                    Some(compiled) => self.put_in_force(target, ticket, compiled),
+                    None => self.take_out_of_force(target, ticket, id),
                 });
                 Ok(())
             }
@@ -178,8 +203,9 @@ impl SubscriptionCache {
         }
     }
 
-    /// Read every dirty subscription again, each through [`REFRESH_RETRY`]
-    /// while the store cannot be reached.
+    /// Read every dirty subscription again, up to four reads each, waiting
+    /// 100, 200 and 400 milliseconds between them while the store cannot be
+    /// reached.
     ///
     /// A subscription whose store stays out of reach stays dirty for the next
     /// pass. One whose read fails with a fault no retry mends (an unreadable
@@ -218,10 +244,48 @@ impl SubscriptionCache {
     /// same identifier: its routing and the version in force change under one
     /// exclusive guard. Its place is prepared before the guard is taken, so a
     /// large reference geometry does not hold up the matchers.
+    ///
+    /// The call draws its ticket when it is made, as the read the subscription
+    /// comes from: call it after the change it reflects has committed. A
+    /// reload whose listing was read after that ticket and has already
+    /// swapped in holds what this call would put in force or something newer,
+    /// so the call is then dropped.
     pub fn insert(&self, target: &ContextTarget, compiled: CompiledSubscription) {
+        self.put_in_force(target, self.refreshes.ticket(), compiled);
+    }
+
+    /// Index `compiled` as read under `ticket`, unless the listing in force
+    /// was read after it; a reload building meanwhile journals it.
+    fn put_in_force(&self, target: &ContextTarget, ticket: RefreshTicket, compiled: CompiledSubscription) {
         let indexed = IndexedSubscription::new(Arc::new(self.numbered(compiled)));
         let mut indices = self.indices.write();
-        self.branch_index(&mut indices, target).insert(indexed);
+        let journaled = || JournaledChange::Upserted(indexed.clone()); // clone: the journal keeps what a reload replays while the index takes the original
+        match self.admit(target, ticket, journaled) {
+            Admission::Apply => self.branch_index(&mut indices, target).insert(indexed),
+            Admission::Stale => {}
+        }
+    }
+
+    /// Drop the subscription `id` as read under `ticket`, unless the listing
+    /// in force was read after it; a reload building meanwhile journals it.
+    fn take_out_of_force(&self, target: &ContextTarget, ticket: RefreshTicket, id: &Identifier) {
+        let mut indices = self.indices.write();
+        let removal = || JournaledChange::Removed(id.clone()); // clone: the journal owns the identifier a reload replays
+        match self.admit(target, ticket, removal) {
+            Admission::Apply => {
+                if let Some(index) = indices.get_mut(target) {
+                    index.remove(id);
+                }
+            }
+            Admission::Stale => {}
+        }
+    }
+
+    /// Whether a mutation of `target` read under `ticket` takes effect. Called
+    /// with the exclusive index guard held, so a reload's swap sees every
+    /// mutation it journals.
+    fn admit(&self, target: &ContextTarget, ticket: RefreshTicket, change: impl FnOnce() -> JournaledChange) -> Admission {
+        self.reloads.get_mut(target).map_or(Admission::Apply, |mut branch| branch.admit(ticket, change))
     }
 
     /// The candidate index of `target` in `indices`, created empty for a
@@ -238,10 +302,14 @@ impl SubscriptionCache {
 
     /// Drop the subscription with this identifier and its routing, under one
     /// exclusive guard.
+    ///
+    /// The call draws its ticket when it is made, as the read that found the
+    /// subscription gone: call it after the removal has committed. A reload
+    /// whose listing was read after that ticket and has already swapped in
+    /// holds the subscription's state at that read or a newer one, so the call
+    /// is then dropped.
     pub fn remove(&self, target: &ContextTarget, id: &Identifier) {
-        if let Some(index) = self.indices.write().get_mut(target) {
-            index.remove(id);
-        }
+        self.take_out_of_force(target, self.refreshes.ticket(), id);
     }
 
     /// Find all compiled subscriptions that match the given change event.
@@ -333,7 +401,7 @@ impl SubscriptionCache {
 mod tests {
     use crate::{
         answering_store::{AnsweringStore, ListedSubscription, StoredAnswer},
-        cache::{REFRESH_RETRY, SubscriptionCache},
+        cache::{REFRESH_RETRY, SubscriptionCache, reload_pass::ReloadPass},
         candidate_index::CandidateIndex,
         change::SubscriptionChange,
         change_filters::{HopResolution, narrow_by_change_filters},
@@ -372,14 +440,19 @@ mod tests {
     use andromeda_retry::immediate_retry_delay::ImmediateRetryDelay;
     use andromeda_tenancy::tenant_ref::TenantRef;
     use chrono::{DateTime, Utc};
+    use futures::executor::block_on;
     use parking_lot::RwLockReadGuard;
     use pretty_assertions::assert_eq;
     use serde_json::json;
     use std::{
         collections::{HashMap, HashSet},
         num::NonZeroU32,
-        sync::Arc,
+        sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        },
         thread,
+        time::{Duration, Instant},
     };
     use url::Url;
 
@@ -951,8 +1024,20 @@ mod tests {
     /// The subscriptions in force a probe holding `indices` matches for the
     /// creation of a Building at `position` on the live branch.
     fn held_reach(cache: &SubscriptionCache, indices: &RwLockReadGuard<'_, HashMap<ContextTarget, CandidateIndex>>, position: [f64; 2]) -> HashSet<Identifier> {
-        let event = created(BUILDING);
-        narrowed(cache, &event, &building_at(BUILDING, position), |placement| {
+        held_matches(cache, indices, BUILDING, position)
+    }
+
+    /// The subscriptions in force a probe holding `indices` matches for the
+    /// creation of an Entity of type `type_iri` at `position` on the live
+    /// branch.
+    fn held_matches(
+        cache: &SubscriptionCache,
+        indices: &RwLockReadGuard<'_, HashMap<ContextTarget, CandidateIndex>>,
+        type_iri: &str,
+        position: [f64; 2],
+    ) -> HashSet<Identifier> {
+        let event = created(type_iri);
+        narrowed(cache, &event, &building_at(type_iri, position), |placement| {
             indices
                 .get(&live_target())
                 .map_or_else(Vec::new, |index| index.find_matching(&event, placement).matched)
@@ -1109,5 +1194,374 @@ mod tests {
         assert_eq!(notified_at(&cache, &snapshot, BUILDING, HERE), HashSet::from([fence_id()]));
         assert_eq!(notified_at(&cache, &snapshot, BUILDING, FAR), HashSet::new());
         assert_eq!(notified_at(&cache, &live_target(), BUILDING, HERE), HashSet::new());
+    }
+
+    /// The type of every subscription an [`AnsweringStore`] lists.
+    const LISTED: &str = "https://example.org/Vehicle";
+
+    fn named(name: &str) -> Identifier {
+        format!("urn:ngsi-ld:Subscription:{name}").parse().expect("a valid identifier")
+    }
+
+    /// The Building subscription `name`, keyed `key`, near `reference`.
+    fn placed(name: &str, key: i64, reference: [f64; 2]) -> CompiledSubscription {
+        let mut subscription = fence(reference, 1_000);
+        subscription.id = named(name);
+        subscription.key = SubscriptionKey::try_from(key).expect("a valid key");
+        subscription
+    }
+
+    /// The Building subscriptions `old-1` to `old-200` near `HERE`, put in
+    /// force in `cache`, by identifier.
+    fn old_index(cache: &SubscriptionCache) -> HashSet<Identifier> {
+        (1..=200)
+            .map(|key| {
+                let subscription = placed(&format!("old-{key}"), key, HERE);
+                let id = subscription.id.clone();
+                cache.insert(&live_target(), subscription);
+                id
+            })
+            .collect()
+    }
+
+    /// A store listing `new-1` to `new-200` near `at`, and their identifiers.
+    fn new_listing(at: [f64; 2]) -> (AnsweringStore, HashSet<Identifier>) {
+        let listed: Vec<ListedSubscription> = (1..=200)
+            .map(|key| ListedSubscription {
+                id: named(&format!("new-{key}")),
+                geo_q: Some(near(at)),
+            })
+            .collect();
+        let ids = listed.iter().map(|subscription| subscription.id.clone()).collect();
+        (AnsweringStore::listing(listed), ids)
+    }
+
+    /// An index built from what a listing held: `subscriptions`.
+    fn listed(subscriptions: impl IntoIterator<Item = CompiledSubscription>) -> CandidateIndex {
+        CandidateIndex::built(
+            TenantRef::UnnamedDefault,
+            subscriptions.into_iter().map(|subscription| IndexedSubscription::new(Arc::new(subscription))),
+        )
+    }
+
+    fn deleted(id: Identifier) -> SubscriptionChange {
+        SubscriptionChange::Deleted { target: live_target(), id }
+    }
+
+    /// The matcher holds the shared guard while the reload waits for the
+    /// exclusive one, which it queues for only once it has listed, built and
+    /// caught up: the lock is task-fair, so `try_read` fails from that moment.
+    /// The matcher still reads the whole index the reload replaces.
+    #[test]
+    fn a_matcher_holding_the_indexes_sees_the_whole_index_a_concurrent_reload_replaces() {
+        let cache = SubscriptionCache::new(TenantRef::UnnamedDefault, LanguageMatching::TagEquality);
+        let old = old_index(&cache);
+        let (store, new) = new_listing(HERE);
+        thread::scope(|scope| {
+            let held = cache.indices.read();
+            let reload = scope.spawn(|| block_on(cache.reload(&live_target(), &store)));
+            while let Some(shared) = cache.indices.try_read() {
+                drop(shared);
+                thread::yield_now();
+            }
+            assert_eq!(held_matches(&cache, &held, BUILDING, HERE), old);
+            assert_eq!(held_matches(&cache, &held, LISTED, HERE), HashSet::new());
+            assert_eq!(held.get(&live_target()).map(CandidateIndex::len), Some(200));
+            drop(held);
+            reload.join().expect("the reload completes").expect("the store lists");
+        });
+        assert_eq!(notified_at(&cache, &live_target(), LISTED, HERE), new);
+        assert_eq!(notified_at(&cache, &live_target(), BUILDING, HERE), HashSet::new());
+    }
+
+    /// Each pass of the matcher reads under one shared guard, as a matching
+    /// pass does, while the reload runs beside it.
+    #[test]
+    fn a_matcher_running_beside_a_reload_sees_the_whole_old_or_the_whole_new_index() {
+        let cache = SubscriptionCache::new(TenantRef::UnnamedDefault, LanguageMatching::TagEquality);
+        let old = old_index(&cache);
+        let (store, new) = new_listing(HERE);
+        let reloading = AtomicBool::new(true);
+        thread::scope(|scope| {
+            let matcher = scope.spawn(|| {
+                let mut seen = Vec::new();
+                loop {
+                    let still_reloading = reloading.load(Ordering::Acquire);
+                    let held = cache.indices.read();
+                    seen.push((held_matches(&cache, &held, BUILDING, HERE), held_matches(&cache, &held, LISTED, HERE)));
+                    drop(held);
+                    if !still_reloading {
+                        return seen;
+                    }
+                }
+            });
+            block_on(cache.reload(&live_target(), &store)).expect("the store lists");
+            reloading.store(false, Ordering::Release);
+            let seen = matcher.join().expect("the matcher completes");
+            for (buildings, listed) in seen {
+                let whole_old = buildings == old && listed.is_empty();
+                let whole_new = buildings.is_empty() && listed == new;
+                assert!(whole_old || whole_new, "{} old and {} new in force", buildings.len(), listed.len());
+            }
+        });
+    }
+
+    /// The reload moves the fence from a Building subscription near `HERE` to
+    /// a listed one near `AWAY`. Until it swaps, the matcher reads the version
+    /// in force with its own place; after, the listed version with its place.
+    #[test]
+    fn a_matcher_holding_the_indexes_reads_each_version_with_its_place_across_a_reload() {
+        let cache = SubscriptionCache::new(TenantRef::UnnamedDefault, LanguageMatching::TagEquality);
+        cache.insert(&live_target(), fence(HERE, 1_000));
+        let original = cache.get(&live_target(), &fence_id()).expect("the fence is cached");
+        let store = AnsweringStore::listing(vec![ListedSubscription {
+            id: fence_id(),
+            geo_q: Some(near(AWAY)),
+        }]);
+        thread::scope(|scope| {
+            let held = cache.indices.read();
+            let reload = scope.spawn(|| block_on(cache.reload(&live_target(), &store)));
+            while let Some(shared) = cache.indices.try_read() {
+                drop(shared);
+                thread::yield_now();
+            }
+            assert_eq!(held_matches(&cache, &held, BUILDING, HERE), HashSet::from([fence_id()]));
+            assert_eq!(held_matches(&cache, &held, LISTED, AWAY), HashSet::new());
+            let in_force = held.get(&live_target()).and_then(|index| index.get(&fence_id()));
+            assert!(in_force.is_some_and(|in_force| Arc::ptr_eq(in_force, &original)));
+            drop(held);
+            reload.join().expect("the reload completes").expect("the store lists");
+        });
+        assert_eq!(notified_at(&cache, &live_target(), LISTED, AWAY), HashSet::from([fence_id()]));
+        assert_eq!(notified_at(&cache, &live_target(), BUILDING, HERE), HashSet::new());
+        assert!(!cache.is_in_force(&live_target(), &original));
+    }
+
+    /// The listing was read before `added` was created and before `removed`
+    /// was deleted. Both changes reach the cache while the reload builds and
+    /// are replayed onto the built index before the swap.
+    #[tokio::test]
+    async fn an_insert_and_a_removal_applied_while_a_reload_builds_are_neither_lost_nor_resurrected() {
+        let cache = SubscriptionCache::new(TenantRef::UnnamedDefault, LanguageMatching::TagEquality);
+        cache.insert(&live_target(), placed("removed", 31, HERE));
+        let target = live_target();
+        let mut pass = ReloadPass::begin(&cache, &target);
+        let mut built = listed([placed("removed", 31, HERE), placed("kept", 32, HERE)]);
+        let store = AnsweringStore::new(StoredAnswer::UnreadableForReads(0));
+        cache
+            .handle_change(&upserted(&live_target(), &named("added")), &store)
+            .await
+            .expect("the store answers");
+        cache.handle_change(&deleted(named("removed")), &store).await.expect("a delete reads nothing");
+        pass.catch_up(&mut built);
+        pass.swap(built);
+        assert_eq!(notified_at(&cache, &live_target(), BUILDING, HERE), HashSet::from([named("kept")]));
+        assert!(cache.get(&live_target(), &named("added")).is_some());
+        assert!(cache.get(&live_target(), &named("removed")).is_none());
+        assert!(cache.reloads.get(&live_target()).is_some_and(|branch| branch.is_idle()));
+    }
+
+    /// The changes reach the cache after the reload caught up, so they are
+    /// replayed under the guard the swap takes.
+    #[tokio::test]
+    async fn an_insert_and_a_removal_applied_after_a_reload_caught_up_are_replayed_by_its_swap() {
+        let cache = SubscriptionCache::new(TenantRef::UnnamedDefault, LanguageMatching::TagEquality);
+        cache.insert(&live_target(), placed("removed", 31, HERE));
+        let target = live_target();
+        let mut pass = ReloadPass::begin(&cache, &target);
+        let mut built = listed([placed("removed", 31, HERE), placed("kept", 32, HERE)]);
+        pass.catch_up(&mut built);
+        cache.insert(&live_target(), placed("added", 33, HERE));
+        cache.remove(&live_target(), &named("removed"));
+        pass.swap(built);
+        assert_eq!(
+            notified_at(&cache, &live_target(), BUILDING, HERE),
+            HashSet::from([named("kept"), named("added")])
+        );
+    }
+
+    /// The read was sent before the listing, so the listing holds what it
+    /// found or something newer: the version the read found, answered after
+    /// the swap, is not put back.
+    #[tokio::test]
+    async fn a_read_begun_before_a_reload_and_answered_after_its_swap_does_not_overwrite_the_listing() -> Result<(), SubscriptionError> {
+        let cache = SubscriptionCache::new(TenantRef::UnnamedDefault, LanguageMatching::TagEquality);
+        cache.insert(&live_target(), fence(AWAY, 1_000));
+        let slow = cache.refreshes.begin(&live_target(), &fence_id());
+        let ticket = slow.ticket();
+        let store = AnsweringStore::listing(vec![ListedSubscription {
+            id: fence_id(),
+            geo_q: Some(near(HERE)),
+        }]);
+        cache.reload(&live_target(), &store).await?;
+        slow.answered(|| cache.put_in_force(&live_target(), ticket, fence(AWAY, 1_000)));
+        assert_eq!(notified_at(&cache, &live_target(), LISTED, HERE), HashSet::from([fence_id()]));
+        assert_eq!(notified_at(&cache, &live_target(), BUILDING, AWAY), HashSet::new());
+        Ok(())
+    }
+
+    /// The same read answers while the reload builds: it reaches the index in
+    /// force, and is not replayed onto the newer listing.
+    #[test]
+    fn a_read_begun_before_a_reload_and_answered_while_it_builds_is_not_replayed() {
+        let cache = SubscriptionCache::new(TenantRef::UnnamedDefault, LanguageMatching::TagEquality);
+        cache.insert(&live_target(), fence(AWAY, 1_000));
+        let slow = cache.refreshes.begin(&live_target(), &fence_id());
+        let ticket = slow.ticket();
+        let target = live_target();
+        let mut pass = ReloadPass::begin(&cache, &target);
+        slow.answered(|| cache.put_in_force(&live_target(), ticket, fence(AWAY, 1_000)));
+        let mut built = listed([fence(HERE, 1_000)]);
+        pass.catch_up(&mut built);
+        pass.swap(built);
+        assert_eq!(notified_at(&cache, &live_target(), BUILDING, HERE), HashSet::from([fence_id()]));
+        assert_eq!(notified_at(&cache, &live_target(), BUILDING, AWAY), HashSet::new());
+    }
+
+    /// Two reloads overlap and the one that listed later swaps first: the
+    /// earlier listing is older than the index in force and is dropped.
+    #[test]
+    fn a_reload_finishing_after_a_newer_one_swapped_in_is_dropped() {
+        let cache = SubscriptionCache::new(TenantRef::UnnamedDefault, LanguageMatching::TagEquality);
+        let target = live_target();
+        let older = ReloadPass::begin(&cache, &target);
+        let newer = ReloadPass::begin(&cache, &target);
+        newer.swap(listed([fence(HERE, 1_000)]));
+        older.swap(listed([fence(AWAY, 1_000)]));
+        assert_eq!(notified_at(&cache, &live_target(), BUILDING, HERE), HashSet::from([fence_id()]));
+        assert_eq!(notified_at(&cache, &live_target(), BUILDING, AWAY), HashSet::new());
+        assert!(cache.reloads.get(&live_target()).is_some_and(|branch| branch.is_idle()));
+    }
+
+    #[tokio::test]
+    async fn a_reload_whose_listing_fails_leaves_the_index_as_it_was() {
+        let cache = SubscriptionCache::new(TenantRef::UnnamedDefault, LanguageMatching::TagEquality);
+        cache.insert(&live_target(), fence(HERE, 1_000));
+        let reloaded = cache.reload(&live_target(), &AnsweringStore::new(StoredAnswer::Absent)).await;
+        assert!(matches!(reloaded, Err(SubscriptionError::StoreSaturated)), "{reloaded:?}");
+        cache.insert(&live_target(), placed("after", 33, AWAY));
+        assert_eq!(cache.len(&live_target()), 2);
+        assert_eq!(notified_at(&cache, &live_target(), BUILDING, HERE), HashSet::from([fence_id()]));
+        assert!(cache.reloads.get(&live_target()).is_some_and(|branch| branch.is_idle()));
+    }
+
+    /// The selections updates superseded go with the index a reload replaces.
+    #[tokio::test]
+    async fn a_reload_keeps_no_superseded_selection() -> Result<(), SubscriptionError> {
+        let cache = reselected();
+        assert_eq!(cache.superseded_len(&live_target()), 1);
+        let store = AnsweringStore::listing(vec![ListedSubscription {
+            id: watching("seq", 0).id,
+            geo_q: None,
+        }]);
+        cache.reload(&live_target(), &store).await?;
+        assert_eq!(cache.superseded_len(&live_target()), 0);
+        Ok(())
+    }
+
+    /// The read began after the listing's mark, so its answer is newer than
+    /// the listing whenever it arrives: after the swap it is applied to the
+    /// index the swap put in force.
+    #[test]
+    fn a_read_begun_after_a_reload_mark_and_answered_after_its_swap_is_applied_to_the_new_index() {
+        let cache = SubscriptionCache::new(TenantRef::UnnamedDefault, LanguageMatching::TagEquality);
+        cache.insert(&live_target(), fence(FAR, 1_000));
+        let target = live_target();
+        let pass = ReloadPass::begin(&cache, &target);
+        let read = cache.refreshes.begin(&live_target(), &fence_id());
+        let ticket = read.ticket();
+        pass.swap(listed([fence(AWAY, 1_000)]));
+        assert_eq!(notified_at(&cache, &live_target(), BUILDING, AWAY), HashSet::from([fence_id()]));
+        read.answered(|| cache.put_in_force(&live_target(), ticket, fence(HERE, 1_000)));
+        assert_eq!(notified_at(&cache, &live_target(), BUILDING, HERE), HashSet::from([fence_id()]));
+        assert_eq!(notified_at(&cache, &live_target(), BUILDING, AWAY), HashSet::new());
+        assert_eq!(cache.len(&live_target()), 1);
+    }
+
+    /// The older listing is read before `between` is put in force and `gone`
+    /// removed, the newer one after: the older swap replays both, and the
+    /// newer swap, which finds the older listing in force, replaces it with
+    /// the listing that already holds them.
+    #[test]
+    fn overlapping_reloads_swapping_oldest_first_end_on_the_newer_listing_with_the_mutation_between_their_marks() {
+        let cache = SubscriptionCache::new(TenantRef::UnnamedDefault, LanguageMatching::TagEquality);
+        cache.insert(&live_target(), placed("gone", 31, HERE));
+        let target = live_target();
+        let older = ReloadPass::begin(&cache, &target);
+        cache.remove(&live_target(), &named("gone"));
+        cache.insert(&live_target(), placed("between", 33, HERE));
+        let newer = ReloadPass::begin(&cache, &target);
+        older.swap(listed([placed("gone", 31, HERE), placed("kept", 32, HERE)]));
+        assert_eq!(
+            notified_at(&cache, &live_target(), BUILDING, HERE),
+            HashSet::from([named("kept"), named("between")])
+        );
+        newer.swap(listed([placed("kept", 32, HERE), placed("between", 33, HERE), placed("fresh", 34, HERE)]));
+        assert_eq!(
+            notified_at(&cache, &live_target(), BUILDING, HERE),
+            HashSet::from([named("kept"), named("between"), named("fresh")])
+        );
+        assert!(cache.reloads.get(&live_target()).is_some_and(|branch| branch.is_idle()));
+    }
+
+    /// Both updates are replayed in the order they were applied, whether the
+    /// reload caught up before, between or after them.
+    #[test]
+    fn a_subscription_updated_twice_while_a_reload_builds_ends_on_its_newest_version() {
+        for updates_before_catch_up in 0..=2 {
+            let cache = SubscriptionCache::new(TenantRef::UnnamedDefault, LanguageMatching::TagEquality);
+            let target = live_target();
+            let mut pass = ReloadPass::begin(&cache, &target);
+            let mut built = listed([fence(FAR, 1_000)]);
+            for (applied, version) in [HERE, AWAY].into_iter().enumerate() {
+                if applied == updates_before_catch_up {
+                    pass.catch_up(&mut built);
+                }
+                cache.insert(&live_target(), fence(version, 1_000));
+            }
+            if updates_before_catch_up == 2 {
+                pass.catch_up(&mut built);
+            }
+            pass.swap(built);
+            assert_eq!(
+                notified_at(&cache, &live_target(), BUILDING, AWAY),
+                HashSet::from([fence_id()]),
+                "{updates_before_catch_up} updates before the catch-up"
+            );
+            assert_eq!(notified_at(&cache, &live_target(), BUILDING, HERE), HashSet::new());
+            assert_eq!(notified_at(&cache, &live_target(), BUILDING, FAR), HashSet::new());
+            assert_eq!(cache.len(&live_target()), 1);
+            assert!(cache.reloads.get(&live_target()).is_some_and(|branch| branch.is_idle()));
+        }
+    }
+
+    /// The pass opens its journal, builds the index and catches up on a thread
+    /// while this one holds the shared guard: were any of it to take the
+    /// exclusive guard, the thread would never finish.
+    #[test]
+    fn a_reload_builds_and_catches_up_without_taking_the_exclusive_guard() {
+        let cache = SubscriptionCache::new(TenantRef::UnnamedDefault, LanguageMatching::TagEquality);
+        let old = old_index(&cache);
+        let target = live_target();
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let (pass, built) = thread::scope(|scope| {
+            let held = cache.indices.read();
+            let worker = scope.spawn(|| {
+                let mut pass = ReloadPass::begin(&cache, &target);
+                let mut built = listed((1..=200).map(|key| placed(&format!("new-{key}"), key, HERE)));
+                pass.catch_up(&mut built);
+                (pass, built)
+            });
+            while !worker.is_finished() {
+                assert!(Instant::now() < deadline, "the build waits for the exclusive guard");
+                thread::yield_now();
+            }
+            let built = worker.join().expect("the build completes");
+            assert_eq!(held_matches(&cache, &held, BUILDING, HERE), old);
+            built
+        });
+        pass.swap(built);
+        assert_eq!(notified_at(&cache, &live_target(), BUILDING, HERE).len(), 200);
+        assert!(!notified_at(&cache, &live_target(), BUILDING, HERE).iter().any(|id| old.contains(id)));
     }
 }

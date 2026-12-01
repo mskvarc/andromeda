@@ -21,7 +21,7 @@ Property tests use `proptest`, with the cases a strategy draws written out in th
 ```sh
 cargo bench -p andromeda-http-extraction --bench request_body
 cargo bench -p andromeda-ngsi-ld-query --bench filter_compilation
-cargo bench -p andromeda-subscription --bench subscription_matching
+cargo bench -p andromeda-subscription --features test-support --bench subscription_matching
 ```
 
 ## Black-box test suite

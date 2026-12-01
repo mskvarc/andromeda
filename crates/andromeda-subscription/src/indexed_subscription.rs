@@ -10,7 +10,7 @@ use crate::{compiled::CompiledSubscription, geo_routing::PlacedGeoQ};
 use std::sync::Arc;
 
 /// A compiled subscription ready to be put in force in a candidate index.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct IndexedSubscription {
     /// The subscription to put in force.
     compiled: Arc<CompiledSubscription>,

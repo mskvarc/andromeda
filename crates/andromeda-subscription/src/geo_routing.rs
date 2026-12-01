@@ -1,7 +1,7 @@
 //! The routing of subscriptions by the place their `geoQ` names, beside their
 //! routing by type, id and trigger in the candidate index.
 //!
-//! A subscription whose `geoQ` has a box ([`SubscriptionPlacement::Boxed`])
+//! A subscription whose `geoQ` has a box (`SubscriptionPlacement::Boxed`)
 //! and whose selector names types only is filed under the partition of each
 //! covering type and its `GeoProperty`, and reached only by a change whose
 //! instances of that `GeoProperty` meet its box. One with no selector, or a
@@ -13,7 +13,7 @@
 //! that decides which version of a subscription is in force, so a change
 //! routed by type and by place sees both routings of one generation. The work
 //! that needs no lock, the box of the reference geometry, is done beforehand in
-//! a [`PlacedGeoQ`].
+//! a [`PlacedGeoQ`](crate::geo_routing::PlacedGeoQ).
 
 use crate::{change_readings::ChangeReadings, compiled::CompiledSubscription};
 use andromeda_context_commit::subscription_key::SubscriptionKey;
@@ -57,7 +57,7 @@ pub enum Placed {
 }
 
 /// The `geoQ` of one subscription with its box, ready to be filed.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct PlacedGeoQ {
     /// The `GeoProperty` the `geoQ` names.
     geoproperty: AttributeIri,
@@ -137,11 +137,6 @@ impl GeoRouting {
             by_type: HashMap::new(),
             any_type: FxHashMap::default(),
         }
-    }
-
-    /// The tenant the spatial keys are partitioned by.
-    pub(crate) const fn tenant(&self) -> &TenantRef {
-        &self.tenant
     }
 
     /// File the subscription `key` under the partition of each of `types` and

@@ -1,9 +1,10 @@
 //! Subscription policy for ETSI GS CIM 009 clauses 5.8 and 5.11.
 
-/// A subscription store answering only reads, for tests.
-#[cfg(any(test, feature = "test-support"))]
+/// The terms the tests of this crate admit a subscription's filters under.
 #[cfg(test)]
 mod admission_fixture;
+/// A subscription store answering only reads, for tests.
+#[cfg(any(test, feature = "test-support"))]
 pub mod answering_store;
 /// Shared compiled subscription cache.
 pub mod cache;
