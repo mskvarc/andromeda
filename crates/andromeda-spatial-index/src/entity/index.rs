@@ -131,7 +131,7 @@ impl SpatialEntityIndex {
     /// entry in the ones it stays in under that partition's lock, so a reader
     /// never finds it missing from a partition it belongs to throughout. A
     /// geometry with no bounding rectangle cannot be indexed and is dropped.
-    /// Each geometry is borrowed: the tree keeps only its projection.
+    /// Each geometry is borrowed: the tree keeps only its envelope.
     pub fn replace_entity<'g>(&self, entity_id: IdentifierSpelling, placements: impl IntoIterator<Item = (SpatialKey, &'g GeometryForm)>) {
         let entries = entries_of(&entity_id, placements);
         self.tree.replace(entity_id, entries);
