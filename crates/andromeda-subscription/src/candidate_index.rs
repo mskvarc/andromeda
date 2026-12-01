@@ -10,10 +10,20 @@
 //! superseded, under the same lock, so one matching pass sees either the
 //! version in force at a change's commit or the one that superseded it, never
 //! both and never neither.
+//!
+//! The index also files the `geoQ` of each subscription in force by place, and
+//! replaces it in the same mutation that changes the version in force. A probe
+//! of that filing under the cache's shared guard therefore reads the geometry
+//! of the version that guard holds in force: before an update the old version
+//! with its own geometry, after it the new one with its own. A change committed
+//! under a version is then never narrowed away by a geometry it did not have
+//! (clause 5.8.6).
 
 use crate::{
     candidate_funnel::MatchOutcome,
     compiled::CompiledSubscription,
+    geo_filing::GeoFiling,
+    indexed_subscription::IndexedSubscription,
     matching::{matches_subscription, selects_change},
     membership::Membership,
     selector_routing::{SelectorRef, SelectorRouting, SelectorShape},
@@ -23,17 +33,19 @@ use andromeda_context_commit::{change_event::ChangeEvent, store_instant::StoreIn
 use andromeda_ngsi_ld_lexicon::{attribute_iri::AttributeIri, entity_type_iri::EntityTypeIri, identifier::Identifier};
 use andromeda_ngsi_ld_model::notification::NotificationTrigger;
 use andromeda_telemetry::subscription::CandidateFunnel;
+use andromeda_tenancy::tenant_ref::TenantRef;
 use chrono::Utc;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::{collections::HashMap, hash::Hash, ptr, sync::Arc};
 use strum::EnumCount;
 
-/// The routing buckets over one tenant's active subscriptions.
+/// The routing buckets and the geo filing over the active subscriptions of
+/// one tenant on one branch.
 ///
 /// Held behind one lock by the cache: a matching pass reads several buckets
 /// and must see them from the same generation, and a mutation touches several
 /// buckets that must move together.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct CandidateIndex {
     /// The subscriptions in force, by key.
     entries: FxHashMap<SubscriptionKey, Arc<CompiledSubscription>>,
@@ -58,6 +70,8 @@ pub struct CandidateIndex {
     /// The selections updates replaced while a change committed under one may
     /// still be evaluated.
     superseded: SupersededSelections,
+    /// The `geoQ` of each subscription in force, filed by place.
+    geo: GeoFiling,
 }
 
 /// The slot of a trigger in the per-trigger bucket array.
@@ -73,6 +87,24 @@ const fn trigger_slot(trigger: NotificationTrigger) -> usize {
 }
 
 impl CandidateIndex {
+    /// An empty index whose geo filing partitions its keys by `tenant`.
+    #[must_use]
+    pub fn new(tenant: TenantRef) -> CandidateIndex {
+        CandidateIndex {
+            entries: FxHashMap::default(),
+            keys_by_id: HashMap::new(),
+            by_type: HashMap::new(),
+            by_entity_id: HashMap::new(),
+            wildcard: FxHashSet::default(),
+            by_trigger: Default::default(),
+            by_watched_attribute: HashMap::new(),
+            watch_all: FxHashSet::default(),
+            membership: FxHashMap::default(),
+            superseded: SupersededSelections::default(),
+            geo: GeoFiling::new(tenant),
+        }
+    }
+
     /// Number of indexed subscriptions.
     #[must_use]
     pub fn len(&self) -> usize {
@@ -91,16 +123,26 @@ impl CandidateIndex {
         self.keys_by_id.get(id).and_then(|key| self.entries.get(key))
     }
 
-    /// Drop every subscription.
+    /// Drop every subscription, its geo filing included.
     pub fn clear(&mut self) {
-        *self = CandidateIndex::default();
+        *self = CandidateIndex::new(self.geo.tenant().clone());
+    }
+
+    /// The `geoQ` of each subscription in force, filed by place.
+    pub(crate) const fn geo(&self) -> &GeoFiling {
+        &self.geo
     }
 
     /// Index a compiled subscription, replacing any earlier entry with the same
-    /// identifier; an entry whose selection it changes is kept as superseded.
-    pub fn insert(&mut self, compiled: Arc<CompiledSubscription>) {
+    /// identifier and its `geoQ` filing; an entry whose selection it changes is
+    /// kept as superseded.
+    pub fn insert(&mut self, subscription: IndexedSubscription) {
+        let (compiled, placement) = subscription.into_parts();
         if let Some(previous) = self.unindex(&compiled.id) {
             self.superseded.supersede(previous, &compiled);
+        }
+        if let Some(placement) = placement {
+            self.geo.file(placement);
         }
         let key = compiled.key;
         let selectors = SelectorRouting::of(&compiled);
@@ -146,9 +188,10 @@ impl CandidateIndex {
     }
 
     /// Unindex the subscription in force with this identifier, walking only
-    /// the buckets its membership record names.
+    /// the buckets its membership record names, and unfile its `geoQ`.
     fn unindex(&mut self, id: &Identifier) -> Option<Arc<CompiledSubscription>> {
         let key = self.keys_by_id.remove(id)?;
+        self.geo.unfile(id);
         let compiled = self.entries.remove(&key);
         if let Some(membership) = self.membership.remove(&key) {
             self.wildcard.remove(&key);
