@@ -227,7 +227,7 @@ fn candidates(branch: &HistoryBranch, compiled: &CompiledTemporalQuery, combinat
             &DatasetFilter::from_selectors(&compiled.instances.dataset_id_filter),
         ))
         .with_cte(held_masks(branch, &attributes, None));
-    stream_holder(&mut candidates, branch);
+    stream_holder(&mut candidates, branch, None);
     match branch.pending() {
         PendingEntries::Absent => {}
         PendingEntries::Unioned => {

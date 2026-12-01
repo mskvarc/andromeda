@@ -490,27 +490,44 @@ WITH
   FROM
     "short_walk"
 ),
+"candidates_rows" AS MATERIALIZED (
+  SELECT
+    "rb"."stream_key"
+  FROM
+    "temporal_stream_buckets" AS "rb"
+  WHERE
+    "rb"."attribute_name_key" = $2
+    AND (
+      "rb"."extent" && (
+        SELECT
+          ST_MakeEnvelope($3, $4, $5, $6, $7))
+    )
+    AND "rb"."bucket_start" > $1 - (interval '15 minutes')
+  LIMIT
+    50001
+),
+"candidates_rows_count" AS MATERIALIZED (
+  SELECT
+    COUNT(*) AS "counted"
+  FROM
+    "candidates_rows"
+),
 "candidates" AS MATERIALIZED (
   SELECT
     "ri"."id"
   FROM
     (
-      SELECT
-        "rb"."stream_key"
+      SELECT DISTINCT
+        "rs"."entity_key"
       FROM
-        "temporal_stream_buckets" AS "rb"
-      WHERE
-        "rb"."attribute_name_key" = $2
-        AND (
-          "rb"."extent" && (
-            SELECT
-              ST_MakeEnvelope($3, $4, $5, $6, $7))
-        )
-        AND "rb"."bucket_start" > $1 - (interval '15 minutes')
-      LIMIT
-        10001
-    ) AS "rb"
-    JOIN "temporal_attribute_streams" AS "rs" ON "rs"."stream_key" = "rb"."stream_key"
+        (
+          SELECT DISTINCT
+            "stream_key"
+          FROM
+            "candidates_rows"
+        ) AS "rb"
+        JOIN "temporal_attribute_streams" AS "rs" ON "rs"."stream_key" = "rb"."stream_key"
+    ) AS "rs"
     JOIN "entities" AS "ri" ON "ri"."entity_key" = "rs"."entity_key"
   UNION ALL
   (
@@ -876,11 +893,23 @@ UNION ALL
             "short_walk_count"
         ) < $10
         AND (
-          SELECT
-            "counted"
-          FROM
-            "candidates_count"
-        ) <= $11
+          CASE
+            WHEN (
+              (
+                SELECT
+                  "counted"
+                FROM
+                  "candidates_rows_count"
+              ) > $11
+            ) THEN FALSE
+            ELSE (
+              SELECT
+                "counted"
+              FROM
+                "candidates_count"
+            ) <= $12
+          END
+        )
         AND EXISTS (
           SELECT
             1
@@ -1367,11 +1396,23 @@ UNION ALL
             "short_walk_count"
         ) < $10
         AND (
-          SELECT
-            "counted"
-          FROM
-            "candidates_count"
-        ) > $11
+          CASE
+            WHEN (
+              (
+                SELECT
+                  "counted"
+                FROM
+                  "candidates_rows_count"
+              ) > $11
+            ) THEN TRUE
+            ELSE (
+              SELECT
+                "counted"
+              FROM
+                "candidates_count"
+            ) > $12
+          END
+        )
         AND EXISTS (
           SELECT
             1
@@ -1554,4 +1595,5 @@ UNION ALL
 8: Bytes '\x0101000020E6100000A8C64B37890121C060E5D022DB994440'
 9: Double 2000
 10: BigUnsigned 20
-11: BigUnsigned 10000
+11: BigUnsigned 50000
+12: BigUnsigned 10000

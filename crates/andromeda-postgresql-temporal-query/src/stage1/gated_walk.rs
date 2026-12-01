@@ -13,10 +13,12 @@
 //!    Evolutions cannot fill there, so its statement holds no short walk and
 //!    its candidates decide alone;
 //! 2. the candidates: read up to one past the step's bound, and the page cut
-//!    from the walk narrowed to them when they number at most the bound, every
-//!    filter the step does not answer tested on what it yields;
+//!    from the walk narrowed to them when they number at most the bound and,
+//!    for a step that bounds the index rows it names them from, those rows
+//!    stayed within their own bound, every filter the step does not answer
+//!    tested on what it yields;
 //! 3. the full walk: every filter tested on every Evolution, when more
-//!    candidates qualify, or, for a step whose read has a floor of its own,
+//!    candidates or rows qualify, or, for a step whose read has a floor of its own,
 //!    when the short walk's matches project the page full within a bounded
 //!    walk, so the candidates are never read.
 //!
@@ -44,7 +46,7 @@ use andromeda_postgresql_query::{
     error::RenderError,
     geo_reference::ReferenceReading,
     history_source::{BesideComparison, HistoryBranch},
-    one_time_gate::{bounded, candidates::Candidates, walk_matches::WalkMatches, wrapped},
+    one_time_gate::{walk_matches::WalkMatches, wrapped},
     page_window::apply_identifier_window,
     query_names::QueryNames,
 };
@@ -97,8 +99,9 @@ pub(super) fn gated_walk(
         }
         None => wrapped(indexed, "indexed"),
     };
-    let [candidates, count] = Candidates::FIRST.counted(bounded(step.candidates(branch, reading), step.bound()));
-    ctes.cte(candidates).cte(count);
+    for read in step.counted_reads(branch, reading, step.bound()) {
+        ctes.cte(read);
+    }
     union.union(UnionType::All, wrapped(walk, "walk")).with_cte(ctes);
     Ok((union.take(), read_order))
 }
@@ -156,22 +159,22 @@ impl Gates {
         let bound = step.bound();
         if length.visited == 0 {
             return Gates {
-                indexed: vec![Candidates::FIRST.within(bound)],
-                walk: vec![Candidates::FIRST.beyond(bound)],
+                indexed: vec![step.admits(bound)],
+                walk: vec![step.passes(bound)],
             };
         }
         let Some(least) = dense_matches(step.dense_walk(), length) else {
             let walked_short = WalkMatches::Short.fewer_than(length.need);
             return Gates {
-                indexed: vec![walked_short.clone(), Candidates::FIRST.within(bound)],
-                walk: vec![walked_short, Candidates::FIRST.beyond(bound)],
+                indexed: vec![walked_short.clone(), step.admits(bound)],
+                walk: vec![walked_short, step.passes(bound)],
             };
         };
         let filled = || WalkMatches::Short.at_least(length.need);
         let dense = || WalkMatches::Short.at_least(least);
         Gates {
-            indexed: vec![Expr::case(filled(), false).case(dense(), false).finally(Candidates::FIRST.within(bound)).into()],
-            walk: vec![Expr::case(filled(), false).case(dense(), true).finally(Candidates::FIRST.beyond(bound)).into()],
+            indexed: vec![Expr::case(filled(), false).case(dense(), false).finally(step.admits(bound)).into()],
+            walk: vec![Expr::case(filled(), false).case(dense(), true).finally(step.passes(bound)).into()],
         }
     }
 }

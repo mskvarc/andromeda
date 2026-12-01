@@ -11,14 +11,24 @@
 //! boxes never shrink, so the per-Entity probe rechecks every candidate
 //! against the window and the exact relation.
 //!
-//! The bound counts bucket rows, not streams: the index yields rows, and a
-//! long window yields many of one stream. The read takes one row past the
-//! bound, the limit fencing it from the stream lookup, and a page whose read
-//! reaches it walks instead.
+//! The read bounds two counts. The bucket rows it takes from the index, its
+//! own work, stop one past [`BUCKET_ROW_WORK_BOUND`]; the Evolutions those
+//! rows name, the work of the walk narrowed to them, stop one past the
+//! candidate bound. A stream yields a row for every bucket it spends inside
+//! the box, so a static sensor there yields 96 a day and 672 over seven days:
+//! fifteen such sensors over a week are 10 080 rows but 15 Evolutions. A page
+//! whose rows or Evolutions pass their bound walks instead.
+//!
+//! The candidates are only Evolutions recorded under a type the selection
+//! admits. The bucket index holds no type, so without the test the streams of
+//! another type that spends long in the box would fill the bound of every
+//! query of the place. Where the branch reads its queue, every queued Entity
+//! is a candidate whatever its recorded types, so an intent adding a type
+//! never hides an Evolution.
 //!
 //! Clause 5.7.4.4 applies the geoquery of a split query only once the parts
 //! from the Context Sources are aggregated, so an Entity a source contributed
-//! is a candidate whatever its local buckets hold.
+//! is a candidate whatever its local buckets or types hold.
 
 use crate::{
     alias::{Rb, Rs},
@@ -35,8 +45,9 @@ use andromeda_postgresql_query::{
     error::RenderError,
     geo_reference::ReferenceReading,
     history_source::{HistoryBranch, PendingEntries},
-    one_time_gate::bounded,
+    one_time_gate::candidates::{CandidateRows, Candidates},
     query_names::QueryNames,
+    selected_types::SelectedTypes,
     stored_geometry::GeometryBox,
 };
 use andromeda_postgresql_schema::temporal::{TemporalAttributeStreams, TemporalStreamBuckets};
@@ -50,12 +61,25 @@ use sea_query::{Expr, ExprTrait, JoinType, Query, SelectStatement, UnionType};
 /// its probe of every in-window instance.
 pub(super) const BUCKET_SHORT_WALK: u32 = EXTENT_SHORT_WALK;
 
-/// The most bucket rows a page reads before it walks instead.
+/// The most candidate Evolutions a page reads before it walks instead.
 ///
-/// A bucket row costs the read what a stream's extent costs it, one index
-/// entry and one distinct key, so the bound is the extent read's. A one-hour
-/// window over a fleet reads 35 to 45 rows, a six-hour one 124 to 156.
-pub(super) const BUCKET_ROW_BOUND: u64 = 10_000;
+/// A candidate costs the narrowed walk one probe through its buckets, as a
+/// stream extent's candidate costs it, so the bound is the extent read's.
+pub(super) const BUCKET_CANDIDATE_BOUND: u64 = 10_000;
+
+/// The most bucket rows the read takes from the index before the page walks
+/// instead.
+///
+/// Provisional: five times the candidate bound, until a measurement of
+/// reading that many rows against the walk sets it. A stream that stays in
+/// the box yields a row a quarter hour: one hour of a fleet reads 35 to 45
+/// rows, six hours 124 to 156, and seven days of a static sensor 672, so 74
+/// such sensors fit a week's window.
+pub(super) const BUCKET_ROW_WORK_BOUND: u64 = 50_000;
+
+/// The bucket rows the geometry buckets' read takes before it names its
+/// candidates.
+pub(super) const BUCKET_ROWS: CandidateRows = Candidates::FIRST.rows(BUCKET_ROW_WORK_BOUND);
 
 /// The bucket read a temporal geo query admits.
 #[derive(Debug, Clone)]
@@ -66,6 +90,8 @@ pub(super) struct BucketRead<'q> {
     overlap: GeometryOverlap,
     /// The window the buckets meet.
     window: BucketWindow,
+    /// The types the selection admits, `None` when it admits every type.
+    types: Option<SelectedTypes<'q>>,
     /// The Entities a Context Source contributed to a split query.
     contributed: &'q ContributedEntities,
 }
@@ -80,7 +106,7 @@ impl<'q> BucketRead<'q> {
     ///
     /// Returns [`RenderError::ReferenceGeometryEncoding`] when the reference
     /// geometry has no EWKB spelling the store can bind.
-    pub(super) fn of(compiled: &'q CompiledTemporalQuery, names: &QueryNames) -> Result<Option<BucketRead<'q>>, RenderError> {
+    pub(super) fn of(compiled: &'q CompiledTemporalQuery, names: &'q QueryNames) -> Result<Option<BucketRead<'q>>, RenderError> {
         let Some(geo) = &compiled.entities.geo else {
             return Ok(None);
         };
@@ -95,34 +121,50 @@ impl<'q> BucketRead<'q> {
                 geoproperty,
                 overlap,
                 window,
+                types: SelectedTypes::of(&compiled.entities, &names.types),
                 contributed: &compiled.contributed,
             }),
         )
     }
 
-    /// The Evolutions of `branch` holding a stream of the `GeoProperty` with
-    /// a bucket in the window whose box meets the box, once for each such
-    /// bucket up to one past the bound, beside every Entity a Context Source
-    /// contributed: their surrogate keys over recorded rows alone; where the
-    /// branch reads its queue, their identifiers beside every queued Entity,
-    /// whose queued geometries no bucket holds.
-    pub(super) fn candidates(&self, branch: &HistoryBranch, reading: ReferenceReading) -> SelectStatement {
-        let mut buckets = Query::select();
-        buckets
-            .column((Rb, TemporalStreamBuckets::StreamKey))
+    /// The stream of each bucket of `branch` of the `GeoProperty` in the
+    /// window whose box meets the box, once for each such bucket.
+    pub(super) fn rows(&self, branch: &HistoryBranch, reading: ReferenceReading) -> SelectStatement {
+        let mut rows = Query::select();
+        rows.column((Rb, TemporalStreamBuckets::StreamKey))
             .from(qualified(branch.schema(), TemporalStreamBuckets::Table).alias(Rb))
             .and_where(Expr::col((Rb, TemporalStreamBuckets::AttributeNameKey)).eq(self.geoproperty.get()))
             // clone: the test stays available to the statement of another reading
             .and_where(self.overlap.read(reading).clone())
             .cond_where(self.window.buckets(&Expr::col((Rb, TemporalStreamBuckets::BucketStart))));
+        rows
+    }
+
+    /// The Evolutions of `branch` holding a stream `rows` names, each once,
+    /// recorded under a type the selection admits, beside every Entity a
+    /// Context Source contributed: their surrogate keys over recorded rows
+    /// alone; where the branch reads its queue, their identifiers beside every
+    /// queued Entity, whose queued geometries no bucket holds.
+    ///
+    /// Each subquery yields its keys once before the next reads them, so a
+    /// stream is looked up once however many of its buckets the rows hold,
+    /// and an Evolution's types are read once however many of its streams
+    /// they name.
+    pub(super) fn candidates(&self, branch: &HistoryBranch, rows: CandidateRows) -> SelectStatement {
+        let mut evolutions = Query::select();
+        evolutions
+            .distinct()
+            .column((Rs, TemporalAttributeStreams::EntityKey))
+            .from_subquery(rows.distinct(TemporalStreamBuckets::StreamKey), Rb)
+            .join_as(
+                JoinType::Join,
+                qualified(branch.schema(), TemporalAttributeStreams::Table),
+                Rs,
+                Expr::col((Rs, TemporalAttributeStreams::StreamKey)).equals((Rb, TemporalStreamBuckets::StreamKey)),
+            );
         let mut candidates = Query::select();
-        candidates.from_subquery(bounded(buckets, BUCKET_ROW_BOUND), Rb).join_as(
-            JoinType::Join,
-            qualified(branch.schema(), TemporalAttributeStreams::Table),
-            Rs,
-            Expr::col((Rs, TemporalAttributeStreams::StreamKey)).equals((Rb, TemporalStreamBuckets::StreamKey)),
-        );
-        stream_holder(&mut candidates, branch);
+        candidates.from_subquery(evolutions.take(), Rs);
+        stream_holder(&mut candidates, branch, self.types.as_ref());
         if let Some(contributed) = contributed_candidates(branch, self.contributed) {
             candidates.union(UnionType::All, contributed);
         }
@@ -139,11 +181,25 @@ impl<'q> BucketRead<'q> {
 #[cfg(test)]
 mod tests {
     use crate::stage1::{
-        bucket_candidates::BucketRead,
-        query_fixture::{geo_query, ids, instant, near_query, opened, point, recorded_stage1, sensor_names, stage1_on, within_the_hour},
+        bucket_candidates::{BUCKET_CANDIDATE_BOUND, BUCKET_ROW_WORK_BOUND, BUCKET_ROWS, BucketRead},
+        query_fixture::{
+            candidates_of,
+            geo_query,
+            ids,
+            instant,
+            near_query,
+            opened,
+            point,
+            recorded_stage1,
+            sensor_names,
+            stage1_on,
+            walk_of,
+            within_the_hour,
+        },
     };
     use andromeda_ngsi_ld_geometry::{geo_rel::GeoRel, great_circle::great_circle_bounds, near_envelope::NearEnvelope, positive_distance::PositiveDistance};
     use andromeda_ngsi_ld_query::{
+        entity_constraint::EntityConstraint,
         page_window::PageWindow,
         temporal::{
             compiled::CompiledTemporalQuery,
@@ -151,7 +207,7 @@ mod tests {
             window::TimeInterval,
         },
     };
-    use andromeda_postgresql_query::{geo_reference::ReferenceReading, history_source::HistoryBranch};
+    use andromeda_postgresql_query::{geo_reference::ReferenceReading, history_source::HistoryBranch, one_time_gate::COUNT_CANDIDATE_BOUND};
     use andromeda_postgresql_seaquery::{assert_statement_snapshot, statement_planning::StatementPlanning};
     use pretty_assertions::assert_eq;
     use sea_query::{Alias, IntoIden, PostgresQueryBuilder, SelectStatement, Value, Values};
@@ -180,13 +236,27 @@ mod tests {
             .collect()
     }
 
-    /// The candidates `compiled` reads from the buckets over recorded rows
-    /// alone.
-    fn bucket_candidates(compiled: &CompiledTemporalQuery) -> SelectStatement {
+    /// The bucket rows `compiled` reads over recorded rows alone.
+    fn bucket_rows(compiled: &CompiledTemporalQuery) -> SelectStatement {
         BucketRead::of(compiled, &sensor_names())
             .expect("renders")
             .expect("a bucket read")
-            .candidates(&HistoryBranch::live_recorded(), ReferenceReading::Inline)
+            .rows(&HistoryBranch::live_recorded(), ReferenceReading::Inline)
+    }
+
+    /// The candidates `compiled` names over `branch` from the bucket rows it
+    /// stores.
+    fn bucket_candidates(compiled: &CompiledTemporalQuery, branch: &HistoryBranch) -> SelectStatement {
+        BucketRead::of(compiled, &sensor_names())
+            .expect("renders")
+            .expect("a bucket read")
+            .candidates(branch, BUCKET_ROWS)
+    }
+
+    /// `compiled` with one selector that names no type.
+    fn untyped(mut compiled: CompiledTemporalQuery) -> CompiledTemporalQuery {
+        compiled.entities.selectors = vec![EntityConstraint::builder().type_selection(None).build()];
+        compiled
     }
 
     /// `compiled` over `interval` on `observedAt`.
@@ -223,12 +293,12 @@ mod tests {
 
     #[test]
     fn the_bucket_read_takes_the_entity_near_envelope() {
-        let single = bucket_candidates(&near_query(4.5, "2000"));
+        let single = bucket_rows(&near_query(4.5, "2000"));
         assert_statement_snapshot!("bucket-candidates-the-bucket-read-takes-the-entity-near-envelope-1", single);
         let (_, values) = single.build(PostgresQueryBuilder);
         assert_eq!(doubles(&values), envelope_bounds(4.5, "2000"));
 
-        let split = bucket_candidates(&near_query(179.99, "2000"));
+        let split = bucket_rows(&near_query(179.99, "2000"));
         assert_statement_snapshot!("bucket-candidates-the-bucket-read-takes-the-entity-near-envelope-2", split);
         let (_, values) = split.build(PostgresQueryBuilder);
         assert_eq!(doubles(&values), envelope_bounds(179.99, "2000"));
@@ -238,7 +308,7 @@ mod tests {
     /// before the instant can hold an instance of the window.
     #[test]
     fn a_before_window_bounds_the_buckets_above_only() {
-        let statement = bucket_candidates(&over(within_the_hour(), TimeInterval::Before(instant("2026-11-30T10:00:00Z"))));
+        let statement = bucket_rows(&over(within_the_hour(), TimeInterval::Before(instant("2026-11-30T10:00:00Z"))));
         assert_statement_snapshot!("bucket-candidates-a-before-window-bounds-the-buckets-above-only", statement);
     }
 
@@ -246,7 +316,7 @@ mod tests {
     /// the instant can hold an instance of the window.
     #[test]
     fn an_after_window_bounds_the_buckets_below_only() {
-        let statement = bucket_candidates(&over(within_the_hour(), TimeInterval::After(instant("2026-11-30T10:00:00Z"))));
+        let statement = bucket_rows(&over(within_the_hour(), TimeInterval::After(instant("2026-11-30T10:00:00Z"))));
         assert_statement_snapshot!("bucket-candidates-an-after-window-bounds-the-buckets-below-only", statement);
     }
 
@@ -303,6 +373,7 @@ mod tests {
         .select;
         let sql = statement.to_string(PostgresQueryBuilder);
         assert!(sql.contains(r#"FROM "snap_7"."temporal_stream_buckets" AS "rb""#), "{sql}");
+        assert!(sql.contains(r#"JOIN "snap_7"."entities" AS "ri""#), "{sql}");
         assert!(!sql.contains(r#"FROM "temporal_stream_buckets""#), "{sql}");
         assert_statement_snapshot!("bucket-candidates-a-snapshot-reads-its-own-buckets", statement);
     }
@@ -318,11 +389,70 @@ mod tests {
         assert_statement_snapshot!("bucket-candidates-a-contributed-entity-is-a-candidate-whatever-its-buckets", statement);
     }
 
+    /// The count gates on the rows first and the candidates after them, as
+    /// the page does, at the count's own candidate bound.
     #[test]
-    fn a_counted_geo_query_counts_under_the_bucket_bound() {
+    fn a_counted_geo_query_counts_under_both_bounds() {
         let stage1 = recorded_stage1(&within_the_hour());
         assert_eq!(stage1.count_planning, StatementPlanning::BoundValues);
         let statement = stage1.count.expect("count requested");
-        assert_statement_snapshot!("bucket-candidates-a-counted-geo-query-counts-under-the-bucket-bound", statement);
+        let sql = statement.to_string(PostgresQueryBuilder);
+        assert_eq!(sql.matches(&within_both_bounds(COUNT_CANDIDATE_BOUND)).count(), 1, "{sql}");
+        assert_eq!(sql.matches(&beyond_either_bound(COUNT_CANDIDATE_BOUND)).count(), 1, "{sql}");
+        assert_statement_snapshot!("bucket-candidates-a-counted-geo-query-counts-under-both-bounds", statement);
+    }
+
+    /// The gate of the branch cut from the candidates, its values inline.
+    fn within_both_bounds(bound: u64) -> String {
+        format!(
+            r#"CASE WHEN ((SELECT "counted" FROM "candidates_rows_count") > {BUCKET_ROW_WORK_BOUND}) THEN FALSE ELSE (SELECT "counted" FROM "candidates_count") <= {bound} END"#
+        )
+    }
+
+    /// The gate of the full walk, its values inline.
+    fn beyond_either_bound(bound: u64) -> String {
+        format!(
+            r#"CASE WHEN ((SELECT "counted" FROM "candidates_rows_count") > {BUCKET_ROW_WORK_BOUND}) THEN TRUE ELSE (SELECT "counted" FROM "candidates_count") > {bound} END"#
+        )
+    }
+
+    /// The rows are read up to one past the work bound and stored ahead of
+    /// the candidates, which read each stream once, each Evolution once, test
+    /// its recorded types and stop one past the candidate bound.
+    #[test]
+    fn the_bucket_read_counts_distinct_evolutions_of_the_selected_types() {
+        let candidates = bucket_candidates(&within_the_hour(), &HistoryBranch::live_recorded());
+        assert_statement_snapshot!("bucket-candidates-the-bucket-read-counts-distinct-evolutions-of-the-selected-types", candidates);
+        let page = recorded_stage1(&within_the_hour()).select.to_string(PostgresQueryBuilder);
+        let rows = page.find(r#""candidates_rows" AS  MATERIALIZED"#).expect("the rows are stored");
+        let rows_count = page.find(r#""candidates_rows_count" AS  MATERIALIZED"#).expect("the rows are counted");
+        let stored = page.find(r#""candidates" AS  MATERIALIZED"#).expect("the candidates are stored");
+        assert!(rows < rows_count && rows_count < stored, "{page}");
+        assert!(page[rows..rows_count].contains(&format!("LIMIT {}", BUCKET_ROW_WORK_BOUND + 1)), "{page}");
+        let candidates = candidates_of(&page);
+        assert!(candidates.contains(r#"SELECT DISTINCT "stream_key" FROM "candidates_rows""#), "{candidates}");
+        assert!(candidates.contains(r#""ri"."evolution_type_name_keys" @> (ARRAY[1])"#), "{candidates}");
+        assert!(page[stored..].contains(&format!("LIMIT {}", BUCKET_CANDIDATE_BOUND + 1)), "{page}");
+    }
+
+    /// A selector naming no type admits every type, so a branch over recorded
+    /// rows alone reads no identity row.
+    #[test]
+    fn an_untyped_selection_tests_no_type_before_the_bound() {
+        let candidates = bucket_candidates(&untyped(within_the_hour()), &HistoryBranch::live_recorded());
+        let sql = candidates.to_string(PostgresQueryBuilder);
+        assert!(!sql.contains(r#""ri""#), "{sql}");
+        assert_statement_snapshot!("bucket-candidates-an-untyped-selection-tests-no-type-before-the-bound", candidates);
+    }
+
+    /// The page's walk runs once the rows pass the work bound or the
+    /// candidates pass theirs; the candidate branch runs only within both.
+    #[test]
+    fn the_gate_walks_when_either_count_passes_its_bound() {
+        let page = recorded_stage1(&within_the_hour()).select.to_string(PostgresQueryBuilder);
+        let walk = walk_of(&page);
+        assert_eq!(walk.matches(&beyond_either_bound(BUCKET_CANDIDATE_BOUND)).count(), 1, "{walk}");
+        assert_eq!(walk.matches(&within_both_bounds(BUCKET_CANDIDATE_BOUND)).count(), 0, "{walk}");
+        assert_eq!(page.matches(&within_both_bounds(BUCKET_CANDIDATE_BOUND)).count(), 1, "{page}");
     }
 }

@@ -19,7 +19,9 @@
 //! a branch opens or not. A read whose rows a branch also reads, the
 //! [`Candidates`](candidates::Candidates) and the
 //! [`WalkMatches`](walk_matches::WalkMatches), therefore stores its count
-//! beside them as a one-row CTE of its own. A read that is only counted, the
+//! beside them as a one-row CTE of its own, and so do the index rows the
+//! candidates are named from where the read bounds them too
+//! ([`CandidateRows`](candidates::CandidateRows)). A read that is only counted, the
 //! [`IndexEntries`](index_entries::IndexEntries) of a leading read, stores its
 //! count as its one row instead. Every gate reads the stored row, and none of
 //! these types names its CTE to anything that could count its rows, but for

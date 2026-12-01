@@ -102,7 +102,7 @@ impl<'q> ExtentRead<'q> {
     pub(super) fn candidates(&self, branch: &HistoryBranch, reading: ReferenceReading) -> SelectStatement {
         let mut candidates = Query::select();
         candidates.from(qualified(branch.schema(), TemporalAttributeStreams::Table).alias(Rs));
-        stream_holder(&mut candidates, branch);
+        stream_holder(&mut candidates, branch, None);
         candidates
             .and_where(Expr::col((Rs, TemporalAttributeStreams::AttributeNameKey)).eq(self.geoproperty.get()))
             // clone: the test stays available to the statement of another reading
