@@ -17,8 +17,8 @@ use andromeda_entity::{
     error::EntityError,
     port::spatial_catch_up_signal::SpatialCatchUpSignal,
     spatial_acceleration::SpatialAcceleration,
-    spatial_reconciliation::{RebuildOutcome, rebuild_location_index},
-    spatial_watermark::{CatchUpPass, SpatialWatermark},
+    spatial_reconciliation::rebuild_location_index,
+    spatial_watermark::{CatchUpPass, Refresh, SpatialWatermark},
 };
 use andromeda_retry::schedule::BackoffSchedule;
 use andromeda_task_runtime::{
@@ -74,14 +74,16 @@ pub(in crate::tenant_factory) fn spatial_catch_up_signal(wake: WakeHandle) -> Ar
 ///
 /// Every mode with an index rebuilds it periodically, and until the index is
 /// seeded the store evaluates every geo query. Under `commit-synchronous` the
-/// first pass seeds the index beside the tenant's requests. Later passes drop the entries of entities deleted since,
-/// and under `commit-synchronous` bring in the writes of another broker
-/// process sharing the store. Under `watermark` a wake-driven drain takes in,
-/// in the background, the changes a geo query leaves to it, and seeds the
-/// index when the first geo query finds it unseeded, so a tenant loaded only
-/// for its due work reads no location. A `watermark` rebuild runs only once
-/// the tenant may have been written since the last one. Every rebuild and
-/// catch-up reads through the background stores.
+/// first pass seeds the index beside the tenant's requests. Later passes drop
+/// the entries of entities deleted since, and under `commit-synchronous` bring
+/// in the writes of another broker process sharing the store. Under
+/// `watermark` a wake-driven drain takes in, in the background, the changes a
+/// geo query leaves to it, and seeds the index once the first geo query has
+/// asked for it; the index is read only then and never before, so a tenant
+/// that serves no geo query reads no location. A `watermark` rebuild runs only
+/// on a seeded index, only once the tenant may have been written since the
+/// last tick that ran, and not in the first pass after the seed. Every rebuild
+/// and catch-up reads through the background stores.
 ///
 /// # Errors
 ///
@@ -103,19 +105,34 @@ pub(super) fn register_spatial_workers(
             let placement = Arc::new(location_placement(&storage.tenant)?);
             register_spatial_rebuild(supervisor, cadence, RebuildTicks::EveryTick, move || {
                 let (index, source, placement) = (Arc::clone(&index), Arc::clone(&source), Arc::clone(&placement));
-                async move { rebuild_location_index(&index, source.as_ref(), &placement, &TokioBlockingExecutor).await }
+                async move {
+                    rebuild_location_index(&index, source.as_ref(), &placement, &TokioBlockingExecutor)
+                        .await
+                        .map(Refresh::Rebuilt)
+                }
             })
         }
         SpatialAcceleration::Watermark(watermark) => {
             register_spatial_catch_up(supervisor, Arc::clone(watermark), cadence, catch_up_wake, Arc::clone(&pacer))?;
-            let watermark = Arc::clone(watermark);
-            let observed = Arc::new(pacer.written_observation());
-            register_spatial_rebuild(supervisor, cadence, RebuildTicks::WhenWritten { pacer, observed }, move || {
-                let watermark = Arc::clone(&watermark);
-                async move { watermark.rebuild().await }
-            })
+            register_watermark_rebuild(supervisor, Arc::clone(watermark), cadence, pacer)
         }
     }
+}
+
+/// Register the periodic rebuild of a `watermark` index, which reads only
+/// through [`SpatialWatermark::refresh`] and only on a tick after the tenant
+/// may have been written.
+fn register_watermark_rebuild(
+    supervisor: &TaskSupervisor,
+    watermark: Arc<SpatialWatermark>,
+    cadence: Duration,
+    pacer: Arc<BackgroundPacer>,
+) -> Result<(), TenantAssemblyError> {
+    let observed = Arc::new(pacer.written_observation());
+    register_spatial_rebuild(supervisor, cadence, RebuildTicks::WhenWritten { pacer, observed }, move || {
+        let watermark = Arc::clone(&watermark);
+        async move { watermark.refresh().await }
+    })
 }
 
 /// Which ticks of the periodic rebuild read the store.
@@ -123,9 +140,10 @@ enum RebuildTicks {
     /// Every tick: an index composed `commit-synchronous` has no other way to
     /// be seeded.
     EveryTick,
-    /// Only a tick after the tenant may have been written since the last
-    /// rebuild: an index composed `watermark` is seeded by the catch-up the
-    /// first geo query wakes.
+    /// Only a tick after the tenant may have been written since the last tick
+    /// that ran: an index composed `watermark` is seeded by the catch-up the
+    /// first geo query wakes, and its pass reads nothing until then, nor in the
+    /// first pass after the seed.
     WhenWritten {
         /// The tenant's pacer.
         pacer: Arc<BackgroundPacer>,
@@ -139,7 +157,9 @@ enum RebuildTicks {
 ///
 /// The first tick comes once the tenant's tasks start, within the spread the
 /// tenant's supervisor gives every scheduled task, so tenants loaded together
-/// do not all read every location at once.
+/// do not all read every location at once. A pass reporting
+/// [`Refresh::Unseeded`] or [`Refresh::JustSeeded`] read nothing and is logged
+/// only at debug level.
 fn register_spatial_rebuild<Rebuild, Pass>(
     supervisor: &TaskSupervisor,
     cadence: Duration,
@@ -148,7 +168,7 @@ fn register_spatial_rebuild<Rebuild, Pass>(
 ) -> Result<(), TenantAssemblyError>
 where
     Rebuild: Fn() -> Pass + Send + Sync + 'static,
-    Pass: Future<Output = Result<RebuildOutcome, EntityError>> + Send + 'static,
+    Pass: Future<Output = Result<Refresh, EntityError>> + Send + 'static,
 {
     let schedule = PeriodicSchedule::new(cadence, InitialExecution::Immediate, MissedTickPolicy::Skip).map_err(AssemblyInvariant::from)?;
     let name = TaskName::try_from("spatial-rebuild").map_err(AssemblyInvariant::from)?;
@@ -164,8 +184,11 @@ where
         let ticks = Arc::clone(&ticks);
         async move {
             let pass = async move {
-                let outcome = pass.await.map_err(classify_entity_expiry_failure)?;
-                tracing::info!(located_entities = outcome.located_entities, "spatial rebuild completed");
+                match pass.await.map_err(classify_entity_expiry_failure)? {
+                    Refresh::Rebuilt(outcome) => tracing::info!(located_entities = outcome.located_entities, "spatial rebuild completed"),
+                    Refresh::Unseeded => tracing::debug!("spatial rebuild skipped: the index is not seeded"),
+                    Refresh::JustSeeded => tracing::debug!("spatial rebuild skipped: the index was just seeded"),
+                }
                 Ok(())
             };
             match ticks.as_ref() {
@@ -225,14 +248,33 @@ mod tests {
     use crate::tenant_factory::{
         background_pacer::BackgroundPacer,
         obligation_source::NothingOwed,
-        tasks::spatial_maintenance::{RebuildTicks, register_spatial_rebuild},
+        spatial::compose_spatial,
+        tasks::spatial_maintenance::{RebuildTicks, register_spatial_rebuild, register_watermark_rebuild, spatial_catch_up_signal},
     };
-    use andromeda_entity::{error::EntityError, port::spatial_snapshot::ChangeHorizon, spatial_reconciliation::RebuildOutcome};
-    use andromeda_task_runtime::supervisor::TaskSupervisor;
-    use andromeda_tenancy::state_factory::RuntimeActivity;
+    use andromeda_configuration::schema::entity::spatial_index::SpatialConsistency;
+    use andromeda_entity::{
+        error::EntityError,
+        port::spatial_snapshot::{BoundedChangeRead, ChangeHorizon, EntitySpatialSnapshotSource, LocationRead, LocationSink},
+        spatial_acceleration::SpatialAcceleration,
+        spatial_reconciliation::RebuildOutcome,
+        spatial_watermark::Refresh,
+    };
+    use andromeda_task_runtime::{supervisor::TaskSupervisor, wake_trigger::wake_channel};
+    use andromeda_tenancy::{state_factory::RuntimeActivity, tenant_ref::TenantRef};
     use futures::future::{BoxFuture, FutureExt};
-    use std::{sync::Arc, time::Duration};
-    use tokio::{runtime::Handle, sync::Notify, time::timeout};
+    use std::{
+        num::NonZeroUsize,
+        sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        },
+        time::Duration,
+    };
+    use tokio::{
+        runtime::Handle,
+        sync::Notify,
+        time::{sleep, timeout},
+    };
 
     /// The rebuild cadence's default.
     const CADENCE: Duration = Duration::from_mins(30);
@@ -242,20 +284,30 @@ mod tests {
         Arc::new(BackgroundPacer::new(Duration::from_secs(30), Arc::new(NothingOwed)))
     }
 
-    /// A rebuild that reports each pass it runs on `passes`.
-    fn counted(passes: &Arc<Notify>) -> impl Fn() -> BoxFuture<'static, Result<RebuildOutcome, EntityError>> + Send + Sync + 'static {
+    /// A rebuild that reports each pass it runs on `passes`, every pass
+    /// ending as `refresh`.
+    fn counted_as(passes: &Arc<Notify>, refresh: Refresh) -> impl Fn() -> BoxFuture<'static, Result<Refresh, EntityError>> + Send + Sync + 'static {
         let passes = Arc::clone(passes);
         move || {
             let passes = Arc::clone(&passes);
+            let refresh = refresh.clone();
             async move {
                 passes.notify_one();
-                Ok(RebuildOutcome {
-                    located_entities: 0,
-                    horizon: ChangeHorizon::new(1, Vec::new()),
-                })
+                Ok(refresh)
             }
             .boxed()
         }
+    }
+
+    /// A rebuild that reports each pass it runs on `passes`.
+    fn counted(passes: &Arc<Notify>) -> impl Fn() -> BoxFuture<'static, Result<Refresh, EntityError>> + Send + Sync + 'static {
+        counted_as(
+            passes,
+            Refresh::Rebuilt(RebuildOutcome {
+                located_entities: 0,
+                horizon: ChangeHorizon::new(1, Vec::new()),
+            }),
+        )
     }
 
     #[tokio::test(start_paused = true)]
@@ -300,5 +352,131 @@ mod tests {
         timeout(Duration::from_secs(70), passes.notified())
             .await
             .expect("the tick after a use rebuilds");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_watermark_rebuild_task_keeps_running_after_a_pass_reporting_an_unseeded_index() {
+        let process = TaskSupervisor::process(Handle::current());
+        let supervisor = process.tenant(0);
+        let passes = Arc::new(Notify::new());
+        let pacer = pacer();
+        let observed = Arc::new(pacer.written_observation());
+        pacer.record_activity();
+
+        register_spatial_rebuild(
+            &supervisor,
+            Duration::from_secs(60),
+            RebuildTicks::WhenWritten {
+                pacer: Arc::clone(&pacer),
+                observed,
+            },
+            counted_as(&passes, Refresh::Unseeded),
+        )
+        .expect("the rebuild registers");
+        timeout(Duration::from_secs(15), passes.notified())
+            .await
+            .expect("the first tick of a used tenant runs the pass");
+
+        pacer.record_activity();
+        timeout(Duration::from_secs(70), passes.notified())
+            .await
+            .expect("the task keeps running after an unseeded pass");
+    }
+
+    /// A store holding no location, which counts every read it answers.
+    #[derive(Default)]
+    struct CountingSource {
+        /// The reads answered so far, of any kind.
+        reads: AtomicUsize,
+    }
+
+    impl CountingSource {
+        fn answer(&self) -> LocationRead {
+            self.reads.fetch_add(1, Ordering::SeqCst);
+            LocationRead {
+                locations: Vec::new(),
+                horizon: ChangeHorizon::new(1, Vec::new()),
+            }
+        }
+    }
+
+    impl EntitySpatialSnapshotSource for CountingSource {
+        fn locations<'life0, 'async_trait>(&'life0 self, _sink: Arc<dyn LocationSink>) -> BoxFuture<'async_trait, Result<ChangeHorizon, EntityError>>
+        where
+            'life0: 'async_trait,
+            Self: 'async_trait,
+        {
+            Box::pin(async { Ok(self.answer().horizon) })
+        }
+
+        fn locations_changed_since<'life0, 'life1, 'async_trait>(
+            &'life0 self,
+            _horizon: &'life1 ChangeHorizon,
+        ) -> BoxFuture<'async_trait, Result<LocationRead, EntityError>>
+        where
+            'life0: 'async_trait,
+            'life1: 'async_trait,
+            Self: 'async_trait,
+        {
+            Box::pin(async { Ok(self.answer()) })
+        }
+
+        fn locations_changed_within<'life0, 'life1, 'async_trait>(
+            &'life0 self,
+            _horizon: &'life1 ChangeHorizon,
+            _bound: NonZeroUsize,
+        ) -> BoxFuture<'async_trait, Result<BoundedChangeRead, EntityError>>
+        where
+            'life0: 'async_trait,
+            'life1: 'async_trait,
+            Self: 'async_trait,
+        {
+            Box::pin(async { Ok(BoundedChangeRead::Within(self.answer())) })
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_watermark_rebuild_task_reads_nothing_for_an_unasked_tenant_and_nothing_in_the_pass_after_the_seed() {
+        let process = TaskSupervisor::process(Handle::current());
+        let supervisor = process.tenant(0);
+        let counting = Arc::new(CountingSource::default());
+        let source: Arc<dyn EntitySpatialSnapshotSource> = Arc::clone(&counting) as Arc<dyn EntitySpatialSnapshotSource>;
+        let (wake, _receiver) = wake_channel();
+        let spatial = compose_spatial(
+            SpatialConsistency::Watermark,
+            &source,
+            &source,
+            &TenantRef::UnnamedDefault,
+            spatial_catch_up_signal(wake),
+        )
+        .expect("the configuration composes");
+        let SpatialAcceleration::Watermark(watermark) = spatial else {
+            panic!("the watermark mode composes a watermark");
+        };
+        let pacer = pacer();
+        register_watermark_rebuild(&supervisor, Arc::clone(&watermark), Duration::from_secs(60), Arc::clone(&pacer)).expect("the rebuild registers");
+
+        pacer.record_activity();
+        sleep(Duration::from_secs(70)).await;
+        assert_eq!(
+            counting.reads.load(Ordering::SeqCst),
+            0,
+            "a used tenant no geo query asked about reads no location"
+        );
+
+        assert!(
+            watermark.narrow(|_index| ()).await.expect("the store is readable").is_none(),
+            "an unseeded index narrows nothing"
+        );
+        watermark.catch_up().await.expect("the store is readable");
+        assert_eq!(counting.reads.load(Ordering::SeqCst), 1, "the seed reads once");
+
+        pacer.record_activity();
+        sleep(Duration::from_secs(70)).await;
+        assert_eq!(counting.reads.load(Ordering::SeqCst), 1, "the first pass after the seed reads nothing");
+
+        pacer.record_activity();
+        sleep(Duration::from_secs(70)).await;
+        assert_eq!(counting.reads.load(Ordering::SeqCst), 2, "the next pass rebuilds");
     }
 }
