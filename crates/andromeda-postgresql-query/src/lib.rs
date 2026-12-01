@@ -38,6 +38,7 @@ pub mod history_source;
 pub mod id_pattern_trigrams;
 pub mod identifier_reach;
 pub mod jsonb;
+pub mod judgement;
 pub mod location_instances;
 pub mod ltree;
 mod near_measure;

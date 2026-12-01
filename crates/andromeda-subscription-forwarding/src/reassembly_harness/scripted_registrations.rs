@@ -4,10 +4,7 @@
 use crate::reassembly_harness::{default_iri, sender_registration};
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Identifier};
 use andromeda_ngsi_ld_model::{csource_change_revision::CsourceChangeRevision, registration::ContextSourceRegistration};
-use andromeda_ngsi_ld_query::{
-    csr::{compiled::CompiledCsrQuery, expanded_entity_specification::ExpandedEntitySpecification},
-    page_window::PageWindow,
-};
+use andromeda_ngsi_ld_query::{csr::compiled::CompiledCsrQuery, page_window::PageWindow};
 use andromeda_registration::{
     error::RegistrationError,
     registration_census::RegistrationCensus,
@@ -19,6 +16,7 @@ use andromeda_registration::{
         forwarding_outcome::ForwardingOutcome,
         mutation::RegistrationMutation,
         page::RegistrationPage,
+        preselect::RegistrationPreselect,
         written_registration::WrittenRegistration,
     },
 };
@@ -125,7 +123,7 @@ impl RegistrationStore for ScriptedRegistrations {
         Ok(RegistrationMutation::Missing)
     }
 
-    async fn find_matching(&self, _entities: &[ExpandedEntitySpecification<'_>]) -> Result<Vec<ContextSourceRegistration>, RegistrationError> {
+    async fn find_matching(&self, _preselect: &RegistrationPreselect<'_>) -> Result<Vec<ContextSourceRegistration>, RegistrationError> {
         let failing = self
             .failures_left
             .try_update(Ordering::SeqCst, Ordering::SeqCst, |left| left.checked_sub(1))

@@ -7,10 +7,7 @@ use crate::{
 };
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Identifier};
 use andromeda_ngsi_ld_model::{csource_change_revision::CsourceChangeRevision, registration::ContextSourceRegistration};
-use andromeda_ngsi_ld_query::{
-    csr::{compiled::CompiledCsrQuery, expanded_entity_specification::ExpandedEntitySpecification},
-    page_window::PageWindow,
-};
+use andromeda_ngsi_ld_query::{csr::compiled::CompiledCsrQuery, page_window::PageWindow};
 use andromeda_postgresql_name_dictionary::name_lookup::NameLookup;
 use andromeda_postgresql_pool::{pool_share::PoolShare, sql_state::violates_unique_constraint};
 use andromeda_registration::{
@@ -23,6 +20,7 @@ use andromeda_registration::{
         forwarding_outcome::ForwardingOutcome,
         mutation::RegistrationMutation,
         page::RegistrationPage,
+        preselect::RegistrationPreselect,
         written_registration::WrittenRegistration,
     },
 };
@@ -128,8 +126,8 @@ impl RegistrationStore for PostgresRegistrationStore {
         registration_write::update(self, id, values).await
     }
 
-    async fn find_matching(&self, entities: &[ExpandedEntitySpecification<'_>]) -> Result<Vec<ContextSourceRegistration>, RegistrationError> {
-        registration_read::find_matching(self, entities).await
+    async fn find_matching(&self, preselect: &RegistrationPreselect<'_>) -> Result<Vec<ContextSourceRegistration>, RegistrationError> {
+        registration_read::find_matching(self, preselect).await
     }
 
     async fn find_overlapping(

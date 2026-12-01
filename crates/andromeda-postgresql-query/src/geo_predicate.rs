@@ -40,9 +40,10 @@ use crate::{
     attribute_instance_correlation::{existence_marker, geometry_instances, geometry_instances_of, instance_stored_geometry},
     entity_row_refs::EntityRowRefs,
     error::RenderError,
-    geo_arm::{ArmRead, ArmRelation, GeoArm, Judgement},
+    geo_arm::{ArmRead, ArmRelation, GeoArm},
     geo_reference::{GeoReference, ReferenceReading},
     identifier_reach::IdentifierReach,
+    judgement::Judgement,
     location_instances::{any_location_instance, dataset_matches, location_candidates, location_probe},
     near_measure::near_expression,
     selected_types::SelectedTypes,
@@ -225,18 +226,34 @@ fn any_instance_meets(
 
 /// The relation a registration's geometry has to meet for an Entity inside it
 /// to possibly match `geo` (clause 5.10.2.4), behind the box test it admits,
-/// or `None` when the reduction constrains no geometry. A null geometry meets
-/// none of them. The reference is read as `reading` says.
+/// judged as `judgement` asks, or `None` when the reduction constrains no
+/// geometry. A null geometry meets none of them. The reference is read as
+/// `reading` says.
+///
+/// Under [`Judgement::BoxHits`] the condition is the box test alone, a
+/// superset of the geometries meeting the relation. The reduction of
+/// `disjoint` ("not within") then constrains no geometry, since a geometry
+/// arbitrarily far from the reference meets it and no box bounds it.
 ///
 /// # Errors
 ///
 /// The failures of [`relation_expression`].
-pub fn registration_area(geo: &CompiledGeoQuery, subject: &StoredGeometry, reading: ReferenceReading) -> Result<Option<Condition>, RenderError> {
+pub fn registration_area(
+    geo: &CompiledGeoQuery,
+    subject: &StoredGeometry,
+    reading: ReferenceReading,
+    judgement: Judgement,
+) -> Result<Option<Condition>, RenderError> {
     let reference = GeoReference::new(geo.geometry(), reading);
-    match RelationReading::of(&geo.georel).registration {
-        AreaCondition::Relation(georel) => restriction(&georel, &reference, subject, BoxIndexing::Indexed).map(Some),
-        AreaCondition::NotWithin => relation_expression(&GeoRel::Within, subject, &reference).map(|within| Some(Condition::all().add(within.not()))),
-        AreaCondition::Unconstrained => Ok(None),
+    match (RelationReading::of(&geo.georel).registration, judgement) {
+        (AreaCondition::Relation(georel), Judgement::Relation) => restriction(&georel, &reference, subject, BoxIndexing::Indexed).map(Some),
+        (AreaCondition::Relation(georel), Judgement::BoxHits) => {
+            Ok(box_test(&georel, &reference, &subject.indexed_box(), BoxIndexing::Indexed)?.map(|boxed| Condition::all().add(boxed)))
+        }
+        (AreaCondition::NotWithin, Judgement::Relation) => {
+            relation_expression(&GeoRel::Within, subject, &reference).map(|within| Some(Condition::all().add(within.not())))
+        }
+        (AreaCondition::NotWithin, Judgement::BoxHits) | (AreaCondition::Unconstrained, Judgement::BoxHits | Judgement::Relation) => Ok(None),
     }
 }
 

@@ -4,7 +4,7 @@ use crate::csr::{
     encountered_sources::not_encountered,
     entity_specification::row_matches,
     expiry_predicate::not_expired,
-    geometry_parts::{GeometryParts, geometry_parts},
+    geometry_parts::{GeometryParts, PartWindow, geometry_parts},
     information_row::some_information_row,
     preselect::attribute_name_candidate,
     registration_select::registration_select,
@@ -17,18 +17,14 @@ use andromeda_ngsi_ld_query::{
 };
 use andromeda_postgresql_query::{
     error::RenderError,
+    judgement::Judgement,
     page_window::apply_identifier_window,
     q_predicate::document::condition::document_condition,
     scope_predicate::{ScopeTarget, condition as scope_condition},
 };
 use andromeda_postgresql_schema::csr::Csr;
-use andromeda_postgresql_seaquery::{
-    aggregate::count_all,
-    column_reference::ColumnReference,
-    pg_array::{any, array_cat, array_of_subquery},
-    scalar_subquery::scalar_subquery,
-};
-use sea_query::{Condition, Expr as SeaExpr, ExprTrait, Query, SelectStatement, SimpleExpr};
+use andromeda_postgresql_seaquery::{aggregate::count_all, column_reference::ColumnReference, pg_array::any, scalar_subquery::scalar_subquery};
+use sea_query::{Condition, Expr as SeaExpr, ExprTrait, Query, SelectStatement};
 
 /// A compiled CSR discovery query: the paginated result statement and its count,
 /// each a statement tree the store binds and executes on its own.
@@ -64,7 +60,7 @@ pub struct CsrQuery {
 /// can fail to render.
 pub fn build_csr_query(query: &CompiledCsrQuery, window: &PageWindow) -> Result<CsrQuery, RenderError> {
     let condition = build_csr_conditions(query);
-    let parts = query.geo.as_ref().map(geometry_parts).transpose()?.flatten();
+    let parts = query.geo.as_ref().map(|geo| geometry_parts(geo, Judgement::Relation)).transpose()?.flatten();
 
     let mut select = registration_select();
     let count = match parts {
@@ -72,11 +68,11 @@ pub fn build_csr_query(query: &CompiledCsrQuery, window: &PageWindow) -> Result<
             select.cond_where(condition.clone());
             count_where(condition)
         }
-        Some(GeometryParts { absent, present }) => {
+        Some(parts) => {
+            select.and_where(SeaExpr::col(Csr::Id).eq(any(parts.member_ids(&condition, PartWindow::Through(window)))));
+            let GeometryParts { absent, present } = parts;
             let absent = condition.clone().add(absent);
             let present = condition.add(present);
-            let members = array_cat(part_page(&absent, window), part_page(&present, window));
-            select.and_where(SeaExpr::col(Csr::Id).eq(any(members)));
             let mut count = Query::select();
             count.expr(scalar_subquery(count_where(absent)).add(scalar_subquery(count_where(present))));
             count.take()
@@ -93,17 +89,6 @@ pub fn build_csr_query(query: &CompiledCsrQuery, window: &PageWindow) -> Result<
         count,
         read_order,
     })
-}
-
-/// The identifiers of the registrations `part` keeps that can fall on the page
-/// `window` selects, as one array: the part read in identifier order through
-/// the window widened to reach the page's end, so the page cut from the merged
-/// parts is the page of their union.
-fn part_page(part: &Condition, window: &PageWindow) -> SimpleExpr {
-    let mut select = Query::select();
-    select.column(Csr::Id).from(Csr::Table).cond_where(part.clone());
-    apply_identifier_window(&mut select, SeaExpr::col(Csr::Id), &window.through_page_end());
-    array_of_subquery(select.take())
 }
 
 /// `SELECT count(*)` over the registrations `condition` keeps.

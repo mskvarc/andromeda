@@ -59,6 +59,7 @@ use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Ident
 use andromeda_ngsi_ld_model::registration::{ContextSourceRegistration, forwarding_mode::ForwardingMode};
 use andromeda_ngsi_ld_render::version::adapted_payload::AdaptedPayload;
 use andromeda_ngsi_ld_request::options::UpsertMode;
+use andromeda_registration::store::preselect::RegistrationPreselect;
 use futures::StreamExt;
 use std::collections::HashMap;
 
@@ -187,7 +188,10 @@ impl FederationService {
         // Per spec 4.3.6.2: auxiliary CSRs only supplement retrieval, never receive writes.
         let candidates = self
             .csr_repo
-            .find_matching(&[footprint.specification()])
+            .find_matching(&RegistrationPreselect {
+                entities: &[footprint.specification()],
+                geo: None,
+            })
             .await?
             .into_iter()
             .filter(|csr| csr.access.mode != Some(ForwardingMode::Auxiliary))

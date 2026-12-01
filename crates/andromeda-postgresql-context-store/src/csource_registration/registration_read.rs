@@ -28,6 +28,7 @@ use andromeda_ngsi_ld_query::{
 use andromeda_postgresql_context_query::csr::{
     coverage::Coverage,
     expiry_predicate::not_expired,
+    forwarding_preselect::forwarding_preselect,
     registration_select::registration_select,
     statement as csr_sql,
 };
@@ -41,7 +42,10 @@ use andromeda_postgresql_seaquery::{
     transaction::{Isolation, TransactionStart},
 };
 use andromeda_postgresql_stored_values::attribute_name_key::AttributeNameKey;
-use andromeda_registration::{error::RegistrationError, store::page::RegistrationPage};
+use andromeda_registration::{
+    error::RegistrationError,
+    store::{page::RegistrationPage, preselect::RegistrationPreselect},
+};
 use chrono::{DateTime, Utc};
 use sea_query::{Expr as SeaExpr, ExprTrait, Iden, Order, Query, SelectStatement};
 use sqlx::{PgConnection, Row, postgres::PgRow};
@@ -254,18 +258,12 @@ pub(super) async fn query_compiled(
     })
 }
 
-/// The unexpired registrations whose `information` may match some of `entities` (clauses 5.9.2.4, 5.12), a superset decided by the caller.
+/// The unexpired registrations `preselect` keeps (clauses 5.9.2.4, 5.10.2.4, 5.12), a superset decided by the caller.
 pub(super) async fn find_matching(
     store: &PostgresRegistrationStore,
-    entities: &[ExpandedEntitySpecification<'_>],
+    preselect: &RegistrationPreselect<'_>,
 ) -> Result<Vec<ContextSourceRegistration>, RegistrationError> {
-    let mut select = registration_select();
-    select.cond_where(not_expired());
-    if let Some(covered) = Coverage::any_of(entities, &[]) {
-        select.and_where(covered);
-    }
-    select.order_by(Csr::CreatedAt, Order::Asc);
-    read_registrations(store, &select).await
+    read_registrations(store, &forwarding_preselect(preselect.entities, preselect.geo)).await
 }
 
 /// The unexpired proxied registrations that may collide with an `(entity, attributes)` footprint (clauses 4.3.6.3, 5.9.2.4), a superset decided by the caller.

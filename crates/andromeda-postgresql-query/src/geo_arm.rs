@@ -36,6 +36,7 @@ use crate::{
     error::RenderError,
     geo_predicate::relation_expression,
     geo_reference::GeoReference,
+    judgement::Judgement,
     selected_types::SelectedTypes,
     stored_geometry::{BoxIndexing, StoredGeometry, box_test},
 };
@@ -50,16 +51,6 @@ use sea_query::{Alias, DynIden, Expr as SeaExpr, ExprTrait, IntoIden, JoinType, 
 /// Alias an arm over `current_attributes` reads the search row of each
 /// instance's Entity under.
 const ENTITY_SEARCH_ALIAS: &str = "geo_entity_search";
-
-/// How far an arm judges the instances whose box passes its box test.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Judgement {
-    /// Not at all: the box hits, which hold every instance meeting the
-    /// relation.
-    BoxHits,
-    /// By the exact relation, run on the box hits.
-    Relation,
-}
 
 /// What an arm is read for.
 #[derive(Clone, Copy)]

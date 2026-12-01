@@ -34,6 +34,7 @@ use andromeda_ngsi_ld_query::{
     name_stage::Written,
     scope::scope_query::ScopeQuery,
 };
+use andromeda_registration::store::preselect::RegistrationPreselect;
 use chrono::Utc;
 use tracing::warn;
 
@@ -148,7 +149,13 @@ impl FederationService {
         } else {
             let prepared = self.engine.prepare_term_context(context);
             let expanded = ExpandedConstraints::expand(&self.engine, &prepared, selection.selectors).await?;
-            self.csr_repo.find_matching(&expanded.specifications()).await?
+            // The store narrows by the geoquery's box alone, so the typed
+            // judgement below stays the authority on the geometry too.
+            let preselect = RegistrationPreselect {
+                entities: &expanded.specifications(),
+                geo: selection.geo,
+            };
+            self.csr_repo.find_matching(&preselect).await?
         };
         // A forwarded operation matches by clause 5.12, which has no temporal
         // axis.
@@ -199,7 +206,7 @@ impl FederationService {
 #[cfg(test)]
 mod tests {
     use crate::{
-        fixed_registration_store::offline_service,
+        fixed_registration_store::{FixedRegistrationStore, offline_service, offline_service_over},
         operation::ForwardingOperation,
         read_binding::ReadIntent,
         registration_selection::{RegistrationSelection, RegistrationServing},
@@ -225,6 +232,7 @@ mod tests {
     };
     use chrono::{Duration, Utc};
     use serde_json::json;
+    use std::sync::Arc;
 
     fn registration(operations: Option<&[&str]>) -> ContextSourceRegistration {
         let mut document = json!({
@@ -356,11 +364,7 @@ mod tests {
         let berlin = registration_with("urn:ngsi-ld:csr:berlin", json!({"location": {"type": "Point", "coordinates": [13.4, 52.5]}}));
         let anywhere = registration_with("urn:ngsi-ld:csr:anywhere", json!({}));
         let service = offline_service(vec![madrid, berlin, anywhere]);
-        let near_madrid = CompiledGeoQuery::new(
-            "near;maxDistance==100000".parse().expect("a valid georel"),
-            serde_json::from_value(json!({"type": "Point", "coordinates": [-3.7, 40.4]})).expect("a valid point"),
-            "https://uri.etsi.org/ngsi-ld/location".parse().expect("a valid attribute name"),
-        );
+        let near_madrid = near_madrid();
         let selected: Vec<String> = service
             .select_registrations(
                 &ContextSpec::none(),
@@ -382,6 +386,79 @@ mod tests {
             .map(|registration| registration.id.to_string())
             .collect();
         pretty_assertions::assert_eq!(selected, vec!["urn:ngsi-ld:csr:madrid", "urn:ngsi-ld:csr:anywhere"]);
+    }
+
+    fn near_madrid() -> CompiledGeoQuery {
+        CompiledGeoQuery::new(
+            "near;maxDistance==100000".parse().expect("a valid georel"),
+            serde_json::from_value(json!({"type": "Point", "coordinates": [-3.7, 40.4]})).expect("a valid point"),
+            "https://uri.etsi.org/ngsi-ld/location".parse().expect("a valid attribute name"),
+        )
+    }
+
+    /// The store narrows by the geoquery's box, so the selection hands it the
+    /// geoquery, and the typed judgement still drops what the box keeps.
+    #[tokio::test]
+    async fn a_geo_query_is_handed_to_the_store_preselect() {
+        let madrid = registration_with("urn:ngsi-ld:csr:madrid", json!({"location": {"type": "Point", "coordinates": [-3.7, 40.4]}}));
+        let berlin = registration_with("urn:ngsi-ld:csr:berlin", json!({"location": {"type": "Point", "coordinates": [13.4, 52.5]}}));
+        let anywhere = registration_with("urn:ngsi-ld:csr:anywhere", json!({}));
+        let store = Arc::new(FixedRegistrationStore::new(vec![madrid, berlin, anywhere]));
+        let service = offline_service_over(Arc::clone(&store));
+        let near_madrid = near_madrid();
+        let selected = service
+            .select_registrations(
+                &ContextSpec::none(),
+                RegistrationSelection {
+                    geo: Some(&near_madrid),
+                    ..unfiltered()
+                },
+            )
+            .await
+            .expect("the selection runs");
+        pretty_assertions::assert_eq!(store.asked_geo(), vec![Some(near_madrid)]);
+        pretty_assertions::assert_eq!(identifiers(selected), vec!["urn:ngsi-ld:csr:madrid", "urn:ngsi-ld:csr:anywhere"]);
+    }
+
+    /// Clause 5.10.2.4: an L-shaped `location` whose box holds (1.5, 1.5)
+    /// and whose area does not holds no location `within` the square around
+    /// it, so the registration a box preselect keeps is not contacted.
+    #[tokio::test]
+    async fn a_registration_the_preselect_keeps_is_still_judged_exactly() {
+        let l_shaped = registration_with(
+            "urn:ngsi-ld:csr:l-shaped",
+            json!({"location": {"type": "Polygon", "coordinates": [[[0.0, 0.0], [2.0, 0.0], [2.0, 0.5], [0.5, 0.5], [0.5, 2.0], [0.0, 2.0], [0.0, 0.0]]]}}),
+        );
+        let service = offline_service(vec![l_shaped]);
+        let around = CompiledGeoQuery::new(
+            "within".parse().expect("a valid georel"),
+            serde_json::from_value(json!({"type": "Polygon", "coordinates": [[[1.4, 1.4], [1.6, 1.4], [1.6, 1.6], [1.4, 1.6], [1.4, 1.4]]]}))
+                .expect("a valid polygon"),
+            "https://uri.etsi.org/ngsi-ld/location".parse().expect("a valid attribute name"),
+        );
+        let selected = service
+            .select_registrations(
+                &ContextSpec::none(),
+                RegistrationSelection {
+                    geo: Some(&around),
+                    ..unfiltered()
+                },
+            )
+            .await
+            .expect("the selection runs");
+        pretty_assertions::assert_eq!(identifiers(selected), Vec::<String>::new());
+    }
+
+    #[tokio::test]
+    async fn a_query_without_a_geo_query_hands_none_to_the_preselect() {
+        let store = Arc::new(FixedRegistrationStore::new(vec![registration_with("urn:ngsi-ld:csr:anywhere", json!({}))]));
+        let service = offline_service_over(Arc::clone(&store));
+        let selected = service
+            .select_registrations(&ContextSpec::none(), unfiltered())
+            .await
+            .expect("the selection runs");
+        pretty_assertions::assert_eq!(store.asked_geo(), vec![None]);
+        pretty_assertions::assert_eq!(identifiers(selected), vec!["urn:ngsi-ld:csr:anywhere"]);
     }
 
     /// A query selection naming nothing beyond the operation.

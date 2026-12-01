@@ -10,6 +10,7 @@ use crate::{
         forwarding_outcome::ForwardingOutcome,
         mutation::RegistrationMutation,
         page::RegistrationPage,
+        preselect::RegistrationPreselect,
         written_registration::WrittenRegistration,
     },
 };
@@ -18,10 +19,7 @@ use andromeda_ngsi_ld_model::{
     csource_change_revision::CsourceChangeRevision,
     registration::{ContextSourceRegistration, info::RegistrationInfo},
 };
-use andromeda_ngsi_ld_query::{
-    csr::{compiled::CompiledCsrQuery, expanded_entity_specification::ExpandedEntitySpecification},
-    page_window::PageWindow,
-};
+use andromeda_ngsi_ld_query::{csr::compiled::CompiledCsrQuery, page_window::PageWindow};
 use andromeda_persistence_failure::persistence_failure::PersistenceFailure;
 use chrono::{DateTime, Utc};
 use futures::future::BoxFuture;
@@ -212,7 +210,7 @@ impl RegistrationStore for FixedStore {
 
     fn find_matching<'life0, 'life1, 'life2, 'async_trait>(
         &'life0 self,
-        _entities: &'life1 [ExpandedEntitySpecification<'life2>],
+        _preselect: &'life1 RegistrationPreselect<'life2>,
     ) -> BoxFuture<'async_trait, Result<Vec<ContextSourceRegistration>, RegistrationError>>
     where
         'life0: 'async_trait,

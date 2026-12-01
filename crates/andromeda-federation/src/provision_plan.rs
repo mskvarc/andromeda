@@ -32,6 +32,7 @@ use andromeda_ngsi_ld_query::{
     query_error::QueryError,
     type_selection::{TypeSelection, expansion::expand_type_selection},
 };
+use andromeda_registration::store::preselect::RegistrationPreselect;
 use andromeda_telemetry::{
     federation_ops::{self, FederationOperation},
     operation::OperationTimer,
@@ -149,11 +150,14 @@ impl FederationService {
 
         let csrs = self
             .csr_repo
-            .find_matching(&[ExpandedEntitySpecification {
-                entity_type: coarse_type.as_ref(),
-                ids: from_ref(request.entity_id),
-                id_pattern: None,
-            }])
+            .find_matching(&RegistrationPreselect {
+                entities: &[ExpandedEntitySpecification {
+                    entity_type: coarse_type.as_ref(),
+                    ids: from_ref(request.entity_id),
+                    id_pattern: None,
+                }],
+                geo: None,
+            })
             .await?;
 
         let entity = match type_selector.as_ref() {

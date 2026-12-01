@@ -49,6 +49,7 @@ pub mod expired_deletion;
 pub mod forwarding_outcome;
 pub mod mutation;
 pub mod page;
+pub mod preselect;
 pub mod update_fragment;
 pub mod written_registration;
 
@@ -61,15 +62,13 @@ use crate::{
         forwarding_outcome::ForwardingOutcome,
         mutation::RegistrationMutation,
         page::RegistrationPage,
+        preselect::RegistrationPreselect,
         written_registration::WrittenRegistration,
     },
 };
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Identifier};
 use andromeda_ngsi_ld_model::{csource_change_revision::CsourceChangeRevision, registration::ContextSourceRegistration};
-use andromeda_ngsi_ld_query::{
-    csr::{compiled::CompiledCsrQuery, expanded_entity_specification::ExpandedEntitySpecification},
-    page_window::PageWindow,
-};
+use andromeda_ngsi_ld_query::{csr::compiled::CompiledCsrQuery, page_window::PageWindow};
 use chrono::{DateTime, Utc};
 use futures::future::BoxFuture;
 
@@ -173,20 +172,25 @@ pub trait RegistrationStore: Send + Sync + 'static {
         'life2: 'async_trait,
         Self: 'async_trait;
 
-    /// Registrations whose `information` may match some member of `entities`
-    /// by clause 5.12, excluding expired ones (clause 5.9.2.4).
+    /// Registrations whose `information` may match some member of
+    /// `preselect.entities` by clause 5.12 and whose declared geometry may
+    /// hold a location matching `preselect.geo` (clause 5.10.2.4), excluding
+    /// expired ones (clause 5.9.2.4).
     ///
-    /// This is the forwarding preselect. `entities` is the union of selectors a
-    /// request asks for, and a registration is a candidate when some member
-    /// may match it; within one member the type selector, each of the
-    /// identifiers and the identifier pattern all narrow. An empty slice places
-    /// no constraint. The result is a superset: callers evaluate the full typed
+    /// This is the forwarding preselect. `preselect.entities` is the union of
+    /// selectors a request asks for, and a registration is a candidate when
+    /// some member may match it; within one member the type selector, each of
+    /// the identifiers and the identifier pattern all narrow. An empty slice
+    /// places no constraint. A registration declaring no geometry of the kind
+    /// `preselect.geo` names is always a candidate, and one declaring it is a
+    /// candidate at least while its box meets a box a matching location can
+    /// lie in. The result is a superset: callers evaluate the full typed
     /// registration to decide actual membership, so returning a registration
-    /// that turns out not to serve the request is permitted, while omitting one
-    /// that does is a correctness defect.
+    /// that turns out not to serve the request is permitted, while omitting
+    /// one that does is a correctness defect.
     fn find_matching<'life0, 'life1, 'life2, 'async_trait>(
         &'life0 self,
-        entities: &'life1 [ExpandedEntitySpecification<'life2>],
+        preselect: &'life1 RegistrationPreselect<'life2>,
     ) -> BoxFuture<'async_trait, Result<Vec<ContextSourceRegistration>, RegistrationError>>
     where
         'life0: 'async_trait,
