@@ -8,7 +8,10 @@
 //! backlog that passes the step's bound walks.
 
 use crate::alias::Rs;
-use andromeda_postgresql_query::history_source::{HistoryBranch, PendingEntries};
+use andromeda_postgresql_query::{
+    history_source::{HistoryBranch, PendingEntries},
+    selected_types::SelectedTypes,
+};
 use andromeda_postgresql_schema::{current::Entities, queue::TemporalAppendIntents, temporal::TemporalAttributeStreams};
 use andromeda_postgresql_seaquery::branch::qualified;
 use sea_query::{Expr, ExprTrait, Iden, JoinType, Query, SelectStatement};
@@ -23,19 +26,29 @@ struct CandidateIdentity;
 /// recorded rows alone; where the branch reads its queue, its identifier, read
 /// from the stream's identity row, beside the identifiers of the queued
 /// Entities.
-pub(super) fn stream_holder(candidates: &mut SelectStatement, branch: &HistoryBranch) {
+///
+/// With `types`, the Evolution must also be recorded under a type they admit,
+/// tested on the same identity row the identifier is read from, so the row is
+/// joined once however the branch names the Evolution.
+pub(super) fn stream_holder(candidates: &mut SelectStatement, branch: &HistoryBranch, types: Option<&SelectedTypes<'_>>) {
     match branch.pending() {
         PendingEntries::Absent => {
             candidates.column((Rs, TemporalAttributeStreams::EntityKey));
         }
         PendingEntries::Unioned => {
-            candidates.column((CandidateIdentity, Entities::Id)).join_as(
-                JoinType::Join,
-                qualified(branch.schema(), Entities::Table),
-                CandidateIdentity,
-                Expr::col((CandidateIdentity, Entities::EntityKey)).equals((Rs, TemporalAttributeStreams::EntityKey)),
-            );
+            candidates.column((CandidateIdentity, Entities::Id));
         }
+    }
+    if types.is_some() || matches!(branch.pending(), PendingEntries::Unioned) {
+        candidates.join_as(
+            JoinType::Join,
+            qualified(branch.schema(), Entities::Table),
+            CandidateIdentity,
+            Expr::col((CandidateIdentity, Entities::EntityKey)).equals((Rs, TemporalAttributeStreams::EntityKey)),
+        );
+    }
+    if let Some(types) = types {
+        candidates.cond_where(types.condition(&Expr::col((CandidateIdentity, Entities::EvolutionTypeNameKeys))));
     }
 }
 

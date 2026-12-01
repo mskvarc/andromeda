@@ -1,9 +1,10 @@
-//! The candidates one keyed read of a gated statement stores, and the gates
-//! over how many they are.
+//! The candidates one keyed read of a gated statement stores, the index rows
+//! it names them from where it bounds those too, and the gates over how many
+//! they are.
 
-use crate::one_time_gate::{count_of, materialized, ordinal_name, stored_count::StoredCount};
+use crate::one_time_gate::{bounded, count_of, materialized, ordinal_name, stored_count::StoredCount};
 use derive_more::Into;
-use sea_query::{Alias, CommonTableExpression, Condition, ExprTrait, Iden, Query, SelectStatement, SimpleExpr};
+use sea_query::{Alias, CommonTableExpression, Condition, Expr, ExprTrait, Iden, Query, SelectStatement, SimpleExpr};
 use std::num::NonZeroUsize;
 
 /// The CTE holding the candidates one keyed read yields, read up to one more
@@ -66,6 +67,16 @@ impl Candidates {
         self.count().more_than(bound)
     }
 
+    /// The index rows the read of these candidates takes before it names
+    /// them, read up to one past `work_bound`.
+    #[must_use]
+    pub const fn rows(self, work_bound: u64) -> CandidateRows {
+        CandidateRows {
+            candidates: self,
+            bound: work_bound,
+        }
+    }
+
     /// The CTE's name.
     fn iden(self) -> Alias {
         ordinal_name("candidates", self.0)
@@ -74,6 +85,70 @@ impl Candidates {
     /// The count of the candidates, stored as `<name>_count`.
     fn count(self) -> StoredCount {
         StoredCount::named(Alias::new(format!("{}_count", self.iden().unquoted())))
+    }
+}
+
+/// The CTE holding the index rows one keyed read takes before it names its
+/// candidates, read up to one more than the read's work bound, beside its
+/// stored count.
+///
+/// An index that yields several rows for one candidate bounds two things: the
+/// rows it reads, the read's own work, and the candidates they name, the work
+/// of the walk narrowed to them. The rows are stored as `<candidates>_rows`
+/// and counted as `<candidates>_rows_count`; the candidates read them through
+/// [`CandidateRows::distinct`], so a candidate many rows name is one
+/// candidate. Rows cut short at the bound name only part of the candidates,
+/// so every gate on the candidates tests the rows first, and a `CASE` fixes
+/// that order: PostgreSQL orders a branch's one-time conditions by their
+/// cost, and only this order leaves the candidates unread once the rows
+/// passed their bound.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CandidateRows {
+    /// The candidates the rows name.
+    candidates: Candidates,
+    /// The most rows the read's gates admit. The read stops one past it.
+    bound: u64,
+}
+
+impl CandidateRows {
+    /// `<name> AS MATERIALIZED (<rows> LIMIT <bound> + 1)` and then
+    /// `<name>_count AS MATERIALIZED (SELECT COUNT(*) AS "counted" FROM
+    /// <name>)`, both ahead of the candidates that read them.
+    #[must_use]
+    pub fn counted(self, rows: SelectStatement) -> [CommonTableExpression; 2] {
+        [materialized(bounded(rows, self.bound), self.iden()), self.count().of(self.iden())]
+    }
+
+    /// `SELECT DISTINCT <column> FROM <name>`: each key the rows hold once.
+    #[must_use]
+    pub fn distinct(self, column: impl Iden + 'static) -> SelectStatement {
+        Query::select().distinct().column(column).from(self.iden()).take()
+    }
+
+    /// `CASE WHEN (SELECT "counted" FROM <name>_count) > <bound> THEN FALSE
+    /// ELSE <candidates> END`: the rows stayed within their bound and
+    /// `candidates`, a gate on the candidates they name, holds.
+    #[must_use]
+    pub fn within_and(self, candidates: SimpleExpr) -> SimpleExpr {
+        Expr::case(self.count().more_than(self.bound), false).finally(candidates).into()
+    }
+
+    /// `CASE WHEN (SELECT "counted" FROM <name>_count) > <bound> THEN TRUE
+    /// ELSE <candidates> END`: the rows stopped one past their bound, or
+    /// `candidates`, a gate on the candidates they name, holds.
+    #[must_use]
+    pub fn beyond_or(self, candidates: SimpleExpr) -> SimpleExpr {
+        Expr::case(self.count().more_than(self.bound), true).finally(candidates).into()
+    }
+
+    /// The CTE's name.
+    fn iden(self) -> Alias {
+        Alias::new(format!("{}_rows", self.candidates.iden().unquoted()))
+    }
+
+    /// The count of the rows, stored as `<name>_count`.
+    fn count(self) -> StoredCount {
+        StoredCount::named(Alias::new(format!("{}_rows_count", self.candidates.iden().unquoted())))
     }
 }
 
@@ -132,7 +207,7 @@ mod tests {
     use andromeda_postgresql_schema::current::Entities;
     use andromeda_postgresql_seaquery::assert_statement_snapshot;
     use pretty_assertions::assert_eq;
-    use sea_query::{Asterisk, Iden, Query, WithClause};
+    use sea_query::{Alias, Asterisk, Iden, Query, WithClause};
 
     #[test]
     fn the_gate_admits_a_read_that_stayed_within_its_bound() {
@@ -179,6 +254,27 @@ mod tests {
             .with_cte(WithClause::new().cte(stored).cte(count).to_owned())
             .take();
         assert_statement_snapshot!("candidates-a-counted-read-stores-its-count-and-every-gate-reads-that-count", gated);
+    }
+
+    /// The candidates read each stream key the rows hold once, and a gate on
+    /// them is decided by the rows' count first.
+    #[test]
+    fn a_read_bounded_by_its_rows_stores_them_first_and_gates_on_them_first() {
+        let candidates = Candidates::FIRST;
+        let rows = candidates.rows(50_000);
+        let [stored_rows, rows_count] = rows.counted(
+            Query::select()
+                .column(Alias::new("stream_key"))
+                .from(Alias::new("temporal_stream_buckets"))
+                .take(),
+        );
+        let [stored, count] = candidates.counted(rows.distinct(Alias::new("stream_key")));
+        let gated = Query::select()
+            .expr(rows.within_and(candidates.within(10_000)))
+            .expr(rows.beyond_or(candidates.beyond(10_000)))
+            .with_cte(WithClause::new().cte(stored_rows).cte(rows_count).cte(stored).cte(count).to_owned())
+            .take();
+        assert_statement_snapshot!("candidates-a-read-bounded-by-its-rows-stores-them-first-and-gates-on-them-first", gated);
     }
 
     #[test]

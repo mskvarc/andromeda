@@ -1,0 +1,18 @@
+---
+source: crates/andromeda-postgresql-temporal-query/src/stage1/bucket_candidates.rs
+---
+SELECT
+  "rs"."entity_key"
+FROM
+  (
+    SELECT DISTINCT
+      "rs"."entity_key"
+    FROM
+      (
+        SELECT DISTINCT
+          "stream_key"
+        FROM
+          "candidates_rows"
+      ) AS "rb"
+      JOIN "temporal_attribute_streams" AS "rs" ON "rs"."stream_key" = "rb"."stream_key"
+  ) AS "rs"

@@ -5,7 +5,9 @@
 //! statement reads at most `bound` plus one candidate behind a one-time
 //! gate: when they number at most the bound they are every candidate, and the
 //! keys of the walk narrowed to them are counted; when more qualify, the keys
-//! of the whole walk are.
+//! of the whole walk are. A step that bounds the index rows it names its
+//! candidates from counts the whole walk too when those rows pass their own
+//! bound.
 //!
 //! Both ways test every Evolution they count against the window, and a broad
 //! window matches by a semi-join that reads the history of every stream, so
@@ -34,7 +36,6 @@ use andromeda_postgresql_query::{
     error::RenderError,
     geo_reference::ReferenceReading,
     history_source::{BesideComparison, HistoryBranch, entity_rows::entity_rows},
-    one_time_gate::{bounded, candidates::Candidates},
     query_names::QueryNames,
 };
 use andromeda_postgresql_schema::current::{E, Entities};
@@ -63,14 +64,17 @@ pub(super) fn gated_count(
     let conditions = build_entity_conditions_for_temporal(branch, compiled, names, walked.type_test, PatternTest::Tested, reading)?;
     let key = walked_key(branch);
     let mut keys = keys_of(narrowed.counted, key);
-    keys.and_where(Candidates::FIRST.within(bound));
+    keys.and_where(step.admits(bound));
     let mut walked_keys = keys_of(walked.counted, key);
-    walked_keys.and_where(Candidates::FIRST.beyond(bound));
+    walked_keys.and_where(step.passes(bound));
     keys.union(UnionType::All, walked_keys);
     let window_match = temporal_match_subquery(branch, compiled, names, BesideComparison::Key);
     let mut count = counted_ids(looked_up(branch, keys, key), conditions, window_match);
-    let [candidates, stored_count] = Candidates::FIRST.counted(bounded(step.candidates(branch, reading), bound));
-    count.with_cte(WithClause::new().cte(candidates).cte(stored_count).to_owned());
+    let mut ctes = WithClause::new();
+    for read in step.counted_reads(branch, reading, bound) {
+        ctes.cte(read);
+    }
+    count.with_cte(ctes);
     Ok(count)
 }
 

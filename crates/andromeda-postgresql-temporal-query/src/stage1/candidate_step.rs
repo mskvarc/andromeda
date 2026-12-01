@@ -10,7 +10,7 @@
 
 use crate::stage1::{
     WALK_PLANNING,
-    bucket_candidates::{BUCKET_ROW_BOUND, BUCKET_SHORT_WALK, BucketRead},
+    bucket_candidates::{BUCKET_CANDIDATE_BOUND, BUCKET_ROWS, BUCKET_SHORT_WALK, BucketRead},
     entity_conditions::PatternTest,
     extent_candidates::{EXTENT_CANDIDATE_BOUND, EXTENT_SHORT_WALK, ExtentRead},
     pattern_candidates::pattern_candidates,
@@ -28,11 +28,15 @@ use andromeda_postgresql_query::{
     geo_reference::ReferenceReading,
     history_source::HistoryBranch,
     id_pattern_trigrams::{ID_PATTERN_CANDIDATE_BOUND, ID_PATTERN_SHORT_WALK, trigram_pattern},
-    one_time_gate::COUNT_CANDIDATE_BOUND,
+    one_time_gate::{
+        COUNT_CANDIDATE_BOUND,
+        bounded,
+        candidates::{CandidateRows, Candidates},
+    },
     query_names::QueryNames,
 };
 use andromeda_postgresql_seaquery::statement_planning::StatementPlanning;
-use sea_query::SelectStatement;
+use sea_query::{CommonTableExpression, SimpleExpr};
 
 /// The candidate step a stage 1 statement takes.
 #[derive(Debug, Clone)]
@@ -48,9 +52,10 @@ pub(super) enum CandidateStep<'q> {
     ScopePaths(&'q ScopeQuery, &'q ContributedEntities),
     /// The geoquery (clause 4.10), when its relation admits a box and its
     /// window is on `observedAt` and opens or closes at an instant: the
-    /// stream bucket index yields the Evolutions holding a stream of the
-    /// `GeoProperty` with a bucket in the window whose box meets it, beside
-    /// the contributed Entities.
+    /// stream bucket index yields the Evolutions of the selected types holding
+    /// a stream of the `GeoProperty` with a bucket in the window whose box
+    /// meets it, beside the contributed Entities. Its read bounds the bucket
+    /// rows as well as the Evolutions they name.
     GeometryBuckets(BucketRead<'q>),
     /// The geoquery (clause 4.10), when its relation admits a box and its
     /// window is one the buckets do not summarise: the stream extent index
@@ -100,7 +105,7 @@ impl<'q> CandidateStep<'q> {
     ///
     /// Returns [`RenderError::ReferenceGeometryEncoding`] when the geoquery's
     /// reference geometry has no EWKB spelling the store can bind.
-    pub(super) fn chosen(compiled: &'q CompiledTemporalQuery, names: &QueryNames) -> Result<Option<CandidateStep<'q>>, RenderError> {
+    pub(super) fn chosen(compiled: &'q CompiledTemporalQuery, names: &'q QueryNames) -> Result<Option<CandidateStep<'q>>, RenderError> {
         match compiled.entities.considered {
             ConsideredEntities::Selected => {}
             ConsideredEntities::NoEntity => return Ok(None),
@@ -139,15 +144,46 @@ impl<'q> CandidateStep<'q> {
         }
     }
 
-    /// The most candidates a page reads before it walks instead; the most
-    /// bucket rows, for the geometry buckets.
+    /// The most candidates a page reads before it walks instead.
     pub(super) const fn bound(&self) -> u64 {
         match self {
             CandidateStep::IdPattern(_) => ID_PATTERN_CANDIDATE_BOUND,
             CandidateStep::ScopePaths(..) => SCOPE_CANDIDATE_BOUND,
-            CandidateStep::GeometryBuckets(_) => BUCKET_ROW_BOUND,
+            CandidateStep::GeometryBuckets(_) => BUCKET_CANDIDATE_BOUND,
             CandidateStep::GeometryExtents(_) => EXTENT_CANDIDATE_BOUND,
             CandidateStep::Window(_) => WINDOW_CANDIDATE_BOUND,
+        }
+    }
+
+    /// The index rows the step's read takes before it names its candidates,
+    /// bounded on their own; `None` for a read whose index yields each
+    /// candidate once.
+    const fn rows(&self) -> Option<CandidateRows> {
+        match self {
+            CandidateStep::GeometryBuckets(_) => Some(BUCKET_ROWS),
+            CandidateStep::IdPattern(_) | CandidateStep::ScopePaths(..) | CandidateStep::GeometryExtents(_) | CandidateStep::Window(_) => None,
+        }
+    }
+
+    /// The gate of the branch cut from the candidates of a statement bounded
+    /// at `bound`: the rows stayed within their own bound, where the step
+    /// bounds them, and the candidates number at most `bound`.
+    pub(super) fn admits(&self, bound: u64) -> SimpleExpr {
+        let candidates = Candidates::FIRST.within(bound);
+        match self.rows() {
+            Some(rows) => rows.within_and(candidates),
+            None => candidates,
+        }
+    }
+
+    /// The gate of the full walk of a statement bounded at `bound`: the rows
+    /// passed their own bound, where the step bounds them, or the candidates
+    /// number more than `bound`.
+    pub(super) fn passes(&self, bound: u64) -> SimpleExpr {
+        let candidates = Candidates::FIRST.beyond(bound);
+        match self.rows() {
+            Some(rows) => rows.beyond_or(candidates),
+            None => candidates,
         }
     }
 
@@ -188,14 +224,11 @@ impl<'q> CandidateStep<'q> {
     }
 
     /// How the count is read.
-    ///
-    /// The bucket read bounds the rows it reads by its own bound, so the
-    /// count gates on that bound: a gate at another one would take a read cut
-    /// short for every candidate.
     pub(super) const fn count_read(&self) -> CountRead {
         match self {
-            CandidateStep::IdPattern(_) | CandidateStep::ScopePaths(..) | CandidateStep::GeometryExtents(_) => CountRead::Gated(COUNT_CANDIDATE_BOUND),
-            CandidateStep::GeometryBuckets(_) => CountRead::Gated(BUCKET_ROW_BOUND),
+            CandidateStep::IdPattern(_) | CandidateStep::ScopePaths(..) | CandidateStep::GeometryBuckets(_) | CandidateStep::GeometryExtents(_) => {
+                CountRead::Gated(COUNT_CANDIDATE_BOUND)
+            }
             CandidateStep::Window(_) => CountRead::Walked,
         }
     }
@@ -210,18 +243,25 @@ impl<'q> CandidateStep<'q> {
         }
     }
 
-    /// The candidates of `branch`, unbounded but for the bucket rows the
-    /// bucket read stops one past its bound at: surrogate keys over recorded
-    /// rows alone, identifiers where the branch reads its queue. The
+    /// The CTEs of the candidates of `branch` a statement bounded at `bound`
+    /// gates on, in the order they read each other: the index rows and their
+    /// count where the step bounds them, then the candidates up to one past
+    /// `bound` and their count. The candidates are surrogate keys over
+    /// recorded rows alone, identifiers where the branch reads its queue. The
     /// geometry reads take the reference as `reading` says, which follows the
     /// planning of the statement they are part of.
-    pub(super) fn candidates(&self, branch: &HistoryBranch, reading: ReferenceReading) -> SelectStatement {
+    pub(super) fn counted_reads(&self, branch: &HistoryBranch, reading: ReferenceReading, bound: u64) -> Vec<CommonTableExpression> {
+        let counted = |candidates| Candidates::FIRST.counted(bounded(candidates, bound));
         match self {
-            CandidateStep::IdPattern(pattern) => pattern_candidates(branch, pattern),
-            CandidateStep::ScopePaths(scope_q, contributed) => scope_candidates(branch, scope_q, contributed),
-            CandidateStep::GeometryBuckets(buckets) => buckets.candidates(branch, reading),
-            CandidateStep::GeometryExtents(extents) => extents.candidates(branch, reading),
-            CandidateStep::Window(window) => window.candidates(branch),
+            CandidateStep::IdPattern(pattern) => counted(pattern_candidates(branch, pattern)).into(),
+            CandidateStep::ScopePaths(scope_q, contributed) => counted(scope_candidates(branch, scope_q, contributed)).into(),
+            CandidateStep::GeometryBuckets(buckets) => {
+                let [stored_rows, rows_count] = BUCKET_ROWS.counted(buckets.rows(branch, reading));
+                let [stored, count] = counted(buckets.candidates(branch, BUCKET_ROWS));
+                vec![stored_rows, rows_count, stored, count]
+            }
+            CandidateStep::GeometryExtents(extents) => counted(extents.candidates(branch, reading)).into(),
+            CandidateStep::Window(window) => counted(window.candidates(branch)).into(),
         }
     }
 }
@@ -304,11 +344,12 @@ mod tests {
 
     #[test]
     fn the_geometry_buckets_take_precedence_over_the_geometry_extents() {
+        let names = sensor_names();
         let near = near_query(4.5, "2000");
-        let observed = CandidateStep::chosen(&near, &sensor_names()).expect("renders");
+        let observed = CandidateStep::chosen(&near, &names).expect("renders");
         assert!(matches!(observed, Some(CandidateStep::GeometryBuckets(_))), "{observed:?}");
         let created = on_axis(near_query(4.5, "2000"), TimeProp::Created);
-        let step = CandidateStep::chosen(&created, &sensor_names()).expect("renders");
+        let step = CandidateStep::chosen(&created, &names).expect("renders");
         assert!(matches!(step, Some(CandidateStep::GeometryExtents(_))), "{step:?}");
     }
 
