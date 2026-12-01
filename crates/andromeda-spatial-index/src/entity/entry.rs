@@ -8,15 +8,17 @@ use andromeda_ngsi_ld_geometry::{
 };
 use andromeda_ngsi_ld_lexicon::identifier_spelling::IdentifierSpelling;
 use rstar::{AABB, RTreeObject};
-use std::borrow::Cow;
 
 /// A single entity's geometry, indexed under one
-/// [`SpatialKey`](crate::key::SpatialKey).
+/// [`SpatialKey`](crate::key::SpatialKey), as its identifier and the envelope
+/// the tree finds it under.
 ///
-/// The tree packs its entries into leaves at their own size, and most located
-/// entities are a single `Point`, so a point entry is its identifier and its
-/// two coordinates, 24 bytes. Any other geometry keeps its projection and
-/// envelope behind one box, so its entry is no larger.
+/// The index never decides a relation: the store applies it to every
+/// candidate, so an entry needs nothing beyond its envelope. The tree packs
+/// its entries into leaves at their own size, and most located entities are a
+/// single `Point`, so a point entry is its identifier and its two coordinates,
+/// 24 bytes. Any other geometry keeps its envelope behind one box, so its entry
+/// is no larger and adds 32 bytes of heap whatever its vertex count.
 ///
 /// The envelope is the geometry's great-circle bounds rather than its planar
 /// bounding rectangle. `near` measures along great-circle edges, which bow past
@@ -41,24 +43,15 @@ enum EntryForm {
         /// The point's horizontal projection.
         position: PlanarPoint,
     },
-    /// Any other geometry.
+    /// Any other geometry, held as its envelope alone.
     Shape {
         /// The entity the geometry belongs to.
         entity_id: IdentifierSpelling,
-        /// The geometry's projection and envelope.
-        shape: Box<Shape>,
+        /// Axis-aligned box covering the geometry read with great-circle
+        /// edges, computed once here: the tree asks for it on every
+        /// comparison. Boxed so the entry stays the size of a point entry.
+        envelope: Box<AABB<[f64; 2]>>,
     },
-}
-
-/// A geometry other than a `Point`, as the tree evaluates and finds it.
-#[derive(Debug, Clone, PartialEq)]
-struct Shape {
-    /// The horizontal projection of the geometry, projected once here rather
-    /// than at every query the entry is a candidate for.
-    planar: PlanarGeometry,
-    /// Axis-aligned box covering the geometry read with great-circle edges,
-    /// computed once here: the tree asks for it on every comparison.
-    envelope: AABB<[f64; 2]>,
 }
 
 impl SpatialEntry {
@@ -86,29 +79,14 @@ impl SpatialEntry {
             | GeometryForm::MultiLineString(_)
             | GeometryForm::Polygon(_)
             | GeometryForm::MultiPolygon(_) => {
-                let planar = PlanarGeometry::project(geometry);
-                let rect = great_circle_bounds(&planar)?;
-                let envelope = AABB::from_corners([rect.min().x, rect.min().y], [rect.max().x, rect.max().y]);
+                let rect = great_circle_bounds(&PlanarGeometry::project(geometry))?;
                 EntryForm::Shape {
                     entity_id,
-                    shape: Box::new(Shape { planar, envelope }),
+                    envelope: Box::new(AABB::from_corners([rect.min().x, rect.min().y], [rect.max().x, rect.max().y])),
                 }
             }
         };
         Some(SpatialEntry(form))
-    }
-
-    /// The horizontal projection of the entity geometry, the form every
-    /// clause 4.10 relation is evaluated over.
-    ///
-    /// A point's is built from its coordinates, which allocates nothing; any
-    /// other geometry's is the one projected when the entry was made.
-    #[must_use]
-    pub fn planar(&self) -> Cow<'_, PlanarGeometry> {
-        match &self.0 {
-            EntryForm::Point { position, .. } => Cow::Owned(PlanarGeometry::from(*position)),
-            EntryForm::Shape { shape, .. } => Cow::Borrowed(&shape.planar),
-        }
     }
 }
 
@@ -128,7 +106,7 @@ impl RTreeObject for SpatialEntry {
     fn envelope(&self) -> AABB<[f64; 2]> {
         match &self.0 {
             EntryForm::Point { position, .. } => AABB::from_point([position.longitude(), position.latitude()]),
-            EntryForm::Shape { shape, .. } => shape.envelope,
+            EntryForm::Shape { envelope, .. } => **envelope,
         }
     }
 }
@@ -138,19 +116,15 @@ mod tests {
     use crate::{entity::entry::SpatialEntry, partitioned_rtree::Indexed};
     use andromeda_ngsi_ld_geometry::{
         form::{GeometryForm, PolygonRings},
-        geo_rel::GeoRel,
         great_circle::great_circle_bounds,
         line_string_coordinates::LineStringCoordinates,
         linear_ring::LinearRing,
         planar::PlanarGeometry,
         position::Position,
-        positive_distance::PositiveDistance,
-        relation::matches,
     };
     use andromeda_ngsi_ld_lexicon::{identifier::Identifier, identifier_spelling::IdentifierSpelling};
     use pretty_assertions::assert_eq;
     use rstar::{AABB, RTreeObject};
-    use std::str::FromStr;
 
     fn spelled(raw: &str) -> IdentifierSpelling {
         IdentifierSpelling::from(&raw.parse::<Identifier>().expect("a well-formed URI"))
@@ -204,13 +178,6 @@ mod tests {
         ]
     }
 
-    fn near(max_distance: Option<&str>, min_distance: Option<&str>) -> GeoRel {
-        GeoRel::Near {
-            max_distance: max_distance.map(|metres| PositiveDistance::from_str(metres).expect("positive distance")),
-            min_distance: min_distance.map(|metres| PositiveDistance::from_str(metres).expect("positive distance")),
-        }
-    }
-
     /// The box the tree finds an entry of `geometry` under: its great-circle
     /// bounds.
     fn great_circle_envelope(geometry: &GeometryForm) -> AABB<[f64; 2]> {
@@ -224,54 +191,11 @@ mod tests {
     }
 
     #[test]
-    fn an_entry_holds_the_projection_and_great_circle_envelope_of_its_geometry() {
+    fn an_entry_is_found_under_the_great_circle_envelope_of_its_geometry() {
         for geometry in points().iter().chain(&shapes()) {
             let entry = SpatialEntry::new(spelled("urn:ngsi-ld:Vehicle:A"), geometry).expect("a test geometry has coordinates");
             assert_eq!(entry.id(), &spelled("urn:ngsi-ld:Vehicle:A"));
-            assert_eq!(entry.planar().into_owned(), PlanarGeometry::project(geometry), "{geometry:?}");
             assert_eq!(entry.envelope(), great_circle_envelope(geometry), "{geometry:?}");
-        }
-    }
-
-    /// The references meet the subjects in every way: the same point, a point
-    /// across the seam from another, boxes holding, crossing and missing them,
-    /// and the polar cap.
-    #[test]
-    fn every_relation_answers_for_a_point_entry_and_a_shape_entry_as_for_their_geometries() {
-        let references = [
-            point(8.8072, 53.0758),
-            point(-180.0, -17.0),
-            point(10.0, 90.0),
-            rectangle(8.80, 53.07, 8.81, 53.08),
-            rectangle(8.805, 53.075, 8.815, 53.085),
-            rectangle(179.5, -17.5, 180.0, -16.5),
-            rectangle(-180.0, -17.5, -179.5, -16.5),
-            polygon(&[(0.0, 88.0), (90.0, 88.0), (180.0, 88.0), (-90.0, 88.0)]),
-            rectangle(-10.0, -10.0, 10.0, 10.0),
-        ];
-        let georels = [
-            GeoRel::Within,
-            GeoRel::Contains,
-            GeoRel::Intersects,
-            GeoRel::Disjoint,
-            GeoRel::Equals,
-            GeoRel::Overlaps,
-            near(Some("500"), None),
-            near(None, Some("500")),
-            near(Some("200000"), Some("500")),
-        ];
-        for subject in points().iter().chain(&shapes()) {
-            let entry = SpatialEntry::new(spelled("urn:ngsi-ld:Vehicle:A"), subject).expect("a test geometry has coordinates");
-            let projected = PlanarGeometry::project(subject);
-            for reference in references.iter().map(PlanarGeometry::project) {
-                for georel in &georels {
-                    assert_eq!(
-                        matches(georel, &entry.planar(), &reference),
-                        matches(georel, &projected, &reference),
-                        "{georel:?} of {subject:?} to {reference:?}"
-                    );
-                }
-            }
         }
     }
 

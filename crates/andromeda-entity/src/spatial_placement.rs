@@ -55,7 +55,7 @@ impl LocationPlacement {
 
     /// One `(partition, geometry)` pair per entity type, or none when the
     /// entity conveys no location. Every pair borrows the one geometry: the
-    /// index keeps only its projection.
+    /// index keeps only its envelope.
     ///
     /// A type whose name is not an absolute IRI cannot name a partition a
     /// query would read, since queries select expanded types, and is skipped.

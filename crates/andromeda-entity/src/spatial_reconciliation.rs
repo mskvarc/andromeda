@@ -55,7 +55,7 @@ struct Partitions {
 /// entities in.
 ///
 /// An entity's types and geometry are dropped once its entries exist. Its
-/// entries keep the geometry's projection and one identifier they share.
+/// entries keep the geometry's envelope and one identifier they share.
 struct PartitionFill {
     /// Which partitions an entity's location occupies.
     placement: LocationPlacement,
