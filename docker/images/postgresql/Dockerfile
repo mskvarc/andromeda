@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 
-FROM postgres:18.7-trixie
+FROM postgres:19.0-trixie
 
 # The key packagecloud serves for the TimescaleDB repository, checked by
 # fingerprint so a key swapped at the source fails the build.
