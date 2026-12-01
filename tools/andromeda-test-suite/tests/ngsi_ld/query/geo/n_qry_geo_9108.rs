@@ -1,18 +1,22 @@
 //! A counted geo-query with few matches, walked by cursor in either direction, answers the total of every match on
 //! each page, alone and beside a q.
 
-use andromeda_test_suite::{broker, namespace::Namespace, outcome::Done};
+use andromeda_test_suite::{broker, cursor_walk, namespace::Namespace, outcome::Done};
 use googletest::prelude::*;
 use ngsi_ld::{
-    http::{headers::Accept, operation::ResultsCount},
+    http::{
+        headers::Accept,
+        operation::{QueryEntities, ResultsCount},
+    },
     model::{
         Entity,
         EntityId,
         Input,
+        Lossless,
         NgsiLdMediaType,
         geometry::{LinearRing, Polygon, Position, Shape},
     },
-    query::{geoquery, q},
+    query::{Locality, builders::SelectorTypeBuilder, geoquery, q},
 };
 
 /// How many Vehicles lie inside the square, few enough that an index of their locations names every match past any
@@ -48,8 +52,8 @@ const fn holds_ok(index: u32) -> bool {
 
 /// Pins: among twelve Vehicles inside the square (10,45) to (10.1,45.1), each fourth of them with status "fail" and
 /// the others "ok", and two Vehicles far from it, Query Entities of type Vehicle within the square with count=true and
-/// limit 3, walked by next links from the first page to the last and back by prev links to the first, answers the
-/// twelve in identifier order and a total of 12 on every page; with q status=="ok" beside the geo-query the same walks
+/// limit 3 and an empty `cursor`, walked by next links from the first page to the last and back by prev links to the
+/// first, answers the twelve in identifier order and a total of 12 on every page; with q status=="ok" beside the geo-query the same walks
 /// answer the nine holders and a total of 9 on every page
 /// Clause: 4.10, 5.5.9.1, 6.3.13
 #[gtest]
@@ -74,23 +78,25 @@ async fn n_qry_geo_9108_a_counted_geo_query_with_few_matches_walked_by_cursor_bo
     let every_inside = (0..INSIDE).map(id).collect::<Result<Vec<EntityId>, _>>()?;
     let ok_inside = (0..INSIDE).filter(|index| holds_ok(*index)).map(id).collect::<Result<Vec<EntityId>, _>>()?;
     let json = broker.with_accept(Accept::new(NgsiLdMediaType::Json));
-    let queried = json.entities();
     let square = square()?;
+    let selector = SelectorTypeBuilder::from(&vehicle_type).build()?;
+    let within = geoquery::within(square).build()?;
     let cases = [
         ("geo-query", None, every_inside),
         ("geo-query and q", Some(q::attr(&status).eq("ok").build()?), ok_inside),
     ];
     for (name, keyed, expected) in cases {
         let total = Some(u64::try_from(expected.len())?);
-        let mut page = queried
-            .query()
-            .entity_type(&vehicle_type)
-            .geo_q(geoquery::within(square.clone()))
-            .maybe_q(keyed)
+        let walk = QueryEntities::builder()
+            .entity_type(&selector)
+            .geo_q(&within)
+            .maybe_q(keyed.as_ref())
+            .locality(Locality::Local)
             .limit(3)
             .count(ResultsCount::Include)
-            .send()
-            .await?;
+            .format(Lossless::Normalized)
+            .build();
+        let mut page = cursor_walk::first_page(&json, &walk).await?.page;
         expect_that!(page.total(), eq(total), "{name}: the first page");
         let mut forward = vec![page.items().iter().map(|entity| entity.id.clone()).collect::<Vec<EntityId>>()];
         while let Some(request) = page.next_page() {

@@ -1,18 +1,22 @@
 //! A geo page whose box holds far more Entities than meet its band answers every match in identifier order, whether
-//! paged by offset or by cursor in either direction.
+//! paged by offset or walked by cursor in either direction.
 
-use andromeda_test_suite::{broker, identity_matcher::ids_in_order, namespace::Namespace, outcome::Done};
+use andromeda_test_suite::{broker, cursor_walk, identity_matcher::ids_in_order, namespace::Namespace, outcome::Done};
 use googletest::prelude::*;
 use ngsi_ld::{
-    http::{headers::Accept, operation::ResultsCount},
+    http::{
+        headers::Accept,
+        operation::{QueryEntities, ResultsCount},
+    },
     model::{
         Entity,
         EntityId,
         Input,
+        Lossless,
         NgsiLdMediaType,
         geometry::{LinearRing, Polygon, Position, Shape},
     },
-    query::geoquery,
+    query::{Locality, builders::SelectorTypeBuilder, geoquery},
 };
 
 /// How many Stations the test creates.
@@ -79,8 +83,8 @@ fn location(index: u32) -> Result<Shape> {
 /// Pins: among 2,000 Stations, 40 on a band along the diagonal from (10,45) to (10.1,45.1) spread through identifier
 /// order, about 1,470 inside the band's bounding box beside it and the rest far away, Query Entities of type Station
 /// within the band with limit 100 answers the 40 on the band in identifier order, and the same with count=true answers
-/// them and a total of 40; with limit 10 and offset 30 it answers the last ten; walked by cursor 15 at a time, without
-/// count and with count=true, it answers the first 15, the next 15 and the last 10, walked back by prev links the
+/// them and a total of 40; with limit 10 and offset 30 it answers the last ten; walked by cursor from an empty `cursor` 15 at
+/// a time, without count and with count=true, it answers the first 15, the next 15 and the last 10, walked back by prev links the
 /// middle 15 and the first 15, the last page answers the last 15 and its previous page the 15 before them, and every
 /// page of the counted walks answers a total of 40
 /// Clause: 4.10, 5.5.9, 6.3.13
@@ -110,6 +114,8 @@ async fn n_qry_geo_9106_a_geo_page_whose_box_holds_far_more_entities_than_meet_i
     let json = broker.with_accept(Accept::new(NgsiLdMediaType::Json));
     let band = band()?;
     let entities = json.entities();
+    let selector = SelectorTypeBuilder::from(&station_type).build()?;
+    let within = geoquery::within(band.clone()).build()?;
     let query = || entities.query().entity_type(&station_type).geo_q(geoquery::within(band.clone()));
 
     let page = query().limit(100).send().await?;
@@ -123,7 +129,15 @@ async fn n_qry_geo_9106_a_geo_page_whose_box_holds_far_more_entities_than_meet_i
     expect_that!(deep.items(), ids_in_order(on_the_band.get(30..).unwrap_or_default()));
 
     for (count, total) in [(ResultsCount::Omit, None), (ResultsCount::Include, Some(40_u64))] {
-        let first = query().limit(15).count(count).send().await?;
+        let walk = QueryEntities::builder()
+            .entity_type(&selector)
+            .geo_q(&within)
+            .locality(Locality::Local)
+            .limit(15)
+            .count(count)
+            .format(Lossless::Normalized)
+            .build();
+        let first = cursor_walk::first_page(&json, &walk).await?.page;
         expect_that!(first.items(), ids_in_order(on_the_band.get(..15).unwrap_or_default()));
         expect_that!(first.total(), eq(total));
         let second = json.send(&first.next_page().or_fail()?).await?;

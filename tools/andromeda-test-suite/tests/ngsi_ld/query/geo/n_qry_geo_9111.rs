@@ -1,20 +1,21 @@
 //! A geo-query on a named `GeoProperty` walked by cursor answers its matches in identifier order, past the first page
 //! and back.
 
-use andromeda_test_suite::{broker, identity_matcher::ids_in_order, namespace::Namespace, outcome::Done};
+use andromeda_test_suite::{broker, cursor_walk, identity_matcher::ids_in_order, namespace::Namespace, outcome::Done};
 use googletest::prelude::*;
 use ngsi_ld::{
-    http::headers::Accept,
+    http::{headers::Accept, operation::QueryEntities},
     model::{
         Entity,
         EntityId,
         EntityTypeName,
         GeoProperty,
         Input,
+        Lossless,
         NgsiLdMediaType,
         geometry::{LinearRing, Polygon, Position, Shape},
     },
-    query::geoquery,
+    query::{Locality, builders::SelectorTypeBuilder, geoquery},
 };
 
 /// The triangle (10, 45), (10.1, 45), (10, 45.1) every query of the test is within.
@@ -40,7 +41,7 @@ fn far() -> Result<Shape> {
 /// Pins: Query Entities of type Station within the triangle (10,45), (10.1,45), (10,45.1) on geoproperty platform
 /// answers, in identifier order, four Stations whose platform lies inside it and a Station whose platform lies far but
 /// whose platform instance with a datasetId lies inside; it leaves out a Station whose platform lies far and a Tram
-/// whose platform lies inside; walked by cursor two at a time it answers the first two, the next two and the last one,
+/// whose platform lies inside; walked by cursor from an empty `cursor` two at a time it answers the first two, the next two and the last one,
 /// and the previous pages of the last answer the middle two and then the first two
 /// Clause: 4.10, 5.5.9.1, 5.7.2.4
 #[gtest]
@@ -84,6 +85,8 @@ async fn n_qry_geo_9111_a_geo_query_on_a_named_geoproperty_walked_by_cursor_answ
     let json = broker.with_accept(Accept::new(NgsiLdMediaType::Json));
     let triangle = triangle()?;
     let entities = json.entities();
+    let selector = SelectorTypeBuilder::from(&station_type).build()?;
+    let within = geoquery::within(triangle.clone()).geoproperty(&platform).build()?;
     let query = || {
         entities
             .query()
@@ -94,7 +97,14 @@ async fn n_qry_geo_9111_a_geo_query_on_a_named_geoproperty_walked_by_cursor_answ
     let page = query().limit(20).send().await?;
     expect_that!(page.items(), ids_in_order(&matched));
 
-    let first = query().limit(2).send().await?;
+    let walk = QueryEntities::builder()
+        .entity_type(&selector)
+        .geo_q(&within)
+        .locality(Locality::Local)
+        .limit(2)
+        .format(Lossless::Normalized)
+        .build();
+    let first = cursor_walk::first_page(&json, &walk).await?.page;
     expect_that!(first.items(), ids_in_order(matched.get(..2).unwrap_or_default()));
     let second = json.send(&first.next_page().or_fail()?).await?;
     expect_that!(second.items(), ids_in_order(matched.get(2..4).unwrap_or_default()));
