@@ -5,6 +5,14 @@
 //! taken at, and holds every change below it. A geo query narrows through the
 //! index only once every change committed before the query arrived is in.
 //!
+//! Nothing reads the store for the index before a geo query asks it to
+//! narrow. That first query is answered by the store and wakes the background
+//! catch-up, which seeds the index; the store answers every geo query until
+//! the seed lands. The periodic rebuild reads nothing before the seed and in
+//! the first pass after it, so a seed is followed by a full read only one
+//! cadence later. No other path reads the store for an index no query asked
+//! for.
+//!
 //! A query that finds the index current reads the changes above the horizon
 //! itself, when no more than [`QUERY_CATCH_UP_BOUND`] entities changed, and
 //! takes them in before it narrows. Catch-ups are coalesced. A query waits for
@@ -56,7 +64,7 @@ use crate::{
     spatial_watermark::{
         application::{BacklogApplication, StepApplication},
         catch_up_trigger::CatchUpTrigger,
-        standing::{Standing, WatermarkState},
+        standing::{NextRefresh, Standing, WatermarkState},
     },
 };
 use andromeda_spatial_index::entity::index::SpatialEntityIndex;
@@ -85,6 +93,18 @@ pub enum CatchUpPass {
     /// The pass took in a backlog with one long read, and changes committed
     /// while it read may be waiting above the new horizon.
     MoreMayRemain,
+}
+
+/// What one periodic rebuild pass did.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum Refresh {
+    /// The index was rebuilt from the store.
+    Rebuilt(RebuildOutcome),
+    /// The index is not seeded, and the pass read nothing.
+    Unseeded,
+    /// The index was seeded since the last pass, and the pass read nothing:
+    /// the seed has just read every location.
+    JustSeeded,
 }
 
 /// Where a watermark reads the store.
@@ -179,8 +199,10 @@ impl SpatialWatermark {
     /// never waits for a rebuild or for the background catch-up, and returns
     /// `None` at once while the background catch-up takes a backlog in or while
     /// more entities changed than the bound. An index no rebuild has seeded
-    /// also returns `None`, and wakes the background catch-up to seed it, so a
-    /// tenant no geo query reaches never reads its locations.
+    /// also returns `None`, and wakes the background catch-up to seed it. The
+    /// first call through any handle is what lets the background read the
+    /// index's locations at all, so a tenant no geo query reaches never reads
+    /// them, and the store answers every geo query until the seed lands.
     ///
     /// # Errors
     ///
@@ -188,12 +210,18 @@ impl SpatialWatermark {
     /// index is then left where it was, and must not narrow the query.
     pub async fn narrow<R>(&self, read: impl FnOnce(&SpatialEntityIndex) -> R) -> Result<Option<R>, EntityError> {
         let ticket = self.arrivals.fetch_add(1, Ordering::SeqCst) + 1;
-        let state = self.state.lock_arc().await;
+        let mut state = self.state.lock_arc().await;
         if state.served_through >= ticket {
             drop(state);
             return Ok(Some(read(&self.index)));
         }
         match state.standing.clone() {
+            Standing::Unasked => {
+                state.standing = Standing::Unseeded;
+                drop(state);
+                self.trigger.wake();
+                Ok(None)
+            }
             Standing::Unseeded | Standing::Behind(_) => {
                 drop(state);
                 self.trigger.wake();
@@ -217,9 +245,10 @@ impl SpatialWatermark {
     /// A current index takes in what changed with one bounded step. An index
     /// with more waiting, or that such a step finds behind, takes the backlog
     /// in with one unbounded read, during which every geo query is answered by
-    /// the store in full. An index no rebuild has seeded is seeded by one; what
-    /// was written while it read the store, the next query or catch-up takes
-    /// in.
+    /// the store in full. An index a geo query asked for and no rebuild has
+    /// seeded is seeded by one; what was written while it read the store, the
+    /// next query or catch-up takes in. An index no geo query asked for is
+    /// left alone, and the pass reads nothing.
     ///
     /// # Errors
     ///
@@ -228,6 +257,7 @@ impl SpatialWatermark {
     pub async fn catch_up(&self) -> Result<CatchUpPass, EntityError> {
         let state = self.state.lock_arc().await;
         let horizon = match state.standing.clone() {
+            Standing::Unasked => return Ok(CatchUpPass::Settled),
             Standing::Unseeded => {
                 drop(state);
                 self.rebuild().await?;
@@ -268,13 +298,39 @@ impl SpatialWatermark {
     /// Reports [`EntityError::Persistence`] when the store cannot be read, and
     /// [`EntityError::Internal`] when the blocking worker does not complete the
     /// install.
-    pub async fn rebuild(&self) -> Result<RebuildOutcome, EntityError> {
+    pub(crate) async fn rebuild(&self) -> Result<RebuildOutcome, EntityError> {
         let round = self.arrivals.load(Ordering::SeqCst);
         let snapshot = read_location_snapshot(&self.index, self.sources.background.as_ref(), &self.placement).await?;
         let outcome = install_location_snapshot(&self.index, &self.placement, snapshot, self.executor.as_ref()).await?;
         // clone: the outcome reports the horizon the state records
         self.state.lock().await.seeded(outcome.horizon.clone(), round);
         Ok(outcome)
+    }
+
+    /// Rebuild a seeded index from the store, the periodic pass.
+    ///
+    /// An index no rebuild has seeded reads nothing: one a geo query asked for
+    /// is seeded by the background catch-up that query woke. The first pass
+    /// after that seed reads nothing either, since a second full read beside
+    /// it would only repeat it, so the first rebuild comes one pass cadence
+    /// after the seed.
+    ///
+    /// # Errors
+    ///
+    /// Reports [`EntityError::Persistence`] when the store cannot be read, and
+    /// [`EntityError::Internal`] when the blocking worker does not complete the
+    /// install.
+    pub async fn refresh(&self) -> Result<Refresh, EntityError> {
+        let mut state = self.state.lock().await;
+        match state.standing {
+            Standing::Unasked | Standing::Unseeded => return Ok(Refresh::Unseeded),
+            Standing::Current(_) | Standing::Behind(_) => match state.take_next_refresh() {
+                NextRefresh::SkipOnce => return Ok(Refresh::JustSeeded),
+                NextRefresh::Rebuild => {}
+            },
+        }
+        drop(state);
+        self.rebuild().await.map(Refresh::Rebuilt)
     }
 
     /// Read the changes above `horizon` through `source` when at most

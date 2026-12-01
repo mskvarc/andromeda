@@ -27,9 +27,10 @@ use std::sync::Arc;
 /// evaluates every geo query until the index is seeded beside the tenant's
 /// requests: under `commit-synchronous` by the rebuild task's first pass,
 /// under `watermark` by the background catch-up the first geo query wakes.
-/// Under `watermark`, a geo query's bounded step reads through `queries`, the
-/// background catch-up and every rebuild through `background`, and `catch_up`
-/// is what the watermark wakes its background catch-up through.
+/// A `watermark` index is read once a geo query has asked for it and never
+/// before. Under `watermark`, a geo query's bounded step reads through
+/// `queries`, the background catch-up and every rebuild through `background`,
+/// and `catch_up` is what the watermark wakes its background catch-up through.
 ///
 /// # Errors
 ///

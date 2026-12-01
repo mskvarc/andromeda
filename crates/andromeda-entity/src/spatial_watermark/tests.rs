@@ -7,7 +7,7 @@ use crate::{
     },
     recording_ports::{GatedBlockingExecutor, InlineBlockingExecutor, RecordingSignal},
     spatial_reconciliation::RebuildOutcome,
-    spatial_watermark::{CatchUpPass, QUERY_CATCH_UP_BOUND, SpatialWatermark, WatermarkSources},
+    spatial_watermark::{CatchUpPass, QUERY_CATCH_UP_BOUND, Refresh, SpatialWatermark, WatermarkSources},
     spatial_write_visibility::{
         geo_query::{placement, uri, vehicle_key},
         replicated_store::{Read, ReplicatedStore},
@@ -162,14 +162,107 @@ async fn a_query_on_an_unseeded_index_goes_unnarrowed_reads_nothing_and_wakes_th
 }
 
 #[tokio::test]
-async fn the_background_seeds_an_unseeded_index_and_queries_narrow_after_it() {
+async fn the_background_reads_nothing_for_an_index_no_geo_query_asked_for() {
     let harness = inline_harness();
     harness.store.write("urn:ngsi-ld:Vehicle:a", 0.0);
 
     assert_eq!(harness.watermark.catch_up().await.expect("the store is readable"), CatchUpPass::Settled);
 
+    assert_eq!(harness.store.reads(), Vec::new());
+    assert_eq!(held_near(&harness.watermark, 0.0), None);
+}
+
+#[tokio::test]
+async fn the_background_seeds_the_index_once_a_geo_query_asked() {
+    let harness = inline_harness();
+    harness.store.write("urn:ngsi-ld:Vehicle:a", 0.0);
+
+    assert_eq!(near(&harness.watermark, 0.0).await, None);
+    assert_eq!(harness.signal.wakes(), 1);
+    assert_eq!(harness.store.reads(), Vec::new());
+
+    assert_eq!(harness.watermark.catch_up().await.expect("the store is readable"), CatchUpPass::Settled);
+
     assert_eq!(harness.store.reads(), vec![(Read::Full, 1)]);
     assert_eq!(near(&harness.watermark, 0.0).await, Some(ids(&["urn:ngsi-ld:Vehicle:a"])));
+}
+
+#[tokio::test]
+async fn own_writes_wake_a_catch_up_that_reads_nothing_until_a_geo_query_asked() {
+    let harness = inline_harness();
+
+    harness.watermark.writes_committed(1_000);
+    assert_eq!(harness.signal.wakes(), 1);
+
+    assert_eq!(harness.watermark.catch_up().await.expect("the store is readable"), CatchUpPass::Settled);
+    assert_eq!(harness.store.reads(), Vec::new());
+}
+
+#[tokio::test]
+async fn a_refresh_reads_nothing_until_the_index_is_seeded() {
+    let harness = inline_harness();
+    harness.store.write("urn:ngsi-ld:Vehicle:a", 0.0);
+
+    assert_eq!(harness.watermark.refresh().await.expect("the store is readable"), Refresh::Unseeded);
+    assert_eq!(harness.store.reads(), Vec::new());
+
+    near(&harness.watermark, 0.0).await;
+    assert_eq!(harness.watermark.refresh().await.expect("the store is readable"), Refresh::Unseeded);
+    assert_eq!(harness.store.reads(), Vec::new());
+}
+
+#[tokio::test]
+async fn the_first_refresh_after_a_seed_reads_nothing_and_the_next_rebuilds() {
+    let harness = inline_harness();
+    harness.store.write("urn:ngsi-ld:Vehicle:a", 0.0);
+    near(&harness.watermark, 0.0).await;
+    harness.watermark.catch_up().await.expect("the store is readable");
+    assert_eq!(harness.store.reads(), vec![(Read::Full, 1)]);
+
+    assert_eq!(harness.watermark.refresh().await.expect("the store is readable"), Refresh::JustSeeded);
+    assert_eq!(harness.store.reads(), vec![(Read::Full, 1)], "the seed's full read is not repeated");
+
+    assert!(matches!(
+        harness.watermark.refresh().await.expect("the store is readable"),
+        Refresh::Rebuilt(RebuildOutcome { located_entities: 1, .. })
+    ));
+    assert_eq!(harness.store.reads(), vec![(Read::Full, 1), (Read::Full, 1)]);
+    assert!(matches!(harness.watermark.refresh().await.expect("the store is readable"), Refresh::Rebuilt(_)));
+}
+
+#[tokio::test]
+async fn a_second_query_before_the_seed_goes_unnarrowed_wakes_again_and_reads_nothing() {
+    let harness = inline_harness();
+    harness.store.write("urn:ngsi-ld:Vehicle:a", 0.0);
+
+    assert_eq!(near(&harness.watermark, 0.0).await, None);
+    assert_eq!(near(&harness.watermark, 0.0).await, None);
+
+    assert_eq!(harness.signal.wakes(), 2);
+    assert_eq!(harness.store.reads(), Vec::new());
+}
+
+#[tokio::test]
+async fn a_query_during_the_seed_read_goes_unnarrowed_and_a_write_during_it_is_taken_in_by_the_next_query() {
+    let harness = inline_harness();
+    harness.store.write("urn:ngsi-ld:Vehicle:a", 0.0);
+    assert_eq!(near(&harness.watermark, 0.0).await, None);
+    let release = harness.store.hold_next_full_read();
+    let watermark = Arc::clone(&harness.watermark);
+    let mut seed: BoxFuture<'static, Result<CatchUpPass, EntityError>> = Box::pin(async move { watermark.catch_up().await });
+    assert!(poll!(&mut seed).is_pending());
+    assert_eq!(harness.store.reads(), vec![(Read::Full, 1)], "the seed has read the store");
+
+    assert_eq!(near(&harness.watermark, 0.0).await, None);
+    assert_eq!(harness.store.reads().len(), 1, "a query during the seed's read reads nothing");
+    harness.store.write("urn:ngsi-ld:Vehicle:b", 0.2);
+    drop(release);
+
+    assert_eq!(seed.await.expect("the store is readable"), CatchUpPass::Settled);
+    assert_eq!(
+        near(&harness.watermark, 0.0).await,
+        Some(ids(&["urn:ngsi-ld:Vehicle:a", "urn:ngsi-ld:Vehicle:b"]))
+    );
 }
 
 #[tokio::test]
@@ -329,6 +422,7 @@ async fn a_query_arriving_while_a_rebuild_reads_the_store_still_narrows() {
 async fn a_query_arriving_while_the_first_rebuild_reads_the_store_goes_unnarrowed() {
     let harness = inline_harness();
     harness.store.write("urn:ngsi-ld:Vehicle:v", 0.0);
+    assert_eq!(near(&harness.watermark, 0.0).await, None);
     let release = harness.store.hold_next_full_read();
     let watermark = Arc::clone(&harness.watermark);
     let mut seed: BoxFuture<'static, Result<RebuildOutcome, EntityError>> = Box::pin(async move { watermark.rebuild().await });

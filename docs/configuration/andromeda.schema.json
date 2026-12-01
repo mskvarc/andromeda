@@ -447,7 +447,7 @@
               "description": "How the index is kept consistent with the database. `\"commit-synchronous\"` saves a read per geo query but is exact only when a single broker process writes the database.",
               "oneOf": [
                 {
-                  "description": "Before narrowing a geo query, take in every location the database changed since the index's last recorded position, when at most 10,000 entities changed. When more did, the database answers the query in full while a background catch-up takes them in, which this process's own writes also start. Exact in every deployment, including replicas sharing the database, at the cost of one indexed read per geo query.",
+                  "description": "Before narrowing a geo query, take in every location the database changed since the index's last recorded position, when at most 10,000 entities changed. When more did, the database answers the query in full while a background catch-up takes them in, which this process's own writes also start. Exact in every deployment, including replicas sharing the database, at the cost of one indexed read per geo query. A tenant's index is read from the database only once a geo query has asked for it.",
                   "type": "string",
                   "const": "watermark"
                 },
@@ -466,7 +466,7 @@
             },
             "rebuild_interval": {
               "title": "duration",
-              "description": "How often each tenant's index is rebuilt from the database. The first rebuild starts within seconds of the tenant being loaded and runs while the tenant serves requests. Until it completes, the database evaluates every geo query. Later rebuilds drop entities deleted since and, under `\"commit-synchronous\"`, bring in writes from other broker processes. A rebuild loads each partition beside the one in use, so geo queries and writes carry on while it runs and wait only while a partition is swapped in.",
+              "description": "How often each tenant's index is rebuilt from the database. Under `\"watermark\"`, a tenant's index is first read when its first geo query arrives, and until that read completes the database answers every geo query; later rebuilds run on this interval only while the index is seeded and the tenant is used. Under `\"commit-synchronous\"`, the first rebuild starts within seconds of the tenant being loaded and runs while the tenant serves requests, and until it completes the database evaluates every geo query. Later rebuilds drop entities deleted since and, under `\"commit-synchronous\"`, bring in writes from other broker processes. A rebuild loads each partition beside the one in use, so geo queries and writes carry on while it runs and wait only while a partition is swapped in.",
               "type": "string"
             }
           },
