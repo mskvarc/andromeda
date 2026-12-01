@@ -63,7 +63,6 @@ fn admitted(sub: &CompiledSubscription, entities: Vec<EntityState>, linked: &Lin
 mod tests {
     use crate::interval_match::{admitted, standing_at};
     use andromeda_context_commit::{store_instant::StoreInstant, subscription_key::SubscriptionKey};
-    use andromeda_context_space::{context_target::ContextTarget, snapshot_key::SnapshotKey, snapshot_target::SnapshotTarget};
     use andromeda_ngsi_ld_entity::{
         entity_state::EntityState,
         queried::linked_states::LinkedStates,
@@ -80,7 +79,8 @@ mod tests {
     use andromeda_ngsi_ld_query::filter::language_matching::LanguageMatching;
     use andromeda_subscription::{
         cache::SubscriptionCache,
-        change_filters::{ChangedStates, HopResolution, narrow_by_change_filters},
+        change_filters::{HopResolution, narrow_by_change_filters},
+        change_readings::{ChangeReadings, ChangedStates},
         compilation::compile_subscription,
         compiled::CompiledSubscription,
         notifying_since::NotifyingSince,
@@ -349,14 +349,9 @@ mod tests {
         !filtered(subscription, vec![entity], at, &LinkedStates::new()).is_empty()
     }
 
-    /// Whether the creation of the entity notifies the subscription. The
-    /// subscription is not cached, so the `geoQ` filing does not narrow it and
-    /// the `geoQ` predicate decides.
+    /// Whether the creation of the entity notifies the subscription, its
+    /// `geoQ` decided by the predicate the change filters share.
     fn change_notifies(subscription: Subscription, entity: &EntityState) -> bool {
-        let target = ContextTarget::Snapshot(SnapshotTarget::published(
-            SnapshotKey::try_from(3).expect("positive key"),
-            "urn:ngsi-ld:Snapshot:parity".parse().expect("valid snapshot uri"),
-        ));
         let creation = EntityChange::new(
             EntityLifecycle::Created,
             vec![AttributeChange {
@@ -372,16 +367,8 @@ mod tests {
             previous: None,
         };
         let cache = SubscriptionCache::new(TenantRef::UnnamedDefault, LanguageMatching::TagEquality);
-        !narrow_by_change_filters(
-            &cache,
-            &target,
-            vec![Arc::new(compiled(subscription))],
-            &creation,
-            states,
-            &[],
-            HopResolution::Deferred,
-        )
-        .is_empty()
+        let mut readings = ChangeReadings::of(&creation, states, Utc::now());
+        !narrow_by_change_filters(&cache, vec![Arc::new(compiled(subscription))], &mut readings, HopResolution::Deferred).is_empty()
     }
 
     /// Clause 5.8.6: a periodic notification and a change-driven one decide

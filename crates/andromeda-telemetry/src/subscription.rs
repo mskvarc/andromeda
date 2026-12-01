@@ -16,7 +16,10 @@ use strum::{EnumIter, IntoStaticStr};
 pub enum FunnelStage {
     /// Active subscriptions held by the cache when the event arrived.
     Active,
-    /// Subscriptions whose entity selectors could match the event.
+    /// Subscriptions whose `geoQ` box the changed Entity's place falls inside,
+    /// found through the spatial index rather than by type.
+    Placed,
+    /// Subscriptions whose entity selectors or place could match the event.
     Routed,
     /// Subscriptions whose watched attributes or trigger set admit the event.
     Watched,
@@ -31,7 +34,10 @@ pub enum FunnelStage {
 pub struct CandidateFunnel {
     /// Subscriptions active when the event arrived.
     pub active: usize,
-    /// Subscriptions surviving selector routing.
+    /// Subscriptions routed by place: the box hits of the change, each once.
+    pub placed: usize,
+    /// Subscriptions surviving selector and place routing, the placed ones
+    /// among them.
     pub routed: usize,
     /// Subscriptions surviving attribute and trigger narrowing.
     pub watched: usize,
@@ -46,6 +52,7 @@ impl CandidateFunnel {
     pub fn record(self) {
         for (stage, count) in [
             (FunnelStage::Active, self.active),
+            (FunnelStage::Placed, self.placed),
             (FunnelStage::Routed, self.routed),
             (FunnelStage::Watched, self.watched),
             (FunnelStage::Evaluated, self.evaluated),
@@ -73,6 +80,7 @@ mod tests {
         recorder.record_locally(|| {
             CandidateFunnel {
                 active: 10,
+                placed: 2,
                 routed: 4,
                 watched: 3,
                 evaluated: 3,

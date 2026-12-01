@@ -4,8 +4,11 @@
 //! The in-memory reading of clause 4.9 runs once per candidate Subscription
 //! per change, so these measure the costs a change of it moves: one filter
 //! over one Entity of twenty Attributes, one change against a thousand to a
-//! hundred thousand Subscriptions sharing ten filters, and one change against
-//! Subscriptions whose filters each need an Attribute the Entity lacks.
+//! hundred thousand Subscriptions sharing ten filters, one change against
+//! Subscriptions whose filters each need an Attribute the Entity lacks, and
+//! one change against many `geoQ` Subscriptions placed over a city.
+
+mod geo_match;
 
 use andromeda_context_commit::{
     change_event::ChangeEvent,
@@ -20,6 +23,7 @@ use andromeda_ngsi_ld_entity::{
     },
     refusal::EntityRefusal,
 };
+use andromeda_ngsi_ld_geometry::{geo_rel::GeoRelParseError, geojson::GeometryError};
 use andromeda_ngsi_ld_lexicon::{identifier::IdentifierParseError, reference::NgsiLdReferenceError};
 use andromeda_ngsi_ld_model::{
     entity_change::{EntityChange, EntityLifecycle},
@@ -47,6 +51,7 @@ use andromeda_subscription::{
     candidate_index::CandidateIndex,
     compiled::CompiledSubscription,
     geo_filter::SubscriptionGeoFilter,
+    geo_routing::Placement,
     indexed_subscription::IndexedSubscription,
     matching::{matches_entity_filters, matches_entity_filters_memoised},
     notifying_since::NotifyingSince,
@@ -67,7 +72,7 @@ const ENTITY_TYPE: Iri<&'static str> = iri!("https://example.com/Vehicle");
 
 /// A Vehicle of twenty Attributes, numbers, strings and Booleans, `a9`
 /// holding a sub-property, as expanded JSON-LD.
-const VEHICLE: &[u8] = include_bytes!("vehicle.jsonld");
+const VEHICLE: &[u8] = include_bytes!("../vehicle.jsonld");
 
 /// Ten filters spanning the operators and the attribute families, each over
 /// an Attribute the benchmark Entity holds.
@@ -108,6 +113,15 @@ enum SetupError {
     /// A Subscription key is out of range.
     #[error("a subscription key is out of range")]
     Key(#[from] SubscriptionKeyOutOfRange),
+    /// A `georel` is not a relation.
+    #[error("a georel does not parse")]
+    GeoRel(#[from] GeoRelParseError),
+    /// A reference geometry is not a geometry.
+    #[error("a geometry does not parse")]
+    Geometry(#[from] GeometryError),
+    /// A change notified another number of Subscriptions than its fixture places.
+    #[error("the change notified {0} Subscriptions")]
+    Notified(usize),
     /// The endpoint is not a URL.
     #[error("the endpoint is not a URL")]
     Endpoint(#[from] url::ParseError),
@@ -165,8 +179,8 @@ fn creation() -> Result<ChangeEvent, SetupError> {
         .build())
 }
 
-/// A Subscription to every Vehicle, keyed `key`, filtering on `q`.
-fn subscription(key: i64, q: Filter<Expanded>, terms: &TermInterner) -> Result<Arc<CompiledSubscription>, SetupError> {
+/// A Subscription to every Vehicle, keyed `key`, filtering on `q` and `geo_q`.
+fn subscription(key: i64, q: Option<Filter<Expanded>>, geo_q: SubscriptionGeoFilter, terms: &TermInterner) -> Result<CompiledSubscription, SetupError> {
     let mut subscription = CompiledSubscription {
         id: format!("urn:ngsi-ld:Subscription:{key}").parse()?,
         key: SubscriptionKey::try_from(key)?,
@@ -201,8 +215,8 @@ fn subscription(key: i64, q: Filter<Expanded>, terms: &TermInterner) -> Result<A
             active: StoreInstant::new(DateTime::<Utc>::MIN_UTC),
             selected: StoreInstant::new(DateTime::<Utc>::MIN_UTC),
         },
-        compiled_q: Some(SubscriptionQuery::new(CompiledFilter::new(q, LanguageMatching::TagEquality))),
-        compiled_geo_q: SubscriptionGeoFilter::Unrestricted,
+        compiled_q: q.map(|q| SubscriptionQuery::new(CompiledFilter::new(q, LanguageMatching::TagEquality))),
+        compiled_geo_q: geo_q,
         compiled_scope_q: None,
         dataset_id: None,
         notification_join: None,
@@ -213,14 +227,15 @@ fn subscription(key: i64, q: Filter<Expanded>, terms: &TermInterner) -> Result<A
         notification_projection: ExpandedProjection::default(),
     };
     subscription.number_terms(terms);
-    Ok(Arc::new(subscription))
+    Ok(subscription)
 }
 
 /// An index of `count` Subscriptions whose filters cycle through `filters`.
 fn index_of(count: i64, filters: &[Filter<Expanded>], terms: &TermInterner) -> Result<CandidateIndex, SetupError> {
     let mut index = CandidateIndex::new(TenantRef::UnnamedDefault);
     for (key, filter) in (1..=count).zip(filters.iter().cycle()) {
-        index.insert(IndexedSubscription::new(subscription(key, filter.clone(), terms)?));
+        let compiled = subscription(key, Some(filter.clone()), SubscriptionGeoFilter::Unrestricted, terms)?;
+        index.insert(IndexedSubscription::new(Arc::new(compiled)));
     }
     Ok(index)
 }
@@ -256,7 +271,7 @@ impl Fixture {
     /// The Subscriptions `index` holds that a change of the Vehicle notifies.
     fn notified(&self, index: &CandidateIndex) -> usize {
         index
-            .find_matching(&self.change)
+            .find_matching(&self.change, Placement::Unprobed)
             .matched
             .iter()
             .filter(|subscription| matches_entity_filters(subscription, &self.entity, NoLinkedEntities))
@@ -268,10 +283,10 @@ impl Fixture {
     fn notified_memoised(&self, index: &CandidateIndex, memo: &mut TermMemo) -> usize {
         memo.begin_pass();
         index
-            .find_matching(&self.change)
+            .find_matching(&self.change, Placement::Unprobed)
             .matched
             .iter()
-            .filter(|subscription| matches_entity_filters_memoised(subscription, &self.entity, NoLinkedEntities, memo))
+            .filter(|subscription| matches_entity_filters_memoised(subscription, &self.entity, NoLinkedEntities, memo, None))
             .count()
     }
 }
@@ -337,6 +352,7 @@ fn main() -> Result<(), SetupError> {
     one_filter_over_one_entity(&mut criterion, &fixture);
     one_change_against_many_subscriptions(&mut criterion, &fixture)?;
     one_change_against_subscriptions_needing_an_absent_attribute(&mut criterion, &fixture)?;
+    geo_match::one_change_against_many_placed_subscriptions(&mut criterion, &fixture.terms)?;
     criterion.final_summary();
     Ok(())
 }

@@ -16,6 +16,8 @@ mod candidate_index_property;
 /// Subscription lifecycle change values.
 pub mod change;
 pub mod change_filters;
+/// The states one entity change is filtered against, and their projections.
+pub mod change_readings;
 /// Subscription compilation policy.
 pub mod compilation;
 /// Compiled subscription state used by matching paths.
@@ -52,11 +54,16 @@ pub mod filter_admission;
 mod filter_opt_ins;
 /// The distributed side of the subscription lifecycle, as a port.
 pub mod forwarding_hook;
-/// The `geoQ` of each subscription in force on one branch, filed by place.
-mod geo_filing;
 /// A subscription's `geoQ`, read once for admission and matching.
 pub mod geo_filter;
-/// A compiled subscription with its `geoQ` placement built.
+/// Subscriptions, Entities and changes placed around Berlin, for tests.
+#[cfg(test)]
+mod geo_fixture;
+/// The routing of subscriptions by the place their `geoQ` names.
+pub mod geo_routing;
+#[cfg(test)]
+mod geo_routing_property;
+/// A compiled subscription with its `geoQ` placed.
 pub mod indexed_subscription;
 
 /// The grid a periodic (`timeInterval`) subscription notifies on.
@@ -92,8 +99,6 @@ mod request_validation;
 mod response_compaction;
 /// How selectors are placed into the candidate index.
 pub mod selector_routing;
-/// Spatial-index narrowing of matched subscriptions.
-pub mod spatial_narrowing;
 /// Subscription lifecycle status transitions.
 pub mod status;
 /// Subscription persistence ports and write values.

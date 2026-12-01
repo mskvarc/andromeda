@@ -11,36 +11,40 @@
 //! version in force at a change's commit or the one that superseded it, never
 //! both and never neither.
 //!
-//! The index also files the `geoQ` of each subscription in force by place, and
-//! replaces it in the same mutation that changes the version in force. A probe
-//! of that filing under the cache's shared guard therefore reads the geometry
-//! of the version that guard holds in force: before an update the old version
-//! with its own geometry, after it the new one with its own. A change committed
-//! under a version is then never narrowed away by a geometry it did not have
-//! (clause 5.8.6).
+//! A subscription whose `geoQ` has a box is routed by its place rather than its
+//! type ([`GeoRouting`]), and its place moves in the same mutation that
+//! changes the version in force. One matching pass reads the routing by type
+//! and by place under the one shared guard, so a change sees one generation of
+//! both: an update moving a subscription between them can never leave it in
+//! neither, and a change committed under a version is never routed away by a
+//! geometry it did not have (clause 5.8.6).
+//!
+//! A periodic subscription is routed by nothing: Table 5.2.12-1 gives it its
+//! own grid, and the matcher refuses it every change.
 
 use crate::{
     candidate_funnel::MatchOutcome,
     compiled::CompiledSubscription,
-    geo_filing::GeoFiling,
+    geo_routing::{GeoRouting, Placed, PlacedGeoQ, Placement},
     indexed_subscription::IndexedSubscription,
     matching::{matches_subscription, selects_change},
     membership::Membership,
+    notification_slot::NotificationCadence,
     selector_routing::{SelectorRef, SelectorRouting, SelectorShape},
     superseded_selection::SupersededSelections,
 };
 use andromeda_context_commit::{change_event::ChangeEvent, store_instant::StoreInstant, subscription_key::SubscriptionKey};
-use andromeda_ngsi_ld_lexicon::{attribute_iri::AttributeIri, entity_type_iri::EntityTypeIri, identifier::Identifier};
+use andromeda_ngsi_ld_lexicon::{attribute_iri::AttributeIri, entity_type_iri::EntityTypeIri, entity_type_name::EntityTypeName, identifier::Identifier};
 use andromeda_ngsi_ld_model::notification::NotificationTrigger;
 use andromeda_telemetry::subscription::CandidateFunnel;
 use andromeda_tenancy::tenant_ref::TenantRef;
 use chrono::Utc;
 use rustc_hash::{FxHashMap, FxHashSet};
-use std::{collections::HashMap, hash::Hash, ptr, sync::Arc};
+use std::{collections::HashMap, hash::Hash, mem, ptr, sync::Arc};
 use strum::EnumCount;
 
-/// The routing buckets and the geo filing over the active subscriptions of
-/// one tenant on one branch.
+/// The routing buckets, by type, id, trigger, watched attribute and place,
+/// over the active subscriptions of one tenant on one branch.
 ///
 /// Held behind one lock by the cache: a matching pass reads several buckets
 /// and must see them from the same generation, and a mutation touches several
@@ -70,8 +74,8 @@ pub struct CandidateIndex {
     /// The selections updates replaced while a change committed under one may
     /// still be evaluated.
     superseded: SupersededSelections,
-    /// The `geoQ` of each subscription in force, filed by place.
-    geo: GeoFiling,
+    /// The subscriptions in force routed by the place their `geoQ` names.
+    geo: GeoRouting,
 }
 
 /// The slot of a trigger in the per-trigger bucket array.
@@ -87,7 +91,7 @@ const fn trigger_slot(trigger: NotificationTrigger) -> usize {
 }
 
 impl CandidateIndex {
-    /// An empty index whose geo filing partitions its keys by `tenant`.
+    /// An empty index whose place routing partitions its keys by `tenant`.
     #[must_use]
     pub fn new(tenant: TenantRef) -> CandidateIndex {
         CandidateIndex {
@@ -101,7 +105,7 @@ impl CandidateIndex {
             watch_all: FxHashSet::default(),
             membership: FxHashMap::default(),
             superseded: SupersededSelections::default(),
-            geo: GeoFiling::new(tenant),
+            geo: GeoRouting::new(tenant),
         }
     }
 
@@ -123,29 +127,37 @@ impl CandidateIndex {
         self.keys_by_id.get(id).and_then(|key| self.entries.get(key))
     }
 
-    /// Drop every subscription, its geo filing included.
+    /// Drop every subscription, its place routing included.
     pub fn clear(&mut self) {
         *self = CandidateIndex::new(self.geo.tenant().clone());
     }
 
-    /// The `geoQ` of each subscription in force, filed by place.
-    pub(crate) const fn geo(&self) -> &GeoFiling {
-        &self.geo
-    }
-
     /// Index a compiled subscription, replacing any earlier entry with the same
-    /// identifier and its `geoQ` filing; an entry whose selection it changes is
-    /// kept as superseded.
+    /// identifier and its routing; an entry whose selection it changes is kept
+    /// as superseded.
     pub fn insert(&mut self, subscription: IndexedSubscription) {
-        let (compiled, placement) = subscription.into_parts();
+        let (compiled, geo_q) = subscription.into_parts();
         if let Some(previous) = self.unindex(&compiled.id) {
             self.superseded.supersede(previous, &compiled);
         }
-        if let Some(placement) = placement {
-            self.geo.file(placement);
-        }
         let key = compiled.key;
-        let selectors = SelectorRouting::of(&compiled);
+        match compiled.cadence() {
+            NotificationCadence::OnChange { .. } => {
+                let membership = self.route(&compiled, geo_q);
+                self.membership.insert(key, membership);
+            }
+            NotificationCadence::Periodic => {}
+        }
+        self.keys_by_id.insert(compiled.id.clone(), key); // clone: the map owns its key, since the compiled subscription is moved into the entries next
+        self.entries.insert(key, compiled);
+    }
+
+    /// File `compiled` in every bucket its selectors, triggers, watched
+    /// attributes and placed `geoQ` name, and record them.
+    fn route(&mut self, compiled: &CompiledSubscription, geo_q: Option<PlacedGeoQ>) -> Membership {
+        let key = compiled.key;
+        let mut selectors = SelectorRouting::of(compiled, if geo_q.is_some() { Placed::ByPlace } else { Placed::ByType });
+        let places = geo_q.map(|geo_q| self.geo.place(key, geo_q, mem::take(&mut selectors.by_place)));
         if selectors.wildcard {
             self.wildcard.insert(key);
         }
@@ -167,17 +179,13 @@ impl CandidateIndex {
             self.watch_all.insert(key);
             Vec::new()
         };
-        self.membership.insert(
-            key,
-            Membership {
-                triggers: compiled.triggers.clone(), // clone: the reverse map owns the trigger list it will unindex
-                watch_all: compiled.watched_attrs.is_none(),
-                watched_attributes,
-                selectors,
-            },
-        );
-        self.keys_by_id.insert(compiled.id.clone(), key); // clone: the map owns its key, since the compiled subscription is moved into the entries next
-        self.entries.insert(key, compiled);
+        Membership {
+            selectors,
+            triggers: compiled.triggers.clone(), // clone: the reverse map owns the trigger list it will unindex
+            watched_attributes,
+            watch_all: compiled.watched_attrs.is_none(),
+            places,
+        }
     }
 
     /// Unindex the subscription with this identifier and drop the selections
@@ -188,12 +196,14 @@ impl CandidateIndex {
     }
 
     /// Unindex the subscription in force with this identifier, walking only
-    /// the buckets its membership record names, and unfile its `geoQ`.
+    /// the buckets and place partitions its membership record names.
     fn unindex(&mut self, id: &Identifier) -> Option<Arc<CompiledSubscription>> {
         let key = self.keys_by_id.remove(id)?;
-        self.geo.unfile(id);
         let compiled = self.entries.remove(&key);
         if let Some(membership) = self.membership.remove(&key) {
+            if let Some(places) = &membership.places {
+                self.geo.unplace(id, key, places);
+            }
             self.wildcard.remove(&key);
             for type_name in membership.type_buckets() {
                 Self::drop_selectors(&mut self.by_type, type_name, key);
@@ -233,14 +243,19 @@ impl CandidateIndex {
         }
     }
 
-    /// Route one event through the funnel and evaluate the survivors with the
-    /// authoritative matcher.
+    /// Route one event through the funnel, by its selectors and by the place
+    /// `placement` reaches, and evaluate the survivors with the authoritative
+    /// matcher.
     ///
     /// The trigger stage keeps a subscription listening to any trigger the
     /// change raises; the matcher then decides whether one of them was raised
-    /// on a watched attribute.
-    pub fn find_matching(&self, event: &ChangeEvent) -> MatchOutcome {
-        let routed = self.route_selectors(event);
+    /// on a watched attribute. A subscription routed by place is a box hit,
+    /// whose `geoQ` the caller judges with its other entity filters.
+    pub fn find_matching(&self, event: &ChangeEvent, placement: Placement<'_, '_>) -> MatchOutcome {
+        let mut routed = self.route_selectors(event);
+        let placed = self.geo.route(&event.entity_types, placement, &self.keys_by_id);
+        let placed_count = placed.len();
+        routed.extend(placed);
         let routed_count = routed.len();
         let listening: Vec<&FxHashSet<SubscriptionKey>> = event
             .change
@@ -264,6 +279,7 @@ impl CandidateIndex {
         MatchOutcome {
             funnel: CandidateFunnel {
                 active: self.entries.len(),
+                placed: placed_count,
                 routed: routed_count,
                 watched: watched.len(),
                 evaluated,
@@ -294,6 +310,13 @@ impl CandidateIndex {
     #[must_use]
     pub fn is_in_force(&self, subscription: &CompiledSubscription) -> bool {
         self.get(&subscription.id).is_some_and(|current| ptr::eq(current.as_ref(), subscription))
+    }
+
+    /// Whether a subscription in force is routed by place for an Entity typed
+    /// `types`: only then can a change of it reach one through its instances.
+    #[must_use]
+    pub fn places_by_geo(&self, types: &[EntityTypeName]) -> bool {
+        self.geo.places(types)
     }
 
     /// Whether a superseded selection is no longer awaited by any change

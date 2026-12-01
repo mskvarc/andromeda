@@ -2,10 +2,10 @@
 //!
 //! One instance per tenant, used by both the notification worker (event
 //! matching) and the entity service (notification-event generation). The
-//! compiled subscriptions, every routing bucket and the `geoQ` filing the
-//! spatial narrowing probes live in one [`CandidateIndex`] per branch, behind
-//! a single read-write lock, so nothing reaches the filing without the guard
-//! that decides which version of a subscription is in force.
+//! compiled subscriptions and every routing bucket, the place routing of their
+//! `geoQ` among them, live in one [`CandidateIndex`] per branch, behind a
+//! single read-write lock, so nothing reaches a routing without the guard that
+//! decides which version of a subscription is in force.
 
 use crate::{
     candidate_funnel::MatchOutcome,
@@ -14,27 +14,21 @@ use crate::{
     compilation::compile_subscription,
     compiled::CompiledSubscription,
     error::SubscriptionError,
+    geo_routing::Placement,
     indexed_subscription::IndexedSubscription,
     refresh_order::RefreshOrder,
     store::SubscriptionStore,
 };
 use andromeda_context_commit::{change_event::ChangeEvent, store_instant::StoreInstant};
 use andromeda_context_space::context_target::ContextTarget;
-use andromeda_ngsi_ld_geometry::planar::PlanarGeometry;
-use andromeda_ngsi_ld_lexicon::{attribute_iri::AttributeIri, entity_type_name::EntityTypeName, identifier::Identifier};
+use andromeda_ngsi_ld_lexicon::{entity_type_name::EntityTypeName, identifier::Identifier};
 use andromeda_ngsi_ld_query::filter::language_matching::LanguageMatching;
 use andromeda_ngsi_ld_query_evaluation::q::term_memo::{TermInterner, TermMemo};
 use andromeda_retry::{growth::Growth, retry_delay::RetryDelay, retry_policy::RetryPolicy, schedule::BackoffSchedule};
 use andromeda_tenancy::tenant_ref::TenantRef;
 use chrono::Utc;
 use parking_lot::{Mutex, RwLock};
-use std::{
-    collections::{HashMap, HashSet},
-    num::NonZeroU32,
-    ops::ControlFlow,
-    sync::Arc,
-    time::Duration,
-};
+use std::{collections::HashMap, num::NonZeroU32, ops::ControlFlow, sync::Arc, time::Duration};
 use tracing::{error, warn};
 
 /// How often, and how far apart, one reconcile pass reads a subscription whose
@@ -54,7 +48,7 @@ const REFRESH_RETRY: RetryPolicy = RetryPolicy {
 pub struct SubscriptionCache {
     /// One candidate index per branch the tenant's subscriptions live on.
     indices: RwLock<HashMap<ContextTarget, CandidateIndex>>,
-    /// The tenant each branch's `geoQ` filing partitions its keys by.
+    /// The tenant each branch's place routing partitions its keys by.
     tenant: TenantRef,
     /// The broker's mode every cached subscription's target languages select
     /// keys by.
@@ -221,9 +215,9 @@ impl SubscriptionCache {
     }
 
     /// Index one compiled subscription, replacing any earlier entry with the
-    /// same identifier: its `geoQ` filing and the version in force change
-    /// under one exclusive guard. The filing is prepared before the guard is
-    /// taken, so a large reference geometry does not hold up the matchers.
+    /// same identifier: its routing and the version in force change under one
+    /// exclusive guard. Its place is prepared before the guard is taken, so a
+    /// large reference geometry does not hold up the matchers.
     pub fn insert(&self, target: &ContextTarget, compiled: CompiledSubscription) {
         let indexed = IndexedSubscription::new(Arc::new(self.numbered(compiled)));
         let mut indices = self.indices.write();
@@ -242,8 +236,8 @@ impl SubscriptionCache {
         compiled
     }
 
-    /// Drop the subscription with this identifier and its `geoQ` filing, under
-    /// one exclusive guard.
+    /// Drop the subscription with this identifier and its routing, under one
+    /// exclusive guard.
     pub fn remove(&self, target: &ContextTarget, id: &Identifier) {
         if let Some(index) = self.indices.write().get_mut(target) {
             index.remove(id);
@@ -252,15 +246,15 @@ impl SubscriptionCache {
 
     /// Find all compiled subscriptions that match the given change event.
     ///
-    /// Routes the event through the candidate funnel (selectors, trigger,
-    /// watched attributes) and evaluates the authoritative matcher only on
-    /// the survivors. The outcome carries the funnel counts for the caller to
-    /// log and record.
-    pub fn find_matching(&self, target: &ContextTarget, event: &ChangeEvent) -> MatchOutcome {
+    /// Routes the event through the candidate funnel (selectors and the place
+    /// `placement` reaches, trigger, watched attributes) and evaluates the
+    /// authoritative matcher only on the survivors. The outcome carries the
+    /// funnel counts for the caller to log and record.
+    pub fn find_matching(&self, target: &ContextTarget, event: &ChangeEvent, placement: Placement<'_, '_>) -> MatchOutcome {
         self.indices
             .read()
             .get(target)
-            .map_or_else(MatchOutcome::default, |index| index.find_matching(event))
+            .map_or_else(MatchOutcome::default, |index| index.find_matching(event, placement))
     }
 
     /// Find every compiled subscription a live change committed at
@@ -271,35 +265,26 @@ impl SubscriptionCache {
     ///
     /// Both are read under one lock, so an update applied meanwhile neither
     /// hides the version that stood at the commit nor offers it twice.
-    pub fn find_matching_committed_at(&self, target: &ContextTarget, event: &ChangeEvent, committed_at: StoreInstant) -> MatchOutcome {
+    pub fn find_matching_committed_at(
+        &self,
+        target: &ContextTarget,
+        event: &ChangeEvent,
+        committed_at: StoreInstant,
+        placement: Placement<'_, '_>,
+    ) -> MatchOutcome {
         self.indices.read().get(target).map_or_else(MatchOutcome::default, |index| {
-            let mut outcome = index.find_matching(event);
+            let mut outcome = index.find_matching(event, placement);
             outcome.matched.retain(|in_force| in_force.notifying_since.selected <= committed_at);
             outcome.matched.extend(index.find_superseded_matching(event, committed_at));
             outcome
         })
     }
 
-    /// The subscriptions in force in `target` whose `geoQ` on `geoproperty`
-    /// one of `geometries`, the instances of an Entity typed `entity_types`,
-    /// satisfies.
-    ///
-    /// Read under the guard that decides the version in force, so the filing
-    /// probed and that version are one generation. The guard is released on
-    /// return: a caller asking [`SubscriptionCache::is_in_force`] next takes
-    /// its own, since a second shared guard taken behind a waiting writer
-    /// would deadlock.
-    pub fn geo_candidates(
-        &self,
-        target: &ContextTarget,
-        entity_types: &[EntityTypeName],
-        geoproperty: &AttributeIri,
-        geometries: &[PlanarGeometry],
-    ) -> HashSet<Identifier> {
-        self.indices
-            .read()
-            .get(target)
-            .map_or_else(HashSet::new, |index| index.geo().reached(entity_types, geoproperty, geometries))
+    /// Whether a subscription in force in `target` is routed by place for an
+    /// Entity typed `types`, so a change of it has to be matched with its
+    /// state at hand.
+    pub fn places_by_geo(&self, target: &ContextTarget, types: &[EntityTypeName]) -> bool {
+        self.indices.read().get(target).is_some_and(|index| index.places_by_geo(types))
     }
 
     /// Whether `subscription` is the version in force in `target` rather than
@@ -351,12 +336,14 @@ mod tests {
         cache::{REFRESH_RETRY, SubscriptionCache},
         candidate_index::CandidateIndex,
         change::SubscriptionChange,
+        change_filters::{HopResolution, narrow_by_change_filters},
+        change_readings::{ChangeReadings, ChangedStates},
         compiled::CompiledSubscription,
         error::SubscriptionError,
         geo_filter::SubscriptionGeoFilter,
+        geo_routing::Placement,
         indexed_subscription::IndexedSubscription,
         notifying_since::NotifyingSince,
-        spatial_narrowing::SpatialReach,
     };
     use andromeda_context_commit::{change_event::ChangeEvent, store_instant::StoreInstant, subscription_key::SubscriptionKey};
     use andromeda_context_space::{context_target::ContextTarget, snapshot_key::SnapshotKey, snapshot_target::SnapshotTarget};
@@ -367,8 +354,8 @@ mod tests {
             attribute_instance_key::AttributeInstanceKey,
         },
     };
-    use andromeda_ngsi_ld_geometry::{geo_rel::GeoRel, geometry::Geometry, planar::PlanarGeometry};
-    use andromeda_ngsi_ld_lexicon::{attribute_iri::AttributeIri, entity_type_name::EntityTypeName, identifier::Identifier};
+    use andromeda_ngsi_ld_geometry::{geo_rel::GeoRel, geometry::Geometry};
+    use andromeda_ngsi_ld_lexicon::identifier::Identifier;
     use andromeda_ngsi_ld_model::{
         entity_change::{EntityChange, EntityLifecycle},
         entity_selector::EntitySelector,
@@ -475,8 +462,11 @@ mod tests {
         assert_eq!(cache.get(&target, &id).map(|compiled| compiled.key), SubscriptionKey::try_from(7).ok());
     }
 
+    /// The place routing keeps a box, not the reference: the compiled `geoQ`
+    /// holds the one projection, under however many covering types the
+    /// subscription is placed.
     #[test]
-    fn a_geo_subscription_indexed_under_several_covering_types_holds_one_reference_projection() {
+    fn a_placed_subscription_holds_its_reference_projection_only_in_its_compiled_geo_q() {
         let cache = SubscriptionCache::new(TenantRef::UnnamedDefault, LanguageMatching::TagEquality);
         let target = live_target();
         let mut subscription = make_compiled_sub("geo", 13, "Vehicle", vec!["entityCreated"]);
@@ -496,11 +486,7 @@ mod tests {
 
         let cached = cache.get(&target, &id).expect("the subscription is cached");
         let reference = cached.compiled_geo_q.restriction().expect("the subscription restricts by a geoQ").reference();
-        assert_eq!(
-            Arc::strong_count(reference),
-            3,
-            "the compiled geoQ, the Vehicle partition's entry and the Building partition's entry hold the one projection"
-        );
+        assert_eq!(Arc::strong_count(reference), 1);
     }
 
     fn upserted(target: &ContextTarget, id: &Identifier) -> SubscriptionChange {
@@ -746,7 +732,7 @@ mod tests {
     /// `committed_at` was matched by.
     fn matched_watching(cache: &SubscriptionCache, attribute: &str, committed_at: i64) -> Vec<Vec<String>> {
         cache
-            .find_matching_committed_at(&live_target(), &update_of(attribute), at(committed_at))
+            .find_matching_committed_at(&live_target(), &update_of(attribute), at(committed_at), Placement::Unprobed)
             .matched
             .iter()
             .map(|version| version.watched_attrs.iter().flatten().map(ToString::to_string).collect())
@@ -792,7 +778,9 @@ mod tests {
         requalified.throttling_secs = Some(5.0);
         cache.insert(&live_target(), requalified);
         for committed_at in [1_500, 2_500] {
-            let matched = cache.find_matching_committed_at(&live_target(), &update_of("seq"), at(committed_at)).matched;
+            let matched = cache
+                .find_matching_committed_at(&live_target(), &update_of("seq"), at(committed_at), Placement::Unprobed)
+                .matched;
             assert_eq!(matched.len(), 1, "committed at {committed_at}");
             let in_force = cache.is_in_force(&live_target(), &matched[0]);
             assert_eq!(in_force, committed_at >= 2_000, "committed at {committed_at}");
@@ -879,7 +867,9 @@ mod tests {
     /// 200 m every fence allows (clause 4.10 `near;maxDistance`).
     const HERE: [f64; 2] = [13.4, 52.52];
     const AWAY: [f64; 2] = [13.41, 52.52];
+    const FAR: [f64; 2] = [13.5, 52.52];
     const LOCATION: &str = "https://uri.etsi.org/ngsi-ld/location";
+    const BUILDING: &str = "https://example.com/Building";
 
     /// The `geoQ` `near;maxDistance==200` around `reference` on `location`.
     fn near(reference: [f64; 2]) -> GeoConstraint<Expanded> {
@@ -908,39 +898,72 @@ mod tests {
         "urn:ngsi-ld:Subscription:fence".parse().expect("a valid identifier")
     }
 
-    fn building_types() -> Vec<EntityTypeName> {
-        vec!["https://example.com/Building".parse().expect("a type name")]
+    /// The creation of a Building of type `type_iri`, its `location` created.
+    fn created(type_iri: &str) -> ChangeEvent {
+        ChangeEvent::builder()
+            .entity_id("urn:ngsi-ld:Building:1".parse().expect("a valid identifier"))
+            .entity_types(vec![type_iri.parse().expect("a valid type name")])
+            .change(EntityChange::new(
+                EntityLifecycle::Created,
+                vec![AttributeChange {
+                    key: AttributeInstanceKey {
+                        attr: LOCATION.parse().expect("a valid attribute name"),
+                        dataset_id: None,
+                    },
+                    kind: AttributeChangeKind::Created,
+                }],
+            ))
+            .occurred_at(Utc::now())
+            .origin(ChangeOrigin::Local)
+            .build()
     }
 
-    fn location() -> AttributeIri {
-        LOCATION.parse().expect("an attribute IRI")
+    /// The subscriptions `matched` that the creation `event` of `entity`
+    /// satisfies the entity filters of, as the durable path narrows them.
+    fn narrowed(
+        cache: &SubscriptionCache,
+        event: &ChangeEvent,
+        entity: &EntityState,
+        matched: impl FnOnce(Placement<'_, '_>) -> Vec<Arc<CompiledSubscription>>,
+    ) -> HashSet<Identifier> {
+        let states = ChangedStates {
+            current: Some(entity),
+            previous: None,
+        };
+        let mut readings = ChangeReadings::of(&event.change, states, Utc::now());
+        readings.project_carried();
+        let candidates = matched(Placement::Probed(&readings));
+        narrow_by_change_filters(cache, candidates, &mut readings, HopResolution::Deferred)
+            .iter()
+            .map(|subscription| subscription.id.clone())
+            .collect()
     }
 
-    fn point(position: [f64; 2]) -> PlanarGeometry {
-        Geometry::from_geojson_text(&format!(r#"{{"type": "Point", "coordinates": [{}, {}]}}"#, position[0], position[1]))
-            .expect("a valid point")
-            .planar()
+    /// The subscriptions of `target` a Building of type `type_iri` created at
+    /// `position` notifies.
+    fn notified_at(cache: &SubscriptionCache, target: &ContextTarget, type_iri: &str, position: [f64; 2]) -> HashSet<Identifier> {
+        let event = created(type_iri);
+        narrowed(cache, &event, &building_at(type_iri, position), |placement| {
+            cache.find_matching(target, &event, placement).matched
+        })
     }
 
-    /// The subscriptions the `geoQ` filing of `target` reaches for a Building
-    /// located at `position`.
-    fn reached(cache: &SubscriptionCache, target: &ContextTarget, position: [f64; 2]) -> HashSet<Identifier> {
-        cache.geo_candidates(target, &building_types(), &location(), &[point(position)])
+    /// The subscriptions in force a probe holding `indices` matches for the
+    /// creation of a Building at `position` on the live branch.
+    fn held_reach(cache: &SubscriptionCache, indices: &RwLockReadGuard<'_, HashMap<ContextTarget, CandidateIndex>>, position: [f64; 2]) -> HashSet<Identifier> {
+        let event = created(BUILDING);
+        narrowed(cache, &event, &building_at(BUILDING, position), |placement| {
+            indices
+                .get(&live_target())
+                .map_or_else(Vec::new, |index| index.find_matching(&event, placement).matched)
+        })
     }
 
-    /// What a probe holding `indices` reaches for a Building at `position` on
-    /// the live branch.
-    fn held_reach(indices: &RwLockReadGuard<'_, HashMap<ContextTarget, CandidateIndex>>, position: [f64; 2]) -> HashSet<Identifier> {
-        indices
-            .get(&live_target())
-            .map_or_else(HashSet::new, |index| index.geo().reached(&building_types(), &location(), &[point(position)]))
-    }
-
-    /// A Building whose `location` is at `position`.
-    fn building_at(position: [f64; 2]) -> EntityState {
+    /// An Entity of type `type_iri` whose `location` is at `position`.
+    fn building_at(type_iri: &str, position: [f64; 2]) -> EntityState {
         let document = json!([{
             "@id": "urn:ngsi-ld:Building:1",
-            "@type": ["https://example.com/Building"],
+            "@type": [type_iri],
             "https://uri.etsi.org/ngsi-ld/location": [{
                 "@type": ["https://uri.etsi.org/ngsi-ld/GeoProperty"],
                 "https://uri.etsi.org/ngsi-ld/hasValue": [{
@@ -953,49 +976,29 @@ mod tests {
     }
 
     /// Clause 5.8.6: a change committed while the version at `HERE` stood is
-    /// owed to it, so once the version at `AWAY` is in force the superseded
-    /// one is admitted for the exact predicate, and the one in force is
-    /// narrowed by its own geometry.
+    /// owed to it. Once the version at `AWAY` is in force, a change at `HERE`
+    /// committed before the update is matched by the superseded version, which
+    /// is matched unrouted, and the version in force is routed by its own place.
     #[test]
-    fn an_update_moving_a_geo_q_switches_the_filing_and_the_version_in_force_together() {
+    fn an_update_moving_a_geo_q_leaves_the_version_that_stood_at_the_commit_matched() {
         let cache = SubscriptionCache::new(TenantRef::UnnamedDefault, LanguageMatching::TagEquality);
         cache.insert(&live_target(), fence(HERE, 1_000));
         let original = cache.get(&live_target(), &fence_id()).expect("the fence is cached");
-        assert_eq!(reached(&cache, &live_target(), HERE), HashSet::from([fence_id()]));
-        assert!(cache.is_in_force(&live_target(), &original));
-
         cache.insert(&live_target(), fence(AWAY, 2_000));
-
-        let moved = cache.get(&live_target(), &fence_id()).expect("the fence is cached");
-        assert_eq!(reached(&cache, &live_target(), HERE), HashSet::new());
-        assert_eq!(reached(&cache, &live_target(), AWAY), HashSet::from([fence_id()]));
-        assert!(!cache.is_in_force(&live_target(), &original));
-        let entity = building_at(HERE);
-        let types = building_types();
-        let live = live_target();
-        let mut reach = SpatialReach::new(&cache, &live, &entity, &types);
-        assert!(reach.admits(&original));
-        assert!(!reach.admits(&moved));
-    }
-
-    /// Clause 5.8.6: the probe a `SpatialReach` caches is of the generation it
-    /// was taken in. An update landing after it leaves the version it narrowed
-    /// no longer in force, so the cached miss does not drop that version: it is
-    /// admitted for the exact predicate.
-    #[test]
-    fn a_cached_probe_does_not_narrow_a_version_an_update_has_since_superseded() {
-        let cache = SubscriptionCache::new(TenantRef::UnnamedDefault, LanguageMatching::TagEquality);
-        cache.insert(&live_target(), fence(HERE, 1_000));
-        let original = cache.get(&live_target(), &fence_id()).expect("the fence is cached");
-        let entity = building_at(AWAY);
-        let types = building_types();
-        let live = live_target();
-        let mut reach = SpatialReach::new(&cache, &live, &entity, &types);
-        assert!(!reach.admits(&original));
-
-        cache.insert(&live_target(), fence(AWAY, 2_000));
-
-        assert!(reach.admits(&original));
+        let committed_at = |position, at_seconds| {
+            let event = created(BUILDING);
+            let mut versions = Vec::new();
+            let ids = narrowed(&cache, &event, &building_at(BUILDING, position), |placement| {
+                let matched = cache.find_matching_committed_at(&live_target(), &event, at(at_seconds), placement).matched;
+                versions.extend(matched.iter().map(|version| Arc::ptr_eq(version, &original)));
+                matched
+            });
+            (ids, versions)
+        };
+        assert_eq!(committed_at(HERE, 1_500), (HashSet::from([fence_id()]), vec![true]));
+        assert_eq!(committed_at(AWAY, 1_500), (HashSet::new(), vec![true]));
+        assert_eq!(committed_at(AWAY, 2_500), (HashSet::from([fence_id()]), vec![false]));
+        assert_eq!(committed_at(HERE, 2_500), (HashSet::new(), Vec::new()));
     }
 
     /// The probe holds the shared guard while an update waits for the
@@ -1016,15 +1019,15 @@ mod tests {
                 drop(shared);
                 thread::yield_now();
             }
-            assert_eq!(held_reach(&held, HERE), HashSet::from([fence_id()]));
-            assert_eq!(held_reach(&held, AWAY), HashSet::new());
+            assert_eq!(held_reach(&cache, &held, HERE), HashSet::from([fence_id()]));
+            assert_eq!(held_reach(&cache, &held, AWAY), HashSet::new());
             let in_force = held.get(&live_target()).and_then(|index| index.get(&fence_id()));
             assert!(in_force.is_some_and(|in_force| Arc::ptr_eq(in_force, &original)));
             drop(held);
             update.join().expect("the update completes");
         });
-        assert_eq!(reached(&cache, &live_target(), HERE), HashSet::new());
-        assert_eq!(reached(&cache, &live_target(), AWAY), HashSet::from([fence_id()]));
+        assert_eq!(notified_at(&cache, &live_target(), BUILDING, HERE), HashSet::new());
+        assert_eq!(notified_at(&cache, &live_target(), BUILDING, AWAY), HashSet::from([fence_id()]));
         assert!(!cache.is_in_force(&live_target(), &original));
     }
 
@@ -1042,21 +1045,24 @@ mod tests {
                 drop(shared);
                 thread::yield_now();
             }
-            assert_eq!(held_reach(&held, HERE), HashSet::from([fence_id()]));
+            assert_eq!(held_reach(&cache, &held, HERE), HashSet::from([fence_id()]));
             assert!(held.get(&live_target()).and_then(|index| index.get(&fence_id())).is_some());
             drop(held);
             removal.join().expect("the removal completes");
         });
-        assert_eq!(reached(&cache, &live_target(), HERE), HashSet::new());
+        assert_eq!(notified_at(&cache, &live_target(), BUILDING, HERE), HashSet::new());
         assert!(cache.get(&live_target(), &fence_id()).is_none());
     }
 
     #[test]
-    fn a_removed_subscription_leaves_both_indexes_at_once() {
+    fn a_removed_subscription_leaves_the_census() {
         let cache = SubscriptionCache::new(TenantRef::UnnamedDefault, LanguageMatching::TagEquality);
         cache.insert(&live_target(), fence(HERE, 1_000));
+        let buildings = vec![BUILDING.parse().expect("a type name")];
+        assert!(cache.places_by_geo(&live_target(), &buildings));
         cache.remove(&live_target(), &fence_id());
-        assert_eq!(reached(&cache, &live_target(), HERE), HashSet::new());
+        assert!(!cache.places_by_geo(&live_target(), &buildings));
+        assert_eq!(notified_at(&cache, &live_target(), BUILDING, HERE), HashSet::new());
         assert!(cache.get(&live_target(), &fence_id()).is_none());
     }
 
@@ -1073,8 +1079,8 @@ mod tests {
         let other_id = other.id.clone();
         cache.insert(&live_target(), fence(AWAY, 1_000));
         cache.insert(&live_target(), other);
-        assert_eq!(reached(&cache, &live_target(), HERE), HashSet::from([other_id.clone()]));
-        assert_eq!(reached(&cache, &live_target(), AWAY), HashSet::from([fence_id()]));
+        assert_eq!(notified_at(&cache, &live_target(), BUILDING, HERE), HashSet::from([other_id.clone()]));
+        assert_eq!(notified_at(&cache, &live_target(), BUILDING, AWAY), HashSet::from([fence_id()]));
 
         let store = AnsweringStore::listing(vec![ListedSubscription {
             id: fence_id(),
@@ -1082,27 +1088,26 @@ mod tests {
         }]);
         cache.reload(&live_target(), &store).await?;
 
-        let vehicles: Vec<EntityTypeName> = vec!["https://example.org/Vehicle".parse().expect("a type name")];
-        let vehicle_reach = |position| cache.geo_candidates(&live_target(), &vehicles, &location(), &[point(position)]);
-        assert_eq!(vehicle_reach(HERE), HashSet::from([fence_id()]));
-        assert_eq!(vehicle_reach(AWAY), HashSet::new());
-        assert_eq!(reached(&cache, &live_target(), HERE), HashSet::new());
-        assert_eq!(reached(&cache, &live_target(), AWAY), HashSet::new());
+        let vehicle = "https://example.org/Vehicle";
+        assert_eq!(notified_at(&cache, &live_target(), vehicle, HERE), HashSet::from([fence_id()]));
+        assert_eq!(notified_at(&cache, &live_target(), vehicle, AWAY), HashSet::new());
+        assert_eq!(notified_at(&cache, &live_target(), BUILDING, HERE), HashSet::new());
+        assert_eq!(notified_at(&cache, &live_target(), BUILDING, AWAY), HashSet::new());
         assert!(cache.get(&live_target(), &fence_id()).is_some());
         assert!(cache.get(&live_target(), &other_id).is_none());
         Ok(())
     }
 
     #[test]
-    fn a_snapshot_branch_files_the_geo_q_of_its_own_subscriptions() {
+    fn a_snapshot_branch_routes_by_place() {
         let cache = SubscriptionCache::new(TenantRef::UnnamedDefault, LanguageMatching::TagEquality);
         let snapshot = ContextTarget::Snapshot(SnapshotTarget::published(
             SnapshotKey::try_from(7).expect("a positive key"),
             "urn:ngsi-ld:Snapshot:fence".parse().expect("a valid snapshot identifier"),
         ));
         cache.insert(&snapshot, fence(HERE, 1_000));
-        assert_eq!(reached(&cache, &snapshot, HERE), HashSet::from([fence_id()]));
-        assert_eq!(reached(&cache, &snapshot, AWAY), HashSet::new());
-        assert_eq!(reached(&cache, &live_target(), HERE), HashSet::new());
+        assert_eq!(notified_at(&cache, &snapshot, BUILDING, HERE), HashSet::from([fence_id()]));
+        assert_eq!(notified_at(&cache, &snapshot, BUILDING, FAR), HashSet::new());
+        assert_eq!(notified_at(&cache, &live_target(), BUILDING, HERE), HashSet::new());
     }
 }

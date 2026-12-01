@@ -6,10 +6,12 @@
 
 use crate::{compiled::CompiledSubscription, entity_filter_set::EntityFilterSet, subscription_query::SubscriptionQuery};
 use andromeda_context_commit::change_event::ChangeEvent;
+use andromeda_ngsi_ld_geometry::planar::PlanarGeometry;
 use andromeda_ngsi_ld_model::{entity_selector::selectors_select, notification::ChangeOrigin};
-use andromeda_ngsi_ld_query::entity_filters::EntityFilters;
+use andromeda_ngsi_ld_query::{entity_filters::EntityFilters, geo::compiled_geo_query::CompiledGeoQuery};
 use andromeda_ngsi_ld_query_evaluation::{
     entity_filters::entity_filters_admit,
+    geo_query::{geo_query_matches, geo_query_matches_projected},
     q::term_memo::TermMemo,
     queried_entity::{attribute_reading::QueriedEntity, linked_entities::LinkedEntities, located_entity::LocatedEntity, scoped_entity::ScopedEntity},
 };
@@ -92,25 +94,71 @@ where
     E: QueriedEntity<'a> + LocatedEntity<'a> + ScopedEntity<'a>,
     L: LinkedEntities<'a>,
 {
-    admitted_by(sub, entity, linked, |query| query.prepared().holds(entity, linked))
+    admitted_by(
+        sub,
+        entity,
+        linked,
+        |query| query.prepared().holds(entity, linked),
+        |geo_q| geo_query_matches(geo_q, entity),
+    )
 }
 
 /// Whether a compiled subscription's entity filters admit an entity as
 /// [`matches_entity_filters`] says, a term of its `q` numbered by the interner
-/// of `memo` decided once in the pass `memo` is in.
+/// of `memo` decided once in the pass `memo` is in, and its `geoQ` read over
+/// `located`, the instances of the `GeoProperty` it names already projected,
+/// or projected from `entity` when `None`.
 ///
 /// The pass covers one entity and one source of linked entities, the state of
 /// one matching pass over many subscriptions.
-pub fn matches_entity_filters_memoised<'a, E, L>(sub: &CompiledSubscription, entity: E, linked: L, memo: &mut TermMemo) -> bool
+pub fn matches_entity_filters_memoised<'a, E, L>(
+    sub: &CompiledSubscription,
+    entity: E,
+    linked: L,
+    memo: &mut TermMemo,
+    located: Option<&[PlanarGeometry]>,
+) -> bool
 where
     E: QueriedEntity<'a> + LocatedEntity<'a> + ScopedEntity<'a>,
     L: LinkedEntities<'a>,
 {
-    admitted_by(sub, entity, linked, |query| query.prepared().holds_memoised(entity, linked, memo))
+    admitted_by(
+        sub,
+        entity,
+        linked,
+        |query| query.prepared().holds_memoised(entity, linked, memo),
+        |geo_q| geo_holds_over(geo_q, entity, located),
+    )
 }
 
-/// Whether the filters of `sub` admit `entity`, its `q` decided by `q_holds`.
-fn admitted_by<'a, E, L>(sub: &CompiledSubscription, entity: E, linked: L, q_holds: impl FnOnce(&SubscriptionQuery) -> bool) -> bool
+/// Whether the `geoQ` of a compiled subscription alone admits `entity`, read
+/// over `located` as [`matches_entity_filters_memoised`] reads it.
+///
+/// The judgement of a subscription whose `q` cannot be decided yet: the `geoQ`
+/// never hops, so it is decided wherever the change is filtered. A stored
+/// `geoQ` that no longer compiles admits no entity.
+pub fn matches_geo_filter<'a, E: LocatedEntity<'a>>(sub: &CompiledSubscription, entity: E, located: Option<&[PlanarGeometry]>) -> bool {
+    match sub.entity_filters() {
+        EntityFilterSet::AdmitsNothing => false,
+        EntityFilterSet::Evaluate(filters) => filters.geo.is_none_or(|geo_q| geo_holds_over(geo_q, entity, located)),
+    }
+}
+
+/// Whether `geo_q` holds over `located`, the projected instances of the
+/// `GeoProperty` it names, or over those of `entity` when `None`.
+fn geo_holds_over<'a, E: LocatedEntity<'a>>(geo_q: &CompiledGeoQuery, entity: E, located: Option<&[PlanarGeometry]>) -> bool {
+    located.map_or_else(|| geo_query_matches(geo_q, entity), |subjects| geo_query_matches_projected(geo_q, subjects))
+}
+
+/// Whether the filters of `sub` admit `entity`, its `q` decided by `q_holds`
+/// and its `geoQ` by `geo_holds`.
+fn admitted_by<'a, E, L>(
+    sub: &CompiledSubscription,
+    entity: E,
+    linked: L,
+    q_holds: impl FnOnce(&SubscriptionQuery) -> bool,
+    geo_holds: impl FnOnce(&CompiledGeoQuery) -> bool,
+) -> bool
 where
     E: QueriedEntity<'a> + LocatedEntity<'a> + ScopedEntity<'a>,
     L: LinkedEntities<'a>,
@@ -121,7 +169,9 @@ where
             false
         }
         EntityFilterSet::Evaluate(filters) => {
-            let admitted = sub.compiled_q.as_ref().is_none_or(q_holds) && entity_filters_admit(EntityFilters { q: None, ..filters }, entity, linked);
+            let admitted = sub.compiled_q.as_ref().is_none_or(q_holds)
+                && filters.geo.is_none_or(geo_holds)
+                && entity_filters_admit(EntityFilters { q: None, geo: None, ..filters }, entity, linked);
             if !admitted {
                 debug!("Subscription {} skipped: q, geoQ or scopeQ did not admit entity", sub.id);
             }
