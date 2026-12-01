@@ -1,20 +1,21 @@
 //! A geo-query over a union of types names an Entity of both types once and finds a match through a datasetId instance
 //! alone, walked by cursor in either direction.
 
-use andromeda_test_suite::{broker, identity_matcher::ids_in_order, namespace::Namespace, outcome::Done};
+use andromeda_test_suite::{broker, cursor_walk, identity_matcher::ids_in_order, namespace::Namespace, outcome::Done};
 use googletest::prelude::*;
 use ngsi_ld::{
-    http::headers::Accept,
+    http::{headers::Accept, operation::QueryEntities},
     model::{
         Entity,
         EntityId,
         EntityTypeName,
         GeoProperty,
         Input,
+        Lossless,
         NgsiLdMediaType,
         geometry::{LinearRing, Polygon, Position, Shape},
     },
-    query::{geoquery, type_selection},
+    query::{Locality, builders::SelectorTypeBuilder, geoquery, type_selection},
 };
 
 /// The triangle (10, 45), (10.1, 45), (10, 45.1) every query of the test is within.
@@ -40,7 +41,7 @@ fn far() -> Result<Shape> {
 /// Pins: Query Entities of type Station|Kiosk within the triangle (10,45), (10.1,45), (10,45.1) answers, in identifier
 /// order and each once, a Station inside it, an Entity typed both Station and Kiosk inside it, a Kiosk inside it, a
 /// Kiosk located far whose location instance with a datasetId lies inside, and a second Station inside it; it leaves
-/// out a Tram inside the triangle and a Station far from it; walked by cursor two at a time it answers the first two,
+/// out a Tram inside the triangle and a Station far from it; walked by cursor from an empty `cursor` two at a time it answers the first two,
 /// the next two and the last one, and the previous pages of the last answer the middle two and then the first two
 /// Clause: 4.10, 4.17, 5.5.9.1, 5.7.2.4
 #[gtest]
@@ -85,6 +86,8 @@ async fn n_qry_geo_9107_a_geo_query_over_a_union_of_types_names_an_entity_of_bot
     let json = broker.with_accept(Accept::new(NgsiLdMediaType::Json));
     let triangle = triangle()?;
     let entities = json.entities();
+    let selector = SelectorTypeBuilder::from(type_selection::entity_type(&station_type).or(&kiosk_type)).build()?;
+    let within = geoquery::within(triangle.clone()).build()?;
     let query = || {
         entities
             .query()
@@ -95,7 +98,14 @@ async fn n_qry_geo_9107_a_geo_query_over_a_union_of_types_names_an_entity_of_bot
     let page = query().limit(20).send().await?;
     expect_that!(page.items(), ids_in_order(&matched));
 
-    let first = query().limit(2).send().await?;
+    let walk = QueryEntities::builder()
+        .entity_type(&selector)
+        .geo_q(&within)
+        .locality(Locality::Local)
+        .limit(2)
+        .format(Lossless::Normalized)
+        .build();
+    let first = cursor_walk::first_page(&json, &walk).await?.page;
     expect_that!(first.items(), ids_in_order(matched.get(..2).unwrap_or_default()));
     let second = json.send(&first.next_page().or_fail()?).await?;
     expect_that!(second.items(), ids_in_order(matched.get(2..4).unwrap_or_default()));
