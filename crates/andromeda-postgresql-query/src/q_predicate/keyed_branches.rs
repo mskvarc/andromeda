@@ -5,7 +5,11 @@
 //!
 //! The branches together keep exactly the rows the disjunction keeps, so the
 //! page can leave the term out of the filter it applies to the candidates, and
-//! a bounded read stops at the first branches that fill the bound.
+//! a bounded read stops at the first branches that fill the bound. Each typed
+//! field's B-tree includes the Entity key and the instance's expiry, and the
+//! string index the value kind, so a typed branch reads its keys index-only,
+//! visiting the heap only for an entry on a page changed since the last
+//! vacuum.
 //!
 //! A term a B-tree yields in index order also has its index entries, the same
 //! branches over each typed field's own columns, standing or not, which bound

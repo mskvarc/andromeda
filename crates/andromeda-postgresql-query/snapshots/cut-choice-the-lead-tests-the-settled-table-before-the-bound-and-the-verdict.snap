@@ -1,0 +1,61 @@
+---
+source: crates/andromeda-postgresql-query/src/one_time_gate/cut_choice.rs
+---
+WITH
+"candidates_2_settled" AS MATERIALIZED (
+  SELECT
+    TRUE AS "settled")
+SELECT
+  (
+    CASE
+      WHEN (
+        NOT (
+          SELECT
+            "settled"
+          FROM
+            "candidates_2_settled"
+        )
+      ) THEN FALSE
+      WHEN (
+        (
+          SELECT
+            "counted"
+          FROM
+            "candidates_2_count"
+        ) > $1
+      ) THEN FALSE
+      ELSE (
+        SELECT
+          "walks"
+        FROM
+          "candidates_2_cut"
+      )
+    END
+  ),
+  (
+    CASE
+      WHEN (
+        NOT (
+          SELECT
+            "settled"
+          FROM
+            "candidates_2_settled"
+        )
+      ) THEN TRUE
+      WHEN (
+        (
+          SELECT
+            "counted"
+          FROM
+            "candidates_2_count"
+        ) > $1
+      ) THEN TRUE
+      ELSE (
+        SELECT
+          NOT "walks"
+        FROM
+          "candidates_2_cut"
+      )
+    END
+  )
+1: BigUnsigned 10000

@@ -174,6 +174,7 @@ package(andromeda-test-suite) & binary(~andromeda_) & (
   | test(/(^|::)(a_csr_cre_9009|a_dsc_typ_9001|a_ent_cre_9071|a_ent_ret_9043|a_sub_upd_9017|a_tmp_ret_9075)_/)
   | test(/(^|::)(a_csr_qry_9101|a_ctx_srv_9007|a_dsc_att_9002|a_map_ret_9002|a_qry_pag_9103|a_snp_qry_9174|a_sub_qry_9089|a_tmp_qry_9100)_/)
   | test(/(^|::)(a_lim_pgp_9007|a_ten_ret_9001)_/)
+  | test(/(^|::)(a_qry_pag_9104)_/)
 )'''
 test-group = 'private-tenants'
 

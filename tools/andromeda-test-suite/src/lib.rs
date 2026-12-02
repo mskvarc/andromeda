@@ -31,6 +31,7 @@ pub mod change_clock_revision;
 pub mod claimed_deletion;
 pub mod cleanup;
 pub mod clock_wait;
+pub mod common_terms_fleet;
 pub mod comparison;
 pub mod component_report;
 pub mod config;

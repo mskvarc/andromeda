@@ -107,7 +107,15 @@ pub fn count_of(cte: impl Iden + 'static) -> SimpleExpr {
 /// the same page takes about a millisecond.
 #[must_use]
 pub fn narrowed_to(column: SimpleExpr, keys: SelectStatement) -> SimpleExpr {
-    column.eq(any(array_of_subquery(keys)))
+    narrowed_to_array(column, array_of_subquery(keys))
+}
+
+/// `<column> = ANY(<keys>)`: the rows whose key is one of the candidates the
+/// array `keys` holds, each looked up through the key's index as
+/// [`narrowed_to`] looks them up.
+#[must_use]
+pub fn narrowed_to_array(column: SimpleExpr, keys: SimpleExpr) -> SimpleExpr {
+    column.eq(any(keys))
 }
 
 /// `(<column> IN (<keys>)) IS TRUE`: the rows whose key is one of the

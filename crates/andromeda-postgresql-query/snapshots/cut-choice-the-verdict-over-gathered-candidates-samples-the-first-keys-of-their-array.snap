@@ -1,0 +1,62 @@
+---
+source: crates/andromeda-postgresql-query/src/one_time_gate/cut_choice.rs
+---
+WITH
+"candidates_2" AS MATERIALIZED (
+  SELECT
+    "keys",
+    cardinality("keys")::bigint AS "counted"
+  FROM
+    (
+      SELECT
+        ARRAY (
+          SELECT
+            "entity_key"
+          FROM
+            "entities"
+          LIMIT
+            10001
+        ) AS "keys" OFFSET 0
+    ) AS "bounded"
+),
+"candidates_2_count" AS MATERIALIZED (
+  SELECT
+    "counted"
+  FROM
+    "candidates_2"
+),
+"candidates_2_cut" AS MATERIALIZED (
+  SELECT
+    "counted" * "counted" * (
+      SELECT
+        COUNT(*)
+      FROM
+        "entities"
+      WHERE
+        "entity_key" = ANY(
+          (
+            SELECT
+              ("keys")[1 :64]
+            FROM
+              "candidates_2"
+          )::bigint[]
+        )
+        AND "probe"
+    ) * $1 > (
+      (
+        SELECT
+          $2
+        FROM
+          "census"
+      )::numeric
+    ) * $3 * LEAST("counted", $4) AS "walks"
+  FROM
+    "candidates_2_count"
+)
+SELECT
+  $5
+1: BigUnsigned 900
+2: BigInt 20000
+3: BigUnsigned 1616
+4: BigUnsigned 64
+5: Int 1

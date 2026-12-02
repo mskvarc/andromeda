@@ -20,16 +20,19 @@ WITH
       SELECT
         COUNT(*)
       FROM
-        (
-          SELECT
-            "entity_key"
-          FROM
-            "candidates_2"
-          LIMIT
-            64
-        ) AS "sample"
+        "entities"
       WHERE
-        "probe"
+        "entity_key" = ANY(
+          ARRAY (
+            SELECT
+              "entity_key"
+            FROM
+              "candidates_2"
+            LIMIT
+              64
+          )
+        )
+        AND "probe"
     ) * $1 > (
       (
         SELECT

@@ -6,13 +6,16 @@
 //! a keyed read hands it, so an uncounted page is cut from the pattern's candidates. A page of a hundred and the row
 //! past it finds too few tagged Vehicles among the first 1 000 it walks to fill or to walk on.
 
-use crate::{broker::BrokerClient, cursor_walk, namespace::Namespace, outcome::Done, rectangle_polygon::rectangle_polygon};
+use crate::{
+    broker::BrokerClient,
+    cursor_walk::{CountedPages, counted_pages},
+    namespace::Namespace,
+    rectangle_polygon::rectangle_polygon,
+    vehicle_fleet::create_current,
+};
 use googletest::Result as TestResult;
 use ngsi_ld::{
-    http::{
-        headers::Accept,
-        operation::{QueryEntities, ResultsCount},
-    },
+    http::{headers::Accept, operation::QueryEntities},
     model::{
         AttributeName,
         Entity,
@@ -20,7 +23,6 @@ use ngsi_ld::{
         EntityTypeName,
         Lossless,
         NgsiLdMediaType,
-        Output,
         geometry::{Position, Shape},
     },
     query::{Locality, builders::SelectorTypeBuilder, geoquery, q},
@@ -40,9 +42,6 @@ const RARE: &str = "v42z";
 
 /// The tag every other Vehicle carries, sharing no trigram with [`RARE`].
 const COMMON: &str = "x00y";
-
-/// How many Vehicles one Batch Create carries.
-const BATCH: usize = 1_000;
 
 /// The columns of the grid the Vehicles stand on, in identifier order column by column.
 const COLUMNS: u32 = 105;
@@ -89,20 +88,6 @@ pub struct RareTagFleet {
     pub tagged: Vec<EntityId>,
 }
 
-/// The pages a query for the rare tag within the square answers.
-#[derive(Debug)]
-pub struct RareTagPages {
-    /// The identifiers of the page of `count=true` and `limit=1000`, which holds every match.
-    pub counted: Vec<EntityId>,
-    /// The total that page reports.
-    pub total: Option<u64>,
-    /// The identifiers of each page of the cursor walk of [`PAGE`] at a time, from its first to the one linking no
-    /// next page.
-    pub walked: Vec<Vec<EntityId>>,
-    /// The identifiers of the pages of [`PAGE`] at offsets 0 and [`PAGE`].
-    pub by_offset: [Vec<EntityId>; 2],
-}
-
 impl RareTagFleet {
     /// Creates on `broker` the fleet of `namespace`: [`VEHICLES`] Vehicles identified by a zero-padded index, so
     /// identifier order is index order, on a grid 0.0001 degrees apart from (14.40, 46.00), the rare tag placed as
@@ -137,31 +122,19 @@ impl RareTagFleet {
                     .build()?,
             );
         }
-        for batch in entities.chunks(BATCH) {
-            broker.entities().batch_create(batch).send().await?.done()?;
-        }
+        create_current(broker.entities(), &entities).await?;
         Ok(RareTagFleet { vehicle_type, tag, tagged })
     }
 
     /// The pages `broker` answers for the Vehicles of the fleet's type within a Polygon holding the grid whose tag
-    /// matches the rare one, each read locally as JSON.
+    /// matches the rare one, each read locally as JSON: the counted page, and the pages of [`PAGE`] by cursor and at
+    /// offsets 0 and [`PAGE`].
     ///
     /// # Errors
     ///
     /// Returns the error of a query that cannot be written, sent or read.
-    pub async fn pages(&self, broker: &BrokerClient) -> TestResult<RareTagPages> {
+    pub async fn pages(&self, broker: &BrokerClient) -> TestResult<CountedPages> {
         let json = broker.with_accept(Accept::new(NgsiLdMediaType::Json));
-        let counted = json
-            .entities()
-            .query()
-            .entity_type(&self.vehicle_type)
-            .geo_q(geoquery::within(square()?))
-            .q(q::attr(&self.tag).matches(RARE))
-            .locality(Locality::Local)
-            .limit(1000)
-            .count(ResultsCount::Include)
-            .send()
-            .await?;
         let selector = SelectorTypeBuilder::from(&self.vehicle_type).build()?;
         let within = geoquery::within(square()?).build()?;
         let rare = q::attr(&self.tag).matches(RARE).build()?;
@@ -173,34 +146,8 @@ impl RareTagFleet {
             .limit(PAGE)
             .format(Lossless::Normalized)
             .build();
-        let walked = cursor_walk::walked_pages(&json, &walk).await?;
-        let mut by_offset = [Vec::new(), Vec::new()];
-        for (page, offset) in by_offset.iter_mut().zip([0, PAGE]) {
-            let answered = json
-                .entities()
-                .query()
-                .entity_type(&self.vehicle_type)
-                .geo_q(geoquery::within(square()?))
-                .q(q::attr(&self.tag).matches(RARE))
-                .locality(Locality::Local)
-                .limit(PAGE)
-                .offset(offset)
-                .send()
-                .await?;
-            *page = ids(answered.items());
-        }
-        Ok(RareTagPages {
-            counted: ids(counted.items()),
-            total: counted.total(),
-            walked: walked.iter().map(|page| ids(page)).collect(),
-            by_offset,
-        })
+        Ok(counted_pages(&json, &walk, [0, PAGE]).await?)
     }
-}
-
-/// The identifiers of `entities`, in their order.
-fn ids(entities: &[Entity<Output>]) -> Vec<EntityId> {
-    entities.iter().map(|entity| entity.id.clone()).collect()
 }
 
 /// The square holding every Vehicle of the fleet, its sides half a spacing outside the grid.

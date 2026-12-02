@@ -54,6 +54,13 @@ pub fn array_element(array: SimpleExpr, position: u32) -> SimpleExpr {
     Expr::cust_with_exprs(format!("($1)[{position}]"), [array])
 }
 
+/// `(array)[1:count]` - the first `count` elements of `array` in its order,
+/// every element when it holds fewer.
+#[must_use]
+pub fn array_prefix(array: SimpleExpr, count: u64) -> SimpleExpr {
+    Expr::cust_with_exprs(format!("($1)[1:{count}]"), [array])
+}
+
 /// `(array)[position]` - the element of `array` at the 1-based position an
 /// expression computes, NULL past either end and for a NULL position.
 #[must_use]
@@ -279,6 +286,7 @@ mod tests {
         array_of_subquery,
         array_position,
         array_positions,
+        array_prefix,
         array_subscript,
         cardinality,
         has_elements,
@@ -345,6 +353,12 @@ mod tests {
     fn an_element_is_read_at_its_one_based_position() {
         let sql = render_expr(array_element(Expr::col(Alias::new("events")), 1));
         assert_eq!(sql, "SELECT (\"events\")[1]");
+    }
+
+    #[test]
+    fn a_prefix_reads_the_first_elements_in_array_order() {
+        let sql = render_expr(array_prefix(Expr::col(Alias::new("keys")), 64));
+        assert_eq!(sql, "SELECT (\"keys\")[1:64]");
     }
 
     #[test]

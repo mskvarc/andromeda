@@ -22,24 +22,31 @@
 //! members outnumber the page's matches, which the verdict estimates from the
 //! first candidates read as the walk reads its members, and the sorted cut
 //! looks each candidate up, so the verdict walks when the matches are many.
+//! The first keyed term's walk also leads the page before its short walk
+//! ([`GatedSteps::led`]), behind the same verdict and a stored row on whether
+//! the candidates' table changed little since its last vacuum, which the
+//! term's read after the walks stores beside its count. That read gathers
+//! its candidates into one array, counted by its cardinality, which the
+//! lead, the verdict's sample and both branches of its cut take as stored
+//! ([`CandidateForm::Array`]).
 
 use crate::{
     entity_page::{GATED_STEP_COLUMN, GatedStep, StepColumn, TOTAL_COUNT_COLUMN},
     gated_page::{GatedColumns, PageSource, cut},
-    gated_reads::{ChosenCut, IndexCut, IndexRead, LeadingRead, TrailingRead},
+    gated_reads::{ChosenCut, HashedLead, IndexCut, IndexRead, TrailingRead},
+    leading_branch::LeadingBranch,
     page_walk::{PageWalk, full_walk},
-    walked_cut::{CANDIDATE_CENTIMICROS, HashedWalk, sampled_matches},
+    walked_cut::{CANDIDATE_CENTIMICROS, HashedWalk, sampled_matches, settled_candidates},
 };
 use andromeda_ngsi_ld_query::count_policy::CountPolicy;
 use andromeda_postgresql_query::{
     error::RenderError,
     one_time_gate::{
         CandidateBound,
-        among,
-        candidates::Candidates,
+        candidates::{CandidateForm, Candidates},
         cut_choice::CutChoice,
         index_entries::IndexEntries,
-        narrowed_to,
+        narrowed_to_array,
         walk_matches::WalkMatches,
         wrapped,
     },
@@ -82,8 +89,8 @@ impl<'p, 'a> GatedSteps<'p, 'a> {
     /// within its bound. The CTE holding that count is added, and past the
     /// bound a gate every later step shares. The candidates are read only when
     /// the branch opens.
-    pub(crate) fn leading(&mut self, cte: IndexEntries, read: LeadingRead) -> Result<SelectStatement, RenderError> {
-        let keys = narrowed_to(self.source.rows.entity_key_column(), read.candidates);
+    pub(crate) fn leading(&mut self, cte: IndexEntries, read: LeadingBranch) -> Result<SelectStatement, RenderError> {
+        let keys = narrowed_to_array(self.source.rows.entity_key_column(), read.keys);
         let narrowed = self.fell_short.iter().cloned().fold(read.narrowed.add(keys), Condition::add).add(cte.within());
         self.fell_short.push(cte.beyond());
         let (indexed, _) = self.source.page(narrowed, self.source.window)?;
@@ -105,8 +112,12 @@ impl<'p, 'a> GatedSteps<'p, 'a> {
     /// count, and two branches, of which the verdict opens one: the walk of
     /// the selection past one hash of the candidates, each member among them
     /// probed for the filters they do not answer, and the sorted cut. Each
-    /// gate on the verdict tests the bound first.
+    /// gate on the verdict tests the bound first. A led read, the first keyed
+    /// term's, chooses the same way, and stores beside its verdict the row on
+    /// whether its table settled, which the lead's gates read
+    /// ([`GatedSteps::led`]).
     pub(crate) fn indexed(&mut self, trailing: TrailingRead, walk: &PageWalk<'_>) -> Result<Vec<SelectStatement>, RenderError> {
+        let form = trailing.read.form();
         let TrailingRead {
             stored: cte,
             read: IndexRead { candidates, bound, cut },
@@ -117,7 +128,10 @@ impl<'p, 'a> GatedSteps<'p, 'a> {
         let most = match bound {
             CandidateBound::AtMost(most) => {
                 self.fell_short.push(cte.beyond(most));
-                let [stored, count] = cte.counted(read);
+                let [stored, count] = match form {
+                    CandidateForm::Rows => cte.counted(read),
+                    CandidateForm::Array => cte.gathered(read),
+                };
                 self.ctes.cte(stored).cte(count);
                 Some(most)
             }
@@ -127,26 +141,50 @@ impl<'p, 'a> GatedSteps<'p, 'a> {
             }
         };
         match (cut, most) {
-            (IndexCut::Chosen(chosen), Some(most)) => self.chosen(cte, most, chosen, gates, walk),
+            (IndexCut::Chosen(chosen), Some(most)) => self.chosen(cte, form, most, chosen, gates, walk),
+            (IndexCut::Led(chosen), Some(most)) => {
+                self.ctes.cte(CutChoice::of(cte).settled(settled_candidates(self.source.schema)));
+                self.chosen(cte, form, most, chosen, gates, walk)
+            }
             (IndexCut::Walked, most) => {
                 gates.extend(most.map(|most| cte.within(most)));
-                let keys = narrowed_to(walk.source.rows.entity_key_column(), cte.keys(Entities::EntityKey));
+                let keys = cte.narrowing(form, walk.source.rows.entity_key_column(), Entities::EntityKey);
                 Ok(vec![self.walked_cut(walk, &keys, &walk.probe, &gates)?])
             }
-            (IndexCut::Sorted(narrowed) | IndexCut::Chosen(ChosenCut { sorted: narrowed, .. }), most) => {
+            (IndexCut::Sorted(narrowed) | IndexCut::Chosen(ChosenCut { sorted: narrowed, .. }) | IndexCut::Led(ChosenCut { sorted: narrowed, .. }), most) => {
                 gates.extend(most.map(|most| cte.within(most)));
-                Ok(vec![self.sorted_cut(cte, narrowed, gates)?])
+                Ok(vec![self.sorted_cut(cte, form, narrowed, gates)?])
             }
         }
     }
 
-    /// The two branches of the chosen cut of the candidates `cte` stores,
-    /// read up to `most`, each open when every step before it fell short, as
+    /// The branch that walks the selection as `walk` walks it past one hash
+    /// of the first keyed term's candidates `lead` names, each member among
+    /// them probed for the rest of the filter, open when every earlier step
+    /// fell short and the lead's gate holds: the candidates' table changed
+    /// little since its last vacuum, as its statistics estimate, the read
+    /// stayed within its bound and the verdict, which probes a sample of the
+    /// candidates for the rest of the filter, walks. The complement of that gate joins the gates every later
+    /// step shares. The term's read after the walks stores the CTEs both
+    /// gates read.
+    pub(crate) fn led(&mut self, lead: HashedLead<'_>, walk: &PageWalk<'_>) -> Result<SelectStatement, RenderError> {
+        let HashedLead { stored, form, most, probe } = lead;
+        let choice = CutChoice::of(stored);
+        let membership = stored.hashed(form, walk.source.rows.entity_key_column(), Entities::EntityKey);
+        let gates: Vec<SimpleExpr> = self.fell_short.iter().cloned().chain(once(choice.leads(most))).collect();
+        let walked = self.walked_cut(walk, &membership, probe, &gates)?;
+        self.fell_short.push(choice.unwalked(most));
+        Ok(walked)
+    }
+
+    /// The two branches of the chosen cut of the candidates `cte` stores in
+    /// `form`, read up to `most`, each open when every step before it fell short, as
     /// `gates` say, and the verdict stored beside the candidates' count
     /// chooses it.
     fn chosen(
         &mut self,
         cte: Candidates,
+        form: CandidateForm,
         most: u64,
         chosen: ChosenCut,
         gates: Vec<SimpleExpr>,
@@ -158,14 +196,14 @@ impl<'p, 'a> GatedSteps<'p, 'a> {
         } = chosen;
         let choice = CutChoice::of(cte);
         // clone: the walk probes its members as the sample probes the candidates
-        let kept = sampled_matches(walk, choice.sample(Entities::EntityKey), probe.clone())?;
+        let kept = sampled_matches(walk, choice.sample(form, Entities::EntityKey), probe.clone())?;
         self.ctes.cte(choice.stored(kept, *members, CANDIDATE_CENTIMICROS, weight));
-        let membership = among(walk.source.rows.entity_key_column(), cte.keys(Entities::EntityKey));
+        let membership = cte.hashed(form, walk.source.rows.entity_key_column(), Entities::EntityKey);
         // clone: the sorted branch is gated on the same earlier steps
         let walked_gates: Vec<SimpleExpr> = gates.iter().cloned().chain(once(choice.walked(most))).collect();
         let walked = self.walked_cut(walk, &membership, &probe, &walked_gates)?;
         let sorted_gates = gates.into_iter().chain(once(choice.sorted(most))).collect();
-        Ok(vec![walked, self.sorted_cut(cte, sorted, sorted_gates)?])
+        Ok(vec![walked, self.sorted_cut(cte, form, sorted, sorted_gates)?])
     }
 
     /// The branch that walks the selection as `walk` walks it, narrowed by
@@ -177,11 +215,11 @@ impl<'p, 'a> GatedSteps<'p, 'a> {
         Ok(walked)
     }
 
-    /// The branch that sorts the candidates `cte` stores under `narrowed`,
-    /// behind `gates`. It reads every candidate before it cuts the window, so
-    /// its rows carry the total.
-    fn sorted_cut(&self, cte: Candidates, narrowed: Condition, gates: Vec<SimpleExpr>) -> Result<SelectStatement, RenderError> {
-        let keys = narrowed_to(self.source.rows.entity_key_column(), cte.keys(Entities::EntityKey));
+    /// The branch that sorts the candidates `cte` stores in `form` under
+    /// `narrowed`, behind `gates`. It reads every candidate before it cuts
+    /// the window, so its rows carry the total.
+    fn sorted_cut(&self, cte: Candidates, form: CandidateForm, narrowed: Condition, gates: Vec<SimpleExpr>) -> Result<SelectStatement, RenderError> {
+        let keys = cte.narrowing(form, self.source.rows.entity_key_column(), Entities::EntityKey);
         let narrowed = gates.into_iter().fold(narrowed.add(keys), Condition::add);
         let (indexed, _) = self.source.page(narrowed, self.source.window)?;
         let mut indexed = indexed.select;
