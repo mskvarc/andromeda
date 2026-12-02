@@ -4,8 +4,20 @@
 //! their ordinal, which costs less than sorting wide rows in the statement. A
 //! row's string and URI each read as one column, whichever side of the length
 //! split holds them.
+//!
+//! A statement selects a row's columns in the order of [`RowColumn`], and the
+//! reader reads them by position in that order: the names and types are
+//! checked once per result, not once per row and column.
 
-use crate::{current_attribute::row::CurrentAttributeRow, entity::stored_entity_error::StoredEntityError, error::ContextStoreError};
+use crate::{
+    current_attribute::{
+        read::row_columns::{RowColumn, RowKey, select_row_columns},
+        row::CurrentAttributeRow,
+    },
+    entity::stored_entity_error::StoredEntityError,
+    error::ContextStoreError,
+    result_columns::ContractCells,
+};
 use andromeda_context_space::context_target::ContextTarget;
 use andromeda_ngsi_ld_lexicon::attribute_name::AttributeName;
 use andromeda_ngsi_ld_query::projection::returned_attributes::ReturnedAttributes;
@@ -19,8 +31,10 @@ use andromeda_postgresql_seaquery::pg_array::{is_any_of, is_none_of};
 use andromeda_postgresql_stored_values::{attribute_name_key::AttributeNameKey, dataset_key::DatasetKey, entity_key::EntityKey, resolved_names::ResolvedNames};
 use chrono::{DateTime, Utc};
 use iri_rs::IriBuf;
-use sea_query::{Expr, Func, Iden, Query, SelectStatement, SimpleExpr};
-use sqlx::{FromRow, Row, postgres::PgRow};
+use sea_query::{Expr, Iden, Query, SelectStatement, SimpleExpr};
+
+/// The columns a row is selected and read as, in order.
+pub mod row_columns;
 
 /// The name a statement reads rows under, `ca`.
 #[derive(Iden, Clone, Copy)]
@@ -76,42 +90,6 @@ impl RowSelection {
     }
 }
 
-/// Add the columns a row is decoded from to `select`, read from [`Rows`]
-/// under the names [`CurrentAttributeRecord`] reads them by.
-pub fn select_row_columns(select: &mut SelectStatement) {
-    for column in [
-        CurrentAttributes::Ordinal,
-        CurrentAttributes::CreatedAt,
-        CurrentAttributes::ModifiedAt,
-        CurrentAttributes::SubAttributes,
-        CurrentAttributes::AttributeNameKey,
-        CurrentAttributes::DatasetKey,
-        CurrentAttributes::AttributeKind,
-        CurrentAttributes::ValueKind,
-        CurrentAttributes::ValueNumber,
-        CurrentAttributes::ValueBoolean,
-        CurrentAttributes::ValueDateTime,
-        CurrentAttributes::ValueGeometry,
-        CurrentAttributes::ValueGeometryMembers,
-        CurrentAttributes::ValueObject,
-        CurrentAttributes::ValueDatatypeKey,
-        CurrentAttributes::ValueLanguage,
-        CurrentAttributes::ValueTypeKey,
-        CurrentAttributes::ObjectTypeKeys,
-        CurrentAttributes::UnitCodeId,
-        CurrentAttributes::ObservedAt,
-        CurrentAttributes::ExpiresAt,
-    ] {
-        select.column((Rows, column));
-    }
-    for (short, long) in [
-        (CurrentAttributes::ValueString, CurrentAttributes::ValueLongText),
-        (CurrentAttributes::ValueUri, CurrentAttributes::ValueLongUri),
-    ] {
-        select.expr_as(Func::coalesce([Expr::col((Rows, short)), Expr::col((Rows, long))]), short);
-    }
-}
-
 /// The rows of the Entities `keys` names that `selection` takes, each with its
 /// Entity's key:
 ///
@@ -122,7 +100,7 @@ pub fn select_row_columns(select: &mut SelectStatement) {
 #[must_use]
 pub fn rows_of(target: &ContextTarget, keys: &[EntityKey], selection: &RowSelection) -> SelectStatement {
     let mut select = Query::select();
-    select.column((Rows, CurrentAttributes::EntityKey));
+    select.column((Rows, RowKey::EntityKey.column()));
     select_row_columns(&mut select);
     select
         .from_as(table_of(target, CurrentAttributes::Table), Rows)
@@ -133,9 +111,9 @@ pub fn rows_of(target: &ContextTarget, keys: &[EntityKey], selection: &RowSelect
     select
 }
 
-/// One row's columns, as [`select_row_columns`] reads them.
-#[derive(Debug, FromRow)]
-pub struct CurrentAttributeRecord {
+/// One row's columns, as [`select_row_columns`] selects them.
+#[derive(Debug)]
+pub struct CurrentAttributeRecord<'r> {
     /// `ordinal`.
     pub ordinal: i32,
     /// `created_at`.
@@ -145,19 +123,18 @@ pub struct CurrentAttributeRecord {
     /// `sub_attributes`, null when the instance has none.
     pub sub_attributes: Option<Vec<SubAttributeRecord>>,
     /// `dataset_key`, the grain key of the instance's `datasetId`.
-    pub dataset_key: String,
+    pub dataset_key: &'r str,
     /// The other members.
-    #[sqlx(flatten)]
     pub members: MemberColumns,
 }
 
-impl TryFrom<CurrentAttributeRecord> for CurrentAttributeRow {
+impl TryFrom<CurrentAttributeRecord<'_>> for CurrentAttributeRow {
     type Error = StoredInstanceError;
 
-    fn try_from(record: CurrentAttributeRecord) -> Result<CurrentAttributeRow, StoredInstanceError> {
+    fn try_from(record: CurrentAttributeRecord<'_>) -> Result<CurrentAttributeRow, StoredInstanceError> {
         Ok(CurrentAttributeRow {
             ordinal: record.ordinal,
-            members: InstanceMembers::read(DatasetKey::stored(&record.dataset_key).dataset_id()?, record.members)?,
+            members: InstanceMembers::read(DatasetKey::stored(record.dataset_key).dataset_id()?, record.members)?,
             created_at: record.created_at,
             modified_at: record.modified_at,
             sub_attributes: record
@@ -170,34 +147,156 @@ impl TryFrom<CurrentAttributeRecord> for CurrentAttributeRow {
     }
 }
 
-/// The row a statement read through [`select_row_columns`], or `None` for the
-/// nulls a left join gives an Entity without rows: `ordinal` is never null on
-/// a stored row.
+/// The row `cells` hold, or `None` for the nulls a left join gives an Entity
+/// without rows: `ordinal` is never null on a stored row.
 ///
 /// # Errors
 ///
 /// Returns [`ContextStoreError`] when a column does not decode, or when the
 /// row or one of its elements breaks its invariants.
-pub fn row_of(row: &PgRow) -> Result<Option<CurrentAttributeRow>, ContextStoreError> {
-    if row.try_get::<Option<i32>, _>(CurrentAttributes::Ordinal.unquoted())?.is_none() {
+pub fn row_of(cells: &ContractCells<'_, RowColumn>) -> Result<Option<CurrentAttributeRow>, ContextStoreError> {
+    let Some(ordinal) = cells.ordinal()? else {
         return Ok(None);
-    }
-    let record = CurrentAttributeRecord::from_row(row)?;
+    };
+    let record = CurrentAttributeRecord {
+        ordinal,
+        created_at: cells.created_at()?,
+        modified_at: cells.modified_at()?,
+        sub_attributes: cells.sub_attributes()?,
+        dataset_key: cells.dataset_key()?,
+        members: member_columns(cells)?,
+    };
     Ok(Some(
         CurrentAttributeRow::try_from(record).map_err(|error| StoredEntityError::Row(Box::new(error)))?,
     ))
 }
 
+/// The member columns `cells` hold.
+///
+/// # Errors
+///
+/// Returns [`sqlx::Error`] when a column does not decode.
+fn member_columns(cells: &ContractCells<'_, RowColumn>) -> Result<MemberColumns, sqlx::Error> {
+    Ok(MemberColumns {
+        attribute_name_key: cells.attribute_name_key()?,
+        attribute_kind: cells.attribute_kind()?,
+        value_kind: cells.value_kind()?,
+        value_number: cells.value_number()?,
+        value_string: cells.value_string()?,
+        value_boolean: cells.value_boolean()?,
+        value_date_time: cells.value_date_time()?,
+        value_geometry: cells.value_geometry()?,
+        value_geometry_members: cells.value_geometry_members()?,
+        value_object: cells.value_object()?,
+        value_uri: cells.value_uri()?,
+        value_datatype_key: cells.value_datatype_key()?,
+        value_language: cells.value_language()?,
+        value_type_key: cells.value_type_key()?,
+        object_type_keys: cells.object_type_keys()?,
+        unit_code_id: cells.unit_code_id()?,
+        observed_at: cells.observed_at()?,
+        expires_at: cells.expires_at()?,
+    })
+}
+
 #[cfg(test)]
 mod tests {
-    use crate::current_attribute::read::{RowSelection, rows_of};
+    use crate::{
+        current_attribute::{
+            flatten::flatten,
+            read::{
+                CurrentAttributeRecord,
+                RowSelection,
+                row_columns::{RowColumn, RowKey},
+                rows_of,
+            },
+            round_trip_tests::{committed, dictionary, document, every_family, nested_every_family},
+            row::CurrentAttributeRow,
+        },
+        result_columns::{
+            contract_start,
+            fixtures::{contract_names, described, selected_names},
+        },
+    };
     use andromeda_context_space::context_target::ContextTarget;
     use andromeda_ngsi_ld_lexicon::attribute_name::AttributeName;
     use andromeda_ngsi_ld_query::projection::returned_attributes::ReturnedAttributes;
-    use andromeda_postgresql_stored_values::{attribute_name_key::AttributeNameKey, entity_key::EntityKey, resolved_names::ResolvedNames};
+    use andromeda_postgresql_attribute_instance::{stored_members::StoredInstanceError, sub_attribute::SubAttributeRecord};
+    use andromeda_postgresql_stored_values::{
+        attribute_name_key::AttributeNameKey,
+        dataset_key::DatasetKey,
+        entity_key::EntityKey,
+        resolved_names::ResolvedNames,
+    };
     use iri_rs::IriBuf;
     use pretty_assertions::assert_eq;
     use sea_query::{PostgresQueryBuilder, Value};
+
+    /// The statement selects the columns the reader reads, in the order it
+    /// reads them, each of a type the reader decodes it as.
+    #[test]
+    fn the_rows_of_a_page_select_the_key_then_the_row_contract() {
+        let selected = selected_names(&rows_of(&ContextTarget::Live, &keys(), &RowSelection::Every).to_string(PostgresQueryBuilder));
+        assert_eq!(selected, contract_names::<RowKey>().chain(contract_names::<RowColumn>()).collect::<Vec<_>>());
+        let columns = described(selected);
+        assert_eq!(contract_start::<RowKey, _>(&columns), Ok(0));
+        assert_eq!(contract_start::<RowColumn, _>(&columns), Ok(1));
+    }
+
+    /// The record the reader fills from a row's cells converts back to the
+    /// row, for every family with its sub-attribute elements through their
+    /// composite, a `LanguageProperty`, a `JsonProperty`, a structured value, a
+    /// seal, a named dataset and the members a row leaves null.
+    #[test]
+    fn the_record_of_every_row_converts_back_to_the_row() {
+        let state = committed(&document(&every_family(&nested_every_family())));
+        let (keys, _) = dictionary(&state);
+        let rows = flatten(state.attributes(), &keys).expect("the state flattens");
+        let expected = flatten(state.attributes(), &keys).expect("the state flattens");
+        assert_eq!(rows.len(), 8);
+        for (row, expected) in rows.into_iter().zip(expected) {
+            let CurrentAttributeRow {
+                ordinal,
+                members,
+                created_at,
+                modified_at,
+                sub_attributes,
+            } = row;
+            let (dataset_id, columns) = members.into_columns().expect("a row's members");
+            let sub_attributes = (!sub_attributes.is_empty()).then(|| {
+                sub_attributes
+                    .into_iter()
+                    .map(|element| SubAttributeRecord::try_from(element).expect("the element encodes"))
+                    .collect()
+            });
+            let record = CurrentAttributeRecord {
+                ordinal,
+                created_at,
+                modified_at,
+                sub_attributes,
+                dataset_key: DatasetKey::of(dataset_id.as_ref()).as_str(),
+                members: columns,
+            };
+            assert_eq!(CurrentAttributeRow::try_from(record).expect("the record converts"), expected);
+        }
+    }
+
+    #[test]
+    fn a_record_whose_dataset_key_is_no_identifier_is_refused() {
+        let state = committed(&document(&every_family(&serde_json::json!({}))));
+        let (keys, _) = dictionary(&state);
+        let row = flatten(state.attributes(), &keys).expect("the state flattens").remove(0);
+        let (_, columns) = row.members.into_columns().expect("a row's members");
+        let record = CurrentAttributeRecord {
+            ordinal: row.ordinal,
+            created_at: row.created_at,
+            modified_at: row.modified_at,
+            sub_attributes: None,
+            dataset_key: "not an identifier",
+            members: columns,
+        };
+        assert!(matches!(CurrentAttributeRow::try_from(record), Err(StoredInstanceError::DatasetId(_))));
+    }
 
     fn keys() -> Vec<EntityKey> {
         [3_i64, 1, 2]

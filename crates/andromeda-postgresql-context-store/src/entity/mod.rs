@@ -43,6 +43,8 @@ pub mod staged_scopes;
 pub mod stored_entities;
 /// What an Entity row or census ledger that no longer reads back looks like.
 pub mod stored_entity_error;
+/// An Entity's head, read back by the order heads are selected in.
+pub mod stored_head;
 /// The clause 4.5.1 invariant that every stored entity carries at least one type.
 pub mod types_present;
 /// An Entity a read over many reached that does not read back.

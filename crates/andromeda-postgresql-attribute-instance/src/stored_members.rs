@@ -34,7 +34,7 @@ use cefact_units::UnitCode;
 use chrono::{DateTime, Utc};
 use langtag::{InvalidLangTag, LangTagBuf};
 use serde_json::value::RawValue;
-use sqlx::{FromRow, types::Json};
+use sqlx::types::Json;
 use thiserror::Error;
 
 /// The members of one attribute instance a row and an element both hold.
@@ -67,7 +67,7 @@ pub struct InstanceMembers {
 /// length split holds it; a writer of a row places them on their side. The
 /// `datasetId` is held apart: a row keys its grain by it, while an element
 /// holds it as a nullable field.
-#[derive(Debug, FromRow)]
+#[derive(Debug)]
 pub struct MemberColumns {
     /// `attribute_name_key`.
     pub attribute_name_key: i32,
