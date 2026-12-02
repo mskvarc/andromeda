@@ -19,7 +19,7 @@ use crate::{
         instance_member::InstanceMembers,
         instance_node::{geo_refusal, json, required, value_refusal},
         member_reading::MemberReading,
-        member_value_reading::{ReadError, optional_dataset_member, optional_member},
+        member_value_reading::{optional_dataset_member, optional_member},
         merge_member::MergeMember,
         merge_value::MergeValue,
         nested_null::NestedMergeMember,
@@ -101,14 +101,13 @@ impl MergeInstance {
     /// # Errors
     ///
     /// Returns [`NodeReadError::Refused`] when the members are no instance of
-    /// `family`, located at the member at fault, and
-    /// [`NodeReadError::Unreadable`] when a node of them has no JSON form.
+    /// `family`, located at the member at fault.
     pub(crate) fn from_members<'n, N: CompactNode<'n>>(
         name: &str,
         family: Option<AttributeType>,
         node: N,
         members: NodeMembers<'n, N>,
-    ) -> Result<MergeInstance, ReadError<'n, N>> {
+    ) -> Result<MergeInstance, NodeReadError> {
         let declaration = if members.contains(keyword::TYPE_ALIAS) {
             Declaration::Typed
         } else {
@@ -131,7 +130,7 @@ impl MergeInstance {
             }
             structure_budget::spend(*node);
             let attribute_name =
-                AttributeName::from_str(member).map_err(|source| ReadError::<N>::from(NodeRefusal::AttributeName(source)).within_member(member))?;
+                AttributeName::from_str(member).map_err(|source| NodeReadError::from(NodeRefusal::AttributeName(source)).within_member(member))?;
             let value = MergeMember::from_node(member, *node).map_err(|error| error.within_member(member))?;
             sub_attributes.insert(attribute_name, value);
         }
@@ -157,13 +156,10 @@ impl MergeInstance {
     ///
     /// # Errors
     ///
-    /// Returns the refusal of the value and the node's
-    /// [`CompactNode::Unreadable`].
-    pub(crate) fn concise_property<'n, N: CompactNode<'n>>(node: N) -> Result<MergeInstance, ReadError<'n, N>> {
+    /// Returns the refusal of the value.
+    pub(crate) fn concise_property<'n, N: CompactNode<'n>>(node: N) -> Result<MergeInstance, NodeReadError> {
         let member = RefusedMember::Value(AttributeType::Property);
-        let value = NgsiLdValue::from_node(node)
-            .map_err(NodeReadError::Unreadable)?
-            .map_err(|refusal| ReadError::<N>::from(value_refusal(member, refusal)))?;
+        let value = NgsiLdValue::from_node(node).map_err(|refusal| NodeReadError::from(value_refusal(member, refusal)))?;
         Ok(MergeInstance::of_value(concise(node)?, MergeValue::Property(value)))
     }
 
@@ -172,13 +168,10 @@ impl MergeInstance {
     ///
     /// # Errors
     ///
-    /// Returns the refusal of the geometry and the node's
-    /// [`CompactNode::Unreadable`].
-    pub(crate) fn concise_geo_property<'n, N: CompactNode<'n>>(node: N) -> Result<MergeInstance, ReadError<'n, N>> {
+    /// Returns the refusal of the geometry.
+    pub(crate) fn concise_geo_property<'n, N: CompactNode<'n>>(node: N) -> Result<MergeInstance, NodeReadError> {
         let member = RefusedMember::Value(AttributeType::GeoProperty);
-        let value = GeoPropertyValue::from_node(node)
-            .map_err(NodeReadError::Unreadable)?
-            .map_err(|refusal| ReadError::<N>::from(geo_refusal(member, refusal)))?;
+        let value = GeoPropertyValue::from_node(node).map_err(|refusal| NodeReadError::from(geo_refusal(member, refusal)))?;
         Ok(MergeInstance::of_value(concise(node)?, MergeValue::GeoProperty(value)))
     }
 
@@ -195,7 +188,6 @@ impl MergeInstance {
             // clone: the instance keeps the JSON it was written as beside the value read from it.
             Ok(value) => Ok(MergeInstance::of_value(Declaration::Concise(written.clone()), value)),
             Err(NodeReadError::Refused(refused)) => Err(refused),
-            Err(NodeReadError::Unreadable(never)) => match never {},
         }
     }
 
@@ -256,8 +248,8 @@ impl Serialize for MergeInstance {
 }
 
 /// The declaration of a concise instance: the JSON it was written as.
-fn concise<'n, N: CompactNode<'n>>(node: N) -> Result<Declaration, ReadError<'n, N>> {
-    node.literal().map_err(NodeReadError::Unreadable)?.map(Declaration::Concise).map_err(|source| {
+fn concise<'n, N: CompactNode<'n>>(node: N) -> Result<Declaration, NodeReadError> {
+    node.literal().map(Declaration::Concise).map_err(|source| {
         NodeRefusal::Literal {
             member: RefusedMember::Value(AttributeType::Property),
             source,

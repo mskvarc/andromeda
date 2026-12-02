@@ -21,7 +21,7 @@ pub(crate) enum PatchReading {
 
 impl PatchReading {
     /// The partial entity `node` is, its attributes read this way.
-    pub(crate) fn read<'n, M: MemberReading, N: CompactNode<'n>>(self, node: N) -> Result<EntityPatch<M>, NodeReadError<N::Unreadable>> {
+    pub(crate) fn read<'n, M: MemberReading, N: CompactNode<'n>>(self, node: N) -> Result<EntityPatch<M>, NodeReadError> {
         match self {
             PatchReading::Members => EntityPatch::from_node(node),
             PatchReading::Fragments => EntityPatch::from_fragment_node(node),

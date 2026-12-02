@@ -35,7 +35,6 @@ pub(crate) fn walk_entity(
     let mut entity = <Entity>::from_node(terms.read(&tree)).map_err(|error| {
         WalkError::Refused(match error {
             NodeReadError::Refused(refused) => CompactionError::Refused(refused),
-            NodeReadError::Unreadable(unwritten) => CompactionError::Encode(unwritten),
         })
     })?;
     if let Some(id) = id_override {

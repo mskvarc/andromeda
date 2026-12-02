@@ -14,9 +14,8 @@ use serde_json::Error as JsonError;
 ///
 /// # Errors
 ///
-/// Returns the node's [`CompactNode::Unreadable`] when it has no JSON form;
-/// the inner result is the decoding's own outcome.
-pub(crate) fn decoded<'n, T: DeserializeOwned, N: CompactNode<'n>>(node: N) -> Result<Result<T, JsonError>, N::Unreadable> {
+/// Returns the decoding's own error for a node that is no `T`.
+pub(crate) fn decoded<'n, T: DeserializeOwned, N: CompactNode<'n>>(node: N) -> Result<T, JsonError> {
     node.decoded()
 }
 
@@ -37,14 +36,14 @@ mod tests {
     fn a_unit_code_member_decodes_from_its_string() {
         let member = written(&json!("CEL"));
         let invalid = written(&json!("not a code"));
-        assert!(decoded::<UnitCode, _>(JsonPiece::new(&member)).expect("a string is readable").is_ok());
-        assert!(decoded::<UnitCode, _>(JsonPiece::new(&invalid)).expect("a string is readable").is_err());
+        assert!(decoded::<UnitCode, _>(JsonPiece::new(&member)).is_ok());
+        assert!(decoded::<UnitCode, _>(JsonPiece::new(&invalid)).is_err());
     }
 
     #[test]
     fn null_is_no_value() {
         let null = written(&Value::Null);
-        assert!(decoded::<Identifier, _>(JsonPiece::new(&null)).expect("null is readable").is_err());
-        assert!(decoded::<RelationshipObjectList, _>(JsonPiece::new(&null)).expect("null is readable").is_err());
+        assert!(decoded::<Identifier, _>(JsonPiece::new(&null)).is_err());
+        assert!(decoded::<RelationshipObjectList, _>(JsonPiece::new(&null)).is_err());
     }
 }

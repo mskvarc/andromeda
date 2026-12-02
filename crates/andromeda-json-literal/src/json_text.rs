@@ -6,7 +6,7 @@
 //! text, and only the strings the broker supplies itself have to be quoted.
 
 use jstrict::print::string_literal;
-use std::fmt;
+use std::fmt::{self, Write};
 
 /// `text` as a JSON string, quoted and escaped as IETF RFC 8259 section 7
 /// requires: the quotation mark, the reverse solidus and every control
@@ -16,6 +16,15 @@ use std::fmt;
 #[must_use]
 pub fn quoted(text: &str) -> String {
     fmt::from_fn(|formatter| string_literal(text, formatter)).to_string()
+}
+
+/// Append `text` to `written` as the JSON string [`quoted`] spells.
+///
+/// # Errors
+///
+/// Returns the formatter's failure, which appending to a `String` never gives.
+pub(crate) fn push_quoted(written: &mut String, text: &str) -> fmt::Result {
+    written.write_fmt(format_args!("{}", fmt::from_fn(|formatter| string_literal(text, formatter))))
 }
 
 #[cfg(test)]

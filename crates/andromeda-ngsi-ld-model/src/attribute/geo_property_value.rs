@@ -63,25 +63,24 @@ impl GeoPropertyValue {
     ///
     /// # Errors
     ///
-    /// Returns the node's [`CompactNode::Unreadable`] when it has no JSON form;
-    /// the inner result refuses a geometry object that is no geometry clause
-    /// 4.7.1 admits, a string that is none, and any other value.
-    pub fn from_node<'n, N: CompactNode<'n>>(node: N) -> Result<Result<GeoPropertyValue, GeoValueRefusal>, N::Unreadable> {
-        Ok(match node.shape() {
+    /// Refuses a geometry object that is no geometry clause 4.7.1 admits, a
+    /// string that is none, and any other value.
+    pub fn from_node<'n, N: CompactNode<'n>>(node: N) -> Result<GeoPropertyValue, GeoValueRefusal> {
+        match node.shape() {
             NodeShape::Geometry(form) => Ok(GeoPropertyValue::Geometry(typed(form))),
             NodeShape::String(text) if is_ngsi_ld_null(&text) => Ok(GeoPropertyValue::Null),
             NodeShape::String(text) => EncodedGeometry::parse(text.into_owned())
                 .map(GeoPropertyValue::Encoded)
                 .map_err(GeoValueRefusal::from),
             NodeShape::Object(_) => node
-                .read_geometry()?
+                .read_geometry()
                 .map_err(GeoValueRefusal::Written)
                 .and_then(|written| match written.exceeded_positions() {
                     Some(limit) => Ok(GeoPropertyValue::Oversized(limit)),
                     None => typed_geometry(written).map(GeoPropertyValue::Geometry).map_err(GeoValueRefusal::from),
                 }),
             NodeShape::Null | NodeShape::Boolean(_) | NodeShape::Number(_) | NodeShape::Array(_) => Err(GeoValueRefusal::Geometry(GeometryError::NotAnObject)),
-        })
+        }
     }
 
     /// The geometry, however it was written; none for the NGSI-LD Null.

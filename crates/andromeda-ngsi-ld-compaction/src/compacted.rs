@@ -15,8 +15,9 @@
 
 use andromeda_json_literal::processor_json::ProcessorJsonReader;
 use andromeda_ngsi_ld_geometry::form::GeometryForm;
+use andromeda_ngsi_ld_number::json_value::reader_private_members::SERDE_JSON_PRIVATE_NUMBER_MEMBER;
 use jsonld_syntax::NumberBuf;
-use serde::{Serialize, Serializer};
+use serde::{Serialize, Serializer, ser::SerializeStruct};
 use std::{
     collections::{BTreeMap, btree_map::Iter as MemberIter},
     sync::Arc,
@@ -100,13 +101,19 @@ impl Compacted<'_> {
 
 // Hand-written: a compacted value is written as the JSON it stands for, a
 // number in its compacted spelling and a typed geometry as its type and
-// positions, which no derive over the variants writes.
+// positions, which no derive over the variants writes. A number is handed over
+// as the arbitrary-precision number token a `serde_json::Number` hands over,
+// its spelling borrowed from the tree rather than copied into one.
 impl Serialize for Compacted<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         match self {
             Compacted::Null => serializer.serialize_unit(),
             Compacted::Boolean(flag) => serializer.serialize_bool(*flag),
-            Compacted::Number(number) => serde_json::Number::from_string_unchecked(number.as_str().to_owned()).serialize(serializer),
+            Compacted::Number(number) => {
+                let mut token = serializer.serialize_struct(SERDE_JSON_PRIVATE_NUMBER_MEMBER, 1)?;
+                token.serialize_field(SERDE_JSON_PRIVATE_NUMBER_MEMBER, number.as_str())?;
+                token.end()
+            }
             Compacted::String(text) => serializer.serialize_str(text),
             Compacted::Array(items) => serializer.collect_seq(items),
             Compacted::Object(members) => serializer.collect_map(members.iter().map(|(name, value)| (&**name, value))),

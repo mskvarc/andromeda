@@ -2,8 +2,8 @@
 //! the two shapes clause 6.3.12 gives it.
 
 use crate::{
-    attribute::member_value_reading::ReadError,
     entity_type::EntityTypeValue,
+    node_refusal::NodeReadError,
     temporal::{aggregated_entity::AggregatedTemporalEntity, temporal_entity::TemporalEntity},
 };
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
@@ -34,7 +34,7 @@ impl TemporalBody {
     ///
     /// Returns the refusal of reading the node as instances when it is no
     /// aggregate either.
-    pub fn from_node<'n, N: CompactNode<'n>>(node: N) -> Result<TemporalBody, ReadError<'n, N>> {
+    pub fn from_node<'n, N: CompactNode<'n>>(node: N) -> Result<TemporalBody, NodeReadError> {
         match TemporalEntity::from_node(node) {
             Ok(entity) => Ok(TemporalBody::Evolution(entity)),
             Err(instances) => AggregatedTemporalEntity::from_node(node).map(TemporalBody::Aggregated).map_err(|_| instances),

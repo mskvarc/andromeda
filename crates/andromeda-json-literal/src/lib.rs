@@ -9,6 +9,9 @@
 //! needs to look inside it, and written out verbatim.
 
 pub mod admission;
+mod canonical_serializer;
+mod canonical_writer;
+mod captured_text;
 pub mod configured_extras;
 pub mod equality;
 pub mod json_text;
@@ -22,6 +25,7 @@ mod transcription;
 
 use crate::{
     admission::{JsonLiteralError, canonical_text},
+    canonical_writer::CanonicalWriter,
     equality::same_value,
     json_text::quoted,
     piece::JsonPiece,
@@ -62,6 +66,24 @@ impl JsonLiteral {
     /// As [`JsonLiteral::admit`], for text that is one JSON value already.
     pub fn admit_raw(raw: &RawValue) -> Result<JsonLiteral, JsonLiteralError> {
         JsonLiteral::from_admitted_text(canonical_text(raw)?)
+    }
+
+    /// Admit the value `value` serializes as. The canonical text is written
+    /// once while it is checked, then scanned once for well-formedness as it
+    /// is wrapped. No other text is written and nothing is parsed into a
+    /// value.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`JsonLiteralError`] as [`JsonLiteral::admit`] does for the
+    /// text of the value, with [`JsonLiteralError::Number`] for a number no
+    /// JSON number spells (a NaN, an infinity), and
+    /// [`JsonLiteralError::Unwritable`] when the value's own serialization
+    /// fails or it names a member with no string.
+    pub fn admit_value<V: Serialize + ?Sized>(value: &V) -> Result<JsonLiteral, JsonLiteralError> {
+        let mut writer = CanonicalWriter::new();
+        let written = value.serialize(&mut writer);
+        writer.finish(written)
     }
 
     /// Hold text this crate wrote from admitted pieces.

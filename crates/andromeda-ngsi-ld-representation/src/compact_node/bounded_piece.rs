@@ -18,7 +18,7 @@ use crate::{
 use andromeda_json_literal::{JsonLiteral, admission::JsonLiteralError, piece::JsonPiece};
 use andromeda_ngsi_ld_geometry::{geometry_census::GeometryPositionLimit, written_geometry::WrittenGeometry};
 use serde::de::DeserializeSeed;
-use std::{borrow::Cow, convert::Infallible};
+use std::borrow::Cow;
 
 /// A piece of JSON text whose geometries are read within a position limit and
 /// whose growing members are recorded against a budget of values.
@@ -107,7 +107,6 @@ impl WalkedChildren for BoundedMembers<'_> {
 impl<'n> CompactNode<'n> for BoundedPiece<'n> {
     type Elements = BoundedElements<'n>;
     type Members = BoundedMembers<'n>;
-    type Unreadable = Infallible;
 
     fn walk(self) -> NodeShape<'n, BoundedElements<'n>, BoundedMembers<'n>> {
         self.piece.walk().map_children(
@@ -116,11 +115,11 @@ impl<'n> CompactNode<'n> for BoundedPiece<'n> {
         )
     }
 
-    fn literal(self) -> Result<Result<JsonLiteral, JsonLiteralError>, Infallible> {
+    fn literal(self) -> Result<JsonLiteral, JsonLiteralError> {
         self.piece.literal()
     }
 
-    fn decoded_by<T, S: for<'de> DeserializeSeed<'de, Value = T>>(self, seed: S) -> Result<Result<T, serde_json::Error>, Infallible> {
+    fn decoded_by<T, S: for<'de> DeserializeSeed<'de, Value = T>>(self, seed: S) -> Result<T, serde_json::Error> {
         self.piece.decoded_by(seed)
     }
 
@@ -136,8 +135,8 @@ impl<'n> CompactNode<'n> for BoundedPiece<'n> {
         Some(self.values)
     }
 
-    fn read_geometry(self) -> Result<Result<WrittenGeometry, serde_json::Error>, Infallible> {
-        Ok(WrittenGeometry::read_within(self.piece.text(), self.positions))
+    fn read_geometry(self) -> Result<WrittenGeometry, serde_json::Error> {
+        WrittenGeometry::read_within(self.piece.text(), self.positions)
     }
 }
 
@@ -160,12 +159,7 @@ mod tests {
         let text = square();
         let budget = values();
         let piece = BoundedPiece::new(JsonPiece::new(&text), limit(5), &budget);
-        let written = piece
-            .member("value")
-            .expect("the member")
-            .read_geometry()
-            .expect("readable")
-            .expect("a geometry");
+        let written = piece.member("value").expect("the member").read_geometry().expect("a geometry");
         assert!(written.exceeded_positions().is_none());
         written.into_geometry().expect("a valid polygon");
     }
@@ -175,12 +169,7 @@ mod tests {
         let text = square();
         let budget = values();
         let piece = BoundedPiece::new(JsonPiece::new(&text), limit(1), &budget);
-        let written = piece
-            .member("value")
-            .expect("the member")
-            .read_geometry()
-            .expect("readable")
-            .expect("a geometry");
+        let written = piece.member("value").expect("the member").read_geometry().expect("a geometry");
         pretty_assertions::assert_eq!(written.exceeded_positions(), Some(limit(1)));
     }
 }

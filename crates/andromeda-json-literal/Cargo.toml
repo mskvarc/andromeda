@@ -25,6 +25,7 @@ jstrict = "0.16.2"
 serde = "1.0.229"
 serde_json = { version = "1.0.154", features = ["arbitrary_precision", "raw_value"] }
 thiserror = "2.0.21"
+zmij = "1.0.23"
 
 [dev-dependencies]
 allocation-counter = "0.8.1"

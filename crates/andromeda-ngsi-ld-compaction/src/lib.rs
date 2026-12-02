@@ -27,6 +27,8 @@ pub mod aggregated_entity;
 mod array_form;
 mod carrier_items;
 mod compacted;
+mod compacted_children;
+mod compacted_deserializer;
 mod compacted_mode;
 mod compacted_node;
 pub mod compaction_error;

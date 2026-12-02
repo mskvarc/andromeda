@@ -36,7 +36,7 @@ fn refusal(attribute: &Value) -> PluralMemberRefusal {
             refusal: NodeRefusal::PluralMember(refusal),
             ..
         }) => *refusal,
-        other @ (NodeReadError::Refused(_) | NodeReadError::Unreadable(_)) => panic!("not a plural member refusal: {other:?}"),
+        other @ NodeReadError::Refused(_) => panic!("not a plural member refusal: {other:?}"),
     }
 }
 

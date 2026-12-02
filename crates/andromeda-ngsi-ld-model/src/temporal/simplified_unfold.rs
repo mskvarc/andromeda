@@ -18,7 +18,7 @@
 //! read from the text of its own, never from a tree of the pairs.
 
 use crate::{
-    attribute::{instance::Attribute, member_value_reading::ReadError, structure_budget},
+    attribute::{instance::Attribute, structure_budget},
     node_refusal::{NodeReadError, NodeRefusal, RefusedMember},
     temporal::plural_member_refusal::PluralMemberRefusal,
 };
@@ -30,7 +30,7 @@ use andromeda_ngsi_ld_lexicon::{
 use andromeda_ngsi_ld_representation::compact_node::{CompactNode, NodeMembers, NodeShape};
 use andromeda_ngsi_ld_vocabulary::{compact::properties as compact_properties, keyword};
 use serde_json::value::RawValue;
-use std::{borrow::Cow, convert::Infallible, str::FromStr};
+use std::{borrow::Cow, str::FromStr};
 
 /// What is wrong with an attribute object holding its plural member, before
 /// the attribute is named.
@@ -68,8 +68,8 @@ pub(crate) fn unfold<'n, N: CompactNode<'n>>(
     family: AttributeType,
     members: NodeMembers<'n, N>,
     out: &mut Vec<Attribute>,
-) -> Result<(), ReadError<'n, N>> {
-    let refused = |fault| refusal::<N>(attribute, family, fault);
+) -> Result<(), NodeReadError> {
+    let refused = |fault| refusal(attribute, family, fault);
     let plural = family.temporal_values_key();
     let mut pairs = None;
     let mut beside: Option<Cow<'n, str>> = None;
@@ -91,7 +91,7 @@ pub(crate) fn unfold<'n, N: CompactNode<'n>>(
             break;
         }
         structure_budget::spend(pair);
-        let within = |error: ReadError<'n, N>| error.within_member(plural).within_element(index);
+        let within = |error: NodeReadError| error.within_member(plural).within_element(index);
         let text = pair_text(attribute, family, pair).map_err(within)?;
         let raw = RawValue::from_string(text).map_err(|source| {
             within(
@@ -102,7 +102,7 @@ pub(crate) fn unfold<'n, N: CompactNode<'n>>(
                 .into(),
             )
         })?;
-        out.push(Attribute::from_node(attribute, JsonPiece::new(&raw)).map_err(|error| within(widened::<N>(error)))?);
+        out.push(Attribute::from_node(attribute, JsonPiece::new(&raw)).map_err(within)?);
     }
     Ok(())
 }
@@ -115,7 +115,7 @@ pub(crate) fn unfold<'n, N: CompactNode<'n>>(
 ///
 /// Returns the refusal of the first element that is neither an instance nor a
 /// simplified attribute object, located at the element.
-pub(crate) fn instances_of<'n, N: CompactNode<'n>>(name: &str, node: N) -> Result<Vec<Attribute>, ReadError<'n, N>> {
+pub(crate) fn instances_of<'n, N: CompactNode<'n>>(name: &str, node: N) -> Result<Vec<Attribute>, NodeReadError> {
     let items = match node.shape() {
         NodeShape::Array(items) => items,
         NodeShape::Null | NodeShape::Boolean(_) | NodeShape::Number(_) | NodeShape::String(_) | NodeShape::Object(_) | NodeShape::Geometry(_) => vec![node],
@@ -126,7 +126,7 @@ pub(crate) fn instances_of<'n, N: CompactNode<'n>>(name: &str, node: N) -> Resul
             break;
         }
         structure_budget::spend(item);
-        let within = |error: ReadError<'n, N>| error.within_element(index);
+        let within = |error: NodeReadError| error.within_element(index);
         match item.shape() {
             NodeShape::Object(members) => match plural_family(&members) {
                 Some(family) => unfold(name, family, members, &mut instances).map_err(within)?,
@@ -142,8 +142,8 @@ pub(crate) fn instances_of<'n, N: CompactNode<'n>>(name: &str, node: N) -> Resul
 
 /// The JSON text of the instance one `[value, instant]` pair of a `family`
 /// object stands for.
-fn pair_text<'n, N: CompactNode<'n>>(attribute: &str, family: AttributeType, pair: N) -> Result<String, ReadError<'n, N>> {
-    let refused = |fault| refusal::<N>(attribute, family, fault);
+fn pair_text<'n, N: CompactNode<'n>>(attribute: &str, family: AttributeType, pair: N) -> Result<String, NodeReadError> {
+    let refused = |fault| refusal(attribute, family, fault);
     let NodeShape::Array(elements) = pair.shape() else {
         return Err(refused(PairFault::NotAPair));
     };
@@ -180,26 +180,14 @@ fn pair_text<'n, N: CompactNode<'n>>(attribute: &str, family: AttributeType, pai
 }
 
 /// The JSON text of a node.
-fn literal_text<'n, N: CompactNode<'n>>(node: N, member: RefusedMember) -> Result<String, ReadError<'n, N>> {
-    let literal: JsonLiteral = node
-        .literal()
-        .map_err(NodeReadError::Unreadable)?
-        .map_err(|source| ReadError::<N>::from(NodeRefusal::Literal { member, source }))?;
+fn literal_text<'n, N: CompactNode<'n>>(node: N, member: RefusedMember) -> Result<String, NodeReadError> {
+    let literal: JsonLiteral = node.literal().map_err(|source| NodeReadError::from(NodeRefusal::Literal { member, source }))?;
     Ok(literal.to_string())
 }
 
-/// The failure of reading a text of the broker's own writing, which no
-/// node can leave unreadable, as a failure of the node being read.
-fn widened<'n, N: CompactNode<'n>>(error: NodeReadError<Infallible>) -> ReadError<'n, N> {
-    match error {
-        NodeReadError::Refused(refused) => NodeReadError::Refused(refused),
-        NodeReadError::Unreadable(never) => match never {},
-    }
-}
-
 /// The refusal of the attribute `name` of `family` for `fault`.
-fn refusal<'n, N: CompactNode<'n>>(name: &str, family: AttributeType, fault: PairFault<'_>) -> ReadError<'n, N> {
-    let named = |raw: &str| AttributeName::from_str(raw).map_err(|source| ReadError::<N>::from(NodeRefusal::AttributeName(source)));
+fn refusal(name: &str, family: AttributeType, fault: PairFault<'_>) -> NodeReadError {
+    let named = |raw: &str| AttributeName::from_str(raw).map_err(|source| NodeReadError::from(NodeRefusal::AttributeName(source)));
     let attribute = match named(name) {
         Ok(attribute) => attribute,
         Err(refused) => return refused,

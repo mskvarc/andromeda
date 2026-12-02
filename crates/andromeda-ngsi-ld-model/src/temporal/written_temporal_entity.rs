@@ -20,13 +20,13 @@ use crate::{
         instance::{Attribute, AttributeValue},
         key_screening::{member_segment, screen_keys_in_instances},
         member_decoding::refusal,
-        member_value_reading::{ReadError, present_member},
+        member_value_reading::present_member,
         structure_budget,
     },
     attribute_strip::AttributeStrip,
     entity::EntityPatch,
     entity_type::EntityTypeValue,
-    node_refusal::{NodeRefusal, RefusedMember},
+    node_refusal::{NodeReadError, NodeRefusal, RefusedMember},
     request_body::{DecodeBounds, RequestBody},
     request_node::{NodeRead, read_bounded_request_node, read_request_node},
     scope_member::ScopeMember,
@@ -48,7 +48,7 @@ use andromeda_ngsi_ld_vocabulary::{compact::properties as compact_properties, ke
 use chrono::{DateTime, Utc};
 use indexmap::IndexMap;
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de::DeserializeOwned, ser::SerializeMap};
-use std::{collections::HashMap, convert::Infallible, str::FromStr};
+use std::{collections::HashMap, str::FromStr};
 
 /// The Scope of a written Temporal Evolution.
 #[derive(Clone, Debug)]
@@ -93,9 +93,8 @@ impl WrittenTemporalEntity {
     /// member that does not decode, an attribute named by no attribute name,
     /// an instance no clause admits or an attribute object of the simplified
     /// representation clause 4.5.9 gives no reading of, each located at the
-    /// member, and [`NodeReadError::Unreadable`] when a node of it has no JSON
-    /// form.
-    pub fn from_node<'n, N: CompactNode<'n>>(node: N) -> Result<WrittenTemporalEntity, ReadError<'n, N>> {
+    /// member.
+    pub fn from_node<'n, N: CompactNode<'n>>(node: N) -> Result<WrittenTemporalEntity, NodeReadError> {
         let NodeShape::Object(members) = node.shape() else {
             return Err(NodeRefusal::NotAnObject.into());
         };
@@ -109,7 +108,7 @@ impl WrittenTemporalEntity {
         };
         let mut costs: HashMap<AttributeName, Spent> = HashMap::new();
         for (name, member) in members {
-            let at = |error: ReadError<'n, N>| error.within_member(&name);
+            let at = |error: NodeReadError| error.within_member(&name);
             match name.as_ref() {
                 keyword::CONTEXT | compact_properties::CREATED_AT | compact_properties::MODIFIED_AT | compact_properties::DELETED_AT => {}
                 keyword::ID_ALIAS => written.id = optional(member, RefusedMember::Id).map_err(at)?,
@@ -261,20 +260,20 @@ impl RequestBody for WrittenTemporalEntity {
 }
 
 impl NodeRead for WrittenTemporalEntity {
-    fn read_node<'n, N: CompactNode<'n, Unreadable = Infallible>>(node: N) -> Result<WrittenTemporalEntity, serde_json::Error> {
+    fn read_node<'n, N: CompactNode<'n>>(node: N) -> Result<WrittenTemporalEntity, serde_json::Error> {
         WrittenTemporalEntity::from_node(ProducedNode::recording_deletions(node)).map_err(refusal)
     }
 }
 
 /// Read a member the node writes: a JSON `null` is no value of any member
 /// (clause 5.2.1).
-fn optional<'n, T: DeserializeOwned, N: CompactNode<'n>>(node: N, name: RefusedMember) -> Result<Option<T>, ReadError<'n, N>> {
+fn optional<'n, T: DeserializeOwned, N: CompactNode<'n>>(node: N, name: RefusedMember) -> Result<Option<T>, NodeReadError> {
     present_member(node, name).map(Some)
 }
 
 /// The Scope a node writes: a history of instances when it is one object or an
 /// array of objects (clause 4.5.6), the paths of clause 4.18 otherwise.
-fn written_scope<'n, N: CompactNode<'n>>(node: N) -> Result<Option<WrittenScope>, ReadError<'n, N>> {
+fn written_scope<'n, N: CompactNode<'n>>(node: N) -> Result<Option<WrittenScope>, NodeReadError> {
     let reified = match node.shape() {
         NodeShape::Object(_) => true,
         NodeShape::Array(items) => !items.is_empty() && items.iter().all(|item| matches!(item.shape(), NodeShape::Object(_))),

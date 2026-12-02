@@ -106,7 +106,6 @@ impl<'n, N: CompactNode<'n>> WalkedChildren for ContextMembers<'_, 'n, N> {
 impl<'c: 'n, 'n, N: CompactNode<'n>> CompactNode<'n> for ContextNode<'c, N> {
     type Elements = ContextElements<'c, 'n, N>;
     type Members = ContextMembers<'c, 'n, N>;
-    type Unreadable = N::Unreadable;
 
     fn walk(self) -> NodeShape<'n, ContextElements<'c, 'n, N>, ContextMembers<'c, 'n, N>> {
         match self {
@@ -115,14 +114,14 @@ impl<'c: 'n, 'n, N: CompactNode<'n>> CompactNode<'n> for ContextNode<'c, N> {
         }
     }
 
-    fn literal(self) -> Result<Result<JsonLiteral, JsonLiteralError>, N::Unreadable> {
+    fn literal(self) -> Result<JsonLiteral, JsonLiteralError> {
         match self {
             ContextNode::Aliased(node) => node.literal(),
             ContextNode::Contained(node) => node.literal(),
         }
     }
 
-    fn decoded_by<T, S: for<'de> DeserializeSeed<'de, Value = T>>(self, seed: S) -> Result<Result<T, serde_json::Error>, N::Unreadable> {
+    fn decoded_by<T, S: for<'de> DeserializeSeed<'de, Value = T>>(self, seed: S) -> Result<T, serde_json::Error> {
         match self {
             ContextNode::Aliased(node) => node.decoded_by(seed),
             ContextNode::Contained(node) => node.decoded_by(seed),
@@ -150,7 +149,7 @@ impl<'c: 'n, 'n, N: CompactNode<'n>> CompactNode<'n> for ContextNode<'c, N> {
         }
     }
 
-    fn read_geometry(self) -> Result<Result<WrittenGeometry, serde_json::Error>, N::Unreadable> {
+    fn read_geometry(self) -> Result<WrittenGeometry, serde_json::Error> {
         match self {
             ContextNode::Aliased(node) => node.read_geometry(),
             ContextNode::Contained(node) => node.read_geometry(),

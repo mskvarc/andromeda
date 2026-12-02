@@ -18,7 +18,6 @@ use andromeda_ngsi_ld_number::json_value::json_pointer::{JsonPointer, JsonPointe
 use andromeda_ngsi_ld_representation::{attribute_type_validation::AttributeNodeFault, decode_message::DecodeMessage};
 use andromeda_ngsi_ld_vocabulary::compact::properties as compact_properties;
 use derive_more::Display;
-use std::error::Error;
 use thiserror::Error;
 
 /// A member of an entity or of an attribute instance a refusal names, by the
@@ -191,18 +190,14 @@ pub struct RefusedNode {
 
 /// Why a compact node gives no typed value.
 #[derive(Debug, Error)]
-pub enum NodeReadError<U: Error + 'static> {
+pub enum NodeReadError {
     /// The node is refused as what it was read as.
     #[error(transparent)]
     Refused(RefusedNode),
-    /// A node of the tree has no JSON form, see
-    /// [`CompactNode::Unreadable`](andromeda_ngsi_ld_representation::compact_node::CompactNode::Unreadable).
-    #[error(transparent)]
-    Unreadable(U),
 }
 
-impl<U: Error + 'static> From<NodeRefusal> for NodeReadError<U> {
-    fn from(refusal: NodeRefusal) -> NodeReadError<U> {
+impl From<NodeRefusal> for NodeReadError {
+    fn from(refusal: NodeRefusal) -> NodeReadError {
         NodeReadError::Refused(RefusedNode {
             path: JsonPointer::from_segments(Vec::new()),
             refusal,
@@ -210,30 +205,29 @@ impl<U: Error + 'static> From<NodeRefusal> for NodeReadError<U> {
     }
 }
 
-impl<U: Error + 'static> NodeReadError<U> {
+impl NodeReadError {
     /// The same failure, read from one step further up the document: a
     /// refusal found inside the member or element `segment` names is located
     /// below it.
     #[must_use]
-    pub fn within(self, segment: JsonPointerSegment) -> NodeReadError<U> {
+    pub fn within(self, segment: JsonPointerSegment) -> NodeReadError {
         match self {
             NodeReadError::Refused(RefusedNode { path, refusal }) => NodeReadError::Refused(RefusedNode {
                 path: JsonPointer::from_segments([segment].into_iter().chain(path.segments().iter().cloned()).collect()),
                 refusal,
             }),
-            NodeReadError::Unreadable(unreadable) => NodeReadError::Unreadable(unreadable),
         }
     }
 
     /// The same failure, read from inside the member `name`.
     #[must_use]
-    pub fn within_member(self, name: &str) -> NodeReadError<U> {
+    pub fn within_member(self, name: &str) -> NodeReadError {
         self.within(JsonPointerSegment::Member(Box::from(name)))
     }
 
     /// The same failure, read from inside the element `index`.
     #[must_use]
-    pub fn within_element(self, index: usize) -> NodeReadError<U> {
+    pub fn within_element(self, index: usize) -> NodeReadError {
         self.within(JsonPointerSegment::Index(index))
     }
 }

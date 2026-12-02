@@ -17,7 +17,6 @@ use crate::{
 };
 use andromeda_json_literal::JsonLiteral;
 use serde::{Deserialize, Deserializer, de::Error as DeserializeError};
-use std::convert::Infallible;
 
 /// The attribute name a member read apart from its entity is read under.
 const UNNAMED: &str = "";
@@ -40,9 +39,8 @@ impl<'de> Deserialize<'de> for Attribute {
 }
 
 /// The deserializer's error for a member the reading refuses.
-pub(crate) fn refusal<E: DeserializeError>(error: NodeReadError<Infallible>) -> E {
+pub(crate) fn refusal<E: DeserializeError>(error: NodeReadError) -> E {
     match error {
         NodeReadError::Refused(refused) => E::custom(refused),
-        NodeReadError::Unreadable(never) => match never {},
     }
 }

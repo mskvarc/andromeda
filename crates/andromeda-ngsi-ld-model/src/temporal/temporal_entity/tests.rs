@@ -6,10 +6,9 @@ use crate::{
 use andromeda_json_literal::piece::JsonPiece;
 use andromeda_ngsi_ld_lexicon::attribute_type::AttributeType;
 use serde_json::{Value, json, value::RawValue};
-use std::convert::Infallible;
 
 /// The Temporal Evolution a compact document is.
-fn read(document: &Value) -> Result<TemporalEntity, NodeReadError<Infallible>> {
+fn read(document: &Value) -> Result<TemporalEntity, NodeReadError> {
     let raw = RawValue::from_string(document.to_string()).expect("raw JSON");
     TemporalEntity::from_node(JsonPiece::new(&raw))
 }

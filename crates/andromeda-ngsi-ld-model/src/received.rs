@@ -33,7 +33,6 @@ use andromeda_ngsi_ld_representation::compact_node::{CompactNode, context_readin
 use andromeda_ngsi_ld_vocabulary::keyword;
 use serde::de::DeserializeOwned;
 use serde_json::value::RawValue;
-use std::convert::Infallible;
 use thiserror::Error;
 
 /// One element of a received array, decoded on its own.
@@ -133,14 +132,13 @@ impl ContextualEntity {
     }
 
     /// The refusal of the element as what `error` says it could not be read as.
-    fn refusal(&self, error: NodeReadError<Infallible>) -> Box<ElementRefusal> {
+    fn refusal(&self, error: NodeReadError) -> Box<ElementRefusal> {
         match error {
             NodeReadError::Refused(refusal) => Box::new(ElementRefusal {
                 index: self.index,
                 id: self.id.clone(), // clone: the refusal outlives the entity it names
                 reason: ElementRefusalReason::Refused(refusal),
             }),
-            NodeReadError::Unreadable(never) => match never {},
         }
     }
 }

@@ -113,7 +113,6 @@ impl<'n, N, I: WalkedChildren<Item = (Cow<'n, str>, N)>> WalkedChildren for Alia
 impl<'a: 'n, 'n, N: CompactNode<'n>> CompactNode<'n> for AliasedNode<'a, N> {
     type Elements = AliasedElements<'a, N::Elements>;
     type Members = AliasedMembers<'a, N::Members>;
-    type Unreadable = N::Unreadable;
 
     fn walk(self) -> NodeShape<'n, AliasedElements<'a, N::Elements>, AliasedMembers<'a, N::Members>> {
         let (aliases, standing) = (self.aliases, self.standing);
@@ -128,11 +127,11 @@ impl<'a: 'n, 'n, N: CompactNode<'n>> CompactNode<'n> for AliasedNode<'a, N> {
         }
     }
 
-    fn literal(self) -> Result<Result<JsonLiteral, JsonLiteralError>, N::Unreadable> {
+    fn literal(self) -> Result<JsonLiteral, JsonLiteralError> {
         self.node.literal()
     }
 
-    fn decoded_by<T, S: for<'de> DeserializeSeed<'de, Value = T>>(self, seed: S) -> Result<Result<T, serde_json::Error>, N::Unreadable> {
+    fn decoded_by<T, S: for<'de> DeserializeSeed<'de, Value = T>>(self, seed: S) -> Result<T, serde_json::Error> {
         self.node.decoded_by(seed)
     }
 
@@ -148,7 +147,7 @@ impl<'a: 'n, 'n, N: CompactNode<'n>> CompactNode<'n> for AliasedNode<'a, N> {
         self.node.value_budget()
     }
 
-    fn read_geometry(self) -> Result<Result<WrittenGeometry, serde_json::Error>, N::Unreadable> {
+    fn read_geometry(self) -> Result<WrittenGeometry, serde_json::Error> {
         self.node.read_geometry()
     }
 }

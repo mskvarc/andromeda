@@ -10,10 +10,7 @@ fn read(json: &Value) -> Result<NgsiLdValue, JsonLiteralError> {
 /// The value the JSON text `text` reads as.
 fn read_text(text: &str) -> Result<NgsiLdValue, JsonLiteralError> {
     let text = RawValue::from_string(text.to_owned()).expect("the fixture is JSON");
-    match NgsiLdValue::from_node(JsonPiece::new(&text)) {
-        Ok(read) => read,
-        Err(never) => match never {},
-    }
+    NgsiLdValue::from_node(JsonPiece::new(&text))
 }
 
 /// Clause 4.6.4: "implementations shall preserve the representation of the
@@ -70,5 +67,5 @@ fn an_ordinate_in_a_property_value_keeps_every_digit() {
 fn a_value_naming_a_member_twice_is_refused() {
     let text = RawValue::from_string(r#"{"a": 1, "a": 2}"#.to_owned()).expect("JSON text");
     let read = NgsiLdValue::from_node(JsonPiece::new(&text));
-    assert!(matches!(read, Ok(Err(_))), "{read:?}");
+    assert!(read.is_err(), "{read:?}");
 }

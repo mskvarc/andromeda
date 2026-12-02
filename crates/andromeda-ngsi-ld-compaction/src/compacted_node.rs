@@ -2,63 +2,67 @@
 //!
 //! The compact model's reading ([`CompactNode`]) is the one a request gets, so
 //! a compacted entity becomes exactly the [`Entity`] its JSON would read as. A
-//! geometry the walk kept typed is handed over as the typed geometry it is;
-//! a value the model holds as JSON is written from the tree and admitted.
+//! geometry the walk kept typed is handed over as the typed geometry it is. A
+//! typed member is decoded straight from the tree, and a value the model holds
+//! as JSON is admitted by writing its canonical text from the tree; no JSON
+//! text of a member is written to be read back.
 //!
 //! [`Entity`]: andromeda_ngsi_ld_model::entity::Entity
 
-use crate::compacted::Compacted;
+use crate::{
+    compacted::Compacted,
+    compacted_children::{CompactedElements, CompactedMembers},
+    compacted_deserializer::CompactedDeserializer,
+};
 use andromeda_json_literal::{JsonLiteral, admission::JsonLiteralError};
 use andromeda_ngsi_ld_geometry::written_geometry::WrittenGeometry;
-use andromeda_ngsi_ld_representation::compact_node::{CompactNode, NodeShape, WalkedChildren};
-use serde::de::DeserializeSeed;
-use std::{borrow::Cow, collections::btree_map::Iter as MemberIter, slice::Iter, sync::Arc};
-
-/// The members of a compacted object, in the order of their names, each name
-/// borrowed from the tree.
-#[derive(Debug)]
-pub(crate) struct CompactedMembers<'n, 'a>(MemberIter<'n, Arc<str>, Compacted<'a>>);
-
-impl<'n, 'a> Iterator for CompactedMembers<'n, 'a> {
-    type Item = (Cow<'n, str>, &'n Compacted<'a>);
-
-    fn next(&mut self) -> Option<(Cow<'n, str>, &'n Compacted<'a>)> {
-        self.0.next().map(|(name, value)| (Cow::Borrowed(&**name), value))
-    }
-
-    fn size_hint(&self) -> (usize, Option<usize>) {
-        self.0.size_hint()
-    }
-}
-
-impl WalkedChildren for CompactedMembers<'_, '_> {}
+use andromeda_ngsi_ld_representation::compact_node::{CompactNode, NodeShape};
+use serde::{Deserialize, de::DeserializeSeed};
+use serde_json::Deserializer as JsonReader;
+use std::borrow::Cow;
 
 impl<'a: 'n, 'n> CompactNode<'n> for &'n Compacted<'a> {
-    type Elements = Iter<'n, Compacted<'a>>;
+    type Elements = CompactedElements<'n, 'a>;
     type Members = CompactedMembers<'n, 'a>;
-    type Unreadable = serde_json::Error;
 
-    fn walk(self) -> NodeShape<'n, Iter<'n, Compacted<'a>>, CompactedMembers<'n, 'a>> {
+    fn walk(self) -> NodeShape<'n, CompactedElements<'n, 'a>, CompactedMembers<'n, 'a>> {
         match self {
             Compacted::Null => NodeShape::Null,
             Compacted::Boolean(flag) => NodeShape::Boolean(*flag),
             Compacted::Number(number) => NodeShape::Number(Cow::Borrowed(number.as_str())),
             Compacted::String(text) => NodeShape::String(Cow::Borrowed(text)),
-            Compacted::Array(items) => NodeShape::Array(items.iter()),
-            Compacted::Object(members) => NodeShape::Object(CompactedMembers(members.iter())),
+            Compacted::Array(items) => NodeShape::Array(CompactedElements::new(items)),
+            Compacted::Object(members) => NodeShape::Object(CompactedMembers::new(members)),
             Compacted::Geometry(form) => NodeShape::Geometry(form),
         }
     }
 
-    fn literal(self) -> Result<Result<JsonLiteral, JsonLiteralError>, serde_json::Error> {
-        serde_json::to_string(self).map(|text| JsonLiteral::admit(&text))
+    fn is_null(self) -> bool {
+        Compacted::is_null(self)
     }
 
-    fn decoded_by<T, S: for<'de> DeserializeSeed<'de, Value = T>>(self, seed: S) -> Result<Result<T, serde_json::Error>, serde_json::Error> {
-        serde_json::to_string(self).map(|text| seed.deserialize(&mut serde_json::Deserializer::from_str(&text)))
+    fn literal(self) -> Result<JsonLiteral, JsonLiteralError> {
+        JsonLiteral::admit_value(self)
     }
 
-    fn read_geometry(self) -> Result<Result<WrittenGeometry, serde_json::Error>, serde_json::Error> {
-        serde_json::to_string(self).map(|text| serde_json::from_str(&text))
+    fn decoded_by<T, S: for<'de> DeserializeSeed<'de, Value = T>>(self, seed: S) -> Result<T, serde_json::Error> {
+        match self {
+            Compacted::Geometry(form) => serde_json::to_string(form).and_then(|text| seed.deserialize(&mut JsonReader::from_str(&text))),
+            Compacted::Null | Compacted::Boolean(_) | Compacted::Number(_) | Compacted::String(_) | Compacted::Array(_) | Compacted::Object(_) => {
+                seed.deserialize(CompactedDeserializer(self))
+            }
+        }
+    }
+
+    fn read_geometry(self) -> Result<WrittenGeometry, serde_json::Error> {
+        match self {
+            Compacted::Geometry(form) => serde_json::to_string(form).and_then(|text| serde_json::from_str(&text)),
+            Compacted::Null | Compacted::Boolean(_) | Compacted::Number(_) | Compacted::String(_) | Compacted::Array(_) | Compacted::Object(_) => {
+                WrittenGeometry::deserialize(CompactedDeserializer(self))
+            }
+        }
     }
 }
+
+#[cfg(test)]
+mod tests;

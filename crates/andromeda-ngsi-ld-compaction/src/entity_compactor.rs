@@ -121,7 +121,6 @@ impl<'a> EntityCompactor<'a> {
         match walked {
             Ok(tree) => <Entity>::from_node(terms.read(&tree)).map_err(|error| match error {
                 NodeReadError::Refused(refused) => CompactionError::Refused(refused),
-                NodeReadError::Unreadable(unwritten) => CompactionError::Encode(unwritten),
             }),
             Err(reason) => {
                 tracing::debug!(%reason, "compacting the document through the processor");
@@ -163,7 +162,6 @@ impl<'a> EntityCompactor<'a> {
         match walked {
             Ok(tree) => reading.read(terms.read(&tree)).map_err(|error| match error {
                 NodeReadError::Refused(refused) => CompactionError::Refused(refused),
-                NodeReadError::Unreadable(unwritten) => CompactionError::Encode(unwritten),
             }),
             Err(reason) => {
                 tracing::debug!(%reason, "compacting the fragment through the processor");
@@ -198,7 +196,6 @@ impl<'a> EntityCompactor<'a> {
         let mut entity = match walked {
             Ok(tree) => TemporalEntity::from_node(terms.read(&tree)).map_err(|error| match error {
                 NodeReadError::Refused(refused) => CompactionError::Refused(refused),
-                NodeReadError::Unreadable(unwritten) => CompactionError::Encode(unwritten),
             })?,
             Err(reason) => {
                 tracing::debug!(%reason, "compacting the temporal document through the processor");
@@ -236,7 +233,6 @@ impl<'a> EntityCompactor<'a> {
         match walked {
             Ok(tree) => TemporalAttribute::scope_history_of(terms.read(&tree)).map_err(|error| match error {
                 NodeReadError::Refused(refused) => CompactionError::Refused(refused),
-                NodeReadError::Unreadable(unwritten) => CompactionError::Encode(unwritten),
             }),
             Err(reason) => {
                 tracing::debug!(%reason, "compacting the scope history through the processor");

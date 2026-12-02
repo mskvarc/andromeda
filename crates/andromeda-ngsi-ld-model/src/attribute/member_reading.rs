@@ -15,9 +15,8 @@ pub trait MemberReading: Sized {
     /// # Errors
     ///
     /// Returns [`NodeReadError::Refused`] for a node no clause admits where an
-    /// attribute stands, located from the node, and
-    /// [`NodeReadError::Unreadable`] when a node of it has no JSON form.
-    fn from_node<'n, N: CompactNode<'n>>(name: &str, node: N) -> Result<Self, NodeReadError<N::Unreadable>>;
+    /// attribute stands, located from the node.
+    fn from_node<'n, N: CompactNode<'n>>(name: &str, node: N) -> Result<Self, NodeReadError>;
 
     /// The member a bare Attribute Fragment of clauses 5.6.4 and 5.6.19,
     /// written for the attribute named `name`, is. The fragment is the
@@ -28,5 +27,5 @@ pub trait MemberReading: Sized {
     /// # Errors
     ///
     /// As [`MemberReading::from_node`].
-    fn from_fragment_node<'n, N: CompactNode<'n>>(name: &str, fragment: N) -> Result<Self, NodeReadError<N::Unreadable>>;
+    fn from_fragment_node<'n, N: CompactNode<'n>>(name: &str, fragment: N) -> Result<Self, NodeReadError>;
 }

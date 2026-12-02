@@ -9,11 +9,8 @@
 //! any other instance.
 
 use crate::{
-    attribute::{
-        instance::{Attribute, AttributeValue},
-        member_value_reading::ReadError,
-    },
-    node_refusal::NodeRefusal,
+    attribute::instance::{Attribute, AttributeValue},
+    node_refusal::{NodeReadError, NodeRefusal},
     temporal::simplified_unfold::instances_of,
 };
 use andromeda_ngsi_ld_lexicon::attribute_type::AttributeType;
@@ -90,9 +87,8 @@ impl TemporalAttribute {
     /// # Errors
     ///
     /// Returns the refusal of the first element that is neither an instance of
-    /// any family nor a simplified attribute object, located at the element,
-    /// and the node's [`CompactNode::Unreadable`].
-    pub fn from_node<'n, N: CompactNode<'n>>(name: &str, node: N) -> Result<Option<TemporalAttribute>, ReadError<'n, N>> {
+    /// any family nor a simplified attribute object, located at the element.
+    pub fn from_node<'n, N: CompactNode<'n>>(name: &str, node: N) -> Result<Option<TemporalAttribute>, NodeReadError> {
         Ok(TemporalAttribute::observed(instances_of(name, node)?))
     }
 
@@ -104,7 +100,7 @@ impl TemporalAttribute {
     ///
     /// Returns [`NodeRefusal::NotAnObject`] for a node that is no object, and
     /// as [`TemporalAttribute::from_node`], located at `scope`.
-    pub fn scope_history_of<'n, N: CompactNode<'n>>(node: N) -> Result<Option<TemporalAttribute>, ReadError<'n, N>> {
+    pub fn scope_history_of<'n, N: CompactNode<'n>>(node: N) -> Result<Option<TemporalAttribute>, NodeReadError> {
         let NodeShape::Object(members) = node.shape() else {
             return Err(NodeRefusal::NotAnObject.into());
         };
@@ -130,7 +126,6 @@ mod tests {
         match TemporalAttribute::scope_history_of(JsonPiece::new(&raw)) {
             Ok(history) => Ok(history),
             Err(NodeReadError::Refused(refused)) => Err(refused),
-            Err(NodeReadError::Unreadable(unreadable)) => panic!("a parsed body is readable: {unreadable}"),
         }
     }
 

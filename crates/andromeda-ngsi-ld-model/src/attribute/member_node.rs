@@ -21,10 +21,9 @@ use crate::{
     attribute::{
         instance::{Attribute, AttributeValue},
         member_reading::MemberReading,
-        member_value_reading::ReadError,
         structure_budget,
     },
-    node_refusal::{NodeRefusal, RefusedMember},
+    node_refusal::{NodeReadError, NodeRefusal, RefusedMember},
 };
 use andromeda_native_stack::on_sufficient_stack;
 use andromeda_ngsi_ld_lexicon::attribute_type::AttributeType;
@@ -35,16 +34,16 @@ use andromeda_ngsi_ld_representation::{
 };
 
 impl MemberReading for AttributeValue {
-    fn from_node<'n, N: CompactNode<'n>>(name: &str, member: N) -> Result<AttributeValue, ReadError<'n, N>> {
+    fn from_node<'n, N: CompactNode<'n>>(name: &str, member: N) -> Result<AttributeValue, NodeReadError> {
         on_sufficient_stack(|| member_value(name, member))
     }
 
-    fn from_fragment_node<'n, N: CompactNode<'n>>(name: &str, fragment: N) -> Result<AttributeValue, ReadError<'n, N>> {
+    fn from_fragment_node<'n, N: CompactNode<'n>>(name: &str, fragment: N) -> Result<AttributeValue, NodeReadError> {
         on_sufficient_stack(|| {
             let NodeShape::Object(members) = fragment.shape() else {
                 return member_value(name, fragment);
             };
-            match read_object(&members).map_err(|refusal| ReadError::<N>::from(NodeRefusal::Shape(AttributeNodeFault::of_object(refusal))))? {
+            match read_object(&members).map_err(|refusal| NodeReadError::from(NodeRefusal::Shape(AttributeNodeFault::of_object(refusal))))? {
                 ObjectReading::Instance(family) => Attribute::from_members(name, family, members).map(single),
                 ObjectReading::GeoPropertyValue => Attribute::concise_geo_property(fragment).map(single),
                 // The fragment is the instance itself, and a whole attribute
@@ -65,18 +64,18 @@ impl Attribute {
     /// # Errors
     ///
     /// As [`MemberReading::from_node`].
-    pub fn from_node<'n, N: CompactNode<'n>>(name: &str, node: N) -> Result<Attribute, ReadError<'n, N>> {
+    pub fn from_node<'n, N: CompactNode<'n>>(name: &str, node: N) -> Result<Attribute, NodeReadError> {
         on_sufficient_stack(|| instance(name, node))
     }
 }
 
 /// Read one attribute member on the stack the caller left.
-fn member_value<'n, N: CompactNode<'n>>(name: &str, member: N) -> Result<AttributeValue, ReadError<'n, N>> {
+fn member_value<'n, N: CompactNode<'n>>(name: &str, member: N) -> Result<AttributeValue, NodeReadError> {
     if member.is_member_ngsi_ld_null() {
         return Ok(AttributeValue::NgsiLdNull);
     }
     match member.shape() {
-        NodeShape::Array(items) => match read_array(&items).map_err(array_refusal::<N>)? {
+        NodeShape::Array(items) => match read_array(&items).map_err(array_refusal)? {
             ArrayReading::Instances => items
                 .into_iter()
                 .enumerate()
@@ -96,13 +95,13 @@ fn member_value<'n, N: CompactNode<'n>>(name: &str, member: N) -> Result<Attribu
 }
 
 /// Read one node written where one attribute instance stands.
-fn instance<'n, N: CompactNode<'n>>(name: &str, node: N) -> Result<Attribute, ReadError<'n, N>> {
+fn instance<'n, N: CompactNode<'n>>(name: &str, node: N) -> Result<Attribute, NodeReadError> {
     match node.shape() {
         NodeShape::Null => Err(NodeRefusal::Null.into()),
         NodeShape::Geometry(_) => Attribute::concise_geo_property(node),
         NodeShape::Boolean(_) | NodeShape::Number(_) | NodeShape::String(_) | NodeShape::Array(_) => Attribute::concise_property(node),
         NodeShape::Object(members) => {
-            match read_object(&members).map_err(|refusal| ReadError::<N>::from(NodeRefusal::Shape(AttributeNodeFault::of_object(refusal))))? {
+            match read_object(&members).map_err(|refusal| NodeReadError::from(NodeRefusal::Shape(AttributeNodeFault::of_object(refusal))))? {
                 ObjectReading::Instance(family) => Attribute::from_members(name, family, members),
                 ObjectReading::GeoPropertyValue => Attribute::concise_geo_property(node),
                 ObjectReading::PropertyValue => Attribute::concise_property(node),
@@ -118,9 +117,9 @@ fn single(instance: Attribute) -> AttributeValue {
 
 /// The refusal of an array no clause admits where an attribute stands,
 /// located at the element at fault when one is.
-pub(crate) fn array_refusal<'n, N: CompactNode<'n>>(refusal: ArrayRefusal) -> ReadError<'n, N> {
+pub(crate) fn array_refusal(refusal: ArrayRefusal) -> NodeReadError {
     match refusal {
-        ArrayRefusal::Element { index, refusal } => ReadError::<N>::from(NodeRefusal::Shape(AttributeNodeFault::of_object(refusal))).within_element(index),
+        ArrayRefusal::Element { index, refusal } => NodeReadError::from(NodeRefusal::Shape(AttributeNodeFault::of_object(refusal))).within_element(index),
         ArrayRefusal::MixedInstancesAndValues => NodeRefusal::Shape(AttributeNodeFault::MixedInstancesAndValues).into(),
     }
 }

@@ -14,12 +14,11 @@ use andromeda_json_literal::{
 use andromeda_ngsi_ld_geometry::written_geometry::WrittenGeometry;
 use serde::de::DeserializeSeed;
 use serde_json::Deserializer as JsonReader;
-use std::{borrow::Cow, convert::Infallible, vec::IntoIter};
+use std::{borrow::Cow, vec::IntoIter};
 
 impl<'n> CompactNode<'n> for JsonPiece<'n> {
     type Elements = IntoIter<JsonPiece<'n>>;
     type Members = IntoIter<(Cow<'n, str>, JsonPiece<'n>)>;
-    type Unreadable = Infallible;
 
     fn walk(self) -> NodeShape<'n, Self::Elements, Self::Members> {
         // A piece is the text of one JSON value, which always reads as the
@@ -47,24 +46,24 @@ impl<'n> CompactNode<'n> for JsonPiece<'n> {
         }
     }
 
-    fn literal(self) -> Result<Result<JsonLiteral, JsonLiteralError>, Infallible> {
-        Ok(self.to_literal())
+    fn literal(self) -> Result<JsonLiteral, JsonLiteralError> {
+        self.to_literal()
     }
 
-    fn decoded_by<T, S: for<'de> DeserializeSeed<'de, Value = T>>(self, seed: S) -> Result<Result<T, serde_json::Error>, Infallible> {
+    fn decoded_by<T, S: for<'de> DeserializeSeed<'de, Value = T>>(self, seed: S) -> Result<T, serde_json::Error> {
         // Only the kind is looked at: the walk of an array or an object holds
         // a node per item, and held across the decode it would add the size of
         // the value to the size of what it decodes into.
-        Ok(match self.kind() {
+        match self.kind() {
             JsonKind::String => decoded_string(&self.as_str().unwrap_or(Cow::Borrowed("")), seed),
             JsonKind::Null | JsonKind::Boolean | JsonKind::Number | JsonKind::Array | JsonKind::Object => {
                 let mut reader = JsonReader::from_str(self.text());
                 seed.deserialize(&mut reader).and_then(|read| reader.end().map(|()| read))
             }
-        })
+        }
     }
 
-    fn read_geometry(self) -> Result<Result<WrittenGeometry, serde_json::Error>, Infallible> {
-        Ok(serde_json::from_str(self.text()))
+    fn read_geometry(self) -> Result<WrittenGeometry, serde_json::Error> {
+        serde_json::from_str(self.text())
     }
 }

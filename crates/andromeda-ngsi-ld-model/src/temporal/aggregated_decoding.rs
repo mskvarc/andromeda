@@ -8,7 +8,7 @@
 //! aggregate of their union, so nothing here combines them.
 
 use crate::{
-    attribute::member_value_reading::{ReadError, present_member},
+    attribute::member_value_reading::present_member,
     compact_member::decoded,
     entity_type::EntityTypeValue,
     node_refusal::{NodeReadError, NodeRefusal, RefusedMember},
@@ -75,9 +75,8 @@ impl AggregatedTemporalEntity {
     ///
     /// Returns [`NodeReadError::Refused`] for a node that is no entity, one
     /// without `id` or `type`, or an attribute that holds no aggregate the
-    /// representation defines, and [`NodeReadError::Unreadable`] when a node of
-    /// it has no JSON form.
-    pub fn from_node<'n, N: CompactNode<'n>>(node: N) -> Result<AggregatedTemporalEntity, ReadError<'n, N>> {
+    /// representation defines.
+    pub fn from_node<'n, N: CompactNode<'n>>(node: N) -> Result<AggregatedTemporalEntity, NodeReadError> {
         let NodeShape::Object(members) = node.shape() else {
             return Err(NodeRefusal::NotAnObject.into());
         };
@@ -85,7 +84,7 @@ impl AggregatedTemporalEntity {
         let mut type_: Option<EntityTypeValue> = None;
         let mut attrs: IndexMap<AttributeName, Vec<AggregatedAttribute>> = IndexMap::new();
         for (name, member) in members {
-            let at = |error: ReadError<'n, N>| error.within_member(&name);
+            let at = |error: NodeReadError| error.within_member(&name);
             match name.as_ref() {
                 keyword::CONTEXT => {}
                 keyword::ID_ALIAS => id = Some(required(member, RefusedMember::Id).map_err(at)?),
@@ -105,14 +104,12 @@ impl AggregatedTemporalEntity {
 }
 
 /// Read a member the entity requires.
-fn required<'n, T: DeserializeOwned, N: CompactNode<'n>>(node: N, member: RefusedMember) -> Result<T, ReadError<'n, N>> {
-    decoded(node)
-        .map_err(NodeReadError::Unreadable)?
-        .map_err(|source| NodeRefusal::Member { member, source }.into())
+fn required<'n, T: DeserializeOwned, N: CompactNode<'n>>(node: N, member: RefusedMember) -> Result<T, NodeReadError> {
+    decoded(node).map_err(|source| NodeRefusal::Member { member, source }.into())
 }
 
 /// The aggregated instances of one attribute: one object, or an array of them.
-fn attribute_instances<'n, N: CompactNode<'n>>(node: N) -> Result<Vec<AggregatedAttribute>, ReadError<'n, N>> {
+fn attribute_instances<'n, N: CompactNode<'n>>(node: N) -> Result<Vec<AggregatedAttribute>, NodeReadError> {
     match node.shape() {
         NodeShape::Array(items) => items
             .into_iter()
@@ -126,7 +123,7 @@ fn attribute_instances<'n, N: CompactNode<'n>>(node: N) -> Result<Vec<Aggregated
 }
 
 /// One aggregated attribute instance.
-fn aggregated_attribute<'n, N: CompactNode<'n>>(node: N) -> Result<AggregatedAttribute, ReadError<'n, N>> {
+fn aggregated_attribute<'n, N: CompactNode<'n>>(node: N) -> Result<AggregatedAttribute, NodeReadError> {
     let NodeShape::Object(members) = node.shape() else {
         return Err(NodeRefusal::Aggregate(AggregateRefusal::NotAnObject).into());
     };
@@ -134,7 +131,7 @@ fn aggregated_attribute<'n, N: CompactNode<'n>>(node: N) -> Result<AggregatedAtt
     let mut dataset_id: Option<Identifier> = None;
     let mut aggregates = Vec::new();
     for (name, member) in members {
-        let at = |error: ReadError<'n, N>| error.within_member(&name);
+        let at = |error: NodeReadError| error.within_member(&name);
         match name.as_ref() {
             keyword::TYPE_ALIAS => family = Some(required(member, RefusedMember::Type).map_err(at)?),
             DATASET_MEMBER => {
@@ -161,7 +158,7 @@ fn aggregated_attribute<'n, N: CompactNode<'n>>(node: N) -> Result<AggregatedAtt
 
 /// What one method aggregates to: the triples, or the triples nested by group
 /// key.
-fn aggregated_values<'n, N: CompactNode<'n>>(node: N) -> Result<AggregatedValues, ReadError<'n, N>> {
+fn aggregated_values<'n, N: CompactNode<'n>>(node: N) -> Result<AggregatedValues, NodeReadError> {
     match node.shape() {
         NodeShape::Array(triples) => triples
             .into_iter()
@@ -196,7 +193,7 @@ fn group_key(key: &str) -> GroupKeyValue {
 }
 
 /// One `[value, start, end]` triple.
-fn aggregated_triple<'n, N: CompactNode<'n>>(node: N) -> Result<AggregatedTriple, ReadError<'n, N>> {
+fn aggregated_triple<'n, N: CompactNode<'n>>(node: N) -> Result<AggregatedTriple, NodeReadError> {
     let NodeShape::Array(elements) = node.shape() else {
         return Err(NodeRefusal::Aggregate(AggregateRefusal::NotATriple).into());
     };
@@ -209,7 +206,7 @@ fn aggregated_triple<'n, N: CompactNode<'n>>(node: N) -> Result<AggregatedTriple
 }
 
 /// The value of one period.
-fn aggregate_value<'n, N: CompactNode<'n>>(node: N) -> Result<AggregateValue, ReadError<'n, N>> {
+fn aggregate_value<'n, N: CompactNode<'n>>(node: N) -> Result<AggregateValue, NodeReadError> {
     match node.shape() {
         NodeShape::Null => Ok(AggregateValue::Absent),
         NodeShape::Boolean(flag) => Ok(AggregateValue::Boolean(flag)),
@@ -222,7 +219,7 @@ fn aggregate_value<'n, N: CompactNode<'n>>(node: N) -> Result<AggregateValue, Re
 }
 
 /// The bound of a period: an instant, or null.
-fn instant<'n, N: CompactNode<'n>>(node: N) -> Result<Option<DateTime<Utc>>, ReadError<'n, N>> {
+fn instant<'n, N: CompactNode<'n>>(node: N) -> Result<Option<DateTime<Utc>>, NodeReadError> {
     match node.shape() {
         NodeShape::Null => Ok(None),
         NodeShape::String(text) => text
