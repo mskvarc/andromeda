@@ -138,7 +138,7 @@ pub fn attribute_name(key: AttributeNameKey, names: &KeyNames) -> Result<Attribu
 }
 
 /// One assembled instance: its attribute, its `datasetId` and the instance.
-pub type AssembledInstance = (AttributeName, Option<Identifier>, Instance);
+type AssembledInstance = (AttributeName, Option<Identifier>, Instance);
 
 /// The sub-attributes a stored instance's elements hold.
 ///
@@ -176,7 +176,8 @@ pub fn sub_attributes(elements: Vec<SubAttributeElement>, names: &KeyNames) -> R
         let position = index + 1;
         let own = grouped(take_children(&mut built, &children[position])).map_err(AssemblyError::RepeatedSubAttribute)?;
         let name = attribute_name(element.members.attribute_name_key, names)?;
-        built[position] = Some(instance(name, element.members, (element.created_at, element.modified_at), own, names)?);
+        let (dataset_id, assembled) = instance(&name, element.members, (element.created_at, element.modified_at), own, names)?;
+        built[position] = Some((name, dataset_id, assembled));
     }
     grouped(take_children(&mut built, &children[0])).map_err(AssemblyError::RepeatedSubAttribute)
 }
@@ -199,7 +200,7 @@ fn take_children(built: &mut [Option<AssembledInstance>], positions: &[usize]) -
 ///
 /// Returns the [`RepeatedInstance`] when two instances hold one grain
 /// (clause 4.5.5).
-pub fn grouped(instances: Vec<AssembledInstance>) -> Result<Attributes, RepeatedInstance> {
+fn grouped(instances: Vec<AssembledInstance>) -> Result<Attributes, RepeatedInstance> {
     let mut by_name: IndexMap<AttributeName, Vec<(Option<Identifier>, Instance)>> = IndexMap::new();
     for (name, dataset_id, instance) in instances {
         by_name.entry(name).or_default().push((dataset_id, instance));
@@ -214,19 +215,19 @@ pub fn grouped(instances: Vec<AssembledInstance>) -> Result<Attributes, Repeated
         .collect()
 }
 
-/// One instance of `name` from its members.
+/// One instance of `name` from its members, with its `datasetId`.
 ///
 /// # Errors
 ///
 /// Returns [`AssemblyError`] when a key has no name in `names`, or when the
 /// members break an invariant of the stored layout.
 pub fn instance(
-    name: AttributeName,
+    name: &AttributeName,
     members: InstanceMembers,
     (created_at, modified_at): (Option<DateTime<Utc>>, Option<DateTime<Utc>>),
     sub_attributes: Attributes,
     names: &KeyNames,
-) -> Result<AssembledInstance, AssemblyError> {
+) -> Result<(Option<Identifier>, Instance), AssemblyError> {
     let InstanceMembers {
         attribute_name_key: _,
         dataset_id,
@@ -239,7 +240,7 @@ pub fn instance(
         expires_at,
     } = members;
     let stored = StoredFamily {
-        name: &name,
+        name,
         family: attribute_type_of(attribute_kind),
         names,
     };
@@ -257,5 +258,5 @@ pub fn instance(
         .modified_at(modified_at.map(SystemInstant::new))
         .sub_attributes(sub_attributes)
         .build();
-    Ok((name, dataset_id, instance))
+    Ok((dataset_id, instance))
 }

@@ -158,12 +158,17 @@ impl HeldKeys {
 }
 
 /// The names behind the keys an Entity's rows hold.
+///
+/// Assembly looks a key up for every attribute and every typed member it
+/// builds. The keys a read holds are few and dense, so each map is a vector
+/// sorted by key and a lookup is a binary search over integers, which costs
+/// less than hashing the key.
 #[derive(Debug, Default)]
 pub struct KeyNames {
-    /// Attribute names by `attribute_names` key.
-    attributes: HashMap<AttributeNameKey, AttributeName>,
-    /// Type IRIs by `entity_type_names` key.
-    types: HashMap<EntityTypeNameKey, NgsiLdReference>,
+    /// Attribute names, sorted by `attribute_names` key.
+    attributes: Vec<(AttributeNameKey, AttributeName)>,
+    /// Type IRIs, sorted by `entity_type_names` key.
+    types: Vec<(EntityTypeNameKey, NgsiLdReference)>,
 }
 
 impl KeyNames {
@@ -172,30 +177,60 @@ impl KeyNames {
         attributes: impl IntoIterator<Item = (AttributeNameKey, AttributeName)>,
         types: impl IntoIterator<Item = (EntityTypeNameKey, NgsiLdReference)>,
     ) -> KeyNames {
-        KeyNames {
-            attributes: attributes.into_iter().collect(),
-            types: types.into_iter().collect(),
-        }
+        let mut attributes: Vec<_> = attributes.into_iter().collect();
+        attributes.sort_unstable_by_key(|(key, _)| key.get());
+        let mut types: Vec<_> = types.into_iter().collect();
+        types.sort_unstable_by_key(|(key, _)| key.get());
+        KeyNames { attributes, types }
     }
 
     /// The attribute name behind `key`.
     #[must_use]
     pub fn attribute(&self, key: AttributeNameKey) -> Option<&AttributeName> {
-        self.attributes.get(&key)
+        named(&self.attributes, key.get(), AttributeNameKey::get)
     }
 
     /// The type IRI behind `key`.
     #[must_use]
     pub fn type_name(&self, key: EntityTypeNameKey) -> Option<&NgsiLdReference> {
-        self.types.get(&key)
+        named(&self.types, key.get(), EntityTypeNameKey::get)
     }
+}
+
+/// The name `pairs`, sorted by key as `code` reads it, holds under the key
+/// `wanted`.
+fn named<K: Copy, N>(pairs: &[(K, N)], wanted: i32, code: impl Fn(K) -> i32) -> Option<&N> {
+    pairs
+        .binary_search_by_key(&wanted, |(key, _)| code(*key))
+        .ok()
+        .and_then(|index| pairs.get(index))
+        .map(|(_, name)| name)
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::name_keys::NameKeys;
-    use andromeda_ngsi_ld_lexicon::{entity_type_name::EntityTypeName, reference::NgsiLdReference};
-    use andromeda_postgresql_stored_values::{entity_type_name_key::EntityTypeNameKey, resolved_names::ResolvedNames};
+    use crate::name_keys::{KeyNames, NameKeys};
+    use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, entity_type_name::EntityTypeName, reference::NgsiLdReference};
+    use andromeda_postgresql_stored_values::{attribute_name_key::AttributeNameKey, entity_type_name_key::EntityTypeNameKey, resolved_names::ResolvedNames};
+
+    #[test]
+    fn a_key_names_the_name_it_was_given_and_no_other() {
+        let attribute = |key: i32| format!("https://ex.org/a{key}").parse::<AttributeName>().expect("an attribute name");
+        let reference = |key: i32| format!("https://ex.org/T{key}").parse::<NgsiLdReference>().expect("a type IRI");
+        let names = KeyNames::from_pairs(
+            [9, 2, 5].map(|key| (AttributeNameKey::from(key), attribute(key))),
+            [7, -3, 4].map(|key| (EntityTypeNameKey::from(key), reference(key))),
+        );
+        for key in [9, 2, 5] {
+            pretty_assertions::assert_eq!(names.attribute(AttributeNameKey::from(key)), Some(&attribute(key)));
+        }
+        for key in [7, -3, 4] {
+            pretty_assertions::assert_eq!(names.type_name(EntityTypeNameKey::from(key)), Some(&reference(key)));
+        }
+        pretty_assertions::assert_eq!(names.attribute(AttributeNameKey::from(3)), None);
+        pretty_assertions::assert_eq!(names.type_name(EntityTypeNameKey::from(9)), None);
+        pretty_assertions::assert_eq!(KeyNames::default().attribute(AttributeNameKey::from(9)), None);
+    }
 
     #[test]
     fn a_resolved_type_key_names_its_type_iri() {

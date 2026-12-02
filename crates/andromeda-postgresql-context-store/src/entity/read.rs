@@ -14,7 +14,7 @@
 //! from), and runs on the [`PoolLane`] its caller names.
 
 use crate::{
-    current_attribute::read::{RowSelection, Rows, select_row_columns},
+    current_attribute::read::{RowSelection, Rows, row_columns::select_row_columns},
     entity::{
         entity_types::Search,
         mapper::stored_uri,
@@ -245,10 +245,15 @@ fn identified<'id>(ids: impl IntoIterator<Item = &'id str>) -> SimpleExpr {
 #[cfg(test)]
 mod tests {
     use crate::{
-        current_attribute::read::RowSelection,
+        current_attribute::read::{RowSelection, row_columns::RowColumn},
         entity::read::{entities_query, sys_attrs_query},
+        result_columns::{
+            contract_start,
+            fixtures::{contract_names, described, selected_names},
+        },
     };
     use andromeda_context_space::context_target::ContextTarget;
+    use andromeda_postgresql_context_query::entity_head::EntityHead;
     use andromeda_postgresql_stored_values::attribute_name_key::AttributeNameKey;
     use pretty_assertions::assert_eq;
     use sea_query::{PostgresQueryBuilder, Value};
@@ -261,6 +266,18 @@ mod tests {
 
     fn names(keys: &[i32]) -> Vec<AttributeNameKey> {
         keys.iter().copied().map(AttributeNameKey::from).collect()
+    }
+
+    /// The retrieve selects the head and then the row's columns, in the
+    /// order their readers read them, each of a type its reader decodes.
+    #[test]
+    fn a_retrieve_selects_the_head_then_the_row_contract() {
+        let selected = selected_names(&retrieve());
+        let expected = contract_names::<EntityHead>().chain(contract_names::<RowColumn>()).collect::<Vec<_>>();
+        assert_eq!(selected, expected);
+        let columns = described(selected);
+        assert_eq!(contract_start::<EntityHead, _>(&columns), Ok(0));
+        assert_eq!(contract_start::<RowColumn, _>(&columns), Ok(EntityHead::ALL.len()));
     }
 
     /// Assembly orders the rows by ordinal, so the retrieve reads the

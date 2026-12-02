@@ -73,6 +73,9 @@ pub mod posted_query;
 /// The optional extensions brought to the shipped version by dropping and
 /// creating them again.
 pub mod recreated_extension;
+/// Reading a statement's result by the order its statement selects its
+/// columns in.
+pub mod result_columns;
 /// The schema contract one tenant database carries, and what it is checked against.
 pub mod schema_contract;
 /// Reading and setting the search path of a connection.

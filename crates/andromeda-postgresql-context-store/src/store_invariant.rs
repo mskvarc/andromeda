@@ -5,7 +5,12 @@
 //! two pieces of this adapter, or an identifier it minted itself, and reaching
 //! one means the adapter is wrong rather than the data or the database.
 
+use crate::{
+    current_attribute::read::row_columns::{RowColumn, RowKey},
+    result_columns::ColumnDrift,
+};
 use andromeda_ngsi_ld_lexicon::attribute_name::AttributeName;
+use andromeda_postgresql_context_query::entity_head::EntityHead;
 use strum::Display;
 use thiserror::Error;
 
@@ -63,6 +68,17 @@ pub enum StoreInvariant {
         /// The number the count answered.
         count: i64,
     },
+    /// A statement's heads are not selected as their reader reads them.
+    #[error("entity heads are not selected as they are read: {0}")]
+    HeadColumns(#[from] ColumnDrift<EntityHead>),
+    /// A statement's `current_attributes` rows are not selected as their
+    /// reader reads them.
+    #[error("attribute rows are not selected as they are read: {0}")]
+    RowColumns(#[from] ColumnDrift<RowColumn>),
+    /// A statement's rows do not carry their Entity's key where their reader
+    /// reads it.
+    #[error("attribute rows do not carry their entity key as it is read: {0}")]
+    RowKeyColumn(#[from] ColumnDrift<RowKey>),
 }
 
 #[cfg(test)]

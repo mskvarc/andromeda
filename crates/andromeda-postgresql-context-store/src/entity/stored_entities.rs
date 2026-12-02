@@ -13,25 +13,23 @@
 
 use crate::{
     current_attribute::{
-        read::{RowSelection, row_of, rows_of},
+        read::{
+            RowSelection,
+            row_columns::{RowColumn, RowKey},
+            row_of,
+            rows_of,
+        },
         row::CurrentAttributeRow,
     },
-    entity::{
-        entity_types::Search,
-        mapper::{stored_entity_key, stored_uri},
-        repo::EntityRepository,
-        stored_entity_error::StoredEntityError,
-        unreadable_entity::UnreadableEntity,
-    },
+    entity::{entity_types::Search, mapper::stored_entity_key, repo::EntityRepository, stored_head::StoredHead, unreadable_entity::UnreadableEntity},
     entity_state_record::stored_state::StoredState,
     error::ContextStoreError,
+    result_columns::ContractReader,
+    store_invariant::StoreInvariant,
 };
 use andromeda_context_commit::entity_version::EntityVersion;
 use andromeda_context_space::context_target::ContextTarget;
 use andromeda_entity::{entity_snapshot::EntitySnapshot, port::retrieved_entity::RetrievedEntity};
-use andromeda_ngsi_ld_entity::scopes::Scopes;
-use andromeda_ngsi_ld_lexicon::{identifier::Identifier, scope::path::ScopePath};
-use andromeda_ngsi_ld_model::notification::SysAttrsSnapshot;
 use andromeda_postgresql_attribute_instance::{
     name_keys::{HeldKeys, KeyNames},
     name_resolution::names_of,
@@ -39,97 +37,11 @@ use andromeda_postgresql_attribute_instance::{
 use andromeda_postgresql_branch::table_of;
 use andromeda_postgresql_context_query::entity_head::{EntityHead, select_head};
 use andromeda_postgresql_pool::pool_share::PoolLane;
-use andromeda_postgresql_schema::current::{CurrentAttributes, E, Entities, EntitySearch};
-use andromeda_postgresql_stored_values::{entity_key::EntityKey, entity_type_name_key::EntityTypeNameKey};
-use sea_query::{Expr, ExprTrait, Iden, JoinType, Query, SelectStatement};
-use sqlx::{Row, postgres::PgRow};
+use andromeda_postgresql_schema::current::{E, Entities, EntitySearch};
+use andromeda_postgresql_stored_values::entity_key::EntityKey;
+use sea_query::{Expr, ExprTrait, JoinType, Query, SelectStatement};
+use sqlx::postgres::PgRow;
 use std::{collections::HashMap, sync::Arc};
-
-/// An Entity's members beside its attributes, as read.
-#[derive(Debug)]
-pub struct StoredHead {
-    /// The key the Entity's rows are read by.
-    key: EntityKey,
-    /// The identifier.
-    id: Identifier,
-    /// The type keys, in written order.
-    types: Vec<EntityTypeNameKey>,
-    /// The Scopes as written (clause 4.18), `None` when the Entity has none.
-    scope: Option<Scopes>,
-    /// The clause 4.8 and 4.22 instants.
-    sys_attrs: SysAttrsSnapshot,
-    /// The version the row stood at when it was read.
-    version: EntityVersion,
-}
-
-impl StoredHead {
-    /// The head a statement read through
-    /// [`select_head`](andromeda_postgresql_context_query::entity_head::select_head),
-    /// or the Entity it names when a column past its key and identifier does
-    /// not read back.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`ContextStoreError`] when the key or the identifier does not
-    /// read back, without which the Entity cannot be named.
-    pub(crate) fn of(row: &PgRow) -> Result<Result<StoredHead, UnreadableEntity>, ContextStoreError> {
-        let key = stored_entity_key(row.try_get(EntityHead::EntityKey.unquoted())?)?;
-        let id = stored_uri(row.try_get(EntityHead::Id.unquoted())?)?;
-        Ok(match HeadColumns::of(row) {
-            Ok(columns) => Ok(StoredHead {
-                key,
-                id,
-                types: columns.types,
-                scope: columns.scope,
-                sys_attrs: columns.sys_attrs,
-                version: EntityVersion::new(key.get(), columns.write_count),
-            }),
-            Err(fault) => Err(UnreadableEntity { id, fault: Box::new(fault) }),
-        })
-    }
-}
-
-/// The columns of a head beside its key and identifier.
-struct HeadColumns {
-    /// The type keys, in written order.
-    types: Vec<EntityTypeNameKey>,
-    /// The Scopes as written, `None` when the Entity has none.
-    scope: Option<Scopes>,
-    /// The clause 4.8 and 4.22 instants.
-    sys_attrs: SysAttrsSnapshot,
-    /// The number of writes the Entity's row has taken.
-    write_count: i64,
-}
-
-impl HeadColumns {
-    /// The columns of `row` beside its key and identifier.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`ContextStoreError`] when a column does not decode or a Scope
-    /// does not read back.
-    fn of(row: &PgRow) -> Result<HeadColumns, ContextStoreError> {
-        // An entity without a Scope stores NULL rather than an empty list.
-        let written: Option<Vec<String>> = row.try_get(EntityHead::VerbatimScopePaths.unquoted())?;
-        let paths = written
-            .into_iter()
-            .flatten()
-            .map(ScopePath::try_from)
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(StoredEntityError::Scope)?;
-        let types: Vec<i32> = row.try_get(EntityHead::EntityTypeNameKeys.unquoted())?;
-        Ok(HeadColumns {
-            types: types.into_iter().map(EntityTypeNameKey::from).collect(),
-            scope: Scopes::try_from_paths(paths).ok(),
-            sys_attrs: SysAttrsSnapshot {
-                created_at: row.try_get(EntityHead::CreatedAt.unquoted())?,
-                modified_at: row.try_get(EntityHead::ModifiedAt.unquoted())?,
-                expires_at: row.try_get(EntityHead::ExpiresAt.unquoted())?,
-            },
-            write_count: row.try_get(EntityHead::WriteCount.unquoted())?,
-        })
-    }
-}
 
 /// An Entity as read, with the version its row stood at.
 #[derive(Debug)]
@@ -172,11 +84,15 @@ impl GatheredEntities {
     ///
     /// # Errors
     ///
-    /// Returns [`ContextStoreError`] when a head's key or identifier does not
-    /// read back.
+    /// Returns [`ContextStoreError`] when the result's columns are not those
+    /// of a head, or when a head's key or identifier does not read back.
     pub fn of_heads(rows: &[PgRow]) -> Result<GatheredEntities, ContextStoreError> {
+        let mut heads = ContractReader::<EntityHead>::default();
         Ok(GatheredEntities {
-            heads: rows.iter().map(StoredHead::of).collect::<Result<_, _>>()?,
+            heads: rows
+                .iter()
+                .map(|row| StoredHead::of(&heads.cells(row).map_err(StoreInvariant::from)?))
+                .collect::<Result<_, _>>()?,
             ..GatheredEntities::default()
         })
     }
@@ -187,16 +103,19 @@ impl GatheredEntities {
     ///
     /// # Errors
     ///
-    /// Returns [`ContextStoreError`] when a head's key or identifier does not
+    /// Returns [`ContextStoreError`] when the result's columns are not those
+    /// of a head and its rows, or when a head's key or identifier does not
     /// read back.
     pub fn of_joined(rows: &[PgRow]) -> Result<GatheredEntities, ContextStoreError> {
+        let (mut heads, mut attribute_rows) = (ContractReader::<EntityHead>::default(), ContractReader::<RowColumn>::default());
         let mut gathered = GatheredEntities::default();
         for row in rows {
-            let key = stored_entity_key(row.try_get(EntityHead::EntityKey.unquoted())?)?;
+            let head = heads.cells(row).map_err(StoreInvariant::from)?;
+            let key = stored_entity_key(head.entity_key()?)?;
             if !gathered.rows.contains_key(&key) {
-                gathered.heads.push(StoredHead::of(row)?);
+                gathered.heads.push(StoredHead::of(&head)?);
             }
-            gathered.hold(key, row);
+            gathered.hold(key, row_of(&attribute_rows.cells(row).map_err(StoreInvariant::from)?));
         }
         Ok(gathered)
     }
@@ -207,22 +126,23 @@ impl GatheredEntities {
     ///
     /// # Errors
     ///
-    /// Returns [`ContextStoreError`] when a row's Entity key does not read
-    /// back.
+    /// Returns [`ContextStoreError`] when the result's columns are not those
+    /// of the rows, or when a row's Entity key does not read back.
     pub fn add_rows(&mut self, rows: &[PgRow]) -> Result<(), ContextStoreError> {
+        let (mut keys, mut attribute_rows) = (ContractReader::<RowKey>::default(), ContractReader::<RowColumn>::default());
         for row in rows {
-            let key = stored_entity_key(row.try_get(CurrentAttributes::EntityKey.unquoted())?)?;
-            self.hold(key, row);
+            let key = stored_entity_key(keys.cells(row).map_err(StoreInvariant::from)?.entity_key()?)?;
+            self.hold(key, row_of(&attribute_rows.cells(row).map_err(StoreInvariant::from)?));
         }
         Ok(())
     }
 
-    /// Hold the attribute row `row` carries under the Entity `key`, or its
-    /// fault when it does not read back.
-    fn hold(&mut self, key: EntityKey, row: &PgRow) {
+    /// Hold the attribute row `read` under the Entity `key`, or its fault when
+    /// it did not read back.
+    fn hold(&mut self, key: EntityKey, read: Result<Option<CurrentAttributeRow>, ContextStoreError>) {
         let held = self.rows.entry(key).or_default();
-        match row_of(row) {
-            Ok(Some(read)) => held.push(read),
+        match read {
+            Ok(Some(row)) => held.push(row),
             Ok(None) => {}
             Err(fault) => {
                 self.row_faults.entry(key).or_insert(fault);
@@ -387,13 +307,19 @@ mod tests {
     use crate::{
         current_attribute::{flatten::flatten, row::CurrentAttributeRow},
         entity::{
-            stored_entities::{GatheredEntities, StoredHead, VersionedEntity},
+            stored_entities::{GatheredEntities, VersionedEntity, heads_statement},
             stored_entity_error::StoredEntityError,
+            stored_head::StoredHead,
             unreadable_entity::{UnreadableEntity, every_entity},
         },
         error::ContextStoreError,
+        result_columns::{
+            contract_start,
+            fixtures::{contract_names, described, selected_names},
+        },
     };
     use andromeda_context_commit::entity_version::EntityVersion;
+    use andromeda_context_space::context_target::ContextTarget;
     use andromeda_ngsi_ld_entity::entity_state::EntityState;
     use andromeda_ngsi_ld_lexicon::{
         attribute_name::AttributeName,
@@ -403,6 +329,7 @@ mod tests {
     };
     use andromeda_ngsi_ld_model::notification::SysAttrsSnapshot;
     use andromeda_postgresql_attribute_instance::name_keys::{KeyNames, NameKeys};
+    use andromeda_postgresql_context_query::entity_head::EntityHead;
     use andromeda_postgresql_stored_values::{
         attribute_name_key::AttributeNameKey,
         entity_key::EntityKey,
@@ -411,6 +338,7 @@ mod tests {
     };
     use chrono::{TimeZone, Utc};
     use pretty_assertions::assert_eq;
+    use sea_query::PostgresQueryBuilder;
     use serde_json::json;
     use std::cmp::Reverse;
 
@@ -469,6 +397,15 @@ mod tests {
             },
             version: EntityVersion::new(key, 1),
         }
+    }
+
+    /// The heads the expiry sweep reads are selected as the head reader
+    /// reads them.
+    #[test]
+    fn the_heads_statement_selects_the_head_contract() {
+        let selected = selected_names(&heads_statement(&ContextTarget::Live).to_string(PostgresQueryBuilder));
+        assert_eq!(selected, contract_names::<EntityHead>().collect::<Vec<_>>());
+        assert_eq!(contract_start::<EntityHead, _>(&described(selected)), Ok(0));
     }
 
     /// Stage one fixes the order of the page and stage two reads rows in no
