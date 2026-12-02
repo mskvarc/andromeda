@@ -26,7 +26,7 @@ use andromeda_postgresql_query::{
 use andromeda_postgresql_schema::current::{Entities, EntitySearch};
 use andromeda_postgresql_seaquery::{aggregate::count_over_all, branch::qualified, scalar_subquery::scalar_subquery};
 use derive_more::TryFrom;
-use sea_query::{Alias, Condition, Expr, ExprTrait, JoinType, Query, SelectStatement};
+use sea_query::{Alias, Condition, Expr, ExprTrait, JoinType, Query, SelectStatement, SimpleExpr};
 
 /// Column name the total of a counted query is read back under.
 ///
@@ -39,6 +39,11 @@ pub const TOTAL_COUNT_COLUMN: &str = "total_count";
 
 /// Column name a gated page's rows name the step that answered it under.
 pub const GATED_STEP_COLUMN: &str = "gated_step";
+
+/// Column name the heads of a page narrowed to a horizon say under whether
+/// the distance each is sorted by lies within it; `NULL` for a head measured
+/// at no distance.
+pub const WITHIN_HORIZON_COLUMN: &str = "within_horizon";
 
 /// The step of a gated page that answered it, as its rows name it under
 /// [`GATED_STEP_COLUMN`].
@@ -148,6 +153,11 @@ pub fn projected_page(mut page: SelectStatement, rows: &EntityRowRefs, keys: Vec
 #[must_use]
 pub fn sort_column(position: usize) -> Alias {
     Alias::new(format!("sort_{position}"))
+}
+
+/// `column` of the page, as the statement [`heads_over`] builds reads it.
+pub(crate) fn page_column(column: Alias) -> SimpleExpr {
+    Expr::col((Alias::new(PAGE), column))
 }
 
 /// Read the head of every Entity a projected `page` keeps, in its order,

@@ -167,7 +167,7 @@ mod tests {
         page_window::PageWindow,
         type_selection::TypeSelection,
     };
-    use andromeda_postgresql_query::query_names::QueryNames;
+    use andromeda_postgresql_query::{ordering::ordering_reach::OrderingReach, query_names::QueryNames};
     use andromeda_postgresql_seaquery::{assert_statement_snapshot, statement_planning::StatementPlanning};
     use andromeda_postgresql_stored_values::{attribute_name_key::AttributeNameKey, entity_type_name_key::EntityTypeNameKey, resolved_names::ResolvedNames};
     use iri_rs::IriBuf;
@@ -202,7 +202,7 @@ mod tests {
     }
 
     fn statement(query: &CompiledEntityQuery, window: &PageWindow) -> SelectStatement {
-        build_query(&ContextTarget::Live, query, window, CountPolicy::Omit, &names())
+        build_query(&ContextTarget::Live, query, window, CountPolicy::Omit, &names(), OrderingReach::Whole)
             .expect("valid entity query")
             .select
     }
@@ -405,7 +405,15 @@ mod tests {
             .into_iter()
             .enumerate()
         {
-            let built = build_query(&ContextTarget::Live, &query, &PageWindow::offset(100, 0), CountPolicy::Omit, &names()).expect("valid entity query");
+            let built = build_query(
+                &ContextTarget::Live,
+                &query,
+                &PageWindow::offset(100, 0),
+                CountPolicy::Omit,
+                &names(),
+                OrderingReach::Whole,
+            )
+            .expect("valid entity query");
             assert_statement_snapshot!(
                 format!("value-walk-page-an-ordering-the-value-index-cannot-serve-keeps-the-plain-page-{}", index + 1),
                 built.select
@@ -424,6 +432,7 @@ mod tests {
             &PageWindow::offset(100, 0),
             CountPolicy::Omit,
             &names(),
+            OrderingReach::Whole,
         )
         .expect("valid entity query");
         assert_eq!(built.planning, StatementPlanning::GatedBranches);
@@ -440,6 +449,7 @@ mod tests {
             &PageWindow::offset(100, 0),
             CountPolicy::Emit,
             &names(),
+            OrderingReach::Whole,
         )
         .expect("valid entity query");
         let EntityTotal::Counted(count) = built.total else {

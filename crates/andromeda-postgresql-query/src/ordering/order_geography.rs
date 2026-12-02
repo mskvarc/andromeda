@@ -50,27 +50,44 @@ pub fn geo_order_distance(
     reference: &[u8],
     reading: ReferenceReading,
 ) -> Option<SimpleExpr> {
-    // Built fresh per branch so the EWKB it binds is not shared as an owned value.
-    let reference_geometry = || reading.read(validated_geom_from_ewkb(SeaExpr::val(reference.to_vec())));
     match order_subject(geoproperty, attribute_names) {
         OrderSubject::None => None,
-        // Clause 4.22: past its own `expiresAt` the hoisted instance holds no
-        // geometry to measure to, exactly as an expired instance row does not.
-        OrderSubject::LocationColumn => Some(
-            CaseStatement::new()
-                .case(
-                    unexpired(outer.search_column(EntitySearch::LocationExpiresAt), instant_of(outer.standing())),
-                    st_distance_sphere(outer.search_column(EntitySearch::Location), reference_geometry()),
-                )
-                .finally(Keyword::Null)
-                .into(),
-        ),
+        OrderSubject::LocationColumn => Some(hoisted_location_distance(outer, reference, reading)),
         OrderSubject::Instances(attribute_name_key) => {
             let mut scan = geometry_instances_of(outer, ORDER_ALIAS, attribute_name_key);
-            scan.expr(Func::min(st_distance_sphere(instance_geometry_column(ORDER_ALIAS), reference_geometry())));
+            scan.expr(Func::min(st_distance_sphere(
+                instance_geometry_column(ORDER_ALIAS),
+                reference_geometry(reference, reading),
+            )));
             Some(SimpleExpr::SubQuery(None, Box::new(scan.into_sub_query_statement())))
         }
     }
+}
+
+/// The distance a `location` ordering measures for the search row `outer`
+/// names, as [`geo_order_distance`] renders it for the default `GeoProperty`:
+/// the spherical distance from the hoisted instance to the reference, `NULL`
+/// for an Entity with none.
+///
+/// A read that bounds a distance-ordered page measures with this expression,
+/// so it compares exactly the values the page sorts by.
+#[must_use]
+pub fn hoisted_location_distance(outer: &EntityRowRefs, reference: &[u8], reading: ReferenceReading) -> SimpleExpr {
+    // Clause 4.22: past its own `expiresAt` the hoisted instance holds no
+    // geometry to measure to, exactly as an expired instance row does not.
+    CaseStatement::new()
+        .case(
+            unexpired(outer.search_column(EntitySearch::LocationExpiresAt), instant_of(outer.standing())),
+            st_distance_sphere(outer.search_column(EntitySearch::Location), reference_geometry(reference, reading)),
+        )
+        .finally(Keyword::Null)
+        .into()
+}
+
+/// The repaired reference geometry bound from `reference`, read as `reading`
+/// says; each call binds the bytes as a value of its own.
+fn reference_geometry(reference: &[u8], reading: ReferenceReading) -> SimpleExpr {
+    reading.read(validated_geom_from_ewkb(SeaExpr::val(reference.to_vec())))
 }
 
 /// Alias the correlated ordering subquery reads `current_attributes`

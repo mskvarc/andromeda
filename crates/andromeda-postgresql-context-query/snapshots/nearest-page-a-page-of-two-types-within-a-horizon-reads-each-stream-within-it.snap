@@ -1,0 +1,135 @@
+---
+source: crates/andromeda-postgresql-context-query/src/nearest_page.rs
+---
+SELECT
+  "stored"."entity_key",
+  "stored"."id",
+  "stored"."entity_created_at",
+  "stored"."entity_modified_at",
+  "stored"."entity_write_count",
+  "stored"."entity_expires_at",
+  "stored"."entity_type_name_keys",
+  "stored"."verbatim_scope_paths",
+  "page"."sort_0" <= $1 AS "within_horizon"
+FROM
+  (
+    SELECT
+      *
+    FROM
+      (
+        SELECT
+          *
+        FROM
+          (
+            SELECT
+              "selected"."entity_key",
+              (
+                CASE
+                  WHEN (
+                    "entity_search"."location_expires_at" IS NULL
+                    OR "entity_search"."location_expires_at" > NOW()
+                  ) THEN ST_DistanceSphere(
+                    "entity_search"."location",
+                    ST_MakeValid(ST_GeomFromEWKB($2))
+                  )
+                  ELSE NULL
+                END
+              ) AS "sort_0",
+              array_position($3::text[], "order_value_0"."value_datatype") AS "sort_1",
+              (
+                CASE
+                  WHEN ("order_value_0"."value_datatype" = ('number')) THEN "order_value_0"."value_number"
+                END
+              ) AS "sort_2",
+              (
+                CASE
+                  WHEN (
+                    "order_value_0"."value_datatype" = ('https://uri.etsi.org/ngsi-ld/DateTime')
+                  ) THEN COALESCE(
+                    "order_value_0"."value_date_time",
+                    (
+                      CASE
+                        WHEN (
+                          "order_value_0"."value_declared_datatype" = ('https://uri.etsi.org/ngsi-ld/DateTime')
+                          AND pg_input_is_valid(
+                            regexp_replace(
+                              "order_value_0"."value_text",
+                              '^0000(.*)$',
+                              E'0001\\1 BC'
+                            ),
+                            'timestamptz'
+                          )
+                        ) THEN (
+                          regexp_replace(
+                            "order_value_0"."value_text",
+                            '^0000(.*)$',
+                            E'0001\\1 BC'
+                          )
+                        )::timestamptz
+                      END
+                    )
+                  )
+                END
+              ) AS "sort_3",
+              (
+                (
+                  CASE
+                    WHEN (
+                      "order_value_0"."value_datatype" = ('https://uri.etsi.org/ngsi-ld/Time')
+                    ) THEN (
+                      CASE
+                        WHEN (
+                          "order_value_0"."value_declared_datatype" = ('https://uri.etsi.org/ngsi-ld/Time')
+                          AND pg_input_is_valid(
+                            ('1970-01-01T') || "order_value_0"."value_text",
+                            'timestamptz'
+                          )
+                        ) THEN to_char(
+                          (
+                            (('1970-01-01T') || "order_value_0"."value_text")::timestamptz
+                          ) AT TIME ZONE ('UTC'),
+                          'HH24:MI:SS.US'
+                        ) || ('Z')
+                      END
+                    )
+                    ELSE COALESCE(
+                      "order_value_0"."value_text",
+                      ("order_value_0"."value_object" -> (0)) ->> ('@value'),
+                      "order_value_0"."value_object" ->> (0)
+                    )
+                  END
+                )
+              ) COLLATE "und-x-icu" AS "sort_4",
+              "selected"."id" AS "sort_5"
+            FROM
+              (
+                SELECT
+                  "entity_key",
+                  "id"
+                FROM
+                  "entity_type_members"
+                WHERE
+                  "entity_type_name_key" = (3)
+                  AND "is_current_member"
+              ) AS "selected"
+              JOIN "entity_search" ON "entity_search"."entity_key" = "selected"."entity_key"
+              LEFT JOIN LATERAL (
+                SELECT
+                  COALESCE(
+                    "ordered"."value_number",
+                    (
+                      CASE
+                        WHEN (
+                          jsonb_typeof("ordered"."value_object") = ('number')
+                        ) THEN (
+                          "ordered"."value_object" #>> ('{}'))::numeric END)) AS "value_number", COALESCE("ordered"."value_boolean", (CASE WHEN (jsonb_typeof("ordered"."value_object") = ('boolean')) THEN ("ordered"."value_object" #>> ('{}'))::boolean END)) AS "value_boolean", "ordered"."value_date_time" AS "value_date_time", COALESCE("ordered"."value_string", "ordered"."value_long_text", "ordered"."value_uri", "ordered"."value_long_uri", (CASE WHEN ("ordered"."attribute_kind" = (5)) THEN ("ordered"."value_object" -> (0)) ->> ('@value') END), (CASE WHEN (jsonb_typeof("ordered"."value_object") = ('string')) THEN ("ordered"."value_object" #>> ('{}'))::text END)) AS "value_text", (CASE WHEN ("ordered"."value_kind" = (8)) THEN 'https://uri.etsi.org/ngsi-ld/Date' WHEN ("ordered"."value_kind" = (9)) THEN 'https://uri.etsi.org/ngsi-ld/Time' END) AS "value_declared_datatype", COALESCE((CASE WHEN (jsonb_typeof("ordered"."value_object") IN ('object', 'array')) THEN "ordered"."value_object" END), (CASE WHEN ("ordered"."value_geometry" IS NOT NULL) THEN jsonb_build_object() END)) AS "value_object", COALESCE((CASE WHEN ("ordered"."value_kind" = (1)) THEN 'number' WHEN ("ordered"."value_kind" = (2)) THEN 'string' WHEN ("ordered"."value_kind" = (3)) THEN 'boolean' WHEN ("ordered"."value_kind" = (6)) THEN 'https://uri.etsi.org/ngsi-ld/DateTime' WHEN ("ordered"."value_kind" = (7)) THEN 'string' WHEN ("ordered"."value_kind" = (8)) THEN 'https://uri.etsi.org/ngsi-ld/Date' WHEN ("ordered"."value_kind" = (9)) THEN 'https://uri.etsi.org/ngsi-ld/Time' WHEN ("ordered"."value_kind" = (10)) THEN 'number' WHEN ("ordered"."value_kind" = (11)) THEN 'boolean' END), (CASE WHEN (COALESCE("ordered"."value_number", (CASE WHEN (jsonb_typeof("ordered"."value_object") = ('number')) THEN ("ordered"."value_object" #>> ('{}'))::numeric END)) IS NOT NULL) THEN 'number' WHEN (COALESCE("ordered"."value_boolean", (CASE WHEN (jsonb_typeof("ordered"."value_object") = ('boolean')) THEN ("ordered"."value_object" #>> ('{}'))::boolean END)) IS NOT NULL) THEN 'boolean' WHEN ("ordered"."value_date_time" IS NOT NULL) THEN 'https://uri.etsi.org/ngsi-ld/DateTime' WHEN ((CASE WHEN ("ordered"."value_kind" = (8)) THEN 'https://uri.etsi.org/ngsi-ld/Date' WHEN ("ordered"."value_kind" = (9)) THEN 'https://uri.etsi.org/ngsi-ld/Time' END) = ('https://uri.etsi.org/ngsi-ld/DateTime')) THEN 'https://uri.etsi.org/ngsi-ld/DateTime' WHEN ((CASE WHEN ("ordered"."value_kind" = (8)) THEN 'https://uri.etsi.org/ngsi-ld/Date' WHEN ("ordered"."value_kind" = (9)) THEN 'https://uri.etsi.org/ngsi-ld/Time' END) = ('https://uri.etsi.org/ngsi-ld/Date')) THEN 'https://uri.etsi.org/ngsi-ld/Date' WHEN ((CASE WHEN ("ordered"."value_kind" = (8)) THEN 'https://uri.etsi.org/ngsi-ld/Date' WHEN ("ordered"."value_kind" = (9)) THEN 'https://uri.etsi.org/ngsi-ld/Time' END) = ('https://uri.etsi.org/ngsi-ld/Time')) THEN 'https://uri.etsi.org/ngsi-ld/Time' WHEN (COALESCE("ordered"."value_string", "ordered"."value_long_text", "ordered"."value_uri", "ordered"."value_long_uri", (CASE WHEN ("ordered"."attribute_kind" = (5)) THEN ("ordered"."value_object" -> (0)) ->> ('@value') END), (CASE WHEN (jsonb_typeof("ordered"."value_object") = ('string')) THEN ("ordered"."value_object" #>> ('{}'))::text END)) IS NOT NULL) THEN 'string' WHEN ("ordered"."value_object" IN (jsonb_build_object('@value', NULL::jsonb, '@type', '@json'), 'null'::jsonb)) THEN 'null' WHEN (jsonb_typeof(COALESCE((CASE WHEN (jsonb_typeof("ordered"."value_object") IN ('object', 'array')) THEN "ordered"."value_object" END), (CASE WHEN ("ordered"."value_geometry" IS NOT NULL) THEN jsonb_build_object() END))) = ('array') OR (COALESCE((CASE WHEN (jsonb_typeof("ordered"."value_object") IN ('object', 'array')) THEN "ordered"."value_object" END), (CASE WHEN ("ordered"."value_geometry" IS NOT NULL) THEN jsonb_build_object() END)) ? ('@list'))) THEN 'array' WHEN (COALESCE((CASE WHEN (jsonb_typeof("ordered"."value_object") IN ('object', 'array')) THEN "ordered"."value_object" END), (CASE WHEN ("ordered"."value_geometry" IS NOT NULL) THEN jsonb_build_object() END)) IS NOT NULL) THEN 'object' END)) AS "value_datatype" FROM (SELECT "ca".* FROM "current_attributes" AS "ca" WHERE "ca"."entity_key" = "selected"."entity_key" AND "ca"."attribute_name_key" = $4 AND ("ca"."expires_at" IS NULL OR "ca"."expires_at" > NOW()) ORDER BY "ca"."ordinal" ASC LIMIT 1) AS "ordered") AS "order_value_0" ON TRUE WHERE "selected"."entity_key" NOT IN (SELECT "entity_key" FROM "entities" WHERE "expires_at" <= NOW()) AND ("entity_search"."location" IS NOT NULL AND (COALESCE("entity_search"."location_reach", "entity_search"."location") && ST_MakeEnvelope($5, $6, $7, $8, $9))) ORDER BY "sort_0" ASC NULLS LAST, "sort_1" ASC NULLS LAST, "sort_2" ASC, "sort_3" ASC, "sort_4" ASC, "sort_5" ASC LIMIT 21) AS "stream" UNION ALL (SELECT * FROM (SELECT "selected"."entity_key", (CASE WHEN ("entity_search"."location_expires_at" IS NULL OR "entity_search"."location_expires_at" > NOW()) THEN ST_DistanceSphere("entity_search"."location", ST_MakeValid(ST_GeomFromEWKB($2))) ELSE NULL END) AS "sort_0", array_position($10::text[], "order_value_0"."value_datatype") AS "sort_1", (CASE WHEN ("order_value_0"."value_datatype" = ('number')) THEN "order_value_0"."value_number" END) AS "sort_2", (CASE WHEN ("order_value_0"."value_datatype" = ('https://uri.etsi.org/ngsi-ld/DateTime')) THEN COALESCE("order_value_0"."value_date_time", (CASE WHEN ("order_value_0"."value_declared_datatype" = ('https://uri.etsi.org/ngsi-ld/DateTime') AND pg_input_is_valid(regexp_replace("order_value_0"."value_text", '^0000(.*)$', E'0001\\1 BC'), 'timestamptz')) THEN (regexp_replace("order_value_0"."value_text", '^0000(.*)$', E'0001\\1 BC'))::timestamptz END)) END) AS "sort_3", ((CASE WHEN ("order_value_0"."value_datatype" = ('https://uri.etsi.org/ngsi-ld/Time')) THEN (CASE WHEN ("order_value_0"."value_declared_datatype" = ('https://uri.etsi.org/ngsi-ld/Time') AND pg_input_is_valid(('1970-01-01T') || "order_value_0"."value_text", 'timestamptz')) THEN to_char(((('1970-01-01T') || "order_value_0"."value_text")::timestamptz) AT TIME ZONE ('UTC'), 'HH24:MI:SS.US') || ('Z') END) ELSE COALESCE("order_value_0"."value_text", ("order_value_0"."value_object" -> (0)) ->> ('@value'), "order_value_0"."value_object" ->> (0)) END)) COLLATE "und-x-icu" AS "sort_4", "selected"."id" AS "sort_5" FROM (SELECT "unseen"."entity_key", "unseen"."id" FROM (SELECT "entity_key", "id" FROM "entity_type_members" WHERE "entity_type_name_key" = (4) AND "is_current_member") AS "unseen" WHERE NOT EXISTS(SELECT 1 FROM "entity_type_members" AS "type_member" WHERE "type_member"."entity_type_name_key" = (3) AND "type_member"."id" = "unseen"."id" AND "type_member"."is_current_member")) AS "selected" JOIN "entity_search" ON "entity_search"."entity_key" = "selected"."entity_key" LEFT JOIN LATERAL (SELECT COALESCE("ordered"."value_number", (CASE WHEN (jsonb_typeof("ordered"."value_object") = ('number')) THEN ("ordered"."value_object" #>> ('{}'))::numeric END)) AS "value_number", COALESCE("ordered"."value_boolean", (CASE WHEN (jsonb_typeof("ordered"."value_object") = ('boolean')) THEN ("ordered"."value_object" #>> ('{}'))::boolean END)) AS "value_boolean", "ordered"."value_date_time" AS "value_date_time", COALESCE("ordered"."value_string", "ordered"."value_long_text", "ordered"."value_uri", "ordered"."value_long_uri", (CASE WHEN ("ordered"."attribute_kind" = (5)) THEN ("ordered"."value_object" -> (0)) ->> ('@value') END), (CASE WHEN (jsonb_typeof("ordered"."value_object") = ('string')) THEN ("ordered"."value_object" #>> ('{}'))::text END)) AS "value_text", (CASE WHEN ("ordered"."value_kind" = (8)) THEN 'https://uri.etsi.org/ngsi-ld/Date' WHEN ("ordered"."value_kind" = (9)) THEN 'https://uri.etsi.org/ngsi-ld/Time' END) AS "value_declared_datatype", COALESCE((CASE WHEN (jsonb_typeof("ordered"."value_object") IN ('object', 'array')) THEN "ordered"."value_object" END), (CASE WHEN ("ordered"."value_geometry" IS NOT NULL) THEN jsonb_build_object() END)) AS "value_object", COALESCE((CASE WHEN ("ordered"."value_kind" = (1)) THEN 'number' WHEN ("ordered"."value_kind" = (2)) THEN 'string' WHEN ("ordered"."value_kind" = (3)) THEN 'boolean' WHEN ("ordered"."value_kind" = (6)) THEN 'https://uri.etsi.org/ngsi-ld/DateTime' WHEN ("ordered"."value_kind" = (7)) THEN 'string' WHEN ("ordered"."value_kind" = (8)) THEN 'https://uri.etsi.org/ngsi-ld/Date' WHEN ("ordered"."value_kind" = (9)) THEN 'https://uri.etsi.org/ngsi-ld/Time' WHEN ("ordered"."value_kind" = (10)) THEN 'number' WHEN ("ordered"."value_kind" = (11)) THEN 'boolean' END), (CASE WHEN (COALESCE("ordered"."value_number", (CASE WHEN (jsonb_typeof("ordered"."value_object") = ('number')) THEN ("ordered"."value_object" #>> ('{}'))::numeric END)) IS NOT NULL) THEN 'number' WHEN (COALESCE("ordered"."value_boolean", (CASE WHEN (jsonb_typeof("ordered"."value_object") = ('boolean')) THEN ("ordered"."value_object" #>> ('{}'))::boolean END)) IS NOT NULL) THEN 'boolean' WHEN ("ordered"."value_date_time" IS NOT NULL) THEN 'https://uri.etsi.org/ngsi-ld/DateTime' WHEN ((CASE WHEN ("ordered"."value_kind" = (8)) THEN 'https://uri.etsi.org/ngsi-ld/Date' WHEN ("ordered"."value_kind" = (9)) THEN 'https://uri.etsi.org/ngsi-ld/Time' END) = ('https://uri.etsi.org/ngsi-ld/DateTime')) THEN 'https://uri.etsi.org/ngsi-ld/DateTime' WHEN ((CASE WHEN ("ordered"."value_kind" = (8)) THEN 'https://uri.etsi.org/ngsi-ld/Date' WHEN ("ordered"."value_kind" = (9)) THEN 'https://uri.etsi.org/ngsi-ld/Time' END) = ('https://uri.etsi.org/ngsi-ld/Date')) THEN 'https://uri.etsi.org/ngsi-ld/Date' WHEN ((CASE WHEN ("ordered"."value_kind" = (8)) THEN 'https://uri.etsi.org/ngsi-ld/Date' WHEN ("ordered"."value_kind" = (9)) THEN 'https://uri.etsi.org/ngsi-ld/Time' END) = ('https://uri.etsi.org/ngsi-ld/Time')) THEN 'https://uri.etsi.org/ngsi-ld/Time' WHEN (COALESCE("ordered"."value_string", "ordered"."value_long_text", "ordered"."value_uri", "ordered"."value_long_uri", (CASE WHEN ("ordered"."attribute_kind" = (5)) THEN ("ordered"."value_object" -> (0)) ->> ('@value') END), (CASE WHEN (jsonb_typeof("ordered"."value_object") = ('string')) THEN ("ordered"."value_object" #>> ('{}'))::text END)) IS NOT NULL) THEN 'string' WHEN ("ordered"."value_object" IN (jsonb_build_object('@value', NULL::jsonb, '@type', '@json'), 'null'::jsonb)) THEN 'null' WHEN (jsonb_typeof(COALESCE((CASE WHEN (jsonb_typeof("ordered"."value_object") IN ('object', 'array')) THEN "ordered"."value_object" END), (CASE WHEN ("ordered"."value_geometry" IS NOT NULL) THEN jsonb_build_object() END))) = ('array') OR (COALESCE((CASE WHEN (jsonb_typeof("ordered"."value_object") IN ('object', 'array')) THEN "ordered"."value_object" END), (CASE WHEN ("ordered"."value_geometry" IS NOT NULL) THEN jsonb_build_object() END)) ? ('@list'))) THEN 'array' WHEN (COALESCE((CASE WHEN (jsonb_typeof("ordered"."value_object") IN ('object', 'array')) THEN "ordered"."value_object" END), (CASE WHEN ("ordered"."value_geometry" IS NOT NULL) THEN jsonb_build_object() END)) IS NOT NULL) THEN 'object' END)) AS "value_datatype" FROM (SELECT "ca".* FROM "current_attributes" AS "ca" WHERE "ca"."entity_key" = "selected"."entity_key" AND "ca"."attribute_name_key" = $4 AND ("ca"."expires_at" IS NULL OR "ca"."expires_at" > NOW()) ORDER BY "ca"."ordinal" ASC LIMIT 1) AS "ordered") AS "order_value_0" ON TRUE WHERE "selected"."entity_key" NOT IN (SELECT "entity_key" FROM "entities" WHERE "expires_at" <= NOW()) AND ("entity_search"."location" IS NOT NULL AND (COALESCE("entity_search"."location_reach", "entity_search"."location") && ST_MakeEnvelope($5, $6, $7, $8, $9))) ORDER BY "sort_0" ASC NULLS LAST, "sort_1" ASC NULLS LAST, "sort_2" ASC, "sort_3" ASC, "sort_4" ASC, "sort_5" ASC LIMIT 21) AS "stream")) AS "streams" ORDER BY "sort_0" ASC NULLS LAST, "sort_1" ASC NULLS LAST, "sort_2" ASC, "sort_3" ASC, "sort_4" ASC, "sort_5" ASC LIMIT 21 OFFSET 0) AS "page" INNER JOIN LATERAL (SELECT "e"."entity_key" AS "entity_key", "e"."id" AS "id", "e"."created_at" AS "entity_created_at", "e"."modified_at" AS "entity_modified_at", "e"."write_count" AS "entity_write_count", "e"."expires_at" AS "entity_expires_at", "s"."entity_type_name_keys" AS "entity_type_name_keys", "s"."verbatim_scope_paths" AS "verbatim_scope_paths" FROM "entities" AS "e" INNER JOIN "entity_search" AS "s" ON "s"."entity_key" = "e"."entity_key" WHERE "e"."entity_key" = "page"."entity_key" LIMIT 1) AS "stored" ON TRUE ORDER BY "page"."sort_0" ASC NULLS LAST, "page"."sort_1" ASC NULLS LAST, "page"."sort_2" ASC, "page"."sort_3" ASC, "page"."sort_4" ASC, "page"."sort_5" ASC
+1: Double 812
+2: Bytes '\x0101000020E61000000000000000002D406666666666064740'
+3: Array ARRAY ['number','string','object','array','boolean','https://uri.etsi.org/ngsi-ld/Time','https://uri.etsi.org/ngsi-ld/Date','https://uri.etsi.org/ngsi-ld/DateTime','null']
+4: Int 9
+5: Double 14.489416672186717
+6: Double 46.04265551984601
+7: Double 14.510583327813283
+8: Double 46.057344480153986
+9: Int 4326
+10: Array ARRAY ['number','string','object','array','boolean','https://uri.etsi.org/ngsi-ld/Time','https://uri.etsi.org/ngsi-ld/Date','https://uri.etsi.org/ngsi-ld/DateTime','null']

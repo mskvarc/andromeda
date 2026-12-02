@@ -104,6 +104,12 @@ impl<'g> GeoReference<'g> {
         self.geometry
     }
 
+    /// How the statement reads the reference.
+    #[must_use]
+    pub const fn reading(&self) -> ReferenceReading {
+        self.reading
+    }
+
     /// The rectangle from `min` to `max` as a box test reads it, the corners
     /// derived from the reference.
     #[must_use]

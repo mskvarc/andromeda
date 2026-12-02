@@ -123,7 +123,7 @@ mod tests {
         namespace_expander::EXAMPLE_NAMESPACE,
         page_window::PageWindow,
     };
-    use andromeda_postgresql_query::query_names::QueryNames;
+    use andromeda_postgresql_query::{ordering::ordering_reach::OrderingReach, query_names::QueryNames};
     use andromeda_postgresql_seaquery::{assert_statement_snapshot, statement_planning::StatementPlanning};
     use andromeda_postgresql_stored_values::{attribute_name_key::AttributeNameKey, resolved_names::ResolvedNames};
     use pretty_assertions::assert_eq;
@@ -163,7 +163,7 @@ mod tests {
     }
 
     fn count_on(q: &str, window: &PageWindow) -> SelectStatement {
-        let built = build_query(&ContextTarget::Live, &query(q), window, CountPolicy::Emit, &names()).expect("valid entity query");
+        let built = build_query(&ContextTarget::Live, &query(q), window, CountPolicy::Emit, &names(), OrderingReach::Whole).expect("valid entity query");
         match built.total {
             EntityTotal::OnPageRows { uncounted: count } | EntityTotal::Counted(count) => count.count,
             EntityTotal::Omitted => panic!("a counted query has a total"),
@@ -188,6 +188,7 @@ mod tests {
             &PageWindow::offset(100, 0),
             CountPolicy::Emit,
             &names(),
+            OrderingReach::Whole,
         )
         .expect("valid entity query");
         let EntityTotal::OnPageRows { uncounted } = built.total else {
@@ -276,6 +277,7 @@ mod tests {
             &PageWindow::offset(100, 0),
             CountPolicy::Emit,
             &names(),
+            OrderingReach::Whole,
         )
         .expect("valid entity query");
         let EntityTotal::OnPageRows { uncounted } = built.total else {
@@ -305,6 +307,7 @@ mod tests {
             &PageWindow::offset(100, 0),
             CountPolicy::Emit,
             &names(),
+            OrderingReach::Whole,
         )
         .expect("valid entity query");
         assert!(matches!(built.total, EntityTotal::OnPageRows { .. }));

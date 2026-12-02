@@ -44,6 +44,7 @@ pub mod coordinate_path;
 pub mod coordinate_tape;
 pub mod coordinates_member;
 pub mod dimension;
+pub mod distance_horizon;
 pub mod foreign_members;
 pub mod form;
 pub mod geo_rel;

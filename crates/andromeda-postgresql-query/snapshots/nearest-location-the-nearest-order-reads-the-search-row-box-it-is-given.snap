@@ -1,0 +1,6 @@
+---
+source: crates/andromeda-postgresql-query/src/ordering/nearest_location.rs
+---
+SELECT
+  COALESCE("nearest"."location_reach", "nearest"."location") <-> ST_MakeValid(ST_GeomFromEWKB($1))
+1: Bytes '\x0101000020E61000000000000000002D406666666666064740'

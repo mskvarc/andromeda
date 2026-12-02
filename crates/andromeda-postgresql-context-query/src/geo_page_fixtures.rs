@@ -2,7 +2,8 @@
 //! count and walk stream tests share: the Entities of type `Sensor`, those of
 //! type `Sensor` or `Gateway`, and those within the square from `[0, 40]` to
 //! `[10, 50]` or within 5 km of a point, read against a dictionary that has
-//! recorded `location`; the ordering terms the ordered page tests build; the
+//! recorded `location`; the ordering terms the ordered page tests build, the
+//! distance ordering from a point among them; the
 //! order a head statement restates, which they compare; and how a statement
 //! reads its reference geometry and the envelope built around it.
 
@@ -18,12 +19,17 @@ use andromeda_ngsi_ld_query::{
     geo::compiled_geo_query::CompiledGeoQuery,
     name_stage::Written,
     namespace_expander::EXAMPLE_NAMESPACE,
-    ordering::{compiled_ordering_term::CompiledOrderingTerm, expanded_ordering_target::ExpandedOrderingTarget, ordering_direction::OrderingDirection},
+    ordering::{
+        compiled_ordering_term::CompiledOrderingTerm,
+        expanded_ordering_target::ExpandedOrderingTarget,
+        ordering_direction::OrderingDirection,
+        ordering_geometry::OrderingGeometry,
+    },
     page_window::PageWindow,
     type_selection::TypeSelection,
 };
 use andromeda_ngsi_ld_vocabulary::expanded::properties::LOCATION;
-use andromeda_postgresql_query::{geo_reference::ReferenceReading, query_names::QueryNames};
+use andromeda_postgresql_query::{geo_reference::ReferenceReading, ordering::ordering_reach::OrderingReach, query_names::QueryNames};
 use andromeda_postgresql_stored_values::{attribute_name_key::AttributeNameKey, entity_type_name_key::EntityTypeNameKey, resolved_names::ResolvedNames};
 use iri_rs::IriBuf;
 use sea_query::{PostgresQueryBuilder, SelectStatement};
@@ -142,7 +148,7 @@ pub(crate) fn past_first_sensor() -> PageWindow {
 /// `query` built over `window` on the live branch, with the total `count`
 /// asks for.
 pub(crate) fn built(query: &CompiledEntityQuery, window: &PageWindow, count: CountPolicy) -> EntityQuery {
-    build_query(&ContextTarget::Live, query, window, count, &names()).expect("valid entity query")
+    build_query(&ContextTarget::Live, query, window, count, &names(), OrderingReach::Whole).expect("valid entity query")
 }
 
 /// A term ordering by `target` in `direction`, under the default collation.
@@ -152,6 +158,15 @@ pub(crate) fn ordering_term(target: ExpandedOrderingTarget, direction: OrderingD
         direction,
         collation: None,
     }
+}
+
+/// `query` ordered by distance to `location` from (14.5, 46.05), in
+/// `direction`.
+pub(crate) fn by_distance(mut query: CompiledEntityQuery, direction: OrderingDirection) -> CompiledEntityQuery {
+    let from = serde_json::from_value::<Geometry>(serde_json::json!({ "type": "Point", "coordinates": [14.5, 46.05] })).expect("point parses");
+    query.ordering.geometry = Some(OrderingGeometry::new(from));
+    query.ordering.terms = vec![ordering_term(own_value(LOCATION.as_str()), direction)];
+    query
 }
 
 /// The own value of the Attribute whose expanded name is `attribute`.

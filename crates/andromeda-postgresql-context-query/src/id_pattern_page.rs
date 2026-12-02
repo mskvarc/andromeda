@@ -143,7 +143,7 @@ mod tests {
         pattern::Pattern,
         type_selection::TypeSelection,
     };
-    use andromeda_postgresql_query::query_names::QueryNames;
+    use andromeda_postgresql_query::{ordering::ordering_reach::OrderingReach, query_names::QueryNames};
     use andromeda_postgresql_seaquery::{assert_statement_snapshot, statement_planning::StatementPlanning};
     use andromeda_postgresql_stored_values::{attribute_name_key::AttributeNameKey, entity_type_name_key::EntityTypeNameKey, resolved_names::ResolvedNames};
     use iri_rs::IriBuf;
@@ -177,7 +177,7 @@ mod tests {
     }
 
     fn built(query: &CompiledEntityQuery, count: CountPolicy) -> EntityQuery {
-        build_query(&ContextTarget::Live, query, &PageWindow::offset(100, 0), count, &names()).expect("valid entity query")
+        build_query(&ContextTarget::Live, query, &PageWindow::offset(100, 0), count, &names(), OrderingReach::Whole).expect("valid entity query")
     }
 
     fn page_select(query: &CompiledEntityQuery) -> SelectStatement {

@@ -1,0 +1,10 @@
+---
+source: crates/andromeda-postgresql-query/src/ordering/nearest_location.rs
+---
+SELECT
+WHERE
+  "nearest"."location" IS NOT NULL
+  AND (
+    "nearest"."location_expires_at" IS NULL
+    OR "nearest"."location_expires_at" > NOW()
+  )

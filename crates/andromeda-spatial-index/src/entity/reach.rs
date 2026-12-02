@@ -6,7 +6,7 @@
 //! meet and for `near` up to a `maxDistance`, and unsound for the ones that
 //! match away from the reference.
 
-use andromeda_ngsi_ld_geometry::{geo_rel::GeoRel, great_circle::great_circle_bounds, near_envelope::NearEnvelope, planar::PlanarGeometry};
+use andromeda_ngsi_ld_geometry::{geo_rel::GeoRel, near_envelope::NearEnvelope, planar::PlanarGeometry};
 use rstar::{AABB, Envelope};
 use smallvec::{SmallVec, smallvec};
 
@@ -36,20 +36,23 @@ impl Reach {
             GeoRel::Disjoint | GeoRel::Near { max_distance: None, .. } => None,
             // Clause 4.10 `near` with a `maxDistance` reaches only what lies
             // within that distance of the reference, measured along
-            // great-circle edges on the spheroid; the envelope covers all of
-            // it.
+            // great-circle edges on the spheroid. The store judges the
+            // reference as `ST_MakeValid` repairs it, so the envelope covers
+            // every point within reach of that repair.
             GeoRel::Near {
                 max_distance: Some(max_distance),
                 ..
-            } => Some(great_circle_bounds(reference).map_or(Reach::WholePartition, |bounds| {
-                Reach::Boxes(
-                    NearEnvelope::around(bounds, *max_distance)
-                        .rects()
-                        .iter()
-                        .map(|rect| AABB::from_corners([rect.min().x, rect.min().y], [rect.max().x, rect.max().y]))
-                        .collect(),
-                )
-            })),
+            } => Some(
+                NearEnvelope::around_reference(reference, *max_distance).map_or(Reach::WholePartition, |envelope| {
+                    Reach::Boxes(
+                        envelope
+                            .rects()
+                            .iter()
+                            .map(|rect| AABB::from_corners([rect.min().x, rect.min().y], [rect.max().x, rect.max().y]))
+                            .collect(),
+                    )
+                }),
+            ),
             GeoRel::Within | GeoRel::Contains | GeoRel::Intersects | GeoRel::Equals | GeoRel::Overlaps => {
                 Some(reference.bounding_rect().map_or(Reach::WholePartition, |rect| {
                     Reach::Boxes(smallvec![AABB::from_corners([rect.min().x, rect.min().y], [rect.max().x, rect.max().y])])
@@ -64,5 +67,36 @@ impl Reach {
             Reach::WholePartition => true,
             Reach::Boxes(boxes) => boxes.iter().any(|reached| reached.intersects(envelope)),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::entity::reach::Reach;
+    use andromeda_ngsi_ld_geometry::{
+        form::{GeometryForm, PolygonRings},
+        geo_rel::GeoRel,
+        linear_ring::LinearRing,
+        planar::PlanarGeometry,
+        position::Position,
+        positive_distance::PositiveDistance,
+    };
+    use rstar::AABB;
+    use std::str::FromStr;
+
+    /// `ST_MakeValid` nodes the bowtie at (0, -60), and the great-circle arc
+    /// of its repaired edge to (-170, -70) reaches its southernmost point at
+    /// (-86.142, -87.772), far south of every written edge.
+    #[test]
+    fn a_near_reach_of_a_self_crossing_reference_meets_the_arcs_of_its_repair() {
+        let ring = [(-170.0, -50.0), (170.0, -70.0), (170.0, -50.0), (-170.0, -70.0), (-170.0, -50.0)]
+            .map(|(longitude, latitude)| Position::try_new(longitude, latitude, None).expect("a test position lies on the CRS84 axes"));
+        let bowtie = GeometryForm::Polygon(PolygonRings::new(vec![LinearRing::try_new(ring.to_vec()).expect("a closed test ring")]));
+        let near = GeoRel::Near {
+            max_distance: Some(PositiveDistance::from_str("1000").expect("positive distance")),
+            min_distance: None,
+        };
+        let reach = Reach::of(&near, &PlanarGeometry::project(&bowtie)).expect("near with a maximum has a reach");
+        assert!(reach.meets(&AABB::from_point([-86.142_4, -87.772])), "{reach:?}");
     }
 }

@@ -115,7 +115,7 @@ pub(crate) fn filter_read_before(
     let scope = selection
         .scope_q
         .as_ref()
-        .and_then(|scope_q| search_keys(source.schema, |_| Some(scope_paths_condition(scope_q))));
+        .and_then(|scope_q| search_keys(source.schema, |_| Some(scope_paths_condition(scope_q, EntitySearch::Table))));
     let Some(candidates) = scope else {
         return Ok(later);
     };
@@ -201,7 +201,7 @@ mod tests {
         ordering::ordering_direction::OrderingDirection,
         scope::scope_query::ScopeQuery,
     };
-    use andromeda_postgresql_query::{attribute_carriers::AttributeCarriers, query_names::QueryNames};
+    use andromeda_postgresql_query::{attribute_carriers::AttributeCarriers, ordering::ordering_reach::OrderingReach, query_names::QueryNames};
     use andromeda_postgresql_seaquery::assert_statement_snapshot;
     use andromeda_postgresql_stored_values::attribute_name_key::AttributeNameKey;
     use pretty_assertions::assert_eq;
@@ -231,7 +231,7 @@ mod tests {
     }
 
     fn page(query: &CompiledEntityQuery, names: &QueryNames, count: CountPolicy) -> EntityQuery {
-        build_query(&ContextTarget::Live, query, &first_page(), count, names).expect("valid entity query")
+        build_query(&ContextTarget::Live, query, &first_page(), count, names, OrderingReach::Whole).expect("valid entity query")
     }
 
     fn sql(query: &CompiledEntityQuery, names: &QueryNames) -> String {

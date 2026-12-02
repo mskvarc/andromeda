@@ -27,14 +27,17 @@ mod gated_steps;
 mod geo_page;
 #[cfg(test)]
 mod geo_page_fixtures;
+pub mod horizon_read;
 pub mod id_pattern_page;
 mod indexed_geo_page;
 pub mod keyed_count;
 pub mod keyed_page;
+mod nearest_page;
 mod occupied_columns;
 mod ordered_attribute;
 mod page_shape;
 mod page_walk;
+mod plain_page;
 pub mod selector_predicate;
 mod value_order;
 mod value_walk_page;

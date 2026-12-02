@@ -26,7 +26,7 @@ use andromeda_ngsi_ld_query::{
     type_selection::TypeSelection,
 };
 use andromeda_ngsi_ld_vocabulary::expanded::properties::LOCATION;
-use andromeda_postgresql_query::{attribute_carriers::AttributeCarriers, query_names::QueryNames};
+use andromeda_postgresql_query::{attribute_carriers::AttributeCarriers, ordering::ordering_reach::OrderingReach, query_names::QueryNames};
 use andromeda_postgresql_stored_values::{attribute_name_key::AttributeNameKey, entity_type_name_key::EntityTypeNameKey, resolved_names::ResolvedNames};
 use chrono::{DateTime, Utc};
 use iri_rs::IriBuf;
@@ -237,7 +237,8 @@ fn every_page_shape() -> Vec<(&'static str, CompiledEntityQuery, PageWindow, Cou
 /// Every statement a query runs: its page, every count it may run, and its
 /// identifiers alone.
 fn statements(compiled: &CompiledEntityQuery, window: &PageWindow, count: CountPolicy) -> Vec<SelectStatement> {
-    let EntityQuery { select, total, .. } = build_query(&ContextTarget::Live, compiled, window, count, &names()).expect("valid entity query");
+    let EntityQuery { select, total, .. } =
+        build_query(&ContextTarget::Live, compiled, window, count, &names(), OrderingReach::Whole).expect("valid entity query");
     let ids = build_ids_query(&ContextTarget::Live, compiled, window, &names())
         .expect("valid identifier query")
         .select;

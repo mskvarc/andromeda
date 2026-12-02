@@ -13,14 +13,19 @@
 //! Every box test is rendered here, against a [`GeometryBox`], which only a
 //! [`StoredGeometry`], a stream extent or a stream bucket grown from reaches
 //! yields: a bare geometry column never reaches a box test. A workspace
-//! architecture check refuses the box operators anywhere else.
+//! architecture check refuses the box operators anywhere else. The order a
+//! read takes from a box's index nearest first is rendered against the same
+//! box ([`GeometryBox::nearest_first`]).
 
-use crate::{error::RenderError, geo_reference::GeoReference};
-use andromeda_ngsi_ld_geometry::{geo_rel::GeoRel, great_circle::great_circle_bounds, near_envelope::NearEnvelope};
+use crate::{
+    error::RenderError,
+    geo_reference::{EncodedReference, GeoReference},
+};
+use andromeda_ngsi_ld_geometry::{distance_horizon::DistanceHorizon, geo_rel::GeoRel, near_envelope::NearEnvelope};
 use andromeda_postgresql_seaquery::{
     cast::cast,
     pg_type::PostgresType,
-    postgis::{bounding_boxes_overlap, judged_geometry, reach_or_geometry, unindexed_bounding_boxes_overlap},
+    postgis::{bounding_boxes_overlap, judged_geometry, knn_distance, reach_or_geometry, unindexed_bounding_boxes_overlap},
 };
 use sea_query::{ExprTrait, SimpleExpr};
 
@@ -99,6 +104,16 @@ impl GeometryBox {
     pub const fn stream_bucket(extent: SimpleExpr) -> GeometryBox {
         GeometryBox(extent)
     }
+
+    /// The planar distance from this box to `reference`, which a statement
+    /// sorting by it reads from the box's spatial index nearest first. It
+    /// orders a read and decides nothing: in degrees, without wrapping across
+    /// the antimeridian, it is no measure of clause 4.23.1 distance.
+    #[must_use]
+    pub fn nearest_first(&self, reference: &EncodedReference) -> SimpleExpr {
+        // clone: the distance owns its operand
+        knn_distance(self.0.clone(), reference.planar())
+    }
 }
 
 /// Whether a box test may be served by the box's spatial index.
@@ -118,9 +133,9 @@ pub enum BoxIndexing {
 /// A box test every geometry meeting `georel` against `reference` passes, or
 /// `None` when the relation admits no box.
 ///
-/// `near` with a `maxDistance` tests the [`NearEnvelope`] around the
-/// reference's great-circle bounds, as one or, across the antimeridian, two
-/// rectangles. `within`, `contains`, `intersects`, `overlaps` and `equals`
+/// `near` with a `maxDistance` tests the [`NearEnvelope::around_reference`],
+/// grown from the bounds of the reference as `ST_MakeValid` repairs it, as one
+/// or, across the antimeridian, two rectangles. `within`, `contains`, `intersects`, `overlaps` and `equals`
 /// each need the two geometries to share a point, so their boxes overlap: the
 /// test is the overlap with the reference as the relation reads it.
 /// `disjoint` and a `near` with only a `minDistance` match geometries
@@ -140,19 +155,8 @@ pub fn box_test(georel: &GeoRel, reference: &GeoReference<'_>, subject: &Geometr
         GeoRel::Near {
             max_distance: Some(max_distance),
             ..
-        } => Ok(great_circle_bounds(&reference.geometry().planar()).and_then(|bounds| {
-            NearEnvelope::around(bounds, *max_distance)
-                .rects()
-                .iter()
-                // clone: each rectangle of a split envelope tests the same box
-                .map(|rect| {
-                    overlap(
-                        subject.0.clone(),
-                        reference.envelope([rect.min().x, rect.min().y], [rect.max().x, rect.max().y]),
-                    )
-                })
-                .reduce(ExprTrait::or)
-        })),
+        } => Ok(NearEnvelope::around_reference(&reference.geometry().planar(), *max_distance)
+            .and_then(|envelope| envelope_test(&envelope, reference, subject, overlap))),
         GeoRel::Within | GeoRel::Contains | GeoRel::Intersects | GeoRel::Overlaps | GeoRel::Equals => {
             // clone: the test owns its operand
             Ok(Some(overlap(subject.0.clone(), reference.encoded()?.planar())))
@@ -161,13 +165,46 @@ pub fn box_test(georel: &GeoRel, reference: &GeoReference<'_>, subject: &Geometr
     }
 }
 
+/// A box test, served by the box's spatial index, that every geometry with a
+/// point within `horizon` of `reference` passes, the distance measured on the
+/// sphere clause 4.23.1 sorts by: the [`NearEnvelope::within_reference`]
+/// the horizon, grown from the bounds of the reference as `ST_MakeValid`
+/// repairs it, read as `reference` says. `None` for a reference with no
+/// coordinates.
+#[must_use]
+pub fn horizon_box_test(reference: &GeoReference<'_>, horizon: DistanceHorizon, subject: &GeometryBox) -> Option<SimpleExpr> {
+    NearEnvelope::within_reference(&reference.geometry().planar(), horizon)
+        .and_then(|envelope| envelope_test(&envelope, reference, subject, bounding_boxes_overlap))
+}
+
+/// `subject` overlapping one of the rectangles of `envelope` as `overlap`
+/// tests it, the rectangles read as `reference` says.
+fn envelope_test(
+    envelope: &NearEnvelope,
+    reference: &GeoReference<'_>,
+    subject: &GeometryBox,
+    overlap: fn(SimpleExpr, SimpleExpr) -> SimpleExpr,
+) -> Option<SimpleExpr> {
+    envelope
+        .rects()
+        .iter()
+        // clone: each rectangle of a split envelope tests the same box
+        .map(|rect| {
+            overlap(
+                subject.0.clone(),
+                reference.envelope([rect.min().x, rect.min().y], [rect.max().x, rect.max().y]),
+            )
+        })
+        .reduce(ExprTrait::or)
+}
+
 #[cfg(test)]
 mod tests {
     use crate::{
         geo_reference::{GeoReference, ReferenceReading},
-        stored_geometry::{BoxIndexing, GeometryBox, StoredGeometry, box_test},
+        stored_geometry::{BoxIndexing, GeometryBox, StoredGeometry, box_test, horizon_box_test},
     };
-    use andromeda_ngsi_ld_geometry::{geo_rel::GeoRel, geometry::Geometry, positive_distance::PositiveDistance};
+    use andromeda_ngsi_ld_geometry::{distance_horizon::DistanceHorizon, geo_rel::GeoRel, geometry::Geometry, positive_distance::PositiveDistance};
     use andromeda_postgresql_seaquery::assert_statement_snapshot;
     use sea_query::{Alias, Expr, Query, SelectStatement, SimpleExpr};
     use std::str::FromStr;
@@ -356,6 +393,80 @@ mod tests {
                 .expect("renders")
                 .expect("a box"),
             )
+        );
+    }
+
+    /// The order is spelled on the expression the hoisted `location` index
+    /// keys, `COALESCE(location_reach, location)`, so the planner reads it
+    /// from that index.
+    #[test]
+    fn the_nearest_order_spells_the_index_expression() {
+        let stored = StoredGeometry::valid(column("location_reach"), column("location"));
+        let reference = point(14.5, 46.05);
+        for (index, reading) in [ReferenceReading::Inline, ReferenceReading::Once].into_iter().enumerate() {
+            let encoded = GeoReference::new(&reference, reading).encoded().expect("encodes");
+            assert_statement_snapshot!(
+                format!("stored-geometry-the-nearest-order-spells-the-index-expression-{}", index + 1),
+                render(stored.indexed_box().nearest_first(&encoded))
+            );
+        }
+    }
+
+    /// 1 234.5 m over the smallest WGS 84 radius of curvature is 0.011 164 4
+    /// degrees of latitude, and of longitude that over the cosine of the
+    /// northern edge, 46.061 165 4, each side pushed out by a further 1e-6.
+    #[test]
+    fn a_horizon_box_reads_the_envelope_of_the_horizon() {
+        let horizon = DistanceHorizon::try_from(1234.5).expect("a horizon");
+        assert_statement_snapshot!(
+            "stored-geometry-a-horizon-box-reads-the-envelope-of-the-horizon",
+            render(horizon_box_test(&inline(&point(14.5, 46.05)), horizon, &instance().indexed_box()).expect("a box"))
+        );
+    }
+
+    /// A stored box may fall short of its geometry's reach by the tolerance,
+    /// so a horizon of no distance still tests the reference padded by it.
+    #[test]
+    fn a_horizon_of_zero_metres_reads_the_padded_reference_box() {
+        let horizon = DistanceHorizon::try_from(0.0).expect("a horizon");
+        assert_statement_snapshot!(
+            "stored-geometry-a-horizon-of-zero-metres-reads-the-padded-reference-box",
+            render(horizon_box_test(&inline(&point(14.5, 46.05)), horizon, &instance().indexed_box()).expect("a box"))
+        );
+    }
+
+    #[test]
+    fn a_horizon_across_the_antimeridian_tests_both_halves_read_once() {
+        let horizon = DistanceHorizon::try_from(400.0).expect("a horizon");
+        assert_statement_snapshot!(
+            "stored-geometry-a-horizon-across-the-antimeridian-tests-both-halves-read-once",
+            render(horizon_box_test(&once(&point(179.999, 0.0)), horizon, &instance().indexed_box()).expect("a box"))
+        );
+    }
+
+    /// `ST_MakeValid` nodes the bowtie at (0, -60), and the great-circle arc
+    /// of its repaired edge to (-170, -70) reaches -87.772, so both boxes
+    /// reach the south pole and span every longitude, where the written edges
+    /// reach no further south than -70.
+    #[test]
+    fn the_boxes_around_a_self_crossing_reference_cover_the_arcs_of_its_repair() {
+        let bowtie = serde_json::from_value::<Geometry>(serde_json::json!({
+            "type": "Polygon",
+            "coordinates": [[[-170.0, -50.0], [170.0, -70.0], [170.0, -50.0], [-170.0, -70.0], [-170.0, -50.0]]]
+        }))
+        .expect("polygon parses");
+        assert_statement_snapshot!(
+            "stored-geometry-the-boxes-around-a-self-crossing-reference-cover-the-arcs-of-its-repair-1",
+            render(
+                box_test(&near(Some("1000"), None), &inline(&bowtie), &instance().indexed_box(), BoxIndexing::Indexed)
+                    .expect("renders")
+                    .expect("a box"),
+            )
+        );
+        let horizon = DistanceHorizon::try_from(0.0).expect("a horizon");
+        assert_statement_snapshot!(
+            "stored-geometry-the-boxes-around-a-self-crossing-reference-cover-the-arcs-of-its-repair-2",
+            render(horizon_box_test(&inline(&bowtie), horizon, &instance().indexed_box()).expect("a box"))
         );
     }
 

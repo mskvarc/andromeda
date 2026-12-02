@@ -27,7 +27,7 @@ use andromeda_ngsi_ld_query::{
     type_selection::TypeSelection,
 };
 use andromeda_postgresql_context_query::entity::build_query;
-use andromeda_postgresql_query::{error::RenderError, query_names::QueryNames};
+use andromeda_postgresql_query::{error::RenderError, ordering::ordering_reach::OrderingReach, query_names::QueryNames};
 use andromeda_postgresql_seaquery::{statement::Statement, statement_planning::StatementPlanning};
 use andromeda_postgresql_stored_values::{attribute_name_key::AttributeNameKey, entity_type_name_key::EntityTypeNameKey, resolved_names::ResolvedNames};
 use criterion::Criterion;
@@ -135,12 +135,21 @@ fn main() -> Result<(), SetupError> {
     let mut group = criterion.benchmark_group("keyed-page-statements");
     for Page { name, entity_type, q } in pages() {
         let query = query(entity_type, q)?;
-        let built = build_query(&ContextTarget::Live, &query, &window, CountPolicy::Omit, &names)?;
+        let built = build_query(&ContextTarget::Live, &query, &window, CountPolicy::Omit, &names, OrderingReach::Whole)?;
         if built.planning != StatementPlanning::GenericGatedBranches {
             return Err(SetupError::Planning(name));
         }
         group.bench_function(format!("{name}/build"), |bencher| {
-            bencher.iter(|| build_query(&ContextTarget::Live, black_box(&query), &window, CountPolicy::Omit, &names));
+            bencher.iter(|| {
+                build_query(
+                    &ContextTarget::Live,
+                    black_box(&query),
+                    &window,
+                    CountPolicy::Omit,
+                    &names,
+                    OrderingReach::Whole,
+                )
+            });
         });
         group.bench_function(format!("{name}/render"), |bencher| {
             bencher.iter(|| black_box(&built.select).to_query());

@@ -22,7 +22,7 @@ use andromeda_postgresql_query::{
     entity_row_refs::EntityRowRefs,
     error::RenderError,
     geo_reference::ReferenceReading,
-    ordering::result_ordering,
+    ordering::{ordering_reach::OrderingReach, result_ordering},
     page_window::bound_to_window,
     query_names::QueryNames,
     sort_key::{KeyOrder, NullPlacement, SortKey},
@@ -70,17 +70,17 @@ pub enum PageAnswer {
         /// The rows a full page holds.
         rows: u32,
     },
-}
-
-impl PageAnswer {
-    /// Whether a page statement that read `read` rows read the page.
-    #[must_use]
-    pub fn answered_by(self, read: usize) -> bool {
-        match self {
-            PageAnswer::Final => true,
-            PageAnswer::FinalWhenFull { rows } => usize::try_from(rows).is_ok_and(|rows| read >= rows),
-        }
-    }
+    /// They are when they number `rows`, the window's limit, and the last of
+    /// them says under
+    /// [`WITHIN_HORIZON_COLUMN`](crate::entity_page::WITHIN_HORIZON_COLUMN)
+    /// that it lies within the
+    /// horizon the page was narrowed to. The page was cut from the Entities
+    /// within that distance of an `orderFrom` reference, and is otherwise the
+    /// page the query selects read without that narrowing.
+    FinalWithinHorizon {
+        /// The rows a full page holds.
+        rows: u32,
+    },
 }
 
 /// A compiled identifier-only entity query.
@@ -97,7 +97,8 @@ pub struct EntityIdsQuery {
 }
 
 /// Builds a parameterized SQL query to retrieve the heads of the entities
-/// `window` selects, counting every match when `count` asks for it.
+/// `window` selects, counting every match when `count` asks for it, a page
+/// ordered by distance sorting the part of the selection `reach` names.
 ///
 /// Generates filter conditions from the compiled query (IDs, types, attrs, q filter,
 /// geo filter, scope query), ordering, and pagination clauses, joining only the
@@ -118,11 +119,12 @@ pub fn build_query(
     window: &PageWindow,
     count: CountPolicy,
     names: &QueryNames,
+    reach: OrderingReach,
 ) -> Result<EntityQuery, RenderError> {
     let schema = schema_iden(target);
     let relations = EntityRelations::for_query(query, &names.types, schema.as_ref());
     let rows = relations.rows(schema.clone(), query.selection.standing);
-    let shape = PageShape::of(query, names, window, count, &relations, &rows, schema.as_ref())?;
+    let shape = PageShape::of(query, names, window, count, reach, &relations, &rows)?;
     let source = PageSource {
         relations: &relations,
         schema: schema.as_ref(),
@@ -282,7 +284,7 @@ mod tests {
         type_selection::TypeSelection,
     };
     use andromeda_ngsi_ld_vocabulary::expanded::properties::LOCATION;
-    use andromeda_postgresql_query::{error::RenderError, query_names::QueryNames};
+    use andromeda_postgresql_query::{error::RenderError, ordering::ordering_reach::OrderingReach, query_names::QueryNames};
     use andromeda_postgresql_seaquery::{assert_statement_snapshot, statement_planning::StatementPlanning};
     use andromeda_postgresql_stored_values::{attribute_name_key::AttributeNameKey, entity_type_name_key::EntityTypeNameKey, resolved_names::ResolvedNames};
     use iri_rs::IriBuf;
@@ -316,7 +318,7 @@ mod tests {
     /// statement and, when requested, its separate count.
     fn build_paged(query: &CompiledEntityQuery, window: &PageWindow, count: CountPolicy, names: &QueryNames) -> Built {
         let target = ContextTarget::Live;
-        let entity_query = build_query(&target, query, window, count, names).expect("valid entity query");
+        let entity_query = build_query(&target, query, window, count, names, OrderingReach::Whole).expect("valid entity query");
         let count = match entity_query.total {
             EntityTotal::Omitted => None,
             EntityTotal::OnPageRows { uncounted: count } | EntityTotal::Counted(count) => Some(count.count),
@@ -683,6 +685,7 @@ mod tests {
             &first_offset_page(),
             CountPolicy::Emit,
             &known_types(),
+            OrderingReach::Whole,
         )
         .expect("valid entity query");
         let EntityTotal::Counted(count) = entity_query.total else {
@@ -956,7 +959,7 @@ mod tests {
         let q = empty_query();
         let target = ContextTarget::Live;
         let window = PageWindow::after(20, boundary("urn:ngsi-ld:Building:001"));
-        let entity_query = build_query(&target, &q, &window, CountPolicy::Emit, &known_types()).expect("valid entity query");
+        let entity_query = build_query(&target, &q, &window, CountPolicy::Emit, &known_types(), OrderingReach::Whole).expect("valid entity query");
         assert_statement_snapshot!("entity-a-counted-keyset-page-counts-the-whole-selection-separately-1", entity_query.select);
         let count = match entity_query.total {
             EntityTotal::Counted(count) => Some(count),
@@ -972,7 +975,7 @@ mod tests {
     fn a_counted_offset_page_carries_its_total_on_the_page_rows() {
         let q = empty_query();
         let target = ContextTarget::Live;
-        let entity_query = build_query(&target, &q, &first_offset_page(), CountPolicy::Emit, &known_types()).expect("valid entity query");
+        let entity_query = build_query(&target, &q, &first_offset_page(), CountPolicy::Emit, &known_types(), OrderingReach::Whole).expect("valid entity query");
         assert_statement_snapshot!("entity-a-counted-offset-page-carries-its-total-on-the-page-rows", entity_query.select);
         assert!(matches!(entity_query.total, EntityTotal::OnPageRows { .. }));
     }
@@ -1090,7 +1093,7 @@ mod tests {
             collation: None,
         }];
         let target = ContextTarget::Live;
-        let result = build_query(&target, &q, &first_offset_page(), CountPolicy::Omit, &known_types());
+        let result = build_query(&target, &q, &first_offset_page(), CountPolicy::Omit, &known_types(), OrderingReach::Whole);
         assert!(matches!(
             result,
             Err(RenderError::Query(QueryError::Ordering(OrderingError::DistanceWithoutReference)))
@@ -1106,7 +1109,7 @@ mod tests {
             collation: None,
         }];
         let target = ContextTarget::Live;
-        let result = build_query(&target, &q, &first_offset_page(), CountPolicy::Omit, &known_types());
+        let result = build_query(&target, &q, &first_offset_page(), CountPolicy::Omit, &known_types(), OrderingReach::Whole);
         assert!(result.is_err());
     }
 
@@ -1425,7 +1428,7 @@ mod tests {
             limit: 20,
             start: PageStart::Cursor(None),
         };
-        let entity_query = build_query(&ContextTarget::Live, &q, &window, CountPolicy::Emit, &known_types()).expect("valid entity query");
+        let entity_query = build_query(&ContextTarget::Live, &q, &window, CountPolicy::Emit, &known_types(), OrderingReach::Whole).expect("valid entity query");
         assert_statement_snapshot!("entity-a-counted-fresh-cursor-page-carries-its-total-on-the-page-rows", entity_query.select);
         assert!(matches!(entity_query.total, EntityTotal::OnPageRows { .. }));
         assert_eq!(entity_query.read_order, ReadOrder::Ascending);

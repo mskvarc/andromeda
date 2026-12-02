@@ -97,6 +97,10 @@ const BOUNDING_BOXES_OVERLAP: &str = "&&";
 /// geometry's 2D bounding box contains the second's.
 const BOUNDING_BOX_CONTAINS: &str = "~";
 
+/// The `PostGIS` distance operator `<->`, the order a geometry `GiST` index
+/// yields its rows in when a statement sorts by it.
+const KNN_DISTANCE: &str = "<->";
+
 /// The spatial reference system every stored geometry is in (WGS 84).
 pub(crate) const WGS84_SRID: i32 = 4326;
 
@@ -242,6 +246,17 @@ pub fn bounding_box_contains(geometry: SimpleExpr, other: SimpleExpr) -> SimpleE
     geometry.binary(BinOper::Custom(BOUNDING_BOX_CONTAINS), other)
 }
 
+/// `PostGIS`: `geometry <-> reference` - the planar distance between two
+/// geometries, in degrees for this store's coordinates.
+///
+/// Sorted by, with `geometry` spelled as a geometry `GiST` index keys it, it
+/// is a k-nearest-neighbour scan of that index: the index yields its rows
+/// nearest first and the statement stops reading at its `LIMIT`.
+#[must_use]
+pub fn knn_distance(geometry: SimpleExpr, reference: SimpleExpr) -> SimpleExpr {
+    geometry.binary(BinOper::Custom(KNN_DISTANCE), reference)
+}
+
 /// `PostGIS`: `ST_Envelope(geom)` - the bounding box of `geom` as a geometry
 /// in its spatial reference system: a polygon, or a point or line where the
 /// box has no area.
@@ -381,6 +396,7 @@ mod tests {
             exact_overlaps,
             exact_within,
             judged_geometry,
+            knn_distance,
             repaired_when_invalid,
             st_as_text,
             st_collect,
@@ -455,6 +471,12 @@ mod tests {
             sql,
             r#"SELECT ST_Envelope(ST_Collect("s"."value_extent", ST_Envelope(ST_Collect("e"."value_geometry"))))"#
         );
+    }
+
+    #[test]
+    fn a_knn_distance_renders_the_distance_operator() {
+        let sql = render(knn_distance(Expr::col(("s", "location")), Expr::col(("r", "reference"))));
+        pretty_assertions::assert_eq!(sql, r#"SELECT "s"."location" <-> "r"."reference""#);
     }
 
     #[test]

@@ -267,6 +267,7 @@ mod tests {
     use andromeda_postgresql_query::{
         id_pattern_trigrams::ID_PATTERN_CANDIDATE_BOUND,
         one_time_gate::CandidateBound,
+        ordering::ordering_reach::OrderingReach,
         q_predicate::keyed_term::CandidateRead,
         query_names::QueryNames,
     };
@@ -336,7 +337,15 @@ mod tests {
             types: ResolvedNames::default(),
             ..QueryNames::default()
         };
-        let built = build_query(&ContextTarget::Live, &query, &PageWindow::offset(100, 0), CountPolicy::Emit, &names).expect("valid entity query");
+        let built = build_query(
+            &ContextTarget::Live,
+            &query,
+            &PageWindow::offset(100, 0),
+            CountPolicy::Emit,
+            &names,
+            OrderingReach::Whole,
+        )
+        .expect("valid entity query");
         let EntityTotal::OnPageRows { uncounted } = built.total else {
             panic!("a first keyed page carries its total when its candidates answer");
         };

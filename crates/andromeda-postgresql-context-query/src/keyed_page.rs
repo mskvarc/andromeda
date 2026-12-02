@@ -351,7 +351,12 @@ mod tests {
         scope::scope_query::ScopeQuery,
         type_selection::TypeSelection,
     };
-    use andromeda_postgresql_query::{attribute_carriers::AttributeCarriers, geo_reference::ReferenceReading, query_names::QueryNames};
+    use andromeda_postgresql_query::{
+        attribute_carriers::AttributeCarriers,
+        geo_reference::ReferenceReading,
+        ordering::ordering_reach::OrderingReach,
+        query_names::QueryNames,
+    };
     use andromeda_postgresql_seaquery::{assert_statement_snapshot, statement_planning::StatementPlanning};
     use andromeda_postgresql_stored_values::{attribute_name_key::AttributeNameKey, entity_type_name_key::EntityTypeNameKey, resolved_names::ResolvedNames};
     use iri_rs::IriBuf;
@@ -422,6 +427,7 @@ mod tests {
             &first_hundred(),
             CountPolicy::Omit,
             &names(),
+            OrderingReach::Whole,
         )
         .expect("valid entity query");
         assert_statement_snapshot!("keyed-page-a-rare-term-is-cut-from-its-leading-read-before-any-walk", built.select);
@@ -438,6 +444,7 @@ mod tests {
             &first_hundred(),
             CountPolicy::Omit,
             &names(),
+            OrderingReach::Whole,
         )
         .expect("valid entity query");
         let sql = built.select.to_string(PostgresQueryBuilder);
@@ -460,6 +467,7 @@ mod tests {
             &first_hundred(),
             CountPolicy::Omit,
             &names(),
+            OrderingReach::Whole,
         )
         .expect("valid entity query");
         let sql = built.select.to_string(PostgresQueryBuilder);
@@ -489,6 +497,7 @@ mod tests {
             &first_hundred(),
             CountPolicy::Omit,
             &names(),
+            OrderingReach::Whole,
         )
         .expect("valid entity query");
         assert_statement_snapshot!("keyed-page-a-short-walk-that-falls-short-walks-on-past-the-entities-it-visited", built.select);
@@ -506,6 +515,7 @@ mod tests {
             &first_hundred(),
             CountPolicy::Omit,
             &names(),
+            OrderingReach::Whole,
         )
         .expect("valid entity query");
         assert_statement_snapshot!("keyed-page-a-stop-window-reads-the-stop-first-and-probes-it-first", built.select);
@@ -522,6 +532,7 @@ mod tests {
             &PageWindow::offset(101, 2000),
             CountPolicy::Omit,
             &names(),
+            OrderingReach::Whole,
         )
         .expect("valid entity query");
         let sql = built.select.to_string(PostgresQueryBuilder);
@@ -536,7 +547,7 @@ mod tests {
     fn a_page_whose_rows_carry_the_total_never_walks_on() {
         let q = sensors("\"https://example.com/speed\">107;\"https://example.com/status\"==\"moving\"");
         let walks_on = |window: &PageWindow, count: CountPolicy| {
-            build_query(&ContextTarget::Live, &q, window, count, &names())
+            build_query(&ContextTarget::Live, &q, window, count, &names(), OrderingReach::Whole)
                 .expect("valid entity query")
                 .select
                 .to_string(PostgresQueryBuilder)
@@ -561,7 +572,15 @@ mod tests {
             ("existence", "\"https://example.com/temperature\""),
             ("hop", "\"https://example.com/hasTrip\"{\"https://example.com/temperature\"}==\"x\""),
         ] {
-            let built = build_query(&ContextTarget::Live, &sensors(q), &first_hundred(), CountPolicy::Omit, &names()).expect("valid entity query");
+            let built = build_query(
+                &ContextTarget::Live,
+                &sensors(q),
+                &first_hundred(),
+                CountPolicy::Omit,
+                &names(),
+                OrderingReach::Whole,
+            )
+            .expect("valid entity query");
             assert_statement_snapshot!(format!("keyed-page-only-a-term-a-b-tree-yields-in-order-leads-{term}"), built.select);
         }
     }
@@ -592,6 +611,7 @@ mod tests {
             &PageWindow::offset(100, 0),
             CountPolicy::Omit,
             &names,
+            OrderingReach::Whole,
         )
         .expect("valid entity query");
         assert_statement_snapshot!("keyed-page-a-census-count-within-its-bound-keys-a-later-conjunct", built.select);
@@ -609,6 +629,7 @@ mod tests {
             &PageWindow::offset(100, 0),
             CountPolicy::Omit,
             &names(),
+            OrderingReach::Whole,
         )
         .expect("valid entity query");
         assert_statement_snapshot!("keyed-page-a-conjunction-tries-each-keyed-conjunct-in-turn", built.select);
@@ -624,6 +645,7 @@ mod tests {
             &PageWindow::offset(100, 0),
             CountPolicy::Omit,
             &names(),
+            OrderingReach::Whole,
         )
         .expect("valid entity query");
         assert_statement_snapshot!("keyed-page-a-hop-read-after-another-leaves-the-page-no-full-walk", built.select);
@@ -642,7 +664,7 @@ mod tests {
         .into_iter()
         .enumerate()
         {
-            let built = build_query(&ContextTarget::Live, &q, &window, CountPolicy::Omit, &names()).expect("valid entity query");
+            let built = build_query(&ContextTarget::Live, &q, &window, CountPolicy::Omit, &names(), OrderingReach::Whole).expect("valid entity query");
             assert_statement_snapshot!(
                 format!("keyed-page-the-full-walk-walks-the-selection-in-page-order-{}", index + 1),
                 built.select
@@ -660,6 +682,7 @@ mod tests {
             &PageWindow::offset(100, 0),
             CountPolicy::Emit,
             &names(),
+            OrderingReach::Whole,
         )
         .expect("valid entity query");
         assert_statement_snapshot!("keyed-page-a-keyed-equality-walks-short-then-probes-the-index", built.select);
@@ -677,6 +700,7 @@ mod tests {
             &PageWindow::offset(100, 0),
             CountPolicy::Emit,
             &names(),
+            OrderingReach::Whole,
         )
         .expect("valid entity query");
         assert!(matches!(built.total, EntityTotal::OnPageRows { .. }), "the page carries the total it can");
@@ -686,7 +710,15 @@ mod tests {
     #[test]
     fn an_uncounted_or_continued_keyed_page_carries_no_total() {
         let q = query("\"https://example.com/temperature\"~=\"text-71.*\"");
-        let uncounted = build_query(&ContextTarget::Live, &q, &PageWindow::offset(100, 0), CountPolicy::Omit, &names()).expect("valid entity query");
+        let uncounted = build_query(
+            &ContextTarget::Live,
+            &q,
+            &PageWindow::offset(100, 0),
+            CountPolicy::Omit,
+            &names(),
+            OrderingReach::Whole,
+        )
+        .expect("valid entity query");
         assert_statement_snapshot!("keyed-page-an-uncounted-or-continued-keyed-page-carries-no-total-1", uncounted.select);
         let continued = build_query(
             &ContextTarget::Live,
@@ -694,6 +726,7 @@ mod tests {
             &PageWindow::after(100, "urn:ngsi-ld:Building:001".parse().expect("valid URI")),
             CountPolicy::Emit,
             &names(),
+            OrderingReach::Whole,
         )
         .expect("valid entity query");
         assert_statement_snapshot!("keyed-page-an-uncounted-or-continued-keyed-page-carries-no-total-2", continued.select);
@@ -708,6 +741,7 @@ mod tests {
             &PageWindow::offset(100, 0),
             CountPolicy::Omit,
             &names(),
+            OrderingReach::Whole,
         )
         .expect("valid entity query");
         assert_statement_snapshot!("keyed-page-the-page-reads-one-candidate-past-its-bound", built.select);
@@ -721,6 +755,7 @@ mod tests {
             &PageWindow::offset(100, 0),
             CountPolicy::Omit,
             &names(),
+            OrderingReach::Whole,
         )
         .expect("valid entity query");
         assert_eq!(built.planning, StatementPlanning::GenericGatedBranches);
@@ -738,6 +773,7 @@ mod tests {
             &PageWindow::offset(100, 0),
             CountPolicy::Omit,
             &names(),
+            OrderingReach::Whole,
         )
         .expect("valid entity query");
         assert_eq!(built.planning, StatementPlanning::GatedBranches);
@@ -755,6 +791,7 @@ mod tests {
             &PageWindow::offset(100, 0),
             CountPolicy::Omit,
             &names(),
+            OrderingReach::Whole,
         )
         .expect("valid entity query");
         assert_eq!(built.planning, StatementPlanning::GatedBranches);
@@ -774,6 +811,7 @@ mod tests {
             &PageWindow::offset(100, 0),
             CountPolicy::Omit,
             &names(),
+            OrderingReach::Whole,
         )
         .expect("valid entity query");
         assert_statement_snapshot!("keyed-page-a-date-ordering-pages-through-the-string-index", built.select);
@@ -789,6 +827,7 @@ mod tests {
             &PageWindow::offset(100, 0),
             CountPolicy::Omit,
             &names(),
+            OrderingReach::Whole,
         )
         .expect("valid entity query");
         assert_statement_snapshot!("keyed-page-the-index-branch-leaves-out-the-term-its-candidates-answer", built.select);
@@ -804,6 +843,7 @@ mod tests {
             &PageWindow::offset(100, 0),
             CountPolicy::Omit,
             &names(),
+            OrderingReach::Whole,
         )
         .expect("valid entity query");
         assert_eq!(built.planning, StatementPlanning::GatedBranches);
@@ -816,7 +856,7 @@ mod tests {
     fn a_pattern_page_cuts_the_same_window_as_the_plain_statement() {
         let q = "\"https://example.com/temperature\"~=\"text-71.*\"";
         let window = PageWindow::offset(20, 40);
-        let keyed = build_query(&ContextTarget::Live, &query(q), &window, CountPolicy::Omit, &names()).expect("valid entity query");
+        let keyed = build_query(&ContextTarget::Live, &query(q), &window, CountPolicy::Omit, &names(), OrderingReach::Whole).expect("valid entity query");
         assert_statement_snapshot!("keyed-page-a-pattern-page-cuts-the-same-window-as-the-plain-statement", keyed.select);
     }
 
@@ -830,6 +870,7 @@ mod tests {
             &PageWindow::offset(100, 0),
             CountPolicy::Omit,
             &names(),
+            OrderingReach::Whole,
         )
         .expect("valid entity query");
         assert_statement_snapshot!("keyed-page-the-pattern-candidates-are-rechecked-by-the-term", built.select);
@@ -844,6 +885,7 @@ mod tests {
             &PageWindow::offset(100, 0),
             CountPolicy::Omit,
             &names(),
+            OrderingReach::Whole,
         )
         .expect("valid entity query");
         assert_statement_snapshot!("keyed-page-a-sub-attribute-pattern-pages-without-the-index", built.select);
@@ -861,7 +903,15 @@ mod tests {
             "\"https://example.com/hasStop\"==\"urn:ngsi-ld:GtfsStop:1\";\"https://example.com/departureTime\">=\"07:00:00\";\"https://example.com/departureTime\"<\"08:00:00\"",
             "\"https://example.com/status\"==\"fail\";(\"https://example.com/speed\"==1|\"https://example.com/speed\"==2)",
         ] {
-            let built = build_query(&ContextTarget::Live, &query(q), &PageWindow::offset(100, 0), CountPolicy::Omit, &names()).expect("valid entity query");
+            let built = build_query(
+                &ContextTarget::Live,
+                &query(q),
+                &PageWindow::offset(100, 0),
+                CountPolicy::Omit,
+                &names(),
+                OrderingReach::Whole,
+            )
+            .expect("valid entity query");
             assert_eq!(built.planning, StatementPlanning::GenericGatedBranches, "{q}");
         }
     }
@@ -886,7 +936,15 @@ mod tests {
         .into_iter()
         .chain([scoped]);
         for query in queries {
-            let built = build_query(&ContextTarget::Live, &query, &PageWindow::offset(100, 0), CountPolicy::Omit, &names()).expect("valid entity query");
+            let built = build_query(
+                &ContextTarget::Live,
+                &query,
+                &PageWindow::offset(100, 0),
+                CountPolicy::Omit,
+                &names(),
+                OrderingReach::Whole,
+            )
+            .expect("valid entity query");
             assert_eq!(
                 built.planning,
                 StatementPlanning::GatedBranches,
@@ -952,6 +1010,7 @@ mod tests {
             &PageWindow::offset(100, 0),
             CountPolicy::Omit,
             &names(),
+            OrderingReach::Whole,
         )
         .expect("valid entity query");
         assert_eq!(built.planning, StatementPlanning::GenericGatedBranches);
@@ -966,6 +1025,7 @@ mod tests {
             &PageWindow::offset(100, 0),
             CountPolicy::Omit,
             &names(),
+            OrderingReach::Whole,
         )
         .expect("valid entity query");
         assert_eq!(built.planning, StatementPlanning::GenericGatedBranches);
@@ -981,9 +1041,16 @@ mod tests {
     #[test]
     fn a_walk_tests_its_filters_on_each_entity_it_visits() {
         let page = |query: &CompiledEntityQuery| {
-            build_query(&ContextTarget::Live, query, &PageWindow::offset(100, 0), CountPolicy::Omit, &names())
-                .expect("valid entity query")
-                .select
+            build_query(
+                &ContextTarget::Live,
+                query,
+                &PageWindow::offset(100, 0),
+                CountPolicy::Omit,
+                &names(),
+                OrderingReach::Whole,
+            )
+            .expect("valid entity query")
+            .select
         };
         let mut typed = failing_beside_attrs(&["Sensor"]);
         typed.selection.attrs = Vec::new();
@@ -1013,6 +1080,7 @@ mod tests {
             &PageWindow::offset(100, 0),
             CountPolicy::Omit,
             &names(),
+            OrderingReach::Whole,
         )
         .expect("valid entity query")
         .select
@@ -1029,7 +1097,15 @@ mod tests {
         let mut query = failing_beside_attrs(&["Sensor"]);
         query.selection.attrs = Vec::new();
         query.selection.scope_q = Some("/Madrid/#".parse::<ScopeQuery>().expect("valid scope query"));
-        let built = build_query(&ContextTarget::Live, &query, &PageWindow::offset(100, 0), CountPolicy::Omit, &names()).expect("valid entity query");
+        let built = build_query(
+            &ContextTarget::Live,
+            &query,
+            &PageWindow::offset(100, 0),
+            CountPolicy::Omit,
+            &names(),
+            OrderingReach::Whole,
+        )
+        .expect("valid entity query");
         assert_statement_snapshot!("keyed-page-scope-q-beside-a-keyed-term-is-tested-on-each-walked-entity", built.select);
     }
 
@@ -1114,7 +1190,15 @@ mod tests {
             "\"https://example.com/temperature\".\"https://example.com/source\"~=\"^sensor-4[0-9]$\"",
             "\"https://example.com/temperature\"!=1",
         ] {
-            let built = build_query(&ContextTarget::Live, &query(q), &PageWindow::offset(100, 0), CountPolicy::Omit, &names()).expect("valid entity query");
+            let built = build_query(
+                &ContextTarget::Live,
+                &query(q),
+                &PageWindow::offset(100, 0),
+                CountPolicy::Omit,
+                &names(),
+                OrderingReach::Whole,
+            )
+            .expect("valid entity query");
             assert_eq!(built.planning, StatementPlanning::Cached, "{q}");
         }
     }
@@ -1133,7 +1217,7 @@ mod tests {
 
     /// The page statement of `query` over `window`, uncounted.
     fn page_of(query: &CompiledEntityQuery, window: &PageWindow) -> SelectStatement {
-        build_query(&ContextTarget::Live, query, window, CountPolicy::Omit, &names())
+        build_query(&ContextTarget::Live, query, window, CountPolicy::Omit, &names(), OrderingReach::Whole)
             .expect("valid entity query")
             .select
     }
@@ -1152,6 +1236,7 @@ mod tests {
                 &first_hundred(),
                 CountPolicy::Omit,
                 &names(),
+                OrderingReach::Whole,
             )
             .expect("valid entity query");
             assert_eq!(built.planning, StatementPlanning::GenericGatedBranches, "{name}");
@@ -1205,8 +1290,9 @@ mod tests {
     /// count run when the page carries none is the unordered page's.
     #[test]
     fn a_counted_ordered_keyed_page_carries_its_total_on_its_index_branches() {
-        let counted =
-            |query: &CompiledEntityQuery| build_query(&ContextTarget::Live, query, &first_hundred(), CountPolicy::Emit, &names()).expect("valid entity query");
+        let counted = |query: &CompiledEntityQuery| {
+            build_query(&ContextTarget::Live, query, &first_hundred(), CountPolicy::Emit, &names(), OrderingReach::Whole).expect("valid entity query")
+        };
         let ordered = counted(&failing_by_temperature(OrderingDirection::Asc));
         let unordered = counted(&sensors("\"https://example.com/status\"==\"fail\""));
         let ordered_sql = ordered.select.to_string(PostgresQueryBuilder);

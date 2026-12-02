@@ -1,0 +1,99 @@
+---
+source: crates/andromeda-postgresql-context-query/src/horizon_read.rs
+---
+SELECT
+  COUNT("nearest_matches"."measured") AS "matched",
+  MAX("nearest_matches"."measured") AS "farthest"
+FROM
+  (
+    SELECT
+      (
+        CASE
+          WHEN (
+            "nearest"."location_expires_at" IS NULL
+            OR "nearest"."location_expires_at" > NOW()
+          ) THEN ST_DistanceSphere(
+            "nearest"."location",
+            (
+              SELECT
+                ST_MakeValid(ST_GeomFromEWKB($1)))
+          )
+          ELSE NULL
+        END
+      ) AS "measured"
+    FROM
+      (
+        SELECT
+          "nearest"."entity_key",
+          "nearest"."location",
+          "nearest"."location_expires_at"
+        FROM
+          "entity_search" AS "nearest"
+        WHERE
+          "nearest"."location" IS NOT NULL
+          AND (
+            "nearest"."location_expires_at" IS NULL
+            OR "nearest"."location_expires_at" > NOW()
+          )
+          AND ("nearest"."entity_type_name_keys" @> (ARRAY[3]))
+          AND ("nearest"."attribute_name_keys" @> (ARRAY[16]))
+          AND ("nearest"."scope_paths" ~ ($2::lquery))
+          AND (
+            SELECT
+              COALESCE(SUM("entity_delta")::bigint, $3)
+            FROM
+              "entity_type_census"
+            WHERE
+              "entity_type_name_key" IN (3)
+          ) > $4
+        ORDER BY
+          COALESCE("nearest"."location_reach", "nearest"."location") <-> (
+            SELECT
+              ST_MakeValid(ST_GeomFromEWKB($1))) ASC
+        LIMIT
+          1050
+      ) AS "nearest"
+      INNER JOIN LATERAL (
+        SELECT
+          1
+        FROM
+          "entities"
+          JOIN "entity_search" ON "entity_search"."entity_key" = "entities"."entity_key"
+        WHERE
+          "entities"."created_at" IS NOT NULL
+          AND (
+            "entities"."expires_at" IS NULL
+            OR "entities"."expires_at" > NOW()
+          )
+          AND (
+            "entity_search"."entity_type_name_keys" @> (ARRAY[3])
+          )
+          AND (
+            (
+              "entity_search"."attribute_name_keys" @> (ARRAY[16])
+            )
+            AND EXISTS (
+              SELECT
+                1
+              FROM
+                "current_attributes" AS "ca"
+              WHERE
+                "ca"."attribute_name_key" = $5
+                AND (
+                  "ca"."expires_at" IS NULL
+                  OR "ca"."expires_at" > NOW()
+                )
+                AND "ca"."entity_key" = "entities"."entity_key"
+            )
+          )
+          AND ("entity_search"."scope_paths" ~ ($2::lquery))
+          AND "entities"."entity_key" = "nearest"."entity_key" OFFSET 0
+      ) AS "kept" ON TRUE
+    LIMIT
+      21
+  ) AS "nearest_matches"
+1: Bytes '\x0101000020E61000000000000000002D406666666666064740'
+2: String 'Madrid.*'
+3: BigInt 0
+4: BigUnsigned 2000
+5: Int 16

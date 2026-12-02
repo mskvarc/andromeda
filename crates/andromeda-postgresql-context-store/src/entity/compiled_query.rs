@@ -23,14 +23,16 @@ use andromeda_ngsi_ld_query::{
 };
 use andromeda_postgresql_branch::schema_iden;
 use andromeda_postgresql_context_query::{
-    entity as entity_sql,
-    entity_page::{GATED_STEP_COLUMN, GatedStep, TOTAL_COUNT_COLUMN},
+    entity::{self as entity_sql, PageAnswer},
+    entity_page::{GATED_STEP_COLUMN, GatedStep, TOTAL_COUNT_COLUMN, WITHIN_HORIZON_COLUMN},
     entity_total::EntityTotal,
     filter_reads::counted_attributes,
+    horizon_read::{FARTHEST_COLUMN, MATCHED_COLUMN, horizon_read},
 };
 use andromeda_postgresql_pool::pool_share::PoolLane;
 use andromeda_postgresql_query::{
     attribute_carriers::{AttributeCarriers, CountedInstances, carriers_query},
+    ordering::ordering_reach::OrderingReach,
     projected_attribute_names::projected_attribute_names,
     projected_type_names::projected_type_names,
     query_names::QueryNames,
@@ -64,6 +66,12 @@ impl EntityRepository {
     /// narrowing of its default `location` instances, and that page is the
     /// answer.
     ///
+    /// A page ordered nearest an `orderFrom` reference first is first bounded
+    /// by a read of its nearest matches ([`horizon_read`]) and cut from the
+    /// Entities within their distance; it is read again unnarrowed unless it
+    /// fills its window and its last row lies within that distance
+    /// ([`PageAnswer::FinalWithinHorizon`]).
+    ///
     /// # Errors
     ///
     /// Returns [`ContextStoreError`] when a name the query reads cannot be
@@ -80,15 +88,16 @@ impl EntityRepository {
         self.ensure_collations(&compiled.ordering).await?;
         let names = self.resolve_names(compiled).await?;
         let names = self.with_census_counts(target, compiled, window, count, names).await?;
-        let built = entity_sql::build_query(target, compiled, window, count, &names)?;
+        let reach = self.ordering_reach(target, compiled, window, count, &names).await?;
+        let built = entity_sql::build_query(target, compiled, window, count, &names, reach)?;
 
         let head_rows = self.reads.acquire_planned(built.planning).await?.fetch(&built.select).await?;
-        let (built, head_rows) = if built.answer.answered_by(head_rows.len()) {
+        let (built, head_rows) = if answered(built.answer, &head_rows)? {
             (built, head_rows)
         } else {
             let mut unnarrowed = compiled.clone(); // clone: the query the caller holds keeps its narrowing
             unnarrowed.selection.default_location = DefaultLocationNarrowing::Unnarrowed;
-            let built = entity_sql::build_query(target, &unnarrowed, window, count, &names)?;
+            let built = entity_sql::build_query(target, &unnarrowed, window, count, &names, OrderingReach::Whole)?;
             let head_rows = self.reads.acquire_planned(built.planning).await?.fetch(&built.select).await?;
             (built, head_rows)
         };
@@ -118,6 +127,35 @@ impl EntityRepository {
         };
 
         Ok(QueryOutcome { rows, total_count })
+    }
+
+    /// How much of its selection the page of `compiled` over `window`, its
+    /// total as `count` asks, sorts: within the horizon a read of its nearest
+    /// matches found, in the branch `target` names, when the page is ordered
+    /// nearest an `orderFrom` reference first and the read kept as many
+    /// matches as the window needs; the whole selection otherwise.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ContextStoreError`] when the read cannot be rendered, no
+    /// connection is free within the acquire deadline, or the read fails or
+    /// returns no row.
+    async fn ordering_reach(
+        &self,
+        target: &ContextTarget,
+        compiled: &CompiledEntityQuery,
+        window: &PageWindow,
+        count: CountPolicy,
+        names: &QueryNames,
+    ) -> Result<OrderingReach, ContextStoreError> {
+        let Some(read) = horizon_read(target, compiled, window, count, names)? else {
+            return Ok(OrderingReach::Whole);
+        };
+        let rows = self.reads.acquire_planned(read.planning).await?.fetch(&read.select).await?;
+        let row = rows.first().ok_or(sqlx::Error::RowNotFound)?;
+        let matched: i64 = row.try_get(MATCHED_COLUMN)?;
+        let farthest: Option<f64> = row.try_get(FARTHEST_COLUMN)?;
+        Ok(OrderingReach::read(read.need, matched, farthest))
     }
 
     /// Run a `COUNT` statement as `planning` asks, on a connection of the
@@ -262,6 +300,25 @@ fn census_count(row: &PgRow) -> Result<(AttributeNameKey, Option<u64>), sqlx::Er
     let attribute: i32 = row.try_get(Iden::to_string(&AttributeCensus::AttributeNameKey).as_str())?;
     let instances: i64 = row.try_get(Iden::to_string(&CountedInstances).as_str())?;
     Ok((AttributeNameKey::from(attribute), u64::try_from(instances).ok()))
+}
+
+/// Whether `rows`, the rows a page statement read, are the page the query
+/// selects, as `answer` says.
+///
+/// # Errors
+///
+/// Returns [`sqlx::Error`] when the last row of a page narrowed to a horizon
+/// has no column saying whether it lies within it.
+fn answered(answer: PageAnswer, rows: &[PgRow]) -> Result<bool, sqlx::Error> {
+    let filled = |full: u32| usize::try_from(full).is_ok_and(|full| rows.len() >= full);
+    match answer {
+        PageAnswer::Final => Ok(true),
+        PageAnswer::FinalWhenFull { rows: full } => Ok(filled(full)),
+        PageAnswer::FinalWithinHorizon { rows: full } => match rows.last() {
+            Some(last) if filled(full) => Ok(last.try_get::<Option<bool>, _>(WITHIN_HORIZON_COLUMN)? == Some(true)),
+            Some(_) | None => Ok(false),
+        },
+    }
 }
 
 /// The piggybacked total of a page, read off its first row when the page

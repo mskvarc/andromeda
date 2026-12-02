@@ -9,5 +9,7 @@
 pub mod attribute_value_datatype;
 pub mod attribute_value_holder;
 pub mod attribute_value_order;
+pub mod nearest_location;
 pub mod order_geography;
+pub mod ordering_reach;
 pub mod result_ordering;
