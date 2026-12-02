@@ -385,7 +385,9 @@ mod tests {
         },
         statement_text::text_of_query,
     };
+    use andromeda_architecture_checks::assert_named_snapshot;
     use andromeda_context_space::context_target::ContextTarget;
+    use andromeda_postgresql_seaquery::statement_snapshot::laid_out;
     use chrono::{DateTime, Utc};
     use std::collections::{BTreeSet, HashSet};
 
@@ -425,7 +427,6 @@ mod tests {
             ),
             "{sql}"
         );
-        assert!(sql.contains(" AS r(id, attribute_name_key, dataset_key, ordinal, "), "{sql}");
     }
 
     /// Every attribute instance is one row whatever its nesting, so a create
@@ -435,17 +436,8 @@ mod tests {
     fn a_create_writes_every_depth_in_one_insert() {
         let sql = insert();
         pretty_assertions::assert_eq!(sql.matches(r#"INSERT INTO "current_attributes""#).count(), 1, "{sql}");
-        assert!(
-            sql.contains(r#""attrs" AS (INSERT INTO "current_attributes" ("entity_key", "attribute_name_key""#),
-            "{sql}"
-        );
-        assert!(sql.contains(r#""instances" AS (SELECT "r"."id" AS "id""#), "{sql}");
-        assert!(sql.contains(r"FROM UNNEST($23::text[]"), "{sql}");
-        assert!(sql.contains(r"$28::smallint[], $49::numeric[], $29::text[]"), "{sql}");
-        assert!(sql.contains(r"$52::sub_attribute_tree[], $46::text[]) AS r("), "{sql}");
-        assert!(sql.contains(r#""r"."sub_attributes" AS "sub_attributes""#), "{sql}");
-        assert!(sql.contains(r#""r"."sub_eq_keys"::bigint[] AS "sub_eq_keys""#), "{sql}");
         assert!(!sql.contains("WITH RECURSIVE"), "{sql}");
+        assert_named_snapshot!("entity-insert-a-create-writes-every-depth-in-one-insert", laid_out(&sql));
     }
 
     /// A row finds its entity by identifier: a positional pairing has no index,

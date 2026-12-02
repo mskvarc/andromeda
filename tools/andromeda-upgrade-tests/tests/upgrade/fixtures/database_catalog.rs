@@ -110,3 +110,15 @@ async fn migration_applied_at(pool: &PgPool, order: Order) -> Result<String, Upg
         .to_owned();
     Ok(select.to_query_scalar::<String>().fetch_one(pool).await?)
 }
+
+/// The statement that rebuilds the index `index` of `schema`, `None` when the
+/// schema holds no such index.
+pub(crate) async fn index_definition_in(pool: &PgPool, schema: &str, index: &str) -> Result<Option<String>, UpgradeTestError> {
+    let select = Query::select()
+        .column(name("indexdef"))
+        .from(name("pg_indexes"))
+        .and_where(Expr::col(name("schemaname")).eq(schema))
+        .and_where(Expr::col(name("indexname")).eq(index))
+        .to_owned();
+    Ok(select.to_query_scalar::<String>().fetch_optional(pool).await?)
+}

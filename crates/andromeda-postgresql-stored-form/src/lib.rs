@@ -8,9 +8,10 @@
 //! type-membership relation and merges type lists, which history columns a
 //! queued entry is recorded in, which bucket of `observedAt` summarises a
 //! recorded geometry and how wide its box is, how a column of dictionary keys
-//! reads back as names, and how the default instance's grain key is told
-//! apart. A writer and a reader that disagreed on one of them would store one
-//! thing and read another, so both render the same fragment.
+//! reads back as names, how the default instance's grain key is told apart,
+//! and which instance rows the search row holds hoisted. A writer and a
+//! reader that disagreed on one of them would store one thing and read
+//! another, so both render the same fragment.
 //!
 //! The values these fragments compare and the relation identifiers they name
 //! live below this crate. The query languages, which read the stored form
@@ -22,6 +23,7 @@ pub mod evolution_horizon;
 pub mod expiry;
 pub mod history_entry_values;
 pub mod history_grain;
+pub mod hoisted_instance;
 pub mod memberships;
 pub mod names_in_key_order;
 pub mod scope_assertion;

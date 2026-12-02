@@ -23,6 +23,9 @@ const WALKED_COLUMNS: &[(&str, &str)] = &[
     // `delivered_at` or in `exhausted_at`, both ahead of `last_error`.
     ("notification_deliveries", "committed_at"),
     ("notification_deliveries", "event_ordinal"),
+    // `chk_ca_value_presence` leaves every row NULL in `value_date_time` or in
+    // `value_boolean`, both ahead of `dataset_key`.
+    ("current_attributes", "is_hoisted"),
 ];
 
 /// A fixed-width column placed after a variable-length one.

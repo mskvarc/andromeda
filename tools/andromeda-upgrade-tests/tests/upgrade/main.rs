@@ -14,6 +14,8 @@ mod fixtures;
 #[cfg(test)]
 mod history_index;
 #[cfg(test)]
+mod hoisted_instance;
+#[cfg(test)]
 mod lockstep;
 #[cfg(test)]
 mod query_name;

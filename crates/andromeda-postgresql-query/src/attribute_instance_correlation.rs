@@ -16,7 +16,7 @@ use crate::{entity_row_refs::EntityRowRefs, standing_instant::instant_of, stored
 use andromeda_ngsi_ld_query::standing_instant::StandingInstant;
 use andromeda_postgresql_schema::current::CurrentAttributes;
 use andromeda_postgresql_seaquery::{literal::int_literal, postgis::judged_geometry};
-use andromeda_postgresql_stored_form::expiry::unexpired;
+use andromeda_postgresql_stored_form::{expiry::unexpired, hoisted_instance::is_unhoisted};
 use andromeda_postgresql_stored_values::attribute_name_key::AttributeNameKey;
 use sea_query::{Alias, Expr as SeaExpr, ExprTrait, Query, SelectStatement, SimpleExpr};
 
@@ -28,10 +28,10 @@ use sea_query::{Alias, Expr as SeaExpr, ExprTrait, Query, SelectStatement, Simpl
 /// subquery; each caller passes its own so two correlated subqueries nested in
 /// one statement cannot capture each other's rows.
 ///
-/// Both equality columns and the `value_geometry IS NOT NULL` restriction are
-/// covered by the partial btree index `idx_ca_entity_geometry
-/// (attribute_name_key, entity_key)`, so the scan is an index probe rather than a
-/// scan of every instance of the attribute.
+/// Both equality columns and the `value_geometry IS NOT NULL AND NOT
+/// is_hoisted` restriction are covered by the partial btree index
+/// `idx_ca_entity_geometry (attribute_name_key, entity_key)`, so the scan is an
+/// index probe rather than a scan of every instance of the attribute.
 ///
 /// The correlation reads the outer row's `entity_key`: the rows are owned by
 /// the `entities` row through the surrogate key, and the entity URI is not a
@@ -51,9 +51,9 @@ pub fn geometry_instances_of(outer: &EntityRowRefs, subquery_alias: &str, attrib
 /// left open as [`geometry_instances_of`] is.
 ///
 /// The restriction is the one [`geometry_instances_of`] applies, without the
-/// correlation. `value_geometry IS NOT NULL` is the predicate the partial
-/// `GiST` index `idx_ca_value_geometry` is restricted by, so a box test on the
-/// box it keys reads the instances through it.
+/// correlation. `value_geometry IS NOT NULL AND NOT is_hoisted` is the
+/// predicate the partial `GiST` index `idx_ca_value_geometry` is restricted by,
+/// so a box test on the box it keys reads the instances through it.
 #[must_use]
 pub fn geometry_instances(rows: &EntityRowRefs, subquery_alias: &str, attribute_name_key: AttributeNameKey) -> SelectStatement {
     let alias = Alias::new(subquery_alias);
@@ -65,9 +65,14 @@ pub fn geometry_instances(rows: &EntityRowRefs, subquery_alias: &str, attribute_
 
 /// Restrict `scan`, reading `current_attributes` as `alias`, to the instances
 /// of one attribute that hold a geometry and stand at `standing`.
+///
+/// The attribute is never the default `location`, whose hoisted instance its
+/// readers take from the search row, so no row this reads is hoisted, and
+/// stating so is what lets both instance geometry indexes serve the scan.
 fn restrict_to_geometry_instances(scan: &mut SelectStatement, alias: Alias, attribute_name_key: AttributeNameKey, standing: StandingInstant) {
     scan.and_where(SeaExpr::col((alias.clone(), CurrentAttributes::AttributeNameKey)).eq(attribute_name_key.get())) // clone: the alias qualifies every column
         .and_where(SeaExpr::col((alias.clone(), CurrentAttributes::ValueGeometry)).is_not_null())
+        .and_where(is_unhoisted(SeaExpr::col((alias.clone(), CurrentAttributes::IsHoisted))))
         // Clause 4.22: a past-due instance neither matches nor is measured to.
         .and_where(unexpired(SeaExpr::col((alias, CurrentAttributes::ExpiresAt)), instant_of(standing)));
 }
@@ -177,8 +182,9 @@ mod tests {
     }
 
     /// Clause 4.10 reads the instances of one named `GeoProperty`, so the scan
-    /// restricts on the dictionary key and on the geometry column being
-    /// populated: the two halves the supporting partial index is built on.
+    /// restricts on the dictionary key, on the geometry column being populated
+    /// and on the row not being the hoisted default `location` instance: the
+    /// key and the predicate the supporting partial index is built on.
     #[test]
     fn the_correlation_restricts_to_the_geometry_instances_of_one_attribute() {
         assert_statement_snapshot!(

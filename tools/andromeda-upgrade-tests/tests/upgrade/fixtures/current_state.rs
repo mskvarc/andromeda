@@ -6,7 +6,7 @@ use crate::fixtures::{
     statements::{composites, document, insert, insert_returning, instant, integers, numeric, smallint, smallints},
     test_error::UpgradeTestError,
 };
-use andromeda_postgresql_seaquery::pg_type::PostgresType;
+use andromeda_postgresql_seaquery::{pg_type::PostgresType, postgis::st_geom_from_text_wgs84};
 use sea_query::{Expr, SimpleExpr};
 use serde_json::Value;
 use sqlx::PgPool;
@@ -96,6 +96,24 @@ pub(crate) async fn insert_number_attribute(
     if !sub_attributes.is_empty() {
         row.push(("sub_attributes", composites(PostgresType::SubAttribute, sub_attributes)));
     }
+    insert(pool, "current_attributes", row).await
+}
+
+/// Inserts a `GeoProperty` instance holding the geometry `wkt` at the grain
+/// `dataset_key`, the empty one for a default instance.
+pub(crate) async fn insert_geometry_attribute(
+    pool: &PgPool,
+    entity_key: i64,
+    attribute_key: i32,
+    dataset_key: &str,
+    wkt: &str,
+) -> Result<(), UpgradeTestError> {
+    let mut row = instance_row(entity_key, attribute_key, 0);
+    row.retain(|(column, _)| !matches!(*column, "attribute_kind" | "dataset_key"));
+    row.push(("attribute_kind", smallint(3)));
+    row.push(("dataset_key", Expr::val(dataset_key)));
+    row.push(("value_kind", smallint(4)));
+    row.push(("value_geometry", st_geom_from_text_wgs84(Expr::val(wkt))));
     insert(pool, "current_attributes", row).await
 }
 

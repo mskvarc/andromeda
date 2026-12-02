@@ -305,6 +305,7 @@ fn stored(column: CurrentAttributes) -> SimpleExpr {
 mod tests {
     use crate::current_attribute::write::{dropped_rows, inserted_rows, moved_rows, vanished_rows, written_rows};
     use andromeda_context_space::context_target::ContextTarget;
+    use andromeda_postgresql_seaquery::assert_statement_snapshot;
     use sea_query::{Alias, Expr, PostgresQueryBuilder, SimpleExpr};
 
     fn anchor() -> Alias {
@@ -316,18 +317,13 @@ mod tests {
         Expr::val(vec!["urn:ngsi-ld:Building:1".to_owned()])
     }
 
+    /// Every row is inserted with its hoisted mark.
     #[test]
     fn the_insert_pairs_every_staged_row_with_its_entity_by_identifier() {
-        let sql = inserted_rows(&ContextTarget::Live, anchor())
-            .expect("the insert builds")
-            .to_string(PostgresQueryBuilder);
-        assert!(
-            sql.starts_with(r#"INSERT INTO "current_attributes" ("entity_key", "attribute_name_key", "dataset_key", "ordinal""#),
-            "{sql}"
+        assert_statement_snapshot!(
+            "current-attribute-write-the-insert-pairs-every-staged-row-with-its-entity-by-identifier",
+            inserted_rows(&ContextTarget::Live, anchor()).expect("the insert builds")
         );
-        assert!(sql.contains(r#"SELECT "ins"."entity_key", "instances"."attribute_name_key""#), "{sql}");
-        assert!(sql.ends_with(r#"FROM "ins" JOIN "instances" ON "instances"."id" = "ins"."id""#), "{sql}");
-        assert!(!sql.to_lowercase().contains("ordinality"), "{sql}");
     }
 
     /// Clause 4.8: a surviving grain is updated in place and keeps the
@@ -387,6 +383,16 @@ mod tests {
         assert!(columns.contains(r#""value_geometry_valid""#), "{sql}");
         assert!(sql.contains(r#""instances"."value_geometry_valid""#), "{sql}");
         assert!(sql.contains(r#""value_geometry_valid" = "excluded"."value_geometry_valid""#), "{sql}");
+    }
+
+    /// A stored grain takes the hoisted mark of the row written in its place,
+    /// which its grain decides as it decided the stored one.
+    #[test]
+    fn the_upsert_rewrites_the_hoisted_mark() {
+        assert_statement_snapshot!(
+            "current-attribute-write-the-upsert-rewrites-the-hoisted-mark",
+            written_rows(&ContextTarget::Live, anchor()).expect("the upsert builds")
+        );
     }
 
     /// A row that only moves takes its new ordinal and nothing else. Only the

@@ -19,6 +19,7 @@ SELECT
       "geo_order"."entity_key" = "entities"."entity_key"
       AND "geo_order"."attribute_name_key" = $2
       AND "geo_order"."value_geometry" IS NOT NULL
+      AND (NOT "geo_order"."is_hoisted")
       AND (
         "geo_order"."expires_at" IS NULL
         OR "geo_order"."expires_at" > NOW()

@@ -11,6 +11,8 @@
 pub mod assemble;
 /// Flattening an Entity's attributes into rows.
 pub mod flatten;
+/// Which row holds the instance the search row hoists.
+pub(crate) mod hoisted_grain;
 #[cfg(test)]
 mod kind_agreement_tests;
 /// Reading an Entity's rows back.

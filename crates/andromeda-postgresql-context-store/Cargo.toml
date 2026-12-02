@@ -31,6 +31,7 @@ andromeda-ngsi-ld-model.workspace = true
 andromeda-ngsi-ld-number.workspace = true
 andromeda-ngsi-ld-query.workspace = true
 andromeda-ngsi-ld-request.workspace = true
+andromeda-ngsi-ld-vocabulary.workspace = true
 andromeda-notification.workspace = true
 andromeda-persistence-failure.workspace = true
 andromeda-posted-query.workspace = true
