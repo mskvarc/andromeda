@@ -12,13 +12,13 @@
 //! entity value limit costs what the limit costs whatever its size.
 
 use crate::{
-    compact_node::{CompactNode, NodeMembers, NodeShape},
+    compact_node::{CompactNode, NodeKind, NodeShape, WalkedChildren},
     value_budget::ValueBudget,
 };
 use andromeda_json_literal::{JsonLiteral, admission::JsonLiteralError, piece::JsonPiece};
 use andromeda_ngsi_ld_geometry::{geometry_census::GeometryPositionLimit, written_geometry::WrittenGeometry};
 use serde::de::DeserializeSeed;
-use std::convert::Infallible;
+use std::{borrow::Cow, convert::Infallible};
 
 /// A piece of JSON text whose geometries are read within a position limit and
 /// whose growing members are recorded against a budget of values.
@@ -50,19 +50,70 @@ impl<'n> BoundedPiece<'n> {
     }
 }
 
+/// The elements of a bounded array, each bounded as the array is.
+#[derive(Debug)]
+pub struct BoundedElements<'n> {
+    /// The elements as the text reader read them.
+    items: <JsonPiece<'n> as CompactNode<'n>>::Elements,
+    /// The array they are elements of.
+    array: BoundedPiece<'n>,
+}
+
+impl<'n> Iterator for BoundedElements<'n> {
+    type Item = BoundedPiece<'n>;
+
+    fn next(&mut self) -> Option<BoundedPiece<'n>> {
+        self.items.next().map(|item| self.array.nested(item))
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.items.size_hint()
+    }
+}
+
+impl WalkedChildren for BoundedElements<'_> {
+    fn reservation(&self) -> usize {
+        self.items.reservation()
+    }
+}
+
+/// The members of a bounded object, each bounded as the object is.
+#[derive(Debug)]
+pub struct BoundedMembers<'n> {
+    /// The members as the text reader read them.
+    members: <JsonPiece<'n> as CompactNode<'n>>::Members,
+    /// The object they are members of.
+    object: BoundedPiece<'n>,
+}
+
+impl<'n> Iterator for BoundedMembers<'n> {
+    type Item = (Cow<'n, str>, BoundedPiece<'n>);
+
+    fn next(&mut self) -> Option<(Cow<'n, str>, BoundedPiece<'n>)> {
+        self.members.next().map(|(name, item)| (name, self.object.nested(item)))
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.members.size_hint()
+    }
+}
+
+impl WalkedChildren for BoundedMembers<'_> {
+    fn reservation(&self) -> usize {
+        self.members.reservation()
+    }
+}
+
 impl<'n> CompactNode<'n> for BoundedPiece<'n> {
+    type Elements = BoundedElements<'n>;
+    type Members = BoundedMembers<'n>;
     type Unreadable = Infallible;
 
-    fn shape(self) -> NodeShape<'n, BoundedPiece<'n>> {
-        match self.piece.shape() {
-            NodeShape::Null => NodeShape::Null,
-            NodeShape::Boolean(flag) => NodeShape::Boolean(flag),
-            NodeShape::Number(text) => NodeShape::Number(text),
-            NodeShape::String(text) => NodeShape::String(text),
-            NodeShape::Array(items) => NodeShape::Array(items.into_iter().map(|item| self.nested(item)).collect()),
-            NodeShape::Object(members) => NodeShape::Object(NodeMembers::new(members.into_iter().map(|(name, item)| (name, self.nested(item))).collect())),
-            NodeShape::Geometry(form) => NodeShape::Geometry(form),
-        }
+    fn walk(self) -> NodeShape<'n, BoundedElements<'n>, BoundedMembers<'n>> {
+        self.piece.walk().map_children(
+            |items| BoundedElements { items, array: self },
+            |members| BoundedMembers { members, object: self },
+        )
     }
 
     fn literal(self) -> Result<Result<JsonLiteral, JsonLiteralError>, Infallible> {
@@ -77,6 +128,10 @@ impl<'n> CompactNode<'n> for BoundedPiece<'n> {
         self.piece.is_null()
     }
 
+    fn node_kind(self) -> NodeKind {
+        self.piece.node_kind()
+    }
+
     fn value_budget(self) -> Option<&'n ValueBudget> {
         Some(self.values)
     }
@@ -88,23 +143,13 @@ impl<'n> CompactNode<'n> for BoundedPiece<'n> {
 
 #[cfg(test)]
 mod tests {
-    use crate::{
-        compact_node::{CompactNode, bounded_piece::BoundedPiece},
-        value_budget::ValueBudget,
+    use crate::compact_node::{
+        CompactNode,
+        bounded_piece::BoundedPiece,
+        tests::{limit, values},
     };
     use andromeda_json_literal::piece::JsonPiece;
-    use andromeda_ngsi_ld_geometry::geometry_census::GeometryPositionLimit;
-    use andromeda_ngsi_ld_number::json_value::value_census::JsonValueLimit;
     use serde_json::{json, value::RawValue};
-    use std::num::NonZeroUsize;
-
-    fn values() -> ValueBudget {
-        ValueBudget::new(JsonValueLimit::new(NonZeroUsize::new(1_000_000).expect("a positive limit")))
-    }
-
-    fn limit(positions: usize) -> GeometryPositionLimit {
-        GeometryPositionLimit::new(NonZeroUsize::new(positions).expect("a positive limit"))
-    }
 
     fn square() -> Box<RawValue> {
         RawValue::from_string(json!({"value": {"type": "Polygon", "coordinates": [[[0, 0], [1, 0], [1, 1], [0, 1], [0, 0]]]}}).to_string()).expect("JSON")

@@ -1,15 +1,14 @@
 //! A resource read from the compact node of a request body.
 //!
-//! A body is read through the terms of the context it was written under:
-//! the containers of its terms are undone first, and the aliases of core terms
-//! are read after (clause 5.5.7). Undoing containers costs a copy of every
-//! level of the document, and a context that gives its terms none has nothing
-//! to undo, so such a body is read through its aliases alone.
+//! A body is read through the terms of the context it was written under, as
+//! every compact document written under a context is: the containers of its
+//! terms are undone first, and the aliases of core terms are read after
+//! (clause 5.5.7).
 
 use crate::request_body::DecodeBounds;
 use andromeda_json_literal::piece::JsonPiece;
 use andromeda_ngsi_ld_representation::{
-    compact_node::{CompactNode, aliased_node::AliasedNode, bounded_piece::BoundedPiece, context_reading::ContextReading},
+    compact_node::{CompactNode, bounded_piece::BoundedPiece, context_reading::ContextReading},
     value_budget::ValueBudget,
 };
 use serde_json::value::RawValue;
@@ -35,7 +34,7 @@ pub(crate) trait NodeRead: Sized {
 /// failure of [`NodeRead::read_node`] otherwise.
 pub(crate) fn read_request_node<T: NodeRead>(text: &[u8], reading: ContextReading<'_>) -> Result<T, serde_json::Error> {
     let raw: &RawValue = serde_json::from_slice(text)?;
-    read_through(JsonPiece::new(raw), reading)
+    T::read_node(reading.read(JsonPiece::new(raw)))
 }
 
 /// Read a `T` as [`read_request_node`] does, each geometry and each growing
@@ -47,14 +46,5 @@ pub(crate) fn read_request_node<T: NodeRead>(text: &[u8], reading: ContextReadin
 pub(crate) fn read_bounded_request_node<T: NodeRead>(text: &[u8], reading: ContextReading<'_>, bounds: DecodeBounds) -> Result<T, serde_json::Error> {
     let raw: &RawValue = serde_json::from_slice(text)?;
     let values = ValueBudget::new(bounds.entity_values());
-    read_through(BoundedPiece::new(JsonPiece::new(raw), bounds.geometry_positions(), &values), reading)
-}
-
-/// Read a `T` from `node` through `reading`.
-fn read_through<'n, T: NodeRead, N: CompactNode<'n, Unreadable = Infallible>>(node: N, reading: ContextReading<'n>) -> Result<T, serde_json::Error> {
-    if reading.containers().is_empty() {
-        T::read_node(AliasedNode::new(node, reading.aliases()))
-    } else {
-        T::read_node(reading.read(node))
-    }
+    T::read_node(reading.read(BoundedPiece::new(JsonPiece::new(raw), bounds.geometry_positions(), &values)))
 }

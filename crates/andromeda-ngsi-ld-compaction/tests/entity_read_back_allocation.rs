@@ -19,8 +19,8 @@
 //! The measurement counts the allocations of the calling thread alone, so the
 //! other tests of the binary do not disturb it; the compaction runs on a
 //! current-thread runtime for that reason. A change that moves a count updates
-//! its pinned figure in the same change; the reading layers of the compacted
-//! tree and the typed members read from it are expected to move them.
+//! its pinned figure in the same change; the typed members read from the
+//! compacted tree are expected to move them.
 
 #![expect(
     clippy::expect_used,
@@ -41,11 +41,11 @@ const ATTRIBUTES: usize = 50;
 
 /// Allocations reading back the stored Entity of 50 and of 100 Attributes
 /// under the Core @context.
-const CORE_READ_BACK_ALLOCATIONS: [u64; 2] = [3_472, 6_835];
+const CORE_READ_BACK_ALLOCATIONS: [u64; 2] = [2_970, 5_833];
 
 /// Allocations reading back the stored Entity of 50 and of 100 Attributes
 /// under the user @context that gives `a0` a container.
-const USER_CONTEXT_READ_BACK_ALLOCATIONS: [u64; 2] = [3_474, 6_837];
+const USER_CONTEXT_READ_BACK_ALLOCATIONS: [u64; 2] = [2_971, 5_834];
 
 /// The stored document of an Entity holding `attributes` Properties
 /// `https://example.org/a0`, `https://example.org/a1`, and so on, each with

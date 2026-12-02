@@ -10,11 +10,34 @@
 //! between a request and a compacted entity.
 //!
 //! A node is a borrowed handle, copied freely; looking at one yields the
-//! handles of its elements or members, in the order they were written.
+//! handles of its elements or members, in the order they were written. A node
+//! read through layers (aliases, containers, members the broker generates)
+//! hands its children up one at a time: each layer adapts the children of the
+//! layer below as they are taken, so reading an array or an object through any
+//! number of layers allocates no more than what holds the document and the one
+//! vector the outermost [`CompactNode::shape`] collects, reserved once, under
+//! any context. A member under a container term is told apart by its
+//! [`NodeKind`], and walked only when it is the array or the object its
+//! container reshapes, so three shapes add to that, each by the vector the
+//! text reader fills with the children of the member:
+//!
+//! - A member under a `@nest` alias that holds an object: its members are
+//!   read from that object, the collected vector grows when the members
+//!   lifted out of such objects outnumber the members written, and a `@nest`
+//!   object nested in more than two enclosing ones holds the members still to
+//!   be read of the enclosing objects on the heap.
+//! - A member under a `@set` term that holds an array of several elements: the
+//!   array is walked to count them and handed up as written, to be walked
+//!   again by whoever reads it.
+//! - A member under a map term that holds an object of several keys: the
+//!   object is walked to count them and handed up as the array of its values,
+//!   to be walked again when that array is read; that array reserves one
+//!   element for each key and grows when a key holds an array of several.
 
 pub mod aliased_node;
 pub mod bounded_piece;
 pub mod contained_node;
+pub mod context_node;
 pub mod context_reading;
 mod piece_node;
 pub mod produced_node;
@@ -24,15 +47,51 @@ use andromeda_json_literal::{JsonLiteral, admission::JsonLiteralError};
 use andromeda_ngsi_ld_geometry::{form::GeometryForm, written_geometry::WrittenGeometry};
 use andromeda_ngsi_ld_vocabulary::{keyword, ngsi_ld_null::is_ngsi_ld_null};
 use serde::de::{DeserializeOwned, DeserializeSeed, value::BorrowedStrDeserializer};
-use std::{borrow::Cow, error::Error, marker::PhantomData, vec::IntoIter};
+use std::{borrow::Cow, error::Error, marker::PhantomData, slice::Iter, vec::IntoIter};
+
+/// The elements or members a walk hands over, with the room the one vector
+/// collecting them reserves.
+pub trait WalkedChildren: Iterator {
+    /// How many children the vector collecting them reserves room for. By
+    /// default the upper bound of the size hint, or its lower bound without
+    /// one; a layer whose children cannot be bounded (a member under a `@nest`
+    /// alias stands for any number of members) gives the count of the children
+    /// written below it, which the children it hands over match unless a
+    /// member stands for several.
+    fn reservation(&self) -> usize {
+        let (lower, upper) = self.size_hint();
+        upper.unwrap_or(lower)
+    }
+}
+
+impl<T> WalkedChildren for IntoIter<T> {}
+
+impl<T> WalkedChildren for Iter<'_, T> {}
 
 /// One node of a compact JSON document.
 pub trait CompactNode<'n>: Copy + 'n {
     /// Why the node has no JSON form to read a value from.
     type Unreadable: Error + 'static;
 
-    /// What the node is.
-    fn shape(self) -> NodeShape<'n, Self>;
+    /// The elements of an array node, in order, each read as it is taken.
+    type Elements: WalkedChildren<Item = Self>;
+
+    /// The members of an object node, in written order, each read as it is
+    /// taken.
+    type Members: WalkedChildren<Item = (Cow<'n, str>, Self)>;
+
+    /// What the node is, its elements or members handed over one at a time.
+    ///
+    /// A node read through a layer adapts the walk of the node below it, so
+    /// nothing is collected on the way up a stack of layers.
+    fn walk(self) -> NodeShape<'n, Self::Elements, Self::Members>;
+
+    /// What the node is, its elements or members collected into the one
+    /// vector a reading of an array or an object allocates beyond what holds
+    /// the document.
+    fn shape(self) -> NodeShape<'n, Vec<Self>, NodeMembers<'n, Self>> {
+        self.walk().map_children(collected, |members| NodeMembers::new(collected(members)))
+    }
 
     /// The node as a JSON literal of its own.
     ///
@@ -75,24 +134,36 @@ pub trait CompactNode<'n>: Copy + 'n {
     /// inner result is the geometry reader's outcome.
     fn read_geometry(self) -> Result<Result<WrittenGeometry, serde_json::Error>, Self::Unreadable>;
 
-    /// Whether the node is JSON `null`. A node answers without building the
-    /// shape of an array or an object, which holds a node per item.
+    /// Whether the node is JSON `null`. A node answers without collecting the
+    /// elements or members of an array or an object.
     fn is_null(self) -> bool {
-        matches!(self.shape(), NodeShape::Null)
+        matches!(self.walk(), NodeShape::Null)
+    }
+
+    /// What kind of node this is. A node answers without collecting the
+    /// elements or members of an array or an object: by default from a walk,
+    /// which is that cheap for a node holding its children in place, and over
+    /// text from the character the value opens with.
+    fn node_kind(self) -> NodeKind {
+        match self.walk() {
+            NodeShape::Array(_) => NodeKind::Array,
+            NodeShape::Object(_) => NodeKind::Object,
+            NodeShape::Null | NodeShape::Boolean(_) | NodeShape::Number(_) | NodeShape::String(_) | NodeShape::Geometry(_) => NodeKind::Leaf,
+        }
     }
 
     /// The member of an object node named `name`; of a name written twice,
     /// the last.
     fn member(self, name: &str) -> Option<Self> {
-        match self.shape() {
-            NodeShape::Object(members) => members.get(name),
+        match self.walk() {
+            NodeShape::Object(members) => members.filter_map(|(member, node)| (member == name).then_some(node)).last(),
             NodeShape::Null | NodeShape::Boolean(_) | NodeShape::Number(_) | NodeShape::String(_) | NodeShape::Array(_) | NodeShape::Geometry(_) => None,
         }
     }
 
     /// The string the node is, when it is one.
     fn text(self) -> Option<Cow<'n, str>> {
-        match self.shape() {
+        match self.walk() {
             NodeShape::String(text) => Some(text),
             NodeShape::Null | NodeShape::Boolean(_) | NodeShape::Number(_) | NodeShape::Array(_) | NodeShape::Object(_) | NodeShape::Geometry(_) => None,
         }
@@ -110,18 +181,32 @@ pub trait CompactNode<'n>: Copy + 'n {
     /// element expands as that element), or a node reference whose `@id` is
     /// it, alone or as the one element of an array.
     fn is_member_ngsi_ld_null(self) -> bool {
-        match self.shape() {
-            NodeShape::Array(items) => matches!(items.as_slice(), [only] if only.is_ngsi_ld_null() || is_null_reference(*only)),
-            NodeShape::Object(_) => is_null_reference(self),
+        match self.walk() {
+            NodeShape::Array(items) => only(items).is_some_and(|item| item.is_ngsi_ld_null() || is_null_reference(item)),
+            NodeShape::Object(members) => names_the_null(members),
             NodeShape::String(text) => is_ngsi_ld_null(&text),
             NodeShape::Null | NodeShape::Boolean(_) | NodeShape::Number(_) | NodeShape::Geometry(_) => false,
         }
     }
 }
 
-/// What one compact node is.
+/// What kind of node a compact node is, told without walking it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum NodeKind {
+    /// `null`, a boolean, a number, a string or a held geometry: a node with
+    /// no children to walk.
+    Leaf,
+    /// An array.
+    Array,
+    /// An object.
+    Object,
+}
+
+/// What one compact node is, its elements held as `E` and its members as `M`:
+/// handed over one at a time by [`CompactNode::walk`], collected by
+/// [`CompactNode::shape`].
 #[derive(Debug)]
-pub enum NodeShape<'n, N> {
+pub enum NodeShape<'n, E, M> {
     /// `null`.
     Null,
     /// `true` or `false`.
@@ -131,11 +216,27 @@ pub enum NodeShape<'n, N> {
     /// A string, unescaped.
     String(Cow<'n, str>),
     /// An array, its elements in order.
-    Array(Vec<N>),
+    Array(E),
     /// An object, its members in written order.
-    Object(NodeMembers<'n, N>),
+    Object(M),
     /// A `GeoJSON` geometry object held as the typed geometry it spells.
     Geometry(&'n GeometryForm),
+}
+
+impl<'n, E, M> NodeShape<'n, E, M> {
+    /// The same shape, its elements held as `elements` makes them and its
+    /// members as `members` makes them.
+    pub fn map_children<F, G>(self, elements: impl FnOnce(E) -> F, members: impl FnOnce(M) -> G) -> NodeShape<'n, F, G> {
+        match self {
+            NodeShape::Null => NodeShape::Null,
+            NodeShape::Boolean(flag) => NodeShape::Boolean(flag),
+            NodeShape::Number(text) => NodeShape::Number(text),
+            NodeShape::String(text) => NodeShape::String(text),
+            NodeShape::Array(items) => NodeShape::Array(elements(items)),
+            NodeShape::Object(fields) => NodeShape::Object(members(fields)),
+            NodeShape::Geometry(form) => NodeShape::Geometry(form),
+        }
+    }
 }
 
 /// The members of an object node, in written order.
@@ -189,18 +290,42 @@ impl<'n, N> IntoIterator for NodeMembers<'n, N> {
     }
 }
 
+/// What `items` hands over, collected into one vector: as `collect` reserves
+/// it when the iterator tells exactly how many it hands over, which keeps the
+/// buffer of a vector the iterator drains, and reserved once for its
+/// [`WalkedChildren::reservation`] otherwise.
+fn collected<T>(items: impl WalkedChildren<Item = T>) -> Vec<T> {
+    match items.size_hint() {
+        (lower, Some(upper)) if lower == upper => items.collect(),
+        (_, Some(_) | None) => {
+            let mut collected = Vec::with_capacity(items.reservation());
+            collected.extend(items);
+            collected
+        }
+    }
+}
+
+/// The one item `items` hands over, when it hands over exactly one.
+fn only<T>(mut items: impl Iterator<Item = T>) -> Option<T> {
+    match (items.next(), items.next()) {
+        (Some(item), None) => Some(item),
+        (Some(_), Some(_)) | (None, Some(_) | None) => None,
+    }
+}
+
 /// Whether `node` is an object whose one member is an `@id`, or the `id` the
 /// core context aliases it to, naming the NGSI-LD Null.
 fn is_null_reference<'n, N: CompactNode<'n>>(node: N) -> bool {
-    match node.shape() {
-        NodeShape::Object(members) => {
-            members.len() == 1
-                && [keyword::ID, keyword::ID_ALIAS]
-                    .into_iter()
-                    .any(|name| members.get(name).is_some_and(CompactNode::is_ngsi_ld_null))
-        }
+    match node.walk() {
+        NodeShape::Object(members) => names_the_null(members),
         NodeShape::Null | NodeShape::Boolean(_) | NodeShape::Number(_) | NodeShape::String(_) | NodeShape::Array(_) | NodeShape::Geometry(_) => false,
     }
+}
+
+/// Whether `members` are those of an object whose one member is an `@id`, or
+/// the `id` the core context aliases it to, naming the NGSI-LD Null.
+fn names_the_null<'n, N: CompactNode<'n>>(members: impl Iterator<Item = (Cow<'n, str>, N)>) -> bool {
+    only(members).is_some_and(|(name, node)| (name == keyword::ID || name == keyword::ID_ALIAS) && node.is_ngsi_ld_null())
 }
 
 /// Decode a string node by `seed`, the string handed over borrowed, as the

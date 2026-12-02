@@ -34,7 +34,7 @@ use crate::{
 };
 use andromeda_json_literal::processor_json::read_processor_json;
 use andromeda_jsonld::engine::compaction_context::CompactionContext;
-use andromeda_ngsi_ld_representation::compact_node::{aliased_node::AliasedNode, contained_node::ContainedNode};
+use andromeda_ngsi_ld_representation::compact_node::context_node::ContextNode;
 use jsonld::{
     BlankIdBuf,
     Container,
@@ -95,7 +95,7 @@ impl TermContext {
     /// `node`, compacted under the context, read as the compact model reads
     /// it: without the containers of the context's terms, each member under
     /// the core term its name stands for.
-    pub(crate) fn read<N>(&self, node: N) -> AliasedNode<'_, ContainedNode<'_, N>> {
+    pub(crate) fn read<N>(&self, node: N) -> ContextNode<'_, N> {
         self.context.terms().reading().read(node)
     }
 
