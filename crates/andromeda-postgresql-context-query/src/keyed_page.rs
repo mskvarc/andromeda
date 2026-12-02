@@ -20,13 +20,20 @@
 //!    after 1 001 entries without visiting the heap, 0.2 ms for an equality
 //!    100 000 of 500 000 Sensors hold, whose candidates PostgreSQL reads
 //!    through a bitmap of every one of them in 10 ms, estimating 12 800;
-//! 2. the short walk probes the first [`SHORT_WALK`] Entities of the
+//! 2. on a page whose rows carry no total, with no `orderBy`, over types the
+//!    census counts, when `q` holds two or more keyed conjuncts, the first is
+//!    one a B-tree yields and `current_attributes` changed little since its
+//!    last vacuum, the walk of
+//!    the members in page order past one hash of that conjunct's candidates,
+//!    at most [`CANDIDATE_BOUND`] + 1 of them, when the verdict stored beside
+//!    their count walks ([`walked_cut`](crate::walked_cut));
+//! 3. the short walk probes the first [`SHORT_WALK`] Entities of the
 //!    selection in page order, or under an Attribute ordering the first
 //!    carriers in value order, for the whole `q`, its first keyed conjunct
 //!    first;
-//! 3. the continued walk probes the next [`CONTINUED_WALK`] the same way,
+//! 4. the continued walk probes the next [`CONTINUED_WALK`] the same way,
 //!    when the short walk's matches project the page full within them;
-//! 4. the index reads each keyed conjunct in turn
+//! 5. the index reads each keyed conjunct in turn
 //!    ([`keyed_candidates`](andromeda_postgresql_query::q_predicate::keyed_term::keyed_candidates)):
 //!    at most [`CANDIDATE_BOUND`] + 1 rows through the value and containment
 //!    indexes, `idx_ca_sub_eq_keys` or the trigram indexes, each rechecked,
@@ -40,7 +47,7 @@
 //!    past one hash of the candidates when the census and a sample of the
 //!    candidates make that faster
 //!    ([`walked_cut`](crate::walked_cut));
-//! 5. the full walk probes each Entity of the selection in page order for the
+//! 6. the full walk probes each Entity of the selection in page order for the
 //!    whole `q`, when every read found more candidates than its bound. A hop's
 //!    candidates are read whole, so no read follows it and the page has no
 //!    full walk.
@@ -117,7 +124,7 @@ use crate::{
     entity_page::ProjectedPage,
     filter_reads::filter_read_before,
     gated_page::{GatedColumns, PageSource, gated_page},
-    gated_reads::{CountedRead, GatedRead, GatedReads, IndexCut, IndexRead, LeadingRead},
+    gated_reads::{CountedCut, CountedRead, GatedRead, GatedReads, IndexCut, IndexRead, LeadingRead, TermLead},
     geo_page::{GeoCandidates, GeoWalk, geo_probe, geo_read},
     page_walk::{PageWalk, walked_rows},
     value_order::ValueOrder,
@@ -149,7 +156,9 @@ use std::iter::once;
 /// leading read counts before the page walks.
 ///
 /// A term one Entity in ten holds fills a page of a hundred within it and
-/// skips the bounded read a common term otherwise pays before its walk. The
+/// skips the bounded read a common term otherwise pays before its walk. Only
+/// the first of two or more keyed terms reads its bounded candidates before
+/// the short walk, for the walk past their hash that leads the page. The
 /// candidates of an equality 100 000 of 500 000 Entities hold come from a
 /// bitmap of every one of them, 15 to 20 ms for the bound's 10 000. A walk
 /// that falls short costs 1.7 to 8.5 ms, a probe costing 1.7 µs for an
@@ -168,7 +177,14 @@ pub const SHORT_WALK: u32 = 1000;
 /// probed for `status`, takes 26 ms. A page of a hundred walks on from 21
 /// matches in the short walk, one in 48 Entities, the rate that fills it
 /// within both walks, and when the matches thin past the short walk the walk
-/// on probes fewer Entities than the bound's 10 000 candidates.
+/// on probes fewer Entities than the bound's 10 000 candidates. While
+/// `current_attributes` changed little since its last vacuum, the walk past
+/// one hash of the 8 672 `speed` keys answers that page before the short
+/// walk, reading 2 072 buffers where both walks read 15 014, the verdict's
+/// sample of 64 candidates not counted, so both walks serve the page whose
+/// table changes too often for that lead, whose sampled candidates the rest
+/// of `q` mostly rejects, whose first term no B-tree yields, or whose `q`
+/// holds one keyed term.
 pub const CONTINUED_WALK: u32 = 4000;
 
 /// The most candidates an index read hands to the page, however the index
@@ -315,7 +331,9 @@ fn walk_probe(source: &PageSource<'_>, q: &CompiledFilter, terms: &[KeyedCandida
 /// on each when the page reads one, compiled once for both reads of a term.
 /// After the walks, on a page whose rows carry what `columns` asks for, a
 /// read chooses between that and the walk past one hash of the matches when
-/// the page offers the walk ([`hashed_walk`]).
+/// the page offers the walk ([`hashed_walk`]), and the first term's walk
+/// also leads the page when a B-tree counts its entries and a second keyed
+/// term follows it ([`TermLead::of_terms`]).
 fn term_reads(
     source: &PageSource<'_>,
     q: &CompiledFilter,
@@ -324,9 +342,11 @@ fn term_reads(
     columns: GatedColumns,
 ) -> Result<Vec<GatedRead>, RenderError> {
     let filter = geo.map_or(GeoFilter::Matched, |_| GeoFilter::Probed);
+    let leads = TermLead::of_terms(terms.len());
     terms
         .into_iter()
-        .map(|keyed| {
+        .zip(leads)
+        .map(|(keyed, lead)| {
             let narrowed = source.condition(QFilter::Except(keyed.term), filter)?;
             let bound = page_bound(keyed.read);
             let hashed = hashed_walk(source, q, keyed.term, geo, columns, bound)?;
@@ -338,7 +358,7 @@ fn term_reads(
                         narrowed,
                     },
                     bound,
-                    hashed,
+                    cut: CountedCut::of(hashed, lead),
                 }),
                 None => GatedRead::AfterWalks(IndexRead {
                     candidates: keyed.select,
@@ -453,74 +473,30 @@ mod tests {
         assert_statement_snapshot!("keyed-page-a-rare-term-is-cut-from-its-leading-read-before-any-walk", built.select);
     }
 
-    /// Both conjuncts lead and are read after the walks, so each leading
-    /// branch narrows to the candidates its term's trailing read stores, and
-    /// no candidates are rendered inside a branch.
-    #[test]
-    fn each_leading_read_reads_the_candidates_its_trailing_read_stores() {
-        let built = build_query(
-            &ContextTarget::Live,
-            &sensors("\"https://example.com/speed\">107;\"https://example.com/status\"==\"moving\""),
-            &first_hundred(),
-            CountPolicy::Omit,
-            &names(),
-            OrderingReach::Whole,
-        )
-        .expect("valid entity query");
-        let sql = built.select.to_string(PostgresQueryBuilder);
-        for cte in ["candidates", "candidates_2"] {
-            assert_eq!(sql.matches(&format!("= ANY(ARRAY (SELECT \"entity_key\" FROM \"{cte}\"))")).count(), 2, "{sql}");
-        }
-        assert!(!sql.contains("AS \"matches\"))"), "{sql}");
-    }
-
-    /// Each walk's matches and each bounded read's candidates are counted
-    /// once, beside them, and every gate reads that count: the short walk's
-    /// in the branch it answers, the continued walk's two gates and the
-    /// continued branch, the continued walk's in its branch and every later
-    /// one.
-    #[test]
-    fn every_gate_on_a_walk_or_a_read_reads_the_count_stored_beside_it() {
-        let built = build_query(
-            &ContextTarget::Live,
-            &sensors("\"https://example.com/speed\">107;\"https://example.com/status\"==\"moving\""),
-            &first_hundred(),
-            CountPolicy::Omit,
-            &names(),
-            OrderingReach::Whole,
-        )
-        .expect("valid entity query");
-        let sql = built.select.to_string(PostgresQueryBuilder);
-        for cte in ["short_walk", "continued_walk", "candidates", "candidates_2"] {
-            assert!(!sql.contains(&format!("(SELECT COUNT(*) FROM \"{cte}\")")), "{sql}");
-            assert_eq!(sql.matches(&format!("(SELECT COUNT(*) AS \"counted\" FROM \"{cte}\")")).count(), 1, "{sql}");
-            assert!(sql.contains(&format!("\"{cte}_count\" AS")), "{sql}");
-        }
-        assert_eq!(sql.matches("FROM \"short_walk_count\")").count(), 3, "{sql}");
-        assert_eq!(
-            sql.matches("(SELECT \"counted\" < 101 AND \"counted\" >= 21 FROM \"short_walk_count\")")
-                .count(),
-            1,
-            "{sql}"
-        );
-    }
-
     /// Both conjuncts are read through a B-tree, so both lead. A short walk
     /// keeping 21 of the 101 matches the page needs projects it full within
     /// the next 4 000 Entities, which the continued walk visits past the
     /// first 1 000, needing 80 matches at most.
+    ///
+    /// The first term's walk past its hashed keys is tried after the leading
+    /// reads and before the continued walk, once both counts passed the short
+    /// walk's length, and probes `status` alone; the short walk opens only
+    /// past it. Once the walks fell short each trailing read chooses its cut,
+    /// the first term's behind the same verdict.
+    ///
+    /// Both conjuncts are read after the walks, so each leading branch
+    /// narrows to the candidates its term's trailing read stores, and no
+    /// candidates are rendered inside a branch. The first term's read
+    /// gathers its candidates into one array, which its lead, its leading
+    /// branch, the verdict's sample and both branches of its cut take as it
+    /// is stored. Each walk's matches and each bounded read's candidates are
+    /// counted once, beside them, and every gate reads that count.
     #[test]
     fn a_short_walk_that_falls_short_walks_on_past_the_entities_it_visited() {
-        let built = build_query(
-            &ContextTarget::Live,
-            &sensors("\"https://example.com/speed\">107;\"https://example.com/status\"==\"moving\""),
-            &first_hundred(),
-            CountPolicy::Omit,
-            &names(),
-            OrderingReach::Whole,
-        )
-        .expect("valid entity query");
-        assert_statement_snapshot!("keyed-page-a-short-walk-that-falls-short-walks-on-past-the-entities-it-visited", built.select);
+        assert_statement_snapshot!(
+            "keyed-page-a-short-walk-that-falls-short-walks-on-past-the-entities-it-visited",
+            page_of(&moving_fast_sensors(), &first_hundred())
+        );
     }
 
     /// A String ordering has no index, so the stop leads alone, and the walks
@@ -1108,7 +1084,8 @@ mod tests {
         let tested_after_the_walk =
             r#"AS "walked" INNER JOIN LATERAL (SELECT 1 FROM "entity_search" WHERE "entity_search"."entity_key" = "walked"."entity_key""#;
         // The short, continued and full walks, the walk past the term's
-        // hashed candidates, and the sample of them its verdict probes.
+        // hashed candidates, and the sample of them its verdict probes: the
+        // term is the page's only keyed term, so nothing leads.
         assert_eq!(sql.matches(tested_after_the_walk).count(), 5);
     }
 
@@ -1410,22 +1387,44 @@ mod tests {
         );
     }
 
-    /// Both terms are read through a B-tree, so both lead, and once the
-    /// walks fell short each trailing read chooses its cut.
+    /// `q=speed>107;status=="moving"` over the Sensors, the conjunction of
+    /// two common terms a B-tree yields.
+    fn moving_fast_sensors() -> CompiledEntityQuery {
+        sensors("\"https://example.com/speed\">107;\"https://example.com/status\"==\"moving\"")
+    }
+
+    /// Clause 6.3.13: the counted first page needs every match for its
+    /// total, so neither term's read walks past its candidates and nothing
+    /// leads.
     #[test]
-    fn a_b_tree_term_read_after_the_walks_chooses_its_cut() {
-        let query = sensors("\"https://example.com/speed\">107;\"https://example.com/status\"==\"moving\"");
+    fn a_counted_conjunction_has_no_lead() {
+        let built = build_query(
+            &ContextTarget::Live,
+            &moving_fast_sensors(),
+            &first_hundred(),
+            CountPolicy::Emit,
+            &names(),
+            OrderingReach::Whole,
+        )
+        .expect("valid entity query");
+        assert!(matches!(built.total, EntityTotal::OnPageRows { .. }), "a first page carries the total it can");
+        let sql = built.select.to_string(PostgresQueryBuilder);
+        assert!(!sql.contains("_cut\""), "{sql}");
+        assert!(!sql.contains("_settled\""), "{sql}");
+        assert!(!sql.contains("FROM \"candidates\")) IS TRUE"), "{sql}");
+        assert!(!sql.contains("FROM \"candidates_2\")) IS TRUE"), "{sql}");
+    }
+
+    /// A pattern is read only after the walks, so when it is the first keyed
+    /// term nothing leads, though the B-tree term after it still chooses its
+    /// cut after the walks.
+    #[test]
+    fn a_pattern_first_term_has_no_lead() {
+        let query = sensors("\"https://example.com/hasTrip\"~=\"urn:ngsi-ld:GtfsTrip:3.*\";\"https://example.com/speed\">107");
         let sql = page_of(&query, &first_hundred()).to_string(PostgresQueryBuilder);
-        for cte in ["candidates", "candidates_2"] {
-            assert_eq!(sql.matches(&format!("\"{cte}_cut\" AS")).count(), 1, "{sql}");
-            assert_eq!(sql.matches(&format!("FROM \"{cte}_cut\") END")).count(), 2, "{sql}");
-            assert_eq!(
-                sql.matches(&format!("(\"selected\".\"entity_key\" IN (SELECT \"entity_key\" FROM \"{cte}\")) IS TRUE"))
-                    .count(),
-                1,
-                "{sql}"
-            );
-        }
+        assert!(!sql.contains("_settled\""), "{sql}");
+        assert!(!sql.contains("THEN FALSE WHEN"), "{sql}");
+        assert_eq!(sql.matches("\"candidates_2_cut\" AS").count(), 1, "{sql}");
     }
 
     /// Clause 6.3.13: a first page whose rows carry the total needs every

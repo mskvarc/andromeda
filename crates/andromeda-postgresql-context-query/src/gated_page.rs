@@ -13,21 +13,29 @@
 //!    length and, when they number at most that length, cutting the page from
 //!    the selection narrowed to its candidates. A term so rare never pays a
 //!    walk;
-//! 2. a short walk of the first Entities of the selection in the walk's
+//! 2. on a page whose rows carry no total, in identifier order, the walk of
+//!    the selection past one hash of the first keyed term's candidates, read
+//!    up to their bound, when that term is read through a B-tree, a second
+//!    keyed term follows it, its table changed little since its last vacuum
+//!    and the verdict stored beside its
+//!    count walks ([`GatedSteps::led`](crate::gated_steps::GatedSteps::led)).
+//!    A conjunction of common terms then never probes the selection's first
+//!    Entities for every term;
+//! 3. a short walk of the first Entities of the selection in the walk's
 //!    order, page order or the order of an ordered Attribute's value index,
 //!    each probed for the filter. A term most Entities pass fills the page
 //!    here;
-//! 3. on a page that has one, a continued walk of the next Entities in the
+//! 4. on a page that has one, a continued walk of the next Entities in the
 //!    same order, when the short walk's matches project the page full within
 //!    them;
-//! 4. the trailing reads, one term after another, each reading its
+//! 5. the trailing reads, one term after another, each reading its
 //!    candidates up to one past a bound and, when they number at most the
 //!    bound, cutting the page from the selection narrowed to them, or
 //!    walking it in page order when the candidates hold Entities the walks'
 //!    probe rejects, or, for a term's matches on a page whose rows carry no
 //!    total, either of the two as a verdict stored beside their count chooses
 //!    ([`IndexCut`](crate::gated_reads::IndexCut));
-//! 5. the full walk of the selection in page order, each Entity probed for
+//! 6. the full walk of the selection in page order, each Entity probed for
 //!    the filter, when every trailing read found more candidates than its
 //!    bound.
 //!
@@ -67,7 +75,7 @@ use crate::{
     entity_conditions::{EntityConditions, GeoFilter, QFilter, build_entity_conditions, selection_conditions, tested_conditions},
     entity_page::{GatedStep, PageTotal, ProjectedPage, StepColumn, projected_page},
     entity_relations::EntityRelations,
-    gated_reads::{GatedReads, PageReads, page_reads},
+    gated_reads::{GatedReads, PageReads, TrailingRead, page_reads},
     gated_steps::{GatedSteps, Total, named},
     page_walk::{PageWalk, continued_walk, full_walk, short_walk, walked_rows},
     walk_selection::WalkOrder,
@@ -212,12 +220,13 @@ pub(crate) fn gated_page(
         .enumerate()
         .map(|(position, read)| steps.leading(IndexEntries::at(position, short_length), read))
         .collect::<Result<Vec<SelectStatement>, RenderError>>()?;
+    let lead = trailing.iter().find_map(TrailingRead::lead).map(|lead| steps.led(lead, walk)).transpose()?;
 
     let [short, short_count] = WalkMatches::Short.counted(short);
     steps.ctes.cte(short).cte(short_count);
     let filled = vec![WalkMatches::Short.at_least(need)];
     let mut union = steps.walked(WalkMatches::Short, filled, &order, GatedStep::ShortWalk, "answered");
-    for branch in leading {
+    for branch in leading.into_iter().chain(lead) {
         union.union(UnionType::All, branch);
     }
     match continued {

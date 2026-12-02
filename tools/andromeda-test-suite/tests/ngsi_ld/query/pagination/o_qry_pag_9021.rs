@@ -25,8 +25,8 @@ async fn o_qry_pag_9021_a_geo_page_beside_a_rare_pattern_walks_by_cursor_and_off
     let pages = fleet.pages(&broker).await?;
     expect_that!(pages.counted, eq(&fleet.tagged));
     expect_that!(pages.total, some(eq(200)));
-    expect_that!(pages.walked, elements_are![len(eq(100)), len(eq(100))]);
-    expect_that!(pages.walked.concat(), eq(&fleet.tagged));
-    expect_that!(pages.by_offset, elements_are![eq(&fleet.tagged[..100]), eq(&fleet.tagged[100..])]);
+    expect_that!(pages.paged.by_cursor, elements_are![len(eq(100)), len(eq(100))]);
+    expect_that!(pages.paged.by_cursor.concat(), eq(&fleet.tagged));
+    expect_that!(pages.paged.by_offset, elements_are![eq(&fleet.tagged[..100]), eq(&fleet.tagged[100..])]);
     Ok(())
 }

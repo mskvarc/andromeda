@@ -401,3 +401,7 @@ path = "tests/upgrade/subscription/main.rs"
 [[test]]
 name = "upgrade_type_names"
 path = "tests/upgrade/type_names/main.rs"
+
+[[test]]
+name = "upgrade_typed_values"
+path = "tests/upgrade/typed_values/main.rs"

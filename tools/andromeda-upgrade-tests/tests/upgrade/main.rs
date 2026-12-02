@@ -31,3 +31,5 @@ mod seal;
 mod subscription;
 #[cfg(test)]
 mod tenancy;
+#[cfg(test)]
+mod typed_value_index;

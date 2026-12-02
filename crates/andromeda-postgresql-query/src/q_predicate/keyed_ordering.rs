@@ -8,7 +8,9 @@
 //! of `idx_ca_value_number`, of `idx_ca_value_date_time` or, for a `Date` and
 //! a `Time`, which are held as fixed-width text under their value kinds, of
 //! `idx_ca_value_string`; any language arm through the attribute's
-//! `LanguageProperty` rows.
+//! `LanguageProperty` rows. Each of those indexes includes the Entity key and
+//! the instance's expiry, and the string index the value kind, so the typed
+//! arm reads its keys index-only.
 //!
 //! No other operand is offered. A String orders under the ICU root collation
 //! (clause 4.9 recommends the UCA), which the byte-ordered

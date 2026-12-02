@@ -90,13 +90,27 @@ pub(crate) async fn insert_number_attribute(
     ordinal: i32,
     sub_attributes: &[Value],
 ) -> Result<(), UpgradeTestError> {
-    let mut row = instance_row(entity_key, attribute_key, ordinal);
-    row.push(("value_kind", smallint(1)));
-    row.push(("value_number", numeric("21")));
+    let mut row = number_instance_row(entity_key, attribute_key, ordinal);
     if !sub_attributes.is_empty() {
         row.push(("sub_attributes", composites(PostgresType::SubAttribute, sub_attributes)));
     }
     insert(pool, "current_attributes", row).await
+}
+
+/// Inserts a Property instance holding the number 21 whose `expiresAt` is
+/// `expires_at`, an instant the clock has passed.
+pub(crate) async fn insert_expired_number_attribute(pool: &PgPool, entity_key: i64, attribute_key: i32, expires_at: &str) -> Result<(), UpgradeTestError> {
+    let mut row = number_instance_row(entity_key, attribute_key, 0);
+    row.push(("expires_at", instant(expires_at)));
+    insert(pool, "current_attributes", row).await
+}
+
+/// The columns of a Property instance holding the number 21.
+fn number_instance_row(entity_key: i64, attribute_key: i32, ordinal: i32) -> Vec<(&'static str, SimpleExpr)> {
+    let mut row = instance_row(entity_key, attribute_key, ordinal);
+    row.push(("value_kind", smallint(1)));
+    row.push(("value_number", numeric("21")));
+    row
 }
 
 /// Inserts a `GeoProperty` instance holding the geometry `wkt` at the grain

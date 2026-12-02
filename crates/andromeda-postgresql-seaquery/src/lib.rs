@@ -27,6 +27,7 @@ pub mod branch;
 pub mod calendar_period;
 pub mod cast;
 pub mod catalog_function;
+pub mod changes_since_vacuum;
 pub mod check_constraint;
 pub mod chunk_skipping;
 pub mod clock;

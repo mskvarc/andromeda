@@ -157,6 +157,39 @@ fn every_value_index_is_partial_on_its_column() -> Result<(), PinError> {
     Ok(())
 }
 
+/// A term's candidate read tests the instance's expiry (clause 4.22) and, for
+/// a String, a Date or a Time, its value kind beside the value, so each typed
+/// B-tree holds them and the Entity key, and the read stays index-only. No
+/// other value index includes a column.
+#[test]
+fn the_typed_value_indexes_hold_the_entity_key_and_expiry() -> Result<(), PinError> {
+    let schema = schema()?;
+    for (column, included) in [
+        ("value_number", "entity_key, expires_at"),
+        ("value_string", "entity_key, expires_at, value_kind"),
+        ("value_boolean", "entity_key, expires_at"),
+        ("value_date_time", "entity_key, expires_at"),
+        ("value_uri", "entity_key, expires_at"),
+    ] {
+        assert_eq!(
+            index_definition(&schema, &format!("idx_ca_{column}"))?,
+            format!("on {TABLE} (attribute_name_key, {column}) include ({included}) where {column} is not null")
+        );
+    }
+    for index in [
+        "idx_ca_value_string_trgm",
+        "idx_ca_value_long_text",
+        "idx_ca_value_long_text_trgm",
+        "idx_ca_value_long_uri",
+        "idx_ca_value_object",
+        "idx_ca_value_geometry",
+    ] {
+        let definition = index_definition(&schema, index)?;
+        assert!(!definition.contains(" include "), "{definition}");
+    }
+    Ok(())
+}
+
 /// The default `location` instance is read hoisted on the search row, so
 /// neither instance geometry index holds it, and a move of a located Entity
 /// adds an entry to the primary key alone.

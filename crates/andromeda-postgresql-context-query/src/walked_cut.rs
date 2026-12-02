@@ -44,6 +44,26 @@
 //! selection whose types the census counts, from a read bounded below every
 //! candidate.
 //!
+//! The walk past the first keyed term's candidates, when a B-tree yields
+//! them and a second keyed term follows, also leads the page: it is tried
+//! before the short walk, behind the same verdict, so a conjunction of common
+//! terms walks the members past one hash of the first term's keys instead of
+//! probing the selection's first members for every term. Among 80 000
+//! Vehicles the page of `speed>107;status=="moving"` walked past the keys of
+//! the 8 672 `speed>107` instances, read index-only, reads 2 072 buffers,
+//! where the short and the continued walk read 15 014, the verdict's sample
+//! of 64 candidates not counted. A term alone among the keyed terms never
+//! leads, since a short walk fills the page of a common one without reading
+//! its candidates first. The verdict's sample looks the
+//! first candidates up among the selection's members and probes them for the
+//! rest of `q` and the geo-query, as the lead probes the members it keeps, so
+//! a sample that keeps none never leads, and a stop
+//! whose 1 078 departures hold 69 in the hour keeps about 4 of 64 and leaves
+//! its page to the walks and the sorted cut. The lead reads the keys before
+//! any walk, which pays only while the read stays index-only, so it is tried
+//! only while the table the keys are read from changed little since its last
+//! vacuum, as its statistics estimate ([`settled_candidates`]).
+//!
 //! [`among`]: andromeda_postgresql_query::one_time_gate::among
 //! [`CutChoice`]: andromeda_postgresql_query::one_time_gate::cut_choice::CutChoice
 
@@ -64,11 +84,12 @@ use andromeda_ngsi_ld_query::{
 };
 use andromeda_postgresql_query::{
     error::RenderError,
-    one_time_gate::{CandidateBound, narrowed_to},
+    one_time_gate::{CandidateBound, narrowed_to_array},
     q_predicate::{instance_scan::InstanceScan, projection::compile_except},
 };
-use andromeda_postgresql_seaquery::aggregate::count_all;
-use sea_query::{Alias, Condition, Query, SelectStatement};
+use andromeda_postgresql_schema::current::CurrentAttributes;
+use andromeda_postgresql_seaquery::{aggregate::count_all, changes_since_vacuum::settled_since_vacuum};
+use sea_query::{Alias, Condition, DynIden, Query, SelectStatement, SimpleExpr, TableName};
 use std::iter::empty;
 
 /// The time a walk spends per member it passes, in hundredths of a
@@ -94,6 +115,44 @@ pub(crate) const CANDIDATE_CENTIMICROS: u64 = 550;
 /// [`MEMBER_CENTIMICROS`] for each.
 pub(crate) const fn walk_weight(need: u64) -> u64 {
     need.saturating_mul(MEMBER_CENTIMICROS)
+}
+
+/// The live rows of `current_attributes` for each row changed since its last
+/// vacuum, at most, under which the walk past the first keyed term's
+/// candidates leads the page.
+///
+/// The bound is an estimate, derived from the times of a prototype of the
+/// lead rather than from measurements of the lead itself. The lead reads the
+/// keys before any walk. Among the 80 000 Vehicles the prototype reads them
+/// in 0.6 ms index-only and in 5.7 ms when every key visits the heap, and
+/// answers in 3.0 ms where the walks take 4.5 ms, so the lead pays while at
+/// most about 0.3 of the keys visit the heap. A change clears the
+/// all-visible mark of the page it lands on, and changes amounting to a share
+/// `x` of the live rows, spread over a table holding `r` rows a page, leave
+/// about `1 - e^(-r·x)` of its pages unmarked. The table holds about 42 rows
+/// a page there (560 000 on 13 321 pages), so 0.3 of the pages are unmarked
+/// once about one row in 118 changed, and the bound keeps the lead to one in
+/// 128. Under a load rewriting `speed` on every Vehicle once a minute the
+/// table counts one change in about 40 rows even right after each
+/// autovacuum, so the walks keep answering there.
+///
+/// The statistics estimate the changes rather than bound them: a writing
+/// backend reports its counts when it goes idle, up to about ten seconds
+/// late, so counts reported after a vacuum still count as changes since it,
+/// and pruning lowers the dead count while the pages it prunes stay
+/// unmarked.
+pub(crate) const LIVE_ROWS_PER_CHANGE: u64 = 128;
+
+/// Whether `current_attributes` of the branch `schema`, which every B-tree
+/// term's candidates are read from, changed at most one row in
+/// [`LIVE_ROWS_PER_CHANGE`] since its last vacuum, as the table's statistics
+/// estimate when the statement runs.
+pub(crate) fn settled_candidates(schema: Option<&DynIden>) -> SimpleExpr {
+    let table = match schema {
+        None => TableName::from(CurrentAttributes::Table),
+        Some(schema) => TableName::from((schema.clone(), CurrentAttributes::Table)),
+    };
+    settled_since_vacuum(&table, LIVE_ROWS_PER_CHANGE)
 }
 
 /// The walked cut of one term's read: what each member among the candidates
@@ -154,8 +213,8 @@ pub(crate) fn hashed_walk(
     }))
 }
 
-/// `SELECT COUNT(*) FROM (…) AS "sample"`: how many of the candidates
-/// `sample` names the walk of `walk` keeps, read as the walk reads its
+/// `SELECT COUNT(*) FROM (…) AS "sample"`: how many of the candidates the
+/// array `sample` holds the walk of `walk` keeps, read as the walk reads its
 /// members.
 ///
 /// The candidates are looked up by key among the selection's members under
@@ -169,11 +228,11 @@ pub(crate) fn hashed_walk(
 ///
 /// Fails as rendering the page's sort keys fails: a reference geometry with
 /// no EWKB spelling, or a distance ordering with no reference geometry.
-pub(crate) fn sampled_matches(walk: &PageWalk<'_>, sample: SelectStatement, probe: Condition) -> Result<SelectStatement, RenderError> {
+pub(crate) fn sampled_matches(walk: &PageWalk<'_>, sample: SimpleExpr, probe: Condition) -> Result<SelectStatement, RenderError> {
     let source = &walk.source;
     // clone: the walk reads every member it visits under the same filters
     let EntityConditions { selection, tested } = walk.walked.clone();
-    let narrowed = all_of(selection).add(narrowed_to(source.rows.entity_key_column(), sample));
+    let narrowed = all_of(selection).add(narrowed_to_array(source.rows.entity_key_column(), sample));
     let (members, _) = every_in_page_order(source, source.relations.walked(source.query), narrowed, PageStart::Offset(0))?;
     let kept = probed(source.rows, members.select, empty(), tested, probe, Vec::new());
     Ok(Query::select().expr(count_all()).from_subquery(kept, Alias::new("sample")).take())
@@ -181,9 +240,10 @@ pub(crate) fn sampled_matches(walk: &PageWalk<'_>, sample: SelectStatement, prob
 
 #[cfg(test)]
 mod tests {
-    use crate::walked_cut::{CANDIDATE_CENTIMICROS, walk_weight};
+    use crate::walked_cut::{CANDIDATE_CENTIMICROS, LIVE_ROWS_PER_CHANGE, settled_candidates, walk_weight};
     use andromeda_postgresql_query::one_time_gate::cut_choice::SAMPLED_CANDIDATES;
     use pretty_assertions::assert_eq;
+    use sea_query::{Alias, DynIden, IntoIden, PostgresQueryBuilder, Query};
 
     /// Whether the verdict walks `candidates` among `members` for a page
     /// needing `need` matches, `kept` of the sampled candidates passing the
@@ -238,6 +298,22 @@ mod tests {
         assert!(walks(100_000, 1_000, 63, 101));
     }
 
+    /// The lead weighs the first term's candidates with the same verdict.
+    /// Among 80 000 Vehicles the 8 672 `speed>107` candidates, a third of
+    /// them `moving` (2 870), keep about a third of the sample, so the page
+    /// of a hundred and its lookahead leads, 8.69e11 against 4.65e9. One
+    /// stop's 1 078 departures among 719 663 stop times keep about 69 in
+    /// 1 078 of the sample in the hour, so that page never leads, 2.56e9
+    /// against 4.19e10, and neither does a sample that keeps none.
+    #[test]
+    fn the_vehicle_conjunction_leads_and_the_stop_window_does_not() {
+        let moving = SAMPLED_CANDIDATES * 2_870 / 8_672;
+        let in_the_hour = SAMPLED_CANDIDATES * 69 / 1_078;
+        assert!(walks(80_000, 8_672, moving, 101));
+        assert!(!walks(719_663, 1_078, in_the_hour, 101));
+        assert!(!walks(80_000, 8_672, 0, 101));
+    }
+
     /// Beside a geo-query 56 of 100 Vehicles meet, 36 of a sample of 64
     /// pass: among 20 000 Vehicles the 200 candidates sort, 7.92e8 against
     /// 1.16e9, and among 100 000 the 1 000 candidates walk, 1.98e10 against
@@ -255,5 +331,50 @@ mod tests {
     fn the_counts_cannot_overflow() {
         assert_eq!(walk_weight(u64::from(u32::MAX) * 2), u64::from(u32::MAX) * 18);
         assert!(i64::try_from(10_001 * 10_001 * SAMPLED_CANDIDATES * CANDIDATE_CENTIMICROS).is_ok());
+    }
+
+    /// Whether the table settles for the lead with `changed` rows changed
+    /// since its last vacuum among `live`, the inequality the stored row
+    /// tests.
+    fn settled(changed: u64, live: u64) -> bool {
+        changed * LIVE_ROWS_PER_CHANGE <= live
+    }
+
+    /// The share of a table's pages one change in `rows_per_change` live
+    /// rows leaves unmarked, spread over pages of 42 rows: `1 - e^(-42 / n)`.
+    fn unmarked(rows_per_change: u64) -> f64 {
+        let rows_per_change = f64::from(u32::try_from(rows_per_change).expect("a small ratio"));
+        1.0 - (-42.0 / rows_per_change).exp()
+    }
+
+    /// By the prototype's times the lead pays while at most
+    /// (4.5 - 3.0) / (5.7 - 0.6) of the keys visit the heap, about 0.29: one
+    /// change in 128 rows leaves about 0.28
+    /// of the pages unmarked, and one in 64 about 0.48. Among the 560 000
+    /// rows of the 80 000 Vehicles under the minute's rewrite, the statistics
+    /// count 11 856 to 53 602 rows as changed between autovacuums, so the
+    /// walks answer throughout; a vacuumed table whose writers reported
+    /// before the vacuum counts none.
+    #[test]
+    fn the_lead_waits_for_a_table_changed_in_at_most_one_row_in_128() {
+        let pays = (4.5 - 3.0) / (5.7 - 0.6);
+        assert!(unmarked(LIVE_ROWS_PER_CHANGE) < pays);
+        assert!(unmarked(LIVE_ROWS_PER_CHANGE / 2) > pays);
+        assert!(settled(0, 560_000));
+        assert!(settled(4_375, 560_000));
+        assert!(!settled(4_376, 560_000));
+        assert!(!settled(11_856, 560_000));
+        assert!(settled(0, 0));
+    }
+
+    /// The live branch reads the statistics of the table its search path
+    /// names, a Snapshot branch those of its own schema's table.
+    #[test]
+    fn each_branch_reads_the_statistics_of_its_own_candidates_table() {
+        let render = |schema: Option<&DynIden>| Query::select().expr(settled_candidates(schema)).to_owned().to_string(PostgresQueryBuilder);
+        assert!(render(None).contains("pg_stat_get_dead_tuples('\"current_attributes\"'::regclass)"));
+        let snapshot = Alias::new("snap_7").into_iden();
+        assert!(render(Some(&snapshot)).contains("pg_stat_get_live_tuples('\"snap_7\".\"current_attributes\"'::regclass)"));
+        assert!(render(None).contains(") * 128 <= "));
     }
 }

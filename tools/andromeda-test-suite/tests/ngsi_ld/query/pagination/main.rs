@@ -60,3 +60,4 @@ mod o_qry_pag_9015;
 mod o_qry_pag_9017;
 mod o_qry_pag_9020;
 mod o_qry_pag_9021;
+mod o_qry_pag_9022;

@@ -170,6 +170,9 @@ pub enum BrokerRole {
     /// The upgrade stack hub only the type-name upgrade test places its release data on and upgrades, for the same
     /// reason.
     TypesHub,
+    /// The upgrade stack hub only the typed-value upgrade test places its release data on and upgrades, for the same
+    /// reason.
+    ValuesHub,
 }
 
 /// The configuration of the stack the tests run against.

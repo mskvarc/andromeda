@@ -6,8 +6,15 @@
 use crate::{broker::BrokerClient, unchecked_outcome::read_as};
 use ngsi_ld::{
     client::{ClientError, ReqwestError},
-    http::{Page, RequestError, ResponseError, ResponseHead, UncheckedRequest, operation::Operation},
-    model::{Entity, Output},
+    http::{
+        Page,
+        RequestError,
+        ResponseError,
+        ResponseHead,
+        UncheckedRequest,
+        operation::{Operation, QueryEntities, ResultsCount},
+    },
+    model::{Entity, EntityId, Output},
 };
 
 /// Why the first page of a cursor walk could not be read.
@@ -93,6 +100,97 @@ pub async fn walked_pages<O: Operation<Outcome = Page<Entity<Output>>> + Sync>(
             None => return Ok(walked),
         }
     }
+}
+
+/// The identifiers of `entities`, in their order.
+#[must_use]
+pub fn entity_ids(entities: &[Entity<Output>]) -> Vec<EntityId> {
+    entities.iter().map(|entity| entity.id.clone()).collect()
+}
+
+/// The identifiers of the pages one query answers, by offset and by cursor.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PagedIds {
+    /// The page at each offset asked for, in turn, up to the first holding fewer Entities than the query's limit.
+    pub by_offset: Vec<Vec<EntityId>>,
+    /// The pages of the cursor walk from an empty `cursor`, from its first to the one that links no next page.
+    pub by_cursor: Vec<Vec<EntityId>>,
+}
+
+/// The identifiers of the pages `operation` answers on `client`: the page at each of `offsets` in turn, the
+/// operation's own offset replaced, until one holds fewer Entities than the operation's limit, and then the pages of
+/// its cursor walk ([`walked_pages`]).
+///
+/// # Errors
+///
+/// Returns [`CursorWalkError`] when a page cannot be written or sent, the broker refuses it, or the answer is not a
+/// page of the operation.
+pub async fn paged_ids<'a, F>(
+    client: &BrokerClient,
+    operation: &QueryEntities<'a, F>,
+    offsets: impl IntoIterator<Item = u32>,
+) -> Result<PagedIds, CursorWalkError>
+where
+    QueryEntities<'a, F>: Operation<Outcome = Page<Entity<Output>>> + Clone + Sync,
+{
+    let full = operation.limit.and_then(|limit| usize::try_from(limit).ok());
+    let mut by_offset = Vec::new();
+    for offset in offsets {
+        // clone: each page is the operation at an offset of its own
+        let mut at = operation.clone();
+        at.offset = Some(offset);
+        let page = entity_ids(client.send(&at).await?.items());
+        let last = full.is_none_or(|full| page.len() < full);
+        by_offset.push(page);
+        if last {
+            break;
+        }
+    }
+    let by_cursor = walked_pages(client, operation).await?.iter().map(|page| entity_ids(page)).collect();
+    Ok(PagedIds { by_offset, by_cursor })
+}
+
+/// The limit of the counted page of [`counted_pages`], above every match the queries that read it answer.
+const COUNTED_LIMIT: u32 = 1_000;
+
+/// The identifiers of the pages one query answers: the counted page, which holds every match, and the pages of the
+/// query's own limit by offset and by cursor.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CountedPages {
+    /// The identifiers of the page of `count=true` and a limit of 1 000 from the first match.
+    pub counted: Vec<EntityId>,
+    /// The total that page reports.
+    pub total: Option<u64>,
+    /// The pages of the query's own limit, by offset and by cursor.
+    pub paged: PagedIds,
+}
+
+/// The identifiers of the pages `operation` answers on `client`: the page of `count=true` and a limit of 1 000 from the
+/// first match, and then the pages [`paged_ids`] reads at `offsets` and by cursor.
+///
+/// # Errors
+///
+/// Returns [`CursorWalkError`] when a page cannot be written or sent, the broker refuses it, or the answer is not a
+/// page of the operation.
+pub async fn counted_pages<'a, F>(
+    client: &BrokerClient,
+    operation: &QueryEntities<'a, F>,
+    offsets: impl IntoIterator<Item = u32>,
+) -> Result<CountedPages, CursorWalkError>
+where
+    QueryEntities<'a, F>: Operation<Outcome = Page<Entity<Output>>> + Clone + Sync,
+{
+    // clone: the counted page is the operation with a limit, an offset and a count of its own
+    let mut whole = operation.clone();
+    whole.limit = Some(COUNTED_LIMIT);
+    whole.offset = None;
+    whole.count = ResultsCount::Include;
+    let counted = client.send(&whole).await?;
+    Ok(CountedPages {
+        counted: entity_ids(counted.items()),
+        total: counted.total(),
+        paged: paged_ids(client, operation, offsets).await?,
+    })
 }
 
 #[cfg(test)]

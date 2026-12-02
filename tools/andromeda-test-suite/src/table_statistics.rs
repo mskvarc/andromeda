@@ -7,9 +7,9 @@ use crate::{
     config_error::ConfigError,
     database_name::DatabaseName,
 };
-use andromeda_postgresql_seaquery::{statement::Statement, system_catalog::PgStatUserTables};
+use andromeda_postgresql_seaquery::{command::Command, maintenance::vacuum_analyze, statement::Statement, system_catalog::PgStatUserTables};
 use derive_more::Display;
-use sea_query::{Expr, ExprTrait, Iden, Query};
+use sea_query::{Alias, Expr, ExprTrait, Iden, Query};
 use sqlx::{PgPool, Row, postgres::PgPoolOptions};
 use std::time::Duration;
 use strum::IntoStaticStr;
@@ -113,6 +113,18 @@ impl TableStatistics {
             live: count(PgStatUserTables::NLiveTup)?,
             dead: count(PgStatUserTables::NDeadTup)?,
         })
+    }
+
+    /// Vacuums and analyses `table`, as autovacuum would once enough of it changed, which marks every page whose rows
+    /// every transaction sees all-visible and resets the table's counts of changes since its last vacuum.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`TableStatisticsError::Server`] when the server cannot be reached or refuses the vacuum.
+    pub async fn vacuum(&self, table: TenantTable) -> Result<(), TableStatisticsError> {
+        let name: &'static str = table.into();
+        vacuum_analyze(Alias::new(LIVE_SCHEMA), Alias::new(name)).to_query().execute(&self.pool).await?;
+        Ok(())
     }
 }
 

@@ -22,6 +22,13 @@ impl StoredCount {
         materialized(count, self.0)
     }
 
+    /// `<name> AS MATERIALIZED (SELECT "counted" FROM <rows>)`: the count a
+    /// one-row CTE `rows` already holds as its `"counted"` column, stored on
+    /// its own so every gate reads one narrow row.
+    pub(crate) fn read_from(self, rows: impl IntoTableRef) -> CommonTableExpression {
+        materialized(Query::select().column(Counted).from(rows).take(), self.0)
+    }
+
     /// `(SELECT "counted" FROM <name>) <= <bound>`.
     pub(crate) fn at_most(self, bound: u64) -> SimpleExpr {
         self.read().lte(bound)
@@ -66,7 +73,7 @@ impl StoredCount {
 /// The one column of a [`StoredCount`]: how many rows its read holds.
 #[derive(Iden, Clone, Copy)]
 #[iden = "counted"]
-struct Counted;
+pub(crate) struct Counted;
 
 #[cfg(test)]
 mod tests {

@@ -1,0 +1,71 @@
+---
+source: crates/andromeda-postgresql-query/src/one_time_gate/candidates.rs
+---
+WITH
+"candidates" AS MATERIALIZED (
+  SELECT
+    "keys",
+    cardinality("keys")::bigint AS "counted"
+  FROM
+    (
+      SELECT
+        ARRAY (
+          SELECT
+            "entity_key"
+          FROM
+            "entities"
+          LIMIT
+            10001
+        ) AS "keys" OFFSET 0
+    ) AS "bounded"
+),
+"candidates_count" AS MATERIALIZED (
+  SELECT
+    "counted"
+  FROM
+    "candidates"
+)
+SELECT
+  "entity_key"
+FROM
+  "entities"
+WHERE
+  (
+    SELECT
+      "counted"
+    FROM
+      "candidates_count"
+  ) <= $1
+  AND (
+    SELECT
+      "counted"
+    FROM
+      "candidates_count"
+  ) > $1
+  AND "entity_key" = ANY(
+    (
+      SELECT
+        "keys"
+      FROM
+        "candidates"
+    )::bigint[]
+  )
+  AND (
+    (
+      "entity_key" IN (
+        SELECT
+          UNNEST("keys")
+        FROM
+          "candidates"
+      )
+    ) IS TRUE
+  )
+  AND "entity_key" = ANY(
+    (
+      SELECT
+        ("keys")[1 :64]
+      FROM
+        "candidates"
+    )::bigint[]
+  )
+1: BigUnsigned 10000

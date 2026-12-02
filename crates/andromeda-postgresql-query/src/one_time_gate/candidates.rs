@@ -2,10 +2,38 @@
 //! it names them from where it bounds those too, and the gates over how many
 //! they are.
 
-use crate::one_time_gate::{bounded, count_of, materialized, ordinal_name, stored_count::StoredCount};
+use crate::one_time_gate::{
+    among,
+    bounded,
+    count_of,
+    materialized,
+    narrowed_to_array,
+    ordinal_name,
+    stored_count::{Counted, StoredCount},
+};
+use andromeda_postgresql_seaquery::{
+    cast::cast,
+    pg_array::{array_of_subquery, array_prefix, cardinality},
+    pg_type::PostgresType,
+    scalar_subquery::scalar_subquery,
+    unnest::unnest_of,
+};
 use derive_more::Into;
 use sea_query::{Alias, CommonTableExpression, Condition, Expr, ExprTrait, Iden, Query, SelectStatement, SimpleExpr};
 use std::num::NonZeroUsize;
+
+/// How a statement stores the candidates of one keyed read, which decides how
+/// its branches read their keys.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CandidateForm {
+    /// One row per candidate, in the key column the read yields
+    /// ([`Candidates::counted`]).
+    Rows,
+    /// One row holding every candidate as one `bigint` array in the order
+    /// the read yields them, beside its cardinality
+    /// ([`Candidates::gathered`]).
+    Array,
+}
 
 /// The CTE holding the candidates one keyed read yields, read up to one more
 /// than the statement's bound for that read.
@@ -13,8 +41,10 @@ use std::num::NonZeroUsize;
 /// A statement names each read by its place in the order it tries them: the
 /// first `candidates`, every later one `candidates_<n>`. A branch reads their
 /// keys ([`Candidates::keys`]). A statement gated on how many they are stores
-/// that count beside them as `<name>_count` ([`Candidates::counted`]), and
-/// each gate reads it, so no gate counts the candidates themselves.
+/// that count beside them as `<name>_count` ([`Candidates::counted`]), or
+/// gathers them into one array counted as it is stored
+/// ([`Candidates::gathered`]), and each gate reads that count, so no gate
+/// counts the candidates themselves.
 /// Candidates a statement tests with one gate at most are held as
 /// [`OnceGatedCandidates`] instead, whose one gate counts them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -53,6 +83,90 @@ impl Candidates {
         [self.stored(candidates), self.count().of(self.iden())]
     }
 
+    /// `<name> AS MATERIALIZED (SELECT "keys", cardinality("keys")::bigint AS
+    /// "counted" FROM (SELECT ARRAY(<candidates>) AS "keys" OFFSET 0) AS
+    /// "bounded")` and then `<name>_count AS MATERIALIZED (SELECT "counted"
+    /// FROM <name>)`, for a statement whose gates read how many the
+    /// candidates are and whose branches read them as one array
+    /// ([`CandidateForm::Array`]).
+    ///
+    /// The read runs once into one array value, counted by its cardinality
+    /// with no second scan, and every branch takes the array as it is stored
+    /// rather than collecting the keys again. The array keeps the read's
+    /// order, and an empty read stores `{}` and counts 0. `cardinality`
+    /// yields an `integer`, cast to the `bigint` a `COUNT(*)` yields, so the
+    /// verdict's product of the count with itself stays within a `bigint`
+    /// for any bound. The `OFFSET 0`
+    /// keeps the planner from pulling the subquery up: pulled up, the
+    /// `ARRAY(...)` expression is copied into both output columns and the
+    /// read runs once for each.
+    #[must_use]
+    pub fn gathered(self, candidates: SelectStatement) -> [CommonTableExpression; 2] {
+        let gathered = Query::select().expr_as(array_of_subquery(candidates), Keys).offset(0).take();
+        let stored = Query::select()
+            .column(Keys)
+            .expr_as(cast(cardinality(Expr::col(Keys)), PostgresType::Bigint), Counted)
+            .from_subquery(gathered, Alias::new("bounded"))
+            .take();
+        [materialized(stored, self.iden()), self.count().read_from(self.iden())]
+    }
+
+    /// `<column> = ANY(<keys>)`: the rows whose key is one of the
+    /// candidates, each looked up through the key's index
+    /// ([`narrowed_to_array`] over [`Candidates::array`]).
+    #[must_use]
+    pub fn narrowing(self, form: CandidateForm, column: SimpleExpr, key: impl Iden + 'static) -> SimpleExpr {
+        narrowed_to_array(column, self.array(form, key))
+    }
+
+    /// Every candidate as one `bigint` array: `ARRAY(SELECT <key> FROM
+    /// <name>)` stored as rows, the stored array as it is,
+    /// `(SELECT "keys" FROM <name>)::bigint[]`, stored as an array. Cast, the
+    /// subquery is an array expression, which `ANY` compares element by
+    /// element, where a bare `ANY (SELECT ...)` would compare each key with
+    /// a whole array.
+    #[must_use]
+    pub fn array(self, form: CandidateForm, key: impl Iden + 'static) -> SimpleExpr {
+        match form {
+            CandidateForm::Rows => array_of_subquery(self.keys(key)),
+            CandidateForm::Array => cast(
+                scalar_subquery(Query::select().column(Keys).from(self.iden()).take()),
+                PostgresType::BigintArray,
+            ),
+        }
+    }
+
+    /// `(<column> IN (<keys>)) IS TRUE`: the rows whose key is one of the
+    /// candidates, tested against one hash of them ([`among`]). Stored as an
+    /// array, the keys are `SELECT unnest("keys") FROM <name>`.
+    #[must_use]
+    pub fn hashed(self, form: CandidateForm, column: SimpleExpr, key: impl Iden + 'static) -> SimpleExpr {
+        let keys = match form {
+            CandidateForm::Rows => self.keys(key),
+            CandidateForm::Array => Query::select().expr(unnest_of(Expr::col(Keys))).from(self.iden()).take(),
+        };
+        among(column, keys)
+    }
+
+    /// The first `count` candidates in the order the read yields them, as
+    /// one `bigint` array: `ARRAY(SELECT <key> FROM <name> LIMIT <count>)`
+    /// stored as rows, `(SELECT ("keys")[1:<count>] FROM <name>)::bigint[]`
+    /// stored as an array.
+    #[must_use]
+    pub fn first(self, form: CandidateForm, count: u64, key: impl Iden + 'static) -> SimpleExpr {
+        match form {
+            CandidateForm::Rows => {
+                let mut first = self.keys(key);
+                first.limit(count);
+                array_of_subquery(first)
+            }
+            CandidateForm::Array => cast(
+                scalar_subquery(Query::select().expr(array_prefix(Expr::col(Keys), count)).from(self.iden()).take()),
+                PostgresType::BigintArray,
+            ),
+        }
+    }
+
     /// `(SELECT "counted" FROM <name>_count) <= <bound>`: the bounded read
     /// holds every candidate that qualifies.
     #[must_use]
@@ -87,6 +201,11 @@ impl Candidates {
         StoredCount::named(Alias::new(format!("{}_count", self.iden().unquoted())))
     }
 }
+
+/// The one array column of candidates stored as [`CandidateForm::Array`].
+#[derive(Iden, Clone, Copy)]
+#[iden = "keys"]
+struct Keys;
 
 /// The CTE holding the index rows one keyed read takes before it names its
 /// candidates, read up to one more than the read's work bound, beside its
@@ -203,11 +322,11 @@ pub struct SoleGate(SimpleExpr);
 
 #[cfg(test)]
 mod tests {
-    use crate::one_time_gate::candidates::{Candidates, OnceGatedCandidates};
+    use crate::one_time_gate::candidates::{CandidateForm, Candidates, OnceGatedCandidates};
     use andromeda_postgresql_schema::current::Entities;
-    use andromeda_postgresql_seaquery::assert_statement_snapshot;
+    use andromeda_postgresql_seaquery::{assert_statement_snapshot, pg_array::any};
     use pretty_assertions::assert_eq;
-    use sea_query::{Alias, Asterisk, Iden, Query, WithClause};
+    use sea_query::{Alias, Asterisk, Expr, ExprTrait, Iden, Query, WithClause};
 
     #[test]
     fn the_gate_admits_a_read_that_stayed_within_its_bound() {
@@ -254,6 +373,27 @@ mod tests {
             .with_cte(WithClause::new().cte(stored).cte(count).to_owned())
             .take();
         assert_statement_snapshot!("candidates-a-counted-read-stores-its-count-and-every-gate-reads-that-count", gated);
+    }
+
+    /// Gathered into one array, the candidates are counted by its cardinality
+    /// as a `bigint`, every gate reads that count, and every reader takes the
+    /// stored array: the index lookup and the sample as it is, the hashed
+    /// membership unnested.
+    #[test]
+    fn a_gathered_read_stores_its_keys_and_count_and_every_reader_takes_the_array() {
+        let candidates = Candidates::FIRST;
+        let [stored, count] = candidates.gathered(Query::select().column(Entities::EntityKey).from(Entities::Table).limit(10_001).take());
+        let read = Query::select()
+            .column(Entities::EntityKey)
+            .from(Entities::Table)
+            .and_where(candidates.within(10_000))
+            .and_where(candidates.beyond(10_000))
+            .and_where(candidates.narrowing(CandidateForm::Array, Expr::col(Entities::EntityKey), Entities::EntityKey))
+            .and_where(candidates.hashed(CandidateForm::Array, Expr::col(Entities::EntityKey), Entities::EntityKey))
+            .and_where(Expr::col(Entities::EntityKey).eq(any(candidates.first(CandidateForm::Array, 64, Entities::EntityKey))))
+            .with_cte(WithClause::new().cte(stored).cte(count).to_owned())
+            .take();
+        assert_statement_snapshot!("candidates-a-gathered-read-stores-its-keys-and-count-and-every-reader-takes-the-array", read);
     }
 
     /// The candidates read each stream key the rows hold once, and a gate on

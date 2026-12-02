@@ -15,6 +15,7 @@ case "$target" in
   /upgrade-front) hub=hub ;;
   /upgrade-names-hub) hub=names-hub ;;
   /upgrade-types-hub) hub=types-hub ;;
+  /upgrade-values-hub) hub=values-hub ;;
   *) printf 'HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n'; exit 0 ;;
 esac
 status='200 OK'
