@@ -26,24 +26,46 @@ FROM
         'epoch'::timestamptz
       ) + (interval '15 minutes') AS "recorded_through",
       "grown"."attribute_name_key" AS "attribute_name_key",
-      ST_MakeEnvelope(
-        LEAST(
-          ST_XMin("grown"."extent"),
-          floor(ST_XMin("grown"."extent") / (0.01)) * (0.01)
-        ),
-        LEAST(
-          ST_YMin("grown"."extent"),
-          floor(ST_YMin("grown"."extent") / (0.01)) * (0.01)
-        ),
-        GREATEST(
-          ST_XMax("grown"."extent"),
-          ceil(ST_XMax("grown"."extent") / (0.01)) * (0.01)
-        ),
-        GREATEST(
-          ST_YMax("grown"."extent"),
-          ceil(ST_YMax("grown"."extent") / (0.01)) * (0.01)
-        ),
-        4326
+      (
+        CASE
+          WHEN (
+            "grown"."one_box"
+            AND COALESCE(
+              (
+                SELECT
+                  ST_XMin("held"."extent") <= ST_XMin("grown"."extent")
+                  AND ST_YMin("held"."extent") <= ST_YMin("grown"."extent")
+                  AND ST_XMax("held"."extent") >= ST_XMax("grown"."extent")
+                  AND ST_YMax("held"."extent") >= ST_YMax("grown"."extent")
+                FROM
+                  "snap_4"."temporal_stream_buckets" AS "held"
+                WHERE
+                  "held"."stream_key" = "grown"."stream_key"
+                  AND "held"."bucket_start" = "grown"."bucket_start"
+              ),
+              TRUE
+            )
+          ) THEN "grown"."extent"
+          ELSE ST_MakeEnvelope(
+            LEAST(
+              ST_XMin("grown"."extent"),
+              floor(ST_XMin("grown"."extent") / (0.01)) * (0.01)
+            ),
+            LEAST(
+              ST_YMin("grown"."extent"),
+              floor(ST_YMin("grown"."extent") / (0.01)) * (0.01)
+            ),
+            GREATEST(
+              ST_XMax("grown"."extent"),
+              ceil(ST_XMax("grown"."extent") / (0.01)) * (0.01)
+            ),
+            GREATEST(
+              ST_YMax("grown"."extent"),
+              ceil(ST_YMax("grown"."extent") / (0.01)) * (0.01)
+            ),
+            4326
+          )
+        END
       ) AS "extent"
     FROM
       (
@@ -65,6 +87,66 @@ FROM
               )
             )
           ) AS "extent",
+          MIN(
+            ST_XMin(
+              COALESCE(
+                "ah"."value_geometry_reach",
+                "ah"."value_geometry"
+              )
+            )
+          ) = MAX(
+            ST_XMin(
+              COALESCE(
+                "ah"."value_geometry_reach",
+                "ah"."value_geometry"
+              )
+            )
+          )
+          AND MIN(
+            ST_YMin(
+              COALESCE(
+                "ah"."value_geometry_reach",
+                "ah"."value_geometry"
+              )
+            )
+          ) = MAX(
+            ST_YMin(
+              COALESCE(
+                "ah"."value_geometry_reach",
+                "ah"."value_geometry"
+              )
+            )
+          )
+          AND MIN(
+            ST_XMax(
+              COALESCE(
+                "ah"."value_geometry_reach",
+                "ah"."value_geometry"
+              )
+            )
+          ) = MAX(
+            ST_XMax(
+              COALESCE(
+                "ah"."value_geometry_reach",
+                "ah"."value_geometry"
+              )
+            )
+          )
+          AND MIN(
+            ST_YMax(
+              COALESCE(
+                "ah"."value_geometry_reach",
+                "ah"."value_geometry"
+              )
+            )
+          ) = MAX(
+            ST_YMax(
+              COALESCE(
+                "ah"."value_geometry_reach",
+                "ah"."value_geometry"
+              )
+            )
+          ) AS "one_box",
           MAX("ah"."recorded_at") AS "recorded_at"
         FROM
           "attribute_history" AS "ah"
@@ -86,7 +168,10 @@ WHERE
   NOT COALESCE(
     (
       SELECT
-        ("held"."extent" ~ "proposed"."extent")
+        ST_XMin("held"."extent") <= ST_XMin("proposed"."extent")
+        AND ST_YMin("held"."extent") <= ST_YMin("proposed"."extent")
+        AND ST_XMax("held"."extent") >= ST_XMax("proposed"."extent")
+        AND ST_YMax("held"."extent") >= ST_YMax("proposed"."extent")
         AND "held"."recorded_through" >= "proposed"."recorded_through"
       FROM
         "snap_4"."temporal_stream_buckets" AS "held"
@@ -111,9 +196,10 @@ DO UPDATE SET
   )
 WHERE
   NOT (
-    (
-      "temporal_stream_buckets"."extent" ~ "excluded"."extent"
-    )
+    ST_XMin("temporal_stream_buckets"."extent") <= ST_XMin("excluded"."extent")
+    AND ST_YMin("temporal_stream_buckets"."extent") <= ST_YMin("excluded"."extent")
+    AND ST_XMax("temporal_stream_buckets"."extent") >= ST_XMax("excluded"."extent")
+    AND ST_YMax("temporal_stream_buckets"."extent") >= ST_YMax("excluded"."extent")
     AND "temporal_stream_buckets"."recorded_through" >= "excluded"."recorded_through"
   )
 1: Int 7

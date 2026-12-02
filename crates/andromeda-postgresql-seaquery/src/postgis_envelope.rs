@@ -1,6 +1,6 @@
 //! `PostGIS` rectangles: the WGS 84 envelope spanning two corners, the corners
-//! of a geometry's 2D bounding box, and the 2D bounding box of a group's
-//! geometries.
+//! of a geometry's 2D bounding box, the containment of one box in another,
+//! and the 2D bounding box of a group's geometries.
 
 use crate::{
     literal::int_literal,
@@ -90,6 +90,31 @@ pub fn st_ymax(geom: SimpleExpr) -> SimpleExpr {
     Func::cust(EnvelopeFunction::YMax).arg(geom).into()
 }
 
+/// `PostGIS`: whether the 2D bounding box of `outer` contains the 2D bounding
+/// box of `inner`, each side compared in double precision:
+/// `ST_XMin(outer) <= ST_XMin(inner) AND ST_YMin(outer) <= ST_YMin(inner) AND
+/// ST_XMax(outer) >= ST_XMax(inner) AND ST_YMax(outer) >= ST_YMax(inner)`.
+///
+/// The `~` operator compares the float4 boxes a geometry caches, each side
+/// rounded outwards, so two boxes whose sides differ by less than one float4
+/// step (1.9e-6 degree at longitude 17) contain each other there. A box a
+/// write keeps must hold every geometry it summarises in double precision,
+/// so it is compared by the sides `ST_XMin` and its kin compute from the
+/// coordinates. The test is plain arithmetic, so no index support function
+/// turns it into an index condition.
+#[must_use]
+pub fn box_covers(outer: &SimpleExpr, inner: &SimpleExpr) -> SimpleExpr {
+    // clone: both boxes are read once per side.
+    let sides = |side: fn(SimpleExpr) -> SimpleExpr| (side(outer.clone()), side(inner.clone()));
+    let ((outer_min_x, inner_min_x), (outer_min_y, inner_min_y)) = (sides(st_xmin), sides(st_ymin));
+    let ((outer_max_x, inner_max_x), (outer_max_y, inner_max_y)) = (sides(st_xmax), sides(st_ymax));
+    outer_min_x
+        .lte(inner_min_x)
+        .and(outer_min_y.lte(inner_min_y))
+        .and(outer_max_x.gte(inner_max_x))
+        .and(outer_max_y.gte(inner_max_y))
+}
+
 /// `PostGIS`: `ST_Envelope(ST_Collect(ST_Force2D(geom)))` - the 2D bounding
 /// box of the geometries of every row of a group, as a geometry, `NULL` ones
 /// left out.
@@ -116,7 +141,17 @@ pub fn has_bounding_box(geom: SimpleExpr) -> SimpleExpr {
 
 #[cfg(test)]
 mod tests {
-    use crate::postgis_envelope::{envelope_of_corners, has_bounding_box, planar_box_of_rows, st_make_envelope, st_xmax, st_xmin, st_ymax, st_ymin};
+    use crate::postgis_envelope::{
+        box_covers,
+        envelope_of_corners,
+        has_bounding_box,
+        planar_box_of_rows,
+        st_make_envelope,
+        st_xmax,
+        st_xmin,
+        st_ymax,
+        st_ymin,
+    };
     use pretty_assertions::assert_eq;
     use sea_query::{Alias, Expr, PostgresQueryBuilder, Query};
 
@@ -149,6 +184,18 @@ mod tests {
             .to_owned()
             .to_string(PostgresQueryBuilder);
         assert_eq!(sql, r#"SELECT ST_XMin("g"), ST_YMin("g"), ST_XMax("g"), ST_YMax("g")"#);
+    }
+
+    #[test]
+    fn a_box_covers_another_by_its_four_sides_read_in_double_precision() {
+        let sql = Query::select()
+            .expr(box_covers(&Expr::col(Alias::new("held")), &Expr::col(Alias::new("grown"))))
+            .to_owned()
+            .to_string(PostgresQueryBuilder);
+        assert_eq!(
+            sql,
+            r#"SELECT ST_XMin("held") <= ST_XMin("grown") AND ST_YMin("held") <= ST_YMin("grown") AND ST_XMax("held") >= ST_XMax("grown") AND ST_YMax("held") >= ST_YMax("grown")"#
+        );
     }
 
     #[test]
