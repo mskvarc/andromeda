@@ -2,10 +2,11 @@
 //!
 //! A statement that inserts, rewrites or deletes `entity_search` rows returns
 //! their images ([`SearchImage`]) from a CTE, and the statements built here read
-//! that CTE and insert into the three census ledgers what the write changed:
+//! that CTE and insert into the four census ledgers what the write changed:
 //! every Entity of a `new` image counted in under each of its types, every one
-//! of an `old` image counted out, and every attribute instance likewise, per
-//! type, name and family and per name alone.
+//! of an `old` image counted out, every attribute instance likewise, per type,
+//! name and family and per name alone, and every Entity once per type and per
+//! name it carries an instance of.
 //!
 //! The images are first grouped by their whole shape (the type array and the
 //! two instance arrays), with the signed number of rows of each shape. A batch
@@ -22,6 +23,11 @@
 //! lockstep: two set-returning functions in one select list advance together,
 //! which pairs the elements position by position because the stored arrays
 //! always have the same length (`chk_entity_search_attribute_instances_aligned`).
+//!
+//! The carriers are the distinct names of a shape's instances, so an Entity
+//! holding several `datasetId` instances of a name counts once under it, and a
+//! rewrite that changes an instance's family or adds a second instance of a
+//! name the Entity already carried nets out in the sum per type and name.
 
 use crate::{
     entity::write::search_image::{ImageSide, SearchImage},
@@ -29,7 +35,7 @@ use crate::{
 };
 use andromeda_context_space::context_target::ContextTarget;
 use andromeda_postgresql_branch::table_of;
-use andromeda_postgresql_schema::census::{AttributeCensus, EntityTypeAttributeCensus, EntityTypeCensus};
+use andromeda_postgresql_schema::census::{AttributeCensus, EntityTypeAttributeCensus, EntityTypeCarrierCensus, EntityTypeCensus};
 use andromeda_postgresql_seaquery::{
     literal::{int_literal, true_literal},
     unnest::unnest_of,
@@ -94,6 +100,9 @@ pub(crate) enum CensusCte {
     /// The `attribute_census` insert.
     #[iden = "census_attributes"]
     Attributes,
+    /// The `entity_type_carrier_census` insert.
+    #[iden = "census_carriers"]
+    Carriers,
 }
 
 /// The columns of [`CensusCte::Shapes`] and of the signed rows it groups.
@@ -140,6 +149,11 @@ struct Types;
 #[iden = "i"]
 struct Instances;
 
+/// The lateral expansion of the distinct names a shape's instances carry, `n`.
+#[derive(Iden, Clone, Copy)]
+#[iden = "n"]
+struct CarriedNames;
+
 /// The statements one census change is made of, in the order a `WITH` runs
 /// them: the shapes first, then one insert per ledger.
 pub(crate) struct CensusStatements {
@@ -151,6 +165,8 @@ pub(crate) struct CensusStatements {
     type_attributes: InsertStatement,
     /// The `attribute_census` insert.
     attributes: InsertStatement,
+    /// The `entity_type_carrier_census` insert.
+    carriers: InsertStatement,
 }
 
 impl CensusStatements {
@@ -170,7 +186,7 @@ impl CensusStatements {
                 EntityTypeCensus::Table,
                 &[EntityTypeCensus::EntityTypeNameKey.into_iden(), EntityTypeCensus::EntityDelta.into_iden()],
                 &[(Types.into_iden(), Expansion::TypeKey)],
-                expanded(ExpandTypes::Yes, ExpandInstances::No),
+                expanded(ExpandTypes::Yes, Counted::Entities),
             )?,
             type_attributes: ledger_insert(
                 target,
@@ -186,20 +202,31 @@ impl CensusStatements {
                     (Instances.into_iden(), Expansion::NameKey),
                     (Instances.into_iden(), Expansion::Kind),
                 ],
-                expanded(ExpandTypes::Yes, ExpandInstances::Yes),
+                expanded(ExpandTypes::Yes, Counted::Instances),
             )?,
             attributes: ledger_insert(
                 target,
                 AttributeCensus::Table,
                 &[AttributeCensus::AttributeNameKey.into_iden(), AttributeCensus::InstanceDelta.into_iden()],
                 &[(Instances.into_iden(), Expansion::NameKey)],
-                expanded(ExpandTypes::No, ExpandInstances::Yes),
+                expanded(ExpandTypes::No, Counted::Instances),
+            )?,
+            carriers: ledger_insert(
+                target,
+                EntityTypeCarrierCensus::Table,
+                &[
+                    EntityTypeCarrierCensus::EntityTypeNameKey.into_iden(),
+                    EntityTypeCarrierCensus::AttributeNameKey.into_iden(),
+                    EntityTypeCarrierCensus::CarrierDelta.into_iden(),
+                ],
+                &[(Types.into_iden(), Expansion::TypeKey), (CarriedNames.into_iden(), Expansion::NameKey)],
+                expanded(ExpandTypes::Yes, Counted::Carriers),
             )?,
         })
     }
 
     /// The census change as the `WITH` entries a sea-query statement appends.
-    pub(crate) fn ctes(self) -> [CommonTableExpression; 4] {
+    pub(crate) fn ctes(self) -> [CommonTableExpression; 5] {
         [
             CommonTableExpression::new().table_name(CensusCte::Shapes).query(self.shapes).to_owned(),
             CommonTableExpression::new().table_name(CensusCte::Types).query(self.types).to_owned(),
@@ -208,6 +235,7 @@ impl CensusStatements {
                 .query(self.type_attributes)
                 .to_owned(),
             CommonTableExpression::new().table_name(CensusCte::Attributes).query(self.attributes).to_owned(),
+            CommonTableExpression::new().table_name(CensusCte::Carriers).query(self.carriers).to_owned(),
         ]
     }
 }
@@ -249,17 +277,20 @@ enum ExpandTypes {
     No,
 }
 
-/// Whether a ledger's expansion crosses the shapes with their instances.
+/// What a ledger counts of each shape, beside the types it may cross it with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ExpandInstances {
-    /// The ledger counts instances.
-    Yes,
-    /// The ledger counts entities.
-    No,
+enum Counted {
+    /// The Entities themselves: the shapes are not expanded further.
+    Entities,
+    /// Every attribute instance, each with its name and family.
+    Instances,
+    /// Every name the instances carry, once however many instances carry it.
+    Carriers,
 }
 
 /// `FROM census_shapes` with the laterals a ledger expands.
-fn expanded(types: ExpandTypes, instances: ExpandInstances) -> SelectStatement {
+fn expanded(types: ExpandTypes, counted: Counted) -> SelectStatement {
+    let names = || SimpleExpr::from(unnest_of(Expr::col((CensusCte::Shapes, Shape::Names))));
     let mut rows = Query::select();
     rows.from(CensusCte::Shapes);
     match types {
@@ -271,15 +302,19 @@ fn expanded(types: ExpandTypes, instances: ExpandInstances) -> SelectStatement {
         }
         ExpandTypes::No => {}
     }
-    match instances {
-        ExpandInstances::Yes => {
+    match counted {
+        Counted::Entities => {}
+        Counted::Instances => {
             let instance_keys = Query::select()
-                .expr_as(SimpleExpr::from(unnest_of(Expr::col((CensusCte::Shapes, Shape::Names)))), Expansion::NameKey)
+                .expr_as(names(), Expansion::NameKey)
                 .expr_as(SimpleExpr::from(unnest_of(Expr::col((CensusCte::Shapes, Shape::Kinds)))), Expansion::Kind)
                 .take();
             rows.join_lateral(JoinType::InnerJoin, instance_keys, Instances, true_literal());
         }
-        ExpandInstances::No => {}
+        Counted::Carriers => {
+            let carried = Query::select().distinct().expr_as(names(), Expansion::NameKey).take();
+            rows.join_lateral(JoinType::InnerJoin, carried, CarriedNames, true_literal());
+        }
     }
     rows.take()
 }
@@ -310,6 +345,7 @@ fn ledger_insert(
 mod tests {
     use crate::entity::census::delta::{CensusChange, CensusCte, CensusStatements};
     use andromeda_context_space::context_target::ContextTarget;
+    use andromeda_postgresql_seaquery::assert_statement_snapshot;
     use pretty_assertions::assert_eq;
     use sea_query::{Iden, PostgresQueryBuilder};
 
@@ -320,12 +356,13 @@ mod tests {
     struct Srch;
 
     /// Each `WITH` entry's name beside its rendered statement.
-    fn statements_of(statements: &CensusStatements) -> [(CensusCte, String); 4] {
+    fn statements_of(statements: &CensusStatements) -> [(CensusCte, String); 5] {
         [
             (CensusCte::Shapes, statements.shapes.to_string(PostgresQueryBuilder)),
             (CensusCte::Types, statements.types.to_string(PostgresQueryBuilder)),
             (CensusCte::TypeAttributes, statements.type_attributes.to_string(PostgresQueryBuilder)),
             (CensusCte::Attributes, statements.attributes.to_string(PostgresQueryBuilder)),
+            (CensusCte::Carriers, statements.carriers.to_string(PostgresQueryBuilder)),
         ]
     }
 
@@ -340,7 +377,16 @@ mod tests {
     fn an_insert_groups_the_new_images_by_shape_before_any_ledger_expands_them() {
         let statements = rendered(CensusChange::Added);
         let names: Vec<&str> = statements.iter().map(|(name, _)| name.as_str()).collect();
-        assert_eq!(names, ["census_shapes", "census_types", "census_type_attributes", "census_attributes"]);
+        assert_eq!(
+            names,
+            [
+                "census_shapes",
+                "census_types",
+                "census_type_attributes",
+                "census_attributes",
+                "census_carriers"
+            ]
+        );
         let (_, shapes) = &statements[0];
         assert_eq!(
             shapes,
@@ -402,12 +448,25 @@ mod tests {
     }
 
     /// The entity ledger never expands instances, the attribute ledger never
-    /// expands types.
+    /// expands types, and the carrier ledger expands names, never families.
     #[test]
     fn each_ledger_expands_only_what_it_counts() {
         let statements = rendered(CensusChange::Added);
         assert!(!statements[1].1.contains(r#"AS "i""#), "{}", statements[1].1);
         assert!(!statements[3].1.contains(r#"AS "t""#), "{}", statements[3].1);
+        assert!(!statements[4].1.contains(r#""kinds""#), "{}", statements[4].1);
+    }
+
+    /// An Entity carrying a name through several `datasetId` instances counts
+    /// once under each of its types, so the names of each shape are expanded
+    /// distinct before the sum per type and name.
+    #[test]
+    fn the_carrier_ledger_counts_each_name_of_a_shape_once_under_each_type() {
+        let statements = CensusStatements::of(&ContextTarget::Live, Srch, CensusChange::Replaced).expect("the census statements build");
+        assert_statement_snapshot!(
+            "census-delta-the-carrier-ledger-counts-each-name-of-a-shape-once-under-each-type",
+            statements.carriers
+        );
     }
 
     #[test]
@@ -416,9 +475,14 @@ mod tests {
         let key = SnapshotKey::try_from(5).expect("positive key");
         let target = ContextTarget::Snapshot(SnapshotTarget::staging(key, "urn:ngsi-ld:Snapshot:s".parse().expect("valid snapshot uri")));
         let statements = statements_of(&CensusStatements::of(&target, Srch, CensusChange::Added).expect("builds"));
-        for (ledger, (_, sql)) in ["entity_type_census", "entity_type_attribute_census", "attribute_census"]
-            .iter()
-            .zip(&statements[1..])
+        for (ledger, (_, sql)) in [
+            "entity_type_census",
+            "entity_type_attribute_census",
+            "attribute_census",
+            "entity_type_carrier_census",
+        ]
+        .iter()
+        .zip(&statements[1..])
         {
             assert!(sql.starts_with(&format!(r#"INSERT INTO "snap_5_stg"."{ledger}""#)), "{sql}");
         }

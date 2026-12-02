@@ -21,7 +21,7 @@ use crate::{
 use andromeda_context_space::context_target::ContextTarget;
 use andromeda_postgresql_branch::table_of;
 use andromeda_postgresql_schema::{
-    census::{AttributeCensus, EntityTypeAttributeCensus, EntityTypeCensus},
+    census::{AttributeCensus, EntityTypeAttributeCensus, EntityTypeCarrierCensus, EntityTypeCensus},
     temporal::StreamTypeCensus,
 };
 use andromeda_postgresql_seaquery::{aggregate::count_all, boolean_test::boolean_test, literal::int_literal, statement::Statement};
@@ -46,9 +46,10 @@ struct Ledger {
 }
 
 impl Ledger {
-    /// The four census ledgers: the three of discovery and the stream type
-    /// census a temporal selection by attribute alone reads.
-    fn all() -> [Ledger; 4] {
+    /// The five census ledgers: the three of discovery, the carriers per type
+    /// a projected page reads, and the stream type census a temporal selection
+    /// by attribute alone reads.
+    fn all() -> [Ledger; 5] {
         [
             Ledger {
                 table: EntityTypeCensus::Table.into_iden(),
@@ -68,6 +69,14 @@ impl Ledger {
                 table: AttributeCensus::Table.into_iden(),
                 keys: vec![AttributeCensus::AttributeNameKey.into_iden()],
                 delta: AttributeCensus::InstanceDelta.into_iden(),
+            },
+            Ledger {
+                table: EntityTypeCarrierCensus::Table.into_iden(),
+                keys: vec![
+                    EntityTypeCarrierCensus::EntityTypeNameKey.into_iden(),
+                    EntityTypeCarrierCensus::AttributeNameKey.into_iden(),
+                ],
+                delta: EntityTypeCarrierCensus::CarrierDelta.into_iden(),
             },
             Ledger {
                 table: StreamTypeCensus::Table.into_iden(),
@@ -193,11 +202,12 @@ pub async fn fold_every_census(pool: &PgPool) -> Result<CensusFold, ContextStore
 mod tests {
     use crate::entity::census::fold::Ledger;
     use andromeda_context_space::context_target::ContextTarget;
+    use andromeda_postgresql_seaquery::assert_statement_snapshot;
     use sea_query::PostgresQueryBuilder;
 
     #[test]
     fn a_fold_sums_only_the_keys_with_more_than_one_row() {
-        let [types, type_attributes, attributes, streams] = Ledger::all();
+        let [types, type_attributes, attributes, carriers, streams] = Ledger::all();
         let sql = type_attributes.fold(&ContextTarget::Live).expect("builds").to_string(PostgresQueryBuilder);
         assert!(
             sql.starts_with(r#"WITH "moved" AS (DELETE FROM "entity_type_attribute_census" WHERE (("entity_type_name_key", "attribute_name_key", "attribute_kind") IN (SELECT "entity_type_name_key", "attribute_name_key", "attribute_kind" FROM "entity_type_attribute_census" GROUP BY "entity_type_name_key", "attribute_name_key", "attribute_kind" HAVING (COUNT(*)) > (1))) IS TRUE RETURNING "entity_type_name_key", "attribute_name_key", "attribute_kind", "instance_delta")"#),
@@ -207,10 +217,21 @@ mod tests {
             sql.ends_with(r#"FROM "moved" GROUP BY "moved"."entity_type_name_key", "moved"."attribute_name_key", "moved"."attribute_kind" HAVING SUM("moved"."instance_delta") <> (0) RETURNING "instance_delta""#),
             "{sql}"
         );
-        for ledger in [types, attributes, streams] {
+        for ledger in [types, attributes, carriers, streams] {
             let sql = ledger.fold(&ContextTarget::Live).expect("builds").to_string(PostgresQueryBuilder);
             assert!(sql.contains("HAVING (COUNT(*)) > (1))) IS TRUE RETURNING"), "{sql}");
         }
+    }
+
+    /// The carriers are keyed by type and name, so a fold sums each name's
+    /// rows under each type apart.
+    #[test]
+    fn the_carrier_ledger_folds_by_type_and_name() {
+        let [_, _, _, carriers, _] = Ledger::all();
+        assert_statement_snapshot!(
+            "census-fold-the-carrier-ledger-folds-by-type-and-name",
+            carriers.fold(&ContextTarget::Live).expect("builds")
+        );
     }
 
     #[test]

@@ -3,6 +3,8 @@
 //! terms give it.
 
 use crate::{
+    carrier_coverage::CarrierCoverage,
+    carrier_coverage_page::carrier_coverage_page,
     carrier_page::{carrier_page, carriers},
     entity::PageAnswer,
     entity_page::{StepColumn, heads_over},
@@ -65,6 +67,10 @@ pub(crate) enum PageShape<'q> {
     /// The gated page of a type selection filtered by an unanchored
     /// `idPattern` alone, the statement reading the pattern's trigram matches.
     IdPattern(PatternMatches<'q>),
+    /// The gated page of a type selection filtered by a projection alone that
+    /// can leave an Entity no member, walking the types untested while the
+    /// carrier census shows every one of their Entities keeping a member.
+    CarrierCoverage(CarrierCoverage),
 }
 
 /// A page shape, and how PostgreSQL may plan the statement it cuts.
@@ -92,9 +98,10 @@ pub(crate) struct CutPage<'q> {
     /// counts the selection under the whole filter. A page with candidates
     /// names on its rows the gated step that answered it.
     pub(crate) total_candidates: Option<TotalCandidates<'q>>,
-    /// The query's whole filter, which the plain page reads and its total
-    /// counts under; `None` for a gated page and a value walk page alike,
-    /// whose total compiles the filter itself when it counts one.
+    /// The query's whole filter, which the plain page and the carrier
+    /// coverage page hand on to the total they count under; `None` for a
+    /// gated page and a value walk page alike, whose total compiles the
+    /// filter itself when it counts one.
     pub(crate) whole: Option<Condition>,
     /// Whether the rows `select` reads are the page.
     pub(crate) answer: PageAnswer,
@@ -131,6 +138,11 @@ impl<'q> PageShape<'q> {
     /// whose `reach` a read of the nearest matches bounded to a horizon,
     /// sorts only the Entities within it ([`nearest_page`]), unless a keyed
     /// page cuts it.
+    ///
+    /// A type selection that only a projection able to leave an Entity no
+    /// member filters, and whose rows carry no total, is cut behind the
+    /// carrier census ([`carrier_coverage_page`]) instead of the plain page,
+    /// once per connection without its values.
     ///
     /// The statement reads the relations in the branch `rows` qualifies them
     /// with.
@@ -192,9 +204,15 @@ impl<'q> PageShape<'q> {
                 shape,
                 planning: StatementPlanning::GatedBranches,
             },
-            None => PlannedShape {
-                shape: PageShape::Plain,
-                planning: plain,
+            None => match CarrierCoverage::of(query, names, window, count, relations) {
+                Some(coverage) => PlannedShape {
+                    shape: PageShape::CarrierCoverage(coverage),
+                    planning: StatementPlanning::GenericGatedBranches,
+                },
+                None => PlannedShape {
+                    shape: PageShape::Plain,
+                    planning: plain,
+                },
             },
         })
     }
@@ -215,9 +233,10 @@ impl<'q> PlannedShape<'q> {
     /// the selection. Nor does a plain page over the several streams of a
     /// type walk that no filter narrows ([`plain_page`]).
     ///
-    /// Only the plain page reads the query's whole filter, which it hands on
-    /// to the total. A gated page reads its filter a piece at a time, so a
-    /// total that is omitted compiles no whole filter for it.
+    /// Only the plain page and the carrier coverage page read the query's
+    /// whole filter, which they hand on to the total. A gated page reads its
+    /// filter a piece at a time, so a total that is omitted compiles no whole
+    /// filter for it.
     ///
     /// `source` reads the geo-query's reference as
     /// [`PlannedShape::reading`] says.
@@ -234,6 +253,7 @@ impl<'q> PlannedShape<'q> {
         let (page, read_order, counted_on_page, total_planning, total_candidates) = match shape {
             PageShape::Plain => return plain_page(source, count, planning),
             PageShape::Nearest(nearest) => return nearest_page(source, nearest, planning),
+            PageShape::CarrierCoverage(coverage) => return carrier_coverage_page(source, &coverage, planning),
             PageShape::Keyed(reads) => {
                 let keyed_total = match count {
                     CountPolicy::Emit => Some(TotalCandidates::Terms(reads.terms.clone())),

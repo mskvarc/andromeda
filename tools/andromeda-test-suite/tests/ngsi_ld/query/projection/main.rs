@@ -11,6 +11,8 @@ mod n_qry_prj_9002;
 mod n_qry_prj_9005;
 mod n_qry_prj_9013;
 mod n_qry_prj_9014;
+mod n_qry_prj_9017;
+mod n_qry_prj_9018;
 mod o_qry_prj_0002;
 mod o_qry_prj_4001;
 mod o_qry_prj_4002;

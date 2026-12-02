@@ -123,7 +123,8 @@ struct Strays;
 ///      retired_attributes AS (DELETE FROM current_attributes WHERE entity_key IN (… AND kept)),
 ///      unflagged AS (UPDATE entity_type_members SET is_current_member = FALSE WHERE entity_key IN (… AND kept) AND is_evolution_member),
 ///      strays AS (DELETE FROM entity_type_members WHERE entity_key IN (… AND kept) AND NOT is_evolution_member),
-///      census_types AS (INSERT INTO entity_type_census … FROM srch …), census_type_attributes AS (…), census_attributes AS (…)
+///      census_types AS (INSERT INTO entity_type_census … FROM srch …), census_type_attributes AS (…), census_attributes AS (…),
+///      census_carriers AS (INSERT INTO entity_type_carrier_census … FROM srch …)
 /// SELECT id, created_at, modified_at, expires_at, now() AS committed_at,
 ///        CASE WHEN latest > $accepted_at THEN latest END AS latest_instant FROM doomed
 /// ```
@@ -534,7 +535,12 @@ mod tests {
             sql.contains(r#""srch" ("entity_key", "old_types", "old_instance_names", "old_instance_kinds") AS (DELETE FROM "entity_search" WHERE "entity_key" IN (SELECT "entity_key" FROM "doomed" WHERE NOT "latest" > $4) RETURNING "entity_key", "entity_type_name_keys", "attribute_instance_name_keys", "attribute_instance_kinds")"#),
             "{sql}"
         );
-        for ledger in ["entity_type_census", "entity_type_attribute_census", "attribute_census"] {
+        for ledger in [
+            "entity_type_census",
+            "entity_type_attribute_census",
+            "attribute_census",
+            "entity_type_carrier_census",
+        ] {
             assert!(sql.contains(&format!(r#"INSERT INTO "{ledger}""#)), "{ledger}: {sql}");
         }
         assert!(sql.contains("-1 AS \"sign\""), "{sql}");
