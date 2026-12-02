@@ -192,7 +192,9 @@ WHERE
             "temporal_stream_buckets" AS "qb"
           WHERE
             "qb"."stream_key" = "qs"."stream_key"
-            AND "qb"."bucket_start" > $3 - (interval '15 minutes') OFFSET 0
+            AND "qb"."bucket_start" > $3 - (interval '15 minutes')
+          ORDER BY
+            "qb"."bucket_start" DESC OFFSET 0
         ) AS "qb" ON TRUE
         JOIN "attribute_history" AS "qh" ON "qh"."stream_key" = "qs"."stream_key"
       WHERE

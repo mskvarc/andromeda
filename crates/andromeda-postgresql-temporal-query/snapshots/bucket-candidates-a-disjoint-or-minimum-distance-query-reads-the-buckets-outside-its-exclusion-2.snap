@@ -1,0 +1,35 @@
+---
+source: crates/andromeda-postgresql-temporal-query/src/stage1/bucket_candidates.rs
+---
+SELECT
+  "rb"."stream_key"
+FROM
+  "temporal_stream_buckets" AS "rb"
+WHERE
+  "rb"."attribute_name_key" = $1
+  AND (
+    (
+      "rb"."extent" && ST_MakeEnvelope($2, $3, $4, $5, $6)
+    )
+    OR (
+      "rb"."extent" && ST_MakeEnvelope($7, $3, $8, $5, $6)
+    )
+    OR (
+      "rb"."extent" && ST_MakeEnvelope($4, $3, $7, $9, $6)
+    )
+    OR (
+      "rb"."extent" && ST_MakeEnvelope($4, $10, $7, $5, $6)
+    )
+  )
+  AND "rb"."bucket_start" < $11
+1: Int 2
+2: Double -180
+3: Double -90
+4: Double 4.499897046127909
+5: Double 90
+6: Int 4326
+7: Double 4.500102953872091
+8: Double 180
+9: Double 52.49993732556436
+10: Double 52.50006267443564
+11: ChronoDateTimeUtc '2030-01-01 00:00:00.000000 +00:00'

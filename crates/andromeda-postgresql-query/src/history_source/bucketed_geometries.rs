@@ -4,7 +4,7 @@
 //! A probe reads each stream of the `GeoProperty` its Evolution holds, the
 //! stream's buckets meeting the window, and the history rows of each bucket
 //! whose box meets the relation's: an Evolution with no such bucket is
-//! rejected without reading a history row. Two rules of the spelling are
+//! rejected without reading a history row. Three rules of the spelling are
 //! measured, not style:
 //!
 //! - A stream's buckets are read behind a fence by the primary key, and the
@@ -15,9 +15,22 @@
 //!   conditions, never by the greater of the two openings and the lesser of
 //!   the two closings. The columnstore skips a compressed batch by its
 //!   `observedAt` range only for a bound it can evaluate apart from the bucket
-//!   row; bounded by an expression over the bucket, it decompressed every
-//!   batch of the stream, twenty times the cost. The rowstore index uses the
-//!   tighter bound of each pair.
+//!   row; bounded by an expression over the bucket, it decompresses every
+//!   batch of the stream, twenty times the cost. A plan made without the
+//!   bound values ranges the rowstore index over the window's bounds alone
+//!   and tests the bucket's on each row the range yields.
+//! - The fence yields a stream's buckets latest first. Over uncompressed
+//!   history the index on `observedAt` yields a stream's rows newest first,
+//!   and as that range holds the window's bounds alone, it yields for each
+//!   bucket tried the window's rows of every later bucket before the
+//!   bucket's own, which the bucket's bounds then drop. Latest first, the
+//!   only rows read before the first bucket's own are those of the later
+//!   buckets whose box fails, and the probe reads the bucket's rows newest
+//!   first, one when the newest matches. Earliest first, over an hour's
+//!   window of a fleet recording about eight rows a bucket, the probes of the
+//!   first 50 Evolutions of a page where nearly every one matches read 33
+//!   history rows each. Over a window inside one bucket both orders read the
+//!   same rows.
 //!
 //! The rows are the recorded ones alone. Where the branch reads its queue, a
 //! recorded row a queued entry replaces is left out, and the queued entries
@@ -35,7 +48,7 @@ use andromeda_postgresql_schema::{
 use andromeda_postgresql_seaquery::{branch::qualified, literal::int_literal};
 use andromeda_postgresql_stored_form::stream_bucket::bucket_end;
 use andromeda_postgresql_stored_values::attribute_name_key::AttributeNameKey;
-use sea_query::{Condition, DynIden, Expr, ExprTrait, Iden, JoinType, Query, SelectStatement, SimpleExpr};
+use sea_query::{Condition, DynIden, Expr, ExprTrait, Iden, JoinType, Order, Query, SelectStatement, SimpleExpr};
 
 /// Alias `qs`: a stream of the `GeoProperty` the probe reads.
 #[derive(Iden, Clone, Copy)]
@@ -78,17 +91,6 @@ pub(crate) fn bucketed_geometries(
     rows: &DynIden,
 ) -> SelectStatement {
     let schema = branch.schema();
-    let bucket_start = || Expr::col((ProbedBucket, TemporalStreamBuckets::BucketStart));
-    let mut buckets = Query::select();
-    buckets
-        .columns([
-            (ProbedBucket, TemporalStreamBuckets::BucketStart),
-            (ProbedBucket, TemporalStreamBuckets::Extent),
-        ])
-        .from(qualified(schema, TemporalStreamBuckets::Table).alias(ProbedBucket))
-        .and_where(Expr::col((ProbedBucket, TemporalStreamBuckets::StreamKey)).equals((ProbedStream, TemporalAttributeStreams::StreamKey)))
-        .cond_where(window.buckets(&bucket_start()))
-        .offset(0);
     // clone: the rows' alias names the history relation and each of its columns.
     let row = |column: AttributeHistory| Expr::col((rows.clone(), column));
     let mut probe = Query::select();
@@ -97,7 +99,7 @@ pub(crate) fn bucketed_geometries(
         .from(qualified(schema, TemporalAttributeStreams::Table).alias(ProbedStream));
     correlate(&mut probe, branch, of, row(AttributeHistory::VerbatimInstanceId));
     probe
-        .join_lateral(JoinType::Join, buckets, ProbedBucket, SimpleExpr::from(true))
+        .join_lateral(JoinType::Join, probed_buckets(schema, window), ProbedBucket, SimpleExpr::from(true))
         .join_as(
             JoinType::Join,
             qualified(schema, AttributeHistory::Table),
@@ -106,12 +108,35 @@ pub(crate) fn bucketed_geometries(
         )
         .and_where(Expr::col((ProbedStream, TemporalAttributeStreams::AttributeNameKey)).eq(geoproperty.get()))
         .and_where(bucket_box)
-        .and_where(row(AttributeHistory::ObservedAt).gte(bucket_start()))
-        .and_where(row(AttributeHistory::ObservedAt).lt(bucket_end(bucket_start())));
+        .and_where(row(AttributeHistory::ObservedAt).gte(probed_bucket_start()))
+        .and_where(row(AttributeHistory::ObservedAt).lt(bucket_end(probed_bucket_start())));
     for condition in instance {
         probe.cond_where(condition);
     }
     probe
+}
+
+/// The start of a probed bucket, the instant its fifteen minutes of
+/// `observedAt` open.
+fn probed_bucket_start() -> SimpleExpr {
+    Expr::col((ProbedBucket, TemporalStreamBuckets::BucketStart))
+}
+
+/// The buckets of the probed stream in `schema` meeting `window`, read behind
+/// a fence by the primary key, latest first.
+fn probed_buckets(schema: Option<&DynIden>, window: &BucketWindow) -> SelectStatement {
+    let mut buckets = Query::select();
+    buckets
+        .columns([
+            (ProbedBucket, TemporalStreamBuckets::BucketStart),
+            (ProbedBucket, TemporalStreamBuckets::Extent),
+        ])
+        .from(qualified(schema, TemporalStreamBuckets::Table).alias(ProbedBucket))
+        .and_where(Expr::col((ProbedBucket, TemporalStreamBuckets::StreamKey)).equals((ProbedStream, TemporalAttributeStreams::StreamKey)))
+        .cond_where(window.buckets(&probed_bucket_start()))
+        .order_by_expr(probed_bucket_start(), Order::Desc)
+        .offset(0);
+    buckets
 }
 
 /// Narrow `probe` to the streams of the Evolution `of` names: by the surrogate
@@ -145,7 +170,12 @@ fn correlate(probe: &mut SelectStatement, branch: &HistoryBranch, of: &HistoryOf
 mod tests {
     use crate::{
         bucket_window::BucketWindow,
-        history_source::{EvolutionColumns, HistoryBranch, HistoryOf, bucketed_geometries::bucketed_geometries},
+        history_source::{
+            EvolutionColumns,
+            HistoryBranch,
+            HistoryOf,
+            bucketed_geometries::{bucketed_geometries, probed_buckets},
+        },
     };
     use andromeda_ngsi_ld_lexicon::{time::date_time::NgsiLdDateTime, time_prop::TimeProp};
     use andromeda_ngsi_ld_query::temporal::window::TimeInterval;
@@ -190,7 +220,7 @@ mod tests {
 
     /// Over recorded rows alone the streams are the Evolution's by key, and
     /// each stream's buckets in the window come from its primary key behind a
-    /// fence, the rows bounded by the bucket beside the window.
+    /// fence, latest first, the rows bounded by the bucket beside the window.
     #[test]
     fn a_recorded_branch_reads_an_evolutions_buckets_by_key_behind_a_fence() {
         assert_statement_snapshot!(
@@ -206,6 +236,19 @@ mod tests {
         assert_statement_snapshot!(
             "bucketed-geometries-a-queued-branch-names-the-evolution-by-identifier-and-leaves-replaced-rows-out",
             probe(&HistoryBranch::live())
+        );
+    }
+
+    /// Over uncompressed history the index on `observedAt` yields a stream's
+    /// rows newest first, so the buckets come latest first, and a stream
+    /// whose latest bucket in the window holds the only matching row is
+    /// decided by the first bucket the fence yields, before any row of an
+    /// earlier bucket is read.
+    #[test]
+    fn a_probe_tries_a_streams_latest_bucket_first() {
+        assert_statement_snapshot!(
+            "bucketed-geometries-a-probe-tries-a-streams-latest-bucket-first",
+            probed_buckets(None, &the_hour())
         );
     }
 

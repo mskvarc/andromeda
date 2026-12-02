@@ -40,7 +40,9 @@ WITH
           WHERE
             "qb"."stream_key" = "qs"."stream_key"
             AND "qb"."bucket_start" > $1 - (interval '15 minutes')
-            AND "qb"."bucket_start" < $2 OFFSET 0
+            AND "qb"."bucket_start" < $2
+          ORDER BY
+            "qb"."bucket_start" DESC OFFSET 0
         ) AS "qb" ON TRUE
         JOIN "snap_7"."attribute_history" AS "qh" ON "qh"."stream_key" = "qs"."stream_key"
       WHERE
@@ -77,53 +79,6 @@ WITH
         AND "qh"."observed_at" IS NOT NULL
         AND "qh"."observed_at" >= $1
         AND "qh"."observed_at" < $2
-    )
-    AND EXISTS (
-      SELECT
-        1
-      FROM
-        (
-          SELECT
-            "re"."id" AS "entity_id",
-            "rs"."attribute_name_key" AS "attribute_name_key",
-            "rs"."dataset_key" AS "dataset_key",
-            "rh"."recorded_at",
-            "rh"."write_id",
-            "rh"."write_ordinal",
-            "rh"."attribute_kind",
-            "rh"."value_kind",
-            "rh"."observed_at",
-            "rh"."created_at",
-            "rh"."modified_at",
-            "rh"."deleted_at",
-            "rh"."value_date_time",
-            "rh"."expires_at",
-            "rh"."generated_instance_id",
-            "rh"."value_type_key",
-            "rh"."value_datatype_key",
-            "rh"."unit_code_id",
-            "rh"."value_boolean",
-            "rh"."verbatim_instance_id",
-            "rh"."value_number",
-            "rh"."value_string",
-            "rh"."value_language",
-            "rh"."value_geometry",
-            "rh"."value_geometry_valid",
-            "rh"."value_geometry_reach",
-            "rh"."value_geometry_members",
-            "rh"."value_object",
-            "rh"."value_uri",
-            "rh"."object_type_keys",
-            "rh"."sub_attributes"
-          FROM
-            "snap_7"."attribute_history" AS "rh"
-            JOIN "snap_7"."temporal_attribute_streams" AS "rs" ON "rs"."stream_key" = "rh"."stream_key"
-            JOIN "snap_7"."entities" AS "re" ON "re"."entity_key" = "rs"."entity_key"
-        ) AS "ah"
-      WHERE
-        "ah"."observed_at" >= $1
-        AND "ah"."observed_at" < $2
-        AND "ah"."entity_id" = "e"."id"
     )
   ORDER BY
     "e"."id" ASC
@@ -249,7 +204,9 @@ UNION ALL
               WHERE
                 "qb"."stream_key" = "qs"."stream_key"
                 AND "qb"."bucket_start" > $1 - (interval '15 minutes')
-                AND "qb"."bucket_start" < $2 OFFSET 0
+                AND "qb"."bucket_start" < $2
+              ORDER BY
+                "qb"."bucket_start" DESC OFFSET 0
             ) AS "qb" ON TRUE
             JOIN "snap_7"."attribute_history" AS "qh" ON "qh"."stream_key" = "qs"."stream_key"
           WHERE
@@ -311,53 +268,6 @@ UNION ALL
             ) <= $12
           END
         )
-        AND EXISTS (
-          SELECT
-            1
-          FROM
-            (
-              SELECT
-                "re"."id" AS "entity_id",
-                "rs"."attribute_name_key" AS "attribute_name_key",
-                "rs"."dataset_key" AS "dataset_key",
-                "rh"."recorded_at",
-                "rh"."write_id",
-                "rh"."write_ordinal",
-                "rh"."attribute_kind",
-                "rh"."value_kind",
-                "rh"."observed_at",
-                "rh"."created_at",
-                "rh"."modified_at",
-                "rh"."deleted_at",
-                "rh"."value_date_time",
-                "rh"."expires_at",
-                "rh"."generated_instance_id",
-                "rh"."value_type_key",
-                "rh"."value_datatype_key",
-                "rh"."unit_code_id",
-                "rh"."value_boolean",
-                "rh"."verbatim_instance_id",
-                "rh"."value_number",
-                "rh"."value_string",
-                "rh"."value_language",
-                "rh"."value_geometry",
-                "rh"."value_geometry_valid",
-                "rh"."value_geometry_reach",
-                "rh"."value_geometry_members",
-                "rh"."value_object",
-                "rh"."value_uri",
-                "rh"."object_type_keys",
-                "rh"."sub_attributes"
-              FROM
-                "snap_7"."attribute_history" AS "rh"
-                JOIN "snap_7"."temporal_attribute_streams" AS "rs" ON "rs"."stream_key" = "rh"."stream_key"
-                JOIN "snap_7"."entities" AS "re" ON "re"."entity_key" = "rs"."entity_key"
-            ) AS "ah"
-          WHERE
-            "ah"."observed_at" >= $1
-            AND "ah"."observed_at" < $2
-            AND "ah"."entity_id" = "e"."id"
-        )
       ORDER BY
         "e"."id" ASC
       LIMIT
@@ -398,7 +308,9 @@ UNION ALL
               WHERE
                 "qb"."stream_key" = "qs"."stream_key"
                 AND "qb"."bucket_start" > $1 - (interval '15 minutes')
-                AND "qb"."bucket_start" < $2 OFFSET 0
+                AND "qb"."bucket_start" < $2
+              ORDER BY
+                "qb"."bucket_start" DESC OFFSET 0
             ) AS "qb" ON TRUE
             JOIN "snap_7"."attribute_history" AS "qh" ON "qh"."stream_key" = "qs"."stream_key"
           WHERE
@@ -459,53 +371,6 @@ UNION ALL
                 "candidates_count"
             ) > $12
           END
-        )
-        AND EXISTS (
-          SELECT
-            1
-          FROM
-            (
-              SELECT
-                "re"."id" AS "entity_id",
-                "rs"."attribute_name_key" AS "attribute_name_key",
-                "rs"."dataset_key" AS "dataset_key",
-                "rh"."recorded_at",
-                "rh"."write_id",
-                "rh"."write_ordinal",
-                "rh"."attribute_kind",
-                "rh"."value_kind",
-                "rh"."observed_at",
-                "rh"."created_at",
-                "rh"."modified_at",
-                "rh"."deleted_at",
-                "rh"."value_date_time",
-                "rh"."expires_at",
-                "rh"."generated_instance_id",
-                "rh"."value_type_key",
-                "rh"."value_datatype_key",
-                "rh"."unit_code_id",
-                "rh"."value_boolean",
-                "rh"."verbatim_instance_id",
-                "rh"."value_number",
-                "rh"."value_string",
-                "rh"."value_language",
-                "rh"."value_geometry",
-                "rh"."value_geometry_valid",
-                "rh"."value_geometry_reach",
-                "rh"."value_geometry_members",
-                "rh"."value_object",
-                "rh"."value_uri",
-                "rh"."object_type_keys",
-                "rh"."sub_attributes"
-              FROM
-                "snap_7"."attribute_history" AS "rh"
-                JOIN "snap_7"."temporal_attribute_streams" AS "rs" ON "rs"."stream_key" = "rh"."stream_key"
-                JOIN "snap_7"."entities" AS "re" ON "re"."entity_key" = "rs"."entity_key"
-            ) AS "ah"
-          WHERE
-            "ah"."observed_at" >= $1
-            AND "ah"."observed_at" < $2
-            AND "ah"."entity_id" = "e"."id"
         )
       ORDER BY
         "e"."id" ASC

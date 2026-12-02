@@ -29,7 +29,7 @@ use crate::stage1::{
     counted_ids,
     entity_conditions::{PatternTest, build_entity_conditions_for_temporal},
     evolution_walk::{Among, evolution_rows, walked_key},
-    window_match::temporal_match_subquery,
+    window_match::window_match,
 };
 use andromeda_ngsi_ld_query::temporal::compiled::CompiledTemporalQuery;
 use andromeda_postgresql_query::{
@@ -68,8 +68,8 @@ pub(super) fn gated_count(
     let mut walked_keys = keys_of(walked.counted, key);
     walked_keys.and_where(step.passes(bound));
     keys.union(UnionType::All, walked_keys);
-    let window_match = temporal_match_subquery(branch, compiled, names, BesideComparison::Key);
-    let mut count = counted_ids(looked_up(branch, keys, key), conditions, window_match);
+    let matched = window_match(branch, compiled, names, BesideComparison::Key);
+    let mut count = counted_ids(looked_up(branch, keys, key), conditions, matched);
     let mut ctes = WithClause::new();
     for read in step.counted_reads(branch, reading, bound) {
         ctes.cte(read);

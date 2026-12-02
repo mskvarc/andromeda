@@ -1,5 +1,5 @@
 ---
-source: crates/andromeda-postgresql-temporal-query/src/stage1/extent_candidates.rs
+source: crates/andromeda-postgresql-temporal-query/src/stage1/bucket_candidates.rs
 ---
 WITH
 "short_walk" AS MATERIALIZED (
@@ -71,65 +71,18 @@ WITH
         ) AS "qh"
       WHERE
         "qh"."attribute_name_key" = $1
-        AND ST_Distance(
+        AND ST_Disjoint(
           COALESCE(
             "qh"."value_geometry_valid",
             "qh"."value_geometry"
-          )::geography,
+          ),
           (
             SELECT
-              ST_MakeValid(ST_GeomFromEWKB($2))::geography
-          )
-        ) >= $3
+              ST_MakeValid(ST_GeomFromEWKB($2)))
+        )
         AND "qh"."value_kind" <> (0)
-        AND "qh"."created_at" IS NOT NULL
-        AND "qh"."created_at" >= $4
-    )
-    AND EXISTS (
-      SELECT
-        1
-      FROM
-        (
-          SELECT
-            "re"."id" AS "entity_id",
-            "rs"."attribute_name_key" AS "attribute_name_key",
-            "rs"."dataset_key" AS "dataset_key",
-            "rh"."recorded_at",
-            "rh"."write_id",
-            "rh"."write_ordinal",
-            "rh"."attribute_kind",
-            "rh"."value_kind",
-            "rh"."observed_at",
-            "rh"."created_at",
-            "rh"."modified_at",
-            "rh"."deleted_at",
-            "rh"."value_date_time",
-            "rh"."expires_at",
-            "rh"."generated_instance_id",
-            "rh"."value_type_key",
-            "rh"."value_datatype_key",
-            "rh"."unit_code_id",
-            "rh"."value_boolean",
-            "rh"."verbatim_instance_id",
-            "rh"."value_number",
-            "rh"."value_string",
-            "rh"."value_language",
-            "rh"."value_geometry",
-            "rh"."value_geometry_valid",
-            "rh"."value_geometry_reach",
-            "rh"."value_geometry_members",
-            "rh"."value_object",
-            "rh"."value_uri",
-            "rh"."object_type_keys",
-            "rh"."sub_attributes"
-          FROM
-            "attribute_history" AS "rh"
-            JOIN "temporal_attribute_streams" AS "rs" ON "rs"."stream_key" = "rh"."stream_key"
-            JOIN "entities" AS "re" ON "re"."entity_key" = "rs"."entity_key"
-        ) AS "ah"
-      WHERE
-        "ah"."created_at" >= $4
-        AND "ah"."entity_id" = "e"."id"
+        AND "qh"."observed_at" IS NOT NULL
+        AND "qh"."observed_at" >= $3
     )
   ORDER BY
     "e"."id" ASC
@@ -142,13 +95,134 @@ WITH
   FROM
     "short_walk"
 ),
+"continued_walk" AS MATERIALIZED (
+  SELECT
+    *
+  FROM
+    (
+      SELECT
+        *
+      FROM
+        "short_walk"
+      UNION ALL
+      (
+        SELECT
+          *
+        FROM
+          (
+            SELECT
+              "e"."id" AS "entity_id"
+            FROM
+              (
+                SELECT
+                  *
+                FROM
+                  (
+                    SELECT
+                      "entity_key",
+                      "id"
+                    FROM
+                      "entity_type_members"
+                    WHERE
+                      "entity_type_name_key" = (1)
+                      AND "is_evolution_member"
+                  ) AS "e"
+                ORDER BY
+                  "e"."id" ASC
+                LIMIT
+                  1300 OFFSET 200
+              ) AS "e"
+            WHERE
+              EXISTS (
+                SELECT
+                  1
+                FROM
+                  (
+                    SELECT
+                      "rs"."entity_key" AS "entity_key",
+                      "rs"."attribute_name_key" AS "attribute_name_key",
+                      "rs"."dataset_key" AS "dataset_key",
+                      "rh"."recorded_at",
+                      "rh"."write_id",
+                      "rh"."write_ordinal",
+                      "rh"."attribute_kind",
+                      "rh"."value_kind",
+                      "rh"."observed_at",
+                      "rh"."created_at",
+                      "rh"."modified_at",
+                      "rh"."deleted_at",
+                      "rh"."value_date_time",
+                      "rh"."expires_at",
+                      "rh"."generated_instance_id",
+                      "rh"."value_type_key",
+                      "rh"."value_datatype_key",
+                      "rh"."unit_code_id",
+                      "rh"."value_boolean",
+                      "rh"."verbatim_instance_id",
+                      "rh"."value_number",
+                      "rh"."value_string",
+                      "rh"."value_language",
+                      "rh"."value_geometry",
+                      "rh"."value_geometry_valid",
+                      "rh"."value_geometry_reach",
+                      "rh"."value_geometry_members",
+                      "rh"."value_object",
+                      "rh"."value_uri",
+                      "rh"."object_type_keys",
+                      "rh"."sub_attributes"
+                    FROM
+                      "attribute_history" AS "rh"
+                      JOIN "temporal_attribute_streams" AS "rs" ON "rs"."stream_key" = "rh"."stream_key"
+                    WHERE
+                      "rs"."entity_key" = "e"."entity_key"
+                  ) AS "qh"
+                WHERE
+                  "qh"."attribute_name_key" = $1
+                  AND ST_Disjoint(
+                    COALESCE(
+                      "qh"."value_geometry_valid",
+                      "qh"."value_geometry"
+                    ),
+                    (
+                      SELECT
+                        ST_MakeValid(ST_GeomFromEWKB($2)))
+                  )
+                  AND "qh"."value_kind" <> (0)
+                  AND "qh"."observed_at" IS NOT NULL
+                  AND "qh"."observed_at" >= $3
+              )
+              AND (
+                SELECT
+                  "counted" < $4
+                  AND "counted" >= $5
+                FROM
+                  "short_walk_count"
+              )
+            ORDER BY
+              "e"."id" ASC
+            LIMIT
+              17
+          ) AS "walked_on"
+      )
+    ) AS "walks"
+  ORDER BY
+    "entity_id" ASC
+  LIMIT
+    20
+),
+"continued_walk_count" AS MATERIALIZED (
+  SELECT
+    COUNT(*) AS "counted"
+  FROM
+    "continued_walk"
+),
 "candidates" AS MATERIALIZED (
   SELECT
     "entities"."entity_key"
   FROM
     "entities"
   WHERE
-    "entities"."evolution_active_until" >= $4
+    "entities"."evolution_active_until" >= $3
   LIMIT
     10001
 ),
@@ -165,14 +239,14 @@ FROM
     SELECT
       *
     FROM
-      "short_walk"
+      "continued_walk"
     WHERE
       (
         SELECT
           "counted"
         FROM
-          "short_walk_count"
-      ) >= $5
+          "continued_walk_count"
+      ) >= $4
     ORDER BY
       "entity_id" ASC
     LIMIT
@@ -251,19 +325,18 @@ UNION ALL
             ) AS "qh"
           WHERE
             "qh"."attribute_name_key" = $1
-            AND ST_Distance(
+            AND ST_Disjoint(
               COALESCE(
                 "qh"."value_geometry_valid",
                 "qh"."value_geometry"
-              )::geography,
+              ),
               (
                 SELECT
-                  ST_MakeValid(ST_GeomFromEWKB($2))::geography
-              )
-            ) >= $3
+                  ST_MakeValid(ST_GeomFromEWKB($2)))
+            )
             AND "qh"."value_kind" <> (0)
-            AND "qh"."created_at" IS NOT NULL
-            AND "qh"."created_at" >= $4
+            AND "qh"."observed_at" IS NOT NULL
+            AND "qh"."observed_at" >= $3
         )
         AND (
           CASE
@@ -272,70 +345,16 @@ UNION ALL
                 SELECT
                   "counted"
                 FROM
-                  "short_walk_count"
-              ) >= $5
-            ) THEN FALSE
-            WHEN (
-              (
-                SELECT
-                  "counted"
-                FROM
-                  "short_walk_count"
-              ) >= $6
+                  "continued_walk_count"
+              ) >= $4
             ) THEN FALSE
             ELSE (
               SELECT
                 "counted"
               FROM
                 "candidates_count"
-            ) <= $7
+            ) <= $6
           END
-        )
-        AND EXISTS (
-          SELECT
-            1
-          FROM
-            (
-              SELECT
-                "re"."id" AS "entity_id",
-                "rs"."attribute_name_key" AS "attribute_name_key",
-                "rs"."dataset_key" AS "dataset_key",
-                "rh"."recorded_at",
-                "rh"."write_id",
-                "rh"."write_ordinal",
-                "rh"."attribute_kind",
-                "rh"."value_kind",
-                "rh"."observed_at",
-                "rh"."created_at",
-                "rh"."modified_at",
-                "rh"."deleted_at",
-                "rh"."value_date_time",
-                "rh"."expires_at",
-                "rh"."generated_instance_id",
-                "rh"."value_type_key",
-                "rh"."value_datatype_key",
-                "rh"."unit_code_id",
-                "rh"."value_boolean",
-                "rh"."verbatim_instance_id",
-                "rh"."value_number",
-                "rh"."value_string",
-                "rh"."value_language",
-                "rh"."value_geometry",
-                "rh"."value_geometry_valid",
-                "rh"."value_geometry_reach",
-                "rh"."value_geometry_members",
-                "rh"."value_object",
-                "rh"."value_uri",
-                "rh"."object_type_keys",
-                "rh"."sub_attributes"
-              FROM
-                "attribute_history" AS "rh"
-                JOIN "temporal_attribute_streams" AS "rs" ON "rs"."stream_key" = "rh"."stream_key"
-                JOIN "entities" AS "re" ON "re"."entity_key" = "rs"."entity_key"
-            ) AS "ah"
-          WHERE
-            "ah"."created_at" >= $4
-            AND "ah"."entity_id" = "e"."id"
         )
       ORDER BY
         "e"."id" ASC
@@ -408,19 +427,18 @@ UNION ALL
             ) AS "qh"
           WHERE
             "qh"."attribute_name_key" = $1
-            AND ST_Distance(
+            AND ST_Disjoint(
               COALESCE(
                 "qh"."value_geometry_valid",
                 "qh"."value_geometry"
-              )::geography,
+              ),
               (
                 SELECT
-                  ST_MakeValid(ST_GeomFromEWKB($2))::geography
-              )
-            ) >= $3
+                  ST_MakeValid(ST_GeomFromEWKB($2)))
+            )
             AND "qh"."value_kind" <> (0)
-            AND "qh"."created_at" IS NOT NULL
-            AND "qh"."created_at" >= $4
+            AND "qh"."observed_at" IS NOT NULL
+            AND "qh"."observed_at" >= $3
         )
         AND (
           CASE
@@ -429,70 +447,16 @@ UNION ALL
                 SELECT
                   "counted"
                 FROM
-                  "short_walk_count"
-              ) >= $5
+                  "continued_walk_count"
+              ) >= $4
             ) THEN FALSE
-            WHEN (
-              (
-                SELECT
-                  "counted"
-                FROM
-                  "short_walk_count"
-              ) >= $6
-            ) THEN TRUE
             ELSE (
               SELECT
                 "counted"
               FROM
                 "candidates_count"
-            ) > $7
+            ) > $6
           END
-        )
-        AND EXISTS (
-          SELECT
-            1
-          FROM
-            (
-              SELECT
-                "re"."id" AS "entity_id",
-                "rs"."attribute_name_key" AS "attribute_name_key",
-                "rs"."dataset_key" AS "dataset_key",
-                "rh"."recorded_at",
-                "rh"."write_id",
-                "rh"."write_ordinal",
-                "rh"."attribute_kind",
-                "rh"."value_kind",
-                "rh"."observed_at",
-                "rh"."created_at",
-                "rh"."modified_at",
-                "rh"."deleted_at",
-                "rh"."value_date_time",
-                "rh"."expires_at",
-                "rh"."generated_instance_id",
-                "rh"."value_type_key",
-                "rh"."value_datatype_key",
-                "rh"."unit_code_id",
-                "rh"."value_boolean",
-                "rh"."verbatim_instance_id",
-                "rh"."value_number",
-                "rh"."value_string",
-                "rh"."value_language",
-                "rh"."value_geometry",
-                "rh"."value_geometry_valid",
-                "rh"."value_geometry_reach",
-                "rh"."value_geometry_members",
-                "rh"."value_object",
-                "rh"."value_uri",
-                "rh"."object_type_keys",
-                "rh"."sub_attributes"
-              FROM
-                "attribute_history" AS "rh"
-                JOIN "temporal_attribute_streams" AS "rs" ON "rs"."stream_key" = "rh"."stream_key"
-                JOIN "entities" AS "re" ON "re"."entity_key" = "rs"."entity_key"
-            ) AS "ah"
-          WHERE
-            "ah"."created_at" >= $4
-            AND "ah"."entity_id" = "e"."id"
         )
       ORDER BY
         "e"."id" ASC
@@ -502,8 +466,7 @@ UNION ALL
 )
 1: Int 2
 2: Bytes '\x0101000020E610000000000000000012400000000000404A40'
-3: Double 10
-4: ChronoDateTimeUtc '2026-10-18 03:00:00.000000 +00:00'
-5: BigUnsigned 20
-6: BigUnsigned 3
-7: BigUnsigned 10000
+3: ChronoDateTimeUtc '2026-10-18 03:00:00.000000 +00:00'
+4: BigUnsigned 20
+5: BigUnsigned 3
+6: BigUnsigned 10000

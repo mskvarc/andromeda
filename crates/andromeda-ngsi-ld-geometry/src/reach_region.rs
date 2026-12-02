@@ -14,20 +14,23 @@
 
 use crate::{
     cover_budget::union,
+    disjoint_exclusion::disjoint_exclusion,
     distance_horizon::DistanceHorizon,
     geo_rel::GeoRel,
+    near_exclusion::near_exclusion,
     planar::PlanarGeometry,
     reach_cover::ReachCover,
     reference_cover::{area_cover, near_cover},
 };
-use geo::Rect;
+use geo::{Coord, Rect};
+use std::borrow::Cow;
 
 /// Where every geometry a relation against a reference can match lies.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ReachRegion {
-    /// Anywhere: no box bounds what the relation matches. `disjoint` and a
-    /// `near` with only a `minDistance`, which match away from the reference,
-    /// and a `near` naming no distance.
+    /// Anywhere: no box bounds what the relation matches. `disjoint` against a
+    /// reference with no inside it can exclude, and a `near` naming no
+    /// distance.
     Whole,
     /// Inside the union of the cover's rectangles, at most
     /// [`crate::cover_budget::COVER_RECTS_AT_MOST`] of them, and for an area
@@ -35,6 +38,11 @@ pub enum ReachRegion {
     /// its pieces. No rectangle for a reference with no coordinates, which
     /// nothing meets.
     Cover(ReachCover),
+    /// Anywhere but strictly inside this rectangle, where no geometry can
+    /// match: a geometry whose box lies inside it holds a point inside the
+    /// reference (`disjoint`), or one closer to it than the minimum distance
+    /// (`near` with a `minDistance` alone).
+    Outside(Rect<f64>),
 }
 
 impl ReachRegion {
@@ -45,8 +53,10 @@ impl ReachRegion {
     /// reference itself, piece by piece. `near` with a `maxDistance` reaches
     /// what lies within that distance of the reference, measured along
     /// great-circle edges on the WGS 84 spheroid; a `minDistance` beside it
-    /// only narrows what the maximum already bounds. `disjoint` and `near`
-    /// without a `maxDistance` reach everywhere.
+    /// only narrows what the maximum already bounds. `near` with a
+    /// `minDistance` alone reaches everything outside a box around one of the
+    /// reference's positions, and `disjoint` everything outside a box inside
+    /// one of its polygon parts.
     #[must_use]
     pub fn of(georel: &GeoRel, reference: &PlanarGeometry) -> ReachRegion {
         match georel {
@@ -55,7 +65,15 @@ impl ReachRegion {
                 max_distance: Some(max_distance),
                 ..
             } => ReachRegion::Cover(near_cover(reference, max_distance.metres())),
-            GeoRel::Near { max_distance: None, .. } | GeoRel::Disjoint => ReachRegion::Whole,
+            GeoRel::Near {
+                max_distance: None,
+                min_distance: Some(min_distance),
+            } => near_exclusion(reference, *min_distance).map_or(ReachRegion::Whole, ReachRegion::Outside),
+            GeoRel::Disjoint => disjoint_exclusion(reference).map_or(ReachRegion::Whole, ReachRegion::Outside),
+            GeoRel::Near {
+                max_distance: None,
+                min_distance: None,
+            } => ReachRegion::Whole,
         }
     }
 
@@ -73,25 +91,44 @@ impl ReachRegion {
 
     /// The rectangles whose union is the region, `None` for
     /// [`ReachRegion::Whole`], which no rectangle bounds.
+    ///
+    /// The outside of an exclusion is the four closed strips around it: west
+    /// and east of it over every latitude, south and north of it between them.
+    /// A box strictly inside the exclusion meets none of them, and every other
+    /// box meets one.
     #[must_use]
-    pub fn rects(&self) -> Option<&[Rect<f64>]> {
+    pub fn rects(&self) -> Option<Cow<'_, [Rect<f64>]>> {
         match self {
             ReachRegion::Whole => None,
-            ReachRegion::Cover(cover) => Some(cover.rects()),
+            ReachRegion::Cover(cover) => Some(Cow::Borrowed(cover.rects())),
+            ReachRegion::Outside(exclusion) => Some(Cow::Owned(strips_around(exclusion).to_vec())),
         }
     }
 
     /// One rectangle holding the whole region, for a consumer that files a
     /// single box per object, or `None` when no rectangle short of the whole
-    /// plane holds it: [`ReachRegion::Whole`] and a reference with no
-    /// coordinates.
+    /// plane holds it: [`ReachRegion::Whole`], the outside of an exclusion,
+    /// and a reference with no coordinates.
     #[must_use]
     pub fn covering_rect(&self) -> Option<Rect<f64>> {
         match self {
             ReachRegion::Cover(cover) => cover.rects().iter().copied().reduce(union),
-            ReachRegion::Whole => None,
+            ReachRegion::Whole | ReachRegion::Outside(_) => None,
         }
     }
+}
+
+/// The four closed strips around `exclusion` that together hold every point
+/// of the longitude/latitude plane not strictly inside it.
+fn strips_around(exclusion: &Rect<f64>) -> [Rect<f64>; 4] {
+    let corner = |x: f64, y: f64| Coord { x, y };
+    let (west, south, east, north) = (exclusion.min().x, exclusion.min().y, exclusion.max().x, exclusion.max().y);
+    [
+        Rect::new(corner(-180.0, -90.0), corner(west, 90.0)),
+        Rect::new(corner(east, -90.0), corner(180.0, 90.0)),
+        Rect::new(corner(west, -90.0), corner(east, south)),
+        Rect::new(corner(west, north), corner(east, 90.0)),
+    ]
 }
 
 #[cfg(test)]
@@ -221,6 +258,7 @@ mod tests {
             let covered = rects(&ReachRegion::of(&georel, &ring));
             assert!(held(&covered, Coord { x: 14.025, y: 46.025 }), "{georel}: {covered:?}");
         }
+        assert_eq!(ReachRegion::of(&GeoRel::Disjoint, &ring), ReachRegion::Whole);
     }
 
     /// The centre tile of nine sharing their edges is dropped by the repair,

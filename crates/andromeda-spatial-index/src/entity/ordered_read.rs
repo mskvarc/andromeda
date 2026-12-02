@@ -16,6 +16,13 @@
 //! chunk of 404 turns at 1 422 hits: a 2 % square of 1 571 hits walks in 30 µs
 //! against 51 µs sorted, and a viewport walks in 4 µs against 447 µs sorted.
 //!
+//! The dense read also tells how densely the candidates lie in identifier
+//! order ([`CandidateDensity`]): it counts the entries it walks, and a chunk
+//! that filled while at least two in three of them were candidates is dense.
+//! A walk that ran out before the chunk filled named every candidate past
+//! the start, and the sparse read and the named read walk nothing, so their
+//! answers are sparse.
+//!
 //! A request that names its Entities is answered by no other, so only the
 //! named ones are looked up, in order.
 
@@ -25,7 +32,7 @@ use crate::{
 };
 use andromeda_ngsi_ld_lexicon::{identifier::Identifier, identifier_spelling::IdentifierSpelling};
 use andromeda_ngsi_ld_query::{cursor::PageCursor, geo::default_location_narrowing::CandidateExtent, page_window::PageStart, read_order::ReadOrder};
-use rstar::{Envelope, RTreeObject};
+use rstar::{AABB, Envelope, RTreeObject};
 use std::{cmp::Ordering, collections::HashSet, ops::Bound};
 
 /// Where an ordered read starts in identifier order, and which way it runs.
@@ -85,6 +92,30 @@ pub struct CandidateChunk<'a> {
     pub size: usize,
 }
 
+/// How densely a read's candidates lie among the entries it walked in
+/// identifier order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CandidateDensity {
+    /// Fewer than two in three of the walked entries were candidates, the
+    /// walk ran out before the chunk filled, or the read walked nothing.
+    Sparse,
+    /// The chunk filled while at least two in three of the walked entries
+    /// were candidates.
+    Dense,
+}
+
+impl CandidateDensity {
+    /// The density of a walk that passed `walked` entries and stopped with
+    /// `extent` for a chunk of `size`. A walk that filled the chunk found one
+    /// candidate past it to tell, `size + 1` in all.
+    const fn of_walk(walked: usize, size: usize, extent: CandidateExtent) -> CandidateDensity {
+        match extent {
+            CandidateExtent::Prefix if walked.saturating_mul(2) <= size.saturating_add(1).saturating_mul(3) => CandidateDensity::Dense,
+            CandidateExtent::Prefix | CandidateExtent::Complete => CandidateDensity::Sparse,
+        }
+    }
+}
+
 /// The first candidates of a partition from where a read starts.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OrderedAnswer {
@@ -92,6 +123,8 @@ pub struct OrderedAnswer {
     pub ids: Vec<IdentifierSpelling>,
     /// Whether they are every candidate past the start.
     pub extent: CandidateExtent,
+    /// How densely they lie among the entries the read walked.
+    pub density: CandidateDensity,
 }
 
 impl OrderedAnswer {
@@ -101,6 +134,7 @@ impl OrderedAnswer {
         OrderedAnswer {
             ids: Vec::new(),
             extent: CandidateExtent::Complete,
+            density: CandidateDensity::Sparse,
         }
     }
 
@@ -112,14 +146,21 @@ impl OrderedAnswer {
     /// partition that answered with a prefix holds more candidates past its
     /// last one, so the union reaches no further than the earliest such last
     /// candidate in `order`, and it is complete only when every answer was and
-    /// it fits within `size`.
+    /// it fits within `size`. The union is dense only when every answer is:
+    /// one sparse partition already holds entries a walk would pass.
     #[must_use]
     pub fn merged(answers: Vec<OrderedAnswer>, order: ReadOrder, size: usize) -> OrderedAnswer {
+        let density = if !answers.is_empty() && answers.iter().all(|answer| answer.density == CandidateDensity::Dense) {
+            CandidateDensity::Dense
+        } else {
+            CandidateDensity::Sparse
+        };
         let prefixes = || answers.iter().filter(|answer| answer.extent == CandidateExtent::Prefix);
         if prefixes().any(|answer| answer.ids.is_empty()) {
             return OrderedAnswer {
                 ids: Vec::new(),
                 extent: CandidateExtent::Prefix,
+                density,
             };
         }
         // clone: the candidates move out of the answers the reach is read from
@@ -140,7 +181,7 @@ impl OrderedAnswer {
             CandidateExtent::Complete
         };
         ids.truncate(size);
-        OrderedAnswer { ids, extent }
+        OrderedAnswer { ids, extent, density }
     }
 }
 
@@ -195,26 +236,29 @@ impl OrderedRead<'_> {
         Some(first(hits.into_iter().cloned(), self.chunk.size))
     }
 
-    /// The chunk read by walking the identifier order from the start, each
-    /// object kept when one of its boxes lies within reach.
+    /// The chunk read by walking the identifier order from the start.
     fn dense(&self, order: &KeptIdOrder<IdentifierSpelling>) -> OrderedAnswer {
-        // clone: the answer outlives the partition's read lock
-        let reached = |(id, boxes): (&IdentifierSpelling, &[_])| boxes.iter().any(|envelope| self.reach.meets(envelope)).then(|| id.clone());
-        let size = self.chunk.size;
         match self.chunk.from {
-            OrderedFrom::First => first(order.range::<str>(..).filter_map(reached), size),
-            OrderedFrom::After(boundary) => first(
-                order.range::<str>((Bound::Excluded(boundary.as_str()), Bound::Unbounded)).filter_map(reached),
-                size,
-            ),
-            OrderedFrom::Before(boundary) => first(
-                order
-                    .range::<str>((Bound::Unbounded, Bound::Excluded(boundary.as_str())))
-                    .rev()
-                    .filter_map(reached),
-                size,
-            ),
-            OrderedFrom::Last => first(order.range::<str>(..).rev().filter_map(reached), size),
+            OrderedFrom::First => self.walk(order.range::<str>(..)),
+            OrderedFrom::After(boundary) => self.walk(order.range::<str>((Bound::Excluded(boundary.as_str()), Bound::Unbounded))),
+            OrderedFrom::Before(boundary) => self.walk(order.range::<str>((Bound::Unbounded, Bound::Excluded(boundary.as_str()))).rev()),
+            OrderedFrom::Last => self.walk(order.range::<str>(..).rev()),
+        }
+    }
+
+    /// The chunk among `entries`, each object kept when one of its boxes lies
+    /// within reach, and how densely the kept ones lie among those walked.
+    fn walk<'e>(&self, entries: impl Iterator<Item = (&'e IdentifierSpelling, &'e [AABB<[f64; 2]>])>) -> OrderedAnswer {
+        let mut walked = 0_usize;
+        let reached = entries
+            .inspect(|_| walked += 1)
+            .filter(|(_, boxes)| boxes.iter().any(|envelope| self.reach.meets(envelope)))
+            // clone: the answer outlives the partition's read lock
+            .map(|(id, _)| id.clone());
+        let answer = first(reached, self.chunk.size);
+        OrderedAnswer {
+            density: CandidateDensity::of_walk(walked, self.chunk.size, answer.extent),
+            ..answer
         }
     }
 
@@ -247,7 +291,7 @@ fn ranked(left: &IdentifierSpelling, right: &IdentifierSpelling, order: ReadOrde
 }
 
 /// The first `size` of `candidates`, and whether they are every one: one
-/// more is read to tell.
+/// more is read to tell. The answer is sparse, a walk judging its own.
 fn first(candidates: impl Iterator<Item = IdentifierSpelling>, size: usize) -> OrderedAnswer {
     let mut ids: Vec<IdentifierSpelling> = candidates.take(size.saturating_add(1)).collect();
     let extent = if ids.len() > size {
@@ -256,7 +300,11 @@ fn first(candidates: impl Iterator<Item = IdentifierSpelling>, size: usize) -> O
     } else {
         CandidateExtent::Complete
     };
-    OrderedAnswer { ids, extent }
+    OrderedAnswer {
+        ids,
+        extent,
+        density: CandidateDensity::Sparse,
+    }
 }
 
 #[cfg(test)]
@@ -265,7 +313,7 @@ mod tests {
         entity::{
             entry::SpatialEntry,
             index::Admitted,
-            ordered_read::{CandidateChunk, OrderedAnswer, OrderedFrom, OrderedRead, sparse_at_most},
+            ordered_read::{CandidateChunk, CandidateDensity, OrderedAnswer, OrderedFrom, OrderedRead, sparse_at_most},
             reach::Reach,
         },
         partitioned_rtree::{
@@ -336,8 +384,8 @@ mod tests {
 
     /// The candidates a brute force over every entry finds: those within
     /// reach, admitted and past the start, each once, in the read's order,
-    /// the first `size` of them.
-    fn brute_force(entries: &[SpatialEntry], read: &OrderedRead<'_>) -> OrderedAnswer {
+    /// the first `size` of them, and whether they are every one.
+    fn brute_force(entries: &[SpatialEntry], read: &OrderedRead<'_>) -> (Vec<IdentifierSpelling>, CandidateExtent) {
         let CandidateChunk { admitted, from, size } = read.chunk;
         let mut found: Vec<&str> = entries
             .iter()
@@ -364,10 +412,13 @@ mod tests {
         } else {
             CandidateExtent::Complete
         };
-        OrderedAnswer {
-            ids: found.into_iter().take(size).map(spelled).collect(),
-            extent,
-        }
+        (found.into_iter().take(size).map(spelled).collect(), extent)
+    }
+
+    /// The candidates an answer names and whether they are every one,
+    /// whichever read found them.
+    fn named(answer: OrderedAnswer) -> (Vec<IdentifierSpelling>, CandidateExtent) {
+        (answer.ids, answer.extent)
     }
 
     /// A partition of `entries`: its tree and its identifier order.
@@ -465,7 +516,7 @@ mod tests {
             read_case(&case, |entries, read| {
                 let (tree, order) = partition(entries);
                 let answer = read.answer(&tree, &order, sparse_at_most(read.chunk.size, order.len()));
-                assert_eq!(answer, brute_force(entries, read));
+                assert_eq!(named(answer), brute_force(entries, read));
             });
         }
 
@@ -473,7 +524,7 @@ mod tests {
         fn the_sparse_and_the_dense_read_answer_alike(case in cases()) {
             read_case(&case, |entries, read| {
                 let (tree, order) = partition(entries);
-                assert_eq!(read.answer(&tree, &order, 0), read.answer(&tree, &order, usize::MAX));
+                assert_eq!(named(read.answer(&tree, &order, 0)), named(read.answer(&tree, &order, usize::MAX)));
             });
         }
     }
@@ -522,11 +573,8 @@ mod tests {
         };
         for sparse in [0, usize::MAX] {
             assert_eq!(
-                read.answer(&tree, &order, sparse),
-                OrderedAnswer {
-                    ids: vec![spelled("urn:ngsi-ld:V:3"), spelled("urn:ngsi-ld:V:2")],
-                    extent: CandidateExtent::Prefix,
-                }
+                named(read.answer(&tree, &order, sparse)),
+                (vec![spelled("urn:ngsi-ld:V:3"), spelled("urn:ngsi-ld:V:2")], CandidateExtent::Prefix)
             );
         }
     }
@@ -549,11 +597,8 @@ mod tests {
         assert!(read.reach.meets(&AABB::from_point([179.5, -17.0])));
         for sparse in [0, usize::MAX] {
             assert_eq!(
-                read.answer(&tree, &order, sparse),
-                OrderedAnswer {
-                    ids: vec![spelled("urn:ngsi-ld:V:straddling")],
-                    extent: CandidateExtent::Complete,
-                }
+                named(read.answer(&tree, &order, sparse)),
+                (vec![spelled("urn:ngsi-ld:V:straddling")], CandidateExtent::Complete)
             );
         }
     }
@@ -562,6 +607,7 @@ mod tests {
         OrderedAnswer {
             ids: ids.iter().map(|raw| spelled(raw)).collect(),
             extent,
+            density: CandidateDensity::Sparse,
         }
     }
 
@@ -616,6 +662,84 @@ mod tests {
         assert_eq!(read.sparse(&tree, 1), Some(answer(&["urn:ngsi-ld:V:1"], CandidateExtent::Complete)));
     }
 
+    /// `count` points spelled by their rank, so identifier order is rank
+    /// order: every `in_reach_every`-th at the origin, the rest 5° east.
+    fn spaced(count: u32, in_reach_every: u32) -> Vec<SpatialEntry> {
+        (0..count)
+            .map(|rank| {
+                let west = if rank % in_reach_every == 0 { 0.0 } else { 5.0 };
+                SpatialEntry::new(spelled(&format!("urn:ngsi-ld:V:{rank:05}")), &geometry(west, 0.0, None)).expect("a point has a box")
+            })
+            .collect()
+    }
+
+    /// The first `size` candidates around the origin.
+    fn around_origin(size: usize) -> OrderedRead<'static> {
+        OrderedRead {
+            reach: Reach::over([AABB::from_corners([-1.0, -1.0], [1.0, 1.0])]),
+            chunk: chunk(OrderedFrom::First, size),
+        }
+    }
+
+    /// `sparse_at_most(404, 1 000)` is 159, so the 1 000 hits turn the read
+    /// to the walk, which fills the chunk in its first 405 entries.
+    #[test]
+    fn a_chunk_whose_every_walked_entry_is_in_reach_is_dense() {
+        let (tree, order) = partition(&spaced(1_000, 1));
+        let answer = around_origin(404).answer(&tree, &order, sparse_at_most(404, order.len()));
+        assert_eq!((answer.ids.len(), answer.extent), (404, CandidateExtent::Prefix));
+        assert_eq!(answer.density, CandidateDensity::Dense);
+    }
+
+    /// `sparse_at_most(404, 4 000)` is 318 against 1 000 hits, so the read
+    /// walks, passing 1 617 entries to find 405 candidates.
+    #[test]
+    fn a_chunk_of_one_in_four_in_reach_is_sparse() {
+        let (tree, order) = partition(&spaced(4_000, 4));
+        let answer = around_origin(404).answer(&tree, &order, sparse_at_most(404, order.len()));
+        assert_eq!((answer.ids.len(), answer.extent), (404, CandidateExtent::Prefix));
+        assert_eq!(answer.density, CandidateDensity::Sparse);
+    }
+
+    #[test]
+    fn a_sparse_read_is_never_dense() {
+        let (tree, order) = partition(&spaced(1_000, 1));
+        let answer = around_origin(404).answer(&tree, &order, usize::MAX);
+        assert_eq!((answer.ids.len(), answer.extent), (404, CandidateExtent::Prefix));
+        assert_eq!(answer.density, CandidateDensity::Sparse);
+    }
+
+    /// A walk filling a chunk of 403 finds 404 candidates, two in three of
+    /// 606 walked entries.
+    #[test]
+    fn a_filled_chunk_is_dense_up_to_three_walked_entries_for_two_candidates() {
+        assert_eq!(CandidateDensity::of_walk(606, 403, CandidateExtent::Prefix), CandidateDensity::Dense);
+        assert_eq!(CandidateDensity::of_walk(607, 403, CandidateExtent::Prefix), CandidateDensity::Sparse);
+        assert_eq!(CandidateDensity::of_walk(403, 403, CandidateExtent::Complete), CandidateDensity::Sparse);
+    }
+
+    fn dense(ids: &[&str], extent: CandidateExtent) -> OrderedAnswer {
+        OrderedAnswer {
+            density: CandidateDensity::Dense,
+            ..answer(ids, extent)
+        }
+    }
+
+    #[test]
+    fn a_union_is_dense_only_when_every_partition_is() {
+        let vehicles = || dense(&["urn:ngsi-ld:V:1", "urn:ngsi-ld:V:3"], CandidateExtent::Prefix);
+        let dense_buildings = dense(&["urn:ngsi-ld:V:2", "urn:ngsi-ld:V:4"], CandidateExtent::Prefix);
+        let sparse_buildings = answer(&["urn:ngsi-ld:V:2"], CandidateExtent::Complete);
+        assert_eq!(
+            OrderedAnswer::merged(vec![vehicles(), dense_buildings], ReadOrder::Ascending, 10).density,
+            CandidateDensity::Dense
+        );
+        assert_eq!(
+            OrderedAnswer::merged(vec![vehicles(), sparse_buildings], ReadOrder::Ascending, 10).density,
+            CandidateDensity::Sparse
+        );
+    }
+
     /// A line or a two-part polygon a reference, with points and squares as
     /// entries.
     fn covered_references() -> impl Strategy<Value = GeometryForm> {
@@ -649,7 +773,7 @@ mod tests {
                 let (tree, order) = partition(entries);
                 let answer = read.answer(&tree, &order, sparse_at_most(read.chunk.size, order.len()));
                 let expected = brute_force(entries, &read);
-                assert_eq!(answer, expected);
+                assert_eq!(named(answer), expected);
                 assert!(entries.iter().filter(|entry| read.reach.meets(&entry.envelope())).all(|entry| {
                     read.reach.boxes().iter().any(|reached| reached.intersects(&entry.envelope()))
                 }));

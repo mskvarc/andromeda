@@ -137,7 +137,7 @@ mod tests {
     fn cover(georel: &GeoRel, reference: geo::Geometry<f64>) -> ReachCover {
         match ReachRegion::of(georel, &PlanarGeometry::from(reference)) {
             ReachRegion::Cover(cover) => cover,
-            ReachRegion::Whole => panic!("{georel} has a cover"),
+            ReachRegion::Whole | ReachRegion::Outside(_) => panic!("{georel} has a cover"),
         }
     }
 

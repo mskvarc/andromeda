@@ -17,7 +17,7 @@ use std::{borrow::Cow, iter::once};
 
 /// The most edges the parts of a reference may hold for the sweep to tell
 /// whether two of them meet. Parts holding more are read as meeting, which
-/// only widens what a cover reaches.
+/// only widens what a cover reaches and drops an exclusion.
 const SWEPT_EDGES_AT_MOST: usize = 65_536;
 
 /// How the polygon parts of a reference lie towards one another.
@@ -71,6 +71,20 @@ impl PartLayout {
     }
 }
 
+/// The polygon parts of a geometry, in the order they are written.
+pub(crate) fn parts_of(geometry: &geo::Geometry<f64>) -> Vec<Cow<'_, Polygon<f64>>> {
+    match geometry {
+        geo::Geometry::Point(_) | geo::Geometry::MultiPoint(_) | geo::Geometry::Line(_) | geo::Geometry::LineString(_) | geo::Geometry::MultiLineString(_) => {
+            Vec::new()
+        }
+        geo::Geometry::Polygon(polygon) => vec![Cow::Borrowed(polygon)],
+        geo::Geometry::MultiPolygon(polygons) => polygons.iter().map(Cow::Borrowed).collect(),
+        geo::Geometry::Rect(rect) => vec![Cow::Owned(rect.to_polygon())],
+        geo::Geometry::Triangle(triangle) => vec![Cow::Owned(triangle.to_polygon())],
+        geo::Geometry::GeometryCollection(members) => members.iter().flat_map(parts_of).collect(),
+    }
+}
+
 /// The box of every position of a part's rings, its holes included: a hole
 /// written outside its shell is a part of the repaired polygon. `None` for a
 /// part with no ring.
@@ -82,21 +96,21 @@ pub(crate) fn rings_bounds(part: &Polygon<f64>) -> Option<Rect<f64>> {
 }
 
 /// The positions of each ring of a part, its shell first.
-fn rings(part: &Polygon<f64>) -> impl Iterator<Item = &[Coord<f64>]> + Clone {
+pub(crate) fn rings(part: &Polygon<f64>) -> impl Iterator<Item = &[Coord<f64>]> + Clone {
     once(part.exterior()).chain(part.interiors()).map(|ring| ring.0.as_slice())
 }
 
 /// The edges of every ring of a part.
-fn edges(part: &Polygon<f64>) -> impl Iterator<Item = Line<f64>> + Clone + '_ {
+pub(crate) fn edges(part: &Polygon<f64>) -> impl Iterator<Item = Line<f64>> + Clone + '_ {
     rings(part).flat_map(|ring| ring.iter().zip(ring.iter().skip(1)).map(|(start, end)| Line::new(*start, *end)))
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::polygon_parts::PartLayout;
-    use geo::{LineString, Polygon};
+    use crate::polygon_parts::{PartLayout, parts_of};
+    use geo::{LineString, MultiPolygon, Polygon};
     use pretty_assertions::assert_eq;
-    use std::{borrow::Cow, f64::consts::TAU, iter::once};
+    use std::{f64::consts::TAU, iter::once};
 
     fn square(west: f64, south: f64, side: f64) -> Polygon<f64> {
         Polygon::new(
@@ -112,8 +126,8 @@ mod tests {
     }
 
     fn layout(parts: Vec<Polygon<f64>>) -> PartLayout {
-        let parts: Vec<Cow<'_, Polygon<f64>>> = parts.into_iter().map(Cow::Owned).collect();
-        PartLayout::of(&parts)
+        let reference = geo::Geometry::MultiPolygon(MultiPolygon::new(parts));
+        PartLayout::of(&parts_of(&reference))
     }
 
     #[test]

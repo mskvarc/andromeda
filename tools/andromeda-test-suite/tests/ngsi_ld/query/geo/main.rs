@@ -61,6 +61,8 @@ mod n_qry_geo_9112;
 mod n_qry_geo_9113;
 mod n_qry_geo_9114;
 mod n_qry_geo_9115;
+mod n_qry_geo_9116;
+mod n_qry_geo_9117;
 mod o_qry_geo_9011;
 mod o_qry_geo_9014;
 mod round_trip;

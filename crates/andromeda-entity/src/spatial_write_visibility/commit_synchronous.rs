@@ -36,6 +36,14 @@ fn fleet(from: usize, to: usize) -> Vec<Entity> {
         .collect()
 }
 
+/// The vehicles `fleet-<from>-far` to `fleet-<to - 1>-far`, 10 degrees east
+/// of the origin, each right after its `fleet-<n>` in identifier order.
+fn far_fleet(from: usize, to: usize) -> Vec<Entity> {
+    (from..to)
+        .map(|n| serde_json::from_value(vehicle_at(&format!("urn:ngsi-ld:Vehicle:fleet-{n}-far"), 10.0)).expect("a valid entity"))
+        .collect()
+}
+
 #[tokio::test]
 async fn under_commit_synchronous_a_created_entity_is_a_candidate_for_the_next_geo_query() {
     let index = warm_index();
@@ -124,13 +132,21 @@ async fn under_commit_synchronous_an_enqueued_batch_create_is_a_candidate_before
 
 /// A page of 100 read with the row past it needs 101 matches, and the index
 /// names four candidates for each: the first 404 in identifier order, and
-/// whether more follow.
+/// whether more follow. A far vehicle after each keeps one in two of the
+/// entries the index walks a candidate, so it narrows rather than leave
+/// dense candidates to the store.
 #[tokio::test]
 async fn under_commit_synchronous_a_page_of_100_is_narrowed_to_its_first_404_candidates() {
     let index = warm_index();
     let service = indexed_service(&index);
     let every_vehicle = near_origin_among(Vec::new());
-    let admitted = admitted_batch(&service, BatchCreate, fleet(0, 404), &ContextSpec::core_only()).await;
+    let admitted = admitted_batch(
+        &service,
+        BatchCreate,
+        fleet(0, 404).into_iter().chain(far_fleet(0, 405)).collect(),
+        &ContextSpec::core_only(),
+    )
+    .await;
     service
         .batch_create(SideEffectPlacement::DeferredOnLive, admitted)
         .await

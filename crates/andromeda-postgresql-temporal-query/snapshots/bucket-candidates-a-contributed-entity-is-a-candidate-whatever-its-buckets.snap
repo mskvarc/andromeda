@@ -41,7 +41,9 @@ WITH
             WHERE
               "qb"."stream_key" = "qs"."stream_key"
               AND "qb"."bucket_start" > $1 - (interval '15 minutes')
-              AND "qb"."bucket_start" < $2 OFFSET 0
+              AND "qb"."bucket_start" < $2
+            ORDER BY
+              "qb"."bucket_start" DESC OFFSET 0
           ) AS "qb" ON TRUE
           JOIN "attribute_history" AS "qh" ON "qh"."stream_key" = "qs"."stream_key"
         WHERE
@@ -263,7 +265,9 @@ UNION ALL
                 WHERE
                   "qb"."stream_key" = "qs"."stream_key"
                   AND "qb"."bucket_start" > $1 - (interval '15 minutes')
-                  AND "qb"."bucket_start" < $2 OFFSET 0
+                  AND "qb"."bucket_start" < $2
+                ORDER BY
+                  "qb"."bucket_start" DESC OFFSET 0
               ) AS "qb" ON TRUE
               JOIN "attribute_history" AS "qh" ON "qh"."stream_key" = "qs"."stream_key"
             WHERE
@@ -415,7 +419,9 @@ UNION ALL
                 WHERE
                   "qb"."stream_key" = "qs"."stream_key"
                   AND "qb"."bucket_start" > $1 - (interval '15 minutes')
-                  AND "qb"."bucket_start" < $2 OFFSET 0
+                  AND "qb"."bucket_start" < $2
+                ORDER BY
+                  "qb"."bucket_start" DESC OFFSET 0
               ) AS "qb" ON TRUE
               JOIN "attribute_history" AS "qh" ON "qh"."stream_key" = "qs"."stream_key"
             WHERE

@@ -122,376 +122,209 @@ WITH
         50 OFFSET 0
     ) AS "e"
   WHERE
-    (
-      EXISTS (
-        SELECT
-          1
-        FROM
-          "temporal_attribute_streams" AS "qs"
-          JOIN "entities" AS "qe" ON "qe"."entity_key" = "qs"."entity_key"
-          JOIN LATERAL (
-            SELECT
-              "qb"."bucket_start",
-              "qb"."extent"
-            FROM
-              "temporal_stream_buckets" AS "qb"
-            WHERE
-              "qb"."stream_key" = "qs"."stream_key"
-              AND "qb"."bucket_start" > $1 - (interval '15 minutes')
-              AND "qb"."bucket_start" < $2 OFFSET 0
-          ) AS "qb" ON TRUE
-          JOIN "attribute_history" AS "qh" ON "qh"."stream_key" = "qs"."stream_key"
-        WHERE
-          "qe"."id" = "e"."id"
-          AND (
-            "qh"."verbatim_instance_id" IS NULL
-            OR (
-              NOT EXISTS (
-                SELECT
-                  1
-                FROM
-                  "temporal_append_entries" AS "pr"
-                WHERE
-                  "pr"."entity_id" = "qe"."id"
-                  AND "pr"."attribute_name_key" = "qs"."attribute_name_key"
-                  AND "pr"."verbatim_instance_id" = "qh"."verbatim_instance_id"
-                  AND "pr"."entry_kind" IN (1, 2)
-              )
+    EXISTS (
+      SELECT
+        1
+      FROM
+        "temporal_attribute_streams" AS "qs"
+        JOIN "entities" AS "qe" ON "qe"."entity_key" = "qs"."entity_key"
+        JOIN LATERAL (
+          SELECT
+            "qb"."bucket_start",
+            "qb"."extent"
+          FROM
+            "temporal_stream_buckets" AS "qb"
+          WHERE
+            "qb"."stream_key" = "qs"."stream_key"
+            AND "qb"."bucket_start" > $1 - (interval '15 minutes')
+            AND "qb"."bucket_start" < $2
+          ORDER BY
+            "qb"."bucket_start" DESC OFFSET 0
+        ) AS "qb" ON TRUE
+        JOIN "attribute_history" AS "qh" ON "qh"."stream_key" = "qs"."stream_key"
+      WHERE
+        "qe"."id" = "e"."id"
+        AND (
+          "qh"."verbatim_instance_id" IS NULL
+          OR (
+            NOT EXISTS (
+              SELECT
+                1
+              FROM
+                "temporal_append_entries" AS "pr"
+              WHERE
+                "pr"."entity_id" = "qe"."id"
+                AND "pr"."attribute_name_key" = "qs"."attribute_name_key"
+                AND "pr"."verbatim_instance_id" = "qh"."verbatim_instance_id"
+                AND "pr"."entry_kind" IN (1, 2)
             )
           )
-          AND "qs"."attribute_name_key" = $3
-          AND (
-            "qb"."extent"::box2d && (
+        )
+        AND "qs"."attribute_name_key" = $3
+        AND (
+          "qb"."extent"::box2d && (
+            SELECT
+              ST_MakeEnvelope($4, $5, $6, $7, $8))::box2d
+        )
+        AND "qh"."observed_at" >= "qb"."bucket_start"
+        AND "qh"."observed_at" < "qb"."bucket_start" + (interval '15 minutes')
+        AND (
+          (
+            COALESCE(
+              "qh"."value_geometry_reach",
+              "qh"."value_geometry_valid",
+              "qh"."value_geometry"
+            )::box2d && (
               SELECT
                 ST_MakeEnvelope($4, $5, $6, $7, $8))::box2d
           )
-          AND "qh"."observed_at" >= "qb"."bucket_start"
-          AND "qh"."observed_at" < "qb"."bucket_start" + (interval '15 minutes')
-          AND (
+          AND _ST_Within(
+            COALESCE(
+              "qh"."value_geometry_valid",
+              "qh"."value_geometry"
+            ),
             (
-              COALESCE(
-                "qh"."value_geometry_reach",
-                "qh"."value_geometry_valid",
-                "qh"."value_geometry"
-              )::box2d && (
-                SELECT
-                  ST_MakeEnvelope($4, $5, $6, $7, $8))::box2d
-            )
-            AND _ST_Within(
-              COALESCE(
-                "qh"."value_geometry_valid",
-                "qh"."value_geometry"
-              ),
-              (
-                SELECT
-                  ST_MakeValid(ST_GeomFromEWKB($9)))
-            )
+              SELECT
+                ST_MakeValid(ST_GeomFromEWKB($9)))
           )
-          AND "qh"."value_kind" <> (0)
-          AND "qh"."observed_at" IS NOT NULL
-          AND "qh"."observed_at" >= $1
-          AND "qh"."observed_at" < $2
-      )
-      OR EXISTS (
-        SELECT
-          1
-        FROM
-          (
-            SELECT
-              "pe"."entity_id" AS "entity_id",
-              "pe"."attribute_name_key" AS "attribute_name_key",
-              "pe"."dataset_key" AS "dataset_key",
-              "pe"."recorded_at" AS "recorded_at",
-              "pe"."write_id" AS "write_id",
-              "pe"."write_ordinal" AS "write_ordinal",
-              "pe"."attribute_kind" AS "attribute_kind",
-              "pe"."value_kind" AS "value_kind",
-              "pe"."observed_at" AS "observed_at",
-              "pe"."created_at" AS "created_at",
-              "pe"."modified_at" AS "modified_at",
-              "pe"."deleted_at" AS "deleted_at",
-              "pe"."value_date_time" AS "value_date_time",
-              "pe"."expires_at" AS "expires_at",
-              "pe"."generated_instance_id" AS "generated_instance_id",
-              "pe"."value_type_key" AS "value_type_key",
-              "pe"."value_datatype_key" AS "value_datatype_key",
-              "pe"."unit_code_id" AS "unit_code_id",
-              "pe"."value_boolean" AS "value_boolean",
-              "pe"."verbatim_instance_id" AS "verbatim_instance_id",
-              "pe"."value_number" AS "value_number",
-              "pe"."value_string" AS "value_string",
-              "pe"."value_language" AS "value_language",
-              "pe"."value_geometry" AS "value_geometry",
-              (
-                CASE
-                  WHEN (ST_IsValid("pe"."value_geometry")) THEN NULL
-                  ELSE ST_MakeValid("pe"."value_geometry")
-                END
-              ) AS "value_geometry_valid",
-              "pe"."value_geometry_reach" AS "value_geometry_reach",
-              "pe"."value_geometry_members" AS "value_geometry_members",
-              "pe"."value_object" AS "value_object",
-              "pe"."value_uri" AS "value_uri",
-              "pe"."object_type_keys" AS "object_type_keys",
-              "pe"."sub_attributes" AS "sub_attributes"
-            FROM
-              "temporal_append_entries" AS "pe"
-            WHERE
-              "pe"."entry_kind" IN (1, 2)
-              AND (
-                EXISTS (
-                  SELECT
-                    1
-                  FROM
-                    "entities" AS "pv"
-                  WHERE
-                    "pv"."id" = "pe"."entity_id"
-                    AND "pv"."evolution_created_at" IS NOT NULL
-                )
-                OR EXISTS (
-                  SELECT
-                    1
-                  FROM
-                    "temporal_append_intents" AS "pt"
-                  WHERE
-                    "pt"."entity_id" = "pe"."entity_id"
-                    AND cardinality("pt"."entity_type_name_keys") > 0
-                    AND (
-                      "pe"."entry_kind" <> (2)
-                      OR "pt"."intent_key" <= "pe"."intent_key"
-                    )
-                )
-              )
-              AND (
-                (
-                  "pe"."verbatim_instance_id" IS NOT NULL
-                  AND (
-                    NOT EXISTS (
-                      SELECT
-                        1
-                      FROM
-                        "temporal_append_entries" AS "pr"
-                      WHERE
-                        "pr"."entity_id" = "pe"."entity_id"
-                        AND "pr"."attribute_name_key" = "pe"."attribute_name_key"
-                        AND "pr"."verbatim_instance_id" = "pe"."verbatim_instance_id"
-                        AND "pr"."entry_kind" IN (1, 2)
-                        AND "pr"."intent_key" > "pe"."intent_key"
-                    )
-                  )
-                )
-                OR (
-                  "pe"."verbatim_instance_id" IS NULL
-                  AND (
-                    NOT EXISTS (
-                      SELECT
-                        1
-                      FROM
-                        "attribute_history" AS "pd"
-                      WHERE
-                        "pd"."recorded_at" = "pe"."recorded_at"
-                        AND "pd"."write_id" = "pe"."write_id"
-                        AND "pd"."write_ordinal" = "pe"."write_ordinal"
-                    )
-                  )
-                )
-              )
-              AND "pe"."entity_id" = "e"."id"
-          ) AS "qh"
-        WHERE
-          "qh"."attribute_name_key" = $3
-          AND (
-            (
-              COALESCE(
-                "qh"."value_geometry_reach",
-                "qh"."value_geometry_valid",
-                "qh"."value_geometry"
-              )::box2d && (
-                SELECT
-                  ST_MakeEnvelope($4, $5, $6, $7, $8))::box2d
-            )
-            AND _ST_Within(
-              COALESCE(
-                "qh"."value_geometry_valid",
-                "qh"."value_geometry"
-              ),
-              (
-                SELECT
-                  ST_MakeValid(ST_GeomFromEWKB($9)))
-            )
-          )
-          AND "qh"."value_kind" <> (0)
-          AND "qh"."observed_at" IS NOT NULL
-          AND "qh"."observed_at" >= $1
-          AND "qh"."observed_at" < $2
-      )
+        )
+        AND "qh"."value_kind" <> (0)
+        AND "qh"."observed_at" IS NOT NULL
+        AND "qh"."observed_at" >= $1
+        AND "qh"."observed_at" < $2
     )
-    AND EXISTS (
+    OR EXISTS (
       SELECT
         1
       FROM
         (
           SELECT
-            "re"."id" AS "entity_id",
-            "rs"."attribute_name_key" AS "attribute_name_key",
-            "rs"."dataset_key" AS "dataset_key",
-            "rh"."recorded_at",
-            "rh"."write_id",
-            "rh"."write_ordinal",
-            "rh"."attribute_kind",
-            "rh"."value_kind",
-            "rh"."observed_at",
-            "rh"."created_at",
-            "rh"."modified_at",
-            "rh"."deleted_at",
-            "rh"."value_date_time",
-            "rh"."expires_at",
-            "rh"."generated_instance_id",
-            "rh"."value_type_key",
-            "rh"."value_datatype_key",
-            "rh"."unit_code_id",
-            "rh"."value_boolean",
-            "rh"."verbatim_instance_id",
-            "rh"."value_number",
-            "rh"."value_string",
-            "rh"."value_language",
-            "rh"."value_geometry",
-            "rh"."value_geometry_valid",
-            "rh"."value_geometry_reach",
-            "rh"."value_geometry_members",
-            "rh"."value_object",
-            "rh"."value_uri",
-            "rh"."object_type_keys",
-            "rh"."sub_attributes"
+            "pe"."entity_id" AS "entity_id",
+            "pe"."attribute_name_key" AS "attribute_name_key",
+            "pe"."dataset_key" AS "dataset_key",
+            "pe"."recorded_at" AS "recorded_at",
+            "pe"."write_id" AS "write_id",
+            "pe"."write_ordinal" AS "write_ordinal",
+            "pe"."attribute_kind" AS "attribute_kind",
+            "pe"."value_kind" AS "value_kind",
+            "pe"."observed_at" AS "observed_at",
+            "pe"."created_at" AS "created_at",
+            "pe"."modified_at" AS "modified_at",
+            "pe"."deleted_at" AS "deleted_at",
+            "pe"."value_date_time" AS "value_date_time",
+            "pe"."expires_at" AS "expires_at",
+            "pe"."generated_instance_id" AS "generated_instance_id",
+            "pe"."value_type_key" AS "value_type_key",
+            "pe"."value_datatype_key" AS "value_datatype_key",
+            "pe"."unit_code_id" AS "unit_code_id",
+            "pe"."value_boolean" AS "value_boolean",
+            "pe"."verbatim_instance_id" AS "verbatim_instance_id",
+            "pe"."value_number" AS "value_number",
+            "pe"."value_string" AS "value_string",
+            "pe"."value_language" AS "value_language",
+            "pe"."value_geometry" AS "value_geometry",
+            (
+              CASE
+                WHEN (ST_IsValid("pe"."value_geometry")) THEN NULL
+                ELSE ST_MakeValid("pe"."value_geometry")
+              END
+            ) AS "value_geometry_valid",
+            "pe"."value_geometry_reach" AS "value_geometry_reach",
+            "pe"."value_geometry_members" AS "value_geometry_members",
+            "pe"."value_object" AS "value_object",
+            "pe"."value_uri" AS "value_uri",
+            "pe"."object_type_keys" AS "object_type_keys",
+            "pe"."sub_attributes" AS "sub_attributes"
           FROM
-            "attribute_history" AS "rh"
-            JOIN "temporal_attribute_streams" AS "rs" ON "rs"."stream_key" = "rh"."stream_key"
-            JOIN "entities" AS "re" ON "re"."entity_key" = "rs"."entity_key"
+            "temporal_append_entries" AS "pe"
           WHERE
-            "re"."id" = "e"."id"
+            "pe"."entry_kind" IN (1, 2)
             AND (
-              "rh"."verbatim_instance_id" IS NULL
+              EXISTS (
+                SELECT
+                  1
+                FROM
+                  "entities" AS "pv"
+                WHERE
+                  "pv"."id" = "pe"."entity_id"
+                  AND "pv"."evolution_created_at" IS NOT NULL
+              )
+              OR EXISTS (
+                SELECT
+                  1
+                FROM
+                  "temporal_append_intents" AS "pt"
+                WHERE
+                  "pt"."entity_id" = "pe"."entity_id"
+                  AND cardinality("pt"."entity_type_name_keys") > 0
+                  AND (
+                    "pe"."entry_kind" <> (2)
+                    OR "pt"."intent_key" <= "pe"."intent_key"
+                  )
+              )
+            )
+            AND (
+              (
+                "pe"."verbatim_instance_id" IS NOT NULL
+                AND (
+                  NOT EXISTS (
+                    SELECT
+                      1
+                    FROM
+                      "temporal_append_entries" AS "pr"
+                    WHERE
+                      "pr"."entity_id" = "pe"."entity_id"
+                      AND "pr"."attribute_name_key" = "pe"."attribute_name_key"
+                      AND "pr"."verbatim_instance_id" = "pe"."verbatim_instance_id"
+                      AND "pr"."entry_kind" IN (1, 2)
+                      AND "pr"."intent_key" > "pe"."intent_key"
+                  )
+                )
+              )
               OR (
-                NOT EXISTS (
-                  SELECT
-                    1
-                  FROM
-                    "temporal_append_entries" AS "pr"
-                  WHERE
-                    "pr"."entity_id" = "re"."id"
-                    AND "pr"."attribute_name_key" = "rs"."attribute_name_key"
-                    AND "pr"."verbatim_instance_id" = "rh"."verbatim_instance_id"
-                    AND "pr"."entry_kind" IN (1, 2)
+                "pe"."verbatim_instance_id" IS NULL
+                AND (
+                  NOT EXISTS (
+                    SELECT
+                      1
+                    FROM
+                      "attribute_history" AS "pd"
+                    WHERE
+                      "pd"."recorded_at" = "pe"."recorded_at"
+                      AND "pd"."write_id" = "pe"."write_id"
+                      AND "pd"."write_ordinal" = "pe"."write_ordinal"
+                  )
                 )
               )
             )
-          UNION ALL
-          (
-            SELECT
-              "pe"."entity_id" AS "entity_id",
-              "pe"."attribute_name_key" AS "attribute_name_key",
-              "pe"."dataset_key" AS "dataset_key",
-              "pe"."recorded_at" AS "recorded_at",
-              "pe"."write_id" AS "write_id",
-              "pe"."write_ordinal" AS "write_ordinal",
-              "pe"."attribute_kind" AS "attribute_kind",
-              "pe"."value_kind" AS "value_kind",
-              "pe"."observed_at" AS "observed_at",
-              "pe"."created_at" AS "created_at",
-              "pe"."modified_at" AS "modified_at",
-              "pe"."deleted_at" AS "deleted_at",
-              "pe"."value_date_time" AS "value_date_time",
-              "pe"."expires_at" AS "expires_at",
-              "pe"."generated_instance_id" AS "generated_instance_id",
-              "pe"."value_type_key" AS "value_type_key",
-              "pe"."value_datatype_key" AS "value_datatype_key",
-              "pe"."unit_code_id" AS "unit_code_id",
-              "pe"."value_boolean" AS "value_boolean",
-              "pe"."verbatim_instance_id" AS "verbatim_instance_id",
-              "pe"."value_number" AS "value_number",
-              "pe"."value_string" AS "value_string",
-              "pe"."value_language" AS "value_language",
-              "pe"."value_geometry" AS "value_geometry",
-              (
-                CASE
-                  WHEN (ST_IsValid("pe"."value_geometry")) THEN NULL
-                  ELSE ST_MakeValid("pe"."value_geometry")
-                END
-              ) AS "value_geometry_valid",
-              "pe"."value_geometry_reach" AS "value_geometry_reach",
-              "pe"."value_geometry_members" AS "value_geometry_members",
-              "pe"."value_object" AS "value_object",
-              "pe"."value_uri" AS "value_uri",
-              "pe"."object_type_keys" AS "object_type_keys",
-              "pe"."sub_attributes" AS "sub_attributes"
-            FROM
-              "temporal_append_entries" AS "pe"
-            WHERE
-              "pe"."entry_kind" IN (1, 2)
-              AND (
-                EXISTS (
-                  SELECT
-                    1
-                  FROM
-                    "entities" AS "pv"
-                  WHERE
-                    "pv"."id" = "pe"."entity_id"
-                    AND "pv"."evolution_created_at" IS NOT NULL
-                )
-                OR EXISTS (
-                  SELECT
-                    1
-                  FROM
-                    "temporal_append_intents" AS "pt"
-                  WHERE
-                    "pt"."entity_id" = "pe"."entity_id"
-                    AND cardinality("pt"."entity_type_name_keys") > 0
-                    AND (
-                      "pe"."entry_kind" <> (2)
-                      OR "pt"."intent_key" <= "pe"."intent_key"
-                    )
-                )
-              )
-              AND (
-                (
-                  "pe"."verbatim_instance_id" IS NOT NULL
-                  AND (
-                    NOT EXISTS (
-                      SELECT
-                        1
-                      FROM
-                        "temporal_append_entries" AS "pr"
-                      WHERE
-                        "pr"."entity_id" = "pe"."entity_id"
-                        AND "pr"."attribute_name_key" = "pe"."attribute_name_key"
-                        AND "pr"."verbatim_instance_id" = "pe"."verbatim_instance_id"
-                        AND "pr"."entry_kind" IN (1, 2)
-                        AND "pr"."intent_key" > "pe"."intent_key"
-                    )
-                  )
-                )
-                OR (
-                  "pe"."verbatim_instance_id" IS NULL
-                  AND (
-                    NOT EXISTS (
-                      SELECT
-                        1
-                      FROM
-                        "attribute_history" AS "pd"
-                      WHERE
-                        "pd"."recorded_at" = "pe"."recorded_at"
-                        AND "pd"."write_id" = "pe"."write_id"
-                        AND "pd"."write_ordinal" = "pe"."write_ordinal"
-                    )
-                  )
-                )
-              )
-              AND "pe"."entity_id" = "e"."id"
-          )
-        ) AS "ah"
+            AND "pe"."entity_id" = "e"."id"
+        ) AS "qh"
       WHERE
-        "ah"."observed_at" >= $1
-        AND "ah"."observed_at" < $2
+        "qh"."attribute_name_key" = $3
+        AND (
+          (
+            COALESCE(
+              "qh"."value_geometry_reach",
+              "qh"."value_geometry_valid",
+              "qh"."value_geometry"
+            )::box2d && (
+              SELECT
+                ST_MakeEnvelope($4, $5, $6, $7, $8))::box2d
+          )
+          AND _ST_Within(
+            COALESCE(
+              "qh"."value_geometry_valid",
+              "qh"."value_geometry"
+            ),
+            (
+              SELECT
+                ST_MakeValid(ST_GeomFromEWKB($9)))
+          )
+        )
+        AND "qh"."value_kind" <> (0)
+        AND "qh"."observed_at" IS NOT NULL
+        AND "qh"."observed_at" >= $1
+        AND "qh"."observed_at" < $2
     )
   ORDER BY
     "e"."id" ASC
@@ -728,7 +561,9 @@ UNION ALL
                 WHERE
                   "qb"."stream_key" = "qs"."stream_key"
                   AND "qb"."bucket_start" > $1 - (interval '15 minutes')
-                  AND "qb"."bucket_start" < $2 OFFSET 0
+                  AND "qb"."bucket_start" < $2
+                ORDER BY
+                  "qb"."bucket_start" DESC OFFSET 0
               ) AS "qb" ON TRUE
               JOIN "attribute_history" AS "qh" ON "qh"."stream_key" = "qs"."stream_key"
             WHERE
@@ -940,173 +775,6 @@ UNION ALL
             ) <= $12
           END
         )
-        AND EXISTS (
-          SELECT
-            1
-          FROM
-            (
-              SELECT
-                "re"."id" AS "entity_id",
-                "rs"."attribute_name_key" AS "attribute_name_key",
-                "rs"."dataset_key" AS "dataset_key",
-                "rh"."recorded_at",
-                "rh"."write_id",
-                "rh"."write_ordinal",
-                "rh"."attribute_kind",
-                "rh"."value_kind",
-                "rh"."observed_at",
-                "rh"."created_at",
-                "rh"."modified_at",
-                "rh"."deleted_at",
-                "rh"."value_date_time",
-                "rh"."expires_at",
-                "rh"."generated_instance_id",
-                "rh"."value_type_key",
-                "rh"."value_datatype_key",
-                "rh"."unit_code_id",
-                "rh"."value_boolean",
-                "rh"."verbatim_instance_id",
-                "rh"."value_number",
-                "rh"."value_string",
-                "rh"."value_language",
-                "rh"."value_geometry",
-                "rh"."value_geometry_valid",
-                "rh"."value_geometry_reach",
-                "rh"."value_geometry_members",
-                "rh"."value_object",
-                "rh"."value_uri",
-                "rh"."object_type_keys",
-                "rh"."sub_attributes"
-              FROM
-                "attribute_history" AS "rh"
-                JOIN "temporal_attribute_streams" AS "rs" ON "rs"."stream_key" = "rh"."stream_key"
-                JOIN "entities" AS "re" ON "re"."entity_key" = "rs"."entity_key"
-              WHERE
-                "re"."id" = "e"."id"
-                AND (
-                  "rh"."verbatim_instance_id" IS NULL
-                  OR (
-                    NOT EXISTS (
-                      SELECT
-                        1
-                      FROM
-                        "temporal_append_entries" AS "pr"
-                      WHERE
-                        "pr"."entity_id" = "re"."id"
-                        AND "pr"."attribute_name_key" = "rs"."attribute_name_key"
-                        AND "pr"."verbatim_instance_id" = "rh"."verbatim_instance_id"
-                        AND "pr"."entry_kind" IN (1, 2)
-                    )
-                  )
-                )
-              UNION ALL
-              (
-                SELECT
-                  "pe"."entity_id" AS "entity_id",
-                  "pe"."attribute_name_key" AS "attribute_name_key",
-                  "pe"."dataset_key" AS "dataset_key",
-                  "pe"."recorded_at" AS "recorded_at",
-                  "pe"."write_id" AS "write_id",
-                  "pe"."write_ordinal" AS "write_ordinal",
-                  "pe"."attribute_kind" AS "attribute_kind",
-                  "pe"."value_kind" AS "value_kind",
-                  "pe"."observed_at" AS "observed_at",
-                  "pe"."created_at" AS "created_at",
-                  "pe"."modified_at" AS "modified_at",
-                  "pe"."deleted_at" AS "deleted_at",
-                  "pe"."value_date_time" AS "value_date_time",
-                  "pe"."expires_at" AS "expires_at",
-                  "pe"."generated_instance_id" AS "generated_instance_id",
-                  "pe"."value_type_key" AS "value_type_key",
-                  "pe"."value_datatype_key" AS "value_datatype_key",
-                  "pe"."unit_code_id" AS "unit_code_id",
-                  "pe"."value_boolean" AS "value_boolean",
-                  "pe"."verbatim_instance_id" AS "verbatim_instance_id",
-                  "pe"."value_number" AS "value_number",
-                  "pe"."value_string" AS "value_string",
-                  "pe"."value_language" AS "value_language",
-                  "pe"."value_geometry" AS "value_geometry",
-                  (
-                    CASE
-                      WHEN (ST_IsValid("pe"."value_geometry")) THEN NULL
-                      ELSE ST_MakeValid("pe"."value_geometry")
-                    END
-                  ) AS "value_geometry_valid",
-                  "pe"."value_geometry_reach" AS "value_geometry_reach",
-                  "pe"."value_geometry_members" AS "value_geometry_members",
-                  "pe"."value_object" AS "value_object",
-                  "pe"."value_uri" AS "value_uri",
-                  "pe"."object_type_keys" AS "object_type_keys",
-                  "pe"."sub_attributes" AS "sub_attributes"
-                FROM
-                  "temporal_append_entries" AS "pe"
-                WHERE
-                  "pe"."entry_kind" IN (1, 2)
-                  AND (
-                    EXISTS (
-                      SELECT
-                        1
-                      FROM
-                        "entities" AS "pv"
-                      WHERE
-                        "pv"."id" = "pe"."entity_id"
-                        AND "pv"."evolution_created_at" IS NOT NULL
-                    )
-                    OR EXISTS (
-                      SELECT
-                        1
-                      FROM
-                        "temporal_append_intents" AS "pt"
-                      WHERE
-                        "pt"."entity_id" = "pe"."entity_id"
-                        AND cardinality("pt"."entity_type_name_keys") > 0
-                        AND (
-                          "pe"."entry_kind" <> (2)
-                          OR "pt"."intent_key" <= "pe"."intent_key"
-                        )
-                    )
-                  )
-                  AND (
-                    (
-                      "pe"."verbatim_instance_id" IS NOT NULL
-                      AND (
-                        NOT EXISTS (
-                          SELECT
-                            1
-                          FROM
-                            "temporal_append_entries" AS "pr"
-                          WHERE
-                            "pr"."entity_id" = "pe"."entity_id"
-                            AND "pr"."attribute_name_key" = "pe"."attribute_name_key"
-                            AND "pr"."verbatim_instance_id" = "pe"."verbatim_instance_id"
-                            AND "pr"."entry_kind" IN (1, 2)
-                            AND "pr"."intent_key" > "pe"."intent_key"
-                        )
-                      )
-                    )
-                    OR (
-                      "pe"."verbatim_instance_id" IS NULL
-                      AND (
-                        NOT EXISTS (
-                          SELECT
-                            1
-                          FROM
-                            "attribute_history" AS "pd"
-                          WHERE
-                            "pd"."recorded_at" = "pe"."recorded_at"
-                            AND "pd"."write_id" = "pe"."write_id"
-                            AND "pd"."write_ordinal" = "pe"."write_ordinal"
-                        )
-                      )
-                    )
-                  )
-                  AND "pe"."entity_id" = "e"."id"
-              )
-            ) AS "ah"
-          WHERE
-            "ah"."observed_at" >= $1
-            AND "ah"."observed_at" < $2
-        )
       ORDER BY
         "e"."id" ASC
       LIMIT
@@ -1245,7 +913,9 @@ UNION ALL
                 WHERE
                   "qb"."stream_key" = "qs"."stream_key"
                   AND "qb"."bucket_start" > $1 - (interval '15 minutes')
-                  AND "qb"."bucket_start" < $2 OFFSET 0
+                  AND "qb"."bucket_start" < $2
+                ORDER BY
+                  "qb"."bucket_start" DESC OFFSET 0
               ) AS "qb" ON TRUE
               JOIN "attribute_history" AS "qh" ON "qh"."stream_key" = "qs"."stream_key"
             WHERE
@@ -1456,173 +1126,6 @@ UNION ALL
                 "candidates_count"
             ) > $12
           END
-        )
-        AND EXISTS (
-          SELECT
-            1
-          FROM
-            (
-              SELECT
-                "re"."id" AS "entity_id",
-                "rs"."attribute_name_key" AS "attribute_name_key",
-                "rs"."dataset_key" AS "dataset_key",
-                "rh"."recorded_at",
-                "rh"."write_id",
-                "rh"."write_ordinal",
-                "rh"."attribute_kind",
-                "rh"."value_kind",
-                "rh"."observed_at",
-                "rh"."created_at",
-                "rh"."modified_at",
-                "rh"."deleted_at",
-                "rh"."value_date_time",
-                "rh"."expires_at",
-                "rh"."generated_instance_id",
-                "rh"."value_type_key",
-                "rh"."value_datatype_key",
-                "rh"."unit_code_id",
-                "rh"."value_boolean",
-                "rh"."verbatim_instance_id",
-                "rh"."value_number",
-                "rh"."value_string",
-                "rh"."value_language",
-                "rh"."value_geometry",
-                "rh"."value_geometry_valid",
-                "rh"."value_geometry_reach",
-                "rh"."value_geometry_members",
-                "rh"."value_object",
-                "rh"."value_uri",
-                "rh"."object_type_keys",
-                "rh"."sub_attributes"
-              FROM
-                "attribute_history" AS "rh"
-                JOIN "temporal_attribute_streams" AS "rs" ON "rs"."stream_key" = "rh"."stream_key"
-                JOIN "entities" AS "re" ON "re"."entity_key" = "rs"."entity_key"
-              WHERE
-                "re"."id" = "e"."id"
-                AND (
-                  "rh"."verbatim_instance_id" IS NULL
-                  OR (
-                    NOT EXISTS (
-                      SELECT
-                        1
-                      FROM
-                        "temporal_append_entries" AS "pr"
-                      WHERE
-                        "pr"."entity_id" = "re"."id"
-                        AND "pr"."attribute_name_key" = "rs"."attribute_name_key"
-                        AND "pr"."verbatim_instance_id" = "rh"."verbatim_instance_id"
-                        AND "pr"."entry_kind" IN (1, 2)
-                    )
-                  )
-                )
-              UNION ALL
-              (
-                SELECT
-                  "pe"."entity_id" AS "entity_id",
-                  "pe"."attribute_name_key" AS "attribute_name_key",
-                  "pe"."dataset_key" AS "dataset_key",
-                  "pe"."recorded_at" AS "recorded_at",
-                  "pe"."write_id" AS "write_id",
-                  "pe"."write_ordinal" AS "write_ordinal",
-                  "pe"."attribute_kind" AS "attribute_kind",
-                  "pe"."value_kind" AS "value_kind",
-                  "pe"."observed_at" AS "observed_at",
-                  "pe"."created_at" AS "created_at",
-                  "pe"."modified_at" AS "modified_at",
-                  "pe"."deleted_at" AS "deleted_at",
-                  "pe"."value_date_time" AS "value_date_time",
-                  "pe"."expires_at" AS "expires_at",
-                  "pe"."generated_instance_id" AS "generated_instance_id",
-                  "pe"."value_type_key" AS "value_type_key",
-                  "pe"."value_datatype_key" AS "value_datatype_key",
-                  "pe"."unit_code_id" AS "unit_code_id",
-                  "pe"."value_boolean" AS "value_boolean",
-                  "pe"."verbatim_instance_id" AS "verbatim_instance_id",
-                  "pe"."value_number" AS "value_number",
-                  "pe"."value_string" AS "value_string",
-                  "pe"."value_language" AS "value_language",
-                  "pe"."value_geometry" AS "value_geometry",
-                  (
-                    CASE
-                      WHEN (ST_IsValid("pe"."value_geometry")) THEN NULL
-                      ELSE ST_MakeValid("pe"."value_geometry")
-                    END
-                  ) AS "value_geometry_valid",
-                  "pe"."value_geometry_reach" AS "value_geometry_reach",
-                  "pe"."value_geometry_members" AS "value_geometry_members",
-                  "pe"."value_object" AS "value_object",
-                  "pe"."value_uri" AS "value_uri",
-                  "pe"."object_type_keys" AS "object_type_keys",
-                  "pe"."sub_attributes" AS "sub_attributes"
-                FROM
-                  "temporal_append_entries" AS "pe"
-                WHERE
-                  "pe"."entry_kind" IN (1, 2)
-                  AND (
-                    EXISTS (
-                      SELECT
-                        1
-                      FROM
-                        "entities" AS "pv"
-                      WHERE
-                        "pv"."id" = "pe"."entity_id"
-                        AND "pv"."evolution_created_at" IS NOT NULL
-                    )
-                    OR EXISTS (
-                      SELECT
-                        1
-                      FROM
-                        "temporal_append_intents" AS "pt"
-                      WHERE
-                        "pt"."entity_id" = "pe"."entity_id"
-                        AND cardinality("pt"."entity_type_name_keys") > 0
-                        AND (
-                          "pe"."entry_kind" <> (2)
-                          OR "pt"."intent_key" <= "pe"."intent_key"
-                        )
-                    )
-                  )
-                  AND (
-                    (
-                      "pe"."verbatim_instance_id" IS NOT NULL
-                      AND (
-                        NOT EXISTS (
-                          SELECT
-                            1
-                          FROM
-                            "temporal_append_entries" AS "pr"
-                          WHERE
-                            "pr"."entity_id" = "pe"."entity_id"
-                            AND "pr"."attribute_name_key" = "pe"."attribute_name_key"
-                            AND "pr"."verbatim_instance_id" = "pe"."verbatim_instance_id"
-                            AND "pr"."entry_kind" IN (1, 2)
-                            AND "pr"."intent_key" > "pe"."intent_key"
-                        )
-                      )
-                    )
-                    OR (
-                      "pe"."verbatim_instance_id" IS NULL
-                      AND (
-                        NOT EXISTS (
-                          SELECT
-                            1
-                          FROM
-                            "attribute_history" AS "pd"
-                          WHERE
-                            "pd"."recorded_at" = "pe"."recorded_at"
-                            AND "pd"."write_id" = "pe"."write_id"
-                            AND "pd"."write_ordinal" = "pe"."write_ordinal"
-                        )
-                      )
-                    )
-                  )
-                  AND "pe"."entity_id" = "e"."id"
-              )
-            ) AS "ah"
-          WHERE
-            "ah"."observed_at" >= $1
-            AND "ah"."observed_at" < $2
         )
       ORDER BY
         "e"."id" ASC

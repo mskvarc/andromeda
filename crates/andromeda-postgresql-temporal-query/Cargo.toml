@@ -13,6 +13,7 @@ description = "PostgreSQL statements that read the temporal evolution of an enti
 workspace = true
 
 [dependencies]
+andromeda-ngsi-ld-geometry.workspace = true
 andromeda-ngsi-ld-lexicon.workspace = true
 andromeda-ngsi-ld-query.workspace = true
 andromeda-ngsi-ld-vocabulary.workspace = true
@@ -30,7 +31,6 @@ thiserror = "2.0.21"
 
 [dev-dependencies]
 andromeda-architecture-checks.workspace = true
-andromeda-ngsi-ld-geometry.workspace = true
 andromeda-ngsi-ld-query = { workspace = true, features = ["test-support"] }
 andromeda-ngsi-ld-representation.workspace = true
 andromeda-postgresql-seaquery = { workspace = true, features = ["test-support"] }

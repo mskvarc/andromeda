@@ -17,7 +17,10 @@
 //! candidates S1 keeps, and judges the queued entries and the rows a queued
 //! entry replaces, which no horizon covers.
 
-use crate::stage1::queued_candidates::queued_candidates;
+use crate::stage1::{
+    dense_walk::{BeyondShortWalk, DenseWalk},
+    queued_candidates::queued_candidates,
+};
 use andromeda_ngsi_ld_query::temporal::compiled::CompiledTemporalQuery;
 use andromeda_postgresql_query::history_source::{HistoryBranch, PendingEntries};
 use andromeda_postgresql_schema::current::Entities;
@@ -35,17 +38,17 @@ pub(super) const WINDOW_SHORT_WALK: u32 = 200;
 /// The most candidate Evolutions a page reads before it walks instead.
 ///
 /// Even when the horizons name only Evolutions the window keeps, the
-/// bound's candidates cost about 30 ms among 1 000 000 Evolutions. A window
-/// spread through identifier order with more of them is sent to the walk
-/// unread by the dense projection, so the read stops at the bound mostly for
-/// a window whose matches cluster late in identifier order, which the walk
-/// then probes Evolution by Evolution. 20 000 such matches take 5 s walked
-/// against about 120 ms read in full.
+/// bound's candidates cost about 30 ms among 1 000 000 Evolutions. A page of
+/// a window spread through identifier order with more of them is answered
+/// within the dense walk with its candidates unread, so the read stops at the
+/// bound mostly for a window whose matches cluster late in identifier order,
+/// which the walk then probes Evolution by Evolution. 20 000 such matches
+/// take 5 s walked against about 120 ms read in full.
 pub(super) const WINDOW_CANDIDATE_BOUND: u64 = 10_000;
 
-/// The most Evolutions a windowed page walks in place of reading the
-/// candidates, when the matches the short walk found project the page full
-/// within them.
+/// The dense walk of a window's candidates: at most 1 500 Evolutions walked
+/// in their place, when the matches the short walk found project the page
+/// full within them.
 ///
 /// The candidates are every Evolution written since the hour before the
 /// window's start, up to the bound, however few of them the window keeps.
@@ -55,7 +58,14 @@ pub(super) const WINDOW_CANDIDATE_BOUND: u64 = 10_000;
 /// finds the page of a window one in a hundred answers in 11 ms against 32 ms
 /// for the candidates, and of one in twenty in 4 ms against 11 ms. Among
 /// 100 000 the same one in a hundred costs 10 ms walked against 7 ms read.
-pub(super) const WINDOW_DENSE_WALK: u32 = 1_500;
+///
+/// A page needing more matches than the short walk visits holds no short
+/// walk: its probes would add to every sparse deep page, so the candidates
+/// decide such a page alone.
+pub(super) const WINDOW_DENSE_WALK: DenseWalk = DenseWalk {
+    visits: 1_500,
+    beyond_short_walk: BeyondShortWalk::Unprojected,
+};
 
 /// The horizon read a temporal window opening at an instant admits.
 #[derive(Debug, Clone, Copy)]
@@ -233,16 +243,26 @@ mod tests {
 
     /// A page of 20 behind a short walk of 200 is projected full within the
     /// 1,500-Evolution dense walk once the short walk finds 3 matches (20 *
-    /// 200 / 1,500, rounded up).
+    /// 200 / 1,500, rounded up), and then walks on over the next 1,300.
     #[test]
-    fn a_short_walk_projecting_the_page_full_sends_it_to_the_walk_unread() {
+    fn a_short_walk_projecting_the_page_full_continues_with_the_candidates_unread() {
         let statement = page_of(&modified_after());
-        assert_statement_snapshot!("window-candidates-a-short-walk-projecting-the-page-full-sends-it-to-the-walk-unread", statement);
+        let sql = statement.to_string(PostgresQueryBuilder);
+        assert!(sql.contains(r#""counted" < 20 AND "counted" >= 3"#), "{sql}");
+        assert!(sql.contains("LIMIT 1300 OFFSET 200"), "{sql}");
+        assert_statement_snapshot!(
+            "window-candidates-a-short-walk-projecting-the-page-full-continues-with-the-candidates-unread",
+            statement
+        );
     }
 
+    /// A page needing 270 matches cannot fill behind a short walk of 200, and
+    /// a window keeps no short walk for a projection alone.
     #[test]
     fn a_page_beyond_the_short_walk_holds_no_short_walk_and_lets_the_candidates_decide() {
         let statement = stage1_on(&HistoryBranch::live_recorded(), &modified_after(), &PageWindow::offset(20, 250)).select;
+        let sql = statement.to_string(PostgresQueryBuilder);
+        assert!(!sql.contains("short_walk"), "{sql}");
         assert_statement_snapshot!(
             "window-candidates-a-page-beyond-the-short-walk-holds-no-short-walk-and-lets-the-candidates-decide",
             statement

@@ -11,6 +11,20 @@
 //! need, and binds an identifier in about 0.16 µs, 0.07 ms for the 404 of a
 //! page of 100 and 0.31 ms at 2 000. A page needing more than 1 000 matches
 //! would hold less than twice its need, so the index leaves it to the store.
+//!
+//! The index also leaves a page to the store when its candidates lie dense in
+//! identifier order: a filled chunk in which at least two in three of the
+//! entries the index walked are candidates ([`CandidateDensity::Dense`]). The
+//! store's own geo page walks the Entities of the selected types in
+//! identifier order and stops once the page is full, paying one ordered read
+//! for each Entity it passes. A named candidate costs it about 3/2 of that
+//! (1.4 to 1.8 times in buffer hits per match), being bound, sorted and
+//! looked up by identifier. Naming pays only while the walk would pass more
+//! than 3/2 Entities for each candidate, so at two in three the walk is the
+//! cheaper read. The index measures the ratio on its own walk of the same
+//! order, at no extra cost; an answer it read from the R-tree's hits or
+//! among named Entities is sparse, and a union of types is dense only when
+//! every type's answer is.
 
 use crate::query::EntityQueryService;
 use andromeda_context_space::context_target::ContextTarget;
@@ -29,7 +43,7 @@ use andromeda_ngsi_ld_vocabulary::expanded::properties::LOCATION;
 use andromeda_spatial_index::{
     entity::{
         index::{Admitted, SpatialEntityIndex},
-        ordered_read::{CandidateChunk, OrderedAnswer, OrderedFrom},
+        ordered_read::{CandidateChunk, CandidateDensity, OrderedAnswer, OrderedFrom},
     },
     key::{SpatialKey, flatten_or_type_iris},
 };
@@ -152,12 +166,13 @@ impl EntityQueryService {
     /// re-applies the clause 4.10 relation to every one.
     ///
     /// Returns the query unchanged when it is not geo-accelerable, when no index
-    /// may narrow it, when the index declines the relation, a `near` with
-    /// only a `minDistance`, which no envelope bounds, when the page needs more
-    /// than [`NEED_AT_MOST`] matches, or for a Snapshot branch, which the live
-    /// index does not describe; the store then evaluates every instance in
-    /// full. A request that names its entities is answered by no other, so the
-    /// index names and counts only those.
+    /// may narrow it, when the index declines the relation, a `disjoint` whose
+    /// reference has no inside to exclude, which no box bounds, when the page
+    /// needs more than [`NEED_AT_MOST`] matches, when the candidates lie
+    /// dense, so the store's walk fills the page cheaper than it reads them
+    /// named, or for a Snapshot branch, which the live index does not
+    /// describe; the store then evaluates every instance in full. A request that names its entities is answered by no
+    /// other, so the index names and counts only those.
     ///
     /// [`SpatialAcceleration`]: crate::spatial_acceleration::SpatialAcceleration
     pub(crate) async fn spatial_prefilter(&self, target: &ContextTarget, compiled: &Arc<CompiledEntityQuery>, window: &PageWindow) -> Arc<CompiledEntityQuery> {
@@ -175,7 +190,13 @@ impl EntityQueryService {
         let Some(Some(answer)) = self.spatial.narrow(|index| self.candidates(index, &accelerable, chunk)).await else {
             return Arc::clone(compiled);
         };
-        narrowed_by(compiled, &accelerable, &answer, &window.start).unwrap_or_else(|| Arc::clone(compiled))
+        match answer.density {
+            CandidateDensity::Dense => {
+                tracing::debug!("spatial prefilter left dense candidates to the store for geoQ={:?}", accelerable.geo.georel);
+                Arc::clone(compiled)
+            }
+            CandidateDensity::Sparse => narrowed_by(compiled, &accelerable, &answer, &window.start).unwrap_or_else(|| Arc::clone(compiled)),
+        }
     }
 
     /// `compiled` narrowed to the `size` candidates the index names past where
@@ -223,7 +244,14 @@ mod tests {
         spatial_acceleration::SpatialAcceleration,
     };
     use andromeda_context_space::{context_target::ContextTarget, snapshot_key::SnapshotKey, snapshot_target::SnapshotTarget};
-    use andromeda_ngsi_ld_geometry::{form::GeometryForm, geo_rel::GeoRel, geometry::Geometry, position::Position, positive_distance::PositiveDistance};
+    use andromeda_ngsi_ld_geometry::{
+        form::{GeometryForm, PolygonRings},
+        geo_rel::GeoRel,
+        geometry::Geometry,
+        linear_ring::LinearRing,
+        position::Position,
+        positive_distance::PositiveDistance,
+    };
     use andromeda_ngsi_ld_lexicon::{entity_type_iri::EntityTypeIri, identifier::Identifier, identifier_spelling::IdentifierSpelling};
     use andromeda_ngsi_ld_query::{
         cursor::PageCursor,
@@ -302,8 +330,9 @@ mod tests {
         index
     }
 
-    /// Entities of one of `types` within 1 km of the origin.
-    fn near_origin_of(types: &[&str]) -> Arc<CompiledEntityQuery> {
+    /// Entities of one of `types` whose `location` stands in `georel` to
+    /// `reference`.
+    fn located_of(types: &[&str], georel: GeoRel, reference: Geometry) -> Arc<CompiledEntityQuery> {
         let alternatives = types.iter().map(|raw| vec![raw.parse::<EntityTypeIri>().expect("a well-formed IRI")]).collect();
         let selection = EntitySelection {
             selectors: vec![EntityConstraint {
@@ -311,17 +340,38 @@ mod tests {
                 id_pattern: None,
                 type_selection: TypeSelection::of_alternatives(alternatives),
             }],
-            geo: Some(CompiledGeoQuery::new(
-                GeoRel::Near {
-                    max_distance: Some(PositiveDistance::from_str("1000").expect("a positive distance")),
-                    min_distance: None,
-                },
-                point(0.0),
-                LOCATION.as_str().parse().expect("an absolute IRI"),
-            )),
+            geo: Some(CompiledGeoQuery::new(georel, reference, LOCATION.as_str().parse().expect("an absolute IRI"))),
             ..EntitySelection::default()
         };
         Arc::new(CompiledEntityQuery::builder().selection(selection).build())
+    }
+
+    /// Entities of one of `types` within 1 km of the origin.
+    fn near_origin_of(types: &[&str]) -> Arc<CompiledEntityQuery> {
+        let near = GeoRel::Near {
+            max_distance: Some(PositiveDistance::from_str("1000").expect("a positive distance")),
+            min_distance: None,
+        };
+        located_of(types, near, point(0.0))
+    }
+
+    /// Entities of one of `types` disjoint from the square of side 2° around
+    /// the origin.
+    fn disjoint_from_origin_of(types: &[&str]) -> Arc<CompiledEntityQuery> {
+        let ring = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0), (-1.0, -1.0)]
+            .into_iter()
+            .map(|(longitude, latitude)| Position::try_new(longitude, latitude, None).expect("a test position lies on the CRS84 axes"))
+            .collect();
+        let square = PolygonRings::new(vec![LinearRing::try_new(ring).expect("a test square is closed")]);
+        located_of(types, GeoRel::Disjoint, Geometry::new(GeometryForm::Polygon(square)))
+    }
+
+    /// `count` Vehicles spelled by their rank, on the equator at the
+    /// longitude `placed` gives each rank.
+    fn vehicles(count: u32, placed: impl Fn(u32) -> f64) -> Arc<SpatialEntityIndex> {
+        let ids: Vec<(String, f64)> = (0..count).map(|rank| (format!("urn:ngsi-ld:Thing:{rank:03}"), placed(rank))).collect();
+        let placed: Vec<(&str, f64, &[&str])> = ids.iter().map(|(id, longitude)| (id.as_str(), *longitude, A_VEHICLE)).collect();
+        seeded(&placed)
     }
 
     async fn narrowing(
@@ -378,6 +428,29 @@ mod tests {
         assert_eq!(expected.order(), ReadOrder::Descending);
         assert_eq!(expected.looked_up(), None, "candidates past a cursor narrow no reader but the page");
         assert_eq!(narrowed, DefaultLocationNarrowing::Candidates(expected));
+    }
+
+    /// The 500 hits pass the 113 the sparse read sorts for a chunk of 404, so
+    /// the index walks, and every entry it walks is a candidate.
+    #[tokio::test]
+    async fn a_dense_disjoint_answer_leaves_the_query_to_the_store() {
+        let index = vehicles(500, |rank| 2.0 + f64::from(rank) * 0.01);
+        let narrowed = narrowing(index, &ContextTarget::Live, &disjoint_from_origin_of(A_VEHICLE), &first_page()).await;
+        assert_eq!(narrowed, DefaultLocationNarrowing::Unnarrowed);
+    }
+
+    #[tokio::test]
+    async fn a_sparse_disjoint_answer_narrows() {
+        let index = vehicles(100, |rank| if rank == 42 { 50.0 } else { -0.5 + f64::from(rank) * 0.01 });
+        let narrowed = narrowing(index, &ContextTarget::Live, &disjoint_from_origin_of(A_VEHICLE), &first_page()).await;
+        assert_eq!(
+            narrowed,
+            DefaultLocationNarrowing::Candidates(OrderedCandidates::new(
+                vec![uri("urn:ngsi-ld:Thing:042")],
+                &first_page().start,
+                CandidateExtent::Complete,
+            ))
+        );
     }
 
     #[test]

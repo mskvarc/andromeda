@@ -29,7 +29,7 @@ use crate::{
         entity_conditions::{PatternTest, build_entity_conditions_for_temporal},
         evolution_walk::{Among, evolution_rows},
         queued_candidates::{queued_candidates, stream_holder},
-        window_match::temporal_match_subquery,
+        window_match::window_match,
     },
 };
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
@@ -136,8 +136,8 @@ pub fn build_held_shapes_query(
 /// instances `combination` is carried by.
 ///
 /// The Evolutions are those the count of stage 1 reads, narrowed to the
-/// candidates, under every filter and the step S1 window match, and none is
-/// paged.
+/// candidates, under every filter and the step S1 window match where the
+/// filters do not already require it, and none is paged.
 fn selected_holder(
     branch: &HistoryBranch,
     compiled: &CompiledTemporalQuery,
@@ -156,7 +156,7 @@ fn selected_holder(
         .expr(int_literal(1))
         .from(narrowed.counted)
         .cond_where(conditions)
-        .and_where(Expr::exists(temporal_match_subquery(branch, compiled, names, BesideComparison::Key)))
+        .and_where_option(window_match(branch, compiled, names, BesideComparison::Key))
         .and_where(Expr::exists(carrying_instance(branch, &evolution, compiled, names, combination, reading)?));
     Ok(holder.take())
 }
