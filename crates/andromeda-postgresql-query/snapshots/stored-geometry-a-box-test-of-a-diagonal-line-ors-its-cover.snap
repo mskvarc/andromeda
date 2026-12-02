@@ -1,0 +1,293 @@
+---
+source: crates/andromeda-postgresql-query/src/stored_geometry.rs
+---
+SELECT
+  (
+    COALESCE(
+      "g"."value_geometry_reach",
+      "g"."value_geometry_valid",
+      "g"."value_geometry"
+    ) && ST_MakeEnvelope($1, $1, $2, $2, $3)
+  )
+  OR (
+    COALESCE(
+      "g"."value_geometry_reach",
+      "g"."value_geometry_valid",
+      "g"."value_geometry"
+    ) && ST_MakeEnvelope($4, $4, $5, $5, $3)
+  )
+  OR (
+    COALESCE(
+      "g"."value_geometry_reach",
+      "g"."value_geometry_valid",
+      "g"."value_geometry"
+    ) && ST_MakeEnvelope($6, $6, $7, $7, $3)
+  )
+  OR (
+    COALESCE(
+      "g"."value_geometry_reach",
+      "g"."value_geometry_valid",
+      "g"."value_geometry"
+    ) && ST_MakeEnvelope($8, $8, $9, $9, $3)
+  )
+  OR (
+    COALESCE(
+      "g"."value_geometry_reach",
+      "g"."value_geometry_valid",
+      "g"."value_geometry"
+    ) && ST_MakeEnvelope($10, $10, $11, $11, $3)
+  )
+  OR (
+    COALESCE(
+      "g"."value_geometry_reach",
+      "g"."value_geometry_valid",
+      "g"."value_geometry"
+    ) && ST_MakeEnvelope($12, $12, $13, $13, $3)
+  )
+  OR (
+    COALESCE(
+      "g"."value_geometry_reach",
+      "g"."value_geometry_valid",
+      "g"."value_geometry"
+    ) && ST_MakeEnvelope($14, $14, $15, $15, $3)
+  )
+  OR (
+    COALESCE(
+      "g"."value_geometry_reach",
+      "g"."value_geometry_valid",
+      "g"."value_geometry"
+    ) && ST_MakeEnvelope($16, $16, $17, $17, $3)
+  )
+  OR (
+    COALESCE(
+      "g"."value_geometry_reach",
+      "g"."value_geometry_valid",
+      "g"."value_geometry"
+    ) && ST_MakeEnvelope($18, $18, $19, $19, $3)
+  )
+  OR (
+    COALESCE(
+      "g"."value_geometry_reach",
+      "g"."value_geometry_valid",
+      "g"."value_geometry"
+    ) && ST_MakeEnvelope($20, $20, $21, $21, $3)
+  )
+  OR (
+    COALESCE(
+      "g"."value_geometry_reach",
+      "g"."value_geometry_valid",
+      "g"."value_geometry"
+    ) && ST_MakeEnvelope($22, $22, $23, $23, $3)
+  )
+  OR (
+    COALESCE(
+      "g"."value_geometry_reach",
+      "g"."value_geometry_valid",
+      "g"."value_geometry"
+    ) && ST_MakeEnvelope($24, $24, $25, $25, $3)
+  )
+  OR (
+    COALESCE(
+      "g"."value_geometry_reach",
+      "g"."value_geometry_valid",
+      "g"."value_geometry"
+    ) && ST_MakeEnvelope($26, $26, $27, $27, $3)
+  )
+  OR (
+    COALESCE(
+      "g"."value_geometry_reach",
+      "g"."value_geometry_valid",
+      "g"."value_geometry"
+    ) && ST_MakeEnvelope($28, $28, $29, $29, $3)
+  )
+  OR (
+    COALESCE(
+      "g"."value_geometry_reach",
+      "g"."value_geometry_valid",
+      "g"."value_geometry"
+    ) && ST_MakeEnvelope($30, $30, $31, $31, $3)
+  )
+  OR (
+    COALESCE(
+      "g"."value_geometry_reach",
+      "g"."value_geometry_valid",
+      "g"."value_geometry"
+    ) && ST_MakeEnvelope($32, $32, $33, $33, $3)
+  )
+  OR (
+    COALESCE(
+      "g"."value_geometry_reach",
+      "g"."value_geometry_valid",
+      "g"."value_geometry"
+    ) && ST_MakeEnvelope($34, $34, $35, $35, $3)
+  )
+  OR (
+    COALESCE(
+      "g"."value_geometry_reach",
+      "g"."value_geometry_valid",
+      "g"."value_geometry"
+    ) && ST_MakeEnvelope($36, $36, $37, $37, $3)
+  )
+  OR (
+    COALESCE(
+      "g"."value_geometry_reach",
+      "g"."value_geometry_valid",
+      "g"."value_geometry"
+    ) && ST_MakeEnvelope($38, $38, $39, $39, $3)
+  )
+  OR (
+    COALESCE(
+      "g"."value_geometry_reach",
+      "g"."value_geometry_valid",
+      "g"."value_geometry"
+    ) && ST_MakeEnvelope($40, $40, $41, $41, $3)
+  )
+  OR (
+    COALESCE(
+      "g"."value_geometry_reach",
+      "g"."value_geometry_valid",
+      "g"."value_geometry"
+    ) && ST_MakeEnvelope($42, $42, $43, $43, $3)
+  )
+  OR (
+    COALESCE(
+      "g"."value_geometry_reach",
+      "g"."value_geometry_valid",
+      "g"."value_geometry"
+    ) && ST_MakeEnvelope($44, $44, $45, $45, $3)
+  )
+  OR (
+    COALESCE(
+      "g"."value_geometry_reach",
+      "g"."value_geometry_valid",
+      "g"."value_geometry"
+    ) && ST_MakeEnvelope($46, $46, $47, $47, $3)
+  )
+  OR (
+    COALESCE(
+      "g"."value_geometry_reach",
+      "g"."value_geometry_valid",
+      "g"."value_geometry"
+    ) && ST_MakeEnvelope($48, $48, $49, $49, $3)
+  )
+  OR (
+    COALESCE(
+      "g"."value_geometry_reach",
+      "g"."value_geometry_valid",
+      "g"."value_geometry"
+    ) && ST_MakeEnvelope($50, $50, $51, $51, $3)
+  )
+  OR (
+    COALESCE(
+      "g"."value_geometry_reach",
+      "g"."value_geometry_valid",
+      "g"."value_geometry"
+    ) && ST_MakeEnvelope($52, $52, $53, $53, $3)
+  )
+  OR (
+    COALESCE(
+      "g"."value_geometry_reach",
+      "g"."value_geometry_valid",
+      "g"."value_geometry"
+    ) && ST_MakeEnvelope($54, $54, $55, $55, $3)
+  )
+  OR (
+    COALESCE(
+      "g"."value_geometry_reach",
+      "g"."value_geometry_valid",
+      "g"."value_geometry"
+    ) && ST_MakeEnvelope($56, $56, $57, $57, $3)
+  )
+  OR (
+    COALESCE(
+      "g"."value_geometry_reach",
+      "g"."value_geometry_valid",
+      "g"."value_geometry"
+    ) && ST_MakeEnvelope($58, $58, $59, $59, $3)
+  )
+  OR (
+    COALESCE(
+      "g"."value_geometry_reach",
+      "g"."value_geometry_valid",
+      "g"."value_geometry"
+    ) && ST_MakeEnvelope($60, $60, $61, $61, $3)
+  )
+  OR (
+    COALESCE(
+      "g"."value_geometry_reach",
+      "g"."value_geometry_valid",
+      "g"."value_geometry"
+    ) && ST_MakeEnvelope($62, $62, $63, $63, $3)
+  )
+  OR (
+    COALESCE(
+      "g"."value_geometry_reach",
+      "g"."value_geometry_valid",
+      "g"."value_geometry"
+    ) && ST_MakeEnvelope($64, $64, $65, $65, $3)
+  )
+1: Double -0.000001
+2: Double 0.0031260000000000003
+3: Int 4326
+4: Double 0.003124
+5: Double 0.0062510000000000005
+6: Double 0.006249
+7: Double 0.009376
+8: Double 0.009374000000000002
+9: Double 0.012501
+10: Double 0.012499000000000001
+11: Double 0.015626
+12: Double 0.015624
+13: Double 0.018751000000000004
+14: Double 0.018749000000000002
+15: Double 0.021876000000000003
+16: Double 0.021874
+17: Double 0.025001000000000002
+18: Double 0.024999
+19: Double 0.028126
+20: Double 0.028124
+21: Double 0.031251
+22: Double 0.031249
+23: Double 0.034376000000000004
+24: Double 0.034374
+25: Double 0.03750100000000001
+26: Double 0.037499000000000005
+27: Double 0.040626
+28: Double 0.040624
+29: Double 0.043751000000000005
+30: Double 0.043749
+31: Double 0.046876
+32: Double 0.046874
+33: Double 0.050001000000000004
+34: Double 0.049999
+35: Double 0.05312600000000001
+36: Double 0.053124000000000005
+37: Double 0.056251
+38: Double 0.056249
+39: Double 0.059376000000000005
+40: Double 0.059374
+41: Double 0.062501
+42: Double 0.062499
+43: Double 0.065626
+44: Double 0.065624
+45: Double 0.068751
+46: Double 0.068749
+47: Double 0.07187600000000001
+48: Double 0.07187400000000001
+49: Double 0.07500100000000001
+50: Double 0.07499900000000001
+51: Double 0.078126
+52: Double 0.078124
+53: Double 0.081251
+54: Double 0.081249
+55: Double 0.084376
+56: Double 0.084374
+57: Double 0.08750100000000001
+58: Double 0.08749900000000001
+59: Double 0.09062600000000001
+60: Double 0.09062400000000001
+61: Double 0.093751
+62: Double 0.093749
+63: Double 0.096876
+64: Double 0.096874
+65: Double 0.100001

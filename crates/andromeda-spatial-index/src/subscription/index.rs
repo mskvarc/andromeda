@@ -6,7 +6,7 @@ use crate::{
     partitioned_rtree::{Indexed, PartitionedRTree, WriteTracking, id_order::UnkeptIdOrder},
     subscription::entry::SubEntry,
 };
-use andromeda_ngsi_ld_geometry::{great_circle::great_circle_bounds, planar::PlanarGeometry};
+use andromeda_ngsi_ld_geometry::{great_circle_reach::repaired_great_circle_bounds, planar::PlanarGeometry};
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use rstar::AABB;
 
@@ -55,8 +55,10 @@ impl SpatialSubscriptionIndex {
     /// the index never copies the positions.
     pub fn box_hits(&self, key: &SpatialKey, entity_geometry: &PlanarGeometry) -> Vec<Identifier> {
         // Great-circle bounds, so a `near` subscription is found beside the
-        // bulge of a long entity edge as well as beside its vertices.
-        let Some(rect) = great_circle_bounds(entity_geometry) else {
+        // bulge of a long entity edge as well as beside its vertices, grown
+        // over the arcs of the entity's repair, which the entity index and
+        // the store's reach box it by too.
+        let Some(rect) = repaired_great_circle_bounds(entity_geometry) else {
             return Vec::new();
         };
         let envelope = AABB::from_corners([rect.min().x, rect.min().y], [rect.max().x, rect.max().y]);
@@ -346,6 +348,26 @@ mod tests {
             max_distance: max_distance.map(|metres| PositiveDistance::from_str(metres).expect("positive distance")),
             min_distance: min_distance.map(|metres| PositiveDistance::from_str(metres).expect("positive distance")),
         }
+    }
+
+    /// The bowtie's written edges stay between -70 and -50 degrees of
+    /// latitude. Its repair adds a vertex at (0, -60), where its edges cross
+    /// on the plane, and the arc from there to (-170, -50) passes
+    /// (-86.142, -87.772).
+    #[test]
+    fn a_near_subscription_beside_the_repaired_arc_of_a_self_crossing_entity_is_a_candidate() {
+        let index = SpatialSubscriptionIndex::new();
+        index.insert(key(), entry("sub-polar", &point(-86.142, -87.772), &near(Some("1000"), None)));
+        let bowtie = GeometryForm::Polygon(PolygonRings::new(vec![
+            LinearRing::try_new(
+                [(-170.0, -50.0), (170.0, -70.0), (170.0, -50.0), (-170.0, -70.0), (-170.0, -50.0)]
+                    .into_iter()
+                    .map(|(x, y)| Position::try_new(x, y, None).expect("a test position lies on the CRS84 axes"))
+                    .collect(),
+            )
+            .expect("a test bowtie is a closed ring"),
+        ]));
+        pretty_assertions::assert_eq!(candidates_of(&index, &key(), &bowtie), vec![uri("sub-polar")]);
     }
 
     #[test]

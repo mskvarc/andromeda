@@ -25,6 +25,7 @@ use crate::{
 };
 use andromeda_ngsi_ld_lexicon::{identifier::Identifier, identifier_spelling::IdentifierSpelling};
 use andromeda_ngsi_ld_query::{cursor::PageCursor, geo::default_location_narrowing::CandidateExtent, page_window::PageStart, read_order::ReadOrder};
+use rstar::{Envelope, RTreeObject};
 use std::{cmp::Ordering, collections::HashSet, ops::Bound};
 
 /// Where an ordered read starts in identifier order, and which way it runs.
@@ -164,16 +165,22 @@ impl OrderedRead<'_> {
     }
 
     /// The chunk read from the R-tree's hits past the start, sorted, or `None`
-    /// at the first hit past `at_most`. Every entry is a hit of a reach over
-    /// the whole partition, which the walk reads in order at once.
+    /// at the first hit past `at_most`.
+    ///
+    /// The boxes of a reach may overlap, so an entry is taken under the first
+    /// box it meets alone and counts against `at_most` once. A hit the
+    /// reach's pieces leave out counts against nothing.
     fn sparse(&self, tree: &PackedRTree<SpatialEntry>, at_most: usize) -> Option<OrderedAnswer> {
-        let Reach::Boxes(boxes) = &self.reach else {
-            return None;
-        };
+        let boxes = self.reach.boxes();
         let from = self.chunk.from;
         let mut hits = boxes
             .iter()
-            .flat_map(|reached| tree.intersecting(*reached))
+            .enumerate()
+            .flat_map(|(index, reached)| {
+                tree.intersecting(*reached)
+                    .filter(move |entry| !boxes.iter().take(index).any(|earlier| earlier.intersects(&entry.envelope())))
+            })
+            .filter(|entry| self.reach.meets(&entry.envelope()))
             .map(Indexed::id)
             .filter(|id| from.passes(id))
             .try_fold(Vec::new(), |mut hits, id| {
@@ -269,15 +276,17 @@ mod tests {
     };
     use andromeda_ngsi_ld_geometry::{
         form::{GeometryForm, PolygonRings},
+        geo_rel::GeoRel,
+        line_string_coordinates::LineStringCoordinates,
         linear_ring::LinearRing,
+        planar::PlanarGeometry,
         position::Position,
     };
     use andromeda_ngsi_ld_lexicon::{identifier::Identifier, identifier_spelling::IdentifierSpelling};
     use andromeda_ngsi_ld_query::{geo::default_location_narrowing::CandidateExtent, read_order::ReadOrder};
     use pretty_assertions::assert_eq;
     use proptest::{collection::vec, option::weighted, prelude::*, sample::select};
-    use rstar::{AABB, RTreeObject};
-    use smallvec::smallvec;
+    use rstar::{AABB, Envelope, RTreeObject};
     use std::collections::HashSet;
 
     /// Spellings whose byte order differs from their character count and
@@ -373,8 +382,8 @@ mod tests {
         /// The spelling and geometry of each entry, several sharing a
         /// spelling.
         entries: Vec<(usize, f64, f64, Option<f64>)>,
-        /// The reach's boxes, `None` for the whole partition.
-        reach: Option<Vec<(f64, f64, f64, f64)>>,
+        /// The reach's boxes, none meeting nothing.
+        reach: Vec<(f64, f64, f64, f64)>,
         /// The start: 0 first, 1 after, 2 before, 3 last, and the boundary.
         from: (u8, usize),
         /// The chunk's size.
@@ -394,7 +403,7 @@ mod tests {
         let reached = (-12.0..12.0_f64, -12.0..12.0_f64, 0.0..15.0_f64, 0.0..15.0_f64);
         (
             vec(entry, 0..40),
-            weighted(0.9, vec(reached, 1..=2)),
+            vec(reached, 0..=3),
             (0..4_u8, spelling.clone()),
             0..15_usize,
             weighted(0.2, vec(spelling, 0..6)),
@@ -418,14 +427,11 @@ mod tests {
     }
 
     fn reach_of(case: &Case) -> Reach {
-        case.reach.as_ref().map_or(Reach::WholePartition, |boxes| {
-            Reach::Boxes(
-                boxes
-                    .iter()
-                    .map(|&(west, south, width, height)| AABB::from_corners([west, south], [west + width, south + height]))
-                    .collect(),
-            )
-        })
+        Reach::over(
+            case.reach
+                .iter()
+                .map(|&(west, south, width, height)| AABB::from_corners([west, south], [west + width, south + height])),
+        )
     }
 
     /// Run `check` on the read `case` describes.
@@ -482,7 +488,7 @@ mod tests {
 
     fn whole(from: OrderedFrom<'_>, size: usize) -> OrderedRead<'_> {
         OrderedRead {
-            reach: Reach::WholePartition,
+            reach: Reach::over([AABB::from_corners([-180.0, -90.0], [180.0, 90.0])]),
             chunk: chunk(from, size),
         }
     }
@@ -511,7 +517,7 @@ mod tests {
         let (tree, order) = partition(&entries);
         let boundary = identifier("urn:ngsi-ld:V:4");
         let read = OrderedRead {
-            reach: Reach::Boxes(smallvec![AABB::from_corners([-1.0, -1.0], [1.0, 1.0])]),
+            reach: Reach::over([AABB::from_corners([-1.0, -1.0], [1.0, 1.0])]),
             chunk: chunk(OrderedFrom::Before(&boundary), 2),
         };
         for sparse in [0, usize::MAX] {
@@ -534,9 +540,9 @@ mod tests {
         let straddling = SpatialEntry::new(spelled("urn:ngsi-ld:V:straddling"), &cut).expect("a multipolygon has a box");
         let (tree, order) = partition(&[straddling]);
         let read = OrderedRead {
-            reach: Reach::Boxes(smallvec![
+            reach: Reach::over([
                 AABB::from_corners([179.0, -18.0], [180.0, -16.0]),
-                AABB::from_corners([-180.0, -18.0], [-179.0, -16.0])
+                AABB::from_corners([-180.0, -18.0], [-179.0, -16.0]),
             ]),
             chunk: chunk(OrderedFrom::First, 1),
         };
@@ -592,5 +598,62 @@ mod tests {
         assert_eq!(sparse_at_most(404, 80_000), 1422);
         assert_eq!(sparse_at_most(0, 80_000), 0);
         assert_eq!(sparse_at_most(usize::MAX, 2), usize::MAX.isqrt().div_ceil(4));
+    }
+
+    /// One entry under three boxes that all overlap it: the sparse read counts
+    /// it once against a budget of one, and names it once.
+    #[test]
+    fn the_sparse_budget_counts_each_entity_once() {
+        let (tree, _) = partition(&points(&["urn:ngsi-ld:V:1"]));
+        let read = OrderedRead {
+            reach: Reach::over([
+                AABB::from_corners([-1.0, -1.0], [1.0, 1.0]),
+                AABB::from_corners([-0.5, -0.5], [0.5, 0.5]),
+                AABB::from_corners([-2.0, -2.0], [0.0, 0.0]),
+            ]),
+            chunk: chunk(OrderedFrom::First, 10),
+        };
+        assert_eq!(read.sparse(&tree, 1), Some(answer(&["urn:ngsi-ld:V:1"], CandidateExtent::Complete)));
+    }
+
+    /// A line or a two-part polygon a reference, with points and squares as
+    /// entries.
+    fn covered_references() -> impl Strategy<Value = GeometryForm> {
+        let corner = (-10.0..10.0_f64, -10.0..10.0_f64);
+        prop_oneof![
+            vec(corner.clone(), 2..6).prop_map(|positions| GeometryForm::LineString(
+                LineStringCoordinates::try_new(positions.into_iter().map(|(longitude, latitude)| position(longitude, latitude)).collect())
+                    .expect("a test line has two positions or more")
+            )),
+            (corner.clone(), corner, 0.1..4.0_f64).prop_map(|((west, south), (other_west, other_south), side)| {
+                GeometryForm::MultiPolygon(vec![
+                    rectangle(west, south, west + side, south + side),
+                    rectangle(other_west, other_south, other_west + side, other_south + side),
+                ])
+            }),
+        ]
+    }
+
+    proptest! {
+        #[test]
+        fn an_ordered_answer_under_a_cover_is_the_brute_force(
+            entries in vec((0..SPELLINGS.len(), -10.0..10.0_f64, -10.0..10.0_f64, select(vec![None, Some(0.5)])), 0..40),
+            reference in covered_references(),
+            from in (0..4_u8, 0..SPELLINGS.len()),
+            size in 0..15_usize,
+        ) {
+            let reach = Reach::of(&GeoRel::Intersects, &PlanarGeometry::project(&reference)).expect("an area relation has a reach");
+            let case = Case { entries, reach: Vec::new(), from, size, named: None };
+            read_case(&case, |entries, read| {
+                let read = OrderedRead { reach: reach.clone(), chunk: read.chunk };
+                let (tree, order) = partition(entries);
+                let answer = read.answer(&tree, &order, sparse_at_most(read.chunk.size, order.len()));
+                let expected = brute_force(entries, &read);
+                assert_eq!(answer, expected);
+                assert!(entries.iter().filter(|entry| read.reach.meets(&entry.envelope())).all(|entry| {
+                    read.reach.boxes().iter().any(|reached| reached.intersects(&entry.envelope()))
+                }));
+            });
+        }
     }
 }

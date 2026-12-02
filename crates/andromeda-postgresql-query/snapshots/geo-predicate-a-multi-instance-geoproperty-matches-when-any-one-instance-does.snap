@@ -25,15 +25,20 @@ WHERE
           "geo_instance"."value_geometry_reach",
           "geo_instance"."value_geometry_valid",
           "geo_instance"."value_geometry"
-        ) && ST_MakeValid(ST_GeomFromEWKB($2))
+        ) && ST_MakeEnvelope($2, $3, $4, $5, $6)
       )
       AND _ST_Within(
         COALESCE(
           "geo_instance"."value_geometry_valid",
           "geo_instance"."value_geometry"
         ),
-        ST_MakeValid(ST_GeomFromEWKB($2))
+        ST_MakeValid(ST_GeomFromEWKB($7))
       )
   )
 1: Int 42
-2: Bytes '\x0101000020E6100000000000000000F03F0000000000000040'
+2: Double 0.999999
+3: Double 1.999999
+4: Double 1.000001
+5: Double 2.000001
+6: Int 4326
+7: Bytes '\x0101000020E6100000000000000000F03F0000000000000040'

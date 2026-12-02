@@ -59,7 +59,7 @@ FROM
                     "geo_instance"."value_geometry"
                   )::box2d && (
                     SELECT
-                      ST_MakeValid(ST_GeomFromEWKB($2)))::box2d
+                      ST_MakeEnvelope($2, $3, $4, $5, $6))::box2d
                 )
                 AND _ST_Within(
                   COALESCE(
@@ -68,7 +68,7 @@ FROM
                   ),
                   (
                     SELECT
-                      ST_MakeValid(ST_GeomFromEWKB($2)))
+                      ST_MakeValid(ST_GeomFromEWKB($7)))
                 )
             ) OFFSET 0
         ) AS "kept" ON TRUE
@@ -143,7 +143,7 @@ FROM
                               "geo_instance"."value_geometry"
                             )::box2d && (
                               SELECT
-                                ST_MakeValid(ST_GeomFromEWKB($2)))::box2d
+                                ST_MakeEnvelope($2, $3, $4, $5, $6))::box2d
                           )
                           AND _ST_Within(
                             COALESCE(
@@ -152,15 +152,15 @@ FROM
                             ),
                             (
                               SELECT
-                                ST_MakeValid(ST_GeomFromEWKB($2)))
+                                ST_MakeValid(ST_GeomFromEWKB($7)))
                           )
                       ) OFFSET 0
                   ) AS "kept" ON TRUE
                 WHERE
                   (
                     SELECT
-                      "counted" < $3
-                      AND "counted" >= $4
+                      "counted" < $8
+                      AND "counted" >= $9
                     FROM
                       "short_walk_count"
                   )
@@ -202,7 +202,7 @@ FROM
             "geo_instance"."value_geometry"
           ) && (
             SELECT
-              ST_MakeValid(ST_GeomFromEWKB($2)))
+              ST_MakeEnvelope($2, $3, $4, $5, $6))
         )
       LIMIT
         10001
@@ -227,7 +227,7 @@ FROM
               "counted"
             FROM
               "short_walk_count"
-          ) >= $3
+          ) >= $8
         ORDER BY
           "sort_0" ASC
         LIMIT
@@ -249,13 +249,13 @@ FROM
                 "counted"
               FROM
                 "short_walk_count"
-            ) < $3
+            ) < $8
             AND (
               SELECT
                 "counted"
               FROM
                 "continued_walk_count"
-            ) >= $3
+            ) >= $8
           ORDER BY
             "sort_0" ASC
           LIMIT
@@ -319,7 +319,7 @@ FROM
                         "geo_instance"."value_geometry"
                       )::box2d && (
                         SELECT
-                          ST_MakeValid(ST_GeomFromEWKB($2)))::box2d
+                          ST_MakeEnvelope($2, $3, $4, $5, $6))::box2d
                     )
                     AND _ST_Within(
                       COALESCE(
@@ -328,7 +328,7 @@ FROM
                       ),
                       (
                         SELECT
-                          ST_MakeValid(ST_GeomFromEWKB($2)))
+                          ST_MakeValid(ST_GeomFromEWKB($7)))
                     )
                 ) OFFSET 0
             ) AS "kept" ON TRUE
@@ -338,13 +338,13 @@ FROM
                 "counted"
               FROM
                 "continued_walk_count"
-            ) < $3
+            ) < $8
             AND (
               SELECT
                 "counted"
               FROM
                 "candidates_count"
-            ) <= $5
+            ) <= $10
           ORDER BY
             "walked"."sort_0" ASC
           LIMIT
@@ -400,7 +400,7 @@ FROM
                         "geo_instance"."value_geometry"
                       )::box2d && (
                         SELECT
-                          ST_MakeValid(ST_GeomFromEWKB($2)))::box2d
+                          ST_MakeEnvelope($2, $3, $4, $5, $6))::box2d
                     )
                     AND _ST_Within(
                       COALESCE(
@@ -409,7 +409,7 @@ FROM
                       ),
                       (
                         SELECT
-                          ST_MakeValid(ST_GeomFromEWKB($2)))
+                          ST_MakeValid(ST_GeomFromEWKB($7)))
                     )
                 ) OFFSET 0
             ) AS "kept" ON TRUE
@@ -419,13 +419,13 @@ FROM
                 "counted"
               FROM
                 "continued_walk_count"
-            ) < $3
+            ) < $8
             AND (
               SELECT
                 "counted"
               FROM
                 "candidates_count"
-            ) > $5
+            ) > $10
           ORDER BY
             "walked"."sort_0" ASC
           LIMIT
@@ -454,7 +454,12 @@ FROM
 ORDER BY
   "page"."sort_0" ASC
 1: Int 9
-2: Bytes '\x0101000020E6100000000000000000F03F0000000000000040'
-3: BigUnsigned 20
-4: BigUnsigned 2
-5: BigUnsigned 10000
+2: Double 0.999999
+3: Double 1.999999
+4: Double 1.000001
+5: Double 2.000001
+6: Int 4326
+7: Bytes '\x0101000020E6100000000000000000F03F0000000000000040'
+8: BigUnsigned 20
+9: BigUnsigned 2
+10: BigUnsigned 10000

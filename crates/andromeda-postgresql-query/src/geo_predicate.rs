@@ -248,7 +248,7 @@ pub fn registration_area(
     match (RelationReading::of(&geo.georel).registration, judgement) {
         (AreaCondition::Relation(georel), Judgement::Relation) => restriction(&georel, &reference, subject, BoxIndexing::Indexed).map(Some),
         (AreaCondition::Relation(georel), Judgement::BoxHits) => {
-            Ok(box_test(&georel, &reference, &subject.indexed_box(), BoxIndexing::Indexed)?.map(|boxed| Condition::all().add(boxed)))
+            Ok(box_test(&georel, &reference, &subject.indexed_box(), BoxIndexing::Indexed).map(|boxed| Condition::all().add(boxed)))
         }
         (AreaCondition::NotWithin, Judgement::Relation) => {
             relation_expression(&GeoRel::Within, subject, &reference).map(|within| Some(Condition::all().add(within.not())))
@@ -268,9 +268,9 @@ pub fn registration_area(
 ///
 /// # Errors
 ///
-/// The failures of [`box_test`] and [`relation_expression`].
+/// The failures of [`relation_expression`].
 pub fn restriction(georel: &GeoRel, reference: &GeoReference<'_>, subject: &StoredGeometry, indexing: BoxIndexing) -> Result<Condition, RenderError> {
-    let boxed = box_test(georel, reference, &subject.indexed_box(), indexing)?;
+    let boxed = box_test(georel, reference, &subject.indexed_box(), indexing);
     Ok(Condition::all().add_option(boxed).add(relation_expression(georel, subject, reference)?))
 }
 
@@ -1007,9 +1007,10 @@ mod tests {
         }
     }
 
-    /// Read once, the reference is tested from a scalar subquery wherever a
-    /// read of the geo-query tests it: the semi-join, the box hits and the
-    /// probe, on `location` and on a custom `GeoProperty` alike.
+    /// Read once, the reference and each rectangle of its region are tested
+    /// from a scalar subquery wherever a read of the geo-query tests them: the
+    /// semi-join, the box hits and the probe, on `location` and on a custom
+    /// `GeoProperty` alike.
     #[test]
     fn a_reference_read_once_is_tested_from_a_scalar_subquery_by_every_read() {
         let names = ResolvedNames::from_pairs([
@@ -1027,9 +1028,10 @@ mod tests {
             ];
             for read in reads {
                 let sql = read.to_string(PostgresQueryBuilder);
-                let tested = sql.matches("ST_MakeValid(ST_GeomFromEWKB(").count();
+                let tested = sql.matches("ST_MakeValid(ST_GeomFromEWKB(").count() + sql.matches("ST_MakeEnvelope(").count();
                 assert!(tested > 0, "{geoproperty}: {sql}");
-                assert_eq!(sql.matches("(SELECT ST_MakeValid(ST_GeomFromEWKB(").count(), tested, "{geoproperty}: {sql}");
+                let read_once = sql.matches("(SELECT ST_MakeValid(ST_GeomFromEWKB(").count() + sql.matches("(SELECT ST_MakeEnvelope(").count();
+                assert_eq!(read_once, tested, "{geoproperty}: {sql}");
             }
         }
     }
@@ -1101,19 +1103,11 @@ mod tests {
                 "{:?} candidates must not vary with the reference dimensionality",
                 flat.georel
             );
+            // Every box is rectangles of numbers, so the box hits bind no
+            // reference at all.
             let (flat_bytes, elevated_bytes) = (bound_bytes(&flat_candidates_values), bound_bytes(&elevated_candidates_values));
-            match flat.georel {
-                // An area relation's box is the reference's own, bound as written.
-                GeoRel::Within | GeoRel::Contains | GeoRel::Intersects | GeoRel::Equals | GeoRel::Overlaps => assert_ne!(
-                    elevated_bytes, flat_bytes,
-                    "{:?} candidates must still bind the altitude they were given",
-                    flat.georel
-                ),
-                // A `near` box is an envelope of numbers, and `disjoint` has none.
-                GeoRel::Near { .. } | GeoRel::Disjoint => {
-                    assert!(flat_bytes.is_empty() && elevated_bytes.is_empty(), "{:?}", flat.georel);
-                }
-            }
+            assert!(flat_bytes.is_empty() && elevated_bytes.is_empty(), "{:?}", flat.georel);
+            assert_eq!(elevated_candidates_values, flat_candidates_values, "{:?}", flat.georel);
         }
     }
 }

@@ -1,73 +1,79 @@
-//! The region of a partition a `georel` can reach: every entry whose box
-//! misses it is ruled out, and every other is a candidate the store decides.
+//! The region of a partition a `georel` can reach, as R-tree boxes: every
+//! entry whose box misses it is ruled out, and every other is a candidate the
+//! store decides.
 //!
-//! The R-tree can only rule out entries whose box misses a region the relation
-//! can reach, which is sound for the relations that need the geometries to
-//! meet and for `near` up to a `maxDistance`, and unsound for the ones that
-//! match away from the reference.
+//! The region is [`ReachRegion`]'s, which decides it for every relation; this
+//! module only converts its rectangles into the boxes a partition is searched
+//! by, and keeps its cover to test each entry the boxes find against the
+//! reference's pieces.
 
-use andromeda_ngsi_ld_geometry::{geo_rel::GeoRel, near_envelope::NearEnvelope, planar::PlanarGeometry};
+use andromeda_ngsi_ld_geometry::{geo_rel::GeoRel, planar::PlanarGeometry, reach_cover::ReachCover, reach_region::ReachRegion};
+use geo::{Coord, Rect};
 use rstar::{AABB, Envelope};
-use smallvec::{SmallVec, smallvec};
+use smallvec::SmallVec;
 
-/// Which entries of a partition a relation leaves for the store to decide.
+/// The entries of a partition a relation leaves for the store to decide:
+/// those whose box meets one of the reach's boxes and, for a cover, the
+/// cover's pieces.
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) enum Reach {
-    /// Every entry, for a reference with no region.
-    WholePartition,
-    /// The entries whose box meets one of these: one box, or one on each side
-    /// of the antimeridian.
-    Boxes(SmallVec<[AABB<[f64; 2]>; 2]>),
+pub(crate) struct Reach {
+    /// One box holding every box of the reach, which an entry's box is tested
+    /// against first; `None` when the reach has no box and meets nothing.
+    covering: Option<AABB<[f64; 2]>>,
+    /// The boxes of the reach.
+    boxes: SmallVec<[AABB<[f64; 2]>; 4]>,
+    /// The cover the boxes were read from, which an entry's box meeting one
+    /// of them must meet too; `None` when the boxes are the whole region.
+    cover: Option<ReachCover>,
 }
 
 impl Reach {
-    /// The region `georel` against `reference` can reach, or `None` when no
-    /// envelope bounds it and the index should not narrow at all.
+    /// The boxes the region `georel` against `reference` can reach, or `None`
+    /// when no box bounds it and the index should not narrow at all.
     ///
-    /// A reference with no coordinates has no region, so every entry is a
-    /// candidate.
+    /// Declining lets the store evaluate the relation over its own rows
+    /// rather than bind every entry of the partition and re-check each.
     pub(crate) fn of(georel: &GeoRel, reference: &PlanarGeometry) -> Option<Reach> {
-        match georel {
-            // `disjoint` matches entries anywhere outside the reference, and a
-            // `minDistance` alone entries arbitrarily far from it, so no
-            // envelope bounds either, and every entry of the partition would
-            // be a candidate the store has to bind and re-check. Declining
-            // lets the store evaluate the relation over its own rows instead.
-            GeoRel::Disjoint | GeoRel::Near { max_distance: None, .. } => None,
-            // Clause 4.10 `near` with a `maxDistance` reaches only what lies
-            // within that distance of the reference, measured along
-            // great-circle edges on the spheroid. The store judges the
-            // reference as `ST_MakeValid` repairs it, so the envelope covers
-            // every point within reach of that repair.
-            GeoRel::Near {
-                max_distance: Some(max_distance),
-                ..
-            } => Some(
-                NearEnvelope::around_reference(reference, *max_distance).map_or(Reach::WholePartition, |envelope| {
-                    Reach::Boxes(
-                        envelope
-                            .rects()
-                            .iter()
-                            .map(|rect| AABB::from_corners([rect.min().x, rect.min().y], [rect.max().x, rect.max().y]))
-                            .collect(),
-                    )
-                }),
-            ),
-            GeoRel::Within | GeoRel::Contains | GeoRel::Intersects | GeoRel::Equals | GeoRel::Overlaps => {
-                Some(reference.bounding_rect().map_or(Reach::WholePartition, |rect| {
-                    Reach::Boxes(smallvec![AABB::from_corners([rect.min().x, rect.min().y], [rect.max().x, rect.max().y])])
-                }))
-            }
-        }
+        let region = ReachRegion::of(georel, reference);
+        let boxes = Reach::over(
+            region
+                .rects()?
+                .iter()
+                .map(|rect| AABB::from_corners([rect.min().x, rect.min().y], [rect.max().x, rect.max().y])),
+        );
+        let cover = match region {
+            ReachRegion::Cover(cover) => Some(cover),
+            ReachRegion::Whole => None,
+        };
+        Some(Reach { cover, ..boxes })
+    }
+
+    /// The reach of `boxes`.
+    pub(crate) fn over(boxes: impl IntoIterator<Item = AABB<[f64; 2]>>) -> Reach {
+        let boxes: SmallVec<[AABB<[f64; 2]>; 4]> = boxes.into_iter().collect();
+        let covering = boxes.iter().copied().reduce(|covering, reached| covering.merged(&reached));
+        Reach { covering, boxes, cover: None }
+    }
+
+    /// The boxes of the reach, in the region's order.
+    pub(crate) fn boxes(&self) -> &[AABB<[f64; 2]>] {
+        &self.boxes
     }
 
     /// Whether an entry whose box is `envelope` lies within reach.
     pub(crate) fn meets(&self, envelope: &AABB<[f64; 2]>) -> bool {
-        match self {
-            Reach::WholePartition => true,
-            Reach::Boxes(boxes) => boxes.iter().any(|reached| reached.intersects(envelope)),
-        }
+        self.covering.is_some_and(|covering| covering.intersects(envelope))
+            && match &self.cover {
+                Some(cover) => cover.meets(&rect_of(envelope)),
+                None => self.boxes.iter().any(|reached| reached.intersects(envelope)),
+            }
     }
+}
+
+/// The rectangle of an R-tree box.
+fn rect_of(envelope: &AABB<[f64; 2]>) -> Rect<f64> {
+    let ([west, south], [east, north]) = (envelope.lower(), envelope.upper());
+    Rect::new(Coord { x: west, y: south }, Coord { x: east, y: north })
 }
 
 #[cfg(test)]
@@ -98,5 +104,12 @@ mod tests {
         };
         let reach = Reach::of(&near, &PlanarGeometry::project(&bowtie)).expect("near with a maximum has a reach");
         assert!(reach.meets(&AABB::from_point([-86.142_4, -87.772])), "{reach:?}");
+    }
+
+    #[test]
+    fn a_reach_with_no_box_meets_nothing() {
+        let reach = Reach::over([]);
+        assert!(!reach.meets(&AABB::from_point([0.0, 0.0])));
+        assert_eq!(reach.boxes(), []);
     }
 }

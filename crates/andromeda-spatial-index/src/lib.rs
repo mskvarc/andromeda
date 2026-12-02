@@ -14,12 +14,14 @@
 //! of the one clause 4.10 reading every matcher shares; the tree is only ever
 //! an optimisation.
 //!
-//! The boxes are great-circle bounds and `near` envelopes that cover every
-//! point within the distance on the WGS 84 spheroid, wrapping across the
-//! antimeridian, because `near` is measured there. Two relations get no
-//! prefilter at all, and that is deliberate rather than missing: `disjoint`
-//! matches precisely the entries a bounding-box test discards, and `near` with
-//! only a `minDistance` matches entries arbitrarily far from the reference. A
+//! The boxes a relation reaches are the rectangles of its
+//! [`andromeda_ngsi_ld_geometry::reach_region::ReachRegion`]: a reference
+//! covered piece by piece, and `near` envelopes that cover every point within
+//! the distance on the WGS 84 spheroid, wrapping across the antimeridian,
+//! because `near` is measured there. Two relations get no prefilter at all,
+//! and that is deliberate rather than missing: `disjoint` matches precisely
+//! the entries a bounding-box test discards, and `near` with only a
+//! `minDistance` matches entries arbitrarily far from the reference. A
 //! subscription with either has no place in the subscription index and is
 //! routed by its type instead, and the entity index declines to narrow them at
 //! all.

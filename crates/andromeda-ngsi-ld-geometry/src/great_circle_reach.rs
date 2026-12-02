@@ -15,10 +15,10 @@
 //! against it discards nothing it would match either.
 
 use crate::{
-    great_circle::{arcs, great_circle_bounds},
+    great_circle::{arcs, great_circle_bounds, part_bounds, polygon_arcs},
     planar::PlanarGeometry,
 };
-use geo::{Coord, Rect};
+use geo::{Coord, Line, Polygon, Rect};
 
 /// How far, in degrees, a great-circle reach may extend past the planar
 /// bounding rectangle on any side and still be left out: about 11 cm on the
@@ -56,12 +56,18 @@ impl GreatCircleReach {
 /// `ST_MakeValid` can repair it into, `None` when it has no coordinates.
 ///
 /// A store judges a stored geometry and a query's reference geometry alike in
-/// their repaired form, so a box test around either, the stored reach or the
-/// envelope a `near` or a distance horizon builds around the reference, starts
-/// from these bounds.
+/// their repaired form, so a box around either, the stored reach, an index's
+/// box around an entity's geometry or the envelope a `near` or a distance
+/// horizon builds around the reference, starts from these bounds.
 #[must_use]
 pub fn repaired_great_circle_bounds(geometry: &PlanarGeometry) -> Option<Rect<f64>> {
-    great_circle_bounds(geometry).map(|bounds| repair_reach(geometry, bounds))
+    great_circle_bounds(geometry).map(|bounds| repair_reach(&arcs(geometry.as_geo()), bounds))
+}
+
+/// [`repaired_great_circle_bounds`] of one polygon part alone, `None` for a
+/// part with no ring.
+pub(crate) fn repaired_part_bounds(polygon: &Polygon<f64>) -> Option<Rect<f64>> {
+    part_bounds(polygon).map(|bounds| repair_reach(&polygon_arcs(polygon), bounds))
 }
 
 /// `bounds` grown to cover every form `ST_MakeValid` can repair the geometry
@@ -75,15 +81,12 @@ pub fn repaired_great_circle_bounds(geometry: &PlanarGeometry) -> Option<Rect<f6
 /// long way round, and the sub-arcs to it can bow to a pole: from (-170, -50)
 /// to (0, -60) the arc reaches -87.8. Such an edge therefore extends the
 /// bounds to the pole of each hemisphere its ends lie in.
-fn repair_reach(geometry: &PlanarGeometry, bounds: Rect<f64>) -> Rect<f64> {
-    arcs(geometry.as_geo())
-        .into_iter()
-        .filter(|arc| (arc.end.x - arc.start.x).abs() > 180.0)
-        .fold(bounds, |bounds, arc| {
-            let south = if arc.start.y.min(arc.end.y) < 0.0 { -90.0 } else { bounds.min().y };
-            let north = if arc.start.y.max(arc.end.y) > 0.0 { 90.0 } else { bounds.max().y };
-            Rect::new(Coord { x: bounds.min().x, y: south }, Coord { x: bounds.max().x, y: north })
-        })
+fn repair_reach(arcs: &[Line<f64>], bounds: Rect<f64>) -> Rect<f64> {
+    arcs.iter().filter(|arc| (arc.end.x - arc.start.x).abs() > 180.0).fold(bounds, |bounds, arc| {
+        let south = if arc.start.y.min(arc.end.y) < 0.0 { -90.0 } else { bounds.min().y };
+        let north = if arc.start.y.max(arc.end.y) > 0.0 { 90.0 } else { bounds.max().y };
+        Rect::new(Coord { x: bounds.min().x, y: south }, Coord { x: bounds.max().x, y: north })
+    })
 }
 
 impl GreatCircleReach {
@@ -117,14 +120,15 @@ mod tests {
     use crate::{
         distance_horizon::DistanceHorizon,
         form::{GeometryForm, PolygonRings},
+        geo_rel::GeoRel,
         geometry::Geometry,
         great_circle::great_circle_bounds,
         great_circle_reach::{GreatCircleReach, REACH_TOLERANCE_DEGREES, repaired_great_circle_bounds},
         line_string_coordinates::LineStringCoordinates,
         linear_ring::LinearRing,
-        near_envelope::NearEnvelope,
         position::Position,
         positive_distance::PositiveDistance,
+        reach_region::ReachRegion,
     };
     use geo::Rect;
     use std::str::FromStr;
@@ -241,10 +245,15 @@ mod tests {
         let repaired = repaired_great_circle_bounds(&bowtie.planar()).expect("a polygon has bounds");
         assert!(written.min().y > -71.0, "{written:?}");
         assert!(repaired.min().y <= arc_south.1 + REACH_TOLERANCE_DEGREES, "{repaired:?}");
-        let near = NearEnvelope::around_reference(&bowtie.planar(), PositiveDistance::from_str("1000").expect("positive distance"));
-        let horizon = NearEnvelope::within_reference(&bowtie.planar(), DistanceHorizon::try_from(0.0).expect("a horizon"));
-        for envelope in [near, horizon].map(|envelope| envelope.expect("a polygon has bounds")) {
-            assert!(envelope.rects().iter().any(|rect| holds(rect, arc_south)), "{envelope:?}");
+        let near = GeoRel::Near {
+            max_distance: Some(PositiveDistance::from_str("1000").expect("positive distance")),
+            min_distance: None,
+        };
+        let within = ReachRegion::of(&near, &bowtie.planar());
+        let horizon = ReachRegion::near(&bowtie.planar(), DistanceHorizon::try_from(0.0).expect("a horizon"));
+        for region in [within, horizon] {
+            let rects = region.rects().expect("a near region is bounded");
+            assert!(rects.iter().any(|rect| holds(rect, arc_south)), "{region:?}");
         }
     }
 }

@@ -118,7 +118,7 @@ pub fn build_stage1_entity_ids(
     count: CountPolicy,
     names: &QueryNames,
 ) -> Result<Stage1Query, RenderError> {
-    if let Some(step) = CandidateStep::chosen(compiled, names)? {
+    if let Some(step) = CandidateStep::chosen(compiled, names) {
         let (select, read_order) = gated_walk(branch, compiled, window, names, &step)?;
         let count_read = step.count_read();
         let count = match (count, count_read) {

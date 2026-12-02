@@ -94,11 +94,11 @@ WHERE
             "location" IS NOT NULL
             AND (
               (
-                COALESCE("location_reach", "location_valid", "location") && ST_MakeValid(ST_GeomFromEWKB($1))
+                COALESCE("location_reach", "location_valid", "location") && ST_MakeEnvelope($1, $1, $2, $2, $3)
               )
               AND _ST_Intersects(
                 COALESCE("location_valid", "location"),
-                ST_MakeValid(ST_GeomFromEWKB($1))
+                ST_MakeValid(ST_GeomFromEWKB($4))
               )
             )
           )
@@ -113,4 +113,7 @@ ORDER BY
   "id" ASC
 LIMIT
   20 OFFSET 0
-1: Bytes '\x0103000020E610000001000000050000000000000000000000000000000000000000000000000024400000000000000000000000000000244000000000000024400000000000000000000000000000244000000000000000000000000000000000'
+1: Double -0.000001
+2: Double 10.000001
+3: Int 4326
+4: Bytes '\x0103000020E610000001000000050000000000000000000000000000000000000000000000000024400000000000000000000000000000244000000000000024400000000000000000000000000000244000000000000000000000000000000000'

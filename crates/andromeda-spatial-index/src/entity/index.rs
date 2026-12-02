@@ -524,6 +524,27 @@ mod tests {
         assert_eq!(found(&index, &near(Some("300"), None), &point(-135.0, 89.999)), Some(complete([pole])));
     }
 
+    /// The bowtie's written edges stay between -70 and -50 degrees of
+    /// latitude. Its repair adds a vertex at (0, -60), where its edges cross
+    /// on the plane, and the arc from there to (-170, -50) passes
+    /// (-86.142, -87.772), at no distance from the reference.
+    #[test]
+    fn a_self_crossing_entity_is_found_near_the_arc_of_its_repair() {
+        let index = seeded();
+        let id = uri("urn:ngsi-ld:Area:bowtie");
+        let bowtie = GeometryForm::Polygon(PolygonRings::new(vec![
+            LinearRing::try_new(
+                [(-170.0, -50.0), (170.0, -70.0), (170.0, -50.0), (-170.0, -70.0), (-170.0, -50.0)]
+                    .into_iter()
+                    .map(|(x, y)| Position::try_new(x, y, None).expect("a test position lies on the CRS84 axes"))
+                    .collect(),
+            )
+            .expect("a test bowtie is a closed ring"),
+        ]));
+        index.replace_entity(id.clone(), [(key(), &bowtie)]);
+        assert_eq!(found(&index, &near(Some("1000"), None), &point(-86.142, -87.772)), Some(complete([id])));
+    }
+
     #[test]
     fn a_seam_straddling_entry_is_reported_once() {
         let index = seeded();
@@ -865,5 +886,70 @@ mod tests {
             .tree
             .read_partition(&key(), |_, order| order.boxes_of("urn:ngsi-ld:Vehicle:A").map(<[AABB<[f64; 2]>]>::len));
         assert_eq!(boxes, Some(Some(2)));
+    }
+
+    /// The grid of 10 000 points, 0.001 degrees apart from the origin.
+    fn grid() -> SpatialEntityIndex {
+        let index = seeded();
+        for column in 0..100_u32 {
+            for row in 0..100_u32 {
+                let id = uri(&format!("urn:ngsi-ld:Vehicle:{column:03}-{row:03}"));
+                index.replace_entity(id, [(key(), &point(f64::from(column) * 0.001, f64::from(row) * 0.001))]);
+            }
+        }
+        index
+    }
+
+    /// One box around the diagonal holds the whole grid, and the 32 boxes
+    /// along it the points beside it too; the segment holds the 100 points
+    /// on it alone.
+    #[test]
+    fn a_diagonal_line_names_only_the_entities_on_it() {
+        let answer = found(&grid(), &GeoRel::Intersects, &line(&[(0.0, 0.0), (0.1, 0.1)])).expect("a line has a reach");
+        let diagonal: Vec<IdentifierSpelling> = (0..100_u32).map(|step| uri(&format!("urn:ngsi-ld:Vehicle:{step:03}-{step:03}"))).collect();
+        assert_eq!(answer.extent, CandidateExtent::Complete);
+        assert_eq!(answer.ids, diagonal);
+    }
+
+    /// The grid points a route of three segments passes through, by column
+    /// and row: along row 10 from column 10 to 50, up column 50 to row 60,
+    /// then down to (90, 20), where column and row add up to 110.
+    fn on_route(column: u32, row: u32) -> bool {
+        (row == 10 && (10..=50).contains(&column)) || (column == 50 && (10..=60).contains(&row)) || ((50..=90).contains(&column) && column + row == 110)
+    }
+
+    /// The rectangles along the route hold the grid points beside it; the
+    /// index names the points on it alone, read from the R-tree and walked
+    /// in identifier order alike.
+    #[test]
+    fn a_route_names_no_point_beside_it() {
+        let index = grid();
+        let route = line(&[(0.010, 0.010), (0.050, 0.010), (0.050, 0.060), (0.090, 0.020)]);
+        let expected: Vec<IdentifierSpelling> = (0..100_u32)
+            .flat_map(|column| (0..100_u32).map(move |row| (column, row)))
+            .filter(|(column, row)| on_route(*column, *row))
+            .map(|(column, row)| uri(&format!("urn:ngsi-ld:Vehicle:{column:03}-{row:03}")))
+            .collect();
+        let answer = found(&index, &GeoRel::Intersects, &route).expect("a line has a reach");
+        assert_eq!(answer.extent, CandidateExtent::Complete);
+        assert_eq!(answer.ids, expected);
+        let chunk = CandidateChunk {
+            admitted: Admitted::Every,
+            from: OrderedFrom::First,
+            size: 10,
+        };
+        let walked = index.ordered(&key(), &GeoRel::Intersects, &route, chunk).expect("a seeded scope answers");
+        assert_eq!(walked.extent, CandidateExtent::Prefix);
+        assert_eq!(walked.ids, expected[..10]);
+    }
+
+    /// The route runs between the grid points, 0.0005 degrees from the
+    /// nearest along its first two segments and 0.00022 along its third.
+    #[test]
+    fn a_route_between_the_points_names_none() {
+        let route = line(&[(0.0105, 0.0105), (0.0505, 0.0105), (0.0505, 0.0605), (0.0905, 0.0405)]);
+        let answer = found(&grid(), &GeoRel::Intersects, &route).expect("a line has a reach");
+        assert_eq!(answer.extent, CandidateExtent::Complete);
+        assert_eq!(answer.ids, Vec::<IdentifierSpelling>::new());
     }
 }

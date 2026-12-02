@@ -42,7 +42,6 @@ use crate::{
 use andromeda_ngsi_ld_query::temporal::{compiled::CompiledTemporalQuery, contributed_entities::ContributedEntities};
 use andromeda_postgresql_query::{
     bucket_window::BucketWindow,
-    error::RenderError,
     geo_reference::ReferenceReading,
     history_source::{HistoryBranch, PendingEntries},
     one_time_gate::candidates::{CandidateRows, Candidates},
@@ -101,30 +100,17 @@ impl<'q> BucketRead<'q> {
     /// window the buckets do not summarise, for a `GeoProperty` the
     /// dictionary never keyed, which no stream records, and for a relation
     /// that admits no box.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`RenderError::ReferenceGeometryEncoding`] when the reference
-    /// geometry has no EWKB spelling the store can bind.
-    pub(super) fn of(compiled: &'q CompiledTemporalQuery, names: &'q QueryNames) -> Result<Option<BucketRead<'q>>, RenderError> {
-        let Some(geo) = &compiled.entities.geo else {
-            return Ok(None);
-        };
-        let Some(window) = BucketWindow::of(compiled.window.timeproperty, compiled.window.interval) else {
-            return Ok(None);
-        };
-        let Some(geoproperty) = names.attributes.get_str(geo.geoproperty.as_str()) else {
-            return Ok(None);
-        };
-        Ok(
-            GeometryOverlap::of(geo, &GeometryBox::stream_bucket(Expr::col((Rb, TemporalStreamBuckets::Extent))))?.map(|overlap| BucketRead {
-                geoproperty,
-                overlap,
-                window,
-                types: SelectedTypes::of(&compiled.entities, &names.types),
-                contributed: &compiled.contributed,
-            }),
-        )
+    pub(super) fn of(compiled: &'q CompiledTemporalQuery, names: &'q QueryNames) -> Option<BucketRead<'q>> {
+        let geo = compiled.entities.geo.as_ref()?;
+        let window = BucketWindow::of(compiled.window.timeproperty, compiled.window.interval)?;
+        let geoproperty = names.attributes.get_str(geo.geoproperty.as_str())?;
+        GeometryOverlap::of(geo, &GeometryBox::stream_bucket(Expr::col((Rb, TemporalStreamBuckets::Extent)))).map(|overlap| BucketRead {
+            geoproperty,
+            overlap,
+            window,
+            types: SelectedTypes::of(&compiled.entities, &names.types),
+            contributed: &compiled.contributed,
+        })
     }
 
     /// The stream of each bucket of `branch` of the `GeoProperty` in the
@@ -197,7 +183,7 @@ mod tests {
             within_the_hour,
         },
     };
-    use andromeda_ngsi_ld_geometry::{geo_rel::GeoRel, great_circle::great_circle_bounds, near_envelope::NearEnvelope, positive_distance::PositiveDistance};
+    use andromeda_ngsi_ld_geometry::{geo_rel::GeoRel, geometry::Geometry, positive_distance::PositiveDistance, reach_region::ReachRegion};
     use andromeda_ngsi_ld_query::{
         entity_constraint::EntityConstraint,
         page_window::PageWindow,
@@ -228,9 +214,19 @@ mod tests {
     /// The four bounds of each rectangle of the near envelope of `metres`
     /// around `longitude`, 52.5.
     fn envelope_bounds(longitude: f64, metres: &str) -> Vec<f64> {
-        let reference = great_circle_bounds(&point(&serde_json::json!([longitude, 52.5])).planar()).expect("a point has bounds");
-        NearEnvelope::around(reference, PositiveDistance::from_str(metres).expect("positive distance"))
+        let near = GeoRel::Near {
+            max_distance: Some(PositiveDistance::from_str(metres).expect("positive distance")),
+            min_distance: None,
+        };
+        region_bounds(&near, &point(&serde_json::json!([longitude, 52.5])))
+    }
+
+    /// The four bounds of each rectangle of the region `georel` reaches
+    /// around `reference`.
+    fn region_bounds(georel: &GeoRel, reference: &Geometry) -> Vec<f64> {
+        ReachRegion::of(georel, &reference.planar())
             .rects()
+            .expect("a bounded region")
             .iter()
             .flat_map(|rect| [rect.min().x, rect.min().y, rect.max().x, rect.max().y])
             .collect()
@@ -239,7 +235,6 @@ mod tests {
     /// The bucket rows `compiled` reads over recorded rows alone.
     fn bucket_rows(compiled: &CompiledTemporalQuery) -> SelectStatement {
         BucketRead::of(compiled, &sensor_names())
-            .expect("renders")
             .expect("a bucket read")
             .rows(&HistoryBranch::live_recorded(), ReferenceReading::Inline)
     }
@@ -248,7 +243,6 @@ mod tests {
     /// stores.
     fn bucket_candidates(compiled: &CompiledTemporalQuery, branch: &HistoryBranch) -> SelectStatement {
         BucketRead::of(compiled, &sensor_names())
-            .expect("renders")
             .expect("a bucket read")
             .candidates(branch, BUCKET_ROWS)
     }
@@ -336,7 +330,7 @@ mod tests {
             .into_iter()
             .enumerate()
         {
-            assert!(BucketRead::of(&compiled, &sensor_names()).expect("renders").is_none());
+            assert!(BucketRead::of(&compiled, &sensor_names()).is_none());
             let statement = recorded_stage1(&compiled).select;
             assert_statement_snapshot!(
                 format!("bucket-candidates-a-disjoint-or-minimum-distance-query-reads-no-buckets-{}", index + 1),

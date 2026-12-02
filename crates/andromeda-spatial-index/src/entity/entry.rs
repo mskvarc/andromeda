@@ -3,7 +3,7 @@
 use crate::partitioned_rtree::Indexed;
 use andromeda_ngsi_ld_geometry::{
     form::GeometryForm,
-    great_circle::great_circle_bounds,
+    great_circle_reach::repaired_great_circle_bounds,
     planar::{PlanarGeometry, PlanarPoint},
 };
 use andromeda_ngsi_ld_lexicon::identifier_spelling::IdentifierSpelling;
@@ -21,10 +21,13 @@ use rstar::{AABB, RTreeObject};
 /// is no larger and adds 32 bytes of heap whatever its vertex count.
 ///
 /// The envelope is the geometry's great-circle bounds rather than its planar
-/// bounding rectangle. `near` measures along great-circle edges, which bow past
-/// the vertices of a long edge, and an entry whose box stopped at its vertices
-/// would be missing from a `near` candidate set its bulge belongs in. The box
-/// still contains the planar rectangle, so the planar relations lose nothing.
+/// bounding rectangle, grown to cover the form `ST_MakeValid` repairs it into,
+/// which the store judges and keys its reach by. `near` measures along
+/// great-circle edges, which bow past the vertices of a long edge, and an
+/// entry whose box stopped at its vertices would be missing from a `near`
+/// candidate set its bulge belongs in. The edges of a self-crossing polygon's
+/// repair can bow further than its written edges do. The box still contains
+/// the planar rectangle, so the planar relations lose nothing.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SpatialEntry(EntryForm);
 
@@ -47,8 +50,8 @@ enum EntryForm {
     Shape {
         /// The entity the geometry belongs to.
         entity_id: IdentifierSpelling,
-        /// Axis-aligned box covering the geometry read with great-circle
-        /// edges, computed once here: the tree asks for it on every
+        /// Axis-aligned box covering the geometry and its repair read with
+        /// great-circle edges, computed once here: the tree asks for it on every
         /// comparison. Boxed so the entry stays the size of a point entry.
         envelope: Box<AABB<[f64; 2]>>,
     },
@@ -79,7 +82,7 @@ impl SpatialEntry {
             | GeometryForm::MultiLineString(_)
             | GeometryForm::Polygon(_)
             | GeometryForm::MultiPolygon(_) => {
-                let rect = great_circle_bounds(&PlanarGeometry::project(geometry))?;
+                let rect = repaired_great_circle_bounds(&PlanarGeometry::project(geometry))?;
                 EntryForm::Shape {
                     entity_id,
                     envelope: Box::new(AABB::from_corners([rect.min().x, rect.min().y], [rect.max().x, rect.max().y])),
@@ -116,7 +119,7 @@ mod tests {
     use crate::{entity::entry::SpatialEntry, partitioned_rtree::Indexed};
     use andromeda_ngsi_ld_geometry::{
         form::{GeometryForm, PolygonRings},
-        great_circle::great_circle_bounds,
+        great_circle_reach::repaired_great_circle_bounds,
         line_string_coordinates::LineStringCoordinates,
         linear_ring::LinearRing,
         planar::PlanarGeometry,
@@ -179,9 +182,9 @@ mod tests {
     }
 
     /// The box the tree finds an entry of `geometry` under: its great-circle
-    /// bounds.
-    fn great_circle_envelope(geometry: &GeometryForm) -> AABB<[f64; 2]> {
-        let rect = great_circle_bounds(&PlanarGeometry::project(geometry)).expect("a test geometry has coordinates");
+    /// bounds grown over the arcs of its repair.
+    fn repaired_envelope(geometry: &GeometryForm) -> AABB<[f64; 2]> {
+        let rect = repaired_great_circle_bounds(&PlanarGeometry::project(geometry)).expect("a test geometry has coordinates");
         AABB::from_corners([rect.min().x, rect.min().y], [rect.max().x, rect.max().y])
     }
 
@@ -191,11 +194,11 @@ mod tests {
     }
 
     #[test]
-    fn an_entry_is_found_under_the_great_circle_envelope_of_its_geometry() {
+    fn an_entry_is_found_under_the_repaired_great_circle_envelope_of_its_geometry() {
         for geometry in points().iter().chain(&shapes()) {
             let entry = SpatialEntry::new(spelled("urn:ngsi-ld:Vehicle:A"), geometry).expect("a test geometry has coordinates");
             assert_eq!(entry.id(), &spelled("urn:ngsi-ld:Vehicle:A"));
-            assert_eq!(entry.envelope(), great_circle_envelope(geometry), "{geometry:?}");
+            assert_eq!(entry.envelope(), repaired_envelope(geometry), "{geometry:?}");
         }
     }
 

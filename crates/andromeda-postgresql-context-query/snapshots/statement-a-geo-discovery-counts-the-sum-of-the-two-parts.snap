@@ -97,11 +97,11 @@ SELECT
         "location" IS NOT NULL
         AND (
           (
-            COALESCE("location_reach", "location_valid", "location") && ST_MakeValid(ST_GeomFromEWKB($6))
+            COALESCE("location_reach", "location_valid", "location") && ST_MakeEnvelope($6, $7, $8, $9, $10)
           )
           AND _ST_Intersects(
             COALESCE("location_valid", "location"),
-            ST_MakeValid(ST_GeomFromEWKB($6))
+            ST_MakeValid(ST_GeomFromEWKB($11))
           )
         )
       )
@@ -111,4 +111,9 @@ SELECT
 3: Array ARRAY ['urn:ngsi-ld:Vehicle:1']
 4: Array ARRAY ['urn:ngsi-ld:Vehicle:1','']
 5: Array ARRAY ['urn:ngsi-ld:Vehicle:1']
-6: Bytes '\x0101000020E6100000000000000000F03F0000000000000040'
+6: Double 0.999999
+7: Double 1.999999
+8: Double 1.000001
+9: Double 2.000001
+10: Int 4326
+11: Bytes '\x0101000020E6100000000000000000F03F0000000000000040'

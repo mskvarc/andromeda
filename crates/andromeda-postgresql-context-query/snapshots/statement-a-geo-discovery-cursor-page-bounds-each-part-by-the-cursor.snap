@@ -95,11 +95,11 @@ WHERE
             "location" IS NOT NULL
             AND (
               (
-                COALESCE("location_reach", "location_valid", "location") && ST_MakeValid(ST_GeomFromEWKB($2))
+                COALESCE("location_reach", "location_valid", "location") && ST_MakeEnvelope($2, $3, $4, $5, $6)
               )
               AND _ST_Intersects(
                 COALESCE("location_valid", "location"),
-                ST_MakeValid(ST_GeomFromEWKB($2))
+                ST_MakeValid(ST_GeomFromEWKB($7))
               )
             )
           )
@@ -117,4 +117,9 @@ ORDER BY
 LIMIT
   5
 1: String 'urn:ngsi-ld:ContextSourceRegistration:7'
-2: Bytes '\x0101000020E6100000000000000000F03F0000000000000040'
+2: Double 0.999999
+3: Double 1.999999
+4: Double 1.000001
+5: Double 2.000001
+6: Int 4326
+7: Bytes '\x0101000020E6100000000000000000F03F0000000000000040'

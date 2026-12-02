@@ -33,7 +33,9 @@
 //! alone is measured on the earth rather than on the plane, along great-circle
 //! edges and on the WGS 84 spheroid through `geo`'s geodesic primitives:
 //! [`proximity`] holds that measure, [`great_circle`] the extent of a geometry
-//! read that way and [`near_envelope`] the region a distance can reach.
+//! read that way and [`near_envelope`] the region a distance can reach around
+//! a rectangle. [`reach_region`] decides, for every relation, the region
+//! around a reference a matching geometry's box must meet.
 
 mod arc_index;
 mod arc_meeting;
@@ -43,6 +45,7 @@ pub mod coordinate_notation;
 pub mod coordinate_path;
 pub mod coordinate_tape;
 pub mod coordinates_member;
+pub mod cover_budget;
 pub mod dimension;
 pub mod distance_horizon;
 pub mod foreign_members;
@@ -64,14 +67,20 @@ pub mod great_circle;
 pub mod great_circle_reach;
 pub mod line_string_coordinates;
 pub mod linear_ring;
+#[cfg(test)]
+mod linework_lattice;
 pub mod near_envelope;
 mod nested_coordinates;
 mod noded_pair;
 pub mod planar;
+mod polygon_parts;
 pub mod position;
 pub mod positive_distance;
 pub mod proximity;
 pub mod query_coordinates;
+pub mod reach_cover;
+pub mod reach_region;
+mod reference_cover;
 pub mod relation;
 pub mod relation_reading;
 mod sphere_contact;

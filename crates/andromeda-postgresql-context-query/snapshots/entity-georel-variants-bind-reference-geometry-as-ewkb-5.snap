@@ -45,11 +45,11 @@ FROM
                 COALESCE(
                   "geo_default"."location_reach",
                   "geo_default"."location"
-                ) && ST_MakeValid(ST_GeomFromEWKB($1))
+                ) && ST_MakeEnvelope($1, $2, $3, $4, $5)
               )
               AND _ST_Equals(
                 "geo_default"."location",
-                ST_MakeValid(ST_GeomFromEWKB($1))
+                ST_MakeValid(ST_GeomFromEWKB($6))
               )
           ) AS "geo_matched"
         ORDER BY
@@ -80,4 +80,9 @@ FROM
   ) AS "stored" ON TRUE
 ORDER BY
   "page"."sort_0" ASC
-1: Bytes '\x0101000020E6100000000000000000F03F0000000000000040'
+1: Double 0.999999
+2: Double 1.999999
+3: Double 1.000001
+4: Double 2.000001
+5: Int 4326
+6: Bytes '\x0101000020E6100000000000000000F03F0000000000000040'
