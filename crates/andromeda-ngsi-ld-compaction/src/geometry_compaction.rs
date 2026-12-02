@@ -19,9 +19,12 @@
 use crate::{
     compacted::{Compacted, CompactedObject},
     expanded_item::ExpandedItem,
-    reserved_terms::reserved,
+    reserved_terms::ReservedMember,
+    selected_for::{Property, TypeName},
+    selection::SelectedTerm,
     undecidable::Undecidable,
-    walk::{Walk, member_term},
+    value_shape::ValueShape,
+    walk::Walk,
 };
 use andromeda_ngsi_ld_entity::{geometry_value::GeometryValue, value_mode::Stored};
 use andromeda_ngsi_ld_geometry::{
@@ -33,61 +36,56 @@ use andromeda_ngsi_ld_geometry::{
 };
 use andromeda_ngsi_ld_number::float_spelling::canonical_float_text;
 use andromeda_ngsi_ld_vocabulary::{compact::properties as compact_properties, keyword};
-use jsonld::{
-    ContainerKind,
-    IriBuf,
-    Value,
-    compaction::{ValueHint, ValueKind},
-    object::Literal,
-    syntax::NumberBuf,
-};
-use std::slice::from_ref;
+use jsonld::{ContainerKind, IriBuf, Value, compaction::ValueKind, object::Literal, syntax::NumberBuf};
+use std::sync::Arc;
 
 impl Walk<'_> {
     /// Compact one geometry node.
     pub(crate) fn compact_geometry<'a>(&mut self, value: &'a GeometryValue) -> Result<Compacted<'a>, Undecidable> {
         let form = value.form();
-        self.admit_coordinates_term(form)?;
+        let coordinates = self.coordinates_key(form)?;
         let mut result = CompactedObject::new();
-        self.write_identity(&mut result, None, from_ref(reserved().geometry_type(form.geometry_type())))?;
+        let geometry_type = self.terms.type_value(TypeName::Geometry(form.geometry_type()))?;
+        self.write_identity(&mut result, None, &[geometry_type])?;
         let Some(members) = value.members() else {
             if reads_as_geometry(&result, form) {
                 return Ok(Compacted::Geometry(form));
             }
-            result.insert(compact_properties::COORDINATES, self.coordinates(form)?);
+            result.insert(Arc::clone(coordinates.key()), self.coordinates(form)?);
             return Ok(Compacted::Object(result));
         };
-        result.insert(compact_properties::COORDINATES, self.coordinates(form)?);
+        result.insert(Arc::clone(coordinates.key()), self.coordinates(form)?);
         if let Some(bbox) = members.bbox() {
-            result.insert(compact_properties::BBOX, self.bounding_box(bbox)?);
+            let (key, ordinates) = self.bounding_box(bbox)?;
+            result.insert(Arc::clone(key.key()), ordinates);
         }
         for (name, values) in members.foreign() {
-            let property = member_term(name);
-            let items: Vec<ExpandedItem<'a, Stored>> = ExpandedItem::of_values(values)?;
-            self.compact_property(&mut result, &property, &items)?;
+            let items: Vec<ExpandedItem<'a, Stored>> = ExpandedItem::of_values(values, self.terms)?;
+            self.compact_property(&mut result, Property::Member(name.as_str()), &items)?;
         }
         Ok(Compacted::Object(result))
     }
 
-    /// The ordinates of a `bbox`, each compacted under `bbox`, refusing a
-    /// context in which `bbox` does not compact to the core context's `@list`
-    /// term the walk writes the array for.
-    fn bounding_box<'a>(&self, bbox: &BoundingBox) -> Result<Compacted<'a>, Undecidable> {
+    /// The ordinates of a `bbox`, each compacted under `bbox`, with the key
+    /// they are written under, refusing a context in which `bbox` does not
+    /// compact to the core context's `@list` term the walk writes the array
+    /// for.
+    fn bounding_box<'a>(&self, bbox: &BoundingBox) -> Result<(SelectedTerm, Compacted<'a>), Undecidable> {
         let items = [ValueKind::Literal { datatype: None }];
-        let key = self.terms.property_key(&reserved().bbox, ValueHint::new(ValueKind::List(&items)))?;
-        match key {
-            Some(key) if &*key == compact_properties::BBOX && self.terms.container(&key).contains(ContainerKind::List) => {}
-            Some(_) | None => return Err(Undecidable::GeometryTerms),
-        }
-        bbox.ordinates()
+        let key = self.terms.select(Property::Reserved(ReservedMember::Bbox), ValueShape::List(&items))?;
+        let key = core_list_term(key, compact_properties::BBOX)?;
+        let ordinates = bbox
+            .ordinates()
             .map(|ordinate| self.ordinate(ordinate, compact_properties::BBOX))
             .collect::<Result<_, _>>()
-            .map(Compacted::Array)
+            .map(Compacted::Array)?;
+        Ok((key, ordinates))
     }
 
-    /// Refuse a context in which `coordinates` does not compact to the core
-    /// context's `@list` term, whose arrays the walk writes.
-    fn admit_coordinates_term(&self, form: &GeometryForm) -> Result<(), Undecidable> {
+    /// The key `coordinates` is written under, refusing a context in which it
+    /// does not compact to the core context's `@list` term, whose arrays the
+    /// walk writes.
+    fn coordinates_key(&self, form: &GeometryForm) -> Result<SelectedTerm, Undecidable> {
         // The list hint reads only whether the items are value objects, which
         // the first item tells for all: ordinates for a Point, lists below.
         let item = match form {
@@ -99,11 +97,8 @@ impl Walk<'_> {
             | GeometryForm::MultiPolygon(_) => ValueKind::List(&[]),
         };
         let items = [item];
-        let key = self.terms.property_key(&reserved().coordinates, ValueHint::new(ValueKind::List(&items)))?;
-        match key {
-            Some(key) if &*key == compact_properties::COORDINATES && self.terms.container(&key).contains(ContainerKind::List) => Ok(()),
-            Some(_) | None => Err(Undecidable::GeometryTerms),
-        }
+        let key = self.terms.select(Property::Reserved(ReservedMember::Coordinates), ValueShape::List(&items))?;
+        core_list_term(key, compact_properties::COORDINATES)
     }
 
     /// The coordinate arrays of a geometry, each ordinate compacted under
@@ -159,6 +154,14 @@ impl Walk<'_> {
         let text = canonical_float_text(ordinate).map_err(|_| Undecidable::UnrepresentableValue)?;
         let number: NumberBuf = text.parse().map_err(|_| Undecidable::UnrepresentableValue)?;
         self.terms.value(&Value::Literal(Literal::Number(number), None::<IriBuf>), key)
+    }
+}
+
+/// The selected key, when it is the core context's `@list` term `core`.
+fn core_list_term(key: Option<SelectedTerm>, core: &str) -> Result<SelectedTerm, Undecidable> {
+    match key {
+        Some(key) if &**key.key() == core && key.container().contains(ContainerKind::List) => Ok(key),
+        Some(_) | None => Err(Undecidable::GeometryTerms),
     }
 }
 

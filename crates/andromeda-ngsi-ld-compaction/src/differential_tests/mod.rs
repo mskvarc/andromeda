@@ -13,6 +13,8 @@ mod deletions;
 mod documents;
 mod names;
 mod oracle;
+mod page_corpus;
+mod remembered_walk;
 mod store_reads;
 mod system_times_tests;
 
@@ -38,7 +40,7 @@ use indexmap::IndexMap;
 use serde_json::{Value, json};
 
 /// An engine that resolves only what is embedded, never the network.
-fn offline_engine() -> JsonLdEngine {
+pub(crate) fn offline_engine() -> JsonLdEngine {
     JsonLdEngine::builder().allow_remote(false).build().expect("the engine builds")
 }
 

@@ -24,9 +24,7 @@ impl<'a: 'n, 'n> CompactNode<'n> for &'n Compacted<'a> {
             Compacted::Number(number) => NodeShape::Number(Cow::Borrowed(number.as_str())),
             Compacted::String(text) => NodeShape::String(Cow::Borrowed(text)),
             Compacted::Array(items) => NodeShape::Array(items.iter().collect()),
-            Compacted::Object(members) => NodeShape::Object(NodeMembers::new(
-                members.iter().map(|(name, value)| (Cow::Borrowed(name.as_str()), value)).collect(),
-            )),
+            Compacted::Object(members) => NodeShape::Object(NodeMembers::new(members.iter().map(|(name, value)| (Cow::Borrowed(&**name), value)).collect())),
             Compacted::Geometry(form) => NodeShape::Geometry(form),
         }
     }

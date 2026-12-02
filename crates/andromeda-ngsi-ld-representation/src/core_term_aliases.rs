@@ -10,6 +10,7 @@
 //! value naming a core class through an alias as that class.
 
 use andromeda_ngsi_ld_vocabulary::keyword;
+use foldhash::fast::RandomState;
 use std::{borrow::Cow, collections::HashMap, sync::LazyLock};
 
 /// The clause 4.4 keyword spellings of `id` and `type`, read under any
@@ -43,14 +44,47 @@ impl Standing {
 
 /// The terms a context defines for core NGSI-LD terms, each mapped to the
 /// core term it stands for.
+///
+/// Every member name of a compact document is looked up here, and almost every
+/// one misses. A name of a length no alias has is answered without hashing it;
+/// any other is hashed with foldhash, the hasher the JSON-LD processor keys the
+/// context's own term definitions with. foldhash is randomly seeded per process
+/// and makes no promise of resisting an attacker who can observe timing.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct CoreTermAliases(HashMap<Box<str>, &'static str>);
+pub struct CoreTermAliases {
+    /// The core term each alias stands for, by the alias.
+    terms: HashMap<Box<str>, &'static str, RandomState>,
+    /// The lengths of the aliases.
+    lengths: LengthSet,
+}
+
+/// A set of string lengths in bytes, every length from 63 up counted as one.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct LengthSet(u64);
+
+impl LengthSet {
+    /// The set with the length of `text` added.
+    const fn with(self, text: &str) -> LengthSet {
+        LengthSet(self.0 | LengthSet::bit(text))
+    }
+
+    /// Whether the set may hold a string as long as `text`.
+    const fn admits(self, text: &str) -> bool {
+        self.0 & LengthSet::bit(text) != 0
+    }
+
+    /// The bit standing for the length of `text`.
+    const fn bit(text: &str) -> u64 {
+        let length = text.len();
+        1 << if length < 63 { length } else { 63 }
+    }
+}
 
 impl CoreTermAliases {
     /// No alias: every member is read under the name it is written with.
     #[must_use]
     pub fn none() -> CoreTermAliases {
-        CoreTermAliases(HashMap::new())
+        CoreTermAliases::default()
     }
 
     /// The aliases every context has: `@id` read as `id` and `@type` as
@@ -63,14 +97,15 @@ impl CoreTermAliases {
     /// Read the term `alias` as the core term `core`.
     pub fn alias(&mut self, alias: &str, core: &'static str) {
         if alias != core {
-            self.0.insert(Box::from(alias), core);
+            self.terms.insert(Box::from(alias), core);
+            self.lengths = self.lengths.with(alias);
         }
     }
 
     /// Whether no term is read under another name.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.terms.is_empty()
     }
 
     /// The core member a member written `name` stands for: `name` itself
@@ -102,7 +137,10 @@ impl CoreTermAliases {
 
     /// The core term `written` stands for, or `written` itself.
     fn core_term<'n>(&self, written: Cow<'n, str>) -> Cow<'n, str> {
-        match self.0.get(written.as_ref()).copied() {
+        if !self.lengths.admits(&written) {
+            return written;
+        }
+        match self.terms.get(written.as_ref()).copied() {
             Some(core) => Cow::Borrowed(core),
             None => written,
         }
@@ -139,6 +177,20 @@ mod tests {
         pretty_assertions::assert_eq!(Standing::of_member("value"), Standing::Node);
         pretty_assertions::assert_eq!(aliases.string(Cow::Borrowed("Prop"), Standing::Types), "Property");
         pretty_assertions::assert_eq!(aliases.string(Cow::Borrowed("Prop"), Standing::Node), "Prop");
+    }
+
+    #[test]
+    fn a_name_is_read_through_an_alias_of_its_length_only() {
+        let mut aliases = CoreTermAliases::none();
+        let long = "https://example.org/a-term-written-longer-than-sixty-three-bytes/value";
+        aliases.alias("v", "value");
+        aliases.alias(long, "value");
+        pretty_assertions::assert_eq!(aliases.core_name(Cow::Borrowed("v")), "value");
+        pretty_assertions::assert_eq!(aliases.core_name(Cow::Borrowed("w")), "w");
+        pretty_assertions::assert_eq!(aliases.core_name(Cow::Borrowed("vv")), "vv");
+        pretty_assertions::assert_eq!(aliases.core_name(Cow::Borrowed(long)), "value");
+        let other = "https://example.org/another-term-written-longer-than-sixty-three-bytes/x";
+        pretty_assertions::assert_eq!(aliases.core_name(Cow::Borrowed(other)), other);
     }
 
     #[test]

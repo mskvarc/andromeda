@@ -18,7 +18,7 @@
 //! Both answers are read off the processed context, without a document being
 //! compacted for them.
 
-use crate::{compacted::Compacted, expanded_item::NodeIdentifier, term_context::TermContext};
+use crate::{compacted::Compacted, node_target::NodeIdentifier, term_context::TermContext};
 use andromeda_jsonld::engine::{compaction_context::CompactionContext, context_url::is_full_iri};
 use andromeda_ngsi_ld_vocabulary::{compact_to_expanded, expanded::properties};
 use dashmap::DashMap;
@@ -106,7 +106,7 @@ impl NameCompaction {
             },
             Compacted::Null | Compacted::Boolean(_) | Compacted::Number(_) | Compacted::Object(_) | Compacted::Geometry(_) => return None,
         };
-        (&*name != iri).then(|| Arc::from(name))
+        (&*name != iri).then_some(name)
     }
 
     /// The shortest, then lexicographically least, term a request context

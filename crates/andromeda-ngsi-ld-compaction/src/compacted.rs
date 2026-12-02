@@ -8,13 +8,19 @@
 //! JSON, a typed geometry is written as its type and positions.
 //!
 //! Objects keep their members in the order of their names, which is the order
-//! the JSON object of the document holds them in.
+//! the JSON object of the document holds them in. A member's name and a
+//! string value are shared strings, so a key the walk remembered for the
+//! request, or a compacted `@type` value, is written into every entity of a
+//! page without being copied.
 
 use andromeda_json_literal::processor_json::ProcessorJsonReader;
 use andromeda_ngsi_ld_geometry::form::GeometryForm;
 use jsonld_syntax::NumberBuf;
 use serde::{Serialize, Serializer};
-use std::collections::{BTreeMap, btree_map::Iter as MemberIter};
+use std::{
+    collections::{BTreeMap, btree_map::Iter as MemberIter},
+    sync::Arc,
+};
 
 /// One value of a compacted document.
 #[derive(Debug, Clone)]
@@ -26,7 +32,7 @@ pub(crate) enum Compacted<'a> {
     /// A number, in its compacted spelling.
     Number(NumberBuf),
     /// A string.
-    String(Box<str>),
+    String(Arc<str>),
     /// An array.
     Array(Vec<Compacted<'a>>),
     /// An object.
@@ -38,7 +44,7 @@ pub(crate) enum Compacted<'a> {
 
 /// The members of one compacted object, by name.
 #[derive(Debug, Clone, Default)]
-pub(crate) struct CompactedObject<'a>(BTreeMap<String, Compacted<'a>>);
+pub(crate) struct CompactedObject<'a>(BTreeMap<Arc<str>, Compacted<'a>>);
 
 impl<'a> CompactedObject<'a> {
     /// An object without members.
@@ -47,8 +53,8 @@ impl<'a> CompactedObject<'a> {
     }
 
     /// Set the member `key` to `value`, replacing whatever it held.
-    pub(crate) fn insert(&mut self, key: &str, value: Compacted<'a>) {
-        self.0.insert(key.to_owned(), value);
+    pub(crate) fn insert(&mut self, key: Arc<str>, value: Compacted<'a>) {
+        self.0.insert(key, value);
     }
 
     /// The member `key`.
@@ -67,7 +73,7 @@ impl<'a> CompactedObject<'a> {
     }
 
     /// The members, in the order of their names.
-    pub(crate) fn iter(&self) -> MemberIter<'_, String, Compacted<'a>> {
+    pub(crate) fn iter(&self) -> MemberIter<'_, Arc<str>, Compacted<'a>> {
         self.0.iter()
     }
 }
@@ -103,7 +109,7 @@ impl Serialize for Compacted<'_> {
             Compacted::Number(number) => serde_json::Number::from_string_unchecked(number.as_str().to_owned()).serialize(serializer),
             Compacted::String(text) => serializer.serialize_str(text),
             Compacted::Array(items) => serializer.collect_seq(items),
-            Compacted::Object(members) => serializer.collect_map(members.iter()),
+            Compacted::Object(members) => serializer.collect_map(members.iter().map(|(name, value)| (&**name, value))),
             Compacted::Geometry(form) => form.serialize(serializer),
         }
     }
@@ -139,7 +145,7 @@ impl ProcessorJsonReader for ProcessorCompacted {
     }
 
     fn string(&mut self, text: &str) -> Compacted<'static> {
-        Compacted::String(Box::from(text))
+        Compacted::String(Arc::from(text))
     }
 
     fn array(&mut self, items: Vec<Compacted<'static>>) -> Compacted<'static> {
@@ -149,7 +155,7 @@ impl ProcessorJsonReader for ProcessorCompacted {
     fn object(&mut self, members: Vec<(String, Compacted<'static>)>) -> Compacted<'static> {
         let mut object = CompactedObject::new();
         for (key, value) in members {
-            object.insert(&key, value);
+            object.insert(Arc::from(key), value);
         }
         Compacted::Object(object)
     }

@@ -4,8 +4,8 @@
 //! [`EntityCompactor`] is built once per operation from the operation's
 //! [`ContextCompactor`]: the request context is processed once, the first time
 //! an entity needs it, and every entity of the operation is compacted against
-//! it by the term walk, the keys each attribute selected being remembered for
-//! the next entity. An entity the walk leaves to the processor (one under a
+//! it by the term walk, each key and type the walk selected being remembered
+//! for the next entity. An entity the walk leaves to the processor (one under a
 //! context with scoped contexts, `@nest` or map containers) is compacted by
 //! the processor from its canonical expanded form, so either way the result is
 //! what the processor gives.
@@ -61,7 +61,7 @@ pub struct EntityCompactor<'a> {
     /// The operation's compactor: the request context, processed once, and
     /// the processor the walk hands undecidable entities to.
     compactor: &'a ContextCompactor<'a>,
-    /// The processed context and the keys selected in it so far.
+    /// The processed context and the keys and types selected in it so far.
     terms: OnceLock<TermContext>,
     /// The names the operation compacts outside an entity, built on first use.
     names: OnceLock<NameCompaction>,

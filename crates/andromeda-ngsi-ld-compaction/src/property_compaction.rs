@@ -8,23 +8,19 @@
 //! every other term takes the compacted item through the add-value rule.
 
 use crate::{
+    array_form::ArrayForm,
     compacted::{Compacted, CompactedObject},
     compacted_mode::CompactedMode,
     expanded_item::{ExpandedItem, scalar_of},
     member_insertion::{add_value, add_whole_value},
+    selected_for::Property,
+    selection::{SelectedTerm, Selection},
     undecidable::Undecidable,
+    value_shape::ValueShape,
     walk::Walk,
 };
-use jsonld::{
-    BlankIdBuf,
-    Container,
-    ContainerKind,
-    IriBuf,
-    Term,
-    Value,
-    compaction::{ValueHint, ValueKind},
-    syntax::Keyword,
-};
+use jsonld::{BlankIdBuf, ContainerKind, IriBuf, Value, compaction::ValueKind, syntax::Keyword};
+use std::sync::Arc;
 
 impl Walk<'_> {
     /// Compact every item of `property` into `result`.
@@ -33,75 +29,72 @@ impl Walk<'_> {
     pub(crate) fn compact_property<'a, M: CompactedMode>(
         &mut self,
         result: &mut CompactedObject<'a>,
-        property: &Term<IriBuf, BlankIdBuf>,
+        property: Property<'_>,
         items: &[ExpandedItem<'a, M>],
     ) -> Result<(), Undecidable> {
         if items.is_empty() {
-            if let Some(key) = self.terms.property_key(property, ValueHint::new(ValueKind::EmptyArray))? {
-                add_value(result, &key, Compacted::Array(Vec::new()), true);
+            if let Some(selected) = self.terms.select(property, ValueShape::EmptyArray)? {
+                add_value(result, selected.key(), Compacted::Array(Vec::new()), ArrayForm::Kept);
             }
             return Ok(());
         }
         for item in items {
-            let key = match item {
-                ExpandedItem::List(list) => {
-                    let kinds: Vec<ValueKind<'_, IriBuf, BlankIdBuf>> = list.iter().map(ExpandedItem::kind).collect();
-                    self.terms.property_key(property, ValueHint::new(ValueKind::List(&kinds)))?
-                }
-                ExpandedItem::Value(_)
-                | ExpandedItem::Reference(_)
-                | ExpandedItem::Node(..)
-                | ExpandedItem::StoredInstance(_)
-                | ExpandedItem::WrittenInstance(_)
-                | ExpandedItem::Geometry(_)
-                | ExpandedItem::WrappedObject(_) => self.terms.property_key(property, ValueHint::new(item.kind()))?,
-            };
-            if let Some(key) = key {
-                self.place(result, &key, item)?;
+            if let Some(selected) = self.select_for(property, item)? {
+                self.place(result, &selected, item)?;
             }
         }
         Ok(())
     }
 
-    /// Compact the instance nodes of one attribute into `result`.
-    ///
-    /// Every instance node selects the same key, so it is selected once, and
-    /// remembered for the request by the attribute's name.
+    /// Compact the instance nodes of one attribute into `result` under the
+    /// key every instance node of the attribute selects.
     pub(crate) fn compact_attribute<'a, M: CompactedMode>(
         &mut self,
         result: &mut CompactedObject<'a>,
-        attribute: &Term<IriBuf, BlankIdBuf>,
+        key: &SelectedTerm,
         instances: &[ExpandedItem<'a, M>],
     ) -> Result<(), Undecidable> {
-        let Some(key) = self.terms.attribute_key(attribute)? else {
-            return Ok(());
-        };
         if instances.is_empty() {
-            add_value(result, &key, Compacted::Array(Vec::new()), true);
+            add_value(result, key.key(), Compacted::Array(Vec::new()), ArrayForm::Kept);
         }
-        instances.iter().try_for_each(|instance| self.place(result, &key, instance))
+        instances.iter().try_for_each(|instance| self.place(result, key, instance))
+    }
+
+    /// The key `property` is written under for `item`.
+    fn select_for<M: CompactedMode>(&self, property: Property<'_>, item: &ExpandedItem<'_, M>) -> Selection {
+        match item {
+            ExpandedItem::List(list) => {
+                let kinds: Vec<ValueKind<'_, IriBuf, BlankIdBuf>> = list.iter().map(ExpandedItem::kind).collect();
+                self.terms.select(property, ValueShape::List(&kinds))
+            }
+            ExpandedItem::Value(value) => self.terms.select(property, ValueShape::Value(value)),
+            ExpandedItem::Reference(target) => self.terms.select(property, ValueShape::Node(Some(target))),
+            ExpandedItem::Node(_, target) => self.terms.select(property, ValueShape::Node(target.as_ref())),
+            ExpandedItem::StoredInstance(_) | ExpandedItem::WrittenInstance(_) | ExpandedItem::Geometry(_) | ExpandedItem::WrappedObject(_) => {
+                self.terms.select(property, ValueShape::Node(None))
+            }
+        }
     }
 
     /// Add one compacted item under `key`, as the key's container says.
-    fn place<'a, M: CompactedMode>(&mut self, result: &mut CompactedObject<'a>, key: &str, item: &ExpandedItem<'a, M>) -> Result<(), Undecidable> {
-        let container = self.terms.container(key);
-        let as_array = self.terms.values_as_array(key);
+    fn place<'a, M: CompactedMode>(&mut self, result: &mut CompactedObject<'a>, key: &SelectedTerm, item: &ExpandedItem<'a, M>) -> Result<(), Undecidable> {
+        let form = key.form();
         if let ExpandedItem::List(items) = item {
-            return self.place_list(result, key, items, container, as_array);
+            return self.place_list(result, key, items, form);
         }
         let compacted = self.compact_item(item, key)?;
-        if !container.contains(ContainerKind::Language) {
+        if !key.container().contains(ContainerKind::Language) {
             if is_json_literal(item) {
-                add_whole_value(result, key, compacted, as_array);
+                add_whole_value(result, key.key(), compacted, form);
             } else {
-                add_value(result, key, compacted, as_array);
+                add_value(result, key.key(), compacted, form);
             }
             return Ok(());
         }
         // Under a `@language` container a value object is written as its bare
         // string under its language, and anything else under `@none`.
         let (compacted, language) = match item {
-            ExpandedItem::Value(value) => (scalar_of(value), value.language().map(ToString::to_string)),
+            ExpandedItem::Value(value) => (scalar_of(value), value.language().map(|language| Arc::from(language.as_str()))),
             ExpandedItem::Reference(_)
             | ExpandedItem::Node(..)
             | ExpandedItem::List(_)
@@ -110,15 +103,18 @@ impl Walk<'_> {
             | ExpandedItem::Geometry(_)
             | ExpandedItem::WrappedObject(_) => (compacted, None),
         };
-        let map_key = language.unwrap_or_else(|| self.terms.keyword(Keyword::None).to_owned());
-        if result.get(key).is_none() {
-            result.insert(key, Compacted::Object(CompactedObject::new()));
+        let map_key = language.unwrap_or_else(|| Arc::clone(self.terms.keywords().none()));
+        if result.get(key.key()).is_none() {
+            result.insert(Arc::clone(key.key()), Compacted::Object(CompactedObject::new()));
         }
-        let map = result.get_mut(key).and_then(Compacted::as_object_mut).ok_or(Undecidable::CollidingEntry)?;
+        let map = result
+            .get_mut(key.key())
+            .and_then(Compacted::as_object_mut)
+            .ok_or(Undecidable::CollidingEntry)?;
         if is_json_literal(item) {
-            add_whole_value(map, &map_key, compacted, as_array);
+            add_whole_value(map, &map_key, compacted, form);
         } else {
-            add_value(map, &map_key, compacted, as_array);
+            add_value(map, &map_key, compacted, form);
         }
         Ok(())
     }
@@ -128,10 +124,9 @@ impl Walk<'_> {
     fn place_list<'a, M: CompactedMode>(
         &mut self,
         result: &mut CompactedObject<'a>,
-        key: &str,
+        key: &SelectedTerm,
         items: &[ExpandedItem<'a, M>],
-        container: Container,
-        as_array: bool,
+        form: ArrayForm,
     ) -> Result<(), Undecidable> {
         let compacted = match self.compact_collection(items, key)? {
             array @ Compacted::Array(_) => array,
@@ -140,12 +135,12 @@ impl Walk<'_> {
                 Compacted::Array(vec![single])
             }
         };
-        if container.contains(ContainerKind::List) {
-            result.insert(key, compacted);
+        if key.container().contains(ContainerKind::List) {
+            result.insert(Arc::clone(key.key()), compacted);
         } else {
             let mut list = CompactedObject::new();
-            list.insert(self.terms.keyword(Keyword::List), compacted);
-            add_value(result, key, Compacted::Object(list), as_array);
+            list.insert(Arc::clone(self.terms.keywords().list()), compacted);
+            add_value(result, key.key(), Compacted::Object(list), form);
         }
         Ok(())
     }
@@ -153,7 +148,7 @@ impl Walk<'_> {
     /// Compact the items of a list under `key`, dropping an item that
     /// compacts to `null`, and write a single remaining item bare unless the
     /// key keeps an array.
-    pub(crate) fn compact_collection<'a, M: CompactedMode>(&mut self, items: &[ExpandedItem<'a, M>], key: &str) -> Result<Compacted<'a>, Undecidable> {
+    pub(crate) fn compact_collection<'a, M: CompactedMode>(&mut self, items: &[ExpandedItem<'a, M>], key: &SelectedTerm) -> Result<Compacted<'a>, Undecidable> {
         let mut compacted = Vec::with_capacity(items.len());
         for item in items {
             let item = self.compact_item(item, key)?;
@@ -161,11 +156,11 @@ impl Walk<'_> {
                 compacted.push(item);
             }
         }
-        let container = self.terms.container(key);
+        let container = key.container();
         let keeps_array = container.contains(ContainerKind::List)
             || container.contains(ContainerKind::Set)
-            || key == Keyword::Graph.into_str()
-            || key == Keyword::Set.into_str();
+            || &**key.key() == Keyword::Graph.into_str()
+            || &**key.key() == Keyword::Set.into_str();
         if compacted.len() != 1 || !self.terms.compacts_arrays() || keeps_array {
             return Ok(Compacted::Array(compacted));
         }
@@ -174,12 +169,16 @@ impl Walk<'_> {
 
     /// Compact a list held inside another list: the inner list's items as an
     /// array under a `@list` key, a list object otherwise.
-    pub(crate) fn compact_nested_list<'a, M: CompactedMode>(&mut self, items: &[ExpandedItem<'a, M>], key: &str) -> Result<Compacted<'a>, Undecidable> {
-        if self.terms.container(key).contains(ContainerKind::List) {
+    pub(crate) fn compact_nested_list<'a, M: CompactedMode>(
+        &mut self,
+        items: &[ExpandedItem<'a, M>],
+        key: &SelectedTerm,
+    ) -> Result<Compacted<'a>, Undecidable> {
+        if key.container().contains(ContainerKind::List) {
             return self.compact_collection(items, key);
         }
         let mut result = CompactedObject::new();
-        self.compact_property(&mut result, &Term::Keyword(Keyword::List), items)?;
+        self.compact_property(&mut result, Property::Keyword(Keyword::List), items)?;
         Ok(Compacted::Object(result))
     }
 }
