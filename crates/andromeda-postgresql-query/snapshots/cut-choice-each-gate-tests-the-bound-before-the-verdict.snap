@@ -1,0 +1,41 @@
+---
+source: crates/andromeda-postgresql-query/src/one_time_gate/cut_choice.rs
+---
+SELECT
+  (
+    CASE
+      WHEN (
+        (
+          SELECT
+            "counted"
+          FROM
+            "candidates_2_count"
+        ) > $1
+      ) THEN FALSE
+      ELSE (
+        SELECT
+          "walks"
+        FROM
+          "candidates_2_cut"
+      )
+    END
+  ),
+  (
+    CASE
+      WHEN (
+        (
+          SELECT
+            "counted"
+          FROM
+            "candidates_2_count"
+        ) > $1
+      ) THEN FALSE
+      ELSE (
+        SELECT
+          NOT "walks"
+        FROM
+          "candidates_2_cut"
+      )
+    END
+  )
+1: BigUnsigned 10000

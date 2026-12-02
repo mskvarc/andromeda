@@ -66,6 +66,20 @@ pub async fn walked_entities<O: Operation<Outcome = Page<Entity<Output>>> + Sync
     client: &BrokerClient,
     operation: &O,
 ) -> Result<Vec<Entity<Output>>, CursorWalkError> {
+    Ok(walked_pages(client, operation).await?.into_iter().flatten().collect())
+}
+
+/// The pages of the cursor walk of `operation` on `client`, from its first by next links to the one that links no
+/// next page, each with the Entities it gives in its order.
+///
+/// # Errors
+///
+/// Returns [`CursorWalkError`] when a page cannot be written or sent, the broker refuses it, or the answer is not a
+/// page of the operation.
+pub async fn walked_pages<O: Operation<Outcome = Page<Entity<Output>>> + Sync>(
+    client: &BrokerClient,
+    operation: &O,
+) -> Result<Vec<Vec<Entity<Output>>>, CursorWalkError> {
     let mut page = first_page(client, operation).await?.page;
     let mut walked = Vec::new();
     loop {
@@ -73,7 +87,7 @@ pub async fn walked_entities<O: Operation<Outcome = Page<Entity<Output>>> + Sync
             Some(request) => Some(client.send(&request).await?),
             None => None,
         };
-        walked.extend(page.into_items());
+        walked.push(page.into_items());
         match next {
             Some(next) => page = next,
             None => return Ok(walked),

@@ -13,22 +13,42 @@
 //! 1.85 ms, where judging and looking up every box hit of every type takes
 //! 5.35 ms. A counted page needs every match for its total, so it sorts the
 //! box hits, each probed for the geo-query.
+//!
+//! A term's matches on an uncounted page in identifier order are cut both
+//! ways behind a verdict stored beside their count
+//! ([`CutChoice`]): the walk of the selection's members past one hash of the
+//! term's matches, each member among them probed for the rest of the filter,
+//! or the sorted cut. The walk passes members in proportion to how far the
+//! members outnumber the page's matches, which the verdict estimates from the
+//! first candidates read as the walk reads its members, and the sorted cut
+//! looks each candidate up, so the verdict walks when the matches are many.
 
 use crate::{
     entity_page::{GATED_STEP_COLUMN, GatedStep, StepColumn, TOTAL_COUNT_COLUMN},
     gated_page::{GatedColumns, PageSource, cut},
-    gated_reads::{IndexCut, IndexRead, LeadingRead, TrailingRead},
+    gated_reads::{ChosenCut, IndexCut, IndexRead, LeadingRead, TrailingRead},
     page_walk::{PageWalk, full_walk},
+    walked_cut::{CANDIDATE_CENTIMICROS, HashedWalk, sampled_matches},
 };
 use andromeda_ngsi_ld_query::count_policy::CountPolicy;
 use andromeda_postgresql_query::{
     error::RenderError,
-    one_time_gate::{CandidateBound, index_entries::IndexEntries, narrowed_to, walk_matches::WalkMatches, wrapped},
+    one_time_gate::{
+        CandidateBound,
+        among,
+        candidates::Candidates,
+        cut_choice::CutChoice,
+        index_entries::IndexEntries,
+        narrowed_to,
+        walk_matches::WalkMatches,
+        wrapped,
+    },
     sort_key::KeyOrder,
 };
 use andromeda_postgresql_schema::current::Entities;
 use andromeda_postgresql_seaquery::aggregate::count_over_all;
 use sea_query::{Alias, Condition, Expr, SelectStatement, SimpleExpr, Value, WithClause};
+use std::iter::once;
 
 /// The CTEs a gated page reads and the gates of its steps so far, as its
 /// branches are added in the order the page tries them.
@@ -73,15 +93,20 @@ impl<'p, 'a> GatedSteps<'p, 'a> {
         Ok(wrapped(indexed, "indexed"))
     }
 
-    /// The branch that cuts the page from the candidates of `trailing`, read
+    /// The branches that cut the page from the candidates of `trailing`, read
     /// up to its bound, open when every earlier step fell short and the read
     /// stays within the bound. The CTE the read stores is added, beside the
     /// count its gates read when the bound stops it, and past its bound a
     /// gate every later step shares.
     ///
     /// A walked read's candidates are walked as `walk` walks the selection,
-    /// and a sorted read's are sorted under the filters they do not answer.
-    pub(crate) fn indexed(&mut self, trailing: TrailingRead, walk: &PageWalk<'_>) -> Result<SelectStatement, RenderError> {
+    /// and a sorted read's are sorted under the filters they do not answer,
+    /// one branch each. A chosen read adds the verdict on its cut beside its
+    /// count, and two branches, of which the verdict opens one: the walk of
+    /// the selection past one hash of the candidates, each member among them
+    /// probed for the filters they do not answer, and the sorted cut. Each
+    /// gate on the verdict tests the bound first.
+    pub(crate) fn indexed(&mut self, trailing: TrailingRead, walk: &PageWalk<'_>) -> Result<Vec<SelectStatement>, RenderError> {
         let TrailingRead {
             stored: cte,
             read: IndexRead { candidates, bound, cut },
@@ -89,33 +114,79 @@ impl<'p, 'a> GatedSteps<'p, 'a> {
         // clone: every later step stays gated on the steps before this one
         let mut gates = self.fell_short.clone();
         let read = bound.read(candidates);
-        match bound {
+        let most = match bound {
             CandidateBound::AtMost(most) => {
-                gates.push(cte.within(most));
                 self.fell_short.push(cte.beyond(most));
                 let [stored, count] = cte.counted(read);
                 self.ctes.cte(stored).cte(count);
+                Some(most)
             }
             CandidateBound::Whole => {
                 self.ctes.cte(cte.stored(read));
+                None
             }
-        }
-        match cut {
-            IndexCut::Walked => {
+        };
+        match (cut, most) {
+            (IndexCut::Chosen(chosen), Some(most)) => self.chosen(cte, most, chosen, gates, walk),
+            (IndexCut::Walked, most) => {
+                gates.extend(most.map(|most| cte.within(most)));
                 let keys = narrowed_to(walk.source.rows.entity_key_column(), cte.keys(Entities::EntityKey));
-                let mut walked = wrapped(full_walk(walk, self.source.window, Some(&keys), &gates)?, "indexed");
-                named(&mut walked, self.columns, Total::Absent, GatedStep::Candidates);
-                Ok(walked)
+                Ok(vec![self.walked_cut(walk, &keys, &walk.probe, &gates)?])
             }
-            IndexCut::Sorted(narrowed) => {
-                let keys = narrowed_to(self.source.rows.entity_key_column(), cte.keys(Entities::EntityKey));
-                let narrowed = gates.into_iter().fold(narrowed.add(keys), Condition::add);
-                let (indexed, _) = self.source.page(narrowed, self.source.window)?;
-                let mut indexed = indexed.select;
-                named(&mut indexed, self.columns, Total::Counted, GatedStep::Candidates);
-                Ok(wrapped(indexed, "indexed"))
+            (IndexCut::Sorted(narrowed) | IndexCut::Chosen(ChosenCut { sorted: narrowed, .. }), most) => {
+                gates.extend(most.map(|most| cte.within(most)));
+                Ok(vec![self.sorted_cut(cte, narrowed, gates)?])
             }
         }
+    }
+
+    /// The two branches of the chosen cut of the candidates `cte` stores,
+    /// read up to `most`, each open when every step before it fell short, as
+    /// `gates` say, and the verdict stored beside the candidates' count
+    /// chooses it.
+    fn chosen(
+        &mut self,
+        cte: Candidates,
+        most: u64,
+        chosen: ChosenCut,
+        gates: Vec<SimpleExpr>,
+        walk: &PageWalk<'_>,
+    ) -> Result<Vec<SelectStatement>, RenderError> {
+        let ChosenCut {
+            sorted,
+            walked: HashedWalk { probe, members, weight },
+        } = chosen;
+        let choice = CutChoice::of(cte);
+        // clone: the walk probes its members as the sample probes the candidates
+        let kept = sampled_matches(walk, choice.sample(Entities::EntityKey), probe.clone())?;
+        self.ctes.cte(choice.stored(kept, *members, CANDIDATE_CENTIMICROS, weight));
+        let membership = among(walk.source.rows.entity_key_column(), cte.keys(Entities::EntityKey));
+        // clone: the sorted branch is gated on the same earlier steps
+        let walked_gates: Vec<SimpleExpr> = gates.iter().cloned().chain(once(choice.walked(most))).collect();
+        let walked = self.walked_cut(walk, &membership, &probe, &walked_gates)?;
+        let sorted_gates = gates.into_iter().chain(once(choice.sorted(most))).collect();
+        Ok(vec![walked, self.sorted_cut(cte, sorted, sorted_gates)?])
+    }
+
+    /// The branch that walks the selection as `walk` walks it, narrowed by
+    /// `narrowing`, each Entity probed for `probe`, behind `gates`. It sees
+    /// part of the candidates, so its rows carry no total.
+    fn walked_cut(&self, walk: &PageWalk<'_>, narrowing: &SimpleExpr, probe: &Condition, gates: &[SimpleExpr]) -> Result<SelectStatement, RenderError> {
+        let mut walked = wrapped(full_walk(walk, self.source.window, Some(narrowing), probe, gates)?, "indexed");
+        named(&mut walked, self.columns, Total::Absent, GatedStep::Candidates);
+        Ok(walked)
+    }
+
+    /// The branch that sorts the candidates `cte` stores under `narrowed`,
+    /// behind `gates`. It reads every candidate before it cuts the window, so
+    /// its rows carry the total.
+    fn sorted_cut(&self, cte: Candidates, narrowed: Condition, gates: Vec<SimpleExpr>) -> Result<SelectStatement, RenderError> {
+        let keys = narrowed_to(self.source.rows.entity_key_column(), cte.keys(Entities::EntityKey));
+        let narrowed = gates.into_iter().fold(narrowed.add(keys), Condition::add);
+        let (indexed, _) = self.source.page(narrowed, self.source.window)?;
+        let mut indexed = indexed.select;
+        named(&mut indexed, self.columns, Total::Counted, GatedStep::Candidates);
+        Ok(wrapped(indexed, "indexed"))
     }
 
     /// The branch `alias` that cuts the page from the walk matches `matches`
