@@ -7,7 +7,7 @@
 //! `hasValue` as its geometry node or the clause 4.7.2 string. A stored and a
 //! written instance carry the same shapes, so both build their items here.
 
-use crate::{compacted_mode::CompactedMode, expanded_item::ExpandedItem, undecidable::Undecidable};
+use crate::{compacted_mode::CompactedMode, expanded_item::ExpandedItem, node_target::NodeTarget, term_context::TermContext, undecidable::Undecidable};
 use andromeda_json_literal::{JsonLiteral, processor_json::processor_string};
 use andromeda_ngsi_ld_entity::{
     document::value_carrier::ValueCarrier,
@@ -16,12 +16,19 @@ use andromeda_ngsi_ld_entity::{
     language_entries::LanguageEntries,
     list_object::ListObject,
 };
+use andromeda_ngsi_ld_lexicon::uri::Uri;
 use andromeda_ngsi_ld_vocabulary::ngsi_ld_null::NULL_URI;
 use jsonld::Value;
 
-/// One node reference per IRI.
-pub(crate) fn references<'a, 'i, M: CompactedMode>(iris: impl IntoIterator<Item = &'i str>) -> Vec<ExpandedItem<'a, M>> {
-    iris.into_iter().map(ExpandedItem::reference).collect()
+/// One node reference per URI the store holds: a Relationship's objects.
+pub(crate) fn stored_references<'a, 'u, M: CompactedMode>(uris: impl IntoIterator<Item = &'u Uri>) -> Vec<ExpandedItem<'a, M>> {
+    uris.into_iter().map(|uri| ExpandedItem::Reference(NodeTarget::stored(uri))).collect()
+}
+
+/// One node reference per name the model holds as text: vocab terms, object
+/// types, sealed entity types.
+pub(crate) fn named_references<'a, 'n, M: CompactedMode>(terms: &TermContext, names: impl IntoIterator<Item = &'n str>) -> Vec<ExpandedItem<'a, M>> {
+    names.into_iter().map(|name| ExpandedItem::Reference(terms.named_target(name))).collect()
 }
 
 /// One value object per language entry, tagged unless it is the `@none`
@@ -55,7 +62,7 @@ pub(crate) fn object_list<M: CompactedMode>(objects: &[ListObject]) -> Vec<Expan
     let items = objects
         .iter()
         .map(|object| match object {
-            ListObject::Bare(uri) => ExpandedItem::reference(uri.as_str()),
+            ListObject::Bare(uri) => ExpandedItem::Reference(NodeTarget::stored(uri)),
             ListObject::Literal(uri) => ExpandedItem::text(uri.as_str()),
             ListObject::Wrapped(uri) => ExpandedItem::WrappedObject(uri),
         })
@@ -64,8 +71,8 @@ pub(crate) fn object_list<M: CompactedMode>(objects: &[ListObject]) -> Vec<Expan
 }
 
 /// The one list object of a `ListProperty`.
-pub(crate) fn value_list<M: CompactedMode>(items: &[ExpandedValue<M>]) -> Result<Vec<ExpandedItem<'_, M>>, Undecidable> {
-    ExpandedItem::of_values(items).map(|items| vec![ExpandedItem::List(items)])
+pub(crate) fn value_list<'a, M: CompactedMode>(items: &'a [ExpandedValue<M>], terms: &TermContext) -> Result<Vec<ExpandedItem<'a, M>>, Undecidable> {
+    ExpandedItem::of_values(items, terms).map(|items| vec![ExpandedItem::List(items)])
 }
 
 /// The value of a `GeoProperty`: its geometry node, or the clause 4.7.2
@@ -81,10 +88,10 @@ pub(crate) fn geometry<M: CompactedMode>(geometry: &GeoValue) -> Vec<ExpandedIte
 /// writes it: a reference to the NGSI-LD Null for the reference carriers, the
 /// Null as a `@json` literal for `json`, a list of the Null for the list
 /// families, and the Null as a value object otherwise.
-pub(crate) fn deletion<'a, M: CompactedMode>(carrier: ValueCarrier) -> Vec<ExpandedItem<'a, M>> {
+pub(crate) fn deletion<'a, M: CompactedMode>(carrier: ValueCarrier, terms: &TermContext) -> Vec<ExpandedItem<'a, M>> {
     let null = NULL_URI.as_str();
     vec![match carrier {
-        ValueCarrier::Object | ValueCarrier::Vocab => ExpandedItem::reference(null),
+        ValueCarrier::Object | ValueCarrier::Vocab => ExpandedItem::Reference(terms.named_target(null)),
         ValueCarrier::Json => ExpandedItem::Value(Value::Json(processor_string(null))),
         ValueCarrier::ValueList | ValueCarrier::ObjectList => ExpandedItem::List(vec![ExpandedItem::text(null)]),
         ValueCarrier::Value | ValueCarrier::LanguageMap => ExpandedItem::text(null),

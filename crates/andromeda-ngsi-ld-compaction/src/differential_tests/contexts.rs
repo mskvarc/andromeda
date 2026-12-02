@@ -37,7 +37,7 @@ pub(crate) struct TestContext {
 }
 
 /// A body context.
-fn body(name: &'static str, decision: Decision, context: &Value) -> TestContext {
+pub(crate) fn body(name: &'static str, decision: Decision, context: &Value) -> TestContext {
     TestContext {
         name,
         spec: ContextSpec::from_body(JsonLiteral::admit(&context.to_string()).expect("an admissible context")),

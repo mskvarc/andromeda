@@ -10,10 +10,13 @@
 use crate::{
     carrier_items,
     compacted::{Compacted, CompactedObject},
-    expanded_item::{ExpandedItem, node_identifier},
-    reserved_terms::reserved,
+    expanded_item::ExpandedItem,
+    node_target::NodeTarget,
+    reserved_terms::ReservedMember,
+    selected_for::{Property, TypeName},
+    term_context::TermContext,
     undecidable::Undecidable,
-    walk::{Walk, property_term},
+    walk::Walk,
 };
 use andromeda_ngsi_ld_entity::{
     document::{
@@ -25,11 +28,9 @@ use andromeda_ngsi_ld_entity::{
     },
     value_mode::Fragment,
 };
-use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Identifier, reference::NgsiLdReference, time::date_time::NgsiLdDateTime, uri::Uri};
+use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, reference::NgsiLdReference, time::date_time::NgsiLdDateTime};
 use andromeda_ngsi_ld_vocabulary::ngsi_ld_null::NULL_URI;
 use indexmap::IndexMap;
-use jsonld::{BlankIdBuf, IriBuf, Term};
-use std::slice::from_ref;
 
 /// The items of one written member.
 type WrittenItems<'a> = Vec<ExpandedItem<'a, Fragment>>;
@@ -38,17 +39,21 @@ impl Walk<'_> {
     /// Compact the entity node of a written document.
     pub(crate) fn compact_document<'a>(&mut self, document: &'a EntityDocument) -> Result<CompactedObject<'a>, Undecidable> {
         let mut result = CompactedObject::new();
-        let id = document.id().map(|id| Term::Id(node_identifier(id.as_str())));
-        let types: Vec<_> = document.types().iter().map(|ty| Term::Id(node_identifier(ty.as_str()))).collect();
-        self.write_identity(&mut result, id.as_ref(), &types)?;
+        let types = document
+            .types()
+            .iter()
+            .map(|ty| self.terms.type_value(TypeName::Named(ty.as_str())))
+            .collect::<Result<Vec<_>, _>>()?;
+        let id = document.id().map(|id| NodeTarget::stored(id.as_uri()));
+        self.write_identity(&mut result, id.as_ref().map(NodeTarget::term), &types)?;
         let scope: Option<WrittenItems<'a>> = document.scope().map(|scope| match scope {
             Slot::Set(scope) => scope.as_slice().iter().map(|path| ExpandedItem::text(path.as_str())).collect(),
             Slot::Remove => vec![ExpandedItem::text(NULL_URI.as_str())],
         });
         if let Some(scope) = scope {
-            self.compact_property(&mut result, &reserved().scope, &scope)?;
+            self.compact_property(&mut result, Property::Reserved(ReservedMember::Scope), &scope)?;
         }
-        self.compact_date_time_slot(&mut result, &reserved().expires_at, document.expires_at())?;
+        self.compact_date_time_slot(&mut result, ReservedMember::ExpiresAt, document.expires_at())?;
         self.compact_members(&mut result, document.attributes())?;
         Ok(result)
     }
@@ -56,45 +61,50 @@ impl Walk<'_> {
     /// Compact one written instance node.
     pub(crate) fn compact_written_instance<'a>(&mut self, instance: &'a InstanceDocument) -> Result<Compacted<'a>, Undecidable> {
         let mut result = CompactedObject::new();
-        let family = instance.family().map_or(&[][..], |family| from_ref(reserved().family(family)));
-        self.write_identity(&mut result, None, family)?;
+        let family = instance.family().map(|family| self.terms.type_value(TypeName::Family(family))).transpose()?;
+        self.write_identity(&mut result, None, family.as_slice())?;
         match instance.value() {
             ValueSlot::Absent => {}
-            ValueSlot::Set(value) => self.compact_property(&mut result, reserved().carrier(value.carrier()), &written_items(value)?)?,
+            ValueSlot::Set(value) => {
+                let carrier = ReservedMember::carrier(value.carrier());
+                self.compact_property(&mut result, Property::Reserved(carrier), &written_items(value, self.terms)?)?;
+            }
             ValueSlot::Remove(carrier) => {
-                let deletion: WrittenItems<'a> = carrier_items::deletion(*carrier);
-                self.compact_property(&mut result, reserved().carrier(*carrier), &deletion)?;
+                let deletion: WrittenItems<'a> = carrier_items::deletion(*carrier, self.terms);
+                self.compact_property(&mut result, Property::Reserved(ReservedMember::carrier(*carrier)), &deletion)?;
             }
         }
-        self.compact_date_time_slot(&mut result, &reserved().observed_at, instance.observed_at())?;
-        self.compact_date_time_slot(&mut result, &reserved().expires_at, instance.expires_at())?;
+        self.compact_date_time_slot(&mut result, ReservedMember::ObservedAt, instance.observed_at())?;
+        self.compact_date_time_slot(&mut result, ReservedMember::ExpiresAt, instance.expires_at())?;
         let created_at = instance.created_at().map(|instant| instant.to_string());
         let modified_at = instance.modified_at().map(|instant| instant.to_string());
-        self.compact_date_time(&mut result, &reserved().created_at, created_at.as_deref())?;
-        self.compact_date_time(&mut result, &reserved().modified_at, modified_at.as_deref())?;
+        self.compact_date_time(&mut result, ReservedMember::CreatedAt, created_at.as_deref())?;
+        self.compact_date_time(&mut result, ReservedMember::ModifiedAt, modified_at.as_deref())?;
         let deleted_at = instance.deleted_at().map(|instant| instant.to_string());
-        self.compact_date_time(&mut result, &reserved().deleted_at, deleted_at.as_deref())?;
-        self.compact_reference(&mut result, &reserved().dataset_id, instance.dataset_id().map(Identifier::as_str))?;
-        self.compact_reference(&mut result, &reserved().instance_id, instance.instance_id().map(Identifier::as_str))?;
+        self.compact_date_time(&mut result, ReservedMember::DeletedAt, deleted_at.as_deref())?;
+        let dataset_id = instance.dataset_id().map(|dataset_id| NodeTarget::stored(dataset_id.as_uri()));
+        self.compact_reference(&mut result, ReservedMember::DatasetId, dataset_id)?;
+        let instance_id = instance.instance_id().map(|instance_id| NodeTarget::stored(instance_id.as_uri()));
+        self.compact_reference(&mut result, ReservedMember::InstanceId, instance_id)?;
         if let Some(unit_code) = instance.unit_code() {
             let text = match unit_code {
                 Slot::Set(unit_code) => unit_code.as_str(),
                 Slot::Remove => NULL_URI.as_str(),
             };
             let item: WrittenItems<'a> = vec![ExpandedItem::text(text)];
-            self.compact_property(&mut result, &reserved().unit_code, &item)?;
+            self.compact_property(&mut result, Property::Reserved(ReservedMember::UnitCode), &item)?;
         }
         let value_type = instance.value_type().map(|value_type| match value_type {
-            Slot::Set(value_type) => value_type.as_str(),
-            Slot::Remove => NULL_URI.as_str(),
+            Slot::Set(value_type) => self.terms.named_target(value_type.as_str()),
+            Slot::Remove => self.terms.named_target(NULL_URI.as_str()),
         });
-        self.compact_reference(&mut result, &reserved().value_type, value_type)?;
+        self.compact_reference(&mut result, ReservedMember::ValueType, value_type)?;
         if let Some(object_types) = instance.object_types() {
             let items: WrittenItems<'a> = match object_types {
-                Slot::Set(object_types) => carrier_items::references(object_types.iter().map(NgsiLdReference::as_str)),
-                Slot::Remove => carrier_items::references([NULL_URI.as_str()]),
+                Slot::Set(object_types) => carrier_items::named_references(self.terms, object_types.iter().map(NgsiLdReference::as_str)),
+                Slot::Remove => carrier_items::named_references(self.terms, [NULL_URI.as_str()]),
             };
-            self.compact_property(&mut result, &reserved().object_type, &items)?;
+            self.compact_property(&mut result, Property::Reserved(ReservedMember::ObjectType), &items)?;
         }
         self.compact_seals(&mut result, instance.proof_seals().entity_id(), instance.proof_seals().entity_types())?;
         self.compact_members(&mut result, instance.sub_attributes())?;
@@ -105,17 +115,17 @@ impl Walk<'_> {
     /// each, or the NGSI-LD Null standing for the whole attribute.
     fn compact_members<'a>(&mut self, result: &mut CompactedObject<'a>, members: &'a IndexMap<AttributeName, AttributeMember>) -> Result<(), Undecidable> {
         for (name, member) in members {
-            let Some(attribute) = property_term(name.as_str()) else {
-                continue;
-            };
             match member {
                 AttributeMember::Remove => {
                     let null: WrittenItems<'a> = vec![ExpandedItem::text(NULL_URI.as_str())];
-                    self.compact_property(result, &attribute, &null)?;
+                    self.compact_property(result, Property::Attribute(name.as_str()), &null)?;
                 }
                 AttributeMember::Instances(instances) => {
+                    let Some(key) = self.terms.attribute_key(name.as_str())? else {
+                        continue;
+                    };
                     let items: WrittenItems<'a> = instances.iter().map(ExpandedItem::WrittenInstance).collect();
-                    self.compact_attribute(result, &attribute, &items)?;
+                    self.compact_attribute(result, &key, &items)?;
                 }
             }
         }
@@ -126,7 +136,7 @@ impl Walk<'_> {
     fn compact_date_time_slot(
         &mut self,
         result: &mut CompactedObject<'_>,
-        member: &Term<IriBuf, BlankIdBuf>,
+        member: ReservedMember,
         slot: Option<&Slot<NgsiLdDateTime>>,
     ) -> Result<(), Undecidable> {
         let text = slot.map(|slot| match slot {
@@ -138,15 +148,15 @@ impl Walk<'_> {
 }
 
 /// The items a written value holds under its carrier.
-fn written_items(value: &WrittenValue) -> Result<WrittenItems<'_>, Undecidable> {
+fn written_items<'a>(value: &'a WrittenValue, terms: &TermContext) -> Result<WrittenItems<'a>, Undecidable> {
     Ok(match value {
-        WrittenValue::Value(values) => ExpandedItem::of_values(values.as_slice())?,
+        WrittenValue::Value(values) => ExpandedItem::of_values(values.as_slice(), terms)?,
         WrittenValue::Geometry(geometry) => carrier_items::geometry(geometry),
-        WrittenValue::Object(objects) => carrier_items::references(objects.iter().map(Uri::as_str)),
+        WrittenValue::Object(objects) => carrier_items::stored_references(objects.iter()),
         WrittenValue::LanguageMap(entries) => carrier_items::language_entries(entries),
-        WrittenValue::Vocab(vocab) => carrier_items::references(vocab.iter().map(NgsiLdReference::as_str)),
+        WrittenValue::Vocab(vocab) => carrier_items::named_references(terms, vocab.iter().map(NgsiLdReference::as_str)),
         WrittenValue::Json(json) => carrier_items::json_literals(json.as_slice())?,
-        WrittenValue::ValueList(items) => carrier_items::value_list(items)?,
+        WrittenValue::ValueList(items) => carrier_items::value_list(items, terms)?,
         WrittenValue::ObjectList(objects) => carrier_items::object_list(objects),
     })
 }

@@ -8,17 +8,33 @@
 //! a document for them, and refuses a selected term whose definition makes
 //! compaction depend on more than the term itself (see
 //! [`Undecidable`](crate::undecidable::Undecidable)).
+//!
+//! A selected key depends only on the property, the shape of the value (see
+//! [`Shape`]) and the context, and an `@type` value only on the type and the
+//! context, while every entity of a page asks the same questions again. Each
+//! answer is therefore asked of the library once per request and remembered:
+//! the members and types NGSI-LD reserves in fixed cells, the names the model
+//! holds as text by their text. A value whose shape no remembered answer may
+//! stand for is asked about directly.
 
 #![expect(clippy::absolute_paths, reason = "clippy reads a nested item of a grouped import as an inline path")]
 
 use crate::{
+    array_form::ArrayForm,
     compacted::{Compacted, ProcessorCompacted},
+    keyword_keys::KeywordKeys,
+    name_facts::NamedTerms,
+    node_target::{NodeIdentifier, NodeTarget},
+    reserved_selections::ReservedSelections,
+    reserved_terms::{IriTerm, reserved},
+    selected_for::{Property, TypeName},
+    selection::{SelectedTerm, Selection, TypeValue},
     undecidable::Undecidable,
+    value_shape::{NodeIdentity, ShapeClass, ValueShape},
 };
 use andromeda_json_literal::processor_json::read_processor_json;
 use andromeda_jsonld::engine::compaction_context::CompactionContext;
 use andromeda_ngsi_ld_representation::compact_node::{aliased_node::AliasedNode, contained_node::ContainedNode};
-use dashmap::DashMap;
 use jsonld::{
     BlankIdBuf,
     Container,
@@ -28,49 +44,51 @@ use jsonld::{
     IriBuf,
     Options,
     Term,
+    ValidId,
     Value,
     compaction::{
         IriConfusedWithPrefix,
         Options as CompactionOptions,
         ValueHint,
-        ValueKind,
         compact_iri,
         compact_iri_with_hint,
         compact_node_reference,
         compact_value,
-        keyword_alias,
-        types_as_array,
         values_as_array,
     },
     rdfx::vocabulary::no_vocabulary,
-    syntax::Keyword,
 };
 use std::sync::Arc;
 
 /// The container kinds whose map the walk does not write.
 const MAP_CONTAINERS: [ContainerKind; 4] = [ContainerKind::Index, ContainerKind::Id, ContainerKind::Type, ContainerKind::Graph];
 
-/// One processed context, with the attribute keys one request has selected in
-/// it so far.
+/// One processed context, with the answers one request has had from it so
+/// far.
 #[derive(Debug)]
 pub(crate) struct TermContext {
     /// The processed context every decision is taken in.
     context: Arc<CompactionContext>,
     /// The options the processor compacts with.
     options: CompactionOptions,
-    /// The key each attribute IRI compacted to, for an attribute instance
-    /// node: an attribute recurs in every entity of a page, and its key never
-    /// depends on the instance.
-    attribute_keys: DashMap<Box<str>, Arc<str>>,
+    /// The keys the keywords are written under.
+    keywords: KeywordKeys,
+    /// The answers for the members and types NGSI-LD reserves.
+    reserved: Box<ReservedSelections>,
+    /// The answers for the names the model holds as text.
+    names: NamedTerms,
 }
 
 impl TermContext {
     /// Ask `context` with the options the processor compacts with.
     pub(crate) fn new(context: Arc<CompactionContext>) -> TermContext {
+        let options = Options::<IriBuf>::default().compaction_options();
         TermContext {
+            keywords: KeywordKeys::of(context.active_context(), options),
             context,
-            options: Options::<IriBuf>::default().compaction_options(),
-            attribute_keys: DashMap::new(),
+            options,
+            reserved: ReservedSelections::boxed(),
+            names: NamedTerms::new(),
         }
     }
 
@@ -86,37 +104,96 @@ impl TermContext {
         self.context.active_context()
     }
 
-    /// The key `keyword` is written under: its alias, or its own spelling.
-    pub(crate) fn keyword(&self, keyword: Keyword) -> &str {
-        keyword_alias(no_vocabulary(), self.context(), self.options, keyword)
+    /// The keys the keywords are written under.
+    pub(crate) const fn keywords(&self) -> &KeywordKeys {
+        &self.keywords
     }
 
     /// The key an attribute is written under for one of its instance nodes.
     ///
     /// An instance node carries no `@id`, so the selection is the same for
-    /// every instance of the attribute and is remembered by the attribute's
-    /// expanded name.
-    pub(crate) fn attribute_key(&self, attribute: &Term<IriBuf, BlankIdBuf>) -> Result<Option<Arc<str>>, Undecidable> {
-        let name = attribute.as_str();
-        if let Some(key) = self.attribute_keys.get(name) {
-            return Ok(Some(Arc::clone(key.value())));
-        }
-        let key = self.property_key(attribute, ValueHint::new(ValueKind::Node { id: None }))?;
-        if let Some(key) = &key {
-            self.attribute_keys.insert(Box::from(name), Arc::clone(key));
-        }
-        Ok(key)
+    /// every instance of the attribute.
+    pub(crate) fn attribute_key(&self, name: &str) -> Selection {
+        self.names.with(name, |facts| {
+            facts.attribute_key(|term| if_property(term, || self.selected(term, ValueShape::Node(None))))
+        })
     }
 
-    /// The key `property` is written under for a value of the shape `hint`
-    /// describes (JSON-LD 1.1 API section 6.2.2 term selection).
+    /// The key `property` is written under for `value` (JSON-LD 1.1 API
+    /// section 6.2.2 term selection), remembered for the request by the
+    /// shape of the value.
     ///
     /// # Errors
     ///
     /// Returns the [`Undecidable`] reason when the selected term carries a
     /// scoped context, nests its values, or keys them in a map container, or
-    /// when the IRI is confused with a prefix.
-    pub(crate) fn property_key(&self, property: &Term<IriBuf, BlankIdBuf>, hint: ValueHint<'_, IriBuf, BlankIdBuf>) -> Result<Option<Arc<str>>, Undecidable> {
+    /// when an IRI is confused with a prefix.
+    pub(crate) fn select(&self, property: Property<'_>, value: ValueShape<'_>) -> Selection {
+        let Some(shape) = value.shape(|target| self.identity_of(target.term())) else {
+            return self.select_directly(property, value);
+        };
+        match property {
+            Property::Reserved(member) => match ShapeClass::of(shape) {
+                Some(class) => self.reserved.member_key(member, class, || self.selected(reserved().member(member), value)),
+                None => self.names.with(reserved().member(member).as_str(), |facts| {
+                    facts.member_key(shape, |term| self.selected(term, value))
+                }),
+            },
+            Property::Attribute(name) => self.names.with(name, |facts| {
+                if_property(facts.term(), || facts.member_key(shape, |term| self.selected(term, value)))
+            }),
+            Property::Member(name) => self.names.with(name, |facts| facts.member_key(shape, |term| self.selected(term, value))),
+            Property::Keyword(keyword) => self.selected(&Term::Keyword(keyword), value),
+        }
+    }
+
+    /// What an `@type` value compacts to, refused when it is a term carrying
+    /// a type-scoped context, remembered for the request.
+    pub(crate) fn type_value(&self, name: TypeName<'_>) -> TypeValue {
+        match name {
+            TypeName::Family(family) => self.reserved.family_type(family, || self.compacted_type(reserved().family(family))),
+            TypeName::Geometry(geometry_type) => self
+                .reserved
+                .geometry_type(geometry_type, || self.compacted_type(reserved().geometry_type(geometry_type))),
+            TypeName::Named(name) => self.names.with(name, |facts| facts.type_value(|term| self.compacted_type(term))),
+        }
+    }
+
+    /// The `@id` a name the model holds as text stands for, parsed once per
+    /// request.
+    pub(crate) fn named_target(&self, name: &str) -> NodeTarget {
+        NodeTarget::Shared(self.names.shared(name))
+    }
+
+    /// The datatype a literal's `@type` text names.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Undecidable::UnrepresentableValue`] for a datatype that is
+    /// not an IRI.
+    pub(crate) fn datatype(&self, name: &str) -> Result<IriBuf, Undecidable> {
+        self.names.with(name, |facts| match facts.term() {
+            Term::Id(Id::Valid(ValidId::Iri(iri))) => Ok(iri.clone()),
+            Term::Id(Id::Valid(ValidId::Blank(_)) | Id::Invalid(_)) | Term::Null | Term::Keyword(_) => Err(Undecidable::UnrepresentableValue),
+        })
+    }
+
+    /// A node reference to `target` compacted under `key`; remembered when
+    /// the target is a name the request parsed, whose references recur.
+    pub(crate) fn reference_value<'a>(&self, target: &NodeTarget, key: &SelectedTerm) -> Result<Compacted<'a>, Undecidable> {
+        match target {
+            NodeTarget::Owned(term) => self.compacted_reference(term, key.key()),
+            NodeTarget::Shared(facts) => facts.reference_value(key.key(), || self.compacted_reference(facts.term(), key.key())),
+        }
+    }
+
+    /// The key `property` is written under for a value of the shape `hint`
+    /// describes, asked of the library.
+    ///
+    /// # Errors
+    ///
+    /// As [`TermContext::select`].
+    pub(crate) fn property_key(&self, property: &IriTerm, hint: ValueHint<'_, IriBuf, BlankIdBuf>) -> Result<Option<Arc<str>>, Undecidable> {
         let key = compact_iri_with_hint(no_vocabulary(), self.context(), property, hint, true, false, self.options).map_err(confused)?;
         if let Some(key) = &key {
             self.admit_property_term(key)?;
@@ -124,23 +201,9 @@ impl TermContext {
         Ok(key)
     }
 
-    /// What a `@type` value compacts to, refused when it is a term carrying a
-    /// type-scoped context.
-    pub(crate) fn type_term(&self, ty: &Term<IriBuf, BlankIdBuf>) -> Result<Option<Arc<str>>, Undecidable> {
-        let term = compact_iri(no_vocabulary(), self.context(), ty, true, false, self.options).map_err(confused)?;
-        let type_scoped = term
-            .as_deref()
-            .and_then(|term| self.context().get(term))
-            .is_some_and(|definition| definition.context().is_some());
-        if type_scoped {
-            return Err(Undecidable::TypeScopedContext);
-        }
-        Ok(term)
-    }
-
     /// What an `@id` value compacts to: an IRI reference, relative to the
     /// context's base IRI when it has one.
-    pub(crate) fn identifier(&self, id: &Term<IriBuf, BlankIdBuf>) -> Result<Option<Arc<str>>, Undecidable> {
+    pub(crate) fn identifier(&self, id: &IriTerm) -> Result<Option<Arc<str>>, Undecidable> {
         compact_iri(no_vocabulary(), self.context(), id, false, false, self.options).map_err(confused)
     }
 
@@ -152,32 +215,89 @@ impl TermContext {
     }
 
     /// A node reference compacted under `key`.
-    pub(crate) fn node_reference<'a>(&self, id: &Id<IriBuf, BlankIdBuf>, key: &str) -> Result<Compacted<'a>, Undecidable> {
+    pub(crate) fn node_reference<'a>(&self, id: &NodeIdentifier, key: &str) -> Result<Compacted<'a>, Undecidable> {
         compact_node_reference(no_vocabulary(), id, None, self.context(), Some(key), self.options)
             .map(|compacted| read_processor_json(compacted, &mut ProcessorCompacted))
             .map_err(confused)
     }
 
-    /// The container mapping of the term `key`.
-    pub(crate) fn container(&self, key: &str) -> Container {
-        self.context().get(key).map_or(Container::None, |definition| definition.container())
-    }
-
-    /// Whether the values written under `key` stay an array even when there
-    /// is only one.
-    pub(crate) fn values_as_array(&self, key: &str) -> bool {
-        values_as_array(self.container(key), key, self.options.compact_arrays)
-    }
-
-    /// Whether the `@type` values written under `type_alias` stay an array
-    /// even when there is only one.
-    pub(crate) fn types_as_array(&self, type_alias: &str) -> bool {
-        types_as_array(self.context(), type_alias, self.options)
-    }
-
     /// Whether a single-element array is written as its element.
     pub(crate) const fn compacts_arrays(&self) -> bool {
         self.options.compact_arrays
+    }
+
+    /// The key `property` is written under for `value`, asked of the library
+    /// without remembering it.
+    fn select_directly(&self, property: Property<'_>, value: ValueShape<'_>) -> Selection {
+        match property {
+            Property::Reserved(member) => self.selected(reserved().member(member), value),
+            Property::Attribute(name) => self.names.with(name, |facts| if_property(facts.term(), || self.selected(facts.term(), value))),
+            Property::Member(name) => self.names.with(name, |facts| self.selected(facts.term(), value)),
+            Property::Keyword(keyword) => self.selected(&Term::Keyword(keyword), value),
+        }
+    }
+
+    /// The key `property` is written under for `value`, with what its term
+    /// definition says of the values placed under it.
+    fn selected(&self, property: &IriTerm, value: ValueShape<'_>) -> Selection {
+        let Some(key) = self.property_key(property, value.hint()?)? else {
+            return Ok(None);
+        };
+        let container = self.container(&key);
+        let form = ArrayForm::from(values_as_array(container, &key, self.options.compact_arrays));
+        Ok(Some(SelectedTerm::new(key, container, form)))
+    }
+
+    /// What term selection reads off a node's `@id`, or `None` when only the
+    /// library can tell.
+    ///
+    /// The IRI compaction algorithm prefers a `@vocab`-typed term for a node
+    /// whose `@id` compacts to a term with that `@id` as its IRI mapping. The
+    /// inverse context holds every term definition under its IRI mapping, so
+    /// an `@id` it has no entry for is no such term without being compacted.
+    /// Compacting it would still be refused as an IRI confused with a prefix
+    /// when its scheme is a term, which the library then raises from the
+    /// selection itself, so such an `@id` is left to it.
+    fn identity_of(&self, id: &IriTerm) -> Option<NodeIdentity> {
+        let context = self.context();
+        if context.inverse().get(id).is_none() {
+            let confusable = id.as_iri().is_some_and(|iri| context.contains_term(iri.scheme()));
+            return (!confusable).then_some(NodeIdentity::IdIsNotTerm);
+        }
+        let compacted = compact_iri(no_vocabulary(), context, id, true, false, self.options).ok()?;
+        let is_term = compacted
+            .as_deref()
+            .and_then(|term| context.get(term))
+            .and_then(|definition| definition.value())
+            .is_some_and(|mapping| mapping == id);
+        Some(if is_term { NodeIdentity::IdIsTerm } else { NodeIdentity::IdIsNotTerm })
+    }
+
+    /// What an `@type` value compacts to, refused when it is a term carrying
+    /// a type-scoped context.
+    fn compacted_type(&self, ty: &IriTerm) -> TypeValue {
+        let term = compact_iri(no_vocabulary(), self.context(), ty, true, false, self.options).map_err(confused)?;
+        let type_scoped = term
+            .as_deref()
+            .and_then(|term| self.context().get(term))
+            .is_some_and(|definition| definition.context().is_some());
+        if type_scoped {
+            return Err(Undecidable::TypeScopedContext);
+        }
+        Ok(term)
+    }
+
+    /// A node reference to `target` compacted under `key`.
+    fn compacted_reference<'a>(&self, target: &IriTerm, key: &str) -> Result<Compacted<'a>, Undecidable> {
+        let Term::Id(id) = target else {
+            return Err(Undecidable::UnrepresentableValue);
+        };
+        self.node_reference(id, key)
+    }
+
+    /// The container mapping of the term `key`.
+    fn container(&self, key: &str) -> Container {
+        self.context().get(key).map_or(Container::None, |definition| definition.container())
     }
 
     /// Refuse a selected property term whose definition makes compaction
@@ -198,6 +318,17 @@ impl TermContext {
         }
         Ok(())
     }
+}
+
+/// What `select` answers when an attribute's expanded name names a property,
+/// an IRI or a blank node identifier, and no key when it names anything else:
+/// member expansion drops such a name.
+fn if_property(name: &IriTerm, select: impl FnOnce() -> Selection) -> Selection {
+    let names_property = match name {
+        Term::Id(id) => id.is_valid(),
+        Term::Null | Term::Keyword(_) => false,
+    };
+    if names_property { select() } else { Ok(None) }
 }
 
 /// The walk's reading of an IRI the library cannot write.

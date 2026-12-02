@@ -11,6 +11,8 @@
 use crate::{
     compacted::{Compacted, ProcessorCompacted},
     compacted_mode::CompactedMode,
+    node_target::NodeTarget,
+    term_context::TermContext,
     undecidable::Undecidable,
 };
 use andromeda_json_literal::{JsonLiteral, processor_json::read_processor_json};
@@ -28,7 +30,6 @@ use andromeda_ngsi_ld_representation::sys_attrs::SysAttrsInclusion;
 use jsonld::{
     BlankIdBuf,
     Direction,
-    Id,
     IriBuf,
     LangString,
     Value,
@@ -36,9 +37,7 @@ use jsonld::{
     object::Literal,
     syntax::{LenientLangTagBuf, NumberBuf},
 };
-
-/// A JSON-LD node identifier.
-pub(crate) type NodeIdentifier = Id<IriBuf, BlankIdBuf>;
+use std::sync::Arc;
 
 /// One stored attribute instance with the members it is written with.
 pub(crate) struct StoredInstance<'a> {
@@ -55,9 +54,9 @@ pub(crate) enum ExpandedItem<'a, M: ValueMode> {
     /// A value object.
     Value(Value<IriBuf>),
     /// A node reference: a node object holding only an `@id`.
-    Reference(NodeIdentifier),
+    Reference(NodeTarget),
     /// A node of a structured value, with its `@id` when it has one.
-    Node(&'a ValueNode<M>, Option<NodeIdentifier>),
+    Node(&'a ValueNode<M>, Option<NodeTarget>),
     /// A list object.
     List(Vec<ExpandedItem<'a, M>>),
     /// A stored attribute instance node.
@@ -72,28 +71,28 @@ pub(crate) enum ExpandedItem<'a, M: ValueMode> {
 }
 
 impl<'a, M: CompactedMode> ExpandedItem<'a, M> {
-    /// The item a model value stands for.
+    /// The item a model value stands for, its datatype read through `terms`.
     ///
     /// # Errors
     ///
     /// Returns [`Undecidable::UnrepresentableValue`] for a value with no
     /// JSON-LD form the walk can build.
-    pub(crate) fn of_value(value: &'a ExpandedValue<M>) -> Result<ExpandedItem<'a, M>, Undecidable> {
+    pub(crate) fn of_value(value: &'a ExpandedValue<M>, terms: &TermContext) -> Result<ExpandedItem<'a, M>, Undecidable> {
         match value {
-            ExpandedValue::Literal(literal) => literal_value(literal).map(ExpandedItem::Value),
+            ExpandedValue::Literal(literal) => literal_value(literal, terms).map(ExpandedItem::Value),
             ExpandedValue::Json(json) => json_value(json).map(ExpandedItem::Value),
             ExpandedValue::Node(node) => Ok(match node.id() {
-                Some(id) if node.is_reference() => ExpandedItem::Reference(node_identifier(id.as_str())),
-                Some(id) => ExpandedItem::Node(node, Some(node_identifier(id.as_str()))),
+                Some(id) if node.is_reference() => ExpandedItem::Reference(NodeTarget::of_node_id(id)),
+                Some(id) => ExpandedItem::Node(node, Some(NodeTarget::of_node_id(id))),
                 None => ExpandedItem::Node(node, None),
             }),
-            ExpandedValue::List(items) => items.iter().map(ExpandedItem::of_value).collect::<Result<Vec<_>, _>>().map(ExpandedItem::List),
+            ExpandedValue::List(items) => ExpandedItem::of_values(items, terms).map(ExpandedItem::List),
         }
     }
 
     /// The items of a run of model values.
-    pub(crate) fn of_values(values: &'a [ExpandedValue<M>]) -> Result<Vec<ExpandedItem<'a, M>>, Undecidable> {
-        values.iter().map(ExpandedItem::of_value).collect()
+    pub(crate) fn of_values(values: &'a [ExpandedValue<M>], terms: &TermContext) -> Result<Vec<ExpandedItem<'a, M>>, Undecidable> {
+        values.iter().map(|value| ExpandedItem::of_value(value, terms)).collect()
     }
 }
 
@@ -124,19 +123,16 @@ impl<M: ValueMode> ExpandedItem<'_, M> {
         json_value(json).map(ExpandedItem::Value)
     }
 
-    /// A node reference to `iri`.
-    pub(crate) fn reference(iri: &str) -> Self {
-        ExpandedItem::Reference(node_identifier(iri))
-    }
-
-    /// The shape term selection reads off the item (JSON-LD 1.1 API section
-    /// 6.2.2). A list is described by its items' shapes where it is selected
-    /// for; as an item of another list only its being no value object counts.
+    /// What term selection reads off the item as the item of a list (JSON-LD
+    /// 1.1 API section 6.2.2): only whether it is a value object and, if so,
+    /// its type, language and direction.
     pub(crate) fn kind(&self) -> ValueKind<'_, IriBuf, BlankIdBuf> {
         match self {
             ExpandedItem::Value(value) => value_kind(value),
-            ExpandedItem::Reference(id) => ValueKind::Node { id: Some(id) },
-            ExpandedItem::Node(_, id) => ValueKind::Node { id: id.as_ref() },
+            ExpandedItem::Reference(target) => ValueKind::Node { id: target.id() },
+            ExpandedItem::Node(_, target) => ValueKind::Node {
+                id: target.as_ref().and_then(NodeTarget::id),
+            },
             ExpandedItem::List(_) => ValueKind::List(&[]),
             ExpandedItem::StoredInstance(_) | ExpandedItem::WrittenInstance(_) | ExpandedItem::Geometry(_) | ExpandedItem::WrappedObject(_) => {
                 ValueKind::Node { id: None }
@@ -167,25 +163,16 @@ pub(crate) fn scalar_of<'a>(value: &Value<IriBuf>) -> Compacted<'a> {
             Literal::Null => Compacted::Null,
             Literal::Boolean(flag) => Compacted::Boolean(*flag),
             Literal::Number(number) => Compacted::Number(number.clone()),
-            Literal::String(text) => Compacted::String(Box::from(text.as_str())),
+            Literal::String(text) => Compacted::String(Arc::from(text.as_str())),
         },
-        Value::LangString(string) => Compacted::String(Box::from(string.as_str())),
+        Value::LangString(string) => Compacted::String(Arc::from(string.as_str())),
         Value::Json(json) => read_processor_json(json.clone(), &mut ProcessorCompacted), // clone: the expanded item keeps its literal
     }
 }
 
-/// The `@id` of a node, read as the processor reads one: an IRI, a blank node
-/// identifier, or a string kept as an invalid identifier.
-pub(crate) fn node_identifier(text: &str) -> NodeIdentifier {
-    Id::from_string(text.to_owned())
-}
-
 /// The library's value object for a model literal.
-fn literal_value(literal: &ModelLiteral) -> Result<Value<IriBuf>, Undecidable> {
-    let datatype = literal
-        .datatype()
-        .map(|datatype| IriBuf::new(datatype.as_str().to_owned()).map_err(|_| Undecidable::UnrepresentableValue))
-        .transpose()?;
+fn literal_value(literal: &ModelLiteral, terms: &TermContext) -> Result<Value<IriBuf>, Undecidable> {
+    let datatype = literal.datatype().map(|datatype| terms.datatype(datatype.as_str())).transpose()?;
     let scalar = match literal.value() {
         LiteralValue::Number(number) => Literal::Number(number_buf(number)?),
         LiteralValue::Boolean(flag) => Literal::Boolean(*flag),

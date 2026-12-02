@@ -12,6 +12,7 @@
 //! `@language` map of `languageMap`) are the NGSI-LD shape itself and are not
 //! among these terms.
 
+use foldhash::fast::RandomState;
 use std::collections::HashMap;
 
 /// What a term's container makes of the members compacted under it.
@@ -29,14 +30,18 @@ pub enum TermContainer {
 
 /// The terms of a context whose container reshapes what is compacted under
 /// them.
+///
+/// Every member name of a compact document is looked up here, so the terms are
+/// hashed with foldhash, a fast hasher randomly seeded per process, the one the
+/// JSON-LD processor keys the context's own term definitions with.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct ContainerTerms(HashMap<Box<str>, TermContainer>);
+pub struct ContainerTerms(HashMap<Box<str>, TermContainer, RandomState>);
 
 impl ContainerTerms {
     /// No term reshapes what is compacted under it.
     #[must_use]
     pub fn none() -> ContainerTerms {
-        ContainerTerms(HashMap::new())
+        ContainerTerms(HashMap::default())
     }
 
     /// Record that `container` reshapes what is compacted under `term`.

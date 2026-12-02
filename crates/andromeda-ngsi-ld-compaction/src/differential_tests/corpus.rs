@@ -26,7 +26,7 @@ pub(crate) struct StoredDocument {
 }
 
 /// A compact entity and the context it is written with.
-struct Written {
+pub(crate) struct Written {
     /// What the document exercises.
     name: &'static str,
     /// The entity as a client writes it.
@@ -37,9 +37,14 @@ struct Written {
 
 /// Expand and stamp every corpus entity as a create stores it.
 pub(crate) async fn stored_documents(engine: &JsonLdEngine) -> Vec<StoredDocument> {
+    stamped(engine, written_entities()).await
+}
+
+/// Expand and stamp each written entity as a create stores it.
+pub(crate) async fn stamped(engine: &JsonLdEngine, written: Vec<Written>) -> Vec<StoredDocument> {
     let stamped_at = SystemInstant::new(Utc.with_ymd_and_hms(2025, 6, 1, 8, 30, 15).single().expect("a valid instant"));
     let mut stored = Vec::new();
-    for written in written_entities() {
+    for written in written {
         let expanded = expanded(engine, &written.entity, &written.context).await;
         let mut state = EntityState::from_slice(&serde_json::to_vec(&expanded).expect("the expansion renders")).expect("the corpus entity is a state");
         state.settle(None, stamped_at);
@@ -50,7 +55,7 @@ pub(crate) async fn stored_documents(engine: &JsonLdEngine) -> Vec<StoredDocumen
 }
 
 /// A compact entity written under the core context alone.
-fn core(name: &'static str, entity: Value) -> Written {
+pub(crate) fn core(name: &'static str, entity: Value) -> Written {
     Written {
         name,
         entity,

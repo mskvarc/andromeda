@@ -11,43 +11,43 @@
 use crate::{
     compacted::{Compacted, CompactedObject},
     compacted_mode::{CompactedMode, MemberValues},
-    expanded_item::{ExpandedItem, NodeIdentifier, node_identifier},
-    reserved_terms::reserved,
+    expanded_item::ExpandedItem,
+    node_target::NodeTarget,
+    reserved_terms::ReservedMember,
+    selected_for::{Property, TypeName},
     undecidable::Undecidable,
-    walk::{Walk, member_term},
+    walk::Walk,
 };
-use andromeda_ngsi_ld_entity::{document::value_carrier::ValueCarrier, expanded_value::ValueNode, value_mode::Stored};
+use andromeda_ngsi_ld_entity::{expanded_value::ValueNode, value_mode::Stored};
+use andromeda_ngsi_ld_lexicon::uri::Uri;
 use andromeda_ngsi_ld_vocabulary::ngsi_ld_null::NULL_URI;
-use jsonld::Term;
 
 impl Walk<'_> {
     /// Compact a node of a structured value.
-    pub(crate) fn compact_value_node<'a, M: CompactedMode>(
-        &mut self,
-        node: &'a ValueNode<M>,
-        id: Option<&NodeIdentifier>,
-    ) -> Result<Compacted<'a>, Undecidable> {
+    pub(crate) fn compact_value_node<'a, M: CompactedMode>(&mut self, node: &'a ValueNode<M>, id: Option<&NodeTarget>) -> Result<Compacted<'a>, Undecidable> {
         let mut result = CompactedObject::new();
-        let types: Vec<_> = node.types().iter().map(|ty| Term::Id(node_identifier(ty.as_str()))).collect();
-        let id = id.map(|id| Term::Id(id.clone()));
-        self.write_identity(&mut result, id.as_ref(), &types)?;
+        let types = node
+            .types()
+            .iter()
+            .map(|ty| self.terms.type_value(TypeName::Named(ty.as_str())))
+            .collect::<Result<Vec<_>, _>>()?;
+        self.write_identity(&mut result, id.map(NodeTarget::term), &types)?;
         for (name, member) in node.members() {
-            let property = member_term(name);
             let items = match M::member_values(member) {
-                MemberValues::Values(values) => ExpandedItem::of_values(values)?,
+                MemberValues::Values(values) => ExpandedItem::of_values(values, self.terms)?,
                 MemberValues::Null => vec![ExpandedItem::text(NULL_URI.as_str())],
             };
-            self.compact_property(&mut result, &property, &items)?;
+            self.compact_property(&mut result, Property::Member(name.as_str()), &items)?;
         }
         Ok(Compacted::Object(result))
     }
 
     /// Compact a `ListRelationship` item written as a Relationship object,
     /// `{"hasObject": [{"@id": uri}]}`.
-    pub(crate) fn compact_wrapped_object<'a>(&mut self, uri: &str) -> Result<Compacted<'a>, Undecidable> {
+    pub(crate) fn compact_wrapped_object<'a>(&mut self, uri: &Uri) -> Result<Compacted<'a>, Undecidable> {
         let mut result = CompactedObject::new();
-        let target: [ExpandedItem<'a, Stored>; 1] = [ExpandedItem::reference(uri)];
-        self.compact_property(&mut result, reserved().carrier(ValueCarrier::Object), &target)?;
+        let target: [ExpandedItem<'a, Stored>; 1] = [ExpandedItem::Reference(NodeTarget::stored(uri))];
+        self.compact_property(&mut result, Property::Reserved(ReservedMember::Object), &target)?;
         Ok(Compacted::Object(result))
     }
 }

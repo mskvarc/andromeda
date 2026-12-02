@@ -24,6 +24,7 @@
 //! the `TermCompactor` an expanded query filter is spelled back with.
 
 pub mod aggregated_entity;
+mod array_form;
 mod carrier_items;
 mod compacted;
 mod compacted_mode;
@@ -38,18 +39,28 @@ pub mod entity_compactor;
 mod expanded_item;
 mod geometry_compaction;
 mod instance_compaction;
+mod keyword_keys;
 mod member_insertion;
 pub mod name_compaction;
+mod name_facts;
 mod node_compaction;
+mod node_target;
 mod patch_reading;
 mod processor_fallback;
 mod property_compaction;
+mod reserved_selections;
 mod reserved_terms;
+mod selected_for;
+mod selection;
+mod shape_view;
 mod state_compaction;
 mod state_reading;
 mod term_compaction;
 mod term_context;
+#[cfg(test)]
+mod term_selection_tests;
 mod undecidable;
+mod value_shape;
 mod walk;
 
 #[cfg(test)]
