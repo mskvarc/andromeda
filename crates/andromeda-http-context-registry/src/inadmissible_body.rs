@@ -26,7 +26,8 @@ impl InadmissibleBody {
             refused @ (JsonLiteralError::DuplicateMember { .. }
             | JsonLiteralError::Number { .. }
             | JsonLiteralError::TooDeep { .. }
-            | JsonLiteralError::ProcessorText { .. }) => InadmissibleBody::Refused(refused),
+            | JsonLiteralError::ProcessorText { .. }
+            | JsonLiteralError::Unwritable { .. }) => InadmissibleBody::Refused(refused),
         }
     }
 }
@@ -40,7 +41,11 @@ impl RequestRefusal for InadmissibleBody {
             InadmissibleBody::NotJson(refusal) => refusal.error_type(),
             InadmissibleBody::Refused(JsonLiteralError::DuplicateMember { .. }) => NgsiLdErrorType::BadRequestData,
             InadmissibleBody::Refused(
-                JsonLiteralError::Syntax { .. } | JsonLiteralError::Number { .. } | JsonLiteralError::TooDeep { .. } | JsonLiteralError::ProcessorText { .. },
+                JsonLiteralError::Syntax { .. }
+                | JsonLiteralError::Number { .. }
+                | JsonLiteralError::TooDeep { .. }
+                | JsonLiteralError::ProcessorText { .. }
+                | JsonLiteralError::Unwritable { .. },
             ) => NgsiLdErrorType::InvalidRequest,
         }
     }

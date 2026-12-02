@@ -22,7 +22,6 @@ use andromeda_ngsi_ld_representation::{
     compact_node::{CompactNode, NodeShape},
     sys_attrs::SysAttrsInclusion,
 };
-use std::convert::Infallible;
 
 /// Compact entity state through the processor.
 pub(crate) async fn entity_through_processor(
@@ -43,22 +42,17 @@ pub(crate) async fn entity_through_processor(
 
 /// The entity a compacted document holds: the document, or the first node of
 /// the array the processor answered with.
-fn read_entity<'n, N: CompactNode<'n, Unreadable = Infallible>>(document: N) -> Result<Entity, CompactionError> {
+fn read_entity<'n, N: CompactNode<'n>>(document: N) -> Result<Entity, CompactionError> {
     <Entity>::from_node(first_node(document)).map_err(|error| match error {
         NodeReadError::Refused(refused) => CompactionError::Refused(refused),
-        NodeReadError::Unreadable(never) => match never {},
     })
 }
 
 /// The partial entity a compacted document holds, read as [`read_entity`]
 /// reads an entity and its attributes as `reading` says.
-fn read_patch<'n, M: MemberReading, N: CompactNode<'n, Unreadable = Infallible>>(
-    document: N,
-    reading: PatchReading,
-) -> Result<EntityPatch<M>, CompactionError> {
+fn read_patch<'n, M: MemberReading, N: CompactNode<'n>>(document: N, reading: PatchReading) -> Result<EntityPatch<M>, CompactionError> {
     reading.read(first_node(document)).map_err(|error| match error {
         NodeReadError::Refused(refused) => CompactionError::Refused(refused),
-        NodeReadError::Unreadable(never) => match never {},
     })
 }
 
@@ -100,7 +94,6 @@ pub(crate) async fn temporal_through_processor(
     };
     TemporalEntity::from_node(node).map_err(|error| match error {
         NodeReadError::Refused(refused) => CompactionError::Refused(refused),
-        NodeReadError::Unreadable(never) => match never {},
     })
 }
 
@@ -115,7 +108,6 @@ pub(crate) async fn scope_history_through_processor(
     let compacted = compactor.compact(ExpandedText::Assembled(&document), CompactOptions::default()).await?;
     TemporalAttribute::scope_history_of(first_node(terms.read(JsonPiece::new(&compacted)))).map_err(|error| match error {
         NodeReadError::Refused(refused) => CompactionError::Refused(refused),
-        NodeReadError::Unreadable(never) => match never {},
     })
 }
 

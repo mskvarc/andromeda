@@ -6,12 +6,11 @@ use crate::{
         geo_property_value::GeoPropertyValue,
         instance_node::{geo_value, json, member, ngsi_ld_value, value_list},
         language_property::{LanguageMap, LanguageMapValue},
-        member_value_reading::ReadError,
         object_list::RelationshipObjectList,
         one_or_many::OneOrMany,
         value::NgsiLdValue,
     },
-    node_refusal::RefusedMember,
+    node_refusal::{NodeReadError, RefusedMember},
 };
 use andromeda_json_literal::JsonLiteral;
 use andromeda_ngsi_ld_lexicon::{attribute_type::AttributeType, coerced_term::CoercedTerm, uri::Uri};
@@ -60,8 +59,8 @@ impl MergeValue {
     /// # Errors
     ///
     /// Returns the refusal of a value that is none `family` holds, located at
-    /// the member, and the node's [`CompactNode::Unreadable`].
-    pub(crate) fn from_node<'n, N: CompactNode<'n>>(family: AttributeType, node: N) -> Result<MergeValue, ReadError<'n, N>> {
+    /// the member.
+    pub(crate) fn from_node<'n, N: CompactNode<'n>>(family: AttributeType, node: N) -> Result<MergeValue, NodeReadError> {
         let name = RefusedMember::Value(family);
         Ok(match family {
             AttributeType::Property => MergeValue::Property(ngsi_ld_value(node, name)?),
@@ -92,7 +91,7 @@ impl MergeValue {
 }
 
 /// A `languageMap`: a language map, or the untagged strings `lang` keys.
-fn language_map<'n, N: CompactNode<'n>>(node: N, name: RefusedMember) -> Result<LanguageMapPatch, ReadError<'n, N>> {
+fn language_map<'n, N: CompactNode<'n>>(node: N, name: RefusedMember) -> Result<LanguageMapPatch, NodeReadError> {
     match node.shape() {
         NodeShape::String(_) | NodeShape::Array(_) => member(node, name).map(LanguageMapPatch::Untagged),
         NodeShape::Null | NodeShape::Boolean(_) | NodeShape::Number(_) | NodeShape::Object(_) | NodeShape::Geometry(_) => {

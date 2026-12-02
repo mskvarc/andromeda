@@ -18,10 +18,10 @@ use crate::{
         common_fields::CommonAttributeFields,
         instance::AttributeValue,
         member_reading::MemberReading,
-        member_value_reading::{ReadError, attribute_name, optional_dataset_member, optional_instant_member, optional_member},
+        member_value_reading::{attribute_name, optional_dataset_member, optional_instant_member, optional_member},
         structure_budget,
     },
-    node_refusal::{NodeRefusal, RefusedMember},
+    node_refusal::{NodeReadError, NodeRefusal, RefusedMember},
 };
 use andromeda_ngsi_ld_lexicon::{
     attribute_name::AttributeName,
@@ -180,7 +180,7 @@ impl<'n, N: CompactNode<'n>> InstanceMembers<'n, N> {
     /// whose `value` is not one JSON object, and
     /// [`AttributeNodeFault::ValueMemberOfAnotherFamily`] for a value member
     /// the family's clause prohibits.
-    pub(crate) fn sorted(attribute: &str, family: AttributeType, members: NodeMembers<'n, N>) -> Result<InstanceMembers<'n, N>, ReadError<'n, N>> {
+    pub(crate) fn sorted(attribute: &str, family: AttributeType, members: NodeMembers<'n, N>) -> Result<InstanceMembers<'n, N>, NodeReadError> {
         let mut sorted = InstanceMembers {
             value: None,
             previous: None,
@@ -209,7 +209,7 @@ impl<'n, N: CompactNode<'n>> InstanceMembers<'n, N> {
                 }
                 .into());
             }
-            let member_kind = InstanceMember::of(attribute, family, &name).map_err(|fault| ReadError::<N>::from(NodeRefusal::Shape(fault)))?;
+            let member_kind = InstanceMember::of(attribute, family, &name).map_err(|fault| NodeReadError::from(NodeRefusal::Shape(fault)))?;
             let slot = match member_kind {
                 InstanceMember::Family => continue,
                 InstanceMember::Value => &mut sorted.value,
@@ -251,9 +251,8 @@ impl<'n, N: CompactNode<'n>> InstanceMembers<'n, N> {
     ///
     /// Returns [`NodeRefusal::Member`] for a system member that does not
     /// decode, [`NodeRefusal::AttributeName`] for a sub-attribute named by no
-    /// attribute name, the refusal of a sub-attribute, and the node's
-    /// [`CompactNode::Unreadable`].
-    pub(crate) fn common(&self) -> Result<CommonAttributeFields, ReadError<'n, N>> {
+    /// attribute name, and the refusal of a sub-attribute.
+    pub(crate) fn common(&self) -> Result<CommonAttributeFields, NodeReadError> {
         let system = &self.system;
         let mut sub_attributes = IndexMap::with_capacity(self.sub_attributes.len());
         for (name, member) in &self.sub_attributes {
@@ -261,8 +260,7 @@ impl<'n, N: CompactNode<'n>> InstanceMembers<'n, N> {
                 break;
             }
             structure_budget::spend(*member);
-            let attribute_name =
-                AttributeName::from_str(name).map_err(|source| ReadError::<N>::from(NodeRefusal::AttributeName(source)).within_member(name))?;
+            let attribute_name = AttributeName::from_str(name).map_err(|source| NodeReadError::from(NodeRefusal::AttributeName(source)).within_member(name))?;
             let value = AttributeValue::from_node(name, *member).map_err(|error| error.within_member(name))?;
             sub_attributes.insert(attribute_name, value);
         }

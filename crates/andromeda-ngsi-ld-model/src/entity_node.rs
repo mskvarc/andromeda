@@ -10,7 +10,7 @@
 use crate::{
     attribute::{
         member_reading::MemberReading,
-        member_value_reading::{ReadError, optional_instant_member, present_member, present_member_within},
+        member_value_reading::{optional_instant_member, present_member, present_member_within},
         structure_budget,
     },
     compact_member::decoded,
@@ -35,9 +35,8 @@ impl<M: MemberReading> Entity<M> {
     ///
     /// Returns [`NodeReadError::Refused`] for a node that is no entity: no
     /// object, an entity member that does not decode, an attribute named by no
-    /// attribute name or refused as an attribute, or a missing `id` or `type`;
-    /// and [`NodeReadError::Unreadable`] when a node of it has no JSON form.
-    pub fn from_node<'n, N: CompactNode<'n>>(node: N) -> Result<Entity<M>, ReadError<'n, N>> {
+    /// attribute name or refused as an attribute, or a missing `id` or `type`.
+    pub fn from_node<'n, N: CompactNode<'n>>(node: N) -> Result<Entity<M>, NodeReadError> {
         shared_members(node, EntityForm::Entity, AttributeReading::Member)?
             .into_entity()
             .map_err(|missing| NodeRefusal::Missing { member: missing.member() }.into())
@@ -50,7 +49,7 @@ impl<M: MemberReading> EntityPatch<M> {
     /// # Errors
     ///
     /// As [`Entity::from_node`], except that no member is required.
-    pub fn from_node<'n, N: CompactNode<'n>>(node: N) -> Result<EntityPatch<M>, ReadError<'n, N>> {
+    pub fn from_node<'n, N: CompactNode<'n>>(node: N) -> Result<EntityPatch<M>, NodeReadError> {
         shared_members(node, EntityForm::Patch, AttributeReading::Member).map(SharedMembers::into_patch)
     }
 
@@ -62,7 +61,7 @@ impl<M: MemberReading> EntityPatch<M> {
     /// # Errors
     ///
     /// As [`EntityPatch::from_node`].
-    pub fn from_fragment_node<'n, N: CompactNode<'n>>(node: N) -> Result<EntityPatch<M>, ReadError<'n, N>> {
+    pub fn from_fragment_node<'n, N: CompactNode<'n>>(node: N) -> Result<EntityPatch<M>, NodeReadError> {
         shared_members(node, EntityForm::Patch, AttributeReading::Fragment).map(SharedMembers::into_patch)
     }
 }
@@ -78,7 +77,7 @@ enum AttributeReading {
 
 impl AttributeReading {
     /// The member `node`, written for the attribute `name`, is.
-    fn read<'n, M: MemberReading, N: CompactNode<'n>>(self, name: &str, node: N) -> Result<M, ReadError<'n, N>> {
+    fn read<'n, M: MemberReading, N: CompactNode<'n>>(self, name: &str, node: N) -> Result<M, NodeReadError> {
         match self {
             AttributeReading::Member => M::from_node(name, node),
             AttributeReading::Fragment => M::from_fragment_node(name, node),
@@ -87,11 +86,7 @@ impl AttributeReading {
 }
 
 /// Read every member of an entity node as `form` names them.
-fn shared_members<'n, M: MemberReading, N: CompactNode<'n>>(
-    node: N,
-    form: EntityForm,
-    reading: AttributeReading,
-) -> Result<SharedMembers<M>, ReadError<'n, N>> {
+fn shared_members<'n, M: MemberReading, N: CompactNode<'n>>(node: N, form: EntityForm, reading: AttributeReading) -> Result<SharedMembers<M>, NodeReadError> {
     let NodeShape::Object(members) = node.shape() else {
         return Err(NodeRefusal::NotAnObject.into());
     };
@@ -103,7 +98,7 @@ fn shared_members<'n, M: MemberReading, N: CompactNode<'n>>(
         if name == keyword::CONTEXT {
             continue;
         }
-        let at = |error: ReadError<'n, N>| error.within_member(&name);
+        let at = |error: NodeReadError| error.within_member(&name);
         match EntityMember::named(&name, form).map_err(|source| at(NodeRefusal::AttributeName(source).into()))? {
             EntityMember::Id => read.id = identity(member, form, RefusedMember::Id).map_err(at)?,
             EntityMember::Type => read.type_ = identity(member, form, RefusedMember::Type).map_err(at)?,
@@ -139,25 +134,22 @@ fn shared_members<'n, M: MemberReading, N: CompactNode<'n>>(
 
 /// Decode the `id` or `type` of an entity: required in the whole entity,
 /// `null` for none in a patch.
-fn identity<'n, T: DeserializeOwned, N: CompactNode<'n>>(node: N, form: EntityForm, name: RefusedMember) -> Result<Option<T>, ReadError<'n, N>> {
+fn identity<'n, T: DeserializeOwned, N: CompactNode<'n>>(node: N, form: EntityForm, name: RefusedMember) -> Result<Option<T>, NodeReadError> {
     match form {
-        EntityForm::Entity => decoded(node)
-            .map_err(NodeReadError::Unreadable)?
-            .map(Some)
-            .map_err(|source| NodeRefusal::Member { member: name, source }.into()),
+        EntityForm::Entity => decoded(node).map(Some).map_err(|source| NodeRefusal::Member { member: name, source }.into()),
         EntityForm::Patch => optional(node, name),
     }
 }
 
 /// Decode a member the entity holds as an optional `T`, which the node
 /// writes: a JSON `null` is no value of any member (clause 5.2.1).
-fn optional<'n, T: DeserializeOwned, N: CompactNode<'n>>(node: N, name: RefusedMember) -> Result<Option<T>, ReadError<'n, N>> {
+fn optional<'n, T: DeserializeOwned, N: CompactNode<'n>>(node: N, name: RefusedMember) -> Result<Option<T>, NodeReadError> {
     present_member(node, name).map(Some)
 }
 
 /// Read one of the clause 5.2.4 geo-property members, which the node writes:
 /// a JSON `null` is no value of any member (clause 5.2.1).
-fn optional_attribute<'n, M: MemberReading, N: CompactNode<'n>>(name: &str, node: N, reading: AttributeReading) -> Result<Option<M>, ReadError<'n, N>> {
+fn optional_attribute<'n, M: MemberReading, N: CompactNode<'n>>(name: &str, node: N, reading: AttributeReading) -> Result<Option<M>, NodeReadError> {
     match node.shape() {
         NodeShape::Null => Err(NodeRefusal::Null.into()),
         NodeShape::Boolean(_) | NodeShape::Number(_) | NodeShape::String(_) | NodeShape::Array(_) | NodeShape::Object(_) | NodeShape::Geometry(_) => {

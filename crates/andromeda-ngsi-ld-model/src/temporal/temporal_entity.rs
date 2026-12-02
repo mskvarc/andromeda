@@ -12,11 +12,7 @@
 //! of compaction wrote and one a client wrote are read by the same rules.
 
 use crate::{
-    attribute::{
-        instance::AttributeValue,
-        member_decoding::refusal,
-        member_value_reading::{ReadError, optional_instant_member},
-    },
+    attribute::{instance::AttributeValue, member_decoding::refusal, member_value_reading::optional_instant_member},
     compact_member::decoded,
     entity::Entity,
     entity_system_times::EntitySystemTimes,
@@ -58,9 +54,8 @@ impl TemporalEntity {
     /// Returns [`NodeReadError::Refused`] for a node that is no entity: no
     /// object, a member that does not decode, an Attribute named by no
     /// attribute name or one of whose instances is refused, or a missing `id`
-    /// or `type`; and [`NodeReadError::Unreadable`] when a node of it has no
-    /// JSON form.
-    pub fn from_node<'n, N: CompactNode<'n>>(node: N) -> Result<TemporalEntity, ReadError<'n, N>> {
+    /// or `type`.
+    pub fn from_node<'n, N: CompactNode<'n>>(node: N) -> Result<TemporalEntity, NodeReadError> {
         let NodeShape::Object(members) = node.shape() else {
             return Err(NodeRefusal::NotAnObject.into());
         };
@@ -70,7 +65,7 @@ impl TemporalEntity {
         let mut system_times = EntitySystemTimes::default();
         let mut attrs: IndexMap<AttributeName, TemporalAttribute> = IndexMap::new();
         for (name, member) in members {
-            let at = |error: ReadError<'n, N>| error.within_member(&name);
+            let at = |error: NodeReadError| error.within_member(&name);
             match name.as_ref() {
                 keyword::CONTEXT | compact_properties::EXPIRES_AT => {}
                 keyword::ID_ALIAS => id = Some(required(member, RefusedMember::Id).map_err(at)?),
@@ -146,10 +141,8 @@ impl TemporalEntity {
 }
 
 /// Read a member the entity requires, `null` being no value.
-fn required<'n, T: DeserializeOwned, N: CompactNode<'n>>(node: N, name: RefusedMember) -> Result<T, ReadError<'n, N>> {
-    decoded(node)
-        .map_err(NodeReadError::Unreadable)?
-        .map_err(|source| NodeRefusal::Member { member: name, source }.into())
+fn required<'n, T: DeserializeOwned, N: CompactNode<'n>>(node: N, name: RefusedMember) -> Result<T, NodeReadError> {
+    decoded(node).map_err(|source| NodeRefusal::Member { member: name, source }.into())
 }
 
 // Hand-written: the entity is read by the compact model's reading of a node,

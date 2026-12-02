@@ -230,11 +230,7 @@ fn broker_generated_members_are_dropped_at_every_depth() {
 fn a_value_of_request_text_is_admitted_as_a_literal() {
     let text = written(r#"{"v": {"n": 1.50}}"#);
     let piece = JsonPiece::new(&text);
-    let literal = CompactNode::member(piece, "v")
-        .expect("the member")
-        .literal()
-        .expect("readable")
-        .expect("admitted");
+    let literal = CompactNode::member(piece, "v").expect("the member").literal().expect("admitted");
     pretty_assertions::assert_eq!(literal, JsonLiteral::admit(r#"{"n":1.5}"#).expect("a literal"));
     pretty_assertions::assert_eq!(literal.text(), r#"{"n":1.5}"#);
 }
@@ -245,10 +241,7 @@ fn a_string_node_decodes_as_the_type_it_names() {
     let text = raw(&json!({"id": "urn:ngsi-ld:T:1", "bad": "not a uri"}));
     let piece = JsonPiece::new(&text);
     for (member, decodes) in [("id", true), ("bad", false)] {
-        let from_text = CompactNode::member(piece, member)
-            .expect("the member")
-            .decoded::<Identifier>()
-            .expect("readable");
+        let from_text = CompactNode::member(piece, member).expect("the member").decoded::<Identifier>();
         pretty_assertions::assert_eq!(from_text.is_ok(), decodes, "{member}");
     }
 }
@@ -258,7 +251,7 @@ fn a_string_node_decodes_as_the_type_it_names() {
 fn a_geometry_is_read_from_its_text() {
     let text = raw(&json!({"value": {"type": "Point", "coordinates": [1.0, 2.0]}}));
     let piece = JsonPiece::new(&text);
-    let written = CompactNode::member(piece, "value").expect("the member").read_geometry().expect("readable");
+    let written = CompactNode::member(piece, "value").expect("the member").read_geometry();
     assert!(written.is_ok(), "{written:?}");
 }
 

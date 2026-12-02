@@ -48,7 +48,7 @@ use serde::{
     },
 };
 use serde_json::Deserializer as JsonReader;
-use std::{borrow::Cow, convert::Infallible, fmt, marker::PhantomData};
+use std::{borrow::Cow, fmt, marker::PhantomData};
 
 /// How much of a request body is recorded before the rest is skipped, so that
 /// a body the broker will refuse for its size (clause 6.3.2) costs what the
@@ -149,7 +149,7 @@ impl<M: MemberReading> RequestBody for Entity<M> {
 }
 
 impl<M: MemberReading> NodeRead for Entity<M> {
-    fn read_node<'n, N: CompactNode<'n, Unreadable = Infallible>>(node: N) -> Result<Entity<M>, serde_json::Error> {
+    fn read_node<'n, N: CompactNode<'n>>(node: N) -> Result<Entity<M>, serde_json::Error> {
         Entity::<M>::from_node(ProducedNode::new(node)).map_err(refused)
     }
 }
@@ -169,7 +169,7 @@ impl<M: MemberReading> RequestBody for EntityPatch<M> {
 }
 
 impl<M: MemberReading> NodeRead for EntityPatch<M> {
-    fn read_node<'n, N: CompactNode<'n, Unreadable = Infallible>>(node: N) -> Result<EntityPatch<M>, serde_json::Error> {
+    fn read_node<'n, N: CompactNode<'n>>(node: N) -> Result<EntityPatch<M>, serde_json::Error> {
         EntityPatch::<M>::from_node(ProducedNode::new(node)).map_err(refused)
     }
 }
@@ -188,10 +188,9 @@ pub(crate) fn read_as_written<T: DeserializeOwned>(text: &[u8]) -> Result<T, ser
 }
 
 /// The reader's error for a body the compact model's reading refuses.
-fn refused(error: NodeReadError<Infallible>) -> serde_json::Error {
+fn refused(error: NodeReadError) -> serde_json::Error {
     match error {
         NodeReadError::Refused(refused) => serde_json::Error::custom(refused),
-        NodeReadError::Unreadable(never) => match never {},
     }
 }
 

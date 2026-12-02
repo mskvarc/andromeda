@@ -36,10 +36,9 @@ impl NgsiLdValue {
     ///
     /// # Errors
     ///
-    /// Returns the node's [`CompactNode::Unreadable`] when it has no JSON form;
-    /// the inner result refuses JSON no literal admits.
-    pub fn from_node<'n, N: CompactNode<'n>>(node: N) -> Result<Result<NgsiLdValue, JsonLiteralError>, N::Unreadable> {
-        Ok(node.literal()?.map(NgsiLdValue))
+    /// Refuses JSON no literal admits.
+    pub fn from_node<'n, N: CompactNode<'n>>(node: N) -> Result<NgsiLdValue, JsonLiteralError> {
+        node.literal().map(NgsiLdValue)
     }
 
     /// The value as the JSON literal it was written as.

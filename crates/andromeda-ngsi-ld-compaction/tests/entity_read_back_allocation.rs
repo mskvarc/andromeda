@@ -16,11 +16,14 @@
 //! from host to host. A compactor that reads a single Entity pays that fill on
 //! top of the pinned count.
 //!
+//! Each typed member is decoded straight from the compacted tree and each
+//! value is admitted by writing its canonical text once, so the counts hold
+//! no JSON text written for a member to be read back.
+//!
 //! The measurement counts the allocations of the calling thread alone, so the
 //! other tests of the binary do not disturb it; the compaction runs on a
 //! current-thread runtime for that reason. A change that moves a count updates
-//! its pinned figure in the same change; the typed members read from the
-//! compacted tree are expected to move them.
+//! its pinned figure in the same change.
 
 #![expect(
     clippy::expect_used,
@@ -41,11 +44,11 @@ const ATTRIBUTES: usize = 50;
 
 /// Allocations reading back the stored Entity of 50 and of 100 Attributes
 /// under the Core @context.
-const CORE_READ_BACK_ALLOCATIONS: [u64; 2] = [2_970, 5_833];
+const CORE_READ_BACK_ALLOCATIONS: [u64; 2] = [2_172, 4_284];
 
 /// Allocations reading back the stored Entity of 50 and of 100 Attributes
 /// under the user @context that gives `a0` a container.
-const USER_CONTEXT_READ_BACK_ALLOCATIONS: [u64; 2] = [2_971, 5_834];
+const USER_CONTEXT_READ_BACK_ALLOCATIONS: [u64; 2] = [2_173, 4_285];
 
 /// The stored document of an Entity holding `attributes` Properties
 /// `https://example.org/a0`, `https://example.org/a1`, and so on, each with

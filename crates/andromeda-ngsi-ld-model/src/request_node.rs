@@ -12,7 +12,6 @@ use andromeda_ngsi_ld_representation::{
     value_budget::ValueBudget,
 };
 use serde_json::value::RawValue;
-use std::convert::Infallible;
 
 /// A resource a request body is read into from a compact node.
 pub(crate) trait NodeRead: Sized {
@@ -22,7 +21,7 @@ pub(crate) trait NodeRead: Sized {
     ///
     /// Returns the reader's failure for a node the resource cannot be read
     /// from.
-    fn read_node<'n, N: CompactNode<'n, Unreadable = Infallible>>(node: N) -> Result<Self, serde_json::Error>;
+    fn read_node<'n, N: CompactNode<'n>>(node: N) -> Result<Self, serde_json::Error>;
 }
 
 /// Read a `T` from the JSON text of a request body, in place, through

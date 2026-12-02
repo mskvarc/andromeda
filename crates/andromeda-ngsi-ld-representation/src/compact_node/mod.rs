@@ -47,7 +47,7 @@ use andromeda_json_literal::{JsonLiteral, admission::JsonLiteralError};
 use andromeda_ngsi_ld_geometry::{form::GeometryForm, written_geometry::WrittenGeometry};
 use andromeda_ngsi_ld_vocabulary::{keyword, ngsi_ld_null::is_ngsi_ld_null};
 use serde::de::{DeserializeOwned, DeserializeSeed, value::BorrowedStrDeserializer};
-use std::{borrow::Cow, error::Error, marker::PhantomData, slice::Iter, vec::IntoIter};
+use std::{borrow::Cow, marker::PhantomData, slice::Iter, vec::IntoIter};
 
 /// The elements or members a walk hands over, with the room the one vector
 /// collecting them reserves.
@@ -70,9 +70,6 @@ impl<T> WalkedChildren for Iter<'_, T> {}
 
 /// One node of a compact JSON document.
 pub trait CompactNode<'n>: Copy + 'n {
-    /// Why the node has no JSON form to read a value from.
-    type Unreadable: Error + 'static;
-
     /// The elements of an array node, in order, each read as it is taken.
     type Elements: WalkedChildren<Item = Self>;
 
@@ -97,25 +94,22 @@ pub trait CompactNode<'n>: Copy + 'n {
     ///
     /// # Errors
     ///
-    /// Returns [`CompactNode::Unreadable`] when the node has no JSON form; the
-    /// inner result is the literal's admission.
-    fn literal(self) -> Result<Result<JsonLiteral, JsonLiteralError>, Self::Unreadable>;
+    /// Returns the [`JsonLiteralError`] of a node no JSON literal admits.
+    fn literal(self) -> Result<JsonLiteral, JsonLiteralError>;
 
     /// The node decoded by `seed`, a string handed over as the string it is.
     ///
     /// # Errors
     ///
-    /// Returns [`CompactNode::Unreadable`] when the node has no JSON form; the
-    /// inner result is the decoding's own outcome.
-    fn decoded_by<T, S: for<'de> DeserializeSeed<'de, Value = T>>(self, seed: S) -> Result<Result<T, serde_json::Error>, Self::Unreadable>;
+    /// Returns the decoding's own error for a node `seed` refuses.
+    fn decoded_by<T, S: for<'de> DeserializeSeed<'de, Value = T>>(self, seed: S) -> Result<T, serde_json::Error>;
 
     /// The node decoded as a `T`, a string handed over as the string it is.
     ///
     /// # Errors
     ///
-    /// Returns [`CompactNode::Unreadable`] when the node has no JSON form; the
-    /// inner result is the decoding's own outcome.
-    fn decoded<T: DeserializeOwned>(self) -> Result<Result<T, serde_json::Error>, Self::Unreadable> {
+    /// Returns the decoding's own error for a node that is no `T`.
+    fn decoded<T: DeserializeOwned>(self) -> Result<T, serde_json::Error> {
         self.decoded_by(PhantomData::<T>)
     }
 
@@ -130,9 +124,9 @@ pub trait CompactNode<'n>: Copy + 'n {
     ///
     /// # Errors
     ///
-    /// Returns [`CompactNode::Unreadable`] when the node has no JSON form; the
-    /// inner result is the geometry reader's outcome.
-    fn read_geometry(self) -> Result<Result<WrittenGeometry, serde_json::Error>, Self::Unreadable>;
+    /// Returns the geometry reader's error for a node that is no geometry
+    /// object.
+    fn read_geometry(self) -> Result<WrittenGeometry, serde_json::Error>;
 
     /// Whether the node is JSON `null`. A node answers without collecting the
     /// elements or members of an array or an object.

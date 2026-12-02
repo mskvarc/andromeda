@@ -237,7 +237,6 @@ impl<'n, N: CompactNode<'n>> WalkedChildren for ContainedMembers<'_, 'n, N> {
 impl<'a: 'n, 'n, N: CompactNode<'n>> CompactNode<'n> for ContainedNode<'a, N> {
     type Elements = ContainedElements<'a, 'n, N>;
     type Members = ContainedMembers<'a, 'n, N>;
-    type Unreadable = N::Unreadable;
 
     fn walk(self) -> NodeShape<'n, ContainedElements<'a, 'n, N>, ContainedMembers<'a, 'n, N>> {
         let containers = self.containers;
@@ -269,11 +268,11 @@ impl<'a: 'n, 'n, N: CompactNode<'n>> CompactNode<'n> for ContainedNode<'a, N> {
         }
     }
 
-    fn literal(self) -> Result<Result<JsonLiteral, JsonLiteralError>, N::Unreadable> {
+    fn literal(self) -> Result<JsonLiteral, JsonLiteralError> {
         self.node.literal()
     }
 
-    fn decoded_by<T, S: for<'de> DeserializeSeed<'de, Value = T>>(self, seed: S) -> Result<Result<T, serde_json::Error>, N::Unreadable> {
+    fn decoded_by<T, S: for<'de> DeserializeSeed<'de, Value = T>>(self, seed: S) -> Result<T, serde_json::Error> {
         self.node.decoded_by(seed)
     }
 
@@ -292,7 +291,7 @@ impl<'a: 'n, 'n, N: CompactNode<'n>> CompactNode<'n> for ContainedNode<'a, N> {
         self.node.value_budget()
     }
 
-    fn read_geometry(self) -> Result<Result<WrittenGeometry, serde_json::Error>, N::Unreadable> {
+    fn read_geometry(self) -> Result<WrittenGeometry, serde_json::Error> {
         self.node.read_geometry()
     }
 }

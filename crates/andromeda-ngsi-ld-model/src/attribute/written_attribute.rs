@@ -20,7 +20,6 @@ use andromeda_ngsi_ld_representation::{
     value_budget::ValueBudget,
 };
 use serde::Deserialize;
-use std::convert::Infallible;
 
 /// A bare Attribute Fragment as a request wrote it, its `@context` left out.
 #[derive(Debug, Clone, Deserialize)]
@@ -79,15 +78,10 @@ impl WrittenAttribute {
 }
 
 /// The member `node` is for the attribute `attribute`, read through `reading`.
-fn read_node<'n, M: MemberReading, N: CompactNode<'n, Unreadable = Infallible>>(
-    attribute: &AttributeName,
-    node: N,
-    reading: ContextReading<'n>,
-) -> Result<M, RefusedNode> {
+fn read_node<'n, M: MemberReading, N: CompactNode<'n>>(attribute: &AttributeName, node: N, reading: ContextReading<'n>) -> Result<M, RefusedNode> {
     match M::from_fragment_node(attribute.as_str(), ProducedNode::new(reading.read(node))) {
         Ok(member) => Ok(member),
         Err(NodeReadError::Refused(refused)) => Err(refused),
-        Err(NodeReadError::Unreadable(never)) => match never {},
     }
 }
 

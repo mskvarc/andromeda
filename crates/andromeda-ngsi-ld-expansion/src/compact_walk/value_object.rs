@@ -91,8 +91,5 @@ pub(crate) fn expand_value_object<'n, N: CompactNode<'n>>(scope: &TermScope<'_>,
 /// Declines a value the literal does not admit, which the processor then
 /// refuses with the precise error.
 pub(crate) fn json_literal<'n, N: CompactNode<'n>>(value: N) -> Result<JsonLiteral, Decline> {
-    value
-        .literal()
-        .map_err(|_| Decline::CompactSerialization)?
-        .map_err(|_| Decline::MalformedJsonLd)
+    value.literal().map_err(|_| Decline::MalformedJsonLd)
 }

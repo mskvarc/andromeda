@@ -143,7 +143,6 @@ impl<'n, N, I: WalkedChildren<Item = (Cow<'n, str>, N)>> WalkedChildren for Prod
 impl<'n, N: CompactNode<'n>> CompactNode<'n> for ProducedNode<N> {
     type Elements = ProducedElements<N::Elements>;
     type Members = ProducedMembers<N::Members>;
-    type Unreadable = N::Unreadable;
 
     fn walk(self) -> NodeShape<'n, ProducedElements<N::Elements>, ProducedMembers<N::Members>> {
         let deleted_at = self.deleted_at;
@@ -153,11 +152,11 @@ impl<'n, N: CompactNode<'n>> CompactNode<'n> for ProducedNode<N> {
         )
     }
 
-    fn literal(self) -> Result<Result<JsonLiteral, JsonLiteralError>, N::Unreadable> {
+    fn literal(self) -> Result<JsonLiteral, JsonLiteralError> {
         self.node.literal()
     }
 
-    fn decoded_by<T, S: for<'de> DeserializeSeed<'de, Value = T>>(self, seed: S) -> Result<Result<T, serde_json::Error>, N::Unreadable> {
+    fn decoded_by<T, S: for<'de> DeserializeSeed<'de, Value = T>>(self, seed: S) -> Result<T, serde_json::Error> {
         self.node.decoded_by(seed)
     }
 
@@ -173,7 +172,7 @@ impl<'n, N: CompactNode<'n>> CompactNode<'n> for ProducedNode<N> {
         self.node.value_budget()
     }
 
-    fn read_geometry(self) -> Result<Result<WrittenGeometry, serde_json::Error>, N::Unreadable> {
+    fn read_geometry(self) -> Result<WrittenGeometry, serde_json::Error> {
         self.node.read_geometry()
     }
 }

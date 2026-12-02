@@ -19,7 +19,7 @@ use andromeda_ngsi_ld_number::{
 };
 use jstrict::parse::Error as ProcessorParseError;
 use serde_json::value::RawValue;
-use std::{collections::HashSet, iter::once, str::FromStr};
+use std::{collections::HashSet, fmt::Error as FormatError, iter::once, str::FromStr};
 use thiserror::Error;
 
 /// Why a JSON text is not admitted as a literal.
@@ -57,6 +57,39 @@ pub enum JsonLiteralError {
         /// The processor's JSON grammar error.
         source: ProcessorParseError,
     },
+    /// A value handed over for writing has no JSON form.
+    #[error("the value has no JSON form: {source}")]
+    Unwritable {
+        /// Why the value has none.
+        source: UnwritableValue,
+    },
+}
+
+/// Why a value handed over for writing has no JSON form.
+#[derive(Debug, Error)]
+pub enum UnwritableValue {
+    /// The value's own serialization failed.
+    #[error("its serialization failed: {source}")]
+    Serialization {
+        /// The failure, as the serialization reported it.
+        source: serde_json::Error,
+    },
+    /// A member is named by a value that is no string (IETF RFC 8259 section
+    /// 4 names a member by a string).
+    #[error("a member is named by a value that is no string")]
+    NameNotString,
+    /// A member is named by a floating-point number no JSON number spells.
+    #[error("a member is named by a number no JSON number spells")]
+    NameNotFinite,
+    /// A member name was handed over outside an object.
+    #[error("a member name was handed over outside an object")]
+    NameOutsideObject,
+    /// The text could not be written.
+    #[error("its text could not be written: {source}")]
+    Text {
+        /// The formatter's failure.
+        source: FormatError,
+    },
 }
 
 /// What admission refused, before its location is known.
@@ -72,7 +105,7 @@ enum Refusal {
 }
 
 /// A refusal and the path to it, collected leaf first as the walk unwinds.
-struct Located {
+pub(crate) struct Located {
     /// What was refused.
     refusal: Refusal,
     /// The path from the refused value back up to the root.
@@ -89,6 +122,13 @@ impl Located {
     fn within(mut self, segment: JsonPointerSegment) -> Located {
         self.reversed.push(segment);
         self
+    }
+
+    /// The refusal of a value written at `enclosing`, the path from the root
+    /// of the document to the value, root first.
+    pub(crate) fn below(mut self, enclosing: Vec<JsonPointerSegment>) -> JsonLiteralError {
+        self.reversed.extend(enclosing.into_iter().rev());
+        JsonLiteralError::from(self)
     }
 }
 
@@ -117,7 +157,7 @@ pub(crate) fn canonical_text(raw: &RawValue) -> Result<String, JsonLiteralError>
 }
 
 /// Write the canonical text of `piece`, which stands `depth` levels deep.
-fn write_canonical(piece: JsonPiece<'_>, written: &mut String, depth: usize) -> Result<(), Located> {
+pub(crate) fn write_canonical(piece: JsonPiece<'_>, written: &mut String, depth: usize) -> Result<(), Located> {
     match piece.kind() {
         JsonKind::Null | JsonKind::Boolean | JsonKind::String => written.push_str(piece.text().trim()),
         JsonKind::Number => {

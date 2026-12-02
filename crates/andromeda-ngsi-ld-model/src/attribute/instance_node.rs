@@ -19,7 +19,7 @@ use crate::{
         language_property::{LanguageMap, LanguageProperty},
         list_property::ListProperty,
         list_relationship::ListRelationship,
-        member_value_reading::{ReadError, optional_member, optional_member_within, refused_member, unit_code_member},
+        member_value_reading::{optional_member, optional_member_within, refused_member, unit_code_member},
         object_list::RelationshipObjectList,
         one_or_many::OneOrMany,
         property::Property,
@@ -46,15 +46,14 @@ impl Attribute {
     /// # Errors
     ///
     /// Returns [`NodeReadError::Refused`] when the members are no instance of
-    /// `family`, located at the member at fault, and
-    /// [`NodeReadError::Unreadable`] when a node of them has no JSON form.
-    pub(crate) fn from_members<'n, N: CompactNode<'n>>(name: &str, family: AttributeType, members: NodeMembers<'n, N>) -> Result<Attribute, ReadError<'n, N>> {
+    /// `family`, located at the member at fault.
+    pub(crate) fn from_members<'n, N: CompactNode<'n>>(name: &str, family: AttributeType, members: NodeMembers<'n, N>) -> Result<Attribute, NodeReadError> {
         let members = InstanceMembers::sorted(name, family, members)?;
         let value_member = RefusedMember::Value(family);
         let previous_member = RefusedMember::Previous(family);
         let value = members
             .value
-            .ok_or_else(|| ReadError::<N>::from(NodeRefusal::Missing { member: value_member }))
+            .ok_or_else(|| NodeReadError::from(NodeRefusal::Missing { member: value_member }))
             .and_then(|value| required(value, value_member));
         let common = members.common()?;
         let value_type = optional_member(members.value_type, RefusedMember::ValueType)?;
@@ -129,13 +128,10 @@ impl Attribute {
     ///
     /// # Errors
     ///
-    /// Returns the refusal of the value and the node's
-    /// [`CompactNode::Unreadable`].
-    pub(crate) fn concise_property<'n, N: CompactNode<'n>>(value: N) -> Result<Attribute, ReadError<'n, N>> {
+    /// Returns the refusal of the value.
+    pub(crate) fn concise_property<'n, N: CompactNode<'n>>(value: N) -> Result<Attribute, NodeReadError> {
         let member = RefusedMember::Value(AttributeType::Property);
-        let value = NgsiLdValue::from_node(value)
-            .map_err(NodeReadError::Unreadable)?
-            .map_err(|refusal| ReadError::<N>::from(value_refusal(member, refusal)))?;
+        let value = NgsiLdValue::from_node(value).map_err(|refusal| NodeReadError::from(value_refusal(member, refusal)))?;
         Ok(Attribute::Property(Property {
             value,
             unit_code: None,
@@ -152,13 +148,10 @@ impl Attribute {
     ///
     /// # Errors
     ///
-    /// Returns the refusal of the geometry and the node's
-    /// [`CompactNode::Unreadable`].
-    pub(crate) fn concise_geo_property<'n, N: CompactNode<'n>>(geometry: N) -> Result<Attribute, ReadError<'n, N>> {
+    /// Returns the refusal of the geometry.
+    pub(crate) fn concise_geo_property<'n, N: CompactNode<'n>>(geometry: N) -> Result<Attribute, NodeReadError> {
         let member = RefusedMember::Value(AttributeType::GeoProperty);
-        let value = GeoPropertyValue::from_node(geometry)
-            .map_err(NodeReadError::Unreadable)?
-            .map_err(|refusal| ReadError::<N>::from(geo_refusal(member, refusal)))?;
+        let value = GeoPropertyValue::from_node(geometry).map_err(|refusal| NodeReadError::from(geo_refusal(member, refusal)))?;
         Ok(Attribute::GeoProperty(GeoProperty {
             value,
             unit_code: None,
@@ -170,9 +163,9 @@ impl Attribute {
 }
 
 /// A required member: present, and not JSON `null` (clause 5.2.1).
-pub(crate) fn required<'n, N: CompactNode<'n>>(node: N, name: RefusedMember) -> Result<N, ReadError<'n, N>> {
+pub(crate) fn required<'n, N: CompactNode<'n>>(node: N, name: RefusedMember) -> Result<N, NodeReadError> {
     if node.is_null() {
-        Err(refused_member::<N>(name, NodeRefusal::Null))
+        Err(refused_member(name, NodeRefusal::Null))
     } else {
         Ok(node)
     }
@@ -180,21 +173,18 @@ pub(crate) fn required<'n, N: CompactNode<'n>>(node: N, name: RefusedMember) -> 
 
 /// Decode a required member by the seed `seed_for` builds from the budget of
 /// values the member's entity may still hold.
-pub(crate) fn member_within<'n, T, S, N>(node: N, name: RefusedMember, seed_for: impl FnOnce(Option<&'n ValueBudget>) -> S) -> Result<T, ReadError<'n, N>>
+pub(crate) fn member_within<'n, T, S, N>(node: N, name: RefusedMember, seed_for: impl FnOnce(Option<&'n ValueBudget>) -> S) -> Result<T, NodeReadError>
 where
     S: for<'de> DeserializeSeed<'de, Value = T>,
     N: CompactNode<'n>,
 {
     node.decoded_by(seed_for(node.value_budget()))
-        .map_err(NodeReadError::Unreadable)?
-        .map_err(|source| refused_member::<N>(name, NodeRefusal::Member { member: name, source }))
+        .map_err(|source| refused_member(name, NodeRefusal::Member { member: name, source }))
 }
 
 /// Decode a required member as a `T`.
-pub(crate) fn member<'n, T: DeserializeOwned, N: CompactNode<'n>>(node: N, name: RefusedMember) -> Result<T, ReadError<'n, N>> {
-    decoded(node)
-        .map_err(NodeReadError::Unreadable)?
-        .map_err(|source| refused_member::<N>(name, NodeRefusal::Member { member: name, source }))
+pub(crate) fn member<'n, T: DeserializeOwned, N: CompactNode<'n>>(node: N, name: RefusedMember) -> Result<T, NodeReadError> {
+    decoded(node).map_err(|source| refused_member(name, NodeRefusal::Member { member: name, source }))
 }
 
 /// Read a member named `name` that may be absent with `read`; a JSON `null`
@@ -202,8 +192,8 @@ pub(crate) fn member<'n, T: DeserializeOwned, N: CompactNode<'n>>(node: N, name:
 pub(crate) fn optional_present<'n, T, N: CompactNode<'n>>(
     node: Option<N>,
     name: RefusedMember,
-    read: impl FnOnce(N) -> Result<T, ReadError<'n, N>>,
-) -> Result<Option<T>, ReadError<'n, N>> {
+    read: impl FnOnce(N) -> Result<T, NodeReadError>,
+) -> Result<Option<T>, NodeReadError> {
     node.map(|node| required(node, name).and_then(read)).transpose()
 }
 
@@ -222,50 +212,45 @@ pub(crate) fn geo_refusal(member: RefusedMember, refusal: GeoValueRefusal) -> No
 }
 
 /// A Property's value, or one item of a `ListProperty` value.
-pub(crate) fn ngsi_ld_value<'n, N: CompactNode<'n>>(node: N, name: RefusedMember) -> Result<NgsiLdValue, ReadError<'n, N>> {
-    NgsiLdValue::from_node(node)
-        .map_err(NodeReadError::Unreadable)?
-        .map_err(|refusal| refused_member::<N>(name, value_refusal(name, refusal)))
+pub(crate) fn ngsi_ld_value<'n, N: CompactNode<'n>>(node: N, name: RefusedMember) -> Result<NgsiLdValue, NodeReadError> {
+    NgsiLdValue::from_node(node).map_err(|refusal| refused_member(name, value_refusal(name, refusal)))
 }
 
 /// A `GeoProperty` value.
-pub(crate) fn geo_value<'n, N: CompactNode<'n>>(node: N, name: RefusedMember) -> Result<GeoPropertyValue, ReadError<'n, N>> {
-    GeoPropertyValue::from_node(node)
-        .map_err(NodeReadError::Unreadable)?
-        .map_err(|refusal| refused_member::<N>(name, geo_refusal(name, refusal)))
+pub(crate) fn geo_value<'n, N: CompactNode<'n>>(node: N, name: RefusedMember) -> Result<GeoPropertyValue, NodeReadError> {
+    GeoPropertyValue::from_node(node).map_err(|refusal| refused_member(name, geo_refusal(name, refusal)))
 }
 
 /// A `ListProperty` value list: an array of values.
-pub(crate) fn value_list<'n, N: CompactNode<'n>>(node: N, name: RefusedMember) -> Result<Vec<NgsiLdValue>, ReadError<'n, N>> {
+pub(crate) fn value_list<'n, N: CompactNode<'n>>(node: N, name: RefusedMember) -> Result<Vec<NgsiLdValue>, NodeReadError> {
     match node.shape() {
         NodeShape::Array(items) => items
             .into_iter()
             .enumerate()
             .map(|(index, item)| {
-                NgsiLdValue::from_node(item).map_err(NodeReadError::Unreadable)?.map_err(|refusal| {
-                    ReadError::<N>::from(value_refusal(name, refusal))
+                NgsiLdValue::from_node(item).map_err(|refusal| {
+                    NodeReadError::from(value_refusal(name, refusal))
                         .within_element(index)
                         .within_member(&name.to_string())
                 })
             })
             .collect(),
         NodeShape::Null | NodeShape::Boolean(_) | NodeShape::Number(_) | NodeShape::String(_) | NodeShape::Object(_) | NodeShape::Geometry(_) => {
-            Err(refused_member::<N>(name, NodeRefusal::NotAnArray { member: name }))
+            Err(refused_member(name, NodeRefusal::NotAnArray { member: name }))
         }
     }
 }
 
 /// A `JsonProperty` literal: the JSON value as written.
-pub(crate) fn json<'n, N: CompactNode<'n>>(node: N, name: RefusedMember) -> Result<JsonLiteral, ReadError<'n, N>> {
+pub(crate) fn json<'n, N: CompactNode<'n>>(node: N, name: RefusedMember) -> Result<JsonLiteral, NodeReadError> {
     node.literal()
-        .map_err(NodeReadError::Unreadable)?
-        .map_err(|source| refused_member::<N>(name, NodeRefusal::Literal { member: name, source }))
+        .map_err(|source| refused_member(name, NodeRefusal::Literal { member: name, source }))
 }
 
 /// The entities a clause 4.5.23 join wrote inline: one entity or an array of
 /// them, each read as an entity is.
-fn inline_entities<'n, N: CompactNode<'n>>(node: N, name: RefusedMember) -> Result<InlineEntity, ReadError<'n, N>> {
-    let within = |error: ReadError<'n, N>| error.within_member(&name.to_string());
+fn inline_entities<'n, N: CompactNode<'n>>(node: N, name: RefusedMember) -> Result<InlineEntity, NodeReadError> {
+    let within = |error: NodeReadError| error.within_member(&name.to_string());
     match node.shape() {
         NodeShape::Array(items) => items
             .into_iter()

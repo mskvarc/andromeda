@@ -25,10 +25,10 @@ use andromeda_ngsi_ld_representation::{
 };
 use pretty_assertions::assert_eq;
 use serde_json::{Value, json, value::RawValue};
-use std::{convert::Infallible, thread};
+use std::thread;
 
 /// The member `member` reads as under the name `name`, read from its text.
-fn read(name: &str, member: &Value) -> Result<AttributeValue, NodeReadError<Infallible>> {
+fn read(name: &str, member: &Value) -> Result<AttributeValue, NodeReadError> {
     let text = RawValue::from_string(member.to_string()).expect("the member is JSON");
     <AttributeValue as MemberReading>::from_node(name, JsonPiece::new(&text))
 }
@@ -51,7 +51,6 @@ fn refused(member: &Value) -> RefusedNode {
     match read("member", member) {
         Err(NodeReadError::Refused(refused)) => refused,
         Ok(read) => panic!("refused, not {read:?}: {member}"),
-        Err(NodeReadError::Unreadable(never)) => match never {},
     }
 }
 

@@ -1186,6 +1186,7 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.21",
  "toml",
+ "zmij",
 ]
 
 [[package]]
@@ -1273,6 +1274,7 @@ dependencies = [
  "andromeda-ngsi-ld-query",
  "andromeda-ngsi-ld-representation",
  "andromeda-ngsi-ld-vocabulary",
+ "cefact-units",
  "chrono",
  "dashmap",
  "derive_more",

@@ -8,8 +8,8 @@
 //! value held.
 
 use crate::{
-    attribute::member_value_reading::{ReadError, optional_member},
-    node_refusal::RefusedMember,
+    attribute::member_value_reading::optional_member,
+    node_refusal::{NodeReadError, RefusedMember},
 };
 use andromeda_ngsi_ld_lexicon::time::date_time::NgsiLdDateTime;
 use andromeda_ngsi_ld_representation::compact_node::CompactNode;
@@ -53,11 +53,8 @@ impl<T: Serialize> Serialize for Patched<T> {
 /// # Errors
 ///
 /// Returns the refusal of a member that does not decode as a `T`, located at
-/// the member, and the node's [`CompactNode::Unreadable`].
-pub(crate) fn patched_member<'n, T: DeserializeOwned, N: CompactNode<'n>>(
-    member: Option<N>,
-    name: RefusedMember,
-) -> Result<Option<Patched<T>>, ReadError<'n, N>> {
+/// the member.
+pub(crate) fn patched_member<'n, T: DeserializeOwned, N: CompactNode<'n>>(member: Option<N>, name: RefusedMember) -> Result<Option<Patched<T>>, NodeReadError> {
     match member {
         Some(node) if node.is_ngsi_ld_null() => Ok(Some(Patched::Null)),
         Some(_) | None => Ok(optional_member(member, name)?.map(Patched::Set)),
@@ -70,11 +67,8 @@ pub(crate) fn patched_member<'n, T: DeserializeOwned, N: CompactNode<'n>>(
 /// # Errors
 ///
 /// Returns the refusal of a member that is not an RFC 3339 date-time, located
-/// at the member, and the node's [`CompactNode::Unreadable`].
-pub(crate) fn patched_instant_member<'n, N: CompactNode<'n>>(
-    member: Option<N>,
-    name: RefusedMember,
-) -> Result<Option<Patched<DateTime<Utc>>>, ReadError<'n, N>> {
+/// at the member.
+pub(crate) fn patched_instant_member<'n, N: CompactNode<'n>>(member: Option<N>, name: RefusedMember) -> Result<Option<Patched<DateTime<Utc>>>, NodeReadError> {
     Ok(patched_member::<NgsiLdDateTime, N>(member, name)?.map(|patched| match patched {
         Patched::Set(instant) => Patched::Set(instant.get()),
         Patched::Null => Patched::Null,

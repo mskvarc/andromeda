@@ -18,9 +18,6 @@ use chrono::{DateTime, Utc};
 use serde::de::{DeserializeOwned, DeserializeSeed};
 use std::{marker::PhantomData, str::FromStr};
 
-/// The failure of reading a member of a node of type `N`.
-pub(crate) type ReadError<'n, N> = NodeReadError<<N as CompactNode<'n>>::Unreadable>;
-
 /// The attribute name an instance is written under.
 ///
 /// # Errors
@@ -37,17 +34,17 @@ pub(crate) fn attribute_name(attribute: &str) -> Result<AttributeName, NodeRefus
 ///
 /// # Errors
 ///
-/// Returns [`NodeRefusal::Null`] for a `null` member,
+/// Returns [`NodeRefusal::Null`] for a `null` member and
 /// [`NodeRefusal::UnitCodeUnusable`] for a member that does not decode as a
-/// common code, and the node's [`CompactNode::Unreadable`].
-pub(crate) fn unit_code_member<'n, N: CompactNode<'n>>(attribute: &str, member: Option<N>) -> Result<Option<UnitCode>, ReadError<'n, N>> {
+/// common code.
+pub(crate) fn unit_code_member<'n, N: CompactNode<'n>>(attribute: &str, member: Option<N>) -> Result<Option<UnitCode>, NodeReadError> {
     let Some(member) = member else {
         return Ok(None);
     };
     let member = required(member, RefusedMember::UnitCode)?;
-    match decoded::<UnitCode, N>(member).map_err(NodeReadError::Unreadable)? {
+    match decoded::<UnitCode, N>(member) {
         Ok(unit_code) => Ok(Some(unit_code)),
-        Err(source) => Err(refused_member::<N>(
+        Err(source) => Err(refused_member(
             RefusedMember::UnitCode,
             NodeRefusal::UnitCodeUnusable {
                 attribute: attribute_name(attribute)?,
@@ -58,8 +55,8 @@ pub(crate) fn unit_code_member<'n, N: CompactNode<'n>>(attribute: &str, member: 
 }
 
 /// The refusal of the member `member`, located at it.
-pub(crate) fn refused_member<'n, N: CompactNode<'n>>(member: RefusedMember, refusal: NodeRefusal) -> ReadError<'n, N> {
-    ReadError::<N>::from(refusal).within_member(&member.to_string())
+pub(crate) fn refused_member(member: RefusedMember, refusal: NodeRefusal) -> NodeReadError {
+    NodeReadError::from(refusal).within_member(&member.to_string())
 }
 
 /// Decode a member that is present as a `T`, the refusal left for the caller
@@ -67,10 +64,9 @@ pub(crate) fn refused_member<'n, N: CompactNode<'n>>(member: RefusedMember, refu
 ///
 /// # Errors
 ///
-/// Returns [`NodeRefusal::Null`] for a `null` member, [`NodeRefusal::Member`]
-/// when the member does not decode as a `T`, and the node's
-/// [`CompactNode::Unreadable`].
-pub(crate) fn present_member<'n, T: DeserializeOwned, N: CompactNode<'n>>(member: N, name: RefusedMember) -> Result<T, ReadError<'n, N>> {
+/// Returns [`NodeRefusal::Null`] for a `null` member and
+/// [`NodeRefusal::Member`] when the member does not decode as a `T`.
+pub(crate) fn present_member<'n, T: DeserializeOwned, N: CompactNode<'n>>(member: N, name: RefusedMember) -> Result<T, NodeReadError> {
     present_member_within(member, name, |_| PhantomData::<T>)
 }
 
@@ -86,7 +82,7 @@ pub(crate) fn present_member_within<'n, T, S, N>(
     member: N,
     name: RefusedMember,
     seed_for: impl FnOnce(Option<&'n ValueBudget>) -> S,
-) -> Result<T, ReadError<'n, N>>
+) -> Result<T, NodeReadError>
 where
     S: for<'de> DeserializeSeed<'de, Value = T>,
     N: CompactNode<'n>,
@@ -96,7 +92,6 @@ where
     }
     member
         .decoded_by(seed_for(member.value_budget()))
-        .map_err(NodeReadError::Unreadable)?
         .map_err(|source| NodeRefusal::Member { member: name, source }.into())
 }
 
@@ -111,7 +106,7 @@ pub(crate) fn optional_member_within<'n, T, S, N>(
     member: Option<N>,
     name: RefusedMember,
     seed_for: impl FnOnce(Option<&'n ValueBudget>) -> S,
-) -> Result<Option<T>, ReadError<'n, N>>
+) -> Result<Option<T>, NodeReadError>
 where
     S: for<'de> DeserializeSeed<'de, Value = T>,
     N: CompactNode<'n>,
@@ -126,7 +121,7 @@ where
 /// # Errors
 ///
 /// As [`present_member`].
-pub(crate) fn optional_member<'n, T: DeserializeOwned, N: CompactNode<'n>>(member: Option<N>, name: RefusedMember) -> Result<Option<T>, ReadError<'n, N>> {
+pub(crate) fn optional_member<'n, T: DeserializeOwned, N: CompactNode<'n>>(member: Option<N>, name: RefusedMember) -> Result<Option<T>, NodeReadError> {
     member
         .map(|member| present_member(member, name).map_err(|error| error.within_member(&name.to_string())))
         .transpose()
@@ -138,8 +133,8 @@ pub(crate) fn optional_member<'n, T: DeserializeOwned, N: CompactNode<'n>>(membe
 /// # Errors
 ///
 /// Returns [`NodeRefusal::Member`] when the member is not a clause 4.6.3
-/// `DateTime`, and the node's [`CompactNode::Unreadable`].
-pub(crate) fn optional_instant_member<'n, N: CompactNode<'n>>(member: Option<N>, name: RefusedMember) -> Result<Option<DateTime<Utc>>, ReadError<'n, N>> {
+/// `DateTime`.
+pub(crate) fn optional_instant_member<'n, N: CompactNode<'n>>(member: Option<N>, name: RefusedMember) -> Result<Option<DateTime<Utc>>, NodeReadError> {
     Ok(optional_member::<NgsiLdDateTime, N>(member, name)?.map(NgsiLdDateTime::get))
 }
 
@@ -152,7 +147,7 @@ pub(crate) fn optional_instant_member<'n, N: CompactNode<'n>>(member: Option<N>,
 /// # Errors
 ///
 /// Returns [`NodeRefusal::Member`] when the member is neither the `@none`
-/// keyword nor a URI, and the node's [`CompactNode::Unreadable`].
-pub(crate) fn optional_dataset_member<'n, N: CompactNode<'n>>(member: Option<N>) -> Result<Option<Identifier>, ReadError<'n, N>> {
+/// keyword nor a URI.
+pub(crate) fn optional_dataset_member<'n, N: CompactNode<'n>>(member: Option<N>) -> Result<Option<Identifier>, NodeReadError> {
     Ok(optional_member::<DatasetSelector, N>(member, RefusedMember::DatasetId)?.and_then(DatasetSelector::into_named))
 }

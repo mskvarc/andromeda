@@ -24,12 +24,9 @@ use crate::{
     core_term_aliases::{CoreTermAliases, Standing},
 };
 use andromeda_json_literal::LITERAL_CAPTURE;
+use andromeda_ngsi_ld_number::json_value::reader_private_members::SERDE_JSON_PRIVATE_RAW_VALUE_MEMBER;
 use serde::de::{Deserializer, Visitor};
 use std::{borrow::Cow, cell::Cell};
-
-/// The newtype name `serde_json` captures a raw value under, which a raw
-/// value asks its deserializer for. `serde_json` does not export the name.
-const RAW_VALUE_CAPTURE: &str = "$serde_json::private::RawValue";
 
 /// Where the text a deserializer delivers stands.
 #[derive(Debug, Clone, Copy)]
@@ -160,7 +157,7 @@ impl<'de, D: Deserializer<'de>> Deserializer<'de> for AliasedDeserializer<'_, '_
     }
 
     fn deserialize_newtype_struct<V: Visitor<'de>>(self, name: &'static str, visitor: V) -> Result<V::Value, D::Error> {
-        if name == LITERAL_CAPTURE || name == RAW_VALUE_CAPTURE {
+        if name == LITERAL_CAPTURE || name == SERDE_JSON_PRIVATE_RAW_VALUE_MEMBER {
             return self.inner.deserialize_newtype_struct(name, visitor);
         }
         let (inner, visitor) = self.split(visitor);
