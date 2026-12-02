@@ -12,6 +12,11 @@ description = "The Andromeda NGSI-LD domain model"
 [lints]
 workspace = true
 
+[features]
+# Request bodies of a chosen size, for the allocation tests of the crates that
+# admit, read and expand one.
+test-support = ["andromeda-json-literal/test-support"]
+
 [dependencies]
 andromeda-http-headers.workspace = true
 andromeda-json-literal.workspace = true
@@ -48,3 +53,7 @@ allocation-counter = "0.8.1"
 andromeda-architecture-checks.workspace = true
 andromeda-ngsi-ld-query = { workspace = true, features = ["test-support"] }
 pretty_assertions = "1.4.1"
+
+[[test]]
+name = "entity_body_allocation"
+required-features = ["test-support"]

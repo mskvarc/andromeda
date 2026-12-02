@@ -50,6 +50,8 @@ pub mod registration;
 pub mod registration_management;
 pub mod registration_matching;
 pub mod request_body;
+#[cfg(any(test, feature = "test-support"))]
+pub mod request_body_fixture;
 mod request_node;
 pub mod scope_instance_value;
 pub mod scope_member;

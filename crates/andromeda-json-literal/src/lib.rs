@@ -12,6 +12,8 @@ pub mod admission;
 pub mod configured_extras;
 pub mod equality;
 pub mod json_text;
+#[cfg(any(test, feature = "test-support"))]
+pub mod literal_fixture;
 pub mod merge_patch;
 pub mod null_sentinel;
 pub mod piece;
