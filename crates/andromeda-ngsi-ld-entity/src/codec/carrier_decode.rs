@@ -52,7 +52,7 @@ pub(crate) fn written_value(
         CarrierContent::Geometry(GeoDecoded::Value(geometry)) => return Ok(ValueSlot::Set(WrittenValue::Geometry(geometry))),
         CarrierContent::Elements(elements) => elements,
     };
-    if matches!(elements.as_slice(), [Decoded::Null]) {
+    if is_removal(&elements) {
         return Ok(ValueSlot::Remove(carrier));
     }
     let shape = carrier_shape(carrier);
@@ -84,6 +84,12 @@ pub(crate) fn written_value(
     Ok(ValueSlot::Set(value))
 }
 
+/// Whether the elements of a value member are the deletion encoding every
+/// family shares, the NGSI-LD Null alone (clause 4.5.0).
+pub(crate) const fn is_removal(elements: &[Decoded]) -> bool {
+    matches!(elements, [Decoded::Null])
+}
+
 /// The member shape a carrier's refusal names.
 const fn carrier_shape(carrier: ValueCarrier) -> MemberShape {
     match carrier {
@@ -103,7 +109,7 @@ fn non_empty<T>(elements: Vec<T>, attribute: &AttributeName, shape: MemberShape)
 }
 
 /// The values of the member, refusing a Null among them.
-fn values(elements: Vec<Decoded>, attribute: &AttributeName) -> Result<Vec<ExpandedValue<Fragment>>, EntityRefusal> {
+pub(crate) fn values(elements: Vec<Decoded>, attribute: &AttributeName) -> Result<Vec<ExpandedValue<Fragment>>, EntityRefusal> {
     elements
         .into_iter()
         .map(|element| match element {
@@ -155,7 +161,7 @@ fn names(elements: Vec<Decoded>, attribute: &AttributeName, shape: MemberShape) 
 /// The entries of a language map (clause 4.5.18); a tagged Null deletes one
 /// language, an untagged one the `@none` entry, and neither stands beside a
 /// string of its language.
-fn language_entries(elements: Vec<Decoded>, attribute: &AttributeName) -> Result<LanguageEntries<Fragment>, EntityRefusal> {
+pub(crate) fn language_entries(elements: Vec<Decoded>, attribute: &AttributeName) -> Result<LanguageEntries<Fragment>, EntityRefusal> {
     elements
         .into_iter()
         .map(|element| match element {

@@ -12,6 +12,7 @@
 
 use crate::{
     codec::{
+        borrowed_text::BorrowedText,
         decode_context::DecodeContext,
         object_key::ObjectKey,
         raw_scalar::{RawScalar, ScalarContent},
@@ -26,15 +27,15 @@ use crate::{
 };
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, reference::NgsiLdReference};
 use andromeda_ngsi_ld_vocabulary::{keyword, ngsi_ld_null::is_ngsi_ld_null};
-use compact_str::CompactString;
 use indexmap::IndexMap;
 use langtag::LangTagBuf;
 use serde::{
     Deserialize,
     Deserializer,
-    de::{DeserializeSeed, MapAccess, SeqAccess, Visitor},
+    de::{DeserializeSeed, Error, MapAccess, SeqAccess, Visitor},
 };
-use std::fmt;
+use smallvec::SmallVec;
+use std::{borrow::Cow, fmt};
 
 /// One element of an expanded array.
 #[derive(Debug)]
@@ -49,6 +50,19 @@ pub(crate) enum Decoded {
     /// A list object holding the NGSI-LD Null alone: the deletion encoding of
     /// the two list families (clauses 4.5.21.2, 4.5.22.2).
     NullList,
+}
+
+impl Decoded {
+    /// The element a bare scalar stands for where the stored form keeps a
+    /// plain value object as its scalar: the value object holding `value` as
+    /// its `@value` alone, decided by the same rules.
+    pub(crate) fn bare_scalar(value: RawScalar<'_>, owner: Option<&AttributeName>) -> Result<Decoded, EntityRefusal> {
+        ElementParts {
+            value: Some(value),
+            ..ElementParts::default()
+        }
+        .value_object(owner)
+    }
 }
 
 /// Reads one expanded array into its elements.
@@ -127,11 +141,11 @@ impl<'de> Visitor<'de> for ElementSeed<'_> {
         while let Some(key) = map.next_key::<ObjectKey>()? {
             match key {
                 ObjectKey::Value => parts.value = Some(map.next_value::<RawScalar<'de>>()?),
-                ObjectKey::Type => parts.types = Some(map.next_value::<TypeEntries>()?),
+                ObjectKey::Type => parts.types = Some(map.next_value::<TypeEntries<'de>>()?),
                 ObjectKey::Language => parts.language = Some(map.next_value::<String>()?),
-                ObjectKey::Direction => parts.direction = Some(map.next_value::<String>()?),
+                ObjectKey::Direction => parts.direction = Some(map.next_value::<BorrowedText<'de>>()?.0),
                 ObjectKey::List => parts.list = Some(map.next_value_seed(nested)?),
-                ObjectKey::Id => parts.id = Some(map.next_value::<String>()?),
+                ObjectKey::Id => parts.id = Some(map.next_value::<BorrowedText<'de>>()?.0),
                 ObjectKey::Name(name) => {
                     let values = map.next_value_seed(nested)?;
                     parts.members.insert(name, values);
@@ -144,17 +158,19 @@ impl<'de> Visitor<'de> for ElementSeed<'_> {
     }
 }
 
-/// The `@type` of an element: one string on a value object, an array on a node.
+/// The `@type` of an element: one string on a value object, an array on a
+/// node. Each entry is borrowed from the decoded text when it holds no escape,
+/// and the one entry nearly every array holds is kept inline.
 #[derive(Debug)]
-pub(crate) enum TypeEntries {
+pub(crate) enum TypeEntries<'de> {
     /// A single string.
-    Single(String),
+    Single(Cow<'de, str>),
     /// An array of strings.
-    Array(Vec<String>),
+    Array(SmallVec<[Cow<'de, str>; 1]>),
 }
 
-impl<'de> Deserialize<'de> for TypeEntries {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<TypeEntries, D::Error> {
+impl<'de> Deserialize<'de> for TypeEntries<'de> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<TypeEntries<'de>, D::Error> {
         deserializer.deserialize_any(TypeEntriesVisitor)
     }
 }
@@ -163,19 +179,27 @@ impl<'de> Deserialize<'de> for TypeEntries {
 struct TypeEntriesVisitor;
 
 impl<'de> Visitor<'de> for TypeEntriesVisitor {
-    type Value = TypeEntries;
+    type Value = TypeEntries<'de>;
 
     fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str("a type string or an array of them")
     }
 
-    fn visit_str<E>(self, text: &str) -> Result<TypeEntries, E> {
-        Ok(TypeEntries::Single(text.to_owned()))
+    fn visit_borrowed_str<E: Error>(self, text: &'de str) -> Result<TypeEntries<'de>, E> {
+        Ok(TypeEntries::Single(Cow::Borrowed(text)))
     }
 
-    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<TypeEntries, A::Error> {
-        let mut entries = Vec::new();
-        while let Some(entry) = seq.next_element::<String>()? {
+    fn visit_str<E: Error>(self, text: &str) -> Result<TypeEntries<'de>, E> {
+        Ok(TypeEntries::Single(Cow::Owned(text.to_owned())))
+    }
+
+    fn visit_string<E: Error>(self, text: String) -> Result<TypeEntries<'de>, E> {
+        Ok(TypeEntries::Single(Cow::Owned(text)))
+    }
+
+    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<TypeEntries<'de>, A::Error> {
+        let mut entries = SmallVec::new();
+        while let Some(BorrowedText(entry)) = seq.next_element::<BorrowedText<'de>>()? {
             entries.push(entry);
         }
         Ok(TypeEntries::Array(entries))
@@ -188,15 +212,15 @@ struct ElementParts<'de> {
     /// `@value`.
     value: Option<RawScalar<'de>>,
     /// `@type`.
-    types: Option<TypeEntries>,
-    /// `@language`.
+    types: Option<TypeEntries<'de>>,
+    /// `@language`, owned once: a language tag holds its own text.
     language: Option<String>,
     /// `@direction`.
-    direction: Option<String>,
+    direction: Option<Cow<'de, str>>,
     /// `@list`.
     list: Option<Vec<Decoded>>,
     /// `@id`.
-    id: Option<String>,
+    id: Option<Cow<'de, str>>,
     /// The expanded members of a node.
     members: IndexMap<ExpandedValueName, Vec<Decoded>>,
 }
@@ -252,7 +276,7 @@ impl ElementParts<'_> {
         };
         let scalar = match value.into_scalar().ok_or_else(|| malformed(owner))? {
             ScalarContent::Number(number) => LiteralValue::Number(number),
-            ScalarContent::String(text) => LiteralValue::String(CompactString::from(text)),
+            ScalarContent::String(text) => LiteralValue::String(text),
             ScalarContent::Boolean(flag) => LiteralValue::Boolean(flag),
         };
         let language = language.map(|tag| LangTagBuf::new(tag).map_err(|_| malformed(owner))).transpose()?;
@@ -267,11 +291,10 @@ impl ElementParts<'_> {
         if self.types.is_some() || self.id.is_some() || !self.members.is_empty() || self.language.is_some() || self.direction.is_some() {
             return Err(malformed(owner));
         }
-        let items = self.list.unwrap_or_default();
-        if matches!(items.as_slice(), [Decoded::Null | Decoded::TaggedNull(_)]) {
-            return Ok(Decoded::NullList);
-        }
-        values_without_null(items, owner).map(|items| Decoded::Value(ExpandedValue::List(items)))
+        Ok(match list_object_items(self.list.unwrap_or_default(), owner)? {
+            Some(items) => Decoded::Value(ExpandedValue::List(items)),
+            None => Decoded::NullList,
+        })
     }
 
     /// A node object or a node reference, or the Null as a bare `@id`.
@@ -295,7 +318,7 @@ impl ElementParts<'_> {
                     Err(EntityRefusal::NullBesideData { attribute: owner.cloned() })
                 };
             }
-            Some(id) => Some(NodeId::from(id.as_str())),
+            Some(id) => Some(NodeId::from(id.as_ref())),
             None => None,
         };
         let members = self
@@ -316,6 +339,16 @@ fn fragment_member(values: Vec<Decoded>, owner: Option<&AttributeName>) -> Resul
     values_without_null(values, owner).map(FragmentMember::Values)
 }
 
+/// The items of one list object, `None` for a list holding the Null alone,
+/// the deletion encoding of the two list families (clauses 4.5.21.2,
+/// 4.5.22.2).
+pub(crate) fn list_object_items(items: Vec<Decoded>, owner: Option<&AttributeName>) -> Result<Option<Vec<ExpandedValue<Fragment>>>, EntityRefusal> {
+    if matches!(items.as_slice(), [Decoded::Null | Decoded::TaggedNull(_)]) {
+        return Ok(None);
+    }
+    values_without_null(items, owner).map(Some)
+}
+
 /// The values of `elements`, refusing a Null among them.
 pub(crate) fn values_without_null(elements: Vec<Decoded>, owner: Option<&AttributeName>) -> Result<Vec<ExpandedValue<Fragment>>, EntityRefusal> {
     elements
@@ -332,5 +365,46 @@ fn malformed(owner: Option<&AttributeName>) -> EntityRefusal {
     EntityRefusal::Malformed {
         attribute: owner.cloned(),
         member: MemberShape::NestedValue,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::codec::element::TypeEntries;
+    use std::borrow::Cow;
+
+    /// The entries of an array `@type`, failing the test for any other shape.
+    fn type_array(json: &str) -> Vec<Cow<'_, str>> {
+        let Ok(TypeEntries::Array(entries)) = serde_json::from_str::<TypeEntries<'_>>(json) else {
+            panic!("an array of types: {json}");
+        };
+        assert!(!entries.spilled(), "one entry is held inline: {json}");
+        entries.into_vec()
+    }
+
+    /// One entry, which nearly every node and instance writes, is held inline
+    /// and read in place.
+    #[test]
+    fn one_type_entry_is_held_inline_and_read_in_place() {
+        assert!(matches!(
+            type_array(r#"["https://example.org/T"]"#).as_slice(),
+            [Cow::Borrowed("https://example.org/T")]
+        ));
+        assert!(matches!(
+            serde_json::from_str::<TypeEntries<'_>>(r#""https://example.org/T""#),
+            Ok(TypeEntries::Single(Cow::Borrowed("https://example.org/T")))
+        ));
+    }
+
+    #[test]
+    fn an_escaped_type_entry_is_unescaped_into_its_own_text() {
+        assert!(matches!(
+            type_array(r#"["https://example.org\/T"]"#).as_slice(),
+            [Cow::Owned(entry)] if entry == "https://example.org/T"
+        ));
+        assert!(matches!(
+            serde_json::from_str::<TypeEntries<'_>>(r#""https://example.org\/T""#),
+            Ok(TypeEntries::Single(Cow::Owned(entry))) if entry == "https://example.org/T"
+        ));
     }
 }

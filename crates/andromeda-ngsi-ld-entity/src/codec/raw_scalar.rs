@@ -5,13 +5,20 @@
 //! `@value`. The content is therefore kept as the text it was written as, and
 //! read as a literal or admitted as a JSON literal once the object is closed.
 //! A string is unescaped as it is read, because the NGSI-LD Null is recognised
-//! in `@value` whatever the object turns out to be.
+//! in `@value` whatever the object turns out to be: written without escapes it
+//! is read in place, and with escapes it is unescaped once, straight into the
+//! text a literal keeps.
 
 use andromeda_json_literal::{JsonLiteral, admission::JsonLiteralError};
 use andromeda_ngsi_ld_number::JsonNumber;
-use serde::{Deserialize, Deserializer, de::Error};
+use compact_str::CompactString;
+use serde::{
+    Deserialize,
+    Deserializer,
+    de::{Error, Visitor},
+};
 use serde_json::value::RawValue;
-use std::str::FromStr;
+use std::{fmt, str::FromStr};
 
 /// The content of one `@value`.
 #[derive(Debug)]
@@ -19,7 +26,72 @@ pub(crate) struct RawScalar<'de> {
     /// The content as written.
     raw: &'de RawValue,
     /// The content unescaped, when it is a string.
-    text: Option<String>,
+    text: Option<ScalarText<'de>>,
+}
+
+/// A string `@value`, unescaped.
+#[derive(Debug)]
+pub(crate) enum ScalarText<'de> {
+    /// Written without escapes: the text as it stands in the decoded document.
+    InPlace(&'de str),
+    /// Written with escapes: the text they resolve to, held inline when short.
+    Unescaped(CompactString),
+}
+
+impl ScalarText<'_> {
+    /// The text.
+    pub(crate) fn as_str(&self) -> &str {
+        match self {
+            ScalarText::InPlace(text) => text,
+            ScalarText::Unescaped(text) => text.as_str(),
+        }
+    }
+
+    /// The text as a literal keeps it: copied once when read in place, given up
+    /// when already unescaped.
+    pub(crate) fn into_compact(self) -> CompactString {
+        match self {
+            ScalarText::InPlace(text) => CompactString::from(text),
+            ScalarText::Unescaped(text) => text,
+        }
+    }
+
+    /// The text as an owned string.
+    pub(crate) fn into_string(self) -> String {
+        match self {
+            ScalarText::InPlace(text) => text.to_owned(),
+            ScalarText::Unescaped(text) => text.into_string(),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for ScalarText<'de> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<ScalarText<'de>, D::Error> {
+        deserializer.deserialize_str(ScalarTextVisitor)
+    }
+}
+
+/// Reads one JSON string as a [`ScalarText`].
+struct ScalarTextVisitor;
+
+impl<'de> Visitor<'de> for ScalarTextVisitor {
+    type Value = ScalarText<'de>;
+
+    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("a string")
+    }
+
+    fn visit_borrowed_str<E: Error>(self, text: &'de str) -> Result<ScalarText<'de>, E> {
+        Ok(ScalarText::InPlace(text))
+    }
+
+    fn visit_str<E: Error>(self, text: &str) -> Result<ScalarText<'de>, E> {
+        Ok(ScalarText::Unescaped(CompactString::from(text)))
+    }
+
+    fn visit_string<E: Error>(self, text: String) -> Result<ScalarText<'de>, E> {
+        Ok(ScalarText::Unescaped(CompactString::from(text)))
+    }
 }
 
 /// The content of one `@value` read as a literal clause 4.6.3 can hold.
@@ -28,19 +100,35 @@ pub(crate) enum ScalarContent {
     /// An exact number.
     Number(JsonNumber),
     /// A string.
-    String(String),
+    String(CompactString),
     /// A boolean.
     Boolean(bool),
 }
 
-impl RawScalar<'_> {
+impl<'de> RawScalar<'de> {
+    /// Read the content `raw` captured. The capture tells a string from any
+    /// other content only once it is read, so a string is unescaped from the
+    /// captured text.
+    ///
+    /// # Errors
+    ///
+    /// Returns the reader's failure for a string it cannot unescape.
+    pub(crate) fn from_raw(raw: &'de RawValue) -> Result<RawScalar<'de>, serde_json::Error> {
+        let text = if raw.get().starts_with('"') {
+            Some(serde_json::from_str::<ScalarText<'de>>(raw.get())?)
+        } else {
+            None
+        };
+        Ok(RawScalar { raw, text })
+    }
+
     /// The content when it is a string.
     pub(crate) fn text(&self) -> Option<&str> {
-        self.text.as_deref()
+        self.text.as_ref().map(ScalarText::as_str)
     }
 
     /// The content when it is a string, given up.
-    pub(crate) fn into_text(self) -> Option<String> {
+    pub(crate) fn into_text(self) -> Option<ScalarText<'de>> {
         self.text
     }
 
@@ -55,13 +143,14 @@ impl RawScalar<'_> {
         text.starts_with(['-', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9']).then_some(text)
     }
 
-    /// The content as the JSON literal a `@json` value object carries.
+    /// The content as the JSON literal a `@json` value object carries,
+    /// admitted from the text already captured.
     ///
     /// # Errors
     ///
     /// Returns the [`JsonLiteralError`] admission raises.
     pub(crate) fn into_json_literal(self) -> Result<JsonLiteral, JsonLiteralError> {
-        JsonLiteral::admit(self.raw.get())
+        JsonLiteral::admit_raw(self.raw)
     }
 
     /// The content as a literal: `None` for an object, an array, `null` or a
@@ -72,7 +161,7 @@ impl RawScalar<'_> {
             return JsonNumber::from_str(number).ok().map(ScalarContent::Number);
         }
         if let Some(text) = self.text {
-            return Some(ScalarContent::String(text));
+            return Some(ScalarContent::String(text.into_compact()));
         }
         match self.raw.get() {
             "true" => Some(ScalarContent::Boolean(true)),
@@ -86,19 +175,13 @@ impl RawScalar<'_> {
 
 impl<'de> Deserialize<'de> for RawScalar<'de> {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<RawScalar<'de>, D::Error> {
-        let raw = <&'de RawValue>::deserialize(deserializer)?;
-        let text = if raw.get().starts_with('"') {
-            Some(serde_json::from_str::<String>(raw.get()).map_err(D::Error::custom)?)
-        } else {
-            None
-        };
-        Ok(RawScalar { raw, text })
+        RawScalar::from_raw(<&'de RawValue>::deserialize(deserializer)?).map_err(D::Error::custom)
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::codec::raw_scalar::{RawScalar, ScalarContent};
+    use crate::codec::raw_scalar::{RawScalar, ScalarContent, ScalarText};
 
     #[test]
     fn a_long_decimal_keeps_its_value() {
@@ -116,6 +199,32 @@ mod tests {
     fn a_string_is_unescaped_once() {
         let scalar: RawScalar<'_> = serde_json::from_str(r#""a\"b""#).expect("a string");
         pretty_assertions::assert_eq!(scalar.text(), Some("a\"b"));
-        assert!(matches!(scalar.into_scalar(), Some(ScalarContent::String(text)) if text == "a\"b"));
+        assert!(matches!(scalar.into_text(), Some(ScalarText::Unescaped(text)) if text == "a\"b"));
+    }
+
+    #[test]
+    fn a_string_without_escapes_is_read_in_place() {
+        let scalar: RawScalar<'_> = serde_json::from_str(r#""a string longer than twenty-four bytes""#).expect("a string");
+        assert!(matches!(
+            scalar.into_text(),
+            Some(ScalarText::InPlace("a string longer than twenty-four bytes"))
+        ));
+    }
+
+    /// A short escaped string resolves straight into an inline text.
+    #[test]
+    fn a_short_escaped_string_is_held_inline() {
+        let scalar: RawScalar<'_> = serde_json::from_str(r#""a\tb""#).expect("a string");
+        assert!(matches!(scalar.into_scalar(), Some(ScalarContent::String(text)) if text == "a\tb" && !text.is_heap_allocated()));
+    }
+
+    /// RFC 8259 section 7: a character outside the Basic Multilingual Plane
+    /// escapes as a surrogate pair, which resolves to that one character; a
+    /// lone surrogate escapes no character.
+    #[test]
+    fn an_escaped_surrogate_pair_resolves_to_its_one_character() {
+        let scalar: RawScalar<'_> = serde_json::from_str("\"\\ud83d\\ude00\"").expect("a string");
+        assert!(matches!(scalar.into_text(), Some(ScalarText::Unescaped(text)) if text == "\u{1F600}"));
+        assert!(serde_json::from_str::<RawScalar<'_>>(r#""\ud83d""#).is_err());
     }
 }

@@ -16,10 +16,10 @@ use andromeda_ngsi_ld_vocabulary::prefix;
 /// `GeoJSON` vocabulary, [`GeometryError::UnknownType`] for a type RFC 7946
 /// does not define and [`GeometryError::GeometryCollectionUnsupported`] for a
 /// collection, which clause 4.7.1 excludes.
-pub fn expanded_geometry_type(types: &[String]) -> Result<GeometryType, GeometryError> {
+pub fn expanded_geometry_type<S: AsRef<str>>(types: &[S]) -> Result<GeometryType, GeometryError> {
     let token = types
         .first()
-        .and_then(|iri| iri.strip_prefix(prefix::GEOJSON.as_str()))
+        .and_then(|iri| iri.as_ref().strip_prefix(prefix::GEOJSON.as_str()))
         .ok_or(GeometryError::MissingType)?;
     token.parse::<GeometryObjectType>().map_err(GeometryError::UnknownType)?.geo_property_type()
 }
@@ -48,6 +48,15 @@ mod tests {
         ));
     }
 
+    /// A reader holding the types it read borrowed recognises them alike.
+    #[test]
+    fn borrowed_types_name_the_geometry_owned_ones_name() {
+        assert!(matches!(
+            expanded_geometry_type(&["https://purl.org/geojson/vocab#LineString"]),
+            Ok(GeometryType::LineString)
+        ));
+    }
+
     #[test]
     fn a_geometry_type_is_written_as_the_iri_it_is_read_from() {
         for geometry_type in [GeometryType::Point, GeometryType::LineString, GeometryType::Polygon] {
@@ -59,7 +68,7 @@ mod tests {
 
     #[test]
     fn a_node_naming_no_admitted_geometry_type_is_refused() {
-        assert!(matches!(expanded_geometry_type(&[]), Err(GeometryError::MissingType)));
+        assert!(matches!(expanded_geometry_type::<&str>(&[]), Err(GeometryError::MissingType)));
         assert!(matches!(
             expanded_geometry_type(&types(&["https://uri.etsi.org/ngsi-ld/default-context/Point"])),
             Err(GeometryError::MissingType)

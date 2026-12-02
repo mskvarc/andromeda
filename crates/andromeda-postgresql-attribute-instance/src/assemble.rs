@@ -17,6 +17,7 @@ use crate::{
 use andromeda_ngsi_ld_entity::{
     attribute_instances::{AttributeInstances, RepeatedInstance},
     attributes::Attributes,
+    codec::structured_value_codec::StoredValueError,
     instance::Instance,
     literal::LiteralError,
     refusal::EntityRefusal,
@@ -32,7 +33,6 @@ use andromeda_ngsi_ld_lexicon::{
         system_instant::SystemInstant,
     },
 };
-use andromeda_ngsi_ld_model::temporal::structured_value_codec::StoredValueError;
 use andromeda_postgresql_stored_values::{
     attribute_kind_code::attribute_type_of,
     attribute_name_key::AttributeNameKey,

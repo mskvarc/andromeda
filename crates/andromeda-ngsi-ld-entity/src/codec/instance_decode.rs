@@ -9,6 +9,7 @@
 
 use crate::{
     codec::{
+        borrowed_text::BorrowedText,
         carrier_decode::{CarrierContent, written_value},
         decode_context::DecodeContext,
         element::{ElementsSeed, TypeEntries},
@@ -133,7 +134,7 @@ impl<'de> Visitor<'de> for InstanceSeed<'_> {
         let mut parts = InstanceParts::default();
         while let Some(key) = map.next_key::<ObjectKey>()? {
             match key {
-                ObjectKey::Type => parts.family = families(map.next_value::<TypeEntries>()?, attribute).map_err(refuse)?,
+                ObjectKey::Type => parts.family = families(map.next_value::<TypeEntries<'de>>()?, attribute).map_err(refuse)?,
                 ObjectKey::Value => {
                     if !map.next_value::<RawScalar<'de>>()?.text().is_some_and(is_ngsi_ld_null) {
                         return Err(refuse(malformed(Some(attribute), MemberShape::Attribute)));
@@ -141,7 +142,7 @@ impl<'de> Visitor<'de> for InstanceSeed<'_> {
                     parts.null_marker = true;
                 }
                 ObjectKey::Id => {
-                    if !is_ngsi_ld_null(&map.next_value::<String>()?) {
+                    if !is_ngsi_ld_null(&map.next_value::<BorrowedText<'de>>()?.0) {
                         return Err(refuse(malformed(Some(attribute), MemberShape::Attribute)));
                     }
                     parts.null_marker = true;
@@ -223,7 +224,7 @@ impl<'de> Visitor<'de> for InstanceSeed<'_> {
 
 /// The families an instance's `@type` declares: none, or one recognised
 /// family (clause 5.2.4).
-fn families(types: TypeEntries, attribute: &AttributeName) -> Result<Option<AttributeType>, EntityRefusal> {
+fn families(types: TypeEntries<'_>, attribute: &AttributeName) -> Result<Option<AttributeType>, EntityRefusal> {
     let TypeEntries::Array(types) = types else {
         return Err(malformed(Some(attribute), MemberShape::InstanceType));
     };

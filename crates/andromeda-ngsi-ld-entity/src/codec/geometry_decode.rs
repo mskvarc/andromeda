@@ -128,7 +128,7 @@ impl<'de> Visitor<'de> for GeoElementSeed<'_> {
         while let Some(key) = map.next_key::<ObjectKey>()? {
             match key {
                 ObjectKey::Value => parts.value = Some(map.next_value::<RawScalar>()?),
-                ObjectKey::Type => match map.next_value::<TypeEntries>()? {
+                ObjectKey::Type => match map.next_value::<TypeEntries<'de>>()? {
                     TypeEntries::Array(types) => {
                         parts.geometry_type = Some(expanded_geometry_type(&types).map_err(|source| refuse(seed.geometry(source)))?);
                     }
@@ -173,8 +173,8 @@ impl GeoParts<'_> {
         match (value, geometry_type, coordinates) {
             (Some(_), None, None) if beside_value => Err(seed.malformed(MemberShape::Geometry)),
             (Some(value), None, None) => match value.into_text() {
-                Some(text) if is_ngsi_ld_null(&text) => Ok(GeoDecoded::Null),
-                Some(text) => EncodedGeometry::parse(text)
+                Some(text) if is_ngsi_ld_null(text.as_str()) => Ok(GeoDecoded::Null),
+                Some(text) => EncodedGeometry::parse(text.into_string())
                     .map(|encoded| GeoDecoded::Value(GeoValue::Encoded(encoded)))
                     .map_err(|source| seed.geometry(source)),
                 None => Err(seed.geometry(GeometryError::NotAnObject)),

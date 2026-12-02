@@ -8,6 +8,7 @@
 
 use crate::{
     codec::{
+        borrowed_text::BorrowedText,
         decode_context::DecodeContext,
         element::{ElementsSeed, TypeEntries},
         instance_decode::{AttributeMemberSeed, InstanceDecoded, InstanceSeed},
@@ -101,10 +102,10 @@ impl<'de> Visitor<'de> for EntityNodeSeed<'_> {
         while let Some(key) = map.next_key::<ObjectKey>()? {
             match key {
                 ObjectKey::Id => {
-                    let text = map.next_value::<String>()?;
+                    let BorrowedText(text) = map.next_value::<BorrowedText<'de>>()?;
                     id = Some(text.parse::<Identifier>().map_err(|source| refuse(EntityRefusal::EntityId { source }))?);
                 }
-                ObjectKey::Type => types = entity_types(map.next_value::<TypeEntries>()?).map_err(refuse)?,
+                ObjectKey::Type => types = entity_types(map.next_value::<TypeEntries<'de>>()?).map_err(refuse)?,
                 ObjectKey::Name(name) => {
                     let name = attribute_key(&name).map_err(refuse)?;
                     match MemberRole::of(name.as_str()) {
@@ -144,7 +145,7 @@ impl<'de> Visitor<'de> for EntityNodeSeed<'_> {
 }
 
 /// The entity types `@type` names, in order.
-fn entity_types(types: TypeEntries) -> Result<Vec<EntityTypeName>, EntityRefusal> {
+fn entity_types(types: TypeEntries<'_>) -> Result<Vec<EntityTypeName>, EntityRefusal> {
     let TypeEntries::Array(types) = types else {
         return Err(EntityRefusal::TypeNotString);
     };

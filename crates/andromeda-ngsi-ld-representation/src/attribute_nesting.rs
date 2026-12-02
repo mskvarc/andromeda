@@ -8,9 +8,9 @@
 //! naming its parent by an `integer` position, so depth costs it one element
 //! per level and no bound the value budgets reach. The queues and the temporal
 //! history hold an instance in the same form, so the one JSON left in storage
-//! is a structured value or a JSON literal in `value_object`, read back inside
-//! one instance object with `serde_json`'s reader, which refuses a text nesting
-//! more than [`READER_NESTING_LIMIT`] containers. The expansion wraps every
+//! is a structured value or a JSON literal in `value_object`, read back on its
+//! own with `serde_json`'s reader, which refuses a text nesting more than
+//! [`READER_NESTING_LIMIT`] containers. The expansion wraps every
 //! level of a value in a node and an array, so a write and the reads of what
 //! it stored agree on what an attribute is only if the write is held to the
 //! depth that read can take: [`AttributeNestingLimit::DECODABLE_CEILING`].
@@ -26,10 +26,6 @@ use andromeda_ngsi_ld_number::json_value::READER_NESTING_LIMIT;
 use derive_more::Display;
 use std::num::NonZeroUsize;
 use thiserror::Error;
-
-/// Containers a stored structured value is read inside: the instance object
-/// whose value member holds it.
-const CONTAINERS_ABOVE_A_STORED_VALUE: usize = 1;
 
 /// Containers below the deepest level of an attribute: the array of the
 /// member holding its leaf, and the leaf's value object.
@@ -68,10 +64,10 @@ pub struct AttributeNestingLimit(NonZeroUsize);
 
 impl AttributeNestingLimit {
     /// The deepest nesting every stored value of an attribute decodes at: the
-    /// reader's limit, less the container a stored value is read inside and
-    /// the containers below its deepest level, taken at the most containers a
-    /// level costs. A sub-attribute is an element of its own, so its levels
-    /// cost the stored JSON nothing.
+    /// reader's limit, less the containers below its deepest level, taken at
+    /// the most containers a level costs. A stored value is read on its own,
+    /// so no container stands above it, and a sub-attribute is an element of
+    /// its own, so its levels cost the stored JSON nothing.
     pub const DECODABLE_CEILING: AttributeNestingLimit = AttributeNestingLimit::decodable_ceiling();
 
     /// The deepest nesting an attribute is admitted to by default, which is
@@ -106,10 +102,7 @@ impl AttributeNestingLimit {
 
     /// Compute [`AttributeNestingLimit::DECODABLE_CEILING`].
     const fn decodable_ceiling() -> AttributeNestingLimit {
-        let levels = READER_NESTING_LIMIT
-            .saturating_sub(CONTAINERS_ABOVE_A_STORED_VALUE)
-            .saturating_sub(CONTAINERS_BELOW_THE_DEEPEST_LEVEL)
-            / CONTAINERS_PER_LEVEL;
+        let levels = READER_NESTING_LIMIT.saturating_sub(CONTAINERS_BELOW_THE_DEEPEST_LEVEL) / CONTAINERS_PER_LEVEL;
         match NonZeroUsize::new(levels) {
             Some(levels) => AttributeNestingLimit(levels),
             None => AttributeNestingLimit(NonZeroUsize::MIN),
@@ -136,8 +129,8 @@ mod tests {
         AttributeNestingLimit::new(NonZeroUsize::new(levels).expect("a positive test limit"))
     }
 
-    /// `serde_json` reads 127 containers; the instance object a stored value
-    /// is read inside and the leaf take 3 of them, and each level 2.
+    /// `serde_json` reads 127 containers; the leaf's member array and value
+    /// object take 2 of them, and each level 2.
     #[test]
     fn the_decodable_ceiling_is_sixty_two_levels() {
         pretty_assertions::assert_eq!(AttributeNestingLimit::DECODABLE_CEILING.get(), 62);
