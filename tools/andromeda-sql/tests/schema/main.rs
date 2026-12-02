@@ -4,6 +4,7 @@
 //! compact codes the last sealed release shipped.
 
 mod attribute_history_index;
+mod carrier_census;
 mod claim_columns;
 mod compact_code_freeze;
 mod context_source_properties;

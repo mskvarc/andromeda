@@ -94,7 +94,8 @@ use std::collections::HashSet;
 ///                SELECT ins.entity_key, instances.… FROM ins JOIN instances ON instances.id = ins.id),
 ///      census_types AS (INSERT INTO entity_type_census … FROM srch …),
 ///      census_type_attributes AS (INSERT INTO entity_type_attribute_census … FROM srch …),
-///      census_attributes AS (INSERT INTO attribute_census … FROM srch …)
+///      census_attributes AS (INSERT INTO attribute_census … FROM srch …),
+///      census_carriers AS (INSERT INTO entity_type_carrier_census … FROM srch …)
 /// SELECT id, established, now(), latest_instant FROM stamped
 /// ```
 ///
@@ -480,7 +481,12 @@ mod tests {
     #[test]
     fn the_insert_counts_what_it_inserted_into_the_census() {
         let sql = insert();
-        for ledger in ["entity_type_census", "entity_type_attribute_census", "attribute_census"] {
+        for ledger in [
+            "entity_type_census",
+            "entity_type_attribute_census",
+            "attribute_census",
+            "entity_type_carrier_census",
+        ] {
             assert!(sql.contains(&format!(r#"INSERT INTO "{ledger}""#)), "{ledger}: {sql}");
         }
         pretty_assertions::assert_eq!(sql.matches(r#"FROM "srch""#).count(), 1, "the census reads the returned rows once: {sql}");

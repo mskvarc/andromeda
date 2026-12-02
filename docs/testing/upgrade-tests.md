@@ -8,7 +8,7 @@ The tests never reach a broker over the network, and they don't need one. They n
 
 ## What is covered
 
-The crate's one test target, `upgrade`, has eleven groups of tests.
+The crate's one test target, `upgrade`, has twelve groups of tests.
 
 `seal` covers the conversion of data-integrity seals (see [Data-integrity seals](../data-integrity-seals.md)), which migrations 0032, 0033 and 0034 perform.
 
@@ -128,6 +128,11 @@ The crate's one test target, `upgrade`, has eleven groups of tests.
 
 - Only the default `location` instances carry the mark, in both branches: not a `location` instance with a `datasetId`, not the default instance of another GeoProperty.
 - Both instance geometry indexes, `idx_ca_value_geometry` and `idx_ca_entity_geometry`, leave the marked rows out, in `public` and in the Snapshot's schema.
+
+`carrier_census` covers the carrier census migration 0055 creates and fills from the search rows each branch holds (see [Schema](../database/schema.md#reading-a-page-of-entities)). The tenant a test upgrades holds, in the live branch, an Entity with two instances of one name and one of another, an Entity with the other name alone and an Entity of two types, and in a published Snapshot's branch an Entity of its own.
+
+- Each branch's ledger nets to one carrier per Entity, type and name its instances carry: two instances of a name count once, an Entity of two types counts under both, and each branch counts its own search rows.
+- The index the page reads the ledger through is defined in `public` and in the Snapshot's schema, keyed by type and name.
 
 The suite's upgrade tests carry the same upgrade end to end, against a broker upgraded from v1.0.0 on its database, as [Test suite](test-suite.md#the-upgrade-stack) describes.
 

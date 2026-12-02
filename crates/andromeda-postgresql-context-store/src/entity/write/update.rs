@@ -90,7 +90,8 @@ use sqlx::{Postgres, Transaction};
 ///                ON CONFLICT (entity_key, attribute_name_key, dataset_key) DO UPDATE SET ordinal = excluded.ordinal, …
 ///                WHERE (current_attributes.ordinal, …) IS DISTINCT FROM (excluded.ordinal, …)),
 ///      census_shapes AS (SELECT <image arrays>, SUM(±1) FROM srch … GROUP BY <image arrays>),
-///      census_types AS (INSERT INTO entity_type_census …), census_type_attributes AS (…), census_attributes AS (…)
+///      census_types AS (INSERT INTO entity_type_census …), census_type_attributes AS (…), census_attributes AS (…),
+///      census_carriers AS (INSERT INTO entity_type_carrier_census …)
 /// SELECT id, now(), latest_instant FROM stamped
 /// ```
 ///
@@ -621,7 +622,12 @@ mod tests {
             "{sql}"
         );
         assert!(sql.contains(r#""census_shapes" AS (SELECT"#), "{sql}");
-        for ledger in ["entity_type_census", "entity_type_attribute_census", "attribute_census"] {
+        for ledger in [
+            "entity_type_census",
+            "entity_type_attribute_census",
+            "attribute_census",
+            "entity_type_carrier_census",
+        ] {
             assert!(sql.contains(&format!(r#"INSERT INTO "{ledger}""#)), "{ledger}: {sql}");
         }
     }

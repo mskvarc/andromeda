@@ -8,6 +8,10 @@
 //! for the store to run through the SQL adapter.
 
 mod carried_names;
+mod carrier_coverage;
+#[cfg(test)]
+mod carrier_coverage_fixtures;
+mod carrier_coverage_page;
 pub mod carrier_page;
 mod census_total;
 pub mod csr;

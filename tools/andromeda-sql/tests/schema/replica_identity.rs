@@ -51,7 +51,13 @@ fn the_census_ledgers_are_identified_by_every_column() -> Result<(), PinError> {
         .collect();
     assert_eq!(
         full,
-        ["entity_type_census", "entity_type_attribute_census", "attribute_census", "stream_type_census"]
+        [
+            "entity_type_census",
+            "entity_type_attribute_census",
+            "attribute_census",
+            "stream_type_census",
+            "entity_type_carrier_census"
+        ]
     );
     Ok(())
 }

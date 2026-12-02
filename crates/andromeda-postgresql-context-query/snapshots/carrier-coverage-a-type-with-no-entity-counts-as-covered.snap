@@ -1,0 +1,62 @@
+---
+source: crates/andromeda-postgresql-context-query/src/carrier_coverage.rs
+---
+WITH
+"coverage" AS MATERIALIZED (
+  SELECT
+    (
+      NOT EXISTS (
+        SELECT
+          1
+        FROM
+          "entities"
+        WHERE
+          "min_attribute_expires_at" <= NOW()
+      )
+    )
+    AND (
+      (
+        SELECT
+          COALESCE(SUM("entity_delta")::bigint, $1)
+        FROM
+          "entity_type_census"
+        WHERE
+          "entity_type_name_key" IN (7)
+      ) = (0)
+      OR EXISTS (
+        SELECT
+          1
+        FROM
+          "entity_type_carrier_census"
+        WHERE
+          "entity_type_name_key" = (7)
+          AND "attribute_name_key" = ANY($2)
+        GROUP BY
+          "attribute_name_key"
+        HAVING
+          (SUM("carrier_delta")::bigint) = (
+            SELECT
+              COALESCE(SUM("entity_delta")::bigint, $1)
+            FROM
+              "entity_type_census"
+            WHERE
+              "entity_type_name_key" IN (7)
+          )
+      )
+    ) AS "covered"
+)
+SELECT
+  (
+    SELECT
+      "covered"
+    FROM
+      "coverage"
+  ),
+  (
+    SELECT
+      NOT "covered"
+    FROM
+      "coverage"
+  )
+1: BigInt 0
+2: Array ARRAY [31,32]

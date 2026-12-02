@@ -6,13 +6,14 @@ use pretty_assertions::assert_eq;
 /// The relations that fill and drain, or hold current state rewritten in
 /// place: vacuumed by how many rows changed, never by a fraction of their
 /// size, and never truncated at the tail.
-const QUEUE_AND_CURRENT_STATE_TABLES: [&str; 14] = [
+const QUEUE_AND_CURRENT_STATE_TABLES: [&str; 15] = [
     "entities",
     "entity_search",
     "entity_type_members",
     "entity_type_census",
     "entity_type_attribute_census",
     "attribute_census",
+    "entity_type_carrier_census",
     "current_attributes",
     "subscription_delivery_state",
     "registration_delivery_state",

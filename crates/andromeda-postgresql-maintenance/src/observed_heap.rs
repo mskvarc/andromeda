@@ -22,6 +22,9 @@ pub(crate) enum ObservedHeap {
     EntityTypeAttributeCensus,
     /// Per-type counters every write touches.
     EntityTypeCensus,
+    /// Per-type, per-attribute carrier counters every write that changes the
+    /// attribute names of an Entity touches.
+    EntityTypeCarrierCensus,
     /// Per-type, per-attribute stream counters every stream change and type
     /// gain of a Temporal Evolution touches.
     StreamTypeCensus,
@@ -42,10 +45,11 @@ pub(crate) enum ObservedHeap {
 
 impl ObservedHeap {
     /// Every observed heap.
-    pub(crate) const ALL: [ObservedHeap; 10] = [
+    pub(crate) const ALL: [ObservedHeap; 11] = [
         ObservedHeap::AttributeCensus,
         ObservedHeap::EntityTypeAttributeCensus,
         ObservedHeap::EntityTypeCensus,
+        ObservedHeap::EntityTypeCarrierCensus,
         ObservedHeap::StreamTypeCensus,
         ObservedHeap::EntityTypeMembers,
         ObservedHeap::AttributeHistoryInstanceClaims,
@@ -66,6 +70,7 @@ impl ObservedHeap {
             ObservedHeap::AttributeCensus
             | ObservedHeap::EntityTypeAttributeCensus
             | ObservedHeap::EntityTypeCensus
+            | ObservedHeap::EntityTypeCarrierCensus
             | ObservedHeap::StreamTypeCensus
             | ObservedHeap::EntityTypeMembers
             | ObservedHeap::AttributeHistoryInstanceClaims
@@ -155,6 +160,7 @@ mod tests {
                 "attribute_census",
                 "entity_type_attribute_census",
                 "entity_type_census",
+                "entity_type_carrier_census",
                 "stream_type_census",
                 "entity_type_members",
                 "attribute_history_instance_claims",

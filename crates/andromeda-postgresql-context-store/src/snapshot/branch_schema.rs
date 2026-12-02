@@ -24,7 +24,7 @@ use crate::{
 use andromeda_context_space::{snapshot_branch::SnapshotBranch, snapshot_key::SnapshotKey};
 use andromeda_postgresql_branch::{snapshot_schema, snapshot_search_path};
 use andromeda_postgresql_schema::{
-    census::{AttributeCensus, EntityTypeAttributeCensus, EntityTypeCensus},
+    census::{AttributeCensus, EntityTypeAttributeCensus, EntityTypeCarrierCensus, EntityTypeCensus},
     current::{CurrentAttributes, Entities, EntitySearch, EntityTypeMembers},
     notification::{NotificationDeliveries, NotificationDeliveryHolds, NotificationEvents},
     subscriptions::{SubscriptionDeliveryState, Subscriptions},
@@ -45,7 +45,7 @@ use sqlx::PgConnection;
 /// (parents before children), which the relations a clone copies keep. The
 /// branch migrations create them; this list only orders the truncation and
 /// the copies.
-pub(crate) fn branch_tables() -> [DynIden; 18] {
+pub(crate) fn branch_tables() -> [DynIden; 19] {
     [
         Entities::Table.into_iden(),
         Subscriptions::Table.into_iden(),
@@ -54,6 +54,7 @@ pub(crate) fn branch_tables() -> [DynIden; 18] {
         EntityTypeCensus::Table.into_iden(),
         EntityTypeAttributeCensus::Table.into_iden(),
         AttributeCensus::Table.into_iden(),
+        EntityTypeCarrierCensus::Table.into_iden(),
         EntityTypeMembers::Table.into_iden(),
         CurrentAttributes::Table.into_iden(),
         TemporalAttributeStreams::Table.into_iden(),

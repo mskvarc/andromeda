@@ -538,6 +538,33 @@ WITH
     "i"."name_key"
   HAVING
     SUM("census_shapes"."rows") <> (0)
+),
+"census_carriers" AS (
+  INSERT INTO
+    "entity_type_carrier_census" (
+      "entity_type_name_key",
+      "attribute_name_key",
+      "carrier_delta"
+    )
+  SELECT
+    "t"."type_key",
+    "n"."name_key",
+    SUM("census_shapes"."rows")
+  FROM
+    "census_shapes"
+    INNER JOIN LATERAL (
+      SELECT
+        UNNEST("census_shapes"."types") AS "type_key"
+    ) AS "t" ON TRUE
+    INNER JOIN LATERAL (
+      SELECT DISTINCT
+        UNNEST("census_shapes"."names") AS "name_key"
+    ) AS "n" ON TRUE
+  GROUP BY
+    "t"."type_key",
+    "n"."name_key"
+  HAVING
+    SUM("census_shapes"."rows") <> (0)
 )
 SELECT
   "id",

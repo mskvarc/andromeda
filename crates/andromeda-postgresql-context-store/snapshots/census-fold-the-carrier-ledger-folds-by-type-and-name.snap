@@ -1,0 +1,46 @@
+---
+source: crates/andromeda-postgresql-context-store/src/entity/census/fold.rs
+---
+WITH
+"moved" AS (
+  DELETE FROM
+    "entity_type_carrier_census"
+  WHERE
+    (
+      ("entity_type_name_key", "attribute_name_key") IN (
+        SELECT
+          "entity_type_name_key",
+          "attribute_name_key"
+        FROM
+          "entity_type_carrier_census"
+        GROUP BY
+          "entity_type_name_key",
+          "attribute_name_key"
+        HAVING
+          (COUNT(*)) > (1)
+      )
+    ) IS TRUE
+  RETURNING
+    "entity_type_name_key",
+    "attribute_name_key",
+    "carrier_delta"
+)
+INSERT INTO
+  "entity_type_carrier_census" (
+    "entity_type_name_key",
+    "attribute_name_key",
+    "carrier_delta"
+  )
+SELECT
+  "moved"."entity_type_name_key",
+  "moved"."attribute_name_key",
+  SUM("moved"."carrier_delta")
+FROM
+  "moved"
+GROUP BY
+  "moved"."entity_type_name_key",
+  "moved"."attribute_name_key"
+HAVING
+  SUM("moved"."carrier_delta") <> (0)
+RETURNING
+  "carrier_delta"

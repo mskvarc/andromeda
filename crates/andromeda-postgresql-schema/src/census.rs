@@ -1,5 +1,7 @@
-//! The discovery census: the ledgers clause 5.7 entity type and attribute
-//! discovery is answered from.
+//! The census of the current Entities: the ledgers clause 5.7 entity type and
+//! attribute discovery is answered from, and the carriers of each attribute
+//! per type, which tell a page under a clause 4.21 projection whether every
+//! Entity of a type keeps a member.
 //!
 //! Each relation is a ledger of signed changes to one count, written by the
 //! statements that write `entity_search`; a count is the sum of the rows that
@@ -47,9 +49,24 @@ pub enum AttributeCensus {
     InstanceDelta,
 }
 
+/// The `entity_type_carrier_census` table - changes to the number of Entities
+/// of each type carrying at least one instance of each attribute name, an
+/// Entity counted once per name however many `datasetId` instances it holds.
+#[derive(Iden, Clone, Copy)]
+pub enum EntityTypeCarrierCensus {
+    /// Table name: `entity_type_carrier_census`
+    Table,
+    /// The `entity_type_names` key of the type the carriers carry
+    EntityTypeNameKey,
+    /// The `attribute_names` key of the attribute carried
+    AttributeNameKey,
+    /// The signed change to the number of such Entities
+    CarrierDelta,
+}
+
 #[cfg(test)]
 mod tests {
-    use crate::census::{AttributeCensus, EntityTypeAttributeCensus, EntityTypeCensus};
+    use crate::census::{AttributeCensus, EntityTypeAttributeCensus, EntityTypeCarrierCensus, EntityTypeCensus};
     use pretty_assertions::assert_eq;
     use sea_query::Iden;
 
@@ -74,5 +91,13 @@ mod tests {
         assert_eq!(AttributeCensus::Table.to_string(), "attribute_census");
         assert_eq!(AttributeCensus::AttributeNameKey.to_string(), "attribute_name_key");
         assert_eq!(AttributeCensus::InstanceDelta.to_string(), "instance_delta");
+    }
+
+    #[test]
+    fn entity_type_carrier_census_names() {
+        assert_eq!(EntityTypeCarrierCensus::Table.to_string(), "entity_type_carrier_census");
+        assert_eq!(EntityTypeCarrierCensus::EntityTypeNameKey.to_string(), "entity_type_name_key");
+        assert_eq!(EntityTypeCarrierCensus::AttributeNameKey.to_string(), "attribute_name_key");
+        assert_eq!(EntityTypeCarrierCensus::CarrierDelta.to_string(), "carrier_delta");
     }
 }
