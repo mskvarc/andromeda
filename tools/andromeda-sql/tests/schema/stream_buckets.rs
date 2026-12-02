@@ -7,8 +7,9 @@
 //! recorded geometry from a geo-query that reads its candidates through the
 //! buckets. So the migration spells the broker's own rule: the bucket start
 //! of an instant, the step of the write clock a bucket was recorded through,
-//! the geometries a bucket grows by and their box, and the widened box, each
-//! found in the migration's fill as the broker renders it.
+//! the geometries a bucket grows by and their box, whether they share one
+//! box, and the box the bucket keeps exact or widens, each found in the
+//! migration's fill as the broker renders it.
 
 use crate::repository::{PinError, schema};
 use andromeda_postgresql_seaquery::{
@@ -16,7 +17,7 @@ use andromeda_postgresql_seaquery::{
     postgis_envelope::{has_bounding_box, planar_box_of_rows},
     statement_snapshot::statement_snapshot,
 };
-use andromeda_postgresql_stored_form::stream_bucket::{bucket_start, recorded_through, widened_box};
+use andromeda_postgresql_stored_form::stream_bucket::{bucket_box, bucket_start, one_box_of_rows, recorded_through};
 use andromeda_sql::declared_schema::parsed_migration::ParsedMigration;
 use sea_query::{Alias, Expr, Query, SimpleExpr};
 
@@ -66,8 +67,21 @@ fn the_migration_fills_the_buckets_by_the_rule_the_broker_grows_them_by() -> Res
     assert_fill_spells([
         ("the bucket of an observation", bucket_start(column("h", "observed_at"))),
         ("the step the bucket was recorded through", recorded_through(column("grown", "recorded_at"))),
-        ("the widened box", widened_box(column("grown", "extent"))),
+        (
+            "the box kept exact or widened",
+            bucket_box(column("grown", "one_box"), column("grown", "extent")),
+        ),
     ])
+}
+
+/// A bucket whose rows share one box keeps that box exactly, so the fill
+/// tests the rows' boxes by the rule the broker's growth tests them by.
+#[test]
+fn the_migration_keeps_a_bucket_exact_by_the_rule_the_broker_keeps_it_by() -> Result<(), PinError> {
+    assert_fill_spells([(
+        "whether the rows share one box",
+        one_box_of_rows(&reach_or_geometry(column("h", "value_geometry_reach"), [column("h", "value_geometry")])),
+    )])
 }
 
 /// IETF RFC 7946 section 3.1 lets a geometry hold no coordinates, and an

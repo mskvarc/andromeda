@@ -12,17 +12,22 @@
 -- A row here summarises one stream over one bucket of observedAt, a
 -- fifteen-minute step on the grid from the Unix epoch: the 2D box of the
 -- geometries the stream recorded in the bucket, each read by its great-circle
--- reach where it has one, widened outwards to a grid of 0.01 degree, so a
--- geometry moving within its cell rewrites no row. A geometry keeps its
--- altitude and a reach has none, and st_collect refuses to gather the two
--- together, so each is collected flattened. A geo-query whose window is on
--- observedAt reads its candidates through the index by attribute, box and
--- bucket, and probes a candidate's history only in its buckets whose box
--- meets the relation's. A row without observedAt belongs to no bucket: clause
--- 4.11 makes it match no window on observedAt. Nor does an empty geometry
--- (RFC 7946 section 3.1): it has no box and meets no relation that admits
--- one. A box only grows, so after an instance deletion or modification it
--- still holds every geometry of its bucket the stream holds.
+-- reach where it has one. While those geometries share one box the bucket
+-- keeps it exactly, so the bucket of a static geometry meets only a box that
+-- reaches the geometry, not every box that reaches its grid cell. Geometries
+-- with different boxes grow the bucket by their box widened outwards to a
+-- grid of 0.01 degree, so a geometry moving within the cells its bucket has
+-- widened over rewrites no row. The fill keeps a bucket's box exact when the
+-- least and the greatest of each side agree across its rows, else widens it.
+-- A geometry keeps its altitude and a reach has none, and st_collect refuses
+-- to gather the two together, so each is collected flattened. A geo-query
+-- whose window is on observedAt reads its candidates through the index by
+-- attribute, box and bucket, and probes a candidate's history only in its
+-- buckets whose box meets the relation's. A row without observedAt belongs to
+-- no bucket: clause 4.11 makes it match no window on observedAt. Nor does an
+-- empty geometry (RFC 7946 section 3.1): it has no box and meets no relation
+-- that admits one. A box only grows, so after an instance deletion or
+-- modification it still holds every geometry of its bucket the stream holds.
 --
 -- Retention deletes a bucket once its recorded_through lies at or before the
 -- start of the oldest history chunk it keeps: every row that grew the bucket
@@ -79,13 +84,22 @@ select
     grown.bucket_start,
     date_bin(interval '15 minutes', grown.recorded_at, 'epoch'::timestamptz) + (interval '15 minutes'),
     grown.attribute_name_key,
-    st_makeenvelope(least(st_xmin(grown.extent), floor(st_xmin(grown.extent) / (0.01)) * (0.01)), least(st_ymin(grown.extent), floor(st_ymin(grown.extent) / (0.01)) * (0.01)), greatest(st_xmax(grown.extent), ceil(st_xmax(grown.extent) / (0.01)) * (0.01)), greatest(st_ymax(grown.extent), ceil(st_ymax(grown.extent) / (0.01)) * (0.01)), 4326)
+    (
+        case when (grown.one_box) then
+            grown.extent
+        else
+            st_makeenvelope(least(st_xmin(grown.extent), floor(st_xmin(grown.extent) / (0.01)) * (0.01)), least(st_ymin(grown.extent), floor(st_ymin(grown.extent) / (0.01)) * (0.01)), greatest(st_xmax(grown.extent), ceil(st_xmax(grown.extent) / (0.01)) * (0.01)), greatest(st_ymax(grown.extent), ceil(st_ymax(grown.extent) / (0.01)) * (0.01)), 4326)
+        end)
 from (
     select
         h.stream_key,
         date_bin(interval '15 minutes', h.observed_at, 'epoch'::timestamptz) as bucket_start,
         s.attribute_name_key,
         st_envelope(st_collect(st_force2d(coalesce(h.value_geometry_reach, h.value_geometry)))) as extent,
+        min(st_xmin(coalesce(h.value_geometry_reach, h.value_geometry))) = max(st_xmin(coalesce(h.value_geometry_reach, h.value_geometry)))
+        and min(st_ymin(coalesce(h.value_geometry_reach, h.value_geometry))) = max(st_ymin(coalesce(h.value_geometry_reach, h.value_geometry)))
+        and min(st_xmax(coalesce(h.value_geometry_reach, h.value_geometry))) = max(st_xmax(coalesce(h.value_geometry_reach, h.value_geometry)))
+        and min(st_ymax(coalesce(h.value_geometry_reach, h.value_geometry))) = max(st_ymax(coalesce(h.value_geometry_reach, h.value_geometry))) as one_box,
         max(h.recorded_at) as recorded_at
     from
         attribute_history as h

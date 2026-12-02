@@ -1,0 +1,32 @@
+---
+source: crates/andromeda-postgresql-stored-form/src/stream_bucket.rs
+---
+SELECT
+  MIN(ST_XMin("b"."geometry")) = MAX(ST_XMin("b"."geometry"))
+  AND MIN(ST_YMin("b"."geometry")) = MAX(ST_YMin("b"."geometry"))
+  AND MIN(ST_XMax("b"."geometry")) = MAX(ST_XMax("b"."geometry"))
+  AND MIN(ST_YMax("b"."geometry")) = MAX(ST_YMax("b"."geometry")) AS "one_box",
+  (
+    CASE
+      WHEN ("b"."one_box") THEN "b"."extent"
+      ELSE ST_MakeEnvelope(
+        LEAST(
+          ST_XMin("b"."extent"),
+          floor(ST_XMin("b"."extent") / (0.01)) * (0.01)
+        ),
+        LEAST(
+          ST_YMin("b"."extent"),
+          floor(ST_YMin("b"."extent") / (0.01)) * (0.01)
+        ),
+        GREATEST(
+          ST_XMax("b"."extent"),
+          ceil(ST_XMax("b"."extent") / (0.01)) * (0.01)
+        ),
+        GREATEST(
+          ST_YMax("b"."extent"),
+          ceil(ST_YMax("b"."extent") / (0.01)) * (0.01)
+        ),
+        4326
+      )
+    END
+  ) AS "extent"
