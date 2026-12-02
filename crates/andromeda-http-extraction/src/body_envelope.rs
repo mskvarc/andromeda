@@ -286,10 +286,9 @@ impl<'de> Visitor<'de> for ItemSeed<'_> {
 /// An object whose first member carries the reader's private number name is
 /// the reader's spelling of a number, and no object at all.
 fn read_object<'de, A: MapAccess<'de>>(members: A, reading: ContextReading<'_>) -> Result<Option<ObjectEnvelope>, A::Error> {
-    if reading.containers().is_empty() {
-        read_members(members, reading)
-    } else {
-        read_members(ContainedMembers::new(members, reading), reading)
+    match reading.undone_containers() {
+        None => read_members(members, reading),
+        Some(_) => read_members(ContainedMembers::new(members, reading), reading),
     }
 }
 

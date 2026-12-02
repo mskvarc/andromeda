@@ -8,13 +8,14 @@
 //! was written.
 
 use crate::{
-    compact_node::{CompactNode, NodeMembers, NodeShape},
+    compact_node::{CompactNode, NodeKind, NodeShape, WalkedChildren},
     core_term_aliases::{CoreTermAliases, Standing},
     value_budget::ValueBudget,
 };
 use andromeda_json_literal::{JsonLiteral, admission::JsonLiteralError};
 use andromeda_ngsi_ld_geometry::written_geometry::WrittenGeometry;
 use serde::de::DeserializeSeed;
+use std::borrow::Cow;
 
 /// A compact node whose members are read under the core terms their names
 /// alias.
@@ -38,39 +39,92 @@ impl<'a, N> AliasedNode<'a, N> {
             standing: Standing::Node,
         }
     }
+}
 
-    /// Read `node`, written in the place `standing` names, through the same
-    /// aliases.
-    fn standing(self, node: N, standing: Standing) -> AliasedNode<'a, N> {
-        AliasedNode {
-            node,
-            aliases: self.aliases,
-            standing,
-        }
+/// The elements of an array read through aliases, each standing where the
+/// array stands.
+#[derive(Debug)]
+pub struct AliasedElements<'a, I> {
+    /// The elements as written.
+    items: I,
+    /// The aliases they are read through.
+    aliases: &'a CoreTermAliases,
+    /// What the array, and so each of its elements, stands for.
+    standing: Standing,
+}
+
+impl<'a, N, I: Iterator<Item = N>> Iterator for AliasedElements<'a, I> {
+    type Item = AliasedNode<'a, N>;
+
+    fn next(&mut self) -> Option<AliasedNode<'a, N>> {
+        let (aliases, standing) = (self.aliases, self.standing);
+        self.items.next().map(|node| AliasedNode { node, aliases, standing })
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.items.size_hint()
+    }
+}
+
+impl<N, I: WalkedChildren<Item = N>> WalkedChildren for AliasedElements<'_, I> {
+    fn reservation(&self) -> usize {
+        self.items.reservation()
+    }
+}
+
+/// The members of an object read through aliases, each under the core term
+/// its name stands for.
+#[derive(Debug)]
+pub struct AliasedMembers<'a, I> {
+    /// The members as written.
+    members: I,
+    /// The aliases their names are read through.
+    aliases: &'a CoreTermAliases,
+}
+
+impl<'a, 'n, N, I: Iterator<Item = (Cow<'n, str>, N)>> Iterator for AliasedMembers<'a, I> {
+    type Item = (Cow<'n, str>, AliasedNode<'a, N>);
+
+    fn next(&mut self) -> Option<(Cow<'n, str>, AliasedNode<'a, N>)> {
+        let (name, node) = self.members.next()?;
+        let name = self.aliases.core_name(name);
+        let standing = Standing::of_member(&name);
+        Some((
+            name,
+            AliasedNode {
+                node,
+                aliases: self.aliases,
+                standing,
+            },
+        ))
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.members.size_hint()
+    }
+}
+
+impl<'n, N, I: WalkedChildren<Item = (Cow<'n, str>, N)>> WalkedChildren for AliasedMembers<'_, I> {
+    fn reservation(&self) -> usize {
+        self.members.reservation()
     }
 }
 
 impl<'a: 'n, 'n, N: CompactNode<'n>> CompactNode<'n> for AliasedNode<'a, N> {
+    type Elements = AliasedElements<'a, N::Elements>;
+    type Members = AliasedMembers<'a, N::Members>;
     type Unreadable = N::Unreadable;
 
-    fn shape(self) -> NodeShape<'n, AliasedNode<'a, N>> {
-        match self.node.shape() {
-            NodeShape::Null => NodeShape::Null,
-            NodeShape::Boolean(flag) => NodeShape::Boolean(flag),
-            NodeShape::Number(text) => NodeShape::Number(text),
-            NodeShape::String(text) => NodeShape::String(self.aliases.string(text, self.standing)),
-            NodeShape::Array(items) => NodeShape::Array(items.into_iter().map(|item| self.standing(item, self.standing)).collect()),
-            NodeShape::Object(members) => NodeShape::Object(NodeMembers::new(
-                members
-                    .into_iter()
-                    .map(|(name, node)| {
-                        let name = self.aliases.core_name(name);
-                        let standing = Standing::of_member(&name);
-                        (name, self.standing(node, standing))
-                    })
-                    .collect(),
-            )),
-            NodeShape::Geometry(form) => NodeShape::Geometry(form),
+    fn walk(self) -> NodeShape<'n, AliasedElements<'a, N::Elements>, AliasedMembers<'a, N::Members>> {
+        let (aliases, standing) = (self.aliases, self.standing);
+        match self.node.walk() {
+            NodeShape::String(text) => NodeShape::String(aliases.string(text, standing)),
+            shape @ (NodeShape::Null | NodeShape::Boolean(_) | NodeShape::Number(_) | NodeShape::Array(_) | NodeShape::Object(_) | NodeShape::Geometry(_)) => {
+                shape.map_children(
+                    |items| AliasedElements { items, aliases, standing },
+                    |members| AliasedMembers { members, aliases },
+                )
+            }
         }
     }
 
@@ -84,6 +138,10 @@ impl<'a: 'n, 'n, N: CompactNode<'n>> CompactNode<'n> for AliasedNode<'a, N> {
 
     fn is_null(self) -> bool {
         self.node.is_null()
+    }
+
+    fn node_kind(self) -> NodeKind {
+        self.node.node_kind()
     }
 
     fn value_budget(self) -> Option<&'n ValueBudget> {

@@ -24,9 +24,11 @@ foldhash = "0.2.0"
 jsonld-syntax = "0.28.0"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "1.0.154", features = ["arbitrary_precision", "raw_value"] }
+smallvec = "1.16.6"
 strum = { version = "0.28.0", features = ["derive"] }
 thiserror = "2.0.21"
 
 [dev-dependencies]
+allocation-counter = "0.8.1"
 andromeda-architecture-checks.workspace = true
 pretty_assertions = "1.4.1"

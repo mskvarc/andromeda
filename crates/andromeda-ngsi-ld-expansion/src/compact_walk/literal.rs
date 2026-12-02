@@ -63,7 +63,7 @@ pub(crate) fn expand_scalar<'n, N: CompactNode<'n>>(scope: &TermScope<'_>, prope
 /// # Errors
 ///
 /// Declines a value that is no scalar.
-pub(crate) fn scalar<N>(shape: NodeShape<'_, N>) -> Result<Scalar, Decline> {
+pub(crate) fn scalar<E, M>(shape: NodeShape<'_, E, M>) -> Result<Scalar, Decline> {
     match shape {
         NodeShape::Boolean(flag) => Ok(Scalar::Boolean(flag)),
         NodeShape::Number(text) => Ok(Scalar::Number(text.into_owned())),

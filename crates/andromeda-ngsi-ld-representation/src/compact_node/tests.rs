@@ -1,11 +1,48 @@
-use crate::compact_node::{CompactNode, NodeShape};
-use andromeda_json_literal::JsonLiteral;
+use crate::{
+    compact_node::{
+        CompactNode,
+        NodeShape,
+        WalkedChildren,
+        aliased_node::AliasedNode,
+        bounded_piece::BoundedPiece,
+        context_reading::ContextReading,
+        produced_node::ProducedNode,
+    },
+    container_terms::{ContainerTerms, TermContainer},
+    core_term_aliases::CoreTermAliases,
+    value_budget::ValueBudget,
+};
+use andromeda_json_literal::{JsonLiteral, piece::JsonPiece};
+use andromeda_ngsi_ld_geometry::geometry_census::GeometryPositionLimit;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
+use andromeda_ngsi_ld_number::json_value::value_census::JsonValueLimit;
 use serde_json::{Value, json, value::RawValue};
+use std::num::NonZeroUsize;
+
+/// A document nesting arrays and objects four levels deep.
+const DEEP: &str = r#"{"a": [1, {"b": [2, {"c": {"d": "x"}}]}], "e": null, "f": true}"#;
+
+/// What [`summary`] makes of [`DEEP`] read as written.
+const DEEP_SUMMARY: &str = r#"{a:[number,{b:[number,{c:{d:"x"}}]}],e:null,f:true}"#;
+
+/// A budget of values no test document reaches.
+pub(super) fn values() -> ValueBudget {
+    ValueBudget::new(JsonValueLimit::new(NonZeroUsize::new(1_000_000).expect("a positive limit")))
+}
+
+/// A limit of `positions` positions per geometry.
+pub(super) fn limit(positions: usize) -> GeometryPositionLimit {
+    GeometryPositionLimit::new(NonZeroUsize::new(positions).expect("a positive limit"))
+}
 
 /// The text of `value` as raw JSON, the way a request hands it over.
 fn raw(value: &Value) -> Box<RawValue> {
     RawValue::from_string(value.to_string()).expect("the fixture is JSON")
+}
+
+/// The text `text` as raw JSON, written as it stands.
+fn written(text: &str) -> Box<RawValue> {
+    RawValue::from_string(text.to_owned()).expect("the fixture is JSON")
 }
 
 /// A shape, summarised as text for comparison.
@@ -28,29 +65,176 @@ fn summary<'n, N: CompactNode<'n>>(node: N) -> String {
     }
 }
 
+/// A walk, summarised as [`summary`] summarises a shape.
+fn walked<'n, N: CompactNode<'n>>(node: N) -> String {
+    match node.walk() {
+        NodeShape::Null => "null".to_owned(),
+        NodeShape::Boolean(flag) => flag.to_string(),
+        NodeShape::Number(_) => "number".to_owned(),
+        NodeShape::String(text) => format!("{text:?}"),
+        NodeShape::Array(items) => format!("[{}]", items.map(walked).collect::<Vec<_>>().join(",")),
+        NodeShape::Object(members) => format!(
+            "{{{}}}",
+            members.map(|(name, value)| format!("{name}:{}", walked(value))).collect::<Vec<_>>().join(",")
+        ),
+        NodeShape::Geometry(_) => "geometry".to_owned(),
+    }
+}
+
+/// The upper bounds the walk of the object `node` gives for its members and
+/// for the elements of its member `a`.
+fn upper_bounds<'n, N: CompactNode<'n>>(node: N) -> (Option<usize>, Option<usize>) {
+    let NodeShape::Object(members) = node.walk() else {
+        panic!("an object");
+    };
+    let Some(NodeShape::Array(elements)) = node.member("a").map(CompactNode::walk) else {
+        panic!("an array under a");
+    };
+    (members.size_hint().1, elements.size_hint().1)
+}
+
+/// Containers of a term [`DEEP`] does not use.
+fn unused_container() -> ContainerTerms {
+    let mut containers = ContainerTerms::none();
+    containers.contain("z", TermContainer::Set);
+    containers
+}
+
 /// Text is read in place, level by level, into the shape it is written as.
 #[test]
 fn text_is_read_into_the_shape_it_is_written_as() {
     let text = raw(&json!({"a": [1, "x\u{e9}", null, true, {"b": false}], "c": {"d": 2.5}}));
-    let piece = andromeda_json_literal::piece::JsonPiece::new(&text);
+    let piece = JsonPiece::new(&text);
     pretty_assertions::assert_eq!(summary(piece), "{a:[number,\"x\u{e9}\",null,true,{b:false}],c:{d:number}}");
+}
+
+/// JSON-LD 1.1 section 4.6: a container reshapes only what is written under
+/// its term, so every stack a reading assembles reads a document using no
+/// such term as written, its walk handing up what its shape collects.
+#[test]
+fn every_stack_reads_a_document_four_levels_deep_as_written() {
+    let text = written(DEEP);
+    let piece = JsonPiece::new(&text);
+    let budget = values();
+    let bounded = BoundedPiece::new(piece, limit(1_000), &budget);
+    let aliases = CoreTermAliases::keyword_spellings();
+    let none = ContainerTerms::none();
+    let unused = unused_container();
+    let expected = [DEEP_SUMMARY.to_owned(), DEEP_SUMMARY.to_owned()];
+    let read = |summaries: [String; 2], stack: &str| pretty_assertions::assert_eq!(summaries, expected, "{stack}");
+    read([summary(piece), walked(piece)], "text");
+    read([summary(bounded), walked(bounded)], "bounded");
+    let core_terms = AliasedNode::new(bounded, aliases);
+    read([summary(core_terms), walked(core_terms)], "aliased");
+    let produced = ProducedNode::new(core_terms);
+    read([summary(produced), walked(produced)], "produced");
+    let request = ProducedNode::new(ContextReading::new(aliases, &none).read(bounded));
+    read([summary(request), walked(request)], "request without containers");
+    let contained = ProducedNode::new(ContextReading::new(aliases, &unused).read(bounded));
+    read([summary(contained), walked(contained)], "request with containers");
+    let received = ContextReading::new(aliases, &unused).read(piece);
+    read([summary(received), walked(received)], "received with containers");
+}
+
+/// Every stack without a `@nest` term tells how many children it hands up at
+/// most, so the outermost shape reserves its one vector once.
+#[test]
+fn every_stack_bounds_the_children_it_hands_up_without_nest_terms() {
+    let text = written(DEEP);
+    let piece = JsonPiece::new(&text);
+    let budget = values();
+    let bounded = BoundedPiece::new(piece, limit(1_000), &budget);
+    let aliases = CoreTermAliases::keyword_spellings();
+    let none = ContainerTerms::none();
+    let unused = unused_container();
+    let expected = (Some(3), Some(2));
+    pretty_assertions::assert_eq!(upper_bounds(piece), expected, "text");
+    pretty_assertions::assert_eq!(upper_bounds(bounded), expected, "bounded");
+    pretty_assertions::assert_eq!(upper_bounds(AliasedNode::new(bounded, aliases)), expected, "aliased");
+    pretty_assertions::assert_eq!(upper_bounds(ProducedNode::new(AliasedNode::new(bounded, aliases))), expected, "produced");
+    pretty_assertions::assert_eq!(
+        upper_bounds(ProducedNode::new(ContextReading::new(aliases, &none).read(bounded))),
+        expected,
+        "request without containers"
+    );
+    pretty_assertions::assert_eq!(
+        upper_bounds(ProducedNode::new(ContextReading::new(aliases, &unused).read(bounded))),
+        expected,
+        "request with containers"
+    );
+}
+
+/// A `@nest` alias leaves the count of members unbounded, so every stack over
+/// the container layer reserves room for the members written below it.
+#[test]
+fn every_stack_reserves_the_members_written_under_a_nest_term() {
+    let text = written(DEEP);
+    let piece = JsonPiece::new(&text);
+    let budget = values();
+    let bounded = BoundedPiece::new(piece, limit(1_000), &budget);
+    let aliases = CoreTermAliases::keyword_spellings();
+    let mut nest = ContainerTerms::none();
+    nest.contain("n", TermContainer::Nest);
+    let reading = ContextReading::new(aliases, &nest);
+    let NodeShape::Object(received) = reading.read(piece).walk() else {
+        panic!("an object");
+    };
+    pretty_assertions::assert_eq!((received.size_hint(), received.reservation()), ((0, None), 3));
+    let NodeShape::Object(request) = ProducedNode::new(reading.read(bounded)).walk() else {
+        panic!("an object");
+    };
+    pretty_assertions::assert_eq!((request.size_hint(), request.reservation()), ((0, None), 3));
 }
 
 /// A member written twice counts as written last, as a parsed tree keeps it.
 #[test]
 fn a_member_written_twice_is_read_as_written_last() {
-    let text = RawValue::from_string(r#"{"a": 1, "a": "last"}"#.to_owned()).expect("JSON text");
-    let piece = andromeda_json_literal::piece::JsonPiece::new(&text);
-    pretty_assertions::assert_eq!(piece.member("a").and_then(CompactNode::text).as_deref(), Some("last"));
+    let text = written(r#"{"a": 1, "a": "last"}"#);
+    let piece = JsonPiece::new(&text);
+    pretty_assertions::assert_eq!(CompactNode::member(piece, "a").and_then(CompactNode::text).as_deref(), Some("last"));
+    let budget = values();
+    let request = ProducedNode::new(ContextReading::keyword_spellings().read(BoundedPiece::new(piece, limit(1_000), &budget)));
+    pretty_assertions::assert_eq!(request.member("a").and_then(CompactNode::text).as_deref(), Some("last"));
+}
+
+/// Clause 5.5.7 and JSON-LD 1.1 API section 6.2.2: a member name and a
+/// `type` value written under an alias are read as the core term, at any
+/// depth; any other value is never renamed.
+#[test]
+fn names_and_type_strings_are_read_as_core_terms_at_every_depth() {
+    let mut aliases = CoreTermAliases::none();
+    aliases.alias("kind", "type");
+    aliases.alias("Prop", "Property");
+    let text = written(r#"{"kind": "Prop", "a": {"kind": ["Prop", "x"], "b": [{"kind": "Prop", "v": "Prop"}]}}"#);
+    pretty_assertions::assert_eq!(
+        summary(AliasedNode::new(JsonPiece::new(&text), &aliases)),
+        r#"{type:"Property",a:{type:["Property","x"],b:[{type:"Property",v:"Prop"}]}}"#
+    );
+}
+
+/// Clause 5.2.2 has implementations ignore the system times a producer
+/// supplies, and clause 5.2.5 makes `previousValue` read-only, at every
+/// depth; a Temporal Evolution keeps the `deletedAt` of a deleted instance
+/// (clauses 4.5.7 and 5.5.4).
+#[test]
+fn broker_generated_members_are_dropped_at_every_depth() {
+    let text = written(r#"{"createdAt": 1, "a": {"modifiedAt": 2, "b": [{"deletedAt": 3, "previousValue": 4, "c": 5}]}}"#);
+    let piece = JsonPiece::new(&text);
+    pretty_assertions::assert_eq!(summary(ProducedNode::new(piece)), "{a:{b:[{c:number}]}}");
+    pretty_assertions::assert_eq!(summary(ProducedNode::recording_deletions(piece)), "{a:{b:[{deletedAt:number,c:number}]}}");
 }
 
 /// A value of request text is admitted as a literal of its own, with the
 /// canonical spelling of its numbers.
 #[test]
 fn a_value_of_request_text_is_admitted_as_a_literal() {
-    let text = RawValue::from_string(r#"{"v": {"n": 1.50}}"#.to_owned()).expect("JSON text");
-    let piece = andromeda_json_literal::piece::JsonPiece::new(&text);
-    let literal = piece.member("v").expect("the member").literal().expect("readable").expect("admitted");
+    let text = written(r#"{"v": {"n": 1.50}}"#);
+    let piece = JsonPiece::new(&text);
+    let literal = CompactNode::member(piece, "v")
+        .expect("the member")
+        .literal()
+        .expect("readable")
+        .expect("admitted");
     pretty_assertions::assert_eq!(literal, JsonLiteral::admit(r#"{"n":1.5}"#).expect("a literal"));
     pretty_assertions::assert_eq!(literal.text(), r#"{"n":1.5}"#);
 }
@@ -59,9 +243,12 @@ fn a_value_of_request_text_is_admitted_as_a_literal() {
 #[test]
 fn a_string_node_decodes_as_the_type_it_names() {
     let text = raw(&json!({"id": "urn:ngsi-ld:T:1", "bad": "not a uri"}));
-    let piece = andromeda_json_literal::piece::JsonPiece::new(&text);
+    let piece = JsonPiece::new(&text);
     for (member, decodes) in [("id", true), ("bad", false)] {
-        let from_text = piece.member(member).expect("the member").decoded::<Identifier>().expect("readable");
+        let from_text = CompactNode::member(piece, member)
+            .expect("the member")
+            .decoded::<Identifier>()
+            .expect("readable");
         pretty_assertions::assert_eq!(from_text.is_ok(), decodes, "{member}");
     }
 }
@@ -70,8 +257,8 @@ fn a_string_node_decodes_as_the_type_it_names() {
 #[test]
 fn a_geometry_is_read_from_its_text() {
     let text = raw(&json!({"value": {"type": "Point", "coordinates": [1.0, 2.0]}}));
-    let piece = andromeda_json_literal::piece::JsonPiece::new(&text);
-    let written = piece.member("value").expect("the member").read_geometry().expect("readable");
+    let piece = JsonPiece::new(&text);
+    let written = CompactNode::member(piece, "value").expect("the member").read_geometry().expect("readable");
     assert!(written.is_ok(), "{written:?}");
 }
 
@@ -79,7 +266,7 @@ fn a_geometry_is_read_from_its_text() {
 /// NGSI-LD Null.
 fn is_member_null(value: &Value) -> bool {
     let text = raw(value);
-    andromeda_json_literal::piece::JsonPiece::new(&text).is_member_ngsi_ld_null()
+    JsonPiece::new(&text).is_member_ngsi_ld_null()
 }
 
 /// Clause 4.5.0 with JSON-LD 1.1 expansion: an array of one element expands

@@ -7,10 +7,14 @@
 //! defines for it (clause 5.5.7, JSON-LD 1.1 API section 6.2.2) and a member
 //! in the shape the container of its term gives (JSON-LD 1.1 section 4.6).
 //! The containers are undone first, since a container belongs to the term as
-//! written, and the aliases are read after.
+//! written, and the aliases are read after; a context that gives no term a
+//! container is read through its aliases alone. Every reader of a document
+//! written under a context, a compact node read through its layers or a body
+//! decoded straight into a resource, asks
+//! [`ContextReading::undone_containers`] for that decision.
 
 use crate::{
-    compact_node::{aliased_node::AliasedNode, contained_node::ContainedNode},
+    compact_node::{aliased_node::AliasedNode, contained_node::ContainedNode, context_node::ContextNode},
     container_terms::ContainerTerms,
     context_terms::ContextTerms,
     core_term_aliases::CoreTermAliases,
@@ -44,10 +48,22 @@ impl<'c> ContextReading<'c> {
         self.containers
     }
 
-    /// `node`, read without the containers and through the aliases.
+    /// The containers a reading undoes, or none when the context gives no
+    /// term a container: the document is then read through the aliases alone,
+    /// since undoing containers looks every member name up.
     #[must_use]
-    pub const fn read<N>(self, node: N) -> AliasedNode<'c, ContainedNode<'c, N>> {
-        AliasedNode::new(ContainedNode::new(node, self.containers), self.aliases)
+    pub fn undone_containers(self) -> Option<&'c ContainerTerms> {
+        (!self.containers.is_empty()).then_some(self.containers)
+    }
+
+    /// `node`, read without the containers and through the aliases; through
+    /// the aliases alone when no term has a container to undo.
+    #[must_use]
+    pub fn read<N>(self, node: N) -> ContextNode<'c, N> {
+        match self.undone_containers() {
+            None => ContextNode::Aliased(AliasedNode::new(node, self.aliases)),
+            Some(containers) => ContextNode::Contained(AliasedNode::new(ContainedNode::new(node, containers), self.aliases)),
+        }
     }
 }
 
@@ -63,7 +79,7 @@ impl ContextReading<'static> {
 #[cfg(test)]
 mod tests {
     use crate::{
-        compact_node::{CompactNode, NodeShape, context_reading::ContextReading},
+        compact_node::{CompactNode, NodeShape, context_node::ContextNode, context_reading::ContextReading},
         container_terms::{ContainerTerms, TermContainer},
         core_term_aliases::CoreTermAliases,
     };
@@ -89,5 +105,22 @@ mod tests {
         let text = RawValue::from_string(r#"{"@type": "Property"}"#.to_owned()).expect("JSON");
         let node = ContextReading::keyword_spellings().read(JsonPiece::new(&text));
         assert!(node.member("type").is_some());
+    }
+
+    #[test]
+    fn a_context_giving_no_term_a_container_reads_through_its_aliases_alone() {
+        let text = RawValue::from_string(r#"{"kind": ["Property"]}"#.to_owned()).expect("JSON");
+        let aliases = CoreTermAliases::keyword_spellings();
+        let none = ContainerTerms::none();
+        assert!(matches!(
+            ContextReading::new(aliases, &none).read(JsonPiece::new(&text)),
+            ContextNode::Aliased(_)
+        ));
+        let mut containers = ContainerTerms::none();
+        containers.contain("kind", TermContainer::Set);
+        assert!(matches!(
+            ContextReading::new(aliases, &containers).read(JsonPiece::new(&text)),
+            ContextNode::Contained(_)
+        ));
     }
 }

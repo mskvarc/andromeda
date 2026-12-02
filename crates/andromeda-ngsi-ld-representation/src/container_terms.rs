@@ -35,31 +35,45 @@ pub enum TermContainer {
 /// hashed with foldhash, a fast hasher randomly seeded per process, the one the
 /// JSON-LD processor keys the context's own term definitions with.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct ContainerTerms(HashMap<Box<str>, TermContainer, RandomState>);
+pub struct ContainerTerms {
+    /// The container of each term that has one, by the term.
+    terms: HashMap<Box<str>, TermContainer, RandomState>,
+    /// Whether a term is an alias of `@nest`, kept as the terms are recorded
+    /// so that a reading asks it without visiting every term.
+    nests: bool,
+}
 
 impl ContainerTerms {
     /// No term reshapes what is compacted under it.
     #[must_use]
     pub fn none() -> ContainerTerms {
-        ContainerTerms(HashMap::default())
+        ContainerTerms::default()
     }
 
     /// Record that `container` reshapes what is compacted under `term`.
     pub fn contain(&mut self, term: &str, container: TermContainer) {
-        self.0.insert(Box::from(term), container);
+        self.terms.insert(Box::from(term), container);
+        self.nests = self.terms.values().any(|container| *container == TermContainer::Nest);
     }
 
     /// Whether no term reshapes what is compacted under it.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.terms.is_empty()
     }
 
     /// The container of the term `name`, when it reshapes what is compacted
     /// under it.
     #[must_use]
     pub fn container_of(&self, name: &str) -> Option<TermContainer> {
-        self.0.get(name).copied()
+        self.terms.get(name).copied()
+    }
+
+    /// Whether a term is an alias of `@nest`, so that one member written
+    /// under it may stand for any number of members of the object holding it.
+    #[must_use]
+    pub const fn nests(&self) -> bool {
+        self.nests
     }
 }
 
@@ -76,5 +90,17 @@ mod tests {
         pretty_assertions::assert_eq!(terms.container_of("tps"), Some(TermContainer::Set));
         pretty_assertions::assert_eq!(terms.container_of("n"), Some(TermContainer::Nest));
         pretty_assertions::assert_eq!(terms.container_of("speed"), None);
+    }
+
+    #[test]
+    fn only_a_nest_alias_makes_the_terms_nest() {
+        let mut terms = ContainerTerms::none();
+        terms.contain("tps", TermContainer::Set);
+        terms.contain("speed", TermContainer::Map);
+        assert!(!terms.nests());
+        terms.contain("n", TermContainer::Nest);
+        assert!(terms.nests());
+        terms.contain("n", TermContainer::Set);
+        assert!(!terms.nests());
     }
 }
