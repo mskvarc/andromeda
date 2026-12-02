@@ -39,7 +39,6 @@ use andromeda_ngsi_ld_query::{
     name_stage::Expanded,
     page_window::{PageStart, PageWindow},
 };
-use andromeda_ngsi_ld_vocabulary::expanded::properties::LOCATION;
 use andromeda_spatial_index::{
     entity::{
         index::{Admitted, SpatialEntityIndex},
@@ -79,7 +78,7 @@ struct Accelerable<'a> {
 /// conjunctive type selection or an untyped selector is handed to the store to
 /// evaluate in full.
 fn accelerable(compiled: &CompiledEntityQuery) -> Option<Accelerable<'_>> {
-    let geo = compiled.selection.geo.as_ref().filter(|geo| geo.geoproperty.as_str() == LOCATION.as_str())?;
+    let geo = compiled.selection.location_geo()?;
     let [selector] = compiled.selection.selectors.as_slice() else {
         return None;
     };

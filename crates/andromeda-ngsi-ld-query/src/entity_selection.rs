@@ -11,6 +11,7 @@ use crate::{
     type_selection::TypeSelection,
 };
 use andromeda_ngsi_ld_lexicon::{entity_type_iri::EntityTypeIri, identifier::Identifier};
+use andromeda_ngsi_ld_vocabulary::expanded::properties::LOCATION;
 use iri_rs::IriBuf;
 use typed_builder::TypedBuilder;
 
@@ -124,6 +125,14 @@ impl EntitySelection {
     /// disagree.
     pub fn selectors_constrain(&self) -> bool {
         !self.selectors.is_empty() && self.selectors.iter().all(EntityConstraint::constrains)
+    }
+
+    /// The geo-query when it targets `location`, whose default instance the
+    /// search row of an Entity holds; `None` without a geo-query or when it
+    /// targets another `GeoProperty`.
+    #[must_use]
+    pub fn location_geo(&self) -> Option<&CompiledGeoQuery> {
+        self.geo.as_ref().filter(|geo| geo.geoproperty.as_str() == LOCATION.as_str())
     }
 
     /// The one entity type whose Entities are exactly the ones this selection

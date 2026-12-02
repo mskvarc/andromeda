@@ -13,6 +13,7 @@ use andromeda_ngsi_ld_query::{
     entity::compiled::CompiledEntityQuery,
     entity_selection::ConsideredEntities,
     filter::reading::term_reading::TermReading,
+    geo::compiled_geo_query::CompiledGeoQuery,
     scope::scope_query::ScopeQuery,
 };
 use andromeda_postgresql_query::{
@@ -20,6 +21,7 @@ use andromeda_postgresql_query::{
     error::RenderError,
     geo_predicate as geo_sql,
     geo_reference::ReferenceReading,
+    ordering::horizon_envelope::HorizonEnvelope,
     q_predicate::{instance_scan::InstanceScan, projection as q_filter},
     query_names::QueryNames,
     scope_predicate::{ScopeTarget, condition as scope_condition},
@@ -43,12 +45,18 @@ pub(crate) enum QFilter<'q> {
 
 /// Whether a statement filters by the query's geo-query.
 #[derive(Debug, Clone, Copy)]
-pub(crate) enum GeoFilter {
+pub(crate) enum GeoFilter<'h> {
     /// The selection is narrowed to the Entities the geo-query matches. On
     /// the default `location` that is a semi-join over the box hits of the
     /// selection's types, judged by the relation; on any other `GeoProperty`
     /// a correlated `EXISTS` over the Entity's instances.
     Matched,
+    /// As [`GeoFilter::Matched`], for a statement that narrows its Entities
+    /// to those whose hoisted default `location` box meets this envelope of a
+    /// horizon: the semi-join reads its hoisted default instances within the
+    /// envelope alone and keeps those measured within the horizon, which
+    /// drops no Entity the statement returns.
+    MatchedWithin(HorizonEnvelope<'h>),
     /// Each Entity the statement reads is tested for the geo-query by its
     /// key, for a statement that looks its Entities up one by one, where the
     /// set of every match would be read whole however few they are.
@@ -115,7 +123,7 @@ pub(crate) fn build_entity_conditions(
     rows: &EntityRowRefs,
     source: &RowSource,
     q: QFilter<'_>,
-    geo: GeoFilter,
+    geo: GeoFilter<'_>,
     reading: ReferenceReading,
 ) -> Result<Condition, RenderError> {
     Ok(entity_conditions(query, names, rows, source, q, geo, reading)?.whole())
@@ -129,7 +137,7 @@ pub(crate) fn entity_conditions(
     rows: &EntityRowRefs,
     source: &RowSource,
     q: QFilter<'_>,
-    geo: GeoFilter,
+    geo: GeoFilter<'_>,
     reading: ReferenceReading,
 ) -> Result<EntityConditions, RenderError> {
     Ok(EntityConditions {
@@ -174,7 +182,7 @@ pub(crate) fn tested_conditions(
     names: &QueryNames,
     rows: &EntityRowRefs,
     q: QFilter<'_>,
-    geo: GeoFilter,
+    geo: GeoFilter<'_>,
     reading: ReferenceReading,
 ) -> Result<Vec<Condition>, RenderError> {
     let mut tested = Vec::new();
@@ -201,14 +209,8 @@ pub(crate) fn tested_conditions(
 
     if let Some(geo_query) = &query.selection.geo {
         match geo {
-            GeoFilter::Matched => tested.push(geo_sql::condition(
-                geo_query,
-                rows,
-                &query.selection.default_location,
-                &names.attributes,
-                SelectedTypes::of(&query.selection, &names.types).as_ref(),
-                reading,
-            )?),
+            GeoFilter::Matched => tested.push(matched(query, names, geo_query, rows, reading, None)?),
+            GeoFilter::MatchedWithin(envelope) => tested.push(matched(query, names, geo_query, rows, reading, Some(envelope))?),
             GeoFilter::Probed => tested.push(geo_sql::probe(geo_query, rows, &names.attributes, reading)?),
             GeoFilter::Omitted => {}
         }
@@ -219,6 +221,33 @@ pub(crate) fn tested_conditions(
     }
 
     Ok(tested)
+}
+
+/// The Entities `rows` names that `geo`, the geo-query of `query`, matches,
+/// its reference read as `reading` says, the hoisted default instances read
+/// within the envelope `within` when the statement narrows to a horizon.
+///
+/// # Errors
+///
+/// Fails as rendering the geo-query fails: a reference geometry with no EWKB
+/// spelling, or `georel=near` naming no distance.
+fn matched(
+    query: &CompiledEntityQuery,
+    names: &QueryNames,
+    geo: &CompiledGeoQuery,
+    rows: &EntityRowRefs,
+    reading: ReferenceReading,
+    within: Option<HorizonEnvelope<'_>>,
+) -> Result<Condition, RenderError> {
+    geo_sql::condition(
+        geo,
+        rows,
+        &query.selection.default_location,
+        &names.attributes,
+        SelectedTypes::of(&query.selection, &names.types).as_ref(),
+        reading,
+        within,
+    )
 }
 
 /// `scope_q` (clause 4.19) tested on the scope paths of the search row the

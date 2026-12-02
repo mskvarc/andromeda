@@ -1,0 +1,13 @@
+---
+source: crates/andromeda-postgresql-query/src/ordering/horizon_envelope.rs
+---
+SELECT
+WHERE
+  ST_DistanceSphere(
+    "geo_default"."location",
+    (
+      SELECT
+        ST_MakeValid(ST_GeomFromEWKB($1)))
+  ) <= $2
+1: Bytes '\x0101000020E61000000000000000002D406666666666064740'
+2: Double 812.001

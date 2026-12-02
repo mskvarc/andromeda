@@ -88,7 +88,7 @@ pub const SCOPE_BOUND: u64 = 10_000;
 /// with no EWKB spelling, or a query-language rule a renderer decides first.
 pub(crate) fn filter_read_before(
     source: &PageSource<'_>,
-    geo: GeoFilter,
+    geo: GeoFilter<'_>,
     later: Vec<GatedRead>,
     later_census: CensusCount,
 ) -> Result<Vec<GatedRead>, RenderError> {

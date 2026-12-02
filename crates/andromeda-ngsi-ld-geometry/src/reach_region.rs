@@ -10,13 +10,16 @@
 //! decides nothing about the relation itself. A consumer that tests each box
 //! in memory reads a cover by its pieces as well ([`ReachCover::meets`]),
 //! which leaves out the boxes beside a reference's lines that its rectangles
-//! still hold.
+//! still hold. A page sorted by distance from an `orderFrom` position and
+//! narrowed to a horizon around it reads the part of the reach within that
+//! horizon ([`ReachRegion::within_horizon`]).
 
 use crate::{
     cover_budget::union,
     disjoint_exclusion::disjoint_exclusion,
     distance_horizon::DistanceHorizon,
     geo_rel::GeoRel,
+    horizon_lens::HorizonLens,
     near_exclusion::near_exclusion,
     planar::PlanarGeometry,
     reach_cover::ReachCover,
@@ -87,6 +90,27 @@ impl ReachRegion {
     #[must_use]
     pub fn near(reference: &PlanarGeometry, horizon: DistanceHorizon) -> ReachRegion {
         ReachRegion::Cover(near_cover(reference, horizon.metres()))
+    }
+
+    /// The region of the geometries that meet `georel` against `reference`
+    /// and have a point within `horizon` of `origin`, the distance measured
+    /// on a sphere whose radius is at least the WGS 84 semi-minor axis, as
+    /// clause 4.23.1 sorts by distance: the meet of the rectangle the reach
+    /// lies in and the rectangle the horizon's region lies in, cut into cells
+    /// that keep the lens where the two regions meet, beside thin rectangles
+    /// that a box spanning two dropped cells crosses.
+    /// Every such geometry has a box meeting one of its at most fourteen
+    /// rectangles.
+    ///
+    /// `None` where no lens is cut: `origin` is not one point, the reach or
+    /// the horizon's region takes more than one rectangle or one spanning
+    /// every longitude, as across the antimeridian or with a pole within
+    /// reach, or the two rectangles do not meet. A consumer then tests the
+    /// reach ([`ReachRegion::of`]) and the horizon ([`ReachRegion::near`])
+    /// each on its own.
+    #[must_use]
+    pub fn within_horizon(georel: &GeoRel, reference: &PlanarGeometry, origin: &PlanarGeometry, horizon: DistanceHorizon) -> Option<ReachRegion> {
+        HorizonLens::of(georel, reference, origin, horizon).map(|lens| ReachRegion::Cover(ReachCover::rectangles(lens.rects())))
     }
 
     /// The rectangles whose union is the region, `None` for

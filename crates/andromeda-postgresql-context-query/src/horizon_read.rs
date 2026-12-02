@@ -5,12 +5,15 @@
 //! The read walks the search rows of located Entities in the order of the
 //! hoisted `location`'s spatial index, nearest the reference first. The walk
 //! keeps only the rows whose search row passes what the selection tests there:
-//! a standing `location`, the selectors' types, the carriers of `attrs` and the
+//! a standing `location`, the box test of the reach of a geo-query on
+//! `location`, the selectors' types, the carriers of `attrs` and the
 //! `scopeQ`. It probes each kept row for the page's whole filter, the Entity
 //! looked up by its key behind `OFFSET 0`, measures each match with the page's
-//! own distance key, and stops at the `need` matches the window has. It answers
-//! how many it kept and the farthest distance among them. When it kept `need`,
-//! that distance is the horizon the page is narrowed to
+//! own distance key, and stops at the `need` matches the window has. Beside a
+//! geo-query on `location` it probes the first rows the relation passes
+//! nearest first by that measure.
+//! It answers how many it kept and the farthest distance among them. When it
+//! kept `need`, that distance is the horizon the page is narrowed to
 //! ([`OrderingReach`](andromeda_postgresql_query::ordering::ordering_reach::OrderingReach));
 //! otherwise the page sorts the whole selection, as it must when the window
 //! reaches past every measured match.
@@ -30,12 +33,27 @@
 //!    The census count is the gate of a one-time filter, so a small
 //!    selection's read walks no row.
 //!
+//! The reach of the geo-query keeps the walk off the rows nearest the
+//! reference that no match can lie on, which a geo-query centred away from
+//! the `orderFrom` reference would otherwise fill the walk with until it
+//! stops short. It is the box test every page narrows the geo-query's hoisted
+//! instances by ([`location_in_reach`]). One rectangle, a `near` around a
+//! point, is a condition the spatial index serves beside its distance order;
+//! several, such as the strips around a `disjoint` exclusion, filter the rows
+//! the index yields. The test reads the hoisted default instance alone, so a
+//! match carried by a `datasetId` instance of `location` alone is passed
+//! over: the walk keeps fewer matches, never a row that does not match. Each
+//! row the walk yields is judged by the geo-query's relation on that hoisted
+//! instance before the probe looks its Entity up ([`location_meets`]), so a
+//! row in a corner of the reach's box that the relation excludes costs no
+//! lookup. The walk's bound still counts every row the box test passes.
+//!
 //! The index order is a planar distance in degrees between boxes. It decides
-//! how soon `need` matches are found and nothing else: any `need` measured
-//! matches bound the window, whichever they are, and the page is the plain
-//! page's however the horizon was found
-//! ([`nearest_page`](crate::nearest_page)). Neither bound changes that: each
-//! only decides whether the read answers a horizon at all.
+//! how soon `need` matches are found and which, and nothing else: any `need`
+//! measured matches bound the window, whichever they are, and the page is the
+//! plain page's however the horizon was found
+//! ([`nearest_page`](crate::nearest_page)). Neither bound nor the reach
+//! changes that: each only decides whether the read answers a horizon at all.
 //!
 //! The read takes one access path whatever the reference: the spatial index
 //! ordered by the distance to it, which a parameter or a value read once per
@@ -49,6 +67,7 @@ use crate::{
     census_total::{census_count, covering_type_keys},
     entity_conditions::{GeoFilter, QFilter, all_of, build_entity_conditions, scope_paths_condition},
     entity_relations::EntityRelations,
+    nearest_matches::{NearestWalk, nearest_matches},
     page_shape::{carried_on_rows, keyed_terms},
     selector_predicate::search_row_types,
 };
@@ -56,7 +75,7 @@ use andromeda_context_space::context_target::ContextTarget;
 use andromeda_ngsi_ld_query::{
     count_policy::CountPolicy,
     entity::compiled::CompiledEntityQuery,
-    entity_selection::ConsideredEntities,
+    entity_selection::{ConsideredEntities, EntitySelection},
     ordering::{expanded_ordering_target::ExpandedOrderingTarget, ordering_direction::OrderingDirection},
     page_window::{PageStart, PageWindow},
     standing_instant::StandingInstant,
@@ -67,12 +86,12 @@ use andromeda_postgresql_query::{
     entity_row_refs::EntityRowRefs,
     error::RenderError,
     geo_reference::{GeoReference, ReferenceReading},
-    ordering::nearest_location::{nearest_location_distance, nearest_location_order, standing_location},
+    ordering::nearest_location::{location_in_reach, location_meets, nearest_location_distance, nearest_location_order, standing_location},
     query_names::QueryNames,
 };
 use andromeda_postgresql_schema::current::EntitySearch;
 use andromeda_postgresql_seaquery::{literal::int_literal, scalar_subquery::scalar_subquery, statement_planning::StatementPlanning};
-use sea_query::{Alias, Condition, DynIden, Expr, ExprTrait, Func, Iden, JoinType, Order, Query, SelectStatement};
+use sea_query::{Condition, DynIden, ExprTrait, Iden, Order, Query, SelectStatement, SimpleExpr};
 use std::iter::once;
 
 /// The most search rows the read walks nearest first, whatever the window.
@@ -101,22 +120,7 @@ const HORIZON_PLANNING: StatementPlanning = StatementPlanning::GenericGatedBranc
 /// The search rows the read walks nearest first.
 #[derive(Iden, Clone, Copy)]
 #[iden = "nearest"]
-struct Nearest;
-
-/// The distance the page's key measures for a walked match.
-#[derive(Iden, Clone, Copy)]
-#[iden = "measured"]
-struct Measured;
-
-/// The probe of a walked row: one row when its Entity matches the filter.
-#[derive(Iden, Clone, Copy)]
-#[iden = "kept"]
-struct Kept;
-
-/// The measured matches the read kept.
-#[derive(Iden, Clone, Copy)]
-#[iden = "nearest_matches"]
-struct NearestMatches;
+pub(crate) struct Nearest;
 
 /// The read of a page's nearest matches, and how many the window needs.
 pub struct HorizonRead {
@@ -220,46 +224,64 @@ pub fn horizon_read(
     let mut scan = Query::select();
     scan.columns([EntitySearch::EntityKey, EntitySearch::Location, EntitySearch::LocationExpiresAt].map(|column| (Nearest, column)))
         .from_as(nearest.table(EntitySearch::Table), Nearest)
-        .cond_where(walked(query, names, &nearest))
+        .cond_where(walked(query, names, &nearest, reading))
         .order_by_expr(nearest_location_order(&nearest, &reference)?, Order::Asc)
         .limit(walk_bound(need));
     if let Some(gate) = gate {
         scan.and_where(gate);
     }
-    let mut matches = Query::select();
-    matches
-        .expr_as(nearest_location_distance(&nearest, &reference)?, Measured)
-        .from_subquery(scan.take(), Nearest)
-        .join_lateral(
-            JoinType::InnerJoin,
-            probe(query, names, schema.as_ref(), standing, reading)?,
-            Kept,
-            Condition::all(),
-        )
-        .limit(need);
-    let mut read = Query::select();
-    read.expr_as(Func::count(Expr::col((NearestMatches, Measured))), Alias::new(MATCHED_COLUMN))
-        .expr_as(Func::max(Expr::col((NearestMatches, Measured))), Alias::new(FARTHEST_COLUMN))
-        .from_subquery(matches.take(), NearestMatches);
+    let walk = NearestWalk {
+        walk: scan.take(),
+        measure: nearest_location_distance(&nearest, &reference)?,
+        relation: geo_relation(&query.selection, &nearest, reading)?,
+        probe: probe(query, names, schema.as_ref(), standing, reading)?,
+    };
     Ok(Some(HorizonRead {
-        select: read.take(),
+        select: nearest_matches(walk, need),
         planning: HORIZON_PLANNING,
         need,
     }))
 }
 
 /// The search rows `nearest` names that the walk keeps: a standing
-/// `location`, and the selectors' types, the carriers of `attrs` and the
-/// `scopeQ` of `query` as the search row holds them. Every match passes it,
-/// and the probe decides each row it keeps.
-fn walked(query: &CompiledEntityQuery, names: &QueryNames, nearest: &EntityRowRefs) -> Condition {
+/// `location` in the reach of a geo-query on it ([`geo_reach`]), and the
+/// selectors' types, the carriers of `attrs` and the `scopeQ` of `query` as
+/// the search row holds them. The probe decides each row it keeps.
+fn walked(query: &CompiledEntityQuery, names: &QueryNames, nearest: &EntityRowRefs, reading: ReferenceReading) -> Condition {
     let selection = &query.selection;
     all_of(
         once(Condition::all().add(standing_location(nearest)))
+            .chain(geo_reach(selection, nearest, reading))
             .chain(search_row_types(selection, nearest, &names.types))
             .chain(attrs_carriers(selection, names, nearest))
             .chain(selection.scope_q.as_ref().map(|scope_q| scope_paths_condition(scope_q, Nearest))),
     )
+}
+
+/// The box test of the reach of `selection`'s geo-query on the hoisted
+/// `location` of the search row `nearest` names, its reference read as
+/// `reading` says, or `None` when the selection has no geo-query, the
+/// geo-query targets another `GeoProperty`, whose instances the search row
+/// does not hold, or no box bounds what its relation matches.
+fn geo_reach(selection: &EntitySelection, nearest: &EntityRowRefs, reading: ReferenceReading) -> Option<Condition> {
+    let geo = selection.location_geo()?;
+    location_in_reach(nearest, &geo.georel, &GeoReference::new(geo.geometry(), reading)).map(|reach| Condition::all().add(reach))
+}
+
+/// The relation of `selection`'s geo-query judged on the hoisted `location`
+/// of the walked row `nearest` names, its reference read as `reading` says,
+/// or `None` when the selection has no geo-query or the geo-query targets
+/// another `GeoProperty`, whose instances the search row does not hold.
+///
+/// # Errors
+///
+/// Fails as [`location_meets`] does: a reference with no EWKB spelling, or
+/// `georel=near` naming no distance.
+fn geo_relation(selection: &EntitySelection, nearest: &EntityRowRefs, reading: ReferenceReading) -> Result<Option<SimpleExpr>, RenderError> {
+    selection
+        .location_geo()
+        .map(|geo| location_meets(nearest, &geo.georel, &GeoReference::new(geo.geometry(), reading)))
+        .transpose()
 }
 
 /// `SELECT 1` when the Entity of the walked row matches the whole filter of
@@ -292,10 +314,24 @@ fn probe(
 #[cfg(test)]
 mod tests {
     use crate::{
-        geo_page_fixtures::{OBSERVATION_SPACE, by_distance, filtered, iri, names, ordering_term, own_value, past_first_sensor, sensors, sensors_near_point},
+        geo_page_fixtures::{
+            OBSERVATION_SPACE,
+            by_distance,
+            filtered,
+            iri,
+            names,
+            ordering_term,
+            own_value,
+            past_first_sensor,
+            sensors,
+            sensors_near_point,
+            sensors_within_square,
+        },
         horizon_read::{HorizonRead, horizon_read, nearest_need, walk_bound, whole_sort_bound},
+        nearest_matches::MEASURED_FIRST_PER_NEED,
     };
     use andromeda_context_space::context_target::ContextTarget;
+    use andromeda_ngsi_ld_geometry::{distance_horizon::DistanceHorizon, geo_rel::GeoRel};
     use andromeda_ngsi_ld_query::{
         count_policy::CountPolicy,
         entity::compiled::CompiledEntityQuery,
@@ -307,6 +343,7 @@ mod tests {
         scope::scope_query::ScopeQuery,
         type_selection::TypeSelection,
     };
+    use andromeda_postgresql_query::ordering::ordering_reach::OrderingReach;
     use andromeda_postgresql_seaquery::{assert_statement_snapshot, statement_planning::StatementPlanning};
     use pretty_assertions::assert_eq;
     use sea_query::PostgresQueryBuilder;
@@ -315,6 +352,12 @@ mod tests {
     fn first_twenty() -> PageWindow {
         PageWindow::offset(21, 0)
     }
+
+    /// The box test on the walked row's hoisted `location`.
+    const WALKED_BOX_TEST: &str = "COALESCE(\"nearest\".\"location_reach\", \"nearest\".\"location\") &&";
+
+    /// The relation of `near` judged on the walked row's hoisted `location`.
+    const WALKED_RELATION: &str = "_ST_DWithin(\"nearest\".\"location\"::geography";
 
     fn read_of(query: &CompiledEntityQuery, window: &PageWindow, count: CountPolicy) -> Option<HorizonRead> {
         horizon_read(&ContextTarget::Live, query, window, count, &names()).expect("valid entity query")
@@ -464,18 +507,110 @@ mod tests {
         assert_statement_snapshot!("horizon-read-the-horizon-read-walks-located-rows-in-index-distance-order", read.select);
     }
 
-    /// The geo-query is probed on each walked Entity by its key, its
-    /// reference read once per execution as the read is planned without its
-    /// values.
+    /// The walk keeps the search rows whose hoisted `location` box meets the
+    /// envelope of the 5 km `near`, beside the distance order, judges the
+    /// circle on each row it yields, and probes the geo-query on each Entity
+    /// left by its key, its reference read once per execution as the read is
+    /// planned without its values.
     #[test]
-    fn a_horizon_read_beside_a_near_filter_probes_it_on_each_walked_entity() {
+    fn the_horizon_read_tests_the_near_reach_on_each_walked_search_row() {
         let read = read_of(
             &by_distance(sensors_near_point(), OrderingDirection::DistAsc),
             &first_twenty(),
             CountPolicy::Omit,
         )
         .expect("a nearest read");
-        assert_statement_snapshot!("horizon-read-a-horizon-read-beside-a-near-filter-probes-it-on-each-walked-entity", read.select);
+        assert_statement_snapshot!("horizon-read-the-horizon-read-tests-the-near-reach-on-each-walked-search-row", read.select);
+    }
+
+    /// Beside a `near` the read measures the first 42 walked rows the circle
+    /// passes, twice the 21 the window needs, probes them nearest first and
+    /// then the rest of the walk in its order, and stops at 21 matches, the
+    /// farthest of which is the horizon.
+    #[test]
+    fn a_horizon_read_beside_a_geo_query_probes_the_first_twice_the_need_passing_rows_nearest_first() {
+        let read = read_of(
+            &by_distance(sensors_near_point(), OrderingDirection::DistAsc),
+            &first_twenty(),
+            CountPolicy::Omit,
+        )
+        .expect("a nearest read");
+        let first = read.need * MEASURED_FIRST_PER_NEED;
+        assert_eq!((read.need, first), (21, 42));
+        let rendered = sql(&read);
+        for part in [
+            "MATERIALIZED (SELECT \"nearest\".\"entity_key\", (CASE".to_owned(),
+            format!("FROM \"nearest_passing\" LIMIT {first}) AS \"first_passing\" ORDER BY \"first_passing\".\"measured\" ASC"),
+            format!("UNION ALL (SELECT * FROM \"nearest_passing\" OFFSET {first})"),
+            "ON TRUE LIMIT 21) AS \"nearest_matches\"".to_owned(),
+            "MAX(\"nearest_matches\".\"measured\") AS \"farthest\"".to_owned(),
+        ] {
+            assert!(rendered.contains(&part), "{part} missing from {rendered}");
+        }
+    }
+
+    /// No relation is judged on the walked row without a geo-query, so the
+    /// read probes the rows in the walk's order and stops at the need.
+    #[test]
+    fn a_horizon_read_without_a_geo_query_probes_the_walk_in_its_order() {
+        let read = read_of(&by_distance(sensors(), OrderingDirection::DistAsc), &first_twenty(), CountPolicy::Omit).expect("a nearest read");
+        assert!(!sql(&read).contains("nearest_passing"), "{}", sql(&read));
+        assert!(sql(&read).contains("ON TRUE LIMIT 21) AS \"nearest_matches\""), "{}", sql(&read));
+    }
+
+    /// A read that kept one match fewer than the window needs narrows the
+    /// page to no horizon; one that kept them all narrows it to the farthest.
+    #[test]
+    fn a_read_keeping_fewer_matches_than_its_need_answers_no_horizon() {
+        let read = read_of(
+            &by_distance(sensors_near_point(), OrderingDirection::DistAsc),
+            &first_twenty(),
+            CountPolicy::Omit,
+        )
+        .expect("a nearest read");
+        let need = i64::try_from(read.need).expect("a small need");
+        assert_eq!(OrderingReach::read(read.need, need - 1, Some(812.0)), OrderingReach::Whole);
+        assert_eq!(
+            OrderingReach::read(read.need, need, Some(812.0)),
+            OrderingReach::WithinHorizon(DistanceHorizon::try_from(812.0).expect("a horizon"))
+        );
+    }
+
+    #[test]
+    fn a_horizon_read_without_a_geo_query_tests_no_box() {
+        let read = read_of(&by_distance(sensors(), OrderingDirection::DistAsc), &first_twenty(), CountPolicy::Omit).expect("a nearest read");
+        assert!(!sql(&read).contains("&&"), "{}", sql(&read));
+    }
+
+    /// The search row holds the default `location` alone, so a geo-query on
+    /// another `GeoProperty` is left to the probe, its box and its relation
+    /// alike.
+    #[test]
+    fn a_geo_query_on_another_geoproperty_tests_no_box_on_the_walked_row() {
+        let mut query = by_distance(sensors_near_point(), OrderingDirection::DistAsc);
+        query.selection.geo.as_mut().expect("a geo-query").geoproperty = OBSERVATION_SPACE.parse().expect("valid attribute name");
+        let read = read_of(&query, &first_twenty(), CountPolicy::Omit).expect("a nearest read");
+        assert!(!sql(&read).contains(WALKED_BOX_TEST), "{}", sql(&read));
+        assert!(!sql(&read).contains(WALKED_RELATION), "{}", sql(&read));
+        let near = read_of(
+            &by_distance(sensors_near_point(), OrderingDirection::DistAsc),
+            &first_twenty(),
+            CountPolicy::Omit,
+        )
+        .expect("a nearest read");
+        assert!(sql(&near).contains(WALKED_BOX_TEST), "{}", sql(&near));
+        assert!(sql(&near).contains(WALKED_RELATION), "{}", sql(&near));
+    }
+
+    /// `disjoint` from the square reaches the four strips around a box inside
+    /// it, tested as one disjunction on the walked row, and the relation
+    /// itself is judged on each row the walk yields.
+    #[test]
+    fn a_disjoint_reach_is_a_filter_not_an_index_condition() {
+        let mut query = by_distance(sensors_within_square(), OrderingDirection::DistAsc);
+        query.selection.geo.as_mut().expect("a geo-query").georel = GeoRel::Disjoint;
+        let read = read_of(&query, &first_twenty(), CountPolicy::Omit).expect("a nearest read");
+        assert_statement_snapshot!("horizon-read-a-disjoint-reach-is-a-filter-not-an-index-condition", read.select);
     }
 
     /// `attrs` and `scopeQ` are tested on the walked search row before the

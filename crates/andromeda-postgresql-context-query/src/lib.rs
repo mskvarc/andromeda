@@ -32,6 +32,7 @@ pub mod id_pattern_page;
 mod indexed_geo_page;
 pub mod keyed_count;
 pub mod keyed_page;
+mod nearest_matches;
 mod nearest_page;
 mod occupied_columns;
 mod ordered_attribute;

@@ -1,20 +1,22 @@
 //! The hoisted default `location` as a page sorted by distance from an
 //! `orderFrom` reference reads it (clause 4.23.1): in the order of its spatial
-//! index, nearest first, and narrowed to the Entities within a distance.
+//! index, nearest first, narrowed to the Entities within a distance, and
+//! narrowed to those a geo-query on `location` can reach.
 //!
-//! Both are spelled on the box the index keys, `COALESCE(location_reach,
+//! All are spelled on the box the index keys, `COALESCE(location_reach,
 //! location)`, beside `location IS NOT NULL`, the restriction the partial
 //! index is built on, which the planner proves from no box test.
 
 use crate::{
     entity_row_refs::EntityRowRefs,
     error::RenderError,
+    geo_predicate::relation_expression,
     geo_reference::GeoReference,
-    ordering::order_geography::hoisted_location_distance,
+    ordering::{horizon_envelope::HorizonEnvelope, order_geography::hoisted_location_distance},
     standing_instant::instant_of,
-    stored_geometry::{StoredGeometry, horizon_box_test},
+    stored_geometry::{BoxIndexing, StoredGeometry, box_test},
 };
-use andromeda_ngsi_ld_geometry::distance_horizon::DistanceHorizon;
+use andromeda_ngsi_ld_geometry::{distance_horizon::DistanceHorizon, geo_rel::GeoRel};
 use andromeda_postgresql_encoding::ewkb::encode;
 use andromeda_postgresql_schema::current::EntitySearch;
 use andromeda_postgresql_stored_form::expiry::unexpired;
@@ -67,13 +69,42 @@ pub fn nearest_location_distance(rows: &EntityRowRefs, reference: &GeoReference<
     Ok(hoisted_location_distance(rows, &ewkb, reference.reading()))
 }
 
-/// The search rows `rows` names whose hoisted location may lie within
-/// `horizon` of `reference`: located, with a box meeting the envelope of the
-/// horizon. Every Entity whose `location` ordering measures at most `horizon`
-/// passes. `None` for a reference with no coordinates.
+/// The search rows `rows` names whose hoisted location may lie within the
+/// horizon of `envelope`: located, with a box meeting the envelope. Every
+/// Entity whose `location` ordering measures at most the horizon passes.
+/// `None` for a reference with no coordinates.
 #[must_use]
-pub fn location_within_horizon(rows: &EntityRowRefs, reference: &GeoReference<'_>, horizon: DistanceHorizon) -> Option<Condition> {
-    horizon_box_test(reference, horizon, &hoisted(rows).indexed_box()).map(|boxed| Condition::all().add(located(rows)).add(boxed))
+pub fn location_within_horizon(rows: &EntityRowRefs, envelope: &HorizonEnvelope<'_>) -> Option<Condition> {
+    envelope
+        .box_test(&hoisted(rows).indexed_box())
+        .map(|boxed| Condition::all().add(located(rows)).add(boxed))
+}
+
+/// The box test of `georel` against `reference` on the hoisted location of
+/// the search row `rows` names, read through its spatial index
+/// ([`box_test`]): every hoisted default instance meeting the relation
+/// passes. `None` when no box bounds what the relation matches.
+///
+/// The test reads the default instance alone, so an Entity matching through a
+/// `datasetId` instance of `location` alone may fail it.
+#[must_use]
+pub fn location_in_reach(rows: &EntityRowRefs, georel: &GeoRel, reference: &GeoReference<'_>) -> Option<SimpleExpr> {
+    box_test(georel, reference, &hoisted(rows).indexed_box(), BoxIndexing::Indexed)
+}
+
+/// `georel` against `reference` judged on the hoisted location of the search
+/// row `rows` names, as the hoisted arm of a geo-query's semi-join judges the
+/// instance ([`relation_expression`]).
+///
+/// The test reads the default instance alone, so an Entity matching through a
+/// `datasetId` instance of `location` alone may fail it.
+///
+/// # Errors
+///
+/// Fails as [`relation_expression`] does: a reference with no EWKB spelling,
+/// or `georel=near` naming no distance.
+pub fn location_meets(rows: &EntityRowRefs, georel: &GeoRel, reference: &GeoReference<'_>) -> Result<SimpleExpr, RenderError> {
+    relation_expression(georel, &hoisted(rows), reference)
 }
 
 /// Whether `distance`, a distance the `location` ordering measured, lies
@@ -88,11 +119,15 @@ mod tests {
     use crate::{
         entity_row_refs::EntityRowRefs,
         geo_reference::{GeoReference, ReferenceReading},
-        ordering::nearest_location::{distance_within_horizon, location_within_horizon, nearest_location_order, standing_location},
+        ordering::{
+            horizon_envelope::HorizonEnvelope,
+            nearest_location::{distance_within_horizon, location_in_reach, location_within_horizon, nearest_location_order, standing_location},
+        },
     };
-    use andromeda_ngsi_ld_geometry::{distance_horizon::DistanceHorizon, geometry::Geometry};
+    use andromeda_ngsi_ld_geometry::{distance_horizon::DistanceHorizon, geo_rel::GeoRel, geometry::Geometry, positive_distance::PositiveDistance};
     use andromeda_postgresql_seaquery::assert_statement_snapshot;
     use sea_query::{Alias, Expr, Query};
+    use std::str::FromStr;
 
     fn point(longitude: f64, latitude: f64) -> Geometry {
         serde_json::from_value::<Geometry>(serde_json::json!({ "type": "Point", "coordinates": [longitude, latitude] })).expect("point parses")
@@ -126,14 +161,38 @@ mod tests {
         let horizon = DistanceHorizon::try_from(812.0).expect("a horizon");
         let within = location_within_horizon(
             &EntityRowRefs::unaliased(None),
-            &GeoReference::new(&reference, ReferenceReading::Inline),
-            horizon,
+            &HorizonEnvelope::new(GeoReference::new(&reference, ReferenceReading::Inline), horizon),
         )
         .expect("a point has coordinates");
         assert_statement_snapshot!(
             "nearest-location-a-location-within-a-horizon-is-located-and-meets-its-envelope",
             Query::select().cond_where(within).to_owned()
         );
+    }
+
+    #[test]
+    fn a_location_in_the_reach_of_near_meets_the_envelope_of_its_distance() {
+        let reference = point(14.5, 46.05);
+        let near = GeoRel::Near {
+            max_distance: Some(PositiveDistance::from_str("1000").expect("positive distance")),
+            min_distance: None,
+        };
+        let reach = location_in_reach(&nearest(), &near, &GeoReference::new(&reference, ReferenceReading::Inline)).expect("a bounded reach");
+        assert_statement_snapshot!(
+            "nearest-location-a-location-in-the-reach-of-near-meets-the-envelope-of-its-distance",
+            Query::select().and_where(reach).to_owned()
+        );
+    }
+
+    /// `near` naming no distance bounds nothing.
+    #[test]
+    fn a_relation_no_box_bounds_has_no_location_reach() {
+        let reference = point(14.5, 46.05);
+        let unbounded = GeoRel::Near {
+            max_distance: None,
+            min_distance: None,
+        };
+        assert!(location_in_reach(&nearest(), &unbounded, &GeoReference::new(&reference, ReferenceReading::Inline)).is_none());
     }
 
     #[test]

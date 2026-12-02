@@ -22,7 +22,7 @@ use std::slice;
 /// and `N` the prime-vertical radius of curvature. Both radii are at least this
 /// value, so a distance divided by it bounds the angle a geodesic of that
 /// length can turn through on either axis.
-const WGS84_MIN_RADIUS_OF_CURVATURE_M: f64 = 6_335_439.327;
+pub(crate) const WGS84_MIN_RADIUS_OF_CURVATURE_M: f64 = 6_335_439.327;
 
 /// Every point within a distance of a reference rectangle, as one or two
 /// longitude/latitude rectangles that together cover it.

@@ -1,55 +1,103 @@
 ---
 source: crates/andromeda-postgresql-context-query/src/horizon_read.rs
 ---
+WITH
+"nearest_passing" AS MATERIALIZED (
+  SELECT
+    "nearest"."entity_key",
+    (
+      CASE
+        WHEN (
+          "nearest"."location_expires_at" IS NULL
+          OR "nearest"."location_expires_at" > NOW()
+        ) THEN ST_DistanceSphere(
+          "nearest"."location",
+          (
+            SELECT
+              ST_MakeValid(ST_GeomFromEWKB($1)))
+        )
+        ELSE NULL
+      END
+    ) AS "measured"
+  FROM
+    (
+      SELECT
+        "nearest"."entity_key",
+        "nearest"."location",
+        "nearest"."location_expires_at"
+      FROM
+        "entity_search" AS "nearest"
+      WHERE
+        "nearest"."location" IS NOT NULL
+        AND (
+          "nearest"."location_expires_at" IS NULL
+          OR "nearest"."location_expires_at" > NOW()
+        )
+        AND (
+          COALESCE("nearest"."location_reach", "nearest"."location") && (
+            SELECT
+              ST_MakeEnvelope($2, $3, $4, $5, $6))
+        )
+        AND ("nearest"."entity_type_name_keys" @> (ARRAY[3]))
+        AND (
+          SELECT
+            COALESCE(SUM("entity_delta")::bigint, $7)
+          FROM
+            "entity_type_census"
+          WHERE
+            "entity_type_name_key" IN (3)
+        ) > $8
+      ORDER BY
+        COALESCE("nearest"."location_reach", "nearest"."location") <-> (
+          SELECT
+            ST_MakeValid(ST_GeomFromEWKB($1))) ASC
+      LIMIT
+        1050
+    ) AS "nearest"
+  WHERE
+    _ST_DWithin(
+      "nearest"."location"::geography,
+      (
+        SELECT
+          ST_MakeValid(ST_GeomFromEWKB($9))::geography
+      ),
+      $10
+    )
+)
 SELECT
   COUNT("nearest_matches"."measured") AS "matched",
   MAX("nearest_matches"."measured") AS "farthest"
 FROM
   (
     SELECT
-      (
-        CASE
-          WHEN (
-            "nearest"."location_expires_at" IS NULL
-            OR "nearest"."location_expires_at" > NOW()
-          ) THEN ST_DistanceSphere(
-            "nearest"."location",
-            (
-              SELECT
-                ST_MakeValid(ST_GeomFromEWKB($1)))
-          )
-          ELSE NULL
-        END
-      ) AS "measured"
+      "nearest"."measured"
     FROM
       (
         SELECT
-          "nearest"."entity_key",
-          "nearest"."location",
-          "nearest"."location_expires_at"
+          *
         FROM
-          "entity_search" AS "nearest"
-        WHERE
-          "nearest"."location" IS NOT NULL
-          AND (
-            "nearest"."location_expires_at" IS NULL
-            OR "nearest"."location_expires_at" > NOW()
-          )
-          AND ("nearest"."entity_type_name_keys" @> (ARRAY[3]))
-          AND (
+          (
             SELECT
-              COALESCE(SUM("entity_delta")::bigint, $2)
+              *
             FROM
-              "entity_type_census"
-            WHERE
-              "entity_type_name_key" IN (3)
-          ) > $3
-        ORDER BY
-          COALESCE("nearest"."location_reach", "nearest"."location") <-> (
-            SELECT
-              ST_MakeValid(ST_GeomFromEWKB($1))) ASC
-        LIMIT
-          1050
+              (
+                SELECT
+                  *
+                FROM
+                  "nearest_passing"
+                LIMIT
+                  42
+              ) AS "first_passing"
+            ORDER BY
+              "first_passing"."measured" ASC
+          ) AS "measured_first"
+        UNION ALL
+        (
+          SELECT
+            *
+          FROM
+            "nearest_passing" OFFSET 42
+        )
       ) AS "nearest"
       INNER JOIN LATERAL (
         SELECT
@@ -84,7 +132,7 @@ FROM
                     "geo_default"."location"
                   )::box2d && (
                     SELECT
-                      ST_MakeEnvelope($4, $5, $6, $7, $8))::box2d
+                      ST_MakeEnvelope($2, $3, $4, $5, $6))::box2d
                 )
                 AND _ST_DWithin(
                   "geo_default"."location"::geography,
@@ -117,7 +165,7 @@ FROM
                     "geo_location_instance"."value_geometry"
                   )::box2d && (
                     SELECT
-                      ST_MakeEnvelope($4, $5, $6, $7, $8))::box2d
+                      ST_MakeEnvelope($2, $3, $4, $5, $6))::box2d
                 )
                 AND _ST_DWithin(
                   COALESCE(
@@ -138,13 +186,13 @@ FROM
       21
   ) AS "nearest_matches"
 1: Bytes '\x0101000020E61000000000000000002D406666666666064740'
-2: BigInt 0
-3: BigUnsigned 2000
-4: Double 4.4256430325723475
-5: Double 52.45478052614539
-6: Double 4.5743569674276525
-7: Double 52.54521947385461
-8: Int 4326
+2: Double 4.4256430325723475
+3: Double 52.45478052614539
+4: Double 4.5743569674276525
+5: Double 52.54521947385461
+6: Int 4326
+7: BigInt 0
+8: BigUnsigned 2000
 9: Bytes '\x0101000020E610000000000000000012400000000000404A40'
 10: Double 5000
 11: Int 9

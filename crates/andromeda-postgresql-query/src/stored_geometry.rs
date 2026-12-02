@@ -160,6 +160,25 @@ pub fn horizon_box_test(reference: &GeoReference<'_>, horizon: DistanceHorizon, 
     )
 }
 
+/// A box test, served by the box's spatial index, that every geometry
+/// meeting `georel` against `reference` with a point within `horizon` of
+/// `origin` passes, the distance measured on the sphere clause 4.23.1 sorts
+/// by: the overlap with one rectangle of the lens where the relation's reach
+/// and the horizon's region meet ([`ReachRegion::within_horizon`]), each read
+/// as `reference` says. `None` where no lens is cut, and a reader then tests
+/// [`box_test`] and [`horizon_box_test`] each on its own.
+#[must_use]
+pub fn lens_box_test(
+    origin: &GeoReference<'_>,
+    horizon: DistanceHorizon,
+    georel: &GeoRel,
+    reference: &GeoReference<'_>,
+    subject: &GeometryBox,
+) -> Option<SimpleExpr> {
+    let lens = ReachRegion::within_horizon(georel, &reference.geometry().planar(), &origin.geometry().planar(), horizon)?;
+    region_test(&lens, reference, subject, bounding_boxes_overlap)
+}
+
 /// `subject` overlapping one of the rectangles of `region` as `overlap` tests
 /// it, the rectangles read as `reference` says, or `None` when no rectangle
 /// bounds the region.
@@ -196,7 +215,7 @@ fn region_test(
 mod tests {
     use crate::{
         geo_reference::{GeoReference, ReferenceReading},
-        stored_geometry::{BoxIndexing, GeometryBox, StoredGeometry, box_test, horizon_box_test},
+        stored_geometry::{BoxIndexing, GeometryBox, StoredGeometry, box_test, horizon_box_test, lens_box_test},
     };
     use andromeda_ngsi_ld_geometry::{
         distance_horizon::DistanceHorizon,
@@ -208,7 +227,7 @@ mod tests {
     use andromeda_postgresql_seaquery::assert_statement_snapshot;
     use pretty_assertions::assert_eq;
     use sea_query::{Alias, Expr, PostgresQueryBuilder, Query, SelectStatement, SimpleExpr, Value};
-    use std::str::FromStr;
+    use std::{iter, str::FromStr};
 
     fn point(longitude: f64, latitude: f64) -> Geometry {
         serde_json::from_value::<Geometry>(serde_json::json!({ "type": "Point", "coordinates": [longitude, latitude] })).expect("point parses")
@@ -557,6 +576,53 @@ mod tests {
             "stored-geometry-the-boxes-around-a-self-crossing-reference-cover-the-arcs-of-its-repair-2",
             render(horizon_box_test(&inline(&bowtie), horizon, &instance().indexed_box()).expect("a box"))
         );
+    }
+
+    /// The lens of a 1 km circle around (1, 2) and a horizon around (1.05, 2),
+    /// 5.57 km east of it, or `None` where no lens is cut.
+    fn lens_of(horizon: f64) -> Option<SelectStatement> {
+        let (centre, origin) = (point(1.0, 2.0), point(1.05, 2.0));
+        let horizon = DistanceHorizon::try_from(horizon).expect("a horizon");
+        lens_box_test(
+            &inline(&origin),
+            horizon,
+            &near(Some("1000"), None),
+            &inline(&centre),
+            &instance().indexed_box(),
+        )
+        .map(render)
+    }
+
+    /// A horizon of 4.8 km reaches 234 m into the circle: the lens's
+    /// rectangles are tested in the region's order, the last repeated until
+    /// they number a power of two.
+    #[test]
+    fn a_lens_box_test_ors_the_rectangles_of_the_lens() {
+        let statement = lens_of(4_800.0).expect("a lens");
+        let lens = ReachRegion::within_horizon(
+            &near(Some("1000"), None),
+            &point(1.0, 2.0).planar(),
+            &point(1.05, 2.0).planar(),
+            DistanceHorizon::try_from(4_800.0).expect("a horizon"),
+        )
+        .expect("a lens");
+        let mut rects: Vec<[f64; 4]> = lens
+            .rects()
+            .expect("a bounded region")
+            .iter()
+            .map(|rect| [rect.min().x, rect.min().y, rect.max().x, rect.max().y])
+            .collect();
+        assert!(rects.len() > 1 && rects.len() <= 14, "{rects:?}");
+        let padding = rects.len().next_power_of_two() - rects.len();
+        rects.extend(iter::repeat_n(rects.last().copied().expect("a rectangle"), padding));
+        assert_eq!(doubles(&statement), rects.concat());
+        assert_statement_snapshot!("stored-geometry-a-lens-box-test-ors-the-rectangles-of-the-lens", statement);
+    }
+
+    /// A horizon of 4 km stops short of the circle's box, so no lens is cut.
+    #[test]
+    fn a_horizon_apart_from_the_reach_cuts_no_lens() {
+        assert!(lens_of(4_000.0).is_none());
     }
 
     /// A statement planned without its values rebuilds a box spelled into its
