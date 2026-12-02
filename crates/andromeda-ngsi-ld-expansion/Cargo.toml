@@ -40,6 +40,7 @@ thiserror = "2.0.21"
 [dev-dependencies]
 allocation-counter = "0.8.1"
 andromeda-architecture-checks.workspace = true
+andromeda-ngsi-ld-model = { workspace = true, features = ["test-support"] }
 jsonld = { version = "0.28.0", features = ["serde-json"] }
 pretty_assertions = "1.4.1"
 serde = { version = "1.0.229", features = ["derive"] }

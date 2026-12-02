@@ -19,6 +19,7 @@ use andromeda_jsonld::user_context_admission::AdmittedContext;
 use andromeda_ngsi_ld_model::{
     attribute::instance::{Attribute, AttributeValue},
     entity::Entity,
+    request_body_fixture::{OrdinateSpelling, polygon_body},
 };
 use axum::{
     body::{Body, Bytes},
@@ -30,7 +31,6 @@ use axum::{
 };
 use std::{
     convert::Infallible,
-    fmt::{Error as FormatError, Write},
     time::{Duration, Instant},
 };
 use tokio::runtime::{Builder, Runtime};
@@ -60,23 +60,6 @@ struct Decoding {
     elapsed: Duration,
 }
 
-/// A create body whose `location` is a Polygon of one ring of `positions`
-/// positions, spelled as clients spell coordinates: some with a trailing zero,
-/// some integral.
-fn polygon_body(positions: usize) -> Result<String, FormatError> {
-    let mut body = String::with_capacity(positions * 24 + 256);
-    body.push_str(r#"{"id":"urn:ngsi-ld:Area:1","type":"Area","location":{"type":"GeoProperty","value":{"type":"Polygon","coordinates":[["#);
-    for index in 0..positions {
-        let step = if index + 1 == positions { 0 } else { index };
-        if index > 0 {
-            body.push(',');
-        }
-        write!(body, "[13.{:06},52.{:06}0]", step % 1_000_000, (step * 7) % 1_000_000)?;
-    }
-    body.push_str("]]}}}");
-    Ok(body)
-}
-
 /// How many positions the `location` geometry of `entity` holds.
 fn location_positions(entity: &Entity) -> Option<usize> {
     match entity.location.as_ref()? {
@@ -97,7 +80,7 @@ fn location_positions(entity: &Entity) -> Option<usize> {
 /// Extracts a create body of a polygon of `positions` positions into a typed
 /// Entity on `runtime`, checking that its geometry keeps every position.
 fn decode(runtime: &Runtime, positions: usize) -> Decoding {
-    let body = Bytes::from(polygon_body(positions).expect("the body is written"));
+    let body = Bytes::from(polygon_body(positions, OrdinateSpelling::TrailingZero).expect("the body is written"));
     let length = body.len();
     let request = Request::builder()
         .uri("/ngsi-ld/v1/entities")

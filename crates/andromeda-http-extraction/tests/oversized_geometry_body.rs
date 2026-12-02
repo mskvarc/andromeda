@@ -22,6 +22,7 @@ use andromeda_ngsi_ld_model::{
         instance::{Attribute, AttributeValue},
     },
     entity::Entity,
+    request_body_fixture::{OrdinateSpelling, polygon_body},
 };
 use andromeda_ngsi_ld_number::json_value::value_census::JsonValueLimit;
 use axum::{
@@ -32,11 +33,7 @@ use axum::{
         header::{CONTENT_LENGTH, CONTENT_TYPE},
     },
 };
-use std::{
-    convert::Infallible,
-    fmt::{Error as FormatError, Write},
-    num::NonZeroUsize,
-};
+use std::{convert::Infallible, num::NonZeroUsize};
 use tokio::runtime::{Builder, Runtime};
 use tower::{Layer, ServiceExt, service_fn};
 
@@ -55,22 +52,6 @@ const PEAK_BUDGET: u64 = 32 * 1024 * 1024;
 
 /// How much higher the larger body may peak than the smaller one.
 const MAX_PEAK_RATIO: f64 = 1.25;
-
-/// A create body whose `location` is a Polygon of one ring of `positions`
-/// positions.
-fn polygon_body(positions: usize) -> Result<String, FormatError> {
-    let mut body = String::with_capacity(positions * 24 + 256);
-    body.push_str(r#"{"id":"urn:ngsi-ld:Area:1","type":"Area","location":{"type":"GeoProperty","value":{"type":"Polygon","coordinates":[["#);
-    for index in 0..positions {
-        let step = if index + 1 == positions { 0 } else { index };
-        if index > 0 {
-            body.push(',');
-        }
-        write!(body, "[13.{:06},52.{:06}]", step % 1_000_000, (step * 7) % 1_000_000)?;
-    }
-    body.push_str("]]}}}");
-    Ok(body)
-}
 
 /// Whether the `location` of `entity` is a geometry read past the limit.
 fn location_is_oversized(entity: &Entity) -> bool {
@@ -93,7 +74,7 @@ fn location_is_oversized(entity: &Entity) -> bool {
 /// under the position limit, and the most bytes the extraction allocated above
 /// what was allocated before it.
 fn peak_of_extracting(runtime: &Runtime, positions: usize) -> u64 {
-    let body = Bytes::from(polygon_body(positions).expect("the body is written"));
+    let body = Bytes::from(polygon_body(positions, OrdinateSpelling::Fractional).expect("the body is written"));
     let mut request = Request::builder()
         .uri("/ngsi-ld/v1/entities")
         .header(CONTENT_TYPE, "application/json")

@@ -12,6 +12,11 @@ description = "A JSON value carried as validated data rather than interpreted"
 [lints]
 workspace = true
 
+[features]
+# A JSON literal of a chosen size, for the allocation tests of the crates that
+# read one.
+test-support = []
+
 [dependencies]
 andromeda-configuration.workspace = true
 andromeda-ngsi-ld-number.workspace = true
@@ -22,6 +27,11 @@ serde_json = { version = "1.0.154", features = ["arbitrary_precision", "raw_valu
 thiserror = "2.0.21"
 
 [dev-dependencies]
+allocation-counter = "0.8.1"
 andromeda-architecture-checks.workspace = true
 pretty_assertions = "1.4.1"
 toml = "1.2.3"
+
+[[test]]
+name = "literal_allocation"
+required-features = ["test-support"]

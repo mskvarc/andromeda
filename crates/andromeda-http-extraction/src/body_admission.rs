@@ -238,3 +238,6 @@ async fn read_body<S: Send + Sync>(req: Request, state: &S) -> Result<ReadBody, 
         blocking_decode,
     })
 }
+
+#[cfg(test)]
+mod allocation_tests;
