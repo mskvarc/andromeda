@@ -5,22 +5,23 @@
 use crate::{
     carrier_page::{carrier_page, carriers},
     entity::PageAnswer,
-    entity_conditions::{Filtering, GeoFilter, QFilter, entity_conditions},
-    entity_page::{PageTotal, StepColumn, heads_over},
-    entity_relations::{EntityRelations, StreamCount},
-    entity_total::{TotalCandidates, TotalSource, selection_count},
+    entity_page::{StepColumn, heads_over},
+    entity_relations::EntityRelations,
+    entity_total::TotalCandidates,
     gated_page::{GatedColumns, PageSource},
     gated_page_planning::gated_page_planning,
     geo_page::{GeoCandidates, candidates_of, geo_candidates, geo_page},
     id_pattern_page::{PatternMatches, id_pattern_page, pattern_matches},
     indexed_geo_page::{IndexedGeoCandidates, indexed_geo_candidates, indexed_geo_page},
     keyed_page::{KeyedReads, keyed_page, page_bound, walked_value_order},
+    nearest_page::{NearestCut, nearest_cut, nearest_page},
+    plain_page::{plain_page, plain_planning},
     value_walk_page::{ValueWalkOrder, value_walk_order, value_walk_page},
-    walk_streams::streamed_page,
 };
 use andromeda_ngsi_ld_query::{
     count_policy::CountPolicy,
     entity::compiled::CompiledEntityQuery,
+    filter::compiled_filter::CompiledFilter,
     page_window::{PageStart, PageWindow},
     read_order::ReadOrder,
 };
@@ -28,17 +29,22 @@ use andromeda_postgresql_query::{
     entity_row_refs::EntityRowRefs,
     error::RenderError,
     geo_reference::ReferenceReading,
-    q_predicate::keyed_term::keyed_candidates,
+    ordering::ordering_reach::OrderingReach,
+    q_predicate::keyed_term::{KeyedCandidates, keyed_candidates},
     query_names::QueryNames,
 };
 use andromeda_postgresql_seaquery::statement_planning::StatementPlanning;
-use sea_query::{Condition, DynIden, SelectStatement};
+use sea_query::{Condition, SelectStatement};
 
 /// How a page is cut from its selection.
 pub(crate) enum PageShape<'q> {
     /// One statement over the selection, ordered and windowed, the plan left
     /// to the planner.
     Plain,
+    /// The plain page of a selection ordered nearest its `orderFrom`
+    /// reference first, narrowed to the Entities within the horizon a read of
+    /// the nearest matches found.
+    Nearest(NearestCut),
     /// The gated page of a `q` whose conjuncts an index answers, read in the
     /// order listed after the box hits of a geo-query beside them.
     Keyed(KeyedReads<'q>),
@@ -117,6 +123,14 @@ impl<'q> PageShape<'q> {
     /// [`ReferenceReading::under`] says for that planning, so a statement
     /// planned without its values never spells the reference into a test.
     ///
+    /// A page ordered by distance from its reference first, nearest first,
+    /// whose `reach` a read of the nearest matches bounded to a horizon,
+    /// sorts only the Entities within it ([`nearest_page`]), unless a keyed
+    /// page cuts it.
+    ///
+    /// The statement reads the relations in the branch `rows` qualifies them
+    /// with.
+    ///
     /// # Errors
     ///
     /// Fails as rendering the box hits of a geo-query fails: a reference
@@ -126,17 +140,12 @@ impl<'q> PageShape<'q> {
         names: &QueryNames,
         window: &PageWindow,
         count: CountPolicy,
+        reach: OrderingReach,
         relations: &EntityRelations,
         rows: &EntityRowRefs,
-        schema: Option<&DynIden>,
     ) -> Result<PlannedShape<'q>, RenderError> {
-        let keyed = query
-            .selection
-            .q
-            .as_ref()
-            .map(|q| (q, keyed_candidates(q.reading(), rows, names, page_bound)))
-            .filter(|(_, keyed)| !keyed.is_empty());
-        if let Some((q, terms)) = keyed {
+        let schema = rows.schema();
+        if let Some((q, terms)) = keyed_terms(query, names, rows) {
             let planning = gated_page_planning(&query.selection, &terms);
             let reads = KeyedReads {
                 q,
@@ -147,6 +156,13 @@ impl<'q> PageShape<'q> {
             return Ok(PlannedShape {
                 shape: PageShape::Keyed(reads),
                 planning,
+            });
+        }
+        let plain = plain_planning(relations);
+        if let Some(nearest) = nearest_cut(query, window, count, reach, rows, ReferenceReading::under(plain)) {
+            return Ok(PlannedShape {
+                shape: PageShape::Nearest(nearest),
+                planning: plain,
             });
         }
         let geo_planning = gated_page_planning(&query.selection, &[]);
@@ -173,10 +189,7 @@ impl<'q> PageShape<'q> {
             },
             None => PlannedShape {
                 shape: PageShape::Plain,
-                planning: match relations.stream_count() {
-                    StreamCount::One => StatementPlanning::Cached,
-                    StreamCount::Several => StatementPlanning::BoundedStreams,
-                },
+                planning: plain,
             },
         })
     }
@@ -214,12 +227,17 @@ impl<'q> PlannedShape<'q> {
         let carried = carried_on_rows(count, source.window);
         let answer = match &shape {
             PageShape::IndexedGeo(indexed) => indexed.answer(source.window),
-            PageShape::Plain | PageShape::Keyed(_) | PageShape::Geo(_) | PageShape::Carriers(_) | PageShape::ValueWalk(_) | PageShape::IdPattern(_) => {
-                PageAnswer::Final
-            }
+            PageShape::Plain
+            | PageShape::Nearest(_)
+            | PageShape::Keyed(_)
+            | PageShape::Geo(_)
+            | PageShape::Carriers(_)
+            | PageShape::ValueWalk(_)
+            | PageShape::IdPattern(_) => PageAnswer::Final,
         };
         let (page, read_order, counted_on_page, total_planning, total_candidates) = match shape {
             PageShape::Plain => return plain_page(source, count, planning),
+            PageShape::Nearest(nearest) => return nearest_page(source, nearest, planning),
             PageShape::Keyed(reads) => {
                 let keyed_total = match count {
                     CountPolicy::Emit => Some(TotalCandidates::Terms(reads.terms.clone())),
@@ -276,83 +294,19 @@ impl<'q> PlannedShape<'q> {
     }
 }
 
-/// The plain page of `source` under the query's whole filter, planned
-/// `planning`, its rows carrying the total `count` asks for as
-/// [`carried_on_rows`] says.
-///
-/// A page over the several streams of a type walk that no filter narrows
-/// carries none: it runs without parallel workers
-/// ([`StatementPlanning::BoundedStreams`]), and its total counts every member
-/// of the types, which a statement of its own counts with them. Among the
-/// 757 134 members of two GTFS types the page of one takes 92 to 94 ms
-/// carrying its count, and 41 ms with the count on its own.
-///
-/// # Errors
-///
-/// Fails as rendering the page's filter or ordering fails: a reference
-/// geometry with no EWKB spelling, or a query-language rule a renderer
-/// decides first.
-fn plain_page<'q>(source: &PageSource<'_>, count: CountPolicy, planning: StatementPlanning) -> Result<CutPage<'q>, RenderError> {
-    let conditions = entity_conditions(
-        source.query,
-        source.names,
-        source.rows,
-        &source.relations.source,
-        QFilter::Whole,
-        GeoFilter::Matched,
-        source.reading,
-    )?;
-    let filtering = conditions.filtering();
-    let condition = conditions.whole();
-    let counted_on_page = match (source.relations.stream_count(), filtering) {
-        (StreamCount::Several, Filtering::Unfiltered) => CountPolicy::Omit,
-        (StreamCount::One, Filtering::Unfiltered | Filtering::Filtered) | (StreamCount::Several, Filtering::Filtered) => carried_on_rows(count, source.window),
-    };
-    let total = plain_total(source, &condition, filtering, counted_on_page);
-    let carried = total.carried();
-    // clone: the total counts the matches under the filter the page reads
-    let (page, read_order) = streamed_page(source, source.relations.clone(), condition.clone(), source.window, 0, total)?;
-    Ok(CutPage {
-        select: heads_over(page, source.rows, carried, StepColumn::Unnamed),
-        read_order,
-        planning,
-        counted_on_page,
-        total_planning: StatementPlanning::Cached,
-        total_candidates: None,
-        whole: Some(condition),
-        answer: PageAnswer::Final,
-    })
-}
-
-/// What the rows of the plain page of `source`, filtered by `condition`,
-/// carry as its total when `counted_on_page` says they carry one.
-///
-/// A selection no filter narrows is counted on its own, once, beside the
-/// page, which then reads no more of it than its window. The census counts a
-/// selection by one type alone without reading its members at all. The
-/// window would buffer every member before the page's first row: over the
-/// 719 663 stop times of a GTFS feed it spills a 44.9 MB tuplestore and takes
-/// 225 to 280 ms, where counting the members alone takes 35 ms. A filtered
-/// selection keeps the window, which buffers only the matches: counted apart,
-/// its filters would be tested on every Entity once for the count and again
-/// for the page wherever the matches are sparse.
-fn plain_total(source: &PageSource<'_>, condition: &Condition, filtering: Filtering, counted_on_page: CountPolicy) -> PageTotal {
-    match (counted_on_page, filtering) {
-        (CountPolicy::Omit, Filtering::Unfiltered | Filtering::Filtered) => PageTotal::Omitted,
-        (CountPolicy::Emit, Filtering::Filtered) => PageTotal::Windowed,
-        (CountPolicy::Emit, Filtering::Unfiltered) => {
-            let total_source = TotalSource {
-                query: source.query,
-                names: source.names,
-                rows: source.rows,
-                schema: source.schema,
-                filtered: &source.relations.source,
-                reading: source.reading,
-            };
-            let relations = EntityRelations::for_count(source.query, &source.names.types, source.schema);
-            PageTotal::Counted(Box::new(selection_count(&total_source, relations, condition.clone())))
-        }
-    }
+/// The `q` of `query` and those of its conjuncts an index answers over
+/// `rows`, when there are any: the page is then cut by the keyed page.
+pub(crate) fn keyed_terms<'q>(
+    query: &'q CompiledEntityQuery,
+    names: &QueryNames,
+    rows: &EntityRowRefs,
+) -> Option<(&'q CompiledFilter, Vec<KeyedCandidates<'q>>)> {
+    query
+        .selection
+        .q
+        .as_ref()
+        .map(|q| (q, keyed_candidates(q.reading(), rows, names, page_bound)))
+        .filter(|(_, keyed)| !keyed.is_empty())
 }
 
 /// The total `count` asks for, when a page that reads every match before it
@@ -421,7 +375,7 @@ mod tests {
         scope::scope_query::ScopeQuery,
     };
     use andromeda_ngsi_ld_vocabulary::expanded::properties::LOCATION;
-    use andromeda_postgresql_query::geo_reference::ReferenceReading;
+    use andromeda_postgresql_query::{geo_reference::ReferenceReading, ordering::ordering_reach::OrderingReach};
     use andromeda_postgresql_seaquery::{assert_statement_snapshot, statement_planning::StatementPlanning};
     use pretty_assertions::assert_eq;
 
@@ -444,7 +398,7 @@ mod tests {
         let names = names();
         let relations = EntityRelations::for_query(query, &names.types, None);
         let rows = relations.rows(None, query.selection.standing);
-        PageShape::of(query, &names, window, count, &relations, &rows, None)
+        PageShape::of(query, &names, window, count, OrderingReach::Whole, &relations, &rows)
             .expect("valid entity query")
             .shape
     }

@@ -149,6 +149,16 @@ impl EntityRelations {
         }
     }
 
+    /// The relations a probe of one Entity reads: `entities`, which the probe
+    /// looks the Entity up in by its key, and its search row.
+    #[must_use]
+    pub const fn for_probe() -> EntityRelations {
+        EntityRelations {
+            source: RowSource::Entities,
+            search: Demand::Joined,
+        }
+    }
+
     /// The relations a statement over `query` reads in the branch `schema`,
     /// its geo-query playing `geo`.
     fn reading(query: &CompiledEntityQuery, types: &ResolvedNames<EntityTypeName>, schema: Option<&DynIden>, geo: GeoRole) -> EntityRelations {

@@ -6,7 +6,12 @@
 //! which is where clause 4.10 `near` is measured (see [`crate::proximity`]),
 //! and it wraps across the antimeridian rather than stopping at it.
 
-use crate::{great_circle_reach::REACH_TOLERANCE_DEGREES, positive_distance::PositiveDistance};
+use crate::{
+    distance_horizon::DistanceHorizon,
+    great_circle_reach::{REACH_TOLERANCE_DEGREES, repaired_great_circle_bounds},
+    planar::PlanarGeometry,
+    positive_distance::PositiveDistance,
+};
 use geo::{Coord, Rect};
 use std::slice;
 
@@ -48,6 +53,36 @@ impl NearEnvelope {
     #[must_use]
     pub fn around(reference: Rect<f64>, distance: PositiveDistance) -> NearEnvelope {
         NearEnvelope::around_metres(reference, distance.metres())
+    }
+
+    /// The envelope of every point within `horizon` of anything inside
+    /// `reference`, the distance measured on a sphere whose radius is at least
+    /// the WGS 84 semi-minor axis, as clause 4.23.1 sorts by distance.
+    ///
+    /// Such a sphere turns a distance through no larger an angle than
+    /// [`WGS84_MIN_RADIUS_OF_CURVATURE_M`] does, so the bound
+    /// [`NearEnvelope::around`] gives for the spheroid holds for it too.
+    #[must_use]
+    pub fn within(reference: Rect<f64>, horizon: DistanceHorizon) -> NearEnvelope {
+        NearEnvelope::around_metres(reference, horizon.metres())
+    }
+
+    /// [`NearEnvelope::around`] the bounds of a query's reference geometry,
+    /// grown to cover every form `ST_MakeValid` repairs it into
+    /// ([`repaired_great_circle_bounds`]), which a store judges the relation
+    /// against; `None` for a reference with no coordinates.
+    #[must_use]
+    pub fn around_reference(reference: &PlanarGeometry, distance: PositiveDistance) -> Option<NearEnvelope> {
+        repaired_great_circle_bounds(reference).map(|bounds| NearEnvelope::around(bounds, distance))
+    }
+
+    /// [`NearEnvelope::within`] the bounds of an `orderFrom` reference grown
+    /// to cover every form `ST_MakeValid` repairs it into
+    /// ([`repaired_great_circle_bounds`]), which a store measures the distance
+    /// to; `None` for a reference with no coordinates.
+    #[must_use]
+    pub fn within_reference(reference: &PlanarGeometry, horizon: DistanceHorizon) -> Option<NearEnvelope> {
+        repaired_great_circle_bounds(reference).map(|bounds| NearEnvelope::within(bounds, horizon))
     }
 
     /// [`NearEnvelope::around`] for a distance already known to be a
@@ -103,8 +138,13 @@ fn rect(west: f64, south: f64, east: f64, north: f64) -> Rect<f64> {
 
 #[cfg(test)]
 mod tests {
-    use crate::{great_circle_reach::REACH_TOLERANCE_DEGREES, near_envelope::NearEnvelope, positive_distance::PositiveDistance};
-    use geo::{Destination, Geodesic, Point, Rect};
+    use crate::{
+        distance_horizon::DistanceHorizon,
+        great_circle_reach::REACH_TOLERANCE_DEGREES,
+        near_envelope::NearEnvelope,
+        positive_distance::PositiveDistance,
+    };
+    use geo::{Destination, Geodesic, Haversine, Point, Rect};
     use std::str::FromStr;
 
     fn metres(value: &str) -> PositiveDistance {
@@ -162,6 +202,32 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// `ST_DistanceSphere` measures on a sphere of radius 6 371 008.8 m, the
+    /// radius `geo`'s Haversine destination walks.
+    #[test]
+    fn a_horizon_envelope_covers_every_spherical_destination_over_a_sweep() {
+        for latitude in [-89.5, -60.0, 0.0, 46.05, 70.0, 89.5] {
+            for longitude in [-179.999, 0.0, 14.5, 179.999] {
+                for distance in [0.0, 1.0, 812.5, 20_000.0, 2_000_000.0] {
+                    let horizon = DistanceHorizon::try_from(distance).expect("a horizon");
+                    let envelope = NearEnvelope::within(at(longitude, latitude), horizon);
+                    let centre = Point::new(longitude, latitude);
+                    let missed: Vec<u16> = (0..360_u16)
+                        .filter(|&bearing| !covers(&envelope, Haversine.destination(centre, f64::from(bearing), distance)))
+                        .collect();
+                    pretty_assertions::assert_eq!(missed, Vec::<u16>::new(), "({longitude}, {latitude}) within {distance} m");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_horizon_across_the_antimeridian_reaches_the_far_side() {
+        let envelope = NearEnvelope::within(at(179.999, 0.0), DistanceHorizon::try_from(400.0).expect("a horizon"));
+        assert!(covers(&envelope, Point::new(-179.998, 0.0)), "{envelope:?}");
+        pretty_assertions::assert_eq!(envelope.rects().len(), 2);
     }
 
     #[test]

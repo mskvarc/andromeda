@@ -1,0 +1,6 @@
+---
+source: crates/andromeda-postgresql-query/src/ordering/nearest_location.rs
+---
+SELECT
+  "page"."sort_0" <= $1
+1: Double 812

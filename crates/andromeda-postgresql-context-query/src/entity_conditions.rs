@@ -27,7 +27,7 @@ use andromeda_postgresql_query::{
 };
 use andromeda_postgresql_schema::current::EntitySearch;
 use andromeda_postgresql_seaquery::literal::false_literal;
-use sea_query::Condition;
+use sea_query::{Condition, IntoIden};
 
 /// How much of a query's `q` a statement filters on.
 #[derive(Debug, Clone, Copy)]
@@ -215,14 +215,14 @@ pub(crate) fn tested_conditions(
     }
 
     if let Some(scope_q) = &query.selection.scope_q {
-        tested.push(scope_paths_condition(scope_q));
+        tested.push(scope_paths_condition(scope_q, EntitySearch::Table));
     }
 
     Ok(tested)
 }
 
-/// `scope_q` (clause 4.19) tested on the scope paths of the search row named
-/// `entity_search`.
-pub(crate) fn scope_paths_condition(scope_q: &ScopeQuery) -> Condition {
-    scope_condition(scope_q, &ScopeTarget::paths((EntitySearch::Table, EntitySearch::ScopePaths)))
+/// `scope_q` (clause 4.19) tested on the scope paths of the search row the
+/// statement names `search`.
+pub(crate) fn scope_paths_condition(scope_q: &ScopeQuery, search: impl IntoIden) -> Condition {
+    scope_condition(scope_q, &ScopeTarget::paths((search, EntitySearch::ScopePaths)))
 }

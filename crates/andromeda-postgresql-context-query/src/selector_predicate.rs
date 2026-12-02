@@ -13,7 +13,13 @@
 
 use crate::entity_relations::RowSource;
 use andromeda_ngsi_ld_lexicon::{entity_type_name::EntityTypeName, identifier::Identifier};
-use andromeda_ngsi_ld_query::{entity_constraint::EntityConstraint, entity_selection::EntitySelection, identifier_axis::IdentifierAxis, name_stage::Expanded};
+use andromeda_ngsi_ld_query::{
+    entity_constraint::EntityConstraint,
+    entity_selection::EntitySelection,
+    identifier_axis::IdentifierAxis,
+    name_stage::Expanded,
+    type_selection::TypeSelection,
+};
 use andromeda_postgresql_query::{
     entity_row_refs::EntityRowRefs,
     operator::{PatternIndexes, pattern as pattern_predicate},
@@ -67,6 +73,28 @@ pub fn condition(selection: &EntitySelection, rows: &EntityRowRefs, types: &Reso
     )
 }
 
+/// The selectors' types tested on the search row `rows` names, every Entity
+/// the selectors select passing it, for a statement that reads search rows
+/// before their `entities` rows. `None` when a selector names no type, since
+/// its identifier and pattern live on the `entities` row alone.
+#[must_use]
+pub(crate) fn search_row_types(selection: &EntitySelection, rows: &EntityRowRefs, types: &ResolvedNames<EntityTypeName>) -> Option<Condition> {
+    if selection.selectors.is_empty() {
+        return None;
+    }
+    selection.selectors.iter().try_fold(Condition::any(), |union, selector| {
+        selector
+            .type_selection
+            .as_ref()
+            .map(|type_expr| union.add(search_row_type(type_expr, rows, types)))
+    })
+}
+
+/// `type_expr` tested on the type keys of the search row `rows` names.
+fn search_row_type(type_expr: &TypeSelection<Expanded>, rows: &EntityRowRefs, types: &ResolvedNames<EntityTypeName>) -> Condition {
+    type_condition(type_expr, &rows.search_column(EntitySearch::EntityTypeNameKeys), types)
+}
+
 /// Render one selector's identifier, pattern and type predicates, `ANDed`.
 ///
 /// The three axes of a single [`EntityConstraint<Expanded>`] hold together (clause 5.2.33):
@@ -91,7 +119,7 @@ fn selector_condition(rows: &EntityRowRefs, selector: &EntityConstraint<Expanded
     if let Some(type_expr) = &selector.type_selection {
         match test {
             TypeTest::SearchRow => {
-                condition = condition.add(type_condition(type_expr, &rows.search_column(EntitySearch::EntityTypeNameKeys), types));
+                condition = condition.add(search_row_type(type_expr, rows, types));
             }
             TypeTest::MembershipProbe => {
                 let memberships = Memberships {

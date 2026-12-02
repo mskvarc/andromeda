@@ -38,7 +38,7 @@ impl GreatCircleReach {
     #[must_use]
     pub fn of(geometry: &PlanarGeometry) -> Option<GreatCircleReach> {
         let planar = geometry.bounding_rect()?;
-        let reach = repair_reach(geometry, great_circle_bounds(geometry)?);
+        let reach = repaired_great_circle_bounds(geometry)?;
         let overhang = [
             planar.min().x - reach.min().x,
             planar.min().y - reach.min().y,
@@ -50,6 +50,18 @@ impl GreatCircleReach {
             .any(|degrees| degrees > REACH_TOLERANCE_DEGREES)
             .then_some(GreatCircleReach(reach))
     }
+}
+
+/// The great-circle bounds of `geometry` grown to cover every form
+/// `ST_MakeValid` can repair it into, `None` when it has no coordinates.
+///
+/// A store judges a stored geometry and a query's reference geometry alike in
+/// their repaired form, so a box test around either, the stored reach or the
+/// envelope a `near` or a distance horizon builds around the reference, starts
+/// from these bounds.
+#[must_use]
+pub fn repaired_great_circle_bounds(geometry: &PlanarGeometry) -> Option<Rect<f64>> {
+    great_circle_bounds(geometry).map(|bounds| repair_reach(geometry, bounds))
 }
 
 /// `bounds` grown to cover every form `ST_MakeValid` can repair the geometry
@@ -103,14 +115,19 @@ impl GreatCircleReach {
 #[cfg(test)]
 mod tests {
     use crate::{
+        distance_horizon::DistanceHorizon,
         form::{GeometryForm, PolygonRings},
         geometry::Geometry,
         great_circle::great_circle_bounds,
-        great_circle_reach::{GreatCircleReach, REACH_TOLERANCE_DEGREES},
+        great_circle_reach::{GreatCircleReach, REACH_TOLERANCE_DEGREES, repaired_great_circle_bounds},
         line_string_coordinates::LineStringCoordinates,
         linear_ring::LinearRing,
+        near_envelope::NearEnvelope,
         position::Position,
+        positive_distance::PositiveDistance,
     };
+    use geo::Rect;
+    use std::str::FromStr;
 
     fn position(longitude: f64, latitude: f64) -> Position {
         Position::try_new(longitude, latitude, None).expect("a test position lies on the CRS84 axes")
@@ -204,6 +221,30 @@ mod tests {
                     "{ring:?} noded in {parts}: {repaired:?} escapes {bounds:?}"
                 );
             }
+        }
+    }
+
+    /// Whether `rect` holds the position.
+    fn holds(rect: &Rect<f64>, (longitude, latitude): (f64, f64)) -> bool {
+        rect.min().x <= longitude && longitude <= rect.max().x && rect.min().y <= latitude && latitude <= rect.max().y
+    }
+
+    /// `ST_MakeValid` nodes the bowtie at (0, -60), and the great-circle arc
+    /// of the repaired edge from there to (-170, -70) reaches its southernmost
+    /// point at (-86.142, -87.772). The written edges reach no further south
+    /// than -70, so only bounds grown by the repair reach the arc.
+    #[test]
+    fn a_self_crossing_reference_is_bounded_with_the_arcs_of_its_repair() {
+        let bowtie = polygon(&[(-170.0, -50.0), (170.0, -70.0), (170.0, -50.0), (-170.0, -70.0), (-170.0, -50.0)]);
+        let arc_south = (-86.142_4, -87.772);
+        let written = great_circle_bounds(&bowtie.planar()).expect("a polygon has bounds");
+        let repaired = repaired_great_circle_bounds(&bowtie.planar()).expect("a polygon has bounds");
+        assert!(written.min().y > -71.0, "{written:?}");
+        assert!(repaired.min().y <= arc_south.1 + REACH_TOLERANCE_DEGREES, "{repaired:?}");
+        let near = NearEnvelope::around_reference(&bowtie.planar(), PositiveDistance::from_str("1000").expect("positive distance"));
+        let horizon = NearEnvelope::within_reference(&bowtie.planar(), DistanceHorizon::try_from(0.0).expect("a horizon"));
+        for envelope in [near, horizon].map(|envelope| envelope.expect("a polygon has bounds")) {
+            assert!(envelope.rects().iter().any(|rect| holds(rect, arc_south)), "{envelope:?}");
         }
     }
 }
