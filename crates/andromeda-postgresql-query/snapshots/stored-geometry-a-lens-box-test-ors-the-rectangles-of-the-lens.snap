@@ -1,0 +1,75 @@
+---
+source: crates/andromeda-postgresql-query/src/stored_geometry.rs
+---
+SELECT
+  (
+    COALESCE(
+      "g"."value_geometry_reach",
+      "g"."value_geometry_valid",
+      "g"."value_geometry"
+    ) && ST_MakeEnvelope($1, $2, $3, $4, $5)
+  )
+  OR (
+    COALESCE(
+      "g"."value_geometry_reach",
+      "g"."value_geometry_valid",
+      "g"."value_geometry"
+    ) && ST_MakeEnvelope($1, $4, $6, $7, $5)
+  )
+  OR (
+    COALESCE(
+      "g"."value_geometry_reach",
+      "g"."value_geometry_valid",
+      "g"."value_geometry"
+    ) && ST_MakeEnvelope($1, $7, $3, $8, $5)
+  )
+  OR (
+    COALESCE(
+      "g"."value_geometry_reach",
+      "g"."value_geometry_valid",
+      "g"."value_geometry"
+    ) && ST_MakeEnvelope($9, $10, $11, $12, $5)
+  )
+  OR (
+    COALESCE(
+      "g"."value_geometry_reach",
+      "g"."value_geometry_valid",
+      "g"."value_geometry"
+    ) && ST_MakeEnvelope($9, $13, $11, $14, $5)
+  )
+  OR (
+    COALESCE(
+      "g"."value_geometry_reach",
+      "g"."value_geometry_valid",
+      "g"."value_geometry"
+    ) && ST_MakeEnvelope($15, $10, $11, $14, $5)
+  )
+  OR (
+    COALESCE(
+      "g"."value_geometry_reach",
+      "g"."value_geometry_valid",
+      "g"."value_geometry"
+    ) && ST_MakeEnvelope($15, $10, $11, $14, $5)
+  )
+  OR (
+    COALESCE(
+      "g"."value_geometry_reach",
+      "g"."value_geometry_valid",
+      "g"."value_geometry"
+    ) && ST_MakeEnvelope($15, $10, $11, $14, $5)
+  )
+1: Double 1.0065616432066546
+2: Double 1.9909553052290783
+3: Double 1.0084281037774419
+4: Double 1.9954776526145392
+5: Int 4326
+6: Double 1.0090502573010376
+7: Double 2.004522347385461
+8: Double 2.009044694770922
+9: Double 1.008427103777442
+10: Double 1.9909543052290783
+11: Double 1.0090512573010375
+12: Double 1.9909563052290782
+13: Double 2.009043694770922
+14: Double 2.009045694770922
+15: Double 1.0090492573010377

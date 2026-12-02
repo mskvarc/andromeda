@@ -1,0 +1,11 @@
+---
+source: crates/andromeda-postgresql-query/src/ordering/nearest_location.rs
+---
+SELECT
+WHERE
+  COALESCE("nearest"."location_reach", "nearest"."location") && ST_MakeEnvelope($1, $2, $3, $4, $5)
+1: Double 14.4869661752944
+2: Double 46.040955305229076
+3: Double 14.5130338247056
+4: Double 46.05904469477092
+5: Int 4326

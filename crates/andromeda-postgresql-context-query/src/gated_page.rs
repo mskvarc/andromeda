@@ -149,14 +149,14 @@ impl PageSource<'_> {
 
     /// The selection filtered as `q` and `geo` say, the geo-query's reference
     /// read as the statement reads it.
-    pub(crate) fn condition(&self, q: QFilter<'_>, geo: GeoFilter) -> Result<Condition, RenderError> {
+    pub(crate) fn condition(&self, q: QFilter<'_>, geo: GeoFilter<'_>) -> Result<Condition, RenderError> {
         build_entity_conditions(self.query, self.names, self.rows, &self.relations.source, q, geo, self.reading)
     }
 
     /// The filters of [`PageSource::condition`], split as a walk reads them:
     /// the selection over the statement's rows, and the rest over
     /// [`walked_rows`], each Entity the walk yields.
-    pub(crate) fn conditions(&self, q: QFilter<'_>, geo: GeoFilter) -> Result<EntityConditions, RenderError> {
+    pub(crate) fn conditions(&self, q: QFilter<'_>, geo: GeoFilter<'_>) -> Result<EntityConditions, RenderError> {
         Ok(EntityConditions {
             selection: selection_conditions(self.query, self.names, self.rows, &self.relations.source),
             tested: tested_conditions(self.query, self.names, &walked_rows(self.rows), q, geo, self.reading)?,

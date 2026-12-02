@@ -1,7 +1,8 @@
 //! The queries the page shape, geo page, keyed page, filter read, keyed
 //! count and walk stream tests share: the Entities of type `Sensor`, those of
 //! type `Sensor` or `Gateway`, and those within the square from `[0, 40]` to
-//! `[10, 50]` or within 5 km of a point, read against a dictionary that has
+//! `[10, 50]`, within 5 km of a point or within 2 km of a point near the
+//! distance ordering's reference, read against a dictionary that has
 //! recorded `location`; the ordering terms the ordered page tests build, the
 //! distance ordering from a point among them; the
 //! order a head statement restates, which they compare; and how a statement
@@ -116,6 +117,23 @@ pub(crate) fn sensors_near_point() -> CompiledEntityQuery {
     query.selection.geo = Some(CompiledGeoQuery::new(
         GeoRel::Near {
             max_distance: Some(PositiveDistance::from_str("5000").expect("positive distance")),
+            min_distance: None,
+        },
+        point,
+        LOCATION.as_str().parse().expect("valid attribute name"),
+    ));
+    query
+}
+
+/// The Entities of type `Sensor` whose `location` lies within 2 km of
+/// (14.5906, 46.05), 7 km east of the reference [`by_distance`] orders from,
+/// so the circle meets a horizon of five to nine kilometres around it.
+pub(crate) fn sensors_near_the_reference() -> CompiledEntityQuery {
+    let point = serde_json::from_value::<Geometry>(serde_json::json!({ "type": "Point", "coordinates": [14.5906, 46.05] })).expect("point parses");
+    let mut query = sensors();
+    query.selection.geo = Some(CompiledGeoQuery::new(
+        GeoRel::Near {
+            max_distance: Some(PositiveDistance::from_str("2000").expect("positive distance")),
             min_distance: None,
         },
         point,

@@ -45,7 +45,7 @@ pub(crate) enum PageShape<'q> {
     /// The plain page of a selection ordered nearest its `orderFrom`
     /// reference first, narrowed to the Entities within the horizon a read of
     /// the nearest matches found.
-    Nearest(NearestCut),
+    Nearest(NearestCut<'q>),
     /// The gated page of a `q` whose conjuncts an index answers, read in the
     /// order listed after the box hits of a geo-query beside them.
     Keyed(KeyedReads<'q>),
@@ -164,9 +164,10 @@ impl<'q> PageShape<'q> {
         }
         let plain = plain_planning(relations);
         if let Some(nearest) = nearest_cut(query, window, count, reach, rows, ReferenceReading::under(plain)) {
+            let planning = nearest.planning(plain);
             return Ok(PlannedShape {
                 shape: PageShape::Nearest(nearest),
-                planning: plain,
+                planning,
             });
         }
         let geo_planning = gated_page_planning(&query.selection, &[]);

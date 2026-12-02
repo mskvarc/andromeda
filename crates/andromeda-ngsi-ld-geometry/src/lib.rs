@@ -48,6 +48,7 @@ pub mod coordinates_member;
 pub mod cover_budget;
 pub mod dimension;
 mod disjoint_exclusion;
+mod distance_floor;
 pub mod distance_horizon;
 pub mod foreign_members;
 pub mod form;
@@ -66,6 +67,7 @@ pub mod geometry_type;
 pub mod geometry_writer;
 pub mod great_circle;
 pub mod great_circle_reach;
+mod horizon_lens;
 pub mod line_string_coordinates;
 pub mod linear_ring;
 #[cfg(test)]

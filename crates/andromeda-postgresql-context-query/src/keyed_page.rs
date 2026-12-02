@@ -305,7 +305,7 @@ fn walk_probe(source: &PageSource<'_>, q: &CompiledFilter, terms: &[KeyedCandida
 /// the short walk's length stops after as many entries. Each read sorts its
 /// term's matches under every filter but its term, the geo-query as `geo`
 /// says, compiled once for both reads of a term.
-fn term_reads(source: &PageSource<'_>, terms: Vec<KeyedCandidates<'_>>, geo: GeoFilter) -> Result<Vec<GatedRead>, RenderError> {
+fn term_reads(source: &PageSource<'_>, terms: Vec<KeyedCandidates<'_>>, geo: GeoFilter<'_>) -> Result<Vec<GatedRead>, RenderError> {
     terms
         .into_iter()
         .map(|keyed| {

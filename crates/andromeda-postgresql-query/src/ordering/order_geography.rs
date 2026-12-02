@@ -55,10 +55,7 @@ pub fn geo_order_distance(
         OrderSubject::LocationColumn => Some(hoisted_location_distance(outer, reference, reading)),
         OrderSubject::Instances(attribute_name_key) => {
             let mut scan = geometry_instances_of(outer, ORDER_ALIAS, attribute_name_key);
-            scan.expr(Func::min(st_distance_sphere(
-                instance_geometry_column(ORDER_ALIAS),
-                reference_geometry(reference, reading),
-            )));
+            scan.expr(Func::min(spherical_distance(instance_geometry_column(ORDER_ALIAS), reference, reading)));
             Some(SimpleExpr::SubQuery(None, Box::new(scan.into_sub_query_statement())))
         }
     }
@@ -70,7 +67,8 @@ pub fn geo_order_distance(
 /// for an Entity with none.
 ///
 /// A read that bounds a distance-ordered page measures with this expression,
-/// so it compares exactly the values the page sorts by.
+/// so it compares the values the page sorts by, up to the rounding in which
+/// two evaluations of the measure may differ ([`spherical_distance`]).
 #[must_use]
 pub fn hoisted_location_distance(outer: &EntityRowRefs, reference: &[u8], reading: ReferenceReading) -> SimpleExpr {
     // Clause 4.22: past its own `expiresAt` the hoisted instance holds no
@@ -78,10 +76,26 @@ pub fn hoisted_location_distance(outer: &EntityRowRefs, reference: &[u8], readin
     CaseStatement::new()
         .case(
             unexpired(outer.search_column(EntitySearch::LocationExpiresAt), instant_of(outer.standing())),
-            st_distance_sphere(outer.search_column(EntitySearch::Location), reference_geometry(reference, reading)),
+            spherical_distance(outer.search_column(EntitySearch::Location), reference, reading),
         )
         .finally(Keyword::Null)
         .into()
+}
+
+/// The spherical distance a distance ordering measures from `geometry`, a
+/// stored geometry standing at the statement's instant, to the reference
+/// bound from `reference` and read as `reading` says: the value
+/// [`geo_order_distance`] sorts by, so a read bounding a sorted page by a
+/// distance compares the values the page sorts by.
+///
+/// Two evaluations of the measure on one geometry agree to a few nanometres,
+/// not to the bit: the store measures the pair in either argument order,
+/// depending on what the expression evaluated before, and the spherical
+/// formula rounds differently in each. A bound read by a second expression
+/// keeps a slack for that.
+#[must_use]
+pub fn spherical_distance(geometry: SimpleExpr, reference: &[u8], reading: ReferenceReading) -> SimpleExpr {
+    st_distance_sphere(geometry, reference_geometry(reference, reading))
 }
 
 /// The repaired reference geometry bound from `reference`, read as `reading`

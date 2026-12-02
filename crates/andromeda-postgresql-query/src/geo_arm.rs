@@ -29,6 +29,26 @@
 //! may serve therefore states `location IS NOT NULL`, the box hits and the
 //! semi-join alike, as does a read of the box hits whose box test reads no
 //! index, since nothing else keeps it to located rows.
+//!
+//! A semi-join a page sorted nearest an `orderFrom` reference first filters
+//! by reads its hoisted default instances within the page's horizon
+//! ([`HorizonEnvelope`]). An instance the page needs meets the relation and
+//! is measured within the horizon, so its box meets both the relation's
+//! reach and the envelope of the horizon. Where the `orderFrom` reference is
+//! one point, the reach and the envelope each take one rectangle and the two
+//! meet, the box test is the lens where the regions themselves meet,
+//! cut into cells ([`HorizonEnvelope::lens_test`]): one disjunction of
+//! rectangles the spatial index serves, where a geo-query away from the
+//! reference would otherwise read a band across its reach. Elsewhere it is
+//! the envelope's box test beside the relation's, which the index serves
+//! together, so the scan reads the instances in both boxes alone. Each
+//! instance the scan reads is then
+//! measured from the reference, before the relation and before any lookup,
+//! and kept only within the horizon widened by a slack that covers how two
+//! evaluations of one measure round: every Entity the page returns is
+//! measured within it on this same instance. An instance carrying a
+//! `datasetId` is read whole, since the page tests the default instance's
+//! box alone and such an instance may match for an Entity the page keeps.
 
 use crate::{
     attribute_instance_correlation::instance_stored_geometry,
@@ -37,8 +57,9 @@ use crate::{
     geo_predicate::relation_expression,
     geo_reference::GeoReference,
     judgement::Judgement,
+    ordering::horizon_envelope::HorizonEnvelope,
     selected_types::SelectedTypes,
-    stored_geometry::{BoxIndexing, StoredGeometry, box_test},
+    stored_geometry::{BoxIndexing, GeometryBox, StoredGeometry, box_test},
 };
 use andromeda_ngsi_ld_geometry::geo_rel::GeoRel;
 use andromeda_ngsi_ld_query::{
@@ -64,6 +85,11 @@ pub(crate) struct ArmRead<'q> {
     pub(crate) types: Option<&'q SelectedTypes<'q>>,
     /// How far the box hits are judged.
     pub(crate) judgement: Judgement,
+    /// The envelope of the horizon the reading page is narrowed to, which
+    /// the hoisted default instances read through the spatial index are
+    /// tested for, by box and by distance, `None` when no horizon narrows the
+    /// read.
+    pub(crate) within: Option<HorizonEnvelope<'q>>,
 }
 
 /// The relation an arm reads its instances from.
@@ -186,6 +212,7 @@ impl GeoArm {
             reference,
             types,
             judgement,
+            within,
         } = read;
         let stored = relation.stored(alias);
         let judged = match judgement {
@@ -195,16 +222,27 @@ impl GeoArm {
             }
             Judgement::Relation => Some(relation_expression(&geo.georel, &stored, &reference)?),
         };
-        let boxed = box_test(&geo.georel, &reference, &stored.indexed_box(), indexing);
+        let horizon = match (relation, indexing) {
+            (ArmRelation::SearchRow, BoxIndexing::Indexed) => within,
+            // The page tests the envelope on the hoisted default instance
+            // alone, and the candidates of another index drive an unindexed
+            // arm, whose box tests keep off the spatial index.
+            (ArmRelation::InstanceRows, BoxIndexing::Indexed | BoxIndexing::Unindexed) | (ArmRelation::SearchRow, BoxIndexing::Unindexed) => None,
+        };
+        let boxed = box_tests(&geo.georel, &reference, &stored.indexed_box(), indexing, horizon);
+        let measured = horizon.map(|envelope| envelope.distance_test(stored.planar())).transpose()?;
         let index_read = match indexing {
-            BoxIndexing::Indexed => boxed.is_some(),
+            BoxIndexing::Indexed => !boxed.is_empty(),
             BoxIndexing::Unindexed => false,
         };
         let fenced = index_read && types.is_some();
         if index_read || judged.is_none() {
             scan.and_where_option(relation.located(alias));
         }
-        scan.and_where_option(boxed);
+        for test in boxed {
+            scan.and_where(test);
+        }
+        scan.and_where_option(measured);
         let mut arm = if fenced {
             scan.columns(relation.fenced(judgement).into_iter().map(|column| (Alias::new(alias), column)))
                 .offset(0);
@@ -219,6 +257,30 @@ impl GeoArm {
         arm.and_where_option(judged).column((Alias::new(alias), relation.key()));
         Ok(arm)
     }
+}
+
+/// The box tests an arm reads `subject` by: the lens where the reach of
+/// `georel` against `reference` and the region of the horizon `within` meet,
+/// where it cuts one, else the relation's box test as `indexing` says and the
+/// envelope's, each where it bounds anything. Every instance meeting the
+/// relation with a point within the horizon passes them.
+fn box_tests(
+    georel: &GeoRel,
+    reference: &GeoReference<'_>,
+    subject: &GeometryBox,
+    indexing: BoxIndexing,
+    within: Option<HorizonEnvelope<'_>>,
+) -> Vec<SimpleExpr> {
+    if let Some(lens) = within.and_then(|envelope| envelope.lens_test(georel, reference, subject)) {
+        return vec![lens];
+    }
+    [
+        box_test(georel, reference, subject, indexing),
+        within.and_then(|envelope| envelope.box_test(subject)),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
 }
 
 /// Clause 4.10 requires `near` to name at least one distance, so a read of
