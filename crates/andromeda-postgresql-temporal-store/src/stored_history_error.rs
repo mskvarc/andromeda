@@ -7,7 +7,7 @@
 //! `sqlx` decode failure and is reported as one, naming the column itself.
 
 use andromeda_context_commit::write_ordinal::WriteOrdinalOutOfRange;
-use andromeda_ngsi_ld_entity::refusal::EntityRefusal;
+use andromeda_ngsi_ld_entity::{codec::structured_value_codec::StoredValueError, refusal::EntityRefusal};
 use andromeda_ngsi_ld_lexicon::{
     identifier::IdentifierParseError,
     reference::NgsiLdReferenceError,
@@ -15,7 +15,6 @@ use andromeda_ngsi_ld_lexicon::{
     time::{date::NgsiLdDateError, date_time::NgsiLdDateTimeError, time_of_day::NgsiLdTimeError},
     uri::UriParseError,
 };
-use andromeda_ngsi_ld_model::temporal::structured_value_codec::StoredValueError;
 use andromeda_ngsi_ld_number::JsonNumberError;
 use andromeda_postgresql_attribute_instance::{assemble::AssemblyError, stored_members::StoredInstanceError};
 use andromeda_postgresql_encoding::ewkb::EwkbError;

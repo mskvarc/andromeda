@@ -8,9 +8,10 @@
 //! pinned along with the fixed cost. The counts are those of the second decode
 //! of every value; the first warms every cache. The measurement counts the
 //! allocations of the calling thread alone, so the other tests of the binary
-//! do not disturb it. A change that moves a count updates its pinned figure in
-//! the same change; decoding a stored value without wrapping text is expected
-//! to move it.
+//! do not disturb it. Each value is read straight from its stored text, with no
+//! text written around it and no member name read, so the counts are those of
+//! the values themselves. A change that moves a count updates its pinned figure
+//! in the same change.
 
 #![expect(
     clippy::expect_used,
@@ -23,7 +24,7 @@ use andromeda_ngsi_ld_model::temporal::structured_value::StructuredValue;
 const ATTRIBUTES: usize = 50;
 
 /// Allocations decoding the stored values of 50 and of 100 Attributes.
-const STORED_STRUCTURED_VALUE_ALLOCATIONS: [u64; 2] = [1_136, 2_271];
+const STORED_STRUCTURED_VALUE_ALLOCATIONS: [u64; 2] = [673, 1_346];
 
 /// One stored structured value: the family the row records, the Attribute,
 /// and the stored JSON.

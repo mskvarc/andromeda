@@ -7,6 +7,7 @@
 //! except inside a JSON literal, whose value is one by definition (clause
 //! 4.5.24).
 
+mod borrowed_text;
 mod carrier_decode;
 mod carrier_encode;
 mod coordinates_decode;
@@ -34,4 +35,5 @@ mod state_codec;
 mod state_codec_tests;
 #[cfg(test)]
 pub(crate) mod stored_document_fixtures;
+pub mod structured_value_codec;
 mod value_encode;
