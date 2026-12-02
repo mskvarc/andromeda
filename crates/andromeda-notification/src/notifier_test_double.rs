@@ -25,7 +25,7 @@ use andromeda_ngsi_ld_query::{
     count_policy::CountPolicy,
     entity::compiled::CompiledEntityQuery,
     filter::language_targeting::LanguageTargeting,
-    geo::{admission::GeoQueryAdmission, near_distance_band::NearDistanceBand},
+    geo::{admission::GeoQueryAdmission, near_distance_band::NearDistanceBand, read_through::ReadThrough},
     page_window::PageWindow,
     projection::returned_attributes::ReturnedAttributes,
 };
@@ -181,6 +181,7 @@ impl EntityQueryStore for NoEntities {
         Ok(QueryOutcome {
             rows: Vec::new(),
             total_count: None,
+            read_through: ReadThrough::EveryMatch,
         })
     }
 

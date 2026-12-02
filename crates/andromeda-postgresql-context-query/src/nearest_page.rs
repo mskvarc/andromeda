@@ -28,13 +28,14 @@
 //! 3. Each of those Entities passes the narrowing. A point of its `location`
 //!    lies within `H` of a point of the reference on the sphere of the
 //!    measure (`ST_DistanceSphere`'s, whose radius is at least the WGS 84
-//!    semi-minor axis). The reference's point lies in its great-circle
-//!    bounds, and every point within `H` of those bounds on that sphere lies
-//!    in `NearEnvelope::within` them, across the antimeridian and up to a
-//!    pole alike. The Entity's point, on a great-circle edge, inside a
-//!    polygon or a vertex, lies in its stored box, the geometry's great-circle
-//!    reach widened by no less than the tolerance the envelope is padded by.
-//!    The box and the envelope share that point.
+//!    semi-minor axis). The reference's point lies on one of the pieces its
+//!    region within `H` is built around, and every point within `H` of a
+//!    piece on that sphere lies in the envelope around it
+//!    (`ReachRegion::near`), across the antimeridian and up to a pole alike.
+//!    The Entity's point, on a great-circle edge, inside a polygon or a
+//!    vertex, lies in its stored box, the geometry's great-circle reach
+//!    widened by no less than the tolerance the envelope is padded by. The
+//!    box and that envelope share the point.
 //! 4. The narrowed set is a subset of the matches that holds the first `need`
 //!    of them, sorted by the same keys, so its first `need` rows are those,
 //!    and the window cut from it is the plain page's, ties at `H` included.
@@ -56,7 +57,7 @@ use crate::{
     page_shape::CutPage,
     walk_streams::streamed_page,
 };
-use andromeda_ngsi_ld_query::{count_policy::CountPolicy, entity::compiled::CompiledEntityQuery, page_window::PageWindow};
+use andromeda_ngsi_ld_query::{count_policy::CountPolicy, entity::compiled::CompiledEntityQuery, geo::read_through::ReadThrough, page_window::PageWindow};
 use andromeda_postgresql_query::{
     entity_row_refs::EntityRowRefs,
     error::RenderError,
@@ -130,6 +131,7 @@ pub(crate) fn nearest_page<'q>(source: &PageSource<'_>, nearest: NearestCut, pla
         total_candidates: None,
         whole: None,
         answer: PageAnswer::FinalWithinHorizon { rows: source.window.limit },
+        read_through: ReadThrough::EveryMatch,
     })
 }
 

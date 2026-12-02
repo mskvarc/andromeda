@@ -87,6 +87,7 @@ mod tests {
         count_policy::CountPolicy,
         cursor::PageCursor,
         entity::compiled::CompiledEntityQuery,
+        geo::read_through::ReadThrough,
         page_window::{PageStart, PageWindow},
         standing_instant::StandingInstant,
     };
@@ -145,7 +146,11 @@ mod tests {
                     })
                 })
                 .collect();
-            Ok(QueryOutcome { rows, total_count: None })
+            Ok(QueryOutcome {
+                rows,
+                total_count: None,
+                read_through: ReadThrough::EveryMatch,
+            })
         }
 
         async fn query_ids(&self, _target: &ContextTarget, _compiled: &CompiledEntityQuery, _window: &PageWindow) -> Result<Vec<Identifier>, EntityError> {

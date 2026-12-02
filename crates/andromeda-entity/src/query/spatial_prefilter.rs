@@ -23,7 +23,7 @@ use andromeda_ngsi_ld_query::{
         default_location_narrowing::{DefaultLocationNarrowing, OrderedCandidates},
     },
     name_stage::Expanded,
-    page_window::PageWindow,
+    page_window::{PageStart, PageWindow},
 };
 use andromeda_ngsi_ld_vocabulary::expanded::properties::LOCATION;
 use andromeda_spatial_index::{
@@ -73,9 +73,43 @@ fn accelerable(compiled: &CompiledEntityQuery) -> Option<Accelerable<'_>> {
     Some(Accelerable { geo, selector, type_iris })
 }
 
+impl Accelerable<'_> {
+    /// The Entities the query's selector names, each by the spelling the
+    /// index tells it apart by: none when it names none.
+    fn requested(&self) -> HashSet<IdentifierSpelling> {
+        self.selector.ids.iter().map(IdentifierSpelling::from).collect()
+    }
+}
+
+/// The `size` candidates a read of the index past where a page starting at
+/// `start` starts asks for, among `requested` when it names any.
+fn candidate_chunk<'c>(requested: &'c HashSet<IdentifierSpelling>, start: &'c PageStart, size: usize) -> CandidateChunk<'c> {
+    CandidateChunk {
+        admitted: if requested.is_empty() { Admitted::Every } else { Admitted::Among(requested) },
+        from: OrderedFrom::of(start),
+        size,
+    }
+}
+
+/// `compiled` narrowed to the candidates `answer` names from where a page
+/// starting at `start` starts, or `None` when one of them names no
+/// identifier.
+fn narrowed_by(compiled: &CompiledEntityQuery, accelerable: &Accelerable<'_>, answer: &OrderedAnswer, start: &PageStart) -> Option<Arc<CompiledEntityQuery>> {
+    let ids = identified(&answer.ids)?;
+    tracing::debug!(
+        "spatial prefilter hit: {} default-location candidate(s), {:?}, for geoQ={:?}",
+        ids.len(),
+        answer.extent,
+        accelerable.geo.georel
+    );
+    let mut narrowed = compiled.clone(); // clone: the cached query is shared and must not be mutated in place
+    narrowed.selection.default_location = DefaultLocationNarrowing::Candidates(OrderedCandidates::new(ids, start, answer.extent));
+    Some(Arc::new(narrowed))
+}
+
 /// How many candidates the index names for a page over `window`, `None` when
 /// the page needs more than [`NEED_AT_MOST`] matches.
-fn chunk_size(window: &PageWindow) -> Option<usize> {
+pub(crate) fn chunk_size(window: &PageWindow) -> Option<usize> {
     let need = window.need();
     if need > NEED_AT_MOST {
         return None;
@@ -136,27 +170,30 @@ impl EntityQueryService {
         let Some(size) = chunk_size(window) else {
             return Arc::clone(compiled);
         };
-        let requested: HashSet<IdentifierSpelling> = accelerable.selector.ids.iter().map(IdentifierSpelling::from).collect();
-        let chunk = CandidateChunk {
-            admitted: if requested.is_empty() { Admitted::Every } else { Admitted::Among(&requested) },
-            from: OrderedFrom::of(&window.start),
-            size,
-        };
+        let requested = accelerable.requested();
+        let chunk = candidate_chunk(&requested, &window.start, size);
         let Some(Some(answer)) = self.spatial.narrow(|index| self.candidates(index, &accelerable, chunk)).await else {
             return Arc::clone(compiled);
         };
-        let Some(ids) = identified(&answer.ids) else {
-            return Arc::clone(compiled);
-        };
-        tracing::debug!(
-            "spatial prefilter hit: {} default-location candidate(s), {:?}, for geoQ={:?}",
-            ids.len(),
-            answer.extent,
-            accelerable.geo.georel
-        );
-        let mut narrowed = (**compiled).clone(); // clone: the cached query is shared and must not be mutated in place
-        narrowed.selection.default_location = DefaultLocationNarrowing::Candidates(OrderedCandidates::new(ids, &window.start, answer.extent));
-        Arc::new(narrowed)
+        narrowed_by(compiled, &accelerable, &answer, &window.start).unwrap_or_else(|| Arc::clone(compiled))
+    }
+
+    /// `compiled` narrowed to the `size` candidates the index names past where
+    /// a page starting at `start` starts, to continue a page cut from a prefix
+    /// of the candidates past its last one, or `None` when the index declines
+    /// the query.
+    ///
+    /// The index is read without a catch-up
+    /// ([`SpatialAcceleration::continue_narrowing`]): the query was narrowed
+    /// through it once already.
+    ///
+    /// [`SpatialAcceleration::continue_narrowing`]: crate::spatial_acceleration::SpatialAcceleration::continue_narrowing
+    pub(crate) fn continued_prefilter(&self, compiled: &Arc<CompiledEntityQuery>, start: &PageStart, size: usize) -> Option<Arc<CompiledEntityQuery>> {
+        let accelerable = accelerable(compiled)?;
+        let requested = accelerable.requested();
+        let chunk = candidate_chunk(&requested, start, size);
+        let answer = self.spatial.continue_narrowing(|index| self.candidates(index, &accelerable, chunk))??;
+        narrowed_by(compiled, &accelerable, &answer, start)
     }
 
     /// The candidates `chunk` asks for among every type partition's, merged

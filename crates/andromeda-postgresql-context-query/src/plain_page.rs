@@ -11,7 +11,7 @@ use crate::{
     page_shape::{CutPage, carried_on_rows},
     walk_streams::streamed_page,
 };
-use andromeda_ngsi_ld_query::count_policy::CountPolicy;
+use andromeda_ngsi_ld_query::{count_policy::CountPolicy, geo::read_through::ReadThrough};
 use andromeda_postgresql_query::error::RenderError;
 use andromeda_postgresql_seaquery::statement_planning::StatementPlanning;
 use sea_query::Condition;
@@ -71,6 +71,7 @@ pub(crate) fn plain_page<'q>(source: &PageSource<'_>, count: CountPolicy, planni
         total_candidates: None,
         whole: Some(condition),
         answer: PageAnswer::Final,
+        read_through: ReadThrough::EveryMatch,
     })
 }
 

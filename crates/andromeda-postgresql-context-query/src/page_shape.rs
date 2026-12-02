@@ -22,6 +22,7 @@ use andromeda_ngsi_ld_query::{
     count_policy::CountPolicy,
     entity::compiled::CompiledEntityQuery,
     filter::compiled_filter::CompiledFilter,
+    geo::read_through::ReadThrough,
     page_window::{PageStart, PageWindow},
     read_order::ReadOrder,
 };
@@ -97,6 +98,9 @@ pub(crate) struct CutPage<'q> {
     pub(crate) whole: Option<Condition>,
     /// Whether the rows `select` reads are the page.
     pub(crate) answer: PageAnswer,
+    /// How far the rows `select` reads reach through the matches past where
+    /// the page starts.
+    pub(crate) read_through: ReadThrough,
 }
 
 impl<'q> PageShape<'q> {
@@ -225,16 +229,7 @@ impl<'q> PlannedShape<'q> {
     pub(crate) fn cut(self, source: &PageSource<'_>, count: CountPolicy) -> Result<CutPage<'q>, RenderError> {
         let PlannedShape { shape, planning } = self;
         let carried = carried_on_rows(count, source.window);
-        let answer = match &shape {
-            PageShape::IndexedGeo(indexed) => indexed.answer(source.window),
-            PageShape::Plain
-            | PageShape::Nearest(_)
-            | PageShape::Keyed(_)
-            | PageShape::Geo(_)
-            | PageShape::Carriers(_)
-            | PageShape::ValueWalk(_)
-            | PageShape::IdPattern(_) => PageAnswer::Final,
-        };
+        let mut read_through = ReadThrough::EveryMatch;
         let (page, read_order, counted_on_page, total_planning, total_candidates) = match shape {
             PageShape::Plain => return plain_page(source, count, planning),
             PageShape::Nearest(nearest) => return nearest_page(source, nearest, planning),
@@ -257,6 +252,7 @@ impl<'q> PlannedShape<'q> {
                 (page, read_order, carried, StatementPlanning::Cached, None)
             }
             PageShape::IndexedGeo(indexed) => {
+                read_through = indexed.read_through();
                 let (page, read_order) = indexed_geo_page(source, &indexed)?;
                 (page, read_order, carried, StatementPlanning::Cached, None)
             }
@@ -289,7 +285,8 @@ impl<'q> PlannedShape<'q> {
             total_planning,
             total_candidates,
             whole: None,
-            answer,
+            answer: PageAnswer::Final,
+            read_through,
         })
     }
 }

@@ -170,7 +170,7 @@ impl EntityQueryService {
                 // holds a copy of its own.
                 CandidateFilters::Deferred => Arc::new(Arc::unwrap_or_clone(compiled).held_to(read.filters)),
             };
-            let QueryOutcome { rows, total_count } = self.read_compiled(target, &compiled, window, count).await?;
+            let QueryOutcome { rows, total_count, .. } = self.read_compiled(target, &compiled, window, count).await?;
             Ok((rows, total_count))
         }
         .await;
@@ -202,7 +202,7 @@ impl EntityQueryService {
     /// The page `window` selects of the stored states `compiled` matches,
     /// each narrowed to the query's `attrs` and clause 4.21 projection, with
     /// the clause 6.3.13 count when `count` asks for it.
-    async fn read_compiled(
+    pub(crate) async fn read_compiled(
         &self,
         target: &ContextTarget,
         compiled: &Arc<CompiledEntityQuery>,
@@ -212,7 +212,8 @@ impl EntityQueryService {
         // The spatial index narrows only the default `location` instances,
         // so the store still evaluates the geo-query over what it narrowed.
         let narrowed = self.spatial_prefilter(target, compiled, window).await;
-        let mut outcome = self.query_store.query_compiled(target, &narrowed, window, count).await?;
+        let first = self.query_store.query_compiled(target, &narrowed, window, count).await?;
+        let mut outcome = self.completed_page(target, compiled, &narrowed, window, count, first).await?;
         for row in &mut outcome.rows {
             if let StoredEntry::Read(row) = row {
                 // The store decoded each state into its own allocation, so

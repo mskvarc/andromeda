@@ -14,6 +14,7 @@ use andromeda_ngsi_ld_lexicon::attribute_name::AttributeName;
 use andromeda_ngsi_ld_query::{
     count_policy::CountPolicy,
     entity::compiled::CompiledEntityQuery,
+    geo::read_through::ReadThrough,
     page_window::{PageStart, PageWindow},
     read_order::ReadOrder,
 };
@@ -55,6 +56,10 @@ pub struct EntityQuery {
     pub total_planning: StatementPlanning,
     /// Whether the rows `select` reads are the page.
     pub answer: PageAnswer,
+    /// How far the rows `select` reads reach through the matches past where
+    /// the page starts: a page cut from a prefix of an in-memory index's
+    /// candidates reads none past its last candidate.
+    pub read_through: ReadThrough,
 }
 
 /// Whether the rows a page statement reads are the page the query selects.
@@ -62,14 +67,6 @@ pub struct EntityQuery {
 pub enum PageAnswer {
     /// They are, however many there are.
     Final,
-    /// They are when they number `rows`, the window's limit. The page was cut
-    /// from a prefix of an in-memory index's candidates, and fewer rows can
-    /// miss a match past the prefix's last candidate: the page is then the
-    /// one the query selects read without that narrowing.
-    FinalWhenFull {
-        /// The rows a full page holds.
-        rows: u32,
-    },
     /// They are when they number `rows`, the window's limit, and the last of
     /// them says under
     /// [`WITHIN_HORIZON_COLUMN`](crate::entity_page::WITHIN_HORIZON_COLUMN)
@@ -153,6 +150,7 @@ pub fn build_query(
         planning: page.planning,
         total_planning: page.total_planning,
         answer: page.answer,
+        read_through: page.read_through,
     })
 }
 

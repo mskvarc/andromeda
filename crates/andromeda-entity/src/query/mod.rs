@@ -30,6 +30,13 @@ pub mod local_read;
 /// The Linked Entities a subscription's `join` reaches from the entities of
 /// one notification (clause 4.5.23).
 pub mod notification_join;
+/// Continuing a page cut from a prefix of the spatial index's candidates
+/// past its last candidate.
+pub(crate) mod prefix_continuation;
+/// A page cut from a prefix of the spatial index's candidates, continued from
+/// the index.
+#[cfg(test)]
+mod prefix_continuation_tests;
 /// Compiling raw `pick`/`omit` terms into the clause 4.21 projection.
 pub mod projection_compilation;
 /// What a clause 4.21 projection leaves of an entity.

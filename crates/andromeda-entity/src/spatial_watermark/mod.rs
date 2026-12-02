@@ -234,6 +234,14 @@ impl SpatialWatermark {
         }
     }
 
+    /// Run `read` over the index as it stands, for a geo query
+    /// [`SpatialWatermark::narrow`] already let narrow: the index then held
+    /// every change committed before the query arrived, and it only takes in
+    /// later ones.
+    pub fn continue_narrowing<R>(&self, read: impl FnOnce(&SpatialEntityIndex) -> R) -> R {
+        read(&self.index)
+    }
+
     /// Count `writes` this process committed to the store, waking the
     /// background catch-up as they accumulate.
     pub fn writes_committed(&self, writes: usize) {

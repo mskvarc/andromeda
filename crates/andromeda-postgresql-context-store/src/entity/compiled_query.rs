@@ -17,7 +17,6 @@ use andromeda_ngsi_ld_query::{
     count_policy::CountPolicy,
     entity::compiled::CompiledEntityQuery,
     filter::compiled_filter::CompiledFilter,
-    geo::default_location_narrowing::DefaultLocationNarrowing,
     page_window::PageWindow,
     projection::returned_attributes::ReturnedAttributes,
 };
@@ -59,18 +58,17 @@ impl EntityRepository {
     /// from-end cursor page, read descending so one index scan serves it, is
     /// reversed here.
     ///
-    /// A page cut from a prefix of an in-memory index's candidates that comes
-    /// back short of its window can miss a match past the prefix
-    /// ([`PageAnswer::FinalWhenFull`](andromeda_postgresql_context_query::entity::PageAnswer::FinalWhenFull)),
-    /// so the query is read again with no
-    /// narrowing of its default `location` instances, and that page is the
-    /// answer.
+    /// A page cut from a prefix of an in-memory index's candidates reads no
+    /// match past the prefix's last candidate, and the outcome says so
+    /// ([`ReadThrough::LastCandidate`](andromeda_ngsi_ld_query::geo::read_through::ReadThrough::LastCandidate)):
+    /// the service that narrowed the query continues a page that comes back
+    /// short.
     ///
     /// A page ordered nearest an `orderFrom` reference first is first bounded
     /// by a read of its nearest matches ([`horizon_read`]) and cut from the
-    /// Entities within their distance; it is read again unnarrowed unless it
-    /// fills its window and its last row lies within that distance
-    /// ([`PageAnswer::FinalWithinHorizon`]).
+    /// Entities within their distance; it is read again over the whole
+    /// selection unless it fills its window and its last row lies within that
+    /// distance ([`PageAnswer::FinalWithinHorizon`]).
     ///
     /// # Errors
     ///
@@ -95,9 +93,7 @@ impl EntityRepository {
         let (built, head_rows) = if answered(built.answer, &head_rows)? {
             (built, head_rows)
         } else {
-            let mut unnarrowed = compiled.clone(); // clone: the query the caller holds keeps its narrowing
-            unnarrowed.selection.default_location = DefaultLocationNarrowing::Unnarrowed;
-            let built = entity_sql::build_query(target, &unnarrowed, window, count, &names, OrderingReach::Whole)?;
+            let built = entity_sql::build_query(target, compiled, window, count, &names, OrderingReach::Whole)?;
             let head_rows = self.reads.acquire_planned(built.planning).await?.fetch(&built.select).await?;
             (built, head_rows)
         };
@@ -126,7 +122,11 @@ impl EntityRepository {
             EntityTotal::Counted(count) => Some(self.count_matches(&count.for_step(step), built.total_planning).await?),
         };
 
-        Ok(QueryOutcome { rows, total_count })
+        Ok(QueryOutcome {
+            rows,
+            total_count,
+            read_through: built.read_through,
+        })
     }
 
     /// How much of its selection the page of `compiled` over `window`, its
@@ -313,7 +313,6 @@ fn answered(answer: PageAnswer, rows: &[PgRow]) -> Result<bool, sqlx::Error> {
     let filled = |full: u32| usize::try_from(full).is_ok_and(|full| rows.len() >= full);
     match answer {
         PageAnswer::Final => Ok(true),
-        PageAnswer::FinalWhenFull { rows: full } => Ok(filled(full)),
         PageAnswer::FinalWithinHorizon { rows: full } => match rows.last() {
             Some(last) if filled(full) => Ok(last.try_get::<Option<bool>, _>(WITHIN_HORIZON_COLUMN)? == Some(true)),
             Some(_) | None => Ok(false),
