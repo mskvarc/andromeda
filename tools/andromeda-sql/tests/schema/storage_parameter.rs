@@ -72,6 +72,32 @@ fn the_identity_rows_declare_the_high_volume_profile() -> Result<(), PinError> {
     Ok(())
 }
 
+/// A stream bucket is rewritten while its box grows, and every autovacuum
+/// scans its whole box index, so the table vacuums in proportion to its size
+/// like the history tables, with a fixed floor for the changed rows.
+#[test]
+fn the_stream_buckets_vacuum_in_proportion_to_their_size() -> Result<(), PinError> {
+    let schema = schema()?;
+    let declared: Vec<(&str, &str)> = schema
+        .storage_parameters()
+        .iter()
+        .filter(|parameter| parameter.table() == "temporal_stream_buckets")
+        .map(|parameter| (parameter.name(), parameter.value()))
+        .collect();
+    assert_eq!(
+        declared,
+        [
+            ("vacuum_truncate", "false"),
+            ("autovacuum_vacuum_insert_scale_factor", "0.05"),
+            ("autovacuum_vacuum_scale_factor", "0.05"),
+            ("autovacuum_vacuum_threshold", "200"),
+            ("autovacuum_analyze_scale_factor", "0.05"),
+            ("autovacuum_analyze_threshold", "200"),
+        ]
+    );
+    Ok(())
+}
+
 /// Notification events are never updated, only reaped, so their inserts are
 /// what leaves pages for a vacuum to mark all-visible.
 #[test]
