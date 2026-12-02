@@ -40,7 +40,7 @@ WHERE
                 COALESCE(
                   "geo_default"."location_reach",
                   "geo_default"."location"
-                ) && ST_MakeValid(ST_GeomFromEWKB($1))
+                ) && ST_MakeEnvelope($1, $2, $3, $4, $5)
               ) OFFSET 0
           ) AS "geo_default"
         WHERE
@@ -49,7 +49,7 @@ WHERE
           )
           AND _ST_Within(
             "geo_default"."location",
-            ST_MakeValid(ST_GeomFromEWKB($1))
+            ST_MakeValid(ST_GeomFromEWKB($6))
           )
         UNION ALL
         (
@@ -64,7 +64,7 @@ WHERE
               FROM
                 "current_attributes" AS "geo_location_instance"
               WHERE
-                "geo_location_instance"."attribute_name_key" = $2
+                "geo_location_instance"."attribute_name_key" = $7
                 AND "geo_location_instance"."dataset_key" <> ('')
                 AND (
                   "geo_location_instance"."expires_at" IS NULL
@@ -77,7 +77,7 @@ WHERE
                     "geo_location_instance"."value_geometry_reach",
                     "geo_location_instance"."value_geometry_valid",
                     "geo_location_instance"."value_geometry"
-                  ) && ST_MakeValid(ST_GeomFromEWKB($1))
+                  ) && ST_MakeEnvelope($1, $2, $3, $4, $5)
                 ) OFFSET 0
             ) AS "geo_location_instance"
             JOIN "entity_search" AS "geo_entity_search" ON "geo_entity_search"."entity_key" = "geo_location_instance"."entity_key"
@@ -90,12 +90,17 @@ WHERE
                 "geo_location_instance"."value_geometry_valid",
                 "geo_location_instance"."value_geometry"
               ),
-              ST_MakeValid(ST_GeomFromEWKB($1))
+              ST_MakeValid(ST_GeomFromEWKB($6))
             )
         )
       ) AS "geo_matched"
     ORDER BY
       "geo_matched"."entity_key" ASC
   )
-1: Bytes '\x0103000020E610000001000000050000000000000000000000000000000000444000000000000024400000000000004440000000000000244000000000000049400000000000000000000000000000494000000000000000000000000000004440'
-2: Int 9
+1: Double -0.000001
+2: Double 39.999999
+3: Double 10.000001
+4: Double 50.000001
+5: Int 4326
+6: Bytes '\x0103000020E610000001000000050000000000000000000000000000000000444000000000000024400000000000004440000000000000244000000000000049400000000000000000000000000000494000000000000000000000000000004440'
+7: Int 9

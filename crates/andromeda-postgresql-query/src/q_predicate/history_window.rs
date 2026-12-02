@@ -230,7 +230,7 @@ impl HistoryWindow {
             return self.exists_geo(geoproperty, geo, reading);
         };
         let reference = GeoReference::new(geo.geometry(), reading);
-        let Some(bucket_box) = box_test(&geo.georel, &reference, &probed_bucket_box(), BoxIndexing::Unindexed)? else {
+        let Some(bucket_box) = box_test(&geo.georel, &reference, &probed_bucket_box(), BoxIndexing::Unindexed) else {
             return self.exists_geo(geoproperty, geo, reading);
         };
         let aliases = HistoryAliases::top_level();

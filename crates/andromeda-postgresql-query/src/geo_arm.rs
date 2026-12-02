@@ -16,8 +16,8 @@
 //! among 200 000 located Entities of three types, stations within 500 m of a
 //! point have 471 box hits of their type among 1 212 of every type, read in
 //! 3.05 ms with the GIN of the 80 000 stations added and in 0.92 ms fenced. A
-//! relation that admits no box, and an arm another index drives, read no
-//! spatial index to fence, so their type is tested in the same scan. An arm
+//! relation no box bounds, and an arm another index drives, read no spatial
+//! index to fence, so their type is tested in the same scan. An arm
 //! over `current_attributes` has no type column, so it tests the types of the
 //! search row of each instance's Entity, joined on its key.
 //!
@@ -195,7 +195,7 @@ impl GeoArm {
             }
             Judgement::Relation => Some(relation_expression(&geo.georel, &stored, &reference)?),
         };
-        let boxed = box_test(&geo.georel, &reference, &stored.indexed_box(), indexing)?;
+        let boxed = box_test(&geo.georel, &reference, &stored.indexed_box(), indexing);
         let index_read = match indexing {
             BoxIndexing::Indexed => boxed.is_some(),
             BoxIndexing::Unindexed => false,

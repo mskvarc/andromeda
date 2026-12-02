@@ -133,13 +133,13 @@ FROM
                     "geo_default"."location"
                   )::box2d && (
                     SELECT
-                      ST_MakeValid(ST_GeomFromEWKB($1)))::box2d
+                      ST_MakeEnvelope($1, $2, $3, $4, $5))::box2d
                 )
                 AND _ST_Within(
                   "geo_default"."location",
                   (
                     SELECT
-                      ST_MakeValid(ST_GeomFromEWKB($1)))
+                      ST_MakeValid(ST_GeomFromEWKB($6)))
                 )
             )
             OR EXISTS (
@@ -149,7 +149,7 @@ FROM
                 "current_attributes" AS "geo_location_instance"
               WHERE
                 "geo_location_instance"."entity_key" = "walked"."entity_key"
-                AND "geo_location_instance"."attribute_name_key" = $2
+                AND "geo_location_instance"."attribute_name_key" = $7
                 AND "geo_location_instance"."dataset_key" <> ('')
                 AND (
                   "geo_location_instance"."expires_at" IS NULL
@@ -164,7 +164,7 @@ FROM
                     "geo_location_instance"."value_geometry"
                   )::box2d && (
                     SELECT
-                      ST_MakeValid(ST_GeomFromEWKB($1)))::box2d
+                      ST_MakeEnvelope($1, $2, $3, $4, $5))::box2d
                 )
                 AND _ST_Within(
                   COALESCE(
@@ -173,7 +173,7 @@ FROM
                   ),
                   (
                     SELECT
-                      ST_MakeValid(ST_GeomFromEWKB($1)))
+                      ST_MakeValid(ST_GeomFromEWKB($6)))
                 )
             ) OFFSET 0
         ) AS "kept" ON TRUE
@@ -322,13 +322,13 @@ FROM
                               "geo_default"."location"
                             )::box2d && (
                               SELECT
-                                ST_MakeValid(ST_GeomFromEWKB($1)))::box2d
+                                ST_MakeEnvelope($1, $2, $3, $4, $5))::box2d
                           )
                           AND _ST_Within(
                             "geo_default"."location",
                             (
                               SELECT
-                                ST_MakeValid(ST_GeomFromEWKB($1)))
+                                ST_MakeValid(ST_GeomFromEWKB($6)))
                           )
                       )
                       OR EXISTS (
@@ -338,7 +338,7 @@ FROM
                           "current_attributes" AS "geo_location_instance"
                         WHERE
                           "geo_location_instance"."entity_key" = "walked"."entity_key"
-                          AND "geo_location_instance"."attribute_name_key" = $2
+                          AND "geo_location_instance"."attribute_name_key" = $7
                           AND "geo_location_instance"."dataset_key" <> ('')
                           AND (
                             "geo_location_instance"."expires_at" IS NULL
@@ -353,7 +353,7 @@ FROM
                               "geo_location_instance"."value_geometry"
                             )::box2d && (
                               SELECT
-                                ST_MakeValid(ST_GeomFromEWKB($1)))::box2d
+                                ST_MakeEnvelope($1, $2, $3, $4, $5))::box2d
                           )
                           AND _ST_Within(
                             COALESCE(
@@ -362,15 +362,15 @@ FROM
                             ),
                             (
                               SELECT
-                                ST_MakeValid(ST_GeomFromEWKB($1)))
+                                ST_MakeValid(ST_GeomFromEWKB($6)))
                           )
                       ) OFFSET 0
                   ) AS "kept" ON TRUE
                 WHERE
                   (
                     SELECT
-                      "counted" < $3
-                      AND "counted" >= $4
+                      "counted" < $8
+                      AND "counted" >= $9
                     FROM
                       "short_walk_count"
                   )
@@ -414,7 +414,7 @@ FROM
                 "geo_default"."location"
               ) && (
                 SELECT
-                  ST_MakeValid(ST_GeomFromEWKB($1)))
+                  ST_MakeEnvelope($1, $2, $3, $4, $5))
             ) OFFSET 0
         ) AS "geo_default"
       WHERE
@@ -435,7 +435,7 @@ FROM
             FROM
               "current_attributes" AS "geo_location_instance"
             WHERE
-              "geo_location_instance"."attribute_name_key" = $2
+              "geo_location_instance"."attribute_name_key" = $7
               AND "geo_location_instance"."dataset_key" <> ('')
               AND (
                 "geo_location_instance"."expires_at" IS NULL
@@ -450,7 +450,7 @@ FROM
                   "geo_location_instance"."value_geometry"
                 ) && (
                   SELECT
-                    ST_MakeValid(ST_GeomFromEWKB($1)))
+                    ST_MakeEnvelope($1, $2, $3, $4, $5))
               ) OFFSET 0
           ) AS "geo_location_instance"
           JOIN "entity_search" AS "geo_entity_search" ON "geo_entity_search"."entity_key" = "geo_location_instance"."entity_key"
@@ -485,7 +485,7 @@ FROM
               "counted"
             FROM
               "short_walk_count"
-          ) >= $3
+          ) >= $8
         ORDER BY
           "sort_0" ASC
         LIMIT
@@ -507,13 +507,13 @@ FROM
                 "counted"
               FROM
                 "short_walk_count"
-            ) < $3
+            ) < $8
             AND (
               SELECT
                 "counted"
               FROM
                 "continued_walk_count"
-            ) >= $3
+            ) >= $8
           ORDER BY
             "sort_0" ASC
           LIMIT
@@ -593,13 +593,13 @@ FROM
                                 "geo_default"."location"
                               )::box2d && (
                                 SELECT
-                                  ST_MakeValid(ST_GeomFromEWKB($1)))::box2d
+                                  ST_MakeEnvelope($1, $2, $3, $4, $5))::box2d
                             )
                             AND _ST_Within(
                               "geo_default"."location",
                               (
                                 SELECT
-                                  ST_MakeValid(ST_GeomFromEWKB($1)))
+                                  ST_MakeValid(ST_GeomFromEWKB($6)))
                             )
                         )
                         OR EXISTS (
@@ -609,7 +609,7 @@ FROM
                             "current_attributes" AS "geo_location_instance"
                           WHERE
                             "geo_location_instance"."entity_key" = "walked"."entity_key"
-                            AND "geo_location_instance"."attribute_name_key" = $2
+                            AND "geo_location_instance"."attribute_name_key" = $7
                             AND "geo_location_instance"."dataset_key" <> ('')
                             AND (
                               "geo_location_instance"."expires_at" IS NULL
@@ -624,7 +624,7 @@ FROM
                                 "geo_location_instance"."value_geometry"
                               )::box2d && (
                                 SELECT
-                                  ST_MakeValid(ST_GeomFromEWKB($1)))::box2d
+                                  ST_MakeEnvelope($1, $2, $3, $4, $5))::box2d
                             )
                             AND _ST_Within(
                               COALESCE(
@@ -633,7 +633,7 @@ FROM
                               ),
                               (
                                 SELECT
-                                  ST_MakeValid(ST_GeomFromEWKB($1)))
+                                  ST_MakeValid(ST_GeomFromEWKB($6)))
                             )
                         ) OFFSET 0
                     ) AS "kept" ON TRUE
@@ -643,13 +643,13 @@ FROM
                         "counted"
                       FROM
                         "continued_walk_count"
-                    ) < $3
+                    ) < $8
                     AND (
                       SELECT
                         "counted"
                       FROM
                         "candidates_count"
-                    ) <= $5
+                    ) <= $10
                   ORDER BY
                     "walked"."sort_0" ASC
                   LIMIT
@@ -737,13 +737,13 @@ FROM
                                   "geo_default"."location"
                                 )::box2d && (
                                   SELECT
-                                    ST_MakeValid(ST_GeomFromEWKB($1)))::box2d
+                                    ST_MakeEnvelope($1, $2, $3, $4, $5))::box2d
                               )
                               AND _ST_Within(
                                 "geo_default"."location",
                                 (
                                   SELECT
-                                    ST_MakeValid(ST_GeomFromEWKB($1)))
+                                    ST_MakeValid(ST_GeomFromEWKB($6)))
                               )
                           )
                           OR EXISTS (
@@ -753,7 +753,7 @@ FROM
                               "current_attributes" AS "geo_location_instance"
                             WHERE
                               "geo_location_instance"."entity_key" = "walked"."entity_key"
-                              AND "geo_location_instance"."attribute_name_key" = $2
+                              AND "geo_location_instance"."attribute_name_key" = $7
                               AND "geo_location_instance"."dataset_key" <> ('')
                               AND (
                                 "geo_location_instance"."expires_at" IS NULL
@@ -768,7 +768,7 @@ FROM
                                   "geo_location_instance"."value_geometry"
                                 )::box2d && (
                                   SELECT
-                                    ST_MakeValid(ST_GeomFromEWKB($1)))::box2d
+                                    ST_MakeEnvelope($1, $2, $3, $4, $5))::box2d
                               )
                               AND _ST_Within(
                                 COALESCE(
@@ -777,7 +777,7 @@ FROM
                                 ),
                                 (
                                   SELECT
-                                    ST_MakeValid(ST_GeomFromEWKB($1)))
+                                    ST_MakeValid(ST_GeomFromEWKB($6)))
                               )
                           ) OFFSET 0
                       ) AS "kept" ON TRUE
@@ -787,13 +787,13 @@ FROM
                           "counted"
                         FROM
                           "continued_walk_count"
-                      ) < $3
+                      ) < $8
                       AND (
                         SELECT
                           "counted"
                         FROM
                           "candidates_count"
-                      ) <= $5
+                      ) <= $10
                     ORDER BY
                       "walked"."sort_0" ASC
                     LIMIT
@@ -872,13 +872,13 @@ FROM
                                 "geo_default"."location"
                               )::box2d && (
                                 SELECT
-                                  ST_MakeValid(ST_GeomFromEWKB($1)))::box2d
+                                  ST_MakeEnvelope($1, $2, $3, $4, $5))::box2d
                             )
                             AND _ST_Within(
                               "geo_default"."location",
                               (
                                 SELECT
-                                  ST_MakeValid(ST_GeomFromEWKB($1)))
+                                  ST_MakeValid(ST_GeomFromEWKB($6)))
                             )
                         )
                         OR EXISTS (
@@ -888,7 +888,7 @@ FROM
                             "current_attributes" AS "geo_location_instance"
                           WHERE
                             "geo_location_instance"."entity_key" = "walked"."entity_key"
-                            AND "geo_location_instance"."attribute_name_key" = $2
+                            AND "geo_location_instance"."attribute_name_key" = $7
                             AND "geo_location_instance"."dataset_key" <> ('')
                             AND (
                               "geo_location_instance"."expires_at" IS NULL
@@ -903,7 +903,7 @@ FROM
                                 "geo_location_instance"."value_geometry"
                               )::box2d && (
                                 SELECT
-                                  ST_MakeValid(ST_GeomFromEWKB($1)))::box2d
+                                  ST_MakeEnvelope($1, $2, $3, $4, $5))::box2d
                             )
                             AND _ST_Within(
                               COALESCE(
@@ -912,7 +912,7 @@ FROM
                               ),
                               (
                                 SELECT
-                                  ST_MakeValid(ST_GeomFromEWKB($1)))
+                                  ST_MakeValid(ST_GeomFromEWKB($6)))
                             )
                         ) OFFSET 0
                     ) AS "kept" ON TRUE
@@ -922,13 +922,13 @@ FROM
                         "counted"
                       FROM
                         "continued_walk_count"
-                    ) < $3
+                    ) < $8
                     AND (
                       SELECT
                         "counted"
                       FROM
                         "candidates_count"
-                    ) > $5
+                    ) > $10
                   ORDER BY
                     "walked"."sort_0" ASC
                   LIMIT
@@ -1008,13 +1008,13 @@ FROM
                                   "geo_default"."location"
                                 )::box2d && (
                                   SELECT
-                                    ST_MakeValid(ST_GeomFromEWKB($1)))::box2d
+                                    ST_MakeEnvelope($1, $2, $3, $4, $5))::box2d
                               )
                               AND _ST_Within(
                                 "geo_default"."location",
                                 (
                                   SELECT
-                                    ST_MakeValid(ST_GeomFromEWKB($1)))
+                                    ST_MakeValid(ST_GeomFromEWKB($6)))
                               )
                           )
                           OR EXISTS (
@@ -1024,7 +1024,7 @@ FROM
                               "current_attributes" AS "geo_location_instance"
                             WHERE
                               "geo_location_instance"."entity_key" = "walked"."entity_key"
-                              AND "geo_location_instance"."attribute_name_key" = $2
+                              AND "geo_location_instance"."attribute_name_key" = $7
                               AND "geo_location_instance"."dataset_key" <> ('')
                               AND (
                                 "geo_location_instance"."expires_at" IS NULL
@@ -1039,7 +1039,7 @@ FROM
                                   "geo_location_instance"."value_geometry"
                                 )::box2d && (
                                   SELECT
-                                    ST_MakeValid(ST_GeomFromEWKB($1)))::box2d
+                                    ST_MakeEnvelope($1, $2, $3, $4, $5))::box2d
                               )
                               AND _ST_Within(
                                 COALESCE(
@@ -1048,7 +1048,7 @@ FROM
                                 ),
                                 (
                                   SELECT
-                                    ST_MakeValid(ST_GeomFromEWKB($1)))
+                                    ST_MakeValid(ST_GeomFromEWKB($6)))
                               )
                           ) OFFSET 0
                       ) AS "kept" ON TRUE
@@ -1058,13 +1058,13 @@ FROM
                           "counted"
                         FROM
                           "continued_walk_count"
-                      ) < $3
+                      ) < $8
                       AND (
                         SELECT
                           "counted"
                         FROM
                           "candidates_count"
-                      ) > $5
+                      ) > $10
                     ORDER BY
                       "walked"."sort_0" ASC
                     LIMIT
@@ -1099,8 +1099,13 @@ FROM
   ) AS "stored" ON TRUE
 ORDER BY
   "page"."sort_0" ASC
-1: Bytes '\x0103000020E610000001000000050000000000000000000000000000000000444000000000000024400000000000004440000000000000244000000000000049400000000000000000000000000000494000000000000000000000000000004440'
-2: Int 9
-3: BigUnsigned 100
-4: BigUnsigned 10
-5: BigUnsigned 10000
+1: Double -0.000001
+2: Double 39.999999
+3: Double 10.000001
+4: Double 50.000001
+5: Int 4326
+6: Bytes '\x0103000020E610000001000000050000000000000000000000000000000000444000000000000024400000000000004440000000000000244000000000000049400000000000000000000000000000494000000000000000000000000000004440'
+7: Int 9
+8: BigUnsigned 100
+9: BigUnsigned 10
+10: BigUnsigned 10000

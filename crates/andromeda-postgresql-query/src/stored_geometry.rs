@@ -17,17 +17,16 @@
 //! read takes from a box's index nearest first is rendered against the same
 //! box ([`GeometryBox::nearest_first`]).
 
-use crate::{
-    error::RenderError,
-    geo_reference::{EncodedReference, GeoReference},
-};
-use andromeda_ngsi_ld_geometry::{distance_horizon::DistanceHorizon, geo_rel::GeoRel, near_envelope::NearEnvelope};
+use crate::geo_reference::{EncodedReference, GeoReference};
+use andromeda_ngsi_ld_geometry::{distance_horizon::DistanceHorizon, geo_rel::GeoRel, reach_region::ReachRegion};
 use andromeda_postgresql_seaquery::{
     cast::cast,
+    literal::false_literal,
     pg_type::PostgresType,
     postgis::{bounding_boxes_overlap, judged_geometry, knn_distance, reach_or_geometry, unindexed_bounding_boxes_overlap},
 };
 use sea_query::{ExprTrait, SimpleExpr};
+use std::iter;
 
 /// One stored geometry: what a relation judges, and the box its index keys.
 #[derive(Debug, Clone)]
@@ -131,64 +130,59 @@ pub enum BoxIndexing {
 }
 
 /// A box test every geometry meeting `georel` against `reference` passes, or
-/// `None` when the relation admits no box.
+/// `None` when no box bounds what the relation matches.
 ///
-/// `near` with a `maxDistance` tests the [`NearEnvelope::around_reference`],
-/// grown from the bounds of the reference as `ST_MakeValid` repairs it, as one
-/// or, across the antimeridian, two rectangles. `within`, `contains`, `intersects`, `overlaps` and `equals`
-/// each need the two geometries to share a point, so their boxes overlap: the
-/// test is the overlap with the reference as the relation reads it.
-/// `disjoint` and a `near` with only a `minDistance` match geometries
-/// arbitrarily far from the reference. The reference, and the envelope
-/// `near` builds around it, are read as `reference` says.
-///
-/// # Errors
-///
-/// Returns [`RenderError::ReferenceGeometryEncoding`] when the reference
-/// geometry has no EWKB spelling the store can bind.
-pub fn box_test(georel: &GeoRel, reference: &GeoReference<'_>, subject: &GeometryBox, indexing: BoxIndexing) -> Result<Option<SimpleExpr>, RenderError> {
+/// The test is the overlap of the box with one of the rectangles of the
+/// [`ReachRegion`] the relation reaches around the reference, the region's one
+/// owner, each rectangle read as `reference` says. A reference with no
+/// coordinates reaches nothing, and the test is `FALSE`.
+#[must_use]
+pub fn box_test(georel: &GeoRel, reference: &GeoReference<'_>, subject: &GeometryBox, indexing: BoxIndexing) -> Option<SimpleExpr> {
     let overlap = match indexing {
         BoxIndexing::Indexed => bounding_boxes_overlap,
         BoxIndexing::Unindexed => unindexed_bounding_boxes_overlap,
     };
-    match georel {
-        GeoRel::Near {
-            max_distance: Some(max_distance),
-            ..
-        } => Ok(NearEnvelope::around_reference(&reference.geometry().planar(), *max_distance)
-            .and_then(|envelope| envelope_test(&envelope, reference, subject, overlap))),
-        GeoRel::Within | GeoRel::Contains | GeoRel::Intersects | GeoRel::Overlaps | GeoRel::Equals => {
-            // clone: the test owns its operand
-            Ok(Some(overlap(subject.0.clone(), reference.encoded()?.planar())))
-        }
-        GeoRel::Near { max_distance: None, .. } | GeoRel::Disjoint => Ok(None),
-    }
+    region_test(&ReachRegion::of(georel, &reference.geometry().planar()), reference, subject, overlap)
 }
 
 /// A box test, served by the box's spatial index, that every geometry with a
 /// point within `horizon` of `reference` passes, the distance measured on the
-/// sphere clause 4.23.1 sorts by: the [`NearEnvelope::within_reference`]
-/// the horizon, grown from the bounds of the reference as `ST_MakeValid`
-/// repairs it, read as `reference` says. `None` for a reference with no
-/// coordinates.
+/// sphere clause 4.23.1 sorts by: the overlap with one rectangle of the
+/// region within the horizon ([`ReachRegion::near`]), read as `reference`
+/// says, or `None` when no rectangle bounds that region.
 #[must_use]
 pub fn horizon_box_test(reference: &GeoReference<'_>, horizon: DistanceHorizon, subject: &GeometryBox) -> Option<SimpleExpr> {
-    NearEnvelope::within_reference(&reference.geometry().planar(), horizon)
-        .and_then(|envelope| envelope_test(&envelope, reference, subject, bounding_boxes_overlap))
+    region_test(
+        &ReachRegion::near(&reference.geometry().planar(), horizon),
+        reference,
+        subject,
+        bounding_boxes_overlap,
+    )
 }
 
-/// `subject` overlapping one of the rectangles of `envelope` as `overlap`
-/// tests it, the rectangles read as `reference` says.
-fn envelope_test(
-    envelope: &NearEnvelope,
+/// `subject` overlapping one of the rectangles of `region` as `overlap` tests
+/// it, the rectangles read as `reference` says, or `None` when no rectangle
+/// bounds the region.
+///
+/// The rectangles are tested in the region's order, the last one repeated
+/// until they number a power of two, so a statement shape renders one of at
+/// most six texts however many rectangles its reference needs, and the plan
+/// cache holds as few.
+fn region_test(
+    region: &ReachRegion,
     reference: &GeoReference<'_>,
     subject: &GeometryBox,
     overlap: fn(SimpleExpr, SimpleExpr) -> SimpleExpr,
 ) -> Option<SimpleExpr> {
-    envelope
-        .rects()
+    let rects = region.rects()?;
+    let Some(last) = rects.last() else {
+        return Some(false_literal());
+    };
+    let padding = rects.len().next_power_of_two() - rects.len();
+    rects
         .iter()
-        // clone: each rectangle of a split envelope tests the same box
+        .chain(iter::repeat_n(last, padding))
+        // clone: each rectangle tests the same box
         .map(|rect| {
             overlap(
                 subject.0.clone(),
@@ -204,9 +198,16 @@ mod tests {
         geo_reference::{GeoReference, ReferenceReading},
         stored_geometry::{BoxIndexing, GeometryBox, StoredGeometry, box_test, horizon_box_test},
     };
-    use andromeda_ngsi_ld_geometry::{distance_horizon::DistanceHorizon, geo_rel::GeoRel, geometry::Geometry, positive_distance::PositiveDistance};
+    use andromeda_ngsi_ld_geometry::{
+        distance_horizon::DistanceHorizon,
+        geo_rel::GeoRel,
+        geometry::Geometry,
+        positive_distance::PositiveDistance,
+        reach_region::ReachRegion,
+    };
     use andromeda_postgresql_seaquery::assert_statement_snapshot;
-    use sea_query::{Alias, Expr, Query, SelectStatement, SimpleExpr};
+    use pretty_assertions::assert_eq;
+    use sea_query::{Alias, Expr, PostgresQueryBuilder, Query, SelectStatement, SimpleExpr, Value};
     use std::str::FromStr;
 
     fn point(longitude: f64, latitude: f64) -> Geometry {
@@ -253,11 +254,7 @@ mod tests {
         );
         assert_statement_snapshot!(
             "stored-geometry-a-written-geometry-judges-its-repair-and-keys-its-reach-first-3",
-            render(
-                box_test(&GeoRel::Within, &inline(&point(1.0, 2.0)), &stored.indexed_box(), BoxIndexing::Indexed)
-                    .expect("renders")
-                    .expect("a box"),
-            )
+            render(box_test(&GeoRel::Within, &inline(&point(1.0, 2.0)), &stored.indexed_box(), BoxIndexing::Indexed).expect("a box"),)
         );
     }
 
@@ -277,7 +274,6 @@ mod tests {
                     &stored.indexed_box(),
                     BoxIndexing::Indexed
                 )
-                .expect("renders")
                 .expect("a box"),
             )
         );
@@ -291,11 +287,7 @@ mod tests {
         {
             assert_statement_snapshot!(
                 format!("stored-geometry-every-area-relation-admits-the-reference-box-{}", index + 1),
-                render(
-                    box_test(&georel, &inline(&point(1.0, 2.0)), &instance().indexed_box(), BoxIndexing::Indexed)
-                        .expect("renders")
-                        .expect("an area box"),
-                )
+                render(box_test(&georel, &inline(&point(1.0, 2.0)), &instance().indexed_box(), BoxIndexing::Indexed).expect("an area box"),)
             );
         }
     }
@@ -304,12 +296,86 @@ mod tests {
     fn disjoint_and_a_minimum_distance_alone_admit_no_box() {
         for georel in [GeoRel::Disjoint, near(None, Some("10"))] {
             assert!(
-                box_test(&georel, &inline(&point(1.0, 2.0)), &instance().indexed_box(), BoxIndexing::Indexed)
-                    .expect("renders")
-                    .is_none(),
+                box_test(&georel, &inline(&point(1.0, 2.0)), &instance().indexed_box(), BoxIndexing::Indexed).is_none(),
                 "{georel:?}"
             );
         }
+    }
+
+    fn geometry(value: serde_json::Value) -> Geometry {
+        serde_json::from_value::<Geometry>(value).expect("geometry parses")
+    }
+
+    /// The doubles `statement` binds, in order.
+    fn doubles(statement: &SelectStatement) -> Vec<f64> {
+        let (_, values) = statement.build(PostgresQueryBuilder);
+        values
+            .0
+            .iter()
+            .filter_map(|value| if let Value::Double(Some(double)) = value { Some(*double) } else { None })
+            .collect()
+    }
+
+    /// The corners of each rectangle of the region `georel` reaches around
+    /// `reference`, in the order an envelope binds them.
+    fn rects_of(georel: &GeoRel, reference: &Geometry) -> Vec<[f64; 4]> {
+        ReachRegion::of(georel, &reference.planar())
+            .rects()
+            .expect("a bounded region")
+            .iter()
+            .map(|rect| [rect.min().x, rect.min().y, rect.max().x, rect.max().y])
+            .collect()
+    }
+
+    /// A line along the diagonal is covered by 32 boxes along it, each tested.
+    #[test]
+    fn a_box_test_of_a_diagonal_line_ors_its_cover() {
+        let diagonal = geometry(serde_json::json!({ "type": "LineString", "coordinates": [[0.0, 0.0], [0.1, 0.1]] }));
+        let statement = render(box_test(&GeoRel::Intersects, &inline(&diagonal), &instance().indexed_box(), BoxIndexing::Indexed).expect("a box"));
+        let rects = rects_of(&GeoRel::Intersects, &diagonal);
+        assert_eq!(rects.len(), 32);
+        assert_eq!(doubles(&statement).len(), 128);
+        assert_eq!(doubles(&statement), rects.concat());
+        assert_statement_snapshot!("stored-geometry-a-box-test-of-a-diagonal-line-ors-its-cover", statement);
+    }
+
+    /// Three parts take three rectangles, and the test repeats the last one
+    /// to four terms, the next power of two.
+    #[test]
+    fn a_box_test_of_three_rects_pads_to_four() {
+        let parts = geometry(serde_json::json!({
+            "type": "MultiPolygon",
+            "coordinates": [
+                [[[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0], [0.0, 0.0]]],
+                [[[5.0, 5.0], [6.0, 5.0], [6.0, 6.0], [5.0, 6.0], [5.0, 5.0]]],
+                [[[9.0, 9.0], [10.0, 9.0], [10.0, 10.0], [9.0, 10.0], [9.0, 9.0]]]
+            ]
+        }));
+        let statement = render(box_test(&GeoRel::Within, &inline(&parts), &instance().indexed_box(), BoxIndexing::Indexed).expect("a box"));
+        let mut rects = rects_of(&GeoRel::Within, &parts);
+        assert_eq!(rects.len(), 3);
+        rects.extend(rects.last().copied());
+        assert_eq!(doubles(&statement), rects.concat());
+        assert_statement_snapshot!("stored-geometry-a-box-test-of-three-rects-pads-to-four", statement);
+    }
+
+    /// One position reaches one envelope, its corners the near region's.
+    #[test]
+    fn a_box_test_of_a_point_near_reads_one_envelope() {
+        let reference = point(4.5, 52.5);
+        let statement = render(box_test(&near(Some("2000"), None), &inline(&reference), &instance().indexed_box(), BoxIndexing::Indexed).expect("a box"));
+        let rects = rects_of(&near(Some("2000"), None), &reference);
+        assert_eq!(rects.len(), 1);
+        assert_eq!(doubles(&statement), rects.concat());
+    }
+
+    #[test]
+    fn a_reference_with_no_coordinates_admits_no_geometry() {
+        let empty = geometry(serde_json::json!({ "type": "MultiPoint", "coordinates": [] }));
+        assert_statement_snapshot!(
+            "stored-geometry-a-reference-with-no-coordinates-admits-no-geometry",
+            render(box_test(&GeoRel::Within, &inline(&empty), &instance().indexed_box(), BoxIndexing::Indexed).expect("a box"))
+        );
     }
 
     #[test]
@@ -317,11 +383,7 @@ mod tests {
         let reference = point(4.5, 52.5);
         assert_statement_snapshot!(
             "stored-geometry-a-near-box-is-the-near-envelope-of-the-reference",
-            render(
-                box_test(&near(Some("2000"), None), &inline(&reference), &instance().indexed_box(), BoxIndexing::Indexed)
-                    .expect("renders")
-                    .expect("a box"),
-            )
+            render(box_test(&near(Some("2000"), None), &inline(&reference), &instance().indexed_box(), BoxIndexing::Indexed).expect("a box"),)
         );
     }
 
@@ -336,7 +398,6 @@ mod tests {
                     &instance().indexed_box(),
                     BoxIndexing::Indexed,
                 )
-                .expect("renders")
                 .expect("a box"),
             )
         );
@@ -356,7 +417,6 @@ mod tests {
                     &instance().indexed_box(),
                     BoxIndexing::Indexed
                 )
-                .expect("renders")
                 .expect("a box"),
             )
         );
@@ -373,7 +433,6 @@ mod tests {
                     &instance().indexed_box(),
                     BoxIndexing::Unindexed
                 )
-                .expect("renders")
                 .expect("a box"),
             )
         );
@@ -390,7 +449,6 @@ mod tests {
                     &GeometryBox::stream_extent(column("value_extent")),
                     BoxIndexing::Indexed,
                 )
-                .expect("renders")
                 .expect("a box"),
             )
         );
@@ -457,11 +515,7 @@ mod tests {
         .expect("polygon parses");
         assert_statement_snapshot!(
             "stored-geometry-the-boxes-around-a-self-crossing-reference-cover-the-arcs-of-its-repair-1",
-            render(
-                box_test(&near(Some("1000"), None), &inline(&bowtie), &instance().indexed_box(), BoxIndexing::Indexed)
-                    .expect("renders")
-                    .expect("a box"),
-            )
+            render(box_test(&near(Some("1000"), None), &inline(&bowtie), &instance().indexed_box(), BoxIndexing::Indexed).expect("a box"),)
         );
         let horizon = DistanceHorizon::try_from(0.0).expect("a horizon");
         assert_statement_snapshot!(
@@ -484,7 +538,6 @@ mod tests {
                     &instance().indexed_box(),
                     BoxIndexing::Indexed
                 )
-                .expect("renders")
                 .expect("a box"),
             )
         );
@@ -497,7 +550,6 @@ mod tests {
                     &instance().indexed_box(),
                     BoxIndexing::Indexed
                 )
-                .expect("renders")
                 .expect("a box"),
             )
         );

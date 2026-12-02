@@ -59,7 +59,7 @@ FROM
                                 "geo_location_instance"."value_geometry"
                               ) && (
                                 SELECT
-                                  ST_MakeValid(ST_GeomFromEWKB($3)))
+                                  ST_MakeEnvelope($3, $4, $5, $6, $7))
                             ) OFFSET 0
                         ) AS "geo_location_instance"
                         JOIN "entity_search" AS "geo_entity_search" ON "geo_entity_search"."entity_key" = "geo_location_instance"."entity_key"
@@ -74,7 +74,7 @@ FROM
                           ),
                           (
                             SELECT
-                              ST_MakeValid(ST_GeomFromEWKB($3)))
+                              ST_MakeValid(ST_GeomFromEWKB($8)))
                         )
                     ) AS "geo_dataset_matched"
                     JOIN "entities" AS "geo_dataset_entity" ON "geo_dataset_entity"."entity_key" = "geo_dataset_matched"."entity_key"
@@ -124,7 +124,7 @@ FROM
               FROM
                 "current_attributes" AS "ca"
               WHERE
-                "ca"."attribute_name_key" = $4
+                "ca"."attribute_name_key" = $9
                 AND (
                   "ca"."expires_at" IS NULL
                   OR "ca"."expires_at" > NOW()
@@ -143,7 +143,7 @@ FROM
             FROM
               "current_attributes" AS "ca"
             WHERE
-              "ca"."attribute_name_key" = $5
+              "ca"."attribute_name_key" = $10
               AND (
                 "ca"."expires_at" IS NULL
                 OR "ca"."expires_at" > NOW()
@@ -152,19 +152,19 @@ FROM
                 (
                   NOT COALESCE(
                     (
-                      "ca"."value_string" = $6
+                      "ca"."value_string" = $11
                       AND nullif("ca"."value_kind" = (2), FALSE)
                     )
-                    OR "ca"."value_uri" = $6
+                    OR "ca"."value_uri" = $11
                     OR (
                       "ca"."attribute_kind" <> (6)
                       AND (
                         (
                           (
-                            "ca"."value_object" @> jsonb_build_array($6::text)
+                            "ca"."value_object" @> jsonb_build_array($11::text)
                           )
                           OR (
-                            "ca"."value_object" @> jsonb_build_array(jsonb_build_object('@value', $6::text))
+                            "ca"."value_object" @> jsonb_build_array(jsonb_build_object('@value', $11::text))
                           )
                         )
                         AND EXISTS (
@@ -220,10 +220,15 @@ FROM
                                     )
                                   )
                                 ) THEN (
-                                  COALESCE("dm"."value" -> ('@value'), "dm"."value") #>> ('{}'))::text END) = $6))), FALSE)) IS TRUE) AND "ca"."entity_key" = "walked"."entity_key") AND (EXISTS(SELECT 1 FROM "entity_search" AS "geo_default" WHERE "geo_default"."entity_key" = "walked"."entity_key" AND ("geo_default"."location_expires_at" IS NULL OR "geo_default"."location_expires_at" > NOW()) AND (COALESCE("geo_default"."location_reach", "geo_default"."location")::box2d && (SELECT ST_MakeValid(ST_GeomFromEWKB($3)))::box2d) AND _ST_Within("geo_default"."location", (SELECT ST_MakeValid(ST_GeomFromEWKB($3))))) OR EXISTS(SELECT 1 FROM "current_attributes" AS "geo_location_instance" WHERE "geo_location_instance"."entity_key" = "walked"."entity_key" AND "geo_location_instance"."attribute_name_key" = $2 AND "geo_location_instance"."dataset_key" <> ('') AND ("geo_location_instance"."expires_at" IS NULL OR "geo_location_instance"."expires_at" > NOW()) AND "geo_location_instance"."value_geometry" IS NOT NULL AND (NOT "geo_location_instance"."is_hoisted") AND (COALESCE("geo_location_instance"."value_geometry_reach", "geo_location_instance"."value_geometry_valid", "geo_location_instance"."value_geometry")::box2d && (SELECT ST_MakeValid(ST_GeomFromEWKB($3)))::box2d) AND _ST_Within(COALESCE("geo_location_instance"."value_geometry_valid", "geo_location_instance"."value_geometry"), (SELECT ST_MakeValid(ST_GeomFromEWKB($3)))))) OFFSET 0) AS "kept" ON TRUE ORDER BY "walked"."sort_0" ASC LIMIT 100 OFFSET 0) AS "page" INNER JOIN LATERAL (SELECT "e"."entity_key" AS "entity_key", "e"."id" AS "id", "e"."created_at" AS "entity_created_at", "e"."modified_at" AS "entity_modified_at", "e"."write_count" AS "entity_write_count", "e"."expires_at" AS "entity_expires_at", "s"."entity_type_name_keys" AS "entity_type_name_keys", "s"."verbatim_scope_paths" AS "verbatim_scope_paths" FROM "entities" AS "e" INNER JOIN "entity_search" AS "s" ON "s"."entity_key" = "e"."entity_key" WHERE "e"."entity_key" = "page"."entity_key" LIMIT 1) AS "stored" ON TRUE ORDER BY "page"."sort_0" ASC
+                                  COALESCE("dm"."value" -> ('@value'), "dm"."value") #>> ('{}'))::text END) = $11))), FALSE)) IS TRUE) AND "ca"."entity_key" = "walked"."entity_key") AND (EXISTS(SELECT 1 FROM "entity_search" AS "geo_default" WHERE "geo_default"."entity_key" = "walked"."entity_key" AND ("geo_default"."location_expires_at" IS NULL OR "geo_default"."location_expires_at" > NOW()) AND (COALESCE("geo_default"."location_reach", "geo_default"."location")::box2d && (SELECT ST_MakeEnvelope($3, $4, $5, $6, $7))::box2d) AND _ST_Within("geo_default"."location", (SELECT ST_MakeValid(ST_GeomFromEWKB($8))))) OR EXISTS(SELECT 1 FROM "current_attributes" AS "geo_location_instance" WHERE "geo_location_instance"."entity_key" = "walked"."entity_key" AND "geo_location_instance"."attribute_name_key" = $2 AND "geo_location_instance"."dataset_key" <> ('') AND ("geo_location_instance"."expires_at" IS NULL OR "geo_location_instance"."expires_at" > NOW()) AND "geo_location_instance"."value_geometry" IS NOT NULL AND (NOT "geo_location_instance"."is_hoisted") AND (COALESCE("geo_location_instance"."value_geometry_reach", "geo_location_instance"."value_geometry_valid", "geo_location_instance"."value_geometry")::box2d && (SELECT ST_MakeEnvelope($3, $4, $5, $6, $7))::box2d) AND _ST_Within(COALESCE("geo_location_instance"."value_geometry_valid", "geo_location_instance"."value_geometry"), (SELECT ST_MakeValid(ST_GeomFromEWKB($8)))))) OFFSET 0) AS "kept" ON TRUE ORDER BY "walked"."sort_0" ASC LIMIT 100 OFFSET 0) AS "page" INNER JOIN LATERAL (SELECT "e"."entity_key" AS "entity_key", "e"."id" AS "id", "e"."created_at" AS "entity_created_at", "e"."modified_at" AS "entity_modified_at", "e"."write_count" AS "entity_write_count", "e"."expires_at" AS "entity_expires_at", "s"."entity_type_name_keys" AS "entity_type_name_keys", "s"."verbatim_scope_paths" AS "verbatim_scope_paths" FROM "entities" AS "e" INNER JOIN "entity_search" AS "s" ON "s"."entity_key" = "e"."entity_key" WHERE "e"."entity_key" = "page"."entity_key" LIMIT 1) AS "stored" ON TRUE ORDER BY "page"."sort_0" ASC
 1: Array ARRAY ['urn:ngsi-ld:Sensor:s001','urn:ngsi-ld:Sensor:s002']
 2: Int 9
-3: Bytes '\x0103000020E610000001000000050000000000000000000000000000000000444000000000000024400000000000004440000000000000244000000000000049400000000000000000000000000000494000000000000000000000000000004440'
-4: Int 12
-5: Int 15
-6: String 'fail'
+3: Double -0.000001
+4: Double 39.999999
+5: Double 10.000001
+6: Double 50.000001
+7: Int 4326
+8: Bytes '\x0103000020E610000001000000050000000000000000000000000000000000444000000000000024400000000000004440000000000000244000000000000049400000000000000000000000000000494000000000000000000000000000004440'
+9: Int 12
+10: Int 15
+11: String 'fail'

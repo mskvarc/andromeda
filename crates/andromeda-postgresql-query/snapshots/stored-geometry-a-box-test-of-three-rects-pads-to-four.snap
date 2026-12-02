@@ -1,0 +1,39 @@
+---
+source: crates/andromeda-postgresql-query/src/stored_geometry.rs
+---
+SELECT
+  (
+    COALESCE(
+      "g"."value_geometry_reach",
+      "g"."value_geometry_valid",
+      "g"."value_geometry"
+    ) && ST_MakeEnvelope($1, $1, $2, $2, $3)
+  )
+  OR (
+    COALESCE(
+      "g"."value_geometry_reach",
+      "g"."value_geometry_valid",
+      "g"."value_geometry"
+    ) && ST_MakeEnvelope($4, $4, $5, $5, $3)
+  )
+  OR (
+    COALESCE(
+      "g"."value_geometry_reach",
+      "g"."value_geometry_valid",
+      "g"."value_geometry"
+    ) && ST_MakeEnvelope($6, $6, $7, $7, $3)
+  )
+  OR (
+    COALESCE(
+      "g"."value_geometry_reach",
+      "g"."value_geometry_valid",
+      "g"."value_geometry"
+    ) && ST_MakeEnvelope($6, $6, $7, $7, $3)
+  )
+1: Double -0.000001
+2: Double 1.000001
+3: Int 4326
+4: Double 4.999999
+5: Double 6.000001
+6: Double 8.999999
+7: Double 10.000001

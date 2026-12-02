@@ -347,14 +347,14 @@ SELECT
             "qh"."value_geometry_reach",
             "qh"."value_geometry_valid",
             "qh"."value_geometry"
-          )::box2d && ST_MakeValid(ST_GeomFromEWKB($5))::box2d
+          )::box2d && ST_MakeEnvelope($5, $6, $7, $8, $9)::box2d
         )
         AND _ST_Within(
           COALESCE(
             "qh"."value_geometry_valid",
             "qh"."value_geometry"
           ),
-          ST_MakeValid(ST_GeomFromEWKB($5))
+          ST_MakeValid(ST_GeomFromEWKB($10))
         )
       )
       AND "qh"."value_kind" <> (0)
@@ -363,7 +363,7 @@ SELECT
   ) AS "leaf_1",
   EXISTS (
     SELECT
-      $6
+      $11
     FROM
       (
         SELECT
@@ -621,7 +621,7 @@ SELECT
       ) AS "sh"
     WHERE
       "sh"."observed_at" IS NOT NULL
-      AND ("sh"."scope_path" ~ ($7::lquery))
+      AND ("sh"."scope_path" ~ ($12::lquery))
       AND "sh"."observed_at" >= $3
   ) AS "leaf_2"
 FROM
@@ -718,12 +718,17 @@ FROM
       )
   ) AS "e"
 WHERE
-  "e"."id" = ANY($8)
+  "e"."id" = ANY($13)
 1: Int 7
 2: BigDecimal 100
 3: ChronoDateTimeUtc '2019-01-01 00:00:00.000000 +00:00'
 4: Int 9
-5: Bytes '\x0101000020E6100000000000000000F03F0000000000000040'
-6: Int 1
-7: String 'Madrid'
-8: Array ARRAY ['urn:ngsi-ld:Vehicle:1','urn:ngsi-ld:Vehicle:2']
+5: Double 0.999999
+6: Double 1.999999
+7: Double 1.000001
+8: Double 2.000001
+9: Int 4326
+10: Bytes '\x0101000020E6100000000000000000F03F0000000000000040'
+11: Int 1
+12: String 'Madrid'
+13: Array ARRAY ['urn:ngsi-ld:Vehicle:1','urn:ngsi-ld:Vehicle:2']

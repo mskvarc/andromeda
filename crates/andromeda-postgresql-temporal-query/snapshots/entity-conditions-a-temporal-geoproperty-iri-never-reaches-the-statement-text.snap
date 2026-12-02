@@ -281,7 +281,7 @@ WITH
               "qh"."value_geometry"
             )::box2d && (
               SELECT
-                ST_MakeValid(ST_GeomFromEWKB($2)))::box2d
+                ST_MakeEnvelope($2, $3, $4, $5, $6))::box2d
           )
           AND _ST_Within(
             COALESCE(
@@ -290,7 +290,7 @@ WITH
             ),
             (
               SELECT
-                ST_MakeValid(ST_GeomFromEWKB($2)))
+                ST_MakeValid(ST_GeomFromEWKB($7)))
           )
         )
         AND "qh"."value_kind" <> (0)
@@ -387,7 +387,7 @@ WITH
     AND (
       "rs"."value_extent" && (
         SELECT
-          ST_MakeValid(ST_GeomFromEWKB($2)))
+          ST_MakeEnvelope($2, $3, $4, $5, $6))
     )
   UNION ALL
   (
@@ -419,7 +419,7 @@ FROM
           "counted"
         FROM
           "short_walk_count"
-      ) >= $3
+      ) >= $8
     ORDER BY
       "entity_id" ASC
     LIMIT
@@ -714,7 +714,7 @@ UNION ALL
                   "qh"."value_geometry"
                 )::box2d && (
                   SELECT
-                    ST_MakeValid(ST_GeomFromEWKB($2)))::box2d
+                    ST_MakeEnvelope($2, $3, $4, $5, $6))::box2d
               )
               AND _ST_Within(
                 COALESCE(
@@ -723,7 +723,7 @@ UNION ALL
                 ),
                 (
                   SELECT
-                    ST_MakeValid(ST_GeomFromEWKB($2)))
+                    ST_MakeValid(ST_GeomFromEWKB($7)))
               )
             )
             AND "qh"."value_kind" <> (0)
@@ -734,13 +734,13 @@ UNION ALL
             "counted"
           FROM
             "short_walk_count"
-        ) < $3
+        ) < $8
         AND (
           SELECT
             "counted"
           FROM
             "candidates_count"
-        ) <= $4
+        ) <= $9
         AND EXISTS (
           SELECT
             1
@@ -1091,7 +1091,7 @@ UNION ALL
                   "qh"."value_geometry"
                 )::box2d && (
                   SELECT
-                    ST_MakeValid(ST_GeomFromEWKB($2)))::box2d
+                    ST_MakeEnvelope($2, $3, $4, $5, $6))::box2d
               )
               AND _ST_Within(
                 COALESCE(
@@ -1100,7 +1100,7 @@ UNION ALL
                 ),
                 (
                   SELECT
-                    ST_MakeValid(ST_GeomFromEWKB($2)))
+                    ST_MakeValid(ST_GeomFromEWKB($7)))
               )
             )
             AND "qh"."value_kind" <> (0)
@@ -1111,13 +1111,13 @@ UNION ALL
             "counted"
           FROM
             "short_walk_count"
-        ) < $3
+        ) < $8
         AND (
           SELECT
             "counted"
           FROM
             "candidates_count"
-        ) > $4
+        ) > $9
         AND EXISTS (
           SELECT
             1
@@ -1194,6 +1194,11 @@ UNION ALL
     ) AS "walk"
 )
 1: Int 9
-2: Bytes '\x0101000020E6100000000000000000F03F0000000000000040'
-3: BigUnsigned 20
-4: BigUnsigned 10000
+2: Double 0.999999
+3: Double 1.999999
+4: Double 1.000001
+5: Double 2.000001
+6: Int 4326
+7: Bytes '\x0101000020E6100000000000000000F03F0000000000000040'
+8: BigUnsigned 20
+9: BigUnsigned 10000

@@ -6,7 +6,8 @@
 use crate::{broker::BrokerClient, unchecked_outcome::read_as};
 use ngsi_ld::{
     client::{ClientError, ReqwestError},
-    http::{RequestError, ResponseError, ResponseHead, UncheckedRequest, operation::Operation},
+    http::{Page, RequestError, ResponseError, ResponseHead, UncheckedRequest, operation::Operation},
+    model::{Entity, Output},
 };
 
 /// Why the first page of a cursor walk could not be read.
@@ -52,6 +53,32 @@ pub async fn first_page<O: Operation + Sync>(client: &BrokerClient, operation: &
     let head = ResponseHead::new(answer.headers().clone());
     let page = read_as(operation, &sent, answer)?;
     Ok(CursorStart { head, page })
+}
+
+/// Every Entity the cursor walk of `operation` on `client` answers, from its first page by next links to its last, in
+/// the order the pages give them.
+///
+/// # Errors
+///
+/// Returns [`CursorWalkError`] when a page cannot be written or sent, the broker refuses it, or the answer is not a
+/// page of the operation.
+pub async fn walked_entities<O: Operation<Outcome = Page<Entity<Output>>> + Sync>(
+    client: &BrokerClient,
+    operation: &O,
+) -> Result<Vec<Entity<Output>>, CursorWalkError> {
+    let mut page = first_page(client, operation).await?.page;
+    let mut walked = Vec::new();
+    loop {
+        let next = match page.next_page() {
+            Some(request) => Some(client.send(&request).await?),
+            None => None,
+        };
+        walked.extend(page.into_items());
+        match next {
+            Some(next) => page = next,
+            None => return Ok(walked),
+        }
+    }
 }
 
 #[cfg(test)]

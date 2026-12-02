@@ -79,7 +79,7 @@ WITH
               "qh"."value_geometry"
             )::box2d && (
               SELECT
-                ST_MakeValid(ST_GeomFromEWKB($2)))::box2d
+                ST_MakeEnvelope($2, $3, $4, $5, $6))::box2d
           )
           AND _ST_Contains(
             COALESCE(
@@ -88,12 +88,12 @@ WITH
             ),
             (
               SELECT
-                ST_MakeValid(ST_GeomFromEWKB($2)))
+                ST_MakeValid(ST_GeomFromEWKB($7)))
           )
         )
         AND "qh"."value_kind" <> (0)
         AND "qh"."created_at" IS NOT NULL
-        AND "qh"."created_at" < $3
+        AND "qh"."created_at" < $8
     )
     AND EXISTS (
       SELECT
@@ -138,7 +138,7 @@ WITH
             JOIN "entities" AS "re" ON "re"."entity_key" = "rs"."entity_key"
         ) AS "ah"
       WHERE
-        "ah"."created_at" < $3
+        "ah"."created_at" < $8
         AND "ah"."entity_id" = "e"."id"
     )
   ORDER BY
@@ -162,7 +162,7 @@ WITH
     AND (
       "rs"."value_extent" && (
         SELECT
-          ST_MakeValid(ST_GeomFromEWKB($2)))
+          ST_MakeEnvelope($2, $3, $4, $5, $6))
     )
   LIMIT
     10001
@@ -187,7 +187,7 @@ FROM
           "counted"
         FROM
           "short_walk_count"
-      ) >= $4
+      ) >= $9
     ORDER BY
       "entity_id" ASC
     LIMIT
@@ -274,7 +274,7 @@ UNION ALL
                   "qh"."value_geometry"
                 )::box2d && (
                   SELECT
-                    ST_MakeValid(ST_GeomFromEWKB($2)))::box2d
+                    ST_MakeEnvelope($2, $3, $4, $5, $6))::box2d
               )
               AND _ST_Contains(
                 COALESCE(
@@ -283,25 +283,25 @@ UNION ALL
                 ),
                 (
                   SELECT
-                    ST_MakeValid(ST_GeomFromEWKB($2)))
+                    ST_MakeValid(ST_GeomFromEWKB($7)))
               )
             )
             AND "qh"."value_kind" <> (0)
             AND "qh"."created_at" IS NOT NULL
-            AND "qh"."created_at" < $3
+            AND "qh"."created_at" < $8
         )
         AND (
           SELECT
             "counted"
           FROM
             "short_walk_count"
-        ) < $4
+        ) < $9
         AND (
           SELECT
             "counted"
           FROM
             "candidates_count"
-        ) <= $5
+        ) <= $10
         AND EXISTS (
           SELECT
             1
@@ -345,7 +345,7 @@ UNION ALL
                 JOIN "entities" AS "re" ON "re"."entity_key" = "rs"."entity_key"
             ) AS "ah"
           WHERE
-            "ah"."created_at" < $3
+            "ah"."created_at" < $8
             AND "ah"."entity_id" = "e"."id"
         )
       ORDER BY
@@ -427,7 +427,7 @@ UNION ALL
                   "qh"."value_geometry"
                 )::box2d && (
                   SELECT
-                    ST_MakeValid(ST_GeomFromEWKB($2)))::box2d
+                    ST_MakeEnvelope($2, $3, $4, $5, $6))::box2d
               )
               AND _ST_Contains(
                 COALESCE(
@@ -436,25 +436,25 @@ UNION ALL
                 ),
                 (
                   SELECT
-                    ST_MakeValid(ST_GeomFromEWKB($2)))
+                    ST_MakeValid(ST_GeomFromEWKB($7)))
               )
             )
             AND "qh"."value_kind" <> (0)
             AND "qh"."created_at" IS NOT NULL
-            AND "qh"."created_at" < $3
+            AND "qh"."created_at" < $8
         )
         AND (
           SELECT
             "counted"
           FROM
             "short_walk_count"
-        ) < $4
+        ) < $9
         AND (
           SELECT
             "counted"
           FROM
             "candidates_count"
-        ) > $5
+        ) > $10
         AND EXISTS (
           SELECT
             1
@@ -498,7 +498,7 @@ UNION ALL
                 JOIN "entities" AS "re" ON "re"."entity_key" = "rs"."entity_key"
             ) AS "ah"
           WHERE
-            "ah"."created_at" < $3
+            "ah"."created_at" < $8
             AND "ah"."entity_id" = "e"."id"
         )
       ORDER BY
@@ -508,7 +508,12 @@ UNION ALL
     ) AS "walk"
 )
 1: Int 2
-2: Bytes '\x0101000020E610000000000000000012400000000000404A40'
-3: ChronoDateTimeUtc '2030-01-01 00:00:00.000000 +00:00'
-4: BigUnsigned 20
-5: BigUnsigned 10000
+2: Double 4.499999
+3: Double 52.499999
+4: Double 4.500001
+5: Double 52.500001
+6: Int 4326
+7: Bytes '\x0101000020E610000000000000000012400000000000404A40'
+8: ChronoDateTimeUtc '2030-01-01 00:00:00.000000 +00:00'
+9: BigUnsigned 20
+10: BigUnsigned 10000

@@ -2,19 +2,18 @@
 //! one.
 
 use crate::partitioned_rtree::Indexed;
-use andromeda_ngsi_ld_geometry::{geo_rel::GeoRel, great_circle::great_circle_bounds, near_envelope::NearEnvelope, planar::PlanarGeometry};
+use andromeda_ngsi_ld_geometry::{geo_rel::GeoRel, planar::PlanarGeometry, reach_region::ReachRegion};
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use rstar::{AABB, RTreeObject};
 
 /// The box a single subscription's `geoQ` can match inside.
 ///
-/// The envelope is the reference geometry's great-circle bounds and, for a
-/// `near` filter with a `maxDistance`, the [`NearEnvelope`] around them: every
-/// point within that distance on the WGS 84 spheroid, which is where clause
-/// 4.10 `near` is measured. It never under-covers; what it over-covers the
-/// caller's exact judgement rejects. An envelope that wraps across the
-/// antimeridian is held as the full longitude band, the one box an R-tree
-/// object carries.
+/// The envelope is the one rectangle holding the [`ReachRegion`] of the
+/// subscription's relation against its reference: every geometry the `geoQ`
+/// matches meets it. It never under-covers; what it over-covers the caller's
+/// exact judgement rejects. A region that wraps across the antimeridian is
+/// held as the full longitude band it spans, the one box an R-tree object
+/// carries.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SubEntry {
     /// Subscription identifier.
@@ -28,9 +27,9 @@ pub struct SubEntry {
 pub enum SubscriptionPlacement {
     /// Every geometry the relation matches meets the entry's box.
     Boxed(SubEntry),
-    /// No box bounds what the relation matches: clause 4.10 `disjoint` and a
-    /// `near` with only a `minDistance` match away from the reference, where no
-    /// box around it reaches, and a reference with no coordinates has no box.
+    /// No one box short of the whole plane holds what the relation matches:
+    /// clause 4.10 `disjoint` and a `near` with only a `minDistance` match away
+    /// from the reference, and a reference with no coordinates has no box.
     Unboxed,
 }
 
@@ -43,23 +42,14 @@ impl SubscriptionPlacement {
     /// subscription carries would make an R-tree a subscription cache.
     #[must_use]
     pub fn of(subscription_id: Identifier, reference: &PlanarGeometry, georel: &GeoRel) -> SubscriptionPlacement {
-        let Some(bounds) = great_circle_bounds(reference) else {
-            return SubscriptionPlacement::Unboxed;
-        };
-        let rect = match georel {
-            // A `minDistance` beside the `maxDistance` only narrows what the
-            // maximum already bounds.
-            GeoRel::Near {
-                max_distance: Some(max_distance),
-                ..
-            } => NearEnvelope::around(bounds, *max_distance).covering_rect(),
-            GeoRel::Near { max_distance: None, .. } | GeoRel::Disjoint => return SubscriptionPlacement::Unboxed,
-            GeoRel::Within | GeoRel::Contains | GeoRel::Intersects | GeoRel::Equals | GeoRel::Overlaps => bounds,
-        };
-        SubscriptionPlacement::Boxed(SubEntry {
-            subscription_id,
-            envelope: AABB::from_corners([rect.min().x, rect.min().y], [rect.max().x, rect.max().y]),
-        })
+        ReachRegion::of(georel, reference)
+            .covering_rect()
+            .map_or(SubscriptionPlacement::Unboxed, |rect| {
+                SubscriptionPlacement::Boxed(SubEntry {
+                    subscription_id,
+                    envelope: AABB::from_corners([rect.min().x, rect.min().y], [rect.max().x, rect.max().y]),
+                })
+            })
     }
 }
 

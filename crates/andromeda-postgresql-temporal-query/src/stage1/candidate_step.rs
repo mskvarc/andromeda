@@ -24,7 +24,6 @@ use andromeda_ngsi_ld_query::{
     temporal::{compiled::CompiledTemporalQuery, contributed_entities::ContributedEntities},
 };
 use andromeda_postgresql_query::{
-    error::RenderError,
     geo_reference::ReferenceReading,
     history_source::HistoryBranch,
     id_pattern_trigrams::{ID_PATTERN_CANDIDATE_BOUND, ID_PATTERN_SHORT_WALK, trigram_pattern},
@@ -100,36 +99,31 @@ impl<'q> CandidateStep<'q> {
     /// identifier pattern applies when one selector carries it: several
     /// selectors pair each pattern with its own type, which one read of the
     /// trigrams cannot.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`RenderError::ReferenceGeometryEncoding`] when the geoquery's
-    /// reference geometry has no EWKB spelling the store can bind.
-    pub(super) fn chosen(compiled: &'q CompiledTemporalQuery, names: &'q QueryNames) -> Result<Option<CandidateStep<'q>>, RenderError> {
+    pub(super) fn chosen(compiled: &'q CompiledTemporalQuery, names: &'q QueryNames) -> Option<CandidateStep<'q>> {
         match compiled.entities.considered {
             ConsideredEntities::Selected => {}
-            ConsideredEntities::NoEntity => return Ok(None),
+            ConsideredEntities::NoEntity => return None,
         }
         if compiled.ordering.is_some() {
-            return Ok(None);
+            return None;
         }
         let pattern = match compiled.entities.selectors.as_slice() {
             [selector] => trigram_pattern(selector.identifier_axis()),
             _ => None,
         };
         if let Some(pattern) = pattern {
-            return Ok(Some(CandidateStep::IdPattern(pattern)));
+            return Some(CandidateStep::IdPattern(pattern));
         }
         if let Some(scope_q) = compiled.entities.scope_q.as_ref() {
-            return Ok(Some(CandidateStep::ScopePaths(scope_q, &compiled.contributed)));
+            return Some(CandidateStep::ScopePaths(scope_q, &compiled.contributed));
         }
-        if let Some(buckets) = BucketRead::of(compiled, names)? {
-            return Ok(Some(CandidateStep::GeometryBuckets(buckets)));
+        if let Some(buckets) = BucketRead::of(compiled, names) {
+            return Some(CandidateStep::GeometryBuckets(buckets));
         }
-        if let Some(extents) = ExtentRead::of(compiled, names)? {
-            return Ok(Some(CandidateStep::GeometryExtents(extents)));
+        if let Some(extents) = ExtentRead::of(compiled, names) {
+            return Some(CandidateStep::GeometryExtents(extents));
         }
-        Ok(WindowRead::of(compiled).map(CandidateStep::Window))
+        WindowRead::of(compiled).map(CandidateStep::Window)
     }
 
     /// How many Evolutions the short walk visits before the candidates are
@@ -346,10 +340,10 @@ mod tests {
     fn the_geometry_buckets_take_precedence_over_the_geometry_extents() {
         let names = sensor_names();
         let near = near_query(4.5, "2000");
-        let observed = CandidateStep::chosen(&near, &names).expect("renders");
+        let observed = CandidateStep::chosen(&near, &names);
         assert!(matches!(observed, Some(CandidateStep::GeometryBuckets(_))), "{observed:?}");
         let created = on_axis(near_query(4.5, "2000"), TimeProp::Created);
-        let step = CandidateStep::chosen(&created, &names).expect("renders");
+        let step = CandidateStep::chosen(&created, &names);
         assert!(matches!(step, Some(CandidateStep::GeometryExtents(_))), "{step:?}");
     }
 

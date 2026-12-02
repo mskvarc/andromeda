@@ -55,21 +55,26 @@ WHERE
             "qh"."value_geometry_reach",
             "qh"."value_geometry_valid",
             "qh"."value_geometry"
-          )::box2d && ST_MakeValid(ST_GeomFromEWKB($3))::box2d
+          )::box2d && ST_MakeEnvelope($3, $4, $5, $6, $7)::box2d
         )
         AND _ST_Within(
           COALESCE(
             "qh"."value_geometry_valid",
             "qh"."value_geometry"
           ),
-          ST_MakeValid(ST_GeomFromEWKB($3))
+          ST_MakeValid(ST_GeomFromEWKB($8))
         )
       )
       AND "qh"."value_kind" <> (0)
       AND "qh"."observed_at" IS NOT NULL
-      AND "qh"."observed_at" < $4
+      AND "qh"."observed_at" < $9
   )
 1: Int 1
 2: Int 2
-3: Bytes '\x0103000020E61000000100000005000000F6285C8FC2F511401F85EB51B83E4A400AD7A3703D0A12401F85EB51B83E4A400AD7A3703D0A1240E17A14AE47414A40F6285C8FC2F51140E17A14AE47414A40F6285C8FC2F511401F85EB51B83E4A40'
-4: ChronoDateTimeUtc '2030-01-01 00:00:00.000000 +00:00'
+3: Double 4.489999
+4: Double 52.489999000000005
+5: Double 4.510001
+6: Double 52.510000999999995
+7: Int 4326
+8: Bytes '\x0103000020E61000000100000005000000F6285C8FC2F511401F85EB51B83E4A400AD7A3703D0A12401F85EB51B83E4A400AD7A3703D0A1240E17A14AE47414A40F6285C8FC2F51140E17A14AE47414A40F6285C8FC2F511401F85EB51B83E4A40'
+9: ChronoDateTimeUtc '2030-01-01 00:00:00.000000 +00:00'

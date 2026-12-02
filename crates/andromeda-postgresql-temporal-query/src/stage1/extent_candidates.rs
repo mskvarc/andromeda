@@ -27,7 +27,6 @@ use crate::{
 };
 use andromeda_ngsi_ld_query::temporal::{compiled::CompiledTemporalQuery, contributed_entities::ContributedEntities};
 use andromeda_postgresql_query::{
-    error::RenderError,
     geo_reference::ReferenceReading,
     history_source::{HistoryBranch, PendingEntries},
     query_names::QueryNames,
@@ -73,25 +72,14 @@ impl<'q> ExtentRead<'q> {
     /// The extent read of `compiled`: `None` without a geoquery, for a
     /// `GeoProperty` the dictionary never keyed, which no stream records, and
     /// for a relation that admits no box.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`RenderError::ReferenceGeometryEncoding`] when the reference
-    /// geometry has no EWKB spelling the store can bind.
-    pub(super) fn of(compiled: &'q CompiledTemporalQuery, names: &QueryNames) -> Result<Option<ExtentRead<'q>>, RenderError> {
-        let Some(geo) = &compiled.entities.geo else {
-            return Ok(None);
-        };
-        let Some(geoproperty) = names.attributes.get_str(geo.geoproperty.as_str()) else {
-            return Ok(None);
-        };
-        Ok(
-            GeometryOverlap::of(geo, &GeometryBox::stream_extent(Expr::col((Rs, TemporalAttributeStreams::ValueExtent))))?.map(|overlap| ExtentRead {
-                geoproperty,
-                overlap,
-                contributed: &compiled.contributed,
-            }),
-        )
+    pub(super) fn of(compiled: &'q CompiledTemporalQuery, names: &QueryNames) -> Option<ExtentRead<'q>> {
+        let geo = compiled.entities.geo.as_ref()?;
+        let geoproperty = names.attributes.get_str(geo.geoproperty.as_str())?;
+        GeometryOverlap::of(geo, &GeometryBox::stream_extent(Expr::col((Rs, TemporalAttributeStreams::ValueExtent)))).map(|overlap| ExtentRead {
+            geoproperty,
+            overlap,
+            contributed: &compiled.contributed,
+        })
     }
 
     /// The Evolutions of `branch` holding a stream of the `GeoProperty` whose
@@ -127,7 +115,7 @@ mod tests {
         extent_candidates::ExtentRead,
         query_fixture::{geo_query, ids, near_query, on_axis, opened, point, recorded_stage1, sensor_names, stage1_on},
     };
-    use andromeda_ngsi_ld_geometry::{geo_rel::GeoRel, great_circle::great_circle_bounds, near_envelope::NearEnvelope, positive_distance::PositiveDistance};
+    use andromeda_ngsi_ld_geometry::{geo_rel::GeoRel, geometry::Geometry, positive_distance::PositiveDistance, reach_region::ReachRegion};
     use andromeda_ngsi_ld_lexicon::time_prop::TimeProp;
     use andromeda_ngsi_ld_query::{
         count_policy::CountPolicy,
@@ -165,15 +153,25 @@ mod tests {
             .collect()
     }
 
-    /// The four bounds of each rectangle of the near envelope of `metres`
-    /// around `longitude`, 52.5.
-    fn envelope_bounds(longitude: f64, metres: &str) -> Vec<f64> {
-        let reference = great_circle_bounds(&point(&serde_json::json!([longitude, 52.5])).planar()).expect("a point has bounds");
-        NearEnvelope::around(reference, PositiveDistance::from_str(metres).expect("positive distance"))
+    /// The four bounds of each rectangle of the region `georel` reaches
+    /// around `reference`.
+    fn region_bounds(georel: &GeoRel, reference: &Geometry) -> Vec<f64> {
+        ReachRegion::of(georel, &reference.planar())
             .rects()
+            .expect("a bounded region")
             .iter()
             .flat_map(|rect| [rect.min().x, rect.min().y, rect.max().x, rect.max().y])
             .collect()
+    }
+
+    /// The four bounds of each rectangle of the near envelope of `metres`
+    /// around `longitude`, 52.5.
+    fn envelope_bounds(longitude: f64, metres: &str) -> Vec<f64> {
+        let near = GeoRel::Near {
+            max_distance: Some(PositiveDistance::from_str(metres).expect("positive distance")),
+            min_distance: None,
+        };
+        region_bounds(&near, &point(&serde_json::json!([longitude, 52.5])))
     }
 
     #[test]
@@ -206,14 +204,14 @@ mod tests {
     #[test]
     fn the_near_envelope_is_the_entity_geo_querys() {
         let compiled = near_query(4.5, "2000");
-        let read = ExtentRead::of(&compiled, &sensor_names()).expect("renders").expect("a near box");
+        let read = ExtentRead::of(&compiled, &sensor_names()).expect("a near box");
         let single = read.candidates(&HistoryBranch::live_recorded(), ReferenceReading::Inline);
         assert_statement_snapshot!("extent-candidates-the-near-envelope-is-the-entity-geo-querys-1", single);
         let (_, values) = single.build(PostgresQueryBuilder);
         assert_eq!(doubles(&values), envelope_bounds(4.5, "2000"));
 
         let compiled = near_query(179.99, "2000");
-        let read = ExtentRead::of(&compiled, &sensor_names()).expect("renders").expect("a near box");
+        let read = ExtentRead::of(&compiled, &sensor_names()).expect("a near box");
         let split = read.candidates(&HistoryBranch::live_recorded(), ReferenceReading::Inline);
         assert_statement_snapshot!("extent-candidates-the-near-envelope-is-the-entity-geo-querys-2", split);
         let (_, values) = split.build(PostgresQueryBuilder);

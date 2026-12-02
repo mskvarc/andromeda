@@ -21,6 +21,7 @@ use crate::{
     spherical_polygon::{SphericalPolygon, polygons_of},
 };
 use geo::{BoundingRect, Coord, Line, LineString, Polygon, Rect};
+use std::borrow::Cow;
 
 /// The longitude/latitude rectangle covering every point of `geometry` when its
 /// edges are read as great-circle arcs and its polygons as
@@ -34,7 +35,20 @@ use geo::{BoundingRect, Coord, Line, LineString, Polygon, Rect};
 /// no pole; one that holds a pole reaches it, at every longitude.
 #[must_use]
 pub fn great_circle_bounds(geometry: &PlanarGeometry) -> Option<Rect<f64>> {
-    let bounds = arcs(geometry.as_geo()).into_iter().map(arc_bounds).reduce(|bounds, arc| {
+    let bounds = bounds_of_arcs(&arcs(geometry.as_geo()))?;
+    Some(polar_reach(polygons_of(geometry.as_geo()), bounds))
+}
+
+/// The great-circle bounds of one polygon part, as [`great_circle_bounds`]
+/// reads a geometry holding it alone, or `None` for a part with no ring.
+pub(crate) fn part_bounds(polygon: &Polygon<f64>) -> Option<Rect<f64>> {
+    let bounds = bounds_of_arcs(&polygon_arcs(polygon))?;
+    Some(polar_reach(vec![Cow::Borrowed(polygon)], bounds))
+}
+
+/// The rectangle covering every one of `arcs`, `None` when there is none.
+fn bounds_of_arcs(arcs: &[Line<f64>]) -> Option<Rect<f64>> {
+    arcs.iter().map(|arc| arc_bounds(*arc)).reduce(|bounds, arc| {
         Rect::new(
             Coord {
                 x: bounds.min().x.min(arc.min().x),
@@ -45,14 +59,13 @@ pub fn great_circle_bounds(geometry: &PlanarGeometry) -> Option<Rect<f64>> {
                 y: bounds.max().y.max(arc.max().y),
             },
         )
-    })?;
-    Some(polar_reach(geometry.as_geo(), bounds))
+    })
 }
 
-/// `bounds` grown to the pole and around every longitude for each pole a
-/// polygon of `geometry` holds.
-fn polar_reach(geometry: &geo::Geometry<f64>, bounds: Rect<f64>) -> Rect<f64> {
-    let polygons: Vec<SphericalPolygon<'_>> = polygons_of(geometry).into_iter().map(SphericalPolygon::of).collect();
+/// `bounds` grown to the pole and around every longitude for each pole one
+/// of `polygons` holds.
+fn polar_reach(polygons: Vec<Cow<'_, Polygon<f64>>>, bounds: Rect<f64>) -> Rect<f64> {
+    let polygons: Vec<SphericalPolygon<'_>> = polygons.into_iter().map(SphericalPolygon::of).collect();
     let holds = |latitude: f64| polygons.iter().any(|polygon| polygon.covers(Coord { x: 0.0, y: latitude }));
     match (holds(-90.0), holds(90.0)) {
         (false, false) => bounds,
@@ -106,6 +119,13 @@ fn collect_line_string(line_string: &LineString<f64>, collected: &mut Vec<Line<f
         [only] => collected.push(Line::new(*only, *only)),
         positions => collected.extend(positions.iter().zip(positions.iter().skip(1)).map(|(start, end)| Line::new(*start, *end))),
     }
+}
+
+/// The arcs of every ring of one polygon.
+pub(crate) fn polygon_arcs(polygon: &Polygon<f64>) -> Vec<Line<f64>> {
+    let mut collected = Vec::new();
+    collect_polygon(polygon, &mut collected);
+    collected
 }
 
 /// Append the arcs of every ring of one polygon.

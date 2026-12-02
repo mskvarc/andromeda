@@ -9,7 +9,6 @@
 
 use andromeda_ngsi_ld_query::geo::compiled_geo_query::CompiledGeoQuery;
 use andromeda_postgresql_query::{
-    error::RenderError,
     geo_reference::{GeoReference, ReferenceReading},
     stored_geometry::{BoxIndexing, GeometryBox, box_test},
 };
@@ -27,16 +26,11 @@ pub(super) struct GeometryOverlap {
 impl GeometryOverlap {
     /// The index-served test of `subject` against the box `geo`'s relation
     /// admits, `None` for a relation that admits no box.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`RenderError::ReferenceGeometryEncoding`] when the reference
-    /// geometry has no EWKB spelling the store can bind.
-    pub(super) fn of(geo: &CompiledGeoQuery, subject: &GeometryBox) -> Result<Option<GeometryOverlap>, RenderError> {
+    pub(super) fn of(geo: &CompiledGeoQuery, subject: &GeometryBox) -> Option<GeometryOverlap> {
         let render = |reading| box_test(&geo.georel, &GeoReference::new(geo.geometry(), reading), subject, BoxIndexing::Indexed);
-        Ok(render(ReferenceReading::Inline)?
-            .zip(render(ReferenceReading::Once)?)
-            .map(|(inline, once)| GeometryOverlap { inline, once }))
+        render(ReferenceReading::Inline)
+            .zip(render(ReferenceReading::Once))
+            .map(|(inline, once)| GeometryOverlap { inline, once })
     }
 
     /// The test as a statement that reads the reference as `reading` says

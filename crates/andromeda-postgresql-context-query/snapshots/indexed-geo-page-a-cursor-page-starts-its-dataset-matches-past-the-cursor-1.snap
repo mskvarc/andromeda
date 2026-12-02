@@ -59,7 +59,7 @@ FROM
                                 "geo_location_instance"."value_geometry"
                               ) && (
                                 SELECT
-                                  ST_MakeValid(ST_GeomFromEWKB($3)))
+                                  ST_MakeEnvelope($3, $4, $5, $6, $7))
                             ) OFFSET 0
                         ) AS "geo_location_instance"
                         JOIN "entity_search" AS "geo_entity_search" ON "geo_entity_search"."entity_key" = "geo_location_instance"."entity_key"
@@ -74,13 +74,13 @@ FROM
                           ),
                           (
                             SELECT
-                              ST_MakeValid(ST_GeomFromEWKB($3)))
+                              ST_MakeValid(ST_GeomFromEWKB($8)))
                         )
                     ) AS "geo_dataset_matched"
                     JOIN "entities" AS "geo_dataset_entity" ON "geo_dataset_entity"."entity_key" = "geo_dataset_matched"."entity_key"
                   WHERE
-                    "geo_dataset_entity"."id" > $4
-                    AND "geo_dataset_entity"."id" <= $5
+                    "geo_dataset_entity"."id" > $9
+                    AND "geo_dataset_entity"."id" <= $10
                 )
               ) AS "index_named"
             ORDER BY
@@ -105,7 +105,7 @@ FROM
             "entity_search"."entity_type_name_keys" @> (ARRAY[3])
           )
           AND "entities"."id" = "named"."id"
-          AND "entities"."id" > $4
+          AND "entities"."id" > $9
         ORDER BY
           "sort_0" ASC OFFSET 0
       ) AS "walked"
@@ -130,13 +130,13 @@ FROM
                   "geo_default"."location"
                 )::box2d && (
                   SELECT
-                    ST_MakeValid(ST_GeomFromEWKB($3)))::box2d
+                    ST_MakeEnvelope($3, $4, $5, $6, $7))::box2d
               )
               AND _ST_Within(
                 "geo_default"."location",
                 (
                   SELECT
-                    ST_MakeValid(ST_GeomFromEWKB($3)))
+                    ST_MakeValid(ST_GeomFromEWKB($8)))
               )
           )
           OR EXISTS (
@@ -161,7 +161,7 @@ FROM
                   "geo_location_instance"."value_geometry"
                 )::box2d && (
                   SELECT
-                    ST_MakeValid(ST_GeomFromEWKB($3)))::box2d
+                    ST_MakeEnvelope($3, $4, $5, $6, $7))::box2d
               )
               AND _ST_Within(
                 COALESCE(
@@ -170,7 +170,7 @@ FROM
                 ),
                 (
                   SELECT
-                    ST_MakeValid(ST_GeomFromEWKB($3)))
+                    ST_MakeValid(ST_GeomFromEWKB($8)))
               )
           ) OFFSET 0
       ) AS "kept" ON TRUE
@@ -201,6 +201,11 @@ ORDER BY
   "page"."sort_0" ASC
 1: Array ARRAY ['urn:ngsi-ld:Sensor:s002','urn:ngsi-ld:Sensor:s003']
 2: Int 9
-3: Bytes '\x0103000020E610000001000000050000000000000000000000000000000000444000000000000024400000000000004440000000000000244000000000000049400000000000000000000000000000494000000000000000000000000000004440'
-4: String 'urn:ngsi-ld:Sensor:s001'
-5: String 'urn:ngsi-ld:Sensor:s003'
+3: Double -0.000001
+4: Double 39.999999
+5: Double 10.000001
+6: Double 50.000001
+7: Int 4326
+8: Bytes '\x0103000020E610000001000000050000000000000000000000000000000000444000000000000024400000000000004440000000000000244000000000000049400000000000000000000000000000494000000000000000000000000000004440'
+9: String 'urn:ngsi-ld:Sensor:s001'
+10: String 'urn:ngsi-ld:Sensor:s003'
