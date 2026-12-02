@@ -43,7 +43,7 @@ impl Reach {
         );
         let cover = match region {
             ReachRegion::Cover(cover) => Some(cover),
-            ReachRegion::Whole => None,
+            ReachRegion::Whole | ReachRegion::Outside(_) => None,
         };
         Some(Reach { cover, ..boxes })
     }

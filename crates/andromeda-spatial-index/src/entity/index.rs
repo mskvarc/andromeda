@@ -98,9 +98,10 @@ impl SpatialEntityIndex {
     /// would answer. `None` means the index declines to narrow, which is not
     /// the same answer as no candidate: the caller falls through to the store
     /// rather than reporting that nothing matched. It declines when the
-    /// partition's scope has not been seeded, and for `disjoint` and for a
-    /// `near` with only a `minDistance`, which match away from the reference
-    /// so that no envelope bounds them. An entity `chunk` leaves out is
+    /// partition's scope has not been seeded, and when no box bounds the
+    /// region the relation reaches
+    /// ([`ReachRegion::Whole`](andromeda_ngsi_ld_geometry::reach_region::ReachRegion::Whole)): a `disjoint`
+    /// whose reference has no inside to exclude. An entity `chunk` leaves out is
     /// neither named nor counted. A seeded scope with no partition for the key
     /// answers with no candidate, because its rebuild found no entity of that
     /// type conveying the `GeoProperty`. An entity is named once, by the
@@ -190,7 +191,7 @@ mod tests {
         entity::{
             entry::SpatialEntry,
             index::{Admitted, SpatialEntityIndex},
-            ordered_read::{CandidateChunk, OrderedAnswer, OrderedFrom},
+            ordered_read::{CandidateChunk, CandidateDensity, OrderedAnswer, OrderedFrom},
         },
         key::SpatialKey,
         partitioned_rtree::Indexed,
@@ -200,8 +201,10 @@ mod tests {
         geo_rel::GeoRel,
         line_string_coordinates::LineStringCoordinates,
         linear_ring::LinearRing,
+        planar::PlanarGeometry,
         position::Position,
         positive_distance::PositiveDistance,
+        reach_region::ReachRegion,
     };
     use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Identifier, identifier_spelling::IdentifierSpelling};
     use andromeda_ngsi_ld_query::geo::default_location_narrowing::CandidateExtent;
@@ -237,6 +240,7 @@ mod tests {
         OrderedAnswer {
             ids: Vec::from(ids),
             extent: CandidateExtent::Complete,
+            density: CandidateDensity::Sparse,
         }
     }
 
@@ -320,12 +324,18 @@ mod tests {
         assert_eq!(found(&index, &GeoRel::Within, &square(0.0, 0.0, 1.0)), Some(complete([id])));
     }
 
+    /// `disjoint` leaves out the Entities whose box lies inside the
+    /// reference, and a point reference has no inside to leave out.
     #[test]
-    fn disjoint_declines_to_narrow() {
+    fn disjoint_narrows_to_the_entities_outside_the_reference_inside() {
         let index = seeded();
-        index.replace_entity(uri("urn:ngsi-ld:Vehicle:A"), [(key(), &square(0.0, 0.0, 2.0))]);
-        index.replace_entity(uri("urn:ngsi-ld:Vehicle:B"), [(key(), &square(50.0, 50.0, 1.0))]);
-        assert_eq!(found(&index, &GeoRel::Disjoint, &square(0.0, 0.0, 1.0)), None);
+        let around = uri("urn:ngsi-ld:Vehicle:A");
+        let far = uri("urn:ngsi-ld:Vehicle:B");
+        index.replace_entity(around.clone(), [(key(), &square(0.0, 0.0, 2.0))]);
+        index.replace_entity(far.clone(), [(key(), &square(50.0, 50.0, 1.0))]);
+        index.replace_entity(uri("urn:ngsi-ld:Vehicle:C"), [(key(), &point(0.1, 0.1))]);
+        assert_eq!(found(&index, &GeoRel::Disjoint, &square(0.0, 0.0, 1.0)), Some(complete([around, far])));
+        assert_eq!(found(&index, &GeoRel::Disjoint, &point(0.0, 0.0)), None);
     }
 
     /// A triangle whose box holds points the triangle does not.
@@ -489,11 +499,14 @@ mod tests {
         assert_eq!(found(&index, &near(Some("150"), None), &bremen()), Some(complete([id])));
     }
 
+    /// About 184 m from Bremen lies beyond 150 m; Bremen itself does not.
     #[test]
-    fn a_min_distance_only_near_declines_to_narrow() {
+    fn a_min_distance_only_near_leaves_out_the_entities_closer_than_it() {
         let index = seeded();
-        index.replace_entity(uri("urn:ngsi-ld:Building:any"), [(key(), &bremen())]);
-        assert_eq!(found(&index, &near(None, Some("150")), &bremen()), None);
+        let corner = uri("urn:ngsi-ld:Building:corner");
+        index.replace_entity(uri("urn:ngsi-ld:Building:at"), [(key(), &bremen())]);
+        index.replace_entity(corner.clone(), [(key(), &point(8.8091, 53.0770))]);
+        assert_eq!(found(&index, &near(None, Some("150")), &bremen()), Some(complete([corner])));
     }
 
     #[test]
@@ -575,6 +588,7 @@ mod tests {
             Some(OrderedAnswer {
                 ids: ids[..2].to_vec(),
                 extent: CandidateExtent::Prefix,
+                density: CandidateDensity::Dense,
             })
         );
         assert_eq!(
@@ -598,6 +612,7 @@ mod tests {
             Some(OrderedAnswer {
                 ids: vec![ids[0].clone()],
                 extent: CandidateExtent::Prefix,
+                density: CandidateDensity::Dense,
             })
         );
         assert_eq!(
@@ -951,5 +966,35 @@ mod tests {
         let answer = found(&grid(), &GeoRel::Intersects, &route).expect("a line has a reach");
         assert_eq!(answer.extent, CandidateExtent::Complete);
         assert_eq!(answer.ids, Vec::<IdentifierSpelling>::new());
+    }
+
+    /// 4 000 m from the centre of the grid leaves out the points of the box
+    /// around it, and names every other.
+    #[test]
+    fn a_sparse_far_query_names_only_entities_outside_the_exclusion() {
+        let index = grid();
+        let centre = point(0.05, 0.05);
+        let ReachRegion::Outside(exclusion) = ReachRegion::of(&near(None, Some("4000")), &PlanarGeometry::project(&centre)) else {
+            panic!("a minimum distance alone excludes a box");
+        };
+        let mut outside: Vec<IdentifierSpelling> = (0..100_u32)
+            .flat_map(|column| (0..100_u32).map(move |row| (column, row)))
+            .filter(|(column, row)| {
+                let (x, y) = (f64::from(*column) * 0.001, f64::from(*row) * 0.001);
+                !(exclusion.min().x < x && x < exclusion.max().x && exclusion.min().y < y && y < exclusion.max().y)
+            })
+            .map(|(column, row)| uri(&format!("urn:ngsi-ld:Vehicle:{column:03}-{row:03}")))
+            .collect();
+        outside.sort();
+        let answer = found(&index, &near(None, Some("4000")), &centre).expect("a minimum distance alone has a reach");
+        assert!(outside.len() < 10_000, "the box holds some of the grid");
+        assert_eq!(
+            answer,
+            OrderedAnswer {
+                ids: outside,
+                extent: CandidateExtent::Complete,
+                density: CandidateDensity::Sparse,
+            }
+        );
     }
 }

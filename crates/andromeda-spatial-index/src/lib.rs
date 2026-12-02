@@ -18,13 +18,12 @@
 //! [`andromeda_ngsi_ld_geometry::reach_region::ReachRegion`]: a reference
 //! covered piece by piece, and `near` envelopes that cover every point within
 //! the distance on the WGS 84 spheroid, wrapping across the antimeridian,
-//! because `near` is measured there. Two relations get no prefilter at all,
-//! and that is deliberate rather than missing: `disjoint` matches precisely
-//! the entries a bounding-box test discards, and `near` with only a
-//! `minDistance` matches entries arbitrarily far from the reference. A
-//! subscription with either has no place in the subscription index and is
-//! routed by its type instead, and the entity index declines to narrow them at
-//! all.
+//! because `near` is measured there. `disjoint` and `near` with only a
+//! `minDistance` match away from the reference, so they reach everything but
+//! a box they exclude: the entity index reads the four strips around it, and a
+//! subscription with either has no one box and is routed by its type instead.
+//! A `disjoint` whose reference has no inside to exclude reaches everywhere,
+//! and the entity index declines to narrow it.
 
 pub mod entity;
 pub mod key;

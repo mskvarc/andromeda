@@ -1,6 +1,20 @@
 //! The clause 5.7.4.4 step S1 match of stage 1 of a temporal query: the
 //! correlated stream or history predicate that keeps an Evolution holding an
 //! instance of a concerned attribute inside the window.
+//!
+//! A statement applies the match beside the stage 1 filters, and the
+//! geoquery among them can already require it. The geoquery keeps an
+//! Evolution holding an instance of its `GeoProperty` that carries a value
+//! and lies inside the window on the requested Temporal Property (clause
+//! 5.7.4.4 step S3), read from the same history sources as the match. Where
+//! that `GeoProperty` is a concerned attribute, every Evolution the geoquery
+//! keeps holds an instance of a concerned attribute inside the window, so the
+//! match is left out and each Evolution's history is read once rather than
+//! twice. Over an hour's window of a fleet the second read costs about two
+//! fifths of a page's buffer hits where nearly every Evolution matches, over
+//! uncompressed and compressed history alike. An Entity a Context Source
+//! contributed to a split query passes the filters whatever it holds, so the
+//! match stays wherever one did.
 
 use crate::{
     alias::{Ah, S},
@@ -22,7 +36,42 @@ use andromeda_postgresql_schema::current::{E, Entities};
 use andromeda_postgresql_seaquery::{literal::int_literal, pg_array::is_any_of};
 use andromeda_postgresql_stored_form::history_grain::HistoryGrain;
 use andromeda_postgresql_stored_values::{attribute_name_key::AttributeNameKey, resolved_names::ResolvedNames};
-use sea_query::{Condition, DynIden, Expr as SeaExpr, IntoIden, SelectStatement};
+use sea_query::{Condition, DynIden, Expr as SeaExpr, IntoIden, SelectStatement, SimpleExpr};
+
+/// Whether a statement applying the stage 1 filters tests the step S1 match.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum WindowMatchTest {
+    /// The filters may keep an Evolution the match rejects.
+    Tested,
+    /// The geoquery keeps only Evolutions the match keeps.
+    ImpliedByGeoquery,
+}
+
+impl WindowMatchTest {
+    /// How a statement applying the stage 1 filters of `compiled` treats the
+    /// match.
+    fn of(compiled: &CompiledTemporalQuery) -> WindowMatchTest {
+        let Some(geo) = &compiled.entities.geo else {
+            return WindowMatchTest::Tested;
+        };
+        let attrs = &compiled.instances.attr_filter;
+        if !compiled.contributed.is_empty() || !(attrs.is_empty() || attrs.contains(geo.geoproperty.as_iri())) {
+            return WindowMatchTest::Tested;
+        }
+        WindowMatchTest::ImpliedByGeoquery
+    }
+}
+
+/// The step S1 match of the Evolution under `e`, for a statement that also
+/// applies the stage 1 filters of `compiled`: `None` where the geoquery among
+/// them already requires it, else an `EXISTS` over
+/// [`temporal_match_subquery`] comparing the Evolution as `compared` says.
+pub(super) fn window_match(branch: &HistoryBranch, compiled: &CompiledTemporalQuery, names: &QueryNames, compared: BesideComparison) -> Option<SimpleExpr> {
+    match WindowMatchTest::of(compiled) {
+        WindowMatchTest::Tested => Some(SeaExpr::exists(temporal_match_subquery(branch, compiled, names, compared))),
+        WindowMatchTest::ImpliedByGeoquery => None,
+    }
+}
 
 /// Build the correlated stream or history predicate shared by result and
 /// count: a bounded window asks for an instance inside it, an unbounded one
@@ -35,12 +84,7 @@ use sea_query::{Condition, DynIden, Expr as SeaExpr, IntoIden, SelectStatement};
 /// order and the page stops at its last Evolution; the count, which reads
 /// every match, compares the surrogate key, so a window most Evolutions
 /// answer joins no catalogue row to its rows.
-pub(super) fn temporal_match_subquery(
-    branch: &HistoryBranch,
-    compiled: &CompiledTemporalQuery,
-    names: &QueryNames,
-    compared: BesideComparison,
-) -> SelectStatement {
+fn temporal_match_subquery(branch: &HistoryBranch, compiled: &CompiledTemporalQuery, names: &QueryNames, compared: BesideComparison) -> SelectStatement {
     let read = branch.entity_history(
         EvolutionColumns {
             id: SeaExpr::col((E, Entities::Id)),
@@ -88,13 +132,79 @@ fn build_temporal_stage1_conditions(compiled: &CompiledTemporalQuery, alias: &Dy
 mod tests {
     use crate::stage1::{
         build_stage1_entity_ids,
-        query_fixture::{built, instant, iri, minimal_compiled, speed_and_address, typed, vehicle_is_known, vehicle_selector},
+        query_fixture::{
+            built,
+            ids,
+            instant,
+            iri,
+            minimal_compiled,
+            sensor_names,
+            speed_and_address,
+            typed,
+            vehicle_is_known,
+            vehicle_selector,
+            within_the_hour,
+        },
+        window_match::window_match,
     };
     use andromeda_ngsi_ld_lexicon::time_prop::TimeProp;
-    use andromeda_ngsi_ld_query::{count_policy::CountPolicy, page_window::PageWindow, temporal::window::TimeInterval};
-    use andromeda_postgresql_query::{history_source::HistoryBranch, query_names::QueryNames};
+    use andromeda_ngsi_ld_query::{
+        count_policy::CountPolicy,
+        page_window::PageWindow,
+        temporal::{
+            compiled::CompiledTemporalQuery,
+            contributed_entities::{ContributedEntities, ContributedRendering},
+            window::TimeInterval,
+        },
+    };
+    use andromeda_postgresql_query::{
+        history_source::{BesideComparison, HistoryBranch},
+        query_names::QueryNames,
+    };
     use andromeda_postgresql_seaquery::assert_statement_snapshot;
-    use sea_query::{Alias, IntoIden, SelectStatement};
+    use sea_query::{Alias, IntoIden, SelectStatement, SimpleExpr};
+
+    /// The page's window match of `compiled` over recorded rows alone.
+    fn page_match(compiled: &CompiledTemporalQuery) -> Option<SimpleExpr> {
+        window_match(&HistoryBranch::live_recorded(), compiled, &sensor_names(), BesideComparison::Identifier)
+    }
+
+    /// Clause 5.7.4.4 step S3 keeps an Evolution holding an instance of the
+    /// `GeoProperty` that carries a value inside the window, which is an
+    /// instance of a concerned attribute there whether `attrs` is absent or
+    /// names the `GeoProperty`.
+    #[test]
+    fn a_geoquery_over_a_concerned_geoproperty_leaves_the_window_match_out() {
+        assert!(page_match(&within_the_hour()).is_none());
+        let mut named = within_the_hour();
+        named.instances.attr_filter = vec![iri("https://uri.etsi.org/ngsi-ld/location")];
+        assert!(page_match(&named).is_none());
+    }
+
+    /// An Evolution whose only instances inside the window are of the
+    /// `GeoProperty` passes the geoquery but holds no instance of the
+    /// attributes `attrs` names.
+    #[test]
+    fn attrs_leaving_out_the_geoproperty_keep_the_window_match() {
+        let mut compiled = within_the_hour();
+        compiled.instances.attr_filter = vec![iri("https://example.com/speed")];
+        assert!(page_match(&compiled).is_some());
+    }
+
+    /// Clause 5.7.4.4 applies the geoquery of a split query only once the
+    /// parts from the Context Sources are aggregated, so a contributed Entity
+    /// passes the filters whatever it holds here.
+    #[test]
+    fn a_split_query_contributing_an_entity_keeps_the_window_match() {
+        let mut compiled = within_the_hour();
+        compiled.contributed = ContributedEntities::new(ids(&["urn:ngsi-ld:Sensor:1"]), ContributedRendering::Local);
+        assert!(page_match(&compiled).is_some());
+    }
+
+    #[test]
+    fn a_query_without_a_geoquery_keeps_the_window_match() {
+        assert!(page_match(&minimal_compiled()).is_some());
+    }
 
     /// The stream catalogue carries the grain, so the correlation is on the
     /// surrogate entity key rather than on a repeated entity URI.

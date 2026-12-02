@@ -40,6 +40,7 @@ mod value_text;
 #[cfg(test)]
 andromeda_architecture_checks::dependency_boundary! {
     allow_workspace_dependencies: [
+        "andromeda-ngsi-ld-geometry",
         "andromeda-ngsi-ld-lexicon",
         "andromeda-ngsi-ld-query",
         "andromeda-ngsi-ld-vocabulary",
@@ -50,7 +51,6 @@ andromeda_architecture_checks::dependency_boundary! {
         "andromeda-postgresql-stored-values",
     ],
     allow_workspace_dev_dependencies: [
-        "andromeda-ngsi-ld-geometry",
         "andromeda-ngsi-ld-query",
         "andromeda-ngsi-ld-representation",
         "andromeda-postgresql-seaquery",

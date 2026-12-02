@@ -11,6 +11,7 @@
 use crate::stage1::{
     WALK_PLANNING,
     bucket_candidates::{BUCKET_CANDIDATE_BOUND, BUCKET_ROWS, BUCKET_SHORT_WALK, BucketRead},
+    dense_walk::DenseWalk,
     entity_conditions::PatternTest,
     extent_candidates::{EXTENT_CANDIDATE_BOUND, EXTENT_SHORT_WALK, ExtentRead},
     pattern_candidates::pattern_candidates,
@@ -181,18 +182,24 @@ impl<'q> CandidateStep<'q> {
         }
     }
 
-    /// The most Evolutions the full walk is trusted to visit in place of the
-    /// candidates when the short walk's matches project the page full within
-    /// them; `None` when the candidates are read whenever the short walk falls
-    /// short.
+    /// The dense walk of the step: the most Evolutions a page walks in place
+    /// of the candidates when the short walk's matches project the page full
+    /// within them; `None` when the candidates are read whenever the short
+    /// walk falls short.
     ///
-    /// Only the window's read costs what it reads rather than what the
-    /// filter keeps: it yields every Evolution written since the hour before
-    /// the window's start, while the trigram, Scope path, bucket and extent
-    /// reads yield close to the Evolutions their filter keeps.
-    pub(super) const fn dense_walk(&self) -> Option<u32> {
+    /// A read that costs what it reads rather than what the filter keeps
+    /// has one. The window's yields every Evolution written since the hour
+    /// before the window's start; a bucket or extent read of an exclusion
+    /// yields every Evolution outside the box, each at the cost of every row
+    /// it holds there, which for a fleet outside the box is nearly every
+    /// Evolution and row of the type. The trigram and Scope path reads, and
+    /// the bucket and extent reads of a cover, yield close to the Evolutions
+    /// their filter keeps.
+    pub(super) const fn dense_walk(&self) -> Option<DenseWalk> {
         match self {
-            CandidateStep::IdPattern(_) | CandidateStep::ScopePaths(..) | CandidateStep::GeometryBuckets(_) | CandidateStep::GeometryExtents(_) => None,
+            CandidateStep::IdPattern(_) | CandidateStep::ScopePaths(..) => None,
+            CandidateStep::GeometryBuckets(buckets) => buckets.reach().dense_walk(),
+            CandidateStep::GeometryExtents(extents) => extents.reach().dense_walk(),
             CandidateStep::Window(_) => Some(WINDOW_DENSE_WALK),
         }
     }
@@ -265,8 +272,12 @@ mod tests {
     use crate::stage1::{
         build_stage1_entity_ids,
         candidate_step::CandidateStep,
-        query_fixture::{id_pattern, instant, near_query, on_axis, opened, recorded_stage1, sensor_names, sensors},
+        dense_walk::BeyondShortWalk,
+        geometry_overlap::EXCLUSION_DENSE_WALK,
+        query_fixture::{geo_query, id_pattern, instant, near_query, on_axis, opened, recorded_stage1, sensor_names, sensors, square_query, within_the_hour},
+        window_candidates::WINDOW_DENSE_WALK,
     };
+    use andromeda_ngsi_ld_geometry::{geo_rel::GeoRel, positive_distance::PositiveDistance};
     use andromeda_ngsi_ld_lexicon::time_prop::TimeProp;
     use andromeda_ngsi_ld_query::{
         count_policy::CountPolicy,
@@ -280,6 +291,7 @@ mod tests {
     use andromeda_postgresql_query::history_source::HistoryBranch;
     use andromeda_postgresql_seaquery::{assert_statement_snapshot, statement_planning::StatementPlanning};
     use pretty_assertions::assert_eq;
+    use std::str::FromStr;
 
     /// Clause 5.7.4.4 refuses a query without a temporal query, so a `q`
     /// query always carries a window, and the window's step is the one it
@@ -345,6 +357,45 @@ mod tests {
         let created = on_axis(near_query(4.5, "2000"), TimeProp::Created);
         let step = CandidateStep::chosen(&created, &names);
         assert!(matches!(step, Some(CandidateStep::GeometryExtents(_))), "{step:?}");
+    }
+
+    /// `disjoint` against a square and a `minDistance` alone read every
+    /// Evolution outside a box however deep the page starts, so their bucket
+    /// and extent steps keep the short walk to project a page it cannot fill;
+    /// a `within` step reads close to what it keeps and walks no further than
+    /// its short walk; a window keeps its short walk only for a page it can
+    /// fill.
+    #[test]
+    fn an_exclusion_projects_beyond_its_short_walk_and_a_window_does_not() {
+        let names = sensor_names();
+        let far = GeoRel::Near {
+            max_distance: None,
+            min_distance: Some(PositiveDistance::from_str("10").expect("positive distance")),
+        };
+        for compiled in [square_query(GeoRel::Disjoint), geo_query(far, &serde_json::json!([4.5, 52.5]))] {
+            let buckets = CandidateStep::chosen(&compiled, &names);
+            assert!(matches!(buckets, Some(CandidateStep::GeometryBuckets(_))), "{buckets:?}");
+            assert_eq!(buckets.map(|step| step.dense_walk()), Some(Some(EXCLUSION_DENSE_WALK)));
+            let created = on_axis(compiled, TimeProp::Created);
+            let extents = CandidateStep::chosen(&created, &names);
+            assert!(matches!(extents, Some(CandidateStep::GeometryExtents(_))), "{extents:?}");
+            assert_eq!(extents.map(|step| step.dense_walk()), Some(Some(EXCLUSION_DENSE_WALK)));
+        }
+        let within = within_the_hour();
+        let cover = CandidateStep::chosen(&within, &names);
+        assert!(matches!(cover, Some(CandidateStep::GeometryBuckets(_))), "{cover:?}");
+        assert_eq!(cover.map(|step| step.dense_walk()), Some(None));
+        let created = on_axis(within_the_hour(), TimeProp::Created);
+        let cover = CandidateStep::chosen(&created, &names);
+        assert!(matches!(cover, Some(CandidateStep::GeometryExtents(_))), "{cover:?}");
+        assert_eq!(cover.map(|step| step.dense_walk()), Some(None));
+        let window = opened(sensors());
+        let step = CandidateStep::chosen(&window, &names);
+        assert!(matches!(step, Some(CandidateStep::Window(_))), "{step:?}");
+        let dense = step.and_then(|step| step.dense_walk());
+        assert_eq!(dense, Some(WINDOW_DENSE_WALK));
+        assert_eq!(dense.map(|dense| dense.beyond_short_walk), Some(BeyondShortWalk::Unprojected));
+        assert_eq!(EXCLUSION_DENSE_WALK.beyond_short_walk, BeyondShortWalk::Projected);
     }
 
     #[test]

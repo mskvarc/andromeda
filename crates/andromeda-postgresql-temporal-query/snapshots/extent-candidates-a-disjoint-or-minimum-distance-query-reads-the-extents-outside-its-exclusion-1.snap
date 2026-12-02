@@ -1,0 +1,663 @@
+---
+source: crates/andromeda-postgresql-temporal-query/src/stage1/extent_candidates.rs
+---
+WITH
+"short_walk" AS MATERIALIZED (
+  SELECT
+    "e"."id" AS "entity_id"
+  FROM
+    (
+      SELECT
+        *
+      FROM
+        (
+          SELECT
+            "entity_key",
+            "id"
+          FROM
+            "entity_type_members"
+          WHERE
+            "entity_type_name_key" = (1)
+            AND "is_evolution_member"
+        ) AS "e"
+      ORDER BY
+        "e"."id" ASC
+      LIMIT
+        50 OFFSET 0
+    ) AS "e"
+  WHERE
+    EXISTS (
+      SELECT
+        1
+      FROM
+        (
+          SELECT
+            "rs"."entity_key" AS "entity_key",
+            "rs"."attribute_name_key" AS "attribute_name_key",
+            "rs"."dataset_key" AS "dataset_key",
+            "rh"."recorded_at",
+            "rh"."write_id",
+            "rh"."write_ordinal",
+            "rh"."attribute_kind",
+            "rh"."value_kind",
+            "rh"."observed_at",
+            "rh"."created_at",
+            "rh"."modified_at",
+            "rh"."deleted_at",
+            "rh"."value_date_time",
+            "rh"."expires_at",
+            "rh"."generated_instance_id",
+            "rh"."value_type_key",
+            "rh"."value_datatype_key",
+            "rh"."unit_code_id",
+            "rh"."value_boolean",
+            "rh"."verbatim_instance_id",
+            "rh"."value_number",
+            "rh"."value_string",
+            "rh"."value_language",
+            "rh"."value_geometry",
+            "rh"."value_geometry_valid",
+            "rh"."value_geometry_reach",
+            "rh"."value_geometry_members",
+            "rh"."value_object",
+            "rh"."value_uri",
+            "rh"."object_type_keys",
+            "rh"."sub_attributes"
+          FROM
+            "attribute_history" AS "rh"
+            JOIN "temporal_attribute_streams" AS "rs" ON "rs"."stream_key" = "rh"."stream_key"
+          WHERE
+            "rs"."entity_key" = "e"."entity_key"
+        ) AS "qh"
+      WHERE
+        "qh"."attribute_name_key" = $1
+        AND (
+          (
+            (
+              COALESCE(
+                "qh"."value_geometry_reach",
+                "qh"."value_geometry_valid",
+                "qh"."value_geometry"
+              )::box2d && (
+                SELECT
+                  ST_MakeEnvelope($2, $3, $4, $5, $6))::box2d
+            )
+            OR (
+              COALESCE(
+                "qh"."value_geometry_reach",
+                "qh"."value_geometry_valid",
+                "qh"."value_geometry"
+              )::box2d && (
+                SELECT
+                  ST_MakeEnvelope($7, $3, $8, $5, $6))::box2d
+            )
+            OR (
+              COALESCE(
+                "qh"."value_geometry_reach",
+                "qh"."value_geometry_valid",
+                "qh"."value_geometry"
+              )::box2d && (
+                SELECT
+                  ST_MakeEnvelope($4, $3, $7, $9, $6))::box2d
+            )
+            OR (
+              COALESCE(
+                "qh"."value_geometry_reach",
+                "qh"."value_geometry_valid",
+                "qh"."value_geometry"
+              )::box2d && (
+                SELECT
+                  ST_MakeEnvelope($4, $10, $7, $5, $6))::box2d
+            )
+          )
+          AND ST_Disjoint(
+            COALESCE(
+              "qh"."value_geometry_valid",
+              "qh"."value_geometry"
+            ),
+            (
+              SELECT
+                ST_MakeValid(ST_GeomFromEWKB($11)))
+          )
+        )
+        AND "qh"."value_kind" <> (0)
+        AND "qh"."created_at" IS NOT NULL
+        AND "qh"."created_at" < $12
+    )
+  ORDER BY
+    "e"."id" ASC
+  LIMIT
+    20
+),
+"short_walk_count" AS MATERIALIZED (
+  SELECT
+    COUNT(*) AS "counted"
+  FROM
+    "short_walk"
+),
+"continued_walk" AS MATERIALIZED (
+  SELECT
+    *
+  FROM
+    (
+      SELECT
+        *
+      FROM
+        "short_walk"
+      UNION ALL
+      (
+        SELECT
+          *
+        FROM
+          (
+            SELECT
+              "e"."id" AS "entity_id"
+            FROM
+              (
+                SELECT
+                  *
+                FROM
+                  (
+                    SELECT
+                      "entity_key",
+                      "id"
+                    FROM
+                      "entity_type_members"
+                    WHERE
+                      "entity_type_name_key" = (1)
+                      AND "is_evolution_member"
+                  ) AS "e"
+                ORDER BY
+                  "e"."id" ASC
+                LIMIT
+                  350 OFFSET 50
+              ) AS "e"
+            WHERE
+              EXISTS (
+                SELECT
+                  1
+                FROM
+                  (
+                    SELECT
+                      "rs"."entity_key" AS "entity_key",
+                      "rs"."attribute_name_key" AS "attribute_name_key",
+                      "rs"."dataset_key" AS "dataset_key",
+                      "rh"."recorded_at",
+                      "rh"."write_id",
+                      "rh"."write_ordinal",
+                      "rh"."attribute_kind",
+                      "rh"."value_kind",
+                      "rh"."observed_at",
+                      "rh"."created_at",
+                      "rh"."modified_at",
+                      "rh"."deleted_at",
+                      "rh"."value_date_time",
+                      "rh"."expires_at",
+                      "rh"."generated_instance_id",
+                      "rh"."value_type_key",
+                      "rh"."value_datatype_key",
+                      "rh"."unit_code_id",
+                      "rh"."value_boolean",
+                      "rh"."verbatim_instance_id",
+                      "rh"."value_number",
+                      "rh"."value_string",
+                      "rh"."value_language",
+                      "rh"."value_geometry",
+                      "rh"."value_geometry_valid",
+                      "rh"."value_geometry_reach",
+                      "rh"."value_geometry_members",
+                      "rh"."value_object",
+                      "rh"."value_uri",
+                      "rh"."object_type_keys",
+                      "rh"."sub_attributes"
+                    FROM
+                      "attribute_history" AS "rh"
+                      JOIN "temporal_attribute_streams" AS "rs" ON "rs"."stream_key" = "rh"."stream_key"
+                    WHERE
+                      "rs"."entity_key" = "e"."entity_key"
+                  ) AS "qh"
+                WHERE
+                  "qh"."attribute_name_key" = $1
+                  AND (
+                    (
+                      (
+                        COALESCE(
+                          "qh"."value_geometry_reach",
+                          "qh"."value_geometry_valid",
+                          "qh"."value_geometry"
+                        )::box2d && (
+                          SELECT
+                            ST_MakeEnvelope($2, $3, $4, $5, $6))::box2d
+                      )
+                      OR (
+                        COALESCE(
+                          "qh"."value_geometry_reach",
+                          "qh"."value_geometry_valid",
+                          "qh"."value_geometry"
+                        )::box2d && (
+                          SELECT
+                            ST_MakeEnvelope($7, $3, $8, $5, $6))::box2d
+                      )
+                      OR (
+                        COALESCE(
+                          "qh"."value_geometry_reach",
+                          "qh"."value_geometry_valid",
+                          "qh"."value_geometry"
+                        )::box2d && (
+                          SELECT
+                            ST_MakeEnvelope($4, $3, $7, $9, $6))::box2d
+                      )
+                      OR (
+                        COALESCE(
+                          "qh"."value_geometry_reach",
+                          "qh"."value_geometry_valid",
+                          "qh"."value_geometry"
+                        )::box2d && (
+                          SELECT
+                            ST_MakeEnvelope($4, $10, $7, $5, $6))::box2d
+                      )
+                    )
+                    AND ST_Disjoint(
+                      COALESCE(
+                        "qh"."value_geometry_valid",
+                        "qh"."value_geometry"
+                      ),
+                      (
+                        SELECT
+                          ST_MakeValid(ST_GeomFromEWKB($11)))
+                    )
+                  )
+                  AND "qh"."value_kind" <> (0)
+                  AND "qh"."created_at" IS NOT NULL
+                  AND "qh"."created_at" < $12
+              )
+              AND (
+                SELECT
+                  "counted" < $13
+                  AND "counted" >= $14
+                FROM
+                  "short_walk_count"
+              )
+            ORDER BY
+              "e"."id" ASC
+            LIMIT
+              17
+          ) AS "walked_on"
+      )
+    ) AS "walks"
+  ORDER BY
+    "entity_id" ASC
+  LIMIT
+    20
+),
+"continued_walk_count" AS MATERIALIZED (
+  SELECT
+    COUNT(*) AS "counted"
+  FROM
+    "continued_walk"
+),
+"candidates" AS MATERIALIZED (
+  SELECT
+    "rs"."entity_key"
+  FROM
+    "temporal_attribute_streams" AS "rs"
+  WHERE
+    "rs"."attribute_name_key" = $1
+    AND (
+      (
+        "rs"."value_extent" && (
+          SELECT
+            ST_MakeEnvelope($2, $3, $4, $5, $6))
+      )
+      OR (
+        "rs"."value_extent" && (
+          SELECT
+            ST_MakeEnvelope($7, $3, $8, $5, $6))
+      )
+      OR (
+        "rs"."value_extent" && (
+          SELECT
+            ST_MakeEnvelope($4, $3, $7, $9, $6))
+      )
+      OR (
+        "rs"."value_extent" && (
+          SELECT
+            ST_MakeEnvelope($4, $10, $7, $5, $6))
+      )
+    )
+  LIMIT
+    10001
+),
+"candidates_count" AS MATERIALIZED (
+  SELECT
+    COUNT(*) AS "counted"
+  FROM
+    "candidates"
+)
+SELECT
+  *
+FROM
+  (
+    SELECT
+      *
+    FROM
+      "continued_walk"
+    WHERE
+      (
+        SELECT
+          "counted"
+        FROM
+          "continued_walk_count"
+      ) >= $13
+    ORDER BY
+      "entity_id" ASC
+    LIMIT
+      20 OFFSET 0
+  ) AS "answered"
+UNION ALL
+(
+  SELECT
+    *
+  FROM
+    (
+      SELECT
+        "e"."id" AS "entity_id"
+      FROM
+        (
+          SELECT
+            "entity_key",
+            "id"
+          FROM
+            "entity_type_members"
+          WHERE
+            "entity_type_name_key" = (1)
+            AND "is_evolution_member"
+            AND "entity_key" IN (
+              SELECT
+                "entity_key"
+              FROM
+                "candidates"
+            )
+          ORDER BY
+            "id" ASC OFFSET 0
+        ) AS "e"
+      WHERE
+        EXISTS (
+          SELECT
+            1
+          FROM
+            (
+              SELECT
+                "rs"."entity_key" AS "entity_key",
+                "rs"."attribute_name_key" AS "attribute_name_key",
+                "rs"."dataset_key" AS "dataset_key",
+                "rh"."recorded_at",
+                "rh"."write_id",
+                "rh"."write_ordinal",
+                "rh"."attribute_kind",
+                "rh"."value_kind",
+                "rh"."observed_at",
+                "rh"."created_at",
+                "rh"."modified_at",
+                "rh"."deleted_at",
+                "rh"."value_date_time",
+                "rh"."expires_at",
+                "rh"."generated_instance_id",
+                "rh"."value_type_key",
+                "rh"."value_datatype_key",
+                "rh"."unit_code_id",
+                "rh"."value_boolean",
+                "rh"."verbatim_instance_id",
+                "rh"."value_number",
+                "rh"."value_string",
+                "rh"."value_language",
+                "rh"."value_geometry",
+                "rh"."value_geometry_valid",
+                "rh"."value_geometry_reach",
+                "rh"."value_geometry_members",
+                "rh"."value_object",
+                "rh"."value_uri",
+                "rh"."object_type_keys",
+                "rh"."sub_attributes"
+              FROM
+                "attribute_history" AS "rh"
+                JOIN "temporal_attribute_streams" AS "rs" ON "rs"."stream_key" = "rh"."stream_key"
+              WHERE
+                "rs"."entity_key" = "e"."entity_key"
+            ) AS "qh"
+          WHERE
+            "qh"."attribute_name_key" = $1
+            AND (
+              (
+                (
+                  COALESCE(
+                    "qh"."value_geometry_reach",
+                    "qh"."value_geometry_valid",
+                    "qh"."value_geometry"
+                  )::box2d && (
+                    SELECT
+                      ST_MakeEnvelope($2, $3, $4, $5, $6))::box2d
+                )
+                OR (
+                  COALESCE(
+                    "qh"."value_geometry_reach",
+                    "qh"."value_geometry_valid",
+                    "qh"."value_geometry"
+                  )::box2d && (
+                    SELECT
+                      ST_MakeEnvelope($7, $3, $8, $5, $6))::box2d
+                )
+                OR (
+                  COALESCE(
+                    "qh"."value_geometry_reach",
+                    "qh"."value_geometry_valid",
+                    "qh"."value_geometry"
+                  )::box2d && (
+                    SELECT
+                      ST_MakeEnvelope($4, $3, $7, $9, $6))::box2d
+                )
+                OR (
+                  COALESCE(
+                    "qh"."value_geometry_reach",
+                    "qh"."value_geometry_valid",
+                    "qh"."value_geometry"
+                  )::box2d && (
+                    SELECT
+                      ST_MakeEnvelope($4, $10, $7, $5, $6))::box2d
+                )
+              )
+              AND ST_Disjoint(
+                COALESCE(
+                  "qh"."value_geometry_valid",
+                  "qh"."value_geometry"
+                ),
+                (
+                  SELECT
+                    ST_MakeValid(ST_GeomFromEWKB($11)))
+              )
+            )
+            AND "qh"."value_kind" <> (0)
+            AND "qh"."created_at" IS NOT NULL
+            AND "qh"."created_at" < $12
+        )
+        AND (
+          CASE
+            WHEN (
+              (
+                SELECT
+                  "counted"
+                FROM
+                  "continued_walk_count"
+              ) >= $13
+            ) THEN FALSE
+            ELSE (
+              SELECT
+                "counted"
+              FROM
+                "candidates_count"
+            ) <= $15
+          END
+        )
+      ORDER BY
+        "e"."id" ASC
+      LIMIT
+        20 OFFSET 0
+    ) AS "indexed"
+)
+UNION ALL
+(
+  SELECT
+    *
+  FROM
+    (
+      SELECT
+        "e"."id" AS "entity_id"
+      FROM
+        (
+          SELECT
+            "entity_key",
+            "id"
+          FROM
+            "entity_type_members"
+          WHERE
+            "entity_type_name_key" = (1)
+            AND "is_evolution_member"
+        ) AS "e"
+      WHERE
+        EXISTS (
+          SELECT
+            1
+          FROM
+            (
+              SELECT
+                "rs"."entity_key" AS "entity_key",
+                "rs"."attribute_name_key" AS "attribute_name_key",
+                "rs"."dataset_key" AS "dataset_key",
+                "rh"."recorded_at",
+                "rh"."write_id",
+                "rh"."write_ordinal",
+                "rh"."attribute_kind",
+                "rh"."value_kind",
+                "rh"."observed_at",
+                "rh"."created_at",
+                "rh"."modified_at",
+                "rh"."deleted_at",
+                "rh"."value_date_time",
+                "rh"."expires_at",
+                "rh"."generated_instance_id",
+                "rh"."value_type_key",
+                "rh"."value_datatype_key",
+                "rh"."unit_code_id",
+                "rh"."value_boolean",
+                "rh"."verbatim_instance_id",
+                "rh"."value_number",
+                "rh"."value_string",
+                "rh"."value_language",
+                "rh"."value_geometry",
+                "rh"."value_geometry_valid",
+                "rh"."value_geometry_reach",
+                "rh"."value_geometry_members",
+                "rh"."value_object",
+                "rh"."value_uri",
+                "rh"."object_type_keys",
+                "rh"."sub_attributes"
+              FROM
+                "attribute_history" AS "rh"
+                JOIN "temporal_attribute_streams" AS "rs" ON "rs"."stream_key" = "rh"."stream_key"
+              WHERE
+                "rs"."entity_key" = "e"."entity_key"
+            ) AS "qh"
+          WHERE
+            "qh"."attribute_name_key" = $1
+            AND (
+              (
+                (
+                  COALESCE(
+                    "qh"."value_geometry_reach",
+                    "qh"."value_geometry_valid",
+                    "qh"."value_geometry"
+                  )::box2d && (
+                    SELECT
+                      ST_MakeEnvelope($2, $3, $4, $5, $6))::box2d
+                )
+                OR (
+                  COALESCE(
+                    "qh"."value_geometry_reach",
+                    "qh"."value_geometry_valid",
+                    "qh"."value_geometry"
+                  )::box2d && (
+                    SELECT
+                      ST_MakeEnvelope($7, $3, $8, $5, $6))::box2d
+                )
+                OR (
+                  COALESCE(
+                    "qh"."value_geometry_reach",
+                    "qh"."value_geometry_valid",
+                    "qh"."value_geometry"
+                  )::box2d && (
+                    SELECT
+                      ST_MakeEnvelope($4, $3, $7, $9, $6))::box2d
+                )
+                OR (
+                  COALESCE(
+                    "qh"."value_geometry_reach",
+                    "qh"."value_geometry_valid",
+                    "qh"."value_geometry"
+                  )::box2d && (
+                    SELECT
+                      ST_MakeEnvelope($4, $10, $7, $5, $6))::box2d
+                )
+              )
+              AND ST_Disjoint(
+                COALESCE(
+                  "qh"."value_geometry_valid",
+                  "qh"."value_geometry"
+                ),
+                (
+                  SELECT
+                    ST_MakeValid(ST_GeomFromEWKB($11)))
+              )
+            )
+            AND "qh"."value_kind" <> (0)
+            AND "qh"."created_at" IS NOT NULL
+            AND "qh"."created_at" < $12
+        )
+        AND (
+          CASE
+            WHEN (
+              (
+                SELECT
+                  "counted"
+                FROM
+                  "continued_walk_count"
+              ) >= $13
+            ) THEN FALSE
+            ELSE (
+              SELECT
+                "counted"
+              FROM
+                "candidates_count"
+            ) > $15
+          END
+        )
+      ORDER BY
+        "e"."id" ASC
+      LIMIT
+        20 OFFSET 0
+    ) AS "walk"
+)
+1: Int 2
+2: Double -180
+3: Double -90
+4: Double 4.500625
+5: Double 90
+6: Int 4326
+7: Double 4.5093749999999995
+8: Double 180
+9: Double 52.500625
+10: Double 52.509375
+11: Bytes '\x0103000020E6100000010000000500000000000000000012400000000000404A400AD7A3703D0A12400000000000404A400AD7A3703D0A1240E17A14AE47414A400000000000001240E17A14AE47414A4000000000000012400000000000404A40'
+12: ChronoDateTimeUtc '2030-01-01 00:00:00.000000 +00:00'
+13: BigUnsigned 20
+14: BigUnsigned 3
+15: BigUnsigned 10000

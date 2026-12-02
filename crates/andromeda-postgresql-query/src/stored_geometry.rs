@@ -293,13 +293,48 @@ mod tests {
     }
 
     #[test]
-    fn disjoint_and_a_minimum_distance_alone_admit_no_box() {
-        for georel in [GeoRel::Disjoint, near(None, Some("10"))] {
-            assert!(
-                box_test(&georel, &inline(&point(1.0, 2.0)), &instance().indexed_box(), BoxIndexing::Indexed).is_none(),
-                "{georel:?}"
-            );
-        }
+    fn disjoint_against_a_point_admits_no_box() {
+        assert!(box_test(&GeoRel::Disjoint, &inline(&point(1.0, 2.0)), &instance().indexed_box(), BoxIndexing::Indexed).is_none());
+    }
+
+    /// The box inside the unit square is its inner 14 by 14 cells of a
+    /// sixteenth, so the strips around it end at 0.0625 and 0.9375.
+    #[test]
+    fn a_disjoint_box_test_ors_four_strips() {
+        let square = geometry(serde_json::json!({
+            "type": "Polygon",
+            "coordinates": [[[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0], [0.0, 0.0]]]
+        }));
+        let statement = render(box_test(&GeoRel::Disjoint, &inline(&square), &instance().indexed_box(), BoxIndexing::Indexed).expect("a box"));
+        assert_eq!(
+            doubles(&statement),
+            [
+                [-180.0, -90.0, 0.0625, 90.0],
+                [0.9375, -90.0, 180.0, 90.0],
+                [0.0625, -90.0, 0.9375, 0.0625],
+                [0.0625, 0.9375, 0.9375, 90.0],
+            ]
+            .concat()
+        );
+        assert_statement_snapshot!("stored-geometry-a-disjoint-box-test-ors-four-strips", statement);
+    }
+
+    /// A `minDistance` alone excludes a box around the reference, so the
+    /// test is the four strips around it.
+    #[test]
+    fn a_minimum_distance_alone_ors_the_strips_around_its_exclusion() {
+        let statement = render(
+            box_test(
+                &near(None, Some("10")),
+                &inline(&point(1.0, 2.0)),
+                &instance().indexed_box(),
+                BoxIndexing::Indexed,
+            )
+            .expect("a box"),
+        );
+        let rects = rects_of(&near(None, Some("10")), &point(1.0, 2.0));
+        assert_eq!(rects.len(), 4);
+        assert_eq!(doubles(&statement), rects.concat());
     }
 
     fn geometry(value: serde_json::Value) -> Geometry {

@@ -35,7 +35,7 @@ use crate::{
     stage1::{
         contributed_candidates::contributed_candidates,
         extent_candidates::EXTENT_SHORT_WALK,
-        geometry_overlap::GeometryOverlap,
+        geometry_overlap::{GeometryOverlap, OverlapReach},
         queued_candidates::{queued_candidates, stream_holder},
     },
 };
@@ -113,6 +113,11 @@ impl<'q> BucketRead<'q> {
         })
     }
 
+    /// Which bucket boxes the read keeps.
+    pub(super) const fn reach(&self) -> OverlapReach {
+        self.overlap.reach()
+    }
+
     /// The stream of each bucket of `branch` of the `GeoProperty` in the
     /// window whose box meets the box, once for each such bucket.
     pub(super) fn rows(&self, branch: &HistoryBranch, reading: ReferenceReading) -> SelectStatement {
@@ -178,6 +183,7 @@ mod tests {
             point,
             recorded_stage1,
             sensor_names,
+            square_query,
             stage1_on,
             walk_of,
             within_the_hour,
@@ -314,26 +320,42 @@ mod tests {
         assert_statement_snapshot!("bucket-candidates-an-after-window-bounds-the-buckets-below-only", statement);
     }
 
-    /// Neither relation admits a box, so the query reads no bucket and takes
-    /// the step of the window clause 5.7.4.4 makes every query carry, and the
-    /// relation stays in the probe of every instance.
+    /// `disjoint` against a point excludes no inside, so the query reads no
+    /// bucket and takes the step of the window clause 5.7.4.4 makes every
+    /// query carry, and the relation stays in the probe of every instance.
     #[test]
-    fn a_disjoint_or_minimum_distance_query_reads_no_buckets() {
-        let far = geo_query(
-            GeoRel::Near {
-                max_distance: None,
-                min_distance: Some(PositiveDistance::from_str("10").expect("positive distance")),
-            },
-            &serde_json::json!([4.5, 52.5]),
-        );
-        for (index, compiled) in [opened(geo_query(GeoRel::Disjoint, &serde_json::json!([4.5, 52.5]))), opened(far)]
+    fn a_disjoint_point_query_reads_no_buckets() {
+        let compiled = opened(geo_query(GeoRel::Disjoint, &serde_json::json!([4.5, 52.5])));
+        assert!(BucketRead::of(&compiled, &sensor_names()).is_none());
+        let statement = recorded_stage1(&compiled).select;
+        assert_statement_snapshot!("bucket-candidates-a-disjoint-point-query-reads-no-buckets", statement);
+    }
+
+    /// `disjoint` against a square and a `minDistance` alone each exclude a
+    /// box, so the buckets read are those meeting one of the four strips
+    /// around it.
+    #[test]
+    fn a_disjoint_or_minimum_distance_query_reads_the_buckets_outside_its_exclusion() {
+        let far = GeoRel::Near {
+            max_distance: None,
+            min_distance: Some(PositiveDistance::from_str("10").expect("positive distance")),
+        };
+        let disjoint = square_query(GeoRel::Disjoint);
+        let minimum = geo_query(far.clone(), &serde_json::json!([4.5, 52.5]));
+        let square = disjoint.entities.geo.as_ref().expect("a geoquery").geometry().clone();
+        for (index, (compiled, georel, reference)) in [(disjoint, GeoRel::Disjoint, square), (minimum, far, point(&serde_json::json!([4.5, 52.5])))]
             .into_iter()
             .enumerate()
         {
-            assert!(BucketRead::of(&compiled, &sensor_names()).is_none());
-            let statement = recorded_stage1(&compiled).select;
+            let statement = bucket_rows(&compiled);
+            let (_, values) = statement.build(PostgresQueryBuilder);
+            assert_eq!(doubles(&values), region_bounds(&georel, &reference));
+            assert_eq!(doubles(&values).len(), 16);
             assert_statement_snapshot!(
-                format!("bucket-candidates-a-disjoint-or-minimum-distance-query-reads-no-buckets-{}", index + 1),
+                format!(
+                    "bucket-candidates-a-disjoint-or-minimum-distance-query-reads-the-buckets-outside-its-exclusion-{}",
+                    index + 1
+                ),
                 statement
             );
         }

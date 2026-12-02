@@ -193,6 +193,13 @@ mod tests {
             .any(|rect| rect.min().x <= position.x && position.x <= rect.max().x && rect.min().y <= position.y && position.y <= rect.max().y)
     }
 
+    /// Whether the closed box from `low` to `high` shares a point with the
+    /// inside of `exclusion`: a cell the repair leaves out that does holds a
+    /// point disjoint from the reference that the exclusion drops.
+    fn enters(exclusion: &Rect<f64>, low: Coord<f64>, high: Coord<f64>) -> bool {
+        exclusion.min().x < high.x && low.x < exclusion.max().x && exclusion.min().y < high.y && low.y < exclusion.max().y
+    }
+
     fn centre(cell: Cell) -> Coord<f64> {
         let low = degrees(cell);
         Coord {
@@ -294,6 +301,15 @@ mod tests {
                 for line in &kept.lines {
                     prop_assert!(held(&covered, middle(*line)), "{georel}: {line:?} of {rects:?} escapes {covered:?}");
                 }
+            }
+            match ReachRegion::of(&GeoRel::Disjoint, &reference) {
+                ReachRegion::Outside(exclusion) => {
+                    let left = (0..LATTICE).flat_map(|x| (0..LATTICE).map(move |y| (x, y))).filter(|cell| !kept.cells.contains(cell));
+                    for cell in left {
+                        prop_assert!(!enters(&exclusion, degrees(cell), degrees((cell.0 + 1, cell.1 + 1))), "{cell:?} of {rects:?} in {exclusion:?}");
+                    }
+                }
+                ReachRegion::Whole | ReachRegion::Cover(_) => {}
             }
         }
     }

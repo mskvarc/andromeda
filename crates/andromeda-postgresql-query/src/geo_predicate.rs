@@ -115,8 +115,10 @@ pub fn condition(
 /// one.
 ///
 /// The box hits hold every instance meeting the relation, which is left to
-/// whoever reads them. A relation that admits no box (`disjoint`, `near` with
-/// only a `minDistance`) reads every located instance of `types`. `rows`
+/// whoever reads them. A relation no box bounds (`disjoint` against a
+/// reference with no inside to exclude) reads every located instance of
+/// `types`; `disjoint` against a polygon and `near` with only a `minDistance`
+/// read the instances outside the box they exclude. `rows`
 /// names the branch and the instant the instances are read at; nothing
 /// correlates to it. `default_location` narrows the default `location` as it
 /// does for [`condition`], and the reference is read as `reading` says.
@@ -729,11 +731,13 @@ mod tests {
         assert_statement_snapshot!("geo-predicate-a-near-prefilter-covers-the-spheroidal-reach-of-the-reference", statement);
     }
 
+    /// The prefilter of a `minDistance` alone is the four strips around the
+    /// box it excludes.
     #[test]
-    fn a_min_distance_only_near_renders_no_prefilter() {
+    fn a_min_distance_only_near_prefilters_outside_its_exclusion() {
         let geo = near_query(1.0, 2.0, None, Some("1000"));
         let statement = render(condition(&geo, &UNALIASED, &UNNARROWED, &resolved_custom(), None, ReferenceReading::Inline).expect("renders"));
-        assert_statement_snapshot!("geo-predicate-a-min-distance-only-near-renders-no-prefilter", statement);
+        assert_statement_snapshot!("geo-predicate-a-min-distance-only-near-prefilters-outside-its-exclusion", statement);
     }
 
     /// The instance subquery correlates to whichever alias the enclosing
@@ -889,11 +893,27 @@ mod tests {
         assert_statement_snapshot!("geo-predicate-the-candidates-of-an-untyped-query-are-every-box-hit", statement);
     }
 
-    /// `disjoint` and a `near` with only a `minDistance` match geometries
-    /// arbitrarily far from the reference, so their candidates are every
-    /// located instance of the types, read with no box test and no fence.
+    /// `disjoint` against a point matches geometries arbitrarily far from it
+    /// and excludes no inside, so its candidates are every located instance
+    /// of the types, read with no box test and no fence.
     #[test]
-    fn a_relation_admitting_no_box_reads_every_located_instance_of_the_types() {
+    fn a_relation_no_box_bounds_reads_every_located_instance_of_the_types() {
+        let selection = selecting(vec![Some(single("Vehicle"))]);
+        let names = type_keys();
+        let types = SelectedTypes::of(&selection, &names).expect("a typed selection");
+        let geo = point_query(GeoRel::Disjoint, LOCATION);
+        assert_statement_snapshot!(
+            "geo-predicate-a-relation-no-box-bounds-reads-every-located-instance-of-the-types",
+            candidates(&geo, &UNALIASED, &UNNARROWED, &resolved_location(), Some(&types), ReferenceReading::Inline)
+                .expect("renders")
+                .expect("location has instances")
+        );
+    }
+
+    /// A `minDistance` alone excludes a box around the reference, so its
+    /// candidates are the box hits of the four strips around it, fenced.
+    #[test]
+    fn a_minimum_distance_alone_reads_the_instances_outside_its_exclusion() {
         let selection = selecting(vec![Some(single("Vehicle"))]);
         let names = type_keys();
         let types = SelectedTypes::of(&selection, &names).expect("a typed selection");
@@ -901,18 +921,13 @@ mod tests {
             max_distance: None,
             min_distance: Some(PositiveDistance::from_str("100").expect("positive distance")),
         };
-        for (index, georel) in [GeoRel::Disjoint, unbounded_near].into_iter().enumerate() {
-            let geo = point_query(georel, LOCATION);
-            assert_statement_snapshot!(
-                format!(
-                    "geo-predicate-a-relation-admitting-no-box-reads-every-located-instance-of-the-types-{}",
-                    index + 1
-                ),
-                candidates(&geo, &UNALIASED, &UNNARROWED, &resolved_location(), Some(&types), ReferenceReading::Inline)
-                    .expect("renders")
-                    .expect("location has instances")
-            );
-        }
+        let geo = point_query(unbounded_near, LOCATION);
+        assert_statement_snapshot!(
+            "geo-predicate-a-minimum-distance-alone-reads-the-instances-outside-its-exclusion",
+            candidates(&geo, &UNALIASED, &UNNARROWED, &resolved_location(), Some(&types), ReferenceReading::Inline)
+                .expect("renders")
+                .expect("location has instances")
+        );
     }
 
     /// Clause 5.2.33: the selectors are a union, so a box hit is kept when

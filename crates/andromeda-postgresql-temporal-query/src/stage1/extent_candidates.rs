@@ -21,7 +21,7 @@ use crate::{
     alias::Rs,
     stage1::{
         contributed_candidates::contributed_candidates,
-        geometry_overlap::GeometryOverlap,
+        geometry_overlap::{GeometryOverlap, OverlapReach},
         queued_candidates::{queued_candidates, stream_holder},
     },
 };
@@ -82,6 +82,11 @@ impl<'q> ExtentRead<'q> {
         })
     }
 
+    /// Which stream extents the read keeps.
+    pub(super) const fn reach(&self) -> OverlapReach {
+        self.overlap.reach()
+    }
+
     /// The Evolutions of `branch` holding a stream of the `GeoProperty` whose
     /// extent meets the box, beside every Entity a Context Source contributed:
     /// their surrogate keys over recorded rows alone; where the branch reads
@@ -113,7 +118,7 @@ mod tests {
     use crate::stage1::{
         build_stage1_entity_ids,
         extent_candidates::ExtentRead,
-        query_fixture::{geo_query, ids, near_query, on_axis, opened, point, recorded_stage1, sensor_names, stage1_on},
+        query_fixture::{geo_query, ids, near_query, on_axis, opened, point, recorded_stage1, sensor_names, square_query, stage1_on},
     };
     use andromeda_ngsi_ld_geometry::{geo_rel::GeoRel, geometry::Geometry, positive_distance::PositiveDistance, reach_region::ReachRegion};
     use andromeda_ngsi_ld_lexicon::time_prop::TimeProp;
@@ -238,22 +243,45 @@ mod tests {
         assert_statement_snapshot!("extent-candidates-an-area-relation-reads-the-reference-bounding-box-5", equals);
     }
 
-    /// Neither relation admits a box, so the query takes the step of the
-    /// window clause 5.7.4.4 makes every query carry, and the relation stays
-    /// in the probe.
+    /// `disjoint` against a point excludes no inside, so the query takes the
+    /// step of the window clause 5.7.4.4 makes every query carry, and the
+    /// relation stays in the probe.
     #[test]
-    fn a_disjoint_or_minimum_distance_query_reads_no_extents() {
-        let far = geo_query(
-            GeoRel::Near {
-                max_distance: None,
-                min_distance: Some(PositiveDistance::from_str("10").expect("positive distance")),
-            },
-            &serde_json::json!([4.5, 52.5]),
-        );
-        let disjoint = type_page(&opened(geo_query(GeoRel::Disjoint, &serde_json::json!([4.5, 52.5]))));
-        assert_statement_snapshot!("extent-candidates-a-disjoint-or-minimum-distance-query-reads-no-extents-1", disjoint);
-        let minimum = type_page(&opened(far));
-        assert_statement_snapshot!("extent-candidates-a-disjoint-or-minimum-distance-query-reads-no-extents-2", minimum);
+    fn a_disjoint_point_query_reads_no_extents() {
+        let compiled = opened(geo_query(GeoRel::Disjoint, &serde_json::json!([4.5, 52.5])));
+        assert!(ExtentRead::of(&created(compiled.clone()), &sensor_names()).is_none());
+        assert_statement_snapshot!("extent-candidates-a-disjoint-point-query-reads-no-extents", type_page(&compiled));
+    }
+
+    /// `disjoint` against a square and a `minDistance` alone each exclude a
+    /// box, so the extents read are those meeting one of the four strips
+    /// around it.
+    #[test]
+    fn a_disjoint_or_minimum_distance_query_reads_the_extents_outside_its_exclusion() {
+        let far = GeoRel::Near {
+            max_distance: None,
+            min_distance: Some(PositiveDistance::from_str("10").expect("positive distance")),
+        };
+        let disjoint = created(square_query(GeoRel::Disjoint));
+        let minimum = created(geo_query(far.clone(), &serde_json::json!([4.5, 52.5])));
+        let square = disjoint.entities.geo.as_ref().expect("a geoquery").geometry().clone();
+        for (index, (compiled, georel, reference)) in [(disjoint, GeoRel::Disjoint, square), (minimum, far, point(&serde_json::json!([4.5, 52.5])))]
+            .into_iter()
+            .enumerate()
+        {
+            let read = ExtentRead::of(&compiled, &sensor_names()).expect("an exclusion admits a box");
+            let (_, values) = read
+                .candidates(&HistoryBranch::live_recorded(), ReferenceReading::Inline)
+                .build(PostgresQueryBuilder);
+            assert_eq!(doubles(&values), region_bounds(&georel, &reference));
+            assert_statement_snapshot!(
+                format!(
+                    "extent-candidates-a-disjoint-or-minimum-distance-query-reads-the-extents-outside-its-exclusion-{}",
+                    index + 1
+                ),
+                type_page(&compiled)
+            );
+        }
     }
 
     #[test]

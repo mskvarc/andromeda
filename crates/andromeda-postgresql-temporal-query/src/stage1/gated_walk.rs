@@ -3,24 +3,35 @@
 //! Left the choice, the planner either walks the Evolutions in identifier
 //! order and probes each one, or reads the step's index and sorts what it
 //! yields, and it cannot price the term the index answers. The statement
-//! therefore tries three ways, and a gate on what the previous one found
+//! therefore tries up to four ways, and a gate on what the earlier ones found
 //! switches each later one off:
 //!
 //! 1. the short walk: the first Evolutions of the walk in identifier order,
 //!    from where the page starts, each probed for every filter, at most as
 //!    many kept as the page needs. A term most Evolutions pass fills the page
 //!    here. A page needing more matches than the short walk visits
-//!    Evolutions cannot fill there, so its statement holds no short walk and
-//!    its candidates decide alone;
-//! 2. the candidates: read up to one past the step's bound, and the page cut
+//!    Evolutions cannot fill there: its statement keeps the short walk only
+//!    for a step whose dense walk projects beyond it, when the walk's matches
+//!    can project the page full within the dense walk, and otherwise holds
+//!    none and lets its candidates decide alone;
+//! 2. the continuation, for a step with a dense walk: when the short walk's
+//!    matches project the page full within the dense walk but do not fill
+//!    it, the Evolutions after the short walk's up to the dense walk, probed
+//!    the same way, and the page answered from both walks once they hold what
+//!    it needs;
+//! 3. the candidates: read up to one past the step's bound, and the page cut
 //!    from the walk narrowed to them when they number at most the bound and,
 //!    for a step that bounds the index rows it names them from, those rows
 //!    stayed within their own bound, every filter the step does not answer
 //!    tested on what it yields;
-//! 3. the full walk: every filter tested on every Evolution, when more
-//!    candidates or rows qualify, or, for a step whose read has a floor of its own,
-//!    when the short walk's matches project the page full within a bounded
-//!    walk, so the candidates are never read.
+//! 4. the full walk: every filter tested on every Evolution, when more
+//!    candidates or rows qualify.
+//!
+//! The short walk and the continuation each cut the Evolutions under an inner
+//! `LIMIT`, which keeps them on an ordered nested loop that stops at the
+//! page's last match. The full walk has no such limit, and its plan may sort
+//! every in-window instance before its first probe, so only the bound opens
+//! it.
 //!
 //! Each way is one branch of a `UNION ALL` behind a one-time gate, and every
 //! branch orders and cuts the same window, so whichever runs returns the page
@@ -30,10 +41,12 @@ use crate::{
     alias::EntityIdColumn,
     stage1::{
         candidate_step::CandidateStep,
+        dense_continuation::DenseContinuation,
         entity_conditions::{PatternTest, build_entity_conditions_for_temporal},
         evolution_walk::{Among, evolution_rows},
         selected_ids,
-        window_match::temporal_match_subquery,
+        walk_span::{WalkSpan, span_matches},
+        window_match::window_match,
     },
 };
 use andromeda_ngsi_ld_query::{
@@ -51,7 +64,7 @@ use andromeda_postgresql_query::{
     query_names::QueryNames,
 };
 use andromeda_postgresql_schema::current::{E, Entities};
-use sea_query::{Asterisk, Condition, Expr, IntoIden, Query, SelectStatement, SimpleExpr, TableRef, UnionType, WithClause};
+use sea_query::{Condition, Expr, SelectStatement, SimpleExpr, UnionType, WithClause};
 
 /// The page of stage 1 that `step` cuts, and the order its identifiers come
 /// back in.
@@ -66,34 +79,44 @@ pub(super) fn gated_walk(
     names: &QueryNames,
     step: &CandidateStep<'_>,
 ) -> Result<(SelectStatement, ReadOrder), RenderError> {
-    let need = match window.start {
-        PageStart::Offset(offset) => u64::from(offset) + u64::from(window.limit),
-        PageStart::Cursor(_) => u64::from(window.limit),
-    };
-    let window_match = || temporal_match_subquery(branch, compiled, names, BesideComparison::Identifier);
+    let in_window = || window_match(branch, compiled, names, BesideComparison::Identifier);
     let reading = ReferenceReading::under(step.page_planning());
     let walked = evolution_rows(branch, compiled, names, Among::Every);
     let whole = build_entity_conditions_for_temporal(branch, compiled, names, walked.type_test, PatternTest::Tested, reading)?;
     let narrowed = evolution_rows(branch, compiled, names, Among::Candidates);
     let residual = build_entity_conditions_for_temporal(branch, compiled, names, narrowed.type_test, step.pattern_test(), reading)?;
 
-    // A walk shorter than the page needs cannot fill it, so it visits none.
-    let visited = if need > u64::from(step.short_walk()) { 0 } else { step.short_walk() };
-    let length = ShortWalkLength { visited, need };
-    let short = (visited > 0).then(|| short_walk(walked.paged.clone(), whole.clone(), window_match(), window, length));
-    let gates = Gates::of(step, length);
-
-    let mut indexed = selected_ids(narrowed.paged, gates.indexed.into_iter().fold(residual, Condition::add), window_match());
-    let read_order = apply_identifier_window(&mut indexed, Expr::col((E, Entities::Id)), window);
-    let mut walk = selected_ids(walked.paged, gates.walk.into_iter().fold(whole, Condition::add), window_match());
-    apply_identifier_window(&mut walk, Expr::col((E, Entities::Id)), window);
+    let need = window.need();
+    let walks = BoundedWalks::of(step, need);
+    let gates = Gates::of(step, walks, need);
 
     let mut ctes = WithClause::new();
-    let mut union = match short {
-        Some(short) => {
+    match walks {
+        BoundedWalks::Absent => {}
+        BoundedWalks::Short | BoundedWalks::Continued(_) => {
+            let span = WalkSpan {
+                skipped: 0,
+                visited: step.short_walk(),
+            };
+            let (short, _) = span_matches(walked.paged.clone(), whole.clone(), in_window(), window, span, need);
             let [short, short_count] = WalkMatches::Short.counted(short);
             ctes.cte(short).cte(short_count);
-            let mut union = wrapped(answered(window, read_order, need), "answered");
+        }
+    }
+    if let BoundedWalks::Continued(continuation) = walks {
+        for cte in continuation.counted(walked.paged.clone(), whole.clone(), in_window(), window) {
+            ctes.cte(cte);
+        }
+    }
+
+    let mut indexed = selected_ids(narrowed.paged, gates.indexed.into_iter().fold(residual, Condition::add), in_window());
+    let read_order = apply_identifier_window(&mut indexed, Expr::col((E, Entities::Id)), window);
+    let mut walk = selected_ids(walked.paged, gates.walk.into_iter().fold(whole, Condition::add), in_window());
+    apply_identifier_window(&mut walk, Expr::col((E, Entities::Id)), window);
+
+    let mut union = match walks.answered_by() {
+        Some(matches) => {
+            let mut union = wrapped(answered(matches, window, read_order, need), "answered");
             union.union(UnionType::All, wrapped(indexed, "indexed"));
             union
         }
@@ -106,12 +129,12 @@ pub(super) fn gated_walk(
     Ok((union.take(), read_order))
 }
 
-/// The branch that returns the page from the short walk's matches, when
-/// they number at least the `need` the page has from where the walk starts.
-fn answered(window: &PageWindow, read_order: ReadOrder, need: u64) -> SelectStatement {
-    let mut answered = WalkMatches::Short.rows();
+/// The branch that returns the page from what `matches` kept, when they
+/// number at least the `need` the page has from where the walks start.
+fn answered(matches: WalkMatches, window: &PageWindow, read_order: ReadOrder, need: u64) -> SelectStatement {
+    let mut answered = matches.rows();
     answered
-        .and_where(WalkMatches::Short.at_least(need))
+        .and_where(matches.at_least(need))
         .order_by(EntityIdColumn, sql_order(read_order.into()));
     match window.start {
         PageStart::Offset(offset) => {
@@ -123,15 +146,43 @@ fn answered(window: &PageWindow, read_order: ReadOrder, need: u64) -> SelectStat
     answered
 }
 
-/// How far a short walk goes.
+/// The bounded walks a page tries before its candidates.
 #[derive(Debug, Clone, Copy)]
-struct ShortWalkLength {
-    /// How many Evolutions it visits: none when the page needs more matches
-    /// than the step's short walk visits Evolutions, and the statement then
-    /// holds no short walk.
-    visited: u32,
-    /// How many matches the page needs from where the walk starts.
-    need: u64,
+enum BoundedWalks {
+    /// None: the page needs more matches than the short walk visits
+    /// Evolutions, and no continuation projects it.
+    Absent,
+    /// The short walk alone, visiting at least as many Evolutions as the page
+    /// needs matches.
+    Short,
+    /// The short walk and its continuation.
+    Continued(DenseContinuation),
+}
+
+impl BoundedWalks {
+    /// The walks of `step` for a page needing `need` matches.
+    ///
+    /// A short walk visiting fewer Evolutions than the page needs cannot fill
+    /// it, so it runs only when the step's continuation projects such a page.
+    fn of(step: &CandidateStep<'_>, need: u64) -> BoundedWalks {
+        let short = step.short_walk();
+        match step.dense_walk().and_then(|dense| DenseContinuation::of(dense, short, need)) {
+            Some(continuation) => BoundedWalks::Continued(continuation),
+            None if need <= u64::from(short) => BoundedWalks::Short,
+            None => BoundedWalks::Absent,
+        }
+    }
+
+    /// The matches the answered branch reads: the continued walk's where the
+    /// page continues, which holds the short walk's too; `None` without a
+    /// walk.
+    const fn answered_by(self) -> Option<WalkMatches> {
+        match self {
+            BoundedWalks::Absent => None,
+            BoundedWalks::Short => Some(WalkMatches::Short),
+            BoundedWalks::Continued(_) => Some(WalkMatches::Continued),
+        }
+    }
 }
 
 /// The one-time gates of the candidate branch and of the full walk, each a
@@ -145,86 +196,56 @@ struct Gates {
 }
 
 impl Gates {
-    /// The gates of `step` behind a short walk of `length`.
+    /// The gates of `step` behind `walks` for a page needing `need` matches.
     ///
-    /// Without a short walk, the candidates decide alone: at most the bound
-    /// and the candidate branch runs, past it the full walk. Without a dense
-    /// walk, they decide the same way once the short walk falls short. With
-    /// one, a short walk whose matches project the page full within the
-    /// dense walk sends the page to the full walk unread, which
-    /// stops at the page's last match. A `CASE` fixes the order: PostgreSQL
-    /// orders a branch's one-time conditions by their cost, and only this
-    /// order leaves the candidates unread.
-    fn of(step: &CandidateStep<'_>, length: ShortWalkLength) -> Gates {
+    /// The candidates decide once the walks fall short, or alone when the
+    /// page holds none: at most the bound and the candidate branch runs, past
+    /// it the full walk. The continued walk holds the short walk's matches
+    /// whether or not it walked on, so its count alone tells whether either
+    /// walk answered. Its gates are a `CASE`: PostgreSQL orders a branch's
+    /// one-time conditions by their cost, and only this order leaves the
+    /// candidates unread when the walks answer.
+    fn of(step: &CandidateStep<'_>, walks: BoundedWalks, need: u64) -> Gates {
         let bound = step.bound();
-        if length.visited == 0 {
-            return Gates {
+        match walks {
+            BoundedWalks::Absent => Gates {
                 indexed: vec![step.admits(bound)],
                 walk: vec![step.passes(bound)],
-            };
-        }
-        let Some(least) = dense_matches(step.dense_walk(), length) else {
-            let walked_short = WalkMatches::Short.fewer_than(length.need);
-            return Gates {
-                indexed: vec![walked_short.clone(), step.admits(bound)],
-                walk: vec![walked_short, step.passes(bound)],
-            };
-        };
-        let filled = || WalkMatches::Short.at_least(length.need);
-        let dense = || WalkMatches::Short.at_least(least);
-        Gates {
-            indexed: vec![Expr::case(filled(), false).case(dense(), false).finally(step.admits(bound)).into()],
-            walk: vec![Expr::case(filled(), false).case(dense(), true).finally(step.passes(bound)).into()],
+            },
+            BoundedWalks::Short => {
+                let walked_short = WalkMatches::Short.fewer_than(need);
+                Gates {
+                    indexed: vec![walked_short.clone(), step.admits(bound)],
+                    walk: vec![walked_short, step.passes(bound)],
+                }
+            }
+            BoundedWalks::Continued(_) => {
+                let answered = || WalkMatches::Continued.at_least(need);
+                Gates {
+                    indexed: vec![Expr::case(answered(), false).finally(step.admits(bound)).into()],
+                    walk: vec![Expr::case(answered(), false).finally(step.passes(bound)).into()],
+                }
+            }
         }
     }
-}
-
-/// The fewest short-walk matches that project a page needing `length.need`
-/// full within `dense_walk` Evolutions, `None` when no number of them can tell
-/// before the page fills.
-///
-/// Matches found at the short walk's rate fill the page after `need *
-/// visited / matches` Evolutions, so the projection stays within the dense
-/// walk from `need * visited / dense_walk` matches on, rounded up.
-fn dense_matches(dense_walk: Option<u32>, length: ShortWalkLength) -> Option<u64> {
-    let dense_walk = u64::from(dense_walk?);
-    if length.visited == 0 {
-        return None;
-    }
-    let least = (length.need * u64::from(length.visited)).div_ceil(dense_walk);
-    (least < length.need).then_some(least)
-}
-
-/// The short walk: the first `length.visited` Evolutions of `evolutions` from
-/// where `window` starts, in the window's order, that `conditions` and the
-/// window match keep, at most `length.need` of them.
-///
-/// The filters test what the walk yields rather than the walk itself, so the
-/// walk visits that many Evolutions at most whatever they match.
-fn short_walk(evolutions: TableRef, conditions: Condition, window_match: SelectStatement, window: &PageWindow, length: ShortWalkLength) -> SelectStatement {
-    let start = match &window.start {
-        PageStart::Offset(_) => PageStart::Offset(0),
-        PageStart::Cursor(cursor) => PageStart::Cursor(cursor.clone()),
-    };
-    let mut walk = Query::select();
-    walk.column(Asterisk).from(evolutions);
-    let read_order = apply_identifier_window(&mut walk, Expr::col((E, Entities::Id)), &PageWindow { limit: length.visited, start });
-    let mut matches = selected_ids(TableRef::SubQuery(Box::new(walk.take()), E.into_iden()), conditions, window_match);
-    matches.order_by((E, Entities::Id), sql_order(read_order.into())).limit(length.need);
-    matches
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::stage1::{
-        gated_walk::{ShortWalkLength, dense_matches},
-        query_fixture::{id_pattern, recorded_stage1, stage1_on},
-    };
-    use andromeda_ngsi_ld_query::page_window::PageWindow;
+    use crate::stage1::query_fixture::{id_pattern, recorded_stage1, square_query, stage1_on, within_the_hour};
+    use andromeda_ngsi_ld_geometry::geo_rel::GeoRel;
+    use andromeda_ngsi_ld_query::{page_window::PageWindow, temporal::compiled::CompiledTemporalQuery};
     use andromeda_postgresql_query::history_source::HistoryBranch;
     use andromeda_postgresql_seaquery::{assert_statement_snapshot, statement_planning::StatementPlanning};
     use pretty_assertions::assert_eq;
-    use sea_query::SelectStatement;
+    use sea_query::{PostgresQueryBuilder, SelectStatement};
+
+    /// The page of 100 of `compiled` over recorded rows after skipping
+    /// `offset`, read with the one identifier past it that tells whether
+    /// another page follows, so it needs `offset` + 101 matches.
+    fn page_of_100(compiled: &CompiledTemporalQuery, offset: u32) -> SelectStatement {
+        stage1_on(&HistoryBranch::live_recorded(), compiled, &PageWindow::offset(100, offset).with_lookahead()).select
+    }
 
     /// The page of `idPattern=.*:0123.*` over the catalogue.
     fn catalogue_page() -> SelectStatement {
@@ -255,29 +276,6 @@ mod tests {
         assert_statement_snapshot!("gated-walk-the-short-walk-tests-the-first-five-thousand-evolutions", statement);
     }
 
-    /// 21 matches behind a 200-Evolution short walk fill within a
-    /// 1,500-Evolution walk at the rate of 21 * 200 / 1,500 = 2.8 matches,
-    /// so 3 project the page full.
-    #[test]
-    fn the_short_walk_projects_the_page_full_from_the_rounded_up_rate() {
-        assert_eq!(dense_matches(Some(1_500), ShortWalkLength { visited: 200, need: 21 }), Some(3));
-        assert_eq!(dense_matches(Some(1_500), ShortWalkLength { visited: 200, need: 51 }), Some(7));
-    }
-
-    #[test]
-    fn no_projection_stands_without_a_dense_walk_or_a_short_walk() {
-        assert_eq!(dense_matches(None, ShortWalkLength { visited: 200, need: 21 }), None);
-        assert_eq!(dense_matches(Some(1_500), ShortWalkLength { visited: 0, need: 270 }), None);
-    }
-
-    /// A page of one is filled by its first match, so no fewer matches can
-    /// project it full.
-    #[test]
-    fn a_projection_needing_the_whole_page_is_no_projection() {
-        assert_eq!(dense_matches(Some(1_500), ShortWalkLength { visited: 200, need: 1 }), None);
-        assert_eq!(dense_matches(Some(100), ShortWalkLength { visited: 200, need: 20 }), None);
-    }
-
     /// A Gather under a gated-off branch still launches its workers, so a
     /// page whose candidates are an index read runs serially.
     #[test]
@@ -296,6 +294,44 @@ mod tests {
     fn a_page_beyond_the_short_walk_holds_no_short_walk() {
         let statement = stage1_on(&HistoryBranch::live_recorded(), &id_pattern(None, ".*:0123.*"), &PageWindow::offset(4990, 20)).select;
         assert_statement_snapshot!("gated-walk-a-page-beyond-the-short-walk-holds-no-short-walk", statement);
+    }
+
+    /// The short walk of 50 cannot fill a page of 101, but 13 of its matches
+    /// project the page full within the exclusion's dense walk of 400, so the
+    /// page walks on over the next 350 Evolutions, needing at most 101 - 13 =
+    /// 88 more matches, and is answered once both walks hold 101. Only then
+    /// do the candidates decide, by their bound alone.
+    #[test]
+    fn a_dense_disjoint_page_continues_its_short_walk_past_its_fiftieth_evolution() {
+        let statement = page_of_100(&square_query(GeoRel::Disjoint), 0);
+        assert_statement_snapshot!(
+            "gated-walk-a-dense-disjoint-page-continues-its-short-walk-past-its-fiftieth-evolution",
+            statement
+        );
+    }
+
+    /// A page needing 401 projects full within the exclusion's dense walk of
+    /// 400 only from 51 short-walk matches, more than the short walk of 50 can
+    /// find, so it holds neither walk and opens the full walk only past the
+    /// candidates' bound.
+    #[test]
+    fn a_disjoint_page_past_its_dense_walk_lets_the_candidates_decide() {
+        let statement = page_of_100(&square_query(GeoRel::Disjoint), 300);
+        let sql = statement.to_string(PostgresQueryBuilder);
+        assert!(!sql.contains("short_walk"), "{sql}");
+        assert!(!sql.contains("continued_walk"), "{sql}");
+        assert!(!sql.contains(r#"AS "answered""#), "{sql}");
+        assert_statement_snapshot!("gated-walk-a-disjoint-page-past-its-dense-walk-lets-the-candidates-decide", statement);
+    }
+
+    /// A cover's candidates are close to the Evolutions it keeps, so a page
+    /// its short walk of 50 cannot fill lets them decide alone.
+    #[test]
+    fn a_within_page_of_100_keeps_no_short_walk() {
+        let statement = page_of_100(&within_the_hour(), 0);
+        let sql = statement.to_string(PostgresQueryBuilder);
+        assert!(!sql.contains("short_walk"), "{sql}");
+        assert_statement_snapshot!("gated-walk-a-within-page-of-100-keeps-no-short-walk", statement);
     }
 
     #[test]

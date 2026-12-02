@@ -29,6 +29,8 @@
 mod bucket_candidates;
 mod candidate_step;
 mod contributed_candidates;
+mod dense_continuation;
+mod dense_walk;
 mod entity_conditions;
 pub mod evolution_walk;
 mod extent_candidates;
@@ -41,6 +43,7 @@ mod pattern_candidates;
 mod query_fixture;
 mod queued_candidates;
 mod scope_candidates;
+mod walk_span;
 mod window_candidates;
 mod window_match;
 
@@ -52,7 +55,7 @@ use crate::{
         evolution_walk::{Among, Evolutions, evolution_rows},
         gated_count::gated_count,
         gated_walk::gated_walk,
-        window_match::temporal_match_subquery,
+        window_match::window_match,
     },
 };
 use andromeda_ngsi_ld_query::{
@@ -71,7 +74,7 @@ use andromeda_postgresql_query::{
 };
 use andromeda_postgresql_schema::current::{E, Entities};
 use andromeda_postgresql_seaquery::statement_planning::StatementPlanning;
-use sea_query::{Condition, Expr as SeaExpr, Func, SelectStatement, TableRef};
+use sea_query::{Condition, Expr as SeaExpr, Func, SelectStatement, SimpleExpr, TableRef};
 
 /// How PostgreSQL may plan a walk of the Evolutions, and the count of one: it
 /// takes one access path whatever values are bound to it, so any plan the
@@ -139,11 +142,7 @@ pub fn build_stage1_entity_ids(
     let entity_conditions =
         build_entity_conditions_for_temporal(branch, compiled, names, type_test, PatternTest::Tested, ReferenceReading::under(WALK_PLANNING))?;
 
-    let mut select = selected_ids(
-        paged,
-        entity_conditions,
-        temporal_match_subquery(branch, compiled, names, BesideComparison::Identifier),
-    );
+    let mut select = selected_ids(paged, entity_conditions, window_match(branch, compiled, names, BesideComparison::Identifier));
 
     // Clause 5.7.4.5: "If Entity ordering is specified (see clause 4.23), then
     // the JSON-LD array returned shall be ordered according to the member names
@@ -196,34 +195,32 @@ pub fn build_stage1_entity_ids(
 fn walked_count(branch: &HistoryBranch, compiled: &CompiledTemporalQuery, names: &QueryNames) -> Result<SelectStatement, RenderError> {
     let Evolutions { counted, type_test, .. } = evolution_rows(branch, compiled, names, Among::Every);
     let conditions = build_entity_conditions_for_temporal(branch, compiled, names, type_test, PatternTest::Tested, ReferenceReading::under(WALK_PLANNING))?;
-    Ok(counted_ids(
-        counted,
-        conditions,
-        temporal_match_subquery(branch, compiled, names, BesideComparison::Key),
-    ))
+    Ok(counted_ids(counted, conditions, window_match(branch, compiled, names, BesideComparison::Key)))
 }
 
 /// The identifiers, as `entity_id`, of the Evolutions of `evolutions` that
-/// `conditions` and the step S1 `window_match` keep, unordered and unbounded.
-fn selected_ids(evolutions: TableRef, conditions: Condition, window_match: SelectStatement) -> SelectStatement {
+/// `conditions` and the step S1 `window_match` keep, unordered and unbounded;
+/// a `window_match` of `None` is one `conditions` already require.
+fn selected_ids(evolutions: TableRef, conditions: Condition, window_match: Option<SimpleExpr>) -> SelectStatement {
     let mut select = SelectStatement::new();
     select
         .expr_as(SeaExpr::col((E, Entities::Id)), EntityIdColumn)
         .from(evolutions)
         .cond_where(conditions)
-        .cond_where(SeaExpr::exists(window_match));
+        .and_where_option(window_match);
     select
 }
 
 /// How many Evolutions of `evolutions` `conditions` and the step S1
-/// `window_match` keep.
-fn counted_ids(evolutions: TableRef, conditions: Condition, window_match: SelectStatement) -> SelectStatement {
+/// `window_match` keep; a `window_match` of `None` is one `conditions`
+/// already require.
+fn counted_ids(evolutions: TableRef, conditions: Condition, window_match: Option<SimpleExpr>) -> SelectStatement {
     let mut count = SelectStatement::new();
     count
         .expr(Func::count(SeaExpr::col((E, Entities::Id))))
         .from(evolutions)
         .cond_where(conditions)
-        .cond_where(SeaExpr::exists(window_match));
+        .and_where_option(window_match);
     count
 }
 
@@ -231,7 +228,7 @@ fn counted_ids(evolutions: TableRef, conditions: Condition, window_match: Select
 mod tests {
     use crate::stage1::{
         build_stage1_entity_ids,
-        query_fixture::{built, built_count, built_windowed, ids, instant, minimal_compiled, point, sensor_names, sensors, speed_and_address, walk_of},
+        query_fixture::{built, built_count, built_windowed, ids, instant, iri, minimal_compiled, point, sensor_names, sensors, speed_and_address, walk_of},
     };
     use andromeda_ngsi_ld_geometry::geo_rel::GeoRel;
     use andromeda_ngsi_ld_lexicon::identifier::Identifier;
@@ -325,12 +322,14 @@ mod tests {
     /// Attribute instances after every selection step and removes no Entity.
     /// Neither the step S1 window match, nor the step S2 `q`, nor the step S3
     /// geoquery, nor the count names a dataset, for every form of the
-    /// parameter.
+    /// parameter. The `attrs` leave the `GeoProperty` out, so the geoquery
+    /// does not imply the window match and both are read.
     #[test]
     fn no_selection_step_narrows_by_the_dataset_parameter() {
         let compiled_for = |selectors: &[&str]| {
             let mut compiled = minimal_compiled();
             compiled.window.interval = TimeInterval::After(instant("2019-01-01T00:00:00Z"));
+            compiled.instances.attr_filter = vec![iri("https://example.com/speed")];
             compiled.instances.dataset_id_filter = selectors
                 .iter()
                 .map(|selector| selector.parse::<DatasetSelector>().expect("a valid dataset selector"))
@@ -508,7 +507,7 @@ mod tests {
         let page = page_statement.to_string(PostgresQueryBuilder);
         let count = count_statement.to_string(PostgresQueryBuilder);
         let walk = walk_of(&page).replace(
-            r#"(CASE WHEN ((SELECT "counted" FROM "short_walk_count") >= 20) THEN FALSE WHEN ((SELECT "counted" FROM "short_walk_count") >= 3) THEN TRUE ELSE (SELECT "counted" FROM "candidates_count") > 10000 END) AND "#,
+            r#"(CASE WHEN ((SELECT "counted" FROM "continued_walk_count") >= 20) THEN FALSE ELSE (SELECT "counted" FROM "candidates_count") > 10000 END) AND "#,
             "",
         );
         let source = |sql: &str, head: &str| {

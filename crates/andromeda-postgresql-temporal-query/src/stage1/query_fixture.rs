@@ -225,6 +225,23 @@ pub(super) fn geo_query(georel: GeoRel, coordinates: &serde_json::Value) -> Comp
     compiled
 }
 
+/// A query of the `Sensor` type with `georel` against the square of 0.01
+/// degrees from 4.5, 52.5 on `location`, over the window of [`sensors`].
+pub(super) fn square_query(georel: GeoRel) -> CompiledTemporalQuery {
+    let mut compiled = sensors();
+    let square = serde_json::from_value::<Geometry>(serde_json::json!({
+        "type": "Polygon",
+        "coordinates": [[[4.5, 52.5], [4.51, 52.5], [4.51, 52.51], [4.5, 52.51], [4.5, 52.5]]]
+    }))
+    .expect("polygon parses");
+    compiled.entities.geo = Some(CompiledGeoQuery::new(
+        georel,
+        square,
+        "https://uri.etsi.org/ngsi-ld/location".parse().expect("valid attribute name"),
+    ));
+    compiled
+}
+
 /// A query of the `Sensor` type with `georel=near;maxDistance==<metres>`
 /// around `longitude`, 52.5 on `location`, over the window of [`sensors`].
 pub(super) fn near_query(longitude: f64, metres: &str) -> CompiledTemporalQuery {

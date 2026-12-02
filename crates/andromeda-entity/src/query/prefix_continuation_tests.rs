@@ -4,7 +4,10 @@
 //! A thousand Vehicles stand at one point, so the index names every one of
 //! them as a candidate, and the store double matches every hundredth among
 //! the candidates it is handed, reading through the last of a prefix and no
-//! further, as the store's indexed geo page does.
+//! further, as the store's indexed geo page does. The index also holds a
+//! Vehicle far away after each of them in identifier order, so one in two of
+//! the entries it walks is a candidate and it narrows the page rather than
+//! leave dense candidates to the store.
 
 use crate::{
     error::EntityError,
@@ -172,13 +175,24 @@ impl EntityQueryStore for EveryHundredth {
     }
 }
 
-fn origin() -> Geometry {
+/// The Vehicle the index holds far away right after `vehicle(number)` in
+/// identifier order.
+fn far_vehicle(number: u32) -> Identifier {
+    format!("urn:ngsi-ld:Vehicle:v{number:04}-far").parse().expect("a well-formed URI")
+}
+
+fn on_the_equator(longitude: f64) -> Geometry {
     Geometry::new(GeometryForm::Point(
-        Position::try_new(0.0, 0.0, None).expect("a test position lies on the CRS84 axes"),
+        Position::try_new(longitude, 0.0, None).expect("a test position lies on the CRS84 axes"),
     ))
 }
 
-/// An index seeded with `vehicles` Vehicles at the origin.
+fn origin() -> Geometry {
+    on_the_equator(0.0)
+}
+
+/// An index seeded with `vehicles` Vehicles at the origin, each followed by
+/// one 10° east.
 fn seeded(vehicles: u32) -> Arc<SpatialEntityIndex> {
     let index = Arc::new(SpatialEntityIndex::new());
     let key = SpatialKey::new(
@@ -187,7 +201,13 @@ fn seeded(vehicles: u32) -> Arc<SpatialEntityIndex> {
         LOCATION.as_str().parse().expect("valid attribute name"),
     );
     let entries = (0..vehicles)
-        .filter_map(|number| SpatialEntry::new(IdentifierSpelling::from(&vehicle(number)), origin().form()))
+        .flat_map(|number| {
+            [
+                SpatialEntry::new(IdentifierSpelling::from(&vehicle(number)), origin().form()),
+                SpatialEntry::new(IdentifierSpelling::from(&far_vehicle(number)), on_the_equator(10.0).form()),
+            ]
+        })
+        .flatten()
         .collect();
     index.rebuild(
         &TenantRef::UnnamedDefault,
