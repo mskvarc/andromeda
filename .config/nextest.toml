@@ -138,7 +138,7 @@ package(andromeda-test-suite) & binary(~ngsi_ld_) & (
   | test(/(^|::)(n_inf_ret_9001|n_inf_ret_9003|n_inf_ret_9004|n_map_qen_3080|n_map_qen_9001|n_map_qen_9002|n_map_qen_9003|n_map_qen_9006)_/)
   | test(/(^|::)(n_map_qen_9007|n_map_qen_9013|n_ntf_dlv_0004|n_ntf_dlv_9001|n_ntf_trg_0019|n_ntf_trg_9029|n_ntf_trg_9030|n_qry_ent_0003|n_qry_ent_0013)_/)
   | test(/(^|::)(n_qry_ent_0014|n_qry_ent_0018|n_qry_ent_3021|n_qry_ent_3050|n_qry_ent_3051|n_qry_ent_3052|n_qry_ent_9003|n_qry_ent_9005|n_qry_geo_9098)_/)
-  | test(/(^|::)(n_qry_pag_9008|n_qry_qlg_0002|n_qry_qlg_0003|n_qry_typ_9004|n_snp_cln_9169|n_snp_cre_8126|n_snp_del_8101|n_snp_qry_8110)_/)
+  | test(/(^|::)(n_qry_pag_9008|n_qry_prj_9018|n_qry_qlg_0002|n_qry_qlg_0003|n_qry_typ_9004|n_snp_cln_9169|n_snp_cre_8126|n_snp_del_8101|n_snp_qry_8110)_/)
   | test(/(^|::)(n_snp_qry_8121|n_snp_qry_8124|n_snp_sta_8104|n_sub_qry_0001|n_sub_qry_0004|n_sub_qry_0012|n_sub_qry_0013|n_sub_qry_0015)_/)
   | test(/(^|::)(n_sub_qry_0017|n_sub_qry_0018|n_sub_qry_9003|n_ten_hdr_0001|n_ten_hdr_0003|n_ten_iso_0003|n_ten_iso_9001|n_tmp_qry_3080|n_tmp_qry_3081|n_tmp_qry_9006)_/)
   | test(/(^|::)(n_tmp_qry_9007|o_css_qry_0004|o_css_qry_0005|o_css_qry_0007|o_css_qry_0008|o_css_qry_9002|o_ctx_add_0007)_/)
