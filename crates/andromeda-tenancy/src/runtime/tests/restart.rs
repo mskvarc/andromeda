@@ -156,7 +156,11 @@ async fn a_tenant_loaded_past_several_min_wake_intervals_keeps_a_hold_that_never
     schedule.write(&named("periodic"), Some(SystemTime::now()));
     let waker = tokio::spawn(run_waker(Arc::clone(&first)));
 
-    sleep(MIN_WAKE * 3).await;
+    // The waker renews the hold in the pass that runs as it lapses, one
+    // `MIN_WAKE` after the last renewal. The hold is read half an interval
+    // after a renewal: read at a renewal, it is the lapsed hold whenever that
+    // pass has yet to run.
+    sleep(MIN_WAKE * 3 + MIN_WAKE / 2).await;
     let held = schedule.wake_of("periodic");
     let now = SystemTime::now();
     waker.abort();
