@@ -33,6 +33,16 @@
 -- hide its stream from every geo-query. The fill reads about a million
 -- history rows a second with the index. A Snapshot created later fills it
 -- from empty relations.
+--
+-- A row is inserted per stream and bucket and rewritten while its box grows
+-- or its write clock steps on. A rewrite that grows the box changes an indexed
+-- column, so it is not heap-only and adds a GiST entry. The table grows
+-- without bound while retention is off, and an autovacuum scans the whole box
+-- index even when it removes nothing from it, so the triggers are
+-- proportional like the history tables': vacuum runs after 200 changed rows
+-- plus 5 % of the table, or 1000 inserted rows plus 5 %, and analyse after
+-- 200 rows plus 5 %. The runs thin out as the index grows, and the tail of
+-- the table is never truncated.
 -- ============================================================================
 create table temporal_stream_buckets (
     stream_key bigint not null,
@@ -48,6 +58,14 @@ create table temporal_stream_buckets (
     -- Every path that removes a stream (the deletion of its Evolution or its
     -- attribute, retention's garbage collection) removes its buckets.
     constraint fk_temporal_stream_buckets_stream foreign key (stream_key) references temporal_attribute_streams (stream_key) on delete cascade
+)
+with (
+    vacuum_truncate = false,
+    autovacuum_vacuum_insert_scale_factor = 0.05,
+    autovacuum_vacuum_scale_factor = 0.05,
+    autovacuum_vacuum_threshold = 200,
+    autovacuum_analyze_scale_factor = 0.05,
+    autovacuum_analyze_threshold = 200
 );
 
 insert into temporal_stream_buckets (
