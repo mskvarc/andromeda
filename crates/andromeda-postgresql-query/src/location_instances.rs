@@ -75,7 +75,7 @@ use andromeda_ngsi_ld_query::{
 };
 use andromeda_postgresql_schema::current::{CurrentAttributes, Entities, EntitySearch};
 use andromeda_postgresql_seaquery::{literal::false_literal, pg_array::is_any_of};
-use andromeda_postgresql_stored_form::{default_instance::is_named_instance, expiry::unexpired};
+use andromeda_postgresql_stored_form::{default_instance::is_named_instance, expiry::unexpired, hoisted_instance::is_unhoisted};
 use andromeda_postgresql_stored_values::attribute_name_key::AttributeNameKey;
 use sea_query::{Alias, Condition, Expr as SeaExpr, ExprTrait, JoinType, Order, Query, SelectStatement, UnionType};
 
@@ -370,7 +370,11 @@ fn restrict_to_standing_dataset_instances(scan: &mut SelectStatement, location_k
         .and_where(unexpired(SeaExpr::col((instance.clone(), CurrentAttributes::ExpiresAt)), instant_of(standing)))
         // With the `datasetId` test, the predicate the partial
         // `idx_ca_dataset_value_geometry` is restricted by.
-        .and_where(SeaExpr::col((instance, CurrentAttributes::ValueGeometry)).is_not_null());
+        .and_where(SeaExpr::col((instance.clone(), CurrentAttributes::ValueGeometry)).is_not_null())
+        // A hoisted row carries no `datasetId`, so the mark excludes none of
+        // these; stated, it is the rest of the predicate of
+        // `idx_ca_entity_geometry`, which the probe reads.
+        .and_where(is_unhoisted(SeaExpr::col((instance, CurrentAttributes::IsHoisted))));
 }
 
 #[cfg(test)]

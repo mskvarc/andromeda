@@ -77,13 +77,13 @@ fn an_element_names_its_parent_by_an_integer_position() -> Result<(), PinError> 
 
 /// A queue holds an Entity's state as `attribute_instance_record`s, which
 /// decode as `current_attributes` rows do: the record is the table's columns
-/// but `entity_key` and the `sub_eq_keys`, `value_geometry_valid` and
-/// `value_geometry_reach` a write derives from the instance, in order and with
-/// the same types.
+/// but `entity_key` and the `sub_eq_keys`, `value_geometry_valid`,
+/// `value_geometry_reach` and `is_hoisted` a write derives from the instance
+/// and its grain, in order and with the same types.
 #[test]
 fn an_instance_record_declares_the_current_attributes_columns_in_order() -> Result<(), PinError> {
     let schema = schema()?;
-    let derived = ["entity_key", "sub_eq_keys", "value_geometry_valid", "value_geometry_reach"];
+    let derived = ["entity_key", "sub_eq_keys", "value_geometry_valid", "value_geometry_reach", "is_hoisted"];
     let record = fields(&schema, "attribute_instance_record", &derived);
     assert!(!record.is_empty(), "no migration declares attribute_instance_record");
     assert_eq!(record, fields(&schema, TABLE, &derived));
@@ -152,10 +152,52 @@ fn every_value_index_is_partial_on_its_column() -> Result<(), PinError> {
         assert!(VALUE_COLUMNS.contains(&column), "{} keys no value column", index.name());
         let definition = written(&schema, index.origin(), index.definition());
         assert!(definition.starts_with(&format!("on {TABLE} ")), "{definition}");
-        assert!(definition.ends_with(&format!("where {column} is not null")), "{definition}");
+        assert!(definition.contains(&format!(" where {column} is not null")), "{definition}");
     }
-    let geometry = index_definition(&schema, "idx_ca_entity_geometry")?;
-    assert!(geometry.ends_with("where value_geometry is not null"), "{geometry}");
+    Ok(())
+}
+
+/// The default `location` instance is read hoisted on the search row, so
+/// neither instance geometry index holds it, and a move of a located Entity
+/// adds an entry to the primary key alone.
+#[test]
+fn the_instance_geometry_indexes_leave_the_hoisted_instance_out() -> Result<(), PinError> {
+    let schema = schema()?;
+    assert_eq!(
+        index_definition(&schema, "idx_ca_value_geometry")?,
+        format!(
+            "on {TABLE} using gist (attribute_name_key, coalesce(value_geometry_reach, value_geometry_valid, value_geometry)) where value_geometry is not null and not is_hoisted"
+        )
+    );
+    assert_eq!(
+        index_definition(&schema, "idx_ca_entity_geometry")?,
+        format!("on {TABLE} (attribute_name_key, entity_key) where value_geometry is not null and not is_hoisted")
+    );
+    Ok(())
+}
+
+/// The mark follows from the grain alone, so a row is never without it, and
+/// only a default instance carries it.
+#[test]
+fn only_a_default_instance_is_marked_hoisted() -> Result<(), PinError> {
+    let schema = schema()?;
+    let hoisted = schema
+        .columns()
+        .iter()
+        .find(|column| column.relation() == TABLE && column.name() == "is_hoisted")
+        .ok_or_else(|| PinError::Missing("current_attributes.is_hoisted".to_owned()))?;
+    assert_eq!(written(&schema, hoisted.origin(), hoisted.definition()), "boolean not null default false");
+    assert_eq!(
+        constraint_definition(&schema, "chk_ca_hoisted_instance")?,
+        "check (not is_hoisted or dataset_key = '') not valid"
+    );
+    assert!(
+        schema
+            .validations()
+            .iter()
+            .any(|validation| validation.table() == TABLE && validation.name() == "chk_ca_hoisted_instance"),
+        "no migration validates chk_ca_hoisted_instance"
+    );
     Ok(())
 }
 

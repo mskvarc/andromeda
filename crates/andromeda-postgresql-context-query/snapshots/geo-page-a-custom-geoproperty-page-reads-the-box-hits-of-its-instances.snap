@@ -59,6 +59,7 @@ FROM
                 "geo_instance"."entity_key" = "walked"."entity_key"
                 AND "geo_instance"."attribute_name_key" = $1
                 AND "geo_instance"."value_geometry" IS NOT NULL
+                AND (NOT "geo_instance"."is_hoisted")
                 AND (
                   "geo_instance"."expires_at" IS NULL
                   OR "geo_instance"."expires_at" > NOW()
@@ -154,6 +155,7 @@ FROM
                           "geo_instance"."entity_key" = "walked"."entity_key"
                           AND "geo_instance"."attribute_name_key" = $1
                           AND "geo_instance"."value_geometry" IS NOT NULL
+                          AND (NOT "geo_instance"."is_hoisted")
                           AND (
                             "geo_instance"."expires_at" IS NULL
                             OR "geo_instance"."expires_at" > NOW()
@@ -216,6 +218,7 @@ FROM
           WHERE
             "geo_instance"."attribute_name_key" = $1
             AND "geo_instance"."value_geometry" IS NOT NULL
+            AND (NOT "geo_instance"."is_hoisted")
             AND (
               "geo_instance"."expires_at" IS NULL
               OR "geo_instance"."expires_at" > NOW()
@@ -348,6 +351,7 @@ FROM
                     "geo_instance"."entity_key" = "walked"."entity_key"
                     AND "geo_instance"."attribute_name_key" = $1
                     AND "geo_instance"."value_geometry" IS NOT NULL
+                    AND (NOT "geo_instance"."is_hoisted")
                     AND (
                       "geo_instance"."expires_at" IS NULL
                       OR "geo_instance"."expires_at" > NOW()
@@ -440,6 +444,7 @@ FROM
                     "geo_instance"."entity_key" = "walked"."entity_key"
                     AND "geo_instance"."attribute_name_key" = $1
                     AND "geo_instance"."value_geometry" IS NOT NULL
+                    AND (NOT "geo_instance"."is_hoisted")
                     AND (
                       "geo_instance"."expires_at" IS NULL
                       OR "geo_instance"."expires_at" > NOW()

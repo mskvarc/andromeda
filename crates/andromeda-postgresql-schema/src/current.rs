@@ -219,6 +219,10 @@ pub enum CurrentAttributes {
     /// tree, one per value, salted by the value's name path and kind; NULL
     /// when the tree holds no keyed value, never empty
     SubEqKeys,
+    /// Whether the row holds the default `location` instance, the one carrying
+    /// no `datasetId`, which `entity_search` also holds hoisted (clause
+    /// 4.5.16.1); a function of the grain, so a row keeps it for life
+    IsHoisted,
 }
 
 /// The fields of the `sub_attribute` composite type - one
@@ -403,6 +407,7 @@ mod tests {
             CurrentAttributes::ObjectTypeKeys,
             CurrentAttributes::SubAttributes,
             CurrentAttributes::SubEqKeys,
+            CurrentAttributes::IsHoisted,
         ]
         .map(|name| name.to_string());
         assert_eq!(
@@ -438,6 +443,7 @@ mod tests {
                 "object_type_keys",
                 "sub_attributes",
                 "sub_eq_keys",
+                "is_hoisted",
             ]
         );
     }

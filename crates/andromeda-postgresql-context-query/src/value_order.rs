@@ -225,11 +225,51 @@ fn earlier_instance(rows: &EntityRowRefs, attribute: AttributeNameKey) -> Select
 
 #[cfg(test)]
 mod tests {
-    use crate::{entity_page::sort_column, value_order::varying_keys, walked_column::WalkedColumn};
-    use andromeda_ngsi_ld_query::ordering::sort_direction::SortDirection;
-    use andromeda_postgresql_query::sort_key::{KeyOrder, NullPlacement};
+    use crate::{
+        entity_page::sort_column,
+        geo_page_fixtures::{ordering_term, own_value},
+        value_order::{ValueOrder, varying_keys},
+        walked_column::WalkedColumn,
+    };
+    use andromeda_ngsi_ld_query::{
+        entity::compiled::CompiledEntityQuery,
+        entity_selection::EntitySelection,
+        ordering::{ordering_direction::OrderingDirection, sort_direction::SortDirection},
+    };
+    use andromeda_ngsi_ld_vocabulary::expanded::properties::LOCATION;
+    use andromeda_postgresql_query::{
+        query_names::QueryNames,
+        sort_key::{KeyOrder, NullPlacement},
+    };
+    use andromeda_postgresql_stored_values::{attribute_name_key::AttributeNameKey, resolved_names::ResolvedNames};
     use pretty_assertions::assert_eq;
     use sea_query::Alias;
+
+    const SPEED: &str = "https://example.com/speed";
+
+    /// A query ordered ascending by the own value of `attribute`.
+    fn ordered_by(attribute: &str) -> CompiledEntityQuery {
+        let mut query = CompiledEntityQuery::builder().selection(EntitySelection::builder().build()).build();
+        query.ordering.terms = vec![ordering_term(own_value(attribute), OrderingDirection::Asc)];
+        query
+    }
+
+    /// The dictionary has recorded `speed` at key 7 and `location` at key 9.
+    fn names() -> QueryNames {
+        QueryNames {
+            attributes: ResolvedNames::from_pairs(
+                [(SPEED, 7), (LOCATION.as_str(), 9)].map(|(name, key)| (name.parse().expect("valid name"), AttributeNameKey::from(key))),
+            ),
+            ..QueryNames::default()
+        }
+    }
+
+    /// No `location` instance occupies a number or date-time column, so the
+    /// gates of a walk by its value never open and the plain page answers.
+    #[test]
+    fn the_default_location_takes_a_value_order_no_gate_opens() {
+        assert!(ValueOrder::of(&ordered_by(LOCATION.as_str()), &names()).is_some());
+    }
 
     /// The rank is `sort_0`, the number `sort_1`, the instant `sort_2`, the
     /// text `sort_3` and the identifier `sort_4`: among the carriers of one

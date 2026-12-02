@@ -15,7 +15,10 @@
 //!   NULL`. PostgreSQL drops the `ORDER BY` of an `EXISTS` but keeps that of a
 //!   scalar subquery, and only the index yields the order, so the probe reads
 //!   the index whatever the estimate. A geometry is read in entity order, which
-//!   its attribute-led B-tree on the entity key yields;
+//!   its attribute-led B-tree on the entity key yields over every row but the
+//!   default `location` instance's, held hoisted on the search row. The probe
+//!   states that bound too, which changes no gate: no `location` instance
+//!   occupies a number or date-time column, so no value walk of `location` opens;
 //! - the three columns no B-tree orders (an object, a long text, a long URI)
 //!   are probed with an `EXISTS` that also names the value kind the row pins
 //!   to the column. The statistics on the Attribute's key and the value kind
@@ -34,6 +37,7 @@ use andromeda_postgresql_query::{
 };
 use andromeda_postgresql_schema::current::CurrentAttributes;
 use andromeda_postgresql_seaquery::literal::int_literal;
+use andromeda_postgresql_stored_form::hoisted_instance::is_unhoisted;
 use andromeda_postgresql_stored_values::{attribute_name_key::AttributeNameKey, value_kind::ValueKind};
 use sea_query::{Condition, Expr, ExprTrait, Iden, Order, Query, SelectStatement, SimpleExpr};
 
@@ -121,6 +125,22 @@ impl HeldColumn {
             HeldColumn::LongUri => Probe::Kinded(ValueKind::Uri),
         }
     }
+
+    /// The condition beside the column's own presence that the index a probe
+    /// reads is restricted by, `None` when the presence is the whole of it.
+    fn index_bound(self) -> Option<SimpleExpr> {
+        match self {
+            HeldColumn::Geometry => Some(is_unhoisted(projection_column(CurrentAttributes::IsHoisted))),
+            HeldColumn::Number
+            | HeldColumn::String
+            | HeldColumn::LongText
+            | HeldColumn::Boolean
+            | HeldColumn::Object
+            | HeldColumn::DateTime
+            | HeldColumn::Uri
+            | HeldColumn::LongUri => None,
+        }
+    }
 }
 
 /// One row with one boolean per value column, named as the column: whether an
@@ -152,7 +172,8 @@ fn occupied_probe(rows: &EntityRowRefs, attribute: AttributeNameKey, column: Hel
     instance
         .expr(int_literal(1))
         .from(rows.table(CurrentAttributes::Table).alias(Ca))
-        .and_where(instance_of(attribute));
+        .and_where(instance_of(attribute))
+        .and_where_option(column.index_bound());
     match column.probe() {
         Probe::Ordered(order) => {
             instance

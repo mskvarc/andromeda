@@ -11,9 +11,9 @@ use strum::{Display, EnumString, IntoStaticStr};
 /// keyed on the attribute key alone, so a value update leaves their key
 /// unchanged and bottom-up index deletion removes the version churn as it
 /// happens. `idx_ca_dataset_value_geometry` is left out because it is partial
-/// on instances carrying a `datasetId`, which almost no geometry instance
-/// does: it holds a small fraction of the rows `idx_ca_value_geometry` holds,
-/// so a rebuild would reclaim little space. Of the queue indexes, only those of
+/// on instances carrying a `datasetId`, which few geometry instances do: it
+/// holds only those, a subset of the rows `idx_ca_value_geometry` holds, so a
+/// rebuild would reclaim little space. Of the queue indexes, only those of
 /// `notification_deliveries` that every delivery attempt writes are targets: an attempt leases the row through
 /// the claim expression, so it is never a heap-only update and adds an entry
 /// to each of them. An index a row enters once, and one on a table a claim

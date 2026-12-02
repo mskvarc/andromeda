@@ -1,0 +1,5 @@
+---
+source: crates/andromeda-postgresql-stored-form/src/hoisted_instance.rs
+---
+SELECT
+  NOT "ca"."is_hoisted"

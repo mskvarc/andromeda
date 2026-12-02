@@ -1,0 +1,136 @@
+---
+source: crates/andromeda-postgresql-context-store/src/current_attribute/staging.rs
+---
+WITH
+"instances" AS (
+  SELECT
+    "r"."id" AS "id",
+    "r"."attribute_name_key" AS "attribute_name_key",
+    "r"."dataset_key" AS "dataset_key",
+    "r"."is_hoisted" AS "is_hoisted",
+    "r"."ordinal" AS "ordinal",
+    "r"."attribute_kind" AS "attribute_kind",
+    "r"."value_kind" AS "value_kind",
+    "r"."value_number" AS "value_number",
+    "r"."value_string" AS "value_string",
+    "r"."value_long_text" AS "value_long_text",
+    "r"."value_boolean" AS "value_boolean",
+    "r"."value_date_time" AS "value_date_time",
+    ST_GeomFromEWKB("r"."value_geometry") AS "value_geometry",
+    ST_GeomFromEWKB("r"."value_geometry_reach") AS "value_geometry_reach",
+    "r"."value_geometry_members" AS "value_geometry_members",
+    "r"."value_object" AS "value_object",
+    "r"."value_uri" AS "value_uri",
+    "r"."value_long_uri" AS "value_long_uri",
+    "r"."value_datatype_key" AS "value_datatype_key",
+    "r"."value_language" AS "value_language",
+    "r"."value_type_key" AS "value_type_key",
+    "r"."object_type_keys"::integer[] AS "object_type_keys",
+    "r"."unit_code_id" AS "unit_code_id",
+    "r"."observed_at" AS "observed_at",
+    "r"."created_at" AS "created_at",
+    "r"."modified_at" AS "modified_at",
+    "r"."expires_at" AS "expires_at",
+    "r"."sub_attributes" AS "sub_attributes",
+    "r"."sub_eq_keys"::bigint[] AS "sub_eq_keys",
+    (
+      CASE
+        WHEN (
+          ST_IsValid(ST_GeomFromEWKB("r"."value_geometry"))
+        ) THEN NULL
+        ELSE ST_MakeValid(ST_GeomFromEWKB("r"."value_geometry"))
+      END
+    ) AS "value_geometry_valid"
+  FROM
+    UNNEST(
+      $1::text[],
+      $2::integer[],
+      $3::text[],
+      $4::boolean[],
+      $5::integer[],
+      $6::smallint[],
+      $7::smallint[],
+      $8::numeric[],
+      $9::text[],
+      $10::text[],
+      $11::boolean[],
+      $12::timestamptz[],
+      $13::bytea[],
+      $14::bytea[],
+      $15::jsonb[],
+      $16::jsonb[],
+      $17::text[],
+      $18::text[],
+      $19::integer[],
+      $20::text[],
+      $21::integer[],
+      $22::text[],
+      $23::smallint[],
+      $24::timestamptz[],
+      $25::timestamptz[],
+      $26::timestamptz[],
+      $27::timestamptz[],
+      $28::sub_attribute_tree[],
+      $29::text[]
+    ) AS r(
+      id,
+      attribute_name_key,
+      dataset_key,
+      is_hoisted,
+      ordinal,
+      attribute_kind,
+      value_kind,
+      value_number,
+      value_string,
+      value_long_text,
+      value_boolean,
+      value_date_time,
+      value_geometry,
+      value_geometry_reach,
+      value_geometry_members,
+      value_object,
+      value_uri,
+      value_long_uri,
+      value_datatype_key,
+      value_language,
+      value_type_key,
+      object_type_keys,
+      unit_code_id,
+      observed_at,
+      created_at,
+      modified_at,
+      expires_at,
+      sub_attributes,
+      sub_eq_keys
+    )
+)
+SELECT
+1: Array ARRAY [0]
+2: Array ARRAY [1]
+3: Array ARRAY [2]
+4: Array ARRAY [3]
+5: Array ARRAY [4]
+6: Array ARRAY [5]
+7: Array ARRAY [6]
+8: Array ARRAY [7]
+9: Array ARRAY [8]
+10: Array ARRAY [9]
+11: Array ARRAY [10]
+12: Array ARRAY [11]
+13: Array ARRAY [12]
+14: Array ARRAY [13]
+15: Array ARRAY [14]
+16: Array ARRAY [15]
+17: Array ARRAY [16]
+18: Array ARRAY [17]
+19: Array ARRAY [18]
+20: Array ARRAY [19]
+21: Array ARRAY [20]
+22: Array ARRAY [21]
+23: Array ARRAY [22]
+24: Array ARRAY [23]
+25: Array ARRAY [24]
+26: Array ARRAY [25]
+27: Array ARRAY [26]
+28: Array ARRAY [27]
+29: Array ARRAY [28]

@@ -31,6 +31,7 @@ andromeda-context-commit.workspace = true
 andromeda-json-literal.workspace = true
 andromeda-ngsi-ld-model.workspace = true
 andromeda-ngsi-ld-query.workspace = true
+andromeda-ngsi-ld-vocabulary.workspace = true
 andromeda-notification.workspace = true
 andromeda-postgresql-attribute-instance.workspace = true
 andromeda-postgresql-name-dictionary.workspace = true

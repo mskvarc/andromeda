@@ -42,6 +42,7 @@ WHERE
         OR "geo_location_instance"."expires_at" > NOW()
       )
       AND "geo_location_instance"."value_geometry" IS NOT NULL
+      AND (NOT "geo_location_instance"."is_hoisted")
       AND (
         COALESCE(
           "geo_location_instance"."value_geometry_reach",

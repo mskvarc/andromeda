@@ -7,7 +7,7 @@
 //! literals of the `objectType` keys and of the sub-attribute equality keys,
 //! and the `sub_attribute_tree` each row's elements travel in.
 
-use crate::current_attribute::{row::CurrentAttributeRow, text_columns::TextColumns};
+use crate::current_attribute::{hoisted_grain::HoistedGrain, row::CurrentAttributeRow, text_columns::TextColumns};
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_postgresql_attribute_instance::{
     name_keys::NameKeys,
@@ -114,6 +114,8 @@ pub struct StagedRows<'a> {
     attribute_name_keys: Vec<i32>,
     /// `dataset_key`.
     dataset_keys: Vec<String>,
+    /// `is_hoisted`.
+    hoisted: Vec<bool>,
     /// `ordinal`.
     ordinals: Vec<i32>,
     /// `attribute_kind`.
@@ -177,6 +179,7 @@ impl<'a> StagedRows<'a> {
     /// cannot be encoded as EWKB, or the equality keys of a sub-attribute tree
     /// cannot be computed.
     pub fn push(&mut self, entity: &'a Identifier, rows: Vec<CurrentAttributeRow>, names: &NameKeys) -> Result<(), StagedRowError> {
+        let hoisted = HoistedGrain::of(names);
         for row in rows {
             let CurrentAttributeRow {
                 ordinal,
@@ -208,6 +211,7 @@ impl<'a> StagedRows<'a> {
             self.entity_ids.push(entity.as_str());
             self.attribute_name_keys.push(attribute_name_key.get());
             self.dataset_keys.push(DatasetKey::of(dataset_id.as_ref()).as_str().to_owned());
+            self.hoisted.push(hoisted.hoisting(attribute_name_key, dataset_id.as_ref()).stored());
             self.ordinals.push(ordinal);
             self.attribute_kinds.push(AttributeKind::code(attribute_kind));
             self.value_kinds.push(kind);
@@ -265,6 +269,7 @@ impl<'a> StagedRows<'a> {
             text_array(&self.entity_ids),
             Expr::val(self.attribute_name_keys),
             Expr::val(self.dataset_keys),
+            Expr::val(self.hoisted),
             Expr::val(self.ordinals),
             Expr::val(self.attribute_kinds),
             Expr::val(self.value_kinds),
@@ -404,5 +409,54 @@ mod tests {
             "{literal:?}"
         );
         assert!(rows.object_type_keys[1].is_none());
+    }
+
+    /// A `GeoProperty` instance at a Point, its `datasetId` `dataset` when
+    /// given.
+    fn located(dataset: Option<&str>) -> Value {
+        let point = json!({
+            "@type": ["https://purl.org/geojson/vocab#Point"],
+            "https://purl.org/geojson/vocab#coordinates": [{"@list": [{"@value": 13.5}, {"@value": 52.25}]}]
+        });
+        let instance = json!({"@type": family("GeoProperty"), ngsi("hasValue"): [point]});
+        match dataset {
+            Some(dataset) => with(instance, &json!({ngsi("datasetId"): [{"@id": dataset}]})),
+            None => instance,
+        }
+    }
+
+    /// Clause 4.5.16.1 hoists the default `location` instance onto the search
+    /// row, so its row alone is staged hoisted: not the `location` instance
+    /// carrying a `datasetId`, nor the default instance of another
+    /// `GeoProperty`.
+    #[test]
+    fn the_default_location_instance_is_staged_hoisted() {
+        let state = committed(&document(&json!({
+            ngsi("location"): [located(None), located(Some("urn:ds:1"))],
+            ngsi("observationSpace"): [located(None)]
+        })));
+        let id = entity_id();
+        let (keys, _) = dictionary(&state);
+        let rows = staged(&id, &state);
+        let key = |term: &str| {
+            keys.attribute(&ngsi(term).parse().expect("a valid attribute name"))
+                .expect("the dictionary records every attribute")
+                .get()
+        };
+        let mut staged: Vec<_> = rows
+            .attribute_name_keys
+            .iter()
+            .zip(&rows.dataset_keys)
+            .zip(&rows.hoisted)
+            .map(|((attribute, dataset), hoisted)| (*attribute, dataset.as_str(), *hoisted))
+            .collect();
+        staged.sort_unstable();
+        let mut expected = vec![
+            (key("location"), "", true),
+            (key("location"), "urn:ds:1", false),
+            (key("observationSpace"), "", false),
+        ];
+        expected.sort_unstable();
+        pretty_assertions::assert_eq!(staged, expected);
     }
 }

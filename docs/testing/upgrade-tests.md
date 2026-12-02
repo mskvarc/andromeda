@@ -8,7 +8,7 @@ The tests never reach a broker over the network, and they don't need one. They n
 
 ## What is covered
 
-The crate's one test target, `upgrade`, has ten groups of tests.
+The crate's one test target, `upgrade`, has eleven groups of tests.
 
 `seal` covers the conversion of data-integrity seals (see [Data-integrity seals](../data-integrity-seals.md)), which migrations 0032, 0033 and 0034 perform.
 
@@ -123,6 +123,11 @@ The crate's one test target, `upgrade`, has ten groups of tests.
 - The probe an unbounded `deleteAll` of the temporal delete-by-query extension runs before it removes the streams it emptied, which looks for a surviving history row of each stream, reads the rowstore chunk through the same copy of the index, with sequential scans disabled in its transaction. Before the upgrade the same plan reads the chunk whole.
 - Delete Temporal Evolution through the broker's own temporal store removes every history row of an Entity from both chunks, its deletions included, and leaves the other Entity's history, while the session lets one statement decompress a single row. The removal names the streams alone, so the converted chunk's batches of those streams go whole, and the chunk stays in the columnstore.
 - The delete of an unbounded `deleteAll` of the temporal delete-by-query extension, bound as the broker binds it with the `TRUE` its empty window renders as, removes the same rows from both chunks while the session lets one statement decompress a single row. The planner folds the `TRUE` away, so the converted chunk's batches of those streams go whole.
+
+`hoisted_instance` covers the mark migrations 0051 to 0054 give the default `location` instance, the one held twice, in its `current_attributes` row and hoisted onto `entity_search` (see [Schema](../database/schema.md#spatial)). The tenant a test upgrades holds, in the live branch and in a published Snapshot's branch, an Entity with a default `location`, a `location` with a `datasetId` and a default `observationSpace`, and an Entity with a `location` with a `datasetId` alone.
+
+- Only the default `location` instances carry the mark, in both branches: not a `location` instance with a `datasetId`, not the default instance of another GeoProperty.
+- Both instance geometry indexes, `idx_ca_value_geometry` and `idx_ca_entity_geometry`, leave the marked rows out, in `public` and in the Snapshot's schema.
 
 The suite's upgrade tests carry the same upgrade end to end, against a broker upgraded from v1.0.0 on its database, as [Test suite](test-suite.md#the-upgrade-stack) describes.
 

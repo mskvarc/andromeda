@@ -371,7 +371,9 @@ mod tests {
         },
         statement_text::text_of_query,
     };
+    use andromeda_architecture_checks::assert_named_snapshot;
     use andromeda_context_space::{context_target::ContextTarget, snapshot_key::SnapshotKey, snapshot_target::SnapshotTarget};
+    use andromeda_postgresql_seaquery::statement_snapshot::laid_out;
     use chrono::{DateTime, Utc};
     use std::collections::BTreeSet;
 
@@ -497,46 +499,7 @@ mod tests {
     /// unstated grains deleted.
     #[test]
     fn the_update_writes_the_edit_of_every_written_entity() {
-        let sql = update();
-        assert!(
-            sql.contains(r#""attrs" AS (INSERT INTO "current_attributes" ("entity_key", "attribute_name_key""#),
-            "{sql}"
-        );
-        assert!(sql.contains(r#"FROM "ents" JOIN "instances" ON "instances"."id" = "ents"."id""#), "{sql}");
-        assert!(
-            sql.contains(r#"ON CONFLICT ("entity_key", "attribute_name_key", "dataset_key") DO UPDATE SET"#),
-            "{sql}"
-        );
-        assert!(
-            sql.contains(
-                r#""moved" AS (UPDATE "current_attributes" SET "ordinal" = ((SELECT jsonb_object_agg(("ents"."entity_key", "grains"."attribute_name_key""#
-            ),
-            "{sql}"
-        );
-        assert!(
-            sql.contains(r#""grains"."dataset_key" FROM "ents" JOIN "grains" ON "grains"."id" = "ents"."id" WHERE "grains"."ordinal" IS NOT NULL)) IS TRUE)"#),
-            "{sql}"
-        );
-        assert!(
-            sql.contains(r#""dropped" AS (DELETE FROM "current_attributes" WHERE "current_attributes"."entity_key" IN (SELECT "ents"."entity_key" FROM "ents" JOIN (SELECT DISTINCT "grains"."id" FROM "grains""#),
-            "{sql}"
-        );
-        assert!(
-            sql.contains(r#"IN (SELECT "ents"."entity_key", "grains"."attribute_name_key", "grains"."dataset_key" FROM "ents" JOIN "grains" ON "grains"."id" = "ents"."id" WHERE "grains"."ordinal" IS NULL)) IS TRUE)"#),
-            "{sql}"
-        );
-        assert!(
-            sql.contains(r#"NOT IN (SELECT "ents"."entity_key", "instances"."attribute_name_key", "instances"."dataset_key" FROM "instances" JOIN "ents""#),
-            "{sql}"
-        );
-        assert!(
-            sql.contains(r#""gone" AS (DELETE FROM "current_attributes" WHERE "current_attributes"."entity_key" IN (SELECT "entity_key" FROM "ents" WHERE "id" = ANY($47::text[]))"#),
-            "{sql}"
-        );
-        assert!(
-            sql.contains(r"$43::text[], $44::integer[], $45::text[], $46::integer[]) AS g(id, attribute_name_key, dataset_key, ordinal)"),
-            "{sql}"
-        );
+        assert_named_snapshot!("entity-update-the-update-writes-the-edit-of-every-written-entity", laid_out(&update()));
     }
 
     /// The batch's rows and grains find their entity by identifier, never by

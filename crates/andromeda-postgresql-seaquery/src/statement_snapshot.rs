@@ -18,11 +18,6 @@ use std::iter;
 #[must_use]
 pub fn statement_snapshot(statement: &impl Statement) -> String {
     let (text, values) = statement.rendered();
-    let options = FormatOptions {
-        indent: Indent::Spaces(2),
-        dialect: Dialect::PostgreSql,
-        ..FormatOptions::default()
-    };
     let markers = values.0.iter().enumerate().map(|(position, value)| {
         format!(
             "{}: {} {}",
@@ -31,10 +26,20 @@ pub fn statement_snapshot(statement: &impl Statement) -> String {
             PostgresQueryBuilder.value_to_string(value)
         )
     });
-    iter::once(sqlformat::format(&text, &QueryParams::None, &options))
-        .chain(markers)
-        .collect::<Vec<_>>()
-        .join("\n")
+    iter::once(laid_out(&text)).chain(markers).collect::<Vec<_>>().join("\n")
+}
+
+/// The statement text `text` laid out over lines as [`statement_snapshot`]
+/// lays it out, for the text of a statement bound with external arguments,
+/// whose values a snapshot cannot spell.
+#[must_use]
+pub fn laid_out(text: &str) -> String {
+    let options = FormatOptions {
+        indent: Indent::Spaces(2),
+        dialect: Dialect::PostgreSql,
+        ..FormatOptions::default()
+    };
+    sqlformat::format(text, &QueryParams::None, &options)
 }
 
 /// Assert that the statement `$statement` matches the snapshot `$name` of the

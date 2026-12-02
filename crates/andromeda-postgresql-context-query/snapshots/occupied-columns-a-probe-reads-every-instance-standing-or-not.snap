@@ -58,6 +58,7 @@ SELECT
       "current_attributes" AS "ca"
     WHERE
       "ca"."attribute_name_key" = (7)
+      AND (NOT "ca"."is_hoisted")
       AND "ca"."value_geometry" IS NOT NULL
     ORDER BY
       "ca"."entity_key" ASC
