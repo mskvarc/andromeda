@@ -19,6 +19,7 @@ pub mod expansion;
 pub mod geo_constraint;
 pub mod geo_query_error;
 pub mod near_distance_band;
+pub mod read_through;
 pub mod reference_budget;
 pub mod reference_geometry;
 pub mod registration_area;

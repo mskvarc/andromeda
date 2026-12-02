@@ -53,4 +53,21 @@ impl SpatialAcceleration {
             }),
         }
     }
+
+    /// Run `read` over the index a geo query already narrowed through, to
+    /// continue its page past the candidates that narrowing named, or return
+    /// `None` when there is no index.
+    ///
+    /// No catch-up is taken. The first narrowing found the index holding
+    /// every change the store committed before the query arrived, the index
+    /// only moves forward from there, and a seeded scope never unseeds, so the
+    /// index still answers for the query; a scope it declines is declined
+    /// again by the read.
+    pub fn continue_narrowing<R>(&self, read: impl FnOnce(&SpatialEntityIndex) -> R) -> Option<R> {
+        match self {
+            SpatialAcceleration::StoreVerified => None,
+            SpatialAcceleration::CommitSynchronous(index) => Some(read(index)),
+            SpatialAcceleration::Watermark(watermark) => Some(watermark.continue_narrowing(read)),
+        }
+    }
 }

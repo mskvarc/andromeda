@@ -39,13 +39,14 @@
 //! the spatial index as every other reader of the geo-query does
 //! ([`OrderedCandidates::looked_up`]).
 //!
-//! A page cut from a prefix can fall short of the answer: a match past the
-//! prefix's last candidate is read by neither of its reads. Such a page is
-//! the answer only when it fills its window ([`PageAnswer::FinalWhenFull`]),
-//! and its store reads the page again unnarrowed otherwise.
+//! A page cut from a prefix reads every match up to and including the
+//! prefix's last candidate and none past it: a match past it is read by
+//! neither of its reads. The page says so ([`ReadThrough::LastCandidate`]),
+//! and the service that narrowed it continues a page that comes back short
+//! from the index past that candidate, rather than the store reading it again
+//! without the narrowing.
 
 use crate::{
-    entity::PageAnswer,
     entity_conditions::{GeoFilter, QFilter},
     entity_page::ProjectedPage,
     gated_page::PageSource,
@@ -58,6 +59,7 @@ use andromeda_ngsi_ld_query::{
     geo::{
         compiled_geo_query::CompiledGeoQuery,
         default_location_narrowing::{CandidateExtent, DefaultLocationNarrowing, OrderedCandidates},
+        read_through::ReadThrough,
     },
     page_window::PageWindow,
     read_order::ReadOrder,
@@ -92,11 +94,12 @@ pub(crate) struct IndexedGeoCandidates<'q> {
 }
 
 impl IndexedGeoCandidates<'_> {
-    /// Whether the page cut from these candidates is the answer.
-    pub(crate) const fn answer(&self, window: &PageWindow) -> PageAnswer {
+    /// How far the page cut from these candidates reaches through the
+    /// matches: through the last one of a prefix, past which it reads none.
+    pub(crate) const fn read_through(&self) -> ReadThrough {
         match self.candidates.extent() {
-            CandidateExtent::Complete => PageAnswer::Final,
-            CandidateExtent::Prefix => PageAnswer::FinalWhenFull { rows: window.limit },
+            CandidateExtent::Complete => ReadThrough::EveryMatch,
+            CandidateExtent::Prefix => ReadThrough::LastCandidate,
         }
     }
 }
@@ -166,7 +169,10 @@ mod tests {
         count_policy::CountPolicy,
         cursor::PageCursor,
         entity::compiled::CompiledEntityQuery,
-        geo::default_location_narrowing::{CandidateExtent, DefaultLocationNarrowing, OrderedCandidates},
+        geo::{
+            default_location_narrowing::{CandidateExtent, DefaultLocationNarrowing, OrderedCandidates},
+            read_through::ReadThrough,
+        },
         page_window::{PageStart, PageWindow},
         read_order::ReadOrder,
     };
@@ -240,18 +246,19 @@ mod tests {
     }
 
     /// A prefix holds every candidate up to its last, so the `datasetId`
-    /// matches are read up to it, and the page is the answer only when full.
+    /// matches are read up to it, and the page reaches through that candidate
+    /// alone, whatever the rows it reads.
     #[test]
     fn a_prefix_reads_the_dataset_matches_up_to_its_last_identifier() {
         let page = built(&two_named(CandidateExtent::Prefix), &first_page(), CountPolicy::Omit);
-        assert_eq!(page.answer, PageAnswer::FinalWhenFull { rows: 100 });
+        assert_eq!((page.answer, page.read_through), (PageAnswer::Final, ReadThrough::LastCandidate));
         assert_statement_snapshot!("indexed-geo-page-a-prefix-reads-the-dataset-matches-up-to-its-last-identifier", page.select);
     }
 
     #[test]
     fn complete_candidates_read_every_dataset_match() {
         let page = built(&two_named(CandidateExtent::Complete), &first_page(), CountPolicy::Omit);
-        assert_eq!(page.answer, PageAnswer::Final);
+        assert_eq!((page.answer, page.read_through), (PageAnswer::Final, ReadThrough::EveryMatch));
         let sql = page.select.to_string(PostgresQueryBuilder);
         assert!(sql.contains(r#""geo_dataset_entity"."id""#), "{sql}");
         assert!(!sql.contains(r#""geo_dataset_entity"."id" <="#), "{sql}");

@@ -137,6 +137,25 @@ pub(crate) fn service_expanding_through(engine: JsonLdEngine) -> EntityQueryServ
     )
 }
 
+/// The [`service`] test double, querying `queries` and narrowing geo queries
+/// through `spatial`; its reader is never called.
+pub(crate) fn service_querying_through(queries: Arc<dyn EntityQueryStore>, spatial: SpatialAcceleration) -> EntityQueryService {
+    EntityQueryService::builder()
+        .reader(Arc::new(UnusedStore) as Arc<dyn EntityReader>)
+        .query_store(queries)
+        .engine(JsonLdEngine::builder().allow_remote(false).build().expect("build engine"))
+        .spatial(spatial)
+        .tenant(TenantRef::UnnamedDefault)
+        .remote_linked(None)
+        .geo_admission(GeoQueryAdmission::new(
+            geometry_census_limits(&RequestLimitsConfig::default()),
+            NearDistanceBand::Refused,
+        ))
+        .language_targeting(LanguageTargeting::Specification)
+        .filter_complexity(filter_complexity_limits(&RequestLimitsConfig::default()))
+        .build()
+}
+
 /// The test double narrowing through `spatial` and resolving reference
 /// geometries within `reference_limits`.
 fn service_with(spatial: SpatialAcceleration, reference_limits: GeometryCensusLimits) -> EntityQueryService {

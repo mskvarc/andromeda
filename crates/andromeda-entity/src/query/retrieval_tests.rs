@@ -31,7 +31,7 @@ use andromeda_ngsi_ld_query::{
     count_policy::CountPolicy,
     entity::compiled::CompiledEntityQuery,
     filter::language_targeting::LanguageTargeting,
-    geo::{admission::GeoQueryAdmission, near_distance_band::NearDistanceBand},
+    geo::{admission::GeoQueryAdmission, near_distance_band::NearDistanceBand, read_through::ReadThrough},
     page_window::PageWindow,
     projection::{expanded_projection::ExpandedProjection, expanded_projection_term::ExpandedProjectionTerm, returned_attributes::ReturnedAttributes},
     type_selection::TypeSelection,
@@ -100,6 +100,7 @@ impl EntityQueryStore for RetrievalStore {
         Ok(QueryOutcome {
             rows: vec![StoredEntry::Read(self.retrieved.clone())],
             total_count: None,
+            read_through: ReadThrough::EveryMatch,
         })
     }
 
