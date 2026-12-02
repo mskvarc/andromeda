@@ -78,12 +78,12 @@ impl Candidates {
     }
 
     /// The CTE's name.
-    fn iden(self) -> Alias {
+    pub(super) fn iden(self) -> Alias {
         ordinal_name("candidates", self.0)
     }
 
     /// The count of the candidates, stored as `<name>_count`.
-    fn count(self) -> StoredCount {
+    pub(super) fn count(self) -> StoredCount {
         StoredCount::named(Alias::new(format!("{}_count", self.iden().unquoted())))
     }
 }
@@ -99,9 +99,9 @@ impl Candidates {
 /// [`CandidateRows::distinct`], so a candidate many rows name is one
 /// candidate. Rows cut short at the bound name only part of the candidates,
 /// so every gate on the candidates tests the rows first, and a `CASE` fixes
-/// that order: PostgreSQL orders a branch's one-time conditions by their
-/// cost, and only this order leaves the candidates unread once the rows
-/// passed their bound.
+/// that order inside one condition: PostgreSQL tests a branch's one-time
+/// conditions in written order, and only rows tested before candidates leave
+/// the candidates unread once the rows passed their bound.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CandidateRows {
     /// The candidates the rows name.

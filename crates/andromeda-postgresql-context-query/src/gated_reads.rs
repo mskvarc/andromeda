@@ -21,10 +21,13 @@
 //! A read's candidates are its term's matches, or a set that holds them and
 //! leaves the term to the walks' probe: the box hits of a geo-query, which
 //! hold every Entity meeting the relation and more. The branch of each cuts
-//! the page from its candidates as its [`IndexCut`] says. A read with entries
-//! is a term's, whose candidates are its matches, so both of its branches
-//! sort them ([`CountedRead`]).
+//! the page from its candidates as its [`IndexCut`] says. A term's read
+//! after the walks sorts its matches, or chooses between sorting them and
+//! walking the selection past one hash of them when the page offers the walk
+//! ([`HashedWalk`]). A read with entries is a term's, whose leading branch
+//! sorts its matches ([`CountedRead`]).
 
+use crate::walked_cut::HashedWalk;
 use andromeda_postgresql_query::one_time_gate::{CandidateBound, candidates::Candidates};
 use andromeda_postgresql_schema::current::Entities;
 use sea_query::{Condition, SelectStatement};
@@ -43,6 +46,37 @@ pub(crate) enum IndexCut {
     /// fail it besides, on a page whose rows carry no total: the branch sees
     /// part of the candidates, so its rows carry none.
     Walked,
+    /// Two branches, of which the stored verdict opens one: the walk of the
+    /// selection past one hash of the candidates, or the sorted cut.
+    Chosen(ChosenCut),
+}
+
+impl IndexCut {
+    /// The cut of a term's read whose candidates are its matches: sorted
+    /// under `sorted`, every filter the candidates do not answer, or chosen
+    /// between that and `walked` when the page offers the walk.
+    pub(crate) fn of_term(sorted: Condition, walked: Option<HashedWalk>) -> IndexCut {
+        match walked {
+            Some(walked) => IndexCut::Chosen(ChosenCut { sorted, walked }),
+            None => IndexCut::Sorted(sorted),
+        }
+    }
+}
+
+/// The two cuts of a term's matches on a page whose rows carry no total, in
+/// identifier order, of a selection the census counts: the selection walked
+/// past one hash of the candidates, or the candidates sorted, as the verdict
+/// stored beside their count decides.
+///
+/// The verdict weighs the candidates' count, so it needs a read bounded below
+/// every candidate. A read taken whole stores no count, and its branch sorts
+/// the candidates.
+pub(crate) struct ChosenCut {
+    /// Every filter the candidates do not answer, which the sorted branch
+    /// sorts them under.
+    pub(crate) sorted: Condition,
+    /// The walk past the candidates' hash and how the verdict weighs it.
+    pub(crate) walked: HashedWalk,
 }
 
 /// One read of a gated page's index step.
@@ -80,14 +114,18 @@ pub(crate) struct LeadingRead {
 /// A term's read that a gated page tries before its walks and once they fell
 /// short, a B-tree counting the index entries bounding its candidates.
 ///
-/// The candidates are the term's matches, so both of its branches sort them
-/// under the filters they do not answer.
+/// The candidates are the term's matches, so the leading branch sorts them
+/// under the filters they do not answer, and the read after the walks sorts
+/// them too unless the page offers the walk past them.
 pub(crate) struct CountedRead {
     /// The read before the walks, its candidates every candidate, unbounded,
     /// which the read after the walks takes up to `bound`.
     pub(crate) leading: LeadingRead,
     /// The most candidates the read after the walks hands the page.
     pub(crate) bound: CandidateBound,
+    /// The walk past the candidates the read after the walks chooses beside
+    /// sorting them, `None` when the page offers none.
+    pub(crate) hashed: Option<HashedWalk>,
 }
 
 /// One read of a gated page, by where the page tries it beside its walks.
@@ -171,7 +209,7 @@ pub(crate) fn page_reads(reads: GatedReads, short: u64) -> PageReads {
         let stored = Candidates::at(page.trailing.len());
         match read {
             GatedRead::AfterWalks(read) => page.trailing.push(TrailingRead { stored, read }),
-            GatedRead::Counted(CountedRead { leading, bound }) => {
+            GatedRead::Counted(CountedRead { leading, bound, hashed }) => {
                 let LeadingRead { entries, candidates, narrowed } = leading;
                 page.leading.push(LeadingRead {
                     entries,
@@ -182,7 +220,7 @@ pub(crate) fn page_reads(reads: GatedReads, short: u64) -> PageReads {
                 let read = IndexRead {
                     candidates,
                     bound,
-                    cut: IndexCut::Sorted(narrowed),
+                    cut: IndexCut::of_term(narrowed, hashed),
                 };
                 page.trailing.push(TrailingRead { stored, read });
             }
@@ -211,7 +249,10 @@ fn leading_candidates(candidates: &SelectStatement, bound: CandidateBound, store
 
 #[cfg(test)]
 mod tests {
-    use crate::gated_reads::{CountedRead, GatedRead, GatedReads, IndexCut, IndexRead, LeadingRead, PageReads, TrailingRead, page_reads};
+    use crate::{
+        gated_reads::{ChosenCut, CountedRead, GatedRead, GatedReads, IndexCut, IndexRead, LeadingRead, PageReads, TrailingRead, page_reads},
+        walked_cut::HashedWalk,
+    };
     use andromeda_postgresql_query::one_time_gate::{CandidateBound, candidates::Candidates};
     use andromeda_postgresql_schema::current::Entities;
     use pretty_assertions::assert_eq;
@@ -230,6 +271,10 @@ mod tests {
     }
 
     fn counted(name: &str, bound: CandidateBound) -> GatedRead {
+        counted_beside(name, bound, None)
+    }
+
+    fn counted_beside(name: &str, bound: CandidateBound, hashed: Option<HashedWalk>) -> GatedRead {
         GatedRead::Counted(CountedRead {
             leading: LeadingRead {
                 entries: Query::select().from(Alias::new(format!("{name}_entries"))).take(),
@@ -237,6 +282,7 @@ mod tests {
                 narrowed: Condition::all(),
             },
             bound,
+            hashed,
         })
     }
 
@@ -354,6 +400,46 @@ mod tests {
                 ]
             ),
             "a geo read walks its box hits and a term's read sorts its matches"
+        );
+    }
+
+    /// A counted read the page offers the walk past its candidates chooses
+    /// its cut after the walks, and keeps its sorted leading read; without
+    /// the walk it sorts after the walks as well.
+    #[test]
+    fn a_counted_read_with_a_hashed_walk_chooses_its_trailing_cut() {
+        let hashed = HashedWalk {
+            probe: Condition::all(),
+            members: Box::new(Query::select().from(Alias::new("census")).take()),
+            weight: 909,
+        };
+        let reads = vec![
+            counted_beside("chosen", CandidateBound::AtMost(10_000), Some(hashed)),
+            counted("sorted", CandidateBound::AtMost(10_000)),
+        ];
+        let PageReads { leading, trailing } = page_reads(GatedReads(reads), 1000);
+        assert_eq!(leading.len(), 2);
+        assert!(
+            matches!(
+                trailing.as_slice(),
+                [
+                    TrailingRead {
+                        read: IndexRead {
+                            cut: IndexCut::Chosen(ChosenCut {
+                                walked: HashedWalk { weight: 909, .. },
+                                ..
+                            }),
+                            ..
+                        },
+                        ..
+                    },
+                    TrailingRead {
+                        read: IndexRead { cut: IndexCut::Sorted(_), .. },
+                        ..
+                    },
+                ]
+            ),
+            "the read offered the walk chooses its cut and the other sorts"
         );
     }
 

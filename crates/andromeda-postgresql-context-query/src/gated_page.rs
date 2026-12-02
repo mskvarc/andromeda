@@ -24,7 +24,9 @@
 //!    candidates up to one past a bound and, when they number at most the
 //!    bound, cutting the page from the selection narrowed to them, or
 //!    walking it in page order when the candidates hold Entities the walks'
-//!    probe rejects ([`IndexCut`](crate::gated_reads::IndexCut));
+//!    probe rejects, or, for a term's matches on a page whose rows carry no
+//!    total, either of the two as a verdict stored beside their count chooses
+//!    ([`IndexCut`](crate::gated_reads::IndexCut));
 //! 5. the full walk of the selection in page order, each Entity probed for
 //!    the filter, when every trailing read found more candidates than its
 //!    bound.
@@ -233,10 +235,12 @@ pub(crate) fn gated_page(
     }
 
     for read in trailing {
-        union.union(UnionType::All, steps.indexed(read, walk)?);
+        for branch in steps.indexed(read, walk)? {
+            union.union(UnionType::All, branch);
+        }
     }
     if !taken_whole {
-        let mut walk = wrapped(full_walk(walk, source.window, None, &steps.fell_short)?, "walk");
+        let mut walk = wrapped(full_walk(walk, source.window, None, &walk.probe, &steps.fell_short)?, "walk");
         named(&mut walk, columns, Total::Absent, GatedStep::FullWalk);
         union.union(UnionType::All, walk);
     }

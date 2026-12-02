@@ -162,6 +162,7 @@ pub mod query_carriers;
 pub mod query_join;
 pub mod quic_handshake;
 pub mod ranked_snapshot;
+pub mod rare_tag_fleet;
 pub mod raw_answer;
 pub mod raw_call;
 pub mod raw_http;

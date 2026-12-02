@@ -2,7 +2,7 @@
 //! reads holds, which every gate on that read reads instead of counting it.
 
 use crate::one_time_gate::materialized;
-use sea_query::{Asterisk, CommonTableExpression, DynIden, Expr, ExprTrait, Func, Iden, IntoIden, IntoTableRef, Query, SimpleExpr};
+use sea_query::{Asterisk, CommonTableExpression, DynIden, Expr, ExprTrait, Func, Iden, IntoIden, IntoTableRef, Query, SelectStatement, SimpleExpr};
 
 /// The CTE holding how many rows one read of a gated statement holds, as its
 /// one row, `"counted"`.
@@ -48,6 +48,13 @@ impl StoredCount {
     pub(crate) fn between(self, least: u64, below: u64) -> SimpleExpr {
         let test = Expr::col(Counted).lt(below).and(Expr::col(Counted).gte(least));
         Query::select().expr(test).from(self.0).take().into()
+    }
+
+    /// `SELECT <value> AS <column> FROM <name>`: one value computed from the
+    /// count, `value` handed the `"counted"` column to compute it from, as
+    /// the one row of the column `column`.
+    pub(crate) fn derived(self, value: impl FnOnce(SimpleExpr) -> SimpleExpr, column: impl IntoIden) -> SelectStatement {
+        Query::select().expr_as(value(Expr::col(Counted)), column).from(self.0).take()
     }
 
     /// `(SELECT "counted" FROM <name>)`.

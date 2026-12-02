@@ -46,9 +46,11 @@ mod plain_page;
 pub mod selector_predicate;
 mod value_order;
 mod value_walk_page;
+mod walk_fences;
 mod walk_selection;
 mod walk_streams;
 mod walked_column;
+mod walked_cut;
 
 #[cfg(test)]
 andromeda_architecture_checks::dependency_boundary! {

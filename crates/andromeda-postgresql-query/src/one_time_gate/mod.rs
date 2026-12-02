@@ -29,13 +29,25 @@
 //! ([`OnceGatedCandidates`](candidates::OnceGatedCandidates)): a stored count
 //! there adds a scan to that gate's plan and spares no aggregate, so the one
 //! gate counts the rows, and the handle that yields it yields no other.
+//!
+//! A branch can also cut its page from a read's candidates two ways, walking
+//! the selection past them or sorting them, and which costs less turns on
+//! their count and the selection's census count, both read when the statement
+//! runs. The statement weighs the two once and stores the verdict as a
+//! one-row CTE beside the candidates' count
+//! ([`CutChoice`](cut_choice::CutChoice)), whose gates test the count before
+//! they read the verdict.
 
 pub mod candidates;
+pub mod cut_choice;
 pub mod index_entries;
 mod stored_count;
 pub mod walk_matches;
 
-use andromeda_postgresql_seaquery::pg_array::{any, array_of_subquery};
+use andromeda_postgresql_seaquery::{
+    boolean_test::boolean_test,
+    pg_array::{any, array_of_subquery},
+};
 use sea_query::{Alias, Asterisk, CommonTableExpression, Expr, ExprTrait, Func, Iden, IntoIden, Query, SelectStatement, SimpleExpr};
 use std::num::NonZeroUsize;
 
@@ -96,6 +108,22 @@ pub fn count_of(cte: impl Iden + 'static) -> SimpleExpr {
 #[must_use]
 pub fn narrowed_to(column: SimpleExpr, keys: SelectStatement) -> SimpleExpr {
     column.eq(any(array_of_subquery(keys)))
+}
+
+/// `(<column> IN (<keys>)) IS TRUE`: the rows whose key is one of the
+/// candidates `keys` reads, tested against one hash of them.
+///
+/// For a walk of the selection in page order, which tests each row it visits
+/// and stops once the page is full, where [`narrowed_to`] narrows a branch
+/// that looks each candidate up. Pulled up into a semi join, the membership
+/// would be hashed against the whole selection and the walk sorted after it,
+/// losing its early stop; the boolean test keeps it a subplan of the walk's
+/// scan, which PostgreSQL hashes once for the rows it expects the scan to
+/// test. An array is no hashed set: the walk would compare each row with
+/// every candidate.
+#[must_use]
+pub fn among(column: SimpleExpr, keys: SelectStatement) -> SimpleExpr {
+    boolean_test(column.in_subquery(keys))
 }
 
 /// `<name> AS MATERIALIZED (<query>)`: computed once, however many gates read
@@ -172,7 +200,7 @@ impl CandidateBound {
 
 #[cfg(test)]
 mod tests {
-    use crate::one_time_gate::{bounded, candidates::Candidates, narrowed_to};
+    use crate::one_time_gate::{among, bounded, candidates::Candidates, narrowed_to};
     use andromeda_postgresql_schema::current::Entities;
     use andromeda_postgresql_seaquery::assert_statement_snapshot;
     use sea_query::{Alias, Expr, Query};
@@ -191,5 +219,15 @@ mod tests {
             .and_where(narrowed_to(Expr::col(Entities::EntityKey), Candidates::at(1).keys(Entities::EntityKey)))
             .take();
         assert_statement_snapshot!("one-time-gate-the-index-branch-narrows-to-the-candidates-as-an-array", narrowed);
+    }
+
+    #[test]
+    fn the_hashed_membership_is_a_boolean_test_over_the_candidates() {
+        let walked = Query::select()
+            .column(Entities::EntityKey)
+            .from(Entities::Table)
+            .and_where(among(Expr::col(Entities::EntityKey), Candidates::at(1).keys(Entities::EntityKey)))
+            .take();
+        assert_statement_snapshot!("one-time-gate-the-hashed-membership-is-a-boolean-test-over-the-candidates", walked);
     }
 }

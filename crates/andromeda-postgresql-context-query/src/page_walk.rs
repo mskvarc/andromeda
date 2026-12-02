@@ -79,6 +79,7 @@ use crate::{
     entity_relations::EntityRelations,
     gated_page::{PageSource, cut},
     value_order::varying_keys,
+    walk_fences::probed,
     walk_selection::{WalkOrder, WalkSpan, every_in_page_order, in_named_order, in_page_order, in_value_order, walk_start},
     walk_streams::merged,
     walked_column::WalkedColumn,
@@ -90,26 +91,12 @@ use andromeda_postgresql_query::{
     one_time_gate::{walk_matches::WalkMatches, wrapped},
     sort_key::KeyOrder,
 };
-use andromeda_postgresql_schema::current::EntitySearch;
-use andromeda_postgresql_seaquery::literal::int_literal;
-use sea_query::{Alias, Asterisk, Condition, Expr, ExprTrait, Iden, JoinType, Query, SelectStatement, SimpleExpr, UnionType};
+use sea_query::{Alias, Condition, Expr, Iden, SelectStatement, SimpleExpr, UnionType};
 
 /// The name the short walk reads the Entities it probes under.
 #[derive(Iden, Clone, Copy)]
 #[iden = "walked"]
 pub(crate) struct Walked;
-
-/// The name of the probe a walk joins to each Entity it visits, one row when
-/// the Entity passes and none otherwise.
-#[derive(Iden, Clone, Copy)]
-#[iden = "kept"]
-struct Kept;
-
-/// The name of the filters a walk tests each Entity it yields by, one row
-/// when the Entity passes and none otherwise.
-#[derive(Iden, Clone, Copy)]
-#[iden = "filtered"]
-struct Filtered;
 
 /// The rows the short walk's probe reads: `entity_key` and `id` from the
 /// walked Entity, in the branch of `rows` and standing at their instant.
@@ -214,15 +201,16 @@ fn short_length(walk: &PageWalk<'_>, need: u64) -> u32 {
 }
 
 /// The full walk: every Entity of the selection in page order, of those
-/// `narrowing` keeps when it is given, that the filters and the probe keep,
+/// `narrowing` keeps when it is given, that the filters and `probe` keep,
 /// cut to `window`, behind `gates`, each holding when an earlier step fell
 /// short.
 ///
-/// The full walk of the page narrows nothing. The index branch of a read
-/// whose candidates hold every match of the probe and more narrows the
-/// selection to them: it visits the candidates in page order, probing each,
-/// and stops once the page is full, where cutting the page from them sorts
-/// and judges every one.
+/// The full walk of the page narrows nothing and probes the walks' probe. The
+/// index branch of a read whose candidates hold every match of the probe and
+/// more narrows the selection to them: it visits the candidates in page
+/// order, probing each, and stops once the page is full, where cutting the
+/// page from them sorts and judges every one. The walked cut of a term's
+/// matches narrows it to one hash of them and probes the rest of the filter.
 ///
 /// A type walk of several alternatives is walked stream by stream, each
 /// walk stopping at the matches the window reaches, and their matches merged
@@ -232,9 +220,10 @@ pub(crate) fn full_walk(
     walk: &PageWalk<'_>,
     window: &PageWindow,
     narrowing: Option<&SimpleExpr>,
+    probe: &Condition,
     gates: &[SimpleExpr],
 ) -> Result<SelectStatement, RenderError> {
-    let PageWalk { source, walked, probe, .. } = walk;
+    let PageWalk { source, walked, .. } = walk;
     let walk_stream = |relations: &EntityRelations| -> Result<ProjectedPage, RenderError> {
         let stream = PageSource { relations, ..*source };
         // clone: every stream is walked under the page's filters, narrowing and probe, each into a statement of its own
@@ -333,62 +322,6 @@ fn bounded_walk(walk: &PageWalk<'_>, window: &PageWindow, span: WalkSpan, gates:
             Ok((ProjectedPage { select: matches, order }, read_order))
         }
     }
-}
-
-/// Each Entity `selection` yields, kept when `tested` and `probe` hold over
-/// the [`walked_rows`] of `rows` and each of `gates` holds, ordered by the
-/// sort columns `ordered_by` names.
-///
-/// `selection` is read as a subquery behind its `LIMIT`, or behind `OFFSET 0`
-/// without one, and the filters and the probe as lateral subqueries behind
-/// `OFFSET 0`, which keeps the planner from merging any into another: it
-/// visits the Entities in order, tests each in turn, and stops once the
-/// statement has its rows.
-fn probed<'k>(
-    rows: &EntityRowRefs,
-    selection: SelectStatement,
-    ordered_by: impl IntoIterator<Item = &'k (Alias, KeyOrder)>,
-    tested: Vec<Condition>,
-    probe: Condition,
-    gates: Vec<SimpleExpr>,
-) -> SelectStatement {
-    let mut matches = Query::select();
-    matches.column((Walked, Asterisk)).from_subquery(selection, Walked);
-    if !tested.is_empty() {
-        matches.join_lateral(JoinType::InnerJoin, searched(&walked_rows(rows), all_of(tested)), Filtered, Condition::all());
-    }
-    matches.join_lateral(JoinType::InnerJoin, fenced(probe), Kept, Condition::all());
-    for gate in gates {
-        matches.and_where(gate);
-    }
-    for (column, key_order) in ordered_by {
-        key_order.order_by(&mut matches, Expr::col((Walked, column.clone())));
-    }
-    matches.take()
-}
-
-/// `SELECT 1` when `condition` holds, behind `OFFSET 0`, which the planner can
-/// neither merge into the statement it is joined to nor turn into a join.
-fn fenced(condition: Condition) -> SelectStatement {
-    let mut fence = Query::select();
-    fence.expr(int_literal(1)).cond_where(condition).offset(0);
-    fence.take()
-}
-
-/// `SELECT 1` from the search row of the Entity `walked` names, looked up by
-/// its key, when `condition` holds over it, behind `OFFSET 0` as [`fenced`].
-fn searched(walked: &EntityRowRefs, condition: Condition) -> SelectStatement {
-    let mut fence = Query::select();
-    fence
-        .expr(int_literal(1))
-        .from(walked.table(EntitySearch::Table))
-        .cond_where(
-            Condition::all()
-                .add(walked.search_column(EntitySearch::EntityKey).eq(walked.entity_key_column()))
-                .add(condition),
-        )
-        .offset(0);
-    fence.take()
 }
 
 #[cfg(test)]

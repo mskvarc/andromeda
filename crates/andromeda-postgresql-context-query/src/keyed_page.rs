@@ -34,7 +34,12 @@
 //!    name, each probed for a standing instance, or every Entity naming a
 //!    linked entity the hop's inner term keeps. The page is cut from the
 //!    selection narrowed to the first candidates within their bound, under
-//!    the rest of `q`;
+//!    the rest of `q`. On a page whose rows carry no total, with no
+//!    `orderBy`, over types the census counts, a verdict stored beside the
+//!    candidates' count chooses instead to walk the members in page order
+//!    past one hash of the candidates when the census and a sample of the
+//!    candidates make that faster
+//!    ([`walked_cut`](crate::walked_cut));
 //! 5. the full walk probes each Entity of the selection in page order for the
 //!    whole `q`, when every read found more candidates than its bound. A hop's
 //!    candidates are read whole, so no read follows it and the page has no
@@ -56,7 +61,8 @@
 //! match, so an uncounted page walks the selection narrowed to them, each
 //! probed for the whole `q` and the geo-query, and a counted one cuts the
 //! page from them, each probed for the geo-query and filtered by `q`. Each
-//! keyed read's branch tests the geo-query on each candidate by its key.
+//! keyed read's branch tests the geo-query on each candidate by its key, and
+//! the walk past a term's hashed candidates on each member among them.
 //! Tested as the set of every match, it is hashed whole for the walks and
 //! read whole by an index branch however few its candidates, and the short
 //! walk visits every Entity before it fills its page when the matches are
@@ -116,11 +122,13 @@ use crate::{
     page_walk::{PageWalk, walked_rows},
     value_order::ValueOrder,
     walk_selection::WalkOrder,
+    walked_cut::hashed_walk,
 };
 use andromeda_ngsi_ld_query::{
     count_policy::CountPolicy,
     entity::compiled::CompiledEntityQuery,
     filter::compiled_filter::CompiledFilter,
+    geo::compiled_geo_query::CompiledGeoQuery,
     page_window::{PageStart, PageWindow},
     read_order::ReadOrder,
 };
@@ -235,7 +243,7 @@ pub(crate) fn keyed_page(source: &PageSource<'_>, reads: KeyedReads<'_>, columns
                 continued: walk_on(columns),
                 order,
             };
-            let reads = term_reads(source, terms, GeoFilter::Matched)?;
+            let reads = term_reads(source, q, terms, None, columns)?;
             let reads = GatedReads(filter_read_before(source, GeoFilter::Matched, reads, census)?);
             gated_page(source, &walk, reads, columns)
         }
@@ -250,7 +258,7 @@ pub(crate) fn keyed_page(source: &PageSource<'_>, reads: KeyedReads<'_>, columns
                 continued: walk_on(columns),
                 order,
             };
-            let reads = term_reads(source, terms, GeoFilter::Probed)?;
+            let reads = term_reads(source, q, terms, Some(candidates.geo), columns)?;
             let reads = once(GatedRead::AfterWalks(geo_read(source, candidates, columns.total)?))
                 .chain(filter_read_before(source, GeoFilter::Probed, reads, census)?)
                 .collect();
@@ -300,17 +308,28 @@ fn walk_probe(source: &PageSource<'_>, q: &CompiledFilter, terms: &[KeyedCandida
     }
 }
 
-/// The reads of `terms`, each tried after the walks and, for a term whose
-/// index entries a B-tree counts, before them as well, so a count bounded by
-/// the short walk's length stops after as many entries. Each read sorts its
-/// term's matches under every filter but its term, the geo-query as `geo`
-/// says, compiled once for both reads of a term.
-fn term_reads(source: &PageSource<'_>, terms: Vec<KeyedCandidates<'_>>, geo: GeoFilter<'_>) -> Result<Vec<GatedRead>, RenderError> {
+/// The reads of `terms` of `q`, each tried after the walks and, for a term
+/// whose index entries a B-tree counts, before them as well, so a count
+/// bounded by the short walk's length stops after as many entries. Each read
+/// sorts its term's matches under every filter but its term, probing `geo`
+/// on each when the page reads one, compiled once for both reads of a term.
+/// After the walks, on a page whose rows carry what `columns` asks for, a
+/// read chooses between that and the walk past one hash of the matches when
+/// the page offers the walk ([`hashed_walk`]).
+fn term_reads(
+    source: &PageSource<'_>,
+    q: &CompiledFilter,
+    terms: Vec<KeyedCandidates<'_>>,
+    geo: Option<&CompiledGeoQuery>,
+    columns: GatedColumns,
+) -> Result<Vec<GatedRead>, RenderError> {
+    let filter = geo.map_or(GeoFilter::Matched, |_| GeoFilter::Probed);
     terms
         .into_iter()
         .map(|keyed| {
-            let narrowed = source.condition(QFilter::Except(keyed.term), geo)?;
+            let narrowed = source.condition(QFilter::Except(keyed.term), filter)?;
             let bound = page_bound(keyed.read);
+            let hashed = hashed_walk(source, q, keyed.term, geo, columns, bound)?;
             Ok(match keyed.entries {
                 Some(entries) => GatedRead::Counted(CountedRead {
                     leading: LeadingRead {
@@ -319,11 +338,12 @@ fn term_reads(source: &PageSource<'_>, terms: Vec<KeyedCandidates<'_>>, geo: Geo
                         narrowed,
                     },
                     bound,
+                    hashed,
                 }),
                 None => GatedRead::AfterWalks(IndexRead {
                     candidates: keyed.select,
                     bound,
-                    cut: IndexCut::Sorted(narrowed),
+                    cut: IndexCut::of_term(narrowed, hashed),
                 }),
             })
         })
@@ -361,7 +381,7 @@ mod tests {
     use andromeda_postgresql_stored_values::{attribute_name_key::AttributeNameKey, entity_type_name_key::EntityTypeNameKey, resolved_names::ResolvedNames};
     use iri_rs::IriBuf;
     use pretty_assertions::assert_eq;
-    use sea_query::{PostgresQueryBuilder, SelectStatement};
+    use sea_query::{PostgresQueryBuilder, SelectStatement, Value};
 
     fn names() -> QueryNames {
         QueryNames {
@@ -1087,7 +1107,9 @@ mod tests {
         .to_string(PostgresQueryBuilder);
         let tested_after_the_walk =
             r#"AS "walked" INNER JOIN LATERAL (SELECT 1 FROM "entity_search" WHERE "entity_search"."entity_key" = "walked"."entity_key""#;
-        assert_eq!(sql.matches(tested_after_the_walk).count(), 3);
+        // The short, continued and full walks, the walk past the term's
+        // hashed candidates, and the sample of them its verdict probes.
+        assert_eq!(sql.matches(tested_after_the_walk).count(), 5);
     }
 
     /// `scopeQ` reads the scope paths of the search row each walked Entity is
@@ -1315,6 +1337,185 @@ mod tests {
         );
         let counts = |total: TotalCount| (total.count, total.walked.map(|walked| (walked.select, walked.after)));
         assert_eq!(counts(ordered_total), counts(unordered_total));
+    }
+
+    /// `q=status~="mov.*"` over the Sensors.
+    fn moving_sensors() -> CompiledEntityQuery {
+        sensors("\"https://example.com/status\"~=\"mov.*\"")
+    }
+
+    /// The branch that walks the members past the hashed candidates `cte`
+    /// stores, from its membership test to its alias.
+    fn hashed_branch<'s>(sql: &'s str, cte: &str) -> &'s str {
+        let membership = format!("(\"selected\".\"entity_key\" IN (SELECT \"entity_key\" FROM \"{cte}\")) IS TRUE");
+        let start = sql.find(&membership).expect("a walk past the hashed candidates");
+        let end = start + sql[start..].find("AS \"indexed\"").expect("the branch's alias");
+        &sql[start..end]
+    }
+
+    /// The pattern is read only after the walks. Its read stores the verdict
+    /// beside its count, weighed on a sample of the first 64 candidates
+    /// looked up among the Sensors and probed as the walk probes, and of its
+    /// two branches the walk tests each member
+    /// against one hash of the candidates, probes no other term, since the
+    /// pattern is the only one, and opens on the verdict that walks, the
+    /// sorted cut on the one that sorts, each once the bound held.
+    #[test]
+    fn a_pattern_read_after_the_walks_walks_the_members_past_its_hashed_candidates() {
+        let sql = page_of(&moving_sensors(), &first_hundred()).to_string(PostgresQueryBuilder);
+        assert_eq!(sql.matches("\"candidates_cut\" AS").count(), 1, "{sql}");
+        assert_eq!(
+            sql.matches("(\"selected\".\"entity_key\" IN (SELECT \"entity_key\" FROM \"candidates\")) IS TRUE")
+                .count(),
+            1,
+            "{sql}"
+        );
+        assert!(!hashed_branch(&sql, "candidates").contains('~'), "{sql}");
+        assert_eq!(
+            sql.matches("\"selected\".\"entity_key\" = ANY(ARRAY (SELECT \"entity_key\" FROM \"candidates\" LIMIT 64))")
+                .count(),
+            1,
+            "{sql}"
+        );
+        let bound = "CASE WHEN ((SELECT \"counted\" FROM \"candidates_count\") > 10000) THEN FALSE ELSE";
+        assert_eq!(
+            sql.matches(&format!("{bound} (SELECT \"walks\" FROM \"candidates_cut\") END")).count(),
+            1,
+            "{sql}"
+        );
+        assert_eq!(
+            sql.matches(&format!("{bound} (SELECT NOT \"walks\" FROM \"candidates_cut\") END")).count(),
+            1,
+            "{sql}"
+        );
+    }
+
+    /// The box hits are read first and walked as an array, as the geo read
+    /// always walks them; the pattern's read, second, chooses its cut, and
+    /// its walk probes the geo-query on each member among its candidates and
+    /// leaves the pattern out.
+    #[test]
+    fn a_geo_page_beside_a_rare_pattern_walks_the_members_past_its_hashed_candidates() {
+        let select = beside_the_square("\"https://example.com/status\"~=\"^fai.*\"").select;
+        let sql = select.to_string(PostgresQueryBuilder);
+        assert!(sql.contains("= ANY(ARRAY (SELECT \"entity_key\" FROM \"candidates\"))"), "{sql}");
+        assert!(!sql.contains("\"candidates_cut\" AS"), "{sql}");
+        assert_eq!(sql.matches("\"candidates_2_cut\" AS").count(), 1, "{sql}");
+        let walked = hashed_branch(&sql, "candidates_2");
+        assert!(walked.contains("\"geo_default\""), "{walked}");
+        assert!(!walked.contains('~'), "{walked}");
+        assert_statement_snapshot!(
+            "keyed-page-a-geo-page-beside-a-rare-pattern-walks-the-members-past-its-hashed-candidates",
+            select
+        );
+    }
+
+    /// Both terms are read through a B-tree, so both lead, and once the
+    /// walks fell short each trailing read chooses its cut.
+    #[test]
+    fn a_b_tree_term_read_after_the_walks_chooses_its_cut() {
+        let query = sensors("\"https://example.com/speed\">107;\"https://example.com/status\"==\"moving\"");
+        let sql = page_of(&query, &first_hundred()).to_string(PostgresQueryBuilder);
+        for cte in ["candidates", "candidates_2"] {
+            assert_eq!(sql.matches(&format!("\"{cte}_cut\" AS")).count(), 1, "{sql}");
+            assert_eq!(sql.matches(&format!("FROM \"{cte}_cut\") END")).count(), 2, "{sql}");
+            assert_eq!(
+                sql.matches(&format!("(\"selected\".\"entity_key\" IN (SELECT \"entity_key\" FROM \"{cte}\")) IS TRUE"))
+                    .count(),
+                1,
+                "{sql}"
+            );
+        }
+    }
+
+    /// Clause 6.3.13: a first page whose rows carry the total needs every
+    /// match, so its trailing read keeps the one sorted cut, which counts
+    /// the total over its candidates, and stores no verdict.
+    #[test]
+    fn a_counted_page_keeps_the_sorted_cut_and_its_total() {
+        let built = build_query(
+            &ContextTarget::Live,
+            &moving_sensors(),
+            &first_hundred(),
+            CountPolicy::Emit,
+            &names(),
+            OrderingReach::Whole,
+        )
+        .expect("valid entity query");
+        assert!(matches!(built.total, EntityTotal::OnPageRows { .. }), "a first page carries the total it can");
+        let sql = built.select.to_string(PostgresQueryBuilder);
+        assert!(!sql.contains("_cut\""), "{sql}");
+        assert!(!sql.contains(") IS TRUE) ORDER BY \"sort_0\""), "{sql}");
+        assert_eq!(sql.matches("COUNT(*) OVER ()").count(), 1, "{sql}");
+        assert!(sql.contains("\"candidates_count\") <= 10000"), "{sql}");
+    }
+
+    /// Clause 5.5.9: past a cursor the total is a count of its own, so the
+    /// rows carry none and the trailing read chooses its cut, the walk
+    /// starting past the cursor's identifier as the full walk does.
+    #[test]
+    fn a_page_past_a_cursor_walks_past_the_hashed_candidates_from_the_cursor() {
+        let built = build_query(
+            &ContextTarget::Live,
+            &moving_sensors(),
+            &PageWindow::after(101, "urn:ngsi-ld:Sensor:001".parse().expect("valid URI")),
+            CountPolicy::Emit,
+            &names(),
+            OrderingReach::Whole,
+        )
+        .expect("valid entity query");
+        assert!(matches!(built.total, EntityTotal::Counted(_)), "past a cursor the total is its own count");
+        let sql = built.select.to_string(PostgresQueryBuilder);
+        let walked = hashed_branch(&sql, "candidates");
+        let selection = &walked[..walked.find("ORDER BY").expect("the walk's order")];
+        assert!(selection.contains("\"selected\".\"id\" > 'urn:ngsi-ld:Sensor:001'"), "{selection}");
+        assert_statement_snapshot!("keyed-page-a-page-past-a-cursor-walks-past-the-hashed-candidates-from-the-cursor", built.select);
+    }
+
+    /// The walk visits members until it has every match the window reaches,
+    /// so the verdict charges each member for all of them: 101 for the first
+    /// page and its lookahead, 2 101 past an offset of 2 000, at 9 each. The
+    /// deeper walk cuts the offset outside.
+    #[test]
+    fn an_offset_page_weighs_the_walk_by_every_match_it_skips() {
+        for (offset, weight) in [(0, 909_u64), (2000, 18_909)] {
+            let select = page_of(&moving_sensors(), &PageWindow::offset(101, offset));
+            let (_, values) = select.build(PostgresQueryBuilder);
+            assert!(values.0.contains(&Value::BigUnsigned(Some(weight))), "{offset}: {values:?}");
+            let sql = select.to_string(PostgresQueryBuilder);
+            assert!(
+                hashed_branch(&sql, "candidates").ends_with(&format!("LIMIT 101 OFFSET {offset}) ")),
+                "{offset}: {sql}"
+            );
+        }
+    }
+
+    /// Page order under an `orderBy` is the clause 4.23.2 sort key, which no
+    /// index yields, so the walk cannot keep it.
+    #[test]
+    fn an_ordered_page_keeps_the_sorted_cut() {
+        let sql = page_of(&by_temperature(moving_sensors(), OrderingDirection::Asc), &first_hundred()).to_string(PostgresQueryBuilder);
+        assert!(!sql.contains("_cut\""), "{sql}");
+    }
+
+    /// No census counts a selection naming no type, so no verdict can weigh
+    /// the walk.
+    #[test]
+    fn a_page_without_a_type_keeps_the_sorted_cut() {
+        let sql = page_of(&query("\"https://example.com/status\"~=\"mov.*\""), &first_hundred()).to_string(PostgresQueryBuilder);
+        assert!(!sql.contains("_cut\""), "{sql}");
+    }
+
+    /// A hop's candidates are read whole, so no count stands beside them to
+    /// weigh.
+    #[test]
+    fn a_hop_keeps_its_whole_read() {
+        let sql = page_of(
+            &sensors("\"https://example.com/hasTrip\"{\"https://example.com/temperature\"}==\"x\""),
+            &first_hundred(),
+        )
+        .to_string(PostgresQueryBuilder);
+        assert!(!sql.contains("_cut\""), "{sql}");
     }
 
     /// The walks read the membership of the Sensors and probe each carrier
