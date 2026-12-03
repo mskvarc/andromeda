@@ -4,9 +4,11 @@
 //! counted against the request limit, its numbers and strings checked, its
 //! top-level `@context` read and an embedded one looked for) and then decoded
 //! into its model under the admitted context. These measure that whole path for
-//! one Entity of twenty Attributes, the shape of a common create, and for one
+//! one Entity of twenty Attributes, the shape of a common create, for one
 //! Entity whose `location` is a `LineString` of ten thousand positions, where
-//! the cost of reading the text dominates. The request carries the limits the
+//! the cost of reading the text dominates, and for one Entity whose
+//! `ListRelationship` names a thousand targets, its `objectList` decoded as one
+//! typed member of a thousand entries. The request carries the limits the
 //! HTTP stack publishes by default, so every pass a served request runs is
 //! counted.
 
@@ -77,6 +79,16 @@ fn line_string(positions: usize) -> Bytes {
     ))
 }
 
+/// An Entity whose `route` is a `ListRelationship` of `entries` targets, each
+/// written as the clause 4.5.22.2 Relationship Object `{"object": uri}`.
+fn object_list(entries: usize) -> Bytes {
+    let targets: Vec<String> = (0..entries).map(|index| format!(r#"{{"object":"urn:ngsi-ld:Stop:{index}"}}"#)).collect();
+    Bytes::from(format!(
+        r#"{{"id":"urn:ngsi-ld:Route:bench-1","type":"Route","route":{{"type":"ListRelationship","objectList":[{}]}},"@context":"https://uri.etsi.org/ngsi-ld/v1/ngsi-ld-core-context-v1.9.jsonld"}}"#,
+        targets.join(",")
+    ))
+}
+
 /// A Create Entity request carrying `body` and the limits the HTTP stack
 /// publishes.
 fn create_request(body: &Bytes) -> Result<Request<Body>, http::Error> {
@@ -103,7 +115,11 @@ async fn decoded(body: &Bytes, context: &AdmittedContext) -> Result<Entity, Setu
 fn bench_entity_bodies(criterion: &mut Criterion, runtime: &Runtime) -> Result<(), SetupError> {
     let context = AdmittedContext::core_only();
     let mut group = criterion.benchmark_group("request_body");
-    for (name, body) in [("twenty_attributes", twenty_attributes()), ("line_string_10000", line_string(10_000))] {
+    for (name, body) in [
+        ("twenty_attributes", twenty_attributes()),
+        ("line_string_10000", line_string(10_000)),
+        ("object_list_1000", object_list(1_000)),
+    ] {
         runtime.block_on(decoded(&body, &context))?;
         group.bench_function(name, |bencher| bencher.iter(|| runtime.block_on(decoded(black_box(&body), &context))));
     }

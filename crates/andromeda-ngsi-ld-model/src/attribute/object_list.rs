@@ -2,8 +2,9 @@
 
 use crate::attribute::recorded_elements::recorded_elements;
 use andromeda_ngsi_ld_lexicon::uri::Uri;
-use andromeda_ngsi_ld_representation::value_budget::ValueBudget;
-use andromeda_ngsi_ld_vocabulary::ngsi_ld_null::is_ngsi_ld_null;
+use andromeda_ngsi_ld_query::defined_token::WrittenWord;
+use andromeda_ngsi_ld_representation::{core_term_aliases::CoreTermAliases, value_budget::ValueBudget};
+use andromeda_ngsi_ld_vocabulary::{compact::properties as compact_properties, keyword, ngsi_ld_null::is_ngsi_ld_null};
 use derive_more::{AsRef, Deref, Display, From};
 use serde::{
     Deserialize,
@@ -12,7 +13,7 @@ use serde::{
     Serializer,
     de::{DeserializeSeed, Error as DeserializeError, MapAccess, SeqAccess, Visitor, value::StrDeserializer},
 };
-use std::{fmt, slice::Iter, vec::IntoIter};
+use std::{borrow::Cow, fmt, slice::Iter, vec::IntoIter};
 use thiserror::Error;
 
 /// `objectList` / `previousObjectList` value as defined by clause 5.2.37.
@@ -141,9 +142,8 @@ impl<'de> Visitor<'de> for ObjectListWithin<'_> {
 }
 
 /// The target one entry of an `objectList` names, written as the bare URI of
-/// the concise form, the Relationship Object of the normalized form (clause
-/// 4.5.22.2), or the node reference a concise entry was expanded to and
-/// compacted back as.
+/// the concise form or the Relationship Object of the normalized form (clause
+/// 4.5.22.2).
 struct ObjectListEntry(Uri);
 
 // Hand-written: the entry is read by the kind of JSON it is, so the refusal of
@@ -163,7 +163,7 @@ impl<'de> Visitor<'de> for ObjectListEntryVisitor {
     type Value = ObjectListEntry;
 
     fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("a relationship target URI, an {\"object\": ...} object or an {\"id\": ...} node reference")
+        formatter.write_str("a relationship target URI or an {\"object\": ...} object")
     }
 
     fn visit_str<E: DeserializeError>(self, text: &str) -> Result<ObjectListEntry, E> {
@@ -171,45 +171,93 @@ impl<'de> Visitor<'de> for ObjectListEntryVisitor {
     }
 
     // Clause 4.5.22.2: a Relationship Object is "a JSON object containing a
-    // single Attribute with a key called `object`"; a node reference likewise
-    // holds its `id` alone.
+    // single Attribute with a key called `object`", and Table 5.2.37-1 admits
+    // no other object. A node reference, its target under `id` or `@id`, is no
+    // Relationship Object, and clause 4.4 gives an entry no `id` member for
+    // `@id` to stand for. The first member decides.
     fn visit_map<A: MapAccess<'de>>(self, mut members: A) -> Result<ObjectListEntry, A::Error> {
-        let Some(member) = members.next_key::<EntryMember>()? else {
-            return Err(A::Error::custom(ObjectListEntryRefusal::Empty));
+        let target = match members.next_key::<EntryKey>()? {
+            Some(EntryKey::Object) => members.next_value::<Uri>()?,
+            Some(EntryKey::NodeReference) => return Err(A::Error::custom(ObjectListEntryRefusal::NodeReference)),
+            Some(EntryKey::Unknown(member)) => return Err(A::Error::custom(ObjectListEntryRefusal::Unknown { member })),
+            None => return Err(A::Error::custom(ObjectListEntryRefusal::Empty)),
         };
-        let target = members.next_value::<Uri>()?;
-        match members.next_key::<EntryMember>()? {
+        match members.next_key::<EntryKey>()? {
             None => Ok(ObjectListEntry(target)),
-            Some(beside) => Err(A::Error::custom(ObjectListEntryRefusal::Crowded { member, beside })),
+            Some(beside) => Err(A::Error::custom(ObjectListEntryRefusal::Crowded { beside })),
         }
     }
 }
 
-/// A member an `objectList` entry written as an object may hold.
-#[derive(Debug, Clone, Copy, Deserialize, Display)]
-#[serde(field_identifier, rename_all = "camelCase")]
-enum EntryMember {
-    /// The target of a Relationship Object.
-    #[display("object")]
+/// The member a name written in an `objectList` entry names, read after the
+/// aliases of the entry's context: an alias of `@id` arrives as `id`.
+#[derive(Debug, Clone, PartialEq, Eq, Display)]
+pub(crate) enum EntryKey {
+    /// `object`, the target of a Relationship Object.
+    #[display("'object'")]
     Object,
-    /// The target of a node reference.
-    #[display("id")]
-    Id,
+    /// `id` or `@id`, the target of a node reference.
+    #[display("'id'")]
+    NodeReference,
+    /// A member no entry holds, by its Core name: as written, or `type` for
+    /// the keyword spelling `@type`.
+    #[display("{_0}")]
+    Unknown(WrittenWord),
+}
+
+// Hand-written: the name of a member no entry holds is kept for its refusal,
+// and a derived field identifier drops it.
+impl<'de> Deserialize<'de> for EntryKey {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<EntryKey, D::Error> {
+        deserializer.deserialize_identifier(EntryKeyVisitor)
+    }
+}
+
+/// Reads the name of one member of an `objectList` entry.
+struct EntryKeyVisitor;
+
+impl Visitor<'_> for EntryKeyVisitor {
+    type Value = EntryKey;
+
+    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("the name of an objectList entry member")
+    }
+
+    // A refusal names a member by its Core name. The aliases of the entry's
+    // context have been read already, and the keyword spelling `@type` is left
+    // as written for the entry to read, so it is named `type` here.
+    fn visit_str<E: DeserializeError>(self, name: &str) -> Result<EntryKey, E> {
+        Ok(match name {
+            compact_properties::OBJECT => EntryKey::Object,
+            keyword::ID | keyword::ID_ALIAS => EntryKey::NodeReference,
+            other => EntryKey::Unknown(WrittenWord::from(
+                CoreTermAliases::keyword_spellings().core_name(Cow::Borrowed(other)).into_owned(),
+            )),
+        })
+    }
 }
 
 /// Why an `objectList` entry written as an object names no target.
 #[derive(Debug, Error)]
-enum ObjectListEntryRefusal {
+pub(crate) enum ObjectListEntryRefusal {
     /// The object holds no member.
-    #[error("an objectList entry written as an object holds a single member, 'object' or 'id', and this one holds none")]
+    #[error("an objectList entry written as an object holds the single member 'object', and this one holds none")]
     Empty,
-    /// The object holds a second member beside its target.
-    #[error("an objectList entry written as an object holds a single member, and this one holds '{beside}' beside '{member}'")]
+    /// The object names its target as a node reference, under `id`, `@id` or
+    /// an alias of `@id`.
+    #[error("an objectList entry written as an object holds the single member 'object', and this one is a node reference under 'id'")]
+    NodeReference,
+    /// The object's first member is none an entry holds.
+    #[error("an objectList entry written as an object holds the single member 'object', and this one holds {member}")]
+    Unknown {
+        /// The member, by its Core name.
+        member: WrittenWord,
+    },
+    /// The object holds a second member beside `object`.
+    #[error("an objectList entry written as an object holds the single member 'object', and this one holds {beside} beside 'object'")]
     Crowded {
-        /// The member naming the target.
-        member: EntryMember,
-        /// The member written beside it.
-        beside: EntryMember,
+        /// The member written beside `object`.
+        beside: EntryKey,
     },
 }
 
@@ -233,14 +281,27 @@ impl IntoIterator for RelationshipObjectList {
 
 #[cfg(test)]
 mod tests {
-    use crate::attribute::object_list::{NormalizedObjectList, RelationshipObjectList};
+    use crate::attribute::object_list::{EntryKey, NormalizedObjectList, ObjectListEntryRefusal, RelationshipObjectList};
     use andromeda_ngsi_ld_lexicon::uri::Uri;
+    use andromeda_ngsi_ld_query::defined_token::WrittenWord;
+    use andromeda_ngsi_ld_representation::decode_message::DecodeMessage;
     use serde_json::json;
     use std::str::FromStr;
 
     /// The refusal of `written` read as an `objectList`.
     fn refusal(written: &str) -> String {
         serde_json::from_str::<RelationshipObjectList>(written).expect_err(written).to_string()
+    }
+
+    /// The refusal of `written` read as an `objectList`, without the place the
+    /// reader stopped at: an entry refusal travels as the reader's own error.
+    fn entry_refusal(written: &str) -> String {
+        DecodeMessage(&serde_json::from_str::<RelationshipObjectList>(written).expect_err(written)).to_string()
+    }
+
+    /// The word `word`, as a client wrote it.
+    fn word(word: &str) -> WrittenWord {
+        WrittenWord::from(word.to_owned())
     }
 
     /// The normalized representation of `targets`, as JSON.
@@ -301,14 +362,31 @@ mod tests {
         pretty_assertions::assert_eq!(value.0.len(), 1);
     }
 
-    /// A concise entry expanded to a node reference and compacted back reads
-    /// as the target it names.
+    /// Clauses 4.5.22.2 and 4.5.22.3 and Table 5.2.37-1 define an entry as a
+    /// string or an object holding `object`; a node reference is neither, in
+    /// either spelling clause 4.4 gives `id`, and its target is not read.
     #[test]
-    fn relationship_object_list_deserializes_node_reference_entries() {
-        let value: RelationshipObjectList =
-            serde_json::from_value(serde_json::json!([{"id": "urn:ngsi-ld:Entity:1"}, "urn:ngsi-ld:Entity:2"])).expect("objectList");
-        pretty_assertions::assert_eq!(value.0.len(), 2);
-        assert!(serde_json::from_value::<RelationshipObjectList>(serde_json::json!([{"subject": "urn:ngsi-ld:Entity:1"}])).is_err());
+    fn an_entry_written_as_a_node_reference_is_refused_in_both_keyword_spellings() {
+        for written in [
+            r#"[{"id": "urn:ngsi-ld:Entity:1"}]"#,
+            r#"[{"@id": "urn:ngsi-ld:Entity:1"}]"#,
+            r#"[{"id": "not a uri"}]"#,
+        ] {
+            pretty_assertions::assert_eq!(entry_refusal(written), ObjectListEntryRefusal::NodeReference.to_string(), "{written}");
+        }
+    }
+
+    #[test]
+    fn an_entry_key_is_read_by_the_member_it_names() {
+        for (name, key) in [
+            ("object", EntryKey::Object),
+            ("id", EntryKey::NodeReference),
+            ("@id", EntryKey::NodeReference),
+            ("o", EntryKey::Unknown(word("o"))),
+            ("@type", EntryKey::Unknown(word("type"))),
+        ] {
+            pretty_assertions::assert_eq!(serde_json::from_value::<EntryKey>(json!(name)).ok(), Some(key), "{name}");
+        }
     }
 
     #[test]
@@ -352,28 +430,40 @@ mod tests {
 
     #[test]
     fn a_target_that_is_no_uri_is_refused_with_the_uri_reason_in_every_spelling() {
-        for written in [r#"["not a uri"]"#, r#"[{"object": "not a uri"}]"#, r#"[{"id": "not a uri"}]"#] {
+        for written in [r#"["not a uri"]"#, r#"[{"object": "not a uri"}]"#] {
             let refused = refusal(written);
             assert!(refused.starts_with("invalid URI: not a valid URN, URL or IRI"), "{written}: {refused}");
         }
     }
 
+    /// A refusal names a member by its Core name, so the keyword spelling
+    /// `@type` is named `type` (clause 4.4), as an alias of `@type` is.
     #[test]
-    fn an_entry_object_with_an_unknown_member_is_refused_naming_the_members_it_may_hold() {
-        let refused = refusal(r#"[{"subject": "urn:ngsi-ld:Entity:1"}]"#);
-        assert!(refused.starts_with("unknown field `subject`, expected `object` or `id`"), "{refused}");
+    fn an_entry_object_with_an_unknown_member_is_refused_naming_it() {
+        for (written, member) in [
+            (r#"[{"subject": "urn:ngsi-ld:Entity:1"}]"#, "subject"),
+            (r#"[{"@type": "urn:ngsi-ld:Entity:1"}]"#, "type"),
+        ] {
+            pretty_assertions::assert_eq!(
+                entry_refusal(written),
+                ObjectListEntryRefusal::Unknown { member: word(member) }.to_string(),
+                "{written}"
+            );
+        }
     }
 
     /// Clause 4.5.22.2: a Relationship Object is "a JSON object containing a
     /// single Attribute with a key called `object`".
     #[test]
     fn an_entry_object_holding_no_member_or_a_second_one_is_refused() {
-        let empty = refusal("[{}]");
-        assert!(empty.contains("holds none"), "{empty}");
-        let crowded = refusal(r#"[{"object": "urn:ngsi-ld:A:1", "id": "urn:ngsi-ld:A:2"}]"#);
-        assert!(crowded.contains("holds 'id' beside 'object'"), "{crowded}");
-        let unknown_beside = refusal(r#"[{"object": "urn:ngsi-ld:A:1", "extra": 1}]"#);
-        assert!(unknown_beside.starts_with("unknown field `extra`"), "{unknown_beside}");
+        pretty_assertions::assert_eq!(entry_refusal("[{}]"), ObjectListEntryRefusal::Empty.to_string());
+        for (written, beside) in [
+            (r#"[{"object": "urn:ngsi-ld:A:1", "id": "urn:ngsi-ld:A:2"}]"#, EntryKey::NodeReference),
+            (r#"[{"object": "urn:ngsi-ld:A:1", "@id": "urn:ngsi-ld:A:2"}]"#, EntryKey::NodeReference),
+            (r#"[{"object": "urn:ngsi-ld:A:1", "extra": 1}]"#, EntryKey::Unknown(word("extra"))),
+        ] {
+            pretty_assertions::assert_eq!(entry_refusal(written), ObjectListEntryRefusal::Crowded { beside }.to_string(), "{written}");
+        }
     }
 
     #[test]
@@ -381,7 +471,7 @@ mod tests {
         for written in ["[42]", "[null]", "[[\"urn:ngsi-ld:A:1\"]]"] {
             let refused = refusal(written);
             assert!(
-                refused.contains("expected a relationship target URI, an {\"object\": ...} object or an {\"id\": ...} node reference"),
+                refused.contains("expected a relationship target URI or an {\"object\": ...} object"),
                 "{written}: {refused}"
             );
         }

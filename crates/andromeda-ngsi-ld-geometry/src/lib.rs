@@ -10,11 +10,14 @@
 //! lives in `andromeda-postgresql-encoding` alongside the other formats that are
 //! properties of PostgreSQL rather than of NGSI-LD.
 //!
-//! It names one other crate of this workspace, `andromeda-ngsi-ld-number`,
+//! It names three other crates of this workspace: `andromeda-ngsi-ld-number`,
 //! which owns how a JSON text is read and its values counted, so that the
 //! census of a geometry counts the values beside its positions exactly as a
-//! payload's are counted. It deliberately knows nothing about persistence,
-//! transport or broker policy.
+//! payload's are counted; `andromeda-json-literal`, which holds a foreign
+//! member as the JSON value it was written as; and
+//! `andromeda-ngsi-ld-vocabulary`, which names the JSON-LD keywords a geometry
+//! of an NGSI-LD document may be written with. It deliberately knows nothing
+//! about persistence, transport or broker policy.
 //!
 //! Spatial *indexing* is not here either. An R-tree partitioned by tenant, type
 //! and `GeoProperty` is a broker decision about which entities are worth
@@ -72,6 +75,7 @@ pub mod line_string_coordinates;
 pub mod linear_ring;
 #[cfg(test)]
 mod linework_lattice;
+pub mod member_naming;
 pub mod near_envelope;
 mod near_exclusion;
 mod nested_coordinates;
@@ -98,6 +102,7 @@ andromeda_architecture_checks::dependency_boundary! {
     allow_workspace_dependencies: [
         "andromeda-json-literal",
         "andromeda-ngsi-ld-number",
+        "andromeda-ngsi-ld-vocabulary",
     ],
     allow_workspace_dev_dependencies: [
     ],

@@ -9,6 +9,11 @@
 //! A value that is no geometry is still read to its end, so the refusal is the
 //! [`GeometryError`] naming what is wrong rather than a decoding failure, and a
 //! caller decoding a larger document goes on reading it.
+//!
+//! The object's members are named as its [`MemberNaming`] says: a `GeoJSON`
+//! text names each as written, and a geometry of an NGSI-LD document also
+//! reads `@type` as its `type` and `@id` as its member `id` (ETSI GS CIM 009
+//! v1.9.1 clause 4.4).
 
 use crate::{
     coordinate_tape::CoordinateTape,
@@ -16,20 +21,23 @@ use crate::{
     geometry::Geometry,
     geometry_census::GeometryPositionLimit,
     geometry_member_reading::{GeometryKey, GeometryKeySeed, read_member},
-    geometry_members::{ForeignMemberReading, GeometryMembers, JsonLdKeywords},
+    geometry_members::{ForeignMemberReading, GeometryMembers, JsonLdKeywordMember},
+    member_naming::MemberNaming,
 };
 use andromeda_ngsi_ld_number::json_value::value_census::MemberName;
 use serde::de::{Deserialize, DeserializeSeed, Deserializer, Error as DeserializeError, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use std::fmt;
 
 /// A compact `GeoJSON` geometry object as written: the geometry it reads as,
-/// or why it reads as none, and whether it carries a JSON-LD keyword member.
+/// or why it reads as none, and the first member it carries named by a
+/// JSON-LD keyword.
 #[derive(Debug)]
 pub struct WrittenGeometry {
     /// The geometry the object spells, or why it spells none.
     geometry: Result<Geometry, GeometryError>,
-    /// Whether a member of the object is named by a JSON-LD keyword.
-    json_ld_keywords: JsonLdKeywords,
+    /// The first member of the object named by a JSON-LD keyword, or none
+    /// when no member is.
+    json_ld_keyword: Option<JsonLdKeywordMember>,
 }
 
 impl WrittenGeometry {
@@ -44,24 +52,26 @@ impl WrittenGeometry {
         self.geometry
     }
 
-    /// Read a written geometry from `deserializer`, passing its foreign
-    /// members over for a reader that wants the form alone.
+    /// Read a written `GeoJSON` text's geometry from `deserializer`, its
+    /// members named as written and its foreign members passed over for a
+    /// reader that wants the form alone.
     pub(crate) fn deserialize_without_foreign_members<'de, D: Deserializer<'de>>(deserializer: D) -> Result<WrittenGeometry, D::Error> {
         deserializer.deserialize_any(WrittenGeometryVisitor {
             foreign: ForeignMemberReading::Skipped,
             positions: None,
+            naming: MemberNaming::GeoJson,
         })
     }
 
-    /// The seed that reads a written geometry, its `coordinates` recorded no
-    /// further than a geometry of `positions` positions can hold when there is
-    /// such a limit.
+    /// The seed that reads a written geometry, its members named as `naming`
+    /// says and its `coordinates` recorded no further than a geometry of
+    /// `positions` positions can hold when there is such a limit.
     ///
     /// A geometry past the bound reads as a refused geometry, not a failure,
     /// and costs what the bound costs whatever the size of the value.
     #[must_use]
-    pub const fn within(positions: Option<GeometryPositionLimit>) -> WrittenGeometrySeed {
-        WrittenGeometrySeed { positions }
+    pub const fn within(positions: Option<GeometryPositionLimit>, naming: MemberNaming) -> WrittenGeometrySeed {
+        WrittenGeometrySeed { positions, naming }
     }
 
     /// The position limit the object's `coordinates` held more ordinates than,
@@ -90,47 +100,51 @@ impl WrittenGeometry {
         }
     }
 
-    /// Whether a member of the object is named by a JSON-LD keyword.
-    #[must_use]
-    pub const fn json_ld_keywords(&self) -> JsonLdKeywords {
-        self.json_ld_keywords
+    /// The geometry the object spells, or why it spells none, and the first
+    /// member it carries named by a JSON-LD keyword.
+    pub fn into_parts(self) -> (Result<Geometry, GeometryError>, Option<JsonLdKeywordMember>) {
+        (self.geometry, self.json_ld_keyword)
     }
 
     /// The written geometry `members` spell.
-    fn of_members(members: GeometryMembers, positions: Option<GeometryPositionLimit>) -> WrittenGeometry {
-        let json_ld_keywords = members.json_ld_keywords;
+    fn of_members(mut members: GeometryMembers, positions: Option<GeometryPositionLimit>) -> WrittenGeometry {
+        let json_ld_keyword = members.json_ld_keyword.take();
         let geometry = match positions {
             Some(limit) if members.coordinates.as_ref().is_some_and(CoordinateTape::overflowed) => Err(GeometryError::PositionLimit { limit }),
             Some(_) | None => members.into_geometry(),
         };
-        WrittenGeometry { geometry, json_ld_keywords }
+        WrittenGeometry { geometry, json_ld_keyword }
     }
 
     /// A written value that is no JSON object.
     const fn not_an_object() -> WrittenGeometry {
         WrittenGeometry {
             geometry: Err(GeometryError::NotAnObject),
-            json_ld_keywords: JsonLdKeywords::Absent,
+            json_ld_keyword: None,
         }
     }
 }
 
 // Hand-written: the members are read into what they say rather than into a
 // tree, and a value that is no geometry is a successful reading of a refused
-// geometry, neither of which a derive expresses.
+// geometry, neither of which a derive expresses. A value read on its own is
+// `GeoJSON`, its members named as written.
 impl<'de> Deserialize<'de> for WrittenGeometry {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<WrittenGeometry, D::Error> {
-        WrittenGeometry::within(None).deserialize(deserializer)
+        WrittenGeometry::within(None, MemberNaming::GeoJson).deserialize(deserializer)
     }
 }
 
-/// Reads one written geometry with its foreign members, its `coordinates`
-/// recorded no further than the position limit when there is one.
+/// Reads one written geometry with its foreign members, its members named as
+/// its naming says and its `coordinates` recorded no further than the position
+/// limit when there is one.
 #[derive(Clone, Copy, Debug)]
 pub struct WrittenGeometrySeed {
     /// The positions a geometry may hold, when `coordinates` is recorded only
     /// that far.
     positions: Option<GeometryPositionLimit>,
+    /// How the members of the object are named.
+    naming: MemberNaming,
 }
 
 impl<'de> DeserializeSeed<'de> for WrittenGeometrySeed {
@@ -140,6 +154,7 @@ impl<'de> DeserializeSeed<'de> for WrittenGeometrySeed {
         deserializer.deserialize_any(WrittenGeometryVisitor {
             foreign: ForeignMemberReading::Kept,
             positions: self.positions,
+            naming: self.naming,
         })
     }
 }
@@ -160,6 +175,8 @@ struct WrittenGeometryVisitor {
     /// The positions a geometry may hold, when `coordinates` is recorded only
     /// that far.
     positions: Option<GeometryPositionLimit>,
+    /// How the members of the object are named.
+    naming: MemberNaming,
 }
 
 impl<'de> Visitor<'de> for WrittenGeometryVisitor {
@@ -212,7 +229,8 @@ impl<'de> Visitor<'de> for WrittenGeometryVisitor {
 
     fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<WrittenGeometry, A::Error> {
         let mut members = GeometryMembers::default();
-        let Some(first) = map.next_key_seed(GeometryKeySeed)? else {
+        let keys = GeometryKeySeed::new(self.naming);
+        let Some(first) = map.next_key_seed(keys)? else {
             return Ok(WrittenGeometry::of_members(members, self.positions));
         };
         // The reader's spelling of a number, which is no object.
@@ -225,7 +243,7 @@ impl<'de> Visitor<'de> for WrittenGeometryVisitor {
         let mut key = first;
         loop {
             read_member(&mut map, key, self.foreign, self.positions, &mut members)?;
-            match map.next_key_seed(GeometryKeySeed)? {
+            match map.next_key_seed(keys)? {
                 Some(next) => key = next,
                 None => return Ok(WrittenGeometry::of_members(members, self.positions)),
             }
@@ -239,7 +257,8 @@ mod tests {
         geojson::GeometryError,
         geometry::Geometry,
         geometry_census::GeometryPositionLimit,
-        geometry_members::JsonLdKeywords,
+        geometry_type::GeometryType,
+        member_naming::MemberNaming,
         written_geometry::WrittenGeometry,
     };
     use serde::de::DeserializeSeed;
@@ -316,14 +335,81 @@ mod tests {
         pretty_assertions::assert_eq!(foreign, vec![("title".to_owned(), r#""x""#), ("z".to_owned(), "1")]);
     }
 
+    /// The geometry `written` spells, or why it spells none, and the name of
+    /// the first member it carries named by a JSON-LD keyword.
+    fn parts(written: WrittenGeometry) -> (Result<Geometry, GeometryError>, Option<String>) {
+        let (geometry, keyword) = written.into_parts();
+        (geometry, keyword.map(|keyword| AsRef::<str>::as_ref(&keyword).to_owned()))
+    }
+
     #[test]
     fn a_member_named_by_a_json_ld_keyword_is_reported() {
-        let written = serde_json::from_str::<WrittenGeometry>(r#"{"@context": {}, "type": "Point", "coordinates": [13.4, 52.5]}"#).expect("read");
-        pretty_assertions::assert_eq!(written.json_ld_keywords(), JsonLdKeywords::Present);
-        let geometry = written.into_geometry().expect("the geometry itself is read");
+        let (geometry, keyword) =
+            parts(serde_json::from_str::<WrittenGeometry>(r#"{"@context": {}, "type": "Point", "coordinates": [13.4, 52.5]}"#).expect("read"));
+        pretty_assertions::assert_eq!(keyword.as_deref(), Some("@context"));
+        let geometry = geometry.expect("the geometry itself is read");
         assert!(geometry.members().is_none(), "a keyword is never kept as a foreign member");
-        let written = serde_json::from_str::<WrittenGeometry>(r#"{"type": "Point", "coordinates": [13.4, 52.5], "title": "x"}"#).expect("read");
-        pretty_assertions::assert_eq!(written.json_ld_keywords(), JsonLdKeywords::Absent);
+        let (_, keyword) = parts(serde_json::from_str::<WrittenGeometry>(r#"{"type": "Point", "coordinates": [13.4, 52.5], "title": "x"}"#).expect("read"));
+        pretty_assertions::assert_eq!(keyword, None);
+    }
+
+    /// The written geometry the JSON text `text` holds, its members named as
+    /// `naming` says.
+    fn read_named(text: &str, naming: MemberNaming) -> WrittenGeometry {
+        let mut reader = serde_json::Deserializer::from_str(text);
+        WrittenGeometry::within(None, naming).deserialize(&mut reader).expect("read to its end")
+    }
+
+    /// ETSI GS CIM 009 v1.9.1 clause 4.4: a request may write `@type` for the
+    /// Core term `type`, which a geometry of a document is written with; a
+    /// `GeoJSON` text names the member as written (IETF RFC 7946 section 3).
+    #[test]
+    fn a_document_geometry_reads_its_type_written_as_the_keyword_spelling() {
+        let text = r#"{"@type": "Point", "coordinates": [1, 2]}"#;
+        let (geometry, keyword) = parts(read_named(text, MemberNaming::NgsiLdDocument));
+        pretty_assertions::assert_eq!(keyword, None);
+        pretty_assertions::assert_eq!(geometry.map(|geometry| geometry.form().geometry_type()).ok(), Some(GeometryType::Point));
+        let (geometry, keyword) = parts(read_named(text, MemberNaming::GeoJson));
+        pretty_assertions::assert_eq!(keyword.as_deref(), Some("@type"));
+        assert!(matches!(geometry, Err(GeometryError::MissingType)));
+    }
+
+    /// Clause 4.4 with IETF RFC 7946 section 6.1: `@id` in a geometry of a
+    /// document is the Core term `id`, a foreign member of the geometry.
+    #[test]
+    fn a_document_geometry_reads_the_keyword_spelling_of_id_as_its_foreign_member_id() {
+        let text = r#"{"type": "Point", "coordinates": [1, 2], "@id": "urn:ngsi-ld:Geometry:1"}"#;
+        let (geometry, keyword) = parts(read_named(text, MemberNaming::NgsiLdDocument));
+        pretty_assertions::assert_eq!(keyword, None);
+        let geometry = geometry.expect("a point");
+        let foreign: Vec<(String, &str)> = geometry
+            .members()
+            .map_or_default(|members| members.foreign().iter().map(|(name, value)| (name.to_string(), value.text())).collect());
+        pretty_assertions::assert_eq!(foreign, vec![("id".to_owned(), r#""urn:ngsi-ld:Geometry:1""#)]);
+        let (geometry, keyword) = parts(read_named(text, MemberNaming::GeoJson));
+        pretty_assertions::assert_eq!(keyword.as_deref(), Some("@id"));
+        assert!(geometry.expect("a point").members().is_none());
+    }
+
+    /// Only `@type` and `@id` name members of a geometry of a document; the
+    /// first other keyword is reported, beside either spelling of `type`.
+    #[test]
+    fn a_document_geometry_reports_any_other_keyword_by_name() {
+        for (text, named) in [
+            (r#"{"@type": "Point", "coordinates": [1, 2], "@value": 1}"#, "@value"),
+            (r#"{"type": "Point", "coordinates": [1, 2], "@graph": []}"#, "@graph"),
+        ] {
+            let (_, keyword) = parts(read_named(text, MemberNaming::NgsiLdDocument));
+            pretty_assertions::assert_eq!(keyword.as_deref(), Some(named), "{text}");
+        }
+    }
+
+    /// A keyword member is written back escaped onto one line, whatever its
+    /// name holds, so a refusal naming it stays one line of prose.
+    #[test]
+    fn a_keyword_member_is_written_back_escaped() {
+        let (_, keyword) = read_named(r#"{"type": "Point", "coordinates": [1, 2], "@a'\nb": 1}"#, MemberNaming::NgsiLdDocument).into_parts();
+        pretty_assertions::assert_eq!(keyword.map(|keyword| keyword.to_string()).as_deref(), Some(r"@a\'\nb"));
     }
 
     /// A refused geometry fails the decoding of a `Geometry` with the
@@ -352,7 +438,7 @@ mod tests {
     /// The written geometry the JSON text `text` holds, read under `limit`.
     fn read_within(text: &str, limit: GeometryPositionLimit) -> Result<WrittenGeometry, serde_json::Error> {
         let mut reader = serde_json::Deserializer::from_str(text);
-        let written = WrittenGeometry::within(Some(limit)).deserialize(&mut reader)?;
+        let written = WrittenGeometry::within(Some(limit), MemberNaming::GeoJson).deserialize(&mut reader)?;
         reader.end()?;
         Ok(written)
     }

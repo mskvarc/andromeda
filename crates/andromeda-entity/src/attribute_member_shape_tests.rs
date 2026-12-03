@@ -164,8 +164,28 @@ shape_tests! {
     a_mixed_array: r#"[{"type": "Property", "value": 1}, 1]"# => Refused, Refused,
     /// Clause 4.5.2.3: a concise instance infers one family.
     several_family_value_members: r#"{"object": "urn:ngsi-ld:Owner:1", "vocab": "Tower"}"# => Refused, Refused,
-    /// Clause 5.5.7: no JSON-LD keyword inside a geometry.
-    a_geometry_with_a_json_ld_keyword: r#"{"type": "GeoProperty", "value": {"@id": "urn:ngsi-ld:Geometry:1", "type": "Point", "coordinates": [13.4, 52.5]}}"# => Refused, Refused,
+    /// Clause 5.5.7: no JSON-LD keyword inside a geometry but the keyword
+    /// spellings of its `type` and `id`.
+    a_geometry_with_a_json_ld_keyword: r#"{"type": "GeoProperty", "value": {"type": "Point", "coordinates": [13.4, 52.5], "@value": 1}}"# => Refused, Refused,
+    /// Clause 4.4: `@type` stands for a geometry's `type`.
+    a_geometry_with_its_type_spelled_as_the_keyword: r#"{"type": "GeoProperty", "value": {"@type": "Point", "coordinates": [13.4, 52.5]}}"# => Typed, Typed,
+    /// Clauses 4.4 and 4.7.3: a bare geometry may spell its type `@type`.
+    a_bare_geometry_with_its_type_spelled_as_the_keyword: r#"{"@type": "Point", "coordinates": [13.4, 52.5]}"# => Typed, Typed,
+    /// Clause 5.5.7: an alias of `@type` stands for a geometry's `type`.
+    a_geometry_with_its_type_under_an_alias: r#"{"kind": "GeoProperty", "value": {"kind": "Point", "coordinates": [13.4, 52.5]}}"# under ALIASING_CONTEXT => Typed, Typed,
+    /// Clause 4.4: `@id` stands for a geometry's foreign member `id`.
+    a_geometry_with_the_keyword_spelling_of_id: r#"{"type": "GeoProperty", "value": {"@id": "urn:ngsi-ld:Geometry:1", "type": "Point", "coordinates": [13.4, 52.5]}}"# => Typed, Typed,
+    /// Clause 5.5.7: an alias of `@id` stands for a geometry's member `id`.
+    a_geometry_with_an_alias_of_id: r#"{"type": "GeoProperty", "value": {"ident": "urn:ngsi-ld:Geometry:1", "type": "Point", "coordinates": [13.4, 52.5]}}"# under ALIASING_CONTEXT => Typed, Typed,
+    /// Clause 4.5.22.2 and Table 5.2.37-1: an entry written as an object holds
+    /// `object`, not a node reference.
+    an_object_list_entry_written_with_id: r#"{"type": "ListRelationship", "objectList": [{"id": "urn:ngsi-ld:Owner:1"}]}"# => Refused, Refused,
+    /// Clause 4.4: `@id` is the same key as `id`.
+    an_object_list_entry_written_with_the_keyword_spelling_of_id: r#"{"type": "ListRelationship", "objectList": [{"@id": "urn:ngsi-ld:Owner:1"}]}"# => Refused, Refused,
+    /// Clause 5.5.7: an alias of `@id` is the same key as `id`.
+    an_object_list_entry_written_with_an_alias_of_id: r#"{"type": "ListRelationship", "objectList": [{"ident": "urn:ngsi-ld:Owner:1"}]}"# under ALIASING_CONTEXT => Refused, Refused,
+    /// Clause 4.5.22.2: a Relationship Object holds its target under `object`.
+    an_object_list_entry_written_with_object: r#"{"type": "ListRelationship", "objectList": [{"object": "urn:ngsi-ld:Owner:1"}]}"# => Typed, Typed,
     /// Clause 4.4: `@type` stands for `type`.
     an_instance_spelled_with_keywords: r#"{"@type": "Property", "value": 1}"# => Typed, Typed,
     /// Clause 5.5.7: a user `@context` may alias `@type` and `ngsi-ld:hasValue`.

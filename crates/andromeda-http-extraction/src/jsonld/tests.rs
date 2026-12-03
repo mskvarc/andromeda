@@ -6,7 +6,13 @@ use andromeda_jsonld::{
     request_context::RequestContext,
     user_context_admission::{AdmittedContext, SubmittedContext},
 };
-use andromeda_ngsi_ld_model::{entity::Entity, request_body::RequestBody};
+use andromeda_ngsi_ld_lexicon::attribute_name::AttributeName;
+use andromeda_ngsi_ld_model::{
+    attribute::{instance::AttributeValue, member_reading::MemberReading, merge_member::MergeMember, written_attribute::WrittenAttribute},
+    entity::{Entity, EntityPatch},
+    request_body::RequestBody,
+    temporal::written_temporal_entity::WrittenTemporalEntity,
+};
 use andromeda_ngsi_ld_number::json_value::{
     json_pointer::{JsonPointer, JsonPointerSegment},
     value_census::JsonValueLimit,
@@ -617,6 +623,141 @@ async fn a_typed_body_that_does_not_decode_is_bad_request_data_naming_the_member
     }
 }
 
+/// Clauses 4.4, 4.5.22.2, 4.7.1, 4.7.2 and 5.5.4: an entity refused for how it
+/// spells an `objectList` entry or a geometry under the Core @context is
+/// `BadRequestData`, its detail naming the attribute's member and what the
+/// member holds; a node reference names its member `id` in every spelling.
+#[tokio::test]
+async fn an_entity_refused_for_a_keyword_spelling_names_the_member_in_its_detail() {
+    let route = |entries: Value| json!({"type": "ListRelationship", "objectList": entries});
+    let location = |value: Value| json!({"type": "GeoProperty", "value": value});
+    let node_reference = refused_in_body("/route/objectList", NODE_REFERENCE);
+    for (attribute, member, detail) in [
+        ("route", route(json!([{"id": "urn:ngsi-ld:City:x-1"}])), node_reference.as_str()),
+        ("route", route(json!([{"@id": "urn:ngsi-ld:City:x-1"}])), &node_reference),
+        (
+            "route",
+            route(json!([{"object": "urn:ngsi-ld:City:x-1"}, {"id": "urn:ngsi-ld:City:x-2"}])),
+            &node_reference,
+        ),
+        ("route", json!({"objectList": [{"@id": "urn:ngsi-ld:City:x-1"}]}), &node_reference),
+        (
+            "route",
+            route(json!([{"o": "urn:ngsi-ld:City:x-1"}, {"o": "urn:ngsi-ld:City:x-2"}])),
+            "the request body does not decode: the value at /route/objectList is refused: invalid 'objectList' member: an objectList entry written as an object holds the single member 'object', and this one holds 'o'",
+        ),
+        (
+            "location",
+            location(json!({"@type": "Point", "coordinates": [1.5, 2.5], "@value": 1})),
+            "the request body does not decode: the value at /location/value is refused: invalid 'value' member: the geometry holds the JSON-LD keyword '@value'; a geometry holds GeoJSON members alone, of which 'type' and 'id' may also be written '@type' and '@id'",
+        ),
+        (
+            "location",
+            location(json!({"type": "Point", "coordinates": [1.5, 2.5], "@graph": []})),
+            "the request body does not decode: the value at /location/value is refused: invalid 'value' member: the geometry holds the JSON-LD keyword '@graph'; a geometry holds GeoJSON members alone, of which 'type' and 'id' may also be written '@type' and '@id'",
+        ),
+        (
+            "location",
+            location(json!(json!({"@type": "Point", "coordinates": [1.5, 2.5]}).to_string())),
+            NO_STRING_TYPE,
+        ),
+    ] {
+        let body = json!({"id": "urn:ngsi-ld:Vehicle:x-1", "type": "Vehicle", attribute: member});
+        pretty_assertions::assert_eq!(refusal_detail::<Entity>(&body).await, detail, "{body}");
+    }
+}
+
+/// What an `objectList` entry written as a node reference is refused for.
+const NODE_REFERENCE: &str = "an objectList entry written as an object holds the single member 'object', and this one is a node reference under 'id'";
+
+/// The detail of a geometry given as a clause 4.7.2 string whose text names
+/// no `type`, written as the `location` of an entity.
+const NO_STRING_TYPE: &str =
+    "the request body does not decode: the value at /location/value is refused: invalid 'value' member: a GeoJSON geometry must carry a string `type`";
+
+/// The detail of a body whose `objectList` at `path` is refused for `reason`.
+fn refused_in_body(path: &str, reason: &str) -> String {
+    format!("the request body does not decode: the value at {path} is refused: invalid 'objectList' member: {reason}")
+}
+
+/// The detail of the `BadRequestData` the JSON body `body`, decoded as a `T`
+/// under the Core @context, is refused with.
+async fn refusal_detail<T: RequestBody + Send + 'static>(body: &Value) -> String {
+    match extract::<T>(request_of("application/json", body)).await {
+        Err(ExtractorRejection::Classified(response)) => {
+            pretty_assertions::assert_eq!(response.problem().error_type(), NgsiLdErrorType::BadRequestData, "{body}");
+            response.problem().detail().to_owned()
+        }
+        Ok(_) => panic!("{body} was read"),
+        Err(other) => panic!("{body}: expected BadRequestData, got {other:?}"),
+    }
+}
+
+/// The detail of the `BadRequestData` the Attribute Fragment `fragment` is
+/// refused with, read as an `M` for the attribute `route` under the Core
+/// @context.
+async fn fragment_refusal_detail<M: MemberReading>(fragment: &Value) -> String {
+    let JsonLd { body, .. } = JsonLd::<WrittenAttribute>::from_request(with_content_length(request_of("application/json", fragment)), &())
+        .await
+        .unwrap_or_else(|rejection| panic!("{fragment} is admitted: {rejection:?}"));
+    let route: AttributeName = "route".parse().expect("an attribute name");
+    match body.admitted_attribute::<M>(&route, &AdmittedContext::core_only()).await {
+        Err(response) => {
+            pretty_assertions::assert_eq!(response.problem().error_type(), NgsiLdErrorType::BadRequestData, "{fragment}");
+            response.problem().detail().to_owned()
+        }
+        Ok(_) => panic!("{fragment} was read"),
+    }
+}
+
+/// Clauses 4.5.22.2 and 5.5.4: every write refuses an `objectList` entry
+/// written as a node reference, in both spellings of its `id`. A body is
+/// refused as a body that does not decode, located where the entry's
+/// `objectList` stands in it; an Attribute Fragment is read under the name its
+/// path gives, so its refusal is located from the fragment.
+#[tokio::test]
+async fn every_write_refuses_an_entry_written_as_a_node_reference_where_it_stands() {
+    for member in ["@id", "id"] {
+        let route = json!({"type": "ListRelationship", "objectList": [{member: "urn:ngsi-ld:City:x-1"}]});
+        let mut instance = route.clone();
+        instance["observedAt"] = json!("2024-01-01T00:00:00Z");
+        let in_route = refused_in_body("/route/objectList", NODE_REFERENCE);
+        let in_first_instance = refused_in_body("/route/0/objectList", NODE_REFERENCE);
+        let in_fragment = format!("the value at /objectList is refused: invalid 'objectList' member: {NODE_REFERENCE}");
+        for (operation, detail, expected) in [
+            (
+                "Replace Entity",
+                refusal_detail::<EntityPatch>(&json!({"type": "Vehicle", "route": route})).await,
+                &in_route,
+            ),
+            (
+                "Update and Append Attributes",
+                refusal_detail::<EntityPatch>(&json!({"route": route})).await,
+                &in_route,
+            ),
+            (
+                "Merge Entity",
+                refusal_detail::<EntityPatch<MergeMember>>(&json!({"route": route})).await,
+                &in_route,
+            ),
+            (
+                "Create or Update Temporal Evolution",
+                refusal_detail::<WrittenTemporalEntity>(&json!({"id": "urn:ngsi-ld:Vehicle:x-1", "type": "Vehicle", "route": [instance]})).await,
+                &in_first_instance,
+            ),
+            (
+                "Add Attributes to Temporal Evolution",
+                refusal_detail::<WrittenTemporalEntity>(&json!({"route": [instance]})).await,
+                &in_first_instance,
+            ),
+            ("Partial Attribute Update", fragment_refusal_detail::<MergeMember>(&route).await, &in_fragment),
+            ("Replace Attribute", fragment_refusal_detail::<AttributeValue>(&route).await, &in_fragment),
+        ] {
+            pretty_assertions::assert_eq!(&detail, expected, "{operation} {member}");
+        }
+    }
+}
+
 /// A failing member below the top level is named by its whole path.
 #[tokio::test]
 async fn a_nested_member_that_does_not_decode_is_named_by_its_path() {
@@ -845,7 +986,7 @@ async fn a_subscription_embedding_a_context_carries_the_finding() {
 mod aliased_bodies {
     use crate::jsonld::{
         JsonLd,
-        tests::{request_of, with_content_length},
+        tests::{NO_STRING_TYPE, NODE_REFERENCE, refused_in_body, request_of, with_content_length},
     };
     use andromeda_http_response::problem_response::ProblemResponse;
     use andromeda_jsonld::{engine::processor::JsonLdEngine, user_context_admission::admit_user_context};
@@ -918,6 +1059,34 @@ mod aliased_bodies {
         let refusal = read::<Entity>(&body).await.expect_err("no attribute type is named Propertyy");
         pretty_assertions::assert_eq!(refusal.problem().error_type(), NgsiLdErrorType::BadRequestData);
         assert!(refusal.problem().detail().contains("/speed"), "{}", refusal.problem().detail());
+    }
+
+    /// Clause 4.7.2 parses a geometry string as RFC 7946 JSON, inside which no
+    /// alias applies, and clause 4.4 with JSON-LD 1.1 section 4.1.6 makes an
+    /// alias of `@id` the `id` an `objectList` entry refuses: each refusal reads
+    /// as it does under the Core @context.
+    #[tokio::test]
+    async fn a_body_refused_under_its_aliases_is_refused_as_under_the_core_context() {
+        let tps_string = json!({"tps": "Point", "coordinates": [1.5, 2.5]}).to_string();
+        for (context, attribute, member, detail) in [
+            (
+                json!({"tps": "@type"}),
+                "location",
+                json!({"type": "GeoProperty", "value": tps_string}),
+                NO_STRING_TYPE.to_owned(),
+            ),
+            (
+                json!({"ident": "@id"}),
+                "route",
+                json!({"type": "ListRelationship", "objectList": [{"ident": "urn:ngsi-ld:City:x-1"}]}),
+                refused_in_body("/route/objectList", NODE_REFERENCE),
+            ),
+        ] {
+            let body = json!({"id": "urn:ngsi-ld:Vehicle:x-1", "type": "Vehicle", attribute: member, "@context": context});
+            let refusal = read::<Entity>(&body).await.expect_err("the body is refused");
+            pretty_assertions::assert_eq!(refusal.problem().error_type(), NgsiLdErrorType::BadRequestData, "{body}");
+            pretty_assertions::assert_eq!(refusal.problem().detail(), detail, "{body}");
+        }
     }
 
     #[tokio::test]

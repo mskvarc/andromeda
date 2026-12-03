@@ -48,7 +48,7 @@ use crate::{
     value_budget::ValueBudget,
 };
 use andromeda_json_literal::{JsonLiteral, admission::JsonLiteralError};
-use andromeda_ngsi_ld_geometry::{form::GeometryForm, geometry_census::GeometryPositionLimit, written_geometry::WrittenGeometry};
+use andromeda_ngsi_ld_geometry::{form::GeometryForm, geometry_census::GeometryPositionLimit, member_naming::MemberNaming, written_geometry::WrittenGeometry};
 use andromeda_ngsi_ld_lexicon::{entity_type_name::EntityTypeName, uri::Uri};
 use andromeda_ngsi_ld_vocabulary::{keyword, ngsi_ld_null::is_ngsi_ld_null};
 use serde::de::{DeserializeOwned, DeserializeSeed};
@@ -189,15 +189,17 @@ pub trait CompactNode<'n>: Copy + 'n {
     }
 
     /// The node read as a written `GeoJSON` geometry object (IETF RFC 7946
-    /// section 3.1), its member names read through the terms of its context
-    /// as [`CompactNode::decoded_through_terms`] reads them.
+    /// section 3.1) of an NGSI-LD document, its member names read through the
+    /// terms of its context as [`CompactNode::decoded_through_terms`] reads
+    /// them, and its keyword spellings `@type` and `@id` read as its members
+    /// `type` and `id` (clause 4.4).
     ///
     /// # Errors
     ///
     /// Returns the geometry reader's error for a node that is no geometry
     /// object.
     fn read_geometry(self) -> Result<WrittenGeometry, serde_json::Error> {
-        self.decoded_through_terms(WrittenGeometry::within(self.geometry_limit()))
+        self.decoded_through_terms(WrittenGeometry::within(self.geometry_limit(), MemberNaming::NgsiLdDocument))
     }
 
     /// Whether the node is JSON `null`. A node answers without collecting the
