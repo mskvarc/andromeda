@@ -2,7 +2,7 @@
 
 use andromeda_test_suite::{
     config::BrokerRole,
-    database_proxy::DatabaseProxy,
+    database_proxy::{DatabaseProxy, ProxiedServer},
     eventually::{Poll, delivery_deadline, eventually},
     health_check::{AggregateStatus, IndicatorName},
     readiness_probe::ReadinessProbe,
@@ -24,7 +24,7 @@ const ANSWER_BOUND: Duration = Duration::from_secs(2);
 #[tokio::test]
 async fn a_obs_rdy_9004_a_database_that_stops_answering_fails_readiness_within_the_probes_bound() -> Result<()> {
     let probe = ReadinessProbe::of(BrokerRole::OutageManagement)?;
-    let proxy = DatabaseProxy::of()?;
+    let proxy = DatabaseProxy::of(ProxiedServer::Outage)?;
     let probe = &probe;
     proxy.cut().await?;
     let down = eventually(delivery_deadline(), || async move {

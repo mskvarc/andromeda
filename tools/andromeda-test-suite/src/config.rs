@@ -493,16 +493,10 @@ mod tests {
         expect_that!(absent.controls().signaller(), err(anything()));
         expect_that!(absent.controls().database_proxy(), err(anything()));
         let mut pairs = REQUIRED.to_vec();
-        pairs.extend([
-            ("SIGNALLER", "http://signaller:8080/"),
-            ("DATABASE_PROXY", "http://database-proxy:8474/proxies/outage"),
-        ]);
+        pairs.extend([("SIGNALLER", "http://signaller:8080/"), ("DATABASE_PROXY", "http://database-proxy:8474/")]);
         let config = SuiteConfig::read(&figment(&pairs))?;
         expect_that!(config.controls().signaller().map(Url::as_str), ok(eq(&"http://signaller:8080/")));
-        verify_that!(
-            config.controls().database_proxy().map(Url::as_str),
-            ok(eq(&"http://database-proxy:8474/proxies/outage"))
-        )
+        verify_that!(config.controls().database_proxy().map(Url::as_str), ok(eq(&"http://database-proxy:8474/")))
     }
 
     #[gtest]
