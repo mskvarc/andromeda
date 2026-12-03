@@ -58,9 +58,28 @@ impl WrittenBody {
     }
 }
 
-impl Write for WrittenBody {
-    fn write(&mut self, buffer: &[u8]) -> IoResult<usize> {
-        let mut rest = buffer;
+impl WrittenBody {
+    /// Append `fragment` to the body.
+    ///
+    /// The serialiser hands over one fragment per token, most of a few bytes,
+    /// so a fragment that fits the room left in the chunk being filled is
+    /// copied in place, inlined into the serialiser; the chunk was created
+    /// with its full size, so the copy never grows it.
+    #[inline]
+    fn append(&mut self, fragment: &[u8]) {
+        if fragment.len() <= CHUNK_SIZE - self.current.len() {
+            self.current.extend_from_slice(fragment);
+        } else {
+            self.append_across_chunks(fragment);
+        }
+    }
+
+    /// Append `fragment`, which does not fit the room left in the chunk being
+    /// filled: each chunk filled is set aside and the rest goes on in a new
+    /// one, so every chunk but the last holds exactly [`CHUNK_SIZE`] bytes.
+    #[cold]
+    fn append_across_chunks(&mut self, fragment: &[u8]) {
+        let mut rest = fragment;
         while !rest.is_empty() {
             if self.current.len() == CHUNK_SIZE {
                 let full = replace(&mut self.current, Vec::with_capacity(CHUNK_SIZE));
@@ -70,7 +89,20 @@ impl Write for WrittenBody {
             self.current.extend_from_slice(taken);
             rest = left;
         }
+    }
+}
+
+impl Write for WrittenBody {
+    #[inline]
+    fn write(&mut self, buffer: &[u8]) -> IoResult<usize> {
+        self.append(buffer);
         Ok(buffer.len())
+    }
+
+    #[inline]
+    fn write_all(&mut self, buffer: &[u8]) -> IoResult<()> {
+        self.append(buffer);
+        Ok(())
     }
 
     fn flush(&mut self) -> IoResult<()> {
@@ -115,7 +147,7 @@ impl HttpBody for WrittenChunks {
 #[cfg(test)]
 mod tests {
     use crate::written_body::{CHUNK_SIZE, WrittenBody};
-    use axum::body::{HttpBody, to_bytes};
+    use axum::body::{Bytes, HttpBody, to_bytes};
     use std::io::Write;
 
     /// A body written in many pieces across several chunks reads back as
@@ -148,5 +180,67 @@ mod tests {
         pretty_assertions::assert_eq!(body.size_hint().exact(), Some(0));
         let read = to_bytes(body, usize::MAX).await.expect("the body reads");
         assert!(read.is_empty());
+    }
+
+    /// The lengths of the filled chunks, then of the chunk being filled.
+    fn chunk_lengths(body: &WrittenBody) -> Vec<usize> {
+        body.filled.iter().map(Bytes::len).chain([body.current.len()]).collect()
+    }
+
+    #[test]
+    fn a_fragment_that_exactly_fills_the_chunk_sets_nothing_aside_until_the_next_byte() {
+        let mut body = WrittenBody::new();
+        body.write_all(&vec![1; CHUNK_SIZE - 1]).expect("an in-memory body accepts every write");
+        body.write_all(&[2]).expect("an in-memory body accepts every write");
+        pretty_assertions::assert_eq!(chunk_lengths(&body), vec![CHUNK_SIZE]);
+        body.write_all(&[3]).expect("an in-memory body accepts every write");
+        pretty_assertions::assert_eq!(chunk_lengths(&body), vec![CHUNK_SIZE, 1]);
+        pretty_assertions::assert_eq!(body.current, vec![3]);
+    }
+
+    #[test]
+    fn a_fragment_one_byte_past_the_room_left_splits_across_two_chunks() {
+        let mut body = WrittenBody::new();
+        body.write_all(&vec![1; CHUNK_SIZE - 3]).expect("an in-memory body accepts every write");
+        body.write_all(&[2, 3, 4, 5]).expect("an in-memory body accepts every write");
+        pretty_assertions::assert_eq!(chunk_lengths(&body), vec![CHUNK_SIZE, 1]);
+        assert!(body.filled.front().is_some_and(|chunk| chunk.ends_with(&[1, 2, 3, 4])));
+        pretty_assertions::assert_eq!(body.current, vec![5]);
+    }
+
+    #[test]
+    fn a_fragment_longer_than_two_chunks_after_a_partial_chunk_fills_every_chunk_but_the_last() {
+        let mut body = WrittenBody::new();
+        body.write_all(&[1; 10]).expect("an in-memory body accepts every write");
+        body.write_all(&vec![2; CHUNK_SIZE * 2 + 7]).expect("an in-memory body accepts every write");
+        pretty_assertions::assert_eq!(chunk_lengths(&body), vec![CHUNK_SIZE, CHUNK_SIZE, 17]);
+    }
+
+    #[test]
+    fn an_empty_fragment_writes_nothing_and_sets_no_chunk_aside() {
+        let mut body = WrittenBody::new();
+        body.write_all(&vec![1; CHUNK_SIZE]).expect("an in-memory body accepts every write");
+        pretty_assertions::assert_eq!(body.write(&[]).expect("an in-memory body accepts every write"), 0);
+        pretty_assertions::assert_eq!(chunk_lengths(&body), vec![CHUNK_SIZE]);
+    }
+
+    #[test]
+    fn a_write_takes_the_whole_fragment_whether_or_not_it_fits_the_chunk() {
+        let mut body = WrittenBody::new();
+        pretty_assertions::assert_eq!(body.write(&[1; 5]).expect("an in-memory body accepts every write"), 5);
+        let spanning = vec![2; CHUNK_SIZE];
+        pretty_assertions::assert_eq!(body.write(&spanning).expect("an in-memory body accepts every write"), CHUNK_SIZE);
+        pretty_assertions::assert_eq!(chunk_lengths(&body), vec![CHUNK_SIZE, 5]);
+    }
+
+    #[test]
+    fn small_fragments_fill_the_chunk_without_growing_it() {
+        let mut body = WrittenBody::new();
+        let capacity = body.current.capacity();
+        for _ in 0..CHUNK_SIZE / 4 {
+            body.write_all(b"\"a\":").expect("an in-memory body accepts every write");
+        }
+        pretty_assertions::assert_eq!(chunk_lengths(&body), vec![CHUNK_SIZE]);
+        pretty_assertions::assert_eq!(body.current.capacity(), capacity);
     }
 }
