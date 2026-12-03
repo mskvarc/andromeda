@@ -791,6 +791,27 @@ fn attribute_order_is_kept() {
 }
 
 #[test]
+fn sub_attribute_order_is_kept_through_assembly() {
+    // Written as text: a JSON object built in code orders its keys.
+    let attribute = |name: &str, value: i64| format!(r#""{EX}{name}": [{{"@type": ["{NGSI}Property"], "{NGSI}hasValue": [{{"@value": {value}}}]}}]"#);
+    let state = committed_text(&format!(
+        r#"[{{"@id": "urn:ngsi-ld:Building:1", "@type": ["{EX}Building"], "{EX}holder": [{{"@type": ["{NGSI}Property"], "{NGSI}hasValue": [{{"@value": 0}}], {}, {}, {}}}]}}]"#,
+        attribute("z", 1),
+        attribute("a", 2),
+        attribute("m", 3)
+    ));
+    let (keys, names) = dictionary(&state);
+    let assembled = assemble(rows(&state, &keys), &names).expect("the rows assemble");
+    let order: Vec<&str> = assembled
+        .iter()
+        .flat_map(|(_, instances)| instances.iter())
+        .flat_map(|(_, instance)| instance.sub_attributes().names())
+        .map(AttributeName::as_str)
+        .collect();
+    pretty_assertions::assert_eq!(order, vec![ex("z"), ex("a"), ex("m")]);
+}
+
+#[test]
 fn elements_come_in_pre_order() {
     let state = committed(&document(&json!({ex("a"): [with(property(&json!([{"@value": 0}])), &json!({
         ex("b"): [with(property(&json!([{"@value": 1}])), &json!({ex("c"): [property(&json!([{"@value": 2}]))]}))],

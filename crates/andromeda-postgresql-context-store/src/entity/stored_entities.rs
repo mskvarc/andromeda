@@ -39,6 +39,7 @@ use andromeda_postgresql_context_query::entity_head::{EntityHead, select_head};
 use andromeda_postgresql_pool::pool_share::PoolLane;
 use andromeda_postgresql_schema::current::{E, Entities, EntitySearch};
 use andromeda_postgresql_stored_values::entity_key::EntityKey;
+use foldhash::fast::RandomState;
 use sea_query::{Expr, ExprTrait, JoinType, Query, SelectStatement};
 use sqlx::postgres::PgRow;
 use std::{collections::HashMap, sync::Arc};
@@ -65,16 +66,20 @@ impl VersionedEntity {
 
 /// The Entities a read gathered: heads in the order they were read, rows by
 /// Entity.
+///
+/// Every row a read returns is held by its Entity's key, so the keys are
+/// hashed with foldhash, a fast hasher randomly seeded per process. The keys
+/// are surrogates the database assigns, never values a client chooses.
 #[derive(Debug, Default)]
 pub struct GatheredEntities {
     /// The heads, in read order, each read back or naming its Entity
     /// unreadable.
     heads: Vec<Result<StoredHead, UnreadableEntity>>,
     /// The rows of each Entity that read back, in no order.
-    rows: HashMap<EntityKey, Vec<CurrentAttributeRow>>,
+    rows: HashMap<EntityKey, Vec<CurrentAttributeRow>, RandomState>,
     /// The first row of each Entity that did not read back, which makes the
     /// Entity unreadable.
-    row_faults: HashMap<EntityKey, ContextStoreError>,
+    row_faults: HashMap<EntityKey, ContextStoreError, RandomState>,
 }
 
 impl GatheredEntities {

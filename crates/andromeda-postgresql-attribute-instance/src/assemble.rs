@@ -40,6 +40,7 @@ use andromeda_postgresql_stored_values::{
     value_kind::ValueKind,
 };
 use chrono::{DateTime, Utc};
+use foldhash::fast::RandomState;
 use indexmap::IndexMap;
 use thiserror::Error;
 
@@ -196,12 +197,16 @@ fn take_children(built: &mut [Option<AssembledInstance>], positions: &[usize]) -
 /// Attributes of `instances`, each attribute in the order of its first
 /// instance and its instances in order.
 ///
+/// Every sub-attribute read back is grouped here, so the names are hashed with
+/// foldhash, a fast hasher randomly seeded per process, the one the
+/// representation keys member names with.
+///
 /// # Errors
 ///
 /// Returns the [`RepeatedInstance`] when two instances hold one grain
 /// (clause 4.5.5).
 fn grouped(instances: Vec<AssembledInstance>) -> Result<Attributes, RepeatedInstance> {
-    let mut by_name: IndexMap<AttributeName, Vec<(Option<Identifier>, Instance)>> = IndexMap::new();
+    let mut by_name: IndexMap<AttributeName, Vec<(Option<Identifier>, Instance)>, RandomState> = IndexMap::default();
     for (name, dataset_id, instance) in instances {
         by_name.entry(name).or_default().push((dataset_id, instance));
     }
