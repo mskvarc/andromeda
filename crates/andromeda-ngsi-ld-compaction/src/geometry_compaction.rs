@@ -17,7 +17,8 @@
 //! model then reads back with them (clause 4.6.4).
 
 use crate::{
-    compacted::{Compacted, CompactedObject},
+    compacted::Compacted,
+    compacted_object_builder::CompactedObjectBuilder,
     expanded_item::ExpandedItem,
     reserved_terms::ReservedMember,
     selected_for::{Property, TypeName},
@@ -44,7 +45,7 @@ impl Walk<'_> {
     pub(crate) fn compact_geometry<'a>(&mut self, value: &'a GeometryValue) -> Result<Compacted<'a>, Undecidable> {
         let form = value.form();
         let coordinates = self.coordinates_key(form)?;
-        let mut result = CompactedObject::new();
+        let mut result = CompactedObjectBuilder::new();
         let geometry_type = self.terms.type_value(TypeName::Geometry(form.geometry_type()))?;
         self.write_identity(&mut result, None, &[geometry_type])?;
         let Some(members) = value.members() else {
@@ -52,7 +53,7 @@ impl Walk<'_> {
                 return Ok(Compacted::Geometry(form));
             }
             result.insert(Arc::clone(coordinates.key()), self.coordinates(form, &coordinates)?);
-            return Ok(Compacted::Object(result));
+            return Ok(Compacted::Object(result.finish()));
         };
         result.insert(Arc::clone(coordinates.key()), self.coordinates(form, &coordinates)?);
         if let Some(bbox) = members.bbox() {
@@ -63,7 +64,7 @@ impl Walk<'_> {
             let items: Vec<ExpandedItem<'a, Stored>> = ExpandedItem::of_values(values, self.terms)?;
             self.compact_property(&mut result, Property::Member(name.as_str()), &items)?;
         }
-        Ok(Compacted::Object(result))
+        Ok(Compacted::Object(result.finish()))
     }
 
     /// The ordinates of a `bbox`, each compacted under `bbox`, with the key
@@ -178,7 +179,9 @@ fn core_list_term(key: Option<SelectedTerm>, core: &str) -> Result<SelectedTerm,
 /// Whether the compact model reads the geometry node whose type `result`
 /// holds as a typed geometry: its type written under `type` as the `GeoJSON`
 /// token of the geometry.
-fn reads_as_geometry(result: &CompactedObject<'_>, form: &GeometryForm) -> bool {
+fn reads_as_geometry(result: &CompactedObjectBuilder<'_>, form: &GeometryForm) -> bool {
     let token = form.geometry_type().to_string();
-    result.len() == 1 && result.get(keyword::TYPE_ALIAS).and_then(Compacted::as_str) == Some(token.as_str())
+    result
+        .only_member()
+        .is_some_and(|(name, value)| &**name == keyword::TYPE_ALIAS && value.as_str() == Some(token.as_str()))
 }

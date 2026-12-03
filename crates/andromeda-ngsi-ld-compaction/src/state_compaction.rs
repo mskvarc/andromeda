@@ -6,6 +6,7 @@
 
 use crate::{
     compacted::CompactedObject,
+    compacted_object_builder::CompactedObjectBuilder,
     expanded_item::ExpandedItem,
     reserved_terms::ReservedMember,
     selected_for::{Property, TypeName},
@@ -19,7 +20,8 @@ impl Walk<'_> {
     /// Compact the entity node of `state`, writing the clause 4.8 times of its
     /// top-level instances as `system_times` says.
     pub(crate) fn compact_state<'a>(&mut self, state: &'a EntityState, system_times: SysAttrsInclusion) -> Result<CompactedObject<'a>, Undecidable> {
-        let mut result = CompactedObject::new();
+        let members = 2 + usize::from(state.scope().is_some()) + usize::from(state.expires_at().is_some()) + state.attributes().len();
+        let mut result = CompactedObjectBuilder::with_capacity(members);
         let types = state
             .types()
             .as_slice()
@@ -34,6 +36,6 @@ impl Walk<'_> {
         let expires_at = state.expires_at().map(|instant| instant.to_string());
         self.compact_date_time(&mut result, ReservedMember::ExpiresAt, expires_at.as_deref())?;
         self.compact_stored_attributes(&mut result, state.attributes(), system_times)?;
-        Ok(result)
+        Ok(result.finish())
     }
 }

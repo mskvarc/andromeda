@@ -10,6 +10,7 @@
 use crate::{
     carrier_items,
     compacted::{Compacted, CompactedObject},
+    compacted_object_builder::CompactedObjectBuilder,
     expanded_item::ExpandedItem,
     reserved_terms::ReservedMember,
     selected_for::{Property, TypeName},
@@ -37,7 +38,7 @@ type WrittenItems<'a> = Vec<ExpandedItem<'a, Fragment>>;
 impl Walk<'_> {
     /// Compact the entity node of a written document.
     pub(crate) fn compact_document<'a>(&mut self, document: &'a EntityDocument) -> Result<CompactedObject<'a>, Undecidable> {
-        let mut result = CompactedObject::new();
+        let mut result = CompactedObjectBuilder::new();
         let types = document
             .types()
             .iter()
@@ -56,12 +57,12 @@ impl Walk<'_> {
         }
         self.compact_date_time_slot(&mut result, ReservedMember::ExpiresAt, document.expires_at())?;
         self.compact_members(&mut result, document.attributes())?;
-        Ok(result)
+        Ok(result.finish())
     }
 
     /// Compact one written instance node.
     pub(crate) fn compact_written_instance<'a>(&mut self, instance: &'a InstanceDocument) -> Result<Compacted<'a>, Undecidable> {
-        let mut result = CompactedObject::new();
+        let mut result = CompactedObjectBuilder::new();
         let family = instance.family().map(|family| self.terms.type_value(TypeName::Family(family))).transpose()?;
         self.write_identity(&mut result, None, family.as_slice())?;
         match instance.value() {
@@ -111,12 +112,16 @@ impl Walk<'_> {
         }
         self.compact_seals(&mut result, instance.proof_seals().entity_id(), instance.proof_seals().entity_types())?;
         self.compact_members(&mut result, instance.sub_attributes())?;
-        Ok(Compacted::Object(result))
+        Ok(Compacted::Object(result.finish()))
     }
 
     /// Compact every written attribute member into `result`: the instances of
     /// each, or the NGSI-LD Null standing for the whole attribute.
-    fn compact_members<'a>(&mut self, result: &mut CompactedObject<'a>, members: &'a IndexMap<AttributeName, AttributeMember>) -> Result<(), Undecidable> {
+    fn compact_members<'a>(
+        &mut self,
+        result: &mut CompactedObjectBuilder<'a>,
+        members: &'a IndexMap<AttributeName, AttributeMember>,
+    ) -> Result<(), Undecidable> {
         for (name, member) in members {
             match member {
                 AttributeMember::Remove => {
@@ -138,7 +143,7 @@ impl Walk<'_> {
     /// Compact a `DateTime` member a document sets or deletes.
     fn compact_date_time_slot(
         &mut self,
-        result: &mut CompactedObject<'_>,
+        result: &mut CompactedObjectBuilder<'_>,
         member: ReservedMember,
         slot: Option<&Slot<NgsiLdDateTime>>,
     ) -> Result<(), Undecidable> {

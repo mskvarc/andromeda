@@ -6,7 +6,7 @@
 //! `serde_json`'s reader refuses text left in an array or object.
 
 use crate::{
-    compacted::{Compacted, CompactedObject},
+    compacted::{Compacted, CompactedMember, CompactedObject},
     compacted_deserializer::{CompactedDeserializer, NameDeserializer},
 };
 use andromeda_ngsi_ld_representation::compact_node::WalkedChildren;
@@ -15,7 +15,7 @@ use serde::{
     de::{DeserializeSeed, Deserializer, EnumAccess, Error as DeserializeError, MapAccess, SeqAccess, VariantAccess, Visitor},
 };
 use serde_json::Error as JsonError;
-use std::{borrow::Cow, collections::btree_map::Iter as MemberIter, slice::Iter, sync::Arc};
+use std::{borrow::Cow, slice::Iter};
 use thiserror::Error;
 
 /// A member value asked for before the member's name.
@@ -88,7 +88,7 @@ impl<'n> SeqAccess<'n> for CompactedElements<'n, '_> {
 #[derive(Debug)]
 pub(crate) struct CompactedMembers<'n, 'a> {
     /// The members not handed over yet.
-    members: MemberIter<'n, Arc<str>, Compacted<'a>>,
+    members: Iter<'n, CompactedMember<'a>>,
     /// The value of the member whose name a visitor was handed last, which a
     /// walk never sets.
     value: Option<&'n Compacted<'a>>,

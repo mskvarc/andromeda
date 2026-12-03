@@ -13,15 +13,12 @@
 //! A key is shared with the object it is added to only when the entry is new,
 //! so adding to an existing entry copies nothing.
 
-use crate::{
-    array_form::ArrayForm,
-    compacted::{Compacted, CompactedObject},
-};
+use crate::{array_form::ArrayForm, compacted::Compacted, compacted_object_builder::CompactedObjectBuilder};
 use std::{mem, sync::Arc};
 
 /// Add `value` under `key` in `object`, whose values are held as `form`
 /// says.
-pub(crate) fn add_value<'a>(object: &mut CompactedObject<'a>, key: &Arc<str>, value: Compacted<'a>, form: ArrayForm) {
+pub(crate) fn add_value<'a>(object: &mut CompactedObjectBuilder<'a>, key: &Arc<str>, value: Compacted<'a>, form: ArrayForm) {
     match value {
         Compacted::Array(values) => {
             // The entry's shape is settled before the elements are added: an
@@ -67,7 +64,7 @@ pub(crate) fn add_value<'a>(object: &mut CompactedObject<'a>, key: &Arc<str>, va
 /// `JsonProperty` "a raw JSON object (or array of objects)" that is "never
 /// subject to JSON-LD term expansion or compaction", and clause 4.6.4 returns
 /// "the original content".
-pub(crate) fn add_whole_value<'a>(object: &mut CompactedObject<'a>, key: &Arc<str>, value: Compacted<'a>, form: ArrayForm) {
+pub(crate) fn add_whole_value<'a>(object: &mut CompactedObjectBuilder<'a>, key: &Arc<str>, value: Compacted<'a>, form: ArrayForm) {
     match object.get_mut(key) {
         Some(Compacted::Array(items)) => items.push(value),
         Some(existing) => {
@@ -90,7 +87,8 @@ pub(crate) fn add_whole_value<'a>(object: &mut CompactedObject<'a>, key: &Arc<st
 mod tests {
     use crate::{
         array_form::ArrayForm,
-        compacted::{Compacted, CompactedObject},
+        compacted::Compacted,
+        compacted_object_builder::CompactedObjectBuilder,
         member_insertion::{add_value, add_whole_value},
     };
     use std::sync::Arc;
@@ -103,15 +101,15 @@ mod tests {
         Arc::from(name)
     }
 
-    fn rendered(object: CompactedObject<'_>) -> serde_json::Value {
-        serde_json::to_value(Compacted::Object(object)).expect("a compacted object renders")
+    fn rendered(object: CompactedObjectBuilder<'_>) -> serde_json::Value {
+        serde_json::to_value(Compacted::Object(object.finish())).expect("a compacted object renders")
     }
 
     #[test]
     fn a_first_value_is_written_bare_unless_the_term_keeps_an_array() {
-        let mut bare = CompactedObject::new();
+        let mut bare = CompactedObjectBuilder::new();
         add_value(&mut bare, &key("a"), text("x"), ArrayForm::Collapsed);
-        let mut kept = CompactedObject::new();
+        let mut kept = CompactedObjectBuilder::new();
         add_value(&mut kept, &key("a"), text("x"), ArrayForm::Kept);
 
         pretty_assertions::assert_eq!(rendered(bare), serde_json::json!({"a": "x"}));
@@ -120,7 +118,7 @@ mod tests {
 
     #[test]
     fn a_second_value_turns_the_entry_into_an_array_of_both() {
-        let mut object = CompactedObject::new();
+        let mut object = CompactedObjectBuilder::new();
         add_value(&mut object, &key("a"), text("x"), ArrayForm::Collapsed);
         add_value(&mut object, &key("a"), text("y"), ArrayForm::Collapsed);
         add_value(&mut object, &key("a"), text("z"), ArrayForm::Collapsed);
@@ -130,7 +128,7 @@ mod tests {
 
     #[test]
     fn an_array_value_is_added_element_by_element() {
-        let mut object = CompactedObject::new();
+        let mut object = CompactedObjectBuilder::new();
         add_value(&mut object, &key("a"), text("x"), ArrayForm::Collapsed);
         add_value(&mut object, &key("a"), Compacted::Array(vec![text("y"), text("z")]), ArrayForm::Collapsed);
 
@@ -139,9 +137,9 @@ mod tests {
 
     #[test]
     fn an_empty_array_leaves_an_empty_array_only_for_an_array_valued_term() {
-        let mut kept = CompactedObject::new();
+        let mut kept = CompactedObjectBuilder::new();
         add_value(&mut kept, &key("a"), Compacted::Array(Vec::new()), ArrayForm::Kept);
-        let mut bare = CompactedObject::new();
+        let mut bare = CompactedObjectBuilder::new();
         add_value(&mut bare, &key("a"), Compacted::Array(Vec::new()), ArrayForm::Collapsed);
 
         pretty_assertions::assert_eq!(rendered(kept), serde_json::json!({"a": []}));
@@ -151,7 +149,7 @@ mod tests {
     #[test]
     fn a_new_entry_shares_its_key_and_an_existing_one_takes_no_copy() {
         let shared = key("a");
-        let mut object = CompactedObject::new();
+        let mut object = CompactedObjectBuilder::new();
         add_value(&mut object, &shared, text("x"), ArrayForm::Collapsed);
         let after_insert = Arc::strong_count(&shared);
         add_value(&mut object, &shared, text("y"), ArrayForm::Collapsed);
@@ -159,19 +157,19 @@ mod tests {
 
         pretty_assertions::assert_eq!(after_insert, 2);
         pretty_assertions::assert_eq!(Arc::strong_count(&shared), 2);
-        let stored = object.iter().next().map(|(name, _)| Arc::clone(name)).expect("the entry");
+        let stored = object.finish().iter().next().map(|(name, _)| Arc::clone(name)).expect("the entry");
         assert!(Arc::ptr_eq(&stored, &shared));
     }
 
     #[test]
     fn a_whole_value_keeps_its_array_as_one_value() {
-        let mut bare = CompactedObject::new();
+        let mut bare = CompactedObjectBuilder::new();
         add_whole_value(&mut bare, &key("a"), Compacted::Array(vec![text("x")]), ArrayForm::Collapsed);
-        let mut empty = CompactedObject::new();
+        let mut empty = CompactedObjectBuilder::new();
         add_whole_value(&mut empty, &key("a"), Compacted::Array(Vec::new()), ArrayForm::Collapsed);
-        let mut kept = CompactedObject::new();
+        let mut kept = CompactedObjectBuilder::new();
         add_whole_value(&mut kept, &key("a"), Compacted::Array(vec![text("x")]), ArrayForm::Kept);
-        let mut second = CompactedObject::new();
+        let mut second = CompactedObjectBuilder::new();
         add_whole_value(&mut second, &key("a"), text("x"), ArrayForm::Collapsed);
         add_whole_value(&mut second, &key("a"), Compacted::Array(vec![text("y")]), ArrayForm::Collapsed);
 

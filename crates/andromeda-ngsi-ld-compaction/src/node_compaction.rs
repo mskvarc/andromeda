@@ -9,8 +9,9 @@
 //! reference.
 
 use crate::{
-    compacted::{Compacted, CompactedObject},
+    compacted::Compacted,
     compacted_mode::{CompactedMode, MemberValues},
+    compacted_object_builder::CompactedObjectBuilder,
     expanded_item::ExpandedItem,
     node_target::NodeTarget,
     reserved_terms::ReservedMember,
@@ -25,7 +26,7 @@ use andromeda_ngsi_ld_vocabulary::ngsi_ld_null::NULL_URI;
 impl Walk<'_> {
     /// Compact a node of a structured value.
     pub(crate) fn compact_value_node<'a, M: CompactedMode>(&mut self, node: &'a ValueNode<M>, id: Option<&NodeTarget>) -> Result<Compacted<'a>, Undecidable> {
-        let mut result = CompactedObject::new();
+        let mut result = CompactedObjectBuilder::with_capacity(usize::from(id.is_some()) + usize::from(!node.types().is_empty()) + node.members().len());
         let types = node
             .types()
             .iter()
@@ -39,15 +40,15 @@ impl Walk<'_> {
             };
             self.compact_property(&mut result, Property::Member(name.as_str()), &items)?;
         }
-        Ok(Compacted::Object(result))
+        Ok(Compacted::Object(result.finish()))
     }
 
     /// Compact a `ListRelationship` item written as a Relationship object,
     /// `{"hasObject": [{"@id": uri}]}`.
     pub(crate) fn compact_wrapped_object<'a>(&mut self, uri: &'a Uri) -> Result<Compacted<'a>, Undecidable> {
-        let mut result = CompactedObject::new();
+        let mut result = CompactedObjectBuilder::new();
         let target: [ExpandedItem<'a, Stored>; 1] = [ExpandedItem::stored_reference(uri)];
         self.compact_property(&mut result, Property::Reserved(ReservedMember::Object), &target)?;
-        Ok(Compacted::Object(result))
+        Ok(Compacted::Object(result.finish()))
     }
 }

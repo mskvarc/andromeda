@@ -11,6 +11,7 @@ use crate::{
     array_form::ArrayForm,
     compacted::{Compacted, CompactedObject},
     compacted_mode::CompactedMode,
+    compacted_object_builder::CompactedObjectBuilder,
     expanded_item::{ExpandedItem, scalar_of},
     member_insertion::{add_value, add_whole_value},
     selected_for::Property,
@@ -28,7 +29,7 @@ impl Walk<'_> {
     /// A property holding no item still gets its key, with an empty array.
     pub(crate) fn compact_property<'a, M: CompactedMode>(
         &mut self,
-        result: &mut CompactedObject<'a>,
+        result: &mut CompactedObjectBuilder<'a>,
         property: Property<'_>,
         items: &[ExpandedItem<'a, M>],
     ) -> Result<(), Undecidable> {
@@ -50,7 +51,7 @@ impl Walk<'_> {
     /// key every instance node of the attribute selects.
     pub(crate) fn compact_attribute<'a, M: CompactedMode>(
         &mut self,
-        result: &mut CompactedObject<'a>,
+        result: &mut CompactedObjectBuilder<'a>,
         key: &SelectedTerm,
         instances: &[ExpandedItem<'a, M>],
     ) -> Result<(), Undecidable> {
@@ -78,7 +79,12 @@ impl Walk<'_> {
     }
 
     /// Add one compacted item under `key`, as the key's container says.
-    fn place<'a, M: CompactedMode>(&mut self, result: &mut CompactedObject<'a>, key: &SelectedTerm, item: &ExpandedItem<'a, M>) -> Result<(), Undecidable> {
+    fn place<'a, M: CompactedMode>(
+        &mut self,
+        result: &mut CompactedObjectBuilder<'a>,
+        key: &SelectedTerm,
+        item: &ExpandedItem<'a, M>,
+    ) -> Result<(), Undecidable> {
         let form = key.form();
         if let ExpandedItem::List(items) = item {
             return self.place_list(result, key, items, form);
@@ -118,13 +124,7 @@ impl Walk<'_> {
             | ExpandedItem::WrappedObject(_) => (self.compact_item(item, key)?, None),
         };
         let map_key = language.unwrap_or_else(|| Arc::clone(self.terms.keywords().none()));
-        if result.get(key.key()).is_none() {
-            result.insert(Arc::clone(key.key()), Compacted::Object(CompactedObject::new()));
-        }
-        let map = result
-            .get_mut(key.key())
-            .and_then(Compacted::as_object_mut)
-            .ok_or(Undecidable::CollidingEntry)?;
+        let map = result.language_map(key.key())?;
         if is_json_literal(item) {
             add_whole_value(map, &map_key, compacted, form);
         } else {
@@ -137,7 +137,7 @@ impl Walk<'_> {
     /// term, as a `{"@list": [..]}` object otherwise.
     fn place_list<'a, M: CompactedMode>(
         &mut self,
-        result: &mut CompactedObject<'a>,
+        result: &mut CompactedObjectBuilder<'a>,
         key: &SelectedTerm,
         items: &[ExpandedItem<'a, M>],
         form: ArrayForm,
@@ -155,8 +155,7 @@ impl Walk<'_> {
         if key.container().contains(ContainerKind::List) {
             result.insert(Arc::clone(key.key()), compacted);
         } else {
-            let mut list = CompactedObject::new();
-            list.insert(Arc::clone(self.terms.keywords().list()), compacted);
+            let list = CompactedObject::of_distinct(vec![(Arc::clone(self.terms.keywords().list()), compacted)]);
             add_value(result, key.key(), Compacted::Object(list), form);
         }
         Ok(())
@@ -194,9 +193,9 @@ impl Walk<'_> {
         if key.container().contains(ContainerKind::List) {
             return self.compact_collection(items, key);
         }
-        let mut result = CompactedObject::new();
+        let mut result = CompactedObjectBuilder::new();
         self.compact_property(&mut result, Property::Keyword(Keyword::List), items)?;
-        Ok(Compacted::Object(result))
+        Ok(Compacted::Object(result.finish()))
     }
 }
 
