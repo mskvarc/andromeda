@@ -66,7 +66,8 @@ pub fn apply_simplified_names(entity: &mut Entity, names: &NameCompaction) -> Re
         return Ok(());
     }
 
-    let mut renamed: IndexMap<AttributeName, _> = IndexMap::with_capacity(entity.attrs.len());
+    let mut renamed: IndexMap<AttributeName, _, _> = IndexMap::default();
+    renamed.reserve(entity.attrs.len());
     for (name, value) in entity.attrs.drain(..) {
         let rendered = if is_fully_qualified(&name) { declared_name(&name, names)? } else { name };
         renamed.insert(rendered, value);
@@ -132,7 +133,7 @@ mod tests {
     /// of the normalized representation produced, in the order it produced
     /// them.
     fn entity(keys: &[&str]) -> Entity {
-        let attrs: IndexMap<AttributeName, AttributeValue> = keys
+        let attrs: IndexMap<AttributeName, AttributeValue, _> = keys
             .iter()
             .map(|key| {
                 let value = serde_json::from_value(json!({"type": "Property", "value": 1})).expect("a well-formed Property");

@@ -11,12 +11,14 @@
 //! of its own, with no map: building, reading and comparing it hashes nothing,
 //! and building it allocates the box alone, where a map allocates its entries
 //! and its table. A second instance moves both into a map keyed by
-//! `datasetId`, and an attribute left with one instance holds it without the
-//! map again.
+//! `datasetId`, hashed with foldhash, a fast hasher randomly seeded per
+//! process, and an attribute left with one instance holds it without the map
+//! again.
 
 use crate::instance::Instance;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use either::Either;
+use foldhash::fast::RandomState;
 use indexmap::{Equivalent, IndexMap, map::Entry};
 use std::{iter, mem};
 use thiserror::Error;
@@ -76,12 +78,12 @@ enum Held {
     /// Two or more instances keyed by `datasetId`, in stored order. Empty only
     /// once the last instance was removed, when the owner of the attribute
     /// map is to remove the attribute.
-    Many(IndexMap<Option<Identifier>, Instance>),
+    Many(IndexMap<Option<Identifier>, Instance, RandomState>),
 }
 
 impl Held {
     /// The instances `map` holds, one of them without the map.
-    fn of_map(mut map: IndexMap<Option<Identifier>, Instance>) -> Held {
+    fn of_map(mut map: IndexMap<Option<Identifier>, Instance, RandomState>) -> Held {
         if map.len() == 1
             && let Some((dataset_id, instance)) = map.pop()
         {
@@ -150,12 +152,12 @@ impl AttributeInstances {
     /// Put `instance` under `dataset_id`: in place of the instance holding
     /// that identity, else after the last instance. Returns the replaced one.
     pub fn insert(&mut self, dataset_id: Option<Identifier>, instance: Instance) -> Option<Instance> {
-        let (held, replaced) = match mem::replace(&mut self.0, Held::Many(IndexMap::new())) {
+        let (held, replaced) = match mem::replace(&mut self.0, Held::Many(IndexMap::default())) {
             Held::One(held_id, mut held) if held_id == dataset_id => {
                 let replaced = mem::replace(held.as_mut(), instance);
                 (Held::One(held_id, held), Some(replaced))
             }
-            Held::One(held_id, held) => (Held::Many(IndexMap::from([(held_id, *held), (dataset_id, instance)])), None),
+            Held::One(held_id, held) => (Held::Many(IndexMap::from_iter([(held_id, *held), (dataset_id, instance)])), None),
             Held::Many(mut instances) => {
                 let replaced = instances.insert(dataset_id, instance);
                 (Held::Many(instances), replaced)
@@ -190,7 +192,7 @@ impl AttributeInstances {
 
     /// Remove the instance with `dataset_id`, keeping the others in order.
     pub fn remove(&mut self, dataset_id: Option<&Identifier>) -> InstanceRemoval {
-        match mem::replace(&mut self.0, Held::Many(IndexMap::new())) {
+        match mem::replace(&mut self.0, Held::Many(IndexMap::default())) {
             Held::One(held_id, held) if held_id.as_ref() == dataset_id => InstanceRemoval::Emptied(*held),
             one @ Held::One(..) => {
                 self.0 = one;
@@ -224,7 +226,7 @@ impl AttributeInstances {
     /// none is left, in which case the attribute no longer exists and must be
     /// removed by its owner.
     pub fn retain(&mut self, mut keep: impl FnMut(Option<&Identifier>, &Instance) -> bool) -> bool {
-        match mem::replace(&mut self.0, Held::Many(IndexMap::new())) {
+        match mem::replace(&mut self.0, Held::Many(IndexMap::default())) {
             Held::One(dataset_id, instance) => {
                 let kept = keep(dataset_id.as_ref(), &instance);
                 if kept {

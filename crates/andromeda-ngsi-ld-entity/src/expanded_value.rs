@@ -6,6 +6,11 @@
 //! [`crate::expanded_value_name`]), an array under a `@list` container
 //! into a list object, and a value coerced to `@json` into a JSON literal. The
 //! four are the variants here; nothing else can stand in a value position.
+//!
+//! Every structured value read back builds its nodes' member maps, so the
+//! member names are hashed with foldhash, a fast hasher randomly seeded per
+//! process. A map iterates in insertion order and compares regardless of
+//! order, whatever its hasher.
 
 use crate::{
     expanded_value_name::ExpandedValueName,
@@ -14,6 +19,7 @@ use crate::{
     value_mode::{Stored, ValueMode},
 };
 use andromeda_json_literal::JsonLiteral;
+use foldhash::fast::RandomState;
 use indexmap::IndexMap;
 
 /// One expanded value.
@@ -30,6 +36,9 @@ pub enum ExpandedValue<M: ValueMode = Stored> {
     List(Vec<ExpandedValue<M>>),
 }
 
+/// The members of a node by expanded name, in written order.
+pub type ValueNodeMembers<M> = IndexMap<ExpandedValueName, <M as ValueMode>::Member, RandomState>;
+
 /// A node of a structured value: what expansion makes of a JSON object.
 ///
 /// A node holding only an identifier is a node reference.
@@ -40,13 +49,13 @@ pub struct ValueNode<M: ValueMode = Stored> {
     /// The node's `@type` entries, in order.
     types: Vec<ExpandedValueName>,
     /// The node's members by expanded name, in written order.
-    members: IndexMap<ExpandedValueName, M::Member>,
+    members: ValueNodeMembers<M>,
 }
 
 impl<M: ValueMode> ValueNode<M> {
     /// Assemble a node from its parts.
     #[must_use]
-    pub const fn new(id: Option<NodeId>, types: Vec<ExpandedValueName>, members: IndexMap<ExpandedValueName, M::Member>) -> ValueNode<M> {
+    pub const fn new(id: Option<NodeId>, types: Vec<ExpandedValueName>, members: ValueNodeMembers<M>) -> ValueNode<M> {
         ValueNode { id, types, members }
     }
 
@@ -64,12 +73,12 @@ impl<M: ValueMode> ValueNode<M> {
 
     /// The node's members by expanded name.
     #[must_use]
-    pub const fn members(&self) -> &IndexMap<ExpandedValueName, M::Member> {
+    pub const fn members(&self) -> &ValueNodeMembers<M> {
         &self.members
     }
 
     /// The node's members, for a mutation.
-    pub const fn members_mut(&mut self) -> &mut IndexMap<ExpandedValueName, M::Member> {
+    pub const fn members_mut(&mut self) -> &mut ValueNodeMembers<M> {
         &mut self.members
     }
 
@@ -81,7 +90,7 @@ impl<M: ValueMode> ValueNode<M> {
 
     /// Give the node up as its parts.
     #[must_use]
-    pub fn into_parts(self) -> (Option<NodeId>, Vec<ExpandedValueName>, IndexMap<ExpandedValueName, M::Member>) {
+    pub fn into_parts(self) -> (Option<NodeId>, Vec<ExpandedValueName>, ValueNodeMembers<M>) {
         (self.id, self.types, self.members)
     }
 }
@@ -92,5 +101,46 @@ impl ValueNode<Stored> {
     #[must_use]
     pub fn member(&self, name: &str) -> Option<&[ExpandedValue]> {
         self.members.get(name).map(Vec::as_slice)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{
+        expanded_value::{ValueNode, ValueNodeMembers},
+        expanded_value_name::ExpandedValueName,
+        operation::speed_entity::number,
+        value_mode::Stored,
+    };
+    use pretty_assertions::assert_eq;
+
+    /// A node whose members `names` name, in that order, each holding one
+    /// number.
+    fn node(names: &[&str]) -> ValueNode {
+        let members = names
+            .iter()
+            .zip(1..)
+            .map(|(raw, value)| (raw.parse::<ExpandedValueName>().expect("a member name"), vec![number::<_>(value)]))
+            .collect::<ValueNodeMembers<Stored>>();
+        ValueNode::new(None, Vec::new(), members)
+    }
+
+    #[test]
+    fn node_members_iterate_in_written_order() {
+        let held = node(&["https://example.org/z", "https://example.org/a", "https://example.org/m"]);
+        assert_eq!(
+            held.members().keys().map(ExpandedValueName::as_str).collect::<Vec<_>>(),
+            vec!["https://example.org/z", "https://example.org/a", "https://example.org/m"]
+        );
+        assert_eq!(held.member("https://example.org/a"), Some([number(2)].as_slice()));
+    }
+
+    /// Equality, like the names it compares, ignores the order written.
+    #[test]
+    fn nodes_with_the_same_members_compare_equal_in_any_order() {
+        let forward = node(&["https://example.org/z", "https://example.org/a"]);
+        let (_, _, members) = node(&["https://example.org/z", "https://example.org/a"]).into_parts();
+        let backward = ValueNode::new(None, Vec::new(), members.into_iter().rev().collect());
+        assert_eq!(forward, backward);
     }
 }

@@ -61,10 +61,11 @@ pub(crate) fn serialize_common_members<M: SerializeMap>(
     )
 }
 
-/// Write an instance's sub-attributes beside its own members.
-pub(crate) fn serialize_sub_attributes<M: SerializeMap>(
+/// Write an instance's sub-attributes beside its own members, whatever the
+/// map's hasher.
+pub(crate) fn serialize_sub_attributes<M: SerializeMap, S>(
     object: &mut M,
-    sub_attributes: &IndexMap<AttributeName, AttributeValue>,
+    sub_attributes: &IndexMap<AttributeName, AttributeValue, S>,
     reification: Reification,
     walk: MemberWalk<'_>,
 ) -> Result<(), M::Error> {

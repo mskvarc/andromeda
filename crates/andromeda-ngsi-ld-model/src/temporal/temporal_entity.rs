@@ -24,6 +24,7 @@ use andromeda_json_literal::JsonLiteral;
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Identifier, reference::NgsiLdReferenceError};
 use andromeda_ngsi_ld_representation::compact_node::{CompactNode, NodeShape};
 use andromeda_ngsi_ld_vocabulary::{compact::properties as compact_properties, keyword};
+use foldhash::fast::RandomState;
 use indexmap::IndexMap;
 use serde::{Deserialize, Deserializer, de::DeserializeOwned};
 use std::str::FromStr;
@@ -109,7 +110,7 @@ impl TemporalEntity {
             system_times,
             attrs,
         } = self;
-        let mut members = IndexMap::with_capacity(attrs.len() + usize::from(scope.is_some()));
+        let mut members = IndexMap::with_capacity_and_hasher(attrs.len() + usize::from(scope.is_some()), RandomState::default());
         if let Some(history) = scope {
             members.insert(AttributeName::from_str(compact_properties::SCOPE)?, history.into_member());
         }

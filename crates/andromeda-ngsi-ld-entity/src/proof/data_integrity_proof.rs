@@ -14,11 +14,12 @@
 //! respelled.
 
 use crate::{
-    expanded_value::{ExpandedValue, ValueNode},
+    expanded_value::{ExpandedValue, ValueNode, ValueNodeMembers},
     expanded_value_name::ExpandedValueName,
     literal::{Literal, LiteralValue},
     node_id::NodeId,
     proof::{cryptosuite::Cryptosuite, proof_fault::ProofFault, proof_member::ProofMember, proof_value::ProofValue},
+    value_mode::Stored,
 };
 use andromeda_ngsi_ld_lexicon::{
     datatype::proof_datatypes::PROOF_CREATED_DATATYPE,
@@ -50,8 +51,8 @@ pub struct DataIntegrityProof {
     /// `proofValue`.
     proof_value: ProofValue,
     /// Every other member, by expanded name, in written order.
-    #[builder(default = IndexMap::new())]
-    further: IndexMap<ExpandedValueName, Vec<ExpandedValue>>,
+    #[builder(default = IndexMap::default())]
+    further: ValueNodeMembers<Stored>,
 }
 
 impl DataIntegrityProof {
@@ -94,7 +95,7 @@ impl DataIntegrityProof {
     /// Every member beyond the required ones, by expanded name, in written
     /// order.
     #[must_use]
-    pub const fn further(&self) -> &IndexMap<ExpandedValueName, Vec<ExpandedValue>> {
+    pub const fn further(&self) -> &ValueNodeMembers<Stored> {
         &self.further
     }
 
@@ -102,7 +103,8 @@ impl DataIntegrityProof {
     /// in the order annex C.11 prints them, then the others in written order.
     #[must_use]
     pub fn to_expanded(&self) -> ExpandedValue {
-        let mut members = IndexMap::with_capacity(5 + self.further.len());
+        let mut members = ValueNodeMembers::<Stored>::default();
+        members.reserve(5 + self.further.len());
         members.insert(member_name(ProofMember::Created), vec![typed(self.created.to_string(), PROOF_CREATED_DATATYPE)]);
         members.insert(member_name(ProofMember::VerificationMethod), vec![reference(&self.verification_method)]);
         members.insert(
@@ -157,11 +159,11 @@ fn typed(text: impl Into<CompactString>, datatype: Iri<&'static str>) -> Expande
 
 /// A node reference to `uri`.
 fn reference(uri: &Uri) -> ExpandedValue {
-    ExpandedValue::Node(Box::new(ValueNode::new(Some(NodeId::Uri(uri.clone())), Vec::new(), IndexMap::new()))) // clone: the node is built beside the proof it shows.
+    ExpandedValue::Node(Box::new(ValueNode::new(Some(NodeId::Uri(uri.clone())), Vec::new(), IndexMap::default()))) // clone: the node is built beside the proof it shows.
 }
 
 /// The one value of `member`, taken out of the node's members.
-fn single(members: &mut IndexMap<ExpandedValueName, Vec<ExpandedValue>>, member: ProofMember) -> Result<ExpandedValue, ProofFault> {
+fn single(members: &mut ValueNodeMembers<Stored>, member: ProofMember) -> Result<ExpandedValue, ProofFault> {
     let mut values = members.shift_remove(member.iri().as_str()).ok_or(ProofFault::MissingMember(member))?;
     match (values.pop(), values.is_empty()) {
         (Some(value), true) => Ok(value),
@@ -171,11 +173,7 @@ fn single(members: &mut IndexMap<ExpandedValueName, Vec<ExpandedValue>>, member:
 
 /// The value of `member`, a string of the datatype `datatype` the parser
 /// `T` reads.
-fn typed_text_member<T: FromStr>(
-    members: &mut IndexMap<ExpandedValueName, Vec<ExpandedValue>>,
-    member: ProofMember,
-    datatype: Iri<&'static str>,
-) -> Result<T, ProofFault> {
+fn typed_text_member<T: FromStr>(members: &mut ValueNodeMembers<Stored>, member: ProofMember, datatype: Iri<&'static str>) -> Result<T, ProofFault> {
     let malformed = ProofFault::MalformedMember(member);
     match single(members, member)? {
         ExpandedValue::Literal(literal) if literal.datatype().map(NgsiLdReference::as_str) == Some(datatype.as_str()) => match literal.value() {
@@ -187,7 +185,7 @@ fn typed_text_member<T: FromStr>(
 }
 
 /// The value of `member`, a node reference to an absolute IRI.
-fn reference_member(members: &mut IndexMap<ExpandedValueName, Vec<ExpandedValue>>, member: ProofMember) -> Result<Uri, ProofFault> {
+fn reference_member(members: &mut ValueNodeMembers<Stored>, member: ProofMember) -> Result<Uri, ProofFault> {
     let malformed = ProofFault::MalformedMember(member);
     match single(members, member)? {
         ExpandedValue::Node(node) => match node.into_parts() {
@@ -201,11 +199,12 @@ fn reference_member(members: &mut IndexMap<ExpandedValueName, Vec<ExpandedValue>
 #[cfg(test)]
 mod tests {
     use crate::{
-        expanded_value::{ExpandedValue, ValueNode},
+        expanded_value::{ExpandedValue, ValueNode, ValueNodeMembers},
         expanded_value_name::ExpandedValueName,
         literal::{Literal, LiteralValue},
         node_id::NodeId,
         proof::{data_integrity_proof::DataIntegrityProof, proof_fault::ProofFault, proof_member::ProofMember},
+        value_mode::Stored,
     };
     use andromeda_ngsi_ld_lexicon::reference::NgsiLdReference;
     use indexmap::IndexMap;
@@ -227,14 +226,14 @@ mod tests {
         vec![ExpandedValue::Node(Box::new(ValueNode::new(
             Some(NodeId::from(iri)),
             Vec::new(),
-            IndexMap::new(),
+            IndexMap::default(),
         )))]
     }
 
     /// The members of the annex C.11 proof, expanded by the W3C Data Integrity
     /// v2 context.
-    fn c_11_members() -> IndexMap<ExpandedValueName, Vec<ExpandedValue>> {
-        IndexMap::from([
+    fn c_11_members() -> ValueNodeMembers<Stored> {
+        IndexMap::from_iter([
             (
                 name("http://purl.org/dc/terms/created"),
                 typed("2025-01-27T21:02:24Z", "http://www.w3.org/2001/XMLSchema#dateTime"),
@@ -255,7 +254,7 @@ mod tests {
         ])
     }
 
-    fn node(members: IndexMap<ExpandedValueName, Vec<ExpandedValue>>) -> ValueNode {
+    fn node(members: ValueNodeMembers<Stored>) -> ValueNode {
         ValueNode::new(None, vec![name(&format!("{SECURITY}DataIntegrityProof"))], members)
     }
 

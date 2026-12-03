@@ -14,7 +14,7 @@ use crate::{
     expanded_tree::{ExpandedItem, ExpandedNode, Scalar, ValueObject},
 };
 use andromeda_ngsi_ld_entity::{
-    expanded_value::{ExpandedValue, ValueNode},
+    expanded_value::{ExpandedValue, ValueNode, ValueNodeMembers},
     expanded_value_name::ExpandedValueName,
     literal::{Literal, LiteralValue},
     member_shape::MemberShape,
@@ -26,7 +26,6 @@ use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, reference::NgsiLd
 use andromeda_ngsi_ld_number::JsonNumber;
 use andromeda_ngsi_ld_vocabulary::ngsi_ld_null::is_ngsi_ld_null;
 use compact_str::CompactString;
-use indexmap::IndexMap;
 use langtag::LangTagBuf;
 
 /// How one member of a structured value is held in a value mode.
@@ -133,7 +132,8 @@ fn value_node<M: MemberMode>(attribute: &AttributeName, node: ExpandedNode) -> R
         .map(|type_name| type_name.parse::<ExpandedValueName>())
         .collect::<Result<Vec<_>, _>>()
         .map_err(EntityRefusal::ExpandedMemberName)?;
-    let mut members = IndexMap::with_capacity(node.members.len());
+    let mut members = ValueNodeMembers::<M>::default();
+    members.reserve(node.members.len());
     for (name, items) in node.members {
         let name = name.parse::<ExpandedValueName>().map_err(EntityRefusal::ExpandedMemberName)?;
         members.insert(name, node_member::<M>(attribute, items)?);

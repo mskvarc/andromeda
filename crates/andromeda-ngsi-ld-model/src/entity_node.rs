@@ -25,6 +25,7 @@ use andromeda_ngsi_ld_representation::{
     value_budget::Spent,
 };
 use andromeda_ngsi_ld_vocabulary::keyword;
+use foldhash::fast::RandomState;
 use serde::de::DeserializeOwned;
 use std::collections::HashMap;
 
@@ -91,7 +92,7 @@ fn shared_members<'n, M: MemberReading, N: CompactNode<'n>>(node: N, form: Entit
         return Err(NodeRefusal::NotAnObject.into());
     };
     let mut read = SharedMembers::default();
-    let mut costs: HashMap<AttributeName, Spent> = HashMap::new();
+    let mut costs: HashMap<AttributeName, Spent, RandomState> = HashMap::default();
     for (name, member) in members {
         // Clause 6.3.5: the `@context` of an `application/ld+json` document is
         // the document's, not a member of the entity it holds.

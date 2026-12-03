@@ -5,21 +5,27 @@
 //! copies only the attributes it touches ([`Arc::make_mut`]). Updating one
 //! Property of an entity that also holds a geometry of a million positions
 //! copies that Property's instances and nothing else.
+//!
+//! Every Entity read back builds this map, so the names are hashed with
+//! foldhash, a fast hasher randomly seeded per process, which keeps a client
+//! from choosing names that collide in every process. The map iterates in
+//! insertion order and compares regardless of order, whatever its hasher.
 
 use crate::{attribute_instances::AttributeInstances, instance::Instance};
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Identifier};
+use foldhash::fast::RandomState;
 use indexmap::IndexMap;
 use std::sync::Arc;
 
 /// Attributes by expanded name, in stored order.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct Attributes(IndexMap<AttributeName, Arc<AttributeInstances>>);
+pub struct Attributes(IndexMap<AttributeName, Arc<AttributeInstances>, RandomState>);
 
 impl Attributes {
     /// No attribute.
     #[must_use]
     pub fn new() -> Attributes {
-        Attributes(IndexMap::new())
+        Attributes(IndexMap::default())
     }
 
     /// The instances of `name`, when the attribute exists.
@@ -134,5 +140,51 @@ impl Attributes {
 impl FromIterator<(AttributeName, AttributeInstances)> for Attributes {
     fn from_iter<I: IntoIterator<Item = (AttributeName, AttributeInstances)>>(attributes: I) -> Attributes {
         Attributes(attributes.into_iter().map(|(name, instances)| (name, Arc::new(instances))).collect())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{
+        attribute_instances::AttributeInstances,
+        attributes::Attributes,
+        operation::speed_entity::{name, number, property},
+    };
+    use andromeda_ngsi_ld_lexicon::attribute_name::AttributeName;
+    use pretty_assertions::assert_eq;
+
+    /// The attributes `names` name, in that order, each holding one reading.
+    fn attributes(names: &[&str]) -> Attributes {
+        names
+            .iter()
+            .zip(1..)
+            .map(|(raw, value)| (name(raw), AttributeInstances::one(None, property(number(value)))))
+            .collect()
+    }
+
+    fn order(attributes: &Attributes) -> Vec<&str> {
+        attributes.names().map(AttributeName::as_str).collect()
+    }
+
+    #[test]
+    fn attributes_iterate_in_written_order_through_insertion_and_removal() {
+        let mut held = attributes(&["https://example.org/z", "https://example.org/a", "https://example.org/m"]);
+        assert_eq!(order(&held), vec!["https://example.org/z", "https://example.org/a", "https://example.org/m"]);
+        held.insert(name("https://example.org/b"), AttributeInstances::one(None, property(number(9))));
+        held.remove("https://example.org/a");
+        assert_eq!(order(&held), vec!["https://example.org/z", "https://example.org/m", "https://example.org/b"]);
+        assert!(held.contains("https://example.org/m"));
+        assert!(held.get("https://example.org/a").is_none());
+    }
+
+    /// Equality, like the names it compares, ignores the order written.
+    #[test]
+    fn attributes_compare_equal_in_any_order() {
+        let forward = attributes(&["https://example.org/z", "https://example.org/a"]);
+        let mut backward = Attributes::new();
+        backward.insert(name("https://example.org/a"), AttributeInstances::one(None, property(number(2))));
+        backward.insert(name("https://example.org/z"), AttributeInstances::one(None, property(number(1))));
+        assert_eq!(forward, backward);
+        assert!(forward.same_content(&backward));
     }
 }

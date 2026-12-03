@@ -63,7 +63,7 @@ mod tests {
 
     #[test]
     fn a_structured_value_reads_as_a_fragment_with_every_member_set_and_back() {
-        let mut members = IndexMap::new();
+        let mut members = IndexMap::default();
         members.insert(
             name("https://ex.org/a"),
             vec![ExpandedValue::Json(JsonLiteral::admit(&json!(1).to_string()).expect("a JSON literal"))],
