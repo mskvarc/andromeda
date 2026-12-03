@@ -35,6 +35,7 @@ use andromeda_ngsi_ld_representation::{
     proof_seal_admission::{ProofSealMember, proof_seal_admission},
 };
 use andromeda_ngsi_ld_vocabulary::{compact::properties as compact_properties, keyword};
+use foldhash::fast::RandomState;
 use indexmap::IndexMap;
 use std::{borrow::Cow, str::FromStr};
 
@@ -144,8 +145,9 @@ pub(crate) struct InstanceMembers<'n, N> {
     pub(crate) entity_type_sealed: Option<N>,
     /// The system members, by kind.
     pub(crate) system: SystemMembers<N>,
-    /// The sub-attributes, by name, in written order.
-    pub(crate) sub_attributes: IndexMap<Cow<'n, str>, N>,
+    /// The sub-attributes, by name, in written order, hashed as
+    /// [`Entity::attrs`](crate::entity::Entity::attrs) is.
+    pub(crate) sub_attributes: IndexMap<Cow<'n, str>, N, RandomState>,
 }
 
 /// The system members every family carries.
@@ -199,7 +201,7 @@ impl<'n, N: CompactNode<'n>> InstanceMembers<'n, N> {
                 modified_at: None,
                 observed_at: None,
             },
-            sub_attributes: IndexMap::new(),
+            sub_attributes: IndexMap::default(),
         };
         for (name, member) in members {
             if name == compact_properties::UNIT_CODE && unit_code_admission(family) == UnitCodeAdmission::Forbidden {
@@ -254,7 +256,7 @@ impl<'n, N: CompactNode<'n>> InstanceMembers<'n, N> {
     /// attribute name, and the refusal of a sub-attribute.
     pub(crate) fn common(&self) -> Result<CommonAttributeFields, NodeReadError> {
         let system = &self.system;
-        let mut sub_attributes = IndexMap::with_capacity(self.sub_attributes.len());
+        let mut sub_attributes = IndexMap::with_capacity_and_hasher(self.sub_attributes.len(), RandomState::default());
         for (name, member) in &self.sub_attributes {
             if structure_budget::is_spent(*member) {
                 break;

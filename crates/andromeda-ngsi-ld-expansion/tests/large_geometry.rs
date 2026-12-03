@@ -72,7 +72,7 @@ fn polygon_entity() -> Option<Entity> {
         created_at: None,
         modified_at: None,
         deleted_at: None,
-        attrs: IndexMap::new(),
+        attrs: IndexMap::default(),
     })
 }
 

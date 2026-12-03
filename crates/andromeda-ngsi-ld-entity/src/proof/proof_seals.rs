@@ -66,7 +66,7 @@ impl ProofSeals {
         self.entity_types
             .as_slice()
             .iter()
-            .map(|name| ExpandedValue::Node(Box::new(ValueNode::new(Some(NodeId::from(name.as_str())), Vec::new(), IndexMap::new()))))
+            .map(|name| ExpandedValue::Node(Box::new(ValueNode::new(Some(NodeId::from(name.as_str())), Vec::new(), IndexMap::default()))))
             .collect()
     }
 }
@@ -162,7 +162,7 @@ mod tests {
 
     #[test]
     fn a_type_seal_that_is_no_node_reference_is_refused() {
-        let node = |id: &str| ExpandedValue::Node(Box::new(ValueNode::new(Some(NodeId::from(id)), Vec::new(), IndexMap::new())));
+        let node = |id: &str| ExpandedValue::Node(Box::new(ValueNode::new(Some(NodeId::from(id)), Vec::new(), IndexMap::default())));
         for values in [
             vec![ExpandedValue::Literal(Literal::plain(LiteralValue::String("Store".into())))],
             vec![node("_:b0")],

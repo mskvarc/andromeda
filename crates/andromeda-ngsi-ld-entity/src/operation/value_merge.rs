@@ -124,7 +124,7 @@ fn merge_node(base: &mut ValueNode, patch: &ValueNode<Fragment>) -> Result<(), J
     if !patch.types().is_empty() {
         // The node's `@type` is a JSON-LD keyword, which the merge copies
         // across verbatim rather than merging into.
-        let (id, _, members) = mem::replace(base, ValueNode::new(None, Vec::new(), IndexMap::new())).into_parts();
+        let (id, _, members) = mem::replace(base, ValueNode::new(None, Vec::new(), IndexMap::default())).into_parts();
         // clone: the stored node owns its copy of the borrowed types.
         *base = ValueNode::new(id, patch.types().to_vec(), members);
     }
@@ -226,7 +226,7 @@ mod tests {
     fn a_node_naming_an_identifier_is_replaced_rather_than_merged() {
         let held_members = [(member_name("https://example.org/a"), vec![number(1)])].into_iter().collect();
         let mut held: ExpandedValue = ExpandedValue::Node(Box::new(ValueNode::new(Some(NodeId::from("urn:ngsi-ld:X:1")), Vec::new(), held_members)));
-        let written_members: IndexMap<_, _> = [(member_name("https://example.org/b"), FragmentMember::Values(vec![number(2)]))]
+        let written_members: IndexMap<_, _, _> = [(member_name("https://example.org/b"), FragmentMember::Values(vec![number(2)]))]
             .into_iter()
             .collect();
         let written: ExpandedValue<Fragment> =

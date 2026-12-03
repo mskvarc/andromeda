@@ -27,6 +27,7 @@ use crate::{
 };
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, reference::NgsiLdReference};
 use andromeda_ngsi_ld_vocabulary::{keyword, ngsi_ld_null::is_ngsi_ld_null};
+use foldhash::fast::RandomState;
 use indexmap::IndexMap;
 use langtag::LangTagBuf;
 use serde::{
@@ -222,7 +223,7 @@ struct ElementParts<'de> {
     /// `@id`.
     id: Option<Cow<'de, str>>,
     /// The expanded members of a node.
-    members: IndexMap<ExpandedValueName, Vec<Decoded>>,
+    members: IndexMap<ExpandedValueName, Vec<Decoded>, RandomState>,
 }
 
 impl ElementParts<'_> {
@@ -325,7 +326,7 @@ impl ElementParts<'_> {
             .members
             .into_iter()
             .map(|(name, values)| fragment_member(values, owner).map(|member| (name, member)))
-            .collect::<Result<IndexMap<_, _>, _>>()?;
+            .collect::<Result<IndexMap<_, _, _>, _>>()?;
         Ok(Decoded::Value(ExpandedValue::Node(Box::new(ValueNode::new(id, types, members)))))
     }
 }

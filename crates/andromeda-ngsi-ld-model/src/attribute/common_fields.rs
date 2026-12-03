@@ -4,6 +4,7 @@ use crate::attribute::{instance::AttributeValue, nested_null::NestedMember};
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Identifier, time::rendering::instant_text};
 use andromeda_ngsi_ld_vocabulary::compact::properties as compact_properties;
 use chrono::{DateTime, Utc};
+use foldhash::fast::RandomState;
 use indexmap::IndexMap;
 use serde::{Serialize, Serializer, ser::SerializeMap};
 
@@ -27,8 +28,9 @@ pub struct CommonAttributeFields {
     pub modified_at: Option<DateTime<Utc>>,
     /// Observation timestamp for the attribute value.
     pub observed_at: Option<DateTime<Utc>>,
-    /// Attributes of this attribute, keyed by attribute name.
-    pub sub_attributes: IndexMap<AttributeName, AttributeValue>,
+    /// Attributes of this attribute, keyed by attribute name, hashed as
+    /// [`Entity::attrs`](crate::entity::Entity::attrs) is.
+    pub sub_attributes: IndexMap<AttributeName, AttributeValue, RandomState>,
 }
 
 // Hand-written: the members are written flat beside the family's own, and a

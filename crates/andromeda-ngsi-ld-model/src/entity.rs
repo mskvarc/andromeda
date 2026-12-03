@@ -9,6 +9,7 @@ use crate::{
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Identifier, time::instant_serde};
 use andromeda_ngsi_ld_vocabulary::compact::properties as compact_properties;
 use chrono::{DateTime, Utc};
+use foldhash::fast::RandomState;
 use indexmap::IndexMap;
 use serde::Serialize;
 use serde_with::skip_serializing_none;
@@ -69,10 +70,13 @@ pub struct Entity<M = AttributeValue> {
     #[serde(with = "instant_serde::optional")]
     pub deleted_at: Option<DateTime<Utc>>,
 
-    /// Every other attribute the entity carries, keyed by attribute name.
+    /// Every other attribute the entity carries, keyed by attribute name,
+    /// hashed with foldhash, a fast hasher randomly seeded per process: every
+    /// Entity read back for a response builds this map. It iterates in
+    /// insertion order and compares regardless of order, whatever its hasher.
     #[serde(flatten)]
     #[builder(default = Default::default())]
-    pub attrs: IndexMap<AttributeName, M>,
+    pub attrs: IndexMap<AttributeName, M, RandomState>,
 }
 
 impl<M> Entity<M> {
@@ -239,9 +243,10 @@ pub struct EntityPatch<M = AttributeValue> {
     /// Operation space geometry (clause 5.2.4).
     pub operation_space: Option<M>,
 
-    /// Every other attribute the patch carries, keyed by attribute name.
+    /// Every other attribute the patch carries, keyed by attribute name, hashed
+    /// as [`Entity::attrs`] is.
     #[serde(flatten)]
-    pub attrs: IndexMap<AttributeName, M>,
+    pub attrs: IndexMap<AttributeName, M, RandomState>,
 }
 
 impl<M> EntityPatch<M> {

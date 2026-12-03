@@ -15,6 +15,7 @@ use crate::{
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Identifier, reference::NgsiLdReferenceError};
 use andromeda_ngsi_ld_vocabulary::{compact::properties as compact_properties, keyword};
 use chrono::{DateTime, Utc};
+use foldhash::fast::RandomState;
 use indexmap::IndexMap;
 use std::str::FromStr;
 
@@ -103,8 +104,9 @@ pub(crate) struct SharedMembers<M> {
     pub(crate) modified_at: Option<DateTime<Utc>>,
     /// `deletedAt`, where the form names it.
     pub(crate) deleted_at: Option<DateTime<Utc>>,
-    /// Every attribute member, in the order first written.
-    pub(crate) attrs: IndexMap<AttributeName, M>,
+    /// Every attribute member, in the order first written, hashed as
+    /// [`Entity::attrs`](crate::entity::Entity::attrs) is.
+    pub(crate) attrs: IndexMap<AttributeName, M, RandomState>,
 }
 
 /// The member a whole entity requires and was not given.
@@ -140,7 +142,7 @@ impl<M> Default for SharedMembers<M> {
             created_at: None,
             modified_at: None,
             deleted_at: None,
-            attrs: IndexMap::new(),
+            attrs: IndexMap::default(),
         }
     }
 }

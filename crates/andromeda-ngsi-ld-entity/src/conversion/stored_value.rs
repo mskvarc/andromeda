@@ -74,7 +74,7 @@ mod tests {
 
     #[test]
     fn a_value_without_a_deletion_becomes_state() {
-        let mut members = IndexMap::new();
+        let mut members = IndexMap::default();
         members.insert(
             name("https://ex.org/a"),
             FragmentMember::Values(vec![ExpandedValue::Json(JsonLiteral::admit(&json!(1).to_string()).expect("a JSON literal"))]),
@@ -85,7 +85,7 @@ mod tests {
 
     #[test]
     fn a_member_deletion_cannot_become_state() {
-        let mut members = IndexMap::new();
+        let mut members = IndexMap::default();
         members.insert(name("https://ex.org/a"), FragmentMember::Remove);
         let value: ExpandedValue<Fragment> = ExpandedValue::Node(Box::new(ValueNode::new(None, Vec::new(), members)));
         assert!(value.into_stored().is_none());

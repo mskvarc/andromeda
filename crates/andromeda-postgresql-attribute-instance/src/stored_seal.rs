@@ -5,11 +5,11 @@
 use crate::{assemble::AssemblyError, stored_family::StoredFamily, stored_json::StoredJson, stored_proof::StoredProof};
 use andromeda_ngsi_ld_entity::{
     entity_types::EntityTypes,
-    expanded_value::ExpandedValue,
-    expanded_value_name::ExpandedValueName,
+    expanded_value::{ExpandedValue, ValueNodeMembers},
     family_value::FamilyValue,
     node_id::NodeId,
     proof::{attribute_proof::AttributeProof, data_integrity_proof::DataIntegrityProof, proof_seals::ProofSeals},
+    value_mode::Stored,
 };
 use andromeda_ngsi_ld_lexicon::{entity_type_name::EntityTypeName, reference::NgsiLdReference};
 use andromeda_ngsi_ld_model::temporal::structured_value::StructuredValue;
@@ -18,7 +18,7 @@ use cefact_units::UnitCode;
 use indexmap::IndexMap;
 
 /// The `@id` and further members of a stored proof.
-type FurtherMembers = (Option<NodeId>, IndexMap<ExpandedValueName, Vec<ExpandedValue>>);
+type FurtherMembers = (Option<NodeId>, ValueNodeMembers<Stored>);
 
 impl StoredFamily<'_> {
     /// The seal `proof` holds, with the `unitCode` and `valueType` stored
@@ -47,7 +47,7 @@ impl StoredFamily<'_> {
         let entity_types = EntityTypes::try_from_names(names).map_err(|_| self.mismatch(ValueKind::DataIntegrityProof))?;
         let (id, further) = match members {
             Some(json) => self.further_members(&json)?,
-            None => (None, IndexMap::new()),
+            None => (None, IndexMap::default()),
         };
         let integrity = DataIntegrityProof::builder()
             .id(id)

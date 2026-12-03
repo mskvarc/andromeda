@@ -742,7 +742,7 @@ mod tests {
     #[test]
     fn a_typeless_value_merged_onto_a_geo_property_is_read_as_its_geometry() {
         let point = |longitude: i64, latitude: i64| -> ExpandedValue<Fragment> {
-            let mut members = IndexMap::new();
+            let mut members = IndexMap::default();
             members.insert(
                 member_name("https://purl.org/geojson/vocab#coordinates"),
                 FragmentMember::Values(vec![ExpandedValue::List(vec![number(longitude), number(latitude)])]),
