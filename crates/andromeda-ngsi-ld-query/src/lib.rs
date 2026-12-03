@@ -62,6 +62,7 @@ pub mod query_identity;
 mod query_text;
 pub mod read_order;
 pub mod scope;
+pub mod source_merge;
 pub mod split_filter;
 pub mod standing_instant;
 pub mod temporal;

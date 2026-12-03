@@ -3,7 +3,11 @@
 //! break the stored layout's invariants.
 
 use crate::{
-    current_attribute::{assemble::assemble, flatten::flatten, row::CurrentAttributeRow},
+    current_attribute::{
+        assemble::assemble,
+        flatten::flatten,
+        row::{CurrentAttributeRow, RowSystemTimes},
+    },
     entity_state_record::instance_record::AttributeInstanceRecord,
 };
 use andromeda_ngsi_ld_entity::{
@@ -236,8 +240,20 @@ pub(crate) fn dictionary_of<'a>(states: impl IntoIterator<Item = &'a EntityState
     (keys, key_names)
 }
 
-/// The rows of `state`, every element passed through its composite record.
-fn rows(state: &EntityState, keys: &NameKeys) -> Vec<CurrentAttributeRow> {
+/// `row`, as a write stages it, as a read that takes its instance's system
+/// times returns it.
+pub(crate) fn read_with_times(row: CurrentAttributeRow<RowSystemTimes>) -> CurrentAttributeRow<Option<RowSystemTimes>> {
+    CurrentAttributeRow {
+        ordinal: row.ordinal,
+        members: row.members,
+        system_times: Some(row.system_times),
+        sub_attributes: row.sub_attributes,
+    }
+}
+
+/// The rows of `state` as a read with their system times returns them, every
+/// element passed through its composite record.
+fn rows(state: &EntityState, keys: &NameKeys) -> Vec<CurrentAttributeRow<Option<RowSystemTimes>>> {
     flatten(state.attributes(), keys)
         .expect("a committed state flattens")
         .into_iter()
@@ -247,22 +263,28 @@ fn rows(state: &EntityState, keys: &NameKeys) -> Vec<CurrentAttributeRow> {
                 .into_iter()
                 .map(|element| SubAttributeElement::try_from(SubAttributeRecord::try_from(element).expect("the element encodes")).expect("the record decodes"))
                 .collect();
-            row
+            read_with_times(row)
         })
         .collect()
 }
 
 /// Flatten `state`, assemble its rows, and assert the attributes come back;
 /// the rows are returned for the caller to inspect.
-fn round_trip(state: &EntityState) -> Vec<CurrentAttributeRow> {
+fn round_trip(state: &EntityState) -> Vec<CurrentAttributeRow<Option<RowSystemTimes>>> {
     let (keys, names) = dictionary(state);
     let assembled = assemble(rows(state, &keys), &names).expect("the rows assemble");
     pretty_assertions::assert_eq!(&assembled, state.attributes());
     rows(state, &keys)
 }
 
+/// The first row a write of `state` stages.
+fn staged_row(state: &EntityState) -> CurrentAttributeRow<RowSystemTimes> {
+    let (keys, _) = dictionary(state);
+    flatten(state.attributes(), &keys).expect("a committed state flattens").remove(0)
+}
+
 /// The value the single row of `rows` holds.
-fn only_value(rows: &[CurrentAttributeRow]) -> &StoredValue {
+fn only_value<T>(rows: &[CurrentAttributeRow<T>]) -> &StoredValue {
     match rows {
         [row] => &row.members.value,
         other => panic!("one row expected, got {}", other.len()),
@@ -287,7 +309,7 @@ fn held<'a>(attributes: &'a Attributes, name: &str, dataset_id: Option<&str>) ->
 }
 
 /// The seals among the elements of `row`.
-fn seals(row: &CurrentAttributeRow) -> usize {
+fn seals<T>(row: &CurrentAttributeRow<T>) -> usize {
     row.sub_attributes
         .iter()
         .filter(|element| matches!(element.members.value, StoredValue::Proof(_)))
@@ -598,9 +620,9 @@ fn a_single_object_relationship_stays_inline() {
     let state = committed(&document(
         &json!({ex("owner"): [{"@type": family("Relationship"), ngsi("hasObject"): [{"@id": "urn:a"}]}]}),
     ));
-    let mut rows = round_trip(&state);
+    let rows = round_trip(&state);
     assert!(matches!(only_value(&rows), StoredValue::Uri(uri) if uri.as_str() == "urn:a"));
-    let record = AttributeInstanceRecord::try_from(rows.remove(0)).expect("the row encodes");
+    let record = AttributeInstanceRecord::try_from(staged_row(&state)).expect("the row encodes");
     pretty_assertions::assert_eq!((record.value_uri.as_deref(), record.value_long_uri), (Some("urn:a"), None));
 }
 
@@ -650,8 +672,8 @@ fn an_object_longer_than_the_index_bound_goes_to_the_long_column() {
     let state = committed(&document(
         &json!({ex("owner"): [{"@type": family("Relationship"), ngsi("hasObject"): [{"@id": target}]}]}),
     ));
-    let mut rows = round_trip(&state);
-    let record = AttributeInstanceRecord::try_from(rows.remove(0)).expect("the row encodes");
+    round_trip(&state);
+    let record = AttributeInstanceRecord::try_from(staged_row(&state)).expect("the row encodes");
     pretty_assertions::assert_eq!((record.value_uri, record.value_long_uri), (None, Some(target)));
 }
 
@@ -919,7 +941,7 @@ fn rows_in_any_order_assemble_to_the_same_state() {
 
 /// The rows of an Entity whose one attribute has three sub-attributes, `a`,
 /// `b` and `c`, under the instance.
-fn three_elements() -> (Vec<CurrentAttributeRow>, KeyNames) {
+fn three_elements() -> (Vec<CurrentAttributeRow<Option<RowSystemTimes>>>, KeyNames) {
     let state = committed(&document(&json!({ex("holder"): [with(property(&json!([{"@value": 0}])), &json!({
         ex("a"): [property(&json!([{"@value": 1}]))],
         ex("b"): [property(&json!([{"@value": 2}]))],

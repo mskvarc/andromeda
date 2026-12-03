@@ -7,7 +7,11 @@
 //! literals of the `objectType` keys and of the sub-attribute equality keys,
 //! and the `sub_attribute_tree` each row's elements travel in.
 
-use crate::current_attribute::{hoisted_grain::HoistedGrain, row::CurrentAttributeRow, text_columns::TextColumns};
+use crate::current_attribute::{
+    hoisted_grain::HoistedGrain,
+    row::{CurrentAttributeRow, RowSystemTimes},
+    text_columns::TextColumns,
+};
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_postgresql_attribute_instance::{
     name_keys::NameKeys,
@@ -178,14 +182,13 @@ impl<'a> StagedRows<'a> {
     /// Returns [`StagedRowError`] when a geometry, of a row or of an element,
     /// cannot be encoded as EWKB, or the equality keys of a sub-attribute tree
     /// cannot be computed.
-    pub fn push(&mut self, entity: &'a Identifier, rows: Vec<CurrentAttributeRow>, names: &NameKeys) -> Result<(), StagedRowError> {
+    pub fn push(&mut self, entity: &'a Identifier, rows: Vec<CurrentAttributeRow<RowSystemTimes>>, names: &NameKeys) -> Result<(), StagedRowError> {
         let hoisted = HoistedGrain::of(names);
         for row in rows {
             let CurrentAttributeRow {
                 ordinal,
                 members,
-                created_at,
-                modified_at,
+                system_times: RowSystemTimes { created_at, modified_at },
                 sub_attributes,
             } = row;
             let InstanceMembers {

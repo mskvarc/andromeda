@@ -23,7 +23,7 @@ use crate::{
         TypedPath,
         ValidatedQuery,
         request_entity_map::{LocalEntitySource, record_map_use, resolve_retrieval_map_use},
-        retrieve_forwarding::RetrieveForwarding,
+        retrieve_forwarding::{RetrieveForwarding, source_merge},
         with_linked_resolution_warnings,
     },
     error::entity_not_found,
@@ -36,8 +36,10 @@ use andromeda_http_extraction::{context_target, path_segment::EntityId, response
 use andromeda_http_headers::{language::LanguageFilter, ngsild_entity_map::NgsiLdEntityMap, ngsild_warning::NgsiLdWarning};
 use andromeda_jsonld::user_context_admission::{SubmittedContext, admit_user_context};
 use andromeda_linked_retrieval::narrowing::list::ListInForce;
+use andromeda_ngsi_ld_query::projection::instance_system_times::InstanceSystemTimes;
 use andromeda_ngsi_ld_render::response::ResponseRenderer;
 use andromeda_ngsi_ld_request::geometry_media_type::require_geojson_for_geometry_property;
+use futures::future::OptionFuture;
 use std::slice::{from_mut, from_ref};
 
 /// The HTTP response a retrieval's answer becomes.
@@ -128,56 +130,61 @@ pub(crate) async fn get(
         .compile_projection(params.pick.as_deref(), params.omit.as_deref(), &context)
         .await
         .with_entity_instance(&uri)?;
+    let is_local = !target.permits_federation() || params.local.unwrap_or(false);
+    let referenced = entity_map_header.as_ref().map(NgsiLdEntityMap::as_inner);
+    let map_use = resolve_retrieval_map_use(&state.entity_maps, service, &target, &params, &context, referenced, &uri).await?;
+    let forwarding = (!is_local).then(|| RetrieveForwarding {
+        forwarding: &state.forwarding,
+        target: &target,
+        uri: &uri,
+        entity_id: &id,
+        params: &params,
+        context: &context,
+        triggering: TriggeringRequest {
+            via: incoming_via.as_ref(),
+            headers: Some(&headers),
+        },
+        entity_map: EntityMapInUse::from(&map_use),
+    });
+    // The registrations are matched before the local read, which takes the
+    // instances' own system times when a source's answer can be merged
+    // into the entity (clause 4.5.5.3).
+    let matched = OptionFuture::from(forwarding.as_ref().map(RetrieveForwarding::matched)).await.transpose()?;
     let narrowing = RetrievalNarrowing {
         entity_type: params.entity_type.as_ref(),
         attrs: params.attrs.as_deref().unwrap_or_default(),
         sys_attrs,
         dataset_ids: params.dataset_id.as_deref().unwrap_or_default(),
         projection: projection.as_ref(),
+        instance_times: InstanceSystemTimes::of(sys_attrs, source_merge(matched.as_ref())),
     };
     let local_result = service.read_held(&target, &id, &narrowing, &context).await;
 
-    let is_local = !target.permits_federation() || params.local.unwrap_or(false);
-    let referenced = entity_map_header.as_ref().map(NgsiLdEntityMap::as_inner);
-    let map_use = resolve_retrieval_map_use(&state.entity_maps, service, &target, &params, &context, referenced, &uri).await?;
-
-    let (mut held, warnings, entity_map_uri) = if is_local {
-        (local_result.with_entity_instance(&uri)?, Vec::new(), None)
-    } else {
-        let local_entity = local_entity_for_forwarding(local_result).with_entity_instance(&uri)?;
-        let held_locally = local_entity.is_some();
-        let forwarding = RetrieveForwarding {
-            forwarding: &state.forwarding,
-            target: &target,
-            uri: &uri,
-            entity_id: &id,
-            params: &params,
-            context: &context,
-            triggering: TriggeringRequest {
-                via: incoming_via.as_ref(),
-                headers: Some(&headers),
-            },
-            entity_map: EntityMapInUse::from(&map_use),
-        };
-        let retrieved = forwarding.run(local_entity).await?;
-        // Clause 5.7.1.4: ResourceNotFound when the target Entity is held
-        // neither locally nor by any source a matching registration forwarded
-        // to. A registration that matched but whose sources returned no
-        // Attribute data leaves nothing to answer with: the broker does not
-        // invent an Entity from the registration's id and type, and clause
-        // 6.3.17 does not treat a source's empty answer as abnormal.
-        let Some(merged) = retrieved.entity else {
-            return Err(entity_not_found(&id, &uri).with_warnings(retrieved.warnings));
-        };
-        // Table 6.5.3.1-1 `entityMap`: the map the retrieval used is returned,
-        // created now when none was in use (clause 5.7.1.4), naming this
-        // broker and every registration that returned the entity.
-        let map_entities = LocalEntitySource::Retrieved(held_locally.then_some(&id));
-        // A retrieval applies no filters (clause 4.3.6.7), so it sheds nothing
-        // and the match set is never consulted; the per-source reading is the
-        // only one it could need.
-        let map_uri = record_map_use(&state.entity_maps, map_use, retrieved.contributions, map_entities, PageMatches::PerSource, &uri).await?;
-        (merged, retrieved.warnings, map_uri)
+    let (mut held, warnings, entity_map_uri) = match forwarding.zip(matched) {
+        None => (local_result.with_entity_instance(&uri)?, Vec::new(), None),
+        Some((forwarding, phased)) => {
+            let local_entity = local_entity_for_forwarding(local_result).with_entity_instance(&uri)?;
+            let held_locally = local_entity.is_some();
+            let retrieved = forwarding.run(phased, local_entity).await?;
+            // Clause 5.7.1.4: ResourceNotFound when the target Entity is held
+            // neither locally nor by any source a matching registration forwarded
+            // to. A registration that matched but whose sources returned no
+            // Attribute data leaves nothing to answer with: the broker does not
+            // invent an Entity from the registration's id and type, and clause
+            // 6.3.17 does not treat a source's empty answer as abnormal.
+            let Some(merged) = retrieved.entity else {
+                return Err(entity_not_found(&id, &uri).with_warnings(retrieved.warnings));
+            };
+            // Table 6.5.3.1-1 `entityMap`: the map the retrieval used is returned,
+            // created now when none was in use (clause 5.7.1.4), naming this
+            // broker and every registration that returned the entity.
+            let map_entities = LocalEntitySource::Retrieved(held_locally.then_some(&id));
+            // A retrieval applies no filters (clause 4.3.6.7), so it sheds nothing
+            // and the match set is never consulted; the per-source reading is the
+            // only one it could need.
+            let map_uri = record_map_use(&state.entity_maps, map_use, retrieved.contributions, map_entities, PageMatches::PerSource, &uri).await?;
+            (merged, retrieved.warnings, map_uri)
+        }
     };
     // The entity is compacted once, after the merge, under the request
     // context: what every holder contributed is written the same way.

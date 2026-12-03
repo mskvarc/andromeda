@@ -6,7 +6,7 @@
 //! (its values in their committed spelling, its top-level instances stamped),
 //! since storage keeps nothing else.
 
-use crate::current_attribute::row::CurrentAttributeRow;
+use crate::current_attribute::row::{CurrentAttributeRow, RowSystemTimes};
 use andromeda_ngsi_ld_entity::{attributes::Attributes, instance::Instance};
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Identifier};
 use andromeda_postgresql_attribute_instance::{
@@ -20,7 +20,7 @@ use andromeda_postgresql_attribute_instance::{
 ///
 /// Returns [`FlattenError`] when a name has no key in `keys`, or when the
 /// attributes are not the ones a write commits.
-pub fn flatten(attributes: &Attributes, keys: &NameKeys) -> Result<Vec<CurrentAttributeRow>, FlattenError> {
+pub fn flatten(attributes: &Attributes, keys: &NameKeys) -> Result<Vec<CurrentAttributeRow<RowSystemTimes>>, FlattenError> {
     let mut rows = Vec::with_capacity(attributes.len());
     for (name, instances) in attributes.iter() {
         for (dataset_id, instance) in instances.iter() {
@@ -44,7 +44,7 @@ pub(crate) fn flatten_instance(
     instance: &Instance,
     ordinal: i32,
     keys: &NameKeys,
-) -> Result<CurrentAttributeRow, FlattenError> {
+) -> Result<CurrentAttributeRow<RowSystemTimes>, FlattenError> {
     let (Some(created_at), Some(modified_at)) = (instance.created_at(), instance.modified_at()) else {
         return Err(FlattenError::Unstamped(name.clone()));
     };
@@ -53,8 +53,10 @@ pub(crate) fn flatten_instance(
     Ok(CurrentAttributeRow {
         ordinal,
         members: members(name, dataset_id, instance, keys)?,
-        created_at: created_at.get(),
-        modified_at: modified_at.get(),
+        system_times: RowSystemTimes {
+            created_at: created_at.get(),
+            modified_at: modified_at.get(),
+        },
         sub_attributes,
     })
 }

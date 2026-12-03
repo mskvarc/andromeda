@@ -6,14 +6,21 @@
 //! applied to the aggregated Entities, which only then are reduced by the
 //! request's list (clause 5.7.2.5). While no Context Source answered an
 //! entity, the local entities are the aggregated ones, so the store decides
-//! them where it cuts the page and counts the collection.
+//! them where it cuts the page and counts the collection, and no clause
+//! 4.5.5.3 merge orders their instances by `modifiedAt`.
 
 use crate::entity::{EntityResultExt, ProblemResponse, query_forwarding::ForwardedQueryResults};
 use andromeda_context_space::context_target::ContextTarget;
 use andromeda_entity::query::{EntityQueryService, answer_list::AnswerList, local_read::LocalRead};
 use andromeda_jsonld::context_spec::ContextSpec;
 use andromeda_ngsi_ld_expansion::received_state::ReceivedState;
-use andromeda_ngsi_ld_query::{candidate_filters::CandidateFilters, filter::language_targeting::LanguageTargeting};
+use andromeda_ngsi_ld_query::{
+    candidate_filters::CandidateFilters,
+    filter::language_targeting::LanguageTargeting,
+    projection::instance_system_times::InstanceSystemTimes,
+    source_merge::SourceMerge,
+};
+use andromeda_ngsi_ld_representation::sys_attrs::SysAttrsInclusion;
 use andromeda_ngsi_ld_request::{deferred_split_filters::DeferredSplitFilters, query::entity::admitted::AdmittedEntityQuery};
 use axum::http::Uri as HttpUri;
 
@@ -26,6 +33,9 @@ pub(crate) struct SplitReading {
     /// The filters held back from the local read once a source answered an
     /// entity, `None` while the local read decides every filter.
     deferred: Option<DeferredSplitFilters>,
+    /// Whether what the sources answered with is merged into the local
+    /// entities.
+    merge: SourceMerge,
 }
 
 impl SplitReading {
@@ -33,10 +43,12 @@ impl SplitReading {
     /// decide once the sources answered with `forwarded`; the held-back
     /// filters are taken out of `query`.
     pub(crate) fn of(query: &mut AdmittedEntityQuery, split: CandidateFilters, forwarded: Option<&ForwardedQueryResults>) -> SplitReading {
-        let gathered = split == CandidateFilters::Deferred && forwarded.is_some_and(ForwardedQueryResults::holds_remote_entities);
+        let merge = forwarded.map_or(SourceMerge::Unmerged, ForwardedQueryResults::source_merge);
+        let gathered = split == CandidateFilters::Deferred && merge == SourceMerge::Merged;
         SplitReading {
             candidates: split,
             deferred: gathered.then(|| query.defer_split_filters()),
+            merge,
         }
     }
 
@@ -45,9 +57,18 @@ impl SplitReading {
         self.candidates == CandidateFilters::Deferred
     }
 
-    /// The local page read of `query`, its terms expanded under `context` and
-    /// its target languages selecting keys under `language_targeting`.
-    pub(crate) const fn page_read<'q>(&self, query: &'q AdmittedEntityQuery, context: &'q ContextSpec, language_targeting: LanguageTargeting) -> LocalRead<'q> {
+    /// The local page read of `query`, its terms expanded under `context`
+    /// and its target languages selecting keys under `language_targeting`.
+    /// Its Attribute instances are read with their own system times when the
+    /// response writes them as `sys_attrs` says (clause 6.3.11), or when a
+    /// source's answer is merged into them (clause 4.5.5.3).
+    pub(crate) const fn page_read<'q>(
+        &self,
+        query: &'q AdmittedEntityQuery,
+        context: &'q ContextSpec,
+        language_targeting: LanguageTargeting,
+        sys_attrs: SysAttrsInclusion,
+    ) -> LocalRead<'q> {
         LocalRead {
             query,
             context,
@@ -56,6 +77,7 @@ impl SplitReading {
                 Some(_) => CandidateFilters::Deferred,
                 None => CandidateFilters::Applied,
             },
+            instance_times: InstanceSystemTimes::of(sys_attrs, self.merge),
         }
     }
 
@@ -120,7 +142,9 @@ mod tests {
     use andromeda_ngsi_ld_query::{
         candidate_filters::CandidateFilters,
         filter::{compilation::FilterAdmission, complexity::FilterComplexityLimits, language_targeting::LanguageTargeting},
+        projection::instance_system_times::InstanceSystemTimes,
     };
+    use andromeda_ngsi_ld_representation::sys_attrs::SysAttrsInclusion;
     use andromeda_ngsi_ld_request::query::entity::{admitted::AdmittedEntityQuery, operation::EntityQueryOperation, parameters::EntityQueryParameters};
     use serde_json::json;
     use std::num::NonZeroU32;
@@ -178,7 +202,9 @@ mod tests {
 
         assert!(query.q.is_none(), "q waits for the merged entities");
         pretty_assertions::assert_eq!(
-            reading.page_read(&query, &context, LanguageTargeting::Specification).filters,
+            reading
+                .page_read(&query, &context, LanguageTargeting::Specification, SysAttrsInclusion::Strip)
+                .filters,
             CandidateFilters::Deferred
         );
     }
@@ -191,7 +217,7 @@ mod tests {
         let mut query = filtered();
         let reading = SplitReading::of(&mut query, CandidateFilters::Deferred, Some(&forwarded(Vec::new())));
         let context = ContextSpec::core_only();
-        let page_read = reading.page_read(&query, &context, LanguageTargeting::Specification);
+        let page_read = reading.page_read(&query, &context, LanguageTargeting::Specification, SysAttrsInclusion::Strip);
 
         assert!(query.q.is_some(), "the local read decides q");
         pretty_assertions::assert_eq!(page_read.filters, CandidateFilters::Applied);
@@ -205,11 +231,51 @@ mod tests {
         let mut query = filtered();
         let reading = SplitReading::of(&mut query, CandidateFilters::Applied, Some(&forwarded(vec![vehicle()])));
         let context = ContextSpec::core_only();
-        let page_read = reading.page_read(&query, &context, LanguageTargeting::Specification);
+        let page_read = reading.page_read(&query, &context, LanguageTargeting::Specification, SysAttrsInclusion::Strip);
 
         assert!(query.q.is_some());
         assert!(!reading.is_split());
         pretty_assertions::assert_eq!(page_read.filters, CandidateFilters::Applied);
         pretty_assertions::assert_eq!(reading.map_listing(page_read).filters, CandidateFilters::Applied);
+    }
+
+    /// How the local page read of a query takes its instances' own system
+    /// times, when the response writes them as `sys_attrs` says and the
+    /// sources answered with `forwarded`.
+    fn instance_times(sys_attrs: SysAttrsInclusion, forwarded: Option<&ForwardedQueryResults>) -> InstanceSystemTimes {
+        let mut query = filtered();
+        let reading = SplitReading::of(&mut query, CandidateFilters::Applied, forwarded);
+        let context = ContextSpec::core_only();
+        reading.page_read(&query, &context, LanguageTargeting::Specification, sys_attrs).instance_times
+    }
+
+    /// Clause 6.3.11: a response without `sysAttrs` writes no instance's
+    /// system times, and no source answer is merged into a local query.
+    #[test]
+    fn a_local_query_without_sys_attrs_reads_its_instances_without_system_times() {
+        pretty_assertions::assert_eq!(instance_times(SysAttrsInclusion::Strip, None), InstanceSystemTimes::Unneeded);
+    }
+
+    #[test]
+    fn a_query_no_source_answered_without_sys_attrs_reads_its_instances_without_system_times() {
+        pretty_assertions::assert_eq!(
+            instance_times(SysAttrsInclusion::Strip, Some(&forwarded(Vec::new()))),
+            InstanceSystemTimes::Unneeded
+        );
+    }
+
+    /// Clause 4.5.5.3: the merge with what a source answered orders the
+    /// instances by `modifiedAt`, whether or not the response writes it.
+    #[test]
+    fn a_query_a_source_answered_reads_its_instances_with_system_times() {
+        pretty_assertions::assert_eq!(
+            instance_times(SysAttrsInclusion::Strip, Some(&forwarded(vec![vehicle()]))),
+            InstanceSystemTimes::Needed
+        );
+    }
+
+    #[test]
+    fn a_query_with_sys_attrs_reads_its_instances_with_system_times() {
+        pretty_assertions::assert_eq!(instance_times(SysAttrsInclusion::Include, None), InstanceSystemTimes::Needed);
     }
 }

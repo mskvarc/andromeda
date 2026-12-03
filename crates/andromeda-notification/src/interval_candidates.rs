@@ -89,6 +89,7 @@ mod tests {
         entity::compiled::CompiledEntityQuery,
         geo::read_through::ReadThrough,
         page_window::{PageStart, PageWindow},
+        projection::instance_system_times::InstanceSystemTimes,
         standing_instant::StandingInstant,
     };
     use andromeda_subscription::compiled::CompiledSubscription;
@@ -127,6 +128,7 @@ mod tests {
             compiled: &CompiledEntityQuery,
             window: &PageWindow,
             _count: CountPolicy,
+            _instance_times: InstanceSystemTimes,
         ) -> Result<QueryOutcome, EntityError> {
             self.reads
                 .lock()

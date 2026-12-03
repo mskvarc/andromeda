@@ -172,7 +172,12 @@ mod tests {
     use andromeda_entity::{error::EntityError, port::query::EntityQueryStore, query_outcome::QueryOutcome};
     use andromeda_jsonld::engine::processor::JsonLdEngine;
     use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Identifier};
-    use andromeda_ngsi_ld_query::{count_policy::CountPolicy, entity::compiled::CompiledEntityQuery, page_window::PageWindow};
+    use andromeda_ngsi_ld_query::{
+        count_policy::CountPolicy,
+        entity::compiled::CompiledEntityQuery,
+        page_window::PageWindow,
+        projection::instance_system_times::InstanceSystemTimes,
+    };
     use andromeda_registration::entity_probe::{EntityPresence, RegisteredEntityProbe};
     use futures::future::BoxFuture;
     use iri_rs::IriBuf;
@@ -198,6 +203,7 @@ mod tests {
             _compiled: &'life2 CompiledEntityQuery,
             _window: &'life3 PageWindow,
             _count: CountPolicy,
+            _instance_times: InstanceSystemTimes,
         ) -> BoxFuture<'async_trait, Result<QueryOutcome, EntityError>>
         where
             'life0: 'async_trait,

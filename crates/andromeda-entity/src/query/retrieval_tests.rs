@@ -33,7 +33,12 @@ use andromeda_ngsi_ld_query::{
     filter::language_targeting::LanguageTargeting,
     geo::{admission::GeoQueryAdmission, near_distance_band::NearDistanceBand, read_through::ReadThrough},
     page_window::PageWindow,
-    projection::{expanded_projection::ExpandedProjection, expanded_projection_term::ExpandedProjectionTerm, returned_attributes::ReturnedAttributes},
+    projection::{
+        expanded_projection::ExpandedProjection,
+        expanded_projection_term::ExpandedProjectionTerm,
+        instance_system_times::InstanceSystemTimes,
+        returned_attributes::ReturnedAttributes,
+    },
     type_selection::TypeSelection,
 };
 use andromeda_ngsi_ld_representation::sys_attrs::SysAttrsInclusion;
@@ -42,13 +47,28 @@ use andromeda_tenancy::tenant_ref::TenantRef;
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use serde_json::json;
-use std::{collections::HashMap, slice::from_ref, sync::Arc};
+use std::{
+    collections::HashMap,
+    slice::from_ref,
+    sync::{Arc, Mutex},
+};
 
 const VEHICLE: &str = "urn:ngsi-ld:Vehicle:1";
 
 /// A store holding one entity and answering only the retrieval read.
 struct RetrievalStore {
     retrieved: RetrievedEntity,
+    /// How each read, in order, was asked to read the instances' own system
+    /// times.
+    instance_times: Mutex<Vec<InstanceSystemTimes>>,
+}
+
+impl RetrievalStore {
+    /// Note that a read was asked to read the instances' own system times as
+    /// `instance_times`.
+    fn note(&self, instance_times: InstanceSystemTimes) {
+        self.instance_times.lock().expect("an unpoisoned record").push(instance_times);
+    }
 }
 
 /// The failure a read other than the retrieval read reports.
@@ -71,7 +91,9 @@ impl EntityReader for RetrievalStore {
         _target: &ContextTarget,
         id: &Identifier,
         _returned: &ReturnedAttributes<'_>,
+        instance_times: InstanceSystemTimes,
     ) -> Result<Option<RetrievedEntity>, EntityError> {
+        self.note(instance_times);
         Ok((self.retrieved.state.id() == id).then(|| self.retrieved.clone()))
     }
 
@@ -96,7 +118,9 @@ impl EntityQueryStore for RetrievalStore {
         _compiled: &CompiledEntityQuery,
         _window: &PageWindow,
         _count: CountPolicy,
+        instance_times: InstanceSystemTimes,
     ) -> Result<QueryOutcome, EntityError> {
+        self.note(instance_times);
         Ok(QueryOutcome {
             rows: vec![StoredEntry::Read(self.retrieved.clone())],
             total_count: None,
@@ -122,28 +146,43 @@ fn sys_attrs() -> SysAttrsSnapshot {
 }
 
 /// A Vehicle in `/Madrid` with a `speed` and a `name`.
-fn service() -> EntityQueryService {
-    service_holding(&json!([{
+fn vehicle() -> serde_json::Value {
+    json!([{
         "@id": VEHICLE,
         "@type": ["https://example.com/Vehicle"],
         "https://uri.etsi.org/ngsi-ld/scope": [{"@value": "/Madrid"}],
         "https://example.com/speed": [{"@type": ["https://uri.etsi.org/ngsi-ld/Property"], "https://uri.etsi.org/ngsi-ld/hasValue": [{"@value": 80}]}],
         "https://example.com/name": [{"@type": ["https://uri.etsi.org/ngsi-ld/Property"], "https://uri.etsi.org/ngsi-ld/hasValue": [{"@value": "Bus"}]}]
-    }]))
+    }])
+}
+
+/// A service whose store holds the Vehicle of `vehicle`.
+fn service() -> EntityQueryService {
+    service_holding(&vehicle())
 }
 
 /// A service whose store holds the one expanded entity `document`.
 fn service_holding(document: &serde_json::Value) -> EntityQueryService {
+    service_over(&store_holding(document))
+}
+
+/// A store holding the one expanded entity `document`.
+fn store_holding(document: &serde_json::Value) -> Arc<RetrievalStore> {
     let state = EntityState::from_slice(&serde_json::to_vec(document).expect("JSON")).expect("a stored state");
-    let store = Arc::new(RetrievalStore {
+    Arc::new(RetrievalStore {
         retrieved: RetrievedEntity {
             state: Arc::new(state),
             sys_attrs: sys_attrs(),
         },
-    });
+        instance_times: Mutex::new(Vec::new()),
+    })
+}
+
+/// A service reading through `store`.
+fn service_over(store: &Arc<RetrievalStore>) -> EntityQueryService {
     EntityQueryService::builder()
-        .reader(Arc::clone(&store) as Arc<dyn EntityReader>)
-        .query_store(store as Arc<dyn EntityQueryStore>)
+        .reader(Arc::clone(store) as Arc<dyn EntityReader>)
+        .query_store(Arc::clone(store) as Arc<dyn EntityQueryStore>)
         .engine(JsonLdEngine::builder().allow_remote(false).build().expect("build engine"))
         .spatial(SpatialAcceleration::StoreVerified)
         .tenant(TenantRef::UnnamedDefault)
@@ -187,6 +226,7 @@ fn narrowing<'a>(attrs: &'a [AttributeName], sys_attrs: SysAttrsInclusion, proje
         sys_attrs,
         dataset_ids: &[],
         projection,
+        instance_times: InstanceSystemTimes::Needed,
     }
 }
 
@@ -361,6 +401,7 @@ async fn read_page(parameters: &str, filters: CandidateFilters) -> Vec<Entity> {
         context: &context,
         language_targeting: LanguageTargeting::Specification,
         filters,
+        instance_times: InstanceSystemTimes::Needed,
     };
     let (rows, _) = service
         .query_states(&ContextTarget::Live, read, &PageWindow::offset(20, 0), CountPolicy::Omit)
@@ -411,5 +452,43 @@ async fn a_gathered_part_is_read_whole_whatever_the_query_picks_or_lists() {
     for parameters in ["type=Vehicle&pick=speed", "type=Vehicle&attrs=speed", "type=Vehicle&omit=name"] {
         let entities = gathered(parameters).await;
         pretty_assertions::assert_eq!(attribute_names(&entities[0]), vec!["name", "speed"], "{parameters}");
+    }
+}
+
+/// A retrieval and a query page each hand the store the caller's choice of
+/// whether the instances' own system times are read.
+#[tokio::test]
+async fn a_retrieval_and_a_query_page_read_instance_times_as_the_caller_chose() {
+    for instance_times in [InstanceSystemTimes::Needed, InstanceSystemTimes::Unneeded] {
+        let store = store_holding(&vehicle());
+        let service = service_over(&store);
+        let context = context();
+        let retrieval = RetrievalNarrowing {
+            instance_times,
+            ..narrowing(&[], SysAttrsInclusion::Strip, None)
+        };
+        service
+            .read_held(&ContextTarget::Live, &id(VEHICLE), &retrieval, &context)
+            .await
+            .expect("the store holds the Vehicle");
+        let parameters = serde_urlencoded::from_str::<EntityQueryParameters>("type=Vehicle")
+            .expect("valid query parameters")
+            .admit(EntityQueryOperation::Query, service.filter_admission())
+            .expect("a query validation admits");
+        let read = LocalRead {
+            query: &parameters,
+            context: &context,
+            language_targeting: LanguageTargeting::Specification,
+            filters: CandidateFilters::Applied,
+            instance_times,
+        };
+        service
+            .query_states(&ContextTarget::Live, read, &PageWindow::offset(20, 0), CountPolicy::Omit)
+            .await
+            .expect("queried");
+        pretty_assertions::assert_eq!(
+            *store.instance_times.lock().expect("an unpoisoned record"),
+            vec![instance_times, instance_times]
+        );
     }
 }

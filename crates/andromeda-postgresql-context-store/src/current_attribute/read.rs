@@ -8,11 +8,15 @@
 //! A statement selects a row's columns in the order of [`RowColumn`], and the
 //! reader reads them by position in that order: the names and types are
 //! checked once per result, not once per row and column.
+//!
+//! A read whose result no reader takes the instances' own system times from
+//! selects a typed null in place of each and never decodes those two cells,
+//! while a stored null under a read that takes them is still a store fault.
 
 use crate::{
     current_attribute::{
         read::row_columns::{RowColumn, RowKey, select_row_columns},
-        row::CurrentAttributeRow,
+        row::{CurrentAttributeRow, RowSystemTimes},
     },
     entity::stored_entity_error::StoredEntityError,
     error::ContextStoreError,
@@ -20,7 +24,7 @@ use crate::{
 };
 use andromeda_context_space::context_target::ContextTarget;
 use andromeda_ngsi_ld_lexicon::attribute_name::AttributeName;
-use andromeda_ngsi_ld_query::projection::returned_attributes::ReturnedAttributes;
+use andromeda_ngsi_ld_query::projection::{instance_system_times::InstanceSystemTimes, returned_attributes::ReturnedAttributes};
 use andromeda_postgresql_attribute_instance::{
     stored_members::{InstanceMembers, MemberColumns, StoredInstanceError},
     sub_attribute::{SubAttributeElement, SubAttributeRecord},
@@ -29,7 +33,6 @@ use andromeda_postgresql_branch::table_of;
 use andromeda_postgresql_schema::current::CurrentAttributes;
 use andromeda_postgresql_seaquery::pg_array::{is_any_of, is_none_of};
 use andromeda_postgresql_stored_values::{attribute_name_key::AttributeNameKey, dataset_key::DatasetKey, entity_key::EntityKey, resolved_names::ResolvedNames};
-use chrono::{DateTime, Utc};
 use iri_rs::IriBuf;
 use sea_query::{Expr, Iden, Query, SelectStatement, SimpleExpr};
 
@@ -90,25 +93,59 @@ impl RowSelection {
     }
 }
 
+/// A statement that selects `current_attributes` rows, beside the choice it
+/// selects each row instance's own system times by, which its result is read
+/// back by.
+#[derive(Debug)]
+pub struct RowStatement {
+    /// The statement.
+    select: SelectStatement,
+    /// How the statement selects each row instance's own system times.
+    instance_times: InstanceSystemTimes,
+}
+
+impl RowStatement {
+    /// `select` with a row's columns, read from [`Rows`], after the columns
+    /// it selects already, the instance's own system times selected as
+    /// `instance_times` asks.
+    #[must_use]
+    pub fn new(mut select: SelectStatement, instance_times: InstanceSystemTimes) -> RowStatement {
+        select_row_columns(&mut select, instance_times);
+        RowStatement { select, instance_times }
+    }
+
+    /// The statement.
+    #[must_use]
+    pub const fn select(&self) -> &SelectStatement {
+        &self.select
+    }
+
+    /// How the statement selects each row instance's own system times.
+    #[must_use]
+    pub const fn instance_times(&self) -> InstanceSystemTimes {
+        self.instance_times
+    }
+}
+
 /// The rows of the Entities `keys` names that `selection` takes, each with its
-/// Entity's key:
+/// Entity's key, the instance's own system times selected as `instance_times`
+/// asks:
 ///
 /// ```sql
 /// SELECT ca.entity_key, <row columns> FROM current_attributes ca
 /// WHERE ca.entity_key = ANY($1) [AND ca.attribute_name_key = ANY($2) | <> ALL($2)]
 /// ```
 #[must_use]
-pub fn rows_of(target: &ContextTarget, keys: &[EntityKey], selection: &RowSelection) -> SelectStatement {
+pub fn rows_of(target: &ContextTarget, keys: &[EntityKey], selection: &RowSelection, instance_times: InstanceSystemTimes) -> RowStatement {
     let mut select = Query::select();
-    select.column((Rows, RowKey::EntityKey.column()));
-    select_row_columns(&mut select);
     select
+        .column((Rows, RowKey::EntityKey.column()))
         .from_as(table_of(target, CurrentAttributes::Table), Rows)
         .and_where(is_any_of(Expr::col((Rows, CurrentAttributes::EntityKey)), keys.iter().map(|key| key.get())));
     if let Some(condition) = selection.condition() {
         select.and_where(condition);
     }
-    select
+    RowStatement::new(select, instance_times)
 }
 
 /// One row's columns, as [`select_row_columns`] selects them.
@@ -116,10 +153,8 @@ pub fn rows_of(target: &ContextTarget, keys: &[EntityKey], selection: &RowSelect
 pub struct CurrentAttributeRecord<'r> {
     /// `ordinal`.
     pub ordinal: i32,
-    /// `created_at`.
-    pub created_at: DateTime<Utc>,
-    /// `modified_at`.
-    pub modified_at: DateTime<Utc>,
+    /// `created_at` and `modified_at`, `None` when the read left them unread.
+    pub system_times: Option<RowSystemTimes>,
     /// `sub_attributes`, null when the instance has none.
     pub sub_attributes: Option<Vec<SubAttributeRecord>>,
     /// `dataset_key`, the grain key of the instance's `datasetId`.
@@ -128,15 +163,14 @@ pub struct CurrentAttributeRecord<'r> {
     pub members: MemberColumns,
 }
 
-impl TryFrom<CurrentAttributeRecord<'_>> for CurrentAttributeRow {
+impl TryFrom<CurrentAttributeRecord<'_>> for CurrentAttributeRow<Option<RowSystemTimes>> {
     type Error = StoredInstanceError;
 
-    fn try_from(record: CurrentAttributeRecord<'_>) -> Result<CurrentAttributeRow, StoredInstanceError> {
+    fn try_from(record: CurrentAttributeRecord<'_>) -> Result<CurrentAttributeRow<Option<RowSystemTimes>>, StoredInstanceError> {
         Ok(CurrentAttributeRow {
             ordinal: record.ordinal,
             members: InstanceMembers::read(DatasetKey::stored(record.dataset_key).dataset_id()?, record.members)?,
-            created_at: record.created_at,
-            modified_at: record.modified_at,
+            system_times: record.system_times,
             sub_attributes: record
                 .sub_attributes
                 .unwrap_or_default()
@@ -148,20 +182,24 @@ impl TryFrom<CurrentAttributeRecord<'_>> for CurrentAttributeRow {
 }
 
 /// The row `cells` hold, or `None` for the nulls a left join gives an Entity
-/// without rows: `ordinal` is never null on a stored row.
+/// without rows: `ordinal` is never null on a stored row. The instance's own
+/// system times are read as `instance_times` asks, the statement having
+/// selected them the same way.
 ///
 /// # Errors
 ///
 /// Returns [`ContextStoreError`] when a column does not decode, or when the
 /// row or one of its elements breaks its invariants.
-pub fn row_of(cells: &ContractCells<'_, RowColumn>) -> Result<Option<CurrentAttributeRow>, ContextStoreError> {
+pub fn row_of(
+    cells: &ContractCells<'_, RowColumn>,
+    instance_times: InstanceSystemTimes,
+) -> Result<Option<CurrentAttributeRow<Option<RowSystemTimes>>>, ContextStoreError> {
     let Some(ordinal) = cells.ordinal()? else {
         return Ok(None);
     };
     let record = CurrentAttributeRecord {
         ordinal,
-        created_at: cells.created_at()?,
-        modified_at: cells.modified_at()?,
+        system_times: system_times(cells, instance_times)?,
         sub_attributes: cells.sub_attributes()?,
         dataset_key: cells.dataset_key()?,
         members: member_columns(cells)?,
@@ -169,6 +207,23 @@ pub fn row_of(cells: &ContractCells<'_, RowColumn>) -> Result<Option<CurrentAttr
     Ok(Some(
         CurrentAttributeRow::try_from(record).map_err(|error| StoredEntityError::Row(Box::new(error)))?,
     ))
+}
+
+/// The instance's own system times `cells` hold, `None` without a decode when
+/// `instance_times` let the statement select nulls in their place.
+///
+/// # Errors
+///
+/// Returns [`sqlx::Error`] when a column does not decode, a stored null
+/// among them.
+fn system_times(cells: &ContractCells<'_, RowColumn>, instance_times: InstanceSystemTimes) -> Result<Option<RowSystemTimes>, sqlx::Error> {
+    match instance_times {
+        InstanceSystemTimes::Needed => Ok(Some(RowSystemTimes {
+            created_at: cells.created_at()?,
+            modified_at: cells.modified_at()?,
+        })),
+        InstanceSystemTimes::Unneeded => Ok(None),
+    }
 }
 
 /// The member columns `cells` hold.
@@ -210,18 +265,19 @@ mod tests {
                 row_columns::{RowColumn, RowKey},
                 rows_of,
             },
-            round_trip_tests::{committed, dictionary, document, every_family, nested_every_family},
-            row::CurrentAttributeRow,
+            round_trip_tests::{committed, dictionary, document, every_family, nested_every_family, read_with_times},
+            row::{CurrentAttributeRow, RowSystemTimes},
         },
         result_columns::{
             contract_start,
-            fixtures::{contract_names, described, selected_names},
+            fixtures::{contract_names, selected_columns, selected_names},
         },
     };
-    use andromeda_context_space::context_target::ContextTarget;
+    use andromeda_context_space::{context_target::ContextTarget, snapshot_key::SnapshotKey, snapshot_target::SnapshotTarget};
     use andromeda_ngsi_ld_lexicon::attribute_name::AttributeName;
-    use andromeda_ngsi_ld_query::projection::returned_attributes::ReturnedAttributes;
+    use andromeda_ngsi_ld_query::projection::{instance_system_times::InstanceSystemTimes, returned_attributes::ReturnedAttributes};
     use andromeda_postgresql_attribute_instance::{stored_members::StoredInstanceError, sub_attribute::SubAttributeRecord};
+    use andromeda_postgresql_seaquery::assert_statement_snapshot;
     use andromeda_postgresql_stored_values::{
         attribute_name_key::AttributeNameKey,
         dataset_key::DatasetKey,
@@ -230,17 +286,51 @@ mod tests {
     };
     use iri_rs::IriBuf;
     use pretty_assertions::assert_eq;
-    use sea_query::{PostgresQueryBuilder, Value};
+    use sea_query::PostgresQueryBuilder;
 
     /// The statement selects the columns the reader reads, in the order it
-    /// reads them, each of a type the reader decodes it as.
+    /// reads them, each of a type the reader decodes it as, whether it reads
+    /// the instances' own system times or selects typed nulls in their place.
     #[test]
     fn the_rows_of_a_page_select_the_key_then_the_row_contract() {
-        let selected = selected_names(&rows_of(&ContextTarget::Live, &keys(), &RowSelection::Every).to_string(PostgresQueryBuilder));
-        assert_eq!(selected, contract_names::<RowKey>().chain(contract_names::<RowColumn>()).collect::<Vec<_>>());
-        let columns = described(selected);
-        assert_eq!(contract_start::<RowKey, _>(&columns), Ok(0));
-        assert_eq!(contract_start::<RowColumn, _>(&columns), Ok(1));
+        for instance_times in [InstanceSystemTimes::Needed, InstanceSystemTimes::Unneeded] {
+            let sql = rows_of(&ContextTarget::Live, &keys(), &RowSelection::Every, instance_times)
+                .select()
+                .to_string(PostgresQueryBuilder);
+            assert_eq!(
+                selected_names(&sql),
+                contract_names::<RowKey>().chain(contract_names::<RowColumn>()).collect::<Vec<_>>()
+            );
+            let columns = selected_columns(&sql);
+            assert_eq!(contract_start::<RowKey, _>(&columns), Ok(0));
+            assert_eq!(contract_start::<RowColumn, _>(&columns), Ok(1));
+        }
+    }
+
+    /// The record the reader fills from the cells of `row`, its instance's
+    /// system times read as `system_times`, its dataset key written into
+    /// `dataset_key`.
+    fn record_of(row: CurrentAttributeRow<RowSystemTimes>, system_times: Option<RowSystemTimes>, dataset_key: &mut String) -> CurrentAttributeRecord<'_> {
+        let CurrentAttributeRow {
+            ordinal,
+            members,
+            system_times: _,
+            sub_attributes,
+        } = row;
+        let (dataset_id, columns) = members.into_columns().expect("a row's members");
+        DatasetKey::of(dataset_id.as_ref()).as_str().clone_into(dataset_key);
+        CurrentAttributeRecord {
+            ordinal,
+            system_times,
+            sub_attributes: (!sub_attributes.is_empty()).then(|| {
+                sub_attributes
+                    .into_iter()
+                    .map(|element| SubAttributeRecord::try_from(element).expect("the element encodes"))
+                    .collect()
+            }),
+            dataset_key,
+            members: columns,
+        }
     }
 
     /// The record the reader fills from a row's cells converts back to the
@@ -255,29 +345,36 @@ mod tests {
         let expected = flatten(state.attributes(), &keys).expect("the state flattens");
         assert_eq!(rows.len(), 8);
         for (row, expected) in rows.into_iter().zip(expected) {
-            let CurrentAttributeRow {
-                ordinal,
-                members,
-                created_at,
-                modified_at,
-                sub_attributes,
-            } = row;
-            let (dataset_id, columns) = members.into_columns().expect("a row's members");
-            let sub_attributes = (!sub_attributes.is_empty()).then(|| {
-                sub_attributes
-                    .into_iter()
-                    .map(|element| SubAttributeRecord::try_from(element).expect("the element encodes"))
-                    .collect()
-            });
-            let record = CurrentAttributeRecord {
-                ordinal,
-                created_at,
-                modified_at,
-                sub_attributes,
-                dataset_key: DatasetKey::of(dataset_id.as_ref()).as_str(),
-                members: columns,
-            };
-            assert_eq!(CurrentAttributeRow::try_from(record).expect("the record converts"), expected);
+            let times = Some(row.system_times);
+            let mut dataset_key = String::new();
+            let record = record_of(row, times, &mut dataset_key);
+            assert_eq!(
+                CurrentAttributeRow::<Option<RowSystemTimes>>::try_from(record).expect("the record converts"),
+                read_with_times(expected)
+            );
+        }
+    }
+
+    /// A record read without its instance's system times converts to the row
+    /// that holds none, every other member as stored.
+    #[test]
+    fn a_record_read_without_system_times_converts_to_a_row_without_them() {
+        let state = committed(&document(&every_family(&nested_every_family())));
+        let (keys, _) = dictionary(&state);
+        let rows = flatten(state.attributes(), &keys).expect("the state flattens");
+        let expected = flatten(state.attributes(), &keys).expect("the state flattens");
+        for (row, expected) in rows.into_iter().zip(expected) {
+            let mut dataset_key = String::new();
+            let record = record_of(row, None, &mut dataset_key);
+            let converted = CurrentAttributeRow::<Option<RowSystemTimes>>::try_from(record).expect("the record converts");
+            assert_eq!(converted.system_times, None);
+            assert_eq!(
+                converted,
+                CurrentAttributeRow {
+                    system_times: None,
+                    ..read_with_times(expected)
+                }
+            );
         }
     }
 
@@ -286,16 +383,16 @@ mod tests {
         let state = committed(&document(&every_family(&serde_json::json!({}))));
         let (keys, _) = dictionary(&state);
         let row = flatten(state.attributes(), &keys).expect("the state flattens").remove(0);
-        let (_, columns) = row.members.into_columns().expect("a row's members");
+        let times = Some(row.system_times);
+        let mut dataset_key = String::new();
         let record = CurrentAttributeRecord {
-            ordinal: row.ordinal,
-            created_at: row.created_at,
-            modified_at: row.modified_at,
-            sub_attributes: None,
             dataset_key: "not an identifier",
-            members: columns,
+            ..record_of(row, times, &mut dataset_key)
         };
-        assert!(matches!(CurrentAttributeRow::try_from(record), Err(StoredInstanceError::DatasetId(_))));
+        assert!(matches!(
+            CurrentAttributeRow::<Option<RowSystemTimes>>::try_from(record),
+            Err(StoredInstanceError::DatasetId(_))
+        ));
     }
 
     fn keys() -> Vec<EntityKey> {
@@ -311,45 +408,52 @@ mod tests {
 
     /// The page's order is restored by assembly, so the rows of a page are
     /// read by one membership test on the grain index's leading column and
-    /// never sorted.
+    /// never sorted. The length split is invisible to a read: a row's string
+    /// and its URI each read as one column, whichever column holds them.
     #[test]
-    fn a_page_reads_instances_without_a_sort() {
-        let (sql, values) = rows_of(&ContextTarget::Live, &keys(), &RowSelection::Every).build(PostgresQueryBuilder);
-        assert!(sql.starts_with(r#"SELECT "ca"."entity_key", "ca"."ordinal""#), "{sql}");
-        assert!(sql.ends_with(r#"FROM "current_attributes" AS "ca" WHERE "ca"."entity_key" = ANY($1)"#), "{sql}");
-        assert!(!sql.contains("ORDER BY"), "{sql}");
-        assert_eq!(values.0, vec![Value::from(vec![3_i64, 1, 2])]);
+    fn a_page_reads_its_rows_by_entity_key_unsorted_with_their_system_times() {
+        assert_statement_snapshot!(
+            "current-attribute-read-a-page-reads-its-rows-by-entity-key-unsorted-with-their-system-times",
+            rows_of(&ContextTarget::Live, &keys(), &RowSelection::Every, InstanceSystemTimes::Needed)
+                .select()
+                .clone()
+        );
     }
 
-    /// The length split is invisible to a read: each pair reads as one column.
+    /// Clause 6.3.11: a page whose response writes no system time selects a
+    /// typed null under the name of each of the instance's own times, so the
+    /// result keeps the columns the reader checks.
     #[test]
-    fn a_row_reads_its_string_and_uri_whichever_column_holds_them() {
-        let sql = rows_of(&ContextTarget::Live, &keys(), &RowSelection::Every).to_string(PostgresQueryBuilder);
-        assert!(
-            sql.contains(r#"COALESCE("ca"."value_string", "ca"."value_long_text") AS "value_string""#),
-            "{sql}"
+    fn a_page_without_system_times_selects_a_typed_null_in_place_of_each() {
+        assert_statement_snapshot!(
+            "current-attribute-read-a-page-without-system-times-selects-a-typed-null-in-place-of-each",
+            rows_of(&ContextTarget::Live, &keys(), &RowSelection::Every, InstanceSystemTimes::Unneeded)
+                .select()
+                .clone()
         );
-        assert!(sql.contains(r#"COALESCE("ca"."value_uri", "ca"."value_long_uri") AS "value_uri""#), "{sql}");
     }
 
     /// Clause 4.21: `attrs=a,b` returns `a` and `b` alone, so only their rows
     /// are read.
     #[test]
     fn attrs_pushes_the_names_into_stage_two() {
-        let (sql, values) = rows_of(&ContextTarget::Live, &keys(), &RowSelection::Named(names(&[4, 7]))).build(PostgresQueryBuilder);
-        assert!(
-            sql.ends_with(r#"WHERE "ca"."entity_key" = ANY($1) AND "ca"."attribute_name_key" = ANY($2)"#),
-            "{sql}"
+        assert_statement_snapshot!(
+            "current-attribute-read-attrs-pushes-the-names-into-stage-two",
+            rows_of(&ContextTarget::Live, &keys(), &RowSelection::Named(names(&[4, 7])), InstanceSystemTimes::Needed)
+                .select()
+                .clone()
         );
-        assert_eq!(values.0[1], Value::from(vec![4_i32, 7]));
     }
 
     /// Clause 4.21: `omit=a` returns every attribute but `a`.
     #[test]
     fn omit_pushes_the_exclusion_into_stage_two() {
-        let (sql, values) = rows_of(&ContextTarget::Live, &keys(), &RowSelection::AllBut(names(&[4]))).build(PostgresQueryBuilder);
-        assert!(sql.ends_with(r#"AND "ca"."attribute_name_key" <> $2"#), "{sql}");
-        assert_eq!(values.0[1], Value::from(4_i32));
+        assert_statement_snapshot!(
+            "current-attribute-read-omit-pushes-the-exclusion-into-stage-two",
+            rows_of(&ContextTarget::Live, &keys(), &RowSelection::AllBut(names(&[4])), InstanceSystemTimes::Needed)
+                .select()
+                .clone()
+        );
     }
 
     /// An omission naming no stored attribute leaves every row read.
@@ -403,10 +507,11 @@ mod tests {
 
     #[test]
     fn a_branch_reads_its_rows_from_its_own_schema() {
-        use andromeda_context_space::{snapshot_key::SnapshotKey, snapshot_target::SnapshotTarget};
         let key = SnapshotKey::try_from(5).expect("positive key");
         let target = ContextTarget::Snapshot(SnapshotTarget::staging(key, "urn:ngsi-ld:Snapshot:s".parse().expect("valid snapshot uri")));
-        let sql = rows_of(&target, &keys(), &RowSelection::Every).to_string(PostgresQueryBuilder);
-        assert!(sql.contains(r#"FROM "snap_5_stg"."current_attributes" AS "ca""#), "{sql}");
+        assert_statement_snapshot!(
+            "current-attribute-read-a-branch-reads-its-rows-from-its-own-schema",
+            rows_of(&target, &keys(), &RowSelection::Every, InstanceSystemTimes::Needed).select().clone()
+        );
     }
 }

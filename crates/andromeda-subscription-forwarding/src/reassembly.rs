@@ -47,6 +47,7 @@ use andromeda_ngsi_ld_model::{
     received::{ContextualEntity, ReceivedElement},
     registration::{ContextSourceRegistration, forwarding_mode::ForwardingMode},
 };
+use andromeda_ngsi_ld_query::projection::instance_system_times::InstanceSystemTimes;
 use andromeda_ngsi_ld_render::{geometry_selection::GeometrySelection, notification_data::DataShape};
 use andromeda_ngsi_ld_representation::sys_attrs::SysAttrsInclusion;
 use andromeda_ngsi_ld_request::entity::GetEntityParams;
@@ -83,6 +84,9 @@ impl SubscriptionForwardingService {
             sys_attrs: SysAttrsInclusion::Strip,
             dataset_ids: &[],
             projection: None,
+            // The local copy is merged with the relayed part and every other
+            // holder's, which orders instances by `modifiedAt` (clause 4.5.5.3).
+            instance_times: InstanceSystemTimes::Needed,
         };
         let local = match self.entity_query.read_held(&self.live_target, id, &narrowing, context).await {
             Ok(held) => Some(held),

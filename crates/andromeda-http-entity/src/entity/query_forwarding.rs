@@ -30,7 +30,7 @@ use andromeda_http_headers::ngsild_warning::NgsiLdWarning;
 use andromeda_http_response::declined_representation::single_source_declined;
 use andromeda_ngsi_ld_expansion::received_state::ReceivedState;
 use andromeda_ngsi_ld_model::registration::ContextSourceRegistration;
-use andromeda_ngsi_ld_query::filter::reading::filter_reading::FilterReading;
+use andromeda_ngsi_ld_query::{filter::reading::filter_reading::FilterReading, source_merge::SourceMerge};
 use andromeda_ngsi_ld_request::query::entity::parameters::EntityQueryParameters;
 use axum::http::{HeaderMap, Uri as HttpUri};
 use chrono::Utc;
@@ -62,6 +62,17 @@ impl ForwardedQueryResults {
     /// page an incomplete view of the result (clause 5.5.9).
     pub(crate) fn holds_remote_entities(&self) -> bool {
         self.primary.iter().chain(&self.auxiliary).any(|result| !result.entities.is_empty())
+    }
+
+    /// Whether what the sources answered with is merged into the entities
+    /// the query returns: once a source returned an entity. A source that
+    /// returned none brings no instance a clause 4.5.5.3 merge orders.
+    pub(crate) fn source_merge(&self) -> SourceMerge {
+        if self.holds_remote_entities() {
+            SourceMerge::Merged
+        } else {
+            SourceMerge::Unmerged
+        }
     }
 
     /// Fold what the sources returned onto the entities the broker holds

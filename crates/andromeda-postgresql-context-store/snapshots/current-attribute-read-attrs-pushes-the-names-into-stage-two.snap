@@ -1,0 +1,35 @@
+---
+source: crates/andromeda-postgresql-context-store/src/current_attribute/read.rs
+---
+SELECT
+  "ca"."entity_key",
+  "ca"."ordinal",
+  "ca"."created_at",
+  "ca"."modified_at",
+  "ca"."sub_attributes",
+  "ca"."attribute_name_key",
+  "ca"."dataset_key",
+  "ca"."attribute_kind",
+  "ca"."value_kind",
+  "ca"."value_number",
+  "ca"."value_boolean",
+  "ca"."value_date_time",
+  "ca"."value_geometry",
+  "ca"."value_geometry_members",
+  "ca"."value_object",
+  "ca"."value_datatype_key",
+  "ca"."value_language",
+  "ca"."value_type_key",
+  "ca"."object_type_keys",
+  "ca"."unit_code_id",
+  "ca"."observed_at",
+  "ca"."expires_at",
+  COALESCE("ca"."value_string", "ca"."value_long_text") AS "value_string",
+  COALESCE("ca"."value_uri", "ca"."value_long_uri") AS "value_uri"
+FROM
+  "current_attributes" AS "ca"
+WHERE
+  "ca"."entity_key" = ANY($1)
+  AND "ca"."attribute_name_key" = ANY($2)
+1: Array ARRAY [3,1,2]
+2: Array ARRAY [4,7]

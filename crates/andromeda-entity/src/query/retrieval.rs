@@ -25,7 +25,7 @@ use andromeda_ngsi_ld_query::{
     entity::compiled::CompiledEntityQuery,
     name_stage::{Expanded, Written},
     page_window::PageWindow,
-    projection::{expanded_projection::ExpandedProjection, returned_attributes::ReturnedAttributes},
+    projection::{expanded_projection::ExpandedProjection, instance_system_times::InstanceSystemTimes, returned_attributes::ReturnedAttributes},
     type_selection::{TypeSelection, expansion::expand_type_selection},
 };
 use andromeda_ngsi_ld_representation::sys_attrs::SysAttrsInclusion;
@@ -42,6 +42,11 @@ use std::sync::Arc;
 /// `pick`/`omit` (clause 4.21) project what is left, `datasetId`
 /// (clause 4.5.5) narrows the surviving instances, and `sysAttrs`
 /// decides whether the clause 4.8 timestamps come along.
+///
+/// Whether the Attribute instances are read with their own clause 4.8 times
+/// is the caller's choice beside them: a response without `sysAttrs` still
+/// needs them when a Context Source answer is merged into the entity
+/// (clause 4.5.5.3).
 pub struct RetrievalNarrowing<'a> {
     /// The clause 4.17 selector the entity's types must satisfy, absent when
     /// the request named no `type` (Table 6.5.3.1-1).
@@ -55,6 +60,9 @@ pub struct RetrievalNarrowing<'a> {
     /// The clause 4.21 projection, absent when the request named neither
     /// `pick` nor `omit`.
     pub projection: Option<&'a ExpandedProjection>,
+    /// Whether the Attribute instances are read with their clause 4.8
+    /// system times.
+    pub instance_times: InstanceSystemTimes,
 }
 
 impl EntityQueryService {
@@ -85,7 +93,7 @@ impl EntityQueryService {
             // Clause 4.8: the entity-level system times sit on the stored row
             // beside the state, so they are read with it rather than asked for
             // in a second read.
-            let Some(RetrievedEntity { state, sys_attrs }) = self.reader.get_with_sys_attrs(target, id, &returned).await? else {
+            let Some(RetrievedEntity { state, sys_attrs }) = self.reader.get_with_sys_attrs(target, id, &returned, narrowing.instance_times).await? else {
                 return Err(EntityError::not_found(id));
             };
             let now = Utc::now();
@@ -139,7 +147,9 @@ impl EntityQueryService {
     /// query's `attrs` and clause 4.21 projection and read with its
     /// entity-level clause 4.8 system times, with the optional clause 6.3.13
     /// count. A read deferring the split filters takes each local part whole
-    /// (clause 5.7.2.4).
+    /// (clause 5.7.2.4), and each Attribute instance carries its own clause
+    /// 4.8 times unless the read's `instance_times` lets the store leave them
+    /// out.
     ///
     /// The states are what [`EntityQueryService::compact_versions`] writes:
     /// no expiry (clause 4.22), `datasetId` (clause 4.5.5) or system-time
@@ -170,7 +180,7 @@ impl EntityQueryService {
                 // holds a copy of its own.
                 CandidateFilters::Deferred => Arc::new(Arc::unwrap_or_clone(compiled).held_to(read.filters)),
             };
-            let QueryOutcome { rows, total_count, .. } = self.read_compiled(target, &compiled, window, count).await?;
+            let QueryOutcome { rows, total_count, .. } = self.read_compiled(target, &compiled, window, count, read.instance_times).await?;
             Ok((rows, total_count))
         }
         .await;
@@ -180,7 +190,8 @@ impl EntityQueryService {
 
     /// Select the page `window` selects of the stored states an already
     /// compiled query matches, uncounted, read as
-    /// [`EntityQueryService::query_states`] reads a request's.
+    /// [`EntityQueryService::query_states`] reads a request's, every
+    /// Attribute instance with its clause 4.8 system times.
     ///
     /// A matching entity whose stored rows no longer read back keeps its
     /// place in the page as [`StoredEntry::Unreadable`], so a walk over
@@ -196,24 +207,29 @@ impl EntityQueryService {
         compiled: &Arc<CompiledEntityQuery>,
         window: &PageWindow,
     ) -> Result<Vec<StoredEntry<RetrievedEntity>>, EntityError> {
-        Ok(self.read_compiled(target, compiled, window, CountPolicy::Omit).await?.rows)
+        Ok(self
+            .read_compiled(target, compiled, window, CountPolicy::Omit, InstanceSystemTimes::Needed)
+            .await?
+            .rows)
     }
 
     /// The page `window` selects of the stored states `compiled` matches,
     /// each narrowed to the query's `attrs` and clause 4.21 projection, with
-    /// the clause 6.3.13 count when `count` asks for it.
+    /// the clause 6.3.13 count when `count` asks for it, and each Attribute
+    /// instance with its clause 4.8 times unless `instance_times` lets the
+    /// store leave them out.
     pub(crate) async fn read_compiled(
         &self,
         target: &ContextTarget,
         compiled: &Arc<CompiledEntityQuery>,
         window: &PageWindow,
         count: CountPolicy,
+        instance_times: InstanceSystemTimes,
     ) -> Result<QueryOutcome, EntityError> {
         // The spatial index narrows only the default `location` instances,
         // so the store still evaluates the geo-query over what it narrowed.
         let narrowed = self.spatial_prefilter(target, compiled, window).await;
-        let first = self.query_store.query_compiled(target, &narrowed, window, count).await?;
-        let mut outcome = self.completed_page(target, compiled, &narrowed, window, count, first).await?;
+        let mut outcome = self.completed_page(target, compiled, &narrowed, window, count, instance_times).await?;
         for row in &mut outcome.rows {
             if let StoredEntry::Read(row) = row {
                 // The store decoded each state into its own allocation, so

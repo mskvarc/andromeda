@@ -18,7 +18,7 @@ use andromeda_ngsi_ld_query::{
     entity::compiled::CompiledEntityQuery,
     filter::compiled_filter::CompiledFilter,
     page_window::PageWindow,
-    projection::returned_attributes::ReturnedAttributes,
+    projection::{instance_system_times::InstanceSystemTimes, returned_attributes::ReturnedAttributes},
 };
 use andromeda_postgresql_branch::schema_iden;
 use andromeda_postgresql_context_query::{
@@ -51,7 +51,8 @@ impl EntityRepository {
     ///
     /// Two statements: the page's heads, then the `current_attributes` rows of
     /// the Entities it kept, by their keys and limited to the attributes the
-    /// query's `attrs` or clause 4.21 projection can return. A projection that
+    /// query's `attrs` or clause 4.21 projection can return, each instance's
+    /// own system times read as `instance_times` asks. A projection that
     /// returns no attribute reads no row.
     ///
     /// The page is returned in the order it is presented: a backward or
@@ -82,6 +83,7 @@ impl EntityRepository {
         compiled: &CompiledEntityQuery,
         window: &PageWindow,
         count: CountPolicy,
+        instance_times: InstanceSystemTimes,
     ) -> Result<QueryOutcome, ContextStoreError> {
         self.ensure_collations(&compiled.ordering).await?;
         let names = self.resolve_names(compiled).await?;
@@ -105,7 +107,7 @@ impl EntityRepository {
         let returned = ReturnedAttributes::of(&compiled.projection, &compiled.selection.attrs);
         let selection = RowSelection::of(&returned, &names.attributes);
         let mut rows: Vec<StoredEntry<RetrievedEntity>> = self
-            .entities_of_heads(PoolLane::Reads, target, &head_rows, &selection)
+            .entities_of_heads(PoolLane::Reads, target, &head_rows, &selection, instance_times)
             .await?
             .into_iter()
             .map(stored_entry)

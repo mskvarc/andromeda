@@ -28,7 +28,7 @@ use andromeda_context_space::context_target::ContextTarget;
 use andromeda_ngsi_ld_entity::entity_state::EntityState;
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Identifier, time::system_instant::SystemInstant};
 use andromeda_ngsi_ld_model::notification::SysAttrsSnapshot;
-use andromeda_ngsi_ld_query::projection::returned_attributes::ReturnedAttributes;
+use andromeda_ngsi_ld_query::projection::{instance_system_times::InstanceSystemTimes, returned_attributes::ReturnedAttributes};
 use andromeda_persistence_failure::persistence_failure::PersistenceFailure;
 use async_lock::{RwLock, RwLockWriteGuardArc};
 use async_trait::async_trait;
@@ -205,6 +205,7 @@ impl EntityReader for SnapshotReader {
         _target: &ContextTarget,
         _id: &Identifier,
         _returned: &ReturnedAttributes<'_>,
+        _instance_times: InstanceSystemTimes,
     ) -> Result<Option<RetrievedEntity>, EntityError> {
         self.payload_reads.fetch_add(1, Ordering::Relaxed);
         Ok(Some(RetrievedEntity {

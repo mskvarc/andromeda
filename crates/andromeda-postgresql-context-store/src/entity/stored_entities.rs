@@ -10,16 +10,21 @@
 //! Each Entity is assembled on its own: one whose head past its key and
 //! identifier, one of whose rows, or whose assembly does not read back is
 //! named unreadable in its place, and the others assemble around it.
+//!
+//! The rows are read with their instances' own system times or without them,
+//! as the read's [`InstanceSystemTimes`] asks; the heads always hold the
+//! Entity's own.
 
 use crate::{
     current_attribute::{
         read::{
             RowSelection,
+            RowStatement,
             row_columns::{RowColumn, RowKey},
             row_of,
             rows_of,
         },
-        row::CurrentAttributeRow,
+        row::{CurrentAttributeRow, RowSystemTimes},
     },
     entity::{entity_types::Search, mapper::stored_entity_key, repo::EntityRepository, stored_head::StoredHead, unreadable_entity::UnreadableEntity},
     entity_state_record::stored_state::StoredState,
@@ -30,6 +35,7 @@ use crate::{
 use andromeda_context_commit::entity_version::EntityVersion;
 use andromeda_context_space::context_target::ContextTarget;
 use andromeda_entity::{entity_snapshot::EntitySnapshot, port::retrieved_entity::RetrievedEntity};
+use andromeda_ngsi_ld_query::projection::instance_system_times::InstanceSystemTimes;
 use andromeda_postgresql_attribute_instance::{
     name_keys::{HeldKeys, KeyNames},
     name_resolution::names_of,
@@ -89,7 +95,7 @@ struct GatheredEntity {
     /// The head, read back or naming its Entity unreadable.
     head: Result<StoredHead, UnreadableEntity>,
     /// The rows that read back, in no order.
-    rows: Vec<CurrentAttributeRow>,
+    rows: Vec<CurrentAttributeRow<Option<RowSystemTimes>>>,
     /// The first row that did not read back, which makes the Entity
     /// unreadable.
     fault: Option<ContextStoreError>,
@@ -115,16 +121,18 @@ impl GatheredEntities {
         Ok(gathered)
     }
 
-    /// The heads and rows a statement read that left-joins each Entity's rows
-    /// to its head: an Entity's head is read from the first result row that
-    /// names it, and an Entity without rows contributes its head alone.
+    /// The heads and rows `statement` read, which left-joins each Entity's
+    /// rows to its head, each row's own system times read as the statement
+    /// selected them: an Entity's head is read from the first result row
+    /// that names it, and an Entity without rows contributes its head alone.
     ///
     /// # Errors
     ///
     /// Returns [`ContextStoreError`] when the result's columns are not those
     /// of a head and its rows, or when a head's key or identifier does not
     /// read back.
-    pub fn of_joined(rows: &[PgRow]) -> Result<GatheredEntities, ContextStoreError> {
+    pub fn of_joined(rows: &[PgRow], statement: &RowStatement) -> Result<GatheredEntities, ContextStoreError> {
+        let instance_times = statement.instance_times();
         let (mut heads, mut attribute_rows) = (ContractReader::<EntityHead>::default(), ContractReader::<RowColumn>::default());
         let mut gathered = GatheredEntities::default();
         for row in rows {
@@ -133,24 +141,26 @@ impl GatheredEntities {
             if gathered.place(key).is_none() {
                 gathered.push(Some(key), StoredHead::of(&head)?);
             }
-            gathered.hold(key, row_of(&attribute_rows.cells(row).map_err(StoreInvariant::from)?));
+            gathered.hold(key, row_of(&attribute_rows.cells(row).map_err(StoreInvariant::from)?, instance_times));
         }
         Ok(gathered)
     }
 
-    /// Add the rows a statement read through
-    /// [`rows_of`](crate::current_attribute::read::rows_of), each to its
-    /// Entity.
+    /// Add the rows `statement`, built by
+    /// [`rows_of`](crate::current_attribute::read::rows_of), read, each to
+    /// its Entity, each row's own system times read as the statement
+    /// selected them.
     ///
     /// # Errors
     ///
     /// Returns [`ContextStoreError`] when the result's columns are not those
     /// of the rows, or when a row's Entity key does not read back.
-    pub fn add_rows(&mut self, rows: &[PgRow]) -> Result<(), ContextStoreError> {
+    pub fn add_rows(&mut self, rows: &[PgRow], statement: &RowStatement) -> Result<(), ContextStoreError> {
+        let instance_times = statement.instance_times();
         let (mut keys, mut attribute_rows) = (ContractReader::<RowKey>::default(), ContractReader::<RowColumn>::default());
         for row in rows {
             let key = stored_entity_key(keys.cells(row).map_err(StoreInvariant::from)?.entity_key()?)?;
-            self.hold(key, row_of(&attribute_rows.cells(row).map_err(StoreInvariant::from)?));
+            self.hold(key, row_of(&attribute_rows.cells(row).map_err(StoreInvariant::from)?, instance_times));
         }
         Ok(())
     }
@@ -181,7 +191,7 @@ impl GatheredEntities {
     /// Hold the attribute row `read` for the Entity `key`, or its fault when
     /// it did not read back. A row of an Entity no head names belongs to no
     /// Entity the read returns and is dropped.
-    fn hold(&mut self, key: EntityKey, read: Result<Option<CurrentAttributeRow>, ContextStoreError>) {
+    fn hold(&mut self, key: EntityKey, read: Result<Option<CurrentAttributeRow<Option<RowSystemTimes>>>, ContextStoreError>) {
         let Some(place) = self.place(key) else {
             return;
         };
@@ -283,7 +293,9 @@ pub(crate) fn heads_statement(target: &ContextTarget) -> SelectStatement {
 impl EntityRepository {
     /// The Entities whose heads a statement read into `heads`, with the rows
     /// `selection` takes, in the order of their heads, each one that does not
-    /// read back named unreadable in its place.
+    /// read back named unreadable in its place. Each row's instance carries
+    /// its own system times unless `instance_times` lets the read leave them
+    /// out.
     ///
     /// The rows are a second statement on `lane`, by the keys of the heads; it
     /// is not sent when no head read back or the selection takes no row.
@@ -298,8 +310,11 @@ impl EntityRepository {
         target: &ContextTarget,
         heads: &[PgRow],
         selection: &RowSelection,
+        instance_times: InstanceSystemTimes,
     ) -> Result<Vec<Result<RetrievedEntity, UnreadableEntity>>, ContextStoreError> {
-        Ok(retrieved(self.versioned_entities_of_heads(lane, target, heads, selection).await?))
+        Ok(retrieved(
+            self.versioned_entities_of_heads(lane, target, heads, selection, instance_times).await?,
+        ))
     }
 
     /// [`entities_of_heads`](EntityRepository::entities_of_heads), each
@@ -314,12 +329,14 @@ impl EntityRepository {
         target: &ContextTarget,
         heads: &[PgRow],
         selection: &RowSelection,
+        instance_times: InstanceSystemTimes,
     ) -> Result<Vec<Result<VersionedEntity, UnreadableEntity>>, ContextStoreError> {
         let mut gathered = GatheredEntities::of_heads(heads)?;
         let keys = gathered.keys();
         if !keys.is_empty() && !selection.takes_none() {
-            let rows = self.fetch_on(lane, &rows_of(target, &keys, selection)).await?;
-            gathered.add_rows(&rows)?;
+            let statement = rows_of(target, &keys, selection, instance_times);
+            let rows = self.fetch_on(lane, statement.select()).await?;
+            gathered.add_rows(&rows, &statement)?;
         }
         self.versioned(gathered).await
     }
@@ -355,7 +372,11 @@ fn retrieved(entities: Vec<Result<VersionedEntity, UnreadableEntity>>) -> Vec<Re
 #[cfg(test)]
 mod tests {
     use crate::{
-        current_attribute::{flatten::flatten, row::CurrentAttributeRow},
+        current_attribute::{
+            flatten::flatten,
+            round_trip_tests::read_with_times,
+            row::{CurrentAttributeRow, RowSystemTimes},
+        },
         entity::{
             stored_entities::{GatheredEntities, VersionedEntity, heads_statement},
             stored_entity_error::StoredEntityError,
@@ -481,10 +502,13 @@ mod tests {
             (2, "urn:ngsi-ld:Building:b", 20),
         ];
         let mut gathered = gathered(page.iter().map(|(key, id, _)| Ok(head(*key, id))));
-        let mut interleaved: Vec<(EntityKey, CurrentAttributeRow)> = Vec::new();
+        let mut interleaved: Vec<(EntityKey, CurrentAttributeRow<Option<RowSystemTimes>>)> = Vec::new();
         for (key, id, seed) in page {
             let rows = flatten(committed(id, seed).attributes(), &keys).expect("the state flattens");
-            interleaved.extend(rows.into_iter().map(|row| (EntityKey::try_from(key).expect("a surrogate key"), row)));
+            interleaved.extend(
+                rows.into_iter()
+                    .map(|row| (EntityKey::try_from(key).expect("a surrogate key"), read_with_times(row))),
+            );
         }
         interleaved.sort_by_key(|(key, row)| (Reverse(row.ordinal), key.get()));
         for (key, row) in interleaved {
@@ -556,7 +580,7 @@ mod tests {
         for (key, id) in entities {
             let rows = flatten(committed(id, 10).attributes(), &keys).expect("the state flattens");
             for row in rows {
-                gathered.hold(EntityKey::try_from(key).expect("a surrogate key"), Ok(Some(row)));
+                gathered.hold(EntityKey::try_from(key).expect("a surrogate key"), Ok(Some(read_with_times(row))));
             }
         }
         let faulty = EntityKey::try_from(2).expect("a surrogate key");
@@ -607,7 +631,8 @@ mod tests {
         let mut gathered = gathered([Ok(head(1, "urn:ngsi-ld:Building:a"))]);
         let mut rows = flatten(committed("urn:ngsi-ld:Building:a", 10).attributes(), &keys)
             .expect("the state flattens")
-            .into_iter();
+            .into_iter()
+            .map(read_with_times);
         let key = EntityKey::try_from(1).expect("a surrogate key");
         gathered.hold(key, Ok(rows.next()));
         gathered.hold(EntityKey::try_from(7).expect("a surrogate key"), Err(StoredEntityError::Untyped.into()));
