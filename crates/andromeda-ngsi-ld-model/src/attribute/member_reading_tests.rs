@@ -9,6 +9,7 @@ use crate::{
         instance::{Attribute, AttributeValue},
         member_reading::MemberReading,
         merge_member::MergeMember,
+        object_list::ObjectListEntryRefusal,
         value::NgsiLdValue,
     },
     entity::{Entity, EntityPatch},
@@ -23,6 +24,7 @@ use andromeda_ngsi_ld_representation::{
     container_terms::{ContainerTerms, TermContainer},
     context_terms::ContextTerms,
     core_term_aliases::CoreTermAliases,
+    decode_message::DecodeMessage,
 };
 use pretty_assertions::assert_eq;
 use serde_json::{Value, json, value::RawValue};
@@ -645,12 +647,14 @@ fn an_aliased_instance_reads_typed() {
 
 /// Clauses 4.7.1 and 4.5.22.2: the `type` of a geometry and the `object` of an
 /// `objectList` entry, written under the terms a context defines for them,
-/// are read as those core terms.
+/// are read as those core terms. A geometry's `type` and `id` are read in
+/// their keyword spellings too (clause 4.4), its `id` under an alias of `@id`.
 #[test]
 fn an_aliased_geometry_and_object_list_read_typed() {
     let mut aliases = CoreTermAliases::keyword_spellings().clone();
     aliases.alias("tps", "type");
     aliases.alias("o", "object");
+    aliases.alias("ident", "id");
     let terms = ContextTerms::new(aliases, ContainerTerms::none());
     let geo = single_through(
         &json!({"tps": "GeoProperty", "value": {"tps": "Point", "coordinates": [1, 2]}}),
@@ -660,6 +664,17 @@ fn an_aliased_geometry_and_object_list_read_typed() {
         panic!("a GeoProperty: {geo:?}");
     };
     assert!(matches!(geo.value, GeoPropertyValue::Geometry(_)), "{geo:?}");
+    let identified = single_through(
+        &json!({"tps": "GeoProperty", "value": {"@type": "Point", "coordinates": [1, 2], "ident": "urn:ngsi-ld:Geometry:1"}}),
+        terms.reading(),
+    );
+    let Attribute::GeoProperty(identified) = &identified else {
+        panic!("a GeoProperty: {identified:?}");
+    };
+    assert_eq!(
+        serde_json::to_value(&identified.value).expect("the geometry renders"),
+        json!({"type": "Point", "coordinates": [1, 2], "id": "urn:ngsi-ld:Geometry:1"})
+    );
     let list = single_through(
         &json!({"tps": "ListRelationship", "objectList": [{"o": "urn:ngsi-ld:T:1"}, "urn:ngsi-ld:T:2"], "previousObjectList": [{"o": "urn:ngsi-ld:T:0"}]}),
         terms.reading(),
@@ -673,11 +688,81 @@ fn an_aliased_geometry_and_object_list_read_typed() {
     assert_eq!(previous, vec!["urn:ngsi-ld:T:0"]);
 }
 
-/// Clause 4.5.22.2 names the target of an `objectList` entry `object`; the
-/// keyword spelling `@id` names no member of an entry.
+/// Clauses 4.5.22.2 and 4.5.22.3 and Table 5.2.37-1: an entry written as an
+/// object holds `object`. A node reference is refused in every spelling of its
+/// `id`: the Core term, the keyword `@id` and a term a context aliases to
+/// `@id` are one key (clause 4.4, JSON-LD 1.1 section 4.1.6).
 #[test]
-fn an_object_list_entry_written_with_the_keyword_spelling_of_id_is_refused() {
-    refused(&json!({"type": "ListRelationship", "objectList": [{"@id": "urn:ngsi-ld:T:1"}]}));
+fn an_object_list_entry_written_as_a_node_reference_is_refused_in_every_spelling() {
+    let mut aliases = CoreTermAliases::keyword_spellings().clone();
+    aliases.alias("ident", "id");
+    let terms = ContextTerms::new(aliases, ContainerTerms::none());
+    let target = "urn:ngsi-ld:T:1";
+    for (member, entry, reading) in [
+        ("objectList", json!({"id": target}), ContextReading::keyword_spellings()),
+        ("objectList", json!({"@id": target}), ContextReading::keyword_spellings()),
+        ("previousObjectList", json!({"id": target}), ContextReading::keyword_spellings()),
+        ("objectList", json!({"ident": target}), terms.reading()),
+        ("objectList", json!({"@id": target}), terms.reading()),
+        ("objectList", json!({"id": target}), terms.reading()),
+    ] {
+        let mut instance = json!({"type": "ListRelationship", "objectList": [target]});
+        instance[member] = json!([entry]);
+        let text = RawValue::from_string(instance.to_string()).expect("the member is JSON");
+        let Err(NodeReadError::Refused(refusal)) = <AttributeValue as MemberReading>::from_node("member", reading.read(JsonPiece::new(&text))) else {
+            panic!("refused: {instance}");
+        };
+        assert_eq!(refusal.path.to_string(), format!("/{member}"), "{instance}");
+        let NodeRefusal::Member { source, .. } = &refusal.refusal else {
+            panic!("a member refusal: {refusal}");
+        };
+        assert_eq!(
+            DecodeMessage(source).to_string(),
+            ObjectListEntryRefusal::NodeReference.to_string(),
+            "{instance}"
+        );
+    }
+}
+
+/// Clause 4.5.22.3: an entry written as a string is read whatever term spells
+/// the `objectList` it stands in.
+#[test]
+fn an_object_list_entry_written_as_a_string_under_an_alias_of_object_list_is_read() {
+    let mut aliases = CoreTermAliases::keyword_spellings().clone();
+    aliases.alias("ol", "objectList");
+    let terms = ContextTerms::new(aliases, ContainerTerms::none());
+    let list = single_through(&json!({"type": "ListRelationship", "ol": ["urn:ngsi-ld:T:1"]}), terms.reading());
+    let Attribute::ListRelationship(list) = &list else {
+        panic!("a ListRelationship: {list:?}");
+    };
+    let targets: Vec<&str> = list.object_list.iter().map(AsRef::as_ref).collect();
+    assert_eq!(targets, vec!["urn:ngsi-ld:T:1"]);
+}
+
+/// Clauses 4.4 and 4.7.3: a concise `GeoProperty` whose geometry writes its
+/// type as `@type` is read with its `bbox`.
+#[test]
+fn a_concise_geo_property_written_with_the_keyword_spelling_of_type_is_read() {
+    let text = json!({"id": "urn:ngsi-ld:T:1", "type": "T", "area": {"@type": "Point", "coordinates": [3.5, 4.5], "bbox": [3.0, 4.0, 4.0, 5.0]}}).to_string();
+    let entity = <Entity>::from_request_text(text.as_bytes(), ContextReading::keyword_spellings()).expect("the entity reads");
+    let Some(AttributeValue::Single(area)) = entity.attrs.get("area") else {
+        panic!("one instance: {:?}", entity.attrs);
+    };
+    let Attribute::GeoProperty(area) = &**area else {
+        panic!("a GeoProperty: {area:?}");
+    };
+    let GeoPropertyValue::Geometry(geometry) = &area.value else {
+        panic!("a geometry: {area:?}");
+    };
+    let rendered = serde_json::to_value(geometry).expect("the geometry renders");
+    assert_eq!((&rendered["type"], &rendered["coordinates"]), (&json!("Point"), &json!([3.5, 4.5])));
+    assert_eq!(
+        geometry
+            .members()
+            .and_then(|members| members.bbox())
+            .map(|bbox| bbox.ordinates().collect::<Vec<_>>()),
+        Some(vec![3.0, 4.0, 4.0, 5.0])
+    );
 }
 
 /// Clause 5.2.1: no member of an attribute instance admits a JSON `null`, an

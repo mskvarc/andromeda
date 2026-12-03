@@ -80,7 +80,7 @@ fn temporal_evolution() -> Value {
         ],
         (user("route")): [{
             "@type": [core("ListRelationship")],
-            (core("hasObjectList")): [{"@list": [{"@id": "urn:ngsi-ld:Stop:1"}, {(core("hasObject")): [{"@id": "urn:ngsi-ld:Stop:2"}]}]}]
+            (core("hasObjectList")): [{"@list": [{(core("hasObject")): [{"@id": "urn:ngsi-ld:Stop:1"}]}, {(core("hasObject")): [{"@id": "urn:ngsi-ld:Stop:2"}]}]}]
         }],
         (user("config")): [{"@type": [core("JsonProperty")], (core("hasJSON")): [{"@type": "@json", "@value": {"a": [1, 2]}}]}],
         (user("category")): [{"@type": [core("VocabProperty")], (core("hasVocab")): [{"@id": user("commercial")}]}],

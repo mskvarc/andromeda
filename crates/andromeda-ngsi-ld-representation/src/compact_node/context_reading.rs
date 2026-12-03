@@ -20,10 +20,12 @@
 //! It undoes the container of a term only when the term stands for a core
 //! term: inside a typed member only such a term writes a member the decoding
 //! reads, and any other member (a geometry's foreign member) is data, read as
-//! written whatever the container of its term. It keeps the clause 4.4
-//! keyword spellings `@id` and `@type` as written: a JSON-LD keyword is no
-//! `GeoJSON` member, and an `objectList` entry names its target by `object` or
-//! `id` alone.
+//! written whatever the container of its term. It leaves the clause 4.4
+//! keyword spellings `@id` and `@type` as written, for the decoding of the
+//! typed member to read by the member's own rule: a geometry reads `@type` as
+//! its `type` and `@id` as its member `id`, and an `objectList` entry refuses
+//! `@id` as it refuses `id`. Under the Core @context alone the reading applies
+//! no term, and the typed member is decoded with no wrapper.
 
 use crate::{
     aliased_deserializer::{Place, aliased_visitor::AliasedSeed},
@@ -46,7 +48,8 @@ static NO_CONTAINERS: LazyLock<ContainerTerms> = LazyLock::new(ContainerTerms::n
 enum KeywordSpellings {
     /// `@id` is read as `id` and `@type` as `type`.
     Read,
-    /// `@id` and `@type` are read as written.
+    /// `@id` and `@type` are left as written, for the decoding of a typed
+    /// member to read by the member's own rule.
     AsWritten,
 }
 
@@ -164,8 +167,9 @@ impl<'c> ContextReading<'c> {
 
 impl ContextReading<'static> {
     /// The reading a typed member's value starts from: no alias, no
-    /// container, and the keyword spellings kept as written. Each layer the
-    /// node is read through adds its own terms.
+    /// container, and the keyword spellings left as written for the member's
+    /// own decoding to read. Each layer the node is read through adds its own
+    /// terms.
     #[must_use]
     pub fn of_typed_member() -> ContextReading<'static> {
         ContextReading {

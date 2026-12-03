@@ -8,6 +8,10 @@
 //! whichever term spells it, so every reader of a compact document reads a
 //! member written under an alias as the core term it stands for, and a `type`
 //! value naming a core class through an alias as that class.
+//!
+//! A keyword spelling and every term a context aliases to it are one key
+//! (JSON-LD 1.1 section 4.1.6): `@type`, `type` and an alias of `@type` name the
+//! same member, read or refused alike wherever it stands.
 
 use andromeda_ngsi_ld_vocabulary::keyword;
 use foldhash::fast::RandomState;

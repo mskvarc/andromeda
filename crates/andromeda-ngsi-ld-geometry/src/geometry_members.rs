@@ -7,7 +7,9 @@
 //! `coordinates` nest may come after them. The `bbox` of IETF RFC 7946 section
 //! 5 and the members section 6.1 calls foreign are kept beside the form, so the
 //! geometry reads back as it was written (ETSI GS CIM 009 v1.9.1 clause
-//! 4.6.4); a member named by a JSON-LD keyword is reported, never kept.
+//! 4.6.4). A member named by a JSON-LD keyword is never kept: the first one is
+//! reported. In a geometry of an NGSI-LD document, `@type` and `@id` name its
+//! members `type` and `id` (clause 4.4) and are no such member.
 
 use crate::{
     bounding_box::BoundingBox,
@@ -19,6 +21,7 @@ use crate::{
     geometry::Geometry,
     geometry_object_type::GeometryObjectType,
 };
+use derive_more::{AsRef, Display};
 
 /// What the `type` member of a geometry object says.
 #[derive(Clone, Copy, Debug, Default)]
@@ -49,38 +52,23 @@ pub(crate) enum GeometriesMember {
     Array,
 }
 
-/// Whether a geometry object carries a member named by a JSON-LD keyword.
+/// The name of a geometry object's member named by a JSON-LD keyword, a name
+/// starting with `@`.
 ///
 /// A JSON-LD keyword is no `GeoJSON` member at all but JSON-LD a processor
 /// would act on, such as an `@context`, so a reader that must not let one pass
-/// unseen asks for it; the geometry itself never carries it.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum JsonLdKeywords {
-    /// No member name starts with `@`.
-    #[default]
-    Absent,
-    /// At least one member name starts with `@`.
-    Present,
-}
+/// unseen asks for it; the geometry itself never carries it. The name is a
+/// client's, so it is written back escaped, and a refusal naming it stays on
+/// one line whatever it holds.
+#[derive(AsRef, Clone, Debug, Display, PartialEq, Eq)]
+#[as_ref(str)]
+#[display("{}", _0.escape_debug())]
+pub struct JsonLdKeywordMember(Box<str>);
 
-impl JsonLdKeywords {
-    /// What the member `name` says about the keywords of its object.
-    pub(crate) fn of(name: &str) -> JsonLdKeywords {
-        if name.starts_with('@') {
-            JsonLdKeywords::Present
-        } else {
-            JsonLdKeywords::Absent
-        }
-    }
-
-    /// The keywords of an object holding the members of both.
-    pub(crate) const fn and(self, other: JsonLdKeywords) -> JsonLdKeywords {
-        match (self, other) {
-            (JsonLdKeywords::Absent, JsonLdKeywords::Absent) => JsonLdKeywords::Absent,
-            (JsonLdKeywords::Present, JsonLdKeywords::Absent | JsonLdKeywords::Present) | (JsonLdKeywords::Absent, JsonLdKeywords::Present) => {
-                JsonLdKeywords::Present
-            }
-        }
+impl JsonLdKeywordMember {
+    /// The member named `name`, which the caller has found to be a keyword.
+    pub(crate) const fn new(name: Box<str>) -> JsonLdKeywordMember {
+        JsonLdKeywordMember(name)
     }
 }
 
@@ -108,8 +96,8 @@ pub(crate) struct GeometryMembers {
     pub(crate) coordinates: Option<CoordinateTape>,
     /// The foreign members, by name.
     pub(crate) foreign: ForeignMembers,
-    /// Whether any member is named by a JSON-LD keyword.
-    pub(crate) json_ld_keywords: JsonLdKeywords,
+    /// The first member named by a JSON-LD keyword, when there is one.
+    pub(crate) json_ld_keyword: Option<JsonLdKeywordMember>,
 }
 
 impl GeometryMembers {

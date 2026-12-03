@@ -98,3 +98,68 @@ impl GeoPropertyValue {
 fn typed(form: &GeometryForm) -> Geometry {
     Geometry::new(form.clone())
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::attribute::{
+        geo_property::TypedGeometryRefusal,
+        geo_property_value::{GeoPropertyValue, GeoValueRefusal},
+    };
+    use andromeda_json_literal::piece::JsonPiece;
+    use andromeda_ngsi_ld_geometry::geojson::GeometryError;
+    use andromeda_ngsi_ld_representation::{
+        compact_node::context_reading::ContextReading,
+        container_terms::ContainerTerms,
+        core_term_aliases::CoreTermAliases,
+    };
+    use serde_json::{Value, json, value::RawValue};
+
+    /// The text of `value` as raw JSON.
+    fn raw(value: &Value) -> Box<RawValue> {
+        RawValue::from_string(value.to_string()).expect("the fixture is JSON")
+    }
+
+    /// The refusal of `value` read as a `GeoProperty` value through `reading`.
+    fn refusal(value: &Value, reading: ContextReading<'_>) -> GeoValueRefusal {
+        let text = raw(value);
+        GeoPropertyValue::from_node(reading.read(JsonPiece::new(&text))).expect_err("the value is refused")
+    }
+
+    /// ETSI GS CIM 009 v1.9.1 clause 4.4 gives `type` and `id` alone a
+    /// keyword spelling in a geometry; any other keyword is refused by name,
+    /// beside either spelling of `type`.
+    #[test]
+    fn a_geometry_holding_another_json_ld_keyword_is_refused_naming_it() {
+        for (value, named) in [
+            (json!({"@type": "Point", "coordinates": [1.5, 2.5], "@value": 1}), "@value"),
+            (json!({"type": "Point", "coordinates": [1.5, 2.5], "@graph": []}), "@graph"),
+        ] {
+            let GeoValueRefusal::Typed(TypedGeometryRefusal::JsonLdKeyword { keyword }) = refusal(&value, ContextReading::keyword_spellings()) else {
+                panic!("{value} is refused for its keyword");
+            };
+            pretty_assertions::assert_eq!(AsRef::<str>::as_ref(&keyword), named, "{value}");
+        }
+    }
+
+    /// Clause 4.7.2 parses the string as IETF RFC 7946 JSON, inside which no
+    /// @context applies, so its type is read under `type` alone.
+    #[test]
+    fn a_string_geometry_written_with_a_keyword_or_an_alias_is_refused() {
+        let mut aliases = CoreTermAliases::keyword_spellings().clone();
+        aliases.alias("tps", "type");
+        let none = ContainerTerms::none();
+        for (value, reading) in [
+            (
+                json!(json!({"@type": "Point", "coordinates": [1.5, 2.5]}).to_string()),
+                ContextReading::keyword_spellings(),
+            ),
+            (
+                json!(json!({"tps": "Point", "coordinates": [1.5, 2.5]}).to_string()),
+                ContextReading::new(&aliases, &none),
+            ),
+        ] {
+            let refused = refusal(&value, reading);
+            assert!(matches!(refused, GeoValueRefusal::Geometry(GeometryError::MissingType)), "{value}: {refused:?}");
+        }
+    }
+}

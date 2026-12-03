@@ -9,6 +9,10 @@
 //! value, held as a [`JsonLiteral`]. The members are kept by name, as the
 //! members of any JSON object are (IETF RFC 8259 section 4: "An object is an
 //! unordered collection").
+//!
+//! In a geometry of an NGSI-LD document the member `id` is the Core @context's
+//! term for `@id`, which clause 4.4 lets a request write in its place, so a
+//! member written `@id` there is the foreign member `id`.
 
 use crate::geometry_member::GeometryMember;
 use andromeda_json_literal::JsonLiteral;

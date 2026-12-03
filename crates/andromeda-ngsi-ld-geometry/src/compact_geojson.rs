@@ -15,7 +15,9 @@
 //! [`GeometryError`] naming what is missing or misplaced, and never with any
 //! part of the value itself. The form is the positions alone: the members RFC
 //! 7946 section 6.1 calls foreign are passed over, and a `bbox` is checked but
-//! not kept; [`crate::geometry::Geometry::from_geojson_text`] keeps both.
+//! not kept; [`crate::geometry::Geometry::from_geojson_text`] keeps both. The
+//! text is `GeoJSON`, so its members are named as written: a `type` is read
+//! under `type` alone.
 
 use crate::{form::GeometryForm, geojson::GeometryError, written_geometry::WrittenGeometry};
 
@@ -202,6 +204,20 @@ mod tests {
             refused.to_string(),
             "GeoJSON position has a non-numeric ordinate at index 1; RFC 7946 requires every ordinate to be a number (at coordinates)"
         );
+    }
+
+    /// ETSI GS CIM 009 v1.9.1 clause 4.7.2 parses the string as IETF RFC 7946
+    /// JSON, whose geometry names its type `type` (section 3.1), and no
+    /// @context applies inside a string: neither the keyword spelling nor a
+    /// term aliasing it is a type.
+    #[test]
+    fn a_string_geometry_reads_type_alone() {
+        for text in [
+            r#"{"@type": "Point", "coordinates": [1.5, 2.5]}"#,
+            r#"{"tps": "Point", "coordinates": [1.5, 2.5]}"#,
+        ] {
+            assert!(matches!(GeometryForm::from_compact_text(text), Err(GeometryError::MissingType)), "{text}");
+        }
     }
 
     /// The form is the positions alone: a foreign member the geometry itself

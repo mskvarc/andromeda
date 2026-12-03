@@ -290,6 +290,7 @@ impl RegistrationBody {
 #[cfg(test)]
 mod tests {
     use crate::{registration_body::RegistrationBody, store::create_params::CreateCsrParams};
+    use andromeda_ngsi_ld_geometry::geojson::GeometryError;
     use andromeda_ngsi_ld_lexicon::{
         context_source_pseudonym::ContextSourcePseudonym,
         dereferenceable_uri::DereferenceableUri,
@@ -302,6 +303,7 @@ mod tests {
         container_terms::ContainerTerms,
         context_terms::ContextTerms,
         core_term_aliases::CoreTermAliases,
+        decode_message::DecodeMessage,
     };
     use serde_json::{Value, json};
 
@@ -476,6 +478,53 @@ mod tests {
         );
         pretty_assertions::assert_eq!(keywords, plain);
         pretty_assertions::assert_eq!(spelled_by_aliases, plain);
+    }
+
+    /// Clauses 4.4, 4.7.1 and 5.5.7 with Table 5.2.9-1: a registration's
+    /// geometry reads its type written `type`, `@type` or under a term the
+    /// context aliases to `@type`; a term no context defines is no type.
+    #[test]
+    fn a_registration_geometry_reads_its_type_in_every_spelling() {
+        let mut aliases = CoreTermAliases::keyword_spellings().clone();
+        aliases.alias("tps", "type");
+        let terms = ContextTerms::new(aliases, ContainerTerms::none());
+        let mut payload = baseline();
+        payload["location"] = json!({"@type": "Point", "coordinates": [1.5, 2.5]});
+        payload["observationSpace"] = json!({"type": "Polygon", "coordinates": [[[0, 0], [4, 0], [4, 4], [0, 4], [0, 0]]]});
+        payload["operationSpace"] = json!({"tps": "Point", "coordinates": [3.5, 4.5]});
+        let params = RegistrationBody::from_request_text(payload.to_string().as_bytes(), terms.reading())
+            .expect("a registration body")
+            .into_create_params()
+            .expect("valid registration");
+        let geometries = [params.location, params.observation_space, params.operation_space]
+            .map(|geometry| geometry.map(|geometry| serde_json::to_value(geometry).expect("the geometry renders")));
+        pretty_assertions::assert_eq!(
+            geometries,
+            [
+                Some(json!({"type": "Point", "coordinates": [1.5, 2.5]})),
+                Some(json!({"type": "Polygon", "coordinates": [[[0, 0], [4, 0], [4, 4], [0, 4], [0, 0]]]})),
+                Some(json!({"type": "Point", "coordinates": [3.5, 4.5]})),
+            ]
+        );
+        let refusal = body_of(&payload).expect_err("no type is read under a term no context defines");
+        pretty_assertions::assert_eq!(DecodeMessage(&refusal).to_string(), GeometryError::MissingType.to_string());
+    }
+
+    /// Clauses 4.4 and 5.9.3: an update reads a geometry whose type is written
+    /// `@type`.
+    #[test]
+    fn a_registration_update_reads_a_geometry_type_written_as_the_keyword_spelling() {
+        let fragment = body_of(&json!({"location": {"@type": "Point", "coordinates": [1.5, 2.5]}}))
+            .expect("a body")
+            .into_update_fragment()
+            .expect("valid fragment");
+        pretty_assertions::assert_eq!(
+            fragment
+                .location
+                .as_set()
+                .map(|geometry| serde_json::to_value(geometry).expect("the geometry renders")),
+            Some(json!({"type": "Point", "coordinates": [1.5, 2.5]}))
+        );
     }
 
     /// Clause 5.2.9: the registration identifier is a URI no longer than an

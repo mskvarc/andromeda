@@ -275,7 +275,8 @@ mod tests {
         engine::processor::JsonLdEngine,
         error::JsonLdError,
     };
-    use andromeda_ngsi_ld_model::attribute::instance::AttributeValue;
+    use andromeda_ngsi_ld_expansion::written_member::WrittenMember;
+    use andromeda_ngsi_ld_model::attribute::{instance::AttributeValue, member_reading::MemberReading, merge_member::MergeMember};
     use andromeda_ngsi_ld_number::json_value::json_pointer::{JsonPointer, JsonPointerSegment};
     use andromeda_ngsi_ld_problem_details::batch_operation::BatchEntityError;
     use andromeda_ngsi_ld_representation::embedded_context_admission::EmbeddedContext;
@@ -498,6 +499,60 @@ mod tests {
             refused_types(&refused),
             vec![("urn:ngsi-ld:Building:b".to_owned(), "BadRequestData".to_owned())]
         );
+    }
+
+    /// The `detail` of the clause 5.2.17 errors a batch of one valid item and
+    /// one item whose `route` entry is written as a node reference under
+    /// `member` answers, each item read as an `M`.
+    async fn node_reference_details<M: WrittenMember + MemberReading + Send + 'static>(member: &str) -> Vec<(String, String)> {
+        let entry = |entry: Value| json!({"type": "ListRelationship", "objectList": [entry]});
+        let batch = items(&[("urn:ngsi-ld:Building:a", ADMITTED), ("urn:ngsi-ld:Building:b", ADMITTED)])
+            .into_iter()
+            .map(|item| {
+                let route = if written(&item) == "urn:ngsi-ld:Building:b" {
+                    entry(json!({ member: "urn:ngsi-ld:City:1" }))
+                } else {
+                    entry(json!({"object": "urn:ngsi-ld:City:1"}))
+                };
+                BatchItem {
+                    text: Bytes::from(json!({"id": written(&item), "type": "Building", "route": route}).to_string()),
+                    ..item
+                }
+            })
+            .collect();
+        let mut refused = Vec::new();
+        let rendered = screened_batch_entities::<M>(&FakeAdmission::default(), None, batch, None, &mut refused)
+            .await
+            .expect("a refused entry does not fail the operation");
+        let admitted: Vec<String> = rendered.iter().map(|item| item.entity.id.to_string()).collect();
+        pretty_assertions::assert_eq!(admitted, vec!["urn:ngsi-ld:Building:a"], "{member}");
+        refused
+            .iter()
+            .filter_map(|error| serde_json::to_value(error).ok())
+            .map(|error| {
+                (
+                    error["entityId"].as_str().unwrap_or_default().to_owned(),
+                    error["error"]["detail"].as_str().unwrap_or_default().to_owned(),
+                )
+            })
+            .collect()
+    }
+
+    /// Clauses 4.5.22.2, 5.5.4 and 5.6.7.4: a batch item whose `objectList`
+    /// entry is a node reference, in either spelling of its `id`, is refused
+    /// against its own `id` as a body that does not decode, the problem
+    /// locating the entry's `objectList`, for a whole-entity and a merging
+    /// batch alike.
+    #[tokio::test]
+    async fn a_batch_item_with_an_entry_written_as_a_node_reference_is_refused_naming_where_it_stands() {
+        let expected = vec![(
+            "urn:ngsi-ld:Building:b".to_owned(),
+            "the request body does not decode: the value at /route/objectList is refused: invalid 'objectList' member: an objectList entry written as an object holds the single member 'object', and this one is a node reference under 'id'".to_owned(),
+        )];
+        for member in ["@id", "id"] {
+            pretty_assertions::assert_eq!(node_reference_details::<AttributeValue>(member).await, expected, "{member}");
+            pretty_assertions::assert_eq!(node_reference_details::<MergeMember>(member).await, expected, "{member}");
+        }
     }
 
     /// The fake admission: [`admission_of`], counting the contexts it is

@@ -216,7 +216,7 @@ fn lists() -> Value {
         "records": {"type": "ListProperty", "valueList": [{"a": 1}, "text", 2]},
         "single": {"type": "ListProperty", "valueList": ["only"]},
         "empty": {"type": "ListProperty", "valueList": []},
-        "stops": {"type": "ListRelationship", "objectList": [{"object": "urn:ngsi-ld:Stop:1"}, {"id": "urn:ngsi-ld:Stop:2"}], "objectType": "Stop"}
+        "stops": {"type": "ListRelationship", "objectList": [{"object": "urn:ngsi-ld:Stop:1"}, "urn:ngsi-ld:Stop:2"], "objectType": "Stop"}
     })
 }
 

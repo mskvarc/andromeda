@@ -9,7 +9,7 @@ use crate::{
     core_term_aliases::CoreTermAliases,
 };
 use andromeda_json_literal::piece::JsonPiece;
-use andromeda_ngsi_ld_geometry::{geometry_members::JsonLdKeywords, geometry_type::GeometryType};
+use andromeda_ngsi_ld_geometry::{geojson::GeometryError, geometry_type::GeometryType};
 use serde::Deserialize;
 use serde_json::value::RawValue;
 use std::marker::PhantomData;
@@ -67,16 +67,76 @@ fn a_geometry_reads_its_type_without_the_container_of_its_alias() {
     );
 }
 
-/// A JSON-LD keyword is no `GeoJSON` member: `@type` in a geometry stays the
-/// keyword it is under every context.
+/// The type of `text` read as a geometry through `reading`, or the refusal of
+/// the geometry; a geometry carrying a keyword member reads as none.
+fn geometry_type(text: &RawValue, reading: ContextReading<'_>) -> Result<Option<GeometryType>, GeometryError> {
+    match reading.read(JsonPiece::new(text)).read_geometry().expect("read to its end").into_parts() {
+        (_, Some(_)) => Ok(None),
+        (geometry, None) => geometry.map(|geometry| Some(geometry.form().geometry_type())),
+    }
+}
+
+/// Clause 4.4: `@type` in a geometry of a document is its `type`, under the
+/// keyword spellings alone and under a context aliasing `@type`.
 #[test]
-fn a_geometry_keeps_the_keyword_spelling_of_type_as_written() {
+fn a_geometry_reads_the_keyword_spelling_of_type_as_its_type() {
     let aliases = aliasing("tps", "type");
     let none = ContainerTerms::none();
     let text = written(r#"{"@type": "Point", "coordinates": [1, 2]}"#);
     for reading in [ContextReading::keyword_spellings(), ContextReading::new(&aliases, &none)] {
-        let geometry = reading.read(JsonPiece::new(&text)).read_geometry().expect("read");
-        pretty_assertions::assert_eq!(geometry.json_ld_keywords(), JsonLdKeywords::Present);
+        pretty_assertions::assert_eq!(geometry_type(&text, reading).ok(), Some(Some(GeometryType::Point)));
+    }
+}
+
+/// Clause 4.4 and JSON-LD 1.1 section 4.1.6: `type`, `@type` and an alias of
+/// `@type` are one key; an alias the context does not define is no type.
+#[test]
+fn a_geometry_reads_its_type_alike_in_its_three_spellings() {
+    let aliases = aliasing("tps", "type");
+    let none = ContainerTerms::none();
+    let spellings = ["type", "@type", "tps"].map(|name| written(&format!(r#"{{"{name}": "Point", "coordinates": [1, 2]}}"#)));
+    for text in &spellings {
+        pretty_assertions::assert_eq!(
+            geometry_type(text, ContextReading::new(&aliases, &none)).ok(),
+            Some(Some(GeometryType::Point)),
+            "{text}"
+        );
+    }
+    let [plain, keyword, alias] = &spellings;
+    for text in [plain, keyword] {
+        pretty_assertions::assert_eq!(
+            geometry_type(text, ContextReading::keyword_spellings()).ok(),
+            Some(Some(GeometryType::Point)),
+            "{text}"
+        );
+    }
+    assert!(matches!(
+        geometry_type(alias, ContextReading::keyword_spellings()),
+        Err(GeometryError::MissingType)
+    ));
+}
+
+/// Clause 4.4 with IETF RFC 7946 section 6.1: `@id`, and a term a context
+/// aliases to `@id`, are the geometry's foreign member `id`.
+#[test]
+fn a_geometry_reads_the_keyword_spelling_of_id_and_its_alias_as_its_member_id() {
+    let aliases = aliasing("ident", "id");
+    let none = ContainerTerms::none();
+    let aliasing_reading = ContextReading::new(&aliases, &none);
+    for (name, reading) in [
+        ("@id", ContextReading::keyword_spellings()),
+        ("@id", aliasing_reading),
+        ("ident", aliasing_reading),
+        ("id", aliasing_reading),
+    ] {
+        let text = written(&format!(r#"{{"type": "Point", "coordinates": [1, 2], "{name}": "urn:ngsi-ld:Geometry:1"}}"#));
+        let (geometry, keyword) = reading.read(JsonPiece::new(&text)).read_geometry().expect("read to its end").into_parts();
+        pretty_assertions::assert_eq!(keyword, None, "{name}");
+        let geometry = geometry.expect("a point");
+        let foreign: Vec<(String, &str)> = geometry
+            .members()
+            .map_or_default(|members| members.foreign().iter().map(|(member, value)| (member.to_string(), value.text())).collect());
+        pretty_assertions::assert_eq!(foreign, vec![("id".to_owned(), r#""urn:ngsi-ld:Geometry:1""#)], "{name}");
     }
 }
 
@@ -94,8 +154,8 @@ fn a_geometry_read_through_an_alias_keeps_its_position_limit() {
 }
 
 /// Clause 4.5.22.2: an entry names its target under `object`, which a context
-/// may define a term of its own for; the keyword spelling `@id` stays as
-/// written.
+/// may define a term of its own for; the keyword spelling `@id` reaches the
+/// entry's decoding as written.
 #[test]
 fn a_typed_member_reads_its_member_names_through_the_terms_of_its_context() {
     let aliases = aliasing("o", "object");

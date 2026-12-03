@@ -1367,6 +1367,7 @@ dependencies = [
  "andromeda-architecture-checks",
  "andromeda-json-literal",
  "andromeda-ngsi-ld-number",
+ "andromeda-ngsi-ld-vocabulary",
  "derive-where",
  "derive_more",
  "geo",

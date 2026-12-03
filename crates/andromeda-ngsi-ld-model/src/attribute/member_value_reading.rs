@@ -63,7 +63,9 @@ pub(crate) fn refused_member(member: RefusedMember, refusal: NodeRefusal) -> Nod
 /// An `objectList` or `previousObjectList`, an entry written as an object
 /// read by the core term its member stands for: clause 4.5.22.2 names it
 /// `object`, and compaction writes it under the term the context defines for
-/// `ngsi-ld:hasObject`. Every reader of the member (an instance, a merge
+/// `ngsi-ld:hasObject`. An entry written as a node reference, its target under
+/// `id`, `@id` or a term the context aliases to `@id`, is no Relationship
+/// object and is refused. Every reader of the member (an instance, a merge
 /// fragment) reads it here.
 ///
 /// # Errors

@@ -1,4 +1,5 @@
 use crate::{
+    attribute::object_list::ObjectListEntryRefusal,
     attribute_strip::AttributeStrip,
     node_refusal::{NodeReadError, NodeRefusal, RefusedNode},
     request_body::{DecodeBounds, RequestBody},
@@ -10,7 +11,7 @@ use crate::{
 use andromeda_json_literal::piece::JsonPiece;
 use andromeda_ngsi_ld_geometry::geometry_census::GeometryPositionLimit;
 use andromeda_ngsi_ld_number::json_value::value_census::JsonValueLimit;
-use andromeda_ngsi_ld_representation::compact_node::context_reading::ContextReading;
+use andromeda_ngsi_ld_representation::{compact_node::context_reading::ContextReading, decode_message::DecodeMessage};
 use serde_json::{Value, json, value::RawValue};
 use std::num::NonZeroUsize;
 
@@ -100,6 +101,35 @@ fn a_geometry_pair_unfolds_into_a_geo_property_instance() {
     pretty_assertions::assert_eq!(unfolded[0]["type"], json!("GeoProperty"));
     pretty_assertions::assert_eq!(unfolded[0]["value"]["type"], json!("Point"));
     pretty_assertions::assert_eq!(unfolded[0]["observedAt"], json!("2022-08-09T18:25:02Z"));
+}
+
+/// Clause 4.4: a temporal instance reads a geometry whose type is written
+/// `@type`, as every other write does.
+#[test]
+fn a_temporal_instance_reads_a_geometry_written_with_the_keyword_spelling_of_type() {
+    let attribute = json!({"type": "GeoProperty", "value": {"@type": "Point", "coordinates": [1.5, 2.5]}, "observedAt": "2024-01-01T00:00:00Z"});
+    let unfolded = unfolded(&attribute);
+    pretty_assertions::assert_eq!(unfolded[0]["value"], json!({"type": "Point", "coordinates": [1.5, 2.5]}));
+}
+
+/// Clause 4.5.22.2 and Table 5.2.37-1: a temporal instance holds the entries
+/// a `ListRelationship` holds, so a node reference is refused there too.
+#[test]
+fn a_temporal_instance_refuses_an_entry_written_as_a_node_reference() {
+    let body = json!({
+        "id": "urn:ngsi-ld:Vehicle:1",
+        "type": "Vehicle",
+        "route": [{"type": "ListRelationship", "objectList": [{"id": "urn:ngsi-ld:City:1"}], "observedAt": "2024-01-01T00:00:00Z"}]
+    });
+    let raw = RawValue::from_string(body.to_string()).expect("raw JSON");
+    let Err(NodeReadError::Refused(RefusedNode { path, refusal })) = WrittenTemporalEntity::from_node(JsonPiece::new(&raw)) else {
+        panic!("the instance is refused: {body}");
+    };
+    pretty_assertions::assert_eq!(path.to_string(), "/route/0/objectList");
+    let NodeRefusal::Member { source, .. } = &refusal else {
+        panic!("a member refusal: {refusal}");
+    };
+    pretty_assertions::assert_eq!(DecodeMessage(source).to_string(), ObjectListEntryRefusal::NodeReference.to_string());
 }
 
 /// Clause 4.5.9 has the object "only contain" its plural member: an instance

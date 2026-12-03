@@ -3,14 +3,17 @@
 //!
 //! `coordinates` and `bbox` go onto a [`CoordinateTape`] each, a foreign member
 //! (IETF RFC 7946 section 6.1) into the JSON value it holds, `type` and
-//! `geometries` into the shape of their value, read to its end.
+//! `geometries` into the shape of their value, read to its end. A name none of
+//! the members RFC 7946 describes is named as [`MemberNaming`] says, which a
+//! listed name never reaches.
 
 use crate::{
     coordinate_tape::{CoordinateTape, CoordinateTapeSeed},
-    foreign_members::ForeignMemberName,
+    foreign_members::{ForeignMemberName, ForeignMemberNameError},
     geometry_census::GeometryPositionLimit,
     geometry_member::GeometryMember,
-    geometry_members::{ForeignMemberReading, GeometriesMember, GeometryMembers, JsonLdKeywords, TypeMember},
+    geometry_members::{ForeignMemberReading, GeometriesMember, GeometryMembers, JsonLdKeywordMember, TypeMember},
+    member_naming::MemberNaming,
 };
 use andromeda_json_literal::JsonLiteral;
 use andromeda_ngsi_ld_number::json_value::value_census::{MemberName, MemberNameSeed};
@@ -45,11 +48,14 @@ pub(crate) fn read_member<'de, A: MapAccess<'de>>(
             (Ok(foreign_name), ForeignMemberReading::Kept) => {
                 members.foreign.insert(foreign_name, map.next_value::<JsonLiteral>()?);
             }
-            (Ok(_), ForeignMemberReading::Skipped) => {
+            (Ok(_), ForeignMemberReading::Skipped)
+            | (Err(ForeignMemberNameError::GeoJsonMember), ForeignMemberReading::Kept | ForeignMemberReading::Skipped) => {
                 map.next_value::<IgnoredAny>()?;
             }
-            (Err(_), ForeignMemberReading::Kept | ForeignMemberReading::Skipped) => {
-                members.json_ld_keywords = members.json_ld_keywords.and(JsonLdKeywords::of(&name));
+            (Err(ForeignMemberNameError::Keyword), ForeignMemberReading::Kept | ForeignMemberReading::Skipped) => {
+                if members.json_ld_keyword.is_none() {
+                    members.json_ld_keyword = Some(JsonLdKeywordMember::new(name));
+                }
                 map.next_value::<IgnoredAny>()?;
             }
         },
@@ -65,7 +71,7 @@ fn read_tape<'de, A: MapAccess<'de>>(map: &mut A, positions: Option<GeometryPosi
 }
 
 /// The member of a geometry object a member name names.
-#[derive(Debug)]
+#[derive(Debug, PartialEq, Eq)]
 pub(crate) enum GeometryKey {
     /// `type`.
     Type,
@@ -75,13 +81,23 @@ pub(crate) enum GeometryKey {
     Bbox,
     /// `geometries`.
     Geometries,
-    /// Any other member, by name.
+    /// Any other member, by the name it is read under.
     Other(Box<str>),
 }
 
-/// Reads one member name of a geometry object.
+/// Reads one member name of a geometry object, named as `naming` says.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct GeometryKeySeed;
+pub(crate) struct GeometryKeySeed {
+    /// How a name none of the members RFC 7946 describes is named.
+    naming: MemberNaming,
+}
+
+impl GeometryKeySeed {
+    /// The seed reading a member name as `naming` names it.
+    pub(crate) const fn new(naming: MemberNaming) -> GeometryKeySeed {
+        GeometryKeySeed { naming }
+    }
+}
 
 impl<'de> DeserializeSeed<'de> for GeometryKeySeed {
     type Value = GeometryKey;
@@ -104,7 +120,7 @@ impl Visitor<'_> for GeometryKeySeed {
             Ok(GeometryMember::Coordinates) => GeometryKey::Coordinates,
             Ok(GeometryMember::Bbox) => GeometryKey::Bbox,
             Ok(GeometryMember::Geometries) => GeometryKey::Geometries,
-            Err(_) => GeometryKey::Other(Box::from(name)),
+            Err(_) => self.naming.unlisted_member(name),
         })
     }
 }
