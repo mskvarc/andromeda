@@ -24,7 +24,7 @@ use andromeda_ngsi_ld_model::temporal::structured_value::StructuredValue;
 const ATTRIBUTES: usize = 50;
 
 /// Allocations decoding the stored values of 50 and of 100 Attributes.
-const STORED_STRUCTURED_VALUE_ALLOCATIONS: [u64; 2] = [673, 1_346];
+const STORED_STRUCTURED_VALUE_ALLOCATIONS: [u64; 2] = [327, 650];
 
 /// One stored structured value: the family the row records, the Attribute,
 /// and the stored JSON.

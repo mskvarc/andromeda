@@ -1,8 +1,8 @@
 //! The syntactic shape of one JSON number token (RFC 8259 section 6).
 //!
 //! Every question answered here is answered from the token's characters
-//! alone: no decimal is materialized and nothing is allocated, so a document
-//! walk can ask them of every number it visits.
+//! alone: no arbitrary-precision decimal is materialized and nothing is
+//! allocated, so a document walk can ask them of every number it visits.
 
 use crate::{MAX_FRACTIONAL_DIGITS, MAX_INTEGRAL_DIGITS};
 
@@ -22,6 +22,23 @@ enum Exponent {
     Absent,
     /// The token ends with `e` or `E`, an optional sign and digits.
     Present,
+}
+
+/// The most digits a token's integer and fraction parts may hold together for
+/// their digit run to fit a `u64`, whatever the digits are.
+const SMALL_DIGITS: usize = 19;
+
+/// The normalized value of a token whose digits fit a machine integer: the
+/// value is `mantissa` times ten to the power of minus `scale`, the mantissa
+/// carries no trailing zero digit, and a zero is the mantissa 0 at scale 0.
+/// That is the representation `BigDecimal::normalized` gives the same value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct SmallDecimal {
+    /// The signed digits, without trailing zeros.
+    pub(crate) mantissa: i128,
+    /// The count of fractional digits, negative for an integer whose trailing
+    /// zeros were taken off the mantissa.
+    pub(crate) scale: i64,
 }
 
 /// A JSON number token split into the parts RFC 8259 section 6 names.
@@ -108,6 +125,40 @@ impl<'a> NumberToken<'a> {
             && i64::try_from(self.integer.len()).is_ok_and(|digits| digits <= MAX_INTEGRAL_DIGITS)
             && i64::try_from(self.fraction.map_or(0, |fraction| fraction.trim_end_matches('0').len())).is_ok_and(|digits| digits <= MAX_FRACTIONAL_DIGITS)
     }
+
+    /// The normalized value of a token without an exponent whose integer and
+    /// fraction parts hold at most nineteen digits together, which nearly
+    /// every number a client writes does; `None` for any other token.
+    ///
+    /// Nineteen digits lie far inside the PostgreSQL `NUMERIC` range, so a
+    /// token this answers for needs no range check.
+    pub(crate) fn small_decimal(&self) -> Option<SmallDecimal> {
+        let fraction = self.fraction.unwrap_or_default();
+        if self.exponent == Exponent::Present || self.integer.len().saturating_add(fraction.len()) > SMALL_DIGITS {
+            return None;
+        }
+        let mut digits = self
+            .integer
+            .bytes()
+            .chain(fraction.bytes())
+            .fold(0_u64, |value, digit| value * 10 + u64::from(digit - b'0'));
+        if digits == 0 {
+            return Some(SmallDecimal { mantissa: 0, scale: 0 });
+        }
+        let mut scale = i64::try_from(fraction.len()).ok()?;
+        while digits % 10 == 0 {
+            digits /= 10;
+            scale -= 1;
+        }
+        let unsigned = i128::from(digits);
+        Some(SmallDecimal {
+            mantissa: match self.sign {
+                Sign::Negative => -unsigned,
+                Sign::NonNegative => unsigned,
+            },
+            scale,
+        })
+    }
 }
 
 /// Split the leading ASCII digit run off `text`.
@@ -117,8 +168,46 @@ fn split_digits(text: &str) -> (&str, &str) {
 
 #[cfg(test)]
 mod tests {
-    use crate::{JsonNumber, MAX_FRACTIONAL_DIGITS, MAX_INTEGRAL_DIGITS, number_token::NumberToken};
+    use crate::{
+        JsonNumber,
+        MAX_FRACTIONAL_DIGITS,
+        MAX_INTEGRAL_DIGITS,
+        number_token::{NumberToken, SmallDecimal},
+    };
     use std::str::FromStr;
+
+    /// The small decimal of `token`, failing the test for a token without one.
+    fn small(token: &str) -> SmallDecimal {
+        NumberToken::parse(token).and_then(|parsed| parsed.small_decimal()).expect("a small token")
+    }
+
+    /// Trailing zeros leave the mantissa for the scale, past the decimal point
+    /// too, and every spelling of zero is the mantissa 0 at scale 0.
+    #[test]
+    fn a_small_decimal_carries_no_trailing_zero() {
+        pretty_assertions::assert_eq!(small("100"), SmallDecimal { mantissa: 1, scale: -2 });
+        pretty_assertions::assert_eq!(small("-1.50"), SmallDecimal { mantissa: -15, scale: 1 });
+        pretty_assertions::assert_eq!(small("0.05"), SmallDecimal { mantissa: 5, scale: 2 });
+        pretty_assertions::assert_eq!(small("7"), SmallDecimal { mantissa: 7, scale: 0 });
+        for zero in ["0", "-0", "0.000", "-0.0"] {
+            pretty_assertions::assert_eq!(small(zero), SmallDecimal { mantissa: 0, scale: 0 }, "{zero}");
+        }
+    }
+
+    #[test]
+    fn nineteen_digits_are_small_and_twenty_are_not() {
+        pretty_assertions::assert_eq!(
+            small("-9999999999999999999"),
+            SmallDecimal {
+                mantissa: -9_999_999_999_999_999_999,
+                scale: 0
+            }
+        );
+        pretty_assertions::assert_eq!(small("0.000000000000000001"), SmallDecimal { mantissa: 1, scale: 18 });
+        for token in ["99999999999999999999", "0.0000000000000000001", "1e2"] {
+            assert!(NumberToken::parse(token).and_then(|parsed| parsed.small_decimal()).is_none(), "{token}");
+        }
+    }
 
     /// Tokens covering signs, zeros, 64-bit boundaries, fractions and both
     /// exponent spellings.
