@@ -11,6 +11,7 @@
 //! writes them) is the URI the node carries, taken without parsing its text:
 //! that text is the URI's stored spelling, which decodes as the same URI.
 
+use crate::entity_type::EntityTypeValue;
 use andromeda_ngsi_ld_lexicon::{
     identifier::{Identifier, IdentifierParseError},
     uri::Uri,
@@ -56,6 +57,21 @@ pub(crate) fn decoded_dataset_selector<'n, N: CompactNode<'n>>(node: N) -> Resul
             .map_err(|refusal| JsonError::custom(DatasetSelectorError::InvalidIdentifier(refusal))),
         None => node.decoded(),
     }
+}
+
+/// Decode `node` as the `type` of an entity: the entity type names its writer
+/// checked, one or an array of them, or its text decoded.
+///
+/// # Errors
+///
+/// As [`decoded`].
+pub(crate) fn decoded_entity_type<'n, N: CompactNode<'n>>(node: N) -> Result<EntityTypeValue, JsonError> {
+    if let Some(name) = node.checked_type_name() {
+        // clone: the typed member owns its name, the writer keeps the checked one
+        return Ok(EntityTypeValue::Single(name.clone()));
+    }
+    node.checked_type_names()
+        .map_or_else(|| node.decoded(), |names| Ok(EntityTypeValue::Multiple(names)))
 }
 
 /// The identifier a carried URI is, refused as its text would be.

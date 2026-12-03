@@ -128,7 +128,7 @@ fn language_map<'n, N: CompactNode<'n>>(scope: &TermScope<'_>, key: &str, map: N
     for (tag, texts) in map {
         let language = match scope.expand_key(&tag)?.as_ref() {
             Term::Keyword(Keyword::None) => None,
-            Term::Null | Term::Id(_) | Term::Keyword(_) => Some(tag.into_owned()),
+            Term::Null | Term::Id(_) | Term::Keyword(_) => Some(tag.into_text().into_owned()),
         };
         for text in force_array(texts) {
             match text.shape() {

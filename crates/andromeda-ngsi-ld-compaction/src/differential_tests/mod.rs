@@ -7,6 +7,7 @@
 //! documents of the temporal and assembled paths are held to the processor the
 //! same way, and single names to the terms their contexts spell them with.
 
+mod checked_names;
 mod contexts;
 mod corpus;
 mod deletions;
@@ -161,7 +162,7 @@ fn typed_geometries(node: &Compacted<'_>) -> usize {
         Compacted::Geometry(_) => 1,
         Compacted::Array(items) => items.iter().map(typed_geometries).sum(),
         Compacted::Object(members) => members.iter().map(|(_, member)| typed_geometries(member)).sum(),
-        Compacted::Null | Compacted::Boolean(_) | Compacted::Number(_) | Compacted::String(_) | Compacted::Uri(_) => 0,
+        Compacted::Null | Compacted::Boolean(_) | Compacted::Number(_) | Compacted::String(_) | Compacted::Uri(_) | Compacted::TypeName(_) => 0,
     }
 }
 

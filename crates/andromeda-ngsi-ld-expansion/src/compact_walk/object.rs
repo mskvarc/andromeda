@@ -46,7 +46,11 @@ pub(crate) fn expand_object<'n, N: CompactNode<'n>>(
             Term::Keyword(Keyword::Type) if declares_type_scoped_context(scope, value) => return Err(Decline::TypeScopedContext),
             Term::Null | Term::Id(_) | Term::Keyword(_) => {}
         }
-        entries.push(KeyedEntry { key, term, value });
+        entries.push(KeyedEntry {
+            key: key.into_text(),
+            term,
+            value,
+        });
     }
     let keyword = |wanted: Keyword| {
         entries

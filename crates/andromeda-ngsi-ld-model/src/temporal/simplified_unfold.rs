@@ -77,7 +77,7 @@ pub(crate) fn unfold<'n, N: CompactNode<'n>>(
         match member.as_ref() {
             keyword::TYPE_ALIAS => {}
             key if key == plural => pairs = Some(node),
-            _other => beside = beside.or(Some(member)),
+            _other => beside = beside.or(Some(member.into_text())),
         }
     }
     let NodeShape::Array(pair_nodes) = pairs.ok_or_else(|| refused(PairFault::NotAnArray))?.shape() else {

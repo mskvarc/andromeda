@@ -6,6 +6,7 @@
 use crate::{
     array_form::ArrayForm,
     compacted::Compacted,
+    compacted_key::CompactedKey,
     differential_tests::offline_engine,
     node_target::node_identifier,
     reserved_terms::{IriTerm, reserved},
@@ -53,7 +54,12 @@ async fn terms_under(context: &Json) -> TermContext {
 
 /// `key` as the walk selects it under `terms`.
 fn selected(terms: &TermContext, key: &str) -> SelectedTerm {
-    SelectedTerm::new(Arc::from(key), Container::None, ArrayForm::Collapsed, ValueRule::of(terms.context(), key))
+    SelectedTerm::new(
+        CompactedKey::checked(Arc::from(key)),
+        Container::None,
+        ArrayForm::Collapsed,
+        ValueRule::of(terms.context(), key),
+    )
 }
 
 /// A string tagged with `language` and `direction`.

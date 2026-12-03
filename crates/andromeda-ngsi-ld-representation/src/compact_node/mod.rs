@@ -36,19 +36,20 @@
 
 pub mod aliased_node;
 pub mod bounded_piece;
+pub mod compact_member_name;
 pub mod contained_node;
 pub mod context_node;
 pub mod context_reading;
 mod piece_node;
 pub mod produced_node;
 
-use crate::value_budget::ValueBudget;
+use crate::{compact_node::compact_member_name::CompactMemberName, value_budget::ValueBudget};
 use andromeda_json_literal::{JsonLiteral, admission::JsonLiteralError};
 use andromeda_ngsi_ld_geometry::{form::GeometryForm, written_geometry::WrittenGeometry};
-use andromeda_ngsi_ld_lexicon::uri::Uri;
+use andromeda_ngsi_ld_lexicon::{entity_type_name::EntityTypeName, uri::Uri};
 use andromeda_ngsi_ld_vocabulary::{keyword, ngsi_ld_null::is_ngsi_ld_null};
 use serde::de::{DeserializeOwned, DeserializeSeed, value::BorrowedStrDeserializer};
-use std::{borrow::Cow, marker::PhantomData, slice::Iter, vec::IntoIter};
+use std::{borrow::Cow, iter::Map, marker::PhantomData, slice::Iter, vec::IntoIter};
 
 /// The elements or members a walk hands over, with the room the one vector
 /// collecting them reserves.
@@ -69,6 +70,8 @@ impl<T> WalkedChildren for IntoIter<T> {}
 
 impl<T> WalkedChildren for Iter<'_, T> {}
 
+impl<B, I: Iterator, F: FnMut(I::Item) -> B> WalkedChildren for Map<I, F> {}
+
 /// One node of a compact JSON document.
 pub trait CompactNode<'n>: Copy + 'n {
     /// The elements of an array node, in order, each read as it is taken.
@@ -76,7 +79,7 @@ pub trait CompactNode<'n>: Copy + 'n {
 
     /// The members of an object node, in written order, each read as it is
     /// taken.
-    type Members: WalkedChildren<Item = (Cow<'n, str>, Self)>;
+    type Members: WalkedChildren<Item = (CompactMemberName<'n>, Self)>;
 
     /// What the node is, its elements or members handed over one at a time.
     ///
@@ -125,6 +128,22 @@ pub trait CompactNode<'n>: Copy + 'n {
     /// without parsing the text again. `None` for every other node, and for
     /// every node of a document read from text.
     fn stored_uri(self) -> Option<&'n Uri> {
+        None
+    }
+
+    /// The entity type name a string node is, when its writer checked it
+    /// against the name grammar (clause 4.6.2): a reader takes the name
+    /// without checking the string again. A node of text carries none.
+    fn checked_type_name(self) -> Option<&'n EntityTypeName> {
+        None
+    }
+
+    /// The entity type names an array node is, owned by the reader, when its
+    /// writer checked every element against the name grammar (clause 4.6.2)
+    /// and there is at least one: a reader takes the names without walking
+    /// the array or checking its strings again. A node of text carries none,
+    /// and is asked without being walked, so its reader decodes its text once.
+    fn checked_type_names(self) -> Option<Vec<EntityTypeName>> {
         None
     }
 
@@ -244,12 +263,12 @@ impl<'n, E, M> NodeShape<'n, E, M> {
 
 /// The members of an object node, in written order.
 #[derive(Debug)]
-pub struct NodeMembers<'n, N>(Vec<(Cow<'n, str>, N)>);
+pub struct NodeMembers<'n, N>(Vec<(CompactMemberName<'n>, N)>);
 
 impl<'n, N: Copy> NodeMembers<'n, N> {
     /// The members `members` lists, in that order.
     #[must_use]
-    pub const fn new(members: Vec<(Cow<'n, str>, N)>) -> NodeMembers<'n, N> {
+    pub const fn new(members: Vec<(CompactMemberName<'n>, N)>) -> NodeMembers<'n, N> {
         NodeMembers(members)
     }
 
@@ -280,13 +299,13 @@ impl<'n, N: Copy> NodeMembers<'n, N> {
 
     /// The members, in written order.
     pub fn iter(&self) -> impl Iterator<Item = (&str, N)> {
-        self.0.iter().map(|(name, node)| (name.as_ref(), *node))
+        self.0.iter().map(|(name, node)| (name.as_str(), *node))
     }
 }
 
 impl<'n, N> IntoIterator for NodeMembers<'n, N> {
-    type IntoIter = IntoIter<(Cow<'n, str>, N)>;
-    type Item = (Cow<'n, str>, N);
+    type IntoIter = IntoIter<(CompactMemberName<'n>, N)>;
+    type Item = (CompactMemberName<'n>, N);
 
     fn into_iter(self) -> Self::IntoIter {
         self.0.into_iter()
@@ -327,7 +346,7 @@ fn is_null_reference<'n, N: CompactNode<'n>>(node: N) -> bool {
 
 /// Whether `members` are those of an object whose one member is an `@id`, or
 /// the `id` the core context aliases it to, naming the NGSI-LD Null.
-fn names_the_null<'n, N: CompactNode<'n>>(members: impl Iterator<Item = (Cow<'n, str>, N)>) -> bool {
+fn names_the_null<'n, N: CompactNode<'n>>(members: impl Iterator<Item = (CompactMemberName<'n>, N)>) -> bool {
     only(members).is_some_and(|(name, node)| (name == keyword::ID || name == keyword::ID_ALIAS) && node.is_ngsi_ld_null())
 }
 

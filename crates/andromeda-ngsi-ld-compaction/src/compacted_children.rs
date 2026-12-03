@@ -8,8 +8,9 @@
 use crate::{
     compacted::{Compacted, CompactedMember, CompactedObject},
     compacted_deserializer::{CompactedDeserializer, NameDeserializer},
+    compacted_key::CompactedKey,
 };
-use andromeda_ngsi_ld_representation::compact_node::WalkedChildren;
+use andromeda_ngsi_ld_representation::compact_node::{WalkedChildren, compact_member_name::CompactMemberName};
 use serde::{
     Deserialize,
     de::{DeserializeSeed, Deserializer, EnumAccess, Error as DeserializeError, MapAccess, SeqAccess, VariantAccess, Visitor},
@@ -105,10 +106,10 @@ impl<'n, 'a> CompactedMembers<'n, 'a> {
 }
 
 impl<'n, 'a> Iterator for CompactedMembers<'n, 'a> {
-    type Item = (Cow<'n, str>, &'n Compacted<'a>);
+    type Item = (CompactMemberName<'n>, &'n Compacted<'a>);
 
-    fn next(&mut self) -> Option<(Cow<'n, str>, &'n Compacted<'a>)> {
-        self.members.next().map(|(name, value)| (Cow::Borrowed(&**name), value))
+    fn next(&mut self) -> Option<(CompactMemberName<'n>, &'n Compacted<'a>)> {
+        self.members.next().map(|(key, value)| (compact_member_name(key), value))
     }
 
     fn size_hint(&self) -> (usize, Option<usize>) {
@@ -138,6 +139,15 @@ impl<'n> MapAccess<'n> for CompactedMembers<'n, '_> {
 
     fn size_hint(&self) -> Option<usize> {
         Some(self.members.len())
+    }
+}
+
+/// The name of the member under `key`: the attribute name the walk checked
+/// the key as, or its text.
+fn compact_member_name(key: &CompactedKey) -> CompactMemberName<'_> {
+    match key.name() {
+        Some(name) => CompactMemberName::Checked(name),
+        None => CompactMemberName::Written(Cow::Borrowed(key)),
     }
 }
 

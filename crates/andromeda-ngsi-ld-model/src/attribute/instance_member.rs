@@ -30,14 +30,14 @@ use andromeda_ngsi_ld_lexicon::{
 };
 use andromeda_ngsi_ld_representation::{
     attribute_type_validation::AttributeNodeFault,
-    compact_node::{CompactNode, NodeMembers, NodeShape},
+    compact_node::{CompactNode, NodeMembers, NodeShape, compact_member_name::CompactMemberName},
     family_member_admission::{MemberAdmission, prohibited_member},
     proof_seal_admission::{ProofSealMember, proof_seal_admission},
 };
 use andromeda_ngsi_ld_vocabulary::{compact::properties as compact_properties, keyword};
 use foldhash::fast::RandomState;
 use indexmap::IndexMap;
-use std::{borrow::Cow, str::FromStr};
+use std::borrow::Cow;
 
 /// What one member of a compact instance is to its family.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -146,8 +146,9 @@ pub(crate) struct InstanceMembers<'n, N> {
     /// The system members, by kind.
     pub(crate) system: SystemMembers<N>,
     /// The sub-attributes, by name, in written order, hashed as
-    /// [`Entity::attrs`](crate::entity::Entity::attrs) is.
-    pub(crate) sub_attributes: IndexMap<Cow<'n, str>, N, RandomState>,
+    /// [`Entity::attrs`](crate::entity::Entity::attrs) is, each beside the
+    /// attribute name its writer checked the name as, if one did.
+    pub(crate) sub_attributes: IndexMap<Cow<'n, str>, (Option<&'n AttributeName>, N), RandomState>,
 }
 
 /// The system members every family carries.
@@ -230,8 +231,9 @@ impl<'n, N: CompactNode<'n>> InstanceMembers<'n, N> {
                 InstanceMember::ModifiedAt => &mut sorted.system.modified_at,
                 InstanceMember::ObservedAt => &mut sorted.system.observed_at,
                 InstanceMember::SubAttribute => {
-                    sorted.sub_attributes.shift_remove(&name);
-                    sorted.sub_attributes.insert(name, member);
+                    let (text, checked) = name.into_parts();
+                    sorted.sub_attributes.shift_remove(&text);
+                    sorted.sub_attributes.insert(text, (checked, member));
                     continue;
                 }
             };
@@ -257,12 +259,14 @@ impl<'n, N: CompactNode<'n>> InstanceMembers<'n, N> {
     pub(crate) fn common(&self) -> Result<CommonAttributeFields, NodeReadError> {
         let system = &self.system;
         let mut sub_attributes = IndexMap::with_capacity_and_hasher(self.sub_attributes.len(), RandomState::default());
-        for (name, member) in &self.sub_attributes {
+        for (name, (checked, member)) in &self.sub_attributes {
             if structure_budget::is_spent(*member) {
                 break;
             }
             structure_budget::spend(*member);
-            let attribute_name = AttributeName::from_str(name).map_err(|source| NodeReadError::from(NodeRefusal::AttributeName(source)).within_member(name))?;
+            let attribute_name = CompactMemberName::of_parts(Cow::Borrowed(&**name), *checked)
+                .attribute_name()
+                .map_err(|source| NodeReadError::from(NodeRefusal::AttributeName(source)).within_member(name))?;
             let value = AttributeValue::from_node(name, *member).map_err(|error| error.within_member(name))?;
             sub_attributes.insert(attribute_name, value);
         }

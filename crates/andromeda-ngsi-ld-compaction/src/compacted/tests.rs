@@ -1,4 +1,7 @@
-use crate::compacted::{Compacted, CompactedObject, ProcessorCompacted};
+use crate::{
+    compacted::{Compacted, CompactedObject, ProcessorCompacted},
+    compacted_key::CompactedKey,
+};
 use andromeda_json_literal::processor_json::ProcessorJsonReader;
 use std::sync::Arc;
 
@@ -8,8 +11,8 @@ fn names(object: &CompactedObject<'_>) -> Vec<String> {
 }
 
 /// A `true` member for each of `names`, in that order.
-fn members_of(names: &[&str]) -> Vec<(Arc<str>, Compacted<'static>)> {
-    names.iter().map(|name| (Arc::from(*name), Compacted::Boolean(true))).collect()
+fn members_of(names: &[&str]) -> Vec<(CompactedKey, Compacted<'static>)> {
+    names.iter().map(|name| (CompactedKey::unchecked(name), Compacted::Boolean(true))).collect()
 }
 
 /// `count` numeric names in the order the store's binary JSON hands an
@@ -30,22 +33,25 @@ fn distinct_members_are_held_in_the_order_of_their_names_compared_as_bytes() {
 
 #[test]
 fn a_name_written_twice_keeps_its_first_key_and_its_last_value() {
-    let first = Arc::from("a");
+    let first = CompactedKey::unchecked("a");
     let object = CompactedObject::of_written(vec![
-        (Arc::clone(&first), Compacted::Boolean(true)),
-        (Arc::from("b"), Compacted::Null),
-        (Arc::from("a"), Compacted::Boolean(false)),
-        (Arc::from("a"), Compacted::Null),
+        (first.clone(), Compacted::Boolean(true)),
+        (CompactedKey::unchecked("b"), Compacted::Null),
+        (CompactedKey::unchecked("a"), Compacted::Boolean(false)),
+        (CompactedKey::unchecked("a"), Compacted::Null),
     ]);
 
     pretty_assertions::assert_eq!(names(&object), ["a", "b"]);
     assert!(object.get("a").is_some_and(Compacted::is_null));
-    assert!(object.iter().next().is_some_and(|(name, _)| Arc::ptr_eq(name, &first)));
+    assert!(object.iter().next().is_some_and(|(name, _)| Arc::ptr_eq(name.text(), first.text())));
 }
 
 #[test]
 fn a_member_is_found_by_its_name() {
-    let object = CompactedObject::of_written(vec![(Arc::from("z"), Compacted::Null), (Arc::from("m"), Compacted::Boolean(true))]);
+    let object = CompactedObject::of_written(vec![
+        (CompactedKey::unchecked("z"), Compacted::Null),
+        (CompactedKey::unchecked("m"), Compacted::Boolean(true)),
+    ]);
 
     assert!(object.get("z").is_some_and(Compacted::is_null));
     assert!(object.get("m").is_some_and(|value| !value.is_null()));

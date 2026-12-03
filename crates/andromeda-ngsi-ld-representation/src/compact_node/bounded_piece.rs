@@ -12,13 +12,12 @@
 //! entity value limit costs what the limit costs whatever its size.
 
 use crate::{
-    compact_node::{CompactNode, NodeKind, NodeShape, WalkedChildren},
+    compact_node::{CompactNode, NodeKind, NodeShape, WalkedChildren, compact_member_name::CompactMemberName},
     value_budget::ValueBudget,
 };
 use andromeda_json_literal::{JsonLiteral, admission::JsonLiteralError, piece::JsonPiece};
 use andromeda_ngsi_ld_geometry::{geometry_census::GeometryPositionLimit, written_geometry::WrittenGeometry};
 use serde::de::DeserializeSeed;
-use std::borrow::Cow;
 
 /// A piece of JSON text whose geometries are read within a position limit and
 /// whose growing members are recorded against a budget of values.
@@ -87,9 +86,9 @@ pub struct BoundedMembers<'n> {
 }
 
 impl<'n> Iterator for BoundedMembers<'n> {
-    type Item = (Cow<'n, str>, BoundedPiece<'n>);
+    type Item = (CompactMemberName<'n>, BoundedPiece<'n>);
 
-    fn next(&mut self) -> Option<(Cow<'n, str>, BoundedPiece<'n>)> {
+    fn next(&mut self) -> Option<(CompactMemberName<'n>, BoundedPiece<'n>)> {
         self.members.next().map(|(name, item)| (name, self.object.nested(item)))
     }
 

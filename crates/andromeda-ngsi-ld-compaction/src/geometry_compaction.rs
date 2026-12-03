@@ -38,7 +38,6 @@ use andromeda_ngsi_ld_geometry::{
 use andromeda_ngsi_ld_number::float_spelling::canonical_float_text;
 use andromeda_ngsi_ld_vocabulary::{compact::properties as compact_properties, keyword};
 use jsonld::{ContainerKind, IriBuf, Value, compaction::ValueKind, object::Literal, syntax::NumberBuf};
-use std::sync::Arc;
 
 impl Walk<'_> {
     /// Compact one geometry node.
@@ -52,13 +51,13 @@ impl Walk<'_> {
             if reads_as_geometry(&result, form) {
                 return Ok(Compacted::Geometry(form));
             }
-            result.insert(Arc::clone(coordinates.key()), self.coordinates(form, &coordinates)?);
+            result.insert(coordinates.key().clone(), self.coordinates(form, &coordinates)?);
             return Ok(Compacted::Object(result.finish()));
         };
-        result.insert(Arc::clone(coordinates.key()), self.coordinates(form, &coordinates)?);
+        result.insert(coordinates.key().clone(), self.coordinates(form, &coordinates)?);
         if let Some(bbox) = members.bbox() {
             let (key, ordinates) = self.bounding_box(bbox)?;
-            result.insert(Arc::clone(key.key()), ordinates);
+            result.insert(key.key().clone(), ordinates);
         }
         for (name, values) in members.foreign() {
             let items: Vec<ExpandedItem<'a, Stored>> = ExpandedItem::of_values(values, self.terms)?;

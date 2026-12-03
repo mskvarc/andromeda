@@ -13,9 +13,10 @@
 //! request, or a compacted `@type` value, is written into every entity of a
 //! page without being copied.
 
+use crate::compacted_key::CompactedKey;
 use andromeda_json_literal::processor_json::ProcessorJsonReader;
 use andromeda_ngsi_ld_geometry::form::GeometryForm;
-use andromeda_ngsi_ld_lexicon::uri::Uri;
+use andromeda_ngsi_ld_lexicon::{entity_type_name::EntityTypeName, uri::Uri};
 use andromeda_ngsi_ld_number::json_value::reader_private_members::SERDE_JSON_PRIVATE_NUMBER_MEMBER;
 use jsonld_syntax::NumberBuf;
 use serde::{Serialize, Serializer, ser::SerializeStruct};
@@ -43,10 +44,15 @@ pub(crate) enum Compacted<'a> {
     /// (an `@id`, a Relationship's object, a `datasetId`), held as that URI:
     /// the compact model takes the URI without parsing the string again.
     Uri(&'a Uri),
+    /// A string that is a type name of a node's `@type`, compacted and checked
+    /// against the name grammar once per request, held as that name: the
+    /// compact model takes it as the entity type name without checking the
+    /// string again.
+    TypeName(Arc<EntityTypeName>),
 }
 
-/// One member of a compacted object: its name and its value.
-pub(crate) type CompactedMember<'a> = (Arc<str>, Compacted<'a>);
+/// One member of a compacted object: its key and its value.
+pub(crate) type CompactedMember<'a> = (CompactedKey, Compacted<'a>);
 
 /// The members of one finished compacted object, held in the order of their
 /// names compared as bytes, each name once, in one allocation.
@@ -71,7 +77,7 @@ impl<'a> CompactedObject<'a> {
     pub(crate) fn of_written(mut members: Vec<CompactedMember<'a>>) -> CompactedObject<'a> {
         members.sort_by(|(left, _), (right, _)| left.cmp(right));
         members.dedup_by(|later, kept| {
-            if later.0 != kept.0 {
+            if *later.0 != *kept.0 {
                 return false;
             }
             mem::swap(&mut later.1, &mut kept.1);
@@ -112,6 +118,7 @@ impl Compacted<'_> {
         match self {
             Compacted::String(text) => Some(text),
             Compacted::Uri(uri) => Some(uri.as_str()),
+            Compacted::TypeName(name) => Some(name.as_str()),
             Compacted::Null | Compacted::Boolean(_) | Compacted::Number(_) | Compacted::Array(_) | Compacted::Object(_) | Compacted::Geometry(_) => None,
         }
     }
@@ -137,6 +144,7 @@ impl Serialize for Compacted<'_> {
             Compacted::Object(members) => serializer.collect_map(members.iter().map(|(name, value)| (&**name, value))),
             Compacted::Geometry(form) => form.serialize(serializer),
             Compacted::Uri(uri) => serializer.serialize_str(uri.as_str()),
+            Compacted::TypeName(name) => serializer.serialize_str(name.as_str()),
         }
     }
 }
@@ -156,7 +164,8 @@ impl<'a> Compacted<'a> {
             | Compacted::Array(_)
             | Compacted::Object(_)
             | Compacted::Geometry(_)
-            | Compacted::Uri(_)) => other,
+            | Compacted::Uri(_)
+            | Compacted::TypeName(_)) => other,
         }
     }
 }
@@ -190,7 +199,7 @@ impl ProcessorJsonReader for ProcessorCompacted {
 
     fn object(&mut self, members: Vec<(String, Compacted<'static>)>) -> Compacted<'static> {
         let mut named = Vec::with_capacity(members.len());
-        named.extend(members.into_iter().map(|(key, value)| (Arc::from(key), value)));
+        named.extend(members.into_iter().map(|(key, value)| (CompactedKey::from(Arc::<str>::from(key)), value)));
         Compacted::Object(CompactedObject::of_written(named))
     }
 }

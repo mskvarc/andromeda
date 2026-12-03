@@ -1,4 +1,7 @@
-use crate::compacted::{Compacted, CompactedObject};
+use crate::{
+    compacted::{Compacted, CompactedObject},
+    compacted_key::CompactedKey,
+};
 use andromeda_json_literal::{JsonLiteral, admission::JsonLiteralError};
 use andromeda_ngsi_ld_geometry::{form::GeometryForm, position::Position, written_geometry::WrittenGeometry};
 use andromeda_ngsi_ld_lexicon::{identifier::Identifier, time::date_time::NgsiLdDateTime, uri::Uri};
@@ -24,7 +27,7 @@ fn tree(value: &Value) -> Compacted<'static> {
         Value::String(text) => Compacted::String(Arc::from(text.as_str())),
         Value::Array(items) => Compacted::Array(items.iter().map(tree).collect()),
         Value::Object(members) => Compacted::Object(CompactedObject::of_written(
-            members.iter().map(|(name, member)| (Arc::from(name.as_str()), tree(member))).collect(),
+            members.iter().map(|(name, member)| (CompactedKey::unchecked(name), tree(member))).collect(),
         )),
     }
 }

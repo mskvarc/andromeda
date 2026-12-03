@@ -20,6 +20,7 @@
 
 use crate::{
     compacted::{Compacted, CompactedMember, CompactedObject},
+    compacted_key::CompactedKey,
     undecidable::Undecidable,
 };
 use foldhash::fast::RandomState;
@@ -96,7 +97,8 @@ impl<'a> CompactedObjectBuilder<'a> {
 
     /// Set the member `key` to `value`, replacing whatever it held; a held
     /// name keeps its first key.
-    pub(crate) fn insert(&mut self, key: Arc<str>, value: Compacted<'a>) {
+    pub(crate) fn insert(&mut self, key: impl Into<CompactedKey>, value: Compacted<'a>) {
+        let key = key.into();
         match self.position(&key) {
             Some(found) => {
                 self.close(found);
@@ -131,11 +133,11 @@ impl<'a> CompactedObjectBuilder<'a> {
     /// The language map held under `key`, for an entry to be added: a new
     /// empty map when `key` holds nothing, the held object reopened when it
     /// holds one, refused when it holds anything else.
-    pub(crate) fn language_map(&mut self, key: &Arc<str>) -> Result<&mut CompactedObjectBuilder<'a>, Undecidable> {
+    pub(crate) fn language_map(&mut self, key: &CompactedKey) -> Result<&mut CompactedObjectBuilder<'a>, Undecidable> {
         let slot = match self.position(key) {
             None => {
                 let position = self.members.len();
-                self.push(Arc::clone(key), Compacted::Null);
+                self.push(key.clone(), Compacted::Null);
                 self.open(position, CompactedObjectBuilder::new())
             }
             Some(found) => match self.open_maps.binary_search_by_key(&found, |open| open.position) {
@@ -167,9 +169,9 @@ impl<'a> CompactedObjectBuilder<'a> {
     }
 
     /// Add a member under a name the object does not hold.
-    fn push(&mut self, key: Arc<str>, value: Compacted<'a>) {
+    fn push(&mut self, key: CompactedKey, value: Compacted<'a>) {
         if let Some(index) = &mut self.index {
-            index.insert(Arc::clone(&key), self.members.len());
+            index.insert(Arc::clone(key.text()), self.members.len());
         }
         self.members.push((key, value));
         if self.index.is_none() && self.members.len() >= INDEXED_FROM {
@@ -211,7 +213,7 @@ impl<'a> CompactedObjectBuilder<'a> {
 /// The position of each of `members` by name.
 fn index_of(members: &[CompactedMember<'_>]) -> MemberIndex {
     let mut index = MemberIndex::with_capacity_and_hasher(members.len().max(INDEXED_FROM), RandomState::default());
-    index.extend(members.iter().enumerate().map(|(position, (name, _))| (Arc::clone(name), position)));
+    index.extend(members.iter().enumerate().map(|(position, (name, _))| (Arc::clone(name.text()), position)));
     index
 }
 

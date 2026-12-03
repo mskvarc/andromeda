@@ -13,7 +13,7 @@ use crate::{
         member_value_reading::{optional_instant_member, present_member_by, present_member_within},
         structure_budget,
     },
-    compact_member::{decoded, decoded_identifier},
+    compact_member::{decoded_entity_type, decoded_identifier},
     entity::{Entity, EntityPatch},
     entity_member::{EntityForm, EntityMember, SharedMembers},
     node_refusal::{NodeReadError, NodeRefusal, RefusedMember},
@@ -102,7 +102,7 @@ fn shared_members<'n, M: MemberReading, N: CompactNode<'n>>(node: N, form: Entit
         let at = |error: NodeReadError| error.within_member(&name);
         match EntityMember::named(&name, form).map_err(|source| at(NodeRefusal::AttributeName(source).into()))? {
             EntityMember::Id => read.id = identity(member, form, RefusedMember::Id, decoded_identifier).map_err(at)?,
-            EntityMember::Type => read.type_ = identity(member, form, RefusedMember::Type, decoded).map_err(at)?,
+            EntityMember::Type => read.type_ = identity(member, form, RefusedMember::Type, decoded_entity_type).map_err(at)?,
             EntityMember::Scope => read.scope = present_member_within(member, RefusedMember::Scope, ScopeMember::within).map(Some).map_err(at)?,
             EntityMember::ExpiresAt => read.expires_at = optional_instant_member(Some(member), RefusedMember::ExpiresAt).map_err(at)?,
             EntityMember::CreatedAt => read.created_at = optional_instant_member(Some(member), RefusedMember::CreatedAt).map_err(at)?,

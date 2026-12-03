@@ -10,6 +10,7 @@
 use crate::{
     array_form::ArrayForm,
     compacted::{Compacted, CompactedObject},
+    compacted_key::CompactedKey,
     compacted_mode::CompactedMode,
     compacted_object_builder::CompactedObjectBuilder,
     expanded_item::{ExpandedItem, scalar_of},
@@ -123,7 +124,7 @@ impl Walk<'_> {
             | ExpandedItem::Geometry(_)
             | ExpandedItem::WrappedObject(_) => (self.compact_item(item, key)?, None),
         };
-        let map_key = language.unwrap_or_else(|| Arc::clone(self.terms.keywords().none()));
+        let map_key = CompactedKey::from(language.unwrap_or_else(|| Arc::clone(self.terms.keywords().none())));
         let map = result.language_map(key.key())?;
         if is_json_literal(item) {
             add_whole_value(map, &map_key, compacted, form);
@@ -150,12 +151,13 @@ impl Walk<'_> {
             | Compacted::String(_)
             | Compacted::Object(_)
             | Compacted::Geometry(_)
-            | Compacted::Uri(_)) => Compacted::Array(vec![single]),
+            | Compacted::Uri(_)
+            | Compacted::TypeName(_)) => Compacted::Array(vec![single]),
         };
         if key.container().contains(ContainerKind::List) {
-            result.insert(Arc::clone(key.key()), compacted);
+            result.insert(key.key().clone(), compacted);
         } else {
-            let list = CompactedObject::of_distinct(vec![(Arc::clone(self.terms.keywords().list()), compacted)]);
+            let list = CompactedObject::of_distinct(vec![(CompactedKey::from(Arc::clone(self.terms.keywords().list())), compacted)]);
             add_value(result, key.key(), Compacted::Object(list), form);
         }
         Ok(())

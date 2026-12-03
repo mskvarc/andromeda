@@ -6,6 +6,7 @@
 
 use crate::{
     compacted::Compacted,
+    compacted_type::CompactedType,
     differential_tests::offline_engine,
     node_target::{NodeTarget, node_identifier},
     reserved_terms::{IriTerm, ReservedMember},
@@ -132,7 +133,7 @@ async fn a_second_selection_of_one_member_and_shape_is_the_remembered_term() {
     let (Ok(Some(first)), Ok(Some(second))) = (first, second) else {
         panic!("value has a key under the core context");
     };
-    assert!(Arc::ptr_eq(first.key(), second.key()), "the second key is the remembered one");
+    assert!(Arc::ptr_eq(first.key().text(), second.key().text()), "the second key is the remembered one");
 
     let shaped = terms_under(&shape_terms()).await;
     let first = shaped.select(Property::Member(MEMBER), ValueShape::Value(&value));
@@ -142,7 +143,7 @@ async fn a_second_selection_of_one_member_and_shape_is_the_remembered_term() {
     let (Ok(Some(first)), Ok(Some(second))) = (first, second) else {
         panic!("the member has a key");
     };
-    assert!(Arc::ptr_eq(first.key(), second.key()), "the second key is the remembered one");
+    assert!(Arc::ptr_eq(first.key().text(), second.key().text()), "the second key is the remembered one");
 }
 
 #[tokio::test]
@@ -222,7 +223,7 @@ async fn an_empty_array_selects_as_a_node_without_id() {
     let (Ok(Some(empty)), Ok(Some(node))) = (empty, node) else {
         panic!("the member has a key for both");
     };
-    assert!(Arc::ptr_eq(empty.key(), node.key()), "both are remembered in one cell");
+    assert!(Arc::ptr_eq(empty.key().text(), node.key().text()), "both are remembered in one cell");
 }
 
 #[tokio::test]
@@ -258,12 +259,20 @@ async fn a_family_and_a_named_type_compact_once() {
     let core = core_terms().await;
     let hijacked = terms_under(&json!({"P": "https://uri.etsi.org/ngsi-ld/Property"})).await;
     let vehicle = "https://uri.etsi.org/ngsi-ld/default-context/Vehicle";
-    pretty_assertions::assert_eq!(core.type_value(TypeName::Family(AttributeType::Property)), Ok(Some(Arc::from("Property"))));
-    pretty_assertions::assert_eq!(hijacked.type_value(TypeName::Family(AttributeType::Property)), Ok(Some(Arc::from("P"))));
-    let (Ok(Some(first)), Ok(Some(second))) = (core.type_value(TypeName::Named(vehicle)), core.type_value(TypeName::Named(vehicle))) else {
-        panic!("Vehicle compacts under the core context");
+    pretty_assertions::assert_eq!(
+        core.type_value(TypeName::Family(AttributeType::Property)),
+        Ok(Some(CompactedType::Text(Arc::from("Property"))))
+    );
+    pretty_assertions::assert_eq!(
+        hijacked.type_value(TypeName::Family(AttributeType::Property)),
+        Ok(Some(CompactedType::Text(Arc::from("P"))))
+    );
+    let (Ok(Some(CompactedType::Name(first))), Ok(Some(CompactedType::Name(second)))) =
+        (core.type_value(TypeName::Named(vehicle)), core.type_value(TypeName::Named(vehicle)))
+    else {
+        panic!("Vehicle compacts under the core context to a checked type name");
     };
-    pretty_assertions::assert_eq!(&*first, "Vehicle");
+    pretty_assertions::assert_eq!(first.as_str(), "Vehicle");
     assert!(Arc::ptr_eq(&first, &second), "the second type is the remembered one");
 }
 
@@ -325,5 +334,5 @@ async fn a_reserved_member_with_an_open_shape_is_remembered_by_its_name() {
     let (Ok(Some(first)), Ok(Some(second))) = (first, second) else {
         panic!("hasValue has a key");
     };
-    assert!(Arc::ptr_eq(first.key(), second.key()), "the second key is the remembered one");
+    assert!(Arc::ptr_eq(first.key().text(), second.key().text()), "the second key is the remembered one");
 }
