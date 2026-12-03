@@ -9,7 +9,7 @@ use crate::{
     core_term_aliases::CoreTermAliases,
 };
 use andromeda_json_literal::piece::JsonPiece;
-use andromeda_ngsi_ld_geometry::{geojson::GeometryError, geometry_type::GeometryType};
+use andromeda_ngsi_ld_geometry::{geojson::GeometryError, geometry_type::GeometryType, typed_geometry_refusal::TypedGeometryRefusal};
 use serde::Deserialize;
 use serde_json::value::RawValue;
 use std::marker::PhantomData;
@@ -70,9 +70,10 @@ fn a_geometry_reads_its_type_without_the_container_of_its_alias() {
 /// The type of `text` read as a geometry through `reading`, or the refusal of
 /// the geometry; a geometry carrying a keyword member reads as none.
 fn geometry_type(text: &RawValue, reading: ContextReading<'_>) -> Result<Option<GeometryType>, GeometryError> {
-    match reading.read(JsonPiece::new(text)).read_geometry().expect("read to its end").into_parts() {
-        (_, Some(_)) => Ok(None),
-        (geometry, None) => geometry.map(|geometry| Some(geometry.form().geometry_type())),
+    match reading.read(JsonPiece::new(text)).read_geometry().expect("read to its end").into_typed() {
+        Ok(geometry) => Ok(Some(geometry.form().geometry_type())),
+        Err(TypedGeometryRefusal::JsonLdKeyword { .. }) => Ok(None),
+        Err(TypedGeometryRefusal::Geometry(refusal)) => Err(refusal),
     }
 }
 
@@ -130,9 +131,12 @@ fn a_geometry_reads_the_keyword_spelling_of_id_and_its_alias_as_its_member_id() 
         ("id", aliasing_reading),
     ] {
         let text = written(&format!(r#"{{"type": "Point", "coordinates": [1, 2], "{name}": "urn:ngsi-ld:Geometry:1"}}"#));
-        let (geometry, keyword) = reading.read(JsonPiece::new(&text)).read_geometry().expect("read to its end").into_parts();
-        pretty_assertions::assert_eq!(keyword, None, "{name}");
-        let geometry = geometry.expect("a point");
+        let geometry = reading
+            .read(JsonPiece::new(&text))
+            .read_geometry()
+            .expect("read to its end")
+            .into_typed()
+            .expect("a point, with no keyword member");
         let foreign: Vec<(String, &str)> = geometry
             .members()
             .map_or_default(|members| members.foreign().iter().map(|(member, value)| (member.to_string(), value.text())).collect());
@@ -187,6 +191,25 @@ fn a_reading_reads_as_written_only_when_it_applies_no_term() {
     assert!(!typed.with_aliases(&aliases).with_containers(&containers).reads_as_written());
     assert!(typed.with_containers(&containers).reads_as_written());
     assert!(!ContextReading::keyword_spellings().reads_as_written());
+}
+
+/// The typed-member reading of a body's reading applies a term only where the
+/// body's context defines one for a core term: under the keyword spellings
+/// alone, or beside containers of terms for no core term, a typed member of
+/// the body is decoded as written.
+#[test]
+fn the_typed_member_reading_of_a_body_applies_only_the_terms_its_context_defines_for_core_terms() {
+    assert!(ContextReading::keyword_spellings().for_typed_member().reads_as_written());
+    let mut tags = ContainerTerms::none();
+    tags.contain("tags", TermContainer::Set);
+    assert!(
+        ContextReading::new(CoreTermAliases::keyword_spellings(), &tags)
+            .for_typed_member()
+            .reads_as_written()
+    );
+    let aliases = aliasing("ident", "id");
+    let none = ContainerTerms::none();
+    assert!(!ContextReading::new(&aliases, &none).for_typed_member().reads_as_written());
 }
 
 /// IETF RFC 7946 section 6.1: a foreign member of a geometry is data. The

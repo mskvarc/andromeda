@@ -13,7 +13,10 @@
 //! The object's members are named as its [`MemberNaming`] says: a `GeoJSON`
 //! text names each as written, and a geometry of an NGSI-LD document also
 //! reads `@type` as its `type` and `@id` as its member `id` (ETSI GS CIM 009
-//! v1.9.1 clause 4.4).
+//! v1.9.1 clause 4.4). Every reader of a geometry of a document takes it as
+//! [`WrittenGeometry::into_typed`] gives it, which refuses any other JSON-LD
+//! keyword the object holds, so a `GeoProperty` value and a registration's
+//! geometry are refused alike.
 
 use crate::{
     coordinate_tape::CoordinateTape,
@@ -23,6 +26,7 @@ use crate::{
     geometry_member_reading::{GeometryKey, GeometryKeySeed, read_member},
     geometry_members::{ForeignMemberReading, GeometryMembers, JsonLdKeywordMember},
     member_naming::MemberNaming,
+    typed_geometry_refusal::TypedGeometryRefusal,
 };
 use andromeda_ngsi_ld_number::json_value::value_census::MemberName;
 use serde::de::{Deserialize, DeserializeSeed, Deserializer, Error as DeserializeError, IgnoredAny, MapAccess, SeqAccess, Visitor};
@@ -100,10 +104,28 @@ impl WrittenGeometry {
         }
     }
 
-    /// The geometry the object spells, or why it spells none, and the first
-    /// member it carries named by a JSON-LD keyword.
-    pub fn into_parts(self) -> (Result<Geometry, GeometryError>, Option<JsonLdKeywordMember>) {
-        (self.geometry, self.json_ld_keyword)
+    /// The typed geometry the object spells as a geometry of an NGSI-LD
+    /// document.
+    ///
+    /// The typed geometry keeps the object's positions, its `bbox` and its
+    /// foreign members (IETF RFC 7946 sections 5 and 6.1), so it renders again
+    /// as it was written (ETSI GS CIM 009 v1.9.1 clause 4.6.4). Read under
+    /// [`MemberNaming::NgsiLdDocument`], its `type` and `id` are read in the
+    /// keyword spellings clause 4.4 lets a request write. Any other JSON-LD
+    /// keyword is no `GeoJSON` member at all but JSON-LD a processor would act
+    /// on (an `@context` there is one clause 5.5.7 refuses), so an object
+    /// carrying one is refused before its geometry is looked at.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`TypedGeometryRefusal::JsonLdKeyword`] naming the first member
+    /// named by such a keyword, and otherwise the [`GeometryError`] of an
+    /// object clause 4.7.1 refuses.
+    pub fn into_typed(self) -> Result<Geometry, TypedGeometryRefusal> {
+        match self.json_ld_keyword {
+            Some(keyword) => Err(TypedGeometryRefusal::JsonLdKeyword { keyword }),
+            None => Ok(self.geometry?),
+        }
     }
 
     /// The written geometry `members` spell.
@@ -259,6 +281,7 @@ mod tests {
         geometry_census::GeometryPositionLimit,
         geometry_type::GeometryType,
         member_naming::MemberNaming,
+        typed_geometry_refusal::TypedGeometryRefusal,
         written_geometry::WrittenGeometry,
     };
     use serde::de::DeserializeSeed;
@@ -338,8 +361,10 @@ mod tests {
     /// The geometry `written` spells, or why it spells none, and the name of
     /// the first member it carries named by a JSON-LD keyword.
     fn parts(written: WrittenGeometry) -> (Result<Geometry, GeometryError>, Option<String>) {
-        let (geometry, keyword) = written.into_parts();
-        (geometry, keyword.map(|keyword| AsRef::<str>::as_ref(&keyword).to_owned()))
+        (
+            written.geometry,
+            written.json_ld_keyword.map(|keyword| AsRef::<str>::as_ref(&keyword).to_owned()),
+        )
     }
 
     #[test]
@@ -408,8 +433,37 @@ mod tests {
     /// name holds, so a refusal naming it stays one line of prose.
     #[test]
     fn a_keyword_member_is_written_back_escaped() {
-        let (_, keyword) = read_named(r#"{"type": "Point", "coordinates": [1, 2], "@a'\nb": 1}"#, MemberNaming::NgsiLdDocument).into_parts();
+        let keyword = read_named(r#"{"type": "Point", "coordinates": [1, 2], "@a'\nb": 1}"#, MemberNaming::NgsiLdDocument).json_ld_keyword;
         pretty_assertions::assert_eq!(keyword.map(|keyword| keyword.to_string()).as_deref(), Some(r"@a\'\nb"));
+    }
+
+    /// ETSI GS CIM 009 v1.9.1 clause 4.4: a document geometry is read as typed
+    /// with its keyword spellings of `type` and `id`; any other keyword is
+    /// refused by name before the geometry is looked at, and a geometry
+    /// without one is refused for what it lacks.
+    #[test]
+    fn a_document_geometry_is_typed_unless_it_holds_another_keyword() {
+        let typed = read_named(
+            r#"{"@type": "Point", "coordinates": [1, 2], "@id": "urn:ngsi-ld:Geometry:1"}"#,
+            MemberNaming::NgsiLdDocument,
+        )
+        .into_typed()
+        .expect("a point");
+        pretty_assertions::assert_eq!(typed.form().geometry_type(), GeometryType::Point);
+        for (text, named) in [
+            (r#"{"type": "Point", "coordinates": [1, 2], "@value": 1}"#, "@value"),
+            (r#"{"@list": [1], "coordinates": [1, 2]}"#, "@list"),
+        ] {
+            let refusal = read_named(text, MemberNaming::NgsiLdDocument).into_typed().expect_err("a keyword is refused");
+            let TypedGeometryRefusal::JsonLdKeyword { keyword } = refusal else {
+                panic!("{text} is refused for its keyword, not {refusal:?}");
+            };
+            pretty_assertions::assert_eq!(AsRef::<str>::as_ref(&keyword), named, "{text}");
+        }
+        let refusal = read_named(r#"{"coordinates": [1, 2]}"#, MemberNaming::NgsiLdDocument)
+            .into_typed()
+            .expect_err("no type");
+        assert!(matches!(refusal, TypedGeometryRefusal::Geometry(GeometryError::MissingType)), "{refusal:?}");
     }
 
     /// A refused geometry fails the decoding of a `Geometry` with the

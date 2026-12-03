@@ -7,12 +7,9 @@
 //! form is another matter, and is told apart: it is a fault of the tree being
 //! read, not of what a client or a peer wrote.
 
-use crate::{
-    attribute::geo_property::TypedGeometryRefusal,
-    temporal::{aggregated_decoding::AggregateRefusal, plural_member_refusal::PluralMemberRefusal},
-};
+use crate::temporal::{aggregated_decoding::AggregateRefusal, plural_member_refusal::PluralMemberRefusal};
 use andromeda_json_literal::admission::JsonLiteralError;
-use andromeda_ngsi_ld_geometry::geojson::GeometryError;
+use andromeda_ngsi_ld_geometry::{geojson::GeometryError, typed_geometry_refusal::TypedGeometryRefusal};
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, attribute_type::AttributeType, reference::NgsiLdReferenceError};
 use andromeda_ngsi_ld_number::json_value::json_pointer::{JsonPointer, JsonPointerSegment};
 use andromeda_ngsi_ld_representation::{attribute_type_validation::AttributeNodeFault, decode_message::DecodeMessage};

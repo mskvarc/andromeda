@@ -1,12 +1,13 @@
 //! How a reader of a geometry object names the members it was written with.
 //!
 //! A `GeoJSON` text names each member as written (IETF RFC 7946 section 3):
-//! the clause 4.7.2 string, the literal text a registration's geometry is read
-//! from, a stored geometry. A geometry written as a JSON object in an NGSI-LD
-//! document is part of the document, expanded with it (ETSI GS CIM 009 v1.9.1
-//! clause 4.7.2), so its `type` is the Core @context's term for `@type` and its
-//! `id` the term for `@id`, and clause 4.4 lets a request write either keyword
-//! in place of its term. Only such a geometry reads the two keyword spellings.
+//! the clause 4.7.2 string, a stored geometry. A geometry written as a JSON
+//! object in an NGSI-LD document (a `GeoProperty` value, a registration's
+//! `location`, `observationSpace` or `operationSpace`) is part of the
+//! document, expanded with it (ETSI GS CIM 009 v1.9.1 clause 4.7.2), so its
+//! `type` is the Core @context's term for `@type` and its `id` the term for
+//! `@id`, and clause 4.4 lets a request write either keyword in place of its
+//! term. Only such a geometry reads the two keyword spellings.
 
 use crate::geometry_member_reading::GeometryKey;
 use andromeda_ngsi_ld_vocabulary::keyword;

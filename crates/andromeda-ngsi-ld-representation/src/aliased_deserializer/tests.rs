@@ -1,13 +1,16 @@
 use crate::{
-    aliased_deserializer::AliasedDeserializer,
+    aliased_deserializer::{AliasedDeserializer, typed_member_capture::TypedMemberCapture},
     compact_node::context_reading::ContextReading,
     container_terms::{ContainerTerms, TermContainer},
     core_term_aliases::CoreTermAliases,
 };
 use andromeda_json_literal::JsonLiteral;
-use serde::{Deserialize, de::DeserializeOwned};
+use serde::{
+    Deserialize,
+    de::{DeserializeOwned, DeserializeSeed, Deserializer},
+};
 use serde_json::value::RawValue;
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, marker::PhantomData};
 
 /// The keyword spellings, with `kind` aliasing `type`, `v` aliasing `value`
 /// and `Prop` aliasing the `Property` class.
@@ -266,4 +269,46 @@ fn a_value_captured_as_json_is_not_reshaped_inside() {
 #[test]
 fn a_json_null_under_a_container_term_is_refused() {
     assert!(read_contained::<Contained>(r#"{"id": "urn:x", "type": "Vehicle", "tags": [null]}"#).is_err());
+}
+
+/// A body whose `geometry` member is captured as a typed member, each of its
+/// members held under the name the reading gives it with the JSON it holds.
+#[derive(Debug, Deserialize)]
+struct CapturedMember {
+    #[serde(deserialize_with = "typed_member")]
+    geometry: BTreeMap<String, JsonLiteral>,
+}
+
+/// The members of a typed member, by the names the reading gives them.
+fn typed_member<'de, D: Deserializer<'de>>(deserializer: D) -> Result<BTreeMap<String, JsonLiteral>, D::Error> {
+    TypedMemberCapture::new(PhantomData).deserialize(deserializer)
+}
+
+/// The members of the captured member of `body`, their JSON as text.
+fn captured(body: &CapturedMember) -> Vec<(&str, &str)> {
+    body.geometry.iter().map(|(name, value)| (name.as_str(), value.text())).collect()
+}
+
+/// A typed member is read as a typed member of a compact node is: the
+/// keyword spelling `@type` reaches its decoding as written, an alias of a
+/// core term is read with its container undone, and a term that stands for
+/// no core term keeps the shape its container gave it (IETF RFC 7946 section
+/// 6.1: a foreign member is data).
+#[test]
+fn a_captured_typed_member_is_read_through_the_typed_member_reading_of_the_body() {
+    let read = read_contained::<CapturedMember>(r#"{"geometry": {"@type": "Point", "kinds": ["Vehicle"], "tags": ["a"]}}"#).expect("the body decodes");
+    pretty_assertions::assert_eq!(captured(&read), vec![("@type", r#""Point""#), ("tags", r#"["a"]"#), ("type", r#""Vehicle""#)]);
+}
+
+/// A reading that applies no term of its own hands the typed member over as
+/// written, as a deserializer that reads no context does.
+#[test]
+fn a_captured_typed_member_under_the_keyword_spellings_alone_is_read_as_written() {
+    let text = r#"{"geometry": {"@type": "Point", "@id": "urn:x", "tags": ["a"]}}"#;
+    let mut reader = serde_json::Deserializer::from_str(text);
+    let keyword_spellings = CapturedMember::deserialize(AliasedDeserializer::new(&mut reader, ContextReading::keyword_spellings())).expect("the body decodes");
+    let without_context = serde_json::from_str::<CapturedMember>(text).expect("the body decodes");
+    let written = vec![("@id", r#""urn:x""#), ("@type", r#""Point""#), ("tags", r#"["a"]"#)];
+    pretty_assertions::assert_eq!(captured(&keyword_spellings), written);
+    pretty_assertions::assert_eq!(captured(&without_context), written);
 }
