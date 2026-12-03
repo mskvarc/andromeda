@@ -11,6 +11,7 @@ mod contexts;
 mod corpus;
 mod deletions;
 mod documents;
+mod member_order;
 mod names;
 mod oracle;
 mod page_corpus;

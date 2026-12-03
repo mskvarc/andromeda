@@ -31,6 +31,7 @@ mod compacted_children;
 mod compacted_deserializer;
 mod compacted_mode;
 mod compacted_node;
+mod compacted_object_builder;
 pub mod compaction_error;
 #[cfg(any(test, feature = "test-support"))]
 pub mod compaction_failure_fixture;

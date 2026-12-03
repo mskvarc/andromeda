@@ -23,13 +23,9 @@ fn tree(value: &Value) -> Compacted<'static> {
         Value::Number(number) => Compacted::Number(number.as_str().parse::<NumberBuf>().expect("a number")),
         Value::String(text) => Compacted::String(Arc::from(text.as_str())),
         Value::Array(items) => Compacted::Array(items.iter().map(tree).collect()),
-        Value::Object(members) => {
-            let mut object = CompactedObject::new();
-            for (name, member) in members {
-                object.insert(Arc::from(name.as_str()), tree(member));
-            }
-            Compacted::Object(object)
-        }
+        Value::Object(members) => Compacted::Object(CompactedObject::of_written(
+            members.iter().map(|(name, member)| (Arc::from(name.as_str()), tree(member))).collect(),
+        )),
     }
 }
 

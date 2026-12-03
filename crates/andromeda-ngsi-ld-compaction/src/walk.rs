@@ -9,8 +9,9 @@
 //! steps live with the nodes they compact.
 
 use crate::{
-    compacted::{Compacted, CompactedObject},
+    compacted::Compacted,
     compacted_mode::CompactedMode,
+    compacted_object_builder::CompactedObjectBuilder,
     expanded_item::{ExpandedItem, date_time_value},
     member_insertion::add_value,
     node_target::NodeTarget,
@@ -77,7 +78,7 @@ impl<'t> Walk<'t> {
     /// carrying a type-scoped context is refused before anything is written,
     /// as the algorithm applies such a context before it compacts the node's
     /// members.
-    pub(crate) fn write_identity(&self, result: &mut CompactedObject<'_>, id: Option<&IriTerm>, types: &[Option<Arc<str>>]) -> Result<(), Undecidable> {
+    pub(crate) fn write_identity(&self, result: &mut CompactedObjectBuilder<'_>, id: Option<&IriTerm>, types: &[Option<Arc<str>>]) -> Result<(), Undecidable> {
         if let Some(id) = id {
             let compacted = self.terms.identifier(id)?;
             result.insert(Arc::clone(self.terms.keywords().id()), optional_string(compacted));
@@ -89,7 +90,12 @@ impl<'t> Walk<'t> {
     /// Write the `@id` and `@type` entries of a node whose `@id` is `id`, a
     /// URI the model holds typed, as [`Walk::write_identity`] does; the `@id`
     /// is held as `id` when it compacts to its own spelling.
-    pub(crate) fn write_stored_identity<'a>(&self, result: &mut CompactedObject<'a>, id: &'a Uri, types: &[Option<Arc<str>>]) -> Result<(), Undecidable> {
+    pub(crate) fn write_stored_identity<'a>(
+        &self,
+        result: &mut CompactedObjectBuilder<'a>,
+        id: &'a Uri,
+        types: &[Option<Arc<str>>],
+    ) -> Result<(), Undecidable> {
         let compacted = if self.terms.is_own_identifier_compaction(id) {
             Compacted::Uri(id)
         } else {
@@ -101,7 +107,7 @@ impl<'t> Walk<'t> {
     }
 
     /// Write the `@type` entry of a node whose types compacted to `types`.
-    fn write_types(&self, result: &mut CompactedObject<'_>, types: &[Option<Arc<str>>]) {
+    fn write_types(&self, result: &mut CompactedObjectBuilder<'_>, types: &[Option<Arc<str>>]) {
         let keywords = self.terms.keywords();
         let value = match types {
             [] => return,

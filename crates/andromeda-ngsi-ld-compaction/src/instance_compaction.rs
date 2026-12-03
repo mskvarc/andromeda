@@ -9,7 +9,8 @@
 
 use crate::{
     carrier_items,
-    compacted::{Compacted, CompactedObject},
+    compacted::Compacted,
+    compacted_object_builder::CompactedObjectBuilder,
     expanded_item::{ExpandedItem, StoredInstance},
     reserved_terms::ReservedMember,
     selected_for::{Property, TypeName},
@@ -34,7 +35,7 @@ impl Walk<'_> {
     /// Compact every attribute of `attributes` into `result`.
     pub(crate) fn compact_stored_attributes<'a>(
         &mut self,
-        result: &mut CompactedObject<'a>,
+        result: &mut CompactedObjectBuilder<'a>,
         attributes: &'a Attributes,
         system_times: SysAttrsInclusion,
     ) -> Result<(), Undecidable> {
@@ -61,7 +62,7 @@ impl Walk<'_> {
     pub(crate) fn compact_stored_instance<'a>(&mut self, stored: &StoredInstance<'a>) -> Result<Compacted<'a>, Undecidable> {
         let instance = stored.instance;
         let value = instance.value();
-        let mut result = CompactedObject::new();
+        let mut result = CompactedObjectBuilder::with_capacity(stored_instance_members(stored));
         let family = self.terms.type_value(TypeName::Family(value.family()))?;
         self.write_identity(&mut result, None, &[family])?;
         self.compact_family_value(&mut result, value)?;
@@ -78,7 +79,7 @@ impl Walk<'_> {
         let dataset_id = stored.dataset_id.map(|dataset_id| ExpandedItem::stored_reference(dataset_id.as_uri()));
         self.compact_reference(&mut result, ReservedMember::DatasetId, dataset_id)?;
         self.compact_stored_attributes(&mut result, instance.sub_attributes(), stored.system_times)?;
-        Ok(Compacted::Object(result))
+        Ok(Compacted::Object(result.finish()))
     }
 
     /// Compact the `entityIdSealed` and `entityTypeSealed` members (clause
@@ -86,7 +87,7 @@ impl Walk<'_> {
     /// core `@context` expands them.
     pub(crate) fn compact_seals<'a>(
         &mut self,
-        result: &mut CompactedObject<'a>,
+        result: &mut CompactedObjectBuilder<'a>,
         entity_id: Option<&Identifier>,
         entity_types: Option<&EntityTypes>,
     ) -> Result<(), Undecidable> {
@@ -102,7 +103,7 @@ impl Walk<'_> {
     }
 
     /// Compact a `DateTime` member, when present.
-    pub(crate) fn compact_date_time(&mut self, result: &mut CompactedObject<'_>, member: ReservedMember, text: Option<&str>) -> Result<(), Undecidable> {
+    pub(crate) fn compact_date_time(&mut self, result: &mut CompactedObjectBuilder<'_>, member: ReservedMember, text: Option<&str>) -> Result<(), Undecidable> {
         let Some(text) = text else {
             return Ok(());
         };
@@ -113,7 +114,7 @@ impl Walk<'_> {
     /// Compact a member holding one node reference, when present.
     pub(crate) fn compact_reference<'a>(
         &mut self,
-        result: &mut CompactedObject<'a>,
+        result: &mut CompactedObjectBuilder<'a>,
         member: ReservedMember,
         reference: Option<ExpandedItem<'a, Stored>>,
     ) -> Result<(), Undecidable> {
@@ -125,7 +126,7 @@ impl Walk<'_> {
 
     /// Compact a family's value carrier and the members only that family
     /// defines.
-    fn compact_family_value<'a>(&mut self, result: &mut CompactedObject<'a>, value: &'a FamilyValue) -> Result<(), Undecidable> {
+    fn compact_family_value<'a>(&mut self, result: &mut CompactedObjectBuilder<'a>, value: &'a FamilyValue) -> Result<(), Undecidable> {
         let carrier = ReservedMember::carrier(ValueCarrier::of(value.family()));
         let items: StoredItems<'a> = match value {
             FamilyValue::Property { values, .. } => ExpandedItem::of_values(values.as_slice(), self.terms)?,
@@ -156,4 +157,24 @@ impl Walk<'_> {
         }
         Ok(())
     }
+}
+
+/// How many members the node of `stored` is written with at most: its type,
+/// its value carrier, the members it holds and its sub-attributes.
+fn stored_instance_members(stored: &StoredInstance<'_>) -> usize {
+    let instance = stored.instance;
+    let value = instance.value();
+    let system_times = match stored.system_times {
+        SysAttrsInclusion::Include => usize::from(instance.created_at().is_some()) + usize::from(instance.modified_at().is_some()),
+        SysAttrsInclusion::Strip => 0,
+    };
+    2 + 2 * usize::from(value.proof().is_some())
+        + usize::from(value.unit_code().is_some())
+        + usize::from(value.value_type().is_some())
+        + usize::from(!value.object_types().is_empty())
+        + usize::from(instance.observed_at().is_some())
+        + usize::from(instance.expires_at().is_some())
+        + system_times
+        + usize::from(stored.dataset_id.is_some())
+        + instance.sub_attributes().len()
 }

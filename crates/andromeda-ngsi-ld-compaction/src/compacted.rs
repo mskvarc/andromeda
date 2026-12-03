@@ -19,10 +19,7 @@ use andromeda_ngsi_ld_lexicon::uri::Uri;
 use andromeda_ngsi_ld_number::json_value::reader_private_members::SERDE_JSON_PRIVATE_NUMBER_MEMBER;
 use jsonld_syntax::NumberBuf;
 use serde::{Serialize, Serializer, ser::SerializeStruct};
-use std::{
-    collections::{BTreeMap, btree_map::Iter as MemberIter},
-    sync::Arc,
-};
+use std::{mem, slice::Iter, sync::Arc};
 
 /// One value of a compacted document.
 #[derive(Debug, Clone)]
@@ -48,39 +45,54 @@ pub(crate) enum Compacted<'a> {
     Uri(&'a Uri),
 }
 
-/// The members of one compacted object, by name.
+/// One member of a compacted object: its name and its value.
+pub(crate) type CompactedMember<'a> = (Arc<str>, Compacted<'a>);
+
+/// The members of one finished compacted object, held in the order of their
+/// names compared as bytes, each name once, in one allocation.
+///
+/// The order is the order every reader is handed the members in, the order
+/// an ordered map of the names gives. The walk writes an object through its
+/// builder, which sorts the members once when the object is finished.
 #[derive(Debug, Clone, Default)]
-pub(crate) struct CompactedObject<'a>(BTreeMap<Arc<str>, Compacted<'a>>);
+pub(crate) struct CompactedObject<'a>(Vec<CompactedMember<'a>>);
 
 impl<'a> CompactedObject<'a> {
-    /// An object without members.
-    pub(crate) const fn new() -> CompactedObject<'a> {
-        CompactedObject(BTreeMap::new())
+    /// The object holding `members`, whose names are distinct, put in name
+    /// order.
+    pub(crate) fn of_distinct(mut members: Vec<CompactedMember<'a>>) -> CompactedObject<'a> {
+        members.sort_unstable_by(|(left, _), (right, _)| left.cmp(right));
+        CompactedObject(members)
     }
 
-    /// Set the member `key` to `value`, replacing whatever it held.
-    pub(crate) fn insert(&mut self, key: Arc<str>, value: Compacted<'a>) {
-        self.0.insert(key, value);
-    }
-
-    /// The member `key`.
-    pub(crate) fn get(&self, key: &str) -> Option<&Compacted<'a>> {
-        self.0.get(key)
-    }
-
-    /// The member `key`, for mutation.
-    pub(crate) fn get_mut(&mut self, key: &str) -> Option<&mut Compacted<'a>> {
-        self.0.get_mut(key)
+    /// The object holding `members` in the order they were written, put in
+    /// name order; a name written more than once keeps its first key and its
+    /// last value, as setting it again in an ordered map does.
+    pub(crate) fn of_written(mut members: Vec<CompactedMember<'a>>) -> CompactedObject<'a> {
+        members.sort_by(|(left, _), (right, _)| left.cmp(right));
+        members.dedup_by(|later, kept| {
+            if later.0 != kept.0 {
+                return false;
+            }
+            mem::swap(&mut later.1, &mut kept.1);
+            true
+        });
+        CompactedObject(members)
     }
 
     /// How many members the object has.
-    pub(crate) fn len(&self) -> usize {
+    pub(crate) const fn len(&self) -> usize {
         self.0.len()
     }
 
     /// The members, in the order of their names.
-    pub(crate) fn iter(&self) -> MemberIter<'_, Arc<str>, Compacted<'a>> {
+    pub(crate) fn iter(&self) -> Iter<'_, CompactedMember<'a>> {
         self.0.iter()
+    }
+
+    /// The members, in the order of their names, given up.
+    pub(crate) fn into_members(self) -> Vec<CompactedMember<'a>> {
+        self.0
     }
 }
 
@@ -130,20 +142,6 @@ impl Serialize for Compacted<'_> {
 }
 
 impl<'a> Compacted<'a> {
-    /// The value as an object, for mutation, when it is one.
-    pub(crate) const fn as_object_mut(&mut self) -> Option<&mut CompactedObject<'a>> {
-        match self {
-            Compacted::Object(members) => Some(members),
-            Compacted::Null
-            | Compacted::Boolean(_)
-            | Compacted::Number(_)
-            | Compacted::String(_)
-            | Compacted::Array(_)
-            | Compacted::Geometry(_)
-            | Compacted::Uri(_) => None,
-        }
-    }
-
     /// The value, held as `uri` when it is the string of `uri`'s stored
     /// spelling. A string compaction spelled otherwise (a compact IRI, an IRI
     /// relative to the base IRI) stays the string it is, for the compact model
@@ -191,10 +189,22 @@ impl ProcessorJsonReader for ProcessorCompacted {
     }
 
     fn object(&mut self, members: Vec<(String, Compacted<'static>)>) -> Compacted<'static> {
-        let mut object = CompactedObject::new();
-        for (key, value) in members {
-            object.insert(Arc::from(key), value);
-        }
-        Compacted::Object(object)
+        let mut named = Vec::with_capacity(members.len());
+        named.extend(members.into_iter().map(|(key, value)| (Arc::from(key), value)));
+        Compacted::Object(CompactedObject::of_written(named))
     }
 }
+
+// Only tests read a finished object by name; production code hands its
+// members over in order.
+#[cfg(test)]
+impl<'a> CompactedObject<'a> {
+    /// The member `key`.
+    pub(crate) fn get(&self, key: &str) -> Option<&Compacted<'a>> {
+        let found = self.0.binary_search_by(|(name, _)| (**name).cmp(key)).ok()?;
+        self.0.get(found).map(|(_, value)| value)
+    }
+}
+
+#[cfg(test)]
+mod tests;
