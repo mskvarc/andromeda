@@ -62,6 +62,9 @@ mod term_context;
 #[cfg(test)]
 mod term_selection_tests;
 mod undecidable;
+mod value_rule;
+#[cfg(test)]
+mod value_rule_tests;
 mod value_shape;
 mod walk;
 

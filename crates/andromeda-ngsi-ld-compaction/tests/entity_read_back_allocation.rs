@@ -20,7 +20,9 @@
 //! value is admitted by writing its canonical text once, so the counts hold
 //! no JSON text written for a member to be read back. The `id` and each
 //! `datasetId` reach the typed Entity as the URI the state holds, so the
-//! counts hold no parse of their text.
+//! counts hold no parse of their text. A value and an identifier that compact
+//! to themselves are written by the walk, so the counts hold no answer of the
+//! processor for them.
 //!
 //! The measurement counts the allocations of the calling thread alone, so the
 //! other tests of the binary do not disturb it; the compaction runs on a
@@ -46,11 +48,11 @@ const ATTRIBUTES: usize = 50;
 
 /// Allocations reading back the stored Entity of 50 and of 100 Attributes
 /// under the Core @context.
-const CORE_READ_BACK_ALLOCATIONS: [u64; 2] = [2_121, 4_183];
+const CORE_READ_BACK_ALLOCATIONS: [u64; 2] = [1_470, 2_882];
 
 /// Allocations reading back the stored Entity of 50 and of 100 Attributes
 /// under the user @context that gives `a0` a container.
-const USER_CONTEXT_READ_BACK_ALLOCATIONS: [u64; 2] = [2_122, 4_184];
+const USER_CONTEXT_READ_BACK_ALLOCATIONS: [u64; 2] = [1_471, 2_883];
 
 /// The stored document of an Entity holding `attributes` Properties
 /// `https://example.org/a0`, `https://example.org/a1`, and so on, each with

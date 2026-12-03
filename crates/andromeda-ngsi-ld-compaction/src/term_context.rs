@@ -30,10 +30,12 @@ use crate::{
     selected_for::{Property, TypeName},
     selection::{SelectedTerm, Selection, TypeValue},
     undecidable::Undecidable,
+    value_rule::ValueRule,
     value_shape::{NodeIdentity, ShapeClass, ValueShape},
 };
 use andromeda_json_literal::processor_json::read_processor_json;
 use andromeda_jsonld::engine::compaction_context::CompactionContext;
+use andromeda_ngsi_ld_lexicon::uri::Uri;
 use andromeda_ngsi_ld_representation::compact_node::context_node::ContextNode;
 use jsonld::{
     BlankIdBuf,
@@ -207,8 +209,36 @@ impl TermContext {
         compact_iri(no_vocabulary(), self.context(), id, false, false, self.options).map_err(confused)
     }
 
-    /// A value object compacted under `key` (JSON-LD 1.1 API section 6.3).
-    pub(crate) fn value<'a>(&self, value: &Value<IriBuf>, key: &str) -> Result<Compacted<'a>, Undecidable> {
+    /// Whether the `@id` value `id` is known to be its own IRI compaction with
+    /// `vocab` false (JSON-LD 1.1 API, IRI Compaction): no prefix term's IRI
+    /// mapping starts it, so no compact IRI is made of it; its scheme is no
+    /// term, which the library refuses as an IRI confused with a prefix; and
+    /// the context has no base IRI to make it relative to. The check is
+    /// sufficient, not necessary: an identifier it leaves out, one under a
+    /// base IRI with another scheme among them, is compacted by the library.
+    pub(crate) fn is_own_identifier_compaction(&self, id: &Uri) -> bool {
+        let id = id.as_str();
+        let context = self.context();
+        context.base_iri().is_none()
+            && id.split_once(':').is_some_and(|(scheme, _)| !context.contains_term(scheme))
+            && !context
+                .prefix_terms()
+                .iter()
+                .any(|(_, mapping)| id.strip_prefix(mapping.as_str()).is_some_and(|suffix| !suffix.is_empty()))
+    }
+
+    /// A value object compacted under `key` (JSON-LD 1.1 API section 6.3):
+    /// its bare `@value` where the key's rule says so, by the processor
+    /// otherwise.
+    pub(crate) fn value<'a>(&self, value: &Value<IriBuf>, key: &SelectedTerm) -> Result<Compacted<'a>, Undecidable> {
+        match key.values().bare(value) {
+            Some(bare) => Ok(bare),
+            None => self.processor_value(value, key.key()),
+        }
+    }
+
+    /// A value object compacted under `key` by the processor.
+    pub(crate) fn processor_value<'a>(&self, value: &Value<IriBuf>, key: &str) -> Result<Compacted<'a>, Undecidable> {
         compact_value(no_vocabulary(), value, None, self.context(), Some(key), self.options)
             .map(|compacted| read_processor_json(compacted, &mut ProcessorCompacted))
             .map_err(confused)
@@ -245,7 +275,8 @@ impl TermContext {
         };
         let container = self.container(&key);
         let form = ArrayForm::from(values_as_array(container, &key, self.options.compact_arrays));
-        Ok(Some(SelectedTerm::new(key, container, form)))
+        let values = ValueRule::of(self.context(), &key);
+        Ok(Some(SelectedTerm::new(key, container, form, values)))
     }
 
     /// What term selection reads off a node's `@id`, or `None` when only the

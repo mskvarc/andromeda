@@ -12,6 +12,7 @@ use crate::{
     compacted::{Compacted, ProcessorCompacted},
     compacted_mode::CompactedMode,
     node_target::NodeTarget,
+    reserved_terms::reserved,
     term_context::TermContext,
     undecidable::Undecidable,
 };
@@ -53,6 +54,9 @@ pub(crate) struct StoredInstance<'a> {
 pub(crate) enum ExpandedItem<'a, M: ValueMode> {
     /// A value object.
     Value(Value<IriBuf>),
+    /// A value object of the NGSI-LD `DateTime` datatype (clause 4.6.3), held
+    /// as its text: a clause 4.8 time, `observedAt`, `expiresAt`.
+    DateTime(Arc<str>),
     /// A node reference: a node object holding only an `@id`.
     Reference(NodeTarget),
     /// A node reference to a URI the model holds typed, with the `@id` it
@@ -111,11 +115,6 @@ impl<M: ValueMode> ExpandedItem<'_, M> {
         ExpandedItem::Value(Value::Literal(Literal::String(text.into()), None))
     }
 
-    /// A string value object of `datatype`.
-    pub(crate) fn typed_text(text: &str, datatype: IriBuf) -> Self {
-        ExpandedItem::Value(Value::Literal(Literal::String(text.into()), Some(datatype)))
-    }
-
     /// A string value object in `language`.
     pub(crate) fn tagged_text(text: &str, language: &str) -> Self {
         let tagged = LangString::with_language(text.into(), LenientLangTagBuf::from(language.to_owned()));
@@ -138,6 +137,7 @@ impl<M: ValueMode> ExpandedItem<'_, M> {
     pub(crate) fn kind(&self) -> ValueKind<'_, IriBuf, BlankIdBuf> {
         match self {
             ExpandedItem::Value(value) => value_kind(value),
+            ExpandedItem::DateTime(_) => date_time_kind(),
             ExpandedItem::Reference(target) | ExpandedItem::StoredReference(_, target) => ValueKind::Node { id: target.id() },
             ExpandedItem::Node(_, target) => ValueKind::Node {
                 id: target.as_ref().and_then(NodeTarget::id),
@@ -162,11 +162,19 @@ pub(crate) fn value_kind(value: &Value<IriBuf>) -> ValueKind<'_, IriBuf, BlankId
     }
 }
 
+/// The shape of a value object of the NGSI-LD `DateTime` datatype.
+pub(crate) fn date_time_kind() -> ValueKind<'static, IriBuf, BlankIdBuf> {
+    ValueKind::Literal {
+        datatype: Some(&reserved().date_time),
+    }
+}
+
 /// The JSON a value object carries under `@value`, without its type,
-/// language or direction: what a language map holds per language.
+/// language or direction: what a language map holds per language, and what
+/// a value object compacting to its `@value` is written as.
 pub(crate) fn scalar_of<'a>(value: &Value<IriBuf>) -> Compacted<'a> {
-    // clone: the language map owns the scalar it holds, the item keeps its
-    // value object
+    // clone: the tree owns the scalar it holds, the item keeps its value
+    // object
     match value {
         Value::Literal(literal, _) => match literal {
             Literal::Null => Compacted::Null,
@@ -177,6 +185,11 @@ pub(crate) fn scalar_of<'a>(value: &Value<IriBuf>) -> Compacted<'a> {
         Value::LangString(string) => Compacted::String(Arc::from(string.as_str())),
         Value::Json(json) => read_processor_json(json.clone(), &mut ProcessorCompacted), // clone: the expanded item keeps its literal
     }
+}
+
+/// The `DateTime` value object of `text`, as the processor reads it.
+pub(crate) fn date_time_value(text: &str) -> Value<IriBuf> {
+    Value::Literal(Literal::String(text.into()), Some(reserved().date_time.clone()))
 }
 
 /// The library's value object for a model literal.
