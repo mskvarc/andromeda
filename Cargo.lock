@@ -1310,6 +1310,7 @@ dependencies = [
  "chrono",
  "compact_str",
  "derive_more",
+ "either",
  "hashbrown 0.17.2",
  "indexmap 2.14.2",
  "iri-rs",
@@ -1855,6 +1856,7 @@ dependencies = [
 name = "andromeda-postgresql-context-store"
 version = "1.1.0"
 dependencies = [
+ "allocation-counter",
  "andromeda-architecture-checks",
  "andromeda-component-report",
  "andromeda-configuration",
