@@ -39,11 +39,11 @@ const JSON_VALUES: usize = 1_000;
 
 /// Allocations expanding the Entity of 50 and of 100 attributes under the
 /// Core @context.
-const CORE_ENTITY_EXPANSION_ALLOCATIONS: [u64; 2] = [2_378, 4_729];
+const CORE_ENTITY_EXPANSION_ALLOCATIONS: [u64; 2] = [2_028, 4_029];
 
 /// Allocations expanding the Entity of 50 and of 100 attributes under the
 /// user @context that gives `a0` a container.
-const USER_CONTEXT_ENTITY_EXPANSION_ALLOCATIONS: [u64; 2] = [2_377, 4_728];
+const USER_CONTEXT_ENTITY_EXPANSION_ALLOCATIONS: [u64; 2] = [2_027, 4_028];
 
 /// Allocations expanding the Polygon of 10,000 and of 20,000 fractional
 /// ordinates.
@@ -54,7 +54,7 @@ const FRACTIONAL_POLYGON_EXPANSION_ALLOCATIONS: [u64; 2] = [41, 41];
 const INTEGRAL_POLYGON_EXPANSION_ALLOCATIONS: [u64; 2] = [41, 41];
 
 /// Allocations expanding the `JsonProperty` of 1,000 and of 2,000 values.
-const JSON_PROPERTY_EXPANSION_ALLOCATIONS: [u64; 2] = [5_384, 10_835];
+const JSON_PROPERTY_EXPANSION_ALLOCATIONS: [u64; 2] = [1_888, 3_839];
 
 /// The processed context of `spec`, from an engine that loads nothing
 /// remote.

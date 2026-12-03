@@ -8,7 +8,7 @@
 //! it with the number range in one pass.
 
 use crate::number_token::NumberToken;
-use bigdecimal::{BigDecimal, ParseBigDecimalError, RoundingMode, Zero, serde::json_num};
+use bigdecimal::{BigDecimal, ParseBigDecimalError, RoundingMode, Zero, num_bigint::BigInt, serde::json_num};
 use derive_more::Display;
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error as DeserializeError, ser::Error as SerializeError};
 use serde_json::Number;
@@ -160,8 +160,11 @@ impl FromStr for JsonNumber {
     type Err = JsonNumberError;
 
     fn from_str(value: &str) -> Result<JsonNumber, JsonNumberError> {
+        if let Some(number) = small_number(value) {
+            return Ok(number);
+        }
         let number = Number::from_str(value).map_err(|source| JsonNumberError::InvalidSyntax { source })?;
-        JsonNumber::try_from(&number)
+        exact_decimal_from_json(number.as_str())
     }
 }
 
@@ -215,10 +218,26 @@ macro_rules! impl_integer_conversion {
 // range, so these conversions are infallible without bypassing validation.
 impl_integer_conversion!(i8, i16, i32, i64, i128, u8, u16, u32, u64, u128);
 
+/// Parse a grammar-checked JSON number, built straight from its digits when
+/// they fit a machine integer and through the exact decimal otherwise.
+fn checked_decimal_from_json(value: &str) -> Result<JsonNumber, JsonNumberError> {
+    small_number(value).map_or_else(|| exact_decimal_from_json(value), Ok)
+}
+
+/// The number a token without an exponent and of at most nineteen digits
+/// spells, built from its digits with no text, no digit buffer and no
+/// normalizing round trip. The big integer holds its one digit word inline, so
+/// nothing is allocated. The decimal is the one [`exact_decimal_from_json`]
+/// builds for the same token, scale included.
+fn small_number(value: &str) -> Option<JsonNumber> {
+    let small = NumberToken::parse(value)?.small_decimal()?;
+    Some(JsonNumber(BigDecimal::new(BigInt::from(small.mantissa), small.scale)))
+}
+
 /// Parse a grammar-checked JSON number after validating its range from the
 /// compact spelling. A zero bypasses exponent parsing because all spellings of
 /// zero normalize to the same supported value, including extreme exponents.
-fn checked_decimal_from_json(value: &str) -> Result<JsonNumber, JsonNumberError> {
+fn exact_decimal_from_json(value: &str) -> Result<JsonNumber, JsonNumberError> {
     let Some(shape) = DecimalShape::parse(value) else {
         return Ok(JsonNumber(BigDecimal::zero()));
     };
@@ -304,8 +323,55 @@ andromeda_architecture_checks::forbid_sql!();
 
 #[cfg(test)]
 mod tests {
-    use crate::{JsonNumber, JsonNumberError, MAX_FRACTIONAL_DIGITS, MAX_INTEGRAL_DIGITS};
+    use crate::{JsonNumber, JsonNumberError, MAX_FRACTIONAL_DIGITS, MAX_INTEGRAL_DIGITS, exact_decimal_from_json, small_number};
     use std::{num::NonZeroU8, str::FromStr};
+
+    /// The digits path must build the very representation the exact decimal
+    /// builds, scale included, so every number renders and binds as before.
+    #[test]
+    fn a_small_token_builds_the_decimal_the_exact_path_builds() {
+        let tokens = [
+            "0",
+            "-0",
+            "0.0",
+            "-0.0",
+            "5",
+            "-5",
+            "10",
+            "100",
+            "-120",
+            "1.50",
+            "21.5",
+            "-21.25",
+            "0.05",
+            "0.005",
+            "0.100",
+            "13.1000000",
+            "9999999999999999999",
+            "-9999999999999999999",
+            "1000000000000000000",
+            "0.000000000000000001",
+            "123456789.0123456789",
+        ];
+        for token in tokens {
+            let small = small_number(token).expect("a small token");
+            let exact = exact_decimal_from_json(token).expect("an exact number");
+            pretty_assertions::assert_eq!(small.decimal().as_bigint_and_exponent(), exact.decimal().as_bigint_and_exponent(), "{token}");
+            pretty_assertions::assert_eq!(small.to_string(), exact.to_string(), "{token}");
+            pretty_assertions::assert_eq!(JsonNumber::from_str(token).expect("a number"), exact, "{token}");
+        }
+    }
+
+    #[test]
+    fn a_token_with_an_exponent_or_twenty_digits_takes_the_exact_path() {
+        for token in ["1e2", "1E-7", "0e5", "12345678901234567890", "-0.1234567890123456789", "01", "1.", "+1"] {
+            assert!(small_number(token).is_none(), "{token}");
+        }
+        pretty_assertions::assert_eq!(
+            JsonNumber::from_str("12345678901234567890.5").expect("a long number").to_string(),
+            "12345678901234567890.5"
+        );
+    }
 
     #[test]
     fn raw_numbers_preserve_their_exact_mathematical_values() {
