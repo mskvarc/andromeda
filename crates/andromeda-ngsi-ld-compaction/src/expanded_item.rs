@@ -55,6 +55,10 @@ pub(crate) enum ExpandedItem<'a, M: ValueMode> {
     Value(Value<IriBuf>),
     /// A node reference: a node object holding only an `@id`.
     Reference(NodeTarget),
+    /// A node reference to a URI the model holds typed, with the `@id` it
+    /// stands for; written as that URI wherever it compacts to its own
+    /// spelling.
+    StoredReference(&'a Uri, NodeTarget),
     /// A node of a structured value, with its `@id` when it has one.
     Node(&'a ValueNode<M>, Option<NodeTarget>),
     /// A list object.
@@ -94,6 +98,11 @@ impl<'a, M: CompactedMode> ExpandedItem<'a, M> {
     pub(crate) fn of_values(values: &'a [ExpandedValue<M>], terms: &TermContext) -> Result<Vec<ExpandedItem<'a, M>>, Undecidable> {
         values.iter().map(|value| ExpandedItem::of_value(value, terms)).collect()
     }
+
+    /// A node reference to `uri`, which the model holds typed.
+    pub(crate) fn stored_reference(uri: &'a Uri) -> ExpandedItem<'a, M> {
+        ExpandedItem::StoredReference(uri, NodeTarget::stored(uri))
+    }
 }
 
 impl<M: ValueMode> ExpandedItem<'_, M> {
@@ -129,7 +138,7 @@ impl<M: ValueMode> ExpandedItem<'_, M> {
     pub(crate) fn kind(&self) -> ValueKind<'_, IriBuf, BlankIdBuf> {
         match self {
             ExpandedItem::Value(value) => value_kind(value),
-            ExpandedItem::Reference(target) => ValueKind::Node { id: target.id() },
+            ExpandedItem::Reference(target) | ExpandedItem::StoredReference(_, target) => ValueKind::Node { id: target.id() },
             ExpandedItem::Node(_, target) => ValueKind::Node {
                 id: target.as_ref().and_then(NodeTarget::id),
             },

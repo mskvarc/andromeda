@@ -13,11 +13,13 @@ use crate::{
     compacted_mode::CompactedMode,
     expanded_item::ExpandedItem,
     member_insertion::add_value,
+    node_target::NodeTarget,
     reserved_terms::IriTerm,
     selection::SelectedTerm,
     term_context::TermContext,
     undecidable::Undecidable,
 };
+use andromeda_ngsi_ld_lexicon::uri::Uri;
 use std::sync::Arc;
 
 /// One run of the walk over one document.
@@ -45,6 +47,7 @@ impl<'t> Walk<'t> {
         match item {
             ExpandedItem::Value(value) => self.terms.value(value, key.key()),
             ExpandedItem::Reference(target) => self.terms.reference_value(target, key),
+            ExpandedItem::StoredReference(uri, target) => self.terms.reference_value(target, key).map(|compacted| compacted.carrying(uri)),
             ExpandedItem::Node(node, target) => self.compact_value_node(*node, target.as_ref()),
             ExpandedItem::List(items) => self.compact_nested_list(items, key),
             ExpandedItem::StoredInstance(stored) => self.compact_stored_instance(stored),
@@ -63,18 +66,33 @@ impl<'t> Walk<'t> {
     /// as the algorithm applies such a context before it compacts the node's
     /// members.
     pub(crate) fn write_identity(&self, result: &mut CompactedObject<'_>, id: Option<&IriTerm>, types: &[Option<Arc<str>>]) -> Result<(), Undecidable> {
-        let keywords = self.terms.keywords();
         if let Some(id) = id {
             let compacted = self.terms.identifier(id)?;
-            result.insert(Arc::clone(keywords.id()), optional_string(compacted));
+            result.insert(Arc::clone(self.terms.keywords().id()), optional_string(compacted));
         }
+        self.write_types(result, types);
+        Ok(())
+    }
+
+    /// Write the `@id` and `@type` entries of a node whose `@id` is `id`, a
+    /// URI the model holds typed, as [`Walk::write_identity`] does; the `@id`
+    /// is held as `id` when it compacts to its own spelling.
+    pub(crate) fn write_stored_identity<'a>(&self, result: &mut CompactedObject<'a>, id: &'a Uri, types: &[Option<Arc<str>>]) -> Result<(), Undecidable> {
+        let compacted = self.terms.identifier(NodeTarget::stored(id).term())?;
+        result.insert(Arc::clone(self.terms.keywords().id()), optional_string(compacted).carrying(id));
+        self.write_types(result, types);
+        Ok(())
+    }
+
+    /// Write the `@type` entry of a node whose types compacted to `types`.
+    fn write_types(&self, result: &mut CompactedObject<'_>, types: &[Option<Arc<str>>]) {
+        let keywords = self.terms.keywords();
         let value = match types {
-            [] => return Ok(()),
+            [] => return,
             [single] => optional_string(single.clone()),
             several => Compacted::Array(several.iter().cloned().map(optional_string).collect()),
         };
         add_value(result, keywords.type_key(), value, keywords.types_form());
-        Ok(())
     }
 }
 

@@ -16,6 +16,7 @@ mod oracle;
 mod page_corpus;
 mod remembered_walk;
 mod store_reads;
+mod stored_identifiers;
 mod system_times_tests;
 
 use crate::{
@@ -159,7 +160,7 @@ fn typed_geometries(node: &Compacted<'_>) -> usize {
         Compacted::Geometry(_) => 1,
         Compacted::Array(items) => items.iter().map(typed_geometries).sum(),
         Compacted::Object(members) => members.iter().map(|(_, member)| typed_geometries(member)).sum(),
-        Compacted::Null | Compacted::Boolean(_) | Compacted::Number(_) | Compacted::String(_) => 0,
+        Compacted::Null | Compacted::Boolean(_) | Compacted::Number(_) | Compacted::String(_) | Compacted::Uri(_) => 0,
     }
 }
 

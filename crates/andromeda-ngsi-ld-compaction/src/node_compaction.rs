@@ -44,9 +44,9 @@ impl Walk<'_> {
 
     /// Compact a `ListRelationship` item written as a Relationship object,
     /// `{"hasObject": [{"@id": uri}]}`.
-    pub(crate) fn compact_wrapped_object<'a>(&mut self, uri: &Uri) -> Result<Compacted<'a>, Undecidable> {
+    pub(crate) fn compact_wrapped_object<'a>(&mut self, uri: &'a Uri) -> Result<Compacted<'a>, Undecidable> {
         let mut result = CompactedObject::new();
-        let target: [ExpandedItem<'a, Stored>; 1] = [ExpandedItem::Reference(NodeTarget::stored(uri))];
+        let target: [ExpandedItem<'a, Stored>; 1] = [ExpandedItem::stored_reference(uri)];
         self.compact_property(&mut result, Property::Reserved(ReservedMember::Object), &target)?;
         Ok(Compacted::Object(result))
     }

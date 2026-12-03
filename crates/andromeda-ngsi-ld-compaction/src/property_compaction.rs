@@ -68,7 +68,7 @@ impl Walk<'_> {
                 self.terms.select(property, ValueShape::List(&kinds))
             }
             ExpandedItem::Value(value) => self.terms.select(property, ValueShape::Value(value)),
-            ExpandedItem::Reference(target) => self.terms.select(property, ValueShape::Node(Some(target))),
+            ExpandedItem::Reference(target) | ExpandedItem::StoredReference(_, target) => self.terms.select(property, ValueShape::Node(Some(target))),
             ExpandedItem::Node(_, target) => self.terms.select(property, ValueShape::Node(target.as_ref())),
             ExpandedItem::StoredInstance(_) | ExpandedItem::WrittenInstance(_) | ExpandedItem::Geometry(_) | ExpandedItem::WrappedObject(_) => {
                 self.terms.select(property, ValueShape::Node(None))
@@ -96,6 +96,7 @@ impl Walk<'_> {
         let (compacted, language) = match item {
             ExpandedItem::Value(value) => (scalar_of(value), value.language().map(|language| Arc::from(language.as_str()))),
             ExpandedItem::Reference(_)
+            | ExpandedItem::StoredReference(..)
             | ExpandedItem::Node(..)
             | ExpandedItem::List(_)
             | ExpandedItem::StoredInstance(_)
@@ -130,10 +131,13 @@ impl Walk<'_> {
     ) -> Result<(), Undecidable> {
         let compacted = match self.compact_collection(items, key)? {
             array @ Compacted::Array(_) => array,
-            single
-            @ (Compacted::Null | Compacted::Boolean(_) | Compacted::Number(_) | Compacted::String(_) | Compacted::Object(_) | Compacted::Geometry(_)) => {
-                Compacted::Array(vec![single])
-            }
+            single @ (Compacted::Null
+            | Compacted::Boolean(_)
+            | Compacted::Number(_)
+            | Compacted::String(_)
+            | Compacted::Object(_)
+            | Compacted::Geometry(_)
+            | Compacted::Uri(_)) => Compacted::Array(vec![single]),
         };
         if key.container().contains(ContainerKind::List) {
             result.insert(Arc::clone(key.key()), compacted);

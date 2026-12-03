@@ -7,7 +7,7 @@
 //! `hasValue` as its geometry node or the clause 4.7.2 string. A stored and a
 //! written instance carry the same shapes, so both build their items here.
 
-use crate::{compacted_mode::CompactedMode, expanded_item::ExpandedItem, node_target::NodeTarget, term_context::TermContext, undecidable::Undecidable};
+use crate::{compacted_mode::CompactedMode, expanded_item::ExpandedItem, term_context::TermContext, undecidable::Undecidable};
 use andromeda_json_literal::{JsonLiteral, processor_json::processor_string};
 use andromeda_ngsi_ld_entity::{
     document::value_carrier::ValueCarrier,
@@ -21,8 +21,8 @@ use andromeda_ngsi_ld_vocabulary::ngsi_ld_null::NULL_URI;
 use jsonld::Value;
 
 /// One node reference per URI the store holds: a Relationship's objects.
-pub(crate) fn stored_references<'a, 'u, M: CompactedMode>(uris: impl IntoIterator<Item = &'u Uri>) -> Vec<ExpandedItem<'a, M>> {
-    uris.into_iter().map(|uri| ExpandedItem::Reference(NodeTarget::stored(uri))).collect()
+pub(crate) fn stored_references<'a, M: CompactedMode>(uris: impl IntoIterator<Item = &'a Uri>) -> Vec<ExpandedItem<'a, M>> {
+    uris.into_iter().map(ExpandedItem::stored_reference).collect()
 }
 
 /// One node reference per name the model holds as text: vocab terms, object
@@ -62,7 +62,7 @@ pub(crate) fn object_list<M: CompactedMode>(objects: &[ListObject]) -> Vec<Expan
     let items = objects
         .iter()
         .map(|object| match object {
-            ListObject::Bare(uri) => ExpandedItem::Reference(NodeTarget::stored(uri)),
+            ListObject::Bare(uri) => ExpandedItem::stored_reference(uri),
             ListObject::Literal(uri) => ExpandedItem::text(uri.as_str()),
             ListObject::Wrapped(uri) => ExpandedItem::WrappedObject(uri),
         })

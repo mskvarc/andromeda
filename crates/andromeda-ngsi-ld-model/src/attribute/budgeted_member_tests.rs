@@ -102,6 +102,17 @@ fn one_target_costs_one_value_of_the_budget() {
 }
 
 #[test]
+fn one_target_held_typed_costs_one_value_of_the_budget() {
+    let budget = budget(1);
+    let uri: Uri = "urn:a:1".parse().expect("a URI");
+    let held = OneOrMany::recorded_one(uri, Some(&budget));
+    pretty_assertions::assert_eq!(held, read(OneOrMany::<Uri>::within(None), r#""urn:a:1""#));
+    assert!(!budget.is_spent());
+    budget.spend();
+    assert!(budget.is_spent());
+}
+
+#[test]
 fn object_list_entries_past_the_limit_are_cut_one_entry_past_it() {
     let budget = budget(2);
     let list = read(

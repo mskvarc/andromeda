@@ -7,7 +7,7 @@
 
 use crate::{
     attribute::instance_node::required,
-    compact_member::decoded,
+    compact_member::{decoded, decoded_dataset_selector, decoded_identifier},
     node_refusal::{NodeReadError, NodeRefusal, RefusedMember},
 };
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Identifier, time::date_time::NgsiLdDateTime};
@@ -16,6 +16,7 @@ use andromeda_ngsi_ld_representation::{compact_node::CompactNode, value_budget::
 use cefact_units::UnitCode;
 use chrono::{DateTime, Utc};
 use serde::de::{DeserializeOwned, DeserializeSeed};
+use serde_json::Error as JsonError;
 use std::{marker::PhantomData, str::FromStr};
 
 /// The attribute name an instance is written under.
@@ -87,12 +88,39 @@ where
     S: for<'de> DeserializeSeed<'de, Value = T>,
     N: CompactNode<'n>,
 {
+    present_member_by(member, name, |member| member.decoded_by(seed_for(member.value_budget())))
+}
+
+/// Decode a member that is present by `decode`, the refusal left for the
+/// caller to locate: a JSON `null` is no value of any member (clause 5.2.1).
+///
+/// # Errors
+///
+/// As [`present_member`].
+pub(crate) fn present_member_by<'n, T, N: CompactNode<'n>>(
+    member: N,
+    name: RefusedMember,
+    decode: impl FnOnce(N) -> Result<T, JsonError>,
+) -> Result<T, NodeReadError> {
     if member.is_null() {
         return Err(NodeRefusal::Null.into());
     }
+    decode(member).map_err(|source| NodeRefusal::Member { member: name, source }.into())
+}
+
+/// Decode an optional member by `decode`, located at it: absent is no value.
+///
+/// # Errors
+///
+/// As [`present_member`].
+pub(crate) fn optional_member_by<'n, T, N: CompactNode<'n>>(
+    member: Option<N>,
+    name: RefusedMember,
+    decode: impl FnOnce(N) -> Result<T, JsonError>,
+) -> Result<Option<T>, NodeReadError> {
     member
-        .decoded_by(seed_for(member.value_budget()))
-        .map_err(|source| NodeRefusal::Member { member: name, source }.into())
+        .map(|member| present_member_by(member, name, decode).map_err(|error| error.within_member(&name.to_string())))
+        .transpose()
 }
 
 /// Decode an optional member by the seed `seed_for` builds from the budget of
@@ -111,9 +139,7 @@ where
     S: for<'de> DeserializeSeed<'de, Value = T>,
     N: CompactNode<'n>,
 {
-    member
-        .map(|member| present_member_within(member, name, seed_for).map_err(|error| error.within_member(&name.to_string())))
-        .transpose()
+    optional_member_by(member, name, |member| member.decoded_by(seed_for(member.value_budget())))
 }
 
 /// Decode an optional member, located at it: absent is no value.
@@ -122,9 +148,7 @@ where
 ///
 /// As [`present_member`].
 pub(crate) fn optional_member<'n, T: DeserializeOwned, N: CompactNode<'n>>(member: Option<N>, name: RefusedMember) -> Result<Option<T>, NodeReadError> {
-    member
-        .map(|member| present_member(member, name).map_err(|error| error.within_member(&name.to_string())))
-        .transpose()
+    optional_member_by(member, name, decoded)
 }
 
 /// Read an optional instant member (`observedAt`, `expiresAt`, a system
@@ -149,5 +173,14 @@ pub(crate) fn optional_instant_member<'n, N: CompactNode<'n>>(member: Option<N>,
 /// Returns [`NodeRefusal::Member`] when the member is neither the `@none`
 /// keyword nor a URI.
 pub(crate) fn optional_dataset_member<'n, N: CompactNode<'n>>(member: Option<N>) -> Result<Option<Identifier>, NodeReadError> {
-    Ok(optional_member::<DatasetSelector, N>(member, RefusedMember::DatasetId)?.and_then(DatasetSelector::into_named))
+    Ok(optional_member_by(member, RefusedMember::DatasetId, decoded_dataset_selector)?.and_then(DatasetSelector::into_named))
+}
+
+/// Read the optional `instanceId` of an instance (clause 4.5.7).
+///
+/// # Errors
+///
+/// Returns [`NodeRefusal::Member`] when the member is no identifier.
+pub(crate) fn optional_instance_id_member<'n, N: CompactNode<'n>>(member: Option<N>) -> Result<Option<Identifier>, NodeReadError> {
+    optional_member_by(member, RefusedMember::InstanceId, decoded_identifier)
 }

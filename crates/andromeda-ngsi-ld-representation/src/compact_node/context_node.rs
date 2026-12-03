@@ -20,6 +20,7 @@ use crate::{
 };
 use andromeda_json_literal::{JsonLiteral, admission::JsonLiteralError};
 use andromeda_ngsi_ld_geometry::written_geometry::WrittenGeometry;
+use andromeda_ngsi_ld_lexicon::uri::Uri;
 use serde::de::DeserializeSeed;
 use std::borrow::Cow;
 
@@ -146,6 +147,13 @@ impl<'c: 'n, 'n, N: CompactNode<'n>> CompactNode<'n> for ContextNode<'c, N> {
         match self {
             ContextNode::Aliased(node) => node.value_budget(),
             ContextNode::Contained(node) => node.value_budget(),
+        }
+    }
+
+    fn stored_uri(self) -> Option<&'n Uri> {
+        match self {
+            ContextNode::Aliased(node) => node.stored_uri(),
+            ContextNode::Contained(node) => node.stored_uri(),
         }
     }
 

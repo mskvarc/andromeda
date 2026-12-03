@@ -56,6 +56,16 @@ impl<T> OneOrMany<T> {
             OneOrMany::Many(values) => values,
         }
     }
+
+    /// The single value `value`, recorded against `budget` when there is
+    /// one, as a member written as one string is.
+    #[must_use]
+    pub fn recorded_one(value: T, budget: Option<&ValueBudget>) -> OneOrMany<T> {
+        if let Some(budget) = budget {
+            budget.spend();
+        }
+        OneOrMany::One(value)
+    }
 }
 
 impl<'de, T: Deserialize<'de>> OneOrMany<T> {
@@ -156,10 +166,7 @@ impl<'de, T: Deserialize<'de>, X: Expected> Visitor<'de> for OneOrManyVisitor<'_
     }
 
     fn visit_str<E: DeserializeError>(self, text: &str) -> Result<OneOrMany<T>, E> {
-        if let Some(budget) = self.budget {
-            budget.spend();
-        }
-        T::deserialize(StrDeserializer::<E>::new(text)).map(OneOrMany::One)
+        T::deserialize(StrDeserializer::<E>::new(text)).map(|value| OneOrMany::recorded_one(value, self.budget))
     }
 
     fn visit_seq<A: SeqAccess<'de>>(self, elements: A) -> Result<OneOrMany<T>, A::Error> {

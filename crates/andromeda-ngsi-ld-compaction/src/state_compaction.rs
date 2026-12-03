@@ -7,7 +7,6 @@
 use crate::{
     compacted::CompactedObject,
     expanded_item::ExpandedItem,
-    node_target::NodeTarget,
     reserved_terms::ReservedMember,
     selected_for::{Property, TypeName},
     undecidable::Undecidable,
@@ -27,8 +26,7 @@ impl Walk<'_> {
             .iter()
             .map(|ty| self.terms.type_value(TypeName::Named(ty.as_str())))
             .collect::<Result<Vec<_>, _>>()?;
-        let id = NodeTarget::stored(state.id().as_uri());
-        self.write_identity(&mut result, Some(id.term()), &types)?;
+        self.write_stored_identity(&mut result, state.id().as_uri(), &types)?;
         if let Some(scope) = state.scope() {
             let paths: Vec<ExpandedItem<'a, Stored>> = scope.as_slice().iter().map(|path| ExpandedItem::text(path.as_str())).collect();
             self.compact_property(&mut result, Property::Reserved(ReservedMember::Scope), &paths)?;

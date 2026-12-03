@@ -32,7 +32,7 @@ use crate::{
     node_refusal::{NodeReadError, NodeRefusal, RefusedMember},
 };
 use andromeda_json_literal::{JsonLiteral, admission::JsonLiteralError};
-use andromeda_ngsi_ld_lexicon::attribute_type::AttributeType;
+use andromeda_ngsi_ld_lexicon::{attribute_type::AttributeType, uri::Uri};
 use andromeda_ngsi_ld_representation::{
     compact_node::{CompactNode, NodeMembers, NodeShape},
     value_budget::ValueBudget,
@@ -73,7 +73,7 @@ impl Attribute {
                 common,
             }),
             AttributeType::Relationship => Attribute::Relationship(Relationship {
-                object: member_within(value?, value_member, OneOrMany::within)?,
+                object: relationship_object(value?, value_member)?,
                 object_type: optional_member(members.object_type, RefusedMember::ObjectType)?,
                 previous_object: optional_member_within(members.previous, previous_member, OneOrMany::within)?,
                 entity: optional_present(members.inline, RefusedMember::Entity, |inline| inline_entities(inline, RefusedMember::Entity))?,
@@ -180,6 +180,16 @@ where
 {
     node.decoded_by(seed_for(node.value_budget()))
         .map_err(|source| refused_member(name, NodeRefusal::Member { member: name, source }))
+}
+
+/// The object of a Relationship: the URI the node carries, recorded as the
+/// one value it is, or the node decoded as one URI or several.
+fn relationship_object<'n, N: CompactNode<'n>>(node: N, name: RefusedMember) -> Result<OneOrMany<Uri>, NodeReadError> {
+    match node.stored_uri() {
+        // clone: the typed Relationship owns its object, the writer keeps the URI
+        Some(uri) => Ok(OneOrMany::recorded_one(uri.clone(), node.value_budget())),
+        None => member_within(node, name, OneOrMany::within),
+    }
 }
 
 /// Decode a required member as a `T`.
