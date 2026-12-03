@@ -25,6 +25,7 @@ cefact-units = "1.0.0"
 chrono = "0.4.45"
 compact_str = "0.10.0"
 derive_more = { version = "2.1.1", features = ["as_ref", "deref", "display", "from", "into", "into_iterator"] }
+either = "1.19.0"
 hashbrown = { version = "0.17.2", default-features = false }
 indexmap = "2.14.2"
 iri-rs = "4.1.1"

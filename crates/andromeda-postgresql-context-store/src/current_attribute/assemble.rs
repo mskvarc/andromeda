@@ -8,11 +8,7 @@
 //! in written order and collected in one pass.
 
 use crate::current_attribute::row::CurrentAttributeRow;
-use andromeda_ngsi_ld_entity::{
-    attribute_instances::{AttributeInstances, RepeatedInstance},
-    attributes::Attributes,
-    instance::Instance,
-};
+use andromeda_ngsi_ld_entity::{attribute_instances::AttributeInstances, attributes::Attributes, instance::Instance};
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Identifier};
 use andromeda_postgresql_attribute_instance::{
     assemble::{AssemblyError, attribute_name, instance, sub_attributes},
@@ -38,7 +34,7 @@ pub fn assemble(mut rows: Vec<CurrentAttributeRow>, names: &KeyNames) -> Result<
         let mut instances = AttributeInstances::one(dataset_id, assembled);
         while let Some(row) = rows.next_if(|row| row.members.attribute_name_key == key) {
             let (dataset_id, assembled) = row_instance(&name, row, names)?;
-            held_once(&mut instances, dataset_id, assembled).map_err(AssemblyError::RepeatedInstance)?;
+            instances.insert_new(dataset_id, assembled).map_err(AssemblyError::RepeatedInstance)?;
         }
         attributes.push((ordinal, name, instances));
     }
@@ -55,21 +51,6 @@ pub fn assemble(mut rows: Vec<CurrentAttributeRow>, names: &KeyNames) -> Result<
 fn row_instance(name: &AttributeName, row: CurrentAttributeRow, names: &KeyNames) -> Result<(Option<Identifier>, Instance), AssemblyError> {
     let sub_attributes = sub_attributes(row.sub_attributes, names)?;
     instance(name, row.members, (Some(row.created_at), Some(row.modified_at)), sub_attributes, names)
-}
-
-/// Add `instance` to `instances` under `dataset_id`, after the instances it
-/// holds.
-///
-/// # Errors
-///
-/// Returns [`RepeatedInstance`] when `instances` already holds an instance
-/// under `dataset_id`.
-fn held_once(instances: &mut AttributeInstances, dataset_id: Option<Identifier>, instance: Instance) -> Result<(), RepeatedInstance> {
-    if instances.contains(dataset_id.as_ref()) {
-        return Err(dataset_id.map_or(RepeatedInstance::Default, RepeatedInstance::Dataset));
-    }
-    instances.insert(dataset_id, instance);
-    Ok(())
 }
 
 #[cfg(test)]
@@ -141,6 +122,38 @@ mod tests {
                 ),
                 (ex("b"), vec![None]),
             ]
+        );
+    }
+
+    /// Allocations assembling the rows of an Entity of 50 and of 100
+    /// Properties, each holding one default instance.
+    const SINGLE_INSTANCE_ASSEMBLY_ALLOCATIONS: [u64; 2] = [153, 303];
+
+    /// The allocations of assembling, a second time, the rows of an Entity of
+    /// `count` Properties that each hold one default instance.
+    fn single_instance_assembly_count(count: usize) -> u64 {
+        let attributes = Value::Object(
+            (0..count)
+                .map(|index| (ex(&format!("a{index}")), json!([instance(i64::try_from(index).expect("a small index"), None)])))
+                .collect(),
+        );
+        let ordinals = (0..count).map(|index| i32::try_from(index).expect("a small index")).collect::<Vec<_>>();
+        let (rows, names) = renumbered(&attributes, &ordinals);
+        drop(assemble(rows, &names).expect("the rows assemble"));
+        let (rows, names) = renumbered(&attributes, &ordinals);
+        let mut assembled = None;
+        let counted = allocation_counter::measure(|| assembled = Some(assemble(rows, &names)));
+        assert!(assembled.is_some_and(|attributes| attributes.is_ok_and(|attributes| attributes.len() == count)));
+        counted.count_total
+    }
+
+    /// An attribute of one instance holds it without a map, so assembling it
+    /// costs the instance's own allocations and no table for its identity.
+    #[test]
+    fn assembling_single_instance_attributes_makes_the_pinned_allocations() {
+        assert_eq!(
+            [single_instance_assembly_count(50), single_instance_assembly_count(100)],
+            SINGLE_INSTANCE_ASSEMBLY_ALLOCATIONS
         );
     }
 
