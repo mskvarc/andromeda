@@ -64,22 +64,35 @@ impl VersionedEntity {
     }
 }
 
-/// The Entities a read gathered: heads in the order they were read, rows by
-/// Entity.
+/// The Entities a read gathered, in the order their heads were read, each with
+/// its rows.
 ///
-/// Every row a read returns is held by its Entity's key, so the keys are
-/// hashed with foldhash, a fast hasher randomly seeded per process. The keys
-/// are surrogates the database assigns, never values a client chooses.
+/// Rows come in no order, so each row finds its Entity by the Entity's key.
+/// The rows of one Entity mostly come one after another, so a row of the same
+/// Entity as the row before it takes that row's place without a lookup; any
+/// other row looks its Entity's place up in a map, hashed with foldhash, a fast
+/// hasher randomly seeded per process. The keys are surrogates the database
+/// assigns, never values a client chooses.
 #[derive(Debug, Default)]
 pub struct GatheredEntities {
-    /// The heads, in read order, each read back or naming its Entity
+    /// The Entities, in the order their heads were read.
+    entities: Vec<GatheredEntity>,
+    /// The place in `entities` of each Entity key a row may name.
+    places: HashMap<EntityKey, usize, RandomState>,
+    /// The Entity key the last held row named, with its place.
+    last: Option<(EntityKey, usize)>,
+}
+
+/// One gathered Entity: its head and the rows held for it.
+#[derive(Debug)]
+struct GatheredEntity {
+    /// The head, read back or naming its Entity unreadable.
+    head: Result<StoredHead, UnreadableEntity>,
+    /// The rows that read back, in no order.
+    rows: Vec<CurrentAttributeRow>,
+    /// The first row that did not read back, which makes the Entity
     /// unreadable.
-    heads: Vec<Result<StoredHead, UnreadableEntity>>,
-    /// The rows of each Entity that read back, in no order.
-    rows: HashMap<EntityKey, Vec<CurrentAttributeRow>, RandomState>,
-    /// The first row of each Entity that did not read back, which makes the
-    /// Entity unreadable.
-    row_faults: HashMap<EntityKey, ContextStoreError, RandomState>,
+    fault: Option<ContextStoreError>,
 }
 
 impl GatheredEntities {
@@ -93,13 +106,13 @@ impl GatheredEntities {
     /// of a head, or when a head's key or identifier does not read back.
     pub fn of_heads(rows: &[PgRow]) -> Result<GatheredEntities, ContextStoreError> {
         let mut heads = ContractReader::<EntityHead>::default();
-        Ok(GatheredEntities {
-            heads: rows
-                .iter()
-                .map(|row| StoredHead::of(&heads.cells(row).map_err(StoreInvariant::from)?))
-                .collect::<Result<_, _>>()?,
-            ..GatheredEntities::default()
-        })
+        let mut gathered = GatheredEntities::default();
+        for row in rows {
+            let head = StoredHead::of(&heads.cells(row).map_err(StoreInvariant::from)?)?;
+            let key = head.as_ref().ok().map(|head| head.key);
+            gathered.push(key, head);
+        }
+        Ok(gathered)
     }
 
     /// The heads and rows a statement read that left-joins each Entity's rows
@@ -117,8 +130,8 @@ impl GatheredEntities {
         for row in rows {
             let head = heads.cells(row).map_err(StoreInvariant::from)?;
             let key = stored_entity_key(head.entity_key()?)?;
-            if !gathered.rows.contains_key(&key) {
-                gathered.heads.push(StoredHead::of(&head)?);
+            if gathered.place(key).is_none() {
+                gathered.push(Some(key), StoredHead::of(&head)?);
             }
             gathered.hold(key, row_of(&attribute_rows.cells(row).map_err(StoreInvariant::from)?));
         }
@@ -126,8 +139,8 @@ impl GatheredEntities {
     }
 
     /// Add the rows a statement read through
-    /// [`rows_of`](crate::current_attribute::read::rows_of), each under its
-    /// Entity's key.
+    /// [`rows_of`](crate::current_attribute::read::rows_of), each to its
+    /// Entity.
     ///
     /// # Errors
     ///
@@ -142,15 +155,45 @@ impl GatheredEntities {
         Ok(())
     }
 
-    /// Hold the attribute row `read` under the Entity `key`, or its fault when
-    /// it did not read back.
+    /// Add the Entity `head` after the others, its rows to be held by `key`
+    /// when the head names one. A second head of one key gets no rows.
+    fn push(&mut self, key: Option<EntityKey>, head: Result<StoredHead, UnreadableEntity>) {
+        let place = self.entities.len();
+        if let Some(key) = key {
+            self.places.entry(key).or_insert(place);
+        }
+        self.entities.push(GatheredEntity {
+            head,
+            rows: Vec::new(),
+            fault: None,
+        });
+    }
+
+    /// The place of the Entity `key`, the last row's place when that row named
+    /// the same Entity.
+    fn place(&self, key: EntityKey) -> Option<usize> {
+        match self.last {
+            Some((last, place)) if last == key => Some(place),
+            Some(_) | None => self.places.get(&key).copied(),
+        }
+    }
+
+    /// Hold the attribute row `read` for the Entity `key`, or its fault when
+    /// it did not read back. A row of an Entity no head names belongs to no
+    /// Entity the read returns and is dropped.
     fn hold(&mut self, key: EntityKey, read: Result<Option<CurrentAttributeRow>, ContextStoreError>) {
-        let held = self.rows.entry(key).or_default();
+        let Some(place) = self.place(key) else {
+            return;
+        };
+        self.last = Some((key, place));
+        let Some(entity) = self.entities.get_mut(place) else {
+            return;
+        };
         match read {
-            Ok(Some(row)) => held.push(row),
+            Ok(Some(row)) => entity.rows.push(row),
             Ok(None) => {}
             Err(fault) => {
-                self.row_faults.entry(key).or_insert(fault);
+                entity.fault.get_or_insert(fault);
             }
         }
     }
@@ -164,13 +207,13 @@ impl GatheredEntities {
 
     /// The heads that read back, in read order.
     fn readable_heads(&self) -> impl Iterator<Item = &StoredHead> {
-        self.heads.iter().filter_map(|head| head.as_ref().ok())
+        self.entities.iter().filter_map(|entity| entity.head.as_ref().ok())
     }
 
     /// Every dictionary key the heads and rows hold, each once.
     fn held_keys(&self) -> HeldKeys {
         let mut held = HeldKeys::default();
-        for row in self.rows.values().flatten() {
+        for row in self.entities.iter().flat_map(|entity| &entity.rows) {
             held.collect(&row.members, &row.sub_attributes);
         }
         held.types.extend(self.readable_heads().flat_map(|head| head.types.iter().copied()));
@@ -182,39 +225,41 @@ impl GatheredEntities {
     /// whose head or a row did not read back, one with a type key that has no
     /// name or no type at all, and one whose rows do not assemble are named
     /// unreadable in their place.
-    fn assemble(mut self, names: &KeyNames) -> Vec<Result<VersionedEntity, UnreadableEntity>> {
-        self.heads
-            .into_iter()
-            .map(|head| {
-                let head = head?;
-                let rows = self.rows.remove(&head.key).unwrap_or_default();
-                if let Some(fault) = self.row_faults.remove(&head.key) {
-                    return Err(UnreadableEntity {
-                        id: head.id,
-                        fault: Box::new(fault),
-                    });
-                }
-                let stored = StoredState {
-                    types: head.types,
-                    scope: head.scope,
-                    expires_at: head.sys_attrs.expires_at,
-                    rows,
-                };
-                match stored.assemble(&head.id, names) {
-                    Ok(state) => Ok(VersionedEntity {
-                        retrieved: RetrievedEntity {
-                            state: Arc::new(state),
-                            sys_attrs: head.sys_attrs,
-                        },
-                        version: head.version,
-                    }),
-                    Err(fault) => Err(UnreadableEntity {
-                        id: head.id,
-                        fault: Box::new(fault.into()),
-                    }),
-                }
-            })
-            .collect()
+    fn assemble(self, names: &KeyNames) -> Vec<Result<VersionedEntity, UnreadableEntity>> {
+        self.entities.into_iter().map(|entity| entity.assemble(names)).collect()
+    }
+}
+
+impl GatheredEntity {
+    /// The state of the Entity with its version, every key read back through
+    /// `names`, or the Entity named unreadable.
+    fn assemble(self, names: &KeyNames) -> Result<VersionedEntity, UnreadableEntity> {
+        let head = self.head?;
+        if let Some(fault) = self.fault {
+            return Err(UnreadableEntity {
+                id: head.id,
+                fault: Box::new(fault),
+            });
+        }
+        let stored = StoredState {
+            types: head.types,
+            scope: head.scope,
+            expires_at: head.sys_attrs.expires_at,
+            rows: self.rows,
+        };
+        match stored.assemble(&head.id, names) {
+            Ok(state) => Ok(VersionedEntity {
+                retrieved: RetrievedEntity {
+                    state: Arc::new(state),
+                    sys_attrs: head.sys_attrs,
+                },
+                version: head.version,
+            }),
+            Err(fault) => Err(UnreadableEntity {
+                id: head.id,
+                fault: Box::new(fault.into()),
+            }),
+        }
     }
 }
 
@@ -404,6 +449,17 @@ mod tests {
         }
     }
 
+    /// The Entities of `heads`, in that order, each readable one's rows held
+    /// by its key.
+    fn gathered(heads: impl IntoIterator<Item = Result<StoredHead, UnreadableEntity>>) -> GatheredEntities {
+        let mut gathered = GatheredEntities::default();
+        for head in heads {
+            let key = head.as_ref().ok().map(|head| head.key);
+            gathered.push(key, head);
+        }
+        gathered
+    }
+
     /// The heads the expiry sweep reads are selected as the head reader
     /// reads them.
     #[test]
@@ -424,16 +480,15 @@ mod tests {
             (1, "urn:ngsi-ld:Building:a", 10),
             (2, "urn:ngsi-ld:Building:b", 20),
         ];
-        let mut gathered = GatheredEntities::default();
+        let mut gathered = gathered(page.iter().map(|(key, id, _)| Ok(head(*key, id))));
         let mut interleaved: Vec<(EntityKey, CurrentAttributeRow)> = Vec::new();
         for (key, id, seed) in page {
-            gathered.heads.push(Ok(head(key, id)));
             let rows = flatten(committed(id, seed).attributes(), &keys).expect("the state flattens");
             interleaved.extend(rows.into_iter().map(|row| (EntityKey::try_from(key).expect("a surrogate key"), row)));
         }
         interleaved.sort_by_key(|(key, row)| (Reverse(row.ordinal), key.get()));
         for (key, row) in interleaved {
-            gathered.rows.entry(key).or_default().push(row);
+            gathered.hold(key, Ok(Some(row)));
         }
 
         let assembled = every_entity(gathered.assemble(&names)).expect("the rows assemble");
@@ -450,8 +505,7 @@ mod tests {
     #[test]
     fn an_entity_without_rows_assembles_without_attributes() {
         let (_, names) = names();
-        let mut gathered = GatheredEntities::default();
-        gathered.heads.push(Ok(head(1, "urn:ngsi-ld:Building:a")));
+        let gathered = gathered([Ok(head(1, "urn:ngsi-ld:Building:a"))]);
         let assembled = every_entity(gathered.assemble(&names)).expect("the head assembles");
         assert!(assembled.first().is_some_and(|entity| entity.retrieved.state.attributes().is_empty()));
     }
@@ -460,8 +514,7 @@ mod tests {
     /// Entity without that type.
     #[test]
     fn a_type_key_without_a_name_is_refused() {
-        let mut gathered = GatheredEntities::default();
-        gathered.heads.push(Ok(head(1, "urn:ngsi-ld:Building:a")));
+        let gathered = gathered([Ok(head(1, "urn:ngsi-ld:Building:a"))]);
         assert!(matches!(
             gathered.assemble(&KeyNames::default()).as_slice(),
             [Err(UnreadableEntity { fault, .. })] if matches!(**fault, ContextStoreError::StoredEntity(StoredEntityError::TypeKey(_)))
@@ -482,12 +535,9 @@ mod tests {
     #[test]
     fn an_entity_that_does_not_assemble_leaves_its_neighbours_readable() {
         let (_, names) = names();
-        let mut gathered = GatheredEntities::default();
         let mut untyped = head(2, "urn:ngsi-ld:Building:b");
         untyped.types = vec![EntityTypeNameKey::from(99)];
-        gathered
-            .heads
-            .extend([Ok(head(1, "urn:ngsi-ld:Building:a")), Ok(untyped), Ok(head(3, "urn:ngsi-ld:Building:c"))]);
+        let gathered = gathered([Ok(head(1, "urn:ngsi-ld:Building:a")), Ok(untyped), Ok(head(3, "urn:ngsi-ld:Building:c"))]);
         let assembled = gathered.assemble(&names);
         let outcomes: Vec<_> = assembled.iter().map(outcome).collect();
         assert_eq!(
@@ -501,15 +551,17 @@ mod tests {
     #[test]
     fn a_row_that_does_not_read_back_makes_only_its_entity_unreadable() {
         let (keys, names) = names();
-        let mut gathered = GatheredEntities::default();
-        for (key, id) in [(1, "urn:ngsi-ld:Building:a"), (2, "urn:ngsi-ld:Building:b")] {
-            gathered.heads.push(Ok(head(key, id)));
+        let entities = [(1, "urn:ngsi-ld:Building:a"), (2, "urn:ngsi-ld:Building:b")];
+        let mut gathered = gathered(entities.iter().map(|(key, id)| Ok(head(*key, id))));
+        for (key, id) in entities {
             let rows = flatten(committed(id, 10).attributes(), &keys).expect("the state flattens");
-            gathered.rows.insert(EntityKey::try_from(key).expect("a surrogate key"), rows);
+            for row in rows {
+                gathered.hold(EntityKey::try_from(key).expect("a surrogate key"), Ok(Some(row)));
+            }
         }
-        gathered
-            .row_faults
-            .insert(EntityKey::try_from(2).expect("a surrogate key"), StoredEntityError::Untyped.into());
+        let faulty = EntityKey::try_from(2).expect("a surrogate key");
+        gathered.hold(faulty, Err(StoredEntityError::Untyped.into()));
+        gathered.hold(faulty, Err(StoredEntityError::TypeKey(EntityTypeNameKey::from(99)).into()));
         let assembled = gathered.assemble(&names);
         assert!(matches!(
             assembled.as_slice(),
@@ -524,8 +576,7 @@ mod tests {
     #[test]
     fn an_unreadable_head_keeps_its_place_and_asks_for_no_rows() {
         let (_, names) = names();
-        let mut gathered = GatheredEntities::default();
-        gathered.heads.extend([
+        let gathered = gathered([
             Ok(head(1, "urn:ngsi-ld:Building:a")),
             Err(UnreadableEntity {
                 id: "urn:ngsi-ld:Building:b".parse().expect("an identifier"),
@@ -545,6 +596,28 @@ mod tests {
         assert_eq!(
             outcomes,
             vec![Ok("urn:ngsi-ld:Building:a"), Err("urn:ngsi-ld:Building:b"), Ok("urn:ngsi-ld:Building:c")]
+        );
+    }
+
+    /// A row of an Entity no head names belongs to no Entity the read
+    /// returns: it is dropped, and the rows around it still find their own.
+    #[test]
+    fn a_row_of_an_entity_no_head_names_is_dropped() {
+        let (keys, names) = names();
+        let mut gathered = gathered([Ok(head(1, "urn:ngsi-ld:Building:a"))]);
+        let mut rows = flatten(committed("urn:ngsi-ld:Building:a", 10).attributes(), &keys)
+            .expect("the state flattens")
+            .into_iter();
+        let key = EntityKey::try_from(1).expect("a surrogate key");
+        gathered.hold(key, Ok(rows.next()));
+        gathered.hold(EntityKey::try_from(7).expect("a surrogate key"), Err(StoredEntityError::Untyped.into()));
+        for row in rows {
+            gathered.hold(key, Ok(Some(row)));
+        }
+        let assembled = every_entity(gathered.assemble(&names)).expect("the rows assemble");
+        assert_eq!(
+            assembled.iter().map(|entity| entity.retrieved.state.as_ref()).collect::<Vec<_>>(),
+            vec![&committed("urn:ngsi-ld:Building:a", 10)]
         );
     }
 }
