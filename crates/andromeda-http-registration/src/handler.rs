@@ -295,4 +295,18 @@ mod tests {
             .expect_err("a latitude past the pole is refused");
         assert!(detail.contains("location"), "{detail}");
     }
+
+    /// Clauses 4.4 and 5.5.4: a registration geometry holding a JSON-LD
+    /// keyword other than `@type` and `@id` is `BadRequestData`, the detail
+    /// naming the member and the keyword.
+    #[tokio::test]
+    async fn a_registration_geometry_holding_another_json_ld_keyword_is_bad_request_data_naming_it() {
+        let detail = read(r#"{"type": "ContextSourceRegistration", "endpoint": "https://source.example.org", "information": [{"propertyNames": ["speed"]}], "location": {"type": "Point", "coordinates": [1.5, 2.5], "@value": 1}}"#)
+            .await
+            .expect_err("a geometry holding @value is refused");
+        assert_eq!(
+            detail,
+            "the request body member 'location' does not decode: the geometry holds the JSON-LD keyword '@value'; a geometry holds GeoJSON members alone, of which 'type' and 'id' may also be written '@type' and '@id'"
+        );
+    }
 }

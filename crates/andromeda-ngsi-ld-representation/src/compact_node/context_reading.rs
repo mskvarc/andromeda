@@ -16,8 +16,9 @@
 //! A typed member whose objects hold core terms of their own (the entries of
 //! an `objectList`, the members of a `GeoJSON` geometry) is decoded under the
 //! same terms. Its reading starts from [`ContextReading::of_typed_member`] and
-//! takes the aliases and containers of each layer the node is read through.
-//! It undoes the container of a term only when the term stands for a core
+//! takes the aliases and containers of each layer the node is read through; a
+//! typed member of a body decoded straight from its text takes those of the
+//! body's reading at once. It undoes the container of a term only when the term stands for a core
 //! term: inside a typed member only such a term writes a member the decoding
 //! reads, and any other member (a geometry's foreign member) is data, read as
 //! written whatever the container of its term. It leaves the clause 4.4
@@ -113,6 +114,17 @@ impl<'c> ContextReading<'c> {
     #[must_use]
     pub const fn typed_member_seed<S>(self, seed: S) -> AliasedSeed<'c, 'static, S> {
         AliasedSeed::new(seed, self, Place::Value(Standing::Node))
+    }
+
+    /// The reading a typed member of a document read through this reading is
+    /// decoded through: the same aliases and containers, the keyword spellings
+    /// left as written. It is the reading [`ContextReading::of_typed_member`]
+    /// gathers through the layers of a compact node of that document.
+    pub(crate) const fn for_typed_member(self) -> ContextReading<'c> {
+        ContextReading {
+            keywords: KeywordSpellings::AsWritten,
+            ..self
+        }
     }
 
     /// Whether `written` is a keyword spelling the reading keeps as written.

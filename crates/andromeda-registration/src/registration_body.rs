@@ -290,21 +290,38 @@ impl RegistrationBody {
 #[cfg(test)]
 mod tests {
     use crate::{registration_body::RegistrationBody, store::create_params::CreateCsrParams};
-    use andromeda_ngsi_ld_geometry::geojson::GeometryError;
+    use andromeda_ngsi_ld_geometry::{
+        geojson::GeometryError,
+        geometry::Geometry,
+        geometry_type::GeometryType,
+        member_naming::MemberNaming,
+        typed_geometry_refusal::TypedGeometryRefusal,
+        written_geometry::WrittenGeometry,
+    };
     use andromeda_ngsi_ld_lexicon::{
         context_source_pseudonym::ContextSourcePseudonym,
         dereferenceable_uri::DereferenceableUri,
         identifier::Identifier,
         time::rendering::instant_text,
     };
-    use andromeda_ngsi_ld_model::{clearable::Clearable, registration::operation::CsrOperation, request_body::RequestBody};
+    use andromeda_ngsi_ld_model::{
+        attribute::{
+            geo_property_value::GeoPropertyValue,
+            instance::{Attribute, AttributeValue},
+        },
+        clearable::Clearable,
+        entity::Entity,
+        registration::operation::CsrOperation,
+        request_body::RequestBody,
+    };
     use andromeda_ngsi_ld_representation::{
         compact_node::context_reading::ContextReading,
-        container_terms::ContainerTerms,
+        container_terms::{ContainerTerms, TermContainer},
         context_terms::ContextTerms,
         core_term_aliases::CoreTermAliases,
         decode_message::DecodeMessage,
     };
+    use serde::de::DeserializeSeed;
     use serde_json::{Value, json};
 
     fn baseline() -> Value {
@@ -525,6 +542,206 @@ mod tests {
                 .map(|geometry| serde_json::to_value(geometry).expect("the geometry renders")),
             Some(json!({"type": "Point", "coordinates": [1.5, 2.5]}))
         );
+    }
+
+    /// The JSON text `geometry` written as the `location` of a creation body
+    /// and of an update fragment, each read through `reading`: the geometry
+    /// each stores, or the message of its refusal.
+    fn location_read(geometry: &str, reading: ContextReading<'_>) -> [Result<Geometry, String>; 2] {
+        let creation = format!(
+            r#"{{"type": "ContextSourceRegistration", "endpoint": "https://source.example.org", "information": [{{"entities": [{{"type": "https://example.org/Vehicle"}}]}}], "location": {geometry}}}"#
+        );
+        let created = RegistrationBody::from_request_text(creation.as_bytes(), reading)
+            .map_err(|error| DecodeMessage(&error).to_string())
+            .and_then(|body| body.into_create_params().map_err(|error| error.to_string()))
+            .map(|params| params.location.expect("a creation stores its location"));
+        let updated = RegistrationBody::from_request_text(format!(r#"{{"location": {geometry}}}"#).as_bytes(), reading)
+            .map_err(|error| DecodeMessage(&error).to_string())
+            .and_then(|body| body.into_update_fragment().map_err(|error| error.to_string()))
+            .map(|fragment| fragment.location.as_set().cloned().expect("a fragment sets its location"));
+        [created, updated]
+    }
+
+    /// The JSON text `geometry` read as a geometry of an NGSI-LD document.
+    fn document_geometry(geometry: &str) -> Result<Geometry, TypedGeometryRefusal> {
+        let mut reader = serde_json::Deserializer::from_str(geometry);
+        WrittenGeometry::within(None, MemberNaming::NgsiLdDocument)
+            .deserialize(&mut reader)
+            .expect("read to its end")
+            .into_typed()
+    }
+
+    /// The geometry an Entity's `location` holds when its `GeoProperty` value
+    /// is the JSON text `geometry`, read from a request body through
+    /// `reading`.
+    fn geo_property_geometry(geometry: &str, reading: ContextReading<'_>) -> Geometry {
+        let entity = format!(r#"{{"id": "urn:ngsi-ld:Vehicle:1", "type": "Vehicle", "location": {{"type": "GeoProperty", "value": {geometry}}}}}"#);
+        let entity = Entity::<AttributeValue>::from_request_text(entity.as_bytes(), reading).expect("an entity");
+        let Some(AttributeValue::Single(instance)) = entity.location else {
+            panic!("one location instance");
+        };
+        let Attribute::GeoProperty(property) = *instance else {
+            panic!("a GeoProperty location");
+        };
+        let GeoPropertyValue::Geometry(geometry) = property.value else {
+            panic!("a geometry value");
+        };
+        geometry
+    }
+
+    /// The foreign members of `geometry`, by name, with the JSON each holds.
+    fn foreign_members(geometry: &Geometry) -> Vec<(String, String)> {
+        geometry.members().map_or_default(|members| {
+            members
+                .foreign()
+                .iter()
+                .map(|(name, value)| (name.to_string(), value.text().to_owned()))
+                .collect()
+        })
+    }
+
+    /// IETF RFC 7946 section 6.1 with clause 4.7.2: a foreign member of a
+    /// registration geometry is data, kept as written whatever the container
+    /// of its term, while the container of a `@set` alias of `@type` is undone
+    /// (JSON-LD 1.1 section 4.6).
+    #[test]
+    fn a_registration_geometry_foreign_member_under_an_attribute_set_term_reads_as_written() {
+        let mut tag_set = ContainerTerms::none();
+        tag_set.contain("tags", TermContainer::Set);
+        let tags = ContextTerms::new(CoreTermAliases::keyword_spellings().clone(), tag_set);
+        for read in location_read(r#"{"type": "Point", "coordinates": [1, 2], "tags": ["a"]}"#, tags.reading()) {
+            pretty_assertions::assert_eq!(foreign_members(&read.expect("a point")), vec![("tags".to_owned(), r#"["a"]"#.to_owned())]);
+        }
+        let mut aliases = CoreTermAliases::keyword_spellings().clone();
+        aliases.alias("tps", "type");
+        let mut type_set = ContainerTerms::none();
+        type_set.contain("tps", TermContainer::Set);
+        let types = ContextTerms::new(aliases.clone(), type_set);
+        for read in location_read(r#"{"tps": ["Point"], "coordinates": [1, 2]}"#, types.reading()) {
+            pretty_assertions::assert_eq!(read.map(|geometry| geometry.form().geometry_type()), Ok(GeometryType::Point));
+        }
+        let mut both_sets = ContainerTerms::none();
+        both_sets.contain("tps", TermContainer::Set);
+        both_sets.contain("tags", TermContainer::Set);
+        let both = ContextTerms::new(aliases, both_sets);
+        for read in location_read(r#"{"tps": ["Point"], "coordinates": [1, 2], "tags": ["a"]}"#, both.reading()) {
+            let geometry = read.expect("a point");
+            pretty_assertions::assert_eq!(geometry.form().geometry_type(), GeometryType::Point);
+            pretty_assertions::assert_eq!(foreign_members(&geometry), vec![("tags".to_owned(), r#"["a"]"#.to_owned())]);
+        }
+    }
+
+    /// A context aliasing `ident` to `id` and `tps` to `type`, under which a
+    /// geometry is read through the typed-member reading rather than as
+    /// written.
+    fn aliasing_terms() -> ContextTerms {
+        let mut aliases = CoreTermAliases::keyword_spellings().clone();
+        aliases.alias("ident", "id");
+        aliases.alias("tps", "type");
+        ContextTerms::new(aliases, ContainerTerms::none())
+    }
+
+    /// Clauses 4.5.0, 5.2.1 and 5.5.8 with clause 4.4: under the Core
+    /// @context and under one aliasing `id` and `type`, a registration
+    /// geometry refuses a JSON `null`, an update reads the NGSI-LD Null as the
+    /// deletion of the member, and an alias of `@id` names the geometry's
+    /// foreign member `id`.
+    #[test]
+    fn a_registration_geometry_reads_nulls_and_an_alias_of_id_alike_under_an_aliasing_context() {
+        let aliasing = aliasing_terms();
+        let members = ["location", "observationSpace", "operationSpace"];
+        for reading in [ContextReading::keyword_spellings(), aliasing.reading()] {
+            for member in members {
+                assert!(
+                    RegistrationBody::from_request_text(with(member, Value::Null).to_string().as_bytes(), reading).is_err(),
+                    "{member} on create"
+                );
+                assert!(
+                    RegistrationBody::from_request_text(json!({ member: null }).to_string().as_bytes(), reading).is_err(),
+                    "{member} on update"
+                );
+                let fragment = RegistrationBody::from_request_text(json!({ member: "urn:ngsi-ld:null" }).to_string().as_bytes(), reading)
+                    .expect("a body")
+                    .into_update_fragment()
+                    .expect("valid fragment");
+                pretty_assertions::assert_eq!(
+                    [&fragment.location, &fragment.observation_space, &fragment.operation_space].map(Clearable::is_ngsi_ld_null),
+                    members.map(|deleted| deleted == member),
+                    "{member}"
+                );
+            }
+        }
+        for read in location_read(r#"{"type": "Point", "coordinates": [1, 2], "ident": "urn:x"}"#, aliasing.reading()) {
+            pretty_assertions::assert_eq!(foreign_members(&read.expect("a point")), vec![("id".to_owned(), r#""urn:x""#.to_owned())]);
+        }
+    }
+
+    /// Clauses 4.4 and 5.5.7: a registration geometry holding a JSON-LD
+    /// keyword other than `@type` and `@id` is refused naming it, with the
+    /// refusal a geometry of an NGSI-LD document holding it is given.
+    #[test]
+    fn a_registration_geometry_holding_another_json_ld_keyword_is_refused_naming_it() {
+        let aliasing = aliasing_terms();
+        for (geometry, named) in [
+            (r#"{"type": "Point", "coordinates": [1.5, 2.5], "@value": 1}"#, "@value"),
+            (r#"{"@type": "Point", "coordinates": [1.5, 2.5], "@graph": []}"#, "@graph"),
+            (r#"{"type": "Point", "coordinates": [1.5, 2.5], "@list": [1]}"#, "@list"),
+        ] {
+            let refusal = document_geometry(geometry).expect_err("a keyword is refused");
+            assert!(
+                matches!(&refusal, TypedGeometryRefusal::JsonLdKeyword { keyword } if AsRef::<str>::as_ref(keyword) == named),
+                "{geometry}: {refusal:?}"
+            );
+            for reading in [ContextReading::keyword_spellings(), aliasing.reading()] {
+                for read in location_read(geometry, reading) {
+                    pretty_assertions::assert_eq!(read.expect_err("the keyword is refused"), refusal.to_string(), "{geometry}");
+                }
+            }
+        }
+    }
+
+    /// A geometry naming its `type`, or its member `id`, in two of its
+    /// spellings (clause 4.4 and JSON-LD 1.1 section 4.1.6) reads the one
+    /// written last, as a `GeoProperty` value written the same way under the
+    /// same @context does.
+    #[test]
+    fn a_registration_geometry_reads_a_member_written_twice_as_a_geo_property_does() {
+        let aliasing = aliasing_terms();
+        let core_spellings = [
+            (r#"{"type": "LineString", "@type": "Point", "coordinates": [1, 2]}"#, None),
+            (r#"{"@type": "LineString", "type": "Point", "coordinates": [1, 2]}"#, None),
+            (
+                r#"{"type": "Point", "coordinates": [1, 2], "id": "urn:ngsi-ld:Geometry:1", "@id": "urn:ngsi-ld:Geometry:2"}"#,
+                Some(r#""urn:ngsi-ld:Geometry:2""#),
+            ),
+            (
+                r#"{"type": "Point", "coordinates": [1, 2], "@id": "urn:ngsi-ld:Geometry:1", "id": "urn:ngsi-ld:Geometry:2"}"#,
+                Some(r#""urn:ngsi-ld:Geometry:2""#),
+            ),
+        ];
+        let alias_spellings = [
+            (r#"{"tps": "LineString", "@type": "Point", "coordinates": [1, 2]}"#, None),
+            (
+                r#"{"type": "Point", "coordinates": [1, 2], "@id": "urn:ngsi-ld:Geometry:1", "ident": "urn:ngsi-ld:Geometry:2"}"#,
+                Some(r#""urn:ngsi-ld:Geometry:2""#),
+            ),
+        ];
+        let cases = core_spellings
+            .into_iter()
+            .flat_map(|case| [(case, ContextReading::keyword_spellings()), (case, aliasing.reading())])
+            .chain(alias_spellings.into_iter().map(|case| (case, aliasing.reading())));
+        for ((geometry, foreign), reading) in cases {
+            let expected = geo_property_geometry(geometry, reading);
+            pretty_assertions::assert_eq!(expected.form().geometry_type(), GeometryType::Point, "{geometry}");
+            pretty_assertions::assert_eq!(
+                foreign_members(&expected),
+                foreign.map(|id| ("id".to_owned(), id.to_owned())).into_iter().collect::<Vec<_>>(),
+                "{geometry}"
+            );
+            for read in location_read(geometry, reading) {
+                pretty_assertions::assert_eq!(read.as_ref(), Ok(&expected), "{geometry}");
+            }
+        }
     }
 
     /// Clause 5.2.9: the registration identifier is a URI no longer than an

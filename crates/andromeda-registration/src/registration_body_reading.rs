@@ -1,7 +1,10 @@
 //! Reading a [`RegistrationBody`] member by member from the JSON it arrived as.
 //!
 //! The members of Table 5.2.9-1 are read into the types that own their
-//! restrictions, the read-only members of Table 5.2.9-2 are read and set aside,
+//! restrictions, the three geometries as typed members of the document whose
+//! objects hold core terms of their own (clause 4.7), through the typed-member
+//! reading of the body's @context as a `GeoProperty` geometry is read; the
+//! read-only members of Table 5.2.9-2 are read and set aside,
 //! and every other member becomes a Context Source Property held as data
 //! (clause 4.9). A Context Source Property is captured as JSON of its own, so
 //! the JSON `null` the body reader refuses everywhere else is refused here. The reading is written by hand rather than derived because the
@@ -12,13 +15,14 @@ use crate::{csr_member::CsrMember, registration_body::RegistrationBody};
 use andromeda_json_literal::{JsonLiteral, piece::JsonKind};
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Identifier};
 use andromeda_ngsi_ld_model::{clearable::Clearable, clearable_array};
+use andromeda_ngsi_ld_representation::aliased_deserializer::typed_member_capture::TypedMemberCapture;
 use andromeda_ngsi_ld_vocabulary::keyword;
 use serde::{
     Deserialize,
     Deserializer,
     de::{Error as DeserializeError, IgnoredAny, MapAccess, Unexpected, Visitor},
 };
-use std::{fmt, str::FromStr};
+use std::{fmt, marker::PhantomData, str::FromStr};
 use thiserror::Error;
 
 /// A Context Source Property a body names more than once.
@@ -132,9 +136,9 @@ fn read_defined<'de, A: MapAccess<'de>>(body: &mut RegistrationBody, member: Csr
         CsrMember::Tenant => read(&mut body.tenant, member, members),
         CsrMember::ObservationInterval => read(&mut body.observation_interval, member, members),
         CsrMember::ManagementInterval => read(&mut body.management_interval, member, members),
-        CsrMember::Location => read(&mut body.location, member, members),
-        CsrMember::ObservationSpace => read(&mut body.observation_space, member, members),
-        CsrMember::OperationSpace => read(&mut body.operation_space, member, members),
+        CsrMember::Location => read_typed_member(&mut body.location, member, members),
+        CsrMember::ObservationSpace => read_typed_member(&mut body.observation_space, member, members),
+        CsrMember::OperationSpace => read_typed_member(&mut body.operation_space, member, members),
         CsrMember::ExpiresAt => read(&mut body.expires_at, member, members),
         CsrMember::Endpoint => read(&mut body.endpoint, member, members),
         CsrMember::Accept => read(&mut body.accept, member, members),
@@ -151,6 +155,15 @@ fn read_defined<'de, A: MapAccess<'de>>(body: &mut RegistrationBody, member: Csr
 fn read<'de, T: Deserialize<'de>, A: MapAccess<'de>>(slot: &mut Clearable<T>, member: CsrMember, members: &mut A) -> Result<(), A::Error> {
     unwritten(slot, member)?;
     *slot = members.next_value()?;
+    Ok(())
+}
+
+/// Read the value of `member`, a typed member whose objects hold core terms
+/// of their own (a geometry's `type`), into `slot`, through the typed-member
+/// reading of the body's @context.
+fn read_typed_member<'de, T: Deserialize<'de>, A: MapAccess<'de>>(slot: &mut Clearable<T>, member: CsrMember, members: &mut A) -> Result<(), A::Error> {
+    unwritten(slot, member)?;
+    *slot = members.next_value_seed(TypedMemberCapture::new(PhantomData))?;
     Ok(())
 }
 

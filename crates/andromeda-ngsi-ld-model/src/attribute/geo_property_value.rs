@@ -7,9 +7,14 @@
 //! Null as the value of an element a notification, a merge or a temporal
 //! evolution reports deleted.
 
-use crate::attribute::geo_property::{TypedGeometryRefusal, typed_geometry};
 use andromeda_ngsi_ld_entity::geo_value::EncodedGeometry;
-use andromeda_ngsi_ld_geometry::{form::GeometryForm, geojson::GeometryError, geometry::Geometry, geometry_census::GeometryPositionLimit};
+use andromeda_ngsi_ld_geometry::{
+    form::GeometryForm,
+    geojson::GeometryError,
+    geometry::Geometry,
+    geometry_census::GeometryPositionLimit,
+    typed_geometry_refusal::TypedGeometryRefusal,
+};
 use andromeda_ngsi_ld_representation::compact_node::{CompactNode, NodeShape};
 use andromeda_ngsi_ld_vocabulary::ngsi_ld_null::{NULL_URI, is_ngsi_ld_null};
 use serde::{Serialize, Serializer, ser::Error as SerializeError};
@@ -77,7 +82,7 @@ impl GeoPropertyValue {
                 .map_err(GeoValueRefusal::Written)
                 .and_then(|written| match written.exceeded_positions() {
                     Some(limit) => Ok(GeoPropertyValue::Oversized(limit)),
-                    None => typed_geometry(written).map(GeoPropertyValue::Geometry).map_err(GeoValueRefusal::from),
+                    None => written.into_typed().map(GeoPropertyValue::Geometry).map_err(GeoValueRefusal::from),
                 }),
             NodeShape::Null | NodeShape::Boolean(_) | NodeShape::Number(_) | NodeShape::Array(_) => Err(GeoValueRefusal::Geometry(GeometryError::NotAnObject)),
         }
@@ -101,12 +106,9 @@ fn typed(form: &GeometryForm) -> Geometry {
 
 #[cfg(test)]
 mod tests {
-    use crate::attribute::{
-        geo_property::TypedGeometryRefusal,
-        geo_property_value::{GeoPropertyValue, GeoValueRefusal},
-    };
+    use crate::attribute::geo_property_value::{GeoPropertyValue, GeoValueRefusal};
     use andromeda_json_literal::piece::JsonPiece;
-    use andromeda_ngsi_ld_geometry::geojson::GeometryError;
+    use andromeda_ngsi_ld_geometry::{geojson::GeometryError, typed_geometry_refusal::TypedGeometryRefusal};
     use andromeda_ngsi_ld_representation::{
         compact_node::context_reading::ContextReading,
         container_terms::ContainerTerms,

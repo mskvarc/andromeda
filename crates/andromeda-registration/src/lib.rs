@@ -151,10 +151,11 @@ andromeda_architecture_checks::dependency_boundary! {
         "andromeda-ngsi-ld-model",
         "andromeda-ngsi-ld-number",
         "andromeda-ngsi-ld-query",
+        "andromeda-ngsi-ld-representation",
         "andromeda-ngsi-ld-request",
         "andromeda-ngsi-ld-vocabulary",
         "andromeda-persistence-failure",
     ],
-    allow_workspace_dev_dependencies: ["andromeda-ngsi-ld-representation"],
+    allow_workspace_dev_dependencies: [],
     allow_production_dependencies: [],
 }

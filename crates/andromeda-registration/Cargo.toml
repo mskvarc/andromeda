@@ -22,6 +22,7 @@ andromeda-ngsi-ld-lexicon.workspace = true
 andromeda-ngsi-ld-model.workspace = true
 andromeda-ngsi-ld-number.workspace = true
 andromeda-ngsi-ld-query.workspace = true
+andromeda-ngsi-ld-representation.workspace = true
 andromeda-ngsi-ld-request.workspace = true
 andromeda-ngsi-ld-vocabulary.workspace = true
 andromeda-persistence-failure.workspace = true
@@ -40,7 +41,6 @@ typed-builder = "0.23.2"
 
 [dev-dependencies]
 andromeda-architecture-checks.workspace = true
-andromeda-ngsi-ld-representation.workspace = true
 pretty_assertions = "1.4.1"
 serde_urlencoded = "0.7.1"
 tokio = { version = "1.54.1", features = ["macros", "rt"] }

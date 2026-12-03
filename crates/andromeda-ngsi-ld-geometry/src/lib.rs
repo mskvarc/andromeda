@@ -95,6 +95,7 @@ mod simple_part;
 mod sphere_contact;
 mod sphere_vector;
 mod spherical_polygon;
+pub mod typed_geometry_refusal;
 pub mod written_geometry;
 
 #[cfg(test)]
