@@ -38,13 +38,13 @@ use andromeda_ngsi_ld_lexicon::{
     identifier::Identifier,
     time::rendering::instant_text,
 };
-use andromeda_ngsi_ld_representation::compact_node::{CompactNode, NodeMembers};
+use andromeda_ngsi_ld_representation::compact_node::{CompactNode, NodeMembers, compact_member_name::CompactMemberName};
 use andromeda_ngsi_ld_vocabulary::{compact::properties as compact_properties, keyword};
 use cefact_units::UnitCode;
 use chrono::{DateTime, Utc};
 use indexmap::IndexMap;
 use serde::{Serialize, Serializer, ser::SerializeMap};
-use std::str::FromStr;
+use std::borrow::Cow;
 
 /// How a merge fragment wrote an instance.
 ///
@@ -124,13 +124,14 @@ impl MergeInstance {
         };
         let system = &members.system;
         let mut sub_attributes = IndexMap::with_capacity(members.sub_attributes.len());
-        for (member, node) in &members.sub_attributes {
+        for (member, (checked, node)) in &members.sub_attributes {
             if structure_budget::is_spent(*node) {
                 break;
             }
             structure_budget::spend(*node);
-            let attribute_name =
-                AttributeName::from_str(member).map_err(|source| NodeReadError::from(NodeRefusal::AttributeName(source)).within_member(member))?;
+            let attribute_name = CompactMemberName::of_parts(Cow::Borrowed(&**member), *checked)
+                .attribute_name()
+                .map_err(|source| NodeReadError::from(NodeRefusal::AttributeName(source)).within_member(member))?;
             let value = MergeMember::from_node(member, *node).map_err(|error| error.within_member(member))?;
             sub_attributes.insert(attribute_name, value);
         }

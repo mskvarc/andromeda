@@ -22,6 +22,8 @@
 use crate::{
     array_form::ArrayForm,
     compacted::{Compacted, ProcessorCompacted},
+    compacted_key::CompactedKey,
+    compacted_type::CompactedType,
     keyword_keys::KeywordKeys,
     name_facts::NamedTerms,
     node_target::{NodeIdentifier, NodeTarget},
@@ -153,11 +155,15 @@ impl TermContext {
     /// a type-scoped context, remembered for the request.
     pub(crate) fn type_value(&self, name: TypeName<'_>) -> TypeValue {
         match name {
-            TypeName::Family(family) => self.reserved.family_type(family, || self.compacted_type(reserved().family(family))),
-            TypeName::Geometry(geometry_type) => self
+            TypeName::Family(family) => self
                 .reserved
-                .geometry_type(geometry_type, || self.compacted_type(reserved().geometry_type(geometry_type))),
-            TypeName::Named(name) => self.names.with(name, |facts| facts.type_value(|term| self.compacted_type(term))),
+                .family_type(family, || Ok(self.compacted_type(reserved().family(family))?.map(CompactedType::from))),
+            TypeName::Geometry(geometry_type) => self.reserved.geometry_type(geometry_type, || {
+                Ok(self.compacted_type(reserved().geometry_type(geometry_type))?.map(CompactedType::from))
+            }),
+            TypeName::Named(name) => self.names.with(name, |facts| {
+                facts.type_value(|term| Ok(self.compacted_type(term)?.map(CompactedType::checked)))
+            }),
         }
     }
 
@@ -276,7 +282,7 @@ impl TermContext {
         let container = self.container(&key);
         let form = ArrayForm::from(values_as_array(container, &key, self.options.compact_arrays));
         let values = ValueRule::of(self.context(), &key);
-        Ok(Some(SelectedTerm::new(key, container, form, values)))
+        Ok(Some(SelectedTerm::new(CompactedKey::checked(key), container, form, values)))
     }
 
     /// What term selection reads off a node's `@id`, or `None` when only the
@@ -306,7 +312,7 @@ impl TermContext {
 
     /// What an `@type` value compacts to, refused when it is a term carrying
     /// a type-scoped context.
-    fn compacted_type(&self, ty: &IriTerm) -> TypeValue {
+    fn compacted_type(&self, ty: &IriTerm) -> Result<Option<Arc<str>>, Undecidable> {
         let term = compact_iri(no_vocabulary(), self.context(), ty, true, false, self.options).map_err(confused)?;
         let type_scoped = term
             .as_deref()

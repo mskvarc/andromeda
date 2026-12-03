@@ -14,15 +14,15 @@ use crate::{
         NodeShape,
         WalkedChildren,
         aliased_node::{AliasedElements, AliasedMembers, AliasedNode},
+        compact_member_name::CompactMemberName,
         contained_node::{ContainedElements, ContainedMembers, ContainedNode},
     },
     value_budget::ValueBudget,
 };
 use andromeda_json_literal::{JsonLiteral, admission::JsonLiteralError};
 use andromeda_ngsi_ld_geometry::written_geometry::WrittenGeometry;
-use andromeda_ngsi_ld_lexicon::uri::Uri;
+use andromeda_ngsi_ld_lexicon::{entity_type_name::EntityTypeName, uri::Uri};
 use serde::de::DeserializeSeed;
-use std::borrow::Cow;
 
 /// A compact node read through the terms of its context.
 #[derive(Debug, Clone, Copy)]
@@ -78,9 +78,9 @@ pub enum ContextMembers<'c, 'n, N: CompactNode<'n>> {
 }
 
 impl<'c, 'n, N: CompactNode<'n>> Iterator for ContextMembers<'c, 'n, N> {
-    type Item = (Cow<'n, str>, ContextNode<'c, N>);
+    type Item = (CompactMemberName<'n>, ContextNode<'c, N>);
 
-    fn next(&mut self) -> Option<(Cow<'n, str>, ContextNode<'c, N>)> {
+    fn next(&mut self) -> Option<(CompactMemberName<'n>, ContextNode<'c, N>)> {
         match self {
             ContextMembers::Aliased(members) => members.next().map(|(name, node)| (name, ContextNode::Aliased(node))),
             ContextMembers::Contained(members) => members.next().map(|(name, node)| (name, ContextNode::Contained(node))),
@@ -154,6 +154,20 @@ impl<'c: 'n, 'n, N: CompactNode<'n>> CompactNode<'n> for ContextNode<'c, N> {
         match self {
             ContextNode::Aliased(node) => node.stored_uri(),
             ContextNode::Contained(node) => node.stored_uri(),
+        }
+    }
+
+    fn checked_type_name(self) -> Option<&'n EntityTypeName> {
+        match self {
+            ContextNode::Aliased(node) => node.checked_type_name(),
+            ContextNode::Contained(node) => node.checked_type_name(),
+        }
+    }
+
+    fn checked_type_names(self) -> Option<Vec<EntityTypeName>> {
+        match self {
+            ContextNode::Aliased(node) => node.checked_type_names(),
+            ContextNode::Contained(node) => node.checked_type_names(),
         }
     }
 

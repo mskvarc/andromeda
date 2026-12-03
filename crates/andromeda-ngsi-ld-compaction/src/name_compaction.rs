@@ -107,11 +107,18 @@ impl NameCompaction {
                 | Compacted::Array(_)
                 | Compacted::Object(_)
                 | Compacted::Geometry(_)
-                | Compacted::Uri(_) => {
+                | Compacted::Uri(_)
+                | Compacted::TypeName(_) => {
                     return None;
                 }
             },
-            Compacted::Null | Compacted::Boolean(_) | Compacted::Number(_) | Compacted::Object(_) | Compacted::Geometry(_) | Compacted::Uri(_) => return None,
+            Compacted::Null
+            | Compacted::Boolean(_)
+            | Compacted::Number(_)
+            | Compacted::Object(_)
+            | Compacted::Geometry(_)
+            | Compacted::Uri(_)
+            | Compacted::TypeName(_) => return None,
         };
         (&*name != iri).then_some(name)
     }

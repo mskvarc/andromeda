@@ -1,6 +1,7 @@
 use crate::{
     array_form::ArrayForm,
     compacted::{Compacted, CompactedObject},
+    compacted_key::CompactedKey,
     compacted_object_builder::{CompactedObjectBuilder, INDEXED_FROM, MemberIndex},
     member_insertion::add_value,
     undecidable::Undecidable,
@@ -48,9 +49,9 @@ fn a_member_lands_first_in_the_middle_and_last() {
 
 #[test]
 fn a_name_set_twice_holds_one_member_with_its_first_key_and_the_later_value() {
-    let first = Arc::from("a");
+    let first = CompactedKey::unchecked("a");
     let mut object = CompactedObjectBuilder::new();
-    object.insert(Arc::clone(&first), Compacted::Boolean(true));
+    object.insert(first.clone(), Compacted::Boolean(true));
     object.insert(Arc::from("b"), Compacted::Boolean(true));
     object.insert(Arc::from("a"), Compacted::Null);
     if let Some(value) = object.get_mut("b") {
@@ -60,7 +61,7 @@ fn a_name_set_twice_holds_one_member_with_its_first_key_and_the_later_value() {
 
     pretty_assertions::assert_eq!(object.len(), 2);
     assert!(object.get("a").is_some_and(Compacted::is_null) && object.get("b").is_some_and(Compacted::is_null));
-    assert!(object.iter().next().is_some_and(|(name, _)| Arc::ptr_eq(name, &first)));
+    assert!(object.iter().next().is_some_and(|(name, _)| Arc::ptr_eq(name.text(), first.text())));
 }
 
 #[test]
@@ -83,7 +84,7 @@ fn a_held_name_is_found_on_either_side_of_the_index_threshold() {
             grown
         }] {
             for name in &arrival {
-                add_value(&mut object, &Arc::from(name.as_str()), Compacted::Null, ArrayForm::Collapsed);
+                add_value(&mut object, &CompactedKey::unchecked(name), Compacted::Null, ArrayForm::Collapsed);
             }
             assert!(object.get_mut("absent").is_none(), "{count}");
             let object = object.finish();
@@ -106,7 +107,7 @@ fn members_wait_in_arrival_order_and_are_indexed_once_per_name_from_the_threshol
     let arrival: Vec<String> = (0..100_000).rev().map(|number| format!("m{number:06}")).collect();
     let mut object = CompactedObjectBuilder::new();
     for (held, name) in (1..).zip(&arrival) {
-        let name = Arc::from(name.as_str());
+        let name = CompactedKey::unchecked(name);
         add_value(&mut object, &name, Compacted::Boolean(true), ArrayForm::Collapsed);
         add_value(&mut object, &name, Compacted::Boolean(false), ArrayForm::Collapsed);
         match &object.index {
@@ -137,7 +138,7 @@ fn an_object_of_a_hundred_thousand_members_in_reverse_name_order_finishes_in_nam
     let arrival: Vec<String> = (0..100_000).rev().map(|number| format!("m{number:06}")).collect();
     let mut object = CompactedObjectBuilder::new();
     for name in &arrival {
-        add_value(&mut object, &Arc::from(name.as_str()), Compacted::Boolean(true), ArrayForm::Collapsed);
+        add_value(&mut object, &CompactedKey::unchecked(name), Compacted::Boolean(true), ArrayForm::Collapsed);
     }
     let finished = names(&object.finish());
 
@@ -155,7 +156,7 @@ fn an_object_of_a_hundred_thousand_members_in_shortest_first_order_finishes_in_b
     expected.sort();
     let mut object = CompactedObjectBuilder::with_capacity(arrival.len());
     for name in &arrival {
-        add_value(&mut object, &Arc::from(name.as_str()), Compacted::Boolean(true), ArrayForm::Collapsed);
+        add_value(&mut object, &CompactedKey::unchecked(name), Compacted::Boolean(true), ArrayForm::Collapsed);
     }
     let finished = names(&object.finish());
 
@@ -166,11 +167,16 @@ fn an_object_of_a_hundred_thousand_members_in_shortest_first_order_finishes_in_b
 
 #[test]
 fn a_language_map_takes_its_entries_in_place_and_finishes_in_name_order() {
-    let key = Arc::from("label");
+    let key = CompactedKey::unchecked("label");
     let mut object = CompactedObjectBuilder::new();
     for (language, text) in [("fr", "z"), ("en", "a"), ("fr", "y")] {
         let map = object.language_map(&key).expect("the key holds a language map");
-        add_value(map, &Arc::from(language), Compacted::String(Arc::from(text)), ArrayForm::Collapsed);
+        add_value(
+            map,
+            &CompactedKey::unchecked(language),
+            Compacted::String(Arc::from(text)),
+            ArrayForm::Collapsed,
+        );
     }
     object.insert(Arc::from("id"), Compacted::Null);
     let rendered = serde_json::to_string(&Compacted::Object(object.finish())).expect("the object renders");
@@ -180,15 +186,15 @@ fn a_language_map_takes_its_entries_in_place_and_finishes_in_name_order() {
 
 #[test]
 fn a_language_map_read_as_a_member_is_closed_and_reopened_for_the_next_entry() {
-    let key = Arc::from("label");
+    let key = CompactedKey::unchecked("label");
     let mut object = CompactedObjectBuilder::new();
     let map = object.language_map(&key).expect("the key holds a language map");
-    add_value(map, &Arc::from("fr"), Compacted::String(Arc::from("z")), ArrayForm::Collapsed);
+    add_value(map, &CompactedKey::unchecked("fr"), Compacted::String(Arc::from("z")), ArrayForm::Collapsed);
     assert!(object.only_member().is_none());
     assert!(matches!(object.get_mut("label"), Some(Compacted::Object(map)) if map.len() == 1));
     assert!(object.only_member().is_some_and(|(name, _)| &**name == "label"));
     let map = object.language_map(&key).expect("the key still holds an object");
-    add_value(map, &Arc::from("en"), Compacted::String(Arc::from("a")), ArrayForm::Collapsed);
+    add_value(map, &CompactedKey::unchecked("en"), Compacted::String(Arc::from("a")), ArrayForm::Collapsed);
     let rendered = serde_json::to_string(&Compacted::Object(object.finish())).expect("the object renders");
 
     pretty_assertions::assert_eq!(rendered, r#"{"label":{"en":"a","fr":"z"}}"#);
@@ -196,9 +202,9 @@ fn a_language_map_read_as_a_member_is_closed_and_reopened_for_the_next_entry() {
 
 #[test]
 fn a_language_map_is_refused_under_a_key_that_holds_no_object() {
-    let key = Arc::from("label");
+    let key = CompactedKey::unchecked("label");
     let mut object = CompactedObjectBuilder::new();
-    object.insert(Arc::clone(&key), Compacted::Array(Vec::new()));
+    object.insert(key.clone(), Compacted::Array(Vec::new()));
 
     assert!(matches!(object.language_map(&key), Err(Undecidable::CollidingEntry)));
     assert!(matches!(object.finish().get("label"), Some(Compacted::Array(items)) if items.is_empty()));

@@ -17,16 +17,16 @@
 //! the walk below it.
 
 use crate::{
-    compact_node::{CompactNode, NodeKind, NodeShape, WalkedChildren, only},
+    compact_node::{CompactNode, NodeKind, NodeShape, WalkedChildren, compact_member_name::CompactMemberName, only},
     container_terms::{ContainerTerms, TermContainer},
     value_budget::ValueBudget,
 };
 use andromeda_json_literal::{JsonLiteral, admission::JsonLiteralError};
 use andromeda_ngsi_ld_geometry::written_geometry::WrittenGeometry;
-use andromeda_ngsi_ld_lexicon::uri::Uri;
+use andromeda_ngsi_ld_lexicon::{entity_type_name::EntityTypeName, uri::Uri};
 use serde::de::DeserializeSeed;
 use smallvec::SmallVec;
-use std::{borrow::Cow, mem};
+use std::mem;
 
 /// How many objects enclosing a `@nest` object a reading holds in place
 /// before it allocates for them.
@@ -198,9 +198,9 @@ pub struct ContainedMembers<'a, 'n, N: CompactNode<'n>> {
 }
 
 impl<'a, 'n, N: CompactNode<'n>> Iterator for ContainedMembers<'a, 'n, N> {
-    type Item = (Cow<'n, str>, ContainedNode<'a, N>);
+    type Item = (CompactMemberName<'n>, ContainedNode<'a, N>);
 
-    fn next(&mut self) -> Option<(Cow<'n, str>, ContainedNode<'a, N>)> {
+    fn next(&mut self) -> Option<(CompactMemberName<'n>, ContainedNode<'a, N>)> {
         loop {
             let Some((name, node)) = self.members.next() else {
                 self.members = self.enclosing.pop()?;
@@ -296,6 +296,14 @@ impl<'a: 'n, 'n, N: CompactNode<'n>> CompactNode<'n> for ContainedNode<'a, N> {
         self.node.stored_uri()
     }
 
+    fn checked_type_name(self) -> Option<&'n EntityTypeName> {
+        self.node.checked_type_name()
+    }
+
+    fn checked_type_names(self) -> Option<Vec<EntityTypeName>> {
+        self.node.checked_type_names()
+    }
+
     fn read_geometry(self) -> Result<WrittenGeometry, serde_json::Error> {
         self.node.read_geometry()
     }
@@ -335,7 +343,7 @@ mod tests {
                     NodeShape::Number(_) => "number",
                     NodeShape::Null | NodeShape::Boolean(_) | NodeShape::Geometry(_) => "scalar",
                 };
-                (name.into_owned(), kind)
+                (name.into_text().into_owned(), kind)
             })
             .collect()
     }

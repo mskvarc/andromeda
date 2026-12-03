@@ -20,12 +20,15 @@
 //! value is admitted by writing its canonical text once, so the counts hold
 //! no JSON text written for a member to be read back. The `id` and each
 //! `datasetId` reach the typed Entity as the URI the state holds, so the
-//! counts hold no parse of their text. A value and an identifier that compact
-//! to themselves are written by the walk, so the counts hold no answer of the
-//! processor for them. The Entity's object and each instance's object are
-//! created for their members, so each is one allocation; the Entity's object,
-//! holding more than a few members, takes one more for the index of its
-//! names.
+//! counts hold no parse of their text. The Entity's `type` and its Attribute
+//! names reach the typed Entity as the names the walk checked when it
+//! compacted them, so the counts hold no decoding of their text; a name short
+//! enough to be held inline is cloned without an allocation. A value and an
+//! identifier that compact to themselves are written by the walk, so the
+//! counts hold no answer of the processor for them. The Entity's object and
+//! each instance's object are created for their members, so each is one
+//! allocation; the Entity's object, holding more than a few members, takes one
+//! more for the index of its names.
 //!
 //! The measurement counts the allocations of the calling thread alone, so the
 //! other tests of the binary do not disturb it; the compaction runs on a
@@ -51,11 +54,11 @@ const ATTRIBUTES: usize = 50;
 
 /// Allocations reading back the stored Entity of 50 and of 100 Attributes
 /// under the Core @context.
-const CORE_READ_BACK_ALLOCATIONS: [u64; 2] = [1_464, 2_867];
+const CORE_READ_BACK_ALLOCATIONS: [u64; 2] = [1_463, 2_866];
 
 /// Allocations reading back the stored Entity of 50 and of 100 Attributes
 /// under the user @context that gives `a0` a container.
-const USER_CONTEXT_READ_BACK_ALLOCATIONS: [u64; 2] = [1_465, 2_868];
+const USER_CONTEXT_READ_BACK_ALLOCATIONS: [u64; 2] = [1_464, 2_867];
 
 /// The stored document of an Entity holding `attributes` Properties
 /// `https://example.org/a0`, `https://example.org/a1`, and so on, each with

@@ -11,15 +11,14 @@
 //! node as written.
 
 use crate::{
-    compact_node::{CompactNode, NodeKind, NodeShape, WalkedChildren},
+    compact_node::{CompactNode, NodeKind, NodeShape, WalkedChildren, compact_member_name::CompactMemberName},
     value_budget::ValueBudget,
 };
 use andromeda_json_literal::{JsonLiteral, admission::JsonLiteralError};
 use andromeda_ngsi_ld_geometry::written_geometry::WrittenGeometry;
-use andromeda_ngsi_ld_lexicon::{attribute_type::AttributeType, uri::Uri};
+use andromeda_ngsi_ld_lexicon::{attribute_type::AttributeType, entity_type_name::EntityTypeName, uri::Uri};
 use andromeda_ngsi_ld_vocabulary::compact::properties as compact_properties;
 use serde::de::DeserializeSeed;
-use std::borrow::Cow;
 
 /// The members clause 5.2.2 has the broker generate.
 const SYSTEM_GENERATED: [&str; 3] = [compact_properties::CREATED_AT, compact_properties::MODIFIED_AT, compact_properties::DELETED_AT];
@@ -119,10 +118,10 @@ pub struct ProducedMembers<I> {
     deleted_at: DeletedAt,
 }
 
-impl<'n, N, I: Iterator<Item = (Cow<'n, str>, N)>> Iterator for ProducedMembers<I> {
-    type Item = (Cow<'n, str>, ProducedNode<N>);
+impl<'n, N, I: Iterator<Item = (CompactMemberName<'n>, N)>> Iterator for ProducedMembers<I> {
+    type Item = (CompactMemberName<'n>, ProducedNode<N>);
 
-    fn next(&mut self) -> Option<(Cow<'n, str>, ProducedNode<N>)> {
+    fn next(&mut self) -> Option<(CompactMemberName<'n>, ProducedNode<N>)> {
         let deleted_at = self.deleted_at;
         self.members
             .find(|(name, _)| !is_broker_generated(name, deleted_at))
@@ -134,7 +133,7 @@ impl<'n, N, I: Iterator<Item = (Cow<'n, str>, N)>> Iterator for ProducedMembers<
     }
 }
 
-impl<'n, N, I: WalkedChildren<Item = (Cow<'n, str>, N)>> WalkedChildren for ProducedMembers<I> {
+impl<'n, N, I: WalkedChildren<Item = (CompactMemberName<'n>, N)>> WalkedChildren for ProducedMembers<I> {
     fn reservation(&self) -> usize {
         self.members.reservation()
     }
@@ -174,6 +173,14 @@ impl<'n, N: CompactNode<'n>> CompactNode<'n> for ProducedNode<N> {
 
     fn stored_uri(self) -> Option<&'n Uri> {
         self.node.stored_uri()
+    }
+
+    fn checked_type_name(self) -> Option<&'n EntityTypeName> {
+        self.node.checked_type_name()
+    }
+
+    fn checked_type_names(self) -> Option<Vec<EntityTypeName>> {
+        self.node.checked_type_names()
     }
 
     fn read_geometry(self) -> Result<WrittenGeometry, serde_json::Error> {

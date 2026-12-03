@@ -13,11 +13,11 @@ use crate::{
     scope_member::ScopeMember,
 };
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Identifier, reference::NgsiLdReferenceError};
+use andromeda_ngsi_ld_representation::compact_node::compact_member_name::CompactMemberName;
 use andromeda_ngsi_ld_vocabulary::{compact::properties as compact_properties, keyword};
 use chrono::{DateTime, Utc};
 use foldhash::fast::RandomState;
 use indexmap::IndexMap;
-use std::str::FromStr;
 
 /// A member of an entity, by the name it is written under.
 #[derive(Debug)]
@@ -58,14 +58,15 @@ pub(crate) enum EntityForm {
 }
 
 impl EntityMember {
-    /// The member `name` is in `form`.
+    /// The member `name` is in `form`; an attribute member takes the name its
+    /// writer checked, or its text checked now.
     ///
     /// # Errors
     ///
     /// Returns the [`NgsiLdReferenceError`] of an attribute member whose name
     /// is no attribute name.
-    pub(crate) fn named(name: &str, form: EntityForm) -> Result<EntityMember, NgsiLdReferenceError> {
-        Ok(match (name, form) {
+    pub(crate) fn named(name: &CompactMemberName<'_>, form: EntityForm) -> Result<EntityMember, NgsiLdReferenceError> {
+        Ok(match (name.as_str(), form) {
             (keyword::ID_ALIAS, EntityForm::Entity | EntityForm::Patch) => EntityMember::Id,
             (keyword::TYPE_ALIAS, EntityForm::Entity | EntityForm::Patch) => EntityMember::Type,
             (compact_properties::SCOPE, EntityForm::Entity | EntityForm::Patch) => EntityMember::Scope,
@@ -76,7 +77,7 @@ impl EntityMember {
             (compact_properties::CREATED_AT, EntityForm::Entity) => EntityMember::CreatedAt,
             (compact_properties::MODIFIED_AT, EntityForm::Entity) => EntityMember::ModifiedAt,
             (compact_properties::DELETED_AT, EntityForm::Entity) => EntityMember::DeletedAt,
-            (attribute, EntityForm::Entity | EntityForm::Patch) => EntityMember::Attribute(AttributeName::from_str(attribute)?),
+            (_, EntityForm::Entity | EntityForm::Patch) => EntityMember::Attribute(name.attribute_name()?),
         })
     }
 }

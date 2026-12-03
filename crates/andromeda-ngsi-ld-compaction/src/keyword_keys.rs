@@ -5,7 +5,7 @@
 //! it. Every node the walk writes needs the `@id` and `@type` keys, so they are
 //! read once, as shared strings each node's keys point at.
 
-use crate::array_form::ArrayForm;
+use crate::{array_form::ArrayForm, compacted_key::CompactedKey};
 use jsonld::{
     BlankIdBuf,
     Context,
@@ -22,7 +22,7 @@ pub(crate) struct KeywordKeys {
     /// The key of `@id`.
     id: Arc<str>,
     /// The key of `@type`.
-    type_key: Arc<str>,
+    type_key: CompactedKey,
     /// The key of `@list`.
     list: Arc<str>,
     /// The key of `@none`.
@@ -39,7 +39,7 @@ impl KeywordKeys {
         KeywordKeys {
             id: key(Keyword::Id),
             types_form: ArrayForm::from(types_as_array(context, &type_key, options)),
-            type_key,
+            type_key: CompactedKey::from(type_key),
             list: key(Keyword::List),
             none: key(Keyword::None),
         }
@@ -51,7 +51,7 @@ impl KeywordKeys {
     }
 
     /// The key of `@type`.
-    pub(crate) const fn type_key(&self) -> &Arc<str> {
+    pub(crate) const fn type_key(&self) -> &CompactedKey {
         &self.type_key
     }
 

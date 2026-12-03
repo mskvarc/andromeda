@@ -8,15 +8,14 @@
 //! was written.
 
 use crate::{
-    compact_node::{CompactNode, NodeKind, NodeShape, WalkedChildren},
+    compact_node::{CompactNode, NodeKind, NodeShape, WalkedChildren, compact_member_name::CompactMemberName},
     core_term_aliases::{CoreTermAliases, Standing},
     value_budget::ValueBudget,
 };
 use andromeda_json_literal::{JsonLiteral, admission::JsonLiteralError};
 use andromeda_ngsi_ld_geometry::written_geometry::WrittenGeometry;
-use andromeda_ngsi_ld_lexicon::uri::Uri;
+use andromeda_ngsi_ld_lexicon::{entity_type_name::EntityTypeName, uri::Uri};
 use serde::de::DeserializeSeed;
-use std::borrow::Cow;
 
 /// A compact node whose members are read under the core terms their names
 /// alias.
@@ -83,12 +82,12 @@ pub struct AliasedMembers<'a, I> {
     aliases: &'a CoreTermAliases,
 }
 
-impl<'a, 'n, N, I: Iterator<Item = (Cow<'n, str>, N)>> Iterator for AliasedMembers<'a, I> {
-    type Item = (Cow<'n, str>, AliasedNode<'a, N>);
+impl<'a, 'n, N, I: Iterator<Item = (CompactMemberName<'n>, N)>> Iterator for AliasedMembers<'a, I> {
+    type Item = (CompactMemberName<'n>, AliasedNode<'a, N>);
 
-    fn next(&mut self) -> Option<(Cow<'n, str>, AliasedNode<'a, N>)> {
+    fn next(&mut self) -> Option<(CompactMemberName<'n>, AliasedNode<'a, N>)> {
         let (name, node) = self.members.next()?;
-        let name = self.aliases.core_name(name);
+        let name = name.read_as(|text| self.aliases.core_name(text));
         let standing = Standing::of_member(&name);
         Some((
             name,
@@ -105,7 +104,7 @@ impl<'a, 'n, N, I: Iterator<Item = (Cow<'n, str>, N)>> Iterator for AliasedMembe
     }
 }
 
-impl<'n, N, I: WalkedChildren<Item = (Cow<'n, str>, N)>> WalkedChildren for AliasedMembers<'_, I> {
+impl<'n, N, I: WalkedChildren<Item = (CompactMemberName<'n>, N)>> WalkedChildren for AliasedMembers<'_, I> {
     fn reservation(&self) -> usize {
         self.members.reservation()
     }
@@ -152,6 +151,16 @@ impl<'a: 'n, 'n, N: CompactNode<'n>> CompactNode<'n> for AliasedNode<'a, N> {
     // below it does, aliases left aside.
     fn stored_uri(self) -> Option<&'n Uri> {
         self.node.stored_uri()
+    }
+
+    // The names are what the node decodes as, and a node decodes as the node
+    // below it does, aliases left aside.
+    fn checked_type_name(self) -> Option<&'n EntityTypeName> {
+        self.node.checked_type_name()
+    }
+
+    fn checked_type_names(self) -> Option<Vec<EntityTypeName>> {
+        self.node.checked_type_names()
     }
 
     fn read_geometry(self) -> Result<WrittenGeometry, serde_json::Error> {

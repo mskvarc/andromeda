@@ -39,7 +39,7 @@ fn typed_uris(node: &Compacted<'_>) -> usize {
         Compacted::Uri(_) => 1,
         Compacted::Array(items) => items.iter().map(typed_uris).sum(),
         Compacted::Object(members) => members.iter().map(|(_, member)| typed_uris(member)).sum(),
-        Compacted::Null | Compacted::Boolean(_) | Compacted::Number(_) | Compacted::String(_) | Compacted::Geometry(_) => 0,
+        Compacted::Null | Compacted::Boolean(_) | Compacted::Number(_) | Compacted::String(_) | Compacted::Geometry(_) | Compacted::TypeName(_) => 0,
     }
 }
 

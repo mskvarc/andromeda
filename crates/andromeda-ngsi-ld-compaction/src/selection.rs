@@ -7,9 +7,8 @@
 //! read once, when the key is selected, and travel with it (JSON-LD 1.1 API
 //! section 6.1, the steps that add a compacted item under its key).
 
-use crate::{array_form::ArrayForm, undecidable::Undecidable, value_rule::ValueRule};
+use crate::{array_form::ArrayForm, compacted_key::CompactedKey, compacted_type::CompactedType, undecidable::Undecidable, value_rule::ValueRule};
 use jsonld::Container;
-use std::sync::Arc;
 
 /// The key selected for a property and one shape of value: `None` when the
 /// property is dropped, a refusal when the walk leaves the selection to the
@@ -18,13 +17,14 @@ pub(crate) type Selection = Result<Option<SelectedTerm>, Undecidable>;
 
 /// What an `@type` value compacts to: `None` for a type IRI compaction
 /// drops, a refusal when the walk leaves the node to the processor.
-pub(crate) type TypeValue = Result<Option<Arc<str>>, Undecidable>;
+pub(crate) type TypeValue = Result<Option<CompactedType>, Undecidable>;
 
 /// The key a property is written under for one shape of value.
 #[derive(Clone, Debug)]
 pub(crate) struct SelectedTerm {
-    /// The key: the selected term, a compact IRI or the IRI itself.
-    key: Arc<str>,
+    /// The key: the selected term, a compact IRI or the IRI itself, checked
+    /// once as an attribute name.
+    key: CompactedKey,
     /// The container mapping of the key's term definition, `@none` when the
     /// key is no term.
     container: Container,
@@ -37,7 +37,7 @@ pub(crate) struct SelectedTerm {
 impl SelectedTerm {
     /// The key `key`, whose term has `container`, holds its values as `form`
     /// says and compacts them as `values` says.
-    pub(crate) const fn new(key: Arc<str>, container: Container, form: ArrayForm, values: ValueRule) -> SelectedTerm {
+    pub(crate) const fn new(key: CompactedKey, container: Container, form: ArrayForm, values: ValueRule) -> SelectedTerm {
         SelectedTerm { key, container, form, values }
     }
 
@@ -47,7 +47,7 @@ impl SelectedTerm {
     }
 
     /// The key.
-    pub(crate) const fn key(&self) -> &Arc<str> {
+    pub(crate) const fn key(&self) -> &CompactedKey {
         &self.key
     }
 

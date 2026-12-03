@@ -12,6 +12,7 @@ use crate::{
     compacted::Compacted,
     compacted_mode::CompactedMode,
     compacted_object_builder::CompactedObjectBuilder,
+    compacted_type::CompactedType,
     expanded_item::{ExpandedItem, date_time_value},
     member_insertion::add_value,
     node_target::NodeTarget,
@@ -78,7 +79,12 @@ impl<'t> Walk<'t> {
     /// carrying a type-scoped context is refused before anything is written,
     /// as the algorithm applies such a context before it compacts the node's
     /// members.
-    pub(crate) fn write_identity(&self, result: &mut CompactedObjectBuilder<'_>, id: Option<&IriTerm>, types: &[Option<Arc<str>>]) -> Result<(), Undecidable> {
+    pub(crate) fn write_identity(
+        &self,
+        result: &mut CompactedObjectBuilder<'_>,
+        id: Option<&IriTerm>,
+        types: &[Option<CompactedType>],
+    ) -> Result<(), Undecidable> {
         if let Some(id) = id {
             let compacted = self.terms.identifier(id)?;
             result.insert(Arc::clone(self.terms.keywords().id()), optional_string(compacted));
@@ -94,7 +100,7 @@ impl<'t> Walk<'t> {
         &self,
         result: &mut CompactedObjectBuilder<'a>,
         id: &'a Uri,
-        types: &[Option<Arc<str>>],
+        types: &[Option<CompactedType>],
     ) -> Result<(), Undecidable> {
         let compacted = if self.terms.is_own_identifier_compaction(id) {
             Compacted::Uri(id)
@@ -107,15 +113,21 @@ impl<'t> Walk<'t> {
     }
 
     /// Write the `@type` entry of a node whose types compacted to `types`.
-    fn write_types(&self, result: &mut CompactedObjectBuilder<'_>, types: &[Option<Arc<str>>]) {
+    fn write_types(&self, result: &mut CompactedObjectBuilder<'_>, types: &[Option<CompactedType>]) {
         let keywords = self.terms.keywords();
         let value = match types {
             [] => return,
-            [single] => optional_string(single.clone()),
-            several => Compacted::Array(several.iter().cloned().map(optional_string).collect()),
+            [single] => optional_type(single.as_ref()),
+            several => Compacted::Array(several.iter().map(Option::as_ref).map(optional_type).collect()),
         };
         add_value(result, keywords.type_key(), value, keywords.types_form());
     }
+}
+
+/// A compacted type as the value it is written as, or `null` where IRI
+/// compaction gives nothing.
+fn optional_type<'a>(compacted: Option<&CompactedType>) -> Compacted<'a> {
+    compacted.map_or(Compacted::Null, CompactedType::compacted)
 }
 
 /// A compacted IRI as a JSON string, or `null` where IRI compaction gives

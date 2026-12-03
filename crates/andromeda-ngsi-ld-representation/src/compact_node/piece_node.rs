@@ -5,7 +5,13 @@
 //! the text reader fills, and a value the model keeps as JSON is admitted
 //! straight from its slice.
 
-use crate::compact_node::{CompactNode, NodeKind, NodeShape, decoded_string};
+use crate::compact_node::{
+    CompactNode,
+    NodeKind,
+    NodeShape,
+    compact_member_name::{CompactMemberName, WrittenMembers},
+    decoded_string,
+};
 use andromeda_json_literal::{
     JsonLiteral,
     admission::JsonLiteralError,
@@ -18,7 +24,7 @@ use std::{borrow::Cow, vec::IntoIter};
 
 impl<'n> CompactNode<'n> for JsonPiece<'n> {
     type Elements = IntoIter<JsonPiece<'n>>;
-    type Members = IntoIter<(Cow<'n, str>, JsonPiece<'n>)>;
+    type Members = WrittenMembers<'n, JsonPiece<'n>>;
 
     fn walk(self) -> NodeShape<'n, Self::Elements, Self::Members> {
         // A piece is the text of one JSON value, which always reads as the
@@ -30,7 +36,7 @@ impl<'n> CompactNode<'n> for JsonPiece<'n> {
             JsonKind::Number => NodeShape::Number(Cow::Borrowed(self.text().trim())),
             JsonKind::String => NodeShape::String(self.as_str().unwrap_or(Cow::Borrowed(""))),
             JsonKind::Array => NodeShape::Array(self.elements().unwrap_or_default().into_iter()),
-            JsonKind::Object => NodeShape::Object(self.members().unwrap_or_default().into_iter()),
+            JsonKind::Object => NodeShape::Object(CompactMemberName::written_members(self.members().unwrap_or_default())),
         }
     }
 

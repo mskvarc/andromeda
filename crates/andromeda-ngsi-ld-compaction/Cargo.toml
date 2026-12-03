@@ -30,7 +30,8 @@ andromeda-ngsi-ld-representation.workspace = true
 andromeda-ngsi-ld-vocabulary.workspace = true
 chrono = "0.4.45"
 dashmap = { version = "6.2.1", features = ["inline"] }
-derive_more = { version = "2.1.1", features = ["is_variant"] }
+derive-where = "1.7.0"
+derive_more = { version = "2.1.1", features = ["deref", "display", "from", "is_variant"] }
 foldhash = "0.2.0"
 indexmap = "2.14.2"
 iri-rs = "4.1.1"
