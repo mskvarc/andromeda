@@ -17,7 +17,12 @@
 //! `@index` (the model holds none), so a shape holds no `@index` part and no
 //! indexed value is ever selected through it.
 
-use crate::{expanded_item::value_kind, node_target::NodeTarget, undecidable::Undecidable};
+use crate::{
+    expanded_item::{date_time_kind, value_kind},
+    node_target::NodeTarget,
+    reserved_terms::reserved,
+    undecidable::Undecidable,
+};
 use andromeda_ngsi_ld_vocabulary::expanded::classes;
 use jsonld::{
     BlankIdBuf,
@@ -38,6 +43,8 @@ pub(crate) enum ValueShape<'v> {
     EmptyArray,
     /// A value object.
     Value(&'v Value<IriBuf>),
+    /// A value object of the NGSI-LD `DateTime` datatype.
+    DateTime,
     /// A list object, by the kinds of its items.
     List(&'v [ValueKind<'v, IriBuf, BlankIdBuf>]),
 }
@@ -57,6 +64,7 @@ impl<'v> ValueShape<'v> {
             },
             ValueShape::EmptyArray => ValueKind::EmptyArray,
             ValueShape::Value(value) => value_kind(value),
+            ValueShape::DateTime => date_time_kind(),
             ValueShape::List(items) => ValueKind::List(items),
         };
         Ok(ValueHint::new(kind))
@@ -75,6 +83,7 @@ impl<'v> ValueShape<'v> {
                 Value::LangString(string) => Shape::LangString(string.language().map(LenientLangTag::as_str), string.direction()),
                 Value::Json(_) => Shape::Json,
             }),
+            ValueShape::DateTime => Some(Shape::Literal(Some(reserved().date_time.as_str()))),
             ValueShape::List(items) => list_shape(items),
         }
     }

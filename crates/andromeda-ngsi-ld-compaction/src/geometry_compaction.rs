@@ -51,10 +51,10 @@ impl Walk<'_> {
             if reads_as_geometry(&result, form) {
                 return Ok(Compacted::Geometry(form));
             }
-            result.insert(Arc::clone(coordinates.key()), self.coordinates(form)?);
+            result.insert(Arc::clone(coordinates.key()), self.coordinates(form, &coordinates)?);
             return Ok(Compacted::Object(result));
         };
-        result.insert(Arc::clone(coordinates.key()), self.coordinates(form)?);
+        result.insert(Arc::clone(coordinates.key()), self.coordinates(form, &coordinates)?);
         if let Some(bbox) = members.bbox() {
             let (key, ordinates) = self.bounding_box(bbox)?;
             result.insert(Arc::clone(key.key()), ordinates);
@@ -76,7 +76,7 @@ impl Walk<'_> {
         let key = core_list_term(key, compact_properties::BBOX)?;
         let ordinates = bbox
             .ordinates()
-            .map(|ordinate| self.ordinate(ordinate, compact_properties::BBOX))
+            .map(|ordinate| self.ordinate(ordinate, &key))
             .collect::<Result<_, _>>()
             .map(Compacted::Array)?;
         Ok((key, ordinates))
@@ -102,55 +102,65 @@ impl Walk<'_> {
     }
 
     /// The coordinate arrays of a geometry, each ordinate compacted under
-    /// `coordinates`.
-    fn coordinates<'a>(&self, form: &GeometryForm) -> Result<Compacted<'a>, Undecidable> {
+    /// `key`, the `coordinates` key.
+    fn coordinates<'a>(&self, form: &GeometryForm, key: &SelectedTerm) -> Result<Compacted<'a>, Undecidable> {
         match form {
-            GeometryForm::Point(position) => self.position(position),
-            GeometryForm::MultiPoint(positions) => self.positions(positions),
-            GeometryForm::LineString(line) => self.line(line),
-            GeometryForm::MultiLineString(lines) => lines.iter().map(|line| self.line(line)).collect::<Result<_, _>>().map(Compacted::Array),
-            GeometryForm::Polygon(rings) => self.rings(rings),
-            GeometryForm::MultiPolygon(polygons) => polygons.iter().map(|rings| self.rings(rings)).collect::<Result<_, _>>().map(Compacted::Array),
+            GeometryForm::Point(position) => self.position(position, key),
+            GeometryForm::MultiPoint(positions) => self.positions(positions, key),
+            GeometryForm::LineString(line) => self.line(line, key),
+            GeometryForm::MultiLineString(lines) => lines.iter().map(|line| self.line(line, key)).collect::<Result<_, _>>().map(Compacted::Array),
+            GeometryForm::Polygon(rings) => self.rings(rings, key),
+            GeometryForm::MultiPolygon(polygons) => polygons
+                .iter()
+                .map(|rings| self.rings(rings, key))
+                .collect::<Result<_, _>>()
+                .map(Compacted::Array),
         }
     }
 
     /// The rings of one Polygon.
-    fn rings<'a>(&self, rings: &PolygonRings) -> Result<Compacted<'a>, Undecidable> {
-        rings.rings().iter().map(|ring| self.ring(ring)).collect::<Result<_, _>>().map(Compacted::Array)
+    fn rings<'a>(&self, rings: &PolygonRings, key: &SelectedTerm) -> Result<Compacted<'a>, Undecidable> {
+        rings
+            .rings()
+            .iter()
+            .map(|ring| self.ring(ring, key))
+            .collect::<Result<_, _>>()
+            .map(Compacted::Array)
     }
 
     /// One ring.
-    fn ring<'a>(&self, ring: &LinearRing) -> Result<Compacted<'a>, Undecidable> {
-        self.positions(ring.positions())
+    fn ring<'a>(&self, ring: &LinearRing, key: &SelectedTerm) -> Result<Compacted<'a>, Undecidable> {
+        self.positions(ring.positions(), key)
     }
 
     /// One line.
-    fn line<'a>(&self, line: &LineStringCoordinates) -> Result<Compacted<'a>, Undecidable> {
-        self.positions(line.positions())
+    fn line<'a>(&self, line: &LineStringCoordinates, key: &SelectedTerm) -> Result<Compacted<'a>, Undecidable> {
+        self.positions(line.positions(), key)
     }
 
     /// A run of positions.
-    fn positions<'a>(&self, positions: &[Position]) -> Result<Compacted<'a>, Undecidable> {
+    fn positions<'a>(&self, positions: &[Position], key: &SelectedTerm) -> Result<Compacted<'a>, Undecidable> {
         positions
             .iter()
-            .map(|position| self.position(position))
+            .map(|position| self.position(position, key))
             .collect::<Result<_, _>>()
             .map(Compacted::Array)
     }
 
     /// One position: its two or three ordinates.
-    fn position<'a>(&self, position: &Position) -> Result<Compacted<'a>, Undecidable> {
+    fn position<'a>(&self, position: &Position, key: &SelectedTerm) -> Result<Compacted<'a>, Undecidable> {
         [Some(position.longitude()), Some(position.latitude()), position.altitude()]
             .into_iter()
             .flatten()
-            .map(|ordinate| self.ordinate(ordinate, compact_properties::COORDINATES))
+            .map(|ordinate| self.ordinate(ordinate, key))
             .collect::<Result<_, _>>()
             .map(Compacted::Array)
     }
 
     /// One ordinate, in the canonical spelling the codec stores it with,
-    /// compacted under `key` as the number value object it is stored as.
-    fn ordinate<'a>(&self, ordinate: f64, key: &str) -> Result<Compacted<'a>, Undecidable> {
+    /// compacted under `key` as the number value object it is stored as:
+    /// bare under the core context's `@list` term, which has no type mapping.
+    fn ordinate<'a>(&self, ordinate: f64, key: &SelectedTerm) -> Result<Compacted<'a>, Undecidable> {
         let text = canonical_float_text(ordinate).map_err(|_| Undecidable::UnrepresentableValue)?;
         let number: NumberBuf = text.parse().map_err(|_| Undecidable::UnrepresentableValue)?;
         self.terms.value(&Value::Literal(Literal::Number(number), None::<IriBuf>), key)

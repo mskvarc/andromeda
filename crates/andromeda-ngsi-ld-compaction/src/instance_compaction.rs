@@ -11,7 +11,7 @@ use crate::{
     carrier_items,
     compacted::{Compacted, CompactedObject},
     expanded_item::{ExpandedItem, StoredInstance},
-    reserved_terms::{ReservedMember, reserved},
+    reserved_terms::ReservedMember,
     selected_for::{Property, TypeName},
     undecidable::Undecidable,
     walk::Walk,
@@ -25,6 +25,7 @@ use andromeda_ngsi_ld_entity::{
 };
 use andromeda_ngsi_ld_lexicon::{entity_type_name::EntityTypeName, identifier::Identifier, reference::NgsiLdReference};
 use andromeda_ngsi_ld_representation::sys_attrs::SysAttrsInclusion;
+use std::sync::Arc;
 
 /// The items of one stored member.
 type StoredItems<'a> = Vec<ExpandedItem<'a, Stored>>;
@@ -105,7 +106,7 @@ impl Walk<'_> {
         let Some(text) = text else {
             return Ok(());
         };
-        let item: [ExpandedItem<'_, Stored>; 1] = [ExpandedItem::typed_text(text, reserved().date_time.clone())];
+        let item: [ExpandedItem<'_, Stored>; 1] = [ExpandedItem::DateTime(Arc::from(text))];
         self.compact_property(result, Property::Reserved(member), &item)
     }
 

@@ -68,6 +68,7 @@ impl Walk<'_> {
                 self.terms.select(property, ValueShape::List(&kinds))
             }
             ExpandedItem::Value(value) => self.terms.select(property, ValueShape::Value(value)),
+            ExpandedItem::DateTime(_) => self.terms.select(property, ValueShape::DateTime),
             ExpandedItem::Reference(target) | ExpandedItem::StoredReference(_, target) => self.terms.select(property, ValueShape::Node(Some(target))),
             ExpandedItem::Node(_, target) => self.terms.select(property, ValueShape::Node(target.as_ref())),
             ExpandedItem::StoredInstance(_) | ExpandedItem::WrittenInstance(_) | ExpandedItem::Geometry(_) | ExpandedItem::WrappedObject(_) => {
@@ -82,8 +83,8 @@ impl Walk<'_> {
         if let ExpandedItem::List(items) = item {
             return self.place_list(result, key, items, form);
         }
-        let compacted = self.compact_item(item, key)?;
         if !key.container().contains(ContainerKind::Language) {
+            let compacted = self.compact_item(item, key)?;
             if is_json_literal(item) {
                 add_whole_value(result, key.key(), compacted, form);
             } else {
@@ -92,9 +93,21 @@ impl Walk<'_> {
             return Ok(());
         }
         // Under a `@language` container a value object is written as its bare
-        // string under its language, and anything else under `@none`.
+        // string under its language, and anything else under `@none`. The
+        // value object is still compacted where its compaction can be refused
+        // (a datatype IRI confused with a prefix), so the walk refuses it where
+        // the processor does.
         let (compacted, language) = match item {
-            ExpandedItem::Value(value) => (scalar_of(value), value.language().map(|language| Arc::from(language.as_str()))),
+            ExpandedItem::Value(value) => {
+                if !compacts_without_refusal(value) {
+                    self.compact_item(item, key)?;
+                }
+                (scalar_of(value), value.language().map(|language| Arc::from(language.as_str())))
+            }
+            ExpandedItem::DateTime(text) => {
+                self.compact_item(item, key)?;
+                (Compacted::String(Arc::clone(text)), None)
+            }
             ExpandedItem::Reference(_)
             | ExpandedItem::StoredReference(..)
             | ExpandedItem::Node(..)
@@ -102,7 +115,7 @@ impl Walk<'_> {
             | ExpandedItem::StoredInstance(_)
             | ExpandedItem::WrittenInstance(_)
             | ExpandedItem::Geometry(_)
-            | ExpandedItem::WrappedObject(_) => (compacted, None),
+            | ExpandedItem::WrappedObject(_) => (self.compact_item(item, key)?, None),
         };
         let map_key = language.unwrap_or_else(|| Arc::clone(self.terms.keywords().none()));
         if result.get(key.key()).is_none() {
@@ -191,4 +204,10 @@ impl Walk<'_> {
 /// whole.
 const fn is_json_literal<M: CompactedMode>(item: &ExpandedItem<'_, M>) -> bool {
     matches!(item, ExpandedItem::Value(Value::Json(_)))
+}
+
+/// Whether value compaction cannot refuse `value`: it compacts no IRI, which
+/// only a datatype makes it do.
+const fn compacts_without_refusal(value: &Value<IriBuf>) -> bool {
+    matches!(value, Value::Literal(_, None) | Value::LangString(_) | Value::Json(_))
 }

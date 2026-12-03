@@ -2,12 +2,12 @@
 //! or what an `@type` value compacts to.
 //!
 //! A selected key carries what the walk reads off the key's term definition
-//! when it places a value under it. The container and the array form are
-//! functions of the key and the context, so they are read once, when the key
-//! is selected, and travel with it (JSON-LD 1.1 API section 6.1, the steps
-//! that add a compacted item under its key).
+//! when it places a value under it. The container, the array form and what its
+//! values compact to are functions of the key and the context, so they are
+//! read once, when the key is selected, and travel with it (JSON-LD 1.1 API
+//! section 6.1, the steps that add a compacted item under its key).
 
-use crate::{array_form::ArrayForm, undecidable::Undecidable};
+use crate::{array_form::ArrayForm, undecidable::Undecidable, value_rule::ValueRule};
 use jsonld::Container;
 use std::sync::Arc;
 
@@ -30,13 +30,20 @@ pub(crate) struct SelectedTerm {
     container: Container,
     /// How the values written under the key are held.
     form: ArrayForm,
+    /// What the values written under the key compact to.
+    values: ValueRule,
 }
 
 impl SelectedTerm {
-    /// The key `key`, whose term has `container` and holds its values as
-    /// `form` says.
-    pub(crate) const fn new(key: Arc<str>, container: Container, form: ArrayForm) -> SelectedTerm {
-        SelectedTerm { key, container, form }
+    /// The key `key`, whose term has `container`, holds its values as `form`
+    /// says and compacts them as `values` says.
+    pub(crate) const fn new(key: Arc<str>, container: Container, form: ArrayForm, values: ValueRule) -> SelectedTerm {
+        SelectedTerm { key, container, form, values }
+    }
+
+    /// What the values written under the key compact to.
+    pub(crate) const fn values(&self) -> ValueRule {
+        self.values
     }
 
     /// The key.

@@ -11,13 +11,14 @@
 use crate::{
     compacted::{Compacted, CompactedObject},
     compacted_mode::CompactedMode,
-    expanded_item::ExpandedItem,
+    expanded_item::{ExpandedItem, date_time_value},
     member_insertion::add_value,
     node_target::NodeTarget,
     reserved_terms::IriTerm,
     selection::SelectedTerm,
     term_context::TermContext,
     undecidable::Undecidable,
+    value_rule::ValueRule,
 };
 use andromeda_ngsi_ld_lexicon::uri::Uri;
 use std::sync::Arc;
@@ -45,9 +46,20 @@ impl<'t> Walk<'t> {
     /// nested list object.
     pub(crate) fn compact_item<'a, M: CompactedMode>(&mut self, item: &ExpandedItem<'a, M>, key: &SelectedTerm) -> Result<Compacted<'a>, Undecidable> {
         match item {
-            ExpandedItem::Value(value) => self.terms.value(value, key.key()),
+            ExpandedItem::Value(value) => self.terms.value(value, key),
+            ExpandedItem::DateTime(text) => match key.values() {
+                ValueRule::DateTime => Ok(Compacted::String(Arc::clone(text))),
+                ValueRule::Bare | ValueRule::BareUnlessString | ValueRule::Identifier | ValueRule::Processor => {
+                    self.terms.processor_value(&date_time_value(text), key.key())
+                }
+            },
             ExpandedItem::Reference(target) => self.terms.reference_value(target, key),
-            ExpandedItem::StoredReference(uri, target) => self.terms.reference_value(target, key).map(|compacted| compacted.carrying(uri)),
+            ExpandedItem::StoredReference(uri, target) => {
+                if key.values() == ValueRule::Identifier && self.terms.is_own_identifier_compaction(uri) {
+                    return Ok(Compacted::Uri(uri));
+                }
+                self.terms.reference_value(target, key).map(|compacted| compacted.carrying(uri))
+            }
             ExpandedItem::Node(node, target) => self.compact_value_node(*node, target.as_ref()),
             ExpandedItem::List(items) => self.compact_nested_list(items, key),
             ExpandedItem::StoredInstance(stored) => self.compact_stored_instance(stored),
@@ -78,8 +90,12 @@ impl<'t> Walk<'t> {
     /// URI the model holds typed, as [`Walk::write_identity`] does; the `@id`
     /// is held as `id` when it compacts to its own spelling.
     pub(crate) fn write_stored_identity<'a>(&self, result: &mut CompactedObject<'a>, id: &'a Uri, types: &[Option<Arc<str>>]) -> Result<(), Undecidable> {
-        let compacted = self.terms.identifier(NodeTarget::stored(id).term())?;
-        result.insert(Arc::clone(self.terms.keywords().id()), optional_string(compacted).carrying(id));
+        let compacted = if self.terms.is_own_identifier_compaction(id) {
+            Compacted::Uri(id)
+        } else {
+            optional_string(self.terms.identifier(NodeTarget::stored(id).term())?).carrying(id)
+        };
+        result.insert(Arc::clone(self.terms.keywords().id()), compacted);
         self.write_types(result, types);
         Ok(())
     }
