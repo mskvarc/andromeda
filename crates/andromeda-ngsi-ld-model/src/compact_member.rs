@@ -5,9 +5,19 @@
 //! language map, an `objectList`) is decoded by that type's own decoding, so
 //! a member read from a compact node becomes exactly what the same member of a
 //! decoded document becomes.
+//!
+//! An identifier or a reference whose writer held it typed (an entity's `id`,
+//! a `datasetId`, an `instanceId`, a Relationship's object, as compaction
+//! writes them) is the URI the node carries, taken without parsing its text:
+//! that text is the URI's stored spelling, which decodes as the same URI.
 
+use andromeda_ngsi_ld_lexicon::{
+    identifier::{Identifier, IdentifierParseError},
+    uri::Uri,
+};
+use andromeda_ngsi_ld_query::dataset_selector::{DatasetSelector, DatasetSelectorError};
 use andromeda_ngsi_ld_representation::compact_node::CompactNode;
-use serde::de::DeserializeOwned;
+use serde::de::{DeserializeOwned, Error as DeserializeError};
 use serde_json::Error as JsonError;
 
 /// Decode `node` as a `T`.
@@ -17,6 +27,41 @@ use serde_json::Error as JsonError;
 /// Returns the decoding's own error for a node that is no `T`.
 pub(crate) fn decoded<'n, T: DeserializeOwned, N: CompactNode<'n>>(node: N) -> Result<T, JsonError> {
     node.decoded()
+}
+
+/// Decode `node` as an identifier: the URI it carries, held to the
+/// identifier bound, or its text decoded.
+///
+/// # Errors
+///
+/// As [`decoded`].
+pub(crate) fn decoded_identifier<'n, N: CompactNode<'n>>(node: N) -> Result<Identifier, JsonError> {
+    match node.stored_uri() {
+        Some(uri) => stored_identifier(uri).map_err(JsonError::custom),
+        None => node.decoded(),
+    }
+}
+
+/// Decode `node` as a `datasetId`: the URI it carries, held to the
+/// identifier bound, or its text decoded, where `@none` names the default
+/// instance (clause 4.5.5).
+///
+/// # Errors
+///
+/// As [`decoded`].
+pub(crate) fn decoded_dataset_selector<'n, N: CompactNode<'n>>(node: N) -> Result<DatasetSelector, JsonError> {
+    match node.stored_uri() {
+        Some(uri) => stored_identifier(uri)
+            .map(DatasetSelector::Id)
+            .map_err(|refusal| JsonError::custom(DatasetSelectorError::InvalidIdentifier(refusal))),
+        None => node.decoded(),
+    }
+}
+
+/// The identifier a carried URI is, refused as its text would be.
+fn stored_identifier(uri: &Uri) -> Result<Identifier, IdentifierParseError> {
+    // clone: the typed member owns its identifier, the writer keeps the URI
+    Identifier::try_from(uri.clone()).map_err(IdentifierParseError::TooLong)
 }
 
 #[cfg(test)]

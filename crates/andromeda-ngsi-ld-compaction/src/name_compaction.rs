@@ -96,15 +96,22 @@ impl NameCompaction {
             .terms
             .property_key(&self.carrier, ValueHint::new(ValueKind::Node { id: Some(id) }))
             .ok()??;
+        // The processor's answer is JSON, which holds no typed URI.
         let name = match self.terms.node_reference(id, &key).ok()? {
             Compacted::String(name) => name,
             Compacted::Array(items) => match items.into_iter().next()? {
                 Compacted::String(name) => name,
-                Compacted::Null | Compacted::Boolean(_) | Compacted::Number(_) | Compacted::Array(_) | Compacted::Object(_) | Compacted::Geometry(_) => {
+                Compacted::Null
+                | Compacted::Boolean(_)
+                | Compacted::Number(_)
+                | Compacted::Array(_)
+                | Compacted::Object(_)
+                | Compacted::Geometry(_)
+                | Compacted::Uri(_) => {
                     return None;
                 }
             },
-            Compacted::Null | Compacted::Boolean(_) | Compacted::Number(_) | Compacted::Object(_) | Compacted::Geometry(_) => return None,
+            Compacted::Null | Compacted::Boolean(_) | Compacted::Number(_) | Compacted::Object(_) | Compacted::Geometry(_) | Compacted::Uri(_) => return None,
         };
         (&*name != iri).then_some(name)
     }

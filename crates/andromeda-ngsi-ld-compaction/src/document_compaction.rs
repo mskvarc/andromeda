@@ -11,7 +11,6 @@ use crate::{
     carrier_items,
     compacted::{Compacted, CompactedObject},
     expanded_item::ExpandedItem,
-    node_target::NodeTarget,
     reserved_terms::ReservedMember,
     selected_for::{Property, TypeName},
     term_context::TermContext,
@@ -44,8 +43,10 @@ impl Walk<'_> {
             .iter()
             .map(|ty| self.terms.type_value(TypeName::Named(ty.as_str())))
             .collect::<Result<Vec<_>, _>>()?;
-        let id = document.id().map(|id| NodeTarget::stored(id.as_uri()));
-        self.write_identity(&mut result, id.as_ref().map(NodeTarget::term), &types)?;
+        match document.id() {
+            Some(id) => self.write_stored_identity(&mut result, id.as_uri(), &types)?,
+            None => self.write_identity(&mut result, None, &types)?,
+        }
         let scope: Option<WrittenItems<'a>> = document.scope().map(|scope| match scope {
             Slot::Set(scope) => scope.as_slice().iter().map(|path| ExpandedItem::text(path.as_str())).collect(),
             Slot::Remove => vec![ExpandedItem::text(NULL_URI.as_str())],
@@ -82,9 +83,9 @@ impl Walk<'_> {
         self.compact_date_time(&mut result, ReservedMember::ModifiedAt, modified_at.as_deref())?;
         let deleted_at = instance.deleted_at().map(|instant| instant.to_string());
         self.compact_date_time(&mut result, ReservedMember::DeletedAt, deleted_at.as_deref())?;
-        let dataset_id = instance.dataset_id().map(|dataset_id| NodeTarget::stored(dataset_id.as_uri()));
+        let dataset_id = instance.dataset_id().map(|dataset_id| ExpandedItem::stored_reference(dataset_id.as_uri()));
         self.compact_reference(&mut result, ReservedMember::DatasetId, dataset_id)?;
-        let instance_id = instance.instance_id().map(|instance_id| NodeTarget::stored(instance_id.as_uri()));
+        let instance_id = instance.instance_id().map(|instance_id| ExpandedItem::stored_reference(instance_id.as_uri()));
         self.compact_reference(&mut result, ReservedMember::InstanceId, instance_id)?;
         if let Some(unit_code) = instance.unit_code() {
             let text = match unit_code {
@@ -94,9 +95,11 @@ impl Walk<'_> {
             let item: WrittenItems<'a> = vec![ExpandedItem::text(text)];
             self.compact_property(&mut result, Property::Reserved(ReservedMember::UnitCode), &item)?;
         }
-        let value_type = instance.value_type().map(|value_type| match value_type {
-            Slot::Set(value_type) => self.terms.named_target(value_type.as_str()),
-            Slot::Remove => self.terms.named_target(NULL_URI.as_str()),
+        let value_type = instance.value_type().map(|value_type| {
+            ExpandedItem::Reference(match value_type {
+                Slot::Set(value_type) => self.terms.named_target(value_type.as_str()),
+                Slot::Remove => self.terms.named_target(NULL_URI.as_str()),
+            })
         });
         self.compact_reference(&mut result, ReservedMember::ValueType, value_type)?;
         if let Some(object_types) = instance.object_types() {

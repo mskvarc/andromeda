@@ -11,7 +11,6 @@ use crate::{
     carrier_items,
     compacted::{Compacted, CompactedObject},
     expanded_item::{ExpandedItem, StoredInstance},
-    node_target::NodeTarget,
     reserved_terms::{ReservedMember, reserved},
     selected_for::{Property, TypeName},
     undecidable::Undecidable,
@@ -75,7 +74,7 @@ impl Walk<'_> {
             self.compact_date_time(&mut result, ReservedMember::CreatedAt, created_at.as_deref())?;
             self.compact_date_time(&mut result, ReservedMember::ModifiedAt, modified_at.as_deref())?;
         }
-        let dataset_id = stored.dataset_id.map(|dataset_id| NodeTarget::stored(dataset_id.as_uri()));
+        let dataset_id = stored.dataset_id.map(|dataset_id| ExpandedItem::stored_reference(dataset_id.as_uri()));
         self.compact_reference(&mut result, ReservedMember::DatasetId, dataset_id)?;
         self.compact_stored_attributes(&mut result, instance.sub_attributes(), stored.system_times)?;
         Ok(Compacted::Object(result))
@@ -111,17 +110,16 @@ impl Walk<'_> {
     }
 
     /// Compact a member holding one node reference, when present.
-    pub(crate) fn compact_reference(
+    pub(crate) fn compact_reference<'a>(
         &mut self,
-        result: &mut CompactedObject<'_>,
+        result: &mut CompactedObject<'a>,
         member: ReservedMember,
-        target: Option<NodeTarget>,
+        reference: Option<ExpandedItem<'a, Stored>>,
     ) -> Result<(), Undecidable> {
-        let Some(target) = target else {
+        let Some(reference) = reference else {
             return Ok(());
         };
-        let item: [ExpandedItem<'_, Stored>; 1] = [ExpandedItem::Reference(target)];
-        self.compact_property(result, Property::Reserved(member), &item)
+        self.compact_property(result, Property::Reserved(member), &[reference])
     }
 
     /// Compact a family's value carrier and the members only that family
@@ -147,7 +145,9 @@ impl Walk<'_> {
             let item: StoredItems<'a> = vec![ExpandedItem::text(unit_code.as_str())];
             self.compact_property(result, Property::Reserved(ReservedMember::UnitCode), &item)?;
         }
-        let value_type = value.value_type().map(|value_type| self.terms.named_target(value_type.as_str()));
+        let value_type = value
+            .value_type()
+            .map(|value_type| ExpandedItem::Reference(self.terms.named_target(value_type.as_str())));
         self.compact_reference(result, ReservedMember::ValueType, value_type)?;
         if !value.object_types().is_empty() {
             let items: StoredItems<'a> = carrier_items::named_references(self.terms, value.object_types().iter().map(NgsiLdReference::as_str));

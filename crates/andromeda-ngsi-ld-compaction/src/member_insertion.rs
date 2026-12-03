@@ -44,7 +44,13 @@ pub(crate) fn add_value<'a>(object: &mut CompactedObject<'a>, key: &Arc<str>, va
                 add_value(object, key, value, ArrayForm::Collapsed);
             }
         }
-        scalar @ (Compacted::Null | Compacted::Boolean(_) | Compacted::Number(_) | Compacted::String(_) | Compacted::Object(_) | Compacted::Geometry(_)) => {
+        scalar @ (Compacted::Null
+        | Compacted::Boolean(_)
+        | Compacted::Number(_)
+        | Compacted::String(_)
+        | Compacted::Object(_)
+        | Compacted::Geometry(_)
+        | Compacted::Uri(_)) => {
             add_whole_value(object, key, scalar, form);
         }
     }

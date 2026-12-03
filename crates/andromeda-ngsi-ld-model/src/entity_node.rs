@@ -10,10 +10,10 @@
 use crate::{
     attribute::{
         member_reading::MemberReading,
-        member_value_reading::{optional_instant_member, present_member, present_member_within},
+        member_value_reading::{optional_instant_member, present_member_by, present_member_within},
         structure_budget,
     },
-    compact_member::decoded,
+    compact_member::{decoded, decoded_identifier},
     entity::{Entity, EntityPatch},
     entity_member::{EntityForm, EntityMember, SharedMembers},
     node_refusal::{NodeReadError, NodeRefusal, RefusedMember},
@@ -26,7 +26,7 @@ use andromeda_ngsi_ld_representation::{
 };
 use andromeda_ngsi_ld_vocabulary::keyword;
 use foldhash::fast::RandomState;
-use serde::de::DeserializeOwned;
+use serde_json::Error as JsonError;
 use std::collections::HashMap;
 
 impl<M: MemberReading> Entity<M> {
@@ -101,8 +101,8 @@ fn shared_members<'n, M: MemberReading, N: CompactNode<'n>>(node: N, form: Entit
         }
         let at = |error: NodeReadError| error.within_member(&name);
         match EntityMember::named(&name, form).map_err(|source| at(NodeRefusal::AttributeName(source).into()))? {
-            EntityMember::Id => read.id = identity(member, form, RefusedMember::Id).map_err(at)?,
-            EntityMember::Type => read.type_ = identity(member, form, RefusedMember::Type).map_err(at)?,
+            EntityMember::Id => read.id = identity(member, form, RefusedMember::Id, decoded_identifier).map_err(at)?,
+            EntityMember::Type => read.type_ = identity(member, form, RefusedMember::Type, decoded).map_err(at)?,
             EntityMember::Scope => read.scope = present_member_within(member, RefusedMember::Scope, ScopeMember::within).map(Some).map_err(at)?,
             EntityMember::ExpiresAt => read.expires_at = optional_instant_member(Some(member), RefusedMember::ExpiresAt).map_err(at)?,
             EntityMember::CreatedAt => read.created_at = optional_instant_member(Some(member), RefusedMember::CreatedAt).map_err(at)?,
@@ -133,19 +133,19 @@ fn shared_members<'n, M: MemberReading, N: CompactNode<'n>>(node: N, form: Entit
     Ok(read)
 }
 
-/// Decode the `id` or `type` of an entity: required in the whole entity,
-/// `null` for none in a patch.
-fn identity<'n, T: DeserializeOwned, N: CompactNode<'n>>(node: N, form: EntityForm, name: RefusedMember) -> Result<Option<T>, NodeReadError> {
+/// Decode the `id` or `type` of an entity by `decode`: required in the whole
+/// entity; in a patch optional, where a JSON `null` is no value of any member
+/// (clause 5.2.1).
+fn identity<'n, T, N: CompactNode<'n>>(
+    node: N,
+    form: EntityForm,
+    name: RefusedMember,
+    decode: impl FnOnce(N) -> Result<T, JsonError>,
+) -> Result<Option<T>, NodeReadError> {
     match form {
-        EntityForm::Entity => decoded(node).map(Some).map_err(|source| NodeRefusal::Member { member: name, source }.into()),
-        EntityForm::Patch => optional(node, name),
+        EntityForm::Entity => decode(node).map(Some).map_err(|source| NodeRefusal::Member { member: name, source }.into()),
+        EntityForm::Patch => present_member_by(node, name, decode).map(Some),
     }
-}
-
-/// Decode a member the entity holds as an optional `T`, which the node
-/// writes: a JSON `null` is no value of any member (clause 5.2.1).
-fn optional<'n, T: DeserializeOwned, N: CompactNode<'n>>(node: N, name: RefusedMember) -> Result<Option<T>, NodeReadError> {
-    present_member(node, name).map(Some)
 }
 
 /// Read one of the clause 5.2.4 geo-property members, which the node writes:

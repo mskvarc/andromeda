@@ -19,7 +19,7 @@ use crate::{
         instance_member::InstanceMembers,
         instance_node::{geo_refusal, json, required, value_refusal},
         member_reading::MemberReading,
-        member_value_reading::{optional_dataset_member, optional_member},
+        member_value_reading::{optional_dataset_member, optional_instance_id_member},
         merge_member::MergeMember,
         merge_value::MergeValue,
         nested_null::NestedMergeMember,
@@ -145,7 +145,7 @@ impl MergeInstance {
             entity_type_sealed: members.entity_type_sealed.map(|seal| json(seal, RefusedMember::EntityTypeSealed)).transpose()?,
             dataset_id: optional_dataset_member(system.dataset_id)?,
             expires_at: patched_instant_member(system.expires_at, RefusedMember::ExpiresAt)?,
-            instance_id: optional_member(system.instance_id, RefusedMember::InstanceId)?,
+            instance_id: optional_instance_id_member(system.instance_id)?,
             observed_at: patched_instant_member(system.observed_at, RefusedMember::ObservedAt)?,
             sub_attributes,
         })

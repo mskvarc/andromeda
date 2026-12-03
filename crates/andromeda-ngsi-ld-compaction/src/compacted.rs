@@ -15,6 +15,7 @@
 
 use andromeda_json_literal::processor_json::ProcessorJsonReader;
 use andromeda_ngsi_ld_geometry::form::GeometryForm;
+use andromeda_ngsi_ld_lexicon::uri::Uri;
 use andromeda_ngsi_ld_number::json_value::reader_private_members::SERDE_JSON_PRIVATE_NUMBER_MEMBER;
 use jsonld_syntax::NumberBuf;
 use serde::{Serialize, Serializer, ser::SerializeStruct};
@@ -41,6 +42,10 @@ pub(crate) enum Compacted<'a> {
     /// A `GeoJSON` geometry object the compact model reads as typed, held as
     /// the geometry it is.
     Geometry(&'a GeometryForm),
+    /// A string that is the stored spelling of a URI the entity holds typed
+    /// (an `@id`, a Relationship's object, a `datasetId`), held as that URI:
+    /// the compact model takes the URI without parsing the string again.
+    Uri(&'a Uri),
 }
 
 /// The members of one compacted object, by name.
@@ -94,6 +99,7 @@ impl Compacted<'_> {
     pub(crate) fn as_str(&self) -> Option<&str> {
         match self {
             Compacted::String(text) => Some(text),
+            Compacted::Uri(uri) => Some(uri.as_str()),
             Compacted::Null | Compacted::Boolean(_) | Compacted::Number(_) | Compacted::Array(_) | Compacted::Object(_) | Compacted::Geometry(_) => None,
         }
     }
@@ -118,6 +124,7 @@ impl Serialize for Compacted<'_> {
             Compacted::Array(items) => serializer.collect_seq(items),
             Compacted::Object(members) => serializer.collect_map(members.iter().map(|(name, value)| (&**name, value))),
             Compacted::Geometry(form) => form.serialize(serializer),
+            Compacted::Uri(uri) => serializer.serialize_str(uri.as_str()),
         }
     }
 }
@@ -127,7 +134,31 @@ impl<'a> Compacted<'a> {
     pub(crate) const fn as_object_mut(&mut self) -> Option<&mut CompactedObject<'a>> {
         match self {
             Compacted::Object(members) => Some(members),
-            Compacted::Null | Compacted::Boolean(_) | Compacted::Number(_) | Compacted::String(_) | Compacted::Array(_) | Compacted::Geometry(_) => None,
+            Compacted::Null
+            | Compacted::Boolean(_)
+            | Compacted::Number(_)
+            | Compacted::String(_)
+            | Compacted::Array(_)
+            | Compacted::Geometry(_)
+            | Compacted::Uri(_) => None,
+        }
+    }
+
+    /// The value, held as `uri` when it is the string of `uri`'s stored
+    /// spelling. A string compaction spelled otherwise (a compact IRI, an IRI
+    /// relative to the base IRI) stays the string it is, for the compact model
+    /// to parse.
+    pub(crate) fn carrying(self, uri: &'a Uri) -> Compacted<'a> {
+        match self {
+            Compacted::String(text) if *text == *uri.as_str() => Compacted::Uri(uri),
+            other @ (Compacted::Null
+            | Compacted::Boolean(_)
+            | Compacted::Number(_)
+            | Compacted::String(_)
+            | Compacted::Array(_)
+            | Compacted::Object(_)
+            | Compacted::Geometry(_)
+            | Compacted::Uri(_)) => other,
         }
     }
 }

@@ -14,6 +14,7 @@ use crate::{
 };
 use andromeda_json_literal::{JsonLiteral, admission::JsonLiteralError};
 use andromeda_ngsi_ld_geometry::written_geometry::WrittenGeometry;
+use andromeda_ngsi_ld_lexicon::uri::Uri;
 use serde::de::DeserializeSeed;
 use std::borrow::Cow;
 
@@ -145,6 +146,12 @@ impl<'a: 'n, 'n, N: CompactNode<'n>> CompactNode<'n> for AliasedNode<'a, N> {
 
     fn value_budget(self) -> Option<&'n ValueBudget> {
         self.node.value_budget()
+    }
+
+    // The URI is what the node decodes as, and a node decodes as the node
+    // below it does, aliases left aside.
+    fn stored_uri(self) -> Option<&'n Uri> {
+        self.node.stored_uri()
     }
 
     fn read_geometry(self) -> Result<WrittenGeometry, serde_json::Error> {

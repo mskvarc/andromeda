@@ -49,6 +49,7 @@ pub(crate) fn mismatched<'n>(node: &'n Compacted<'_>, visitor: &impl Visitor<'n>
         Compacted::Boolean(flag) => Unexpected::Bool(*flag),
         Compacted::Number(number) => Unexpected::Other(number.as_str()),
         Compacted::String(text) => Unexpected::Str(text),
+        Compacted::Uri(uri) => Unexpected::Str(uri.as_str()),
         Compacted::Array(_) => Unexpected::Seq,
         Compacted::Object(_) => Unexpected::Map,
         Compacted::Geometry(_) => return typed_geometry(),
@@ -89,9 +90,13 @@ impl<'n> CompactedDeserializer<'n, '_> {
     ) -> Result<V::Value, JsonError> {
         match self.0 {
             Compacted::Number(number) => read_text(number.as_str(), |reader| read(reader, visitor)),
-            node @ (Compacted::Null | Compacted::Boolean(_) | Compacted::String(_) | Compacted::Array(_) | Compacted::Object(_) | Compacted::Geometry(_)) => {
-                Err(mismatched(node, &visitor))
-            }
+            node @ (Compacted::Null
+            | Compacted::Boolean(_)
+            | Compacted::String(_)
+            | Compacted::Array(_)
+            | Compacted::Object(_)
+            | Compacted::Geometry(_)
+            | Compacted::Uri(_)) => Err(mismatched(node, &visitor)),
         }
     }
 }
@@ -107,6 +112,7 @@ impl<'n> Deserializer<'n> for CompactedDeserializer<'n, '_> {
             Compacted::Boolean(flag) => visitor.visit_bool(*flag),
             Compacted::Number(number) => read_text(number.as_str(), |reader| reader.deserialize_any(visitor)),
             Compacted::String(text) => visitor.visit_borrowed_str(text),
+            Compacted::Uri(uri) => visitor.visit_borrowed_str(uri.as_str()),
             Compacted::Array(items) => visit_elements(items, visitor),
             Compacted::Object(members) => visit_members(members, visitor),
             Compacted::Geometry(_) => Err(typed_geometry()),
@@ -116,9 +122,13 @@ impl<'n> Deserializer<'n> for CompactedDeserializer<'n, '_> {
     fn deserialize_bool<V: Visitor<'n>>(self, visitor: V) -> Result<V::Value, JsonError> {
         match self.0 {
             Compacted::Boolean(flag) => visitor.visit_bool(*flag),
-            Compacted::Null | Compacted::Number(_) | Compacted::String(_) | Compacted::Array(_) | Compacted::Object(_) | Compacted::Geometry(_) => {
-                self.number(visitor, |reader, visitor| reader.deserialize_bool(visitor))
-            }
+            Compacted::Null
+            | Compacted::Number(_)
+            | Compacted::String(_)
+            | Compacted::Array(_)
+            | Compacted::Object(_)
+            | Compacted::Geometry(_)
+            | Compacted::Uri(_) => self.number(visitor, |reader, visitor| reader.deserialize_bool(visitor)),
         }
     }
 
@@ -129,6 +139,7 @@ impl<'n> Deserializer<'n> for CompactedDeserializer<'n, '_> {
     fn deserialize_str<V: Visitor<'n>>(self, visitor: V) -> Result<V::Value, JsonError> {
         match self.0 {
             Compacted::String(text) => visitor.visit_borrowed_str(text),
+            Compacted::Uri(uri) => visitor.visit_borrowed_str(uri.as_str()),
             Compacted::Null | Compacted::Boolean(_) | Compacted::Number(_) | Compacted::Array(_) | Compacted::Object(_) | Compacted::Geometry(_) => {
                 self.number(visitor, |reader, visitor| reader.deserialize_str(visitor))
             }
@@ -146,6 +157,7 @@ impl<'n> Deserializer<'n> for CompactedDeserializer<'n, '_> {
     fn deserialize_bytes<V: Visitor<'n>>(self, visitor: V) -> Result<V::Value, JsonError> {
         match self.0 {
             Compacted::String(text) => visitor.visit_borrowed_bytes(text.as_bytes()),
+            Compacted::Uri(uri) => visitor.visit_borrowed_bytes(uri.as_str().as_bytes()),
             Compacted::Array(items) => visit_elements(items, visitor),
             Compacted::Null | Compacted::Boolean(_) | Compacted::Number(_) | Compacted::Object(_) | Compacted::Geometry(_) => {
                 self.number(visitor, |reader, visitor| reader.deserialize_bytes(visitor))
@@ -161,16 +173,22 @@ impl<'n> Deserializer<'n> for CompactedDeserializer<'n, '_> {
         match self.0 {
             Compacted::Null => visitor.visit_none(),
             Compacted::Number(number) => read_text(number.as_str(), |reader| reader.deserialize_option(visitor)),
-            Compacted::Boolean(_) | Compacted::String(_) | Compacted::Array(_) | Compacted::Object(_) | Compacted::Geometry(_) => visitor.visit_some(self),
+            Compacted::Boolean(_) | Compacted::String(_) | Compacted::Array(_) | Compacted::Object(_) | Compacted::Geometry(_) | Compacted::Uri(_) => {
+                visitor.visit_some(self)
+            }
         }
     }
 
     fn deserialize_unit<V: Visitor<'n>>(self, visitor: V) -> Result<V::Value, JsonError> {
         match self.0 {
             Compacted::Null => visitor.visit_unit(),
-            Compacted::Boolean(_) | Compacted::Number(_) | Compacted::String(_) | Compacted::Array(_) | Compacted::Object(_) | Compacted::Geometry(_) => {
-                self.number(visitor, |reader, visitor| reader.deserialize_unit(visitor))
-            }
+            Compacted::Boolean(_)
+            | Compacted::Number(_)
+            | Compacted::String(_)
+            | Compacted::Array(_)
+            | Compacted::Object(_)
+            | Compacted::Geometry(_)
+            | Compacted::Uri(_) => self.number(visitor, |reader, visitor| reader.deserialize_unit(visitor)),
         }
     }
 
@@ -181,18 +199,26 @@ impl<'n> Deserializer<'n> for CompactedDeserializer<'n, '_> {
     fn deserialize_newtype_struct<V: Visitor<'n>>(self, name: &'static str, visitor: V) -> Result<V::Value, JsonError> {
         match self.0 {
             Compacted::Number(number) => read_text(number.as_str(), |reader| reader.deserialize_newtype_struct(name, visitor)),
-            Compacted::Null | Compacted::Boolean(_) | Compacted::String(_) | Compacted::Array(_) | Compacted::Object(_) | Compacted::Geometry(_) => {
-                visitor.visit_newtype_struct(self)
-            }
+            Compacted::Null
+            | Compacted::Boolean(_)
+            | Compacted::String(_)
+            | Compacted::Array(_)
+            | Compacted::Object(_)
+            | Compacted::Geometry(_)
+            | Compacted::Uri(_) => visitor.visit_newtype_struct(self),
         }
     }
 
     fn deserialize_seq<V: Visitor<'n>>(self, visitor: V) -> Result<V::Value, JsonError> {
         match self.0 {
             Compacted::Array(items) => visit_elements(items, visitor),
-            Compacted::Null | Compacted::Boolean(_) | Compacted::Number(_) | Compacted::String(_) | Compacted::Object(_) | Compacted::Geometry(_) => {
-                self.number(visitor, |reader, visitor| reader.deserialize_seq(visitor))
-            }
+            Compacted::Null
+            | Compacted::Boolean(_)
+            | Compacted::Number(_)
+            | Compacted::String(_)
+            | Compacted::Object(_)
+            | Compacted::Geometry(_)
+            | Compacted::Uri(_) => self.number(visitor, |reader, visitor| reader.deserialize_seq(visitor)),
         }
     }
 
@@ -207,9 +233,13 @@ impl<'n> Deserializer<'n> for CompactedDeserializer<'n, '_> {
     fn deserialize_map<V: Visitor<'n>>(self, visitor: V) -> Result<V::Value, JsonError> {
         match self.0 {
             Compacted::Object(members) => visit_members(members, visitor),
-            Compacted::Null | Compacted::Boolean(_) | Compacted::Number(_) | Compacted::String(_) | Compacted::Array(_) | Compacted::Geometry(_) => {
-                self.number(visitor, |reader, visitor| reader.deserialize_map(visitor))
-            }
+            Compacted::Null
+            | Compacted::Boolean(_)
+            | Compacted::Number(_)
+            | Compacted::String(_)
+            | Compacted::Array(_)
+            | Compacted::Geometry(_)
+            | Compacted::Uri(_) => self.number(visitor, |reader, visitor| reader.deserialize_map(visitor)),
         }
     }
 
@@ -217,7 +247,7 @@ impl<'n> Deserializer<'n> for CompactedDeserializer<'n, '_> {
         match self.0 {
             Compacted::Array(items) => visit_elements(items, visitor),
             Compacted::Object(members) => visit_members(members, visitor),
-            Compacted::Null | Compacted::Boolean(_) | Compacted::Number(_) | Compacted::String(_) | Compacted::Geometry(_) => {
+            Compacted::Null | Compacted::Boolean(_) | Compacted::Number(_) | Compacted::String(_) | Compacted::Geometry(_) | Compacted::Uri(_) => {
                 self.number(visitor, |reader, visitor| reader.deserialize_struct(name, fields, visitor))
             }
         }
@@ -226,6 +256,7 @@ impl<'n> Deserializer<'n> for CompactedDeserializer<'n, '_> {
     fn deserialize_enum<V: Visitor<'n>>(self, name: &'static str, variants: &'static [&'static str], visitor: V) -> Result<V::Value, JsonError> {
         match self.0 {
             Compacted::String(text) => visitor.visit_enum(BorrowedStrDeserializer::<JsonError>::new(text)),
+            Compacted::Uri(uri) => visitor.visit_enum(BorrowedStrDeserializer::<JsonError>::new(uri.as_str())),
             Compacted::Object(members) => {
                 let mut only = members.iter();
                 match (only.next(), only.next()) {

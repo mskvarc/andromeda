@@ -16,7 +16,7 @@ use crate::{
 };
 use andromeda_json_literal::{JsonLiteral, admission::JsonLiteralError};
 use andromeda_ngsi_ld_geometry::written_geometry::WrittenGeometry;
-use andromeda_ngsi_ld_lexicon::attribute_type::AttributeType;
+use andromeda_ngsi_ld_lexicon::{attribute_type::AttributeType, uri::Uri};
 use andromeda_ngsi_ld_vocabulary::compact::properties as compact_properties;
 use serde::de::DeserializeSeed;
 use std::borrow::Cow;
@@ -170,6 +170,10 @@ impl<'n, N: CompactNode<'n>> CompactNode<'n> for ProducedNode<N> {
 
     fn value_budget(self) -> Option<&'n ValueBudget> {
         self.node.value_budget()
+    }
+
+    fn stored_uri(self) -> Option<&'n Uri> {
+        self.node.stored_uri()
     }
 
     fn read_geometry(self) -> Result<WrittenGeometry, serde_json::Error> {

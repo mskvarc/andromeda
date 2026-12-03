@@ -45,6 +45,7 @@ pub mod produced_node;
 use crate::value_budget::ValueBudget;
 use andromeda_json_literal::{JsonLiteral, admission::JsonLiteralError};
 use andromeda_ngsi_ld_geometry::{form::GeometryForm, written_geometry::WrittenGeometry};
+use andromeda_ngsi_ld_lexicon::uri::Uri;
 use andromeda_ngsi_ld_vocabulary::{keyword, ngsi_ld_null::is_ngsi_ld_null};
 use serde::de::{DeserializeOwned, DeserializeSeed, value::BorrowedStrDeserializer};
 use std::{borrow::Cow, marker::PhantomData, slice::Iter, vec::IntoIter};
@@ -116,6 +117,14 @@ pub trait CompactNode<'n>: Copy + 'n {
     /// The values of the entity this node belongs to that may still be
     /// recorded, when the document is read against the entity value limit.
     fn value_budget(self) -> Option<&'n ValueBudget> {
+        None
+    }
+
+    /// The URI a string node decodes as, when whoever wrote the node held
+    /// that URI typed and wrote its stored spelling: a reader takes it
+    /// without parsing the text again. `None` for every other node, and for
+    /// every node of a document read from text.
+    fn stored_uri(self) -> Option<&'n Uri> {
         None
     }
 

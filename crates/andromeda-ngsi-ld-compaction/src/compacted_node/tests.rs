@@ -1,7 +1,7 @@
 use crate::compacted::{Compacted, CompactedObject};
 use andromeda_json_literal::{JsonLiteral, admission::JsonLiteralError};
 use andromeda_ngsi_ld_geometry::{form::GeometryForm, position::Position, written_geometry::WrittenGeometry};
-use andromeda_ngsi_ld_lexicon::{identifier::Identifier, time::date_time::NgsiLdDateTime};
+use andromeda_ngsi_ld_lexicon::{identifier::Identifier, time::date_time::NgsiLdDateTime, uri::Uri};
 use andromeda_ngsi_ld_model::attribute::{language_property::LanguageMap, object_list::RelationshipObjectList, one_or_many::OneOrMany};
 use andromeda_ngsi_ld_number::JsonNumber;
 use andromeda_ngsi_ld_representation::compact_node::CompactNode;
@@ -13,7 +13,7 @@ use serde::{
     de::{DeserializeOwned, Visitor},
 };
 use serde_json::{Number, Value, json};
-use std::{fmt, sync::Arc};
+use std::{fmt, ptr, sync::Arc};
 
 /// The compacted tree `value` stands for, numbers in the spelling they hold.
 fn tree(value: &Value) -> Compacted<'static> {
@@ -244,6 +244,38 @@ fn only_null_is_null() {
     }
     let geometry = point(0.0, 0.0);
     assert!(!CompactNode::is_null(&Compacted::Geometry(&geometry)));
+}
+
+/// A URI the walk kept typed is the string of its stored spelling to every
+/// reader, and carries the URI; a string node carries none.
+#[test]
+fn a_typed_uri_reads_as_the_string_it_spells_and_carries_the_uri() {
+    for written in ["urn:ngsi-ld:Vehicle:1", "http://example.com:8080/a/c", "urn:ngsi-ld:Ciudad:Par\u{ed}s"] {
+        let uri: Uri = written.parse().expect("a URI");
+        let typed = Compacted::Uri(&uri);
+        let string = Compacted::String(Arc::from(uri.as_str()));
+
+        pretty_assertions::assert_eq!((&typed).stored_uri(), Some(&uri), "{written}");
+        pretty_assertions::assert_eq!((&string).stored_uri(), None, "{written}");
+        pretty_assertions::assert_eq!((&typed).text().as_deref(), Some(uri.as_str()), "{written}");
+        pretty_assertions::assert_eq!(serde_json::to_string(&typed).ok(), serde_json::to_string(&string).ok(), "{written}");
+        pretty_assertions::assert_eq!(literal(&typed).text(), literal(&string).text(), "{written}");
+        pretty_assertions::assert_eq!(decoded::<Identifier>(&typed).ok(), decoded::<Identifier>(&string).ok(), "{written}");
+        pretty_assertions::assert_eq!(decoded::<Value>(&typed).ok(), Some(json!(uri.as_str())), "{written}");
+        assert!(decoded::<u32>(&typed).is_err() && decoded::<Vec<Value>>(&typed).is_err(), "{written}");
+    }
+}
+
+#[test]
+fn a_string_is_held_as_the_uri_it_spells_and_kept_otherwise() {
+    let uri: Uri = "urn:ngsi-ld:Vehicle:1".parse().expect("a URI");
+    let spelled = Compacted::String(Arc::from("urn:ngsi-ld:Vehicle:1")).carrying(&uri);
+    let shortened = Compacted::String(Arc::from("ex:1")).carrying(&uri);
+    let object = parsed(r#"{"id": "urn:ngsi-ld:Vehicle:1"}"#).carrying(&uri);
+
+    assert!(matches!(spelled, Compacted::Uri(held) if ptr::eq(held, &raw const uri)));
+    pretty_assertions::assert_eq!(shortened.as_str(), Some("ex:1"));
+    assert!(matches!(object, Compacted::Object(_)));
 }
 
 #[test]
