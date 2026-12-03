@@ -19,7 +19,7 @@ use crate::{
     geometry_members::{ForeignMemberReading, GeometryMembers, JsonLdKeywords},
 };
 use andromeda_ngsi_ld_number::json_value::value_census::MemberName;
-use serde::de::{Deserialize, Deserializer, Error as DeserializeError, IgnoredAny, MapAccess, SeqAccess, Visitor};
+use serde::de::{Deserialize, DeserializeSeed, Deserializer, Error as DeserializeError, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use std::fmt;
 
 /// A compact `GeoJSON` geometry object as written: the geometry it reads as,
@@ -53,23 +53,15 @@ impl WrittenGeometry {
         })
     }
 
-    /// Read a written geometry from the JSON text `text`, its `coordinates`
-    /// recorded no further than a geometry of `limit` positions can hold.
+    /// The seed that reads a written geometry, its `coordinates` recorded no
+    /// further than a geometry of `positions` positions can hold when there is
+    /// such a limit.
     ///
     /// A geometry past the bound reads as a refused geometry, not a failure,
-    /// and costs what the bound costs whatever the size of `text`.
-    ///
-    /// # Errors
-    ///
-    /// Returns the reader's failure for text that is no JSON value.
-    pub fn read_within(text: &str, limit: GeometryPositionLimit) -> Result<WrittenGeometry, serde_json::Error> {
-        let mut reader = serde_json::Deserializer::from_str(text);
-        let written = (&mut reader).deserialize_any(WrittenGeometryVisitor {
-            foreign: ForeignMemberReading::Kept,
-            positions: Some(limit),
-        })?;
-        reader.end()?;
-        Ok(written)
+    /// and costs what the bound costs whatever the size of the value.
+    #[must_use]
+    pub const fn within(positions: Option<GeometryPositionLimit>) -> WrittenGeometrySeed {
+        WrittenGeometrySeed { positions }
     }
 
     /// The position limit the object's `coordinates` held more ordinates than,
@@ -128,9 +120,26 @@ impl WrittenGeometry {
 // geometry, neither of which a derive expresses.
 impl<'de> Deserialize<'de> for WrittenGeometry {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<WrittenGeometry, D::Error> {
+        WrittenGeometry::within(None).deserialize(deserializer)
+    }
+}
+
+/// Reads one written geometry with its foreign members, its `coordinates`
+/// recorded no further than the position limit when there is one.
+#[derive(Clone, Copy, Debug)]
+pub struct WrittenGeometrySeed {
+    /// The positions a geometry may hold, when `coordinates` is recorded only
+    /// that far.
+    positions: Option<GeometryPositionLimit>,
+}
+
+impl<'de> DeserializeSeed<'de> for WrittenGeometrySeed {
+    type Value = WrittenGeometry;
+
+    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<WrittenGeometry, D::Error> {
         deserializer.deserialize_any(WrittenGeometryVisitor {
             foreign: ForeignMemberReading::Kept,
-            positions: None,
+            positions: self.positions,
         })
     }
 }
@@ -233,6 +242,7 @@ mod tests {
         geometry_members::JsonLdKeywords,
         written_geometry::WrittenGeometry,
     };
+    use serde::de::DeserializeSeed;
     use serde_json::Value;
     use std::num::NonZeroUsize;
 
@@ -339,12 +349,20 @@ mod tests {
         GeometryPositionLimit::new(NonZeroUsize::new(positions).expect("a positive limit"))
     }
 
+    /// The written geometry the JSON text `text` holds, read under `limit`.
+    fn read_within(text: &str, limit: GeometryPositionLimit) -> Result<WrittenGeometry, serde_json::Error> {
+        let mut reader = serde_json::Deserializer::from_str(text);
+        let written = WrittenGeometry::within(Some(limit)).deserialize(&mut reader)?;
+        reader.end()?;
+        Ok(written)
+    }
+
     /// A geometry holding no more ordinates than the limit allows reads as it
     /// does unbounded.
     #[test]
     fn a_geometry_within_the_position_limit_reads_as_it_does_without_one() {
         let text = r#"{"type": "Polygon", "coordinates": [[[0, 0], [1, 0], [1, 1], [0, 1], [0, 0]]]}"#;
-        let written = WrittenGeometry::read_within(text, limit(5)).expect("read");
+        let written = read_within(text, limit(5)).expect("read");
         assert!(written.exceeded_positions().is_none());
         pretty_assertions::assert_eq!(written.into_geometry().expect("a polygon").form().position_count().get(), 5);
     }
@@ -358,7 +376,7 @@ mod tests {
             r#"{"type": "LineString", "coordinates": [[0, 0], [1, 1], [2, 2], [3, 3]]}"#,
             r#"{"coordinates": [[0, 0], [1, 1], [2, 2], [3, 3]], "type": "LineString", "foreign": 1}"#,
         ] {
-            let written = WrittenGeometry::read_within(text, limit(1)).expect("read to its end");
+            let written = read_within(text, limit(1)).expect("read to its end");
             pretty_assertions::assert_eq!(written.exceeded_positions(), Some(limit(1)), "{text}");
             assert!(matches!(written.into_geometry(), Err(GeometryError::PositionLimit { .. })), "{text}");
         }
@@ -368,7 +386,7 @@ mod tests {
     /// geometry.
     #[test]
     fn a_text_that_is_no_json_is_a_reading_failure_under_the_limit() {
-        assert!(WrittenGeometry::read_within(r#"{"type": "Point", "coordinates": [1, "#, limit(1)).is_err());
+        assert!(read_within(r#"{"type": "Point", "coordinates": [1, "#, limit(1)).is_err());
     }
 
     impl WrittenGeometry {

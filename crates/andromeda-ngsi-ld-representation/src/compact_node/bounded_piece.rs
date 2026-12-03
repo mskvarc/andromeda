@@ -16,7 +16,7 @@ use crate::{
     value_budget::ValueBudget,
 };
 use andromeda_json_literal::{JsonLiteral, admission::JsonLiteralError, piece::JsonPiece};
-use andromeda_ngsi_ld_geometry::{geometry_census::GeometryPositionLimit, written_geometry::WrittenGeometry};
+use andromeda_ngsi_ld_geometry::geometry_census::GeometryPositionLimit;
 use serde::de::DeserializeSeed;
 
 /// A piece of JSON text whose geometries are read within a position limit and
@@ -134,8 +134,8 @@ impl<'n> CompactNode<'n> for BoundedPiece<'n> {
         Some(self.values)
     }
 
-    fn read_geometry(self) -> Result<WrittenGeometry, serde_json::Error> {
-        WrittenGeometry::read_within(self.piece.text(), self.positions)
+    fn geometry_limit(self) -> Option<GeometryPositionLimit> {
+        Some(self.positions)
     }
 }
 

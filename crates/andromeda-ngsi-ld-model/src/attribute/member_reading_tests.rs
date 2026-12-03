@@ -8,6 +8,7 @@ use crate::{
         geo_property_value::GeoPropertyValue,
         instance::{Attribute, AttributeValue},
         member_reading::MemberReading,
+        merge_member::MergeMember,
         value::NgsiLdValue,
     },
     entity::{Entity, EntityPatch},
@@ -19,7 +20,7 @@ use andromeda_ngsi_ld_lexicon::{attribute_type::AttributeType, time::rendering::
 use andromeda_ngsi_ld_representation::{
     attribute_type_validation::AttributeNodeFault,
     compact_node::context_reading::ContextReading,
-    container_terms::ContainerTerms,
+    container_terms::{ContainerTerms, TermContainer},
     context_terms::ContextTerms,
     core_term_aliases::CoreTermAliases,
 };
@@ -642,6 +643,43 @@ fn an_aliased_instance_reads_typed() {
     assert!(property.unit_code.is_some(), "{instance:?}");
 }
 
+/// Clauses 4.7.1 and 4.5.22.2: the `type` of a geometry and the `object` of an
+/// `objectList` entry, written under the terms a context defines for them,
+/// are read as those core terms.
+#[test]
+fn an_aliased_geometry_and_object_list_read_typed() {
+    let mut aliases = CoreTermAliases::keyword_spellings().clone();
+    aliases.alias("tps", "type");
+    aliases.alias("o", "object");
+    let terms = ContextTerms::new(aliases, ContainerTerms::none());
+    let geo = single_through(
+        &json!({"tps": "GeoProperty", "value": {"tps": "Point", "coordinates": [1, 2]}}),
+        terms.reading(),
+    );
+    let Attribute::GeoProperty(geo) = &geo else {
+        panic!("a GeoProperty: {geo:?}");
+    };
+    assert!(matches!(geo.value, GeoPropertyValue::Geometry(_)), "{geo:?}");
+    let list = single_through(
+        &json!({"tps": "ListRelationship", "objectList": [{"o": "urn:ngsi-ld:T:1"}, "urn:ngsi-ld:T:2"], "previousObjectList": [{"o": "urn:ngsi-ld:T:0"}]}),
+        terms.reading(),
+    );
+    let Attribute::ListRelationship(list) = &list else {
+        panic!("a ListRelationship: {list:?}");
+    };
+    let targets: Vec<&str> = list.object_list.iter().map(AsRef::as_ref).collect();
+    assert_eq!(targets, vec!["urn:ngsi-ld:T:1", "urn:ngsi-ld:T:2"]);
+    let previous: Vec<&str> = list.previous_object_list.iter().flatten().map(AsRef::as_ref).collect();
+    assert_eq!(previous, vec!["urn:ngsi-ld:T:0"]);
+}
+
+/// Clause 4.5.22.2 names the target of an `objectList` entry `object`; the
+/// keyword spelling `@id` names no member of an entry.
+#[test]
+fn an_object_list_entry_written_with_the_keyword_spelling_of_id_is_refused() {
+    refused(&json!({"type": "ListRelationship", "objectList": [{"@id": "urn:ngsi-ld:T:1"}]}));
+}
+
 /// Clause 5.2.1: no member of an attribute instance admits a JSON `null`, an
 /// optional one included, so none of them is read as absent.
 #[test]
@@ -688,6 +726,95 @@ fn a_json_null_on_an_optional_entity_member_is_refused() {
         assert!(
             <EntityPatch>::from_request_text(patch.to_string().as_bytes(), ContextReading::keyword_spellings()).is_err(),
             "{member}"
+        );
+    }
+}
+
+/// The terms of a context that gives the attribute term `tags`
+/// (`https://example.org/tags`) a `@set` container and `aliases` for core
+/// terms.
+fn tags_in_a_set(aliases: CoreTermAliases, core_containers: &[&str]) -> ContextTerms {
+    let mut containers = ContainerTerms::none();
+    containers.contain("tags", TermContainer::Set);
+    for term in core_containers {
+        containers.contain(term, TermContainer::Set);
+    }
+    ContextTerms::new(aliases, containers)
+}
+
+/// IETF RFC 7946 section 6.1: a foreign member of a geometry is data, so the
+/// container of an attribute term of the same name leaves it as written,
+/// whether or not the context also gives a term for a core term a container.
+#[test]
+fn a_geometry_foreign_member_under_an_attribute_set_term_reads_as_written() {
+    let mut aliases = CoreTermAliases::keyword_spellings().clone();
+    aliases.alias("tps", "type");
+    for (terms, geometry) in [
+        (
+            tags_in_a_set(CoreTermAliases::keyword_spellings().clone(), &[]),
+            json!({"type": "Point", "coordinates": [1, 2], "tags": ["a"]}),
+        ),
+        (
+            tags_in_a_set(aliases, &["tps"]),
+            json!({"tps": ["Point"], "coordinates": [1, 2], "tags": ["a"]}),
+        ),
+    ] {
+        let entity = json!({"id": "urn:ngsi-ld:T:1", "type": "T", "location": {"type": "GeoProperty", "value": geometry}});
+        let read = <Entity>::from_request_text(entity.to_string().as_bytes(), terms.reading()).expect("the entity reads");
+        assert_eq!(
+            serde_json::to_value(&read).expect("the entity renders")["location"]["value"],
+            json!({"type": "Point", "coordinates": [1, 2], "tags": ["a"]}),
+            "{geometry}"
+        );
+    }
+}
+
+/// A JSON `null` in a geometry is refused alike under the Core context alone
+/// and under a context whose only container term is an attribute term.
+#[test]
+fn a_null_in_a_geometry_is_refused_alike_under_an_attribute_set_term() {
+    let terms = tags_in_a_set(CoreTermAliases::keyword_spellings().clone(), &[]);
+    for geometry in [
+        json!({"type": null, "coordinates": [1, 2]}),
+        json!({"type": "Point", "coordinates": [1, null]}),
+        json!({"type": "Point", "coordinates": [1, 2], "geometries": null}),
+    ] {
+        let text = json!({"id": "urn:ngsi-ld:T:1", "type": "T", "location": {"type": "GeoProperty", "value": geometry}}).to_string();
+        let core = <Entity>::from_request_text(text.as_bytes(), ContextReading::keyword_spellings())
+            .map(|_| ())
+            .map_err(|error| error.to_string());
+        let tags = <Entity>::from_request_text(text.as_bytes(), terms.reading())
+            .map(|_| ())
+            .map_err(|error| error.to_string());
+        assert_eq!(tags, core, "{geometry}");
+    }
+}
+
+/// Clause 5.5.7: Merge Entity reads an `objectList` entry written under the
+/// term a context defines for `ngsi-ld:hasObject` as Create reads it, with and
+/// without a `@set` container on the term.
+#[test]
+fn a_merge_reads_an_object_list_entry_through_the_term_for_has_object() {
+    let mut aliases = CoreTermAliases::keyword_spellings().clone();
+    aliases.alias("o", "object");
+    let mut set_aliases = CoreTermAliases::keyword_spellings().clone();
+    set_aliases.alias("objs", "object");
+    let mut set_containers = ContainerTerms::none();
+    set_containers.contain("objs", TermContainer::Set);
+    for (terms, entry) in [
+        (ContextTerms::new(aliases, ContainerTerms::none()), json!({"o": "urn:ngsi-ld:T:1"})),
+        (ContextTerms::new(set_aliases, set_containers), json!({"objs": ["urn:ngsi-ld:T:1"]})),
+    ] {
+        let text = json!({"members": {"type": "ListRelationship", "objectList": [entry]}}).to_string();
+        let merge = <EntityPatch<MergeMember>>::from_request_text(text.as_bytes(), terms.reading()).expect("the merge fragment reads");
+        assert_eq!(
+            serde_json::to_value(&merge).expect("the merge fragment renders")["members"]["objectList"],
+            json!([{"object": "urn:ngsi-ld:T:1"}]),
+            "{entry}"
+        );
+        assert!(
+            <EntityPatch<MergeMember>>::from_request_text(text.as_bytes(), ContextReading::keyword_spellings()).is_err(),
+            "{entry}"
         );
     }
 }

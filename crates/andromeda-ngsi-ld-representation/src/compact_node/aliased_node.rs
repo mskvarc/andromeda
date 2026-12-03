@@ -3,17 +3,18 @@
 //! A document written under a context that defines another term for a
 //! reserved NGSI-LD member writes the member under that term. The node applies
 //! [`CoreTermAliases`] while it is walked: each member name is read as the core
-//! term it stands for, and so is each string of a `type` member. A value is
-//! never renamed inside: what a node holds as JSON is taken from the node as it
-//! was written.
+//! term it stands for, and so is each string of a `type` member. A typed member
+//! whose objects hold core terms is decoded through the same aliases. A value
+//! is never renamed inside: what a node holds as JSON is taken from the node as
+//! it was written.
 
 use crate::{
-    compact_node::{CompactNode, NodeKind, NodeShape, WalkedChildren, compact_member_name::CompactMemberName},
+    compact_node::{CompactNode, NodeKind, NodeShape, WalkedChildren, compact_member_name::CompactMemberName, context_reading::ContextReading},
     core_term_aliases::{CoreTermAliases, Standing},
     value_budget::ValueBudget,
 };
 use andromeda_json_literal::{JsonLiteral, admission::JsonLiteralError};
-use andromeda_ngsi_ld_geometry::written_geometry::WrittenGeometry;
+use andromeda_ngsi_ld_geometry::geometry_census::GeometryPositionLimit;
 use andromeda_ngsi_ld_lexicon::{entity_type_name::EntityTypeName, uri::Uri};
 use serde::de::DeserializeSeed;
 
@@ -163,7 +164,11 @@ impl<'a: 'n, 'n, N: CompactNode<'n>> CompactNode<'n> for AliasedNode<'a, N> {
         self.node.checked_type_names()
     }
 
-    fn read_geometry(self) -> Result<WrittenGeometry, serde_json::Error> {
-        self.node.read_geometry()
+    fn decoded_through<T, S: for<'de> DeserializeSeed<'de, Value = T>>(self, seed: S, reading: ContextReading<'_>) -> Result<T, serde_json::Error> {
+        self.node.decoded_through(seed, reading.with_aliases(self.aliases))
+    }
+
+    fn geometry_limit(self) -> Option<GeometryPositionLimit> {
+        self.node.geometry_limit()
     }
 }

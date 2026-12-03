@@ -11,11 +11,11 @@
 //! node as written.
 
 use crate::{
-    compact_node::{CompactNode, NodeKind, NodeShape, WalkedChildren, compact_member_name::CompactMemberName},
+    compact_node::{CompactNode, NodeKind, NodeShape, WalkedChildren, compact_member_name::CompactMemberName, context_reading::ContextReading},
     value_budget::ValueBudget,
 };
 use andromeda_json_literal::{JsonLiteral, admission::JsonLiteralError};
-use andromeda_ngsi_ld_geometry::written_geometry::WrittenGeometry;
+use andromeda_ngsi_ld_geometry::geometry_census::GeometryPositionLimit;
 use andromeda_ngsi_ld_lexicon::{attribute_type::AttributeType, entity_type_name::EntityTypeName, uri::Uri};
 use andromeda_ngsi_ld_vocabulary::compact::properties as compact_properties;
 use serde::de::DeserializeSeed;
@@ -183,7 +183,11 @@ impl<'n, N: CompactNode<'n>> CompactNode<'n> for ProducedNode<N> {
         self.node.checked_type_names()
     }
 
-    fn read_geometry(self) -> Result<WrittenGeometry, serde_json::Error> {
-        self.node.read_geometry()
+    fn decoded_through<T, S: for<'de> DeserializeSeed<'de, Value = T>>(self, seed: S, reading: ContextReading<'_>) -> Result<T, serde_json::Error> {
+        self.node.decoded_through(seed, reading)
+    }
+
+    fn geometry_limit(self) -> Option<GeometryPositionLimit> {
+        self.node.geometry_limit()
     }
 }

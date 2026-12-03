@@ -14,6 +14,8 @@ mod n_ctx_cmp_9002;
 mod n_ctx_cmp_9003;
 mod n_ctx_cmp_9004;
 mod n_ctx_cmp_9005;
+mod n_ctx_cmp_9006;
+mod n_ctx_cmp_9007;
 mod o_ctx_cmp_0001;
 mod o_ctx_cmp_0003;
 mod o_ctx_cmp_0004;

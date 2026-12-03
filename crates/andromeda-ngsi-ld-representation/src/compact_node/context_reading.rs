@@ -12,13 +12,43 @@
 //! written under a context, a compact node read through its layers or a body
 //! decoded straight into a resource, asks
 //! [`ContextReading::undone_containers`] for that decision.
+//!
+//! A typed member whose objects hold core terms of their own (the entries of
+//! an `objectList`, the members of a `GeoJSON` geometry) is decoded under the
+//! same terms. Its reading starts from [`ContextReading::of_typed_member`] and
+//! takes the aliases and containers of each layer the node is read through.
+//! It undoes the container of a term only when the term stands for a core
+//! term: inside a typed member only such a term writes a member the decoding
+//! reads, and any other member (a geometry's foreign member) is data, read as
+//! written whatever the container of its term. It keeps the clause 4.4
+//! keyword spellings `@id` and `@type` as written: a JSON-LD keyword is no
+//! `GeoJSON` member, and an `objectList` entry names its target by `object` or
+//! `id` alone.
 
 use crate::{
+    aliased_deserializer::{Place, aliased_visitor::AliasedSeed},
     compact_node::{aliased_node::AliasedNode, contained_node::ContainedNode, context_node::ContextNode},
-    container_terms::ContainerTerms,
+    container_terms::{ContainerTerms, TermContainer},
     context_terms::ContextTerms,
-    core_term_aliases::CoreTermAliases,
+    core_term_aliases::{CoreTermAliases, Standing},
 };
+use std::{borrow::Cow, sync::LazyLock};
+
+/// No alias: the aliases a typed member's reading starts from.
+static NO_ALIASES: LazyLock<CoreTermAliases> = LazyLock::new(CoreTermAliases::none);
+
+/// No container: the containers a typed member's reading starts from.
+static NO_CONTAINERS: LazyLock<ContainerTerms> = LazyLock::new(ContainerTerms::none);
+
+/// Whether a reading reads the clause 4.4 keyword spellings `@id` and `@type`
+/// as `id` and `type`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum KeywordSpellings {
+    /// `@id` is read as `id` and `@type` as `type`.
+    Read,
+    /// `@id` and `@type` are read as written.
+    AsWritten,
+}
 
 /// The terms of one context a compact node written under it is read through.
 #[derive(Debug, Clone, Copy)]
@@ -27,13 +57,64 @@ pub struct ContextReading<'c> {
     aliases: &'c CoreTermAliases,
     /// The terms whose container reshapes what is compacted under them.
     containers: &'c ContainerTerms,
+    /// Whether the keyword spellings are read as the core terms they spell.
+    keywords: KeywordSpellings,
 }
 
 impl<'c> ContextReading<'c> {
     /// Read through `aliases` and without `containers`.
     #[must_use]
     pub const fn new(aliases: &'c CoreTermAliases, containers: &'c ContainerTerms) -> ContextReading<'c> {
-        ContextReading { aliases, containers }
+        ContextReading {
+            aliases,
+            containers,
+            keywords: KeywordSpellings::Read,
+        }
+    }
+
+    /// The same reading through `aliases`.
+    #[must_use]
+    pub const fn with_aliases(self, aliases: &'c CoreTermAliases) -> ContextReading<'c> {
+        ContextReading { aliases, ..self }
+    }
+
+    /// The same reading without `containers`.
+    #[must_use]
+    pub const fn with_containers(self, containers: &'c ContainerTerms) -> ContextReading<'c> {
+        ContextReading { containers, ..self }
+    }
+
+    /// Whether the reading leaves every name and string as written: no
+    /// container to undo and no alias it reads.
+    #[must_use]
+    pub fn reads_as_written(self) -> bool {
+        self.undone_containers().is_none()
+            && match self.keywords {
+                KeywordSpellings::Read => self.aliases.is_empty(),
+                KeywordSpellings::AsWritten => self.aliases.defines_no_context_term(),
+            }
+    }
+
+    /// The core member a member written `name` stands for.
+    pub(crate) fn member_name(self, name: Cow<'_, str>) -> Cow<'_, str> {
+        if self.keeps(&name) { name } else { self.aliases.core_name(name) }
+    }
+
+    /// The string `text`, standing where `standing` says, read through the
+    /// aliases.
+    pub(crate) fn string(self, text: Cow<'_, str>, standing: Standing) -> Cow<'_, str> {
+        if self.keeps(&text) { text } else { self.aliases.string(text, standing) }
+    }
+
+    /// `seed`, handed the value of a typed member read through the reading.
+    #[must_use]
+    pub const fn typed_member_seed<S>(self, seed: S) -> AliasedSeed<'c, 'static, S> {
+        AliasedSeed::new(seed, self, Place::Value(Standing::Node))
+    }
+
+    /// Whether `written` is a keyword spelling the reading keeps as written.
+    fn keeps(self, written: &str) -> bool {
+        self.keywords == KeywordSpellings::AsWritten && CoreTermAliases::is_keyword_spelling(written)
     }
 
     /// The terms the context defines for core terms.
@@ -48,12 +129,26 @@ impl<'c> ContextReading<'c> {
         self.containers
     }
 
-    /// The containers a reading undoes, or none when the context gives no
-    /// term a container: the document is then read through the aliases alone,
-    /// since undoing containers looks every member name up.
+    /// The containers a reading undoes, or none when it undoes no container:
+    /// the document is then read through the aliases alone, since undoing
+    /// containers looks every member name up. A typed member's reading
+    /// undoes a container only when a term for a core term has one.
     #[must_use]
     pub fn undone_containers(self) -> Option<&'c ContainerTerms> {
-        (!self.containers.is_empty()).then_some(self.containers)
+        let undoes = match self.keywords {
+            KeywordSpellings::Read => !self.containers.is_empty(),
+            KeywordSpellings::AsWritten => !self.containers.is_empty() && self.aliases.terms().any(|term| self.containers.container_of(term).is_some()),
+        };
+        undoes.then_some(self.containers)
+    }
+
+    /// The container undone for a member written `name`: that of its term, and
+    /// in a typed member's reading only when the term stands for a core term.
+    pub(crate) fn container_of(self, name: &str) -> Option<TermContainer> {
+        match self.keywords {
+            KeywordSpellings::Read => self.containers.container_of(name),
+            KeywordSpellings::AsWritten => self.containers.container_of(name).filter(|_| self.aliases.stands_for_core_term(name)),
+        }
     }
 
     /// `node`, read without the containers and through the aliases; through
@@ -68,6 +163,18 @@ impl<'c> ContextReading<'c> {
 }
 
 impl ContextReading<'static> {
+    /// The reading a typed member's value starts from: no alias, no
+    /// container, and the keyword spellings kept as written. Each layer the
+    /// node is read through adds its own terms.
+    #[must_use]
+    pub fn of_typed_member() -> ContextReading<'static> {
+        ContextReading {
+            aliases: &NO_ALIASES,
+            containers: &NO_CONTAINERS,
+            keywords: KeywordSpellings::AsWritten,
+        }
+    }
+
     /// The reading every context gives: the clause 4.4 keyword spellings of
     /// `id` and `type`, and no container.
     #[must_use]

@@ -160,12 +160,12 @@ impl<'de, A: MapAccess<'de>> MapAccess<'de> for ContainedMembers<'_, 'de, A> {
             let Some((written, value)) = self.next_written()? else {
                 return Ok(None);
             };
-            let container = self.reading.containers().container_of(&written);
+            let container = self.reading.container_of(&written);
             let Some(delivered) = self.uncontained(container, value)? else {
                 continue;
             };
             let standing = Cell::new(Standing::Node);
-            let name = Place::Name(&standing).read(self.reading.aliases(), written);
+            let name = Place::Name(&standing).read(self.reading, written);
             self.delivery = match delivered {
                 Delivered::Written(Written::Streamed) => Delivery::Streamed(standing.get()),
                 Delivered::Written(Written::Held(piece)) | Delivered::Piece(piece) => Delivery::Held(piece, standing.get()),

@@ -1,10 +1,12 @@
 //! A request body decoded under the core terms its member names alias, with
 //! no JSON `null` in it.
 //!
-//! [`CoreTermAliases`] is the one rule for a core term written under another
-//! term; [`AliasedNode`](crate::compact_node::aliased_node::AliasedNode)
-//! applies it to a node walked in place, and [`AliasedDeserializer`] applies
-//! it to a body decoded straight from its text into a typed resource. At every
+//! [`CoreTermAliases`](crate::core_term_aliases::CoreTermAliases) is the one
+//! rule for a core term written under another term;
+//! [`AliasedNode`](crate::compact_node::aliased_node::AliasedNode) applies it
+//! to a node walked in place, and [`AliasedDeserializer`] applies it to a body
+//! decoded straight from its text into a typed resource, and to a typed member
+//! of a compact node whose objects hold core terms. At every
 //! depth each member name is read as the core term it stands for, and each
 //! string of a `type` member as the class it names. A JSON `null` at any depth
 //! is refused: clause 5.2.1 admits no null value for a member of any data
@@ -14,15 +16,11 @@
 //! as JSON is never renamed inside, and may hold a `null` as data.
 
 mod aliased_access;
-mod aliased_visitor;
+pub mod aliased_visitor;
 pub mod contained_members;
 mod piece_sequence;
 
-use crate::{
-    aliased_deserializer::aliased_visitor::AliasedVisitor,
-    compact_node::context_reading::ContextReading,
-    core_term_aliases::{CoreTermAliases, Standing},
-};
+use crate::{aliased_deserializer::aliased_visitor::AliasedVisitor, compact_node::context_reading::ContextReading, core_term_aliases::Standing};
 use andromeda_json_literal::LITERAL_CAPTURE;
 use andromeda_ngsi_ld_number::json_value::reader_private_members::SERDE_JSON_PRIVATE_RAW_VALUE_MEMBER;
 use serde::de::{Deserializer, Visitor};
@@ -39,12 +37,12 @@ pub(crate) enum Place<'s> {
 }
 
 impl Place<'_> {
-    /// The string `text`, written at this place, read through `aliases`.
-    pub(crate) fn read<'n>(self, aliases: &CoreTermAliases, text: Cow<'n, str>) -> Cow<'n, str> {
+    /// The string `text`, written at this place, read through `reading`.
+    pub(crate) fn read<'n>(self, reading: ContextReading<'_>, text: Cow<'n, str>) -> Cow<'n, str> {
         match self {
-            Place::Value(standing) => aliases.string(text, standing),
+            Place::Value(standing) => reading.string(text, standing),
             Place::Name(value) => {
-                let name = aliases.core_name(text);
+                let name = reading.member_name(text);
                 value.set(Standing::of_member(&name));
                 name
             }

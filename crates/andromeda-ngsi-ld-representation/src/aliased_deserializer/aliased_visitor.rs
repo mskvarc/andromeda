@@ -78,21 +78,21 @@ impl<'de, V: Visitor<'de>> Visitor<'de> for AliasedVisitor<'_, '_, V> {
     );
 
     fn visit_str<E: DeserializeError>(self, text: &str) -> Result<V::Value, E> {
-        match self.place.read(self.reading.aliases(), Cow::Borrowed(text)) {
+        match self.place.read(self.reading, Cow::Borrowed(text)) {
             Cow::Borrowed(read) => self.visitor.visit_str(read),
             Cow::Owned(read) => self.visitor.visit_string(read),
         }
     }
 
     fn visit_borrowed_str<E: DeserializeError>(self, text: &'de str) -> Result<V::Value, E> {
-        match self.place.read(self.reading.aliases(), Cow::Borrowed(text)) {
+        match self.place.read(self.reading, Cow::Borrowed(text)) {
             Cow::Borrowed(read) => self.visitor.visit_borrowed_str(read),
             Cow::Owned(read) => self.visitor.visit_string(read),
         }
     }
 
     fn visit_string<E: DeserializeError>(self, text: String) -> Result<V::Value, E> {
-        let read: Cow<'de, str> = self.place.read(self.reading.aliases(), Cow::Owned(text));
+        let read: Cow<'de, str> = self.place.read(self.reading, Cow::Owned(text));
         match read {
             Cow::Borrowed(read) => self.visitor.visit_borrowed_str(read),
             Cow::Owned(read) => self.visitor.visit_string(read),
@@ -137,7 +137,7 @@ impl<'de, V: Visitor<'de>> Visitor<'de> for AliasedVisitor<'_, '_, V> {
 }
 
 /// A seed handed a deserializer that reads through the aliases.
-pub(crate) struct AliasedSeed<'a, 's, S> {
+pub struct AliasedSeed<'a, 's, S> {
     /// The seed of the typed resource.
     seed: S,
     /// The aliases and containers the value is read through.

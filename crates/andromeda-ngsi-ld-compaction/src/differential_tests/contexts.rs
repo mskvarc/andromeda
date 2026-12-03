@@ -3,9 +3,9 @@
 //! Each changes term selection or value compaction in its own way: none at
 //! all, plain terms, prefixes, coercions to `@id`, a datatype and `@json`,
 //! `@language`, `@list` and `@set` containers, a default language, terms that
-//! claim a reserved IRI ahead of the core context's, a redefinition of a
-//! protected core term, and the features the walk leaves to the processor:
-//! scoped contexts, `@nest`, map containers. The ETSI test-suite context is
+//! claim a reserved IRI or keyword ahead of the core context's, a
+//! redefinition of a protected core term, and the features the walk leaves to
+//! the processor: scoped contexts, `@nest`, map containers. The ETSI test-suite context is
 //! the one the vocabulary crate keeps; nothing is fetched.
 
 use andromeda_json_literal::JsonLiteral;
@@ -144,6 +144,11 @@ fn container_contexts() -> Vec<TestContext> {
                 "tps": {"@id": "@type", "@container": "@set"}
             }),
         ),
+        body(
+            "attribute-set-container",
+            Decision::Walk,
+            &json!({"tags": {"@id": default_context("tags"), "@container": "@set"}}),
+        ),
         body("default-language", Decision::Walk, &json!({"@language": "en", "@direction": "ltr"})),
         body("base", Decision::Walk, &json!({"@base": "http://example.org/entities/"})),
     ]
@@ -160,6 +165,17 @@ fn claiming_contexts() -> Vec<TestContext> {
             &json!({"P": "https://uri.etsi.org/ngsi-ld/Property", "G": "https://uri.etsi.org/ngsi-ld/GeoProperty"}),
         ),
         body("point-hijack", Decision::Walk, &json!({"Pt": "https://purl.org/geojson/vocab#Point"})),
+        body("type-alias", Decision::Walk, &json!({"tps": "@type"})),
+        body(
+            "type-alias-indexed",
+            Decision::Processor,
+            &json!({"tps": "@type", "speed": {"@id": default_context("speed"), "@container": "@index"}}),
+        ),
+        body(
+            "object-alias",
+            Decision::Walk,
+            &json!({"o": {"@id": "https://uri.etsi.org/ngsi-ld/hasObject", "@type": "@id"}}),
+        ),
         body(
             "coordinates-hijack",
             Decision::Processor,
