@@ -43,12 +43,15 @@ pub mod context_reading;
 mod piece_node;
 pub mod produced_node;
 
-use crate::{compact_node::compact_member_name::CompactMemberName, value_budget::ValueBudget};
+use crate::{
+    compact_node::{compact_member_name::CompactMemberName, context_reading::ContextReading},
+    value_budget::ValueBudget,
+};
 use andromeda_json_literal::{JsonLiteral, admission::JsonLiteralError};
-use andromeda_ngsi_ld_geometry::{form::GeometryForm, written_geometry::WrittenGeometry};
+use andromeda_ngsi_ld_geometry::{form::GeometryForm, geometry_census::GeometryPositionLimit, written_geometry::WrittenGeometry};
 use andromeda_ngsi_ld_lexicon::{entity_type_name::EntityTypeName, uri::Uri};
 use andromeda_ngsi_ld_vocabulary::{keyword, ngsi_ld_null::is_ngsi_ld_null};
-use serde::de::{DeserializeOwned, DeserializeSeed, value::BorrowedStrDeserializer};
+use serde::de::{DeserializeOwned, DeserializeSeed};
 use std::{borrow::Cow, iter::Map, marker::PhantomData, slice::Iter, vec::IntoIter};
 
 /// The elements or members a walk hands over, with the room the one vector
@@ -147,14 +150,55 @@ pub trait CompactNode<'n>: Copy + 'n {
         None
     }
 
+    /// The node decoded by `seed` as a typed member whose objects hold core
+    /// terms of their own, the names of their members and the strings of
+    /// their `type` members read through `reading`.
+    ///
+    /// A layer the node is read through adds its aliases or its containers to
+    /// `reading` and hands it down; the node below every layer is decoded
+    /// through what has gathered, or by `seed` alone when that reads every
+    /// name as written.
+    ///
+    /// # Errors
+    ///
+    /// Returns the decoding's own error for a node `seed` refuses.
+    fn decoded_through<T, S: for<'de> DeserializeSeed<'de, Value = T>>(self, seed: S, reading: ContextReading<'_>) -> Result<T, serde_json::Error> {
+        if reading.reads_as_written() {
+            self.decoded_by(seed)
+        } else {
+            self.decoded_by(reading.typed_member_seed(seed))
+        }
+    }
+
+    /// The node decoded by `seed` as a typed member whose objects hold core
+    /// terms of their own (an `objectList` entry's `object`, a geometry's
+    /// `type`), each read under the core term the context writes it as
+    /// (JSON-LD 1.1 API section 6.2.2) and without the container of its term.
+    ///
+    /// # Errors
+    ///
+    /// Returns the decoding's own error for a node `seed` refuses.
+    fn decoded_through_terms<T, S: for<'de> DeserializeSeed<'de, Value = T>>(self, seed: S) -> Result<T, serde_json::Error> {
+        self.decoded_through(seed, ContextReading::of_typed_member())
+    }
+
+    /// The positions a geometry the node holds is read up to, when the
+    /// document is read against the geometry position limit.
+    fn geometry_limit(self) -> Option<GeometryPositionLimit> {
+        None
+    }
+
     /// The node read as a written `GeoJSON` geometry object (IETF RFC 7946
-    /// section 3.1).
+    /// section 3.1), its member names read through the terms of its context
+    /// as [`CompactNode::decoded_through_terms`] reads them.
     ///
     /// # Errors
     ///
     /// Returns the geometry reader's error for a node that is no geometry
     /// object.
-    fn read_geometry(self) -> Result<WrittenGeometry, serde_json::Error>;
+    fn read_geometry(self) -> Result<WrittenGeometry, serde_json::Error> {
+        self.decoded_through_terms(WrittenGeometry::within(self.geometry_limit()))
+    }
 
     /// Whether the node is JSON `null`. A node answers without collecting the
     /// elements or members of an array or an object.
@@ -350,16 +394,8 @@ fn names_the_null<'n, N: CompactNode<'n>>(members: impl Iterator<Item = (Compact
     only(members).is_some_and(|(name, node)| (name == keyword::ID || name == keyword::ID_ALIAS) && node.is_ngsi_ld_null())
 }
 
-/// Decode a string node by `seed`, the string handed over borrowed, as the
-/// text of a document hands it over: some types (a UN/CEFACT unit code) decode
-/// only from a borrowed string.
-///
-/// # Errors
-///
-/// Returns the decoding's failure.
-fn decoded_string<T, S: for<'de> DeserializeSeed<'de, Value = T>>(text: &str, seed: S) -> Result<T, serde_json::Error> {
-    seed.deserialize(BorrowedStrDeserializer::new(text))
-}
-
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod typed_member_tests;

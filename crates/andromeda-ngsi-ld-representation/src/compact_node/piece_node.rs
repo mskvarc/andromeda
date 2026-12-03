@@ -10,15 +10,13 @@ use crate::compact_node::{
     NodeKind,
     NodeShape,
     compact_member_name::{CompactMemberName, WrittenMembers},
-    decoded_string,
 };
 use andromeda_json_literal::{
     JsonLiteral,
     admission::JsonLiteralError,
     piece::{JsonKind, JsonPiece},
 };
-use andromeda_ngsi_ld_geometry::written_geometry::WrittenGeometry;
-use serde::de::DeserializeSeed;
+use serde::de::{DeserializeSeed, value::BorrowedStrDeserializer};
 use serde_json::Deserializer as JsonReader;
 use std::{borrow::Cow, vec::IntoIter};
 
@@ -68,8 +66,15 @@ impl<'n> CompactNode<'n> for JsonPiece<'n> {
             }
         }
     }
+}
 
-    fn read_geometry(self) -> Result<WrittenGeometry, serde_json::Error> {
-        serde_json::from_str(self.text())
-    }
+/// Decode a string node by `seed`, the string handed over borrowed, as the
+/// text of a document hands it over: some types (a UN/CEFACT unit code) decode
+/// only from a borrowed string.
+///
+/// # Errors
+///
+/// Returns the decoding's failure.
+fn decoded_string<T, S: for<'de> DeserializeSeed<'de, Value = T>>(text: &str, seed: S) -> Result<T, serde_json::Error> {
+    seed.deserialize(BorrowedStrDeserializer::new(text))
 }

@@ -6,7 +6,7 @@
 //! clause 4.6.3 `DateTime` rules.
 
 use crate::{
-    attribute::instance_node::required,
+    attribute::{instance_node::required, object_list::RelationshipObjectList},
     compact_member::{decoded, decoded_dataset_selector, decoded_identifier},
     node_refusal::{NodeReadError, NodeRefusal, RefusedMember},
 };
@@ -58,6 +58,21 @@ pub(crate) fn unit_code_member<'n, N: CompactNode<'n>>(attribute: &str, member: 
 /// The refusal of the member `member`, located at it.
 pub(crate) fn refused_member(member: RefusedMember, refusal: NodeRefusal) -> NodeReadError {
     NodeReadError::from(refusal).within_member(&member.to_string())
+}
+
+/// An `objectList` or `previousObjectList`, an entry written as an object
+/// read by the core term its member stands for: clause 4.5.22.2 names it
+/// `object`, and compaction writes it under the term the context defines for
+/// `ngsi-ld:hasObject`. Every reader of the member (an instance, a merge
+/// fragment) reads it here.
+///
+/// # Errors
+///
+/// Returns [`NodeRefusal::Member`] when the member is no list of Relationship
+/// objects.
+pub(crate) fn object_list<'n, N: CompactNode<'n>>(node: N, name: RefusedMember) -> Result<RelationshipObjectList, NodeReadError> {
+    node.decoded_through_terms(RelationshipObjectList::within(node.value_budget()))
+        .map_err(|source| refused_member(name, NodeRefusal::Member { member: name, source }))
 }
 
 /// Decode a member that is present as a `T`, the refusal left for the caller

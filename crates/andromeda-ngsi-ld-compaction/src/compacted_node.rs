@@ -8,7 +8,10 @@
 //! name is handed over as the attribute name the walk checked its key as,
 //! when it checked one. A typed member is decoded straight from the tree, and
 //! a value the model holds as JSON is admitted by writing its canonical text
-//! from the tree; no JSON text of a member is written to be read back.
+//! from the tree. The one JSON text of a member written to be read back is
+//! that of a typed member whose objects hold core terms, decoded under a
+//! context that gives a term for a core term a container: undoing a container
+//! reads the member under its term from text.
 //!
 //! [`Entity`]: andromeda_ngsi_ld_model::entity::Entity
 
@@ -18,10 +21,9 @@ use crate::{
     compacted_deserializer::CompactedDeserializer,
 };
 use andromeda_json_literal::{JsonLiteral, admission::JsonLiteralError};
-use andromeda_ngsi_ld_geometry::written_geometry::WrittenGeometry;
 use andromeda_ngsi_ld_lexicon::{entity_type_name::EntityTypeName, uri::Uri};
-use andromeda_ngsi_ld_representation::compact_node::{CompactNode, NodeShape};
-use serde::{Deserialize, de::DeserializeSeed};
+use andromeda_ngsi_ld_representation::compact_node::{CompactNode, NodeShape, context_reading::ContextReading};
+use serde::de::DeserializeSeed;
 use serde_json::Deserializer as JsonReader;
 use std::borrow::Cow;
 
@@ -45,6 +47,20 @@ impl<'a: 'n, 'n> CompactNode<'n> for &'n Compacted<'a> {
 
     fn is_null(self) -> bool {
         Compacted::is_null(self)
+    }
+
+    fn decoded_through<T, S: for<'de> DeserializeSeed<'de, Value = T>>(self, seed: S, reading: ContextReading<'_>) -> Result<T, serde_json::Error> {
+        if reading.reads_as_written() {
+            self.decoded_by(seed)
+        } else if reading.undone_containers().is_none() {
+            self.decoded_by(reading.typed_member_seed(seed))
+        } else {
+            let text = serde_json::to_string(self)?;
+            let mut reader = JsonReader::from_str(&text);
+            let value = reading.typed_member_seed(seed).deserialize(&mut reader)?;
+            reader.end()?;
+            Ok(value)
+        }
     }
 
     fn stored_uri(self) -> Option<&'n Uri> {
@@ -108,20 +124,6 @@ impl<'a: 'n, 'n> CompactNode<'n> for &'n Compacted<'a> {
             | Compacted::Object(_)
             | Compacted::Uri(_)
             | Compacted::TypeName(_) => seed.deserialize(CompactedDeserializer(self)),
-        }
-    }
-
-    fn read_geometry(self) -> Result<WrittenGeometry, serde_json::Error> {
-        match self {
-            Compacted::Geometry(form) => serde_json::to_string(form).and_then(|text| serde_json::from_str(&text)),
-            Compacted::Null
-            | Compacted::Boolean(_)
-            | Compacted::Number(_)
-            | Compacted::String(_)
-            | Compacted::Array(_)
-            | Compacted::Object(_)
-            | Compacted::Uri(_)
-            | Compacted::TypeName(_) => WrittenGeometry::deserialize(CompactedDeserializer(self)),
         }
     }
 }

@@ -6,6 +6,7 @@ use crate::{
         geo_property_value::GeoPropertyValue,
         instance_node::{geo_value, json, member, ngsi_ld_value, value_list},
         language_property::{LanguageMap, LanguageMapValue},
+        member_value_reading::object_list,
         object_list::RelationshipObjectList,
         one_or_many::OneOrMany,
         value::NgsiLdValue,
@@ -70,7 +71,7 @@ impl MergeValue {
             AttributeType::LanguageProperty => MergeValue::LanguageProperty(language_map(node, name)?),
             AttributeType::JsonProperty => MergeValue::JsonProperty(json(node, name)?),
             AttributeType::ListProperty => MergeValue::ListProperty(value_list(node, name)?),
-            AttributeType::ListRelationship => MergeValue::ListRelationship(member(node, name)?),
+            AttributeType::ListRelationship => MergeValue::ListRelationship(object_list(node, name)?),
         })
     }
 

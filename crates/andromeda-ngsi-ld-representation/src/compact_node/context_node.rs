@@ -16,11 +16,12 @@ use crate::{
         aliased_node::{AliasedElements, AliasedMembers, AliasedNode},
         compact_member_name::CompactMemberName,
         contained_node::{ContainedElements, ContainedMembers, ContainedNode},
+        context_reading::ContextReading,
     },
     value_budget::ValueBudget,
 };
 use andromeda_json_literal::{JsonLiteral, admission::JsonLiteralError};
-use andromeda_ngsi_ld_geometry::written_geometry::WrittenGeometry;
+use andromeda_ngsi_ld_geometry::geometry_census::GeometryPositionLimit;
 use andromeda_ngsi_ld_lexicon::{entity_type_name::EntityTypeName, uri::Uri};
 use serde::de::DeserializeSeed;
 
@@ -171,10 +172,17 @@ impl<'c: 'n, 'n, N: CompactNode<'n>> CompactNode<'n> for ContextNode<'c, N> {
         }
     }
 
-    fn read_geometry(self) -> Result<WrittenGeometry, serde_json::Error> {
+    fn decoded_through<T, S: for<'de> DeserializeSeed<'de, Value = T>>(self, seed: S, reading: ContextReading<'_>) -> Result<T, serde_json::Error> {
         match self {
-            ContextNode::Aliased(node) => node.read_geometry(),
-            ContextNode::Contained(node) => node.read_geometry(),
+            ContextNode::Aliased(node) => node.decoded_through(seed, reading),
+            ContextNode::Contained(node) => node.decoded_through(seed, reading),
+        }
+    }
+
+    fn geometry_limit(self) -> Option<GeometryPositionLimit> {
+        match self {
+            ContextNode::Aliased(node) => node.geometry_limit(),
+            ContextNode::Contained(node) => node.geometry_limit(),
         }
     }
 }

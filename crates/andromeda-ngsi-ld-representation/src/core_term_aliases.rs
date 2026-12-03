@@ -108,6 +108,31 @@ impl CoreTermAliases {
         self.terms.is_empty()
     }
 
+    /// Whether `name` is a clause 4.4 keyword spelling (`@id`, `@type`),
+    /// which no context defines.
+    #[must_use]
+    pub fn is_keyword_spelling(name: &str) -> bool {
+        KEYWORD_SPELLINGS.terms.contains_key(name)
+    }
+
+    /// The terms read under another name.
+    pub fn terms(&self) -> impl Iterator<Item = &str> {
+        self.terms.keys().map(AsRef::as_ref)
+    }
+
+    /// Whether the term `name` is read as a core term.
+    #[must_use]
+    pub fn stands_for_core_term(&self, name: &str) -> bool {
+        self.lengths.admits(name) && self.terms.contains_key(name)
+    }
+
+    /// Whether every alias is a clause 4.4 keyword spelling: the context
+    /// defines no term of its own for a core term.
+    #[must_use]
+    pub fn defines_no_context_term(&self) -> bool {
+        self.terms.keys().all(|name| CoreTermAliases::is_keyword_spelling(name))
+    }
+
     /// The core member a member written `name` stands for: `name` itself
     /// when the context defines it for no core term.
     #[must_use]

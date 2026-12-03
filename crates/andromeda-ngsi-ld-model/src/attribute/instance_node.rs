@@ -19,8 +19,7 @@ use crate::{
         language_property::{LanguageMap, LanguageProperty},
         list_property::ListProperty,
         list_relationship::ListRelationship,
-        member_value_reading::{optional_member, optional_member_within, refused_member, unit_code_member},
-        object_list::RelationshipObjectList,
+        member_value_reading::{object_list, optional_member, optional_member_within, refused_member, unit_code_member},
         one_or_many::OneOrMany,
         property::Property,
         relationship::Relationship,
@@ -112,12 +111,12 @@ impl Attribute {
                 common,
             }),
             AttributeType::ListRelationship => Attribute::ListRelationship(ListRelationship {
-                object_list: member_within(value?, value_member, RelationshipObjectList::within)?,
+                object_list: object_list(value?, value_member)?,
                 object_type: optional_member(members.object_type, RefusedMember::ObjectType)?,
                 entity_list: optional_present(members.inline, RefusedMember::EntityList, |inline| {
                     inline_entities(inline, RefusedMember::EntityList)
                 })?,
-                previous_object_list: optional_member_within(members.previous, previous_member, RelationshipObjectList::within)?,
+                previous_object_list: optional_present(members.previous, previous_member, |previous| object_list(previous, previous_member))?,
                 common,
             }),
         })

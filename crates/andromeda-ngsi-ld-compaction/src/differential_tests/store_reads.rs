@@ -3,7 +3,7 @@
 //! entity is written with the core terms alone (clauses 4.4 and 4.5.0).
 
 use crate::{
-    differential_tests::{contexts::test_contexts, now, offline_engine, state_of},
+    differential_tests::{contexts::test_contexts, corpus, now, offline_engine, state_of},
     entity_compactor::{EntityCompactor, EntityRead},
 };
 use andromeda_jsonld::engine::processor::JsonLdEngine;
@@ -23,8 +23,16 @@ fn stored_vehicle() -> EntityState {
     }]))
 }
 
-/// The stored Vehicle read under the test context `name`, rendered.
-async fn vehicle_read_under(engine: &JsonLdEngine, name: &str) -> Value {
+/// The entity `entity`, written under the core context, as the store holds
+/// it.
+async fn stored(engine: &JsonLdEngine, entity: Value) -> EntityState {
+    let documents = corpus::stamped(engine, vec![corpus::core("aliased", entity)]).await;
+    let document = documents.first().expect("one stored document");
+    state_of(&document.expanded)
+}
+
+/// `state` read under the test context `name`, rendered.
+async fn read_under(engine: &JsonLdEngine, name: &str, state: &EntityState) -> Value {
     let context = test_contexts()
         .into_iter()
         .find(|context| context.name == name)
@@ -36,9 +44,9 @@ async fn vehicle_read_under(engine: &JsonLdEngine, name: &str) -> Value {
         now: now(),
     };
     let entity = EntityCompactor::new(&compactor)
-        .entity(&stored_vehicle(), &read)
+        .entity(state, &read)
         .await
-        .unwrap_or_else(|error| panic!("the Vehicle reads typed under {name}: {error}"));
+        .unwrap_or_else(|error| panic!("the entity reads typed under {name}: {error}"));
     serde_json::to_value(&entity).expect("the compact entity renders")
 }
 
@@ -49,7 +57,7 @@ async fn vehicle_read_under(engine: &JsonLdEngine, name: &str) -> Value {
 async fn a_store_read_under_an_aliasing_context_reads_typed() {
     let engine = offline_engine();
     for name in ["value-hijack", "set-container"] {
-        let rendered = vehicle_read_under(&engine, name).await;
+        let rendered = read_under(&engine, name, &stored_vehicle()).await;
         pretty_assertions::assert_eq!(rendered["id"], json!("urn:ngsi-ld:Vehicle:1"), "{name}: {rendered}");
         pretty_assertions::assert_eq!(rendered["type"], json!("Vehicle"), "{name}: {rendered}");
         pretty_assertions::assert_eq!(rendered["speed"], json!({"type": "Property", "value": 50}), "{name}: {rendered}");
@@ -61,7 +69,99 @@ async fn a_store_read_under_an_aliasing_context_reads_typed() {
 /// attribute term) still reads the entity typed.
 #[tokio::test]
 async fn a_store_read_through_the_processor_reads_typed() {
-    let rendered = vehicle_read_under(&offline_engine(), "index-container").await;
+    let rendered = read_under(&offline_engine(), "index-container", &stored_vehicle()).await;
     pretty_assertions::assert_eq!(rendered["type"], json!("Vehicle"), "{rendered}");
     pretty_assertions::assert_eq!(rendered["speed"]["value"], json!(50), "{rendered}");
+}
+
+/// Clauses 4.7.1 and 4.4: a `GeoProperty` value is a `GeoJSON` geometry, whose
+/// `type` compaction writes under the context's alias of `@type` (as an array
+/// under a `@set` alias), and whose type token and `coordinates` it writes
+/// under the context's own terms for the Core context's `GeoJSON` terms. The
+/// geometry reads typed through those terms, by the walk and by the processor
+/// alike, and is written with the core terms.
+#[tokio::test]
+async fn a_geometry_reads_typed_under_a_context_aliasing_type() {
+    let engine = offline_engine();
+    let state = stored(
+        &engine,
+        json!({
+            "id": "urn:ngsi-ld:Vehicle:geo",
+            "type": "Vehicle",
+            "speed": {"type": "Property", "value": 50},
+            "location": {"type": "GeoProperty", "value": {"type": "Point", "coordinates": [1, 2]}, "observedAt": "2024-01-01T00:00:00Z"},
+            "area": {"type": "GeoProperty", "value": {"type": "Polygon", "coordinates": [[[0, 0], [1, 0], [1, 1], [0, 0]]], "bbox": [0, 0, 1, 1]}}
+        }),
+    )
+    .await;
+    for name in ["type-alias", "set-container", "type-alias-indexed", "point-hijack", "coordinates-hijack"] {
+        let rendered = read_under(&engine, name, &state).await;
+        pretty_assertions::assert_eq!(
+            rendered["location"],
+            json!({"type": "GeoProperty", "value": {"type": "Point", "coordinates": [1, 2]}, "observedAt": "2024-01-01T00:00:00Z"}),
+            "{name}: {rendered}"
+        );
+        pretty_assertions::assert_eq!(
+            rendered["area"]["value"],
+            json!({"type": "Polygon", "coordinates": [[[0, 0], [1, 0], [1, 1], [0, 0]]], "bbox": [0, 0, 1, 1]}),
+            "{name}: {rendered}"
+        );
+    }
+}
+
+/// Clause 4.5.22.2: every entry of an `objectList` holds its target under
+/// `object`, which compaction writes under the term the context defines for
+/// `ngsi-ld:hasObject` (as an array under a `@set` term). The entries read
+/// through that term, as the object of a Relationship does, and are written
+/// with `object`.
+#[tokio::test]
+async fn a_list_relationship_reads_typed_under_a_context_aliasing_has_object() {
+    let engine = offline_engine();
+    let state = stored(
+        &engine,
+        json!({
+            "id": "urn:ngsi-ld:Vehicle:list",
+            "type": "Vehicle",
+            "owner": {"type": "Relationship", "object": "urn:ngsi-ld:Person:1"},
+            "passengers": {"type": "ListRelationship", "objectList": [{"object": "urn:ngsi-ld:Person:1"}, {"object": "urn:ngsi-ld:Person:2"}]}
+        }),
+    )
+    .await;
+    for name in ["object-alias", "set-container"] {
+        let rendered = read_under(&engine, name, &state).await;
+        pretty_assertions::assert_eq!(
+            rendered["owner"],
+            json!({"type": "Relationship", "object": "urn:ngsi-ld:Person:1"}),
+            "{name}: {rendered}"
+        );
+        pretty_assertions::assert_eq!(
+            rendered["passengers"],
+            json!({"type": "ListRelationship", "objectList": [{"object": "urn:ngsi-ld:Person:1"}, {"object": "urn:ngsi-ld:Person:2"}]}),
+            "{name}: {rendered}"
+        );
+    }
+}
+
+/// JSON-LD 1.1 section 4.6: compaction writes a geometry's foreign member
+/// under an attribute term with a `@set` container as an array. The member is
+/// data of the geometry (IETF RFC 7946 section 6.1), so the store read keeps
+/// it as compaction wrote it.
+#[tokio::test]
+async fn a_geometry_foreign_member_under_an_attribute_set_term_reads_as_compacted() {
+    let engine = offline_engine();
+    let state = stored(
+        &engine,
+        json!({
+            "id": "urn:ngsi-ld:Vehicle:tags",
+            "type": "Vehicle",
+            "area": {"type": "GeoProperty", "value": {"type": "Polygon", "coordinates": [[[0, 0], [1, 0], [1, 1], [0, 0]]], "tags": ["a"]}}
+        }),
+    )
+    .await;
+    let rendered = read_under(&engine, "attribute-set-container", &state).await;
+    pretty_assertions::assert_eq!(
+        rendered["area"],
+        json!({"type": "GeoProperty", "value": {"type": "Polygon", "coordinates": [[[0, 0], [1, 0], [1, 1], [0, 0]]], "tags": ["a"]}}),
+        "{rendered}"
+    );
 }
