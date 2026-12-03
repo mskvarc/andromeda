@@ -15,7 +15,7 @@ use andromeda_ngsi_ld_query::{
     count_policy::CountPolicy,
     entity::compiled::CompiledEntityQuery,
     page_window::PageWindow,
-    projection::returned_attributes::ReturnedAttributes,
+    projection::{instance_system_times::InstanceSystemTimes, returned_attributes::ReturnedAttributes},
 };
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
@@ -75,6 +75,7 @@ impl EntityReader for HeldEntities {
         _target: &ContextTarget,
         id: &Identifier,
         _returned: &ReturnedAttributes<'_>,
+        _instance_times: InstanceSystemTimes,
     ) -> Result<Option<RetrievedEntity>, EntityError> {
         Ok(self.states.get(id).map(|state| RetrievedEntity {
             state: Arc::clone(state),
@@ -107,6 +108,7 @@ impl EntityQueryStore for HeldEntities {
         _compiled: &CompiledEntityQuery,
         _window: &PageWindow,
         _count: CountPolicy,
+        _instance_times: InstanceSystemTimes,
     ) -> Result<QueryOutcome, EntityError> {
         Err(EntityError::StoreUnavailable)
     }

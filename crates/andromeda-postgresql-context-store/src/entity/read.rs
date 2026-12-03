@@ -7,14 +7,16 @@
 //! is sorted, since assembly orders the rows by ordinal. A retrieval narrowed
 //! by `attrs` or a clause 4.21 projection reads the rows of the Attributes it
 //! can return and no other. The version a read-modify-write states its
-//! precondition against is the head's key and write count.
+//! precondition against is the head's key and write count. A retrieval whose
+//! response no reader takes the instances' own system times from reads the
+//! rows without them; every other read takes them.
 //!
 //! A read by identifier is a read request's (a retrieval, or the Entities a
 //! query page reads by identifier) or a write's (the state a mutation starts
 //! from), and runs on the [`PoolLane`] its caller names.
 
 use crate::{
-    current_attribute::read::{RowSelection, Rows, row_columns::select_row_columns},
+    current_attribute::read::{RowSelection, RowStatement, Rows},
     entity::{
         entity_types::Search,
         mapper::stored_uri,
@@ -29,7 +31,7 @@ use andromeda_entity::{entity_snapshot::EntitySnapshot, port::retrieved_entity::
 use andromeda_ngsi_ld_entity::entity_state::EntityState;
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Identifier};
 use andromeda_ngsi_ld_model::notification::SysAttrsSnapshot;
-use andromeda_ngsi_ld_query::projection::returned_attributes::ReturnedAttributes;
+use andromeda_ngsi_ld_query::projection::{instance_system_times::InstanceSystemTimes, returned_attributes::ReturnedAttributes};
 use andromeda_postgresql_branch::table_of;
 use andromeda_postgresql_context_query::entity_head::select_head;
 use andromeda_postgresql_pool::pool_share::PoolLane;
@@ -49,7 +51,7 @@ impl EntityRepository {
     /// when the stored rows no longer read back as an entity state.
     pub async fn get(&self, target: &ContextTarget, id: &Identifier) -> Result<Option<EntityState>, ContextStoreError> {
         Ok(self
-            .get_with_sys_attrs(PoolLane::Whole, target, id, &ReturnedAttributes::Every)
+            .get_with_sys_attrs(PoolLane::Whole, target, id, &ReturnedAttributes::Every, InstanceSystemTimes::Needed)
             .await?
             .map(|retrieved| Arc::unwrap_or_clone(retrieved.state)))
     }
@@ -70,9 +72,8 @@ impl EntityRepository {
         if ids.is_empty() {
             return Ok(HashMap::new());
         }
-        let retrieved = self
-            .read_joined(lane, entities_query(target, ids.iter().map(Identifier::as_str), &RowSelection::Every))
-            .await?;
+        let statement = entities_query(target, ids.iter().map(Identifier::as_str), &RowSelection::Every, InstanceSystemTimes::Needed);
+        let retrieved = self.read_joined(lane, statement).await?;
         // clone: the identifier keys the map and stays in the state it names
         Ok(retrieved.into_iter().map(|entity| (entity.state.id().clone(), entity)).collect())
     }
@@ -85,7 +86,7 @@ impl EntityRepository {
     /// Returns [`ContextStoreError`] when the read or a name lookup fails, or
     /// when the stored rows no longer read back as an entity state.
     pub async fn get_snapshot(&self, target: &ContextTarget, id: &Identifier) -> Result<Option<EntitySnapshot>, ContextStoreError> {
-        let statement = entities_query(target, [id.as_str()], &RowSelection::Every);
+        let statement = entities_query(target, [id.as_str()], &RowSelection::Every, InstanceSystemTimes::Needed);
         Ok(self.read_versioned(PoolLane::Whole, statement).await?.pop().map(VersionedEntity::into_snapshot))
     }
 
@@ -100,7 +101,7 @@ impl EntityRepository {
         if ids.is_empty() {
             return Ok(HashMap::new());
         }
-        let statement = entities_query(target, ids.iter().map(Identifier::as_str), &RowSelection::Every);
+        let statement = entities_query(target, ids.iter().map(Identifier::as_str), &RowSelection::Every, InstanceSystemTimes::Needed);
         Ok(self
             .read_versioned(PoolLane::Whole, statement)
             .await?
@@ -112,7 +113,8 @@ impl EntityRepository {
 
     /// Retrieve an entity's stored state together with its clause 4.8 system
     /// attributes, in one statement on `lane`, holding the Attributes
-    /// `returned` lets a response hold and no other.
+    /// `returned` lets a response hold and no other, each instance with its
+    /// own system times unless `instance_times` lets the read leave them out.
     ///
     /// # Errors
     ///
@@ -124,9 +126,13 @@ impl EntityRepository {
         target: &ContextTarget,
         id: &Identifier,
         returned: &ReturnedAttributes<'_>,
+        instance_times: InstanceSystemTimes,
     ) -> Result<Option<RetrievedEntity>, ContextStoreError> {
         let selection = self.row_selection(returned).await?;
-        Ok(self.read_joined(lane, entities_query(target, [id.as_str()], &selection)).await?.pop())
+        Ok(self
+            .read_joined(lane, entities_query(target, [id.as_str()], &selection, instance_times))
+            .await?
+            .pop())
     }
 
     /// The rows holding the Attributes `returned` lets a response hold, its
@@ -168,16 +174,16 @@ impl EntityRepository {
     /// Run a statement built by [`entities_query`] on `lane` and assemble the
     /// Entities it read, failing when one of them does not read back: the
     /// caller asked for each of them by identifier.
-    async fn read_joined(&self, lane: PoolLane, statement: SelectStatement) -> Result<Vec<RetrievedEntity>, ContextStoreError> {
-        let rows = self.fetch_on(lane, &statement).await?;
-        every_entity(self.assembled(GatheredEntities::of_joined(&rows)?).await?)
+    async fn read_joined(&self, lane: PoolLane, statement: RowStatement) -> Result<Vec<RetrievedEntity>, ContextStoreError> {
+        let rows = self.fetch_on(lane, statement.select()).await?;
+        every_entity(self.assembled(GatheredEntities::of_joined(&rows, &statement)?).await?)
     }
 
     /// [`read_joined`](EntityRepository::read_joined), each Entity with the
     /// version its row stood at.
-    async fn read_versioned(&self, lane: PoolLane, statement: SelectStatement) -> Result<Vec<VersionedEntity>, ContextStoreError> {
-        let rows = self.fetch_on(lane, &statement).await?;
-        every_entity(self.versioned(GatheredEntities::of_joined(&rows)?).await?)
+    async fn read_versioned(&self, lane: PoolLane, statement: RowStatement) -> Result<Vec<VersionedEntity>, ContextStoreError> {
+        let rows = self.fetch_on(lane, statement.select()).await?;
+        every_entity(self.versioned(GatheredEntities::of_joined(&rows, &statement)?).await?)
     }
 }
 
@@ -192,7 +198,8 @@ fn sys_attrs_of(row: &PgRow) -> Result<SysAttrsSnapshot, ContextStoreError> {
 }
 
 /// The heads of the Entities whose identifier equals `ids`, a bound
-/// identifier or `ANY` of a bound array, each with the rows `selection` takes.
+/// identifier or `ANY` of a bound array, each with the rows `selection` takes,
+/// their instances' own system times selected as `instance_times` asks.
 /// The selection is a condition of the join, so a head whose rows it takes
 /// none of still reads back:
 ///
@@ -203,7 +210,12 @@ fn sys_attrs_of(row: &PgRow) -> Result<SysAttrsSnapshot, ContextStoreError> {
 ///     [AND ca.attribute_name_key = ANY(<keys>) | <> ALL(<keys>)]
 /// WHERE e.id = ANY(<ids>) | e.id = <id>
 /// ```
-fn entities_query<'id>(target: &ContextTarget, ids: impl IntoIterator<Item = &'id str>, selection: &RowSelection) -> SelectStatement {
+fn entities_query<'id>(
+    target: &ContextTarget,
+    ids: impl IntoIterator<Item = &'id str>,
+    selection: &RowSelection,
+    instance_times: InstanceSystemTimes,
+) -> RowStatement {
     let same_entity = Expr::col((Rows, CurrentAttributes::EntityKey)).equals((E, Entities::EntityKey));
     let join = match selection.condition() {
         Some(condition) => same_entity.and(condition),
@@ -211,7 +223,6 @@ fn entities_query<'id>(target: &ContextTarget, ids: impl IntoIterator<Item = &'i
     };
     let mut statement = Query::select();
     select_head(&mut statement, E, Search);
-    select_row_columns(&mut statement);
     statement
         .from_as(table_of(target, Entities::Table), E)
         .join_as(
@@ -222,7 +233,7 @@ fn entities_query<'id>(target: &ContextTarget, ids: impl IntoIterator<Item = &'i
         )
         .join_as(JoinType::LeftJoin, table_of(target, CurrentAttributes::Table), Rows, join)
         .and_where(identified(ids));
-    statement
+    RowStatement::new(statement, instance_times)
 }
 
 /// The identifier and system attributes of the Entities whose identifier
@@ -249,19 +260,21 @@ mod tests {
         entity::read::{entities_query, sys_attrs_query},
         result_columns::{
             contract_start,
-            fixtures::{contract_names, described, selected_names},
+            fixtures::{contract_names, selected_columns, selected_names},
         },
     };
     use andromeda_context_space::context_target::ContextTarget;
+    use andromeda_ngsi_ld_query::projection::instance_system_times::InstanceSystemTimes;
     use andromeda_postgresql_context_query::entity_head::EntityHead;
+    use andromeda_postgresql_seaquery::assert_statement_snapshot;
     use andromeda_postgresql_stored_values::attribute_name_key::AttributeNameKey;
     use pretty_assertions::assert_eq;
-    use sea_query::{PostgresQueryBuilder, Value};
+    use sea_query::{PostgresQueryBuilder, SelectStatement};
 
-    const JOIN: &str = r#"LEFT JOIN "current_attributes" AS "ca" ON "ca"."entity_key" = "e"."entity_key""#;
-
-    fn retrieve() -> String {
-        entities_query(&ContextTarget::Live, ["urn:x"], &RowSelection::Every).to_string(PostgresQueryBuilder)
+    /// The retrieve of one Entity's rows `selection` takes, their instances'
+    /// own system times selected as `instance_times` asks.
+    fn retrieve(selection: &RowSelection, instance_times: InstanceSystemTimes) -> SelectStatement {
+        entities_query(&ContextTarget::Live, ["urn:x"], selection, instance_times).select().clone()
     }
 
     fn names(keys: &[i32]) -> Vec<AttributeNameKey> {
@@ -269,25 +282,43 @@ mod tests {
     }
 
     /// The retrieve selects the head and then the row's columns, in the
-    /// order their readers read them, each of a type its reader decodes.
+    /// order their readers read them, each of a type its reader decodes,
+    /// whether it reads the instances' own system times or selects typed
+    /// nulls in their place.
     #[test]
     fn a_retrieve_selects_the_head_then_the_row_contract() {
-        let selected = selected_names(&retrieve());
-        let expected = contract_names::<EntityHead>().chain(contract_names::<RowColumn>()).collect::<Vec<_>>();
-        assert_eq!(selected, expected);
-        let columns = described(selected);
-        assert_eq!(contract_start::<EntityHead, _>(&columns), Ok(0));
-        assert_eq!(contract_start::<RowColumn, _>(&columns), Ok(EntityHead::ALL.len()));
+        for instance_times in [InstanceSystemTimes::Needed, InstanceSystemTimes::Unneeded] {
+            let sql = retrieve(&RowSelection::Every, instance_times).to_string(PostgresQueryBuilder);
+            let expected = contract_names::<EntityHead>().chain(contract_names::<RowColumn>()).collect::<Vec<_>>();
+            assert_eq!(selected_names(&sql), expected);
+            let columns = selected_columns(&sql);
+            assert_eq!(contract_start::<EntityHead, _>(&columns), Ok(0));
+            assert_eq!(contract_start::<RowColumn, _>(&columns), Ok(EntityHead::ALL.len()));
+        }
     }
 
     /// Assembly orders the rows by ordinal, so the retrieve reads the
     /// Entity's rows by its key and sorts nothing; an Entity without rows is
-    /// kept by the left join.
+    /// kept by the left join. The token a read-modify-write states its
+    /// precondition against is read from the Entity's own row beside the
+    /// state, in the same statement.
     #[test]
-    fn a_retrieve_reads_rows_without_a_sort() {
-        let sql = retrieve();
-        assert!(sql.ends_with(&format!(r#"{JOIN} WHERE "e"."id" = 'urn:x'"#)), "{sql}");
-        assert!(!sql.contains("ORDER BY"), "{sql}");
+    fn a_retrieve_reads_the_head_and_its_rows_unsorted_with_their_system_times() {
+        assert_statement_snapshot!(
+            "entity-read-a-retrieve-reads-the-head-and-its-rows-unsorted-with-their-system-times",
+            retrieve(&RowSelection::Every, InstanceSystemTimes::Needed)
+        );
+    }
+
+    /// Clause 6.3.11: a retrieval whose response writes no system time
+    /// selects a typed null under the name of each of the instance's own
+    /// times, and still reads the Entity's own.
+    #[test]
+    fn a_retrieve_without_system_times_selects_a_typed_null_in_place_of_each() {
+        assert_statement_snapshot!(
+            "entity-read-a-retrieve-without-system-times-selects-a-typed-null-in-place-of-each",
+            retrieve(&RowSelection::Every, InstanceSystemTimes::Unneeded)
+        );
     }
 
     /// Clause 4.21: `attrs=a,b` returns `a` and `b` alone, so only their rows
@@ -295,61 +326,50 @@ mod tests {
     /// statement, so the head reads back even when the Entity holds neither.
     #[test]
     fn a_retrieve_narrowed_to_named_attributes_joins_their_rows_alone() {
-        let selection = RowSelection::Named(names(&[4, 7]));
-        let (sql, values) = entities_query(&ContextTarget::Live, ["urn:x"], &selection).build(PostgresQueryBuilder);
-        assert!(
-            sql.ends_with(&format!(r#"{JOIN} AND "ca"."attribute_name_key" = ANY($1) WHERE "e"."id" = $2"#)),
-            "{sql}"
+        assert_statement_snapshot!(
+            "entity-read-a-retrieve-narrowed-to-named-attributes-joins-their-rows-alone",
+            retrieve(&RowSelection::Named(names(&[4, 7])), InstanceSystemTimes::Needed)
         );
-        assert_eq!(values.0, vec![Value::from(vec![4_i32, 7]), Value::from("urn:x")]);
     }
 
     /// Clause 4.21: `pick=id,type` returns no attribute; the head is still
     /// read, with no row joined to it.
     #[test]
     fn a_retrieve_selecting_no_attribute_keeps_the_head() {
-        let (sql, values) = entities_query(&ContextTarget::Live, ["urn:x"], &RowSelection::Named(Vec::new())).build(PostgresQueryBuilder);
-        assert!(sql.ends_with(&format!(r#"{JOIN} AND (FALSE) WHERE "e"."id" = $1"#)), "{sql}");
-        assert_eq!(values.0, vec![Value::from("urn:x")]);
+        assert_statement_snapshot!(
+            "entity-read-a-retrieve-selecting-no-attribute-keeps-the-head",
+            retrieve(&RowSelection::Named(Vec::new()), InstanceSystemTimes::Needed)
+        );
     }
 
     /// Clause 4.21: `omit=a` returns every attribute but `a`.
     #[test]
     fn a_retrieve_omitting_attributes_joins_every_other_row() {
-        let (sql, values) = entities_query(&ContextTarget::Live, ["urn:x"], &RowSelection::AllBut(names(&[4]))).build(PostgresQueryBuilder);
-        assert!(
-            sql.ends_with(&format!(r#"{JOIN} AND "ca"."attribute_name_key" <> $1 WHERE "e"."id" = $2"#)),
-            "{sql}"
+        assert_statement_snapshot!(
+            "entity-read-a-retrieve-omitting-attributes-joins-every-other-row",
+            retrieve(&RowSelection::AllBut(names(&[4])), InstanceSystemTimes::Needed)
         );
-        assert_eq!(values.0[0], Value::from(4_i32));
     }
 
     /// An omission naming no stored attribute is no selection at all.
     #[test]
     fn a_retrieve_omitting_nothing_joins_every_row() {
         assert_eq!(
-            entities_query(&ContextTarget::Live, ["urn:x"], &RowSelection::AllBut(Vec::new())).to_string(PostgresQueryBuilder),
-            retrieve()
+            retrieve(&RowSelection::AllBut(Vec::new()), InstanceSystemTimes::Needed).to_string(PostgresQueryBuilder),
+            retrieve(&RowSelection::Every, InstanceSystemTimes::Needed).to_string(PostgresQueryBuilder)
         );
     }
 
-    /// The token a read-modify-write states its precondition against is the
-    /// Entity's own `modified_at`, read beside the state in one statement.
-    #[test]
-    fn a_snapshot_read_takes_the_token_from_entities() {
-        let sql = retrieve();
-        assert!(sql.contains(r#""e"."modified_at" AS "entity_modified_at""#), "{sql}");
-        assert!(sql.contains(r#""ca"."modified_at""#), "{sql}");
-    }
-
+    /// A batch binds its identifiers as one array, never a marker per
+    /// identifier.
     #[test]
     fn a_batch_reads_through_one_array_membership_test() {
-        let (sql, values) = entities_query(&ContextTarget::Live, ["urn:a", "urn:b"], &RowSelection::Every).build(PostgresQueryBuilder);
-        assert!(
-            sql.ends_with(r#"WHERE "e"."id" = ANY($1)"#),
-            "a batch must not expand to a placeholder per id: {sql}"
+        assert_statement_snapshot!(
+            "entity-read-a-batch-reads-through-one-array-membership-test",
+            entities_query(&ContextTarget::Live, ["urn:a", "urn:b"], &RowSelection::Every, InstanceSystemTimes::Needed)
+                .select()
+                .clone()
         );
-        assert_eq!(values.0.len(), 1);
     }
 
     #[test]

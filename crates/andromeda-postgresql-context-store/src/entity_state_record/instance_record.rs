@@ -5,7 +5,10 @@
 //! bound sits in its overflow field, so SQL moves a record into a row field
 //! for field.
 
-use crate::current_attribute::{row::CurrentAttributeRow, text_columns::TextColumns};
+use crate::current_attribute::{
+    row::{CurrentAttributeRow, RowSystemTimes},
+    text_columns::TextColumns,
+};
 use andromeda_postgresql_attribute_instance::{
     stored_members::{InstanceMembers, MemberColumns, RowColumnsError, StoredInstanceError},
     stored_number::StoredNumber,
@@ -73,15 +76,14 @@ pub struct AttributeInstanceRecord {
     pub sub_attributes: Option<Vec<SubAttributeRecord>>,
 }
 
-impl TryFrom<CurrentAttributeRow> for AttributeInstanceRecord {
+impl TryFrom<CurrentAttributeRow<RowSystemTimes>> for AttributeInstanceRecord {
     type Error = RowColumnsError;
 
-    fn try_from(row: CurrentAttributeRow) -> Result<AttributeInstanceRecord, RowColumnsError> {
+    fn try_from(row: CurrentAttributeRow<RowSystemTimes>) -> Result<AttributeInstanceRecord, RowColumnsError> {
         let CurrentAttributeRow {
             ordinal,
             members,
-            created_at,
-            modified_at,
+            system_times: RowSystemTimes { created_at, modified_at },
             sub_attributes,
         } = row;
         let (dataset_id, columns) = members.into_columns()?;
@@ -142,10 +144,12 @@ impl TryFrom<CurrentAttributeRow> for AttributeInstanceRecord {
     }
 }
 
-impl TryFrom<AttributeInstanceRecord> for CurrentAttributeRow {
+/// A record holds its instance's system times, so the row read from it holds
+/// them too.
+impl TryFrom<AttributeInstanceRecord> for CurrentAttributeRow<Option<RowSystemTimes>> {
     type Error = StoredInstanceError;
 
-    fn try_from(record: AttributeInstanceRecord) -> Result<CurrentAttributeRow, StoredInstanceError> {
+    fn try_from(record: AttributeInstanceRecord) -> Result<CurrentAttributeRow<Option<RowSystemTimes>>, StoredInstanceError> {
         let AttributeInstanceRecord {
             created_at,
             modified_at,
@@ -196,8 +200,7 @@ impl TryFrom<AttributeInstanceRecord> for CurrentAttributeRow {
         Ok(CurrentAttributeRow {
             ordinal,
             members: InstanceMembers::read(DatasetKey::stored(&dataset_key).dataset_id()?, columns)?,
-            created_at,
-            modified_at,
+            system_times: Some(RowSystemTimes { created_at, modified_at }),
             sub_attributes: sub_attributes
                 .unwrap_or_default()
                 .into_iter()

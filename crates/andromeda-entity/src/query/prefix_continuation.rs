@@ -38,6 +38,7 @@ use andromeda_ngsi_ld_query::{
     entity::compiled::CompiledEntityQuery,
     geo::{default_location_narrowing::DefaultLocationNarrowing, read_through::ReadThrough},
     page_window::{PageStart, PageWindow},
+    projection::instance_system_times::InstanceSystemTimes,
     read_order::ReadOrder,
 };
 use std::sync::Arc;
@@ -53,18 +54,19 @@ const CHUNK_GROWTH: usize = 4;
 const CONTINUED_CHUNK_AT_MOST: usize = 16_000;
 
 impl EntityQueryService {
-    /// `first`, the page `window` selects of `narrowed`, the query `compiled`
-    /// narrowed by the spatial index, completed when the store cut it from a
-    /// prefix of the index's candidates and it came back short: continued
-    /// from the index past the prefix's last candidate for a cursor page or
-    /// an offset page from the first match, read again without the
-    /// narrowing, its total counted as `count` asks, for an offset page past
-    /// the first match.
+    /// The page `window` selects of `narrowed`, the query `compiled`
+    /// narrowed by the spatial index, each Attribute instance read with its
+    /// clause 4.8 times unless `instance_times` lets the store leave them
+    /// out, and completed when the store cut it from a prefix of the index's
+    /// candidates and it came back short: continued from the index past the
+    /// prefix's last candidate for a cursor page or an offset page from the
+    /// first match, read again without the narrowing, its total counted as
+    /// `count` asks, for an offset page past the first match.
     ///
     /// # Errors
     ///
-    /// Reports [`EntityError::Persistence`] when the store could not answer a
-    /// continuation or the read again.
+    /// Reports [`EntityError::Persistence`] when the store could not answer
+    /// the page, a continuation or the read again.
     pub(crate) async fn completed_page(
         &self,
         target: &ContextTarget,
@@ -72,24 +74,26 @@ impl EntityQueryService {
         narrowed: &CompiledEntityQuery,
         window: &PageWindow,
         count: CountPolicy,
-        first: QueryOutcome,
+        instance_times: InstanceSystemTimes,
     ) -> Result<QueryOutcome, EntityError> {
+        let first = self.query_store.query_compiled(target, narrowed, window, count, instance_times).await?;
         if !short(&first, window) {
             return Ok(first);
         }
+        let unnarrowed = || self.query_store.query_compiled(target, compiled, window, count, instance_times);
         match window.start {
             PageStart::Offset(0) | PageStart::Cursor(_) => {}
-            PageStart::Offset(_) => return self.query_store.query_compiled(target, compiled, window, count).await,
+            PageStart::Offset(_) => return unnarrowed().await,
         }
         let Some(mut size) = chunk_size(window) else {
-            return self.query_store.query_compiled(target, compiled, window, count).await;
+            return unnarrowed().await;
         };
         let order = window.start.read_order();
         let mut last = last_candidate(narrowed).cloned();
         let mut page = first;
         while short(&page, window) {
             let Some(past) = last else {
-                return self.query_store.query_compiled(target, compiled, window, count).await;
+                return unnarrowed().await;
             };
             size = size.saturating_mul(CHUNK_GROWTH).min(CONTINUED_CHUNK_AT_MOST);
             let continued = PageWindow {
@@ -99,7 +103,7 @@ impl EntityQueryService {
             let query = self.continued_prefilter(compiled, &continued.start, size);
             let next = self
                 .query_store
-                .query_compiled(target, query.as_ref().unwrap_or(compiled), &continued, CountPolicy::Omit)
+                .query_compiled(target, query.as_ref().unwrap_or(compiled), &continued, CountPolicy::Omit, instance_times)
                 .await?;
             last = query.as_deref().and_then(last_candidate).cloned();
             page = followed(page, next, order);

@@ -5,7 +5,7 @@ use andromeda_context_space::context_target::ContextTarget;
 use andromeda_ngsi_ld_entity::entity_state::EntityState;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::notification::SysAttrsSnapshot;
-use andromeda_ngsi_ld_query::projection::returned_attributes::ReturnedAttributes;
+use andromeda_ngsi_ld_query::projection::{instance_system_times::InstanceSystemTimes, returned_attributes::ReturnedAttributes};
 use futures::future::BoxFuture;
 use std::{collections::HashMap, sync::Arc};
 
@@ -61,12 +61,15 @@ pub trait EntityReader: Send + Sync + 'static {
     ///
     /// The state holds at least the Attributes `returned` lets the response
     /// hold; a reader may leave every other Attribute out, so the caller
-    /// still narrows what it is handed.
+    /// still narrows what it is handed. Each Attribute instance carries its
+    /// own system times unless `instance_times` lets the reader leave them
+    /// out.
     fn get_with_sys_attrs<'life0, 'life1, 'life2, 'life3, 'life4, 'async_trait>(
         &'life0 self,
         target: &'life1 ContextTarget,
         id: &'life2 Identifier,
         returned: &'life3 ReturnedAttributes<'life4>,
+        instance_times: InstanceSystemTimes,
     ) -> BoxFuture<'async_trait, Result<Option<RetrievedEntity>, EntityError>>
     where
         'life0: 'async_trait,

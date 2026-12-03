@@ -3,14 +3,19 @@
 //!
 //! [`select_row_columns`] selects the columns in the order of [`RowColumn`]
 //! and the reader reads them by position in the same order, so the statement
-//! and its reader share one list.
+//! and its reader share one list. A statement that leaves the instance's own
+//! system times unread still selects every column under its name and type, a
+//! typed null in place of each of the two, so one check of the result's
+//! columns serves either read.
 
 use crate::{column_contract, current_attribute::read::Rows, result_columns::ColumnContract};
+use andromeda_ngsi_ld_query::projection::instance_system_times::InstanceSystemTimes;
 use andromeda_postgresql_attribute_instance::{
     stored_number::StoredNumber,
     sub_attribute::{EwkbGeometry, SubAttributeRecord},
 };
 use andromeda_postgresql_schema::{current::CurrentAttributes, string_value_column::StringValueColumn, uri_value_column::UriValueColumn};
+use andromeda_postgresql_seaquery::{cast::typed_null, pg_type::PostgresType};
 use chrono::{DateTime, Utc};
 use sea_query::{Expr, Func, SelectStatement};
 use serde_json::value::RawValue;
@@ -100,36 +105,62 @@ impl RowColumn {
         }
     }
 
-    /// The two columns a length-split field is held in, the indexed one
-    /// first, which a statement selects as one; `None` for a column selected
-    /// as itself.
-    const fn length_split(self) -> Option<(CurrentAttributes, CurrentAttributes)> {
-        match self {
-            RowColumn::ValueString => Some((StringValueColumn::Indexed.column(), StringValueColumn::Overflow.column())),
-            RowColumn::ValueUri => Some((UriValueColumn::Indexed.column(), UriValueColumn::Overflow.column())),
-            RowColumn::Ordinal
-            | RowColumn::CreatedAt
-            | RowColumn::ModifiedAt
-            | RowColumn::SubAttributes
-            | RowColumn::AttributeNameKey
-            | RowColumn::DatasetKey
-            | RowColumn::AttributeKind
-            | RowColumn::ValueKind
-            | RowColumn::ValueNumber
-            | RowColumn::ValueBoolean
-            | RowColumn::ValueDateTime
-            | RowColumn::ValueGeometry
-            | RowColumn::ValueGeometryMembers
-            | RowColumn::ValueObject
-            | RowColumn::ValueDatatypeKey
-            | RowColumn::ValueLanguage
-            | RowColumn::ValueTypeKey
-            | RowColumn::ObjectTypeKeys
-            | RowColumn::UnitCodeId
-            | RowColumn::ObservedAt
-            | RowColumn::ExpiresAt => None,
+    /// How a statement reading the instance's own system times as
+    /// `instance_times` asks selects the column.
+    const fn selection(self, instance_times: InstanceSystemTimes) -> ColumnSelection {
+        match (self, instance_times) {
+            (RowColumn::CreatedAt | RowColumn::ModifiedAt, InstanceSystemTimes::Unneeded) => ColumnSelection::TypedNull(PostgresType::Timestamptz),
+            (RowColumn::ValueString, InstanceSystemTimes::Needed | InstanceSystemTimes::Unneeded) => ColumnSelection::LengthSplit {
+                indexed: StringValueColumn::Indexed.column(),
+                overflow: StringValueColumn::Overflow.column(),
+            },
+            (RowColumn::ValueUri, InstanceSystemTimes::Needed | InstanceSystemTimes::Unneeded) => ColumnSelection::LengthSplit {
+                indexed: UriValueColumn::Indexed.column(),
+                overflow: UriValueColumn::Overflow.column(),
+            },
+            (
+                RowColumn::Ordinal
+                | RowColumn::SubAttributes
+                | RowColumn::AttributeNameKey
+                | RowColumn::DatasetKey
+                | RowColumn::AttributeKind
+                | RowColumn::ValueKind
+                | RowColumn::ValueNumber
+                | RowColumn::ValueBoolean
+                | RowColumn::ValueDateTime
+                | RowColumn::ValueGeometry
+                | RowColumn::ValueGeometryMembers
+                | RowColumn::ValueObject
+                | RowColumn::ValueDatatypeKey
+                | RowColumn::ValueLanguage
+                | RowColumn::ValueTypeKey
+                | RowColumn::ObjectTypeKeys
+                | RowColumn::UnitCodeId
+                | RowColumn::ObservedAt
+                | RowColumn::ExpiresAt,
+                InstanceSystemTimes::Needed | InstanceSystemTimes::Unneeded,
+            )
+            | (RowColumn::CreatedAt | RowColumn::ModifiedAt, InstanceSystemTimes::Needed) => ColumnSelection::Column,
         }
     }
+}
+
+/// How a statement selects one [`RowColumn`], under the column's name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ColumnSelection {
+    /// The column itself.
+    Column,
+    /// The two columns a length-split field is held in, as one: the indexed
+    /// one, or else the overflow one.
+    LengthSplit {
+        /// The column within the B-tree bound, whose name the field is
+        /// selected under.
+        indexed: CurrentAttributes,
+        /// The column past the B-tree bound.
+        overflow: CurrentAttributes,
+    },
+    /// A null of the column's type, the column left unread.
+    TypedNull(PostgresType),
 }
 
 column_contract! {
@@ -214,15 +245,19 @@ column_contract! {
 
 /// Add the columns a row is decoded from to `select`, read from
 /// [`Rows`](crate::current_attribute::read::Rows) in the order of
-/// [`RowColumn`].
-pub fn select_row_columns(select: &mut SelectStatement) {
+/// [`RowColumn`], the instance's own `created_at` and `modified_at` selected
+/// as typed nulls when `instance_times` lets the read leave them out.
+pub(super) fn select_row_columns(select: &mut SelectStatement, instance_times: InstanceSystemTimes) {
     for column in RowColumn::ORDER.iter().copied() {
-        match column.length_split() {
-            Some((indexed, overflow)) => {
+        match column.selection(instance_times) {
+            ColumnSelection::Column => {
+                select.column((Rows, column.column()));
+            }
+            ColumnSelection::LengthSplit { indexed, overflow } => {
                 select.expr_as(Func::coalesce([Expr::col((Rows, indexed)), Expr::col((Rows, overflow))]), indexed);
             }
-            None => {
-                select.column((Rows, column.column()));
+            ColumnSelection::TypedNull(ty) => {
+                select.expr_as(typed_null(ty), column.column());
             }
         }
     }

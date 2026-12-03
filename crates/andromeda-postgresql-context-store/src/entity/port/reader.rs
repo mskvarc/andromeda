@@ -8,7 +8,7 @@ use andromeda_entity::{
 use andromeda_ngsi_ld_entity::entity_state::EntityState;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::notification::SysAttrsSnapshot;
-use andromeda_ngsi_ld_query::projection::returned_attributes::ReturnedAttributes;
+use andromeda_ngsi_ld_query::projection::{instance_system_times::InstanceSystemTimes, returned_attributes::ReturnedAttributes};
 use andromeda_postgresql_pool::pool_share::PoolLane;
 use async_trait::async_trait;
 use std::{collections::HashMap, sync::Arc};
@@ -36,8 +36,9 @@ impl EntityReader for EntityRepository {
         target: &ContextTarget,
         id: &Identifier,
         returned: &ReturnedAttributes<'_>,
+        instance_times: InstanceSystemTimes,
     ) -> Result<Option<RetrievedEntity>, EntityError> {
-        EntityRepository::get_with_sys_attrs(self, PoolLane::Reads, target, id, returned)
+        EntityRepository::get_with_sys_attrs(self, PoolLane::Reads, target, id, returned, instance_times)
             .await
             .map_err(|error| classify(&error))
     }

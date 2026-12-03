@@ -6,7 +6,10 @@
 //! state reads back the same way from either.
 
 use crate::{
-    current_attribute::{assemble::assemble, row::CurrentAttributeRow},
+    current_attribute::{
+        assemble::assemble,
+        row::{CurrentAttributeRow, RowSystemTimes},
+    },
     entity::stored_entity_error::StoredEntityError,
     entity_state_record::state_record::EntityStateRecord,
 };
@@ -25,8 +28,9 @@ pub struct StoredState {
     pub scope: Option<Scopes>,
     /// The Entity's clause 4.22 `expiresAt`.
     pub expires_at: Option<DateTime<Utc>>,
-    /// The top-level attribute instances, in no order.
-    pub rows: Vec<CurrentAttributeRow>,
+    /// The top-level attribute instances, in no order, each with its system
+    /// times unless the read left them unread.
+    pub rows: Vec<CurrentAttributeRow<Option<RowSystemTimes>>>,
 }
 
 impl TryFrom<EntityStateRecord> for StoredState {

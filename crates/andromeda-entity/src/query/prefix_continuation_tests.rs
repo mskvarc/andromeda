@@ -33,6 +33,7 @@ use andromeda_ngsi_ld_query::{
         read_through::ReadThrough,
     },
     page_window::{PageStart, PageWindow},
+    projection::instance_system_times::InstanceSystemTimes,
     read_order::ReadOrder,
     type_selection::TypeSelection,
 };
@@ -66,6 +67,8 @@ struct Asked {
     candidates: Option<(usize, CandidateExtent)>,
     /// Whether the read counts its matches.
     count: CountPolicy,
+    /// Whether the read takes the instances' own system times.
+    instance_times: InstanceSystemTimes,
 }
 
 /// A store holding `vehicles` Vehicles, `v0000` onwards, each read matching
@@ -135,6 +138,7 @@ impl EntityQueryStore for EveryHundredth {
         compiled: &CompiledEntityQuery,
         window: &PageWindow,
         count: CountPolicy,
+        instance_times: InstanceSystemTimes,
     ) -> Result<QueryOutcome, EntityError> {
         let candidates = match &compiled.selection.default_location {
             DefaultLocationNarrowing::Candidates(candidates) => Some((candidates.ids().len(), candidates.extent())),
@@ -144,6 +148,7 @@ impl EntityQueryStore for EveryHundredth {
             window: window.clone(),
             candidates,
             count,
+            instance_times,
         });
         let (visited, read_through) = self.visited(compiled, &window.start);
         let skipped = match window.start {
@@ -240,8 +245,9 @@ fn near_origin() -> Arc<CompiledEntityQuery> {
 }
 
 /// The page `window` selects among `vehicles` Vehicles, counted as `count`
+/// asks and its instances read with their system times as `instance_times`
 /// asks, with what the store was asked for.
-async fn page(vehicles: u32, window: &PageWindow, count: CountPolicy) -> (QueryOutcome, Vec<Asked>) {
+async fn page(vehicles: u32, window: &PageWindow, count: CountPolicy, instance_times: InstanceSystemTimes) -> (QueryOutcome, Vec<Asked>) {
     let store = Arc::new(EveryHundredth {
         vehicles,
         asked: Mutex::new(Vec::new()),
@@ -251,7 +257,7 @@ async fn page(vehicles: u32, window: &PageWindow, count: CountPolicy) -> (QueryO
         SpatialAcceleration::CommitSynchronous(seeded(vehicles)),
     );
     let outcome = service
-        .read_compiled(&ContextTarget::Live, &near_origin(), window, count)
+        .read_compiled(&ContextTarget::Live, &near_origin(), window, count, instance_times)
         .await
         .expect("the double answers");
     let asked = store.asked.lock().expect("an unpoisoned record").clone();
@@ -279,7 +285,7 @@ fn hundredths(numbers: &[u32]) -> Vec<Identifier> {
 /// names the 680 left, every one, with six.
 #[tokio::test]
 async fn a_short_prefix_page_continues_past_its_last_candidate() {
-    let (outcome, asked) = page(1000, &PageWindow::offset(11, 0), CountPolicy::Omit).await;
+    let (outcome, asked) = page(1000, &PageWindow::offset(11, 0), CountPolicy::Omit, InstanceSystemTimes::Needed).await;
     assert_eq!(ids(&outcome), hundredths(&[0, 100, 200, 300, 400, 500, 600, 700, 800, 900]));
     assert_eq!(
         asked,
@@ -288,16 +294,19 @@ async fn a_short_prefix_page_continues_past_its_last_candidate() {
                 window: PageWindow::offset(11, 0),
                 candidates: Some((64, CandidateExtent::Prefix)),
                 count: CountPolicy::Omit,
+                instance_times: InstanceSystemTimes::Needed,
             },
             Asked {
                 window: PageWindow::after(10, vehicle(63)),
                 candidates: Some((256, CandidateExtent::Prefix)),
                 count: CountPolicy::Omit,
+                instance_times: InstanceSystemTimes::Needed,
             },
             Asked {
                 window: PageWindow::after(7, vehicle(319)),
                 candidates: Some((680, CandidateExtent::Complete)),
                 count: CountPolicy::Omit,
+                instance_times: InstanceSystemTimes::Needed,
             },
         ]
     );
@@ -312,7 +321,7 @@ async fn a_backward_cursor_page_continues_before_its_first_candidate() {
         limit: 3,
         start: PageStart::Cursor(Some(PageCursor::Before(vehicle(950)))),
     };
-    let (outcome, asked) = page(1000, &window, CountPolicy::Omit).await;
+    let (outcome, asked) = page(1000, &window, CountPolicy::Omit, InstanceSystemTimes::Needed).await;
     assert_eq!(ids(&outcome), hundredths(&[700, 800, 900]));
     assert_eq!(
         asked.iter().map(|asked| (asked.window.clone(), asked.candidates)).collect::<Vec<_>>(),
@@ -334,7 +343,7 @@ async fn a_backward_cursor_page_continues_before_its_first_candidate() {
 /// again without the narrowing.
 #[tokio::test]
 async fn an_offset_page_past_its_matches_is_read_unnarrowed() {
-    let (outcome, asked) = page(1000, &PageWindow::offset(11, 20), CountPolicy::Omit).await;
+    let (outcome, asked) = page(1000, &PageWindow::offset(11, 20), CountPolicy::Omit, InstanceSystemTimes::Needed).await;
     assert_eq!(ids(&outcome), Vec::<Identifier>::new());
     assert_eq!(
         asked.iter().map(|asked| (asked.window.clone(), asked.candidates)).collect::<Vec<_>>(),
@@ -349,7 +358,7 @@ async fn an_offset_page_past_its_matches_is_read_unnarrowed() {
 /// every candidate and its two matches are the page.
 #[tokio::test]
 async fn a_complete_chunk_ends_the_page() {
-    let (outcome, asked) = page(150, &PageWindow::offset(101, 0), CountPolicy::Omit).await;
+    let (outcome, asked) = page(150, &PageWindow::offset(101, 0), CountPolicy::Omit, InstanceSystemTimes::Needed).await;
     assert_eq!(ids(&outcome), hundredths(&[0, 100]));
     assert_eq!(outcome.read_through, ReadThrough::EveryMatch);
     assert_eq!(asked.len(), 1);
@@ -361,11 +370,30 @@ async fn a_complete_chunk_ends_the_page() {
 /// reads the nine matches `v0100` to `v0900`.
 #[tokio::test]
 async fn a_continued_page_keeps_the_first_total() {
-    let (outcome, asked) = page(1000, &PageWindow::after(11, vehicle(0)), CountPolicy::Emit).await;
+    let (outcome, asked) = page(1000, &PageWindow::after(11, vehicle(0)), CountPolicy::Emit, InstanceSystemTimes::Needed).await;
     assert_eq!(outcome.total_count, Some(MATCHES));
     assert_eq!(ids(&outcome), hundredths(&[100, 200, 300, 400, 500, 600, 700, 800, 900]));
     assert_eq!(
         asked.iter().map(|asked| asked.count).collect::<Vec<_>>(),
         vec![CountPolicy::Emit, CountPolicy::Omit, CountPolicy::Omit]
     );
+}
+
+/// Every statement of a page reads the instances' own system times as its
+/// caller chose. A page of 11 from the first match reads its first prefix
+/// and two continuations past it, and a page whose offset of 20 skips the two
+/// matches of its prefix reads that prefix and then the page again without
+/// the narrowing.
+#[tokio::test]
+async fn every_statement_of_a_continued_page_reads_instance_times_as_the_caller_chose() {
+    for instance_times in [InstanceSystemTimes::Needed, InstanceSystemTimes::Unneeded] {
+        for (window, statements) in [(PageWindow::offset(11, 0), 3), (PageWindow::offset(11, 20), 2)] {
+            let (_, asked) = page(1000, &window, CountPolicy::Omit, instance_times).await;
+            assert_eq!(
+                asked.iter().map(|asked| asked.instance_times).collect::<Vec<_>>(),
+                vec![instance_times; statements],
+                "{window:?}"
+            );
+        }
+    }
 }

@@ -47,7 +47,7 @@ use andromeda_ngsi_ld_model::{
 use andromeda_ngsi_ld_query::{
     count_policy::CountPolicy,
     page_window::PageWindow,
-    projection::returned_attributes::ReturnedAttributes,
+    projection::{instance_system_times::InstanceSystemTimes, returned_attributes::ReturnedAttributes},
     split_filter::LeafTruths,
     temporal::{compiled::CompiledTemporalQuery, history_delete::TemporalHistoryDeleteScope},
 };
@@ -231,6 +231,7 @@ impl EntityReader for StubBroker {
         _target: &ContextTarget,
         _id: &Identifier,
         _returned: &ReturnedAttributes<'_>,
+        _instance_times: InstanceSystemTimes,
     ) -> Result<Option<RetrievedEntity>, EntityError> {
         panic!("get_with_sys_attrs is not exercised by the traversal harness")
     }

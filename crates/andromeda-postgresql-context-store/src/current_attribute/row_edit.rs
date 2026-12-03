@@ -16,7 +16,7 @@
 
 use crate::current_attribute::{
     flatten::{flatten_instance, ordinal},
-    row::CurrentAttributeRow,
+    row::{CurrentAttributeRow, RowSystemTimes},
 };
 use andromeda_ngsi_ld_entity::{entity_state::EntityState, instance::Instance};
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Identifier};
@@ -139,7 +139,7 @@ impl<'a> RowEdit<'a> {
     ///
     /// Returns [`FlattenError`] when a name has no key in `keys`, or when an
     /// instance is not one a write commits.
-    pub fn rows(&self, keys: &NameKeys) -> Result<Vec<CurrentAttributeRow>, FlattenError> {
+    pub fn rows(&self, keys: &NameKeys) -> Result<Vec<CurrentAttributeRow<RowSystemTimes>>, FlattenError> {
         self.written
             .iter()
             .map(|written| flatten_instance(written.grain.name, written.grain.dataset_id, written.instance, written.ordinal, keys))
@@ -263,8 +263,8 @@ mod tests {
             .and_then(|instances| instances.get(None))
             .and_then(Instance::created_at)
             .expect("a stamped instance");
-        pretty_assertions::assert_eq!(rows[0].created_at, created.get());
-        pretty_assertions::assert_eq!(rows[0].modified_at, later().get());
+        pretty_assertions::assert_eq!(rows[0].system_times.created_at, created.get());
+        pretty_assertions::assert_eq!(rows[0].system_times.modified_at, later().get());
     }
 
     /// Clause 4.5.5: removing one dataset instance removes its grain alone;

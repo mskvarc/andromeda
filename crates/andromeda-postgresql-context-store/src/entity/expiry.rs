@@ -9,6 +9,7 @@ use crate::{
 use andromeda_context_space::context_target::ContextTarget;
 use andromeda_entity::{entity_snapshot::EntitySnapshot, expiry::EntityExpiryBatchSize};
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
+use andromeda_ngsi_ld_query::projection::instance_system_times::InstanceSystemTimes;
 use andromeda_postgresql_branch::table_of;
 use andromeda_postgresql_pool::pool_share::PoolLane;
 use andromeda_postgresql_schema::current::{E, Entities};
@@ -57,7 +58,7 @@ impl EntityRepository {
             .fetch_all(&self.pool)
             .await?;
         Ok(self
-            .versioned_entities_of_heads(PoolLane::Whole, target, &heads, &RowSelection::Every)
+            .versioned_entities_of_heads(PoolLane::Whole, target, &heads, &RowSelection::Every, InstanceSystemTimes::Needed)
             .await?
             .into_iter()
             .filter_map(|entity| stored_entry(entity).read())

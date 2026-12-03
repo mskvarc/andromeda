@@ -79,6 +79,7 @@ use andromeda_ngsi_ld_model::{
 use andromeda_ngsi_ld_query::{
     candidate_filters::CandidateFilters,
     page_window::{PageStart, PageWindow},
+    projection::instance_system_times::InstanceSystemTimes,
     query_error::QueryError,
 };
 use andromeda_ngsi_ld_request::query::entity::{operation::EntityQueryOperation, parameters::EntityQueryParameters};
@@ -207,6 +208,7 @@ impl SnapshotExecutor {
             context,
             language_targeting: query.language_targeting(),
             filters: if gathered { CandidateFilters::Deferred } else { CandidateFilters::Applied },
+            instance_times: InstanceSystemTimes::Needed,
         };
         let compiled = match query.compile_query_public(&params, context, local.language_targeting).await {
             Ok(compiled) => compiled,

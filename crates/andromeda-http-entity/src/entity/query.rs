@@ -226,7 +226,7 @@ pub(crate) async fn run(request: EntityQueryRequest) -> Result<Response, Problem
         let request_projection = RequestProjection::of(service, &query, &context).await.with_entity_instance(&uri)?;
         let projection = request_projection.projection();
 
-        let local_query = reading.page_read(&query, &context, admitted.language.targeting);
+        let local_query = reading.page_read(&query, &context, admitted.language.targeting, opts.sys_attrs);
         let local = local_versions(service, &target, local_query, &page, &uri).await?;
         let list = request_projection.answer_list();
         let MergedEntities {

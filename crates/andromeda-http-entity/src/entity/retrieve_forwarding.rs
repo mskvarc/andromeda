@@ -20,6 +20,7 @@ use andromeda_jsonld::context_spec::ContextSpec;
 use andromeda_ngsi_ld_expansion::received_state::ReceivedState;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::registration::ContextSourceRegistration;
+use andromeda_ngsi_ld_query::source_merge::SourceMerge;
 use andromeda_ngsi_ld_request::entity::GetEntityParams;
 use axum::http::Uri as HttpUri;
 use tracing::warn;
@@ -57,7 +58,8 @@ pub(crate) struct RetrieveForwarding<'a> {
 }
 
 impl RetrieveForwarding<'_> {
-    /// Run both phases, merged onto whatever the broker holds itself.
+    /// Run both phases over the registrations `phased` the retrieval
+    /// matched, merged onto whatever the broker holds itself.
     ///
     /// A source that could not be reached is a clause 6.3.17 warning, never a
     /// failure of the retrieval.
@@ -67,9 +69,7 @@ impl RetrieveForwarding<'_> {
     /// Returns the answer of the one proxied source that declined the
     /// representation (Table 6.4.3.2-3), which is the operation's answer, and
     /// the 503 of a registration store that is saturated or unreachable.
-    pub(crate) async fn run(&self, local_entity: Option<ReceivedState>) -> Result<ForwardedRetrieval, ProblemResponse> {
-        // Both phases match the same registrations, so they are read once.
-        let phased = self.matched().await?;
+    pub(crate) async fn run(&self, phased: PhasedRegistrations, local_entity: Option<ReceivedState>) -> Result<ForwardedRetrieval, ProblemResponse> {
         let primary = self.phase(phased.primary).await?;
         if let Some(status) = primary.sources.single_source_status {
             return Err(single_source_declined(status, self.uri));
@@ -109,11 +109,15 @@ impl RetrieveForwarding<'_> {
         }
     }
 
-    /// Read the registrations the retrieval matches, split by phase.
+    /// Read the registrations the retrieval matches, split by phase, once for
+    /// both phases.
     ///
-    /// One that could not be read because this broker's own store is saturated
-    /// or unreachable fails the retrieval rather than hide every source.
-    async fn matched(&self) -> Result<PhasedRegistrations, ProblemResponse> {
+    /// # Errors
+    ///
+    /// Returns the 503 of a registration store that is saturated or
+    /// unreachable: registrations this broker's own store could not read fail
+    /// the retrieval rather than hide every source.
+    pub(crate) async fn matched(&self) -> Result<PhasedRegistrations, ProblemResponse> {
         match self.forwarding.match_retrieve(self.target, &self.request()).await {
             Ok(matched) => Ok(matched.into_phases()),
             Err(error) => self.failed(&error).map(|()| PhasedRegistrations::default()),
@@ -140,5 +144,70 @@ impl RetrieveForwarding<'_> {
         }
         warn!(%error, "context source forwarding failed during the entity retrieval");
         Ok(())
+    }
+}
+
+/// Whether what the sources of a retrieval answer can be merged into the
+/// entity it returns: when a registration matched in either phase of
+/// `phased`, which is `None` for a retrieval that forwards nothing.
+pub(crate) fn source_merge(phased: Option<&PhasedRegistrations>) -> SourceMerge {
+    if phased.is_some_and(|phased| !phased.primary.is_empty() || !phased.auxiliary.is_empty()) {
+        SourceMerge::Merged
+    } else {
+        SourceMerge::Unmerged
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::entity::retrieve_forwarding::source_merge;
+    use andromeda_federation::matched_registrations::PhasedRegistrations;
+    use andromeda_ngsi_ld_model::registration::ContextSourceRegistration;
+    use andromeda_ngsi_ld_query::source_merge::SourceMerge;
+    use pretty_assertions::assert_eq;
+    use serde_json::json;
+
+    /// A stored registration of Vehicles in `mode`.
+    fn registration(mode: &str) -> ContextSourceRegistration {
+        serde_json::from_value(json!({
+            "id": "urn:ngsi-ld:ContextSourceRegistration:1",
+            "type": "ContextSourceRegistration",
+            "endpoint": "https://peer.example.org",
+            "information": [{"entities": [{"type": "Vehicle"}]}],
+            "mode": mode,
+            "createdAt": "2024-01-01T00:00:00Z",
+            "modifiedAt": "2024-01-01T00:00:00Z"
+        }))
+        .expect("a valid registration")
+    }
+
+    #[test]
+    fn a_retrieval_that_forwards_nothing_merges_nothing() {
+        assert_eq!(source_merge(None), SourceMerge::Unmerged);
+    }
+
+    #[test]
+    fn a_retrieval_no_registration_matched_merges_nothing() {
+        assert_eq!(source_merge(Some(&PhasedRegistrations::default())), SourceMerge::Unmerged);
+    }
+
+    #[test]
+    fn a_retrieval_a_primary_registration_matched_merges_its_answer() {
+        let phased = PhasedRegistrations {
+            primary: vec![registration("inclusive")],
+            auxiliary: Vec::new(),
+        };
+        assert_eq!(source_merge(Some(&phased)), SourceMerge::Merged);
+    }
+
+    /// Clause 4.3.6.2: an auxiliary source's Attributes fill what no other
+    /// holder supplied, so its answer is merged too.
+    #[test]
+    fn a_retrieval_an_auxiliary_registration_matched_merges_its_answer() {
+        let phased = PhasedRegistrations {
+            primary: Vec::new(),
+            auxiliary: vec![registration("auxiliary")],
+        };
+        assert_eq!(source_merge(Some(&phased)), SourceMerge::Merged);
     }
 }

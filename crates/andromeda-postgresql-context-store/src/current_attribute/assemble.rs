@@ -7,7 +7,7 @@
 //! looked up and its instances gathered once, and the attributes are then put
 //! in written order and collected in one pass.
 
-use crate::current_attribute::row::CurrentAttributeRow;
+use crate::current_attribute::row::{CurrentAttributeRow, RowSystemTimes};
 use andromeda_ngsi_ld_entity::{attribute_instances::AttributeInstances, attributes::Attributes, instance::Instance};
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Identifier};
 use andromeda_postgresql_attribute_instance::{
@@ -15,14 +15,15 @@ use andromeda_postgresql_attribute_instance::{
     name_keys::KeyNames,
 };
 
-/// The attributes an Entity's rows hold, in written order.
+/// The attributes an Entity's rows hold, in written order, each top-level
+/// instance with the system times its row was read with.
 ///
 /// # Errors
 ///
 /// Returns [`AssemblyError`] when a key has no name in `names`, when two rows
 /// hold one instance grain (clause 4.5.5), or when the rows break another
 /// invariant of the stored layout.
-pub fn assemble(mut rows: Vec<CurrentAttributeRow>, names: &KeyNames) -> Result<Attributes, AssemblyError> {
+pub fn assemble(mut rows: Vec<CurrentAttributeRow<Option<RowSystemTimes>>>, names: &KeyNames) -> Result<Attributes, AssemblyError> {
     rows.sort_unstable_by_key(|row| (row.members.attribute_name_key.get(), row.ordinal));
     let mut attributes: Vec<(i32, AttributeName, AttributeInstances)> = Vec::with_capacity(rows.len());
     let mut rows = rows.into_iter().peekable();
@@ -42,15 +43,21 @@ pub fn assemble(mut rows: Vec<CurrentAttributeRow>, names: &KeyNames) -> Result<
     Ok(attributes.into_iter().map(|(_, name, instances)| (name, instances)).collect())
 }
 
-/// The instance of `name` that `row` holds, with its `datasetId`.
+/// The instance of `name` that `row` holds, with its `datasetId`, without
+/// system times when the row was read without them.
 ///
 /// # Errors
 ///
 /// Returns [`AssemblyError`] when a key has no name in `names`, or when the
 /// row breaks an invariant of the stored layout.
-fn row_instance(name: &AttributeName, row: CurrentAttributeRow, names: &KeyNames) -> Result<(Option<Identifier>, Instance), AssemblyError> {
+fn row_instance(
+    name: &AttributeName,
+    row: CurrentAttributeRow<Option<RowSystemTimes>>,
+    names: &KeyNames,
+) -> Result<(Option<Identifier>, Instance), AssemblyError> {
     let sub_attributes = sub_attributes(row.sub_attributes, names)?;
-    instance(name, row.members, (Some(row.created_at), Some(row.modified_at)), sub_attributes, names)
+    let times = row.system_times.map(|times| (times.created_at, times.modified_at)).unzip();
+    instance(name, row.members, times, sub_attributes, names)
 }
 
 #[cfg(test)]
@@ -58,9 +65,10 @@ mod tests {
     use crate::current_attribute::{
         assemble::assemble,
         flatten::flatten,
-        round_trip_tests::{committed, dictionary, document, ex, ngsi, property, with},
-        row::CurrentAttributeRow,
+        round_trip_tests::{committed, dictionary, document, every_family, ex, nested_every_family, ngsi, property, read_with_times, with},
+        row::{CurrentAttributeRow, RowSystemTimes},
     };
+    use andromeda_ngsi_ld_entity::attributes::Attributes;
     use andromeda_postgresql_attribute_instance::{assemble::AssemblyError, name_keys::KeyNames};
     use pretty_assertions::assert_eq;
     use serde_json::{Value, json};
@@ -75,12 +83,17 @@ mod tests {
         }
     }
 
-    /// The rows of an Entity holding `attributes`, renumbered to `ordinals` in
-    /// written order, with the names their keys stand for.
-    fn renumbered(attributes: &Value, ordinals: &[i32]) -> (Vec<CurrentAttributeRow>, KeyNames) {
+    /// The rows of an Entity holding `attributes` as a read with their system
+    /// times returns them, renumbered to `ordinals` in written order, with the
+    /// names their keys stand for.
+    fn renumbered(attributes: &Value, ordinals: &[i32]) -> (Vec<CurrentAttributeRow<Option<RowSystemTimes>>>, KeyNames) {
         let state = committed(&document(attributes));
         let (keys, names) = dictionary(&state);
-        let mut rows = flatten(state.attributes(), &keys).expect("the state flattens");
+        let mut rows: Vec<_> = flatten(state.attributes(), &keys)
+            .expect("the state flattens")
+            .into_iter()
+            .map(read_with_times)
+            .collect();
         for (row, ordinal) in rows.iter_mut().zip(ordinals) {
             row.ordinal = *ordinal;
         }
@@ -89,7 +102,7 @@ mod tests {
 
     /// The attributes `rows` assemble to, each with the `datasetId` of each of
     /// its instances, in order.
-    fn assembled_order(rows: Vec<CurrentAttributeRow>, names: &KeyNames) -> Vec<(String, Vec<Option<String>>)> {
+    fn assembled_order(rows: Vec<CurrentAttributeRow<Option<RowSystemTimes>>>, names: &KeyNames) -> Vec<(String, Vec<Option<String>>)> {
         let attributes = assemble(rows, names).expect("the rows assemble");
         attributes
             .iter()
@@ -155,6 +168,47 @@ mod tests {
             [single_instance_assembly_count(50), single_instance_assembly_count(100)],
             SINGLE_INSTANCE_ASSEMBLY_ALLOCATIONS
         );
+    }
+
+    /// The attributes of an Entity holding every family, assembled from its
+    /// rows read with their system times as `read` reads them, beside the
+    /// attributes the Entity holds.
+    fn every_family_read_as(read: impl Fn(CurrentAttributeRow<RowSystemTimes>) -> CurrentAttributeRow<Option<RowSystemTimes>>) -> (Attributes, Attributes) {
+        let state = committed(&document(&every_family(&nested_every_family())));
+        let (keys, names) = dictionary(&state);
+        let rows = flatten(state.attributes(), &keys).expect("the state flattens").into_iter().map(read).collect();
+        (assemble(rows, &names).expect("the rows assemble"), state.attributes().clone())
+    }
+
+    #[test]
+    fn rows_read_with_their_system_times_assemble_instances_carrying_them() {
+        let (assembled, stored) = every_family_read_as(read_with_times);
+        assert!(
+            assembled
+                .iter()
+                .flat_map(|(_, instances)| instances.iter())
+                .all(|(_, instance)| instance.created_at().is_some() && instance.modified_at().is_some())
+        );
+        assert_eq!(assembled, stored);
+    }
+
+    /// Clause 6.3.11: a response without `sysAttrs` writes no instance's
+    /// `createdAt` or `modifiedAt`, so a read for it assembles the instances
+    /// without them and leaves every other member as stored.
+    #[test]
+    fn rows_read_without_their_system_times_assemble_instances_without_them() {
+        let (assembled, mut stored) = every_family_read_as(|row| CurrentAttributeRow {
+            system_times: None,
+            ..read_with_times(row)
+        });
+        let names: Vec<String> = stored.iter().map(|(name, _)| name.as_str().to_owned()).collect();
+        for name in &names {
+            for (_, instance) in stored.get_mut(name).expect("a stored attribute").iter_mut() {
+                instance.set_created_at(None);
+                instance.set_modified_at(None);
+            }
+        }
+        assert_eq!(assembled, stored);
     }
 
     /// Clause 4.5.5: one grain is one instance, however far apart its two

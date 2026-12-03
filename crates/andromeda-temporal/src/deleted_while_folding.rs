@@ -25,7 +25,7 @@ use andromeda_entity::{
 use andromeda_ngsi_ld_entity::entity_state::EntityState;
 use andromeda_ngsi_ld_lexicon::{identifier::Identifier, time::system_instant::SystemInstant};
 use andromeda_ngsi_ld_model::notification::SysAttrsSnapshot;
-use andromeda_ngsi_ld_query::projection::returned_attributes::ReturnedAttributes;
+use andromeda_ngsi_ld_query::projection::{instance_system_times::InstanceSystemTimes, returned_attributes::ReturnedAttributes};
 use async_trait::async_trait;
 use std::{
     collections::{HashMap, VecDeque},
@@ -105,6 +105,7 @@ impl EntityReader for DeletedWhileFolding {
         _target: &ContextTarget,
         _id: &Identifier,
         _returned: &ReturnedAttributes<'_>,
+        _instance_times: InstanceSystemTimes,
     ) -> Result<Option<RetrievedEntity>, EntityError> {
         panic!("a Temporal Evolution write reads the Entity's snapshot")
     }

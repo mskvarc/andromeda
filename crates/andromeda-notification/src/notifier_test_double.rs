@@ -27,7 +27,7 @@ use andromeda_ngsi_ld_query::{
     filter::language_targeting::LanguageTargeting,
     geo::{admission::GeoQueryAdmission, near_distance_band::NearDistanceBand, read_through::ReadThrough},
     page_window::PageWindow,
-    projection::returned_attributes::ReturnedAttributes,
+    projection::{instance_system_times::InstanceSystemTimes, returned_attributes::ReturnedAttributes},
 };
 use andromeda_subscription::{
     error::SubscriptionError,
@@ -160,6 +160,7 @@ impl EntityReader for NoEntities {
         _target: &ContextTarget,
         _id: &Identifier,
         _returned: &ReturnedAttributes<'_>,
+        _instance_times: InstanceSystemTimes,
     ) -> Result<Option<RetrievedEntity>, EntityError> {
         Ok(None)
     }
@@ -177,6 +178,7 @@ impl EntityQueryStore for NoEntities {
         _compiled: &CompiledEntityQuery,
         _window: &PageWindow,
         _count: CountPolicy,
+        _instance_times: InstanceSystemTimes,
     ) -> Result<QueryOutcome, EntityError> {
         Ok(QueryOutcome {
             rows: Vec::new(),

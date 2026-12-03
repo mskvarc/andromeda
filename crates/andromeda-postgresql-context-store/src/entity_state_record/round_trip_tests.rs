@@ -4,8 +4,8 @@
 
 use crate::{
     current_attribute::{
-        round_trip_tests::{committed, date_time, dictionary, every_family, ex, nested_every_family, ngsi, property, with},
-        row::CurrentAttributeRow,
+        round_trip_tests::{committed, date_time, dictionary, every_family, ex, nested_every_family, ngsi, property, read_with_times, with},
+        row::{CurrentAttributeRow, RowSystemTimes},
     },
     entity::stored_entity_error::StoredEntityError,
     entity_state_record::{
@@ -113,13 +113,13 @@ fn a_scope_that_is_no_scope_path_is_refused() {
     assert!(matches!(state_of(record, &names), Err(StoredEntityError::Scope(_))));
 }
 
-/// `row` through its record and back.
-fn through(row: CurrentAttributeRow) -> CurrentAttributeRow {
+/// `row` through its record and back, as a queue read returns it.
+fn through(row: CurrentAttributeRow<RowSystemTimes>) -> CurrentAttributeRow<Option<RowSystemTimes>> {
     CurrentAttributeRow::try_from(AttributeInstanceRecord::try_from(row).expect("the row encodes")).expect("the record decodes")
 }
 
 /// A row holding `value` and no other member.
-fn row_of(value: StoredValue) -> CurrentAttributeRow {
+fn row_of(value: StoredValue) -> CurrentAttributeRow<RowSystemTimes> {
     let instant = Utc.with_ymd_and_hms(2026, 1, 2, 3, 4, 5).single().expect("a valid instant");
     CurrentAttributeRow {
         ordinal: 0,
@@ -134,14 +134,16 @@ fn row_of(value: StoredValue) -> CurrentAttributeRow {
             observed_at: None,
             expires_at: None,
         },
-        created_at: instant,
-        modified_at: instant,
+        system_times: RowSystemTimes {
+            created_at: instant,
+            modified_at: instant,
+        },
         sub_attributes: Vec::new(),
     }
 }
 
 /// A `GeoProperty` row with every optional member and one sub-attribute.
-fn full_row() -> CurrentAttributeRow {
+fn full_row() -> CurrentAttributeRow<RowSystemTimes> {
     let instant = Utc.with_ymd_and_hms(2026, 1, 2, 3, 4, 5).single().expect("a valid instant");
     let json = |value: Value| StoredJson::new(to_raw_value(&value).expect("JSON"));
     let mut row = row_of(StoredValue::Geometry {
@@ -174,11 +176,10 @@ fn full_row() -> CurrentAttributeRow {
 
 #[test]
 fn an_instance_record_is_a_current_row_field_for_field() {
-    let full = full_row();
-    let full_debug = format!("{full:?}");
-    pretty_assertions::assert_eq!(format!("{:?}", through(full)), full_debug);
+    let full_debug = format!("{:?}", read_with_times(full_row()));
+    pretty_assertions::assert_eq!(format!("{:?}", through(full_row())), full_debug);
     let empty = || row_of(StoredValue::Boolean { flag: false, datatype: None });
-    pretty_assertions::assert_eq!(through(empty()), empty());
+    pretty_assertions::assert_eq!(through(empty()), read_with_times(empty()));
     let record = AttributeInstanceRecord::try_from(empty()).expect("the row encodes");
     assert!(
         record.value_number.is_none()
@@ -223,12 +224,12 @@ fn an_instance_record_keeps_the_length_split_of_its_row() {
             text: "x".repeat(3000),
             annotation: LiteralAnnotation::Plain,
         })),
-        text
+        read_with_times(text)
     );
     let uri = || row_of(StoredValue::Uri(format!("urn:ngsi-ld:Thing:{}", "y".repeat(1100)).parse().expect("a URI")));
     let record = AttributeInstanceRecord::try_from(uri()).expect("the row encodes");
     assert!(record.value_uri.is_none() && record.value_long_uri.is_some());
-    pretty_assertions::assert_eq!(through(uri()), uri());
+    pretty_assertions::assert_eq!(through(uri()), read_with_times(uri()));
 }
 
 #[test]
@@ -239,5 +240,5 @@ fn a_record_holding_a_string_on_both_sides_of_the_split_is_refused() {
     }))
     .expect("the row encodes");
     record.value_long_text = Some("x".repeat(3000));
-    assert!(CurrentAttributeRow::try_from(record).is_err());
+    assert!(CurrentAttributeRow::<Option<RowSystemTimes>>::try_from(record).is_err());
 }

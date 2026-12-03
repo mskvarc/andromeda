@@ -23,7 +23,7 @@ use andromeda_context_space::context_target::ContextTarget;
 use andromeda_ngsi_ld_entity::entity_state::EntityState;
 use andromeda_ngsi_ld_lexicon::{identifier::Identifier, time::system_instant::SystemInstant};
 use andromeda_ngsi_ld_model::notification::SysAttrsSnapshot;
-use andromeda_ngsi_ld_query::projection::returned_attributes::ReturnedAttributes;
+use andromeda_ngsi_ld_query::projection::{instance_system_times::InstanceSystemTimes, returned_attributes::ReturnedAttributes};
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use std::{
@@ -245,6 +245,7 @@ impl EntityReader for InMemoryStore {
         _target: &ContextTarget,
         id: &Identifier,
         _returned: &ReturnedAttributes<'_>,
+        _instance_times: InstanceSystemTimes,
     ) -> Result<Option<RetrievedEntity>, EntityError> {
         Ok(self.read(id).map(|row| RetrievedEntity {
             state: row.state,

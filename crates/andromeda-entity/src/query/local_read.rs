@@ -6,7 +6,11 @@
 //! states which of the two queries it runs.
 
 use andromeda_jsonld::context_spec::ContextSpec;
-use andromeda_ngsi_ld_query::{candidate_filters::CandidateFilters, filter::language_targeting::LanguageTargeting};
+use andromeda_ngsi_ld_query::{
+    candidate_filters::CandidateFilters,
+    filter::language_targeting::LanguageTargeting,
+    projection::instance_system_times::InstanceSystemTimes,
+};
 use andromeda_ngsi_ld_request::query::entity::admitted::AdmittedEntityQuery;
 
 /// The query one local read of an entity query runs.
@@ -22,4 +26,7 @@ pub struct LocalRead<'q> {
     /// Whether the read holds the entities to the filters split entities leave
     /// to the aggregated Entity.
     pub filters: CandidateFilters,
+    /// Whether the Attribute instances read carry their clause 4.8 system
+    /// times.
+    pub instance_times: InstanceSystemTimes,
 }

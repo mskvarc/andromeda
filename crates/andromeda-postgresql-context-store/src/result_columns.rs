@@ -265,6 +265,7 @@ pub(crate) mod fixtures {
         Type,
         postgres::{PgTypeInfo, types::Oid},
     };
+    use std::mem;
 
     /// A result column of a fixture: its name and type.
     pub(crate) struct Described(pub(crate) String, pub(crate) PgTypeInfo);
@@ -322,11 +323,30 @@ pub(crate) mod fixtures {
     /// The names of the result columns of a rendered `SELECT`, in order: each
     /// selected expression's alias, or the column it reads.
     pub(crate) fn selected_names(sql: &str) -> Vec<String> {
+        selected_items(sql).iter().map(|item| result_name(item)).collect()
+    }
+
+    /// The result columns of a rendered `SELECT`, in order, each of the type
+    /// it is selected as: the type a typed null is cast to, or else the
+    /// schema type of the column it reads.
+    pub(crate) fn selected_columns(sql: &str) -> Vec<Described> {
+        selected_items(sql)
+            .iter()
+            .map(|item| {
+                let name = result_name(item);
+                let selected = typed_null_type(item).unwrap_or_else(|| schema_type(&name));
+                Described(name, selected)
+            })
+            .collect()
+    }
+
+    /// The expressions a rendered `SELECT` selects, in order.
+    fn selected_items(sql: &str) -> Vec<String> {
         let list = sql
             .strip_prefix("SELECT ")
             .and_then(|rest| rest.split(" FROM ").next())
             .expect("a SELECT with a FROM");
-        let mut names = Vec::new();
+        let mut items = Vec::new();
         let (mut depth, mut item) = (0_usize, String::new());
         for character in list.chars() {
             match character {
@@ -339,14 +359,24 @@ pub(crate) mod fixtures {
                     item.push(character);
                 }
                 ',' if depth == 0 => {
-                    names.push(result_name(&item));
-                    item.clear();
+                    items.push(mem::take(&mut item));
                 }
                 other => item.push(other),
             }
         }
-        names.push(result_name(&item));
-        names
+        items.push(item);
+        items
+    }
+
+    /// The type the typed null `NULL::<type> AS "<name>"` is cast to, `None`
+    /// for any other expression.
+    fn typed_null_type(item: &str) -> Option<PgTypeInfo> {
+        let cast = item.trim().strip_prefix("NULL::")?;
+        let token = cast.split_whitespace().next()?;
+        Some(match token {
+            "timestamptz" => PgTypeInfo::with_oid(Oid(1184)),
+            other => panic!("no fixture type for a null cast to {other}"),
+        })
     }
 
     /// The name one selected expression carries in the result.

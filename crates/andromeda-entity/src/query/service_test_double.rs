@@ -28,7 +28,7 @@ use andromeda_ngsi_ld_query::{
     filter::{compilation::FilterAdmission, language_targeting::LanguageTargeting},
     geo::{admission::GeoQueryAdmission, near_distance_band::NearDistanceBand},
     page_window::PageWindow,
-    projection::returned_attributes::ReturnedAttributes,
+    projection::{instance_system_times::InstanceSystemTimes, returned_attributes::ReturnedAttributes},
 };
 use andromeda_ngsi_ld_request::query::entity::{admitted::AdmittedEntityQuery, operation::EntityQueryOperation, parameters::EntityQueryParameters};
 use andromeda_tenancy::tenant_ref::TenantRef;
@@ -74,6 +74,7 @@ impl EntityReader for UnusedStore {
         _target: &ContextTarget,
         _id: &Identifier,
         _returned: &ReturnedAttributes<'_>,
+        _instance_times: InstanceSystemTimes,
     ) -> Result<Option<RetrievedEntity>, EntityError> {
         Err(unused("get_with_sys_attrs"))
     }
@@ -99,6 +100,7 @@ impl EntityQueryStore for UnusedStore {
         _compiled: &CompiledEntityQuery,
         _window: &PageWindow,
         _count: CountPolicy,
+        _instance_times: InstanceSystemTimes,
     ) -> Result<QueryOutcome, EntityError> {
         Err(unused("query_compiled"))
     }

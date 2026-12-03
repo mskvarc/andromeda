@@ -128,7 +128,7 @@ mod tests {
         geo::{admission::GeoQueryAdmission, near_distance_band::NearDistanceBand},
         name_stage::Written,
         page_window::PageWindow,
-        projection::returned_attributes::ReturnedAttributes,
+        projection::{instance_system_times::InstanceSystemTimes, returned_attributes::ReturnedAttributes},
     };
     use andromeda_tenancy::tenant_ref::TenantRef;
     use async_trait::async_trait;
@@ -187,6 +187,7 @@ mod tests {
             _target: &ContextTarget,
             _id: &Identifier,
             _returned: &ReturnedAttributes<'_>,
+            _instance_times: InstanceSystemTimes,
         ) -> Result<Option<RetrievedEntity>, EntityError> {
             Err(unread("get_with_sys_attrs"))
         }
@@ -212,6 +213,7 @@ mod tests {
             _compiled: &CompiledEntityQuery,
             _window: &PageWindow,
             _count: CountPolicy,
+            _instance_times: InstanceSystemTimes,
         ) -> Result<QueryOutcome, EntityError> {
             Err(unread("query_compiled"))
         }
