@@ -395,19 +395,20 @@ services:
     <<: *postgres
 
   # Two tenants loaded at once, the default tenant among them, a woken tenant kept loaded for five seconds and an
-  # unloaded tenant woken again after one: forty tenants notified every second need forty loads a second from one place,
-  # several times what one place loads, so wakes stay behind and the broker reports them overdue. Its metrics are read
-  # whole, so no other test may load tenants on it.
+  # unloaded tenant woken again after one: forty tenants notified every second need forty loads a second from one place.
+  # It reaches its server through database-proxy, which the test delays while it reads the metrics, so each load waits
+  # on every statement it runs and one place serves less than one load a second on any machine; wakes stay behind and
+  # the broker reports them overdue. Its metrics are read whole, so no other test may load tenants on it.
   broker-backlog:
     extends:
       <<: *template
       service: broker
     depends_on:
-      postgres-backlog:
-        condition: service_healthy
+      database-proxy:
+        condition: service_started
     environment:
       ANDROMEDA__SERVER__PORT: "1084"
-      ANDROMEDA__DATABASE__CONNECTION: "postgres://andromeda:andromeda@postgres-backlog:5432/andromeda"
+      ANDROMEDA__DATABASE__CONNECTION: "postgres://andromeda:andromeda@database-proxy:5433/andromeda"
       ANDROMEDA__FEDERATION__IDENTITY__SOURCE_ID: "urn:ngsi-ld:ContextSourceIdentity:broker-backlog"
       ANDROMEDA__FEDERATION__IDENTITY__SOURCE_ALIAS: "broker-backlog"
       ANDROMEDA__SERVER__PUBLIC_URL: "http://broker-backlog:1084"
@@ -553,9 +554,11 @@ services:
   postgres-outage:
     <<: *postgres
 
-  # Carries broker-outage's connections to postgres-outage. The test of a database that stops answering cuts it
-  # through its control API on port 8474: it closes every connection and refuses new ones until restored. The image
-  # has no shell, so no healthcheck; the broker restarts until the proxy carries its first connection.
+  # Carries broker-outage's connections to postgres-outage on port 5432 and broker-backlog's to postgres-backlog on
+  # port 5433, one proxy each, driven through the control API on port 8474. The test of a database that stops answering
+  # cuts the outage proxy: it closes every connection and refuses new ones until restored. The test of overdue wakes
+  # delays every answer of the backlog proxy's server. The image has no shell, so no healthcheck; each broker restarts
+  # until the proxy carries its first connection.
   database-proxy:
     image: ghcr.io/shopify/toxiproxy:2.13.0
     command: ["-host=0.0.0.0", "-config=/etc/toxiproxy/database-proxy.json"]
@@ -563,6 +566,8 @@ services:
       - ./database-proxy.json:/etc/toxiproxy/database-proxy.json:ro
     depends_on:
       postgres-outage:
+        condition: service_healthy
+      postgres-backlog:
         condition: service_healthy
 
   # Reaches its server through database-proxy, which the test of a database that stops answering cuts; every other

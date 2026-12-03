@@ -1,6 +1,6 @@
 //! The services of a stack that a test drives to change what a broker meets around it: the signaller, which stops and
-//! starts a broker's process on the pgbouncer stack, and the proxy between the outage broker and its PostgreSQL server
-//! on the andromeda stack.
+//! starts a broker's process on the pgbouncer stack, and the proxies between brokers and their PostgreSQL servers on
+//! the andromeda stack.
 
 use crate::config_error::{ConfigError, ConfigKey};
 use serde::Deserialize;
@@ -12,7 +12,7 @@ use url::Url;
 pub struct StackControls {
     /// The service that signals a broker's process.
     signaller: Option<Url>,
-    /// The proxy between the outage broker and its PostgreSQL server, as its control API addresses it.
+    /// The control API of the proxies between brokers and their PostgreSQL servers.
     database_proxy: Option<Url>,
 }
 
@@ -26,7 +26,7 @@ impl StackControls {
         self.signaller.as_ref().ok_or(ConfigError::Missing(ConfigKey::Signaller))
     }
 
-    /// The proxy between the outage broker and its PostgreSQL server, as its control API addresses it.
+    /// The control API of the proxies between brokers and their PostgreSQL servers.
     ///
     /// # Errors
     ///
