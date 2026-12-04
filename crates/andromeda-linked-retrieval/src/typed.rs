@@ -55,10 +55,22 @@ impl LinkedRepresentation for TypedEntities {
 pub fn instance_edges(from: &Identifier, attribute: &AttributeName, instance: &Attribute, out: &mut Vec<LinkedEdge>) {
     match instance {
         Attribute::Relationship(relationship) => {
-            targets_of(from, attribute, relationship.object.iter(), eligibility(relationship.object_type.as_ref()), out);
+            targets_of(
+                from,
+                attribute,
+                relationship.object.read().into_iter().flat_map(|object| object.iter()),
+                eligibility(relationship.object_type.as_ref()),
+                out,
+            );
         }
         Attribute::ListRelationship(list) => {
-            targets_of(from, attribute, list.object_list.iter(), eligibility(list.object_type.as_ref()), out);
+            targets_of(
+                from,
+                attribute,
+                list.object_list.read().into_iter().flat_map(|object_list| object_list.iter()),
+                eligibility(list.object_type.as_ref()),
+                out,
+            );
         }
         Attribute::Property(_)
         | Attribute::GeoProperty(_)

@@ -22,6 +22,7 @@ use andromeda_ngsi_ld_model::{
         geo_property::GeoProperty,
         geo_property_value::GeoPropertyValue,
         instance::{Attribute, AttributeValue},
+        value_member::ValueMember,
     },
     entity::Entity,
     entity_type::EntityTypeValue,
@@ -76,7 +77,7 @@ fn ring_positions() -> Result<Vec<Position>, PositionError> {
 /// An entity whose `location` is the Polygon of the one ring `ring`.
 fn polygon_entity(id: Identifier, entity_type: EntityTypeName, ring: LinearRing) -> Entity {
     let location = GeoProperty {
-        value: GeoPropertyValue::Geometry(Geometry::new(GeometryForm::Polygon(PolygonRings::new(vec![ring])))),
+        value: ValueMember::Read(GeoPropertyValue::Geometry(Geometry::new(GeometryForm::Polygon(PolygonRings::new(vec![ring]))))),
         unit_code: None,
         value_type: None,
         previous_value: None,

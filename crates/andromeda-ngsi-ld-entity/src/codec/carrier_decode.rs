@@ -10,7 +10,7 @@ use crate::{
     codec::{
         element::Decoded,
         geometry_decode::{GeoDecoded, geo_value_of},
-        member_decode::{malformed, reference_text},
+        member_decode::{malformed, reference_name},
     },
     document::{
         value_carrier::ValueCarrier,
@@ -145,14 +145,7 @@ fn names(elements: Vec<Decoded>, attribute: &AttributeName, shape: MemberShape) 
     values(elements, attribute)?
         .into_iter()
         .map(|value| match &value {
-            ExpandedValue::Node(node) => reference_text(node)
-                .ok_or_else(|| malformed(Some(attribute), shape))?
-                .parse::<NgsiLdReference>()
-                .map_err(|source| EntityRefusal::Reference {
-                    attribute: attribute.clone(),
-                    member: shape,
-                    source,
-                }),
+            ExpandedValue::Node(node) => reference_name(node, attribute, shape),
             ExpandedValue::Literal(_) | ExpandedValue::Json(_) | ExpandedValue::List(_) => Err(malformed(Some(attribute), shape)),
         })
         .collect()

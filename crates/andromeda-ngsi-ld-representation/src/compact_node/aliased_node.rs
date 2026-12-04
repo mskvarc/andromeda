@@ -6,7 +6,8 @@
 //! term it stands for, and so is each string of a `type` member. A typed member
 //! whose objects hold core terms is decoded through the same aliases. A value
 //! is never renamed inside: what a node holds as JSON is taken from the node as
-//! it was written.
+//! it was written. A member written under a term that redefines its core term
+//! is handed up under the core name, marked with the term.
 
 use crate::{
     compact_node::{CompactNode, NodeKind, NodeShape, WalkedChildren, compact_member_name::CompactMemberName, context_reading::ContextReading},
@@ -83,12 +84,12 @@ pub struct AliasedMembers<'a, I> {
     aliases: &'a CoreTermAliases,
 }
 
-impl<'a, 'n, N, I: Iterator<Item = (CompactMemberName<'n>, N)>> Iterator for AliasedMembers<'a, I> {
+impl<'a: 'n, 'n, N, I: Iterator<Item = (CompactMemberName<'n>, N)>> Iterator for AliasedMembers<'a, I> {
     type Item = (CompactMemberName<'n>, AliasedNode<'a, N>);
 
     fn next(&mut self) -> Option<(CompactMemberName<'n>, AliasedNode<'a, N>)> {
         let (name, node) = self.members.next()?;
-        let name = name.read_as(|text| self.aliases.core_name(text));
+        let name = self.aliases.member_name(name);
         let standing = Standing::of_member(&name);
         Some((
             name,
@@ -105,7 +106,7 @@ impl<'a, 'n, N, I: Iterator<Item = (CompactMemberName<'n>, N)>> Iterator for Ali
     }
 }
 
-impl<'n, N, I: WalkedChildren<Item = (CompactMemberName<'n>, N)>> WalkedChildren for AliasedMembers<'_, I> {
+impl<'a: 'n, 'n, N, I: WalkedChildren<Item = (CompactMemberName<'n>, N)>> WalkedChildren for AliasedMembers<'a, I> {
     fn reservation(&self) -> usize {
         self.members.reservation()
     }
@@ -170,5 +171,9 @@ impl<'a: 'n, 'n, N: CompactNode<'n>> CompactNode<'n> for AliasedNode<'a, N> {
 
     fn geometry_limit(self) -> Option<GeometryPositionLimit> {
         self.node.geometry_limit()
+    }
+
+    fn redefines_core_terms(self) -> bool {
+        self.aliases.redefines_core_terms()
     }
 }

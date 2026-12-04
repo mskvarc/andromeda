@@ -1,17 +1,18 @@
 //! The Relationship attribute family (ETSI GS CIM 009 clause 5.2.6).
 
-use crate::attribute::{common_fields::CommonAttributeFields, inline_entity::InlineEntity, one_or_many::OneOrMany};
+use crate::attribute::{common_fields::CommonAttributeFields, inline_entity::InlineEntity, one_or_many::OneOrMany, value_member::ValueMember};
 use andromeda_ngsi_ld_lexicon::{coerced_term::CoercedTerm, uri::Uri};
 use serde::Serialize;
 use serde_with::skip_serializing_none;
 
 /// NGSI-LD Relationship representation (ETSI GS CIM 009 clause 5.2.6).
 #[skip_serializing_none]
-#[derive(Debug, Clone, Default, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Relationship {
     /// One or more target object URIs.
-    pub object: OneOrMany<Uri>,
+    #[serde(skip_serializing_if = "ValueMember::is_redefined")]
+    pub object: ValueMember<OneOrMany<Uri>>,
     /// Optional target node type(s), as written: type names or URIs (Table 5.2.6-1).
     pub object_type: Option<OneOrMany<CoercedTerm>>,
     /// Previous target object emitted in notifications when `showChanges` is active.
@@ -25,7 +26,7 @@ pub struct Relationship {
 
 #[cfg(test)]
 mod tests {
-    use crate::attribute::{instance::Attribute, one_or_many::OneOrMany};
+    use crate::attribute::{instance::Attribute, one_or_many::OneOrMany, value_member::ValueMember};
     use andromeda_ngsi_ld_lexicon::coerced_term::CoercedTerm;
 
     /// Table 5.2.6-1 allows "short hand string(s) (type name) or URI(s)" as
@@ -68,7 +69,7 @@ mod tests {
         let Attribute::Relationship(relationship) = attr else {
             panic!("expected Relationship");
         };
-        assert!(matches!(relationship.object, OneOrMany::Many(_)));
+        assert!(matches!(relationship.object, ValueMember::Read(OneOrMany::Many(_))));
         assert!(relationship.object_type.is_some());
         assert!(relationship.previous_object.is_some());
     }
@@ -92,19 +93,9 @@ mod tests {
                 panic!("expected Relationship");
             };
             assert!(
-                relationship.object.iter().any(|uri| uri.as_str() == target),
+                relationship.object.read().is_some_and(|object| object.iter().any(|uri| uri.as_str() == target)),
                 "the long target survives byte for byte"
             );
         }
-    }
-
-    #[test]
-    fn the_relationship_default_matches_the_field_by_field_literal() {
-        use crate::attribute::relationship::Relationship;
-        let actual = Relationship::default();
-        pretty_assertions::assert_eq!(actual.object, OneOrMany::Many(Vec::new()));
-        assert!(actual.object_type.is_none() && actual.previous_object.is_none() && actual.entity.is_none());
-        assert!(actual.common.sub_attributes.is_empty());
-        assert!(actual.common.dataset_id.is_none() && actual.common.observed_at.is_none() && actual.common.expires_at.is_none());
     }
 }

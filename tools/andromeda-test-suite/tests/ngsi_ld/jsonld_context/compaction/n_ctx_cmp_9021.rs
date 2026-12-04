@@ -1,4 +1,4 @@
-//! An array written as a JSON value object is answered as written under every context.
+//! An array written as a JSON value object is answered as the Core @context answers it under every context.
 
 use andromeda_test_suite::{
     broker,
@@ -8,6 +8,7 @@ use andromeda_test_suite::{
     namespace::Namespace,
 };
 use googletest::prelude::*;
+use serde_json::json;
 
 /// The JSON of the value object: an empty array, a one-element array, an array of an array and an array of two numbers.
 const ARRAYS: [&str; 4] = ["[]", "[1]", "[[1, 2]]", "[1, 2]"];
@@ -17,18 +18,21 @@ const ARRAYS: [&str; 4] = ["[]", "[1]", "[[1, 2]]", "[1, 2]"];
 /// normalized, concise and `keyValues` representations of an Entity and the normalized and `temporalValues` ones of a
 /// temporal evolution, under stored @contexts that give `hasValue` a term typed `@json` and hold nothing the walk
 /// leaves to the processor, an `@index` term, an `@nest` term and a term for the `GeoJSON` `coordinates` other than the Core one,
-/// answer 200 with each array as written
+/// answer 200 with each array as the value object `{"@value": <array>, "type": "@json"}`, as under the Core @context
 /// Clause: 4.5.24.2, 5.5.7, 4.6.4
+///
+/// The Core @context has absolute precedence in compaction (clause 5.5.7), so a member whose IRI is that of a Core term
+/// is answered under the Core key in the Core term's shape, whatever term the read's @context defines for the IRI.
 #[gtest]
 #[tokio::test]
-async fn n_ctx_cmp_9021_an_array_written_as_a_json_value_object_is_answered_as_written_under_every_context() -> Result<()> {
+async fn n_ctx_cmp_9021_an_array_written_as_a_json_value_object_is_answered_as_the_core_context_answers_it_under_every_context() -> Result<()> {
     let namespace = Namespace::fresh();
     let broker = broker::front()?;
     let mut probes = Vec::new();
     for (index, literal) in ARRAYS.into_iter().enumerate() {
         let probe = Probe::numbered(&namespace, index)?;
         create_has_value(&broker, &probe, literal).await?;
-        probes.push((probe, serde_json::from_str::<serde_json::Value>(literal)?));
+        probes.push((probe, json!({"@value": serde_json::from_str::<serde_json::Value>(literal)?, "type": "@json"})));
     }
     for route in [Route::Walk, Route::Index, Route::Nest, Route::Coordinates] {
         let client = reader(&broker, &namespace, route, Terms::HasValue).await?;

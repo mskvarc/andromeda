@@ -11,13 +11,15 @@
 //!
 //! The output-only members a client cannot write (the `previous...` member,
 //! the inline entities of a join, and the system timestamps of clause 4.8)
-//! are not read.
+//! are not read. A member written under a term that redefines its core term,
+//! and a typed value member holding one, are held as written for the JSON-LD
+//! processor.
 
 use crate::{
     attribute::{
         geo_property_value::GeoPropertyValue,
-        instance_member::InstanceMembers,
-        instance_node::{geo_refusal, json, required, value_refusal},
+        instance_member::{InstanceMembers, SortedValue},
+        instance_node::{geo_refusal, json, required, typed_value_member, value_refusal},
         member_reading::MemberReading,
         member_value_reading::{optional_dataset_member, optional_instance_id_member},
         merge_member::MergeMember,
@@ -27,6 +29,7 @@ use crate::{
         patched::{Patched, patched_instant_member, patched_member},
         structure_budget,
         value::NgsiLdValue,
+        value_member::ValueMember,
     },
     node_refusal::{NodeReadError, NodeRefusal, RefusedMember, RefusedNode},
 };
@@ -38,13 +41,16 @@ use andromeda_ngsi_ld_lexicon::{
     identifier::Identifier,
     time::rendering::instant_text,
 };
-use andromeda_ngsi_ld_representation::compact_node::{CompactNode, NodeMembers, compact_member_name::CompactMemberName};
+use andromeda_ngsi_ld_representation::{
+    compact_node::{CompactNode, NodeMembers, compact_member_name::CompactMemberName},
+    redefined_members::RedefinedMembers,
+};
 use andromeda_ngsi_ld_vocabulary::{compact::properties as compact_properties, keyword};
 use cefact_units::UnitCode;
 use chrono::{DateTime, Utc};
 use indexmap::IndexMap;
 use serde::{Serialize, Serializer, ser::SerializeMap};
-use std::borrow::Cow;
+use std::{borrow::Cow, mem};
 
 /// How a merge fragment wrote an instance.
 ///
@@ -92,6 +98,10 @@ pub struct MergeInstance {
     pub observed_at: Option<Patched<DateTime<Utc>>>,
     /// The sub-attributes, by name, in written order.
     pub sub_attributes: IndexMap<AttributeName, MergeMember>,
+    /// The members written under a term that redefines their core term, or
+    /// holding a member written under one, held as written for the JSON-LD
+    /// processor; empty for an instance written with no such term.
+    pub redefined: RedefinedMembers,
 }
 
 impl MergeInstance {
@@ -116,11 +126,20 @@ impl MergeInstance {
         // An instance that names no family is read as the Property clause
         // 4.5.2.3 infers for it; it carries no value member to read as one.
         let reading = family.unwrap_or(AttributeType::Property);
-        let members = InstanceMembers::sorted(name, reading, members)?;
+        let mut members = InstanceMembers::sorted(name, reading, members)?;
+        let mut redefined = mem::take(&mut members.redefined);
         let value = match members.value {
-            None => None,
-            Some(node) if node.is_ngsi_ld_null() => Some(Patched::Null),
-            Some(node) => Some(Patched::Set(MergeValue::from_node(reading, required(node, RefusedMember::Value(reading))?)?)),
+            None | Some(SortedValue::Redefined) => None,
+            Some(SortedValue::Node(node)) if node.is_ngsi_ld_null() => Some(Patched::Null),
+            Some(SortedValue::Node(node)) => {
+                let node = required(node, RefusedMember::Value(reading))?;
+                match typed_value_member(SortedValue::Node(node), &mut redefined, reading.compact_value_key(), |node| {
+                    MergeValue::from_node(reading, node)
+                })? {
+                    ValueMember::Read(value) => Some(Patched::Set(value)),
+                    ValueMember::Redefined => None,
+                }
+            }
         };
         let system = &members.system;
         let mut sub_attributes = IndexMap::with_capacity(members.sub_attributes.len());
@@ -149,6 +168,7 @@ impl MergeInstance {
             instance_id: optional_instance_id_member(system.instance_id)?,
             observed_at: patched_instant_member(system.observed_at, RefusedMember::ObservedAt)?,
             sub_attributes,
+            redefined,
         })
     }
 
@@ -171,9 +191,19 @@ impl MergeInstance {
     ///
     /// Returns the refusal of the geometry.
     pub(crate) fn concise_geo_property<'n, N: CompactNode<'n>>(node: N) -> Result<MergeInstance, NodeReadError> {
-        let member = RefusedMember::Value(AttributeType::GeoProperty);
-        let value = GeoPropertyValue::from_node(node).map_err(|refusal| NodeReadError::from(geo_refusal(member, refusal)))?;
-        Ok(MergeInstance::of_value(concise(node)?, MergeValue::GeoProperty(value)))
+        let family = AttributeType::GeoProperty;
+        let member = RefusedMember::Value(family);
+        let mut redefined = RedefinedMembers::default();
+        let read = typed_value_member(SortedValue::Node(node), &mut redefined, family.compact_value_key(), |node| {
+            GeoPropertyValue::from_node(node).map_err(|refusal| NodeReadError::from(geo_refusal(member, refusal)))
+        })?;
+        let mut instance = MergeInstance::of_family(concise(node)?, family);
+        instance.value = match read {
+            ValueMember::Read(value) => Some(Patched::Set(MergeValue::GeoProperty(value))),
+            ValueMember::Redefined => None,
+        };
+        instance.redefined = redefined;
+        Ok(instance)
     }
 
     /// The instance of `family` whose value is `written`: how Table
@@ -195,10 +225,17 @@ impl MergeInstance {
     /// The instance writing `value` alone, of the family the value is one of.
     #[must_use]
     pub fn of_value(declaration: Declaration, value: MergeValue) -> MergeInstance {
+        let mut instance = MergeInstance::of_family(declaration, value.family());
+        instance.value = Some(Patched::Set(value));
+        instance
+    }
+
+    /// The instance of `family` writing no member yet.
+    fn of_family(declaration: Declaration, family: AttributeType) -> MergeInstance {
         MergeInstance {
-            family: Some(value.family()),
+            family: Some(family),
             declaration,
-            value: Some(Patched::Set(value)),
+            value: None,
             unit_code: None,
             value_type: None,
             object_type: None,
@@ -209,6 +246,7 @@ impl MergeInstance {
             instance_id: None,
             observed_at: None,
             sub_attributes: IndexMap::new(),
+            redefined: RedefinedMembers::default(),
         }
     }
 }
@@ -244,6 +282,7 @@ impl Serialize for MergeInstance {
         for (name, member) in &self.sub_attributes {
             map.serialize_entry(name.as_str(), &NestedMergeMember(member))?;
         }
+        self.redefined.write_into(&mut map)?;
         map.end()
     }
 }

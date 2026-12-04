@@ -1,6 +1,6 @@
 //! The Property attribute family (ETSI GS CIM 009 clause 5.2.5).
 
-use crate::attribute::{common_fields::CommonAttributeFields, value::NgsiLdValue};
+use crate::attribute::{common_fields::CommonAttributeFields, value::NgsiLdValue, value_member::ValueMember};
 use andromeda_json_literal::JsonLiteral;
 use andromeda_ngsi_ld_lexicon::coerced_term::CoercedTerm;
 use cefact_units::UnitCode;
@@ -13,7 +13,8 @@ use serde_with::skip_serializing_none;
 #[serde(rename_all = "camelCase")]
 pub struct Property {
     /// Property value.
-    pub value: NgsiLdValue,
+    #[serde(skip_serializing_if = "ValueMember::is_redefined")]
+    pub value: ValueMember<NgsiLdValue>,
     /// Measurement unit code.
     pub unit_code: Option<UnitCode>,
     /// Optional JSON-LD datatype for `value`, as written (Table 5.2.5-1).
@@ -33,7 +34,7 @@ pub struct Property {
 
 #[cfg(test)]
 mod tests {
-    use crate::attribute::{instance::Attribute, value::NgsiLdValue};
+    use crate::attribute::{instance::Attribute, value::NgsiLdValue, value_member::ValueMember};
     use andromeda_json_literal::JsonLiteral;
     use andromeda_ngsi_ld_lexicon::coerced_term::CoercedTerm;
     use cefact_units::UnitCode;
@@ -56,7 +57,7 @@ mod tests {
         };
         pretty_assertions::assert_eq!(
             property.value,
-            NgsiLdValue::from(JsonLiteral::admit(r#""2018-12-04T12:00:00.250000Z""#).expect("a string"))
+            ValueMember::Read(NgsiLdValue::from(JsonLiteral::admit(r#""2018-12-04T12:00:00.250000Z""#).expect("a string")))
         );
         pretty_assertions::assert_eq!(property.value_type.as_ref().map(CoercedTerm::as_str), Some("DateTime"));
         assert!(property.previous_value.is_some());

@@ -56,7 +56,7 @@ fn identifiers(entity: &Entity) -> (Identifier, Vec<Uri>, Vec<Option<Identifier>
     let objects = owner
         .clone()
         .filter_map(|instance| match instance {
-            Attribute::Relationship(relationship) => Some(relationship.object.clone()),
+            Attribute::Relationship(relationship) => relationship.object.read().cloned(),
             Attribute::Property(_)
             | Attribute::GeoProperty(_)
             | Attribute::LanguageProperty(_)

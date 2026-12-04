@@ -7,6 +7,7 @@ use crate::{
     scope_member::ScopeMember,
 };
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Identifier, time::instant_serde};
+use andromeda_ngsi_ld_representation::redefined_members::RedefinedMembers;
 use andromeda_ngsi_ld_vocabulary::compact::properties as compact_properties;
 use chrono::{DateTime, Utc};
 use foldhash::fast::RandomState;
@@ -77,6 +78,13 @@ pub struct Entity<M = AttributeValue> {
     #[serde(flatten)]
     #[builder(default = Default::default())]
     pub attrs: IndexMap<AttributeName, M, RandomState>,
+
+    /// The members written under a term that redefines their core term, held
+    /// as written for the JSON-LD processor; empty for an entity written with
+    /// no such term, and for every entity the broker writes itself.
+    #[serde(flatten)]
+    #[builder(default = Default::default())]
+    pub redefined: RedefinedMembers,
 }
 
 impl<M> Entity<M> {
@@ -247,6 +255,12 @@ pub struct EntityPatch<M = AttributeValue> {
     /// as [`Entity::attrs`] is.
     #[serde(flatten)]
     pub attrs: IndexMap<AttributeName, M, RandomState>,
+
+    /// The members written under a term that redefines their core term, held
+    /// as written for the JSON-LD processor, as [`Entity::redefined`] holds an
+    /// entity's.
+    #[serde(flatten)]
+    pub redefined: RedefinedMembers,
 }
 
 impl<M> EntityPatch<M> {

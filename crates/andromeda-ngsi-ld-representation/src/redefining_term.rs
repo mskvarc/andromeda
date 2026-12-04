@@ -1,0 +1,54 @@
+//! A term a context defines for a core term whose definition changes how a
+//! value written under it expands.
+//!
+//! Clause 5.5.7 has every term of a request mean what the request's `@context`
+//! expands it to, and JSON-LD 1.1 expansion reads a value under the
+//! definition of the term it is written with (JSON-LD 1.1 API, Value
+//! Expansion, and the Expansion Algorithm from step 13 on). A term for a core
+//! term's IRI whose type mapping, language, direction, container, index
+//! mapping, scoped context or reverse flag differs from the core term's
+//! therefore gives a value under it another meaning than the core member's.
+//! A reader takes the member's place in the document from the core term and
+//! leaves its value to the JSON-LD processor, under the term it was written
+//! with.
+
+/// A term a context defines for a core term, whose definition changes how a
+/// value written under it expands.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RedefiningTerm {
+    /// The term as the context defines it.
+    term: Box<str>,
+    /// The core term whose IRI the term expands to.
+    core: &'static str,
+}
+
+impl RedefiningTerm {
+    /// The term `term`, defined for the core term `core`.
+    #[must_use]
+    pub fn new(term: &str, core: &'static str) -> RedefiningTerm {
+        RedefiningTerm { term: Box::from(term), core }
+    }
+
+    /// The term as the context defines it.
+    #[must_use]
+    pub fn term(&self) -> &str {
+        &self.term
+    }
+
+    /// The core term whose IRI the term expands to.
+    #[must_use]
+    pub const fn core(&self) -> &'static str {
+        self.core
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::redefining_term::RedefiningTerm;
+
+    #[test]
+    fn a_redefining_term_names_the_term_and_the_core_term_it_stands_for() {
+        let term = RedefiningTerm::new("v", "value");
+        pretty_assertions::assert_eq!((term.term(), term.core()), ("v", "value"));
+    }
+}

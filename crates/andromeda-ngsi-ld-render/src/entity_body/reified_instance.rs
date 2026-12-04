@@ -104,10 +104,12 @@ impl<'a> ReifiedInstance<'a> {
         let null = self.null();
         let reads_back = |family: Option<AttributeType>| null.is_some() || family == Some(AttributeType::Property);
         let value = match self.attribute {
-            Attribute::Property(property) => {
-                reads_back(ValueBody(&property.value).bare_family()).then_some(BareValue::Value(FamilyValue::Value(ValueBody(&property.value))))
-            }
-            Attribute::GeoProperty(geo_property) => Some(BareValue::Geometry(&geo_property.value)),
+            Attribute::Property(property) => property
+                .value
+                .read()
+                .filter(|value| reads_back(ValueBody(value).bare_family()))
+                .map(|value| BareValue::Value(FamilyValue::Value(ValueBody(value)))),
+            Attribute::GeoProperty(geo_property) => geo_property.value.read().map(BareValue::Geometry),
             Attribute::VocabProperty(_) | Attribute::LanguageProperty(_) | Attribute::JsonProperty(_) | Attribute::ListProperty(_) => generalized
                 .filter(|generalized| reads_back(generalized.bare_family()))
                 .map(|_| BareValue::Value(self.current())),
@@ -182,8 +184,10 @@ impl<'a> ReifiedInstance<'a> {
             return deletion_typeless_family(self.written_family());
         }
         match self.attribute {
-            Attribute::Property(property) => ValueBody(&property.value).typeless_family(),
-            Attribute::GeoProperty(geo_property) if geo_property.value == GeoPropertyValue::Null => deletion_typeless_family(self.written_family()),
+            Attribute::Property(property) => property.value.read().map_or(self.written_family(), |value| ValueBody(value).typeless_family()),
+            Attribute::GeoProperty(geo_property) if geo_property.value.read() == Some(&GeoPropertyValue::Null) => {
+                deletion_typeless_family(self.written_family())
+            }
             Attribute::VocabProperty(_) | Attribute::LanguageProperty(_) | Attribute::JsonProperty(_) | Attribute::ListProperty(_) => {
                 generalized.map_or(self.written_family(), GeneralizedValue::typeless_family)
             }

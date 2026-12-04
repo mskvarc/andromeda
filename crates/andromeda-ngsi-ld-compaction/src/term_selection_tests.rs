@@ -263,9 +263,11 @@ async fn a_family_and_a_named_type_compact_once() {
         core.type_value(TypeName::Family(AttributeType::Property)),
         Ok(Some(CompactedType::Text(Arc::from("Property"))))
     );
+    // Clause 5.5.7: the Core @context takes absolute precedence in
+    // compaction, so a user term for the class IRI is never selected.
     pretty_assertions::assert_eq!(
         hijacked.type_value(TypeName::Family(AttributeType::Property)),
-        Ok(Some(CompactedType::Text(Arc::from("P"))))
+        Ok(Some(CompactedType::Text(Arc::from("Property"))))
     );
     let (Ok(Some(CompactedType::Name(first))), Ok(Some(CompactedType::Name(second)))) =
         (core.type_value(TypeName::Named(vehicle)), core.type_value(TypeName::Named(vehicle)))
@@ -330,7 +332,9 @@ async fn a_reserved_member_with_an_open_shape_is_remembered_by_its_name() {
         .property_key(&member, ValueShape::Value(&english).hint().expect("a hint"))
         .map(|key| key.map(|key| key.to_string()));
     pretty_assertions::assert_eq!(key_of(&first), direct);
-    pretty_assertions::assert_eq!(key_of(&first), Ok(Some("ven".to_owned())));
+    // Clause 5.5.7: the core `value` is selected over the user term for
+    // `hasValue` whose language would fit the value.
+    pretty_assertions::assert_eq!(key_of(&first), Ok(Some("value".to_owned())));
     let (Ok(Some(first)), Ok(Some(second))) = (first, second) else {
         panic!("hasValue has a key");
     };

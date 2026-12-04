@@ -11,6 +11,7 @@ use crate::{
         merge_member::MergeMember,
         object_list::ObjectListEntryRefusal,
         value::NgsiLdValue,
+        value_member::ValueMember,
     },
     entity::{Entity, EntityPatch},
     node_refusal::{NodeReadError, NodeRefusal, RefusedNode},
@@ -67,7 +68,7 @@ fn property_value(instance: &Attribute) -> &NgsiLdValue {
     let Attribute::Property(property) = instance else {
         panic!("a Property: {instance:?}");
     };
-    &property.value
+    property.value.read().expect("a read value")
 }
 
 /// A bare scalar is a concise Property (clause 4.5.2.3), at the top level
@@ -138,7 +139,7 @@ fn a_bare_geometry_reads_as_a_concise_geo_property() {
     let Attribute::GeoProperty(geo) = single(&json!({"type": "Point", "coordinates": [13.4, 52.5]})) else {
         panic!("a GeoProperty");
     };
-    assert!(matches!(geo.value, GeoPropertyValue::Geometry(_)));
+    assert!(matches!(geo.value, ValueMember::Read(GeoPropertyValue::Geometry(_))));
 }
 
 /// An array of instances, some of them concise, is a multi-attribute.
@@ -205,7 +206,7 @@ fn a_string_encoded_geometry_reads_as_a_geo_property() {
     let Attribute::GeoProperty(geo) = single(&json!({"type": "GeoProperty", "value": text})) else {
         panic!("a GeoProperty");
     };
-    let GeoPropertyValue::Encoded(encoded) = &geo.value else {
+    let ValueMember::Read(GeoPropertyValue::Encoded(encoded)) = &geo.value else {
         panic!("the string form: {:?}", geo.value);
     };
     assert_eq!(encoded.as_str(), text);
@@ -239,7 +240,7 @@ fn a_geo_property_null_value_reads_typed() {
     let Attribute::GeoProperty(geo) = single(&json!({"type": "GeoProperty", "value": "urn:ngsi-ld:null"})) else {
         panic!("a GeoProperty");
     };
-    assert_eq!(geo.value, GeoPropertyValue::Null);
+    assert_eq!(geo.value, ValueMember::Read(GeoPropertyValue::Null));
 }
 
 /// Clause 3.1 names the URN alone, so a `GeoProperty` valued with the IRI the
@@ -663,7 +664,7 @@ fn an_aliased_geometry_and_object_list_read_typed() {
     let Attribute::GeoProperty(geo) = &geo else {
         panic!("a GeoProperty: {geo:?}");
     };
-    assert!(matches!(geo.value, GeoPropertyValue::Geometry(_)), "{geo:?}");
+    assert!(matches!(geo.value, ValueMember::Read(GeoPropertyValue::Geometry(_))), "{geo:?}");
     let identified = single_through(
         &json!({"tps": "GeoProperty", "value": {"@type": "Point", "coordinates": [1, 2], "ident": "urn:ngsi-ld:Geometry:1"}}),
         terms.reading(),
@@ -682,7 +683,7 @@ fn an_aliased_geometry_and_object_list_read_typed() {
     let Attribute::ListRelationship(list) = &list else {
         panic!("a ListRelationship: {list:?}");
     };
-    let targets: Vec<&str> = list.object_list.iter().map(AsRef::as_ref).collect();
+    let targets: Vec<&str> = list.object_list.read().expect("a read object list").iter().map(AsRef::as_ref).collect();
     assert_eq!(targets, vec!["urn:ngsi-ld:T:1", "urn:ngsi-ld:T:2"]);
     let previous: Vec<&str> = list.previous_object_list.iter().flatten().map(AsRef::as_ref).collect();
     assert_eq!(previous, vec!["urn:ngsi-ld:T:0"]);
@@ -735,7 +736,7 @@ fn an_object_list_entry_written_as_a_string_under_an_alias_of_object_list_is_rea
     let Attribute::ListRelationship(list) = &list else {
         panic!("a ListRelationship: {list:?}");
     };
-    let targets: Vec<&str> = list.object_list.iter().map(AsRef::as_ref).collect();
+    let targets: Vec<&str> = list.object_list.read().expect("a read object list").iter().map(AsRef::as_ref).collect();
     assert_eq!(targets, vec!["urn:ngsi-ld:T:1"]);
 }
 
@@ -751,7 +752,7 @@ fn a_concise_geo_property_written_with_the_keyword_spelling_of_type_is_read() {
     let Attribute::GeoProperty(area) = &**area else {
         panic!("a GeoProperty: {area:?}");
     };
-    let GeoPropertyValue::Geometry(geometry) = &area.value else {
+    let ValueMember::Read(GeoPropertyValue::Geometry(geometry)) = &area.value else {
         panic!("a geometry: {area:?}");
     };
     let rendered = serde_json::to_value(geometry).expect("the geometry renders");

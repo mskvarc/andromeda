@@ -133,7 +133,7 @@ enum WrittenSlot<'a> {
 fn written_values(instance: &Attribute) -> Vec<(&'static str, WrittenSlot<'_>)> {
     match instance {
         Attribute::Property(property) => [
-            Some((compact_properties::VALUE, WrittenSlot::Value(&property.value))),
+            property.value.read().map(|value| (compact_properties::VALUE, WrittenSlot::Value(value))),
             property
                 .previous_value
                 .as_ref()
@@ -150,14 +150,17 @@ fn written_values(instance: &Attribute) -> Vec<(&'static str, WrittenSlot<'_>)> 
         .into_iter()
         .flatten()
         .collect(),
-        Attribute::ListProperty(list_property) => [Some((compact_properties::VALUE_LIST, WrittenSlot::Values(&list_property.value_list)))]
-            .into_iter()
-            .chain([list_property
-                .previous_value_list
-                .as_deref()
-                .map(|previous| (compact_properties::PREVIOUS_VALUE_LIST, WrittenSlot::Values(previous)))])
-            .flatten()
-            .collect(),
+        Attribute::ListProperty(list_property) => [list_property
+            .value_list
+            .read()
+            .map(|values| (compact_properties::VALUE_LIST, WrittenSlot::Values(values)))]
+        .into_iter()
+        .chain([list_property
+            .previous_value_list
+            .as_deref()
+            .map(|previous| (compact_properties::PREVIOUS_VALUE_LIST, WrittenSlot::Values(previous)))])
+        .flatten()
+        .collect(),
         Attribute::Relationship(relationship) => relationship
             .entity
             .iter()

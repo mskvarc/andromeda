@@ -59,6 +59,9 @@ pub(crate) fn merge_expanded(member: &MergeMember, scope: &TermScope<'_>, key: &
 
 /// Expand one merge instance written under `key` in `parent`.
 fn instance_items(parent: &TermScope<'_>, key: &str, instance: &MergeInstance) -> Result<Vec<ExpandedItem>, Decline> {
+    if !instance.redefined.is_empty() {
+        return Err(Decline::RedefinedTerm);
+    }
     let scope = parent.object_scope(Some(key))?;
     let mut node = NodeBuilder::default();
     // An instance that names no family is merged into the family of the

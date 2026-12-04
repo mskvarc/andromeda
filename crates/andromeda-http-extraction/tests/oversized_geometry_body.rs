@@ -57,7 +57,7 @@ const MAX_PEAK_RATIO: f64 = 1.25;
 fn location_is_oversized(entity: &Entity) -> bool {
     match entity.location.as_ref() {
         Some(AttributeValue::Single(instance)) => match instance.as_ref() {
-            Attribute::GeoProperty(property) => matches!(property.value, GeoPropertyValue::Oversized(_)),
+            Attribute::GeoProperty(property) => matches!(property.value.read(), Some(GeoPropertyValue::Oversized(_))),
             Attribute::Property(_)
             | Attribute::Relationship(_)
             | Attribute::VocabProperty(_)

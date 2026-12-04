@@ -13,7 +13,7 @@ use crate::{
     scope_member::ScopeMember,
 };
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Identifier, reference::NgsiLdReferenceError};
-use andromeda_ngsi_ld_representation::compact_node::compact_member_name::CompactMemberName;
+use andromeda_ngsi_ld_representation::{compact_node::compact_member_name::CompactMemberName, redefined_members::RedefinedMembers};
 use andromeda_ngsi_ld_vocabulary::{compact::properties as compact_properties, keyword};
 use chrono::{DateTime, Utc};
 use foldhash::fast::RandomState;
@@ -108,6 +108,9 @@ pub(crate) struct SharedMembers<M> {
     /// Every attribute member, in the order first written, hashed as
     /// [`Entity::attrs`](crate::entity::Entity::attrs) is.
     pub(crate) attrs: IndexMap<AttributeName, M, RandomState>,
+    /// The members written under a term that redefines their core term, held
+    /// as written.
+    pub(crate) redefined: RedefinedMembers,
 }
 
 /// The member a whole entity requires and was not given.
@@ -144,6 +147,7 @@ impl<M> Default for SharedMembers<M> {
             modified_at: None,
             deleted_at: None,
             attrs: IndexMap::default(),
+            redefined: RedefinedMembers::default(),
         }
     }
 }
@@ -167,6 +171,7 @@ impl<M> SharedMembers<M> {
             modified_at: self.modified_at,
             deleted_at: self.deleted_at,
             attrs: self.attrs,
+            redefined: self.redefined,
         })
     }
 
@@ -181,6 +186,7 @@ impl<M> SharedMembers<M> {
             observation_space: self.observation_space,
             operation_space: self.operation_space,
             attrs: self.attrs,
+            redefined: self.redefined,
         }
     }
 }

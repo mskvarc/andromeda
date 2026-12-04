@@ -9,22 +9,25 @@
 //! the value of an instance of the same family and `datasetId`: the instance as
 //! it stood before the change.
 
-use crate::attribute::instance::Attribute;
+use crate::attribute::{instance::Attribute, value_member::ValueMember};
 use std::mem;
 
 impl Attribute {
     /// Take the family's previous member out of this instance, as the
     /// instance it was before the change: this instance's members with the
-    /// previous member as the value, without sub-attributes. `None` when the
-    /// instance carries no previous member.
+    /// previous member as the value, without sub-attributes and without the
+    /// members this instance holds as written. `None` when the instance
+    /// carries no previous member.
     #[must_use]
     pub fn take_previous(&mut self) -> Option<Attribute> {
         if !self.carries_previous() {
             return None;
         }
         let sub_attributes = mem::take(&mut self.common_mut().sub_attributes);
+        let redefined = mem::take(&mut self.common_mut().redefined);
         let mut previous = self.clone();
         self.common_mut().sub_attributes = sub_attributes;
+        self.common_mut().redefined = redefined;
         self.forget_previous();
         previous.promote_previous();
         Some(previous)
@@ -63,42 +66,42 @@ impl Attribute {
         match self {
             Attribute::Property(property) => {
                 if let Some(previous) = property.previous_value.take() {
-                    property.value = previous;
+                    property.value = ValueMember::Read(previous);
                 }
             }
             Attribute::Relationship(relationship) => {
                 if let Some(previous) = relationship.previous_object.take() {
-                    relationship.object = previous;
+                    relationship.object = ValueMember::Read(previous);
                 }
             }
             Attribute::VocabProperty(vocab_property) => {
                 if let Some(previous) = vocab_property.previous_vocab.take() {
-                    vocab_property.vocab = previous;
+                    vocab_property.vocab = ValueMember::Read(previous);
                 }
             }
             Attribute::GeoProperty(geo_property) => {
                 if let Some(previous) = geo_property.previous_value.take() {
-                    geo_property.value = previous;
+                    geo_property.value = ValueMember::Read(previous);
                 }
             }
             Attribute::LanguageProperty(language_property) => {
                 if let Some(previous) = language_property.previous_language_map.take() {
-                    language_property.language_map = previous;
+                    language_property.language_map = ValueMember::Read(previous);
                 }
             }
             Attribute::JsonProperty(json_property) => {
                 if let Some(previous) = json_property.previous_json.take() {
-                    json_property.json = previous;
+                    json_property.json = ValueMember::Read(previous);
                 }
             }
             Attribute::ListProperty(list_property) => {
                 if let Some(previous) = list_property.previous_value_list.take() {
-                    list_property.value_list = previous;
+                    list_property.value_list = ValueMember::Read(previous);
                 }
             }
             Attribute::ListRelationship(list_relationship) => {
                 if let Some(previous) = list_relationship.previous_object_list.take() {
-                    list_relationship.object_list = previous;
+                    list_relationship.object_list = ValueMember::Read(previous);
                 }
             }
         }

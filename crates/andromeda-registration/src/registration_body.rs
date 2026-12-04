@@ -308,6 +308,7 @@ mod tests {
         attribute::{
             geo_property_value::GeoPropertyValue,
             instance::{Attribute, AttributeValue},
+            value_member::ValueMember,
         },
         clearable::Clearable,
         entity::Entity,
@@ -583,7 +584,7 @@ mod tests {
         let Attribute::GeoProperty(property) = *instance else {
             panic!("a GeoProperty location");
         };
-        let GeoPropertyValue::Geometry(geometry) = property.value else {
+        let ValueMember::Read(GeoPropertyValue::Geometry(geometry)) = property.value else {
             panic!("a geometry value");
         };
         geometry

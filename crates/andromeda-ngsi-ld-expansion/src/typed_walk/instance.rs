@@ -26,6 +26,7 @@ use andromeda_ngsi_ld_model::attribute::{
     geo_property_value::GeoPropertyValue,
     instance::{Attribute, AttributeValue},
     value::NgsiLdValue,
+    value_member::ValueMember,
 };
 use andromeda_ngsi_ld_representation::compact_node::CompactNode;
 use andromeda_ngsi_ld_vocabulary::{compact::properties as compact_properties, keyword, ngsi_ld_null::NULL_URI};
@@ -89,6 +90,9 @@ pub(crate) fn add_member<M: WrittenMember>(node: &mut NodeBuilder, scope: &TermS
 
 /// Expand one instance written under `key` in `parent`.
 fn instance_items(parent: &TermScope<'_>, key: &str, instance: &Attribute) -> Result<Vec<ExpandedItem>, Decline> {
+    if !instance.common().redefined.is_empty() {
+        return Err(Decline::RedefinedTerm);
+    }
     let scope = parent.object_scope(Some(key))?;
     let mut node = NodeBuilder::default();
     add_serialized(&mut node, &scope, keyword::TYPE_ALIAS, instance.attribute_type().short_name())?;
@@ -103,7 +107,7 @@ fn instance_items(parent: &TermScope<'_>, key: &str, instance: &Attribute) -> Re
 fn family_members(node: &mut NodeBuilder, scope: &TermScope<'_>, instance: &Attribute) -> Result<(), Decline> {
     match instance {
         Attribute::Property(property) => {
-            add_value(node, scope, compact_properties::VALUE, &property.value)?;
+            add_value(node, scope, compact_properties::VALUE, read(&property.value)?)?;
             add_optional(node, scope, compact_properties::UNIT_CODE, property.unit_code.as_ref())?;
             add_optional(node, scope, compact_properties::VALUE_TYPE, property.value_type.as_ref())?;
             // Clause 4.5.2.2: the seals of `ngsildproof` are non-reified, each
@@ -124,13 +128,13 @@ fn family_members(node: &mut NodeBuilder, scope: &TermScope<'_>, instance: &Attr
                 node,
                 scope,
                 compact_properties::OBJECT,
-                member_census::listed(&relationship.object),
-                &relationship.object,
+                member_census::listed(read(&relationship.object)?),
+                read(&relationship.object)?,
             )?;
             add_optional(node, scope, compact_properties::OBJECT_TYPE, relationship.object_type.as_ref())
         }
         Attribute::GeoProperty(geo_property) => {
-            add_geo_value(node, scope, compact_properties::VALUE, &geo_property.value)?;
+            add_geo_value(node, scope, compact_properties::VALUE, read(&geo_property.value)?)?;
             add_optional(node, scope, compact_properties::UNIT_CODE, geo_property.unit_code.as_ref())?;
             add_optional(node, scope, compact_properties::VALUE_TYPE, geo_property.value_type.as_ref())
         }
@@ -139,8 +143,8 @@ fn family_members(node: &mut NodeBuilder, scope: &TermScope<'_>, instance: &Attr
                 node,
                 scope,
                 compact_properties::VOCAB,
-                member_census::listed(&vocab_property.vocab),
-                &vocab_property.vocab,
+                member_census::listed(read(&vocab_property.vocab)?),
+                read(&vocab_property.vocab)?,
             )?;
             add_optional(node, scope, compact_properties::VALUE_TYPE, vocab_property.value_type.as_ref())
         }
@@ -149,17 +153,17 @@ fn family_members(node: &mut NodeBuilder, scope: &TermScope<'_>, instance: &Attr
                 node,
                 scope,
                 compact_properties::LANGUAGE_MAP,
-                member_census::language_map(&language_property.language_map),
-                &language_property.language_map,
+                member_census::language_map(read(&language_property.language_map)?),
+                read(&language_property.language_map)?,
             )?;
             add_optional(node, scope, compact_properties::VALUE_TYPE, language_property.value_type.as_ref())
         }
         Attribute::JsonProperty(json_property) => {
-            add_json(node, scope, compact_properties::JSON, json_property.json.piece())?;
+            add_json(node, scope, compact_properties::JSON, read(&json_property.json)?.piece())?;
             add_optional(node, scope, compact_properties::VALUE_TYPE, json_property.value_type.as_ref())
         }
         Attribute::ListProperty(list_property) => {
-            add_value_list(node, scope, &list_property.value_list)?;
+            add_value_list(node, scope, read(&list_property.value_list)?)?;
             add_optional(node, scope, compact_properties::UNIT_CODE, list_property.unit_code.as_ref())?;
             add_optional(node, scope, compact_properties::VALUE_TYPE, list_property.value_type.as_ref())
         }
@@ -171,12 +175,18 @@ fn family_members(node: &mut NodeBuilder, scope: &TermScope<'_>, instance: &Attr
                 node,
                 scope,
                 compact_properties::OBJECT_LIST,
-                member_census::object_list(&list_relationship.object_list),
-                &list_relationship.object_list,
+                member_census::object_list(read(&list_relationship.object_list)?),
+                read(&list_relationship.object_list)?,
             )?;
             add_optional(node, scope, compact_properties::OBJECT_TYPE, list_relationship.object_type.as_ref())
         }
     }
+}
+
+/// The decoded value of a family's value member; a member held as written
+/// for the processor is no value the walk expands.
+fn read<T>(member: &ValueMember<T>) -> Result<&T, Decline> {
+    member.read().ok_or(Decline::RedefinedTerm)
 }
 
 /// The members every family carries, sub-attributes included.

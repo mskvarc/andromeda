@@ -1,6 +1,6 @@
 //! The `LanguageProperty` attribute family and its language map (ETSI GS CIM 009 clause 5.2.32).
 
-use crate::attribute::{common_fields::CommonAttributeFields, one_or_many::OneOrMany};
+use crate::attribute::{common_fields::CommonAttributeFields, one_or_many::OneOrMany, value_member::ValueMember};
 use andromeda_ngsi_ld_lexicon::coerced_term::CoercedTerm;
 use andromeda_ngsi_ld_representation::value_budget::ValueBudget;
 use andromeda_ngsi_ld_vocabulary::keyword;
@@ -208,11 +208,12 @@ impl Eq for LanguageMap {}
 
 /// NGSI-LD `LanguageProperty` representation (ETSI GS CIM 009 clause 5.2.32).
 #[skip_serializing_none]
-#[derive(Debug, Clone, Default, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LanguageProperty {
     /// Language-indexed string map.
-    pub language_map: LanguageMap,
+    #[serde(skip_serializing_if = "ValueMember::is_redefined")]
+    pub language_map: ValueMember<LanguageMap>,
     /// Fixed JSON-LD datatype for language-tagged strings.
     pub value_type: Option<CoercedTerm>,
     /// Previous language map emitted in notifications when `showChanges` is active.
@@ -226,7 +227,7 @@ pub struct LanguageProperty {
 mod tests {
     use crate::attribute::{
         instance::Attribute,
-        language_property::{LanguageMap, LanguageMapKey, LanguageMapValue, LanguageProperty},
+        language_property::{LanguageMap, LanguageMapKey, LanguageMapValue},
     };
     use andromeda_ngsi_ld_lexicon::coerced_term::CoercedTerm;
 
@@ -253,15 +254,6 @@ mod tests {
         };
         assert!(property.previous_language_map.is_some());
         pretty_assertions::assert_eq!(property.value_type.as_ref().map(CoercedTerm::as_str), Some("langString"));
-    }
-
-    #[test]
-    fn the_language_property_default_matches_the_field_by_field_literal() {
-        let actual = LanguageProperty::default();
-        assert!(actual.language_map.is_empty());
-        assert!(actual.value_type.is_none() && actual.previous_language_map.is_none());
-        assert!(actual.common.sub_attributes.is_empty());
-        assert!(actual.common.dataset_id.is_none() && actual.common.observed_at.is_none() && actual.common.expires_at.is_none());
     }
 
     #[test]

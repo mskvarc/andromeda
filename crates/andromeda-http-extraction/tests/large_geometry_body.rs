@@ -64,7 +64,7 @@ struct Decoding {
 fn location_positions(entity: &Entity) -> Option<usize> {
     match entity.location.as_ref()? {
         AttributeValue::Single(instance) => match instance.as_ref() {
-            Attribute::GeoProperty(property) => property.value.form().map(|form| form.position_count().get()),
+            Attribute::GeoProperty(property) => property.value.read().and_then(|value| value.form()).map(|form| form.position_count().get()),
             Attribute::Property(_)
             | Attribute::Relationship(_)
             | Attribute::VocabProperty(_)

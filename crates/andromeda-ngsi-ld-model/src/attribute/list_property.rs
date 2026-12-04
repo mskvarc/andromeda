@@ -1,6 +1,6 @@
 //! The `ListProperty` attribute family (ETSI GS CIM 009 clause 5.2.36).
 
-use crate::attribute::{common_fields::CommonAttributeFields, value::NgsiLdValue};
+use crate::attribute::{common_fields::CommonAttributeFields, value::NgsiLdValue, value_member::ValueMember};
 use andromeda_ngsi_ld_lexicon::coerced_term::CoercedTerm;
 use cefact_units::UnitCode;
 use serde::Serialize;
@@ -8,11 +8,12 @@ use serde_with::skip_serializing_none;
 
 /// NGSI-LD `ListProperty` representation (ETSI GS CIM 009 clause 5.2.36).
 #[skip_serializing_none]
-#[derive(Debug, Clone, Default, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ListProperty {
     /// Ordered list of values.
-    pub value_list: Vec<NgsiLdValue>,
+    #[serde(skip_serializing_if = "ValueMember::is_redefined")]
+    pub value_list: ValueMember<Vec<NgsiLdValue>>,
     /// Measurement unit code: clause 4.5.21.2 keeps the `unitCode` a
     /// `ListProperty` inherits from the Property of clause 4.5.2.2.
     pub unit_code: Option<UnitCode>,
@@ -41,7 +42,7 @@ mod tests {
         let Attribute::ListProperty(lp) = &attr else {
             panic!("expected ListProperty");
         };
-        let values: Vec<&NgsiLdValue> = lp.value_list.iter().collect();
+        let values: Vec<&NgsiLdValue> = lp.value_list.read().expect("a read value list").iter().collect();
         pretty_assertions::assert_eq!(
             values,
             vec![
@@ -81,22 +82,5 @@ mod tests {
         };
         pretty_assertions::assert_eq!(geo.unit_code.map(|code| code.as_str().to_owned()).as_deref(), Some("MMT"));
         assert!(geo.common.sub_attributes.is_empty(), "{geo:?}");
-    }
-
-    #[test]
-    fn the_list_property_default_matches_the_field_by_field_literal() {
-        use crate::attribute::{common_fields::CommonAttributeFields, list_property::ListProperty};
-        let expected = ListProperty {
-            value_list: Vec::new(),
-            unit_code: None,
-            value_type: None,
-            previous_value_list: None,
-            common: CommonAttributeFields::default(),
-        };
-        let actual = ListProperty::default();
-        pretty_assertions::assert_eq!(actual.value_list.len(), expected.value_list.len());
-        assert!(actual.value_type.is_none() && actual.previous_value_list.is_none());
-        assert!(actual.common.sub_attributes.is_empty());
-        assert!(actual.common.dataset_id.is_none() && actual.common.observed_at.is_none() && actual.common.expires_at.is_none());
     }
 }

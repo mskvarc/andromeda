@@ -311,6 +311,10 @@ impl<'a: 'n, 'n, N: CompactNode<'n>> CompactNode<'n> for ContainedNode<'a, N> {
     fn geometry_limit(self) -> Option<GeometryPositionLimit> {
         self.node.geometry_limit()
     }
+
+    fn redefines_core_terms(self) -> bool {
+        self.node.redefines_core_terms()
+    }
 }
 
 #[cfg(test)]

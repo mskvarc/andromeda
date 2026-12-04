@@ -124,11 +124,12 @@ async fn a_page_compacts_as_the_processor_compacts_it_under_every_context() {
 }
 
 /// Under `reference-shapes` a Relationship whose object is the IRI of a term
-/// selects the `@vocab`-typed alias of `hasObject` (JSON-LD 1.1 API section
-/// 6.2.2 prefers `@vocab` for a node whose `@id` is a term), and every other
-/// object the core `object`, so the page asks both shapes of one member.
+/// is written under the core `object` as every other object is: clause 5.5.7
+/// gives the Core @context absolute precedence in compaction, so the
+/// `@vocab`-typed alias of `hasObject` the context defines, which JSON-LD 1.1
+/// API section 6.2.2 would prefer for such a node, is never selected.
 #[tokio::test]
-async fn a_relationship_object_that_is_a_term_selects_the_vocab_alias_within_the_page() {
+async fn a_relationship_object_that_is_a_term_is_written_under_the_core_object_within_the_page() {
     let engine = offline_engine();
     let page: Vec<EntityState> = page_documents(&engine).await.iter().map(|document| state_of(&document.expanded)).collect();
     let context = selection_contexts()
@@ -160,7 +161,7 @@ async fn a_relationship_object_that_is_a_term_selects_the_vocab_alias_within_the
             vec!["object".to_owned()],
             vec!["object".to_owned(), "objectType".to_owned()],
             vec!["object".to_owned()],
-            vec!["objVocab".to_owned(), "objectType".to_owned()],
+            vec!["object".to_owned(), "objectType".to_owned()],
             vec!["object".to_owned()],
         ]
     );

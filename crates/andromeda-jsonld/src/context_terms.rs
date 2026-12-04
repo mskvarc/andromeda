@@ -13,7 +13,9 @@ use jsonld::{BlankIdBuf, Context, IriBuf};
 /// The aliases of core terms and the container terms `context` defines.
 #[must_use]
 pub fn context_terms(context: &Context<IriBuf, BlankIdBuf>) -> ContextTerms {
-    ContextTerms::new(core_term_aliases(context), container_terms(context))
+    let aliases = core_term_aliases(context);
+    let containers = container_terms(context, &aliases);
+    ContextTerms::new(aliases, containers)
 }
 
 #[cfg(test)]

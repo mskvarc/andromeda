@@ -78,7 +78,7 @@ pub enum ContextMembers<'c, 'n, N: CompactNode<'n>> {
     Contained(AliasedMembers<'c, ContainedMembers<'c, 'n, N>>),
 }
 
-impl<'c, 'n, N: CompactNode<'n>> Iterator for ContextMembers<'c, 'n, N> {
+impl<'c: 'n, 'n, N: CompactNode<'n>> Iterator for ContextMembers<'c, 'n, N> {
     type Item = (CompactMemberName<'n>, ContextNode<'c, N>);
 
     fn next(&mut self) -> Option<(CompactMemberName<'n>, ContextNode<'c, N>)> {
@@ -96,7 +96,7 @@ impl<'c, 'n, N: CompactNode<'n>> Iterator for ContextMembers<'c, 'n, N> {
     }
 }
 
-impl<'n, N: CompactNode<'n>> WalkedChildren for ContextMembers<'_, 'n, N> {
+impl<'c: 'n, 'n, N: CompactNode<'n>> WalkedChildren for ContextMembers<'c, 'n, N> {
     fn reservation(&self) -> usize {
         match self {
             ContextMembers::Aliased(members) => members.reservation(),
@@ -183,6 +183,13 @@ impl<'c: 'n, 'n, N: CompactNode<'n>> CompactNode<'n> for ContextNode<'c, N> {
         match self {
             ContextNode::Aliased(node) => node.geometry_limit(),
             ContextNode::Contained(node) => node.geometry_limit(),
+        }
+    }
+
+    fn redefines_core_terms(self) -> bool {
+        match self {
+            ContextNode::Aliased(node) => node.redefines_core_terms(),
+            ContextNode::Contained(node) => node.redefines_core_terms(),
         }
     }
 }

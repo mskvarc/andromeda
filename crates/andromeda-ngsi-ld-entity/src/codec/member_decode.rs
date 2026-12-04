@@ -23,7 +23,7 @@ use crate::{
 use andromeda_ngsi_ld_lexicon::{
     attribute_name::AttributeName,
     identifier::Identifier,
-    reference::NgsiLdReference,
+    reference::{NgsiLdReference, NgsiLdReferenceError},
     time::{date_time::NgsiLdDateTime, system_instant::SystemInstant},
     unit_code_resolution::{UnitCodeRefusal, resolve_unit_code},
 };
@@ -144,6 +144,24 @@ pub(crate) fn unit_code(elements: Vec<Decoded>, attribute: &AttributeName) -> Re
     }
 }
 
+/// The name a node reference of `valueType`, `objectType` or `vocab` names.
+/// Each is "type coerced to a URI based on the supplied @context" (Tables
+/// 5.2.5-1, 5.2.6-1 and 5.2.35-1), so an expanded one is an absolute IRI: a
+/// relative reference, which a term typed `@id` leaves of a bare name, is
+/// refused.
+pub(crate) fn reference_name(node: &ValueNode<Fragment>, attribute: &AttributeName, member: MemberShape) -> Result<NgsiLdReference, EntityRefusal> {
+    let refused = |source| EntityRefusal::Reference {
+        attribute: attribute.clone(),
+        member,
+        source,
+    };
+    match node.id() {
+        Some(NodeId::Uri(uri)) if node.is_reference() => uri.as_str().parse::<NgsiLdReference>().map_err(refused),
+        Some(NodeId::Verbatim(_)) if node.is_reference() => Err(refused(NgsiLdReferenceError::NotAbsolute)),
+        Some(NodeId::Uri(_) | NodeId::Blank(_) | NodeId::Verbatim(_)) | None => Err(malformed(Some(attribute), member)),
+    }
+}
+
 /// The names of `@id` references: `valueType`, `objectType`, `vocab`.
 pub(crate) fn references(elements: Vec<Decoded>, attribute: &AttributeName, member: MemberShape) -> Result<Slot<Vec<NgsiLdReference>>, EntityRefusal> {
     if matches!(elements.as_slice(), [Decoded::Null]) {
@@ -152,14 +170,7 @@ pub(crate) fn references(elements: Vec<Decoded>, attribute: &AttributeName, memb
     elements
         .into_iter()
         .map(|element| match element {
-            Decoded::Value(ExpandedValue::Node(node)) => reference_text(&node)
-                .ok_or_else(|| malformed(Some(attribute), member))?
-                .parse::<NgsiLdReference>()
-                .map_err(|source| EntityRefusal::Reference {
-                    attribute: attribute.clone(),
-                    member,
-                    source,
-                }),
+            Decoded::Value(ExpandedValue::Node(node)) => reference_name(&node, attribute, member),
             Decoded::Null | Decoded::TaggedNull(_) | Decoded::NullList => Err(EntityRefusal::NullBesideData {
                 attribute: Some(attribute.clone()),
             }),

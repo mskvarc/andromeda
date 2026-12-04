@@ -168,10 +168,17 @@ impl DocumentCensus {
 
 #[cfg(test)]
 mod tests {
-    use crate::document_census::{admit_entity_document, admit_instance_document};
+    use crate::{
+        compact_geometry_admission::admit_compact_geometries,
+        document_census::{admit_entity_document, admit_instance_document},
+    };
+    use andromeda_json_literal::JsonLiteral;
+    use andromeda_jsonld::{context_spec::ContextSpec, engine::processor::JsonLdEngine};
     use andromeda_ngsi_ld_entity::document::{EntityDocument, instance_document::InstanceDocument};
+    use andromeda_ngsi_ld_expansion::{entity_expansion::EntityExpansion, normalization::Normalization};
     use andromeda_ngsi_ld_geometry::geometry_census::GeometryPositionLimit;
     use andromeda_ngsi_ld_lexicon::attribute_name::AttributeName;
+    use andromeda_ngsi_ld_model::{attribute::instance::AttributeValue, entity::Entity, request_body::RequestBody};
     use andromeda_ngsi_ld_number::json_value::value_census::JsonValueLimit;
     use andromeda_ngsi_ld_representation::{
         attribute_nesting::AttributeNestingLimit,
@@ -260,5 +267,35 @@ mod tests {
         .expect("a written instance");
         assert!(admit_instance_document(budget(3, 10), &attribute, &fragment).is_err());
         admit_instance_document(budget(10, 10), &attribute, &fragment).expect("the values fit the limit");
+    }
+
+    /// A geometry written under a term that redefines `hasValue` is held as
+    /// written, so the compact admission does not count it; the JSON-LD
+    /// processor expands it, and the expanded document is counted against the
+    /// position limit as any other (clause 6.3.2).
+    #[tokio::test]
+    async fn a_geometry_held_as_written_is_counted_once_the_processor_expanded_it() {
+        let engine = JsonLdEngine::builder().allow_remote(false).build().expect("the engine builds");
+        let context = json!({"t": {"@id": "https://uri.etsi.org/ngsi-ld/hasValue", "@context": {"x": "https://example.org/x"}}});
+        let spec = ContextSpec::from_body(JsonLiteral::admit(&context.to_string()).expect("an admissible context"));
+        let expansion = EntityExpansion::prepare(&engine, &spec).await.expect("the context processes");
+        let body = json!({
+            "id": "urn:ngsi-ld:Area:1",
+            "type": "Area",
+            "zone": {"type": "GeoProperty", "t": {"type": "Polygon", "coordinates": [[[0, 0], [1, 0], [1, 1], [0, 1], [0, 0]]]}}
+        })
+        .to_string();
+        let entity = Entity::<AttributeValue>::from_request_text(body.as_bytes(), expansion.context().terms().reading()).expect("the body reads");
+        let four = GeometryPositionLimit::new(NonZeroUsize::new(4).expect("a positive limit"));
+        admit_compact_geometries(four, entity.attribute_members()).expect("a held geometry is not counted before expansion");
+        let document = expansion
+            .entity(&entity, Normalization::Entity)
+            .await
+            .expect("the processor expands the entity");
+        let refusal = admit_entity_document(budget(1_000, 4), &document).expect_err("five positions exceed four");
+        assert!(
+            matches!(&refusal, PayloadBudgetExceeded::GeometryPositions { owner: GeometryOwner::Attribute(name), .. } if name.as_str().ends_with("/zone")),
+            "{refusal:?}"
+        );
     }
 }

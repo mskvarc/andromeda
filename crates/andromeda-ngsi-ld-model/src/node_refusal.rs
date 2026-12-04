@@ -137,6 +137,16 @@ pub enum NodeRefusal {
         #[source]
         source: JsonLiteralError,
     },
+    /// A member written under a term that redefines its core term, held as
+    /// written, is no JSON value the broker admits. The path of the
+    /// [`NodeReadError`] names the member by its core name.
+    #[error("a member written under a term that redefines its core term holds no admissible JSON value: {source}")]
+    Redefined {
+        /// Why the JSON value is not admitted, boxed so the rare refusal does
+        /// not widen every other one.
+        #[source]
+        source: Box<JsonLiteralError>,
+    },
     /// A `unitCode` stands on a family that is unitless (clauses 4.5.3.2,
     /// 4.5.18.2, 4.5.20.2, 4.5.22.2 and 4.5.24.2 prohibit it).
     #[error("attribute '{attribute}': a {family} carries no 'unitCode'")]

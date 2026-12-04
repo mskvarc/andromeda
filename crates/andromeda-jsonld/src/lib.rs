@@ -71,6 +71,7 @@ pub mod context_validation;
 pub mod context_value;
 pub mod core_context;
 pub mod core_context_precedence;
+pub mod core_iri_terms;
 pub mod core_term_aliases;
 pub mod document_context;
 pub mod embedded_context;

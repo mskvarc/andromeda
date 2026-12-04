@@ -15,10 +15,11 @@ use langtag::LangTagBuf;
 /// a `lang` filter: the entry the filter selects by RFC 4647 basic filtering,
 /// or, when nothing matches, the unmatched-language default.
 ///
-/// `None` only when the language map is empty, which has nothing to serve and
-/// leaves the property as itself.
+/// `None` only when the language map is empty, or held as written for the
+/// JSON-LD processor, which has nothing to serve and leaves the property as
+/// itself.
 pub(crate) fn negotiated_entry<'a>(language_property: &'a LanguageProperty, filter: &LanguageFilter) -> Option<NegotiatedEntry<'a>> {
-    let available = language_entries(&language_property.language_map);
+    let available = language_entries(language_property.language_map.read()?);
     negotiate_entry(&available, filter)
         .or_else(|| unmatched_language_entry(&available))
         .map(AvailableLanguage::entry)

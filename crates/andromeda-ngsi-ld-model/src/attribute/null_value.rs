@@ -20,26 +20,32 @@ impl Attribute {
     /// Whether the instance's value member is the NGSI-LD Null its family is
     /// deleted by: the Null itself under `value`, `object`, `vocab` and
     /// `json`, the array of the one Null under `valueList` and `objectList`,
-    /// and the language map holding it under `@none` alone.
+    /// and the language map holding it under `@none` alone. A value member
+    /// held as written for the JSON-LD processor is no Null to the typed
+    /// read.
     #[must_use]
     pub fn holds_ngsi_ld_null(&self) -> bool {
         match self {
-            Attribute::Property(property) => is_null_literal(property.value.literal()),
-            Attribute::GeoProperty(geo_property) => geo_property.value == GeoPropertyValue::Null,
-            Attribute::Relationship(relationship) => is_only_null(&relationship.object, |uri| uri.as_str()),
-            Attribute::VocabProperty(vocab_property) => is_only_null(&vocab_property.vocab, |term| term.as_str()),
-            Attribute::JsonProperty(json_property) => is_null_literal(&json_property.json),
-            Attribute::LanguageProperty(language_property) => {
-                language_property.language_map.len() == 1
+            Attribute::Property(property) => property.value.read().is_some_and(|value| is_null_literal(value.literal())),
+            Attribute::GeoProperty(geo_property) => geo_property.value.read() == Some(&GeoPropertyValue::Null),
+            Attribute::Relationship(relationship) => relationship.object.read().is_some_and(|object| is_only_null(object, |uri| uri.as_str())),
+            Attribute::VocabProperty(vocab_property) => vocab_property.vocab.read().is_some_and(|vocab| is_only_null(vocab, |term| term.as_str())),
+            Attribute::JsonProperty(json_property) => json_property.json.read().is_some_and(is_null_literal),
+            Attribute::LanguageProperty(language_property) => language_property.language_map.read().is_some_and(|map| {
+                map.len() == 1
                     && matches!(
-                        language_property.language_map.get(&LanguageMapKey::None),
+                        map.get(&LanguageMapKey::None),
                         Some(LanguageMapValue::Single(text)) if is_ngsi_ld_null(text)
                     )
-            }
-            Attribute::ListProperty(list_property) => matches!(list_property.value_list.as_slice(), [only] if is_null_literal(only.literal())),
-            Attribute::ListRelationship(list_relationship) => {
-                matches!(list_relationship.object_list.as_slice(), [only] if is_ngsi_ld_null(only.as_str()))
-            }
+            }),
+            Attribute::ListProperty(list_property) => list_property
+                .value_list
+                .read()
+                .is_some_and(|values| matches!(values.as_slice(), [only] if is_null_literal(only.literal()))),
+            Attribute::ListRelationship(list_relationship) => list_relationship
+                .object_list
+                .read()
+                .is_some_and(|list| matches!(list.as_slice(), [only] if is_ngsi_ld_null(only.as_str()))),
         }
     }
 }

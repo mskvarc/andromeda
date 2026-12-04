@@ -209,7 +209,7 @@ fn claiming_contexts() -> Vec<TestContext> {
             Decision::Walk,
             &json!({"o": {"@id": "https://uri.etsi.org/ngsi-ld/hasObject", "@type": "@id"}}),
         ),
-        body("coordinates-hijack", Decision::Processor, &coordinates_hijack_terms()),
+        body("coordinates-hijack", Decision::Walk, &coordinates_hijack_terms()),
         body(
             "protected-redefinition",
             Decision::Walk,

@@ -49,9 +49,16 @@ enum PairFault<'a> {
 }
 
 /// The family of an attribute object that holds its family's plural member.
+/// A plural member written under a term that redefines it is no plural member
+/// of the representation: JSON-LD expansion reads it under that term, so the
+/// object is read as the instance it is, the member held as written.
 pub(crate) fn plural_family<'n, N: CompactNode<'n>>(members: &NodeMembers<'n, N>) -> Option<AttributeType> {
     let family = members.get(keyword::TYPE_ALIAS)?.text()?.parse::<AttributeType>().ok()?;
-    members.contains(family.temporal_values_key()).then_some(family)
+    let plural = family.temporal_values_key();
+    members
+        .named()
+        .any(|(name, _)| *name == plural && name.redefining_term().is_none())
+        .then_some(family)
 }
 
 /// Push onto `out` the instances the attribute object `members` of the

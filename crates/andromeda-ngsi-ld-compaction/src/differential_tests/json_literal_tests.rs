@@ -9,7 +9,7 @@
 
 use crate::{
     differential_tests::{
-        contexts::{coordinates_hijack_terms, index_container_terms, nest_terms},
+        contexts::{index_container_terms, nest_terms},
         corpus::{stamped, written},
         json_literal_corpus::{
             SETTINGS,
@@ -77,14 +77,18 @@ async fn a_json_property_reads_back_as_written_from_the_walk_under_the_core_cont
     }
 }
 
+/// Clause 5.5.7: the Core @context takes absolute precedence in compaction,
+/// so the user term for `hasValue` typed `@json` is never selected and the
+/// literal is written under the untyped core `value` as a `@json` value
+/// object.
 #[tokio::test]
-async fn a_value_written_as_a_json_value_object_reads_back_as_written_from_the_walk_under_a_json_term_for_has_value() {
+async fn a_value_written_as_a_json_value_object_reads_back_under_the_core_value_from_the_walk_beside_a_json_term_for_has_value() {
     let engine = offline_engine();
     let context = body_context(&json_literal_terms());
     for literal in array_literals().into_iter().chain(other_literals()) {
         let entity = holding(&json!({"@value": literal, "@type": "@json"}));
         let read = walked(&engine, entity, ContextSpec::none(), &context).await;
-        pretty_assertions::assert_eq!(read["p"]["value"], literal, "{literal}");
+        pretty_assertions::assert_eq!(read["p"]["value"], json!({"@value": literal, "type": "@json"}), "{literal}");
     }
 }
 
@@ -103,9 +107,9 @@ async fn an_array_literal_under_a_json_term_with_a_set_container_reads_back_as_w
 }
 
 /// Under a term with `@nest` or an `@index` container for an unrelated
-/// Attribute, or a term other than the core one for the `GeoJSON`
-/// `coordinates`, the processor compacts the whole Entity, and every JSON
-/// literal array in it reads back as written.
+/// Attribute, the processor compacts the whole Entity, and every JSON literal
+/// array in it reads back as the core term writes it: a `JsonProperty`'s
+/// `json` as written, a Property's `value` as a `@json` value object.
 #[tokio::test]
 async fn every_json_literal_array_reads_back_as_written_through_the_processor() {
     let engine = offline_engine();
@@ -119,11 +123,7 @@ async fn every_json_literal_array_reads_back_as_written_through_the_processor() 
         sys_attrs: SysAttrsInclusion::Strip,
         now: now(),
     };
-    for (name, terms) in [
-        ("nest", nest_terms()),
-        ("index-container", index_container_terms()),
-        ("coordinates-hijack", coordinates_hijack_terms()),
-    ] {
+    for (name, terms) in [("nest", nest_terms()), ("index-container", index_container_terms())] {
         let spec = body_context(&json!([terms, json_literal_terms()]));
         let compactor = engine.compactor(&spec);
         let context = TermContext::new(compactor.processed_context().await.expect("the context processes"));
@@ -155,7 +155,11 @@ async fn every_json_literal_array_reads_back_as_written_through_the_processor() 
             ("literalNested", json!([[1, 2]])),
             ("literalTwo", json!([1, 2])),
         ] {
-            pretty_assertions::assert_eq!(compacted[attribute]["value"], literal, "{attribute} under {name}");
+            pretty_assertions::assert_eq!(
+                compacted[attribute]["value"],
+                json!({"@value": literal, "type": "@json"}),
+                "{attribute} under {name}"
+            );
         }
     }
 }
