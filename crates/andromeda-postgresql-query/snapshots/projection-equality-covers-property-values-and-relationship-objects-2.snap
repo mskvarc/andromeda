@@ -60,12 +60,24 @@ WHERE
                         ) = ('string')
                         AND (
                           NOT COALESCE(
-                            COALESCE("dmt"."name", "dm"."value" ->> ('@type')) IN (
+                            (
+                              CASE
+                                WHEN (
+                                  NOT ("dm"."value" @> ('{"@type": "@json"}'::jsonb))
+                                ) THEN COALESCE("dmt"."name", "dm"."value" ->> ('@type'))
+                              END
+                            ) IN (
                               'https://uri.etsi.org/ngsi-ld/DateTime',
                               'https://uri.etsi.org/ngsi-ld/Date',
                               'https://uri.etsi.org/ngsi-ld/Time'
                             )
-                            OR COALESCE("dmt"."name", "dm"."value" ->> ('@type')) IN (
+                            OR (
+                              CASE
+                                WHEN (
+                                  NOT ("dm"."value" @> ('{"@type": "@json"}'::jsonb))
+                                ) THEN COALESCE("dmt"."name", "dm"."value" ->> ('@type'))
+                              END
+                            ) IN (
                               'http://www.w3.org/2001/XMLSchema#decimal',
                               'http://www.w3.org/2001/XMLSchema#integer',
                               'http://www.w3.org/2001/XMLSchema#long',
@@ -83,11 +95,17 @@ WHERE
                               'http://www.w3.org/2001/XMLSchema#float',
                               'http://www.w3.org/2001/XMLSchema#double'
                             )
-                            OR COALESCE("dmt"."name", "dm"."value" ->> ('@type')) = ('http://www.w3.org/2001/XMLSchema#boolean'),
+                            OR (
+                              CASE
+                                WHEN (
+                                  NOT ("dm"."value" @> ('{"@type": "@json"}'::jsonb))
+                                ) THEN COALESCE("dmt"."name", "dm"."value" ->> ('@type'))
+                              END
+                            ) = ('http://www.w3.org/2001/XMLSchema#boolean'),
                             FALSE
                           )
                         )
                       ) THEN (
-                        COALESCE("dm"."value" -> ('@value'), "dm"."value") #>> ('{}'))::text END) = $2))), FALSE)) AND "ca"."entity_key" = "entities"."entity_key")
+                        COALESCE("dm"."value" -> ('@value'), "dm"."value") #>> ('{}'))::text END) = $2))) OR ("ca"."attribute_kind" = (1) AND (("ca"."value_object" @> jsonb_build_object('@type', '@json', '@value', $2::text)) OR ("ca"."value_object" @> jsonb_build_object('@type', '@json', '@value', jsonb_build_array($2::text))))), FALSE)) AND "ca"."entity_key" = "entities"."entity_key")
 1: Int 8
 2: String 'Mercedes'

@@ -85,6 +85,9 @@ pub enum CorpusValue {
     /// values it holds: one written alone, none or several written as an
     /// array.
     Members(&'static [(&'static str, &'static [CorpusValue])]),
+    /// A JSON literal, `{"@type": "@json", "@value": ...}` (clause 4.5.2),
+    /// holding the JSON text as written.
+    JsonLiteral(&'static str),
 }
 
 /// A data type a corpus value is declared as.

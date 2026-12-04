@@ -53,8 +53,11 @@
 //! A `DateTime`, `Date` or `Time` operand matches only a member declared as
 //! a value of its form. A declared member is committed in its one served
 //! spelling, so the operand is contained once: as a value node carrying the
-//! form's `@type`, or as the plain text when the instance's `valueType` names
-//! the form (annex C.6), and needs no reading of the members.
+//! form's `@type`, which decides it, or as the plain text when the instance's
+//! `valueType` names the form (annex C.6). A JSON literal member holding that
+//! text is contained alike, and no `valueType` declares the opaque JSON it
+//! holds (clause 4.5.24.2), so the members of a candidate of the plain shape
+//! are read under their declarations.
 
 use crate::q_predicate::declared_member::some_member_equals;
 use andromeda_ngsi_ld_lexicon::{
@@ -164,9 +167,13 @@ fn carried(column: &SimpleExpr, value_type: &SimpleExpr, family: &SimpleExpr, op
             }
         }
         MemberText::Declared { form, text } => {
-            let plain = Condition::any()
+            let contained = Condition::any()
                 .add(contains(column, json_element(&format!("[\"{text}\"]"))))
                 .add(contains(column, json_element(&format!("[{{\"{}\": \"{text}\"}}]", keyword::VALUE))));
+            let plain = match members {
+                Members::Read => Condition::all().add(contained).add(some_member_equals(column, value_type, operand)),
+                Members::Unread => contained,
+            };
             Condition::any()
                 .add(contains(
                     column,

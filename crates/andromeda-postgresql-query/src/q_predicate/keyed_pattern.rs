@@ -7,9 +7,10 @@
 //! its own instead, as one branch of a `UNION ALL`: `value_string` through
 //! `idx_ca_value_string_trgm`, `value_long_text` through
 //! `idx_ca_value_long_text_trgm`, both keyed by the attribute and the
-//! pattern's trigrams, and the `LanguageProperty` rows of the attribute
-//! through the attribute key of `idx_ca_value_object`, each map unnested and
-//! tested.
+//! pattern's trigrams, the `LanguageProperty` rows of the attribute through
+//! the attribute key of `idx_ca_value_object`, each map unnested and tested,
+//! and the rows holding a JSON literal through the containment of its
+//! `@type` in the same index, each literal read and tested.
 
 use crate::{
     entity_row_refs::EntityRowRefs,
@@ -40,10 +41,11 @@ pub(crate) fn pattern_candidates(attribute: AttributeNameKey, pattern: &Pattern,
 /// through an index when the target's own test gives it none.
 ///
 /// A String column's pattern implies the column is set, which the partial
-/// trigram index over it requires.
+/// trigram index over it requires, and a JSON literal's test holds the
+/// containment `idx_ca_value_object` answers.
 fn holds_target(target: PatternTarget) -> Option<SimpleExpr> {
     match target {
-        PatternTarget::Column(_) => None,
+        PatternTarget::Column(_) | PatternTarget::JsonLiteral => None,
         PatternTarget::LanguageMap => Some(language_property_rows()),
     }
 }

@@ -1,6 +1,6 @@
 //! The filters of the corpus and the Entities each selects.
 
-use crate::corpus_entity::CorpusEntity::{self, E1, E2, E3, E4, E5, E7, E8, E9, E10, E11, E12, E13, E14, E15, E16, E17, E18, E19, E20};
+use crate::corpus_entity::CorpusEntity::{self, E1, E2, E3, E4, E5, E7, E8, E9, E10, E11, E12, E13, E14, E15, E16, E17, E18, E19, E20, E21};
 
 /// Whether a filter reads a Linked Entity, which Query Entities admits only
 /// with `join` and a `joinLevel` reaching its deepest hop (clause 5.7.2.4) and
@@ -70,7 +70,8 @@ const fn hop(id: &'static str, q: &'static str, selects: &'static [CorpusEntity]
 /// operand. A pattern searches anywhere in the string. Not-a-number is
 /// unordered and unequal to every number, and an infinity orders past every
 /// finite one. A Relationship object compares with an operand in its RFC 3986
-/// normalised spelling, a String with the spelling written.
+/// normalised spelling, a String with the spelling written. A JSON literal is
+/// read as the JSON it holds, whose content declares no datatype.
 pub const CORPUS: &[CorpusCase] = &[
     local("C-01", "n==10", &[E1, E4, E5]),
     local("C-02", "n!=10", &[E2, E3, E5]),
@@ -218,6 +219,25 @@ pub const CORPUS: &[CorpusCase] = &[
     local("C-120", "s~=^abc$|n>15", &[E1, E2, E5]),
     hop("C-121", "link{T,Other:n}>5", &[E17]),
     hop("C-122", "link{Other,Else:n}>5", &[]),
+    local("C-123", "jl==5", &[E21]),
+    local("C-124", "jl>3", &[E21]),
+    local("C-125", "jl!=5", &[]),
+    local("C-126", "jl==\"5\"", &[]),
+    local("C-127", "jl==4..6", &[E21]),
+    local("C-128", "jl!~=\"5\"", &[]),
+    local("C-129", "ja==1", &[E21]),
+    local("C-130", "ja!=3", &[E21]),
+    local("C-131", "ja>0", &[]),
+    local("C-132", "js==\"abc\"", &[E21]),
+    local("C-133", "js~=\"^ab\"", &[E21]),
+    local("C-134", "js!~=\"^x\"", &[E21]),
+    local("C-135", "js<\"b\"", &[E21]),
+    local("C-136", "jb==true", &[E21]),
+    local("C-137", "jt==2024-01-15T12:00:00Z", &[]),
+    local("C-138", "jt>2024-01-01T00:00:00Z", &[]),
+    local("C-139", "jt!=2024-01-15T12:00:00Z", &[E21]),
+    local("C-140", "jm==5", &[E21]),
+    local("C-141", "jm>4", &[]),
 ];
 
 #[cfg(test)]

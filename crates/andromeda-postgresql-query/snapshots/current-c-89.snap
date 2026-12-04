@@ -46,7 +46,9 @@ WHERE
                     jsonb_path_query(
                       (
                         CASE
-                          WHEN (("ca"."value_object" ->> ('@type')) = ('@json')) THEN "ca"."value_object" -> ('@value')
+                          WHEN (
+                            "ca"."value_object" @> ('{"@type": "@json"}'::jsonb)
+                          ) THEN "ca"."value_object" -> ('@value')
                         END
                       ),
                       'strict $."a"',

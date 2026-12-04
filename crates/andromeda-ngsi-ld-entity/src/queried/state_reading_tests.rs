@@ -149,6 +149,25 @@ fn instance_members() -> Value {
     }])
 }
 
+/// Properties holding JSON literals (clause 4.5.2), and a time value object
+/// outside a literal beside the same object inside one.
+fn json_literals() -> Value {
+    let literal = |held: Value| json!([{"@type": [PROPERTY], "https://uri.etsi.org/ngsi-ld/hasValue": [{"@type": "@json", "@value": held}]}]);
+    json!([{
+        "@id": "urn:ngsi-ld:Gauge:1",
+        "@type": ["https://example.com/Gauge"],
+        "https://example.com/level": literal(json!(5)),
+        "https://example.com/pair": literal(json!([1, 2])),
+        "https://example.com/label": literal(json!("abc")),
+        "https://example.com/stamped": literal(json!({"@type": DATE_TIME, "@value": "2024-01-15T12:00:00Z"})),
+        "https://example.com/termed": literal(json!({"@type": "DateTime", "@value": "2024-01-15T12:00:00Z"})),
+        "https://example.com/seen": [{
+            "@type": [PROPERTY],
+            "https://uri.etsi.org/ngsi-ld/hasValue": [{"@type": DATE_TIME, "@value": "2024-01-15T12:00:00Z"}]
+        }]
+    }])
+}
+
 /// A stored document fixture.
 type Fixture = fn() -> Value;
 
@@ -310,10 +329,42 @@ fn instance_members_cases() -> Vec<(&'static str, bool)> {
     ]
 }
 
+/// The Query Terms over [`json_literals`], with the answer clause 4.9 gives.
+///
+/// The target value data type of a JSON literal is the type of the JSON it
+/// holds, and that JSON is opaque data (JSON-LD 1.1 expansion algorithm step
+/// 13.6, clause 4.5.24.2), so a time value object inside a literal is an
+/// object no time operand compares with, while the same object outside one is
+/// the instant it declares.
+fn json_literals_cases() -> Vec<(&'static str, bool)> {
+    vec![
+        ("\"https://example.com/level\"==5", true),
+        ("\"https://example.com/level\">3", true),
+        ("\"https://example.com/level\"!=5", false),
+        ("\"https://example.com/level\"==\"5\"", false),
+        ("\"https://example.com/pair\"==1", true),
+        ("\"https://example.com/pair\">0", false),
+        ("\"https://example.com/label\"~=\"^ab\"", true),
+        ("\"https://example.com/label\"!~=\"^ab\"", false),
+        ("\"https://example.com/stamped\"==2024-01-15T12:00:00Z", false),
+        ("\"https://example.com/stamped\">2024-01-01T00:00:00Z", false),
+        ("\"https://example.com/stamped\"!=2024-01-15T12:00:00Z", true),
+        ("\"https://example.com/termed\"==2024-01-15T12:00:00Z", false),
+        ("\"https://example.com/termed\"<2025-01-01T00:00:00Z", false),
+        ("\"https://example.com/seen\"==2024-01-15T12:00:00Z", true),
+        ("\"https://example.com/seen\">2024-01-01T00:00:00Z", true),
+    ]
+}
+
 /// Every Query Term with the fixture it is evaluated over and the answer
 /// clause 4.9 gives.
 fn cases() -> Vec<(Fixture, Vec<(&'static str, bool)>)> {
-    vec![(vehicle, vehicle_cases()), (rich, rich_cases()), (instance_members, instance_members_cases())]
+    vec![
+        (vehicle, vehicle_cases()),
+        (rich, rich_cases()),
+        (instance_members, instance_members_cases()),
+        (json_literals, json_literals_cases()),
+    ]
 }
 
 /// Clause 4.9: every Query Term reads the decoded state as the clause answers

@@ -4,9 +4,11 @@
 //! Each element is keyed at its own name path, the top-level attribute first,
 //! which it reaches through `parent`. An element holding one scalar has its
 //! value's key; one holding an array has the key of every scalar member
-//! ([`stored_array_members`]); one holding a geometry or a structured object
-//! has none, and so does a `JsonProperty`, whose value is one JSON literal
-//! that equals no scalar operand. An array member of a Property or a
+//! ([`stored_array_members`]); one holding a JSON literal the key of the
+//! scalar it holds or of each scalar of the array it holds
+//! ([`stored_literal_members`]); one holding a geometry or another structured
+//! object has none, and so does a `JsonProperty`, whose value is one JSON
+//! literal that equals no scalar operand. An array member of a Property or a
 //! `ListProperty` is read under the element's `valueType`, which declares it
 //! (clause 4.5.2). A value declared as a time value is keyed under its kind, a
 //! String under its own. A declared number keys as the number it names and a
@@ -15,7 +17,7 @@
 
 use crate::{
     name_keys::NameKeys,
-    stored_array_members::{ArrayMember, StoredArrayMemberError, stored_array_members},
+    stored_array_members::{ArrayMember, StoredArrayMemberError, stored_array_members, stored_literal_members},
     stored_members::InstanceMembers,
     stored_value::StoredValue,
     sub_attribute::SubAttributeElement,
@@ -147,7 +149,7 @@ fn push_value_keys(
         StoredValue::Time { time, .. } => keys.push(key(KeyedValue::Text(&time.to_string(), TextKind::Time))),
         StoredValue::Uri(uri) => keys.push(key(KeyedValue::Text(uri.as_str(), TextKind::Uri))),
         StoredValue::Object(json) => {
-            for member in stored_array_members(json, value_type)? {
+            for member in stored_array_members(json, value_type)?.into_iter().chain(stored_literal_members(json)?) {
                 match member {
                     ArrayMember::Number(number) => keys.push(key(KeyedValue::Number(number.decimal()))),
                     ArrayMember::Text(text) => keys.push(key(KeyedValue::Text(&text, TextKind::String))),
@@ -287,6 +289,37 @@ mod tests {
     fn key_at(names: &[i32], value: KeyedValue<'_>) -> i64 {
         let path = PathHash::of(&[ATTRIBUTE].iter().chain(names).copied().map(AttributeNameKey::from).collect::<Vec<_>>());
         SubAttributeKey::of(path, value).get()
+    }
+
+    /// Clause 4.9 reads a JSON literal by the JSON it holds, which no
+    /// `valueType` declares: the literal 5 keys as the number, each scalar of
+    /// a literal array as itself, and a literal string as a String beside a
+    /// `valueType` naming `DateTime`.
+    #[test]
+    fn a_json_literal_is_keyed_by_the_json_it_holds() {
+        let (five, one) = (BigDecimal::from(5), BigDecimal::from(1));
+        assert_eq!(
+            keys(&[element(0, 5, object(r#"{"@value":5,"@type":"@json"}"#))]),
+            Some(vec![key_at(&[5], KeyedValue::Number(&five))])
+        );
+        assert_eq!(
+            keys(&[element(0, 5, object(r#"{"@value":[1,"a",[2]],"@type":"@json"}"#))]),
+            Some(vec![
+                key_at(&[5], KeyedValue::Number(&one)),
+                key_at(&[5], KeyedValue::Text("a", TextKind::String))
+            ])
+        );
+        assert_eq!(
+            keys(&[declared(
+                5,
+                object(r#"[{"@value":"2024-01-01T00:00:00Z","@type":"@json"},"2024-01-01T00:00:00Z"]"#),
+                DATE_TIME
+            )]),
+            Some(vec![
+                key_at(&[5], KeyedValue::Text("2024-01-01T00:00:00Z", TextKind::String)),
+                key_at(&[5], KeyedValue::Instant(midnight()))
+            ])
+        );
     }
 
     #[test]

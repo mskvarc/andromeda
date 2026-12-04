@@ -6,7 +6,7 @@ use andromeda_test_suite::{
     namespace::Namespace,
     nth::nth,
     outcome::Upserted,
-    value::object,
+    value::json_literal,
 };
 use googletest::prelude::*;
 use ngsi_ld::{
@@ -21,11 +21,6 @@ use ngsi_ld::{
     },
     query::temporal_query,
 };
-
-/// The Property value `{"@type": "@json", "@value": <held>}`.
-fn literal(held: Value) -> Value {
-    object([("@type", Value::from("@json")), ("@value", held)])
-}
 
 /// The aggregation `methods` of `attribute` alone, over every instance written.
 async fn aggregated(broker: &BrokerClient, id: &EntityId, attribute: &str, methods: Vec<AggregationMethod>) -> Result<AggregatedTemporalEntity> {
@@ -58,19 +53,34 @@ async fn n_tmp_agg_9046_a_json_literal_is_aggregated_by_the_json_it_holds() -> R
     let evolution = TemporalEntity::builder()
         .id(id.clone())
         .entity_type(namespace.entity_type("AggregationSubject")?)
-        .property(namespace.attribute("level")?, Property::builder(literal(Value::from(5))).observed_at(at(0)?))
-        .property(namespace.attribute("level")?, Property::builder(literal(Value::from(7))).observed_at(at(1)?))
         .property(
-            namespace.attribute("label")?,
-            Property::builder(literal(Value::from("pear"))).observed_at(at(0)?),
+            namespace.attribute("level")?,
+            Property::builder(json_literal(Value::from(5))).observed_at(at(0)?),
+        )
+        .property(
+            namespace.attribute("level")?,
+            Property::builder(json_literal(Value::from(7))).observed_at(at(1)?),
         )
         .property(
             namespace.attribute("label")?,
-            Property::builder(literal(Value::from("apple"))).observed_at(at(1)?),
+            Property::builder(json_literal(Value::from("pear"))).observed_at(at(0)?),
         )
-        .property(namespace.attribute("flag")?, Property::builder(literal(Value::from(true))).observed_at(at(0)?))
-        .property(namespace.attribute("flag")?, Property::builder(literal(Value::from(false))).observed_at(at(1)?))
-        .property(namespace.attribute("mixed")?, Property::builder(literal(Value::from(5))).observed_at(at(0)?))
+        .property(
+            namespace.attribute("label")?,
+            Property::builder(json_literal(Value::from("apple"))).observed_at(at(1)?),
+        )
+        .property(
+            namespace.attribute("flag")?,
+            Property::builder(json_literal(Value::from(true))).observed_at(at(0)?),
+        )
+        .property(
+            namespace.attribute("flag")?,
+            Property::builder(json_literal(Value::from(false))).observed_at(at(1)?),
+        )
+        .property(
+            namespace.attribute("mixed")?,
+            Property::builder(json_literal(Value::from(5))).observed_at(at(0)?),
+        )
         .property(namespace.attribute("mixed")?, Property::builder(7).observed_at(at(1)?))
         .build()?;
     broker.temporal().create_or_update(&evolution).send().await?.created()?;

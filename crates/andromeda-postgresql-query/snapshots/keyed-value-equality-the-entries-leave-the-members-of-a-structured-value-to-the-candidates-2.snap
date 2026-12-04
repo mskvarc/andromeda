@@ -1,0 +1,68 @@
+---
+source: crates/andromeda-postgresql-query/src/q_predicate/keyed_value_equality.rs
+---
+SELECT
+  *
+FROM
+  (
+    SELECT
+      1
+    FROM
+      "current_attributes" AS "ca"
+    WHERE
+      "ca"."attribute_name_key" = $1
+      AND "ca"."value_string" = $2
+    UNION ALL
+    (
+      SELECT
+        1
+      FROM
+        "current_attributes" AS "ca"
+      WHERE
+        "ca"."attribute_name_key" = $1
+        AND "ca"."value_uri" = $2
+    )
+    UNION ALL
+    (
+      SELECT
+        1
+      FROM
+        "current_attributes" AS "ca"
+      WHERE
+        "ca"."attribute_name_key" = $1
+        AND "ca"."attribute_kind" <> (6)
+        AND (
+          (
+            "ca"."value_object" @> jsonb_build_array($2::text)
+          )
+          OR (
+            "ca"."value_object" @> jsonb_build_array(jsonb_build_object('@value', $2::text))
+          )
+        )
+    )
+    UNION ALL
+    (
+      SELECT
+        1
+      FROM
+        "current_attributes" AS "ca"
+      WHERE
+        "ca"."attribute_name_key" = $1
+        AND "ca"."attribute_kind" = (1)
+        AND (
+          (
+            "ca"."value_object" @> jsonb_build_object('@type', '@json', '@value', $2::text)
+          )
+          OR (
+            "ca"."value_object" @> jsonb_build_object(
+              '@type',
+              '@json',
+              '@value',
+              jsonb_build_array($2::text)
+            )
+          )
+        )
+    )
+  ) AS "matches"
+1: Int 2
+2: String 'fail'

@@ -213,12 +213,24 @@ WHERE
                       ) = ('string')
                       AND (
                         NOT COALESCE(
-                          COALESCE("dmt"."name", "dm"."value" ->> ('@type')) IN (
+                          (
+                            CASE
+                              WHEN (
+                                NOT ("dm"."value" @> ('{"@type": "@json"}'::jsonb))
+                              ) THEN COALESCE("dmt"."name", "dm"."value" ->> ('@type'))
+                            END
+                          ) IN (
                             'https://uri.etsi.org/ngsi-ld/DateTime',
                             'https://uri.etsi.org/ngsi-ld/Date',
                             'https://uri.etsi.org/ngsi-ld/Time'
                           )
-                          OR COALESCE("dmt"."name", "dm"."value" ->> ('@type')) IN (
+                          OR (
+                            CASE
+                              WHEN (
+                                NOT ("dm"."value" @> ('{"@type": "@json"}'::jsonb))
+                              ) THEN COALESCE("dmt"."name", "dm"."value" ->> ('@type'))
+                            END
+                          ) IN (
                             'http://www.w3.org/2001/XMLSchema#decimal',
                             'http://www.w3.org/2001/XMLSchema#integer',
                             'http://www.w3.org/2001/XMLSchema#long',
@@ -236,12 +248,18 @@ WHERE
                             'http://www.w3.org/2001/XMLSchema#float',
                             'http://www.w3.org/2001/XMLSchema#double'
                           )
-                          OR COALESCE("dmt"."name", "dm"."value" ->> ('@type')) = ('http://www.w3.org/2001/XMLSchema#boolean'),
+                          OR (
+                            CASE
+                              WHEN (
+                                NOT ("dm"."value" @> ('{"@type": "@json"}'::jsonb))
+                              ) THEN COALESCE("dmt"."name", "dm"."value" ->> ('@type'))
+                            END
+                          ) = ('http://www.w3.org/2001/XMLSchema#boolean'),
                           FALSE
                         )
                       )
                     ) THEN (
-                      COALESCE("dm"."value" -> ('@value'), "dm"."value") #>> ('{}'))::text END) = $2))) OR (("qh"."value_string" = $3 AND nullif("qh"."value_kind" = (2), FALSE)) OR "qh"."value_uri" = $4 OR ("qh"."attribute_kind" <> (6) AND (((("qh"."value_object" @> jsonb_build_array($3::text)) OR ("qh"."value_object" @> jsonb_build_array(jsonb_build_object('@value', $3::text)))) AND EXISTS(SELECT 1 FROM jsonb_array_elements((CASE WHEN (jsonb_typeof("qh"."value_object") = ('array')) THEN "qh"."value_object" END)) AS "dm" LEFT JOIN "entity_type_names" AS "dmt" ON "dmt"."entity_type_name_key" = (CASE WHEN ("qh"."attribute_kind" IN (1, 7)) THEN "qh"."value_type_key" END) WHERE (CASE WHEN (jsonb_typeof(COALESCE("dm"."value" -> ('@value'), "dm"."value")) = ('string') AND (NOT COALESCE(COALESCE("dmt"."name", "dm"."value" ->> ('@type')) IN ('https://uri.etsi.org/ngsi-ld/DateTime', 'https://uri.etsi.org/ngsi-ld/Date', 'https://uri.etsi.org/ngsi-ld/Time') OR COALESCE("dmt"."name", "dm"."value" ->> ('@type')) IN ('http://www.w3.org/2001/XMLSchema#decimal', 'http://www.w3.org/2001/XMLSchema#integer', 'http://www.w3.org/2001/XMLSchema#long', 'http://www.w3.org/2001/XMLSchema#int', 'http://www.w3.org/2001/XMLSchema#short', 'http://www.w3.org/2001/XMLSchema#byte', 'http://www.w3.org/2001/XMLSchema#nonNegativeInteger', 'http://www.w3.org/2001/XMLSchema#positiveInteger', 'http://www.w3.org/2001/XMLSchema#nonPositiveInteger', 'http://www.w3.org/2001/XMLSchema#negativeInteger', 'http://www.w3.org/2001/XMLSchema#unsignedLong', 'http://www.w3.org/2001/XMLSchema#unsignedInt', 'http://www.w3.org/2001/XMLSchema#unsignedShort', 'http://www.w3.org/2001/XMLSchema#unsignedByte', 'http://www.w3.org/2001/XMLSchema#float', 'http://www.w3.org/2001/XMLSchema#double') OR COALESCE("dmt"."name", "dm"."value" ->> ('@type')) = ('http://www.w3.org/2001/XMLSchema#boolean'), FALSE))) THEN (COALESCE("dm"."value" -> ('@value'), "dm"."value") #>> ('{}'))::text END) = $3)) OR ("qh"."attribute_kind" IN (2, 8) AND ("qh"."value_object" @> jsonb_build_array($4::text))))))) AND "qh"."value_kind" <> (0) AND "qh"."observed_at" IS NOT NULL AND "qh"."observed_at" >= $5 AND "qh"."observed_at" < $6)
+                      COALESCE("dm"."value" -> ('@value'), "dm"."value") #>> ('{}'))::text END) = $2))) OR ("qh"."attribute_kind" = (1) AND (("qh"."value_object" @> jsonb_build_object('@type', '@json', '@value', $2::text)) OR ("qh"."value_object" @> jsonb_build_object('@type', '@json', '@value', jsonb_build_array($2::text))))) OR (("qh"."value_string" = $3 AND nullif("qh"."value_kind" = (2), FALSE)) OR "qh"."value_uri" = $4 OR ("qh"."attribute_kind" <> (6) AND (((("qh"."value_object" @> jsonb_build_array($3::text)) OR ("qh"."value_object" @> jsonb_build_array(jsonb_build_object('@value', $3::text)))) AND EXISTS(SELECT 1 FROM jsonb_array_elements((CASE WHEN (jsonb_typeof("qh"."value_object") = ('array')) THEN "qh"."value_object" END)) AS "dm" LEFT JOIN "entity_type_names" AS "dmt" ON "dmt"."entity_type_name_key" = (CASE WHEN ("qh"."attribute_kind" IN (1, 7)) THEN "qh"."value_type_key" END) WHERE (CASE WHEN (jsonb_typeof(COALESCE("dm"."value" -> ('@value'), "dm"."value")) = ('string') AND (NOT COALESCE((CASE WHEN (NOT ("dm"."value" @> ('{"@type": "@json"}'::jsonb))) THEN COALESCE("dmt"."name", "dm"."value" ->> ('@type')) END) IN ('https://uri.etsi.org/ngsi-ld/DateTime', 'https://uri.etsi.org/ngsi-ld/Date', 'https://uri.etsi.org/ngsi-ld/Time') OR (CASE WHEN (NOT ("dm"."value" @> ('{"@type": "@json"}'::jsonb))) THEN COALESCE("dmt"."name", "dm"."value" ->> ('@type')) END) IN ('http://www.w3.org/2001/XMLSchema#decimal', 'http://www.w3.org/2001/XMLSchema#integer', 'http://www.w3.org/2001/XMLSchema#long', 'http://www.w3.org/2001/XMLSchema#int', 'http://www.w3.org/2001/XMLSchema#short', 'http://www.w3.org/2001/XMLSchema#byte', 'http://www.w3.org/2001/XMLSchema#nonNegativeInteger', 'http://www.w3.org/2001/XMLSchema#positiveInteger', 'http://www.w3.org/2001/XMLSchema#nonPositiveInteger', 'http://www.w3.org/2001/XMLSchema#negativeInteger', 'http://www.w3.org/2001/XMLSchema#unsignedLong', 'http://www.w3.org/2001/XMLSchema#unsignedInt', 'http://www.w3.org/2001/XMLSchema#unsignedShort', 'http://www.w3.org/2001/XMLSchema#unsignedByte', 'http://www.w3.org/2001/XMLSchema#float', 'http://www.w3.org/2001/XMLSchema#double') OR (CASE WHEN (NOT ("dm"."value" @> ('{"@type": "@json"}'::jsonb))) THEN COALESCE("dmt"."name", "dm"."value" ->> ('@type')) END) = ('http://www.w3.org/2001/XMLSchema#boolean'), FALSE))) THEN (COALESCE("dm"."value" -> ('@value'), "dm"."value") #>> ('{}'))::text END) = $3)) OR ("qh"."attribute_kind" IN (2, 8) AND ("qh"."value_object" @> jsonb_build_array($4::text))))) OR ("qh"."attribute_kind" = (1) AND (("qh"."value_object" @> jsonb_build_object('@type', '@json', '@value', $3::text)) OR ("qh"."value_object" @> jsonb_build_object('@type', '@json', '@value', jsonb_build_array($3::text))))))) AND "qh"."value_kind" <> (0) AND "qh"."observed_at" IS NOT NULL AND "qh"."observed_at" >= $5 AND "qh"."observed_at" < $6)
 1: Int 16
 2: String 'urn:x:9'
 3: String 'HTTP://Example.com/a'

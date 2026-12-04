@@ -1,0 +1,11 @@
+---
+source: crates/andromeda-postgresql-query/src/q_predicate/json_literal_target.rs
+---
+SELECT
+  (
+    CASE
+      WHEN (
+        "ca"."value_object" @> ('{"@type": "@json"}'::jsonb)
+      ) THEN "ca"."value_object" -> ('@value')
+    END
+  )

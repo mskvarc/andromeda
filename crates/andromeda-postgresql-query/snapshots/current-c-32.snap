@@ -40,15 +40,38 @@ WHERE
                   "name" = $4
               )
               AND (
-                ("ca"."value_object" @> ($5::jsonb))
-                OR ("ca"."value_object" @> ($6::jsonb))
-              )
-            )
-          )
-        )
-      )
-      AND "ca"."entity_key" = "entities"."entity_key"
-  )
+                (
+                  ("ca"."value_object" @> ($5::jsonb))
+                  OR ("ca"."value_object" @> ($6::jsonb))
+                )
+                AND EXISTS (
+                  SELECT
+                    1
+                  FROM
+                    jsonb_array_elements(
+                      (
+                        CASE
+                          WHEN (jsonb_typeof("ca"."value_object") = ('array')) THEN "ca"."value_object"
+                        END
+                      )
+                    ) AS "dm"
+                    LEFT JOIN "entity_type_names" AS "dmt" ON "dmt"."entity_type_name_key" = (
+                      CASE
+                        WHEN ("ca"."attribute_kind" IN (1, 7)) THEN "ca"."value_type_key"
+                      END
+                    )
+                  WHERE
+                    (
+                      CASE
+                        WHEN (
+                          (
+                            CASE
+                              WHEN (
+                                NOT ("dm"."value" @> ('{"@type": "@json"}'::jsonb))
+                              ) THEN COALESCE("dmt"."name", "dm"."value" ->> ('@type'))
+                            END
+                          ) = ('https://uri.etsi.org/ngsi-ld/Date')
+                        ) THEN COALESCE("dm"."value" -> ('@value'), "dm"."value") #>> ('{}') END) = $2)))))) AND "ca"."entity_key" = "entities"."entity_key")
 1: Int 8
 2: String '2024-01-15'
 3: String '[{"@value": "2024-01-15", "@type": "https://uri.etsi.org/ngsi-ld/Date"}]'

@@ -34,6 +34,7 @@
 
 use crate::q_predicate::{
     instance_row::InstanceRow,
+    json_literal_target::{declared_json_literal, literal_target},
     json_value_term::{JsonTarget, json_passes, json_string},
     value_column::ValueColumn,
     verdict_condition::{ComplementTarget, array_rule_condition, verdict_condition},
@@ -53,7 +54,7 @@ use andromeda_ngsi_ld_query::filter::{
 };
 use andromeda_ngsi_ld_vocabulary::{expanded::properties::BBOX, keyword};
 use andromeda_postgresql_seaquery::{
-    cast::{cast, typed_null},
+    cast::cast,
     json_type::{JsonType, jsonb_type_is},
     jsonb::{escape_jsonpath_key, jsonb_array_length, jsonb_key_exists, jsonb_path_query, jsonb_path_query_array, jsonb_path_query_silent},
     literal::{false_literal, int_literal, text_literal, true_literal},
@@ -62,7 +63,7 @@ use andromeda_postgresql_seaquery::{
     postgis::st_as_geojson,
 };
 use andromeda_postgresql_stored_values::{attribute_kind::AttributeKind, attribute_kind_code::stored_attribute_kind, value_placement::ValueField};
-use sea_query::{Alias, CaseStatement, Condition, Expr as SeaExpr, ExprTrait, Query, SelectStatement, SimpleExpr};
+use sea_query::{Alias, Condition, Expr as SeaExpr, ExprTrait, Query, SelectStatement, SimpleExpr};
 
 /// The alias the member a path reaches is read under, which is also the name
 /// of its one column.
@@ -146,15 +147,6 @@ fn value_node_target(node: SimpleExpr) -> JsonTarget {
     }
 }
 
-/// The target a value of a JSON literal is, which declares no datatype.
-fn literal_target(value: SimpleExpr) -> JsonTarget {
-    JsonTarget {
-        presence: value.clone().is_not_null(), // clone: the comparisons read the same value
-        value,
-        datatype: typed_null(PostgresType::Text),
-    }
-}
-
 /// A Query Term against the member `members` addresses in the value of
 /// `row`.
 ///
@@ -234,14 +226,6 @@ fn bbox_source(row: InstanceRow) -> SelectStatement {
         .expr_as(jsonb_path_query_array(stored.clone(), &numbers), Alias::new(MEMBER)) // clone: the guard reads the same members
         .and_where(jsonb_key_exists(stored, text_literal(BBOX.as_str())))
         .to_owned()
-}
-
-/// The JSON literal a stored value object declaring `@json` holds, its
-/// `@value`; NULL for any other stored value, a Property holding several
-/// values included, whose stored array keys no `@type`.
-fn declared_json_literal(object: SimpleExpr) -> SimpleExpr {
-    let declares_json = SeaExpr::expr(object.clone().json_get_text(text_literal(keyword::TYPE))).eq(text_literal(keyword::JSON)); // clone: the guard and the literal read one value
-    CaseStatement::new().case(declares_json, object.json_get(text_literal(keyword::VALUE))).into()
 }
 
 /// The `GeoJSON` geometry object of the geometry `row` holds, as `jsonb`, its

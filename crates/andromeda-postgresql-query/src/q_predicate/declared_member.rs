@@ -7,7 +7,8 @@
 //! time value, and every other JSON string a String. A member is declared by
 //! the `valueType` of a Property or a `ListProperty` when it has one, which
 //! declares every primitive member of its value (clause 4.5.2), and by its own
-//! `@type` otherwise. A
+//! `@type` otherwise. A member that is a JSON literal holds opaque JSON no
+//! datatype declares (clause 4.5.24.2), so it is read as the JSON it holds. A
 //! containment probe that matches a JSON string therefore only narrows the
 //! candidates, and each member of a candidate is read the way one JSON value
 //! is read ([`lift_comparison`]) to decide it.
@@ -15,6 +16,7 @@
 use crate::{
     jsonb::{LiftedComparison, lift_comparison},
     operator::compare,
+    q_predicate::json_literal_target::declares_json,
 };
 use andromeda_ngsi_ld_query::filter::reading::{comparator::Comparator, operand::Operand};
 use andromeda_ngsi_ld_vocabulary::keyword;
@@ -73,12 +75,13 @@ fn member_array(column: &SimpleExpr) -> SimpleExpr {
 /// The member the scan reads and `operand`, lifted into the domain the
 /// operand's kind is ordered in: the member's `@value` when it is a value node
 /// and the member itself otherwise, declared by the instance's `valueType`
-/// before its own `@type`.
+/// before its own `@type`, and by neither when it is a JSON literal.
 fn member_comparison(operand: &Operand) -> LiftedComparison {
     let member = || SimpleExpr::from(SeaExpr::col((Alias::new(MEMBER), Alias::new(MEMBER_VALUE))));
     let stored = SimpleExpr::from(Func::coalesce([member().json_get(text_literal(keyword::VALUE)), member()]));
     let declared_by_value_type = SimpleExpr::from(SeaExpr::col((Alias::new(VALUE_TYPE), EntityTypeNames::Name)));
-    let datatype = SimpleExpr::from(Func::coalesce([declared_by_value_type, member().json_get_text(text_literal(keyword::TYPE))]));
+    let declared = SimpleExpr::from(Func::coalesce([declared_by_value_type, member().json_get_text(text_literal(keyword::TYPE))]));
+    let datatype = spliced_case(CaseStatement::new().case(declares_json(member()).not(), declared));
     lift_comparison(operand, stored, datatype)
 }
 

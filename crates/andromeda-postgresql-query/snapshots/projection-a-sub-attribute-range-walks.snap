@@ -35,14 +35,37 @@ WHERE
                 )
               )
               AND (
-                "l0"."value_number" > $4
-                AND "l0"."value_number" <> ('NaN'::numeric)
-              )
-          )
-        )
-      )
-      AND "ca"."entity_key" = "entities"."entity_key" OFFSET 0
-  )
+                (
+                  "l0"."value_number" > $4
+                  AND "l0"."value_number" <> ('NaN'::numeric)
+                )
+                OR (
+                  "l0"."attribute_kind" = (1)
+                  AND (
+                    sub_attribute_value_object(
+                      "l0"."value_kind",
+                      "l0"."value_object",
+                      "l0"."value_proof"
+                    ) @> ('{"@type": "@json"}'::jsonb)
+                  )
+                  AND (
+                    CASE
+                      WHEN (
+                        jsonb_typeof(
+                          sub_attribute_value_object(
+                            "l0"."value_kind",
+                            "l0"."value_object",
+                            "l0"."value_proof"
+                          ) -> ('@value')
+                        ) = ('number')
+                      ) THEN (
+                        (
+                          sub_attribute_value_object(
+                            "l0"."value_kind",
+                            "l0"."value_object",
+                            "l0"."value_proof"
+                          ) -> ('@value')
+                        ) #>> ('{}'))::numeric WHEN (jsonb_typeof(sub_attribute_value_object("l0"."value_kind", "l0"."value_object", "l0"."value_proof") -> ('@value')) = ('string') AND (NULL::text) IN ('http://www.w3.org/2001/XMLSchema#decimal', 'http://www.w3.org/2001/XMLSchema#integer', 'http://www.w3.org/2001/XMLSchema#long', 'http://www.w3.org/2001/XMLSchema#int', 'http://www.w3.org/2001/XMLSchema#short', 'http://www.w3.org/2001/XMLSchema#byte', 'http://www.w3.org/2001/XMLSchema#nonNegativeInteger', 'http://www.w3.org/2001/XMLSchema#positiveInteger', 'http://www.w3.org/2001/XMLSchema#nonPositiveInteger', 'http://www.w3.org/2001/XMLSchema#negativeInteger', 'http://www.w3.org/2001/XMLSchema#unsignedLong', 'http://www.w3.org/2001/XMLSchema#unsignedInt', 'http://www.w3.org/2001/XMLSchema#unsignedShort', 'http://www.w3.org/2001/XMLSchema#unsignedByte', 'http://www.w3.org/2001/XMLSchema#float', 'http://www.w3.org/2001/XMLSchema#double') AND ((sub_attribute_value_object("l0"."value_kind", "l0"."value_object", "l0"."value_proof") -> ('@value')) #>> ('{}')) <> ('NaN') AND pg_input_is_valid((sub_attribute_value_object("l0"."value_kind", "l0"."value_object", "l0"."value_proof") -> ('@value')) #>> ('{}'), 'numeric')) THEN ((sub_attribute_value_object("l0"."value_kind", "l0"."value_object", "l0"."value_proof") -> ('@value')) #>> ('{}'))::numeric END) > $4))))) AND "ca"."entity_key" = "entities"."entity_key" OFFSET 0)
 1: Int 15
 2: BigInt 0
 3: Int 40

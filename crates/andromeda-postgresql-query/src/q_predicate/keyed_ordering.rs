@@ -3,14 +3,16 @@
 //! `Date` or a `Time`.
 //!
 //! Such a term compiles to its typed column and, where an operand may match a
-//! `languageMap` string, a language arm ([`OwnValueArms`]) that has no index,
-//! so the candidates read each arm on its own: the typed arm as a range scan
-//! of `idx_ca_value_number`, of `idx_ca_value_date_time` or, for a `Date` and
-//! a `Time`, which are held as fixed-width text under their value kinds, of
-//! `idx_ca_value_string`; any language arm through the attribute's
-//! `LanguageProperty` rows. Each of those indexes includes the Entity key and
-//! the instance's expiry, and the string index the value kind, so the typed
-//! arm reads its keys index-only.
+//! `languageMap` string or a JSON literal, a language arm and a literal arm
+//! ([`OwnValueArms`]) that no value index orders, so the candidates read each
+//! arm on its own: the typed arm as a range scan of `idx_ca_value_number`, of
+//! `idx_ca_value_date_time` or, for a `Date` and a `Time`, which are held as
+//! fixed-width text under their value kinds, of `idx_ca_value_string`; any
+//! language arm through the attribute's `LanguageProperty` rows; any literal
+//! arm through the rows whose `value_object` contains the `@type` of a JSON
+//! literal, which `idx_ca_value_object` answers. Each of the typed indexes
+//! includes the Entity key and the instance's expiry, and the string index the
+//! value kind, so the typed arm reads its keys index-only.
 //!
 //! No other operand is offered. A String orders under the ICU root collation
 //! (clause 4.9 recommends the UCA), which the byte-ordered
@@ -75,16 +77,24 @@ pub(crate) fn ordering_candidates(attribute: AttributeNameKey, test: &ScalarTest
         ScalarTest::Within(interval) => range_arms(interval, row),
         ScalarTest::EqualsAny(_) | ScalarTest::Matches(_) | ScalarTest::Unsatisfiable => return None,
     };
-    let OwnValueArms { typed, keys, language } = arms;
+    let OwnValueArms {
+        typed,
+        keys,
+        language,
+        literal,
+    } = arms;
     let language_rows = |language| (Some(language_property_rows()), Condition::all().add(language));
     let language_entry = language.clone().map(language_rows).map(|(held, test)| entry(rows, attribute, held, test));
+    let literal_entry = literal.clone().map(|test| entry(rows, attribute, None, test));
     let entries = keys
         .into_iter()
         .map(|key| entry(rows, attribute, None, Condition::all().add(key)))
-        .chain(language_entry);
+        .chain(language_entry)
+        .chain(literal_entry);
     let language = language.map(language_rows).map(|(held, test)| branch(rows, attribute, held, test));
+    let literal = literal.map(|test| branch(rows, attribute, None, test));
     Some(BoundedCandidates {
-        candidates: union_of([branch(rows, attribute, None, typed)].into_iter().chain(language))?,
+        candidates: union_of([branch(rows, attribute, None, typed)].into_iter().chain(language).chain(literal))?,
         entries: entries_of(entries)?,
     })
 }

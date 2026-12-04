@@ -12,7 +12,7 @@ use crate::{
     broker,
     namespace::Namespace,
     q_parity::{QCase, QRequest, expect_query_and_subscription_alike},
-    value::{object, xsd_typed},
+    value::{json_literal, object, xsd_typed},
 };
 use andromeda_q_corpus::{
     corpus::{CORPUS, CorpusCase},
@@ -140,6 +140,19 @@ impl CorpusEntities {
                 .geo_property("place", Shape::Point(Position::try_new(8.8, 52.6)?))
                 .property("rows", Value::Array(vec![object([("a", number("5")?)]), object([("a", number("6")?)])])),
             CorpusEntity::E20 => builder.property("rows", Value::Array(vec![object([("a", number("5")?)])])),
+            CorpusEntity::E21 => builder
+                .property("jl", json_literal(number("5")?))
+                .property("ja", json_literal(Value::Array(vec![number("1")?, number("2")?])))
+                .property("js", json_literal(Value::from("abc")))
+                .property("jb", json_literal(Value::from(true)))
+                .property(
+                    "jt",
+                    json_literal(object([
+                        ("@type", Value::from("https://uri.etsi.org/ngsi-ld/DateTime")),
+                        ("@value", Value::from("2024-01-15T12:00:00Z")),
+                    ])),
+                )
+                .property("jm", Value::Array(vec![json_literal(number("5")?), number("7")?])),
         };
         Ok(builder.build()?)
     }

@@ -8,7 +8,7 @@ use crate::{
         CorpusInstance,
         CorpusTarget::{Entity, Identifier},
         CorpusTranslation,
-        CorpusValue::{Boolean, Declared, Integer, Members, Text},
+        CorpusValue::{Boolean, Declared, Integer, JsonLiteral, Members, Text},
     },
     corpus_entity::CorpusEntity,
 };
@@ -207,6 +207,21 @@ const E19_ATTRIBUTES: &[CorpusAttribute] = &[
 ];
 /// `rows` the one-element array of the object `{a: 5}`.
 const E20_ATTRIBUTES: &[CorpusAttribute] = &[attribute!("rows", Property(&[Members(&[("a", &[Integer(5)])])]))];
+/// The JSON literals 5, `[1, 2]`, "abc", true and an object shaped as a
+/// `DateTime` value object, and the array of the literal 5 and the number 7.
+const E21_ATTRIBUTES: &[CorpusAttribute] = &[
+    attribute!("jl", Property(&[JsonLiteral("5")])),
+    attribute!("ja", Property(&[JsonLiteral("[1,2]")])),
+    attribute!("js", Property(&[JsonLiteral("\"abc\"")])),
+    attribute!("jb", Property(&[JsonLiteral("true")])),
+    attribute!(
+        "jt",
+        Property(&[JsonLiteral(
+            "{\"@type\":\"https://uri.etsi.org/ngsi-ld/DateTime\",\"@value\":\"2024-01-15T12:00:00Z\"}"
+        )])
+    ),
+    attribute!("jm", Property(&[JsonLiteral("5"), Integer(7)])),
+];
 
 impl CorpusEntity {
     /// The Attributes of the Entity in the order the corpus lists them.
@@ -233,6 +248,7 @@ impl CorpusEntity {
             CorpusEntity::E18 => E18_ATTRIBUTES,
             CorpusEntity::E19 => E19_ATTRIBUTES,
             CorpusEntity::E20 => E20_ATTRIBUTES,
+            CorpusEntity::E21 => E21_ATTRIBUTES,
         }
     }
 }
@@ -271,7 +287,7 @@ mod tests {
             written_terms(),
             [
                 "n", "s", "b", "other", "r", "rl", "l", "d", "tm", "f", "g", "m", "k", "src", "addr", "h", "hp", "location", "vp", "lp", "jp", "jn", "link",
-                "link2", "llink", "hm", "n1", "e0", "t", "jw", "place", "rows"
+                "link2", "llink", "hm", "n1", "e0", "t", "jw", "place", "rows", "jl", "ja", "js", "jb", "jt", "jm"
             ]
         );
     }

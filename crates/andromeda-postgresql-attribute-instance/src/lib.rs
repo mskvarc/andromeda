@@ -57,6 +57,7 @@ andromeda_architecture_checks::dependency_boundary! {
         "andromeda-ngsi-ld-lexicon",
         "andromeda-ngsi-ld-model",
         "andromeda-ngsi-ld-number",
+        "andromeda-ngsi-ld-vocabulary",
         "andromeda-postgresql-encoding",
         "andromeda-postgresql-name-dictionary",
         "andromeda-postgresql-stored-values",

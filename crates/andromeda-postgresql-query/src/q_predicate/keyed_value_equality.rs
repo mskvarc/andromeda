@@ -2,15 +2,16 @@
 //! the rows of the attribute that hold the operand as their target value.
 //!
 //! The term compiles to one disjunction over the typed fields the operand
-//! compares with and the structured value ([`EqualityArms`]), which no one
-//! index drives. The candidates read each arm on its own instead, as one
-//! branch of a `UNION ALL`: a typed field through the partial B-tree over it,
-//! keyed by the attribute and the value, and the structured value through the
-//! containment keys of `idx_ca_value_object`, which the arm rechecks member
-//! by member under their declarations. Its index entries
-//! ([`EqualityKeys`](crate::q_predicate::equality_term::EqualityKeys)) are
-//! each typed field's equality on its columns alone,
-//! beside the structured value's containment keys without that recheck.
+//! compares with, the structured value and a JSON literal ([`EqualityArms`]),
+//! which no one index drives. The candidates read each arm on its own
+//! instead, as one branch of a `UNION ALL`: a typed field through the partial
+//! B-tree over it, keyed by the attribute and the value, the structured value
+//! through the containment keys of `idx_ca_value_object`, which the arm
+//! rechecks member by member under their declarations, and a JSON literal
+//! through the containment keys of the same index, which decide it. Its index
+//! entries ([`EqualityKeys`](crate::q_predicate::equality_term::EqualityKeys))
+//! are each typed field's equality on its columns alone, beside the structured
+//! value's containment keys without that recheck and the literal's.
 //!
 //! The entries only bound the candidates from above. A count of them is
 //! compared with a bound to choose between cutting the page from the
@@ -36,16 +37,18 @@ use sea_query::Condition;
 /// `operand`, one branch per arm of the equality, and the index entries that
 /// bound them.
 pub(crate) fn value_equality_candidates(attribute: AttributeNameKey, operand: &Operand, rows: &EntityRowRefs) -> Option<BoundedCandidates> {
-    let EqualityArms { fields, structured } = equality_arms(operand, InstanceRow::Current);
+    let EqualityArms { fields, structured, literal } = equality_arms(operand, InstanceRow::Current);
     let keys = equality_keys(operand, InstanceRow::Current);
     let entries = keys
         .fields
         .into_iter()
         .map(|key| entry(rows, attribute, None, Condition::all().add(key)))
-        .chain([entry(rows, attribute, None, keys.structured)]);
+        .chain([entry(rows, attribute, None, keys.structured)])
+        .chain(keys.literal.map(|key| entry(rows, attribute, None, key)));
     let fields = fields.into_iter().map(|field| branch(rows, attribute, None, Condition::all().add(field)));
+    let literal = literal.map(|test| branch(rows, attribute, None, test));
     Some(BoundedCandidates {
-        candidates: union_of(fields.chain([branch(rows, attribute, None, structured)]))?,
+        candidates: union_of(fields.chain([branch(rows, attribute, None, structured)]).chain(literal))?,
         entries: entries_of(entries)?,
     })
 }
@@ -62,8 +65,7 @@ mod tests {
     use andromeda_postgresql_schema::string_value_column::INDEXED_STRING_BYTE_LIMIT;
     use andromeda_postgresql_seaquery::assert_statement_snapshot;
     use andromeda_postgresql_stored_values::{attribute_name_key::AttributeNameKey, resolved_names::ResolvedNames};
-    use pretty_assertions::assert_eq;
-    use sea_query::{PostgresQueryBuilder, SelectStatement};
+    use sea_query::SelectStatement;
 
     fn names() -> QueryNames {
         QueryNames {
@@ -128,16 +130,20 @@ mod tests {
 
     /// The entries only bound the candidates, so a structured value's entry
     /// is its containment keys alone, while each candidate is still read
-    /// member by member.
+    /// member by member; a JSON literal's containment keys decide it, so its
+    /// entry and its candidates test the same.
     #[test]
     fn the_entries_leave_the_members_of_a_structured_value_to_the_candidates() {
         let read = value_equality_candidates(AttributeNameKey::from(2), &Operand::Text("fail".to_owned()), &EntityRowRefs::unaliased(None))
             .expect("a text equality has candidates");
-        let candidates = read.candidates.to_string(PostgresQueryBuilder);
-        let entries = read.entries.to_string(PostgresQueryBuilder);
-        assert!(candidates.contains("jsonb_array_elements"), "{candidates}");
-        assert!(!entries.contains("jsonb_array_elements"), "{entries}");
-        assert_eq!(entries.matches("\"value_object\" @>").count(), 2, "{entries}");
+        assert_statement_snapshot!(
+            "keyed-value-equality-the-entries-leave-the-members-of-a-structured-value-to-the-candidates-1",
+            read.candidates
+        );
+        assert_statement_snapshot!(
+            "keyed-value-equality-the-entries-leave-the-members-of-a-structured-value-to-the-candidates-2",
+            read.entries
+        );
     }
 
     #[test]

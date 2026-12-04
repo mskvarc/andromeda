@@ -18,6 +18,7 @@ andromeda-ngsi-ld-geometry.workspace = true
 andromeda-ngsi-ld-lexicon.workspace = true
 andromeda-ngsi-ld-model.workspace = true
 andromeda-ngsi-ld-number.workspace = true
+andromeda-ngsi-ld-vocabulary.workspace = true
 andromeda-postgresql-encoding.workspace = true
 andromeda-postgresql-name-dictionary.workspace = true
 andromeda-postgresql-stored-values.workspace = true
