@@ -46,6 +46,7 @@ mod n_att_pat_9025;
 mod n_att_pat_9026;
 mod n_att_pat_9027;
 mod n_att_pat_9030;
+mod n_att_pat_9031;
 mod o_att_pat_0012;
 mod o_att_pat_0013;
 mod o_att_pat_0014;
