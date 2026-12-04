@@ -14,6 +14,7 @@ use andromeda_ngsi_ld_representation::{
     container_terms::{ContainerTerms, TermContainer},
     context_terms::ContextTerms,
     core_term_aliases::CoreTermAliases,
+    expansion_key_terms::ExpansionKeyTerms,
 };
 use std::fmt::{Error as FormatError, Write};
 
@@ -49,7 +50,7 @@ pub enum OrdinateSpelling {
 pub fn user_context_terms() -> ContextTerms {
     let mut containers = ContainerTerms::none();
     containers.contain("a0", TermContainer::Set);
-    ContextTerms::new(CoreTermAliases::keyword_spellings().clone(), containers)
+    ContextTerms::new(CoreTermAliases::keyword_spellings().clone(), containers, ExpansionKeyTerms::core().clone())
 }
 
 /// A creation body of one Entity holding `attributes` Properties `a0`,

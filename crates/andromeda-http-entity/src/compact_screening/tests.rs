@@ -5,7 +5,8 @@
 //! else is admitted.
 
 use crate::compact_screening::{screen_compact_attribute, screen_compact_entity, screen_compact_patch};
-use andromeda_json_literal::piece::JsonPiece;
+use andromeda_json_literal::{JsonLiteral, piece::JsonPiece};
+use andromeda_jsonld::{context_spec::ContextSpec, engine::processor::JsonLdEngine};
 use andromeda_ngsi_ld_lexicon::attribute_type::AttributeType;
 use andromeda_ngsi_ld_model::{
     attribute::{instance::AttributeValue, member_reading::MemberReading, merge_member::MergeMember},
@@ -13,7 +14,15 @@ use andromeda_ngsi_ld_model::{
     request_body::RequestBody,
 };
 use andromeda_ngsi_ld_number::json_value::json_pointer::{JsonPointer, PathSegment};
-use andromeda_ngsi_ld_representation::{compact_key_admission::CompactKeyError, compact_node::context_reading::ContextReading};
+use andromeda_ngsi_ld_representation::{
+    compact_key_admission::CompactKeyError,
+    compact_node::context_reading::ContextReading,
+    container_terms::ContainerTerms,
+    context_terms::ContextTerms,
+    core_term_aliases::CoreTermAliases,
+    expansion_key_terms::{ExpansionKeyTerms, TermReading},
+};
+use jsonld_syntax::Keyword;
 use pretty_assertions::assert_eq;
 use serde_json::{Value, json, value::RawValue};
 
@@ -84,6 +93,22 @@ fn empty_type_at(path: &[PathSegment<'_>]) -> Outcome {
     })
 }
 
+/// The screening refusal of a key at `path` standing for the dropped
+/// `keyword`.
+fn dropped_at(path: &[PathSegment<'_>], keyword: Keyword) -> Outcome {
+    Outcome::Keyed(CompactKeyError::DroppedKeyword {
+        path: JsonPointer::from_walk(path),
+        keyword,
+    })
+}
+
+/// The screening refusal of a JSON `null` at `path`.
+fn null_at(path: &[PathSegment<'_>]) -> Outcome {
+    Outcome::Keyed(CompactKeyError::NullValue {
+        path: JsonPointer::from_walk(path),
+    })
+}
+
 /// A Building whose attributes are `members`.
 fn entity(members: Value) -> Value {
     let mut object = json!({"id": "urn:ngsi-ld:Building:1", "type": "Building"});
@@ -100,17 +125,31 @@ fn screened(screening: Result<(), CompactKeyError>) -> Outcome {
 
 /// What the request text of `payload` decodes and screens as, read as an Entity.
 fn outcome(payload: &Value) -> Outcome {
+    outcome_under(payload, ExpansionKeyTerms::core())
+}
+
+/// What the request text of `payload` decodes and screens as, read as an
+/// Entity, its keys read through `terms`.
+fn outcome_under(payload: &Value, terms: &ExpansionKeyTerms) -> Outcome {
     match <Entity>::from_request_text(payload.to_string().as_bytes(), ContextReading::keyword_spellings()) {
-        Ok(entity) => screened(screen_compact_entity(&entity)),
+        Ok(entity) => screened(screen_compact_entity(&entity, terms)),
         Err(error) => Outcome::Refused(error.to_string()),
     }
+}
+
+/// The core terms, with `nada` aliased to `@none` and `l` to `@list`.
+fn aliasing_terms() -> ExpansionKeyTerms {
+    let mut terms = ExpansionKeyTerms::core().clone();
+    terms.record("nada", TermReading::Keyword(Keyword::None));
+    terms.record("l", TermReading::Keyword(Keyword::List));
+    terms
 }
 
 /// What the request text of `payload` decodes and screens as, read as an
 /// entity Fragment.
 fn patch_outcome(payload: &Value) -> Outcome {
     match <EntityPatch>::from_request_text(payload.to_string().as_bytes(), ContextReading::keyword_spellings()) {
-        Ok(patch) => screened(screen_compact_patch(&patch)),
+        Ok(patch) => screened(screen_compact_patch(&patch, ExpansionKeyTerms::core())),
         Err(error) => Outcome::Refused(error.to_string()),
     }
 }
@@ -119,7 +158,7 @@ fn patch_outcome(payload: &Value) -> Outcome {
 /// fragment.
 fn merge_outcome(payload: &Value) -> Outcome {
     match <EntityPatch<MergeMember>>::from_request_text(payload.to_string().as_bytes(), ContextReading::keyword_spellings()) {
-        Ok(patch) => screened(screen_compact_patch(&patch)),
+        Ok(patch) => screened(screen_compact_patch(&patch, ExpansionKeyTerms::core())),
         Err(error) => Outcome::Refused(error.to_string()),
     }
 }
@@ -129,7 +168,7 @@ fn merge_outcome(payload: &Value) -> Outcome {
 fn attribute_outcome(name: &str, node: &Value) -> Outcome {
     let text = RawValue::from_string(node.to_string()).expect("the fixture is JSON");
     match <AttributeValue as MemberReading>::from_node(name, JsonPiece::new(&text)) {
-        Ok(member) => screened(screen_compact_attribute(name, &member)),
+        Ok(member) => screened(screen_compact_attribute(name, &member, ExpansionKeyTerms::core())),
         Err(error) => Outcome::Refused(error.to_string()),
     }
 }
@@ -137,7 +176,7 @@ fn attribute_outcome(name: &str, node: &Value) -> Outcome {
 /// The payloads each breaking, or narrowly keeping, one of the rules at a
 /// different depth and in a different shape, and what they are met with.
 fn corpus() -> Vec<(Value, Outcome)> {
-    [seal_cases(), node_cases(), key_cases()].into_iter().flatten().collect()
+    [seal_cases(), node_cases(), key_cases(), dropped_cases()].into_iter().flatten().collect()
 }
 
 /// The corpus payloads that carry the seals of clause 4.5.2.2.
@@ -289,6 +328,99 @@ fn key_cases() -> Vec<(Value, Outcome)> {
         ),
         (
             entity(json!({"label": {"type": "LanguageProperty", "languageMap": {"en": "x", "@none": "y"}}})),
+            Outcome::Admitted,
+        ),
+    ]
+}
+
+/// The corpus payloads that hold a key standing for a keyword JSON-LD expansion
+/// drops, or a JSON `null`, inside a value, and the ones that keep a keyword
+/// or a null where expansion keeps it.
+fn dropped_cases() -> Vec<(Value, Outcome)> {
+    let point = |members: Value| {
+        let mut geometry = json!({"type": "Point", "coordinates": [1.0, 2.0]});
+        if let (Some(target), Value::Object(members)) = (geometry.as_object_mut(), members) {
+            target.extend(members);
+        }
+        json!({"type": "GeoProperty", "value": geometry})
+    };
+    vec![
+        (
+            entity(json!({"location": {"@none": {"type": "GeoProperty", "value": {"type": "Point", "coordinates": [1.0, 2.0]}}}})),
+            dropped_at(
+                &[PathSegment::Member("location"), PathSegment::Member("value"), PathSegment::Member("@none")],
+                Keyword::None,
+            ),
+        ),
+        (
+            entity(json!({"p": {"type": "Property", "value": {"@vocab": "v", "name": "y"}}})),
+            dropped_at(
+                &[PathSegment::Member("p"), PathSegment::Member("value"), PathSegment::Member("@vocab")],
+                Keyword::Vocab,
+            ),
+        ),
+        (
+            entity(json!({"location": point(json!({"props": {"@none": 1}}))})),
+            dropped_at(
+                &[
+                    PathSegment::Member("location"),
+                    PathSegment::Member("value"),
+                    PathSegment::Member("props"),
+                    PathSegment::Member("@none"),
+                ],
+                Keyword::None,
+            ),
+        ),
+        (
+            entity(json!({"location": point(json!({"": 1}))})),
+            empty_key_at(&[PathSegment::Member("location"), PathSegment::Member("value"), PathSegment::Member("")]),
+        ),
+        (
+            entity(json!({"l": {"type": "ListProperty", "valueList": [1, {"@language": "en", "b": 1}]}})),
+            dropped_at(
+                &[
+                    PathSegment::Member("l"),
+                    PathSegment::Member("valueList"),
+                    PathSegment::Index(1),
+                    PathSegment::Member("@language"),
+                ],
+                Keyword::Language,
+            ),
+        ),
+        (
+            entity(json!({"p": {"type": "Property", "value": 1, "q": {"type": "Property", "value": {"@none": 1}}}})),
+            dropped_at(
+                &[
+                    PathSegment::Member("p"),
+                    PathSegment::Member("q"),
+                    PathSegment::Member("value"),
+                    PathSegment::Member("@none"),
+                ],
+                Keyword::None,
+            ),
+        ),
+        (
+            entity(json!({"tags": {"type": "Property", "value": [null]}})),
+            null_at(&[PathSegment::Member("tags"), PathSegment::Member("value"), PathSegment::Index(0)]),
+        ),
+        (
+            entity(json!({"p": {"type": "Property", "value": {"a": null, "b": 1}}})),
+            null_at(&[PathSegment::Member("p"), PathSegment::Member("value"), PathSegment::Member("a")]),
+        ),
+        (
+            entity(json!({"location": point(json!({"props": {"a": null}}))})),
+            null_at(&[
+                PathSegment::Member("location"),
+                PathSegment::Member("value"),
+                PathSegment::Member("props"),
+                PathSegment::Member("a"),
+            ]),
+        ),
+        (
+            entity(json!({
+                "p": {"type": "Property", "value": {"languageMap": {"@none": "x", "en": "y"}, "nil": {"@type": "@json", "@value": null}}},
+                "location": point(json!({"props": {"@value": {"a": null}, "@type": "@json"}}))
+            })),
             Outcome::Admitted,
         ),
     ]
@@ -639,6 +771,145 @@ fn a_keyword_form_key_is_refused_at_every_depth() {
     ] {
         assert_eq!(outcome(&payload), expected, "{payload}");
     }
+}
+
+/// JSON-LD 1.1 section 4.1.6: a term the context aliases to a keyword is that
+/// keyword, as an attribute name, a sub-attribute name or a key of a value;
+/// expansion drops `@none` from a node object and `@list` from the top level
+/// of a document.
+#[test]
+fn a_name_or_a_key_the_context_aliases_to_a_dropped_keyword_is_refused() {
+    let terms = aliasing_terms();
+    for (payload, expected) in [
+        (
+            entity(json!({"nada": {"type": "Property", "value": 1}})),
+            dropped_at(&[PathSegment::Member("nada")], Keyword::None),
+        ),
+        (
+            entity(json!({"l": {"type": "Property", "value": 1}})),
+            Outcome::Keyed(CompactKeyError::DroppedTopLevelList {
+                path: JsonPointer::from_walk(&[PathSegment::Member("l")]),
+            }),
+        ),
+        (
+            entity(json!({"p": {"type": "Property", "value": 1, "nada": {"type": "Property", "value": 2}}})),
+            dropped_at(&[PathSegment::Member("p"), PathSegment::Member("nada")], Keyword::None),
+        ),
+        (
+            entity(json!({"p": {"type": "Property", "value": {"nada": 1, "name": "y"}}})),
+            dropped_at(
+                &[PathSegment::Member("p"), PathSegment::Member("value"), PathSegment::Member("nada")],
+                Keyword::None,
+            ),
+        ),
+        (
+            entity(json!({"p": {"type": "Property", "value": 1, "l": {"type": "Property", "value": 2}}})),
+            Outcome::Admitted,
+        ),
+    ] {
+        assert_eq!(outcome_under(&payload, &terms), expected, "{payload}");
+        assert_eq!(outcome(&payload), Outcome::Admitted, "{payload}");
+    }
+}
+
+/// A member written under a term that redefines its core term is held as
+/// written and read under that term: the keys of a value under a term whose
+/// container is `@language` are tags, and a value under any other term is
+/// read as JSON-LD, its dropped keys refused.
+#[test]
+fn a_redefined_member_is_screened_under_its_own_term() {
+    let mut aliases = CoreTermAliases::keyword_spellings().clone();
+    aliases.redefine("lv", "value");
+    aliases.redefine("tv", "value");
+    let mut keys = ExpansionKeyTerms::core().clone();
+    keys.record("lv", TermReading::LanguageMap);
+    let terms = ContextTerms::new(aliases, ContainerTerms::none(), keys);
+    let screened_under_terms = |payload: &Value| match <Entity>::from_request_text(payload.to_string().as_bytes(), terms.reading()) {
+        Ok(entity) => screened(screen_compact_entity(&entity, terms.key_terms())),
+        Err(error) => Outcome::Refused(error.to_string()),
+    };
+    assert_eq!(
+        screened_under_terms(&entity(json!({"p": {"type": "Property", "lv": {"@none": "x", "en": "y"}}}))),
+        Outcome::Admitted
+    );
+    assert_eq!(
+        screened_under_terms(&entity(json!({"p": {"type": "Property", "tv": {"@none": 1, "b": 2}}}))),
+        dropped_at(
+            &[PathSegment::Member("p"), PathSegment::Member("value"), PathSegment::Member("@none")],
+            Keyword::None
+        )
+    );
+}
+
+/// The IRI of the core term `value`.
+const HAS_VALUE: &str = "https://uri.etsi.org/ngsi-ld/hasValue";
+
+/// What the request text of `payload` decodes and screens as, read as an
+/// Entity under the user `@context` `context` processed with the Core
+/// `@context`.
+async fn outcome_under_context(context: &Value, payload: &Value) -> Outcome {
+    let engine = JsonLdEngine::builder().allow_remote(false).build().expect("the offline engine builds");
+    let spec = ContextSpec::from_body(JsonLiteral::admit(&context.to_string()).expect("the context is JSON"));
+    let processed = engine.expansion_context(&spec).await.expect("the context processes");
+    let terms = processed.terms();
+    match <Entity>::from_request_text(payload.to_string().as_bytes(), terms.reading()) {
+        Ok(entity) => screened(screen_compact_entity(&entity, terms.key_terms())),
+        Err(error) => Outcome::Refused(error.to_string()),
+    }
+}
+
+/// A value written under a term that redefines `value` by a `@language` of
+/// its own is held as written for the JSON-LD processor, which drops a key of
+/// keyword form from it as from any value; the refusal is located at the core
+/// member the term stands for.
+#[tokio::test]
+async fn a_value_held_under_a_redefining_term_is_screened_at_its_core_name() {
+    let context = json!({"v": {"@id": HAS_VALUE, "@language": "fr"}});
+    let payload = entity(json!({"a": {"type": "Property", "v": {"@foo": 1, "k": "x"}}}));
+    assert_eq!(
+        outcome_under_context(&context, &payload).await,
+        keyword_form_at(&[PathSegment::Member("a"), PathSegment::Member("value"), PathSegment::Member("@foo")])
+    );
+}
+
+/// JSON-LD 1.1 API, Expansion Algorithm step 13.6: under a term whose type
+/// mapping is `@json` the value is one JSON literal, its keys and nulls data,
+/// and under a term whose container is `@language` its keys are tags.
+#[tokio::test]
+async fn a_value_held_under_a_json_or_language_map_term_keeps_its_keys() {
+    let context = json!({
+        "jv": {"@id": HAS_VALUE, "@type": "@json"},
+        "lv": {"@id": HAS_VALUE, "@container": "@language"}
+    });
+    for payload in [
+        entity(json!({"a": {"type": "Property", "jv": {"@foo": 1, "@none": null, "": 2}}})),
+        entity(json!({"a": {"type": "Property", "lv": {"@none": "x", "en": "y"}}})),
+    ] {
+        assert_eq!(outcome_under_context(&context, &payload).await, Outcome::Admitted, "{payload}");
+    }
+}
+
+/// An attribute an entity holds as written under a term that redefines a core
+/// attribute is screened as an attribute member, located at the core member.
+#[tokio::test]
+async fn an_entity_attribute_held_under_a_redefining_term_is_screened_as_an_attribute() {
+    let context = json!({"loc": {"@id": "https://uri.etsi.org/ngsi-ld/location", "@language": "fr"}});
+    let payload = entity(json!({"loc": {
+        "type": "GeoProperty",
+        "value": {"type": "Point", "coordinates": [1.0, 2.0], "props": {"@none": 1}}
+    }}));
+    assert_eq!(
+        outcome_under_context(&context, &payload).await,
+        dropped_at(
+            &[
+                PathSegment::Member("location"),
+                PathSegment::Member("value"),
+                PathSegment::Member("props"),
+                PathSegment::Member("@none"),
+            ],
+            Keyword::None
+        )
+    );
 }
 
 /// A key starting with `@` that is no keyword form (it holds more than

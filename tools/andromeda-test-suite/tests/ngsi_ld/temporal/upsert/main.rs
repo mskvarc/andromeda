@@ -78,3 +78,4 @@ mod o_tmp_ups_9030;
 mod o_tmp_ups_9031;
 mod o_tmp_ups_9095;
 mod o_tmp_ups_9096;
+mod o_tmp_ups_9550;

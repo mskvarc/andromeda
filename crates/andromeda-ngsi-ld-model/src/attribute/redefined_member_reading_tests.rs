@@ -20,6 +20,7 @@ use andromeda_ngsi_ld_representation::{
     container_terms::ContainerTerms,
     context_terms::ContextTerms,
     core_term_aliases::CoreTermAliases,
+    expansion_key_terms::ExpansionKeyTerms,
     redefined_members::RedefinedMembers,
 };
 use serde_json::{Value, json, value::RawValue};
@@ -40,7 +41,7 @@ fn redefining_terms() -> ContextTerms {
     ] {
         aliases.redefine(term, core);
     }
-    ContextTerms::new(aliases, ContainerTerms::none())
+    ContextTerms::new(aliases, ContainerTerms::none(), ExpansionKeyTerms::core().clone())
 }
 
 /// The one instance `member` is, read through `reading`.
@@ -203,7 +204,7 @@ fn a_plural_member_under_a_redefining_term_is_no_simplified_attribute() {
     let mut aliases = CoreTermAliases::keyword_spellings().clone();
     aliases.alias("vs", "values");
     aliases.redefine("vals", "values");
-    let terms = ContextTerms::new(aliases, ContainerTerms::none());
+    let terms = ContextTerms::new(aliases, ContainerTerms::none(), ExpansionKeyTerms::core().clone());
     let evolution = |plural: &str| {
         let body = json!({"id": "urn:ngsi-ld:Thing:plural", "type": "Thing", "speed": {"type": "Property", plural: [[1, "2020-01-01T00:00:00Z"]]}});
         WrittenTemporalEntity::from_request_text(body.to_string().as_bytes(), terms.reading())
@@ -219,7 +220,7 @@ fn a_plural_member_under_a_redefining_term_is_no_simplified_attribute() {
 fn a_context_without_a_redefining_term_holds_nothing() {
     let mut aliases = CoreTermAliases::keyword_spellings().clone();
     aliases.alias("v", "value");
-    let terms = ContextTerms::new(aliases, ContainerTerms::none());
+    let terms = ContextTerms::new(aliases, ContainerTerms::none(), ExpansionKeyTerms::core().clone());
     let read = instance(&json!({"type": "Property", "v": [1]}), terms.reading());
     let Attribute::Property(property) = &read else {
         panic!("a Property: {read:?}");

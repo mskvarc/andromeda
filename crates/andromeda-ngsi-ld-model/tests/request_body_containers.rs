@@ -18,6 +18,7 @@ use andromeda_ngsi_ld_representation::{
     container_terms::{ContainerTerms, TermContainer},
     context_terms::ContextTerms,
     core_term_aliases::CoreTermAliases,
+    expansion_key_terms::ExpansionKeyTerms,
 };
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -36,7 +37,7 @@ fn terms() -> ContextTerms {
     containers.contain("brand", TermContainer::Map);
     containers.contain("tags", TermContainer::Set);
     containers.contain("n", TermContainer::Nest);
-    ContextTerms::new(aliases, containers)
+    ContextTerms::new(aliases, containers, ExpansionKeyTerms::core().clone())
 }
 
 /// `T` read from `text` under the terms of [`terms`].

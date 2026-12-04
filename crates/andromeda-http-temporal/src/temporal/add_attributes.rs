@@ -53,7 +53,7 @@ pub(crate) async fn add_attrs(
     let service = &state.temporal;
     // Clause 5.6.12.4 runs the clause 5.5.4 validation before the forwarding
     // phase, the Fragment's `id` included (clause 5.4).
-    admit_added_attributes(&id, &payload, &uri)?;
+    admit_added_attributes(&id, &payload, context.terms().key_terms(), &uri)?;
 
     if params.local.unwrap_or(false) {
         service.add_attrs(&target, &id, payload, &context).await.with_instance(&uri)?;

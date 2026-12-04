@@ -83,7 +83,7 @@ use andromeda_ngsi_ld_expansion::written_member::WrittenMember;
 use andromeda_ngsi_ld_lexicon::attribute_name::AttributeName;
 use andromeda_ngsi_ld_model::entity::{Entity, EntityPatch};
 use andromeda_ngsi_ld_problem_details::error_type::NgsiLdErrorType;
-use andromeda_ngsi_ld_representation::compact_key_admission::CompactKeyError;
+use andromeda_ngsi_ld_representation::{compact_key_admission::CompactKeyError, expansion_key_terms::ExpansionKeyTerms};
 use thiserror::Error;
 
 /// Why a payload a client wrote is not admitted.
@@ -124,23 +124,23 @@ impl EntityHttpClassify for WrittenPayloadRefusal {
 /// half of the screening reads before the expanded half runs.
 pub(crate) trait WrittenEntityPayload: WritePayload {
     /// Screen the payload under the key rule decidable only on its compact
-    /// form.
+    /// form, its keys read through `terms`.
     ///
     /// # Errors
     ///
-    /// Returns the first key clause 4.6.4 refuses.
-    fn screen(&self) -> Result<(), CompactKeyError>;
+    /// Returns the first key or null clause 4.6.4 refuses.
+    fn screen(&self, terms: &ExpansionKeyTerms) -> Result<(), CompactKeyError>;
 }
 
 impl<M: WrittenMember + Sync> WrittenEntityPayload for Entity<M> {
-    fn screen(&self) -> Result<(), CompactKeyError> {
-        screen_compact_entity(self)
+    fn screen(&self, terms: &ExpansionKeyTerms) -> Result<(), CompactKeyError> {
+        screen_compact_entity(self, terms)
     }
 }
 
 impl<M: WrittenMember + Sync> WrittenEntityPayload for EntityPatch<M> {
-    fn screen(&self) -> Result<(), CompactKeyError> {
-        screen_compact_patch(self)
+    fn screen(&self, terms: &ExpansionKeyTerms) -> Result<(), CompactKeyError> {
+        screen_compact_patch(self, terms)
     }
 }
 
@@ -150,15 +150,15 @@ impl<M: WrittenMember + Sync> WrittenEntityPayload for EntityPatch<M> {
 ///
 /// # Errors
 ///
-/// Returns the first key clause 4.6.4 refuses, and the first placement clause
-/// 5.5.4 refuses for `W`.
+/// Returns the first key or null clause 4.6.4 refuses, and the first placement
+/// clause 5.5.4 refuses for `W`.
 pub(crate) async fn admit_written_entity<W: EntityWriteKind>(
     service: &EntityService,
     payload: &impl WrittenEntityPayload<Member = W::Member>,
     context: &AdmittedContext,
     families: WrittenFamilies,
 ) -> Result<AdmittedEntity<W>, WrittenPayloadRefusal> {
-    payload.screen()?;
+    payload.screen(context.terms().key_terms())?;
     Ok(service.admit_entity_write(payload, context, families).await?)
 }
 
@@ -174,7 +174,7 @@ pub(crate) async fn admit_written_attribute<'a, W: AttributeWriteKind>(
     payload: &W::Member,
     context: &AdmittedContext,
 ) -> Result<AdmittedAttribute<'a, W>, WrittenPayloadRefusal> {
-    screen_compact_attribute(attribute.as_str(), payload)?;
+    screen_compact_attribute(attribute.as_str(), payload, context.terms().key_terms())?;
     Ok(service.admit_attribute_write::<W>(attribute, payload, context).await?)
 }
 
@@ -182,6 +182,7 @@ pub(crate) async fn admit_written_attribute<'a, W: AttributeWriteKind>(
 mod tests {
     use crate::compact_screening::screen_compact_entity;
     use andromeda_ngsi_ld_model::entity::Entity;
+    use andromeda_ngsi_ld_representation::expansion_key_terms::ExpansionKeyTerms;
     use serde_json::{Value, json};
 
     /// The entity a written payload decodes into, as the extractor produces it.
@@ -198,7 +199,7 @@ mod tests {
             "belongsTo": {"type": "Relationship", "object": "urn:ngsi-ld:Site:1"},
             "location": {"type": "GeoProperty", "value": {"type": "Point", "coordinates": [13.4, 52.5]}}
         });
-        assert!(screen_compact_entity(&entity(&payload)).is_ok());
+        assert!(screen_compact_entity(&entity(&payload), ExpansionKeyTerms::core()).is_ok());
     }
 
     /// Clause 4.5.3.2, "Prohibited": on a Relationship in the normalized
@@ -252,7 +253,7 @@ mod tests {
                 }
             }
         });
-        assert!(screen_compact_entity(&entity(&payload)).is_ok());
+        assert!(screen_compact_entity(&entity(&payload), ExpansionKeyTerms::core()).is_ok());
     }
 
     /// Clause 5.2.4: a node declaring a token outside the eight attribute

@@ -19,6 +19,7 @@ use andromeda_ngsi_ld_representation::{
     container_terms::ContainerTerms,
     context_terms::ContextTerms,
     core_term_aliases::CoreTermAliases,
+    expansion_key_terms::ExpansionKeyTerms,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json, value::RawValue};
@@ -231,7 +232,7 @@ fn a_body_reads_alike_from_text_and_tree_under_aliases() {
     let mut aliases = CoreTermAliases::keyword_spellings().clone();
     aliases.alias("kind", "type");
     aliases.alias("v", "value");
-    let terms = ContextTerms::new(aliases, ContainerTerms::none());
+    let terms = ContextTerms::new(aliases, ContainerTerms::none(), ExpansionKeyTerms::core().clone());
     let plain =
         r#"{"id": "urn:ngsi-ld:Vehicle:1", "type": "Vehicle", "speed": {"type": "Property", "value": 5, "accuracy": {"type": "Property", "value": 0.5}}}"#;
     for spelled in [

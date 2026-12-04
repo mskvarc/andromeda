@@ -38,7 +38,9 @@
 //! the only one about the keys a document is written with rather than which
 //! members an attribute may carry: clause 5.5.7 admits a user `@context` at
 //! the top level of an NGSI-LD document and nowhere else, and clause 4.6.4
-//! refuses a key JSON-LD expansion would drop or rewrite past recovery.
+//! refuses a key or a null JSON-LD expansion would drop or rewrite past
+//! recovery, each key read through the [`expansion_key_terms`] of the
+//! request's context.
 //!
 //! [`core_term_aliases`] is the one rule for a core term written under
 //! another term: the clause 4.4 keyword spellings `@id` and `@type`, and the
@@ -70,6 +72,7 @@ pub mod context_terms;
 pub mod core_term_aliases;
 pub mod decode_message;
 pub mod embedded_context_admission;
+pub mod expansion_key_terms;
 pub mod family_member_admission;
 pub mod held_member;
 pub mod join_mode;

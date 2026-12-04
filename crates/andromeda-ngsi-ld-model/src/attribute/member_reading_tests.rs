@@ -26,6 +26,7 @@ use andromeda_ngsi_ld_representation::{
     context_terms::ContextTerms,
     core_term_aliases::CoreTermAliases,
     decode_message::DecodeMessage,
+    expansion_key_terms::ExpansionKeyTerms,
 };
 use pretty_assertions::assert_eq;
 use serde_json::{Value, json, value::RawValue};
@@ -637,7 +638,7 @@ fn an_aliased_instance_reads_typed() {
     aliases.alias("kind", "type");
     aliases.alias("v", "value");
     aliases.alias("Prop", "Property");
-    let terms = ContextTerms::new(aliases, ContainerTerms::none());
+    let terms = ContextTerms::new(aliases, ContainerTerms::none(), ExpansionKeyTerms::core().clone());
     let instance = single_through(&json!({"kind": "Prop", "v": 21, "unitCode": "CEL"}), terms.reading());
     assert_eq!(property_value(&instance), &NgsiLdValue::from(literal("21")));
     let Attribute::Property(property) = &instance else {
@@ -656,7 +657,7 @@ fn an_aliased_geometry_and_object_list_read_typed() {
     aliases.alias("tps", "type");
     aliases.alias("o", "object");
     aliases.alias("ident", "id");
-    let terms = ContextTerms::new(aliases, ContainerTerms::none());
+    let terms = ContextTerms::new(aliases, ContainerTerms::none(), ExpansionKeyTerms::core().clone());
     let geo = single_through(
         &json!({"tps": "GeoProperty", "value": {"tps": "Point", "coordinates": [1, 2]}}),
         terms.reading(),
@@ -697,7 +698,7 @@ fn an_aliased_geometry_and_object_list_read_typed() {
 fn an_object_list_entry_written_as_a_node_reference_is_refused_in_every_spelling() {
     let mut aliases = CoreTermAliases::keyword_spellings().clone();
     aliases.alias("ident", "id");
-    let terms = ContextTerms::new(aliases, ContainerTerms::none());
+    let terms = ContextTerms::new(aliases, ContainerTerms::none(), ExpansionKeyTerms::core().clone());
     let target = "urn:ngsi-ld:T:1";
     for (member, entry, reading) in [
         ("objectList", json!({"id": target}), ContextReading::keyword_spellings()),
@@ -731,7 +732,7 @@ fn an_object_list_entry_written_as_a_node_reference_is_refused_in_every_spelling
 fn an_object_list_entry_written_as_a_string_under_an_alias_of_object_list_is_read() {
     let mut aliases = CoreTermAliases::keyword_spellings().clone();
     aliases.alias("ol", "objectList");
-    let terms = ContextTerms::new(aliases, ContainerTerms::none());
+    let terms = ContextTerms::new(aliases, ContainerTerms::none(), ExpansionKeyTerms::core().clone());
     let list = single_through(&json!({"type": "ListRelationship", "ol": ["urn:ngsi-ld:T:1"]}), terms.reading());
     let Attribute::ListRelationship(list) = &list else {
         panic!("a ListRelationship: {list:?}");
@@ -825,7 +826,7 @@ fn tags_in_a_set(aliases: CoreTermAliases, core_containers: &[&str]) -> ContextT
     for term in core_containers {
         containers.contain(term, TermContainer::Set);
     }
-    ContextTerms::new(aliases, containers)
+    ContextTerms::new(aliases, containers, ExpansionKeyTerms::core().clone())
 }
 
 /// IETF RFC 7946 section 6.1: a foreign member of a geometry is data, so the
@@ -888,8 +889,14 @@ fn a_merge_reads_an_object_list_entry_through_the_term_for_has_object() {
     let mut set_containers = ContainerTerms::none();
     set_containers.contain("objs", TermContainer::Set);
     for (terms, entry) in [
-        (ContextTerms::new(aliases, ContainerTerms::none()), json!({"o": "urn:ngsi-ld:T:1"})),
-        (ContextTerms::new(set_aliases, set_containers), json!({"objs": ["urn:ngsi-ld:T:1"]})),
+        (
+            ContextTerms::new(aliases, ContainerTerms::none(), ExpansionKeyTerms::core().clone()),
+            json!({"o": "urn:ngsi-ld:T:1"}),
+        ),
+        (
+            ContextTerms::new(set_aliases, set_containers, ExpansionKeyTerms::core().clone()),
+            json!({"objs": ["urn:ngsi-ld:T:1"]}),
+        ),
     ] {
         let text = json!({"members": {"type": "ListRelationship", "objectList": [entry]}}).to_string();
         let merge = <EntityPatch<MergeMember>>::from_request_text(text.as_bytes(), terms.reading()).expect("the merge fragment reads");

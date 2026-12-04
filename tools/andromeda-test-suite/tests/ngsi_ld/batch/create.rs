@@ -27,3 +27,4 @@ mod o_bat_cre_2700;
 mod o_bat_cre_9009;
 mod o_bat_cre_9010;
 mod o_bat_cre_9013;
+mod o_bat_cre_9550;

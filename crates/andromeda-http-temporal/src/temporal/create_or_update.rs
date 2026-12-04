@@ -72,7 +72,7 @@ pub(crate) async fn create_or_update(
     let service = &state.temporal;
     // Clause 5.6.11.4 opens with the clause 5.5.4 validation and forwards only
     // afterwards.
-    admit_written_evolution(&payload, &uri)?;
+    admit_written_evolution(&payload, context.terms().key_terms(), &uri)?;
 
     if params.local.unwrap_or(false) {
         let result = service.create_or_update(&target, payload, &context).await;

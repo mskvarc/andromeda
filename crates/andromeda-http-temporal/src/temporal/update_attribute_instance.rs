@@ -65,7 +65,7 @@ pub(crate) async fn update_attr_instance(
     // seals clauses 4.5.3.2 and 4.5.3.3 prohibit, and a user `@context` clause
     // 5.5.7 refuses below the top level, are held to it as to any written
     // Temporal Evolution.
-    admit_written_instance(&id, &payload, &uri)?;
+    admit_written_instance(&id, &payload, context.terms().key_terms(), &uri)?;
 
     if params.local.unwrap_or(false) {
         service
