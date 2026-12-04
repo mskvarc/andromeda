@@ -497,6 +497,19 @@ mod tests {
         pretty_assertions::assert_eq!(presented.body(), &literal(&json!(["https://example.com/a.jsonld", core()])));
     }
 
+    /// Clause 5.2.3: the `@context` a response presents is the one the call
+    /// provided, so a `@base` the broker gives no effect is presented, and
+    /// hosted for a `Link`, as the client wrote it.
+    #[tokio::test]
+    async fn a_base_is_presented_and_linked_as_the_client_wrote_it() {
+        const BASE: &str = "http://example.org/things/";
+        pretty_assertions::assert_eq!(body_for(json!([{"@base": BASE}, core()])).await, json!([{"@base": BASE}, core()]));
+        pretty_assertions::assert_eq!(
+            target_for(json!({"@base": "things/", "speed": "https://example.com/speed"})).await,
+            ContextLinkTarget::Hosted(literal(&json!([{"@base": "things/", "speed": "https://example.com/speed"}, core()])))
+        );
+    }
+
     /// The test double that holds no document appends the core context.
     #[tokio::test]
     async fn a_lookup_holding_no_document_appends_the_core_context() {

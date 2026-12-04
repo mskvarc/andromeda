@@ -1,7 +1,8 @@
 //! Why a context URL did not resolve to a document.
 //!
-//! [`LoaderError`] is the error the JSON-LD processor sees, because
-//! [`jsonld::Loader`] fixes the associated type. [`JsonLdError`] is the error
+//! [`LoaderError`](crate::loader::error::LoaderError) is the error the JSON-LD
+//! processor sees, because [`jsonld::Loader`] fixes the associated type.
+//! [`JsonLdError`](crate::error::JsonLdError) is the error
 //! the rest of the crate sees. The conversion between them is the whole of
 //! this module: it exists so a loading failure keeps its URL, its status and
 //! its reason as separate fields all the way to whoever renders the Problem

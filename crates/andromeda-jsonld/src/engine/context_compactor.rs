@@ -82,7 +82,7 @@ impl ContextCompactor<'_> {
     /// # Errors
     ///
     /// Returns [`JsonLdError::Compaction`] when compaction fails for any other
-    /// reason, [`JsonLdError::InlineContextInvalid`] when the resolved
+    /// reason, [`JsonLdError::ContextUnprocessable`] when the resolved
     /// `@context` is not a JSON-LD context, a context-loading variant when a
     /// context did not resolve, and [`JsonLdError::ProcessorText`] for text
     /// that is not JSON.
@@ -177,7 +177,7 @@ impl ContextCompactor<'_> {
     ///
     /// # Errors
     ///
-    /// Returns [`JsonLdError::InlineContextInvalid`] when the resolved
+    /// Returns [`JsonLdError::ContextUnprocessable`] when the resolved
     /// `@context` is not a JSON-LD context, a context-loading variant when a
     /// context did not resolve, or [`JsonLdError::Compaction`] when it did not
     /// process.

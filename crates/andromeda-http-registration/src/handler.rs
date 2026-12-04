@@ -228,9 +228,13 @@ pub(crate) async fn delete(
 
 #[cfg(test)]
 mod tests {
-    use andromeda_http_extraction::jsonld::JsonLd;
+    use andromeda_http_extraction::{jsonld::JsonLd, request_decode_bounds::read_within, undecodable_body::UndecodableBody};
     use andromeda_http_response::extraction_rejection::ExtractorRejection;
-    use andromeda_jsonld::user_context_admission::AdmittedContext;
+    use andromeda_jsonld::{
+        engine::processor::JsonLdEngine,
+        user_context_admission::{AdmittedContext, admit_user_context},
+    };
+    use andromeda_ngsi_ld_lexicon::uri::UriParseError;
     use andromeda_ngsi_ld_problem_details::error_type::NgsiLdErrorType;
     use andromeda_registration::registration_body::RegistrationBody;
     use axum::{
@@ -258,6 +262,55 @@ mod tests {
             assert_eq!(problem.problem().error_type(), NgsiLdErrorType::BadRequestData);
             problem.problem().detail().to_owned()
         })
+    }
+
+    /// The refusal `body`, sent as `content_type` as the body of a Create
+    /// Context Source Registration request, fails to decode with once the
+    /// context it names was admitted, and the detail of the `BadRequestData`
+    /// it is answered with.
+    async fn refused_under_its_context(content_type: &str, body: String) -> (UndecodableBody, String) {
+        let request = Request::builder()
+            .uri("/ngsi-ld/v1/csourceRegistrations")
+            .header(CONTENT_TYPE, content_type)
+            .header(CONTENT_LENGTH, body.len())
+            .body(Body::from(body.clone()))
+            .expect("the request builds");
+        let JsonLd { body: held, context } = JsonLd::<RegistrationBody>::from_request(request, &())
+            .await
+            .unwrap_or_else(|rejection: ExtractorRejection| panic!("the request is extracted: {rejection:?}"));
+        let engine = JsonLdEngine::builder().allow_remote(false).build().expect("the engine builds");
+        let admitted = admit_user_context(&engine, context).await.expect("the context is admitted");
+        let reading = admitted.terms().reading();
+        let Err(source) = read_within::<RegistrationBody>(None, body.as_bytes(), reading) else {
+            panic!("the registration was decoded");
+        };
+        let refusal = UndecodableBody::of_text::<RegistrationBody>(body.as_bytes(), reading, source);
+        let Err(problem) = held.admitted(&admitted).await else {
+            panic!("the registration was read");
+        };
+        pretty_assertions::assert_eq!(problem.problem().error_type(), NgsiLdErrorType::BadRequestData);
+        (refusal, problem.problem().detail().to_owned())
+    }
+
+    /// Table 5.2.8-1: the `id` of an `EntityInfo` is a URI, so a registration whose
+    /// `information` names one written as a relative reference is
+    /// `BadRequestData`, refused alike with and without a `@base`.
+    #[tokio::test]
+    async fn a_relative_entity_info_id_is_refused_alike_with_and_without_a_base() {
+        let members = r#""type": "ContextSourceRegistration", "endpoint": "https://source.example.org", "information": [{"entities": [{"id": "e1", "type": "Vehicle"}]}]"#;
+        let context = r#""@context": [{"@base": "http://example.org/things/"}, "https://uri.etsi.org/ngsi-ld/v1/ngsi-ld-core-context-v1.9.jsonld"]"#;
+        for (content_type, body) in [
+            ("application/json", format!("{{{members}}}")),
+            ("application/ld+json", format!("{{{context}, {members}}}")),
+        ] {
+            let (refusal, detail) = refused_under_its_context(content_type, body).await;
+            let UndecodableBody::Member { member, reason } = &refusal else {
+                panic!("{content_type}: the refusal names no member: {refusal}");
+            };
+            pretty_assertions::assert_eq!(member.to_string(), "information[0].entities[0].id", "{content_type}");
+            pretty_assertions::assert_eq!(reason.to_string(), UriParseError.to_string(), "{content_type}");
+            pretty_assertions::assert_eq!(detail, refusal.to_string(), "{content_type}");
+        }
     }
 
     /// Clause 5.9.2: a registration with a geometry location and a member the

@@ -4,7 +4,7 @@
 //! as another (clause 4.6.2).
 
 use crate::{
-    expansion_fixture::{engine, entity},
+    expansion_fixture::{FixtureFailure, engine, entity},
     normalization::Normalization,
 };
 use andromeda_ngsi_ld_entity::{member_shape::MemberShape, refusal::EntityRefusal};
@@ -55,6 +55,32 @@ async fn a_value_type_that_expands_to_no_iri_is_refused() {
     for value in UNEXPANDABLE_VALUES {
         let refusal = refusal_of("p", json!({"type": "Property", "value": 1, "valueType": value})).await;
         assert!(refuses_as_not_absolute(&refusal, MemberShape::ValueType), "{value}: {refusal:?}");
+    }
+}
+
+/// Tables 5.2.4-1, 5.2.6-1 and 5.2.37-1: an `id`, an `object`, a `datasetId`
+/// and an `objectList` entry are URIs, so a relative reference is refused by
+/// the typed request before either expansion runs, whether or not the request
+/// context sets a `@base` to resolve it against.
+#[tokio::test]
+async fn a_relative_identifier_is_refused_before_expansion_with_or_without_a_base() {
+    let attributes = [
+        ("id", json!("e1")),
+        ("owner", json!({"type": "Relationship", "object": "e2"})),
+        ("owner", json!({"type": "Relationship", "object": "urn:ngsi-ld:Thing:o", "datasetId": "d1"})),
+        ("route", json!({"type": "ListRelationship", "objectList": [{"object": "s1"}]})),
+        ("route", json!({"type": "ListRelationship", "objectList": ["s1"]})),
+    ];
+    for context in [None, Some(json!([{"@base": "http://example.org/things/"}]))] {
+        for (name, member) in &attributes {
+            let mut body = json!({"id": "urn:ngsi-ld:Thing:r", "type": "Thing"});
+            body[*name] = member.clone();
+            if let Some(context) = &context {
+                body["@context"] = context.clone();
+            }
+            let outcome = entity(&engine(), body, Normalization::Entity).await;
+            assert!(matches!(outcome, Err(FixtureFailure::NotTyped(_))), "{name} under {context:?}");
+        }
     }
 }
 

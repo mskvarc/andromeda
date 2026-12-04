@@ -27,6 +27,7 @@ use crate::{
     document_context::{ReferenceReading, resolved_context},
     engine::{
         context_syntax::context_syntax,
+        document_base::without_base_iri,
         expansion_context_id::ExpansionContextId,
         processing_warning::LoggedWarnings,
         processor::JsonLdEngine,
@@ -162,23 +163,34 @@ impl ExpansionContext {
     }
 
     /// Resolve and process the `@context` a spec selects, as a document
-    /// written under it is processed.
+    /// written under it is processed, into an active context with no base IRI:
+    /// an NGSI-LD document has none, so a relative `@id` is expanded to the
+    /// text it is written as. The property-scoped contexts kept beside it are
+    /// processed on top of it and cleared of a base IRI alike. The processor
+    /// route ([`ExpansionContext::expand_text`]) processes a scoped context
+    /// again where a document enters it, with JSON-LD 1.1 API Context
+    /// Processing step 5.7 in force, so a `@base` written in a scoped context
+    /// would set a base there; none reaches it, since clause 5.5.7 refuses a
+    /// user `@context` holding a scoped context at admission and the core
+    /// context sets no `@base`.
     async fn prepare(spec: &ContextSpec, loader: &HttpContextLoader) -> Result<ExpansionContext, JsonLdError> {
         let resolved = resolved_context(spec, ReferenceReading::Hosted(loader.hosted_contexts()));
         check_context_graph(loader, &resolved).await?;
         let unprocessed = context_syntax(&resolved)?;
-        let active = unprocessed
-            .process_full(
-                no_vocabulary_mut(),
-                &ActiveContext::new(None),
-                loader,
-                None,
-                processing_options(),
-                LoggedWarnings,
-            )
-            .await
-            .map_err(|error| context_error_of_processing(&error, FaultyContext::named_by(spec)))?
-            .into_processed();
+        let active = without_base_iri(
+            unprocessed
+                .process_full(
+                    no_vocabulary_mut(),
+                    &ActiveContext::new(None),
+                    loader,
+                    None,
+                    processing_options(),
+                    LoggedWarnings,
+                )
+                .await
+                .map_err(|error| context_error_of_processing(&error, FaultyContext::named_by(spec)))?
+                .into_processed(),
+        );
         let property_scoped = property_scoped_contexts(&active, loader).await;
         let terms = Arc::new(context_terms(&active));
         Ok(ExpansionContext {
@@ -255,7 +267,7 @@ async fn property_scoped_contexts(
             )
             .await
         {
-            scoped.insert(Box::from(term.as_str()), processed.into_processed());
+            scoped.insert(Box::from(term.as_str()), without_base_iri(processed.into_processed()));
         }
     }
     scoped
@@ -265,8 +277,10 @@ async fn property_scoped_contexts(
 mod tests {
     use crate::{
         context_cache::ContextCache,
+        context_fault::{ContextFault, FaultyContext},
         context_spec::ContextSpec,
-        engine::{preloaded_engine::engine_preloading, processor::JsonLdEngine},
+        engine::{key_expansion::expand_key, preloaded_engine::engine_preloading, processor::JsonLdEngine},
+        error::JsonLdError,
         loader::replaceable_row::ReplaceableRow,
         operation_hit_scope::run_in_operation_scope,
         test_documents::literal,
@@ -285,6 +299,7 @@ mod tests {
         },
         syntax::{ExpandableRef, IntoJsonWithContext, Nullable},
     };
+    use jsonld_syntax::{ErrorCode, context::definition::KeyOrKeyword};
     use jstrict::Print;
     use rdfx::{
         BlankIdBuf,
@@ -428,6 +443,147 @@ mod tests {
 
         let counter = engine.hit_counter().expect("a durable cache attaches a hit counter");
         pretty_assertions::assert_eq!(counter.pending(&url), 3);
+    }
+
+    /// The base the contexts below set.
+    const BASE: &str = "http://example.org/things/";
+
+    /// An NGSI-LD document has no base IRI: a body `@base`, absolute, relative
+    /// or `null`, leaves none in the active context a document is expanded or
+    /// compacted under, and the context processes whatever the value.
+    #[tokio::test]
+    async fn a_body_base_leaves_no_base_iri_in_the_processed_contexts() {
+        let engine = offline_engine();
+        for base in [json!(BASE), json!("things/"), json!(null)] {
+            let spec = ContextSpec::from_body(literal(&json!([{"@base": base, "speed": "https://example.org/speed"}])));
+            let expansion = engine.expansion_context(&spec).await.expect("the context processes");
+            let compaction = engine.compactor(&spec).processed_context().await.expect("the context processes");
+
+            assert!(expansion.active().base_iri().is_none(), "{base}");
+            assert!(compaction.active_context().base_iri().is_none(), "{base}");
+            pretty_assertions::assert_eq!(key_iri(expansion.active(), "speed"), "https://example.org/speed", "{base}");
+        }
+    }
+
+    /// JSON-LD 1.1 section 4.1.10 merges an imported context into the
+    /// definition importing it, `@base` included, and the processor applies
+    /// that base; the processed context still holds none.
+    #[tokio::test]
+    async fn a_base_an_inline_definition_imports_leaves_no_base_iri() {
+        let engine = engine_preloading(&[(
+            "https://example.org/based.jsonld".to_owned(),
+            json!({ "@context": { "@base": BASE, "speed": "https://example.org/speed" } }),
+        )]);
+        let spec = ContextSpec::from_body(literal(&json!({ "@import": "https://example.org/based.jsonld" })));
+
+        let expansion = engine.expansion_context(&spec).await.expect("the context processes");
+        let compaction = engine.compactor(&spec).processed_context().await.expect("the context processes");
+
+        assert!(expansion.active().base_iri().is_none());
+        assert!(compaction.active_context().base_iri().is_none());
+        pretty_assertions::assert_eq!(key_iri(expansion.active(), "speed"), "https://example.org/speed");
+    }
+
+    /// The property-scoped contexts kept beside the active context hold no
+    /// base IRI, even one whose scoped context sets a `@base` of its own. The
+    /// context is processed here without admission, which refuses a user
+    /// `@context` holding a scoped context (clause 5.5.7), so this holds for
+    /// the kept contexts only, not for a scoped context the processor route
+    /// processes again.
+    #[tokio::test]
+    async fn a_kept_property_scoped_context_holds_no_base_iri() {
+        let engine = offline_engine();
+        let spec = ContextSpec::from_body(literal(&json!({
+            "@base": BASE,
+            "p": {"@id": "https://example.org/p", "@context": {"@base": BASE, "q": "https://example.org/q"}}
+        })));
+        let context = engine.expansion_context(&spec).await.expect("the context processes");
+
+        let scoped = context.property_scoped("p").expect("p declares a scoped context");
+        assert!(scoped.base_iri().is_none());
+        pretty_assertions::assert_eq!(key_iri(scoped, "q"), "https://example.org/q");
+    }
+
+    /// Two contexts that differ only in their `@base` are processed once, for
+    /// expansion and for compaction alike.
+    #[tokio::test]
+    async fn contexts_differing_only_in_their_base_share_one_processed_context() {
+        let engine = offline_engine();
+        let first = ContextSpec::from_body(literal(&json!([{"@base": "http://example.org/a/", "speed": "https://example.org/speed"}])));
+        let second = ContextSpec::from_body(literal(&json!([{"@base": "http://example.org/b/", "speed": "https://example.org/speed"}])));
+
+        let first_expansion = engine.expansion_context(&first).await.expect("the context processes");
+        let second_expansion = engine.expansion_context(&second).await.expect("the context processes");
+        let first_compaction = engine.compactor(&first).processed_context().await.expect("the context processes");
+        let second_compaction = engine.compactor(&second).processed_context().await.expect("the context processes");
+
+        assert!(Arc::ptr_eq(&first_expansion, &second_expansion));
+        assert!(Arc::ptr_eq(&first_compaction, &second_compaction));
+    }
+
+    /// JSON-LD 1.1 section 9.15: a `@base` that is no IRI reference makes the
+    /// context invalid, so it still refuses the request.
+    #[tokio::test]
+    async fn a_base_that_is_no_iri_reference_still_refuses_the_context() {
+        let engine = offline_engine();
+        for base in [json!(true), json!("a b")] {
+            let spec = ContextSpec::from_body(literal(&json!({"@base": base, "speed": "https://example.org/speed"})));
+            let refused = engine.expansion_context(&spec).await.expect_err("the context is invalid");
+            assert!(matches!(refused, JsonLdError::ContextUnprocessable { .. }), "{base}: {refused}");
+        }
+    }
+
+    /// The processor route expands a node reference inside a Property value
+    /// under a body `@base` to the text it is written as.
+    #[tokio::test]
+    async fn the_processor_keeps_a_relative_node_reference_under_a_body_base_as_written() {
+        let engine = offline_engine();
+        let spec = ContextSpec::from_body(literal(&json!([{"@base": BASE}])));
+        let text = r#"{"id": "urn:ngsi-ld:Shop:1", "type": "Shop", "p": {"type": "Property", "value": {"id": "abc"}}}"#;
+        let context = engine.expansion_context(&spec).await.expect("the context processes");
+
+        let written = context
+            .expand_text(&engine, text.as_bytes())
+            .await
+            .expect("the processor expands")
+            .into_json_with(no_vocabulary())
+            .compact_print()
+            .to_string();
+        let expanded: serde_json::Value = serde_json::from_str(&written).expect("the expanded document is JSON");
+
+        pretty_assertions::assert_eq!(
+            expanded[0]["https://uri.etsi.org/ngsi-ld/default-context/p"][0]["https://uri.etsi.org/ngsi-ld/hasValue"],
+            json!([{"@id": "abc"}]),
+            "{written}"
+        );
+    }
+
+    /// JSON-LD 1.1 API Context Processing step 5.8 expands a `@vocab` against
+    /// the base IRI. A body `@base` has no effect, so a body context reads a
+    /// document-relative `@vocab` as the same context read by reference does,
+    /// where JSON-LD gives the `@base` none either: a term the empty `@vocab`
+    /// maps is no IRI (JSON-LD 1.1 API, Create Term Definition step 14.2.3).
+    #[tokio::test]
+    async fn a_body_context_reads_a_relative_vocab_as_the_same_context_read_by_reference() {
+        let definition = json!({"@base": "http://ex/", "@vocab": "", "speed": "fast"});
+        let engine = engine_preloading(&[("https://example.org/vocab.jsonld".to_owned(), json!({ "@context": definition }))]);
+        let body = ContextSpec::from_body(literal(&definition));
+        let referenced = ContextSpec::from_link(IriBuf::new("https://example.org/vocab.jsonld".to_owned()).expect("an IRI"));
+
+        let fault = async |spec: &ContextSpec| match engine.expansion_context(spec).await {
+            Err(JsonLdError::ContextUnprocessable { context, fault }) => (context, fault),
+            Err(other) => panic!("the context loads: {other}"),
+            Ok(context) => panic!("speed expands to {:?}", expand_key(context.active(), "speed")),
+        };
+
+        let (body_context, body_fault) = fault(&body).await;
+        let (_, referenced_fault) = fault(&referenced).await;
+        pretty_assertions::assert_eq!(body_context, FaultyContext::Unnamed);
+        assert!(
+            matches!(&body_fault, ContextFault::TermDefinition { term: KeyOrKeyword::Key(term), reason: ErrorCode::InvalidIriMapping } if term.as_str() == "speed"),
+            "{body_fault:?}"
+        );
+        pretty_assertions::assert_eq!(body_fault.to_string(), referenced_fault.to_string());
     }
 
     /// The processor reads the document text with its own reader, from the

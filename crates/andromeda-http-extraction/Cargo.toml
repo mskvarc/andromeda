@@ -57,6 +57,7 @@ criterion = "0.8.2"
 pretty_assertions = "1.4.1"
 tokio = { version = "1.54.1", features = ["macros", "rt", "rt-multi-thread"] }
 tower = { version = "0.5.3", features = ["util"] }
+wiremock = "0.6.5"
 
 [[bench]]
 name = "request_body"

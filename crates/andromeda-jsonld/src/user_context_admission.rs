@@ -1,7 +1,7 @@
 //! Admitting the user `@context` a client request submitted.
 //!
 //! ETSI GS CIM 009 v1.9.1 clause 5.5.7 states that the user `@context` shall
-//! not "contain JSON-LD Scoped Contexts (see [2], section 4.1.8)", and that
+//! not "contain JSON-LD Scoped Contexts (see \[2\], section 4.1.8)", and that
 //! "parts of user @context that are not following the two points above should
 //! result in an error of type `BadRequestData`, because JSON-LD Scoped Contexts
 //! and nested embedded @context could be used to modify terms defined in the
@@ -206,7 +206,7 @@ pub async fn admit_user_context(engine: &JsonLdEngine, submitted: SubmittedConte
 pub(crate) async fn screen_user_context(engine: &JsonLdEngine, context: &ContextSpec) -> Result<(), JsonLdError> {
     // A context whose references cycle or nest too deep is refused before any
     // of its documents is inspected, so no document past the limit is fetched.
-    check_context_graph(engine.loader(), &context.resolved_context()).await?;
+    check_context_graph(engine.loader(), context.resolved_context()).await?;
     let mut pending: Vec<IriBuf> = context.link_context().into_iter().cloned().collect(); // clone: the worklist outlives the borrowed spec
     if let Some(body) = context.body_context() {
         for entry in context_entries(body.piece()) {

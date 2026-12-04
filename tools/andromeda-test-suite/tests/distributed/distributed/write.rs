@@ -103,3 +103,4 @@ mod o_fed_wrt_6250;
 mod o_fed_wrt_6600;
 mod o_fed_wrt_6603;
 mod o_fed_wrt_6605;
+mod o_fed_wrt_6606;

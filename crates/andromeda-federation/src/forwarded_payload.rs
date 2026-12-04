@@ -172,7 +172,7 @@ async fn written_body(
     let naming = decision.context.naming(inbound);
     // Clause 6.3.5: `application/ld+json` carries its context inline and never
     // beside a context `Link`.
-    let inline = decision.context.inline_for(inbound)?;
+    let inline = decision.context.inline()?;
     match body {
         OutgoingBody::Entity { document, element } => {
             let patch = compacted_patch(engine, &naming, document).await?;
@@ -337,7 +337,7 @@ pub(crate) async fn build_items_payload(
             ItemReading::Attributes => BatchPatch::Attributes(compacted_patch(engine, &naming, &document).await?),
             ItemReading::Merge => BatchPatch::Merge(compacted_fragment::<MergeMember>(engine, &naming, &document).await?),
         };
-        patches.push((decision.context.inline_for(context.spec())?, patch));
+        patches.push((decision.context.inline_for_item(context)?, patch));
     }
     let body = BatchBody {
         items: &patches,

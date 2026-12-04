@@ -97,6 +97,40 @@ async fn a_relative_id_is_kept_verbatim() {
     pretty_assertions::assert_eq!(names(value), vec![format!("{DEFAULT}name")]);
 }
 
+/// An NGSI-LD document has no base IRI, so a `@base` the request context
+/// sets, whatever its value, leaves a relative reference as written on both
+/// expansion paths: under the core context's `id` alias and under a term of
+/// the request context typed `@id`.
+#[tokio::test]
+async fn a_relative_id_under_a_request_base_is_kept_verbatim() {
+    for base in [json!("http://example.org/things/"), json!("things/"), json!(null)] {
+        let document = entity(
+            &engine(),
+            json!({
+                "@context": [{"@base": base, "ref": {"@id": "https://example.org/ref", "@type": "@id"}}],
+                "id": "urn:ngsi-ld:Shop:1",
+                "type": "Shop",
+                "p": {"type": "Property", "value": {"id": "abc", "ref": "def"}}
+            }),
+            Normalization::Entity,
+        )
+        .await
+        .expect("the fixture expands")
+        .agreed();
+        let value = node(&document);
+        pretty_assertions::assert_eq!(value.id(), Some(&NodeId::from("abc")), "{base}");
+        assert!(matches!(value.id(), Some(NodeId::Verbatim(_))), "{base}");
+        let Some(FragmentMember::Values(reference)) = value.members().get("https://example.org/ref") else {
+            panic!("ref is a member under {base}");
+        };
+        let [ExpandedValue::Node(reference)] = reference.as_slice() else {
+            panic!("ref is a node reference under {base}");
+        };
+        pretty_assertions::assert_eq!(reference.id(), Some(&NodeId::from("def")), "{base}");
+        assert!(matches!(reference.id(), Some(NodeId::Verbatim(_))), "{base}");
+    }
+}
+
 /// The core context aliases `type` to `@type`, which expands vocabulary
 /// relative whether or not the result is a well-formed IRI.
 #[tokio::test]

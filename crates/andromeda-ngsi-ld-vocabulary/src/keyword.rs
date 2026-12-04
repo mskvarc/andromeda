@@ -5,6 +5,10 @@
 //! reader and writer that names one outside a serde attribute, which takes a
 //! literal, names it here.
 
+/// `@base`: the base IRI a context definition written in place sets (JSON-LD
+/// 1.1 section 4.1.3), which an NGSI-LD document gives no effect.
+pub const BASE: &str = "@base";
+
 /// `@context`: the context a document is interpreted against.
 pub const CONTEXT: &str = "@context";
 
@@ -49,14 +53,14 @@ pub const VALUE: &str = "@value";
 
 #[cfg(test)]
 mod tests {
-    use crate::keyword::{CONTEXT, ID, ID_ALIAS, IMPORT, JSON, LANGUAGE, LIST, NONE, TYPE, TYPE_ALIAS, VALUE};
+    use crate::keyword::{BASE, CONTEXT, ID, ID_ALIAS, IMPORT, JSON, LANGUAGE, LIST, NONE, TYPE, TYPE_ALIAS, VALUE};
 
     /// JSON-LD 1.1 section 1.7 spells every keyword with a leading `@`.
     #[test]
     fn every_keyword_is_spelled_as_json_ld_1_1_defines_it() {
         pretty_assertions::assert_eq!(
-            [CONTEXT, ID, IMPORT, JSON, LANGUAGE, LIST, NONE, TYPE, VALUE],
-            ["@context", "@id", "@import", "@json", "@language", "@list", "@none", "@type", "@value"]
+            [BASE, CONTEXT, ID, IMPORT, JSON, LANGUAGE, LIST, NONE, TYPE, VALUE],
+            ["@base", "@context", "@id", "@import", "@json", "@language", "@list", "@none", "@type", "@value"]
         );
     }
 

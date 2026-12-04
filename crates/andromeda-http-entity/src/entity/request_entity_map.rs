@@ -18,6 +18,7 @@ use andromeda_entity_map::{
     reuse::{EntityMapFlag, EntityMapUse},
     service::EntityMapService,
 };
+use andromeda_http_extraction::follow_up_context::under_follow_up_context;
 use andromeda_http_response::problem_response::ProblemResponse;
 use andromeda_jsonld::context_spec::ContextSpec;
 use andromeda_linked_retrieval::{plan::JoinPlan, typed::TypedEntities};
@@ -25,7 +26,7 @@ use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_query::{entity_selection::EntitySelection, filter::reading::filter_reading::FilterReading, page_window::PageWindow};
 use andromeda_ngsi_ld_request::{
     entity::GetEntityParams,
-    follow_up_inputs::{ContextReference, FollowUpInputs},
+    follow_up_inputs::FollowUpInputs,
     query::{entity::admitted::AdmittedEntityQuery, selection_mut::SelectionMut},
 };
 use axum::http::Uri as HttpUri;
@@ -186,11 +187,12 @@ pub(crate) async fn resolve_query_map_use(
     if !target.permits_federation() || !flag.involves_a_map(referenced) {
         return Ok(EntityMapUse::None);
     }
-    let context_key = written.context.context_key();
-    let fingerprint = fingerprint_of(FingerprintedRequest::QueryEntities {
-        selection: written.selection,
-        csf: written.csf,
-        inputs: &FollowUpInputs::of_entity_query(query, ContextReference::new(&context_key)),
+    let fingerprint = under_follow_up_context(written.context, |context| {
+        fingerprint_of(FingerprintedRequest::QueryEntities {
+            selection: written.selection,
+            csf: written.csf,
+            inputs: &FollowUpInputs::of_entity_query(query, context),
+        })
     })
     .with_entity_instance(instance)?;
     let map_use = maps
@@ -236,11 +238,12 @@ pub(crate) async fn resolve_retrieval_map_use(
         .expand_attribute_names(params.attrs.as_deref().unwrap_or_default(), context)
         .await
         .with_entity_instance(instance)?;
-    let context_key = context.context_key();
-    let fingerprint = fingerprint_of(FingerprintedRequest::RetrieveEntity {
-        entity_type: entity_type.as_ref(),
-        attrs: &attrs,
-        inputs: &FollowUpInputs::of_entity_retrieval(params, ContextReference::new(&context_key)),
+    let fingerprint = under_follow_up_context(context, |context| {
+        fingerprint_of(FingerprintedRequest::RetrieveEntity {
+            entity_type: entity_type.as_ref(),
+            attrs: &attrs,
+            inputs: &FollowUpInputs::of_entity_retrieval(params, context),
+        })
     })
     .with_entity_instance(instance)?;
     maps.resolve_use(referenced, flag, &fingerprint, params.entity_map_lifetime.as_ref())

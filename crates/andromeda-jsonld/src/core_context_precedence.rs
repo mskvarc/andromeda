@@ -38,24 +38,32 @@ use crate::core_context::is_ngsi_ld_core_context_url;
 use andromeda_ngsi_ld_vocabulary::keyword;
 use iri_rs::Iri;
 
-/// The keywords that may stand beside `@import` in a definition that leaves
-/// the imported context in force: `@version` states the processing mode and
-/// `@protected` protects the definitions that follow, and neither defines a
-/// term or changes an active-context setting (JSON-LD 1.1 section 9.15).
-pub(crate) const IMPORT_ONLY_KEYWORDS: [&str; 3] = [keyword::IMPORT, "@version", "@protected"];
+/// The keywords that define no term and change no active-context setting:
+/// `@version` states the processing mode and `@protected` protects the
+/// definitions that follow (JSON-LD 1.1 section 9.15).
+const INERT_KEYWORDS: [&str; 2] = ["@version", "@protected"];
 
 /// Whether a context definition whose members are named `keys` defines
 /// nothing but an import: every member is `@import`, `@version` or
 /// `@protected`.
 ///
-/// Such a definition that imported the Core defines nothing of its own once
-/// the import is dropped, so it is emptied altogether: left as
-/// `{"@version": 1.1}` it would stand as a context of its own after the import
-/// is gone, and a response would have to host a wrapper for a definition that
-/// says nothing. The same fact decides whether a definition leaves the context
-/// it imports in force last.
+/// Such a definition in a loaded document that imported the Core defines
+/// nothing of its own once the import is dropped, so it is emptied. The same
+/// fact decides whether a definition leaves the context it imports in force
+/// last.
 pub(crate) fn defines_nothing_but_an_import<'k>(mut keys: impl Iterator<Item = &'k str>) -> bool {
-    keys.all(|key| IMPORT_ONLY_KEYWORDS.contains(&key))
+    keys.all(|key| key == keyword::IMPORT || INERT_KEYWORDS.contains(&key))
+}
+
+/// Whether a context definition whose remaining members are named `keys`
+/// defines nothing: every member is `@version` or `@protected`.
+///
+/// A definition the broker left its core `@import` or its `@base` out of and
+/// that holds nothing else is emptied altogether: left as `{"@version": 1.1}`
+/// it would stand as a context of its own, and a response would have to host
+/// a wrapper for a definition that says nothing.
+pub(crate) fn defines_nothing<'k>(mut keys: impl Iterator<Item = &'k str>) -> bool {
+    keys.all(|key| INERT_KEYWORDS.contains(&key))
 }
 
 /// Whether a JSON string contains a validated NGSI-LD Core Context IRI.
@@ -65,7 +73,7 @@ pub(crate) fn is_core_context_json_string(value: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use crate::core_context_precedence::{defines_nothing_but_an_import, is_core_context_json_string};
+    use crate::core_context_precedence::{defines_nothing, defines_nothing_but_an_import, is_core_context_json_string};
     use andromeda_ngsi_ld_vocabulary::{NGSI_LD_CORE_CONTEXT_URL, core_context::NGSI_LD_CORE_CONTEXT_V18_URL};
     use std::iter;
 
@@ -83,5 +91,15 @@ mod tests {
         assert!(defines_nothing_but_an_import(iter::empty()));
         assert!(!defines_nothing_but_an_import(["@import", "speed"].into_iter()));
         assert!(!defines_nothing_but_an_import(["@import", "@vocab"].into_iter()));
+    }
+
+    /// An `@import` left in a definition still brings the imported context in,
+    /// so only `@version` and `@protected` define nothing.
+    #[test]
+    fn a_definition_of_version_and_protected_alone_defines_nothing() {
+        assert!(defines_nothing(["@version", "@protected"].into_iter()));
+        assert!(defines_nothing(iter::empty()));
+        assert!(!defines_nothing(["@import"].into_iter()));
+        assert!(!defines_nothing(["@version", "speed"].into_iter()));
     }
 }

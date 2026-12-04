@@ -151,9 +151,8 @@ impl Serialize for Compacted<'_> {
 
 impl<'a> Compacted<'a> {
     /// The value, held as `uri` when it is the string of `uri`'s stored
-    /// spelling. A string compaction spelled otherwise (a compact IRI, an IRI
-    /// relative to the base IRI) stays the string it is, for the compact model
-    /// to parse.
+    /// spelling. A string compaction spelled otherwise (a compact IRI) stays
+    /// the string it is, for the compact model to parse.
     pub(crate) fn carrying(self, uri: &'a Uri) -> Compacted<'a> {
         match self {
             Compacted::String(text) if *text == *uri.as_str() => Compacted::Uri(uri),

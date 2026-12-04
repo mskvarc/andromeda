@@ -341,6 +341,7 @@ fn decode_batch(
 #[cfg(test)]
 mod tests {
     use crate::{
+        batch_body_refusal::BatchBodyRefusal,
         batch_item_decoding::{BatchItem, ItemIdentifier, entity_of},
         batch_item_refusal::BatchItemRefusal,
         blocking_decode::BlockingDecodePolicy,
@@ -350,7 +351,10 @@ mod tests {
     use andromeda_http_response::problem_response::ProblemResponse;
     use andromeda_json_literal::JsonLiteral;
     use andromeda_jsonld::context_spec::ContextSpec;
-    use andromeda_ngsi_ld_lexicon::{identifier_length::IDENTIFIER_BYTE_LIMIT, uri::Uri as EntityUri};
+    use andromeda_ngsi_ld_lexicon::{
+        identifier_length::IDENTIFIER_BYTE_LIMIT,
+        uri::{Uri as EntityUri, UriParseError},
+    };
     use andromeda_ngsi_ld_model::{attribute::instance::AttributeValue, entity::Entity};
     use andromeda_ngsi_ld_number::json_value::value_census::JsonValueLimit;
     use andromeda_ngsi_ld_problem_details::{
@@ -576,6 +580,35 @@ mod tests {
             refusal.problem().detail(),
             "the 'id' of batch item 1 is not a URI: invalid URI: not a valid URN, URL or IRI"
         );
+    }
+
+    /// Table 5.2.17-1: a relative reference is no URI either, so an item whose
+    /// `id` is one fails the request alike whether or not the item's own
+    /// `@context` sets a `@base` to resolve it against.
+    #[tokio::test]
+    async fn a_relative_id_fails_the_request_alike_with_and_without_a_base() {
+        for (content_type, body) in [
+            ("application/json", r#"[{"id":"e9","type":"Vehicle"}]"#),
+            (
+                "application/ld+json",
+                r#"[{"@context":[{"@base":"http://example.org/things/"},"https://uri.etsi.org/ngsi-ld/v1/ngsi-ld-core-context-v1.9.jsonld"],"id":"e9","type":"Vehicle"}]"#,
+            ),
+        ] {
+            let batch = batch_of(content_type, body).await;
+            let Err(refusal) = parse_batch_entities(&batch, &batch_uri()).await else {
+                panic!("the request was to fail as a whole under {content_type}");
+            };
+            pretty_assertions::assert_eq!(refusal.problem().error_type(), NgsiLdErrorType::BadRequestData, "{content_type}");
+            pretty_assertions::assert_eq!(
+                refusal.problem().detail(),
+                BatchBodyRefusal::MalformedId {
+                    index: 0,
+                    source: UriParseError,
+                }
+                .to_string(),
+                "{content_type}"
+            );
+        }
     }
 
     /// Clause 4.4: an item writing no `id` string as `id` or `@id` may write

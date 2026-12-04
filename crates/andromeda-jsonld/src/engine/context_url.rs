@@ -3,7 +3,7 @@
 /// Whether a term is already an absolute IRI and needs no expansion.
 ///
 /// A conservative short-circuit for the common schemes; a term this rejects is
-/// not necessarily a plain term (see [`is_absolute_iri`]), so callers that must
+/// not necessarily a plain term (see `is_absolute_iri`), so callers that must
 /// distinguish an absolute IRI from a compact one only after ruling out a
 /// defined prefix use that function instead.
 ///

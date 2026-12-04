@@ -42,22 +42,23 @@ use serde::Serialize;
 use std::num::NonZeroU32;
 use thiserror::Error;
 
-/// The `@context` a request names, as the text it is processed under: the
-/// context the request named in a `Link` header or in its body, with its core
-/// context references removed and the core context last.
+/// The `@context` a request names, as the client wrote it: the context the
+/// request named in a `Link` header or in its body, with its core context
+/// references removed and the core context last, every other member kept,
+/// a `@base` the broker gives no effect included.
 ///
 /// Two requests naming the same context share it whichever of the two
 /// carriers they named it in, and a request naming another reference, a
-/// mirror of the same context included, does not.
+/// mirror of the same context included, or another `@base`, does not.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(transparent)]
 pub struct ContextReference<'a>(&'a str);
 
 impl ContextReference<'_> {
-    /// The reference whose processed text is `processed`.
+    /// The reference whose text, as the client wrote it, is `written`.
     #[must_use]
-    pub const fn new(processed: &str) -> ContextReference<'_> {
-        ContextReference(processed)
+    pub const fn new(written: &str) -> ContextReference<'_> {
+        ContextReference(written)
     }
 }
 
@@ -224,7 +225,7 @@ mod tests {
         query::{entity::parameters::EntityQueryParameters, temporal::TemporalQueryParameters},
     };
 
-    /// The processed text of a request naming one context by reference.
+    /// The written `@context` text of a request naming one context by reference.
     const CONTEXT: &str = r#"["https://example.org/context.jsonld","https://uri.etsi.org/ngsi-ld/v1/ngsi-ld-core-context-v1.9.jsonld"]"#;
 
     fn entity_query(query: &str) -> EntityQueryParameters {

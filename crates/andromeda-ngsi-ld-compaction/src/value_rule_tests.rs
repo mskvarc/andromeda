@@ -173,11 +173,11 @@ async fn the_ordinates_of_a_written_geometry_compact_to_their_numbers() {
 }
 
 /// JSON-LD 1.1 API, IRI Compaction with `vocab` false: an `@id` is written as
-/// it is unless a prefix term shortens it, its scheme is a term, or a base IRI
-/// makes it relative. The walk takes an identifier for its own compaction only
-/// where the processor writes it unchanged; it leaves some such identifiers
-/// to the processor, as a URN under a base IRI, which relativising against an
-/// `http` base leaves as it is.
+/// it is unless a prefix term shortens it or its scheme is a term. The walk
+/// takes an identifier for its own compaction only where the processor writes
+/// it unchanged. A `@base` the request context sets leaves no base IRI to make
+/// an identifier relative to, whatever its value, since an NGSI-LD document
+/// has none.
 #[tokio::test]
 async fn an_identifier_taken_as_its_own_compaction_is_what_the_processor_writes() {
     let cases = [
@@ -185,8 +185,11 @@ async fn an_identifier_taken_as_its_own_compaction_is_what_the_processor_writes(
         (json!({"v1": "urn:ngsi-ld:Vehicle:1"}), "urn:ngsi-ld:Vehicle:1", true, true),
         (json!({"ex": "http://example.org/vehicle/"}), "http://example.org/vehicle/v1", false, false),
         (json!({"ex": "http://example.org/vehicle/"}), "http://example.org/vehicle/", true, true),
-        (json!({"@base": "http://example.org/"}), "http://example.org/a", false, false),
-        (json!({"@base": "http://example.org/"}), "urn:ngsi-ld:Vehicle:1", false, true),
+        (json!({"@base": "http://example.org/"}), "http://example.org/a", true, true),
+        (json!({"@base": "http://example.org/"}), "urn:ngsi-ld:Vehicle:1", true, true),
+        (json!({"@base": "urn:ngsi-ld:"}), "urn:ngsi-ld:Vehicle:1", true, true),
+        (json!({"@base": "things/"}), "http://example.org/things/a", true, true),
+        (json!({"@base": null}), "http://example.org/a", true, true),
         (json!({"urn": "http://example.org/urn#"}), "urn:ngsi-ld:Vehicle:1", false, false),
     ];
     for (context, id, own, unchanged) in cases {

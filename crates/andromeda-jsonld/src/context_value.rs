@@ -11,9 +11,24 @@
 //! The value a document is processed under, and the one a response names, are
 //! assembled from such entries ([`written_entries`]): every entry is already
 //! JSON text, so the assembly writes text and builds no tree.
+//!
+//! A definition written in place loses here what the broker leaves out of it:
+//! an `@import` of a core context, from the value a document is processed
+//! under and from the one a response names ([`without_core`]), and a `@base`
+//! the broker gives no effect, from the value a document is processed under
+//! ([`without_core_or_base`]), from a context document checked before it is
+//! used or stored, and from the context a forwarded request carries
+//! ([`without_base`]). One rule of the engine decides which `@base` is left
+//! out: `null` or an IRI reference, never a value that makes the context
+//! invalid. The value a response names keeps every `@base` the client wrote.
 
-use crate::core_context_precedence::{defines_nothing_but_an_import, is_core_context_json_string};
+use crate::{
+    core_context_precedence::{defines_nothing, is_core_context_json_string},
+    engine::document_base::is_removable_base,
+};
 use andromeda_json_literal::{
+    JsonLiteral,
+    admission::JsonLiteralError,
     json_text::quoted,
     piece::{JsonKind, JsonPiece},
 };
@@ -34,24 +49,41 @@ pub enum ContextEntry<'a> {
     Malformed(JsonPiece<'a>),
 }
 
-/// A context definition written in place, possibly without the `@import` of
-/// a core context the broker dropped from it.
-#[derive(Debug, Clone, Copy)]
+/// A context definition written in place, possibly without members the broker
+/// leaves out of it.
+#[derive(Debug, Clone)]
 pub struct ContextDefinition<'a> {
     /// The definition object as written.
     written: JsonPiece<'a>,
-    /// Whether its `@import` of a core context was dropped.
-    core_import: CoreImport,
+    /// The members it is written with once the broker left one out of it, in
+    /// written order; `None` while it stands as the client wrote it.
+    kept: Option<Vec<(Cow<'a, str>, JsonPiece<'a>)>>,
 }
 
-/// Whether a definition still names the core context it imported.
+/// What the broker leaves out of a context definition written in place.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CoreImport {
-    /// The definition imports no core context, or still imports the one it
-    /// names.
-    Kept,
-    /// Its `@import` of a core context is left out.
-    Dropped,
+enum LeftOut {
+    /// Its `@import` of a core context.
+    CoreImport,
+    /// Its `@import` of a core context and a `@base` the broker gives no
+    /// effect.
+    CoreImportAndBase,
+    /// A `@base` the broker gives no effect.
+    Base,
+}
+
+/// A definition once the broker left out of it what it leaves out.
+enum ReducedDefinition<'a> {
+    /// Nothing was left out.
+    Unchanged(ContextDefinition<'a>),
+    /// A member was left out, a core `@import` among them when `named_core`
+    /// says so.
+    Reduced {
+        /// The definition without the members left out.
+        definition: ContextDefinition<'a>,
+        /// Whether the member left out was an `@import` of a core context.
+        named_core: NamedCore,
+    },
 }
 
 /// The entries of a `@context` value, in the order JSON-LD processes them:
@@ -72,10 +104,7 @@ impl<'a> ContextEntry<'a> {
         match entry.kind() {
             JsonKind::Null => ContextEntry::Null,
             JsonKind::String => entry.as_str().map_or(ContextEntry::Malformed(entry), ContextEntry::Reference),
-            JsonKind::Object => ContextEntry::Definition(ContextDefinition {
-                written: entry,
-                core_import: CoreImport::Kept,
-            }),
+            JsonKind::Object => ContextEntry::Definition(ContextDefinition { written: entry, kept: None }),
             JsonKind::Boolean | JsonKind::Number | JsonKind::Array => ContextEntry::Malformed(entry),
         }
     }
@@ -105,57 +134,73 @@ impl<'a> ContextDefinition<'a> {
     }
 
     /// The context the definition imports (JSON-LD 1.1 section 4.1.10), unless
-    /// the broker dropped that import.
+    /// the broker left that import out.
     #[must_use]
     pub fn import(&self) -> Option<Cow<'a, str>> {
-        match self.core_import {
-            CoreImport::Kept => self.written.member(keyword::IMPORT).and_then(JsonPiece::as_str),
-            CoreImport::Dropped => None,
-        }
+        let import = match &self.kept {
+            Some(members) => JsonPiece::member_among(members, keyword::IMPORT),
+            None => self.written.member(keyword::IMPORT),
+        };
+        import.and_then(JsonPiece::as_str)
     }
 
-    /// The definition with its `@import` of a core context dropped, and
-    /// whether anything of its own is left.
+    /// The definition without the members `left_out` names, its members read
+    /// once for all of them.
     ///
     /// JSON-LD 1.1 section 4.1.10 merges an imported context into the
     /// definition that imports it, so an imported core context is an earlier,
     /// protected occurrence of it; clause 5.5.7 gives the core context
     /// absolute precedence however a user context names it, so the import goes
-    /// like every other core reference. A definition that set nothing but the
-    /// import, `@version` and `@protected` defined nothing of its own.
-    fn without_core_import(self) -> DefinitionWithoutCore<'a> {
-        let imports_core = self
-            .written
-            .member(keyword::IMPORT)
-            .and_then(JsonPiece::as_str)
-            .is_some_and(|import| is_core_context_json_string(&import));
-        if !imports_core {
-            return DefinitionWithoutCore::Unchanged(self);
+    /// like every other core reference. A `@base` goes because an NGSI-LD
+    /// document has no base IRI, when [`is_removable_base`] says it may.
+    fn reduced(self, left_out: LeftOut) -> ReducedDefinition<'a> {
+        let Some(members) = self.written.members() else {
+            return ReducedDefinition::Unchanged(self);
+        };
+        let leaves_out_core_import = match left_out {
+            LeftOut::CoreImport | LeftOut::CoreImportAndBase => JsonPiece::member_among(&members, keyword::IMPORT)
+                .and_then(JsonPiece::as_str)
+                .is_some_and(|import| is_core_context_json_string(&import)),
+            LeftOut::Base => false,
+        };
+        let leaves_out_base = match left_out {
+            LeftOut::CoreImportAndBase | LeftOut::Base => JsonPiece::member_among(&members, keyword::BASE).is_some_and(is_removable_base),
+            LeftOut::CoreImport => false,
+        };
+        if !leaves_out_core_import && !leaves_out_base {
+            return ReducedDefinition::Unchanged(self);
         }
-        let members = self.written.members().unwrap_or_default();
-        if defines_nothing_but_an_import(members.iter().map(|(key, _)| key.as_ref())) {
-            DefinitionWithoutCore::Emptied
-        } else {
-            DefinitionWithoutCore::ImportDropped(ContextDefinition {
+        let is_left_out = |key: &str| (leaves_out_core_import && key == keyword::IMPORT) || (leaves_out_base && key == keyword::BASE);
+        let kept = members.into_iter().filter(|(key, _)| !is_left_out(key)).collect();
+        ReducedDefinition::Reduced {
+            definition: ContextDefinition {
                 written: self.written,
-                core_import: CoreImport::Dropped,
-            })
+                kept: Some(kept),
+            },
+            named_core: if leaves_out_core_import { NamedCore::Yes } else { NamedCore::No },
         }
     }
 
-    /// Write the definition as JSON text onto `written`, leaving out a dropped
-    /// `@import`.
+    /// Whether the broker left members out of the definition and what is left
+    /// defines nothing (only `@version` and `@protected`, or nothing at all).
+    fn defines_nothing_once_reduced(&self) -> bool {
+        self.kept
+            .as_ref()
+            .is_some_and(|members| defines_nothing(members.iter().map(|(key, _)| key.as_ref())))
+    }
+
+    /// Write the definition as JSON text onto `written`, without the members
+    /// the broker left out of it.
     fn write(&self, written: &mut String) {
-        match self.core_import {
-            CoreImport::Kept => written.push_str(self.written.text().trim()),
-            CoreImport::Dropped => {
+        match &self.kept {
+            None => written.push_str(self.written.text().trim()),
+            Some(members) => {
                 written.push('{');
-                let kept = self.written.members().unwrap_or_default().into_iter().filter(|(key, _)| key != keyword::IMPORT);
-                for (index, (key, value)) in kept.enumerate() {
+                for (index, (key, value)) in members.iter().enumerate() {
                     if index > 0 {
                         written.push(',');
                     }
-                    written.push_str(&quoted(&key));
+                    written.push_str(&quoted(key));
                     written.push(':');
                     written.push_str(value.text().trim());
                 }
@@ -163,16 +208,6 @@ impl<'a> ContextDefinition<'a> {
             }
         }
     }
-}
-
-/// A definition once its `@import` of a core context is dropped.
-enum DefinitionWithoutCore<'a> {
-    /// It imported no core context.
-    Unchanged(ContextDefinition<'a>),
-    /// It imported one and defines something of its own besides.
-    ImportDropped(ContextDefinition<'a>),
-    /// It imported one and defined nothing else.
-    Emptied,
 }
 
 /// The contexts a request named once every core reference among them is taken
@@ -203,23 +238,86 @@ pub enum NamedCore {
 /// it.
 #[must_use]
 pub fn without_core(entries: Vec<ContextEntry<'_>>) -> WithoutCore<'_> {
+    reduced_entries(entries, LeftOut::CoreImport)
+}
+
+/// Take every core reference out of `entries`, as [`without_core`] does, and
+/// every `@base` a definition written in place carries that the broker gives no
+/// effect: the contexts a document is processed under.
+///
+/// A definition that held nothing but such members (and `@version` or
+/// `@protected`) is removed with them, so two requests whose contexts differ
+/// only in their `@base` name the same contexts.
+#[must_use]
+pub fn without_core_or_base(entries: Vec<ContextEntry<'_>>) -> WithoutCore<'_> {
+    reduced_entries(entries, LeftOut::CoreImportAndBase)
+}
+
+/// `entries` without the core references and the members of their
+/// definitions `left_out` names.
+fn reduced_entries(entries: Vec<ContextEntry<'_>>, left_out: LeftOut) -> WithoutCore<'_> {
     let mut named_core = NamedCore::No;
     let mut kept = Vec::with_capacity(entries.len() + 1);
     for entry in entries {
         match entry {
             ContextEntry::Reference(reference) if is_core_context_json_string(&reference) => named_core = NamedCore::Yes,
-            ContextEntry::Definition(definition) => match definition.without_core_import() {
-                DefinitionWithoutCore::Unchanged(definition) => kept.push(ContextEntry::Definition(definition)),
-                DefinitionWithoutCore::ImportDropped(definition) => {
-                    named_core = NamedCore::Yes;
-                    kept.push(ContextEntry::Definition(definition));
+            ContextEntry::Definition(definition) => match definition.reduced(left_out) {
+                ReducedDefinition::Unchanged(definition) => kept.push(ContextEntry::Definition(definition)),
+                ReducedDefinition::Reduced {
+                    definition,
+                    named_core: left_out_core,
+                } => {
+                    if left_out_core == NamedCore::Yes {
+                        named_core = NamedCore::Yes;
+                    }
+                    if !definition.defines_nothing_once_reduced() {
+                        kept.push(ContextEntry::Definition(definition));
+                    }
                 }
-                DefinitionWithoutCore::Emptied => named_core = NamedCore::Yes,
             },
             other @ (ContextEntry::Null | ContextEntry::Reference(_) | ContextEntry::Malformed(_)) => kept.push(other),
         }
     }
     WithoutCore { kept, named_core }
+}
+
+/// `context`, a `@context` value, without the `@base` of every definition
+/// written at its top level that the broker gives no effect; a clone of it when
+/// it carries none.
+///
+/// Core references stay, and a definition that held nothing but a `@base`
+/// stays as the empty definition, so every other entry keeps its place.
+///
+/// # Errors
+///
+/// Returns the [`JsonLiteralError`] of a value written again that is not
+/// admissible JSON, which a value read from an admitted one never is.
+pub fn without_base(context: &JsonLiteral) -> Result<JsonLiteral, JsonLiteralError> {
+    written_without_base(context.piece()).map_or_else(|| Ok(context.clone()), |written| JsonLiteral::admit(&written))
+}
+
+/// `context` written again without the `@base` [`without_base`] leaves out,
+/// in the shape it is written in; `None` when it carries none.
+pub(crate) fn written_without_base(context: JsonPiece<'_>) -> Option<String> {
+    let mut reduced_any = false;
+    let entries: Vec<ContextEntry<'_>> = context_entries(context)
+        .into_iter()
+        .map(|entry| match entry {
+            ContextEntry::Definition(definition) => match definition.reduced(LeftOut::Base) {
+                ReducedDefinition::Unchanged(definition) => ContextEntry::Definition(definition),
+                ReducedDefinition::Reduced { definition, .. } => {
+                    reduced_any = true;
+                    ContextEntry::Definition(definition)
+                }
+            },
+            other @ (ContextEntry::Null | ContextEntry::Reference(_) | ContextEntry::Malformed(_)) => other,
+        })
+        .collect();
+    let shape = match context.kind() {
+        JsonKind::Array => EntriesShape::Array,
+        JsonKind::Null | JsonKind::Boolean | JsonKind::Number | JsonKind::String | JsonKind::Object => EntriesShape::Flattened,
+    };
+    reduced_any.then(|| written_entries(&entries, shape))
 }
 
 /// How several entries are written as one `@context` value.
@@ -254,13 +352,98 @@ pub fn written_entries(entries: &[ContextEntry<'_>], shape: EntriesShape) -> Str
 
 #[cfg(test)]
 mod tests {
-    use crate::context_value::{ContextEntry, EntriesShape, NamedCore, context_entries, without_core, written_entries};
+    use crate::context_value::{
+        ContextEntry,
+        EntriesShape,
+        NamedCore,
+        context_entries,
+        without_base,
+        without_core,
+        without_core_or_base,
+        written_entries,
+        written_without_base,
+    };
     use andromeda_json_literal::JsonLiteral;
     use andromeda_ngsi_ld_vocabulary::NGSI_LD_CORE_CONTEXT_URL;
     use serde_json::json;
 
+    /// The base the definitions below set.
+    const BASE: &str = "http://example.org/things/";
+
     fn literal(value: &serde_json::Value) -> JsonLiteral {
         JsonLiteral::admit(&value.to_string()).expect("an admissible context")
+    }
+
+    /// The value a response names keeps every `@base` the client wrote; the
+    /// value a document is processed under leaves it out, and a definition
+    /// left with nothing of its own goes with it.
+    #[test]
+    fn a_base_stays_in_the_presented_entries_and_leaves_the_processed_ones() {
+        let core = NGSI_LD_CORE_CONTEXT_URL.as_str();
+        let context = JsonLiteral::admit(&format!(
+            r#"[{{"@base":"{BASE}","t":"https://example.com/t"}},{{"@import":"{core}","@base":"{BASE}"}},{{"@base":null}}]"#
+        ))
+        .expect("an admissible context");
+
+        let presented = without_core(context_entries(context.piece()));
+        let processed = without_core_or_base(context_entries(context.piece()));
+
+        pretty_assertions::assert_eq!(presented.named_core, NamedCore::Yes);
+        pretty_assertions::assert_eq!(
+            written_entries(&presented.kept, EntriesShape::Array),
+            format!(r#"[{{"@base":"{BASE}","t":"https://example.com/t"}},{{"@base":"{BASE}"}},{{"@base":null}}]"#)
+        );
+        pretty_assertions::assert_eq!(processed.named_core, NamedCore::Yes);
+        pretty_assertions::assert_eq!(written_entries(&processed.kept, EntriesShape::Array), r#"[{"t":"https://example.com/t"}]"#);
+    }
+
+    /// An `@import` of a context other than the core one still brings that
+    /// context in, so a definition that loses its `@base` beside it stays.
+    #[test]
+    fn a_definition_importing_another_context_stays_once_its_base_is_left_out() {
+        let context = literal(&json!({"@import": "https://example.com/imported.jsonld", "@base": BASE}));
+        let processed = without_core_or_base(context_entries(context.piece()));
+
+        pretty_assertions::assert_eq!(processed.named_core, NamedCore::No);
+        pretty_assertions::assert_eq!(
+            written_entries(&processed.kept, EntriesShape::Flattened),
+            r#"{"@import":"https://example.com/imported.jsonld"}"#
+        );
+    }
+
+    /// JSON-LD 1.1 section 9.15 admits only an IRI reference or `null` as a
+    /// `@base`, so any other value stays for the processor to refuse.
+    #[test]
+    fn a_base_that_is_no_iri_reference_stays_where_it_is_written() {
+        for base in [json!(true), json!(5), json!("a b")] {
+            let context = literal(&json!({"@base": base, "t": "https://example.com/t"}));
+            let processed = without_core_or_base(context_entries(context.piece()));
+            pretty_assertions::assert_eq!(written_entries(&processed.kept, EntriesShape::Flattened), context.text(), "{base}");
+            pretty_assertions::assert_eq!(written_without_base(context.piece()), None, "{base}");
+        }
+    }
+
+    /// A context checked or forwarded keeps its shape, its core references and
+    /// the place of every entry: only the `@base` goes.
+    #[test]
+    fn a_base_alone_is_left_out_of_a_context_written_again() {
+        let core = NGSI_LD_CORE_CONTEXT_URL.as_str();
+        for (written, expected) in [
+            (
+                json!([core, {"@base": BASE, "t": "https://example.com/t"}, "https://example.com/a.jsonld"]),
+                json!([core, {"t": "https://example.com/t"}, "https://example.com/a.jsonld"]),
+            ),
+            (json!({"@base": "things/"}), json!({})),
+            (json!([{"@base": null}]), json!([{}])),
+            (json!({"@import": core, "@base": BASE}), json!({"@import": core})),
+        ] {
+            let context = literal(&written);
+            let without: serde_json::Value = serde_json::from_str(without_base(&context).expect("admissible").text()).expect("JSON");
+            pretty_assertions::assert_eq!(without, expected, "{written}");
+        }
+        let unbased = literal(&json!([core, {"t": "https://example.com/t"}]));
+        pretty_assertions::assert_eq!(written_without_base(unbased.piece()), None);
+        pretty_assertions::assert_eq!(without_base(&unbased).expect("admissible"), unbased);
     }
 
     #[test]
