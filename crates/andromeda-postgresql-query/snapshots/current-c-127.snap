@@ -1,0 +1,40 @@
+---
+source: crates/andromeda-postgresql-query/src/q_predicate/corpus_statement_tests.rs
+---
+SELECT
+  "id"
+FROM
+  "entities"
+WHERE
+  EXISTS (
+    SELECT
+      1
+    FROM
+      "current_attributes" AS "ca"
+    WHERE
+      "ca"."attribute_name_key" = $1
+      AND (
+        "ca"."expires_at" IS NULL
+        OR "ca"."expires_at" > NOW()
+      )
+      AND (
+        (
+          "ca"."value_number" >= $2
+          AND "ca"."value_number" <> ('NaN'::numeric)
+          AND "ca"."value_number" <= $3
+        )
+        OR (
+          "ca"."attribute_kind" = (1)
+          AND (
+            "ca"."value_object" @> ('{"@type": "@json"}'::jsonb)
+          )
+          AND (
+            (
+              CASE
+                WHEN (
+                  jsonb_typeof("ca"."value_object" -> ('@value')) = ('number')
+                ) THEN (
+                  ("ca"."value_object" -> ('@value')) #>> ('{}'))::numeric WHEN (jsonb_typeof("ca"."value_object" -> ('@value')) = ('string') AND (NULL::text) IN ('http://www.w3.org/2001/XMLSchema#decimal', 'http://www.w3.org/2001/XMLSchema#integer', 'http://www.w3.org/2001/XMLSchema#long', 'http://www.w3.org/2001/XMLSchema#int', 'http://www.w3.org/2001/XMLSchema#short', 'http://www.w3.org/2001/XMLSchema#byte', 'http://www.w3.org/2001/XMLSchema#nonNegativeInteger', 'http://www.w3.org/2001/XMLSchema#positiveInteger', 'http://www.w3.org/2001/XMLSchema#nonPositiveInteger', 'http://www.w3.org/2001/XMLSchema#negativeInteger', 'http://www.w3.org/2001/XMLSchema#unsignedLong', 'http://www.w3.org/2001/XMLSchema#unsignedInt', 'http://www.w3.org/2001/XMLSchema#unsignedShort', 'http://www.w3.org/2001/XMLSchema#unsignedByte', 'http://www.w3.org/2001/XMLSchema#float', 'http://www.w3.org/2001/XMLSchema#double') AND (("ca"."value_object" -> ('@value')) #>> ('{}')) <> ('NaN') AND pg_input_is_valid(("ca"."value_object" -> ('@value')) #>> ('{}'), 'numeric')) THEN (("ca"."value_object" -> ('@value')) #>> ('{}'))::numeric END) >= $2 AND (CASE WHEN (jsonb_typeof("ca"."value_object" -> ('@value')) = ('number')) THEN (("ca"."value_object" -> ('@value')) #>> ('{}'))::numeric WHEN (jsonb_typeof("ca"."value_object" -> ('@value')) = ('string') AND (NULL::text) IN ('http://www.w3.org/2001/XMLSchema#decimal', 'http://www.w3.org/2001/XMLSchema#integer', 'http://www.w3.org/2001/XMLSchema#long', 'http://www.w3.org/2001/XMLSchema#int', 'http://www.w3.org/2001/XMLSchema#short', 'http://www.w3.org/2001/XMLSchema#byte', 'http://www.w3.org/2001/XMLSchema#nonNegativeInteger', 'http://www.w3.org/2001/XMLSchema#positiveInteger', 'http://www.w3.org/2001/XMLSchema#nonPositiveInteger', 'http://www.w3.org/2001/XMLSchema#negativeInteger', 'http://www.w3.org/2001/XMLSchema#unsignedLong', 'http://www.w3.org/2001/XMLSchema#unsignedInt', 'http://www.w3.org/2001/XMLSchema#unsignedShort', 'http://www.w3.org/2001/XMLSchema#unsignedByte', 'http://www.w3.org/2001/XMLSchema#float', 'http://www.w3.org/2001/XMLSchema#double') AND (("ca"."value_object" -> ('@value')) #>> ('{}')) <> ('NaN') AND pg_input_is_valid(("ca"."value_object" -> ('@value')) #>> ('{}'), 'numeric')) THEN (("ca"."value_object" -> ('@value')) #>> ('{}'))::numeric END) <= $3))) AND "ca"."entity_key" = "entities"."entity_key")
+1: Int 33
+2: BigDecimal 4
+3: BigDecimal 6

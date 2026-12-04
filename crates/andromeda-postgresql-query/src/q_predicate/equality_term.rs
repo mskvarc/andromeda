@@ -4,6 +4,7 @@
 
 use crate::q_predicate::{
     instance_row::InstanceRow,
+    json_literal_target::{literal_carries, literal_within},
     language_map::{LanguageMap, LanguageSelection},
     language_term::some_string_in_range,
     own_value_arms::OwnValueArms,
@@ -47,18 +48,20 @@ pub(crate) fn equals_any_value(operands: &[Operand], row: InstanceRow) -> Condit
 /// `languageMap`, a `ListProperty`'s `valueList`, a `ListRelationship`'s
 /// `objectList`, a multi-term `VocabProperty`'s `vocab` and an array-valued
 /// Property all live in `value_object`, where an equality "Is included in the
-/// target value". Clause 4.9 names each of them a target value, so both
-/// readings are tested and disjoined; the row's own check constraint leaves
-/// exactly one value column populated per row, so at most one disjunct is
-/// anything but NULL. Unequal is the total negation of this same disjunction,
-/// so the two operators cannot drift apart.
+/// target value", and so does a JSON literal, read as the JSON it holds.
+/// Clause 4.9 names each of them a target value, so every reading is tested
+/// and disjoined; the row's own check constraint leaves exactly one value
+/// column populated per row, and a stored structured value is either a JSON
+/// literal or none, so at most one disjunct holds. Unequal is the total
+/// negation of this same disjunction, so the two operators cannot drift
+/// apart.
 fn carries_any_target_value(operand: &Operand, row: InstanceRow) -> Condition {
     equality_arms(operand, row).either()
 }
 
 /// The readings an equality with one operand disjoins, each answered by an
 /// index of its own: every typed field holding a kind the operand compares
-/// with, and the structured value.
+/// with, the structured value, and a JSON literal.
 ///
 /// The index path of the term reads each arm on its own, so all are built
 /// here once and none can drift from the condition the page rechecks.
@@ -68,6 +71,9 @@ pub struct EqualityArms {
     pub fields: Vec<SimpleExpr>,
     /// The operand carried as the target value of a structured value.
     pub structured: Condition,
+    /// The operand equal to a JSON literal or included in the array one holds
+    /// ([`literal_carries`]); `None` for an operand no JSON literal equals.
+    pub literal: Option<Condition>,
 }
 
 /// The index entries that bound the rows of an equality's arms from above,
@@ -82,6 +88,9 @@ pub struct EqualityKeys {
     /// ([`contains_operand`]), which every row [`EqualityArms::structured`]
     /// keeps passes.
     pub structured: Condition,
+    /// The JSON literal's containment tests, which decide
+    /// [`EqualityArms::literal`] and so are its keys.
+    pub literal: Option<Condition>,
 }
 
 impl EqualityArms {
@@ -91,6 +100,7 @@ impl EqualityArms {
         Condition::any()
             .add(self.fields.into_iter().reduce(ExprTrait::or).unwrap_or_else(false_literal))
             .add(self.structured)
+            .add_option(self.literal)
     }
 }
 
@@ -101,6 +111,7 @@ pub(crate) fn equality_arms(operand: &Operand, row: InstanceRow) -> EqualityArms
     EqualityArms {
         fields: typed_field_conditions(operand, Comparator::Equal, row),
         structured: carries_operand(&column, &row.value_type_key(), &row.attribute_family(), operand),
+        literal: literal_carries(operand, row),
     }
 }
 
@@ -112,6 +123,7 @@ pub(crate) fn equality_keys(operand: &Operand, row: InstanceRow) -> EqualityKeys
     EqualityKeys {
         fields: typed_field_keys(operand, Comparator::Equal, row),
         structured: contains_operand(&column, &row.value_type_key(), &row.attribute_family(), operand),
+        literal: literal_carries(operand, row),
     }
 }
 
@@ -128,8 +140,8 @@ pub(crate) fn within_range(interval: &Interval, row: InstanceRow) -> Condition {
 }
 
 /// The readings [`within_range`] disjoins: the typed column holding the
-/// operand kind, or, for bounds a String compares with, one string of a
-/// `languageMap`.
+/// operand kind, for bounds a String compares with one string of a
+/// `languageMap`, and for bounds a JSON value compares with a JSON literal.
 #[must_use]
 pub(crate) fn range_arms(interval: &Interval, row: InstanceRow) -> OwnValueArms {
     let language = interval
@@ -148,5 +160,6 @@ pub(crate) fn range_arms(interval: &Interval, row: InstanceRow) -> OwnValueArms 
             .map(|(min, max)| min.and(max))
             .collect(),
         language,
+        literal: literal_within(interval, row),
     }
 }

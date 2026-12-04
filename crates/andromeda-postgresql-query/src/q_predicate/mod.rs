@@ -47,7 +47,8 @@
 //! (see [`structured_target`]). The operators containment cannot express
 //! (ordering, pattern and range) read a `languageMap` string by string instead
 //! (see [`language_term`]), since clause 4.9 makes each of its strings a String
-//! target value.
+//! target value. A Property's JSON literal is stored in `value_object` as its
+//! value object and is read as the JSON it holds (see [`json_literal_target`]).
 //!
 //! # Deleted attributes
 //!
@@ -121,6 +122,7 @@ pub mod history_window;
 pub mod instance_row;
 pub mod instance_scan;
 pub mod instance_test;
+pub mod json_literal_target;
 pub mod json_value_term;
 pub mod keyed_branches;
 pub mod keyed_existence;

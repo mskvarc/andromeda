@@ -145,6 +145,7 @@ fn value_node(value: &CorpusValue) -> Value {
                 .map(|(term, values)| (CorpusVocabulary::attribute_iri(term), Value::Array(values.iter().map(value_node).collect())))
                 .collect(),
         ),
+        CorpusValue::JsonLiteral(text) => json!({"@type": "@json", "@value": serde_json::from_str::<Value>(text).expect("a corpus JSON text parses")}),
     }
 }
 

@@ -14,6 +14,13 @@
 //! member (`null`, an array, a node without such a `@value`) and a value that
 //! is not an array hold none.
 //!
+//! A JSON literal, the value object `{"@type": "@json", "@value": ...}`, holds
+//! the JSON its client wrote, which is opaque data no datatype declares
+//! (JSON-LD 1.1 expansion algorithm step 13.6, clause 4.5.24.2): a string it
+//! holds is a String whatever the `valueType` beside it. A Property holding
+//! one JSON literal alone is stored as its value object, whose values are the
+//! scalar it holds or each scalar of the array it holds.
+//!
 //! The members are read from the stored text: a member's JSON type is fixed by
 //! its first byte, and a number is read at arbitrary precision so it keys as
 //! the exact decimal it is.
@@ -25,6 +32,7 @@ use andromeda_ngsi_ld_lexicon::{
     time::value::TimeValue,
 };
 use andromeda_ngsi_ld_number::{JsonNumber, JsonNumberError, declared_number::DeclaredNumber};
+use andromeda_ngsi_ld_vocabulary::keyword;
 use serde::Deserialize;
 use serde_json::value::RawValue;
 use thiserror::Error;
@@ -86,14 +94,43 @@ pub fn stored_array_members(json: &StoredJson, value_type: Option<&NgsiLdReferen
         .collect()
 }
 
+/// The scalar values `json`, the stored value of a Property holding one JSON
+/// literal, holds: the scalar the literal holds, or each scalar of the array
+/// it holds; none when `json` is no JSON literal.
+///
+/// # Errors
+///
+/// Returns [`StoredArrayMemberError`] when the stored text does not read back
+/// as the JSON its codec writes.
+pub fn stored_literal_members(json: &StoredJson) -> Result<Vec<ArrayMember>, StoredArrayMemberError> {
+    let text = json.get();
+    if !text.starts_with('{') {
+        return Ok(Vec::new());
+    }
+    let node = serde_json::from_str::<ValueNode<'_>>(text)?;
+    let (Some(keyword::JSON), Some(held)) = (node.datatype, node.value) else {
+        return Ok(Vec::new());
+    };
+    if !held.get().starts_with('[') {
+        return Ok(scalar(held)?.into_iter().collect());
+    }
+    serde_json::from_str::<Vec<&RawValue>>(held.get())?
+        .into_iter()
+        .filter_map(|element| scalar(element).transpose())
+        .collect()
+}
+
 /// The value `member` holds: itself when it is a scalar, its `@value` when it
 /// is a node whose `@value` is one, read as the value `value_type` or its own
-/// `@type` declares.
+/// `@type` declares, and as itself when the node is a JSON literal.
 fn array_member(member: &RawValue, value_type: Option<&NgsiLdReference>) -> Result<Option<ArrayMember>, StoredArrayMemberError> {
     if !member.get().starts_with('{') {
         return scalar(member)?.map(|held| declared(held, None, value_type)).transpose().map(Option::flatten);
     }
     let node = serde_json::from_str::<ValueNode<'_>>(member.get())?;
+    if node.datatype == Some(keyword::JSON) {
+        return node.value.map(scalar).transpose().map(Option::flatten);
+    }
     let datatype = node.datatype.and_then(|datatype| datatype.parse::<NgsiLdReference>().ok());
     node.value
         .map(scalar)
@@ -149,7 +186,7 @@ fn scalar(value: &RawValue) -> Result<Option<ArrayMember>, StoredArrayMemberErro
 #[cfg(test)]
 mod tests {
     use crate::{
-        stored_array_members::{ArrayMember, stored_array_members},
+        stored_array_members::{ArrayMember, stored_array_members, stored_literal_members},
         stored_json::StoredJson,
     };
     use andromeda_ngsi_ld_lexicon::time::value::TimeValueForm;
@@ -157,9 +194,12 @@ mod tests {
     use pretty_assertions::{assert_eq, assert_ne};
     use serde_json::value::RawValue;
 
+    fn stored(text: &str) -> StoredJson {
+        StoredJson::new(RawValue::from_string(text.to_owned()).expect("JSON"))
+    }
+
     fn members(text: &str) -> Vec<ArrayMember> {
-        let json = StoredJson::new(RawValue::from_string(text.to_owned()).expect("JSON"));
-        stored_array_members(&json, None).expect("the members read")
+        stored_array_members(&stored(text), None).expect("the members read")
     }
 
     fn number(text: &str) -> ArrayMember {
@@ -215,6 +255,37 @@ mod tests {
         assert_eq!(members("[1.00]"), vec![number("1")]);
         assert_eq!(members("[0.1000000000000000000001]"), vec![number("0.1000000000000000000001")]);
         assert_ne!(members("[0.1000000000000000000001]"), vec![number("0.1")]);
+    }
+
+    /// A JSON literal is opaque data no datatype declares, so a string it
+    /// holds stays a String under a `valueType` declaring a time value, and
+    /// an array it holds is no member of the Property's array.
+    #[test]
+    fn a_json_literal_member_is_the_json_it_holds_whatever_the_value_type() {
+        let date_time = "https://uri.etsi.org/ngsi-ld/DateTime".parse().expect("a reference");
+        let read = stored_array_members(
+            &stored(r#"[{"@value":"2024-01-01T00:00:00Z","@type":"@json"},{"@value":[1],"@type":"@json"},{"@value":5,"@type":"@json"}]"#),
+            Some(&date_time),
+        )
+        .expect("the members read");
+        assert_eq!(read, vec![ArrayMember::Text("2024-01-01T00:00:00Z".to_owned()), number("5")]);
+    }
+
+    /// A Property holding one JSON literal holds the scalar it holds, or each
+    /// scalar of the array it holds; a nested array, an object and any other
+    /// stored value hold none.
+    #[test]
+    fn a_json_literal_holds_its_scalar_or_the_scalars_of_its_array() {
+        let literal = |text: &str| stored_literal_members(&stored(text)).expect("the members read");
+        assert_eq!(literal(r#"{"@value":5,"@type":"@json"}"#), vec![number("5")]);
+        assert_eq!(literal(r#"{"@type":"@json","@value":"a"}"#), vec![ArrayMember::Text("a".to_owned())]);
+        assert_eq!(
+            literal(r#"{"@value":[1,[2],{"a":3},true],"@type":"@json"}"#),
+            vec![number("1"), ArrayMember::Boolean(true)]
+        );
+        assert_eq!(literal(r#"{"@value":{"@value":5},"@type":"@json"}"#), Vec::new());
+        assert_eq!(literal(r#"{"@value":5}"#), Vec::new());
+        assert_eq!(literal("[5]"), Vec::new());
     }
 
     #[test]

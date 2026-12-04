@@ -65,4 +65,9 @@ pub enum CorpusEntity {
     /// `rows` the one-element array of the object `{a: 5}`, which reads back
     /// as the object.
     E20,
+    /// The JSON literals: `jl` holding 5, `ja` holding `[1, 2]`, `js`
+    /// holding "abc", `jb` holding true, `jt` holding an object with a
+    /// `DateTime` `@type` and an instant `@value`, and `jm` the array of the
+    /// literal 5 and the number 7.
+    E21,
 }

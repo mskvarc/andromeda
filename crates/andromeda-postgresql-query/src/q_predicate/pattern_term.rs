@@ -13,6 +13,7 @@ use crate::{
     operator::{PatternIndexes, pattern as pattern_predicate},
     q_predicate::{
         instance_row::InstanceRow,
+        json_literal_target::{holds_literal_string, literal_matches},
         language_map::{LanguageMap, LanguageSelection},
         language_term::some_string_matching,
         typed_column::{as_string, holds_string},
@@ -41,12 +42,17 @@ pub enum PatternTarget {
     /// `value_object`, each of which clause 4.9 makes a String target value
     /// when no target language is given.
     LanguageMap,
+    /// The string a Property's JSON literal holds, held in `value_object`,
+    /// read as the JSON it is.
+    JsonLiteral,
 }
 
 /// Every target an instance's own value offers a pattern: its String fields,
-/// then its `languageMap`.
+/// then its `languageMap`, then its JSON literal.
 pub fn pattern_targets(row: InstanceRow) -> impl Iterator<Item = PatternTarget> {
-    row.columns(ValueField::String).map(PatternTarget::Column).chain([PatternTarget::LanguageMap])
+    row.columns(ValueField::String)
+        .map(PatternTarget::Column)
+        .chain([PatternTarget::LanguageMap, PatternTarget::JsonLiteral])
 }
 
 /// `pattern` tested against one target of `row`.
@@ -55,24 +61,31 @@ pub fn pattern_targets(row: InstanceRow) -> impl Iterator<Item = PatternTarget> 
 /// only when the value is a String: a `Date` and a `Time` share the field, and
 /// clause 4.9 makes a target "considered as not matching" under both pattern
 /// operators "If the target value data type is different than String". Some
-/// string of a `languageMap` has to match.
+/// string of a `languageMap` has to match, and a JSON literal has to hold a
+/// string that does.
 #[must_use]
 pub fn pattern_on(target: PatternTarget, pattern: &Pattern, row: InstanceRow) -> SimpleExpr {
     match target {
         PatternTarget::Column(column) => as_string(pattern_predicate(row.value(column), pattern, column_indexes(row, column)), row),
         PatternTarget::LanguageMap => some_string_matching(&LanguageMap::of_instance(row), LanguageSelection::AnyLanguage, pattern),
+        PatternTarget::JsonLiteral => literal_matches(pattern, row),
     }
 }
 
 /// Whether the instance's own value is a String target: a String in its
-/// String field, or a `languageMap`, each string of which is one. The
-/// complement of a pattern ranges over these alone.
+/// String field, a `languageMap`, each string of which is one, or a JSON
+/// literal holding a string. The complement of a pattern ranges over these
+/// alone.
 #[must_use]
 pub(crate) fn string_target(row: InstanceRow) -> SimpleExpr {
-    [holds_string(row), LanguageMap::of_instance(row).holds(LanguageSelection::AnyLanguage)]
-        .into_iter()
-        .reduce(ExprTrait::or)
-        .unwrap_or_else(false_literal)
+    [
+        holds_string(row),
+        LanguageMap::of_instance(row).holds(LanguageSelection::AnyLanguage),
+        holds_literal_string(row),
+    ]
+    .into_iter()
+    .reduce(ExprTrait::or)
+    .unwrap_or_else(false_literal)
 }
 
 /// The indexes over one String field of `row`: a `current_attributes` row
@@ -131,18 +144,23 @@ mod tests {
     }
 
     #[test]
-    fn a_current_row_offers_both_string_columns_and_its_language_map() {
+    fn a_row_offers_its_string_columns_its_language_map_and_its_json_literal() {
         assert_eq!(
             pattern_targets(InstanceRow::Current).collect::<Vec<_>>(),
             [
                 PatternTarget::Column(ValueColumn::Field(ValueField::String)),
                 PatternTarget::Column(ValueColumn::LongText),
-                PatternTarget::LanguageMap
+                PatternTarget::LanguageMap,
+                PatternTarget::JsonLiteral
             ]
         );
         assert_eq!(
             pattern_targets(InstanceRow::History).collect::<Vec<_>>(),
-            [PatternTarget::Column(ValueColumn::Field(ValueField::String)), PatternTarget::LanguageMap]
+            [
+                PatternTarget::Column(ValueColumn::Field(ValueField::String)),
+                PatternTarget::LanguageMap,
+                PatternTarget::JsonLiteral
+            ]
         );
     }
 

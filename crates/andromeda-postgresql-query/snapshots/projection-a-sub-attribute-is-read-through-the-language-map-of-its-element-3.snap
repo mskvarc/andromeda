@@ -92,13 +92,11 @@ WHERE
                                 (
                                   CASE
                                     WHEN (
-                                      (
-                                        sub_attribute_value_object(
-                                          "l0"."value_kind",
-                                          "l0"."value_object",
-                                          "l0"."value_proof"
-                                        ) ->> ('@type')
-                                      ) = ('@json')
+                                      sub_attribute_value_object(
+                                        "l0"."value_kind",
+                                        "l0"."value_object",
+                                        "l0"."value_proof"
+                                      ) @> ('{"@type": "@json"}'::jsonb)
                                     ) THEN sub_attribute_value_object(
                                       "l0"."value_kind",
                                       "l0"."value_object",

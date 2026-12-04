@@ -3,6 +3,7 @@
 
 use crate::q_predicate::{
     instance_row::InstanceRow,
+    json_literal_target::literal_ordered,
     language_map::{LanguageMap, LanguageSelection},
     language_term::some_string_ordered,
     own_value_arms::OwnValueArms,
@@ -17,12 +18,14 @@ use andromeda_ngsi_ld_query::filter::reading::{
 use sea_query::Condition;
 
 /// Compare the instance's own value: the typed field holding the operand's
-/// kind, and, for an operand a String compares with, every string of a
+/// kind, for an operand a String compares with every string of a
 /// `languageMap`, each of which clause 4.9 makes a target value when no target
-/// language is given.
+/// language is given, and for an operand a JSON value compares with a JSON
+/// literal.
 ///
-/// A number or a boolean is compared against its typed field alone, which no
-/// string can satisfy anyway, so a row's probe stays on that column's index.
+/// A number or a boolean reads no `languageMap`, whose strings no such operand
+/// orders against, so a row's probe reads that column's index and the JSON
+/// literal a Property's value object holds.
 #[must_use]
 pub(crate) fn ordering_value(relation: OrderRelation, operand: &Operand, row: InstanceRow) -> Condition {
     ordering_arms(relation, operand, row).either()
@@ -38,5 +41,6 @@ pub(crate) fn ordering_arms(relation: OrderRelation, operand: &Operand, row: Ins
         typed: Condition::all().add(typed_column_condition(operand, Comparator::Ordered(relation), row)),
         keys: typed_field_keys(operand, Comparator::Ordered(relation), row),
         language,
+        literal: literal_ordered(relation, operand, row),
     }
 }

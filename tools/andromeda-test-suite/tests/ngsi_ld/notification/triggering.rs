@@ -51,6 +51,7 @@ mod n_ntf_trg_9046;
 mod n_ntf_trg_9047;
 mod n_ntf_trg_9048;
 mod n_ntf_trg_9049;
+mod n_ntf_trg_9650;
 mod o_ntf_trg_0020;
 mod o_ntf_trg_4001;
 mod o_ntf_trg_4004;

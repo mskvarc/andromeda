@@ -39,6 +39,13 @@ pub fn object<const N: usize>(members: [(&str, Value); N]) -> Value {
     Value::Object(members.into_iter().map(|(name, value)| (name.to_owned(), value)).collect::<IndexMap<_, _>>())
 }
 
+/// The JSON literal `{"@type": "@json", "@value": held}` (clause 4.5.2), which the model builds as the object of its two
+/// members.
+#[must_use]
+pub fn json_literal(held: Value) -> Value {
+    object([("@type", Value::from("@json")), ("@value", held)])
+}
+
 /// The value a JSON tree read from a document the model carries as opaque JSON (a `GeoJSON` foreign member) stands
 /// for, so it is compared as any value is; `None` for the JSON `null`, which no NGSI-LD value writes.
 #[must_use]
