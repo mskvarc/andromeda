@@ -12,6 +12,10 @@
 //! sub-attribute (clause 4.5.6). What a member is depends on the family alone:
 //! a `unitCode` beside a `ListProperty` value is a sub-attribute of that name,
 //! exactly as the family's own members are in a decoded document.
+//!
+//! A member written under a term that redefines its core term is not judged:
+//! it is held as written for the JSON-LD processor, and the family's value
+//! member, when it is the one so written, is marked as held.
 
 use crate::{
     attribute::{
@@ -22,6 +26,7 @@ use crate::{
         structure_budget,
     },
     node_refusal::{NodeReadError, NodeRefusal, RefusedMember},
+    redefined_reading::hold_under,
 };
 use andromeda_ngsi_ld_lexicon::{
     attribute_name::AttributeName,
@@ -33,6 +38,7 @@ use andromeda_ngsi_ld_representation::{
     compact_node::{CompactNode, NodeMembers, NodeShape, compact_member_name::CompactMemberName},
     family_member_admission::{MemberAdmission, prohibited_member},
     proof_seal_admission::{ProofSealMember, proof_seal_admission},
+    redefined_members::RedefinedMembers,
 };
 use andromeda_ngsi_ld_vocabulary::{compact::properties as compact_properties, keyword};
 use foldhash::fast::RandomState;
@@ -124,11 +130,20 @@ impl InstanceMember {
     }
 }
 
+/// The family's value member, as the sorting found it.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum SortedValue<N> {
+    /// Written under the core term or a term that expands as it does.
+    Node(N),
+    /// Written under a term that redefines it, and held as written.
+    Redefined,
+}
+
 /// The members of one compact instance, by what its family makes of them.
 #[derive(Debug)]
 pub(crate) struct InstanceMembers<'n, N> {
     /// The family's value member.
-    pub(crate) value: Option<N>,
+    pub(crate) value: Option<SortedValue<N>>,
     /// The family's previous-value member.
     pub(crate) previous: Option<N>,
     /// `unitCode`.
@@ -149,6 +164,9 @@ pub(crate) struct InstanceMembers<'n, N> {
     /// [`Entity::attrs`](crate::entity::Entity::attrs) is, each beside the
     /// attribute name its writer checked the name as, if one did.
     pub(crate) sub_attributes: IndexMap<Cow<'n, str>, (Option<&'n AttributeName>, N), RandomState>,
+    /// The members written under a term that redefines their core term, held
+    /// as written.
+    pub(crate) redefined: RedefinedMembers,
 }
 
 /// The system members every family carries.
@@ -203,8 +221,16 @@ impl<'n, N: CompactNode<'n>> InstanceMembers<'n, N> {
                 observed_at: None,
             },
             sub_attributes: IndexMap::default(),
+            redefined: RedefinedMembers::default(),
         };
         for (name, member) in members {
+            if let Some(term) = name.redefining_term() {
+                hold_under(&mut sorted.redefined, term, member)?;
+                if name == family.compact_value_key() && sorted.value.is_none() {
+                    sorted.value = Some(SortedValue::Redefined);
+                }
+                continue;
+            }
             if name == compact_properties::UNIT_CODE && unit_code_admission(family) == UnitCodeAdmission::Forbidden {
                 return Err(NodeRefusal::UnitCodeForbidden {
                     attribute: attribute_name(attribute)?,
@@ -215,7 +241,10 @@ impl<'n, N: CompactNode<'n>> InstanceMembers<'n, N> {
             let member_kind = InstanceMember::of(attribute, family, &name).map_err(|fault| NodeReadError::from(NodeRefusal::Shape(fault)))?;
             let slot = match member_kind {
                 InstanceMember::Family => continue,
-                InstanceMember::Value => &mut sorted.value,
+                InstanceMember::Value => {
+                    sorted.value = Some(SortedValue::Node(member));
+                    continue;
+                }
                 InstanceMember::Previous => &mut sorted.previous,
                 InstanceMember::UnitCode => &mut sorted.unit_code,
                 InstanceMember::ValueType => &mut sorted.value_type,
@@ -240,7 +269,7 @@ impl<'n, N: CompactNode<'n>> InstanceMembers<'n, N> {
             *slot = Some(member);
         }
         if attribute == compact_properties::NGSILDPROOF
-            && let Some(value) = sorted.value
+            && let Some(SortedValue::Node(value)) = sorted.value
             && !matches!(value.shape(), NodeShape::Object(_))
         {
             return Err(NodeRefusal::Shape(AttributeNodeFault::ProofValueNotAnObject).into());
@@ -279,6 +308,7 @@ impl<'n, N: CompactNode<'n>> InstanceMembers<'n, N> {
             modified_at: optional_instant_member(system.modified_at, RefusedMember::ModifiedAt)?,
             observed_at: optional_instant_member(system.observed_at, RefusedMember::ObservedAt)?,
             sub_attributes,
+            redefined: RedefinedMembers::default(),
         })
     }
 }

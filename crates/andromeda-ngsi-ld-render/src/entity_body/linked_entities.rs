@@ -144,7 +144,7 @@ impl Serialize for NestedEntities<'_> {
 /// The member mirrors how `object` is spelled rather than how many targets
 /// resolved: one URI nests one entity, an array of URIs nests an array.
 pub(crate) fn relationship_entities<'a>(relationship: &'a Relationship, format: ResponseFormat, walk: MemberWalk<'a>) -> Option<NestedEntities<'a>> {
-    let resolved = walk.join.and_then(|join| match &relationship.object {
+    let resolved = walk.join.zip(relationship.object.read()).and_then(|(join, object)| match object {
         OneOrMany::One(target) => join.linked_entity(target, format, walk).map(|entity| NestedEntities::One(Box::new(entity))),
         OneOrMany::Many(targets) => join.linked_entities(targets, format, walk),
     });
@@ -159,7 +159,10 @@ pub(crate) fn list_relationship_entities<'a>(
     format: ResponseFormat,
     walk: MemberWalk<'a>,
 ) -> Option<NestedEntities<'a>> {
-    let resolved = walk.join.and_then(|join| join.linked_entities(&list_relationship.object_list, format, walk));
+    let resolved = walk
+        .join
+        .zip(list_relationship.object_list.read())
+        .and_then(|(join, object_list)| join.linked_entities(object_list, format, walk));
     resolved.or_else(|| list_relationship.entity_list.as_ref().map(|carried| carried_entities(carried, format, walk)))
 }
 
@@ -175,10 +178,13 @@ pub(crate) fn list_as_relationship_entities<'a>(
     format: ResponseFormat,
     walk: MemberWalk<'a>,
 ) -> Option<NestedEntities<'a>> {
-    let resolved = walk.join.and_then(|join| match list_relationship.object_list.as_slice() {
-        [only] => join.linked_entity(only, format, walk).map(|entity| NestedEntities::One(Box::new(entity))),
-        targets => join.linked_entities(targets, format, walk),
-    });
+    let resolved = walk
+        .join
+        .zip(list_relationship.object_list.read())
+        .and_then(|(join, object_list)| match object_list.as_slice() {
+            [only] => join.linked_entity(only, format, walk).map(|entity| NestedEntities::One(Box::new(entity))),
+            targets => join.linked_entities(targets, format, walk),
+        });
     resolved.or_else(|| list_relationship.entity_list.as_ref().map(|carried| carried_entities(carried, format, walk)))
 }
 

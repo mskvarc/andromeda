@@ -33,6 +33,9 @@ use andromeda_ngsi_ld_vocabulary::{compact::properties as compact_properties, ke
 ///
 /// Declines whatever the walk does not model.
 pub(crate) fn entity_node<M: WrittenMember>(scope: &TermScope<'_>, entity: &Entity<M>, normalization: Normalization) -> Result<Expanded, Decline> {
+    if !entity.redefined.is_empty() {
+        return Err(Decline::RedefinedTerm);
+    }
     let mut node = NodeBuilder::default();
     add_serialized(&mut node, scope, keyword::ID_ALIAS, &entity.id)?;
     add_serialized(&mut node, scope, keyword::TYPE_ALIAS, &entity.type_)?;
@@ -56,6 +59,9 @@ pub(crate) fn entity_node<M: WrittenMember>(scope: &TermScope<'_>, entity: &Enti
 ///
 /// Declines whatever the walk does not model.
 pub(crate) fn patch_node<M: WrittenMember>(scope: &TermScope<'_>, patch: &EntityPatch<M>, normalization: Normalization) -> Result<Expanded, Decline> {
+    if !patch.redefined.is_empty() {
+        return Err(Decline::RedefinedTerm);
+    }
     let mut node = NodeBuilder::default();
     add_optional(&mut node, scope, keyword::ID_ALIAS, patch.id.as_ref())?;
     add_optional(&mut node, scope, keyword::TYPE_ALIAS, patch.type_.as_ref())?;

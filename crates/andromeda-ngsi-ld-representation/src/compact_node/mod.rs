@@ -40,17 +40,23 @@ pub mod compact_member_name;
 pub mod contained_node;
 pub mod context_node;
 pub mod context_reading;
+mod null_reference;
 mod piece_node;
 pub mod produced_node;
+pub mod redefined_scan;
 
 use crate::{
-    compact_node::{compact_member_name::CompactMemberName, context_reading::ContextReading},
+    compact_node::{
+        compact_member_name::CompactMemberName,
+        context_reading::ContextReading,
+        null_reference::{is_null_reference, names_the_null},
+    },
     value_budget::ValueBudget,
 };
 use andromeda_json_literal::{JsonLiteral, admission::JsonLiteralError};
 use andromeda_ngsi_ld_geometry::{form::GeometryForm, geometry_census::GeometryPositionLimit, member_naming::MemberNaming, written_geometry::WrittenGeometry};
 use andromeda_ngsi_ld_lexicon::{entity_type_name::EntityTypeName, uri::Uri};
-use andromeda_ngsi_ld_vocabulary::{keyword, ngsi_ld_null::is_ngsi_ld_null};
+use andromeda_ngsi_ld_vocabulary::ngsi_ld_null::is_ngsi_ld_null;
 use serde::de::{DeserializeOwned, DeserializeSeed};
 use std::{borrow::Cow, iter::Map, marker::PhantomData, slice::Iter, vec::IntoIter};
 
@@ -186,6 +192,12 @@ pub trait CompactNode<'n>: Copy + 'n {
     /// document is read against the geometry position limit.
     fn geometry_limit(self) -> Option<GeometryPositionLimit> {
         None
+    }
+
+    /// Whether the node is read through a term that redefines a core term,
+    /// so that a member below it may be handed up marked as redefined.
+    fn redefines_core_terms(self) -> bool {
+        false
     }
 
     /// The node read as a written `GeoJSON` geometry object (IETF RFC 7946
@@ -347,6 +359,11 @@ impl<'n, N: Copy> NodeMembers<'n, N> {
     pub fn iter(&self) -> impl Iterator<Item = (&str, N)> {
         self.0.iter().map(|(name, node)| (name.as_str(), *node))
     }
+
+    /// The members, in written order, each under its name as handed over.
+    pub fn named(&self) -> impl Iterator<Item = &(CompactMemberName<'n>, N)> {
+        self.0.iter()
+    }
 }
 
 impl<'n, N> IntoIterator for NodeMembers<'n, N> {
@@ -379,21 +396,6 @@ fn only<T>(mut items: impl Iterator<Item = T>) -> Option<T> {
         (Some(item), None) => Some(item),
         (Some(_), Some(_)) | (None, Some(_) | None) => None,
     }
-}
-
-/// Whether `node` is an object whose one member is an `@id`, or the `id` the
-/// core context aliases it to, naming the NGSI-LD Null.
-fn is_null_reference<'n, N: CompactNode<'n>>(node: N) -> bool {
-    match node.walk() {
-        NodeShape::Object(members) => names_the_null(members),
-        NodeShape::Null | NodeShape::Boolean(_) | NodeShape::Number(_) | NodeShape::String(_) | NodeShape::Array(_) | NodeShape::Geometry(_) => false,
-    }
-}
-
-/// Whether `members` are those of an object whose one member is an `@id`, or
-/// the `id` the core context aliases it to, naming the NGSI-LD Null.
-fn names_the_null<'n, N: CompactNode<'n>>(members: impl Iterator<Item = (CompactMemberName<'n>, N)>) -> bool {
-    only(members).is_some_and(|(name, node)| (name == keyword::ID || name == keyword::ID_ALIAS) && node.is_ngsi_ld_null())
 }
 
 #[cfg(test)]

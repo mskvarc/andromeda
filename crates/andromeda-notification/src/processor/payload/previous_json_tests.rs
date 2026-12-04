@@ -102,9 +102,10 @@ async fn notified(engine: &JsonLdEngine, spec: &ContextSpec, previous: &EntitySt
     serde_json::to_value(notified.notified(shape, None, StructuralProjection::from(&projection))).expect("the walk writes it")
 }
 
-/// Under the core context alone no term for `hasValue` is typed `@json`, so
-/// the previous value stays the `@json` value object it was written as, with
-/// the literal inside it as written.
+/// The Core @context takes precedence in compaction (clause 5.5.7), and its
+/// `value` is not typed `@json`: the previous value is the `@json` value
+/// object it was written as under every context, the literal inside it as
+/// written.
 #[tokio::test]
 async fn a_previous_json_literal_array_is_notified_as_written_on_both_routes() {
     let engine = JsonLdEngine::builder().allow_remote(false).build().expect("the engine builds");
@@ -115,11 +116,7 @@ async fn a_previous_json_literal_array_is_notified_as_written_on_both_routes() {
             let written = notified(&engine, &spec, &previous, &current).await;
             pretty_assertions::assert_eq!(written["tickets"]["json"], json!(["now"]), "{name}, {literal}");
             pretty_assertions::assert_eq!(written["tickets"]["previousJson"], literal, "{name}, {literal}");
-            let previous_value = match name {
-                "core" => json!({"@value": literal, "type": "@json"}),
-                _ => literal.clone(),
-            };
-            pretty_assertions::assert_eq!(written["p"]["previousValue"], previous_value, "{name}, {literal}");
+            pretty_assertions::assert_eq!(written["p"]["previousValue"], json!({"@value": literal, "type": "@json"}), "{name}, {literal}");
         }
     }
 }

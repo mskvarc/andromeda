@@ -5,7 +5,9 @@
 //! ([`EntityMember::named`]), decoded by the type the entity holds it in, and
 //! each attribute member is read by [`MemberReading::from_node`], or by
 //! [`MemberReading::from_fragment_node`] where every attribute is a bare
-//! Attribute Fragment. A refusal is located from the top of the entity.
+//! Attribute Fragment. A refusal is located from the top of the entity. A
+//! member written under a term that redefines its core term is held as written
+//! for the JSON-LD processor instead.
 
 use crate::{
     attribute::{
@@ -17,6 +19,7 @@ use crate::{
     entity::{Entity, EntityPatch},
     entity_member::{EntityForm, EntityMember, SharedMembers},
     node_refusal::{NodeReadError, NodeRefusal, RefusedMember},
+    redefined_reading::hold_under,
     scope_member::ScopeMember,
 };
 use andromeda_ngsi_ld_lexicon::attribute_name::AttributeName;
@@ -100,6 +103,10 @@ fn shared_members<'n, M: MemberReading, N: CompactNode<'n>>(node: N, form: Entit
             continue;
         }
         let at = |error: NodeReadError| error.within_member(&name);
+        if let Some(term) = name.redefining_term() {
+            hold_under(&mut read.redefined, term, member)?;
+            continue;
+        }
         match EntityMember::named(&name, form).map_err(|source| at(NodeRefusal::AttributeName(source).into()))? {
             EntityMember::Id => read.id = identity(member, form, RefusedMember::Id, decoded_identifier).map_err(at)?,
             EntityMember::Type => read.type_ = identity(member, form, RefusedMember::Type, decoded_entity_type).map_err(at)?,

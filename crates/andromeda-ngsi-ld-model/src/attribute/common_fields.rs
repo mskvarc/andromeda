@@ -2,6 +2,7 @@
 
 use crate::attribute::{instance::AttributeValue, nested_null::NestedMember};
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Identifier, time::rendering::instant_text};
+use andromeda_ngsi_ld_representation::redefined_members::RedefinedMembers;
 use andromeda_ngsi_ld_vocabulary::compact::properties as compact_properties;
 use chrono::{DateTime, Utc};
 use foldhash::fast::RandomState;
@@ -31,13 +32,18 @@ pub struct CommonAttributeFields {
     /// Attributes of this attribute, keyed by attribute name, hashed as
     /// [`Entity::attrs`](crate::entity::Entity::attrs) is.
     pub sub_attributes: IndexMap<AttributeName, AttributeValue, RandomState>,
+    /// The members of the instance written under a term that redefines their
+    /// core term, or holding a member written under one, held as written for
+    /// the JSON-LD processor; empty for an instance written with no such term.
+    pub redefined: RedefinedMembers,
 }
 
 // Hand-written: the members are written flat beside the family's own, and a
 // sub-attribute is written as a member of the instance, where the NGSI-LD Null
 // is the value of a concise Property rather than the deletion of the member
 // (clause 4.5.2.3); a derive writes the sub-attributes through the member's own
-// serialization, which cannot know its depth.
+// serialization, which cannot know its depth. A redefined member is written
+// under the term it was written with.
 impl Serialize for CommonAttributeFields {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut map = serializer.serialize_map(None)?;
@@ -51,6 +57,7 @@ impl Serialize for CommonAttributeFields {
         for (name, member) in &self.sub_attributes {
             map.serialize_entry(name.as_str(), &NestedMember(member))?;
         }
+        self.redefined.write_into(&mut map)?;
         map.end()
     }
 }

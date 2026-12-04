@@ -1,17 +1,24 @@
 //! The `ListRelationship` attribute family (ETSI GS CIM 009 clause 5.2.37).
 
-use crate::attribute::{common_fields::CommonAttributeFields, inline_entity::InlineEntity, object_list::RelationshipObjectList, one_or_many::OneOrMany};
+use crate::attribute::{
+    common_fields::CommonAttributeFields,
+    inline_entity::InlineEntity,
+    object_list::RelationshipObjectList,
+    one_or_many::OneOrMany,
+    value_member::ValueMember,
+};
 use andromeda_ngsi_ld_lexicon::coerced_term::CoercedTerm;
 use serde::Serialize;
 use serde_with::skip_serializing_none;
 
 /// NGSI-LD `ListRelationship` representation (ETSI GS CIM 009 clause 5.2.37).
 #[skip_serializing_none]
-#[derive(Debug, Clone, Default, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ListRelationship {
     /// Ordered list of target object URIs.
-    pub object_list: RelationshipObjectList,
+    #[serde(skip_serializing_if = "ValueMember::is_redefined")]
+    pub object_list: ValueMember<RelationshipObjectList>,
     /// Optional target node type(s), as written: type names or URIs (Table 5.2.37-1).
     pub object_type: Option<OneOrMany<CoercedTerm>>,
     /// Inline linked entities returned for `join=inline`.
@@ -40,18 +47,8 @@ mod tests {
         let Attribute::ListRelationship(lr) = &attr else {
             panic!("expected ListRelationship");
         };
-        let members: Vec<&str> = lr.object_list.0.iter().map(AsRef::as_ref).collect();
+        let members: Vec<&str> = lr.object_list.read().expect("a read object list").0.iter().map(AsRef::as_ref).collect();
         pretty_assertions::assert_eq!(members, vec!["urn:ngsi-ld:Entity:1", member.as_str()]);
         assert!(lr.previous_object_list.is_some());
-    }
-
-    #[test]
-    fn the_list_relationship_default_matches_the_field_by_field_literal() {
-        use crate::attribute::{list_relationship::ListRelationship, object_list::RelationshipObjectList};
-        let actual = ListRelationship::default();
-        pretty_assertions::assert_eq!(actual.object_list, RelationshipObjectList(Vec::new()));
-        assert!(actual.object_type.is_none() && actual.entity_list.is_none() && actual.previous_object_list.is_none());
-        assert!(actual.common.sub_attributes.is_empty());
-        assert!(actual.common.dataset_id.is_none() && actual.common.observed_at.is_none() && actual.common.expires_at.is_none());
     }
 }

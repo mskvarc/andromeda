@@ -18,11 +18,15 @@ use crate::{
     entity_system_times::EntitySystemTimes,
     entity_type::EntityTypeValue,
     node_refusal::{NodeReadError, NodeRefusal, RefusedMember},
+    redefined_reading::hold_under,
     temporal::temporal_attribute::TemporalAttribute,
 };
 use andromeda_json_literal::JsonLiteral;
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Identifier, reference::NgsiLdReferenceError};
-use andromeda_ngsi_ld_representation::compact_node::{CompactNode, NodeShape};
+use andromeda_ngsi_ld_representation::{
+    compact_node::{CompactNode, NodeShape},
+    redefined_members::RedefinedMembers,
+};
 use andromeda_ngsi_ld_vocabulary::{compact::properties as compact_properties, keyword};
 use foldhash::fast::RandomState;
 use indexmap::IndexMap;
@@ -42,6 +46,9 @@ pub struct TemporalEntity {
     pub system_times: EntitySystemTimes,
     /// The temporal representation of every other Attribute, in order.
     pub attrs: IndexMap<AttributeName, TemporalAttribute>,
+    /// The members written under a term that redefines their core term, held
+    /// as written for the JSON-LD processor.
+    pub redefined: RedefinedMembers,
 }
 
 impl TemporalEntity {
@@ -65,8 +72,13 @@ impl TemporalEntity {
         let mut scope = None;
         let mut system_times = EntitySystemTimes::default();
         let mut attrs: IndexMap<AttributeName, TemporalAttribute> = IndexMap::new();
+        let mut redefined = RedefinedMembers::default();
         for (name, member) in members {
             let at = |error: NodeReadError| error.within_member(&name);
+            if let Some(term) = name.redefining_term() {
+                hold_under(&mut redefined, term, member)?;
+                continue;
+            }
             match name.as_ref() {
                 keyword::CONTEXT | compact_properties::EXPIRES_AT => {}
                 keyword::ID_ALIAS => id = Some(required(member, RefusedMember::Id).map_err(at)?),
@@ -90,6 +102,7 @@ impl TemporalEntity {
             scope,
             system_times,
             attrs,
+            redefined,
         })
     }
 
@@ -109,6 +122,7 @@ impl TemporalEntity {
             scope,
             system_times,
             attrs,
+            redefined,
         } = self;
         let mut members = IndexMap::with_capacity_and_hasher(attrs.len() + usize::from(scope.is_some()), RandomState::default());
         if let Some(history) = scope {
@@ -127,6 +141,7 @@ impl TemporalEntity {
             modified_at: None,
             deleted_at: None,
             attrs: members,
+            redefined,
         };
         Ok((entity, system_times))
     }

@@ -20,13 +20,12 @@
 
 use crate::{
     entity_body::{
+        family_value::FamilyValue,
         instance_fallback::kept_instance,
         linked_entities::{list_relationship_entities, relationship_entities},
         member_walk::MemberWalk,
         notified_member::{InstanceReport, MemberInstances, NotifiedInstance, NotifiedMember},
-        object_list_body::ObjectListBody,
         reified_member::Reification,
-        value_body::{ValueBody, ValueListBody},
     },
     language_negotiation::negotiated_entry,
 };
@@ -239,29 +238,32 @@ impl Serialize for SimplifiedTyped<'_> {
         match self.attribute {
             Attribute::LanguageProperty(language_property) => match self.walk.language_filter.and_then(|filter| negotiated_entry(language_property, filter)) {
                 Some(entry) => entry.value.serialize(serializer),
-                None => self.wrapped(serializer, AttributeType::LanguageProperty, &language_property.language_map),
+                None => self.wrapped(serializer, AttributeType::LanguageProperty, &self.value()),
             },
-            Attribute::Property(property) => ValueBody(&property.value).serialize(serializer),
-            Attribute::GeoProperty(geo_property) => geo_property.value.serialize(serializer),
             Attribute::Relationship(relationship) => match relationship_entities(relationship, ResponseFormat::Simplified, self.walk) {
                 Some(linked) => linked.serialize(serializer),
-                None => relationship.object.serialize(serializer),
+                None => self.value().serialize(serializer),
             },
-            Attribute::VocabProperty(vocab_property) => self.wrapped(serializer, AttributeType::VocabProperty, &vocab_property.vocab),
-            Attribute::JsonProperty(json_property) => self.wrapped(serializer, AttributeType::JsonProperty, &json_property.json),
-            Attribute::ListProperty(list_property) => ValueListBody(&list_property.value_list).serialize(serializer),
+            Attribute::VocabProperty(_) => self.wrapped(serializer, AttributeType::VocabProperty, &self.value()),
+            Attribute::JsonProperty(_) => self.wrapped(serializer, AttributeType::JsonProperty, &self.value()),
+            Attribute::Property(_) | Attribute::GeoProperty(_) | Attribute::ListProperty(_) => self.value().serialize(serializer),
             Attribute::ListRelationship(list_relationship) => match list_relationship_entities(list_relationship, ResponseFormat::Simplified, self.walk) {
                 Some(linked) => linked.serialize(serializer),
                 // Clause 4.5.4: "an ordered array holding the
                 // `ListRelationship`'s Objects (represented as URIs)", the
                 // concise list.
-                None => ObjectListBody::new(&list_relationship.object_list, Reification::Concise).serialize(serializer),
+                None => self.value().serialize(serializer),
             },
         }
     }
 }
 
 impl SimplifiedTyped<'_> {
+    /// The instance's value member, as the concise representation writes it.
+    fn value(&self) -> FamilyValue<'_> {
+        FamilyValue::current(self.attribute, Reification::Concise)
+    }
+
     /// A wrapped family's value: in the one member clause 4.5.4 keeps for it,
     /// or bare when a version fallback reformats the family as a Property.
     fn wrapped<S: Serializer, T: Serialize>(&self, serializer: S, family: AttributeType, value: &T) -> Result<S::Ok, S::Error> {

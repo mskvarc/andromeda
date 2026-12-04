@@ -1,6 +1,6 @@
 //! The `GeoProperty` attribute family (ETSI GS CIM 009 clause 5.2.7).
 
-use crate::attribute::{common_fields::CommonAttributeFields, geo_property_value::GeoPropertyValue};
+use crate::attribute::{common_fields::CommonAttributeFields, geo_property_value::GeoPropertyValue, value_member::ValueMember};
 use andromeda_ngsi_ld_lexicon::coerced_term::CoercedTerm;
 use cefact_units::UnitCode;
 use serde::Serialize;
@@ -13,7 +13,8 @@ use serde_with::skip_serializing_none;
 pub struct GeoProperty {
     /// The geometry, held and serialised as `GeoJSON` per RFC 7946, as the
     /// clause 4.7.2 string, or the NGSI-LD Null of a deleted geometry.
-    pub value: GeoPropertyValue,
+    #[serde(skip_serializing_if = "ValueMember::is_redefined")]
+    pub value: ValueMember<GeoPropertyValue>,
     /// Measurement unit code: clause 4.7.3 treats a `GeoProperty` carrying
     /// further members as an ordinary Property, which has the `unitCode` of
     /// clause 4.5.2.2.

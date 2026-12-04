@@ -41,6 +41,8 @@ pub mod written_member;
 #[cfg(test)]
 mod context_tests;
 #[cfg(test)]
+mod core_term_alias_differential_tests;
+#[cfg(test)]
 mod declined_value_tests;
 #[cfg(test)]
 mod differential_tests;
@@ -60,6 +62,8 @@ mod nesting_stack_tests;
 mod null_sentinel_tests;
 #[cfg(test)]
 mod prefixed_name_tests;
+#[cfg(test)]
+mod redefined_member_refusal_tests;
 #[cfg(test)]
 mod reserved_name_tests;
 #[cfg(test)]

@@ -12,7 +12,9 @@ use crate::attribute::{
     relationship::Relationship,
     vocab_property::VocabProperty,
 };
+use andromeda_json_literal::JsonLiteral;
 use andromeda_ngsi_ld_lexicon::{attribute_type::AttributeType, identifier::Identifier};
+use andromeda_ngsi_ld_representation::redefined_members::RedefinedMember;
 use andromeda_ngsi_ld_vocabulary::ngsi_ld_null::NULL_URI;
 use chrono::{DateTime, Utc};
 use serde::{Serialize, Serializer};
@@ -112,6 +114,18 @@ impl Attribute {
     #[must_use]
     pub const fn dataset_id(&self) -> Option<&Identifier> {
         self.common().dataset_id.as_ref()
+    }
+
+    /// The family's value member as written, when the instance holds it for
+    /// the JSON-LD processor ([`ValueMember::Redefined`]): written under a
+    /// term that redefines its core term, or holding a member written under
+    /// one.
+    ///
+    /// [`ValueMember::Redefined`]: crate::attribute::value_member::ValueMember::Redefined
+    #[must_use]
+    pub fn held_value(&self) -> Option<&JsonLiteral> {
+        let key = self.attribute_type().compact_value_key();
+        self.common().redefined.iter().find(|member| member.core() == key).map(RedefinedMember::value)
     }
 }
 

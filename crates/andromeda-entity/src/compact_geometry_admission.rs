@@ -43,7 +43,7 @@ pub fn admit_compact_geometries<'a, M: WrittenMember + 'a>(
 fn admit_member(limit: GeometryPositionLimit, name: &str, member: &AttributeValue) -> Result<(), PayloadBudgetExceeded> {
     member.instances().try_for_each(|instance| {
         if let Attribute::GeoProperty(geo_property) = instance {
-            [Some(&geo_property.value), geo_property.previous_value.as_ref()]
+            [geo_property.value.read(), geo_property.previous_value.as_ref()]
                 .into_iter()
                 .flatten()
                 .try_for_each(|value| admit_value(limit, name, value))?;

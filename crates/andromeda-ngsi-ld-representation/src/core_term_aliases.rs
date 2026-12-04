@@ -12,7 +12,13 @@
 //! A keyword spelling and every term a context aliases to it are one key
 //! (JSON-LD 1.1 section 4.1.6): `@type`, `type` and an alias of `@type` name the
 //! same member, read or refused alike wherever it stands.
+//!
+//! A term whose definition changes how a value under it expands
+//! ([`RedefiningTerm`]) stands for the core term only in where its member
+//! stands: a compact node hands its member up under the core name and marks it,
+//! and the member's value is left to the JSON-LD processor under the term.
 
+use crate::{compact_node::compact_member_name::CompactMemberName, redefining_term::RedefiningTerm};
 use andromeda_ngsi_ld_vocabulary::keyword;
 use foldhash::fast::RandomState;
 use std::{borrow::Cow, collections::HashMap, sync::LazyLock};
@@ -57,9 +63,32 @@ impl Standing {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CoreTermAliases {
     /// The core term each alias stands for, by the alias.
-    terms: HashMap<Box<str>, &'static str, RandomState>,
+    terms: HashMap<Box<str>, CoreAlias, RandomState>,
     /// The lengths of the aliases.
     lengths: LengthSet,
+    /// Whether an alias redefines the core term it stands for.
+    redefines: bool,
+}
+
+/// What a member written under an alias is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum CoreAlias {
+    /// The core member itself: the alias expands a value as the core term
+    /// does.
+    Faithful(&'static str),
+    /// The core member in its place, its value left to the JSON-LD processor
+    /// under the alias.
+    Redefining(RedefiningTerm),
+}
+
+impl CoreAlias {
+    /// The core term the alias stands for.
+    const fn core(&self) -> &'static str {
+        match self {
+            CoreAlias::Faithful(core) => core,
+            CoreAlias::Redefining(term) => term.core(),
+        }
+    }
 }
 
 /// A set of string lengths in bytes, every length from 63 up counted as one.
@@ -100,9 +129,58 @@ impl CoreTermAliases {
 
     /// Read the term `alias` as the core term `core`.
     pub fn alias(&mut self, alias: &str, core: &'static str) {
-        if alias != core {
-            self.terms.insert(Box::from(alias), core);
+        self.record(alias, CoreAlias::Faithful(core));
+    }
+
+    /// Read a member written under the term `alias` in the place of the core
+    /// term `core`, its value left to the JSON-LD processor under `alias`,
+    /// whose definition changes how a value under it expands.
+    pub fn redefine(&mut self, alias: &str, core: &'static str) {
+        self.record(alias, CoreAlias::Redefining(RedefiningTerm::new(alias, core)));
+    }
+
+    /// Record what a member written under `alias` is.
+    fn record(&mut self, alias: &str, reading: CoreAlias) {
+        if alias != reading.core() {
+            if let CoreAlias::Redefining(_) = reading {
+                self.redefines = true;
+            }
+            self.terms.insert(Box::from(alias), reading);
             self.lengths = self.lengths.with(alias);
+        }
+    }
+
+    /// Whether a term redefines the core term it stands for, so that a member
+    /// written under it is marked as it is read.
+    #[must_use]
+    pub const fn redefines_core_terms(&self) -> bool {
+        self.redefines
+    }
+
+    /// The term `name`, when it redefines the core term it stands for.
+    #[must_use]
+    pub fn redefining_term(&self, name: &str) -> Option<&RedefiningTerm> {
+        if !self.redefines || !self.lengths.admits(name) {
+            return None;
+        }
+        match self.terms.get(name) {
+            Some(CoreAlias::Redefining(term)) => Some(term),
+            Some(CoreAlias::Faithful(_)) | None => None,
+        }
+    }
+
+    /// The core member a member written under `name` stands for: `name`
+    /// itself when the context defines it for no core term, the core term
+    /// marked as redefined when the term redefines it.
+    #[must_use]
+    pub fn member_name<'n>(&'n self, name: CompactMemberName<'n>) -> CompactMemberName<'n> {
+        if !self.lengths.admits(&name) {
+            return name;
+        }
+        match self.terms.get(name.as_str()) {
+            Some(CoreAlias::Faithful(core)) => CompactMemberName::Written(Cow::Borrowed(core)),
+            Some(CoreAlias::Redefining(term)) => CompactMemberName::Redefined(term),
+            None => name,
         }
     }
 
@@ -169,8 +247,8 @@ impl CoreTermAliases {
         if !self.lengths.admits(&written) {
             return written;
         }
-        match self.terms.get(written.as_ref()).copied() {
-            Some(core) => Cow::Borrowed(core),
+        match self.terms.get(written.as_ref()) {
+            Some(alias) => Cow::Borrowed(alias.core()),
             None => written,
         }
     }
@@ -178,7 +256,11 @@ impl CoreTermAliases {
 
 #[cfg(test)]
 mod tests {
-    use crate::core_term_aliases::{CoreTermAliases, Standing};
+    use crate::{
+        compact_node::compact_member_name::CompactMemberName,
+        core_term_aliases::{CoreTermAliases, Standing},
+        redefining_term::RedefiningTerm,
+    };
     use std::borrow::Cow;
 
     #[test]
@@ -227,5 +309,29 @@ mod tests {
         let mut aliases = CoreTermAliases::none();
         aliases.alias("value", "value");
         assert!(aliases.is_empty());
+    }
+
+    #[test]
+    fn a_member_under_a_redefining_term_is_marked_and_named_by_its_core_term() {
+        let mut aliases = CoreTermAliases::none();
+        aliases.alias("v", "value");
+        aliases.redefine("payload", "json");
+        assert!(aliases.redefines_core_terms());
+        let faithful = aliases.member_name(CompactMemberName::Written(Cow::Borrowed("v")));
+        assert!(matches!(&faithful, CompactMemberName::Written(name) if name == "value"), "{faithful:?}");
+        let redefined = aliases.member_name(CompactMemberName::Written(Cow::Borrowed("payload")));
+        pretty_assertions::assert_eq!(redefined.as_str(), "json");
+        pretty_assertions::assert_eq!(redefined.redefining_term().map(RedefiningTerm::term), Some("payload"));
+        pretty_assertions::assert_eq!(aliases.core_name(Cow::Borrowed("payload")), "json");
+        pretty_assertions::assert_eq!(aliases.redefining_term("payload").map(RedefiningTerm::core), Some("json"));
+        assert!(aliases.redefining_term("v").is_none());
+    }
+
+    #[test]
+    fn aliases_without_a_redefining_term_mark_no_member() {
+        let mut aliases = CoreTermAliases::none();
+        aliases.alias("v", "value");
+        assert!(!aliases.redefines_core_terms());
+        assert!(aliases.redefining_term("v").is_none());
     }
 }

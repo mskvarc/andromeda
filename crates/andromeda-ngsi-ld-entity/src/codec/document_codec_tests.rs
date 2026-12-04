@@ -13,10 +13,11 @@ use crate::{
     },
     expanded_value::ExpandedValue,
     language_entries::LanguageEntry,
+    member_shape::MemberShape,
     refusal::EntityRefusal,
     value_mode::{FragmentMember, FragmentText},
 };
-use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, attribute_type::AttributeType, identifier::Identifier};
+use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, attribute_type::AttributeType, identifier::Identifier, reference::NgsiLdReferenceError};
 use andromeda_ngsi_ld_vocabulary::expanded::properties;
 use serde_json::{Value, json};
 
@@ -261,5 +262,63 @@ fn a_written_empty_array_value_is_set_and_round_trips() {
         instance(&written, "https://ex.org/tags").value(),
         &ValueSlot::Set(WrittenValue::Value(Vec::new()))
     );
+    pretty_assertions::assert_eq!(round_trip(&document), document);
+}
+
+/// `vocab`, `valueType` and `objectType` are each "type coerced to a URI"
+/// (Tables 5.2.35-1, 5.2.5-1 and 5.2.6-1), so an expanded one names an
+/// absolute IRI; a term typed `@id` leaves a bare name a relative reference.
+#[test]
+fn a_relative_reference_in_vocab_value_type_or_object_type_is_refused() {
+    let rows = [
+        (
+            json!([{"https://ex.org/unit": [{"@type": [ngsi("VocabProperty")], ngsi("hasVocab"): [{"@id": "Celsius"}]}]}]),
+            MemberShape::Vocab,
+        ),
+        (
+            json!([{"https://ex.org/unit": [{
+                "@type": [ngsi("Property")],
+                ngsi("hasValue"): [{"@value": 1}],
+                properties::VALUE_TYPE.as_str(): [{"@id": "Number"}]
+            }]}]),
+            MemberShape::ValueType,
+        ),
+        (
+            json!([{"https://ex.org/unit": [{
+                "@type": [ngsi("Relationship")],
+                ngsi("hasObject"): [{"@id": "urn:x"}],
+                properties::OBJECT_TYPE.as_str(): [{"@id": "Building"}]
+            }]}]),
+            MemberShape::ObjectType,
+        ),
+    ];
+    for (document, shape) in rows {
+        let error = EntityDocument::from_slice(&serde_json::to_vec(&document).expect("JSON")).expect_err("a relative reference is no name");
+        assert!(
+            matches!(
+                &error,
+                EntityRefusal::Reference { member, source: NgsiLdReferenceError::NotAbsolute, .. } if *member == shape
+            ),
+            "{shape:?}: {error:?}"
+        );
+    }
+}
+
+/// The same members naming an absolute IRI decode.
+#[test]
+fn an_absolute_reference_in_vocab_value_type_or_object_type_decodes() {
+    let document = json!([{
+        "https://ex.org/unit": [{"@type": [ngsi("VocabProperty")], ngsi("hasVocab"): [{"@id": "https://ex.org/Celsius"}]}],
+        "https://ex.org/count": [{
+            "@type": [ngsi("Property")],
+            ngsi("hasValue"): [{"@value": 1}],
+            properties::VALUE_TYPE.as_str(): [{"@id": "https://ex.org/Number"}]
+        }],
+        "https://ex.org/site": [{
+            "@type": [ngsi("Relationship")],
+            ngsi("hasObject"): [{"@id": "urn:x"}],
+            properties::OBJECT_TYPE.as_str(): [{"@id": "https://ex.org/Building"}]
+        }]
+    }]);
     pretty_assertions::assert_eq!(round_trip(&document), document);
 }

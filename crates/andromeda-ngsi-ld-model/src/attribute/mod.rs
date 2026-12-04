@@ -33,8 +33,11 @@ pub mod patched;
 pub mod previous_instance;
 pub mod property;
 pub mod recorded_elements;
+#[cfg(test)]
+mod redefined_member_reading_tests;
 pub mod relationship;
 pub(crate) mod structure_budget;
 pub mod value;
+pub mod value_member;
 pub mod vocab_property;
 pub mod written_attribute;

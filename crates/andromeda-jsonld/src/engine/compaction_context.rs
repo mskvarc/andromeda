@@ -14,6 +14,7 @@ use crate::{
     context_graph::check_context_graph,
     context_spec::ContextSpec,
     context_terms::context_terms,
+    core_iri_terms::without_core_iri_terms,
     document_context::{ReferenceReading, resolved_context},
     engine::{context_syntax::context_syntax, document_base::without_base_iri, processing_warning::LoggedWarnings},
     error::JsonLdError,
@@ -62,6 +63,8 @@ impl CompactionContext {
     /// processor does before compacting a document, and the result holds no
     /// base IRI: an NGSI-LD document has none, so compaction writes every
     /// `@id` it does not shorten to a term or a compact IRI as the IRI it is.
+    /// Nor does it hold a term the request defines for a Core term's IRI
+    /// ([`without_core_iri_terms`]): the Core term compacts that IRI.
     ///
     /// # Errors
     ///
@@ -76,7 +79,7 @@ impl CompactionContext {
         let resolved = resolved_context(spec, ReferenceReading::Hosted(loader.hosted_contexts()));
         check_context_graph(loader, &resolved).await.map_err(CompactionContextError::Invalid)?;
         let unprocessed = context_syntax(&resolved).map_err(CompactionContextError::Invalid)?;
-        let processed = without_base_iri(
+        let processed = without_core_iri_terms(without_base_iri(
             unprocessed
                 .process_full(
                     no_vocabulary_mut(),
@@ -89,7 +92,7 @@ impl CompactionContext {
                 .await
                 .map_err(|error| CompactionContextError::Processing(Box::new(CompactError::ContextProcessing(error))))?
                 .into_processed(),
-        );
+        ));
         let terms = context_terms(&processed);
         Ok(CompactionContext { unprocessed, processed, terms })
     }

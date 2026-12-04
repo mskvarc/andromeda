@@ -96,7 +96,10 @@ pub(crate) fn feature_geometry<'a>(entity: &TypedEntity<'a>, selection: Geometry
     match plain_geo_properties(member) {
         Some(PlainGeoProperties::Single(geo_property)) => Ok(sole_instance(geo_property, layout, selection.dataset_ids())),
         Some(PlainGeoProperties::Several(instances)) if entity.walk.collapses_instances() => {
-            Ok(kept_instance(&instances, |instance| instance.common.dataset_id.as_ref()).map_or(FeatureGeometry::Undefined, |instance| typed(&instance.value)))
+            Ok(
+                kept_instance(&instances, |instance| instance.common.dataset_id.as_ref())
+                    .map_or(FeatureGeometry::Undefined, |instance| held_or_typed(instance)),
+            )
         }
         Some(PlainGeoProperties::Several(instances)) => Ok(selected_instance(&instances, layout, selection.dataset_ids())),
         None => rendered_member_geometry(entity, member, selection),
@@ -159,12 +162,12 @@ fn sole_instance<'a>(geo_property: &'a GeoProperty, layout: InstanceLayout, sele
     match rendered_dataset_id {
         Some(dataset_id) if !selectors.is_empty() => {
             if selectors.iter().any(|selector| selector.selects(Some(dataset_id))) {
-                typed(&geo_property.value)
+                held_or_typed(geo_property)
             } else {
                 FeatureGeometry::Undefined
             }
         }
-        Some(_) | None => typed(&geo_property.value),
+        Some(_) | None => held_or_typed(geo_property),
     }
 }
 
@@ -186,7 +189,14 @@ fn selected_instance<'a>(instances: &[&'a GeoProperty], layout: InstanceLayout, 
     } else {
         selectors.iter().find_map(named)
     };
-    selected.map_or(FeatureGeometry::Undefined, |instance| typed(&instance.value))
+    selected.map_or(FeatureGeometry::Undefined, |instance| held_or_typed(instance))
+}
+
+/// The Feature geometry of a `GeoProperty` instance: none for a value the
+/// instance holds as written for the JSON-LD processor, which no typed
+/// geometry stands for.
+fn held_or_typed(geo_property: &GeoProperty) -> FeatureGeometry<'_> {
+    geo_property.value.read().map_or(FeatureGeometry::Undefined, typed)
 }
 
 /// The Feature geometry a `GeoProperty` value is: its geometry however it was

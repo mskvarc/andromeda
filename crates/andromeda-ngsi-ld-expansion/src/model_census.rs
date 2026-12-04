@@ -117,13 +117,18 @@ impl ModelCensus {
     /// Count one attribute instance: its own family's value, then its
     /// sub-attributes.
     fn instance(&self, instance: &Attribute) -> Result<(), ExpansionError> {
+        // A value member held as written for the processor is counted by no
+        // rule the census shares, so it counts nothing here.
         match instance {
-            Attribute::Property(property) => self.literal(&property.value),
-            Attribute::Relationship(relationship) => self.admit(member_census::listed(&relationship.object)),
-            Attribute::VocabProperty(vocab_property) => self.admit(member_census::listed(&vocab_property.vocab)),
-            Attribute::LanguageProperty(language_property) => self.admit(member_census::language_map(&language_property.language_map)),
-            Attribute::ListProperty(list_property) => list_property.value_list.iter().try_for_each(|value| self.literal(value)),
-            Attribute::ListRelationship(list_relationship) => self.admit(member_census::object_list(&list_relationship.object_list)),
+            Attribute::Property(property) => property.value.read().map_or(Ok(()), |value| self.literal(value)),
+            Attribute::Relationship(relationship) => self.admit(relationship.object.read().map_or(0, member_census::listed)),
+            Attribute::VocabProperty(vocab_property) => self.admit(vocab_property.vocab.read().map_or(0, member_census::listed)),
+            Attribute::LanguageProperty(language_property) => self.admit(language_property.language_map.read().map_or(0, member_census::language_map)),
+            Attribute::ListProperty(list_property) => list_property
+                .value_list
+                .read()
+                .map_or(Ok(()), |values| values.iter().try_for_each(|value| self.literal(value))),
+            Attribute::ListRelationship(list_relationship) => self.admit(list_relationship.object_list.read().map_or(0, member_census::object_list)),
             Attribute::GeoProperty(_) | Attribute::JsonProperty(_) => Ok(()),
         }?;
         self.sub_attributes(instance.common())

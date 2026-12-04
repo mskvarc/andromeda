@@ -5,7 +5,9 @@
 //! built from the members [`InstanceMembers`] sorted out for that family. A
 //! member the family requires and does not find, or a member that does not
 //! decode as what the family holds in it, refuses the instance, located at the
-//! member.
+//! member. A value member written under a term that redefines its core term,
+//! or a typed one (an `objectList`, a geometry) holding a member written under
+//! one, is held as written, and the family's value member says so.
 
 use crate::{
     attribute::{
@@ -14,7 +16,7 @@ use crate::{
         geo_property_value::{GeoPropertyValue, GeoValueRefusal},
         inline_entity::InlineEntity,
         instance::Attribute,
-        instance_member::InstanceMembers,
+        instance_member::{InstanceMembers, SortedValue},
         json_property::JsonProperty,
         language_property::{LanguageMap, LanguageProperty},
         list_property::ListProperty,
@@ -24,19 +26,23 @@ use crate::{
         property::Property,
         relationship::Relationship,
         value::NgsiLdValue,
+        value_member::ValueMember,
         vocab_property::VocabProperty,
     },
     compact_member::decoded,
     entity::Entity,
     node_refusal::{NodeReadError, NodeRefusal, RefusedMember},
+    redefined_reading::hold_as_core,
 };
 use andromeda_json_literal::{JsonLiteral, admission::JsonLiteralError};
 use andromeda_ngsi_ld_lexicon::{attribute_type::AttributeType, uri::Uri};
 use andromeda_ngsi_ld_representation::{
-    compact_node::{CompactNode, NodeMembers, NodeShape},
+    compact_node::{CompactNode, NodeMembers, NodeShape, redefined_scan::holds_redefined_member},
+    redefined_members::RedefinedMembers,
     value_budget::ValueBudget,
 };
 use serde::de::{DeserializeOwned, DeserializeSeed};
+use std::mem;
 
 impl Attribute {
     /// The instance of `family` the members of a compact object written
@@ -47,19 +53,21 @@ impl Attribute {
     /// Returns [`NodeReadError::Refused`] when the members are no instance of
     /// `family`, located at the member at fault.
     pub(crate) fn from_members<'n, N: CompactNode<'n>>(name: &str, family: AttributeType, members: NodeMembers<'n, N>) -> Result<Attribute, NodeReadError> {
-        let members = InstanceMembers::sorted(name, family, members)?;
+        let mut members = InstanceMembers::sorted(name, family, members)?;
+        let mut held = mem::take(&mut members.redefined);
         let value_member = RefusedMember::Value(family);
         let previous_member = RefusedMember::Previous(family);
-        let value = members
-            .value
-            .ok_or_else(|| NodeReadError::from(NodeRefusal::Missing { member: value_member }))
-            .and_then(|value| required(value, value_member));
+        let value = match members.value {
+            None => Err(NodeReadError::from(NodeRefusal::Missing { member: value_member })),
+            Some(SortedValue::Node(value)) => required(value, value_member).map(SortedValue::Node),
+            Some(SortedValue::Redefined) => Ok(SortedValue::Redefined),
+        };
         let common = members.common()?;
         let value_type = optional_member(members.value_type, RefusedMember::ValueType)?;
         let unit_code = unit_code_member(name, members.unit_code)?;
-        Ok(match family {
+        let mut attribute = match family {
             AttributeType::Property => Attribute::Property(Property {
-                value: ngsi_ld_value(value?, value_member)?,
+                value: value_member_read(value?, |value| ngsi_ld_value(value, value_member))?,
                 unit_code,
                 value_type,
                 previous_value: optional_present(members.previous, previous_member, |previous| ngsi_ld_value(previous, previous_member))?,
@@ -72,54 +80,60 @@ impl Attribute {
                 common,
             }),
             AttributeType::Relationship => Attribute::Relationship(Relationship {
-                object: relationship_object(value?, value_member)?,
+                object: value_member_read(value?, |value| relationship_object(value, value_member))?,
                 object_type: optional_member(members.object_type, RefusedMember::ObjectType)?,
                 previous_object: optional_member_within(members.previous, previous_member, OneOrMany::within)?,
                 entity: optional_present(members.inline, RefusedMember::Entity, |inline| inline_entities(inline, RefusedMember::Entity))?,
                 common,
             }),
             AttributeType::VocabProperty => Attribute::VocabProperty(VocabProperty {
-                vocab: member_within(value?, value_member, OneOrMany::within)?,
+                vocab: value_member_read(value?, |value| member_within(value, value_member, OneOrMany::within))?,
                 value_type,
                 previous_vocab: optional_member_within(members.previous, previous_member, OneOrMany::within)?,
                 common,
             }),
             AttributeType::GeoProperty => Attribute::GeoProperty(GeoProperty {
-                value: geo_value(value?, value_member)?,
+                value: typed_value_member(value?, &mut held, family.compact_value_key(), |value| geo_value(value, value_member))?,
                 unit_code,
                 value_type,
-                previous_value: optional_present(members.previous, previous_member, |previous| geo_value(previous, previous_member))?,
+                previous_value: optional_typed_member(members.previous, &mut held, family.previous_key(), |previous| {
+                    optional_present(previous, previous_member, |previous| geo_value(previous, previous_member))
+                })?,
                 common,
             }),
             AttributeType::LanguageProperty => Attribute::LanguageProperty(LanguageProperty {
-                language_map: member_within(value?, value_member, LanguageMap::within)?,
+                language_map: value_member_read(value?, |value| member_within(value, value_member, LanguageMap::within))?,
                 value_type,
                 previous_language_map: optional_member_within(members.previous, previous_member, LanguageMap::within)?,
                 common,
             }),
             AttributeType::JsonProperty => Attribute::JsonProperty(JsonProperty {
-                json: json(value?, value_member)?,
+                json: value_member_read(value?, |value| json(value, value_member))?,
                 value_type,
                 previous_json: optional_present(members.previous, previous_member, |previous| json(previous, previous_member))?,
                 common,
             }),
             AttributeType::ListProperty => Attribute::ListProperty(ListProperty {
-                value_list: value_list(value?, value_member)?,
+                value_list: value_member_read(value?, |value| value_list(value, value_member))?,
                 unit_code,
                 value_type,
                 previous_value_list: optional_present(members.previous, previous_member, |previous| value_list(previous, previous_member))?,
                 common,
             }),
             AttributeType::ListRelationship => Attribute::ListRelationship(ListRelationship {
-                object_list: object_list(value?, value_member)?,
+                object_list: typed_value_member(value?, &mut held, family.compact_value_key(), |value| object_list(value, value_member))?,
                 object_type: optional_member(members.object_type, RefusedMember::ObjectType)?,
                 entity_list: optional_present(members.inline, RefusedMember::EntityList, |inline| {
                     inline_entities(inline, RefusedMember::EntityList)
                 })?,
-                previous_object_list: optional_present(members.previous, previous_member, |previous| object_list(previous, previous_member))?,
+                previous_object_list: optional_typed_member(members.previous, &mut held, family.previous_key(), |previous| {
+                    optional_present(previous, previous_member, |previous| object_list(previous, previous_member))
+                })?,
                 common,
             }),
-        })
+        };
+        attribute.common_mut().redefined = held;
+        Ok(attribute)
     }
 
     /// The concise Property a bare value written where an attribute stands
@@ -132,7 +146,7 @@ impl Attribute {
         let member = RefusedMember::Value(AttributeType::Property);
         let value = NgsiLdValue::from_node(value).map_err(|refusal| NodeReadError::from(value_refusal(member, refusal)))?;
         Ok(Attribute::Property(Property {
-            value,
+            value: ValueMember::Read(value),
             unit_code: None,
             value_type: None,
             previous_value: None,
@@ -149,15 +163,64 @@ impl Attribute {
     ///
     /// Returns the refusal of the geometry.
     pub(crate) fn concise_geo_property<'n, N: CompactNode<'n>>(geometry: N) -> Result<Attribute, NodeReadError> {
-        let member = RefusedMember::Value(AttributeType::GeoProperty);
-        let value = GeoPropertyValue::from_node(geometry).map_err(|refusal| NodeReadError::from(geo_refusal(member, refusal)))?;
+        let family = AttributeType::GeoProperty;
+        let member = RefusedMember::Value(family);
+        let mut common = CommonAttributeFields::default();
+        let value = typed_value_member(SortedValue::Node(geometry), &mut common.redefined, family.compact_value_key(), |geometry| {
+            GeoPropertyValue::from_node(geometry).map_err(|refusal| NodeReadError::from(geo_refusal(member, refusal)))
+        })?;
         Ok(Attribute::GeoProperty(GeoProperty {
             value,
             unit_code: None,
             value_type: None,
             previous_value: None,
-            common: CommonAttributeFields::default(),
+            common,
         }))
+    }
+}
+
+/// The family's value member read by `read`, or marked as held when it was
+/// written under a term that redefines its core term.
+fn value_member_read<T, N>(value: SortedValue<N>, read: impl FnOnce(N) -> Result<T, NodeReadError>) -> Result<ValueMember<T>, NodeReadError> {
+    match value {
+        SortedValue::Node(value) => read(value).map(ValueMember::Read),
+        SortedValue::Redefined => Ok(ValueMember::Redefined),
+    }
+}
+
+/// A family's value member decoded whole as a typed member (a geometry, an
+/// `objectList`) by `read`, held in `held` under its core key `key` when a
+/// member inside it is written under a term that redefines its core term.
+pub(crate) fn typed_value_member<'n, T, N: CompactNode<'n>>(
+    value: SortedValue<N>,
+    held: &mut RedefinedMembers,
+    key: &'static str,
+    read: impl FnOnce(N) -> Result<T, NodeReadError>,
+) -> Result<ValueMember<T>, NodeReadError> {
+    match value {
+        SortedValue::Node(value) if holds_redefined_member(value) => {
+            hold_as_core(held, key, value)?;
+            Ok(ValueMember::Redefined)
+        }
+        other @ (SortedValue::Node(_) | SortedValue::Redefined) => value_member_read(other, read),
+    }
+}
+
+/// An optional typed member (a previous geometry or `objectList`) read by
+/// `read`, held in `held` under its core key `key` and left unset when a
+/// member inside it is written under a term that redefines its core term.
+fn optional_typed_member<'n, T, N: CompactNode<'n>>(
+    member: Option<N>,
+    held: &mut RedefinedMembers,
+    key: &'static str,
+    read: impl FnOnce(Option<N>) -> Result<Option<T>, NodeReadError>,
+) -> Result<Option<T>, NodeReadError> {
+    match member {
+        Some(member) if holds_redefined_member(member) => {
+            hold_as_core(held, key, member)?;
+            Ok(None)
+        }
+        other => read(other),
     }
 }
 

@@ -1,12 +1,12 @@
-//! JSON literals read back as written under a user term for `hasJSON` or
+//! JSON literals read under a context defining a user term for `hasJSON` or
 //! `hasValue` typed `@json`, from the walk and through the processor.
 //!
-//! IRI compaction tries a term's `@set` container before `@none` (JSON-LD 1.1
-//! API, IRI Compaction), so a user term for a core carrier typed `@json` with
-//! `@set` is selected for a JSON literal ahead of the core term. JSON-LD 1.1
-//! expansion reads the whole value under a term typed `@json` as one literal
-//! (JSON-LD 1.1 API, Expansion Algorithm step 13.6), so the compact model
-//! reads that value whole and an array literal reads back as written.
+//! Clause 5.5.7 gives the Core @context absolute precedence in compaction, so
+//! a member whose IRI is a core term's is written under the core term, with
+//! the core term's definition, whatever other term the read's context defines
+//! for that IRI: a `JsonProperty`'s `json` as written, a Property's `value` as
+//! the `@json` value object compaction makes of a JSON literal under the
+//! untyped `value`.
 
 use crate::{
     differential_tests::{
@@ -79,20 +79,21 @@ async fn a_json_property_array_reads_back_as_written_under_a_term_for_has_json_t
 }
 
 #[tokio::test]
-async fn a_json_value_object_array_reads_back_as_written_under_a_term_for_has_value_typed_json_on_both_routes() {
+async fn a_json_value_object_array_reads_back_under_the_core_value_beside_a_term_for_has_value_typed_json_on_both_routes() {
     let engine = offline_engine();
     for container in [Some("@set"), None] {
         let context = body_context(&carrier_alias("v", HAS_VALUE, container));
         for literal in array_literals() {
             let [walked, processed] = both_routes(&engine, holding_value(&literal), &context).await;
-            pretty_assertions::assert_eq!(walked["p"]["value"], literal, "walk, {container:?}");
-            pretty_assertions::assert_eq!(processed["p"]["value"], literal, "processor, {container:?}");
+            let expected = json!({"@value": literal, "type": "@json"});
+            pretty_assertions::assert_eq!(walked["p"]["value"], expected, "walk, {container:?}");
+            pretty_assertions::assert_eq!(processed["p"]["value"], expected, "processor, {container:?}");
         }
     }
 }
 
 #[tokio::test]
-async fn a_literal_that_is_no_array_reads_back_as_written_under_a_term_for_a_carrier_typed_json_without_a_container() {
+async fn a_literal_that_is_no_array_reads_back_under_the_core_carrier_beside_a_term_for_it_typed_json_without_a_container() {
     let engine = offline_engine();
     let tickets = body_context(&carrier_alias("payload", HAS_JSON, None));
     let value = body_context(&carrier_alias("v", HAS_VALUE, None));
@@ -102,7 +103,8 @@ async fn a_literal_that_is_no_array_reads_back_as_written_under_a_term_for_a_car
         pretty_assertions::assert_eq!(walked["tickets"], expected, "walk, {literal}");
         pretty_assertions::assert_eq!(processed["tickets"], expected, "processor, {literal}");
         let [walked, processed] = both_routes(&engine, holding_value(&literal), &value).await;
-        pretty_assertions::assert_eq!(walked["p"]["value"], literal, "walk, {literal}");
-        pretty_assertions::assert_eq!(processed["p"]["value"], literal, "processor, {literal}");
+        let expected = json!({"@value": literal, "type": "@json"});
+        pretty_assertions::assert_eq!(walked["p"]["value"], expected, "walk, {literal}");
+        pretty_assertions::assert_eq!(processed["p"]["value"], expected, "processor, {literal}");
     }
 }

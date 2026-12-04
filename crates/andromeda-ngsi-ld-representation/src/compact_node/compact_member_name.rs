@@ -10,7 +10,12 @@
 //!
 //! A name takes no more room than its text alone, so the members a text
 //! reader collects are handed over in the vector they were read into.
+//!
+//! A member written under a term that redefines a core term is handed over
+//! under the core term's name, marked with the term, so that its reader places
+//! it as the core member and leaves its value to the JSON-LD processor.
 
+use crate::redefining_term::RedefiningTerm;
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, reference::NgsiLdReferenceError};
 use derive_more::Display;
 use std::{borrow::Cow, iter::Map, ops::Deref, str::FromStr, vec::IntoIter};
@@ -22,6 +27,10 @@ pub enum CompactMemberName<'n> {
     Written(Cow<'n, str>),
     /// A name its writer checked as this attribute name, whose text it is.
     Checked(&'n AttributeName),
+    /// A member written under a term that redefines the core term whose name
+    /// this is.
+    #[display("{}", _0.core())]
+    Redefined(&'n RedefiningTerm),
 }
 
 /// The members a text reader collected, each handed over under its name as
@@ -35,19 +44,17 @@ impl<'n> CompactMemberName<'n> {
         match self {
             CompactMemberName::Written(text) => text,
             CompactMemberName::Checked(name) => name.as_str(),
+            CompactMemberName::Redefined(term) => term.core(),
         }
     }
 
-    /// The name read as the name `read` gives its text: still checked only
-    /// when the text read is the text written.
+    /// The term the member was written under, when that term redefines the
+    /// core term whose name this is.
     #[must_use]
-    pub fn read_as(self, read: impl FnOnce(Cow<'n, str>) -> Cow<'n, str>) -> CompactMemberName<'n> {
+    pub const fn redefining_term(&self) -> Option<&'n RedefiningTerm> {
         match self {
-            CompactMemberName::Written(text) => CompactMemberName::Written(read(text)),
-            CompactMemberName::Checked(name) => match read(Cow::Borrowed(name.as_str())) {
-                text if text == name.as_str() => CompactMemberName::Checked(name),
-                text => CompactMemberName::Written(text),
-            },
+            CompactMemberName::Redefined(term) => Some(*term),
+            CompactMemberName::Written(_) | CompactMemberName::Checked(_) => None,
         }
     }
 
@@ -68,6 +75,7 @@ impl<'n> CompactMemberName<'n> {
         match self {
             CompactMemberName::Written(text) => (text, None),
             CompactMemberName::Checked(name) => (Cow::Borrowed(name.as_str()), Some(name)),
+            CompactMemberName::Redefined(term) => (Cow::Borrowed(term.core()), None),
         }
     }
 
@@ -77,6 +85,7 @@ impl<'n> CompactMemberName<'n> {
         match self {
             CompactMemberName::Written(text) => text,
             CompactMemberName::Checked(name) => Cow::Borrowed(name.as_str()),
+            CompactMemberName::Redefined(term) => Cow::Borrowed(term.core()),
         }
     }
 
@@ -92,6 +101,7 @@ impl<'n> CompactMemberName<'n> {
             CompactMemberName::Written(text) => AttributeName::from_str(text),
             // clone: the typed member owns its name, the writer keeps the checked one
             CompactMemberName::Checked(name) => Ok((*name).clone()),
+            CompactMemberName::Redefined(term) => AttributeName::from_str(term.core()),
         }
     }
 
@@ -130,7 +140,7 @@ impl PartialEq<&str> for CompactMemberName<'_> {
 
 #[cfg(test)]
 mod tests {
-    use crate::compact_node::compact_member_name::CompactMemberName;
+    use crate::{compact_node::compact_member_name::CompactMemberName, core_term_aliases::CoreTermAliases, redefining_term::RedefiningTerm};
     use andromeda_ngsi_ld_lexicon::attribute_name::AttributeName;
     use std::{borrow::Cow, mem::size_of};
 
@@ -155,13 +165,25 @@ mod tests {
     }
 
     #[test]
-    fn a_name_read_as_another_loses_its_check_and_one_read_as_itself_keeps_it() {
+    fn a_name_read_through_an_alias_loses_its_check_and_one_no_alias_names_keeps_it() {
+        let mut aliases = CoreTermAliases::none();
+        aliases.alias("loc", "location");
         let name: AttributeName = "loc".parse().expect("a name");
-        let renamed = CompactMemberName::Checked(&name).read_as(|_| Cow::Borrowed("location"));
+        let renamed = aliases.member_name(CompactMemberName::Checked(&name));
         pretty_assertions::assert_eq!(renamed.as_str(), "location");
         assert!(matches!(renamed, CompactMemberName::Written(_)), "{renamed:?}");
-        let kept = CompactMemberName::Checked(&name).read_as(|text| text);
-        assert!(matches!(kept, CompactMemberName::Checked(checked) if checked == &name), "{kept:?}");
+        let other: AttributeName = "speed".parse().expect("a name");
+        let kept = aliases.member_name(CompactMemberName::Checked(&other));
+        assert!(matches!(kept, CompactMemberName::Checked(checked) if checked == &other), "{kept:?}");
+    }
+
+    #[test]
+    fn a_redefined_name_reads_as_its_core_term_and_names_the_term_written() {
+        let term = RedefiningTerm::new("payload", "json");
+        let name = CompactMemberName::Redefined(&term);
+        pretty_assertions::assert_eq!((name.as_str(), name.to_string()), ("json", "json".to_owned()));
+        pretty_assertions::assert_eq!(name.redefining_term().map(RedefiningTerm::term), Some("payload"));
+        assert!(CompactMemberName::Written(Cow::Borrowed("json")).redefining_term().is_none());
     }
 
     #[test]

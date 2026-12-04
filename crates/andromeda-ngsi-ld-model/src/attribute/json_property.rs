@@ -1,6 +1,6 @@
 //! The `JsonProperty` attribute family (ETSI GS CIM 009 clause 5.2.38).
 
-use crate::attribute::common_fields::CommonAttributeFields;
+use crate::attribute::{common_fields::CommonAttributeFields, value_member::ValueMember};
 use andromeda_json_literal::JsonLiteral;
 use andromeda_ngsi_ld_lexicon::coerced_term::CoercedTerm;
 use serde::Serialize;
@@ -13,7 +13,8 @@ use serde_with::skip_serializing_none;
 pub struct JsonProperty {
     /// Raw JSON carried as data, never interpreted as JSON-LD (clause
     /// 4.5.24.2).
-    pub json: JsonLiteral,
+    #[serde(skip_serializing_if = "ValueMember::is_redefined")]
+    pub json: ValueMember<JsonLiteral>,
     /// Optional JSON-LD datatype for `json`.
     pub value_type: Option<CoercedTerm>,
     /// Previous JSON payload emitted in notifications when `showChanges` is active.

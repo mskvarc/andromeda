@@ -10,6 +10,10 @@
 //! the deletion of the whole member. The typed walk makes that decision as it
 //! expands; a request the walk declines is written for the processor with the
 //! decision already made.
+//!
+//! A member written under a term that redefines its core term is written under
+//! that term with its value as written, for the processor to expand as the
+//! request's `@context` defines it; the typed model holds no reading of it.
 
 use crate::{
     error::ExpansionError,
@@ -23,6 +27,7 @@ use andromeda_ngsi_ld_model::{
     entity_type::EntityTypeValue,
     scope_member::ScopeMember,
 };
+use andromeda_ngsi_ld_representation::redefined_members::RedefinedMembers;
 use andromeda_ngsi_ld_vocabulary::compact::properties as compact_properties;
 use chrono::{DateTime, Utc};
 use serde::{Serialize, Serializer, ser::SerializeMap};
@@ -60,6 +65,8 @@ struct EntityMembers<'a> {
     expires_at: Option<&'a DateTime<Utc>>,
     /// The system times: creation, modification, deletion.
     system: [Option<&'a DateTime<Utc>>; 3],
+    /// The members written under a term that redefines their core term.
+    redefined: &'a RedefinedMembers,
 }
 
 impl EntityMembers<'_> {
@@ -85,7 +92,7 @@ impl EntityMembers<'_> {
                 map.serialize_entry(name, &instant_text(*instant))?;
             }
         }
-        Ok(())
+        self.redefined.write_into(map)
     }
 }
 
@@ -107,6 +114,7 @@ impl<M: WrittenMember> Serialize for ProcessorEntity<'_, M> {
             scope: entity.scope.as_ref(),
             expires_at: entity.expires_at.as_ref(),
             system: [entity.created_at.as_ref(), entity.modified_at.as_ref(), entity.deleted_at.as_ref()],
+            redefined: &entity.redefined,
         }
         .write(&mut map)?;
         for (name, member) in entity.attribute_members() {
@@ -140,6 +148,7 @@ impl<M: WrittenMember> Serialize for ProcessorPatch<'_, M> {
             scope: patch.scope.as_ref(),
             expires_at: patch.expires_at.as_ref(),
             system: [None, None, None],
+            redefined: &patch.redefined,
         }
         .write(&mut map)?;
         for (name, member) in patch.attribute_members() {

@@ -43,6 +43,11 @@ pub enum Decline {
     OutputOnlyMember,
     /// A typed member of the compact model did not serialize as JSON.
     CompactSerialization,
+    /// A member written under a term that redefines the core term it stands
+    /// for, or a typed member holding one: its meaning is what JSON-LD
+    /// expansion makes of it under that term, held as written for the
+    /// processor.
+    RedefinedTerm,
     /// The values the write expands to passed the entity value limit: the walk
     /// stops, and the expander refuses the payload (clause 6.3.2) rather than
     /// handing it to the processor.

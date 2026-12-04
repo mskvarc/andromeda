@@ -27,6 +27,7 @@ use crate::{
     entity::EntityPatch,
     entity_type::EntityTypeValue,
     node_refusal::{NodeReadError, NodeRefusal, RefusedMember},
+    redefined_reading::hold_under,
     request_body::{DecodeBounds, RequestBody},
     request_node::{NodeRead, read_bounded_request_node, read_request_node},
     scope_member::ScopeMember,
@@ -42,6 +43,7 @@ use andromeda_ngsi_ld_representation::{
     compact_key_admission::CompactKeyError,
     compact_node::{CompactNode, NodeShape, context_reading::ContextReading, produced_node::ProducedNode},
     embedded_context_admission::is_native_json_member,
+    redefined_members::RedefinedMembers,
     value_budget::Spent,
 };
 use andromeda_ngsi_ld_vocabulary::{compact::properties as compact_properties, keyword};
@@ -79,6 +81,9 @@ pub struct WrittenTemporalEntity {
     /// the Fragment of clause 5.6.14.3, which is "contained by an Array of
     /// exactly one item", tells them apart.
     pub unarrayed: Vec<AttributeName>,
+    /// The members written under a term that redefines their core term, held
+    /// as written for the JSON-LD processor.
+    pub redefined: RedefinedMembers,
 }
 
 impl WrittenTemporalEntity {
@@ -105,10 +110,15 @@ impl WrittenTemporalEntity {
             expires_at: None,
             attrs: IndexMap::new(),
             unarrayed: Vec::new(),
+            redefined: RedefinedMembers::default(),
         };
         let mut costs: HashMap<AttributeName, Spent> = HashMap::new();
         for (name, member) in members {
             let at = |error: NodeReadError| error.within_member(&name);
+            if let Some(term) = name.redefining_term() {
+                hold_under(&mut written.redefined, term, member)?;
+                continue;
+            }
             match name.as_ref() {
                 keyword::CONTEXT | compact_properties::CREATED_AT | compact_properties::MODIFIED_AT | compact_properties::DELETED_AT => {}
                 keyword::ID_ALIAS => written.id = optional(member, RefusedMember::Id).map_err(at)?,
@@ -201,6 +211,7 @@ impl WrittenTemporalEntity {
                 .into_iter()
                 .map(|(name, instances)| (name, AttributeValue::Multiple(instances)))
                 .collect(),
+            redefined: self.redefined,
         };
         (fragment, reified)
     }

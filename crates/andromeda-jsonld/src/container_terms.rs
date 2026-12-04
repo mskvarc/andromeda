@@ -10,9 +10,18 @@
 //! the JSON-LD 1.1 API Expansion Algorithm, step 13.6, takes the whole value
 //! of a key whose term has that type mapping as one JSON literal before any
 //! container mapping is read, so an array under such a term is the literal
-//! itself and never a container's array of one.
+//! itself and never a container's array of one. That holds for a term for
+//! `ngsi-ld:hasJSON` typed `@json` with `@set`, which reads as the core term
+//! does, and for every term of the user's own vocabulary.
+//!
+//! A term that redefines the core term it stands for (`core_term_aliases`) is
+//! left out too: a member under it is held as written for the JSON-LD
+//! processor, which reads its container itself.
 
-use andromeda_ngsi_ld_representation::container_terms::{ContainerTerms, TermContainer};
+use andromeda_ngsi_ld_representation::{
+    container_terms::{ContainerTerms, TermContainer},
+    core_term_aliases::CoreTermAliases,
+};
 use andromeda_ngsi_ld_vocabulary::expanded_to_compact;
 use jsonld::{
     BlankIdBuf,
@@ -30,9 +39,9 @@ use jsonld::{
 const MAP_CONTAINERS: [ContainerKind; 4] = [ContainerKind::Index, ContainerKind::Id, ContainerKind::Type, ContainerKind::Graph];
 
 /// Every term of `context` whose container reshapes what is compacted under
-/// it.
+/// it, `aliases` being the core term aliases of the same context.
 #[must_use]
-pub fn container_terms(context: &Context<IriBuf, BlankIdBuf>) -> ContainerTerms {
+pub fn container_terms(context: &Context<IriBuf, BlankIdBuf>, aliases: &CoreTermAliases) -> ContainerTerms {
     let mut terms = ContainerTerms::none();
     for binding in context.definitions() {
         let (term, definition) = match binding {
@@ -47,7 +56,7 @@ pub fn container_terms(context: &Context<IriBuf, BlankIdBuf>) -> ContainerTerms 
             Some(Term::Id(id)) => expanded_to_compact(id.as_str()) == Some(term),
             Some(Term::Keyword(_) | Term::Null) | None => false,
         };
-        if core_shape || holds_one_json_literal(definition) {
+        if core_shape || holds_one_json_literal(definition) || aliases.redefining_term(term).is_some() {
             continue;
         }
         let container = definition.container;
@@ -68,7 +77,13 @@ fn holds_one_json_literal(definition: &NormalTermDefinition) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use crate::{container_terms::container_terms, context_spec::ContextSpec, engine::processor::JsonLdEngine, test_documents::literal};
+    use crate::{
+        container_terms::container_terms,
+        context_spec::ContextSpec,
+        core_term_aliases::core_term_aliases,
+        engine::processor::JsonLdEngine,
+        test_documents::literal,
+    };
     use andromeda_ngsi_ld_representation::container_terms::{ContainerTerms, TermContainer};
     use serde_json::{Value, json};
 
@@ -79,7 +94,23 @@ mod tests {
             .expansion_context(&ContextSpec::from_body(literal(context)))
             .await
             .expect("the context processes");
-        container_terms(processed.active())
+        container_terms(processed.active(), &core_term_aliases(processed.active()))
+    }
+
+    /// A term redefining the core term it stands for keeps its container: the
+    /// JSON-LD processor reads a member under it as written. A faithful term
+    /// for a core term has its `@set` undone as any term's.
+    #[tokio::test]
+    async fn a_term_redefining_a_core_term_is_recorded_with_no_container() {
+        let terms = containers_of(&json!({
+            "byIndex": {"@id": "https://uri.etsi.org/ngsi-ld/hasValue", "@container": "@index"},
+            "objs": {"@id": "https://uri.etsi.org/ngsi-ld/hasObject", "@container": "@set"},
+            "vals": {"@id": "https://uri.etsi.org/ngsi-ld/hasValue", "@container": "@set"}
+        }))
+        .await;
+        pretty_assertions::assert_eq!(terms.container_of("byIndex"), None);
+        pretty_assertions::assert_eq!(terms.container_of("objs"), None);
+        pretty_assertions::assert_eq!(terms.container_of("vals"), Some(TermContainer::Set));
     }
 
     #[tokio::test]
@@ -122,6 +153,6 @@ mod tests {
     async fn the_core_context_reshapes_nothing() {
         let engine = JsonLdEngine::builder().allow_remote(false).build().expect("the offline engine builds");
         let processed = engine.expansion_context(&ContextSpec::core_only()).await.expect("the core context processes");
-        assert!(container_terms(processed.active()).is_empty());
+        assert!(container_terms(processed.active(), &core_term_aliases(processed.active())).is_empty());
     }
 }

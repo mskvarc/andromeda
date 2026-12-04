@@ -204,9 +204,9 @@ async fn a_payload_that_is_not_json_is_a_warning() {
 }
 
 /// The source context of the evolutions below: `kind` for `@type`, `vals`
-/// for `ngsi-ld:hasValues`.
+/// for `ngsi-ld:hasValues` with the list container the Core `values` has.
 fn aliasing_terms() -> Value {
-    json!({"kind": "@type", "vals": "https://uri.etsi.org/ngsi-ld/hasValues"})
+    json!({"kind": "@type", "vals": {"@id": "https://uri.etsi.org/ngsi-ld/hasValues", "@container": "@list"}})
 }
 
 /// Clauses 4.4 and 5.5.4: an evolution carrying its own aliasing `@context`
@@ -255,6 +255,27 @@ async fn an_evolution_under_a_set_container_reads_its_instances() {
     assert_eq!(ids(&answer), vec!["urn:ngsi-ld:Vehicle:1"]);
     assert_eq!(speed_instances(&answer.entities[0]), 1);
     assert_eq!(answer.warnings, Vec::<NgsiLdWarning>::new());
+}
+
+/// A term for `ngsi-ld:hasValues` without a list container redefines the
+/// Core `values`: JSON-LD 1.1 expansion flattens the pairs under it into one
+/// set of values, which is no temporal evolution. The evolution is left out
+/// with a clause 6.3.17 warning.
+#[tokio::test]
+async fn an_evolution_under_a_term_for_has_values_without_a_list_container_is_refused_with_a_warning() {
+    let body = json!([{
+        "id": "urn:ngsi-ld:Vehicle:1",
+        "kind": "Vehicle",
+        "speed": {"kind": "Property", "vals": [[20, "2026-01-01T00:00:00Z"], [21, "2026-01-01T01:00:00Z"]]}
+    }]);
+    let naming = context(&json!({"kind": "@type", "vals": "https://uri.etsi.org/ngsi-ld/hasValues"}));
+    let answer = answered(&body.to_string(), naming, &ContextSpec::core_only()).await;
+    assert_eq!(ids(&answer), Vec::<String>::new());
+    assert!(
+        matches!(answer.warnings.as_slice(), [warning] if warning.code() == WarnCode::RevalidationFailed),
+        "{:?}",
+        answer.warnings
+    );
 }
 
 /// An evolution invalid under the context it was written in is still left out

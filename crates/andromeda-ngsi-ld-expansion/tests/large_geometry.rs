@@ -25,10 +25,12 @@ use andromeda_ngsi_ld_model::{
         geo_property::GeoProperty,
         geo_property_value::GeoPropertyValue,
         instance::{Attribute, AttributeValue},
+        value_member::ValueMember,
     },
     entity::Entity,
     entity_type::EntityTypeValue,
 };
+use andromeda_ngsi_ld_representation::redefined_members::RedefinedMembers;
 use indexmap::IndexMap;
 use std::time::{Duration, Instant};
 
@@ -55,7 +57,7 @@ fn polygon_entity() -> Option<Entity> {
         .collect::<Option<Vec<Position>>>()?;
     let form = GeometryForm::Polygon(PolygonRings::new(vec![LinearRing::try_new(ring).ok()?]));
     let location = GeoProperty {
-        value: GeoPropertyValue::Geometry(Geometry::new(form)),
+        value: ValueMember::Read(GeoPropertyValue::Geometry(Geometry::new(form))),
         unit_code: None,
         value_type: None,
         previous_value: None,
@@ -73,6 +75,7 @@ fn polygon_entity() -> Option<Entity> {
         modified_at: None,
         deleted_at: None,
         attrs: IndexMap::default(),
+        redefined: RedefinedMembers::default(),
     })
 }
 
