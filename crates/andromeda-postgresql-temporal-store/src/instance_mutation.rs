@@ -348,6 +348,25 @@ mod tests {
         assert_eq!(value, json!([{"@value": 1}]));
     }
 
+    /// JSON-LD 1.1 section 4.2.2: a JSON literal holding a scalar is a value
+    /// of its own datatype, so its replacement is held in the structured column
+    /// as current state holds it, never in the column of the scalar it holds.
+    #[test]
+    fn a_scalar_json_literal_replacement_keeps_its_literal_in_the_structured_column() {
+        for scalar in [json!(5), json!("text"), json!(true), json!(null)] {
+            let literal = json!({"@value": scalar, "@type": "@json"});
+            let replacement = replacement_of(&json!({"@type": ["https://uri.etsi.org/ngsi-ld/Property"], "https://uri.etsi.org/ngsi-ld/hasValue": [literal]}));
+            let value = encoded(&update_of(&replacement));
+            assert_eq!(value.value_kind, ValueKind::Object.code(), "{scalar}");
+            assert!(
+                value.value_number.is_none() && value.value_string.is_none() && value.value_boolean.is_none(),
+                "{scalar}"
+            );
+            let stored: Value = serde_json::from_str(value.value_object.as_ref().expect("the structured column").get()).expect("parses");
+            assert_eq!(stored, literal, "{scalar}");
+        }
+    }
+
     /// A replacement in a typed column keeps that column's kind.
     #[test]
     fn a_scalar_replacement_lands_in_its_typed_column() {

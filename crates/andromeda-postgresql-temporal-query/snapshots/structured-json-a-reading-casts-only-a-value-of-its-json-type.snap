@@ -1,0 +1,32 @@
+---
+source: crates/andromeda-postgresql-temporal-query/src/structured_json.rs
+---
+SELECT
+  (
+    CASE
+      WHEN (
+        jsonb_typeof(
+          COALESCE(
+            (
+              CASE
+                WHEN (
+                  "ah"."attribute_kind" = (1)
+                  AND ("ah"."value_object" ->> ('@type')) = ('@json')
+                ) THEN "ah"."value_object" -> ('@value')
+              END
+            ),
+            "ah"."value_object"
+          )
+        ) = ('number')
+      ) THEN (
+        COALESCE(
+          (
+            CASE
+              WHEN (
+                "ah"."attribute_kind" = (1)
+                AND ("ah"."value_object" ->> ('@type')) = ('@json')
+              ) THEN "ah"."value_object" -> ('@value')
+            END
+          ),
+          "ah"."value_object"
+        ) #>> ('{}'))::numeric END)

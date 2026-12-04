@@ -15,7 +15,6 @@ use andromeda_ngsi_ld_lexicon::{
     instance_identity::InstanceIdentity,
     time::date_time::NgsiLdDateTimeError,
 };
-use andromeda_ngsi_ld_number::JsonNumberError;
 use derive_more::Display;
 use thiserror::Error;
 
@@ -44,9 +43,6 @@ pub enum SubmissionRefusal {
     /// A `Property` instance omitted its `value`.
     #[error("Property missing value")]
     PropertyMissingValue,
-    /// A `Property` carried a number the arbitrary-precision store cannot hold.
-    #[error("Property number cannot be carried: {0}")]
-    PropertyNumber(#[source] JsonNumberError),
     /// A `LanguageProperty` instance omitted its `languageMap`.
     #[error("LanguageProperty missing languageMap")]
     LanguagePropertyMissingLanguageMap,

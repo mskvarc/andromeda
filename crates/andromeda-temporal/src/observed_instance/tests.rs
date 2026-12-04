@@ -287,6 +287,40 @@ fn a_mixed_array_keeps_each_element_in_its_stored_shape() {
     pretty_assertions::assert_eq!(stored(&recorded(&property(&json!([{"@value": 3}, literal])))), json!([3, literal]));
 }
 
+/// JSON-LD 1.1 section 4.2.2: a value typed `@json` is a JSON literal, a value
+/// of its own datatype, so one holding a number, a string, a Boolean or `null`
+/// is kept structured, in the stored form current state holds it in, and never
+/// lands in the typed column of the scalar it holds.
+#[test]
+fn a_json_literal_holding_a_scalar_is_kept_structured_as_current_state_keeps_it() {
+    for scalar in [json!(5), json!(2.5), json!("text"), json!(true), json!(null)] {
+        let literal = json!({"@value": scalar, "@type": "@json"});
+        let value = recorded(&property(&json!([literal])));
+        assert!(matches!(value, TemporalValue::Structured(_)), "{scalar}: {value:?}");
+        pretty_assertions::assert_eq!(stored(&value), literal, "{scalar}");
+    }
+}
+
+/// A plain scalar keeps its typed column: only the `@json` datatype keeps a
+/// scalar structured.
+#[test]
+fn a_plain_number_and_a_plain_string_keep_their_typed_columns() {
+    pretty_assertions::assert_eq!(
+        recorded(&property(&json!([{"@value": 5}]))),
+        TemporalValue::Number {
+            number: JsonNumber::from(5),
+            datatype: None
+        }
+    );
+    pretty_assertions::assert_eq!(
+        recorded(&bare_property("text")),
+        TemporalValue::String {
+            text: "text".to_owned(),
+            annotation: TextAnnotation::Plain
+        }
+    );
+}
+
 /// The plain scalars of an array are stored bare, and a scalar with a `@type`
 /// keeps its expanded form: clause 4.5.7 records each instance as the Property
 /// it was, so the datatype written on an element survives the history.

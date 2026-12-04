@@ -19,8 +19,17 @@
 //! a JSON number is an exact decimal (clause 4.5.2 gives no precision limit),
 //! and widening it to binary floating point to aggregate would report a minimum
 //! or a maximum that was never observed.
+//!
+//! A JSON literal sits in the structured column whatever it holds, and Table
+//! 4.5.19.1-1 measures it by the JSON it holds: each operand reads a literal
+//! number, Boolean or string beside the typed column of that JSON type, so a
+//! stream mixing literals and plain values of one JSON type folds as one.
 
-use crate::{alias::Ah, structured_json::structured_json, value_text::value_text};
+use crate::{
+    alias::Ah,
+    structured_json::{structured_json, structured_reading, structured_string},
+    value_text::value_text,
+};
 use andromeda_postgresql_schema::temporal::AttributeHistory;
 use andromeda_postgresql_seaquery::{
     cast::cast,
@@ -58,25 +67,34 @@ fn only_when_aggregable(operand: SimpleExpr) -> SimpleExpr {
     CaseStatement::new().case(family_has_value_aggregates(), operand).into()
 }
 
-/// The number column when it holds a finite number.
+/// The number column when it holds a finite number, or the number a JSON
+/// literal holds.
 ///
 /// A declared `xsd:float` or `xsd:double` may hold `INF`, `-INF` or `NaN`,
 /// which no JSON number carries, so the aggregate the representation renders as
-/// a JSON number skips them, as it skips every value it has no number for.
+/// a JSON number skips them, as it skips every value it has no number for. A
+/// JSON number is always finite.
 fn finite_number() -> SimpleExpr {
-    finite_numeric(Expr::col((Ah, AttributeHistory::ValueNumber)))
+    Func::coalesce([
+        finite_numeric(Expr::col((Ah, AttributeHistory::ValueNumber))),
+        structured_reading(Ah, JsonType::Number, PostgresType::Numeric),
+    ])
+    .into()
 }
 
-/// A boolean value as the number Table 4.5.19.1-1's note gives it.
+/// A boolean value, held in the boolean column or by a JSON literal, as the
+/// number Table 4.5.19.1-1's note gives it.
 ///
 /// The note reads true as 1 and false as 0 for the purpose of aggregation,
 /// which is what makes every arithmetic method of the JSON Number column carry
 /// over to the JSON Boolean column beside it.
 fn boolean_as_numeric() -> SimpleExpr {
-    cast(
-        cast(Expr::col((Ah, AttributeHistory::ValueBoolean)), PostgresType::Integer),
-        PostgresType::Numeric,
-    )
+    let flag: SimpleExpr = Func::coalesce([
+        Expr::col((Ah, AttributeHistory::ValueBoolean)),
+        structured_reading(Ah, JsonType::Boolean, PostgresType::Boolean),
+    ])
+    .into();
+    cast(cast(flag, PostgresType::Integer), PostgresType::Numeric)
 }
 
 /// The size of an array value, and nothing for a value that is not an array.
@@ -88,8 +106,8 @@ fn boolean_as_numeric() -> SimpleExpr {
 fn array_size() -> SimpleExpr {
     CaseStatement::new()
         .case(
-            jsonb_type_is(structured_json(), JsonType::Array),
-            cast(jsonb_array_length(structured_json()), PostgresType::Numeric),
+            jsonb_type_is(structured_json(Ah), JsonType::Array),
+            cast(jsonb_array_length(structured_json(Ah)), PostgresType::Numeric),
         )
         .into()
 }
@@ -120,16 +138,19 @@ pub fn arithmetic_numeric_expr() -> SimpleExpr {
     only_when_aggregable(Func::coalesce([finite_number(), boolean_as_numeric()]).into())
 }
 
-/// The text column `min` and `max` order lexicographically, for the families
-/// that have a `min` and a `max` at all.
+/// The text column, or the string a JSON literal holds, that `min` and `max`
+/// order lexicographically, for the families that have a `min` and a `max` at
+/// all.
 ///
 /// A single-valued `VocabProperty` shares this column with the JSON Strings,
 /// `Date`s and `Time`s that do have an ordering, and the "URI" column of Table
 /// 4.5.19.1-2 marks its extrema N/A, so the family decides whether the column
-/// is read.
+/// is read. A literal string is read without its JSON quotes under the byte
+/// order of the column, so it orders among the column's strings as the same
+/// string held there would.
 #[must_use]
 pub fn ordered_text_expr() -> SimpleExpr {
-    only_when_aggregable(Expr::col((Ah, AttributeHistory::ValueString)))
+    only_when_aggregable(Func::coalesce([Expr::col((Ah, AttributeHistory::ValueString)), structured_string(Ah)]).into())
 }
 
 /// The instant column `min` and `max` order chronologically, for the families
@@ -200,6 +221,31 @@ mod tests {
     fn the_sized_operand_measures_an_array_by_its_length() {
         let statement = rendered(sized_numeric_expr());
         assert_statement_snapshot!("aggregated-value-the-sized-operand-measures-an-array-by-its-length", statement);
+    }
+
+    /// Table 4.5.19.1-1 measures a JSON literal by the JSON it holds, so every
+    /// numeric operand reads the number or the Boolean a literal holds beside
+    /// the typed column of that JSON type.
+    #[test]
+    fn every_numeric_operand_reads_the_number_or_boolean_a_json_literal_holds() {
+        let sized = rendered(sized_numeric_expr());
+        assert_statement_snapshot!(
+            "aggregated-value-every-numeric-operand-reads-the-number-or-boolean-a-json-literal-holds-1",
+            sized
+        );
+        let arithmetic = rendered(arithmetic_numeric_expr());
+        assert_statement_snapshot!(
+            "aggregated-value-every-numeric-operand-reads-the-number-or-boolean-a-json-literal-holds-2",
+            arithmetic
+        );
+    }
+
+    /// Table 4.5.19.1-1 orders a JSON String lexicographically, so `min` and
+    /// `max` read the string a JSON literal holds beside the text column.
+    #[test]
+    fn the_ordered_text_reads_the_string_a_json_literal_holds() {
+        let statement = rendered(ordered_text_expr());
+        assert_statement_snapshot!("aggregated-value-the-ordered-text-reads-the-string-a-json-literal-holds", statement);
     }
 
     /// Table 4.5.19.1-1 marks `stddev` and `sumsq` N/A for a JSON Array, so

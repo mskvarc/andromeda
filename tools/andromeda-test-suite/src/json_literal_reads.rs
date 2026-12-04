@@ -31,8 +31,8 @@ use ngsi_ld::{
     query::{builders::SelectorTypeBuilder, temporal_query::TemporalQuery},
 };
 
-/// The instant before every instance a probe holds.
-const WINDOW_START: &str = "2000-01-01T00:00:00Z";
+/// The instant before every instance a probe holds, which every temporal read's window opens after.
+pub(crate) const WINDOW_START: &str = "2000-01-01T00:00:00Z";
 
 /// Which operation a read is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

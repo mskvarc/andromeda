@@ -7,7 +7,14 @@ SELECT
     "ah"."value_string"::text,
     "ah"."value_boolean"::text,
     "ah"."value_geometry"::text,
-    "ah"."value_object"::text,
-    "ah"."value_date_time"::text,
-    "ah"."value_uri"::text
-  )
+    COALESCE(
+      (
+        CASE
+          WHEN (
+            "ah"."attribute_kind" = (1)
+            AND ("ah"."value_object" ->> ('@type')) = ('@json')
+          ) THEN "ah"."value_object" -> ('@value')
+        END
+      ),
+      "ah"."value_object"
+    ) #>> ('{}'), "ah"."value_date_time"::text, "ah"."value_uri"::text)

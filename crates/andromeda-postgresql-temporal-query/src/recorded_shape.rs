@@ -6,10 +6,11 @@
 //! as a clause 4.6.3 `Date`, or one declared as a `Time`, which the tables
 //! give an `avg` the other two do not have. A JSON string declared as an XSD
 //! number or `xsd:boolean` is a number or a Boolean, so its own kind records
-//! the shape of the JSON number or boolean. One JSONB column holds both a JSON
-//! Object and a JSON Array, and the tables give the two different methods:
-//! `avg`, `min`, `max` and `sum` are defined over the sizes of arrays and are
-//! N/A over objects, so that one split is read from the value itself.
+//! the shape of the JSON number or boolean. One JSONB column holds a JSON
+//! Object, a JSON Array and every JSON literal, and the tables give them
+//! different methods: `avg`, `min`, `max` and `sum` are defined over the sizes
+//! of arrays and are N/A over objects, and a JSON literal has the methods of
+//! the JSON it holds. That split is read from the value itself.
 
 use crate::{alias::Ah, structured_json::structured_json};
 use andromeda_postgresql_schema::temporal::AttributeHistory;
@@ -37,29 +38,48 @@ fn value_kind_in(kinds: [ValueKind; 2]) -> SimpleExpr {
     Expr::col((Ah, AttributeHistory::ValueKind)).is_in(kinds.map(|kind| int_literal(i64::from(kind.code()))))
 }
 
+/// The code of `shape` as a branch of the projection.
+///
+/// An integer literal is `int4` in PostgreSQL, but the code the decoder reads
+/// is the same `smallint` the `value_kind` column it refines is stored as, so
+/// each branch is cast rather than leaving the CASE a wider type than the row
+/// it describes.
+fn shape(shape: RecordedShape) -> SimpleExpr {
+    cast(int_literal(i64::from(shape.code())), PostgresType::Smallint)
+}
+
+/// The shape of a row whose value sits in the structured column: the JSON type
+/// of the value its client wrote.
+///
+/// Table 4.5.19.1-1 is defined on the JSON native data types, so a JSON literal
+/// is classed by the JSON it holds: a number, a string, a Boolean or an array
+/// takes the column of its type, and an object or `null` the JSON Object one.
+/// Rows of one stream written as a JSON literal and as a plain value of the
+/// same JSON type therefore share one shape.
+fn structured_shape() -> SimpleExpr {
+    let holds = |json_type: JsonType| jsonb_type_is(structured_json(Ah), json_type);
+    CaseStatement::new()
+        .case(holds(JsonType::Array), shape(RecordedShape::Array))
+        .case(holds(JsonType::Number), shape(RecordedShape::Number))
+        .case(holds(JsonType::String), shape(RecordedShape::String))
+        .case(holds(JsonType::Boolean), shape(RecordedShape::Boolean))
+        .finally(shape(RecordedShape::Object))
+        .into()
+}
+
 /// The refined shape of the `attribute_history` row aliased `ah`.
 ///
-/// The two refinements are tested before the shapes they refine, so a JSONB
-/// array never reaches the object branch and a canonical temporal rendering
-/// never reaches the plain-string branch.
+/// The refinements are tested before the shapes they refine, so a structured
+/// value is classed by its JSON type before it could be read as an object, and
+/// a canonical temporal rendering never reaches the plain-string branch.
 ///
 /// A tombstone row yields SQL NULL: clause 4.5.7 gives a deletion no value at
 /// all, so it has no shape, and every statement that projects this excludes
 /// tombstone rows rather than asking what shape one has.
 #[must_use]
 pub fn recorded_shape() -> SimpleExpr {
-    // An integer literal is `int4` in PostgreSQL, but the code the decoder reads
-    // is the same `smallint` the `value_kind` column it refines is stored as, so
-    // each branch is cast rather than leaving the CASE a wider type than the row
-    // it describes.
-    let shape = |shape: RecordedShape| cast(int_literal(i64::from(shape.code())), PostgresType::Smallint);
-
     CaseStatement::new()
-        .case(
-            value_kind_is(ValueKind::Object).and(jsonb_type_is(structured_json(), JsonType::Array)),
-            shape(RecordedShape::Array),
-        )
-        .case(value_kind_is(ValueKind::Object), shape(RecordedShape::Object))
+        .case(value_kind_is(ValueKind::Object), structured_shape())
         .case(value_kind_is(ValueKind::Time), shape(RecordedShape::Time))
         .case(value_kind_is(ValueKind::Date), shape(RecordedShape::Date))
         .case(value_kind_is(ValueKind::String), shape(RecordedShape::String))
@@ -88,6 +108,16 @@ mod tests {
     fn an_array_is_separated_from_an_object_by_its_json_type() {
         let statement = rendered();
         assert_statement_snapshot!("recorded-shape-an-array-is-separated-from-an-object-by-its-json-type", statement);
+    }
+
+    /// Table 4.5.19.1-1 is defined on the JSON native data types, so a JSON
+    /// literal holding a number, a string or a Boolean takes the shape of that
+    /// JSON, the shape a plain value of it records, and only an object or
+    /// `null` is a JSON Object.
+    #[test]
+    fn a_json_literal_takes_the_shape_of_the_json_it_holds() {
+        let statement = rendered();
+        assert_statement_snapshot!("recorded-shape-a-json-literal-takes-the-shape-of-the-json-it-holds", statement);
     }
 
     /// Table 4.5.19.1-2 gives `Time` an `avg` that the `Date` and the JSON
