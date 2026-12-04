@@ -9,11 +9,14 @@
 //! an opaque pointer, as clause 5.5.9.2 allows.
 //!
 //! The digest covers the query, the API it was posted to and the `@context` it
-//! was read under. The same query posted again is named alike, and a query
-//! read under another context, or posted to the other API, is another query.
+//! was read under, as the client wrote it: a `@base` the broker gives no
+//! effect is part of it, since a followed page presents the `@context` the
+//! query was posted with. The same query posted again is named alike, and a
+//! query read under another context, or posted to the other API, is another
+//! query.
 
 use crate::error::PostedQueryError;
-use andromeda_jsonld::{context_spec::ContextSpec, request_context::RequestContext};
+use andromeda_jsonld::{context_spec::ContextSpec, document_context::written_context_key, request_context::RequestContext};
 use andromeda_ngsi_ld_model::query::body::Query;
 use andromeda_ngsi_ld_request::pagination::query_digest::QueryDigest;
 use strum::{Display, EnumIter, IntoStaticStr};
@@ -50,7 +53,7 @@ impl PostedQuery {
     /// named, `context`.
     ///
     /// The digest is taken over three parts, the API, the query's JSON and the
-    /// resolved `@context`: an odd number of parts, which no query string's
+    /// `@context` as written: an odd number of parts, which no query string's
     /// digest is taken over, so the digest of a posted query never names a query
     /// string.
     ///
@@ -62,7 +65,7 @@ impl PostedQuery {
         let context = ContextSpec::from_request(context);
         let document = serde_json::to_vec(&query).map_err(PostedQueryError::Unencodable)?;
         let api: &'static str = kind.into();
-        let digest = QueryDigest::of_parts([api.as_bytes(), document.as_slice(), context.context_key().as_bytes()]);
+        let digest = QueryDigest::of_parts([api.as_bytes(), document.as_slice(), written_context_key(&context).as_bytes()]);
         Ok(PostedQuery { digest, kind, query, context })
     }
 
@@ -101,7 +104,8 @@ impl PostedQuery {
     ///
     /// The query is read under the context it was posted with, so a follower
     /// naming none reads it under that one. A follower naming one names a
-    /// context that resolves to the same `@context`, or is refused.
+    /// context that resolves to the same `@context` as written, `@base`
+    /// included, or is refused.
     ///
     /// # Errors
     ///
@@ -110,7 +114,7 @@ impl PostedQuery {
     pub fn admit_follower(&self, follower: &ContextSpec) -> Result<(), PostedQueryError> {
         match follower.request_context() {
             RequestContext::Default => Ok(()),
-            RequestContext::Link(_) | RequestContext::Body(_) if follower.context_key() == self.context.context_key() => Ok(()),
+            RequestContext::Link(_) | RequestContext::Body(_) if written_context_key(follower) == written_context_key(&self.context) => Ok(()),
             RequestContext::Link(_) | RequestContext::Body(_) => Err(PostedQueryError::ContextChanged),
         }
     }
@@ -217,6 +221,25 @@ mod tests {
         let plain = posted(PostedQueryKind::Temporal, UNION, RequestContext::Default);
         let core = ContextSpec::from_link(IriBuf::from(ContextSpec::none().effective_core_url()));
         assert!(plain.admit_follower(&core).is_ok());
+    }
+
+    /// A followed page presents the `@context` the query was posted with, so
+    /// two posts that differ only in a `@base` the broker gives no effect are
+    /// two queries, and a follower naming the other `@base` follows neither.
+    #[test]
+    fn posts_differing_only_in_their_base_are_two_queries() {
+        let based = |base: &str| {
+            RequestContext::Body(JsonLiteral::admit(&format!(r#"[{{"@base":"{base}","speed":"https://example.com/speed"}}]"#)).expect("a context"))
+        };
+        let first = posted(PostedQueryKind::Entities, UNION, based("http://example.org/a/"));
+        let second = posted(PostedQueryKind::Entities, UNION, based("http://example.org/b/"));
+
+        assert_ne!(first.digest(), second.digest());
+        assert!(first.admit_follower(&ContextSpec::from_request(based("http://example.org/a/"))).is_ok());
+        assert!(matches!(
+            first.admit_follower(&ContextSpec::from_request(based("http://example.org/b/"))),
+            Err(PostedQueryError::ContextChanged)
+        ));
     }
 
     #[test]

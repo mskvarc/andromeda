@@ -373,6 +373,32 @@ mod tests {
         pretty_assertions::assert_eq!(origin.requests("/contexts/v2/terms.jsonld").await, 1);
     }
 
+    /// JSON-LD 1.1 section 4.1.3: the `@base` of a context read by reference
+    /// has no effect, so a downloaded context whose `@base` is a relative
+    /// reference is admitted, and the processed context holds no base IRI.
+    #[tokio::test]
+    async fn a_downloaded_context_with_a_relative_base_is_admitted() {
+        let origin = TestOrigin::start().await;
+        origin
+            .stage(
+                "/based.jsonld",
+                ok(
+                    "application/ld+json",
+                    r#"{"@context": {"@base": "things/", "speed": "https://example.org/speed"}}"#,
+                    &[],
+                ),
+            )
+            .await;
+        let engine = JsonLdEngine::builder().allow_remote(true).build().expect("engine builds");
+        let spec = ContextSpec::from_link(origin.url("/based.jsonld"));
+
+        let context = engine.expansion_context(&spec).await.expect("the context loads and processes");
+
+        assert!(context.active().base_iri().is_none());
+        let expanded = expanded_document(&engine, &vehicle_with_speed(), &spec).await.expect("expansion succeeds");
+        assert!(expanded[0].get("https://example.org/speed").is_some(), "{expanded}");
+    }
+
     #[tokio::test]
     async fn a_core_context_type_term_expands_through_the_default_vocabulary() {
         let engine = offline_engine();

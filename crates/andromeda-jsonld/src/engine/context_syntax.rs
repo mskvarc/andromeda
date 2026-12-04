@@ -35,7 +35,7 @@ mod tests {
 
     #[test]
     fn a_resolved_context_is_read_entry_by_entry() {
-        let syntax = context_syntax(&ContextSpec::none().resolved_context()).expect("the core context reference is a context");
+        let syntax = context_syntax(ContextSpec::none().resolved_context()).expect("the core context reference is a context");
         assert_eq!(syntax.len(), 1);
     }
 
@@ -43,9 +43,6 @@ mod tests {
     #[test]
     fn an_entry_no_context_takes_is_invalid() {
         let spec = ContextSpec::from_body(JsonLiteral::admit("[3]").expect("admissible"));
-        assert!(matches!(
-            context_syntax(&spec.resolved_context()),
-            Err(JsonLdError::ContextUnprocessable { .. })
-        ));
+        assert!(matches!(context_syntax(spec.resolved_context()), Err(JsonLdError::ContextUnprocessable { .. })));
     }
 }

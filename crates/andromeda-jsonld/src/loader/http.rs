@@ -8,9 +8,8 @@
 //! The in-process cache has no cache-wide time-to-live. Clause 6.3.16 makes the
 //! `Expires` field and the `max-age`/`s-maxage` directives of a downloaded
 //! `@context` authoritative over how long it may be reused, so each entry
-//! carries its own lifetime and
-//! [`ResponseDrivenExpiry`](crate::loader::loaded_context::ResponseDrivenExpiry)
-//! applies it; the configured TTL is only the heuristic used when a response
+//! carries its own lifetime, which the cache's per-entry expiry applies; the
+//! configured TTL is only the heuristic used when a response
 //! states none.
 //!
 //! A reference to one of the tenant's own stored `@context`s is resolved from

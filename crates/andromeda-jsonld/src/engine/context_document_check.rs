@@ -14,8 +14,17 @@
 //! A `@context` that names another document, by URL or by `@import` at any
 //! depth, is checked only as far as its syntax: processing it needs that
 //! document, and the check retrieves nothing.
+//!
+//! Every document checked here is read by reference, and JSON-LD gives the
+//! `@base` of a context it reads by reference no effect (JSON-LD 1.1 section
+//! 4.1.3). A `@base` an NGSI-LD document gives no effect is therefore left out
+//! of the definitions at the top of the `@context` before it is processed, so a
+//! relative one is not resolved against a base no document has; any other
+//! value stays and is refused as the context syntax it violates.
 
 use crate::{
+    context_subtree::local_context_document,
+    context_value::written_without_base,
     engine::{
         context_fault_reading::{extraction_failure, processing_fault},
         expansion_context::processing_options,
@@ -23,7 +32,8 @@ use crate::{
     },
     loader::error::InvalidContextDocument,
 };
-use andromeda_json_literal::JsonLiteral;
+use andromeda_json_literal::{JsonLiteral, admission::JsonLiteralError};
+use andromeda_ngsi_ld_vocabulary::keyword;
 use jsonld::{
     Context as ActiveContext,
     ExtractContext,
@@ -31,7 +41,7 @@ use jsonld::{
     context_processing::{Process, algorithm::requires_loader},
 };
 use rdfx::vocabulary::no_vocabulary_mut;
-use std::sync::Arc;
+use std::{borrow::Cow, sync::Arc};
 
 /// Check that `document`, a JSON object with a top-level `@context` member,
 /// holds a valid JSON-LD context.
@@ -43,7 +53,9 @@ use std::sync::Arc;
 /// [`InvalidContextDocument::NotJson`] when the processor's reader refuses the
 /// document.
 pub async fn check_context_document(document: &JsonLiteral) -> Result<(), InvalidContextDocument> {
-    let value = document.to_processor_json().map_err(|error| InvalidContextDocument::NotJson(Arc::new(error)))?;
+    let not_json = |error| InvalidContextDocument::NotJson(Arc::new(error));
+    let document = without_base(document).map_err(not_json)?;
+    let value = document.to_processor_json().map_err(not_json)?;
     let context = value.into_ld_context().map_err(|error| extraction_failure(&error))?;
     if requires_loader(&context) {
         return Ok(());
@@ -60,6 +72,16 @@ pub async fn check_context_document(document: &JsonLiteral) -> Result<(), Invali
         .await
         .map(|_| ())
         .map_err(|error| InvalidContextDocument::InvalidContext(processing_fault(&error)))
+}
+
+/// `document` with its `@context` written without the `@base` members an
+/// NGSI-LD document gives no effect, or `document` itself when it carries none.
+fn without_base(document: &JsonLiteral) -> Result<Cow<'_, JsonLiteral>, JsonLiteralError> {
+    let Some(written) = document.piece().member(keyword::CONTEXT).and_then(written_without_base) else {
+        return Ok(Cow::Borrowed(document));
+    };
+    let context = JsonLiteral::admit(&written)?;
+    local_context_document(context.piece()).map(Cow::Owned)
 }
 
 #[cfg(test)]
@@ -123,6 +145,36 @@ mod tests {
         ] {
             assert!(matches!(checked(document).await, Err(InvalidContextDocument::InvalidContext(_))), "{document}");
         }
+    }
+
+    /// JSON-LD 1.1 section 4.1.3: a context read by reference has its `@base`
+    /// given no effect, so a relative or `null` `@base` is admitted, at the
+    /// top of the `@context` and in an element of it.
+    #[tokio::test]
+    async fn a_base_that_is_an_iri_reference_or_null_is_admitted() {
+        for document in [
+            r#"{"@context": {"@base": "things/"}}"#,
+            r#"{"@context": {"@base": "things/", "speed": "https://example.org/speed"}}"#,
+            r#"{"@context": [{"@base": "things/"}, {"speed": "https://example.org/speed"}]}"#,
+            r#"{"@context": {"@base": null, "speed": "https://example.org/speed"}}"#,
+            r#"{"@context": {"@base": "http://example.org/things/"}}"#,
+        ] {
+            assert!(checked(document).await.is_ok(), "{document}");
+        }
+    }
+
+    /// JSON-LD 1.1 section 9.15: a `@base` that is neither an IRI reference
+    /// nor `null` is refused as the context syntax it violates.
+    #[tokio::test]
+    async fn a_base_that_is_no_iri_reference_is_refused() {
+        assert!(matches!(
+            fault(r#"{"@context": {"@base": true, "speed": "https://example.org/speed"}}"#).await,
+            ContextFault::MemberKind { .. }
+        ));
+        assert!(matches!(
+            checked(r#"{"@context": {"@base": "a b"}}"#).await,
+            Err(InvalidContextDocument::InvalidContext(_))
+        ));
     }
 
     #[tokio::test]

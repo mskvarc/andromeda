@@ -449,13 +449,16 @@ fn items_under_ld_json_with_a_relative_reference_fall_back_to_the_inline_core_co
     let decision = decide_for_items([&user, &relative], &info).expect("decides");
     pretty_assertions::assert_eq!(decision.context, ForwardingContext::InlineCore);
     pretty_assertions::assert_eq!(
-        decision.context.inline_for(user.spec()).expect("an inline context"),
+        decision.context.inline_for_item(&user).expect("an inline context"),
         Some(literal(&json!(NGSI_LD_CORE_CONTEXT_URL.as_str())))
     );
     pretty_assertions::assert_eq!(decision.context.naming(relative.spec()), ContextSpec::none());
 
     let absolute_only = decide_for_items([&user, &other], &info).expect("decides");
-    pretty_assertions::assert_eq!(absolute_only.context, ForwardingContext::InlinePerItem);
+    pretty_assertions::assert_eq!(
+        absolute_only.context,
+        ForwardingContext::InlinePerItem(vec![(user.id(), literal(&json!(USER_CONTEXT))), (other.id(), literal(&json!(OTHER_CONTEXT)))])
+    );
 }
 
 #[tokio::test]

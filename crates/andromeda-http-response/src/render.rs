@@ -295,6 +295,24 @@ mod tests {
         );
     }
 
+    /// Clause 5.2.3: the context a response presents is the one the call
+    /// provided, so a body `@base` the broker gives no effect is hosted for a
+    /// `Link`, and embedded in a body, as the client wrote it.
+    #[tokio::test]
+    async fn a_body_base_is_hosted_and_embedded_as_the_client_wrote_it() {
+        let host = RecordingHost::default();
+        let based = json!([{"@base": "http://example.org/things/"}, NGSI_LD_CORE_CONTEXT_URL.as_str()]);
+        let written = JsonLiteral::admit(&based.to_string()).expect("an admissible literal");
+        let spec = ContextSpec::from_body(written.clone());
+
+        let linked = response_context(presented(&spec).await, &host, ContextCarrier::Link).await.expect("a context");
+        let embedded = response_context(presented(&spec).await, &host, ContextCarrier::Body).await.expect("a context");
+
+        pretty_assertions::assert_eq!(linked, ResponseContext::Link(iri(WRAPPER_URL)));
+        pretty_assertions::assert_eq!(host.hosted(), vec![written.clone()]);
+        pretty_assertions::assert_eq!(embedded, ResponseContext::Body(written));
+    }
+
     /// An `application/ld+json` body embeds its context, so nothing is hosted
     /// whatever the context is.
     #[tokio::test]

@@ -6,17 +6,24 @@
 
 use crate::{
     compacted::Compacted,
-    differential_tests::{contexts::test_contexts, now, offline_engine, oracle, rendered, state_of},
+    differential_tests::{contexts::test_contexts, documents::written_documents, now, offline_engine, oracle, rendered, state_of},
     entity_compactor::{EntityCompactor, EntityRead},
+    processor_fallback::temporal_through_processor,
     term_context::TermContext,
     walk::Walk,
 };
+use andromeda_json_literal::JsonLiteral;
+use andromeda_jsonld::context_spec::ContextSpec;
+use andromeda_ngsi_ld_entity::document::EntityDocument;
 use andromeda_ngsi_ld_lexicon::{identifier::Identifier, identifier_length::IDENTIFIER_BYTE_LIMIT, uri::Uri};
 use andromeda_ngsi_ld_model::{
     attribute::{instance::Attribute, one_or_many::OneOrMany},
     entity::Entity,
+    entity_system_times::EntitySystemTimes,
+    temporal::temporal_document::TemporalDocument,
 };
 use andromeda_ngsi_ld_representation::sys_attrs::SysAttrsInclusion;
+use indexmap::IndexMap;
 use serde_json::{Value, json};
 
 /// The stored document of a Vehicle named `id` whose `owner` Relationship
@@ -81,6 +88,8 @@ async fn a_stored_identifier_reaches_the_compact_entity_as_the_uri_the_state_hol
         ("core-only", at_the_bound.as_str(), 3),
         ("prefixes", "urn:ngsi-ld:Vehicle:1", 3),
         ("prefixes", "http://example.org/vehicle/v1", 0),
+        ("base", "http://example.org/entities/e1", 3),
+        ("base", "urn:ngsi-ld:Vehicle:1", 3),
     ];
     let engine = offline_engine();
     let contexts = test_contexts();
@@ -109,4 +118,110 @@ async fn a_stored_identifier_reaches_the_compact_entity_as_the_uri_the_state_hol
         pretty_assertions::assert_eq!(identifiers(&walked), identifiers(&expected), "{id} under {name}");
         pretty_assertions::assert_eq!(rendered(Ok(walked)), rendered(Ok(expected)), "{id} under {name}");
     }
+}
+
+/// The base every request context below sets, under which every identifier
+/// of the stored documents lies.
+const BASE: &str = "http://example.org/entities/";
+
+/// A request context written in the body as `context`.
+fn body_context(context: &Value) -> ContextSpec {
+    ContextSpec::from_body(JsonLiteral::admit(&context.to_string()).expect("an admissible context"))
+}
+
+/// Request contexts that set a `@base` in every value it takes, each beside a
+/// term of its own, so the definition stays a context of its own.
+fn based_contexts() -> [ContextSpec; 4] {
+    [
+        body_context(&json!({"@base": BASE, "ref": "https://example.org/ref"})),
+        body_context(&json!([{"@base": BASE}, {"ref": "https://example.org/ref"}])),
+        body_context(&json!({"@base": "entities/", "ref": "https://example.org/ref"})),
+        body_context(&json!({"@base": null, "ref": "https://example.org/ref"})),
+    ]
+}
+
+/// Clauses 4.6.4, 5.2.4 and 5.2.6: an NGSI-LD document has no base IRI, so
+/// under a request context that sets a `@base`, whatever its value, the
+/// Entity's `id`, a Relationship's `object`, its `datasetId` and a node
+/// reference inside a Property value are compacted to the URIs the state
+/// holds, by the walk as by the processor route.
+#[tokio::test]
+async fn a_request_base_leaves_every_stored_identifier_and_node_reference_as_stored() {
+    let id = format!("{BASE}e1");
+    let target = format!("{BASE}n1");
+    let mut stored = stored_vehicle(&id);
+    stored[0]["https://example.org/ref"] = json!([{
+        "@type": ["https://uri.etsi.org/ngsi-ld/Property"],
+        "https://uri.etsi.org/ngsi-ld/hasValue": [{"@id": target}]
+    }]);
+    let state = state_of(&stored);
+    let engine = offline_engine();
+    for spec in based_contexts() {
+        let compactor = engine.compactor(&spec);
+        let read = EntityRead {
+            id_override: None,
+            sys_attrs: SysAttrsInclusion::Strip,
+            now: now(),
+        };
+        let walked = EntityCompactor::new(&compactor).entity(&state, &read).await.expect("the entity compacts");
+        let expected = oracle::processor_entity(&compactor, &stored, None, SysAttrsInclusion::Strip, now())
+            .await
+            .expect("the processor route reads the entity");
+        let uri: Uri = id.parse().expect("a URI");
+        let written = serde_json::to_value(&walked).expect("the entity renders");
+
+        let identifier = Identifier::try_from(uri.clone()).expect("an identifier");
+        pretty_assertions::assert_eq!(identifiers(&walked), (identifier.clone(), vec![uri], vec![Some(identifier), None]), "{spec:?}");
+        pretty_assertions::assert_eq!(written["ref"]["value"], json!({"id": target}), "{spec:?}");
+        pretty_assertions::assert_eq!(rendered(Ok(walked)), rendered(Ok(expected)), "{spec:?}");
+    }
+}
+
+/// Table 5.2.6-2: an `instanceId` is a valid URI, so under a request context
+/// whose `@base` every identifier of a Temporal Evolution lies under, each is
+/// compacted to the URI the document holds, by the walk as by the processor
+/// route.
+#[tokio::test]
+async fn a_request_base_leaves_every_instance_id_of_a_temporal_evolution_as_stored() {
+    let (_, expanded) = written_documents()
+        .into_iter()
+        .find(|(name, _)| *name == "temporal-evolution")
+        .expect("the corpus holds a Temporal Evolution");
+    let document = EntityDocument::from_slice(&serde_json::to_vec(&expanded).expect("the document renders")).expect("the canonical codec reads the document");
+    let engine = offline_engine();
+    let spec = body_context(&json!({"@base": "urn:ngsi-ld:", "ref": "https://example.org/ref"}));
+    let compactor = engine.compactor(&spec);
+    let terms = TermContext::new(compactor.processed_context().await.expect("the context processes"));
+    let evolution = TemporalDocument::new(document.clone(), EntitySystemTimes::default(), IndexMap::new());
+
+    let walked = EntityCompactor::new(&compactor)
+        .temporal(evolution, SysAttrsInclusion::Include)
+        .await
+        .expect("the walk reads the Temporal Evolution");
+    let expected = temporal_through_processor(&compactor, &terms, &document)
+        .await
+        .expect("the processor route reads the Temporal Evolution");
+    pretty_assertions::assert_eq!(format!("{walked:?}"), format!("{expected:?}"));
+    let (entity, _) = walked.into_entity().expect("the Temporal Evolution reads as an entity");
+    let written = serde_json::to_value(&entity).expect("the entity renders");
+
+    pretty_assertions::assert_eq!(
+        [
+            &written["id"],
+            &written["speed"][0]["instanceId"],
+            &written["speed"][0]["datasetId"],
+            &written["speed"][1]["instanceId"],
+            &written["speed"][1]["datasetId"],
+            &written["isParked"][0]["object"],
+        ],
+        [
+            &json!("urn:ngsi-ld:Vehicle:temporal"),
+            &json!("urn:ngsi-ld:attribute:instance:1"),
+            &json!("urn:ngsi-ld:Dataset:d"),
+            &json!("urn:ngsi-ld:attribute:instance:2"),
+            &json!("urn:ngsi-ld:Dataset:d"),
+            &json!("urn:ngsi-ld:Parking:1"),
+        ],
+        "{written}"
+    );
 }

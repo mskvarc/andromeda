@@ -15,7 +15,7 @@ use crate::{
 use andromeda_json_literal::JsonLiteral;
 use andromeda_ngsi_ld_vocabulary::NGSI_LD_CORE_CONTEXT_URL;
 use iri_rs::{Iri, IriBuf};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 /// How the NGSI-LD core context joins the context a request named when a
 /// document is processed.
@@ -32,12 +32,19 @@ pub enum CoreContextPolicy {
 ///
 /// The default is [`ContextSpec::none`]: no context named, the core context
 /// appended.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Clone, Default, derive_more::Debug, derive_more::PartialEq, derive_more::Eq)]
 pub struct ContextSpec {
     /// Where the request named its context, if anywhere.
     context: RequestContext,
     /// How the core context joins it.
     core_policy: CoreContextPolicy,
+    /// The `@context` a document is processed under, its references as
+    /// written ([`ContextSpec::resolved_context`]), once it was first asked
+    /// for, so the reduction of the named contexts runs once per spec. It
+    /// follows from the two fields above, so it takes no part in equality.
+    #[debug(skip)]
+    #[eq(skip)]
+    resolved: OnceLock<ResolvedContext>,
 }
 
 impl ContextSpec {
@@ -45,28 +52,29 @@ impl ContextSpec {
     /// appended.
     #[must_use]
     pub const fn none() -> ContextSpec {
-        ContextSpec {
-            context: RequestContext::Default,
-            core_policy: CoreContextPolicy::Append,
-        }
+        ContextSpec::with_policy(RequestContext::Default, CoreContextPolicy::Append)
     }
 
     /// A spec that resolves to the core context alone, for a resource that
     /// always answers under it whatever the request named.
     #[must_use]
     pub const fn core_only() -> ContextSpec {
-        ContextSpec {
-            context: RequestContext::Default,
-            core_policy: CoreContextPolicy::Only,
-        }
+        ContextSpec::with_policy(RequestContext::Default, CoreContextPolicy::Only)
     }
 
     /// A spec for the context a request named.
     #[must_use]
     pub const fn from_request(context: RequestContext) -> ContextSpec {
+        ContextSpec::with_policy(context, CoreContextPolicy::Append)
+    }
+
+    /// A spec for `context` joined by the core context as `core_policy` says,
+    /// its resolved `@context` not yet computed.
+    const fn with_policy(context: RequestContext, core_policy: CoreContextPolicy) -> ContextSpec {
         ContextSpec {
             context,
-            core_policy: CoreContextPolicy::Append,
+            core_policy,
+            resolved: OnceLock::new(),
         }
     }
 
@@ -130,10 +138,10 @@ impl ContextSpec {
     }
 
     /// The `@context` a document is processed under for this spec, its
-    /// references as written.
+    /// references as written, computed once per spec.
     #[must_use]
-    pub fn resolved_context(&self) -> ResolvedContext {
-        resolved_context(self, ReferenceReading::AsWritten)
+    pub fn resolved_context(&self) -> &ResolvedContext {
+        self.resolved.get_or_init(|| resolved_context(self, ReferenceReading::AsWritten))
     }
 
     /// The key a process-wide cache keeps the context this spec processes to
@@ -157,7 +165,10 @@ impl ContextSpec {
     ///
     /// The key is the resolved `@context` text, which is exactly what gets
     /// processed, so two specs share a key only when they would process the
-    /// same value.
+    /// same value: two that differ only in a `@base` the broker gives no effect
+    /// share it. It is computed once per spec. A key that identifies the
+    /// request the client wrote, to compare it with a later one or to present
+    /// it back, is [`written_context_key`](crate::document_context::written_context_key).
     #[must_use]
     pub fn context_key(&self) -> Arc<str> {
         self.resolved_context().key()
@@ -178,6 +189,7 @@ mod tests {
     };
     use iri_rs::IriBuf;
     use serde_json::json;
+    use std::sync::Arc;
 
     fn body(value: &serde_json::Value) -> ContextSpec {
         ContextSpec::from_body(literal(value))
@@ -301,6 +313,20 @@ mod tests {
     fn a_spec_carrying_a_body_context_has_no_embedded_context_key() {
         let spec = body(&json!({ "speed": "https://example.com/speed" }));
         assert!(spec.embedded_context_key().is_none());
+    }
+
+    /// The resolved `@context`, and with it the processing key, is computed
+    /// once per spec: every later call hands out the same text, and two equal
+    /// specs stay equal whichever of them computed it.
+    #[test]
+    fn the_processing_key_is_computed_once_per_spec() {
+        let spec = body(&json!([{"@base": "http://example.org/a/", "speed": "https://example.com/speed"}]));
+        let fresh = spec.clone();
+
+        let first = spec.context_key();
+        assert!(Arc::ptr_eq(&first, &spec.context_key()));
+        pretty_assertions::assert_eq!(spec, fresh);
+        pretty_assertions::assert_eq!(first, fresh.context_key());
     }
 
     #[test]

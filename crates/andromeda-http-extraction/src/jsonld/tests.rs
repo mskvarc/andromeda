@@ -59,7 +59,7 @@ struct Identified {
 impl RequestBody for Identified {}
 
 /// Declare the fixed length of a test request's body.
-fn with_content_length(mut request: Request<Body>) -> Request<Body> {
+pub(super) fn with_content_length(mut request: Request<Body>) -> Request<Body> {
     let length = request.body().size_hint().exact().expect("a fixed test body length");
     let value = HeaderValue::from_str(&length.to_string()).expect("a valid content length");
     request.headers_mut().insert(CONTENT_LENGTH, value);
@@ -123,7 +123,7 @@ fn request_with_links(content_type: &str, body: &'static str, links: &[&str]) ->
 }
 
 /// A request of `content_type` carrying the serialization of `body`.
-fn request_of(content_type: &str, body: &Value) -> Request<Body> {
+pub(super) fn request_of(content_type: &str, body: &Value) -> Request<Body> {
     Request::builder()
         .uri("/ngsi-ld/v1/entities")
         .header(CONTENT_TYPE, content_type)

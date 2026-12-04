@@ -15,7 +15,7 @@ use crate::{
     context_spec::ContextSpec,
     context_terms::context_terms,
     document_context::{ReferenceReading, resolved_context},
-    engine::{context_syntax::context_syntax, processing_warning::LoggedWarnings},
+    engine::{context_syntax::context_syntax, document_base::without_base_iri, processing_warning::LoggedWarnings},
     error::JsonLdError,
     loader::{error::LoaderError, http::HttpContextLoader},
 };
@@ -57,33 +57,38 @@ impl CompactionContext {
     /// Resolve and process the `@context` a spec selects, its references to
     /// the tenant's own stored `@context`s read as expansion reads them.
     ///
-    /// Mirrors what the processor does before compacting a document: the
-    /// context is processed against an empty active context with no base IRI,
-    /// which leaves a relative `@base` in the context itself as the only base
-    /// compaction can relativize against.
+    /// The context is processed against an empty active context, as the
+    /// processor does before compacting a document, and the result holds no
+    /// base IRI: an NGSI-LD document has none, so compaction writes every
+    /// `@id` it does not shorten to a term or a compact IRI as the IRI it is.
     ///
     /// # Errors
     ///
-    /// Returns [`JsonLdError::InlineContextInvalid`] when the resolved
-    /// `@context` is not a JSON-LD context, and the processing failure, typed
-    /// as the processor types it, when a context does not resolve or does not
-    /// process.
+    /// Returns [`CompactionContextError::Invalid`] holding
+    /// [`JsonLdError::ContextUnprocessable`] when the resolved `@context` is
+    /// not a JSON-LD context, the [`JsonLdError::ContextGraph`] of references
+    /// that cycle or nest too deep, or the failure a referenced document cannot
+    /// be loaded with, and
+    /// [`CompactionContextError::Processing`] with the failure typed as the
+    /// processor types it when a context does not resolve or does not process.
     pub(crate) async fn prepare(spec: &ContextSpec, loader: &HttpContextLoader) -> Result<CompactionContext, CompactionContextError> {
         let resolved = resolved_context(spec, ReferenceReading::Hosted(loader.hosted_contexts()));
         check_context_graph(loader, &resolved).await.map_err(CompactionContextError::Invalid)?;
         let unprocessed = context_syntax(&resolved).map_err(CompactionContextError::Invalid)?;
-        let processed = unprocessed
-            .process_full(
-                no_vocabulary_mut(),
-                &ActiveContext::new(None),
-                loader,
-                None,
-                Options::<IriBuf>::default().context_processing_options(),
-                LoggedWarnings,
-            )
-            .await
-            .map_err(|error| CompactionContextError::Processing(Box::new(CompactError::ContextProcessing(error))))?
-            .into_processed();
+        let processed = without_base_iri(
+            unprocessed
+                .process_full(
+                    no_vocabulary_mut(),
+                    &ActiveContext::new(None),
+                    loader,
+                    None,
+                    Options::<IriBuf>::default().context_processing_options(),
+                    LoggedWarnings,
+                )
+                .await
+                .map_err(|error| CompactionContextError::Processing(Box::new(CompactError::ContextProcessing(error))))?
+                .into_processed(),
+        );
         let terms = context_terms(&processed);
         Ok(CompactionContext { unprocessed, processed, terms })
     }

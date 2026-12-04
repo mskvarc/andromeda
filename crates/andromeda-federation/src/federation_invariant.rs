@@ -66,6 +66,13 @@ pub enum FederationInvariant {
     /// attribute member, although the fragment names one.
     #[error("a forwarded attribute fragment compacted to no attribute")]
     FragmentWithoutAttribute,
+    /// The inline `@context` of a forwarded body was asked of a decision that
+    /// wrote none for it: a batch item whose context its batch's decision does
+    /// not hold, although that decision writes every distinct context of the
+    /// batch, or a request under one context asked for the per-item contexts
+    /// only a batch's decision holds.
+    #[error("the forwarding decision holds no inline @context for a forwarded body")]
+    InlineContextNotDecided,
     /// A registration's admitted `contextSourceInfo` no longer reads as the
     /// clause 4.3.6.6 pairs it was admitted as.
     #[error("registration {registration} carries an invalid contextSourceInfo: {source}")]

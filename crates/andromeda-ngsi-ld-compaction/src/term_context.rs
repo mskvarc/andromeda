@@ -209,24 +209,24 @@ impl TermContext {
         Ok(key)
     }
 
-    /// What an `@id` value compacts to: an IRI reference, relative to the
-    /// context's base IRI when it has one.
+    /// What an `@id` value compacts to: the IRI it is, or a compact IRI a
+    /// prefix term makes of it. The processed context holds no base IRI, so no
+    /// `@id` is made relative.
     pub(crate) fn identifier(&self, id: &IriTerm) -> Result<Option<Arc<str>>, Undecidable> {
         compact_iri(no_vocabulary(), self.context(), id, false, false, self.options).map_err(confused)
     }
 
     /// Whether the `@id` value `id` is known to be its own IRI compaction with
     /// `vocab` false (JSON-LD 1.1 API, IRI Compaction): no prefix term's IRI
-    /// mapping starts it, so no compact IRI is made of it; its scheme is no
-    /// term, which the library refuses as an IRI confused with a prefix; and
-    /// the context has no base IRI to make it relative to. The check is
-    /// sufficient, not necessary: an identifier it leaves out, one under a
-    /// base IRI with another scheme among them, is compacted by the library.
+    /// mapping starts it, so no compact IRI is made of it, and its scheme is no
+    /// term, which the library refuses as an IRI confused with a prefix. The
+    /// processed context holds no base IRI to make it relative to. The check
+    /// is sufficient, not necessary: an identifier it leaves out is compacted
+    /// by the library.
     pub(crate) fn is_own_identifier_compaction(&self, id: &Uri) -> bool {
         let id = id.as_str();
         let context = self.context();
-        context.base_iri().is_none()
-            && id.split_once(':').is_some_and(|(scheme, _)| !context.contains_term(scheme))
+        id.split_once(':').is_some_and(|(scheme, _)| !context.contains_term(scheme))
             && !context
                 .prefix_terms()
                 .iter()

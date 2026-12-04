@@ -17,6 +17,7 @@ use andromeda_http_extraction::{
     api_root::ApiRoot,
     body_only_query::BodyOnlyQuery,
     entity_query::EntityQuery,
+    follow_up_context::under_follow_up_context,
     jsonld::JsonLd,
     pagination_policy::RequestPagination,
     prefer::PreferHeader,
@@ -36,7 +37,7 @@ use andromeda_ngsi_ld_query::{
 };
 use andromeda_ngsi_ld_request::{
     empty::EmptyParams,
-    follow_up_inputs::{ContextReference, FollowUpInputs},
+    follow_up_inputs::FollowUpInputs,
     query::{
         entity::{admitted::AdmittedEntityQuery, parameters::EntityQueryParameters},
         temporal::admitted::AdmittedTemporalRequest,
@@ -101,11 +102,12 @@ async fn create_from_entity_query(
         .compile_query_cached(query, rendering.context, state.entity_query.language_targeting())
         .await
         .with_entity_map_instance(rendering.uri)?;
-    let context_key = rendering.context.context_key();
-    let fingerprint = fingerprint_of(FingerprintedRequest::QueryEntities {
-        selection: &written.selection,
-        csf: registration_filters.csf(),
-        inputs: &FollowUpInputs::of_entity_query(query, ContextReference::new(&context_key)),
+    let fingerprint = under_follow_up_context(rendering.context, |context| {
+        fingerprint_of(FingerprintedRequest::QueryEntities {
+            selection: &written.selection,
+            csf: registration_filters.csf(),
+            inputs: &FollowUpInputs::of_entity_query(query, context),
+        })
     })
     .with_entity_map_instance(rendering.uri)?;
     let filters = candidate_filters(state.forwarding.split_entities(query.split_entities), query.execution_scope());
@@ -147,11 +149,12 @@ async fn create_from_temporal_query(
         )
         .await
         .with_entity_map_instance(rendering.uri)?;
-    let context_key = rendering.context.context_key();
-    let fingerprint = fingerprint_of(FingerprintedRequest::QueryTemporal {
-        query: &written,
-        csf: registration_filters.csf(),
-        inputs: &FollowUpInputs::of_temporal(params, ContextReference::new(&context_key)),
+    let fingerprint = under_follow_up_context(rendering.context, |context| {
+        fingerprint_of(FingerprintedRequest::QueryTemporal {
+            query: &written,
+            csf: registration_filters.csf(),
+            inputs: &FollowUpInputs::of_temporal(params, context),
+        })
     })
     .with_entity_map_instance(rendering.uri)?;
     // Table 6.18.3.2-1: the temporal window, `timeproperty` and `lastN` bound

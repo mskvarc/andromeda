@@ -19,14 +19,19 @@
 //!   which for a user term is its full IRI.
 //!
 //! A request forwarded as `application/ld+json` carries its context inline
-//! instead (clause 6.3.5), which is the inbound context as the client wrote it,
-//! and no context link. A relative reference in that context names a document
-//! relative to this broker's request, which a source would resolve against its
-//! own URL instead, and the forwarding layer holds no base to resolve it
-//! against; such a context is therefore never embedded, and the request is
-//! written inline against the v1.9 core context, which spells every user term
-//! as its full IRI. No wrapper is ever hosted for federation: a source answers
-//! to this broker, which reads the answer back itself.
+//! instead (clause 6.3.5), which is the inbound context as the client wrote it
+//! less every `@base` it writes, and no context link. An NGSI-LD document has
+//! no base IRI, so this broker gives such a `@base` no effect, while a source
+//! reading the context as JSON-LD would resolve a node reference inside a
+//! Property value against it and make relative the identifiers it answers
+//! with, which this broker then refuses as no URI. A relative reference in
+//! that context names a document relative to this broker's request, which a
+//! source would resolve against its own URL instead, and the forwarding layer
+//! holds no base to resolve it against; such a context is therefore never
+//! embedded, and the request is written inline against the v1.9 core context,
+//! which spells every user term as its full IRI. No wrapper is ever hosted for
+//! federation: a source answers to this broker, which reads the answer back
+//! itself.
 
 use crate::{error::FederationError, federation_invariant::FederationInvariant};
 use andromeda_http_headers::media_type::ResponseMediaType;
@@ -34,7 +39,13 @@ use andromeda_json_literal::{
     JsonLiteral,
     piece::{JsonKind, JsonPiece},
 };
-use andromeda_jsonld::{batch_contexts::BatchContext, context_spec::ContextSpec, error::JsonLdError, request_context::RequestContext};
+use andromeda_jsonld::{
+    batch_contexts::{BatchContext, BatchContextId},
+    context_spec::ContextSpec,
+    context_value::without_base,
+    error::JsonLdError,
+    request_context::RequestContext,
+};
 use andromeda_ngsi_ld_model::context_source_info::ContextSourceInfo;
 use andromeda_ngsi_ld_vocabulary::{NGSI_LD_CORE_CONTEXT_URL, keyword};
 use iri_rs::{Iri, IriBuf};
@@ -82,8 +93,9 @@ pub(crate) enum ForwardingContext {
     /// The contexts of a batch whose entities name different ones, each
     /// carried inline on its own entity of an `application/ld+json` array
     /// (clause 6.3.5, and JSON-LD applying a top-level node's `@context` to that
-    /// node alone); every reference they hold is absolute.
-    InlinePerItem,
+    /// node alone); every reference they hold is absolute. Each distinct
+    /// context is written inline once, beside the identity the batch gave it.
+    InlinePerItem(Vec<(BatchContextId, JsonLiteral)>),
     /// The v1.9 core context carried inline in an `application/ld+json` body,
     /// standing in for an inbound context that holds a relative reference no
     /// source could resolve the way this broker does.
@@ -96,7 +108,9 @@ impl ForwardingContext {
         match self {
             ForwardingContext::Configured(url) | ForwardingContext::InboundLink(url) => Some(url.clone()),
             ForwardingContext::CoreForCompound => Some(IriBuf::from(NGSI_LD_CORE_CONTEXT_URL)),
-            ForwardingContext::InboundDefault | ForwardingContext::InlineInbound(_) | ForwardingContext::InlinePerItem | ForwardingContext::InlineCore => None,
+            ForwardingContext::InboundDefault | ForwardingContext::InlineInbound(_) | ForwardingContext::InlinePerItem(_) | ForwardingContext::InlineCore => {
+                None
+            }
         }
     }
 
@@ -105,9 +119,10 @@ impl ForwardingContext {
     pub(crate) const fn rewording(&self) -> Rewording {
         match self {
             ForwardingContext::Configured(_) | ForwardingContext::CoreForCompound | ForwardingContext::InlineCore => Rewording::Reword,
-            ForwardingContext::InboundLink(_) | ForwardingContext::InboundDefault | ForwardingContext::InlineInbound(_) | ForwardingContext::InlinePerItem => {
-                Rewording::AsInbound
-            }
+            ForwardingContext::InboundLink(_)
+            | ForwardingContext::InboundDefault
+            | ForwardingContext::InlineInbound(_)
+            | ForwardingContext::InlinePerItem(_) => Rewording::AsInbound,
         }
     }
 
@@ -116,28 +131,53 @@ impl ForwardingContext {
         match self {
             ForwardingContext::Configured(url) => ContextSpec::from_link(url.clone()),
             ForwardingContext::CoreForCompound | ForwardingContext::InlineCore => ContextSpec::none(),
-            ForwardingContext::InboundLink(_) | ForwardingContext::InboundDefault | ForwardingContext::InlineInbound(_) | ForwardingContext::InlinePerItem => {
-                inbound.clone()
-            }
+            ForwardingContext::InboundLink(_)
+            | ForwardingContext::InboundDefault
+            | ForwardingContext::InlineInbound(_)
+            | ForwardingContext::InlinePerItem(_) => inbound.clone(),
         }
     }
 
-    /// The `@context` an `application/ld+json` body carries inline for an entity
-    /// submitted under `item`, if this context travels inline (clause 6.3.5).
+    /// The `@context` an `application/ld+json` body under one context carries
+    /// inline, if this context travels inline (clause 6.3.5).
     ///
     /// # Errors
     ///
-    /// Returns [`FederationError::JsonLd`] when a context URL cannot be written
-    /// as a JSON string, which no IRI fails to be.
-    pub(crate) fn inline_for(&self, item: &ContextSpec) -> Result<Option<JsonLiteral>, FederationError> {
+    /// Returns [`FederationError::JsonLd`] when the core context URL cannot be
+    /// written as a JSON string, which no IRI fails to be, and
+    /// [`FederationInvariant::InlineContextNotDecided`] for the per-item
+    /// contexts of a batch, which only [`ForwardingContext::inline_for_item`]
+    /// reads.
+    pub(crate) fn inline(&self) -> Result<Option<JsonLiteral>, FederationError> {
         match self {
             ForwardingContext::InlineInbound(context) => Ok(Some(context.clone())),
-            ForwardingContext::InlinePerItem => inline_context(item).map(Some),
+            ForwardingContext::InlinePerItem(_) => Err(FederationInvariant::InlineContextNotDecided.into()),
             ForwardingContext::InlineCore => written_reference(NGSI_LD_CORE_CONTEXT_URL.as_str()).map(Some),
             ForwardingContext::Configured(_) | ForwardingContext::InboundLink(_) | ForwardingContext::InboundDefault | ForwardingContext::CoreForCompound => {
                 Ok(None)
             }
         }
+    }
+
+    /// The `@context` an `application/ld+json` body carries inline for an entity
+    /// of a batch submitted under `item`: the one the decision wrote for that
+    /// context when each entity carries its own, otherwise
+    /// [`ForwardingContext::inline`].
+    ///
+    /// # Errors
+    ///
+    /// As [`ForwardingContext::inline`], and
+    /// [`FederationInvariant::InlineContextNotDecided`] for a context the
+    /// decision did not write, which the decision of a batch never leaves out.
+    pub(crate) fn inline_for_item(&self, item: &BatchContext) -> Result<Option<JsonLiteral>, FederationError> {
+        let ForwardingContext::InlinePerItem(written) = self else {
+            return self.inline();
+        };
+        written
+            .iter()
+            .find(|(id, _)| *id == item.id())
+            .map(|(_, context)| Some(context.clone()))
+            .ok_or_else(|| FederationInvariant::InlineContextNotDecided.into())
     }
 }
 
@@ -254,12 +294,13 @@ fn decide_mixed(contexts: &[&BatchContext], info: &ContextSourceInfo) -> Result<
     let decision = decide(&ContextSpec::none(), info, BodyPresence::Present)?;
     let context = match decision.context {
         configured @ ForwardingContext::Configured(_) => configured,
-        ForwardingContext::InlineInbound(_) | ForwardingContext::InlinePerItem | ForwardingContext::InlineCore => {
-            let mut inline = contexts.iter().map(|context| inline_context(context.spec()));
-            if inline.try_fold(true, |all, context| {
-                context.map(|context| all && holds_only_absolute_references(context.piece()))
-            })? {
-                ForwardingContext::InlinePerItem
+        ForwardingContext::InlineInbound(_) | ForwardingContext::InlinePerItem(_) | ForwardingContext::InlineCore => {
+            let written = contexts
+                .iter()
+                .map(|context| inline_context(context.spec()).map(|inline| (context.id(), inline)))
+                .collect::<Result<Vec<_>, _>>()?;
+            if written.iter().all(|(_, inline)| holds_only_absolute_references(inline.piece())) {
+                ForwardingContext::InlinePerItem(written)
             } else {
                 ForwardingContext::InlineCore
             }
@@ -299,18 +340,20 @@ fn single_url(context: JsonPiece<'_>) -> Option<IriBuf> {
     IriBuf::new(reference.as_str()?.into_owned()).ok()
 }
 
-/// The inbound context written inline, as the client wrote it; the core
-/// context when the client named none, so the forwarded body names one.
+/// The inbound context written inline, as the client wrote it less every
+/// `@base` this broker gives no effect; the core context when the client named
+/// none, so the forwarded body names one.
 ///
 /// # Errors
 ///
-/// Returns [`FederationError::JsonLd`] when a context URL cannot be written as
-/// a JSON string, which no IRI fails to be.
+/// Returns [`FederationError::JsonLd`] when a context URL, or a context
+/// written again without its `@base`, cannot be written as JSON, which no
+/// admitted context fails to be.
 pub(crate) fn inline_context(inbound: &ContextSpec) -> Result<JsonLiteral, FederationError> {
     match inbound.request_context() {
         RequestContext::Default => written_reference(NGSI_LD_CORE_CONTEXT_URL.as_str()),
         RequestContext::Link(url) => written_reference(url.as_str()),
-        RequestContext::Body(context) => Ok(context.clone()),
+        RequestContext::Body(context) => without_base(context).map_err(|error| FederationError::from(JsonLdError::ContextText(error))),
     }
 }
 
@@ -324,11 +367,11 @@ mod tests {
     use crate::{
         error::FederationError,
         federation_invariant::FederationInvariant,
-        forwarding_context::{BodyPresence, ForwardingContext, Rewording, decide, forwardable_media_type},
+        forwarding_context::{BodyPresence, ForwardingContext, Rewording, decide, decide_for_items, forwardable_media_type},
     };
     use andromeda_http_headers::media_type::ResponseMediaType;
     use andromeda_json_literal::JsonLiteral;
-    use andromeda_jsonld::context_spec::ContextSpec;
+    use andromeda_jsonld::{batch_contexts::BatchContexts, context_spec::ContextSpec};
     use andromeda_ngsi_ld_model::{context_source_info::ContextSourceInfo, key_value_pair::KeyValuePair};
     use andromeda_ngsi_ld_vocabulary::NGSI_LD_CORE_CONTEXT_URL;
     use iri_rs::IriBuf;
@@ -449,6 +492,70 @@ mod tests {
             default_inline,
             ForwardingContext::InlineInbound(JsonLiteral::admit(&json!(NGSI_LD_CORE_CONTEXT_URL.to_string()).to_string()).expect("an admissible literal"))
         );
+    }
+
+    /// An NGSI-LD document has no base IRI, so every `@base` the inbound
+    /// context writes, absolute, relative or `null`, is left out of the
+    /// context a forwarded request carries inline, for a single request and
+    /// for each entity of a batch, and every other entry is carried as
+    /// written.
+    #[test]
+    fn an_inline_context_carries_no_base_the_client_wrote() {
+        let literal = |value: serde_json::Value| JsonLiteral::admit(&value.to_string()).expect("an admissible literal");
+        let ld = [("contentType", "application/ld+json")];
+        for (written, carried) in [
+            (
+                json!([{"@base": "http://example.org/things/", "speed": "https://example.org/speed"}, USER]),
+                json!([{"speed": "https://example.org/speed"}, USER]),
+            ),
+            (json!([{"@base": "things/"}, USER]), json!([{}, USER])),
+            (
+                json!({"@base": null, "speed": "https://example.org/speed"}),
+                json!({"speed": "https://example.org/speed"}),
+            ),
+        ] {
+            let inbound = ContextSpec::from_body(literal(written.clone()));
+            let (_, context) = decided(&inbound, &ld, BodyPresence::Present);
+            pretty_assertions::assert_eq!(context, ForwardingContext::InlineInbound(literal(carried.clone())), "{written}");
+
+            let mut contexts = BatchContexts::per_entity();
+            let based = contexts.context_of(Some(literal(written.clone())));
+            let other = contexts.context_of(Some(literal(json!(OTHER))));
+            let raw = pairs(&ld);
+            let info = ContextSourceInfo::try_from(raw.as_slice()).expect("valid info");
+            let batch = decide_for_items([&based, &other, &based], &info).expect("decides");
+            pretty_assertions::assert_eq!(
+                batch.context,
+                ForwardingContext::InlinePerItem(vec![(based.id(), literal(carried.clone())), (other.id(), literal(json!(OTHER)))]),
+                "{written}"
+            );
+            pretty_assertions::assert_eq!(
+                batch.context.inline_for_item(&based).expect("written inline"),
+                Some(literal(carried)),
+                "{written}"
+            );
+        }
+    }
+
+    /// The per-item contexts of a batch decision hold every distinct context
+    /// of that batch and nothing else, so a context it did not write, and a
+    /// body under one context asking for them, is a broken invariant, never a
+    /// context written again on the spot.
+    #[test]
+    fn an_inline_context_the_decision_did_not_write_is_a_broken_invariant() {
+        let literal = |value: serde_json::Value| JsonLiteral::admit(&value.to_string()).expect("an admissible literal");
+        let mut contexts = BatchContexts::per_entity();
+        let decided = contexts.context_of(Some(literal(json!(USER))));
+        let other = contexts.context_of(Some(literal(json!(OTHER))));
+        let undecided = contexts.context_of(Some(literal(json!(CONFIGURED))));
+        let raw = pairs(&[("contentType", "application/ld+json")]);
+        let info = ContextSourceInfo::try_from(raw.as_slice()).expect("valid info");
+        let batch = decide_for_items([&decided, &other], &info).expect("decides");
+        let is_undecided = |refused: Result<Option<JsonLiteral>, FederationError>| matches!(refused, Err(FederationError::Internal(ref invariant)) if matches!(**invariant, FederationInvariant::InlineContextNotDecided));
+
+        pretty_assertions::assert_eq!(batch.context.inline_for_item(&decided).expect("written inline"), Some(literal(json!(USER))));
+        assert!(is_undecided(batch.context.inline_for_item(&undecided)));
+        assert!(is_undecided(batch.context.inline()));
     }
 
     /// Clause 4.3.6.6 admits only `application/json` and `application/ld+json`

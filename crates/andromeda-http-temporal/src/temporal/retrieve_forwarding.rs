@@ -39,14 +39,12 @@ use andromeda_federation::{
     request::{EntityMapInUse, ForwardRetrieveRequest, TriggeringRequest},
     source_reach::SourceReach,
 };
+use andromeda_http_extraction::follow_up_context::under_follow_up_context;
 use andromeda_http_headers::{ngsild_entity_map::NgsiLdEntityMap, ngsild_warning::NgsiLdWarning};
 use andromeda_http_response::declined_representation::single_source_declined;
 use andromeda_ngsi_ld_model::temporal::temporal_history::TemporalHistory;
 use andromeda_ngsi_ld_query::projection::{attrs_selection::AttrsAdmission, expanded_projection::ExpandedProjection};
-use andromeda_ngsi_ld_request::{
-    follow_up_inputs::{ContextReference, FollowUpInputs},
-    query::temporal::admitted::AdmittedTemporalRequest,
-};
+use andromeda_ngsi_ld_request::{follow_up_inputs::FollowUpInputs, query::temporal::admitted::AdmittedTemporalRequest};
 use andromeda_temporal::{
     error::TemporalError,
     service::{TemporalRange, TemporalReadResult, TemporalService},
@@ -113,10 +111,11 @@ pub(crate) async fn resolve_retrieve_map(
         .expand_attribute_names(params.attrs.as_deref().unwrap_or_default(), context, AttrsAdmission::ReifiedScopeAdmitted)
         .await
         .with_instance(instance)?;
-    let context_key = context.context_key();
-    let fingerprint = fingerprint_of(FingerprintedRequest::RetrieveTemporal {
-        attrs: &attrs,
-        inputs: &FollowUpInputs::of_temporal(params, ContextReference::new(&context_key)),
+    let fingerprint = under_follow_up_context(context, |context| {
+        fingerprint_of(FingerprintedRequest::RetrieveTemporal {
+            attrs: &attrs,
+            inputs: &FollowUpInputs::of_temporal(params, context),
+        })
     })
     .with_instance(instance)?;
     entity_maps

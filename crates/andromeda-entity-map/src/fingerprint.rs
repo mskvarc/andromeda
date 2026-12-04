@@ -175,10 +175,10 @@ mod tests {
     /// An expander mapping every compact name to `https://other.example/`.
     const OTHER_NAMESPACE: NamespaceExpander = NamespaceExpander::uniform(iri!("https://other.example/"));
 
-    /// The processed `@context` text a test request names by default.
+    /// The `@context` text, as written, a test request names by default.
     const CONTEXT: &str = r#"["https://example.org/context.jsonld","https://uri.etsi.org/ngsi-ld/v1/ngsi-ld-core-context-v1.9.jsonld"]"#;
 
-    /// The processed text of a request naming a mirror of [`CONTEXT`].
+    /// The written `@context` text of a request naming a mirror of [`CONTEXT`].
     const MIRRORED_CONTEXT: &str = r#"["https://mirror.example.org/context.jsonld","https://uri.etsi.org/ngsi-ld/v1/ngsi-ld-core-context-v1.9.jsonld"]"#;
 
     /// The selection a query compiles to under `expander`: its selectors, `attrs`, `q` and `scopeQ`.

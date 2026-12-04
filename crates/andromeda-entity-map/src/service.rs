@@ -370,7 +370,7 @@ mod tests {
         EntityMapService::new(Arc::new(VecStore::default()))
     }
 
-    /// The processed `@context` text every test request names.
+    /// The `@context` text, as written, every test request names.
     const CONTEXT: &str = r#"["https://uri.etsi.org/ngsi-ld/v1/ngsi-ld-core-context-v1.9.jsonld"]"#;
 
     /// The selection of a query for `entity_type` entities, over `ids` and

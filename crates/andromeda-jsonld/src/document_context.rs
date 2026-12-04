@@ -7,11 +7,17 @@
 //! its own new terms; it just cannot override the core's. [`resolved_context`]
 //! implements that order once, as JSON text assembled from the entries the
 //! request named.
+//!
+//! An NGSI-LD document has no base IRI, so the value a document is processed
+//! under leaves out every `@base` a user context writes that the broker gives
+//! no effect: two requests whose contexts differ only in their `@base` process
+//! the same value. [`written_context_key`] keeps them, for what is told apart
+//! by the context as the client wrote it.
 
 use crate::{
     context_graph::reference_iri,
     context_spec::{ContextSpec, CoreContextPolicy},
-    context_value::{ContextEntry, EntriesShape, without_core, written_entries},
+    context_value::{ContextEntry, EntriesShape, without_core, without_core_or_base, written_entries},
     engine::context_url::is_absolute_iri,
     hosted_context_recognizer::{HostedContextRecognizer, HostedReference},
 };
@@ -29,7 +35,8 @@ pub enum ReferenceReading<'a> {
 }
 
 /// The `@context` a document is processed under: the contexts a request named,
-/// in order and with their core references removed, then the core context.
+/// in order and with their core references and the `@base` members the broker
+/// gives no effect removed, then the core context.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResolvedContext {
     /// The value as JSON text, always an array.
@@ -63,22 +70,16 @@ impl ResolvedContext {
     }
 }
 
-/// The context the request named (clause 6.3.5: a `Link` header or the body, never both) comes first, its core references removed, and the core context last. Repeats are kept: JSON-LD processes an
-/// `@context` array in order, so `[A, B, A]` leaves A's definitions in force
-/// where `[A, B]` leaves B's, and clause 5.5.7 processes the context the call
-/// provided.
+/// The context the request named (clause 6.3.5: a `Link` header or the body,
+/// never both) comes first, its core references and the `@base` members the
+/// broker gives no effect removed, and the core context last. Repeats are
+/// kept: JSON-LD processes an `@context` array in order, so `[A, B, A]` leaves
+/// A's definitions in force where `[A, B]` leaves B's, and clause 5.5.7
+/// processes the context the call provided.
 #[must_use]
 pub fn resolved_context(spec: &ContextSpec, reading: ReferenceReading<'_>) -> ResolvedContext {
     let core = spec.effective_core_url();
-    let mut entries = match spec.core_policy() {
-        CoreContextPolicy::Only => Vec::with_capacity(1),
-        CoreContextPolicy::Append => without_core(spec.request_context().entries())
-            .kept
-            .into_iter()
-            .map(|entry| read_reference(entry, reading))
-            .collect(),
-    };
-    entries.push(ContextEntry::reference(core.as_str()));
+    let entries = named_entries(spec, core.as_str(), reading, BaseMembers::LeftOut);
     let references = entries
         .iter()
         .filter_map(|entry| match entry {
@@ -91,6 +92,44 @@ pub fn resolved_context(spec: &ContextSpec, reading: ReferenceReading<'_>) -> Re
         text: Arc::from(written_entries(&entries, EntriesShape::Array)),
         references,
     }
+}
+
+/// The contexts `spec` names as the client wrote them, every `@base`
+/// included, assembled as [`resolved_context`] assembles them, as JSON text:
+/// two specs share it only when they name the same contexts, `@base` members
+/// alike, the core context aside.
+#[must_use]
+pub fn written_context_key(spec: &ContextSpec) -> Arc<str> {
+    let core = spec.effective_core_url();
+    let entries = named_entries(spec, core.as_str(), ReferenceReading::AsWritten, BaseMembers::Kept);
+    Arc::from(written_entries(&entries, EntriesShape::Array))
+}
+
+/// Whether the contexts assembled keep the `@base` members the client wrote.
+#[derive(Clone, Copy)]
+enum BaseMembers {
+    /// Each `@base` the broker gives no effect is left out.
+    LeftOut,
+    /// Every `@base` stays as written.
+    Kept,
+}
+
+/// The contexts `spec` names, read as `reading` asks, without their core
+/// references and with the `@base` members `base` keeps, and `core` last.
+fn named_entries<'s>(spec: &'s ContextSpec, core: &'s str, reading: ReferenceReading<'_>, base: BaseMembers) -> Vec<ContextEntry<'s>> {
+    let mut entries = match spec.core_policy() {
+        CoreContextPolicy::Only => Vec::with_capacity(1),
+        CoreContextPolicy::Append => {
+            let named = spec.request_context().entries();
+            let retained = match base {
+                BaseMembers::LeftOut => without_core_or_base(named),
+                BaseMembers::Kept => without_core(named),
+            };
+            retained.kept.into_iter().map(|entry| read_reference(entry, reading)).collect()
+        }
+    };
+    entries.push(ContextEntry::reference(core));
+    entries
 }
 
 /// `entry`, a root-relative reference to one of the tenant's own stored
@@ -124,7 +163,7 @@ fn read_reference<'a>(entry: ContextEntry<'a>, reading: ReferenceReading<'_>) ->
 mod tests {
     use crate::{
         context_spec::ContextSpec,
-        document_context::{ReferenceReading, resolved_context},
+        document_context::{ReferenceReading, resolved_context, written_context_key},
         hosted_context_recognizer::{HostedContextRecognizer, HostedReference},
     };
     use andromeda_json_literal::JsonLiteral;
@@ -204,6 +243,73 @@ mod tests {
     fn a_definition_holding_only_a_core_import_and_version_leaves_nothing_behind() {
         let spec = body(&json!({ "@import": NGSI_LD_CORE_CONTEXT_V18_URL.as_str(), "@version": 1.1 }));
         pretty_assertions::assert_eq!(resolved(&spec), json!([NGSI_LD_CORE_CONTEXT_URL]));
+    }
+
+    /// The base the contexts below set.
+    const BASE: &str = "http://example.org/things/";
+
+    /// An NGSI-LD document has no base IRI, so the value a document is
+    /// processed under leaves out a `@base` written alone, beside the core
+    /// context, as `null` and as a relative reference, and keeps every other
+    /// entry as written.
+    #[test]
+    fn a_base_is_left_out_of_the_value_a_document_is_processed_under() {
+        let core = NGSI_LD_CORE_CONTEXT_URL.as_str();
+        for (named, processed) in [
+            (
+                json!({"@base": BASE, "speed": "https://example.com/speed"}),
+                json!([{"speed": "https://example.com/speed"}, core]),
+            ),
+            (json!([{"@base": BASE}, core]), json!([core])),
+            (
+                json!({"@base": null, "speed": "https://example.com/speed"}),
+                json!([{"speed": "https://example.com/speed"}, core]),
+            ),
+            (
+                json!({"@base": "things/", "speed": "https://example.com/speed"}),
+                json!([{"speed": "https://example.com/speed"}, core]),
+            ),
+            (json!({"@base": BASE, "@version": 1.1}), json!([core])),
+            (
+                json!(["https://example.com/a", {"@base": BASE, "t": "https://example.com/t"}, "https://example.com/b"]),
+                json!(["https://example.com/a", {"t": "https://example.com/t"}, "https://example.com/b", core]),
+            ),
+        ] {
+            pretty_assertions::assert_eq!(resolved(&body(&named)), processed, "{named}");
+        }
+    }
+
+    /// The members a definition keeps are written in the order the client
+    /// wrote them.
+    #[test]
+    fn a_definition_losing_its_base_keeps_its_other_members_in_order() {
+        let spec = ContextSpec::from_body(
+            JsonLiteral::admit(&format!(
+                r#"{{"@vocab":"https://example.com/v/","@base":"{BASE}","t":"https://example.com/t"}}"#
+            ))
+            .expect("an admissible context"),
+        );
+        pretty_assertions::assert_eq!(
+            resolved_context(&spec, ReferenceReading::AsWritten).text(),
+            format!(r#"[{{"@vocab":"https://example.com/v/","t":"https://example.com/t"}},"{NGSI_LD_CORE_CONTEXT_URL}"]"#)
+        );
+    }
+
+    /// Two contexts that differ only in their `@base` are processed as one
+    /// value, and written as two.
+    #[test]
+    fn contexts_differing_only_in_their_base_share_the_processed_value_not_the_written_key() {
+        let speed = json!({"speed": "https://example.com/speed"});
+        let first = body(&json!([{"@base": "http://example.org/a/"}, speed]));
+        let second = body(&json!([{"@base": "http://example.org/b/"}, speed]));
+        let unbased = body(&json!([speed]));
+
+        pretty_assertions::assert_eq!(first.context_key(), second.context_key());
+        pretty_assertions::assert_eq!(first.context_key(), unbased.context_key());
+        assert_ne!(written_context_key(&first), written_context_key(&second));
+        let written: serde_json::Value = serde_json::from_str(&written_context_key(&first)).expect("JSON");
+        pretty_assertions::assert_eq!(written, json!([{"@base": "http://example.org/a/"}, speed, NGSI_LD_CORE_CONTEXT_URL]));
+        pretty_assertions::assert_eq!(written_context_key(&unbased), unbased.context_key());
     }
 
     #[test]

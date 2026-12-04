@@ -1,6 +1,6 @@
-//! Centralized Axum request extraction for Andromeda's HTTP bindings.
+//! Reading an HTTP request into what Andromeda's bindings act on.
 //!
-//! Every `FromRequest` and `FromRequestParts` implementation belongs here, including endpoint-specific body and query extractors and generic focused tenant-state extraction. Extractors may decode policy input types but never invoke policy services or select operations.
+//! The crate owns every `FromRequest` and `FromRequestParts` implementation, including endpoint-specific body and query extractors and generic focused tenant-state extraction. Beside them it owns what reading a request takes: the preconditions a body is held to, the admission of a body's text and the `@context` it names, the decoding of a body or query string into its typed model and the refusals that decoding answers with, the headers a request carries and a scoped answer echoes, and the identity a request keeps for a later one to be compared with, such as the `@context` as written that an `EntityMap` follow-up is held to. Extractors may decode policy input types but never invoke policy services or select operations.
 
 pub mod accept;
 pub mod accept_language;
@@ -31,6 +31,7 @@ pub mod entity_post_query;
 pub mod entity_query;
 pub mod entity_query_source;
 mod fault_recording;
+pub mod follow_up_context;
 mod forwarded_element;
 pub mod forwarded_field_trust;
 pub mod forwarded_host;
