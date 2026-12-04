@@ -291,6 +291,32 @@ mod tests {
         pretty_assertions::assert_eq!(iri.as_str(), "http://example.com/Type");
     }
 
+    /// A context document naming the core context relative to its own URL
+    /// leaves the core to the copy the broker appends last, as one naming the
+    /// absolute core URL does, so its definition of a core term is no
+    /// redefinition of a protected term (clause 5.5.7).
+    #[tokio::test]
+    async fn a_context_naming_the_core_relatively_processes_as_one_naming_it_absolutely() {
+        let relative = "https://uri.etsi.org/ngsi-ld/v1/custom-relative.jsonld";
+        let absolute = "https://example.org/custom-absolute.jsonld";
+        let location = json!({ "location": "https://example.org/loc" });
+        let engine = engine_preloading(&[
+            (relative.to_owned(), json!({ "@context": ["ngsi-ld-core-context-v1.9.jsonld", location] })),
+            (absolute.to_owned(), json!({ "@context": [NGSI_LD_CORE_CONTEXT_URL.as_str(), location] })),
+        ]);
+        let building = json!({
+            "id": "urn:ngsi-ld:Building:relative-core",
+            "type": "Building",
+            "location": { "type": "GeoProperty", "value": { "type": "Point", "coordinates": [1, 2] } }
+        });
+
+        let from_relative = expanded_document(&engine, &building, &ContextSpec::from_body(literal(&json!(relative)))).await;
+        let from_absolute = expanded_document(&engine, &building, &ContextSpec::from_body(literal(&json!(absolute)))).await;
+
+        let from_absolute = from_absolute.expect("the context naming the absolute core URL processes");
+        pretty_assertions::assert_eq!(from_relative.expect("the context naming the core relatively processes"), from_absolute);
+    }
+
     /// The first of two contexts that both define `speed`.
     const REPEATED_A: &str = "https://example.org/repeated-a.jsonld";
     /// The second of two contexts that both define `speed`.

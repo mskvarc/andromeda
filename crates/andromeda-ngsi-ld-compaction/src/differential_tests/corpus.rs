@@ -5,11 +5,12 @@
 //! the corpus is what the store holds: every attribute family, sub-attributes
 //! several levels deep, several datasets of one attribute, structured values
 //! with node identifiers, typed and language-tagged literals, language maps,
-//! vocabulary terms, JSON literals, lists of lists, both `ListRelationship`
-//! spellings, every geometry type in two and three dimensions, the clause
-//! 4.7.2 string geometry, scope, entity and instance expiry.
+//! vocabulary terms, JSON literals and JSON literal arrays, lists of lists,
+//! both `ListRelationship` spellings, every geometry type in two and three
+//! dimensions, the clause 4.7.2 string geometry, scope, entity and instance
+//! expiry.
 
-use crate::differential_tests::oracle::expanded;
+use crate::differential_tests::{json_literal_corpus::json_literal_entities, oracle::expanded};
 use andromeda_json_literal::JsonLiteral;
 use andromeda_jsonld::{context_spec::ContextSpec, engine::processor::JsonLdEngine};
 use andromeda_ngsi_ld_entity::entity_state::EntityState;
@@ -54,6 +55,11 @@ pub(crate) async fn stamped(engine: &JsonLdEngine, written: Vec<Written>) -> Vec
     stored
 }
 
+/// A compact entity written under `context`.
+pub(crate) const fn written(name: &'static str, entity: Value, context: ContextSpec) -> Written {
+    Written { name, entity, context }
+}
+
 /// A compact entity written under the core context alone.
 pub(crate) fn core(name: &'static str, entity: Value) -> Written {
     Written {
@@ -65,7 +71,7 @@ pub(crate) fn core(name: &'static str, entity: Value) -> Written {
 
 /// Every corpus entity.
 fn written_entities() -> Vec<Written> {
-    vec![
+    let mut entities = vec![
         core("every-family", every_family()),
         core("structured-values", structured_values()),
         core("datasets-and-expiry", datasets_and_expiry()),
@@ -102,7 +108,9 @@ fn written_entities() -> Vec<Written> {
                 .expect("an admissible literal"),
             ),
         },
-    ]
+    ];
+    entities.extend(json_literal_entities());
+    entities
 }
 
 /// Every attribute family once, with sub-attributes, scope and expiry.

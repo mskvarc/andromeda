@@ -427,6 +427,9 @@ pub(crate) mod notified_entity;
 /// What a notification reports of each kind of change, as the typed walk writes it.
 #[cfg(test)]
 mod notified_entity_tests;
+/// The JSON literals a `showChanges` notification reports as previous values.
+#[cfg(test)]
+mod previous_json_tests;
 /// The attribute instances a narrowed selection carries.
 pub(crate) mod selected_instances;
 /// What of a notified entity state one notification carries.

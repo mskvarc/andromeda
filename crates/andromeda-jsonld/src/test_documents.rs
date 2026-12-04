@@ -5,10 +5,7 @@
 use crate::{
     context_spec::{ContextSpec, CoreContextPolicy},
     context_value::{EntriesShape, context_entries, written_entries},
-    engine::{
-        context_document::{ContextDocument, RelativeReferences},
-        processor::JsonLdEngine,
-    },
+    engine::{context_document::ContextDocument, processor::JsonLdEngine},
     error::JsonLdError,
 };
 use andromeda_json_literal::JsonLiteral;
@@ -58,9 +55,5 @@ pub(crate) fn document_value(document: &ContextDocument) -> Value {
 /// particular URL.
 pub(crate) fn context_document(document: &Value) -> Arc<ContextDocument> {
     let url = IriBuf::new("https://example.com/fixture.jsonld".to_owned()).expect("a valid URL");
-    Arc::new(
-        ContextDocument::prepared(&url, &literal(document), RelativeReferences::AsWritten)
-            .expect("the fixture prepares")
-            .document,
-    )
+    Arc::new(ContextDocument::prepared(&url, &literal(document)).expect("the fixture prepares").document)
 }

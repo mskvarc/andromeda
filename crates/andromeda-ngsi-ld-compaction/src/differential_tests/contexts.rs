@@ -2,12 +2,14 @@
 //!
 //! Each changes term selection or value compaction in its own way: none at
 //! all, plain terms, prefixes, coercions to `@id`, a datatype and `@json`,
-//! `@language`, `@list` and `@set` containers, a default language, terms that
-//! claim a reserved IRI or keyword ahead of the core context's, a
-//! redefinition of a protected core term, and the features the walk leaves to
-//! the processor: scoped contexts, `@nest`, map containers. The ETSI test-suite context is
-//! the one the vocabulary crate keeps; nothing is fetched.
+//! `@language`, `@list` and `@set` containers, a `@json` term with a `@set`,
+//! a `@list` or a `@language` container, a default language, terms that claim a reserved IRI or keyword
+//! ahead of the core context's, a redefinition of a protected core term, and
+//! the features the walk leaves to the processor: scoped contexts, `@nest`,
+//! map containers. The ETSI test-suite context is the one the vocabulary crate
+//! keeps; nothing is fetched.
 
+use crate::differential_tests::json_literal_corpus::{SETTINGS, json_literal_terms};
 use andromeda_json_literal::JsonLiteral;
 use andromeda_jsonld::context_spec::ContextSpec;
 use andromeda_ngsi_ld_vocabulary::test_suite_context::ETSI_TEST_SUITE_COMPOUND_CONTEXT;
@@ -48,6 +50,21 @@ pub(crate) fn body(name: &'static str, decision: Decision, context: &Value) -> T
 /// An IRI of the default context.
 fn default_context(term: &str) -> String {
     format!("{DEFAULT_CONTEXT}{term}")
+}
+
+/// The context that nests `speed` under `n`.
+pub(crate) fn nest_terms() -> Value {
+    json!({"n": "@nest", "speed": {"@id": default_context("speed"), "@nest": "n"}})
+}
+
+/// The context that gives `speed` an `@index` container.
+pub(crate) fn index_container_terms() -> Value {
+    json!({"speed": {"@id": default_context("speed"), "@container": "@index"}})
+}
+
+/// The context that names the `GeoJSON` `coordinates` by a term of its own.
+pub(crate) fn coordinates_hijack_terms() -> Value {
+    json!({"c": {"@id": "https://purl.org/geojson/vocab#coordinates", "@container": "@list"}})
 }
 
 /// Every test context.
@@ -112,6 +129,7 @@ fn term_contexts() -> Vec<TestContext> {
                 "payload": {"@id": default_context("payload"), "@type": "@json"}
             }),
         ),
+        body("json-literal-terms", Decision::Walk, &json_literal_terms()),
     ]
 }
 
@@ -149,6 +167,21 @@ fn container_contexts() -> Vec<TestContext> {
             Decision::Walk,
             &json!({"tags": {"@id": default_context("tags"), "@container": "@set"}}),
         ),
+        body(
+            "json-set-container",
+            Decision::Walk,
+            &json!({"settings": {"@id": SETTINGS, "@type": "@json", "@container": "@set"}}),
+        ),
+        body(
+            "json-list-container",
+            Decision::Walk,
+            &json!({"settings": {"@id": SETTINGS, "@type": "@json", "@container": "@list"}}),
+        ),
+        body(
+            "json-language-container",
+            Decision::Walk,
+            &json!({"settings": {"@id": SETTINGS, "@type": "@json", "@container": "@language"}}),
+        ),
         body("default-language", Decision::Walk, &json!({"@language": "en", "@direction": "ltr"})),
         body("base", Decision::Walk, &json!({"@base": "http://example.org/entities/"})),
     ]
@@ -176,11 +209,7 @@ fn claiming_contexts() -> Vec<TestContext> {
             Decision::Walk,
             &json!({"o": {"@id": "https://uri.etsi.org/ngsi-ld/hasObject", "@type": "@id"}}),
         ),
-        body(
-            "coordinates-hijack",
-            Decision::Processor,
-            &json!({"c": {"@id": "https://purl.org/geojson/vocab#coordinates", "@container": "@list"}}),
-        ),
+        body("coordinates-hijack", Decision::Processor, &coordinates_hijack_terms()),
         body(
             "protected-redefinition",
             Decision::Walk,
@@ -199,15 +228,7 @@ fn claiming_contexts() -> Vec<TestContext> {
             Decision::Processor,
             &json!({"address": {"@id": default_context("address"), "@context": {"street": "http://example.org/scoped/street"}}}),
         ),
-        body(
-            "nest",
-            Decision::Processor,
-            &json!({"n": "@nest", "speed": {"@id": default_context("speed"), "@nest": "n"}}),
-        ),
-        body(
-            "index-container",
-            Decision::Processor,
-            &json!({"speed": {"@id": default_context("speed"), "@container": "@index"}}),
-        ),
+        body("nest", Decision::Processor, &nest_terms()),
+        body("index-container", Decision::Processor, &index_container_terms()),
     ]
 }

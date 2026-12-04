@@ -5,10 +5,7 @@
 //! Core @context reference is dropped per [`crate::core_context_precedence`]),
 //! so a lookup on the expansion path is a map read and nothing else.
 
-use crate::{
-    context_tail::ContextTail,
-    engine::context_document::{ContextDocument, RelativeReferences},
-};
+use crate::{context_tail::ContextTail, engine::context_document::ContextDocument};
 use andromeda_json_literal::{JsonLiteral, admission::JsonLiteralError};
 use dashmap::DashMap;
 use iri_rs::IriBuf;
@@ -104,7 +101,7 @@ impl ContextRegistry {
     ///
     /// As [`Self::register`].
     fn register_with_source(&self, url: IriBuf, written: &JsonLiteral, source: RegistrationSource) -> Result<(), JsonLiteralError> {
-        let prepared = ContextDocument::prepared(&url, written, RelativeReferences::AsWritten)?;
+        let prepared = ContextDocument::prepared(&url, written)?;
         self.contexts.insert(
             url,
             RegisteredContext {

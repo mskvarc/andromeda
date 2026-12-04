@@ -216,6 +216,16 @@ impl HttpContextLoader {
         self.load_document_raw(url).await.map_err(|error| JsonLdError::from(error.as_ref()))
     }
 
+    /// [`Self::load_document`] yielding the whole entry, which also knows the
+    /// URL the document's relative references resolve against.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::load_document`].
+    pub(crate) async fn load_context(&self, url: &IriBuf) -> Result<LoadedContext, JsonLdError> {
+        self.load_entry(url).await.map_err(|error| JsonLdError::from(error.as_ref()))
+    }
+
     /// [`Self::load_document`] yielding the raw [`LoaderError`].
     ///
     /// `Arc`-wrapped because `moka` requires a cached error to be

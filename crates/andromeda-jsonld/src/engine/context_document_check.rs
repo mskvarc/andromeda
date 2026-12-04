@@ -177,6 +177,13 @@ mod tests {
         ));
     }
 
+    /// JSON-LD 1.1 API section 4.2.2, Create Term Definition step 4: a
+    /// context may define `@type` with `@protected` alone.
+    #[tokio::test]
+    async fn a_protected_type_definition_without_a_container_is_accepted() {
+        assert!(checked(r#"{"@context": {"@type": {"@protected": true}}}"#).await.is_ok());
+    }
+
     #[tokio::test]
     async fn a_refusal_reads_as_a_statement_about_the_context() {
         let Err(refusal) = checked(r#"{"@context": {"a": "b:x", "b": "a:y"}}"#).await else {

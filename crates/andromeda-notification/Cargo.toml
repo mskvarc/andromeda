@@ -53,6 +53,7 @@ url = { version = "2.5.9", features = ["serde"] }
 
 [dev-dependencies]
 andromeda-architecture-checks.workspace = true
+andromeda-json-literal.workspace = true
 andromeda-ngsi-ld-query = { workspace = true, features = ["test-support"] }
 andromeda-ngsi-ld-query-evaluation.workspace = true
 pretty_assertions = "1.4.1"

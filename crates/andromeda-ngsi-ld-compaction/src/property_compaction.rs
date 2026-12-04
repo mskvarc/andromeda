@@ -5,7 +5,8 @@
 //! reference of one property can land under different terms), and is added
 //! under it by the selected term's container: a `@list` term takes a list's
 //! items as its array, a `@language` term keys strings by their language, and
-//! every other term takes the compacted item through the add-value rule.
+//! every other term takes the compacted item through the add-value rule, the
+//! JSON of a `@json` literal through the rule that keeps it one value.
 
 use crate::{
     array_form::ArrayForm,
@@ -14,7 +15,7 @@ use crate::{
     compacted_mode::CompactedMode,
     compacted_object_builder::CompactedObjectBuilder,
     expanded_item::{ExpandedItem, scalar_of},
-    member_insertion::{add_value, add_whole_value},
+    member_insertion::{add_json_literal, add_value},
     selected_for::Property,
     selection::{SelectedTerm, Selection},
     undecidable::Undecidable,
@@ -93,7 +94,7 @@ impl Walk<'_> {
         if !key.container().contains(ContainerKind::Language) {
             let compacted = self.compact_item(item, key)?;
             if is_json_literal(item) {
-                add_whole_value(result, key.key(), compacted, form);
+                add_json_literal(result, key.key(), compacted, form);
             } else {
                 add_value(result, key.key(), compacted, form);
             }
@@ -127,7 +128,7 @@ impl Walk<'_> {
         let map_key = CompactedKey::from(language.unwrap_or_else(|| Arc::clone(self.terms.keywords().none())));
         let map = result.language_map(key.key())?;
         if is_json_literal(item) {
-            add_whole_value(map, &map_key, compacted, form);
+            add_json_literal(map, &map_key, compacted, form);
         } else {
             add_value(map, &map_key, compacted, form);
         }
@@ -201,8 +202,8 @@ impl Walk<'_> {
     }
 }
 
-/// Whether `item` is a `@json` literal, whose compacted document is added
-/// whole.
+/// Whether `item` is a `@json` literal, whose compacted JSON is added as one
+/// value.
 const fn is_json_literal<M: CompactedMode>(item: &ExpandedItem<'_, M>) -> bool {
     matches!(item, ExpandedItem::Value(Value::Json(_)))
 }

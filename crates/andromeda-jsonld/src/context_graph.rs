@@ -123,7 +123,7 @@ async fn walk(loader: &HttpContextLoader, roots: Vec<IriBuf>) -> Result<(), Json
         if path.len() == MAX_CONTEXT_REFERENCE_DEPTH {
             return Err(ContextGraphError::TooDeep(url).into());
         }
-        let pending = loader.load_document(&url).await?.context_references(Some(&url));
+        let pending = loader.load_context(&url).await?.references_from(&url);
         path.push(PathEntry {
             url,
             pending: pending.into_iter(),

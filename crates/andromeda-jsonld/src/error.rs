@@ -21,7 +21,7 @@ use crate::{
 use andromeda_json_literal::{admission::JsonLiteralError, json_text::quoted};
 use andromeda_ngsi_ld_representation::embedded_context_admission::EmbeddedContext;
 use iri_rs::{InvalidIri, IriBuf};
-use jsonld::{CompactError, ContextLoadError, ExpandError, ExtractContextError, compaction, context_processing, expansion};
+use jsonld::{CompactError, ContextLoadError, ErrorChain, ExpandError, ExtractContextError, context_processing, expansion};
 use reqwest::StatusCode;
 use std::{io, path::PathBuf};
 use thiserror::Error;
@@ -166,11 +166,16 @@ pub enum JsonLdError {
     ClientBuild(#[source] reqwest::Error),
 
     /// JSON-LD expansion failed.
-    #[error("failed to expand the document: {0}")]
+    ///
+    /// The processor writes each layer of a failure apart, so the failure is
+    /// written with every cause below it.
+    #[error("failed to expand the document: {}", ErrorChain(.0.as_ref()))]
     Expansion(#[source] Box<ExpandError<LoaderError>>),
 
     /// JSON-LD compaction failed.
-    #[error("failed to compact the document: {0}")]
+    ///
+    /// Written with every cause below it, as [`JsonLdError::Expansion`] is.
+    #[error("failed to compact the document: {}", ErrorChain(.0.as_ref()))]
     Compaction(#[source] Box<CompactError<LoaderError>>),
 
     /// An entity type term expands to nothing against the active context.
@@ -257,28 +262,7 @@ impl JsonLdError {
     /// a retry without that context can fix.
     #[must_use]
     pub fn is_protected_term_error(error: &CompactError<LoaderError>) -> bool {
-        match error {
-            CompactError::ContextProcessing(processing) | CompactError::Expand(ExpandError::ContextProcessing(processing)) => {
-                is_protected_term_redefinition(processing)
-            }
-            CompactError::Compaction(compacting) => {
-                if let compaction::Error::ContextProcessing(processing) = compacting {
-                    is_protected_term_redefinition(processing)
-                } else {
-                    false
-                }
-            }
-            CompactError::Expand(ExpandError::Expansion(expanding)) => {
-                if let expansion::Error::ContextProcessing(processing) = expanding {
-                    is_protected_term_redefinition(processing)
-                } else {
-                    false
-                }
-            }
-            CompactError::Loading(_) | CompactError::ContextLoading(_) | CompactError::Expand(ExpandError::Loading(_) | ExpandError::ContextLoading(_)) => {
-                false
-            }
-        }
+        error.context_processing_error().is_some_and(is_protected_term_redefinition)
     }
 }
 
@@ -288,49 +272,43 @@ fn is_protected_term_redefinition(error: &context_processing::Error<LoaderError>
     matches!(error.cause(), context_processing::Error::ProtectedTermRedefinition)
 }
 
-/// The typed context failure buried inside an [`ExpandError`], or `None` for
-/// a defect of the document being expanded.
+/// The typed context failure inside an [`ExpandError`], or `None` for a
+/// defect of the document being expanded.
 ///
-/// The typed `LoadError<LoaderError>` exposes its source directly, so no
-/// downcast is needed. The context the failure is in has no name here.
+/// A context that did not load or did not process is a context-processing
+/// failure, whether the expansion was given it or the document names it. The
+/// two context failures beside it are the document failing to load and a
+/// `@context` in it that is not context syntax. The context the failure is in
+/// has no name here.
+///
+/// Written as `if let` rather than a match because [`ExpandError`] and
+/// `expansion::Error` are foreign `#[non_exhaustive]` enums: a failure added
+/// to either is a defect of the document until it is read here.
 fn context_error_of_expansion(error: &ExpandError<LoaderError>) -> Option<JsonLdError> {
-    match error {
-        ExpandError::Loading(load) | ExpandError::ContextLoading(ContextLoadError::LoadingDocumentFailed(load)) => Some(JsonLdError::from(&load.source)),
-        ExpandError::ContextLoading(ContextLoadError::ContextExtractionFailed { target, error }) => Some(unextractable_context(target, error)),
-        ExpandError::ContextProcessing(processing) => Some(context_error_of_processing(processing, FaultyContext::Unnamed)),
-        // Written as `if let` rather than an exhaustive match because
-        // `expansion::Error` is a foreign enum of document grammar violations,
-        // of which only these two concern the `@context`.
-        ExpandError::Expansion(expanding) => {
-            if let expansion::Error::ContextProcessing(processing) = expanding {
-                Some(context_error_of_processing(processing, FaultyContext::Unnamed))
-            } else if let expansion::Error::ContextSyntax(invalid) = expanding {
-                Some(JsonLdError::ContextUnprocessable {
-                    context: FaultyContext::Unnamed,
-                    fault: syntax_fault(invalid),
-                })
-            } else {
-                None
-            }
-        }
+    if let Some(processing) = error.context_processing_error() {
+        Some(context_error_of_processing(processing, FaultyContext::Unnamed))
+    } else if let ExpandError::Loading(load) = error {
+        Some(JsonLdError::from(&load.source))
+    } else if let ExpandError::Expansion(expansion::Error::ContextSyntax(invalid)) = error {
+        Some(JsonLdError::ContextUnprocessable {
+            context: FaultyContext::Unnamed,
+            fault: syntax_fault(invalid),
+        })
+    } else {
+        None
     }
 }
 
-/// The [`context_error_of_expansion`] rule, over a typed [`CompactError`].
+/// The [`context_error_of_expansion`] rule, over a typed [`CompactError`]: the
+/// context failure of the expansion compaction runs first, or the
+/// context-processing failure of compacting itself.
 fn context_error_of_compaction(error: &CompactError<LoaderError>) -> Option<JsonLdError> {
-    match error {
-        CompactError::Loading(load) | CompactError::ContextLoading(ContextLoadError::LoadingDocumentFailed(load)) => Some(JsonLdError::from(&load.source)),
-        CompactError::ContextLoading(ContextLoadError::ContextExtractionFailed { target, error }) => Some(unextractable_context(target, error)),
-        CompactError::ContextProcessing(processing) => Some(context_error_of_processing(processing, FaultyContext::Unnamed)),
-        // Written as `if let` for the reason `context_error_of_expansion` gives.
-        CompactError::Compaction(compacting) => {
-            if let compaction::Error::ContextProcessing(processing) = compacting {
-                Some(context_error_of_processing(processing, FaultyContext::Unnamed))
-            } else {
-                None
-            }
-        }
-        CompactError::Expand(expand) => context_error_of_expansion(expand),
+    if let CompactError::Expand(expand) = error {
+        context_error_of_expansion(expand)
+    } else {
+        error
+            .context_processing_error()
+            .map(|processing| context_error_of_processing(processing, FaultyContext::Unnamed))
     }
 }
 
@@ -342,17 +320,19 @@ fn context_error_of_compaction(error: &CompactError<LoaderError>) -> Option<Json
 /// run on, which clause 5.5.6 answers with `BadRequestData` exactly as
 /// [`crate::context_graph`] refuses it. A document the processor loaded but
 /// read no context from is named by its URL. Every other failure is a fault
-/// of the `@context` itself, located in the term whose definition failed.
+/// of the `@context` itself, located in the term whose definition failed. So
+/// is a loading failure of a kind the `#[non_exhaustive]` [`ContextLoadError`]
+/// adds, named by its JSON-LD error code.
 ///
 /// Written as `if let` rather than an exhaustive match because
-/// `context_processing::Error` is a foreign enum of twenty-odd grammar
-/// violations, every one of which is the same fault of the `@context`, and
-/// enumerating them here would only restate that list.
+/// `context_processing::Error` is a foreign `#[non_exhaustive]` enum of
+/// twenty-odd grammar violations, every one of which is the same fault of the
+/// `@context`, and enumerating them here would only restate that list.
 pub(crate) fn context_error_of_processing(error: &context_processing::Error<LoaderError>, context: FaultyContext) -> JsonLdError {
     let cause = error.cause();
-    if let context_processing::Error::ContextLoadingFailed(load) = cause {
+    if let context_processing::Error::ContextLoadingFailed(ContextLoadError::LoadingDocumentFailed(load)) = cause {
         JsonLdError::from(&load.source)
-    } else if let context_processing::Error::ContextExtractionFailed { target, error } = cause {
+    } else if let context_processing::Error::ContextLoadingFailed(ContextLoadError::ContextExtractionFailed { target, error }) = cause {
         unextractable_context(target, error)
     } else if matches!(
         cause,
@@ -400,9 +380,13 @@ mod tests {
         compaction,
         context_processing,
         expansion,
-        syntax::{ErrorCode, context::definition::KeyOrKeywordRef},
+        syntax::{
+            ErrorCode,
+            context::{InvalidContext, definition::KeyOrKeywordRef},
+        },
     };
     use reqwest::StatusCode;
+    use std::error::Error;
 
     fn url() -> IriBuf {
         IriBuf::new("https://example.com/ctx.jsonld".to_string()).expect("valid URL")
@@ -427,12 +411,19 @@ mod tests {
         }
     }
 
-    /// The document at [`url`] the processor loaded and read no `@context` from.
-    fn unextractable() -> ContextLoadError<LoaderError> {
-        ContextLoadError::ContextExtractionFailed {
+    /// The remote context at [`url`] the loader could not fetch, as context
+    /// processing reports it.
+    fn unloadable() -> context_processing::Error<LoaderError> {
+        context_processing::Error::ContextLoadingFailed(ContextLoadError::LoadingDocumentFailed(load_error()))
+    }
+
+    /// The document at [`url`] the processor loaded and read no `@context`
+    /// from, as context processing reports it.
+    fn unextractable() -> context_processing::Error<LoaderError> {
+        context_processing::Error::ContextLoadingFailed(ContextLoadError::ContextExtractionFailed {
             target: url(),
             error: ExtractContextError::NoContext,
-        }
+        })
     }
 
     /// Whether `error` names the unextractable document at [`url`].
@@ -488,7 +479,7 @@ mod tests {
     fn only_the_protected_term_redefinition_variant_is_classified_as_one() {
         assert!(is_protected_term_redefinition(&context_processing::Error::ProtectedTermRedefinition));
         assert!(!is_protected_term_redefinition(&context_processing::Error::InvalidBaseIri));
-        assert!(!is_protected_term_redefinition(&context_processing::Error::ContextLoadingFailed(load_error())));
+        assert!(!is_protected_term_redefinition(&unloadable()));
         assert!(is_protected_term_redefinition(&located(
             "type",
             context_processing::Error::ProtectedTermRedefinition
@@ -513,11 +504,10 @@ mod tests {
 
     #[test]
     fn a_loading_or_unrelated_failure_is_not_a_protected_term_error() {
-        let cases: [CompactError<LoaderError>; 8] = [
-            CompactError::Loading(load_error()),
-            CompactError::ContextLoading(ContextLoadError::LoadingDocumentFailed(load_error())),
+        let cases: [CompactError<LoaderError>; 7] = [
             CompactError::Expand(ExpandError::Loading(load_error())),
-            CompactError::Expand(ExpandError::ContextLoading(ContextLoadError::LoadingDocumentFailed(load_error()))),
+            CompactError::ContextProcessing(unloadable()),
+            CompactError::Expand(ExpandError::ContextProcessing(unloadable())),
             CompactError::ContextProcessing(context_processing::Error::InvalidBaseIri),
             CompactError::Compaction(compaction::Error::ContextProcessing(context_processing::Error::InvalidBaseIri)),
             CompactError::Compaction(compaction::Error::IriConfusedWithPrefix),
@@ -535,16 +525,18 @@ mod tests {
             "a direct load failure is a context error"
         );
         assert!(
-            context_error_of_expansion(&ExpandError::ContextLoading(ContextLoadError::LoadingDocumentFailed(load_error()))).is_some(),
-            "a failed context document load is a context error"
+            context_error_of_expansion(&ExpandError::ContextProcessing(unloadable())).is_some_and(|error| error.is_context_not_available()),
+            "a context the expansion was given that failed to load is a context error"
         );
         assert!(
-            names_the_unextractable_document(context_error_of_expansion(&ExpandError::ContextLoading(unextractable()))),
+            names_the_unextractable_document(context_error_of_expansion(&ExpandError::ContextProcessing(unextractable()))),
             "a document with no @context is named by its URL"
         );
         assert!(
-            context_error_of_expansion(&ExpandError::ContextProcessing(context_processing::Error::ContextLoadingFailed(load_error()))).is_some(),
-            "a load failure nested in context processing is still a context error"
+            names_the_unextractable_document(context_error_of_expansion(&ExpandError::Expansion(expansion::Error::ContextProcessing(
+                located("speed", unextractable())
+            )))),
+            "a scoped context naming a document with no @context is named by its URL"
         );
         assert!(
             matches!(
@@ -560,11 +552,16 @@ mod tests {
             "a refused term definition is a fault of the @context, located in the term"
         );
         assert!(
-            context_error_of_expansion(&ExpandError::Expansion(expansion::Error::ContextProcessing(
-                context_processing::Error::ContextLoadingFailed(load_error())
-            )))
-            .is_some(),
+            context_error_of_expansion(&ExpandError::Expansion(expansion::Error::ContextProcessing(unloadable())))
+                .is_some_and(|error| error.is_context_not_available()),
             "a load failure nested in expansion's context processing is a context error"
+        );
+        assert!(
+            matches!(
+                context_error_of_expansion(&ExpandError::Expansion(expansion::Error::ContextSyntax(InvalidContext::DuplicateKey))),
+                Some(JsonLdError::ContextUnprocessable { .. })
+            ),
+            "a @context of the document that is not context syntax is a context error"
         );
         assert!(
             context_error_of_expansion(&ExpandError::Expansion(expansion::Error::InvalidTypeValue)).is_none(),
@@ -598,10 +595,12 @@ mod tests {
 
     #[test]
     fn context_error_of_compaction_types_every_context_failure_and_leaves_document_defects() {
-        assert!(context_error_of_compaction(&CompactError::Loading(load_error())).is_some());
-        assert!(context_error_of_compaction(&CompactError::ContextLoading(ContextLoadError::LoadingDocumentFailed(load_error()))).is_some());
-        assert!(names_the_unextractable_document(context_error_of_compaction(&CompactError::ContextLoading(
+        assert!(context_error_of_compaction(&CompactError::ContextProcessing(unloadable())).is_some_and(|error| error.is_context_not_available()));
+        assert!(names_the_unextractable_document(context_error_of_compaction(&CompactError::ContextProcessing(
             unextractable()
+        ))));
+        assert!(names_the_unextractable_document(context_error_of_compaction(&CompactError::Compaction(
+            compaction::Error::ContextProcessing(unextractable())
         ))));
         assert!(matches!(
             context_error_of_compaction(&CompactError::Compaction(compaction::Error::ContextProcessing(
@@ -609,19 +608,25 @@ mod tests {
             ))),
             Some(JsonLdError::ContextUnprocessable { .. })
         ));
-        assert!(context_error_of_compaction(&CompactError::ContextProcessing(context_processing::Error::ContextLoadingFailed(load_error()))).is_some());
         assert!(
             context_error_of_compaction(&CompactError::Expand(ExpandError::Loading(load_error()))).is_some(),
             "compaction delegates its Expand arm to the expansion rule"
+        );
+        assert!(
+            matches!(
+                context_error_of_compaction(&CompactError::Expand(ExpandError::Expansion(expansion::Error::ContextSyntax(
+                    InvalidContext::DuplicateKey
+                )))),
+                Some(JsonLdError::ContextUnprocessable { .. })
+            ),
+            "a @context of the document that is not context syntax is a context error"
         );
         assert!(context_error_of_compaction(&CompactError::Compaction(compaction::Error::IriConfusedWithPrefix)).is_none());
     }
 
     #[test]
     fn context_error_of_processing_names_the_context_a_fault_is_in() {
-        assert!(
-            context_error_of_processing(&context_processing::Error::ContextLoadingFailed(load_error()), FaultyContext::Url(url())).is_context_not_available()
-        );
+        assert!(context_error_of_processing(&unloadable(), FaultyContext::Url(url())).is_context_not_available());
         let fault = context_error_of_processing(
             &located("speed", context_processing::Error::ProtectedTermRedefinition),
             FaultyContext::Url(url()),
@@ -629,6 +634,30 @@ mod tests {
         pretty_assertions::assert_eq!(
             fault.to_string(),
             r#"the @context https://example.com/ctx.jsonld cannot define the term "speed": protected term redefinition"#
+        );
+    }
+
+    /// JSON-LD 1.1 API section 4.2.2 step 21.3 reports every failure of a
+    /// scoped context under `invalid scoped context`, a load failure included,
+    /// so the term defining it is the fault.
+    #[test]
+    fn a_scoped_context_that_failed_to_load_is_a_fault_of_the_term_defining_it() {
+        let error = context_error_of_processing(
+            &located("gear", context_processing::Error::InvalidScopedContext(Box::new(unloadable()))),
+            FaultyContext::Unnamed,
+        );
+        assert!(
+            matches!(
+                &error,
+                JsonLdError::ContextUnprocessable {
+                    fault: ContextFault::TermDefinition {
+                        reason: ErrorCode::InvalidScopedContext,
+                        ..
+                    },
+                    ..
+                }
+            ),
+            "{error}"
         );
     }
 
@@ -658,10 +687,28 @@ mod tests {
 
     #[test]
     fn from_compact_error_maps_a_loader_failure_and_boxes_everything_else() {
-        let mapped = JsonLdError::from(CompactError::Loading(load_error()));
+        let mapped = JsonLdError::from(CompactError::Expand(ExpandError::Loading(load_error())));
         assert!(mapped.is_context_not_available(), "a load failure surfaces as a context error, got {mapped}");
 
         let boxed = JsonLdError::from(CompactError::Compaction(compaction::Error::IriConfusedWithPrefix));
         assert!(matches!(boxed, JsonLdError::Compaction(_)), "a pure compaction failure is boxed, got {boxed}");
+    }
+
+    /// The processor writes each layer of a failure apart and exposes the
+    /// layer below as its source, so a boxed failure is written with every
+    /// cause below it, each once.
+    #[test]
+    fn a_boxed_processor_failure_is_written_with_each_of_its_causes_once() {
+        let compacted = JsonLdError::from(CompactError::Compaction(compaction::Error::IriConfusedWithPrefix));
+        pretty_assertions::assert_eq!(compacted.to_string(), "failed to compact the document: IRI confused with prefix");
+        let expanded = JsonLdError::Expansion(Box::new(ExpandError::Expansion(expansion::Error::ContextProcessing(located(
+            "speed",
+            context_processing::Error::InvalidScopedContext(Box::new(located("gear", context_processing::Error::InvalidIriMapping))),
+        )))));
+        pretty_assertions::assert_eq!(
+            expanded.to_string(),
+            "failed to expand the document: invalid definition of `speed`: invalid scoped context: invalid definition of `gear`: invalid IRI mapping"
+        );
+        assert!(expanded.source().is_some(), "the processor failure stays the source");
     }
 }

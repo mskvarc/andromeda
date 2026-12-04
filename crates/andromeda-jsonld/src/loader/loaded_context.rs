@@ -104,6 +104,17 @@ impl LoadedContext {
     pub(crate) fn tail_from(&self, resolved: &IriBuf) -> ContextTail {
         self.tail.clone().resolved_against(self.document_url(resolved)) // clone: the entry keeps its tail for the next resolution
     }
+
+    /// The references context processing follows through the document (a
+    /// string entry of its `@context` slot and an `@import` value), each
+    /// resolved against the document's URL, given the URL the entry was
+    /// resolved by.
+    ///
+    /// Resolved against the same URL the processor reads the document against
+    /// (JSON-LD 1.1 API section 4.1.2 step 5.2.6), as the tail is.
+    pub(crate) fn references_from(&self, resolved: &IriBuf) -> Vec<IriBuf> {
+        self.document.context_references(Some(self.document_url(resolved)))
+    }
 }
 
 /// Durability and hit-accounting ownership of one in-process entry.

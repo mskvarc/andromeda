@@ -266,6 +266,7 @@ mod tests {
         context_spec::ContextSpec,
         engine::processor::JsonLdEngine,
         error::JsonLdError,
+        loader::test_origin::{TestOrigin, ok, redirect},
         test_documents::literal,
         user_context_admission::{AdmittedContext, SubmittedContext, admit_user_context},
     };
@@ -418,6 +419,54 @@ mod tests {
             ),
         ]);
         let error = admitted(&engine, &link_spec("https://example.org/suite.jsonld"))
+            .await
+            .expect_err("clause 5.5.7 refuses it");
+        pretty_assertions::assert_eq!(refused_term(&error), "gear");
+    }
+
+    /// A relative reference is followed as context processing follows it,
+    /// resolved against the URL of the document that names it.
+    #[tokio::test]
+    async fn a_scoped_context_reached_through_a_relative_reference_is_refused() {
+        let engine = engine_serving(&[
+            ("https://example.org/dir/suite.jsonld", json!({"@context": ["scoped.jsonld"]})),
+            (
+                "https://example.org/dir/scoped.jsonld",
+                json!({"@context": {"gear": {"@id": "https://example.org/gear", "@context": {}}}}),
+            ),
+        ]);
+        let error = admitted(&engine, &link_spec("https://example.org/dir/suite.jsonld"))
+            .await
+            .expect_err("clause 5.5.7 refuses it");
+        pretty_assertions::assert_eq!(refused_term(&error), "gear");
+    }
+
+    /// The relative reference of a context reached through a redirect resolves
+    /// against the URL the context was finally read from (JSON-LD 1.1 API
+    /// section 4.1.2 step 5.2.6), so the scoped context it names is found.
+    #[tokio::test]
+    async fn a_scoped_context_reached_through_a_redirected_relative_reference_is_refused() {
+        let origin = TestOrigin::start().await;
+        origin.stage("/moved.jsonld", redirect("/contexts/v2/suite.jsonld")).await;
+        origin
+            .stage(
+                "/contexts/v2/suite.jsonld",
+                ok("application/ld+json", r#"{"@context": ["scoped.jsonld"]}"#, &[]),
+            )
+            .await;
+        origin
+            .stage(
+                "/contexts/v2/scoped.jsonld",
+                ok(
+                    "application/ld+json",
+                    r#"{"@context": {"gear": {"@id": "https://example.org/gear", "@context": {}}}}"#,
+                    &[],
+                ),
+            )
+            .await;
+        let engine = JsonLdEngine::builder().allow_remote(true).build().expect("engine builds");
+
+        let error = admitted(&engine, &ContextSpec::from_link(origin.url("/moved.jsonld")))
             .await
             .expect_err("clause 5.5.7 refuses it");
         pretty_assertions::assert_eq!(refused_term(&error), "gear");
