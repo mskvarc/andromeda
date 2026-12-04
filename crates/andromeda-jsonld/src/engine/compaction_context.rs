@@ -25,6 +25,7 @@ use jsonld::{
     Compact,
     CompactError,
     Context as ActiveContext,
+    ErrorChain,
     ExpandedDocument,
     Options,
     context_processing::{Process, ProcessedRef},
@@ -159,7 +160,8 @@ pub(crate) enum CompactionContextError {
     /// references form a cycle or nest too deep.
     #[error(transparent)]
     Invalid(JsonLdError),
-    /// A context did not resolve, or did not process.
-    #[error(transparent)]
-    Processing(Box<CompactError<LoaderError>>),
+    /// A context did not resolve, or did not process, written with every
+    /// cause below it.
+    #[error("{}", ErrorChain(.0.as_ref()))]
+    Processing(#[source] Box<CompactError<LoaderError>>),
 }

@@ -23,6 +23,7 @@ use andromeda_json_literal::piece::JsonPiece;
 use iri_rs::IriBuf;
 use jsonld::{
     CompactError,
+    ErrorChain,
     ExpandError,
     ExpandedDocument,
     ExpandedJsonTextError,
@@ -97,15 +98,15 @@ impl ContextCompactor<'_> {
         let mut compacted = match prepared.compact(&expanded, self.engine.loader(), embedding).await {
             Ok(compacted) => compacted,
             Err(error) if JsonLdError::is_protected_term_error(&error) => {
-                tracing::warn!(error = %error, "{PROTECTED_TERM_FALLBACK}");
+                tracing::warn!(error = %ErrorChain(error.as_ref()), "{PROTECTED_TERM_FALLBACK}");
                 let core = self.core_context().await?;
                 core.compact(&expanded, self.engine.loader(), embedding).await.map_err(|error| {
-                    tracing::error!("Compaction failed even against the core context: {}", error);
+                    tracing::error!("Compaction failed even against the core context: {}", ErrorChain(error.as_ref()));
                     JsonLdError::from(*error)
                 })?
             }
             Err(error) => {
-                tracing::error!(error = %error, document_id = document_id(&expanded), "Compaction failed");
+                tracing::error!(error = %ErrorChain(error.as_ref()), document_id = document_id(&expanded), "Compaction failed");
                 return Err(JsonLdError::from(*error));
             }
         };
@@ -133,7 +134,7 @@ impl ContextCompactor<'_> {
                     self.expand(text).await
                 }
                 Err(ExpandedJsonTextError::Invalid(error)) => {
-                    tracing::warn!(error = %error, "A canonical document is not in expanded form; expanding it");
+                    tracing::warn!(error = %ErrorChain(&error), "A canonical document is not in expanded form; expanding it");
                     self.expand(text).await
                 }
                 Err(ExpandedJsonTextError::Syntax(error)) => Err(ProcessorTextError::from(error).into()),
@@ -160,7 +161,7 @@ impl ContextCompactor<'_> {
         .map_err(|error| match error {
             SliceExpansionError::Syntax(error) => JsonLdError::from(ProcessorTextError::from(error)),
             SliceExpansionError::Expansion(error) => {
-                tracing::error!(error = %error, "Compaction failed");
+                tracing::error!(error = %ErrorChain(&error), "Compaction failed");
                 JsonLdError::from(CompactError::Expand(ExpandError::Expansion(error)))
             }
         })
@@ -206,11 +207,11 @@ impl ContextCompactor<'_> {
         {
             Ok(prepared) => Ok(prepared),
             Err(CompactionContextError::Processing(error)) if JsonLdError::is_protected_term_error(&error) => {
-                tracing::warn!(error = %error, "{PROTECTED_TERM_FALLBACK}");
+                tracing::warn!(error = %ErrorChain(error.as_ref()), "{PROTECTED_TERM_FALLBACK}");
                 self.core_context().await
             }
             Err(CompactionContextError::Processing(error)) => {
-                tracing::error!(error = %error, "Compaction failed");
+                tracing::error!(error = %ErrorChain(error.as_ref()), "Compaction failed");
                 Err(JsonLdError::from(*error))
             }
             Err(CompactionContextError::Invalid(error)) => Err(error),

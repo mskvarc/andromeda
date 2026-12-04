@@ -1,40 +1,37 @@
 //! A context document as the JSON-LD processor reads it.
 //!
 //! The loader holds every document it resolves in the form the processor
-//! reads, prepared once when the document enters the broker:
+//! reads, prepared once when the document enters the broker: every embedded
+//! core context reference is removed, in every `@context` slot the document
+//! holds, so the authoritative core the broker appends last stays the single
+//! occurrence ([`crate::core_context_precedence`]). A reference is a core
+//! context reference when it resolves, against the URL the document is
+//! prepared under, to a release of the core context, so a relative or
+//! network-path reference to it is removed as an absolute one is. The core
+//! context document itself is left untouched: that one *is* the definition,
+//! not a redundant import of it.
 //!
-//! - Its relative `@context` and `@import` references are resolved against the
-//!   URL it was finally read from. JSON-LD 1.1 API section 4.1.2 step 5.2.6
-//!   processes a remote context with "the documentUrl of context document for
-//!   base URL", the documentUrl being "the final URL of the loaded document"
-//!   after redirects and a followed alternate. The processor Andromeda runs on
-//!   passes the URL it asked for instead, so a context reached through a
-//!   redirect would resolve its relative references against the wrong
-//!   directory; an absolute reference resolves to itself whatever base the
-//!   processor passes. Only the members context processing resolves against
-//!   the base URL are touched: a string in a `@context` slot (steps 5.2.1 and,
-//!   through a scoped context, Create Term Definition step 21) and an `@import`
-//!   value (step 5.6.3). `@vocab` resolves against the active context's base
-//!   IRI, not the context's URL, and is left as written.
-//! - Every embedded core context reference is removed, in every `@context`
-//!   slot the document holds, so the authoritative core the broker appends
-//!   last stays the single occurrence ([`crate::core_context_precedence`]).
-//!   The core context document itself is left untouched: that one *is* the
-//!   definition, not a redundant import of it.
+//! Relative references are kept as written. JSON-LD 1.1 API section 4.1.2
+//! step 5.2.6 processes a remote context with "the documentUrl of context
+//! document for base URL", the final URL of the loaded document after
+//! redirects and a followed alternate, so each reader resolves them against
+//! that URL: the processor through the URL the loader hands it the document
+//! under, and the broker's own walks through the loaded entry, which knows
+//! that URL.
 //!
-//! What the document as written leaves in force last is read before either
-//! step, and kept beside it as its [`ContextTail`].
+//! What the document as written leaves in force last is read before the core
+//! references are removed, and kept beside it as its [`ContextTail`].
 
 use crate::{
     context_graph::reference_iri,
     context_tail::ContextTail,
     core_context::is_ngsi_ld_core_context_url,
-    core_context_precedence::{defines_nothing_but_an_import, is_core_context_json_string},
+    core_context_precedence::defines_nothing_but_an_import,
     loader::remote_document::ld_json_media_type,
 };
 use andromeda_json_literal::{JsonLiteral, admission::JsonLiteralError};
 use andromeda_ngsi_ld_vocabulary::keyword;
-use iri_rs::{IriBuf, IriRef};
+use iri_rs::IriBuf;
 use jsonld::RemoteDocument;
 use jstrict::{Object, Value};
 
@@ -55,17 +52,6 @@ pub(crate) struct PreparedContext {
     pub(crate) tail: ContextTail,
 }
 
-/// Where a document's relative references resolve.
-#[derive(Debug, Clone, Copy)]
-pub(crate) enum RelativeReferences<'a> {
-    /// Against the URL the document was finally read from, which they are
-    /// rewritten to before the processor reads the document.
-    ResolvedAgainst(&'a IriBuf),
-    /// As written: the processor resolves them against the URL it asked for,
-    /// which is the document's own.
-    AsWritten,
-}
-
 impl ContextDocument {
     /// Prepare `written`, the document resolved under `url`, for the
     /// processor.
@@ -74,14 +60,11 @@ impl ContextDocument {
     ///
     /// Returns [`JsonLiteralError::ProcessorText`] when the processor's reader
     /// refuses the admitted text.
-    pub(crate) fn prepared(url: &IriBuf, written: &JsonLiteral, relative: RelativeReferences<'_>) -> Result<PreparedContext, JsonLiteralError> {
+    pub(crate) fn prepared(url: &IriBuf, written: &JsonLiteral) -> Result<PreparedContext, JsonLiteralError> {
         let tail = ContextTail::of_document(written.piece());
         let mut json = written.to_processor_json()?;
-        if let RelativeReferences::ResolvedAgainst(document_url) = relative {
-            resolve_relative_context_references(&mut json, document_url);
-        }
         if !is_ngsi_ld_core_context_url(url.as_ref()) {
-            remove_embedded_core_references(&mut json);
+            remove_embedded_core_references(&mut json, url);
         }
         Ok(PreparedContext {
             document: ContextDocument { json },
@@ -129,79 +112,25 @@ fn collect_slot_references(slot: &Value, base: Option<&IriBuf>, references: &mut
     }
 }
 
-/// Resolve every relative context reference in `document` against
-/// `document_url`, the URL it was finally read from.
-///
-/// A reference that is not a valid IRI reference, or does not resolve, is left
-/// as written: the processor then reports it exactly as it would have.
-fn resolve_relative_context_references(document: &mut Value, document_url: &IriBuf) {
-    if let Value::Object(members) = document
-        && let Ok(Some(slot)) = members.get_unique_mut(keyword::CONTEXT)
-    {
-        resolve_slot(slot, document_url);
-    }
+/// Whether `reference`, resolved against `base`, names a release of the core
+/// context.
+fn names_core_context(reference: &str, base: &IriBuf) -> bool {
+    reference_iri(reference, Some(base)).is_some_and(|iri| is_ngsi_ld_core_context_url(iri.as_ref()))
 }
 
-/// Resolve the references of one `@context` slot: a reference, a definition, or
-/// an array of both.
-fn resolve_slot(slot: &mut Value, document_url: &IriBuf) {
-    match slot {
-        Value::String(reference) => {
-            if let Some(resolved) = resolved_reference(reference.as_str(), document_url) {
-                *reference = resolved.into();
-            }
-        }
-        Value::Object(definition) => resolve_definition(definition, document_url),
-        Value::Array(entries) => entries.iter_mut().for_each(|entry| resolve_slot(entry, document_url)),
-        Value::Null | Value::Boolean(_) | Value::Number(_) => {}
-    }
-}
-
-/// Resolve a context definition's `@import` and the scoped contexts of its term
-/// definitions.
-fn resolve_definition(definition: &mut Object, document_url: &IriBuf) {
-    for (key, value) in definition.iter_mut() {
-        match value {
-            Value::String(import) if key.as_str() == keyword::IMPORT => {
-                if let Some(resolved) = resolved_reference(import.as_str(), document_url) {
-                    *import = resolved.into();
-                }
-            }
-            Value::Object(term_definition) => {
-                if let Ok(Some(scoped)) = term_definition.get_unique_mut(keyword::CONTEXT) {
-                    resolve_slot(scoped, document_url);
-                }
-            }
-            Value::Null | Value::Boolean(_) | Value::Number(_) | Value::String(_) | Value::Array(_) => {}
-        }
-    }
-}
-
-/// The resolution of a relative `reference` against `document_url`, or `None`
-/// for an absolute reference, one that is no IRI reference, or one that does
-/// not resolve.
-fn resolved_reference(reference: &str, document_url: &IriBuf) -> Option<String> {
-    let parsed = IriRef::parse(reference).ok()?;
-    if parsed.is_absolute() {
-        return None;
-    }
-    let mut resolved = String::with_capacity(document_url.as_str().len() + reference.len());
-    parsed.resolve_into(document_url, &mut resolved).ok()?;
-    Some(resolved)
-}
-
-/// Walk a document and drop core context references from every `@context`.
-fn remove_embedded_core_references(value: &mut Value) {
+/// Walk a document read from `base` and drop core context references from
+/// every `@context`.
+fn remove_embedded_core_references(value: &mut Value, base: &IriBuf) {
     match value {
         Value::Object(members) => {
             if let Ok(Some(context)) = members.get_unique_mut(keyword::CONTEXT) {
-                strip_core_references_from_context_slot(context);
+                strip_core_references_from_context_slot(context, base);
             }
             for (_, inner) in members.iter_mut() {
-                remove_embedded_core_references(inner);
+                remove_embedded_core_references(inner, base);
             }
         }
-        Value::Array(items) => items.iter_mut().for_each(remove_embedded_core_references),
+        Value::Array(items) => items.iter_mut().for_each(|item| remove_embedded_core_references(item, base)),
         Value::Null | Value::Boolean(_) | Value::Number(_) | Value::String(_) => {}
     }
 }
@@ -210,32 +139,33 @@ fn remove_embedded_core_references(value: &mut Value) {
 ///
 /// Every core reference is dropped, so a slot that names the core twice is left
 /// with none: the broker supplies the one authoritative copy, last.
-fn strip_core_references_from_context_slot(context: &mut Value) {
+fn strip_core_references_from_context_slot(context: &mut Value, base: &IriBuf) {
     match context {
-        Value::String(url) if is_core_context_json_string(url.as_str()) => {
+        Value::String(reference) if names_core_context(reference.as_str(), base) => {
             *context = Value::Array(Vec::new().into());
         }
         Value::Array(items) => {
-            items.retain(|item| !item.as_str().is_some_and(is_core_context_json_string));
+            items.retain(|item| !item.as_str().is_some_and(|reference| names_core_context(reference, base)));
             for item in items.iter_mut() {
                 if let Value::Object(definition) = item {
-                    drop_core_import(definition);
+                    drop_core_import(definition, base);
                 }
-                remove_embedded_core_references(item);
+                remove_embedded_core_references(item, base);
             }
         }
         Value::Object(definition) => {
-            drop_core_import(definition);
-            remove_embedded_core_references(context);
+            drop_core_import(definition, base);
+            remove_embedded_core_references(context, base);
         }
         Value::Null | Value::Boolean(_) | Value::Number(_) | Value::String(_) => {}
     }
 }
 
-/// Drop an `@import` of a core context from one context definition, emptying a
-/// definition that defined nothing else ([`defines_nothing_but_an_import`]).
-fn drop_core_import(definition: &mut Object) {
-    let imports_core = matches!(definition.get_unique(keyword::IMPORT), Ok(Some(Value::String(import))) if is_core_context_json_string(import.as_str()));
+/// Drop an `@import` of a core context from one context definition of a
+/// document read from `base`, emptying a definition that defined nothing else
+/// ([`defines_nothing_but_an_import`]).
+fn drop_core_import(definition: &mut Object, base: &IriBuf) {
+    let imports_core = matches!(definition.get_unique(keyword::IMPORT), Ok(Some(Value::String(import))) if names_core_context(import.as_str(), base));
     if !imports_core {
         return;
     }
@@ -250,10 +180,7 @@ fn drop_core_import(definition: &mut Object) {
 
 #[cfg(test)]
 mod tests {
-    use crate::{
-        context_tail::ContextTail,
-        engine::context_document::{ContextDocument, RelativeReferences},
-    };
+    use crate::{context_tail::ContextTail, engine::context_document::ContextDocument};
     use andromeda_json_literal::JsonLiteral;
     use andromeda_ngsi_ld_vocabulary::{
         NGSI_LD_CORE_CONTEXT_URL,
@@ -267,15 +194,11 @@ mod tests {
         IriBuf::new(value.to_owned()).expect("a valid URL")
     }
 
-    /// Prepare `document` as if it were loaded from `url`, its references as
-    /// written, and read the prepared copy back as JSON.
+    /// Prepare `document` as if it were loaded from `url`, and read the
+    /// prepared copy back as JSON.
     fn prepare(at: &str, document: &Value) -> (Value, ContextTail) {
-        prepare_with(at, document, RelativeReferences::AsWritten)
-    }
-
-    fn prepare_with(at: &str, document: &Value, relative: RelativeReferences<'_>) -> (Value, ContextTail) {
         let written = JsonLiteral::admit(&document.to_string()).expect("an admissible document");
-        let prepared = ContextDocument::prepared(&url(at), &written, relative).expect("the document prepares");
+        let prepared = ContextDocument::prepared(&url(at), &written).expect("the document prepares");
         let read = serde_json::from_str(&prepared.document.json().compact_print().to_string()).expect("the prepared document is JSON");
         (read, prepared.tail)
     }
@@ -382,31 +305,53 @@ mod tests {
         pretty_assertions::assert_eq!(normalized, payload);
     }
 
-    /// JSON-LD 1.1 API section 4.1.2 step 5.2.6: a downloaded document's
-    /// relative references resolve against the URL it was finally read from,
-    /// in the top-level slot, in an `@import` and in a scoped context, while
-    /// `@vocab` and absolute references are left as written.
+    /// JSON-LD 1.1 API section 4.1.2 step 5.2.6 resolves a remote context's
+    /// relative references against the URL it was finally read from, which
+    /// each reader knows, so the prepared document keeps them as written: in
+    /// the top-level slot, in an `@import` and in a scoped context.
     #[test]
-    fn relative_references_resolve_against_the_document_url() {
-        let final_url = url("https://origin.example.com/v2/terms.jsonld");
-        let (resolved, _) = prepare_with(
-            "https://example.com/terms.jsonld",
-            &json!({ "@context": [
-                "base.jsonld",
-                "https://other.example.com/absolute.jsonld",
-                { "@import": "../shared.jsonld", "@vocab": "relative-vocab#", "scoped": { "@id": "https://example.com/scoped", "@context": "scoped.jsonld" } }
-            ] }),
-            RelativeReferences::ResolvedAgainst(&final_url),
-        );
+    fn relative_references_are_kept_as_written() {
+        let document = json!({ "@context": [
+            "base.jsonld",
+            "https://other.example.com/absolute.jsonld",
+            { "@import": "../shared.jsonld", "@vocab": "relative-vocab#", "scoped": { "@id": "https://example.com/scoped", "@context": "scoped.jsonld" } }
+        ] });
+        let (prepared, _) = prepare("https://example.com/terms.jsonld", &document);
 
-        pretty_assertions::assert_eq!(
-            resolved,
-            json!({ "@context": [
-                "https://origin.example.com/v2/base.jsonld",
-                "https://other.example.com/absolute.jsonld",
-                { "@import": "https://origin.example.com/shared.jsonld", "@vocab": "relative-vocab#", "scoped": { "@id": "https://example.com/scoped", "@context": "https://origin.example.com/v2/scoped.jsonld" } }
-            ] })
+        pretty_assertions::assert_eq!(prepared, document);
+    }
+
+    /// A reference that resolves against the document's URL to the core
+    /// context is that core reference however it is spelled: relative, as a
+    /// network-path reference, or as an `@import`.
+    #[test]
+    fn a_relative_core_reference_is_dropped_as_the_absolute_one_is() {
+        let location = json!({ "location": "https://example.org/loc" });
+        for core in [
+            "ngsi-ld-core-context-v1.9.jsonld",
+            "//uri.etsi.org/ngsi-ld/v1/ngsi-ld-core-context-v1.9.jsonld",
+            "./ngsi-ld-core-context-v1.8.jsonld",
+        ] {
+            let (normalized, _) = prepare("https://uri.etsi.org/ngsi-ld/v1/custom.jsonld", &json!({ "@context": [core, location] }));
+            pretty_assertions::assert_eq!(normalized, json!({ "@context": [location] }), "{core}");
+            let (alone, _) = prepare("https://uri.etsi.org/ngsi-ld/v1/custom.jsonld", &json!({ "@context": core }));
+            pretty_assertions::assert_eq!(alone, json!({ "@context": [] }), "{core}");
+        }
+        let (imported, _) = prepare(
+            "https://uri.etsi.org/ngsi-ld/v1/custom.jsonld",
+            &json!({ "@context": { "@import": "ngsi-ld-core-context-v1.9.jsonld", "location": "https://example.org/loc" } }),
         );
+        pretty_assertions::assert_eq!(imported, json!({ "@context": { "location": "https://example.org/loc" } }));
+    }
+
+    /// The same relative reference read from another directory names another
+    /// document, which is kept.
+    #[test]
+    fn a_relative_reference_resolving_elsewhere_is_kept() {
+        let document = json!({ "@context": ["ngsi-ld-core-context-v1.9.jsonld", { "location": "https://example.org/loc" }] });
+        let (normalized, _) = prepare("https://example.com/contexts/custom.jsonld", &document);
+
+        pretty_assertions::assert_eq!(normalized, document);
     }
 
     /// The reference walk follows the string entries and the `@import` of the
@@ -415,7 +360,7 @@ mod tests {
     fn the_references_of_the_slot_are_resolved_against_the_document_url() {
         let written = JsonLiteral::admit(&json!({ "@context": ["next.jsonld", { "@import": "https://example.com/imported.jsonld" }] }).to_string())
             .expect("an admissible document");
-        let prepared = ContextDocument::prepared(&url("https://example.com/a/doc.jsonld"), &written, RelativeReferences::AsWritten).expect("prepares");
+        let prepared = ContextDocument::prepared(&url("https://example.com/a/doc.jsonld"), &written).expect("prepares");
 
         let references = prepared.document.context_references(Some(&url("https://example.com/a/doc.jsonld")));
 

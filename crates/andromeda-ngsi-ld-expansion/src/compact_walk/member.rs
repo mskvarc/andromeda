@@ -32,7 +32,7 @@ pub(crate) fn expand_member<'n, N: CompactNode<'n>>(scope: &TermScope<'_>, key: 
     if has(ContainerKind::Index) || has(ContainerKind::Id) || has(ContainerKind::Type) || has(ContainerKind::Graph) {
         return Err(Decline::UnsupportedContainer);
     }
-    // A term typed `@json` takes its value verbatim (step 13.7).
+    // A term typed `@json` takes its value verbatim (step 13.6).
     if definition.and_then(|definition| definition.typ()) == Some(&Type::Json) {
         scope.count_value()?;
         return Ok(Some(vec![ExpandedItem::Json(json_literal(value)?)]));

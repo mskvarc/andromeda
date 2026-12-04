@@ -3,12 +3,13 @@
 //!
 //! A key that already holds a value becomes an array of both, an array value
 //! is added element by element, and a key whose term keeps its values in an
-//! array starts as one. The library applies the same rule inside its own
-//! compaction; it is reproduced here because the walk writes its objects
+//! array starts as one. The JSON-LD processor applies the same rule inside its
+//! own compaction; it is reproduced here because the walk writes its objects
 //! itself.
 //!
-//! The JSON document of a `@json` literal is the one exception: it is added
-//! whole (see [`add_whole_value`]).
+//! The JSON a `@json` literal compacts to is added by a rule of its own, which
+//! the processor applies as well (see [`add_json_literal`]): it is one value,
+//! an array included.
 //!
 //! A key is shared with the object it is added to only when the entry is new,
 //! so adding to an existing entry copies nothing.
@@ -21,22 +22,7 @@ use std::mem;
 pub(crate) fn add_value<'a>(object: &mut CompactedObjectBuilder<'a>, key: &CompactedKey, value: Compacted<'a>, form: ArrayForm) {
     match value {
         Compacted::Array(values) => {
-            // The entry's shape is settled before the elements are added: an
-            // existing single value becomes the first element of an array, and
-            // an absent entry of an array-valued term starts as an empty array
-            // so that an empty `values` still leaves one behind.
-            match object.get_mut(key) {
-                Some(existing) if !existing.is_array() => {
-                    let previous = mem::replace(existing, Compacted::Array(Vec::new()));
-                    if let Compacted::Array(items) = existing {
-                        items.push(previous);
-                    }
-                }
-                None if form.is_kept() => {
-                    object.insert(key.clone(), Compacted::Array(Vec::new()));
-                }
-                Some(_) | None => {}
-            }
+            prepare_array_entry(object, key, form);
             for value in values {
                 add_value(object, key, value, ArrayForm::Collapsed);
             }
@@ -49,23 +35,65 @@ pub(crate) fn add_value<'a>(object: &mut CompactedObjectBuilder<'a>, key: &Compa
         | Compacted::Geometry(_)
         | Compacted::Uri(_)
         | Compacted::TypeName(_)) => {
-            add_whole_value(object, key, scalar, form);
+            add_one_value(object, key, scalar, form);
         }
     }
 }
 
-/// Add `value` under `key` in `object` as one value, an array included,
-/// whose values are held as `form` says.
+/// Add `json`, the JSON a `@json` literal compacts to, under `key` in
+/// `object`, whose values are held as `form` says.
 ///
-/// The JSON document a `@json` literal compacts to is one value, whatever its
-/// shape: an array there is the data, not a set of values to add one by one.
-/// Adding it element by element, as the add-value rule does, would write a
-/// one-element array as its element and lose what NGSI-LD keeps out of JSON-LD
-/// processing altogether, since clause 4.5.24.2 makes the `json` of a
+/// The JSON is one value whatever its shape: an array there is the data, not
+/// a set of values to add one by one. Clause 4.5.24.2 makes the `json` of a
 /// `JsonProperty` "a raw JSON object (or array of objects)" that is "never
 /// subject to JSON-LD term expansion or compaction", and clause 4.6.4 returns
-/// "the original content".
-pub(crate) fn add_whole_value<'a>(object: &mut CompactedObjectBuilder<'a>, key: &CompactedKey, value: Compacted<'a>, form: ArrayForm) {
+/// "the original content". Under a key that keeps its values in an array, an
+/// array literal is the key's array, its elements added one level deep, each
+/// as one value, which writes exactly the JSON; any other JSON is added as one
+/// value, which such a key holds inside an array.
+pub(crate) fn add_json_literal<'a>(object: &mut CompactedObjectBuilder<'a>, key: &CompactedKey, json: Compacted<'a>, form: ArrayForm) {
+    match json {
+        Compacted::Array(elements) if form.is_kept() => {
+            prepare_array_entry(object, key, form);
+            for element in elements {
+                add_one_value(object, key, element, ArrayForm::Collapsed);
+            }
+        }
+        json @ (Compacted::Array(_)
+        | Compacted::Null
+        | Compacted::Boolean(_)
+        | Compacted::Number(_)
+        | Compacted::String(_)
+        | Compacted::Object(_)
+        | Compacted::Geometry(_)
+        | Compacted::Uri(_)
+        | Compacted::TypeName(_)) => add_one_value(object, key, json, form),
+    }
+}
+
+/// Ready the entry of `key` in `object` to take the elements of an array one
+/// by one: an existing value that is not an array becomes the first element
+/// of one, and an absent entry of a key that keeps its values in an array
+/// starts as an empty array, so that no element still leaves one behind.
+fn prepare_array_entry(object: &mut CompactedObjectBuilder<'_>, key: &CompactedKey, form: ArrayForm) {
+    match object.get_mut(key) {
+        Some(existing) if !existing.is_array() => {
+            let previous = mem::replace(existing, Compacted::Array(Vec::new()));
+            if let Compacted::Array(items) = existing {
+                items.push(previous);
+            }
+        }
+        None if form.is_kept() => {
+            object.insert(key.clone(), Compacted::Array(Vec::new()));
+        }
+        Some(_) | None => {}
+    }
+}
+
+/// Add `value` under `key` in `object` as one value, an array included:
+/// appended to an existing array, paired with an existing value in a new
+/// array, or inserted on its own, inside an array when `form` keeps one.
+fn add_one_value<'a>(object: &mut CompactedObjectBuilder<'a>, key: &CompactedKey, value: Compacted<'a>, form: ArrayForm) {
     match object.get_mut(key) {
         Some(Compacted::Array(items)) => items.push(value),
         Some(existing) => {
@@ -91,7 +119,7 @@ mod tests {
         compacted::Compacted,
         compacted_key::CompactedKey,
         compacted_object_builder::CompactedObjectBuilder,
-        member_insertion::{add_value, add_whole_value},
+        member_insertion::{add_json_literal, add_value},
     };
     use std::sync::Arc;
 
@@ -101,6 +129,18 @@ mod tests {
 
     fn rendered(object: CompactedObjectBuilder<'_>) -> serde_json::Value {
         serde_json::to_value(Compacted::Object(object.finish())).expect("a compacted object renders")
+    }
+
+    /// The entry `json` is written as under a key holding its values as
+    /// `form` says, added to an object holding `existing` under the key.
+    fn json_literal_entry(existing: Option<Compacted<'static>>, json: Compacted<'static>, form: ArrayForm) -> serde_json::Value {
+        let key = CompactedKey::unchecked("a");
+        let mut object = CompactedObjectBuilder::new();
+        if let Some(existing) = existing {
+            add_value(&mut object, &key, existing, ArrayForm::Collapsed);
+        }
+        add_json_literal(&mut object, &key, json, form);
+        rendered(object)["a"].clone()
     }
 
     #[test]
@@ -156,7 +196,8 @@ mod tests {
         add_value(&mut object, &shared, text("x"), ArrayForm::Collapsed);
         let after_insert = Arc::strong_count(shared.text());
         add_value(&mut object, &shared, text("y"), ArrayForm::Collapsed);
-        add_whole_value(&mut object, &shared, text("z"), ArrayForm::Collapsed);
+        add_json_literal(&mut object, &shared, text("z"), ArrayForm::Collapsed);
+        add_json_literal(&mut object, &shared, Compacted::Array(vec![text("w")]), ArrayForm::Kept);
 
         pretty_assertions::assert_eq!(after_insert, 2);
         pretty_assertions::assert_eq!(Arc::strong_count(shared.text()), 2);
@@ -164,31 +205,55 @@ mod tests {
         assert!(Arc::ptr_eq(&stored, shared.text()));
     }
 
+    /// Under a key that writes a single value bare, the JSON of a literal is
+    /// written as it is, an array of one element, an empty array and an array
+    /// of arrays included.
     #[test]
-    fn a_whole_value_keeps_its_array_as_one_value() {
-        let mut bare = CompactedObjectBuilder::new();
-        add_whole_value(
-            &mut bare,
-            &CompactedKey::unchecked("a"),
+    fn a_json_literal_under_a_key_writing_a_single_value_bare_is_written_as_it_is() {
+        for json in [
             Compacted::Array(vec![text("x")]),
-            ArrayForm::Collapsed,
-        );
-        let mut empty = CompactedObjectBuilder::new();
-        add_whole_value(&mut empty, &CompactedKey::unchecked("a"), Compacted::Array(Vec::new()), ArrayForm::Collapsed);
-        let mut kept = CompactedObjectBuilder::new();
-        add_whole_value(&mut kept, &CompactedKey::unchecked("a"), Compacted::Array(vec![text("x")]), ArrayForm::Kept);
-        let mut second = CompactedObjectBuilder::new();
-        add_whole_value(&mut second, &CompactedKey::unchecked("a"), text("x"), ArrayForm::Collapsed);
-        add_whole_value(
-            &mut second,
-            &CompactedKey::unchecked("a"),
-            Compacted::Array(vec![text("y")]),
-            ArrayForm::Collapsed,
-        );
+            Compacted::Array(Vec::new()),
+            Compacted::Array(vec![Compacted::Array(vec![text("x"), text("y")])]),
+            Compacted::Array(vec![text("x"), text("y")]),
+            text("x"),
+        ] {
+            let written = serde_json::to_value(&json).expect("the literal renders");
+            pretty_assertions::assert_eq!(json_literal_entry(None, json, ArrayForm::Collapsed), written);
+        }
+    }
 
-        pretty_assertions::assert_eq!(rendered(bare), serde_json::json!({"a": ["x"]}));
-        pretty_assertions::assert_eq!(rendered(empty), serde_json::json!({"a": []}));
-        pretty_assertions::assert_eq!(rendered(kept), serde_json::json!({"a": [["x"]]}));
-        pretty_assertions::assert_eq!(rendered(second), serde_json::json!({"a": ["x", ["y"]]}));
+    /// Under a key that keeps its values in an array, an array literal is
+    /// the key's array, so the key holds exactly the JSON.
+    #[test]
+    fn an_array_literal_under_a_key_keeping_an_array_is_the_keys_array() {
+        for json in [
+            Compacted::Array(vec![text("x")]),
+            Compacted::Array(Vec::new()),
+            Compacted::Array(vec![Compacted::Array(vec![text("x"), text("y")])]),
+            Compacted::Array(vec![text("x"), text("y")]),
+        ] {
+            let written = serde_json::to_value(&json).expect("the literal renders");
+            pretty_assertions::assert_eq!(json_literal_entry(None, json, ArrayForm::Kept), written);
+        }
+    }
+
+    /// A second literal joins the values the key already holds, each element
+    /// of an array literal as one value under a key keeping an array, and the
+    /// whole literal as one value under any other.
+    #[test]
+    fn a_json_literal_joins_the_values_a_key_already_holds() {
+        let array = || Compacted::Array(vec![text("y"), text("z")]);
+        pretty_assertions::assert_eq!(
+            json_literal_entry(Some(text("x")), array(), ArrayForm::Kept),
+            serde_json::json!(["x", "y", "z"])
+        );
+        pretty_assertions::assert_eq!(
+            json_literal_entry(Some(text("x")), array(), ArrayForm::Collapsed),
+            serde_json::json!(["x", ["y", "z"]])
+        );
+        pretty_assertions::assert_eq!(
+            json_literal_entry(Some(text("x")), Compacted::Array(Vec::new()), ArrayForm::Kept),
+            serde_json::json!(["x"])
+        );
     }
 }

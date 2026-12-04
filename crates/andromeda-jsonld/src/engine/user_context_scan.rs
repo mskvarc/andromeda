@@ -7,7 +7,13 @@
 //! follows. The scan of a context named by URL is kept per URL, for as long as
 //! the loader holds the document it was taken from.
 
-use crate::{context_term::ContextTerm, engine::context_document::ContextDocument, error::JsonLdError, loader::http::HttpContextLoader};
+use crate::{
+    context_graph::reference_iri,
+    context_term::ContextTerm,
+    engine::context_document::ContextDocument,
+    error::JsonLdError,
+    loader::http::HttpContextLoader,
+};
 use andromeda_json_literal::piece::JsonPiece;
 use andromeda_ngsi_ld_vocabulary::keyword;
 use dashmap::DashMap;
@@ -65,12 +71,12 @@ impl UserContextScanCache {
         {
             return Ok(Arc::clone(&cached.scan));
         }
-        let document = loader.load_document(url).await?;
-        let scan = Arc::new(scan_user_context(document.json()));
+        let entry = loader.load_context(url).await?;
+        let scan = Arc::new(scan_user_context(entry.document.json(), Some(entry.document_url(url))));
         self.scans.insert(
             url.clone(), // clone: the map owns its key while the caller keeps the URL
             HeldScan {
-                source: document,
+                source: entry.document,
                 scan: Arc::clone(&scan),
             },
         );
@@ -89,10 +95,11 @@ impl UserContextScanCache {
     }
 }
 
-/// Scan one request-supplied `@context` value.
-pub(crate) fn scan_user_context(value: &Value) -> UserContextScan {
+/// Scan one request-supplied `@context` value, whose relative references
+/// resolve against `base`, the URL of the document it was read from.
+pub(crate) fn scan_user_context(value: &Value, base: Option<&IriBuf>) -> UserContextScan {
     let mut scan = UserContextScan::default();
-    scan_into(value, &mut scan);
+    scan_into(value, base, &mut scan);
     scan
 }
 
@@ -105,37 +112,32 @@ pub(crate) fn scan_user_context(value: &Value) -> UserContextScan {
 /// the processor's reader refuses, neither of which an admitted body is.
 pub(crate) fn scan_written_context(written: JsonPiece<'_>) -> Result<UserContextScan, JsonLdError> {
     let json = written.to_literal()?.to_processor_json()?;
-    Ok(scan_user_context(&json))
+    Ok(scan_user_context(&json, None))
 }
 
 /// Recursively accumulate one JSON-LD context value into a scan.
-fn scan_into(value: &Value, scan: &mut UserContextScan) {
+fn scan_into(value: &Value, base: Option<&IriBuf>, scan: &mut UserContextScan) {
     match value {
-        Value::Array(items) => items.iter().for_each(|item| scan_into(item, scan)),
+        Value::Array(items) => items.iter().for_each(|item| scan_into(item, base, scan)),
         Value::Object(map) => {
             if let Some(inner) = map.get("@context").next() {
-                scan_into(inner, scan);
+                scan_into(inner, base, scan);
                 return;
             }
             // JSON-LD 1.1 section 4.1.10 merges an `@import`ed context into
             // this definition, scoped term definitions included, so the
             // document it names is followed like any other remote reference.
             if let Some(imported) = map.get(keyword::IMPORT).next() {
-                scan_into(imported, scan);
+                scan_into(imported, base, scan);
             }
             map.iter()
                 .filter(|entry| !entry.key.starts_with('@'))
                 .for_each(|entry| scan_term_declaration(&entry.key, &entry.value, scan));
         }
         // A loaded context document may wrap its declarations in another
-        // remote context URL; the reference is recorded so the clause 5.5.7
-        // walk can follow it.
-        Value::String(reference) => {
-            // owned: the scan outlives the borrowed context document
-            if let Ok(url) = IriBuf::new(reference.to_string()) {
-                scan.nested_references.push(url);
-            }
-        }
+        // remote context URL; the reference is recorded, resolved as context
+        // processing resolves it, so the clause 5.5.7 walk can follow it.
+        Value::String(reference) => scan.nested_references.extend(reference_iri(reference.as_str(), base)),
         Value::Null | Value::Boolean(_) | Value::Number(_) => {}
     }
 }
@@ -174,7 +176,7 @@ mod tests {
 
     /// Scan `context`, written as JSON, as the processor holds it.
     fn scan(context: &serde_json::Value) -> UserContextScan {
-        scan_user_context(&parse_str_value(&context.to_string()).expect("JSON"))
+        scan_user_context(&parse_str_value(&context.to_string()).expect("JSON"), None)
     }
 
     /// A scan taken from a document is stale once the loader has read that
@@ -301,6 +303,38 @@ mod tests {
         pretty_assertions::assert_eq!(
             scan.nested_references.iter().map(IriBuf::as_str).collect::<Vec<_>>(),
             vec!["https://example.org/scoped.jsonld"]
+        );
+    }
+
+    /// JSON-LD 1.1 API section 4.1.2 step 5.2.6 resolves a relative reference
+    /// of a remote context against the URL of the document holding it, so the
+    /// clause 5.5.7 walk follows it there, in a `@context` slot and in an
+    /// `@import`, beside an absolute one.
+    #[test]
+    fn a_relative_nested_reference_is_resolved_against_the_document_url() {
+        let context = json!({"@context": ["scoped.jsonld", "https://example.org/other.jsonld", {"@import": "../shared.jsonld"}]});
+        let base = IriBuf::new("https://example.org/contexts/v2/suite.jsonld".to_owned()).expect("a valid URL");
+
+        let resolved = scan_user_context(&parse_str_value(&context.to_string()).expect("JSON"), Some(&base));
+
+        pretty_assertions::assert_eq!(
+            resolved.nested_references.iter().map(IriBuf::as_str).collect::<Vec<_>>(),
+            vec![
+                "https://example.org/contexts/v2/scoped.jsonld",
+                "https://example.org/other.jsonld",
+                "https://example.org/contexts/shared.jsonld"
+            ]
+        );
+    }
+
+    /// A context a request writes in its body has no URL, so a relative
+    /// reference in it names no document the walk can resolve.
+    #[test]
+    fn a_relative_nested_reference_of_a_written_context_is_not_recorded() {
+        let scan = scan(&json!(["scoped.jsonld", "https://example.org/other.jsonld"]));
+        pretty_assertions::assert_eq!(
+            scan.nested_references.iter().map(IriBuf::as_str).collect::<Vec<_>>(),
+            vec!["https://example.org/other.jsonld"]
         );
     }
 

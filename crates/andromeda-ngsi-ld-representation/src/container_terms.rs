@@ -10,7 +10,10 @@
 //! reads a member written under such a term as compaction writes it without
 //! the container. The containers the Core `@context` gives its own terms (the
 //! `@language` map of `languageMap`) are the NGSI-LD shape itself and are not
-//! among these terms.
+//! among these terms. Nor is a term whose type mapping is `@json`: JSON-LD 1.1
+//! expansion reads the whole value under it as one JSON literal (JSON-LD 1.1
+//! API, Expansion Algorithm step 13.6), so its container reshapes nothing and
+//! an array under it is read as written.
 
 use foldhash::fast::RandomState;
 use std::collections::HashMap;

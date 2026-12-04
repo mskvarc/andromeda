@@ -53,6 +53,8 @@ mod family_tests;
 #[cfg(test)]
 mod geometry_members_tests;
 #[cfg(test)]
+mod json_literal_alias_tests;
+#[cfg(test)]
 mod nesting_stack_tests;
 #[cfg(test)]
 mod null_sentinel_tests;

@@ -1659,6 +1659,7 @@ dependencies = [
  "andromeda-entity",
  "andromeda-fan-out",
  "andromeda-http-headers",
+ "andromeda-json-literal",
  "andromeda-jsonld",
  "andromeda-linked-retrieval",
  "andromeda-ngsi-ld-compaction",
@@ -6395,9 +6396,9 @@ dependencies = [
 
 [[package]]
 name = "jsonld"
-version = "0.28.0"
+version = "0.29.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c925a2036c2c7ad4a9f716655b13fcc79e0b4aed2426e62cc7ec84c4f6c2b3f2"
+checksum = "d0db5fe23584c0e8127f202a013e89833eb9a952567a65c436ba1bb47865bd12"
 dependencies = [
  "contextual",
  "iri-rs",
@@ -6417,9 +6418,9 @@ dependencies = [
 
 [[package]]
 name = "jsonld-compaction"
-version = "0.28.0"
+version = "0.29.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b6d66163b091c50ef3cae59b657bdba8d3fec16dfea485dea5bba8544dcb97db"
+checksum = "1ecd7ce3e6fcc8a038545e3fc28dea64ac10dcada5b41da017cae77651640c0c"
 dependencies = [
  "contextual",
  "derive-where",
@@ -6435,9 +6436,9 @@ dependencies = [
 
 [[package]]
 name = "jsonld-context-processing"
-version = "0.28.0"
+version = "0.29.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4a24f01cbb76bfb454fdc2f32f93152486a2588448eed1eae6481cec722e1295"
+checksum = "b131b3be07d5bf4b9e664d56b260a64fe9e33fa17ed1c799f7190870d6c25324"
 dependencies = [
  "contextual",
  "foldhash",
@@ -6446,14 +6447,13 @@ dependencies = [
  "jsonld-syntax",
  "parking_lot 0.13.0",
  "rdfx",
- "thiserror 2.0.21",
 ]
 
 [[package]]
 name = "jsonld-core"
-version = "0.28.0"
+version = "0.29.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e6aeef07245968f73612888f5ff413f123b7432bd5694a7cbd6ba25c29321f0b"
+checksum = "3f3a671f7f97bf97282ef8f0ed470713d15ffd29d6c4e722adbe16daabdf0a4e"
 dependencies = [
  "contextual",
  "derive-where",
@@ -6465,7 +6465,6 @@ dependencies = [
  "jstrict",
  "langtag",
  "ld-core",
- "log",
  "mediatype",
  "once_cell",
  "parking_lot 0.13.0",
@@ -6478,14 +6477,15 @@ dependencies = [
  "serde_json",
  "smallvec",
  "thiserror 2.0.21",
+ "tracing",
  "utf8-decode",
 ]
 
 [[package]]
 name = "jsonld-expandable"
-version = "0.28.0"
+version = "0.29.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "04cc9a19e190f7cada76d01d296fb07a2a83141267cec390cb836b12482784e4"
+checksum = "ae06b624f69b9e76f6bc8768b1202ca21e0aec9dec46d62a146f2baac0db45b5"
 dependencies = [
  "jsonld-expandable-core",
  "proc-macro-crate",
@@ -6496,9 +6496,9 @@ dependencies = [
 
 [[package]]
 name = "jsonld-expandable-core"
-version = "0.28.0"
+version = "0.29.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3385fd9bcfe2dc5b91ae5b22cbf2c4d1b0e7a3a9f1051d5817785ae8b4a3d832"
+checksum = "1c895c9b55f9b94647585687c5b847407fad774772dfbc77b0ad6d619687e46f"
 dependencies = [
  "chrono",
  "proc-macro2",
@@ -6508,9 +6508,9 @@ dependencies = [
 
 [[package]]
 name = "jsonld-expansion"
-version = "0.28.0"
+version = "0.29.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "723f4369c94bf157a6bc7aa5fc600da13075c9200f17875dbf842767335f7538"
+checksum = "263594a63ac3ad3d197f6669c8b1cbf38ff6131944c76ddc60ed5325a0f6d1ad"
 dependencies = [
  "contextual",
  "jsonld-context-processing",
@@ -6525,9 +6525,9 @@ dependencies = [
 
 [[package]]
 name = "jsonld-serialization"
-version = "0.28.0"
+version = "0.29.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0a8d1377f289884ee1db06cfff4b532d9ef1559c2389c855319f8cc16b696dcd"
+checksum = "d168f17a1f9452f6acc12fcb09ef828f3ef14f8d637c9766974afd8bff9478e2"
 dependencies = [
  "iri-rs",
  "jsonld-core",
@@ -6540,9 +6540,9 @@ dependencies = [
 
 [[package]]
 name = "jsonld-syntax"
-version = "0.28.0"
+version = "0.29.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "51d7f40e5317f6dff601a33a91039ffe17b3ab7f0312266155ecc9f4bee2938e"
+checksum = "38a78c609264ac1669436fa15ec89337e8f774881c96f7dcd89d5fdb28b41588"
 dependencies = [
  "contextual",
  "hashbrown 0.17.2",
@@ -6559,9 +6559,9 @@ dependencies = [
 
 [[package]]
 name = "jsonld-vocab"
-version = "0.28.0"
+version = "0.29.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "30d670ddba67d66cea807f249edd88cd5a877c3c156b980ffc67c41a1c31e66c"
+checksum = "b47f9f28b07ff4ee6529d4e4bf7c75bbdf333b92a9a030328e734fa391b41b70"
 dependencies = [
  "heck 0.5.0",
  "proc-macro-crate",

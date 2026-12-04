@@ -14,7 +14,7 @@ use crate::{
     context_cache::{CachedContext, ContextCache, StoredDocumentSource},
     context_registry::RegisteredContext,
     engine::{
-        context_document::{ContextDocument, PreparedContext, RelativeReferences},
+        context_document::{ContextDocument, PreparedContext},
         options::RemoteContextFetch,
     },
     loader::{
@@ -125,7 +125,7 @@ fn durable_hit(url: &IriBuf, hit: CachedContext, hosted_revalidation: CacheLifet
     let (prepared, provenance) = match hit.source {
         StoredDocumentSource::Downloaded { document_url } => (prepared_download(&document_url, &hit.payload), ContextProvenance::Downloaded(document_url)),
         StoredDocumentSource::Broker => (
-            ContextDocument::prepared(url, &hit.payload, RelativeReferences::AsWritten).map_err(|error| unreadable(url, error)),
+            ContextDocument::prepared(url, &hit.payload).map_err(|error| unreadable(url, error)),
             ContextProvenance::Broker,
         ),
     };
@@ -196,16 +196,16 @@ pub(crate) async fn fetch_and_persist(
     })
 }
 
-/// Prepare a downloaded document for processing, its relative context
-/// references resolved against `document_url`, the URL it was finally read
-/// from (JSON-LD 1.1 API section 4.1.2 step 5.2.6).
+/// Prepare a downloaded document for processing, read from `document_url`,
+/// the URL it was finally read from, which its relative references resolve
+/// against (JSON-LD 1.1 API section 4.1.2 step 5.2.6).
 ///
 /// # Errors
 ///
 /// Returns [`InvalidContextDocument::NotJson`] when the JSON-LD processor's
 /// reader refuses the downloaded document.
 fn prepared_download(document_url: &IriBuf, downloaded: &JsonLiteral) -> Result<PreparedContext, LoaderError> {
-    ContextDocument::prepared(document_url, downloaded, RelativeReferences::ResolvedAgainst(document_url)).map_err(|error| unreadable(document_url, error))
+    ContextDocument::prepared(document_url, downloaded).map_err(|error| unreadable(document_url, error))
 }
 
 /// The failure of a document the JSON-LD processor's reader refuses.
@@ -292,6 +292,7 @@ mod tests {
         },
         test_documents::{document_value, literal},
     };
+    use andromeda_ngsi_ld_vocabulary::NGSI_LD_CORE_CONTEXT_URL;
     use andromeda_outbound_http::address_policy::AddressPolicy;
     use iri_rs::IriBuf;
     use serde_json::{Value, json};
@@ -311,7 +312,8 @@ mod tests {
 
     /// A download read back from its durable row resolves its relative
     /// references against the URL it was finally read from, as the first
-    /// download did, not against the URL the row is keyed by.
+    /// download did, not against the URL the row is keyed by. The document
+    /// keeps them as written.
     #[test]
     fn a_downloaded_row_is_based_on_the_url_it_was_finally_read_from() {
         let requested = iri("https://origin.example.com/moved.jsonld");
@@ -332,7 +334,30 @@ mod tests {
             loaded.tail_from(&requested),
             ContextTail::Reference(iri("https://origin.example.com/v2/terms.jsonld"))
         );
-        pretty_assertions::assert_eq!(processed(&loaded), json!({ "@context": "https://origin.example.com/v2/terms.jsonld" }));
+        pretty_assertions::assert_eq!(loaded.references_from(&requested), vec![iri("https://origin.example.com/v2/terms.jsonld")]);
+        pretty_assertions::assert_eq!(processed(&loaded), json!({ "@context": "terms.jsonld" }));
+    }
+
+    /// A download naming the core context relative to the URL it was read
+    /// from is prepared without that reference, exactly as one naming the
+    /// absolute core URL is.
+    #[test]
+    fn a_downloaded_row_naming_the_core_context_relatively_is_prepared_as_with_the_absolute_url() {
+        let location = json!({ "location": "https://example.org/loc" });
+        let prepared = |core: &str| {
+            let hit = CachedContext {
+                payload: literal(&json!({ "@context": [core, location] })),
+                residual: ResidualLifetime::Unbounded,
+                canonical_url: None,
+                source: StoredDocumentSource::Downloaded {
+                    document_url: iri("https://uri.etsi.org/ngsi-ld/v1/custom.jsonld"),
+                },
+            };
+            processed(&durable_hit(&iri("https://example.com/custom.jsonld"), hit, revalidation()).expect("the stored document prepares"))
+        };
+
+        pretty_assertions::assert_eq!(prepared("ngsi-ld-core-context-v1.9.jsonld"), json!({ "@context": [location] }));
+        pretty_assertions::assert_eq!(prepared("ngsi-ld-core-context-v1.9.jsonld"), prepared(NGSI_LD_CORE_CONTEXT_URL.as_str()));
     }
 
     /// A document the broker stores itself was never read from anywhere, so
@@ -359,9 +384,9 @@ mod tests {
         pretty_assertions::assert_eq!(processed(&loaded), json!({ "@context": "terms.jsonld" }));
     }
 
-    /// JSON-LD 1.1 API section 4.1.2 step 5.2.6: a download reached through a
-    /// redirect hands the processor its relative references resolved against
-    /// the final URL, while the durable row keeps the document as downloaded.
+    /// JSON-LD 1.1 API section 4.1.2 step 5.2.6: the relative references of a
+    /// download reached through a redirect resolve against the final URL,
+    /// while the document keeps them as downloaded.
     #[tokio::test]
     async fn a_redirected_download_is_processed_against_its_final_url() {
         let origin = TestOrigin::start().await;
@@ -384,12 +409,10 @@ mod tests {
         .expect("the redirect is followed");
 
         pretty_assertions::assert_eq!(
-            processed(&loaded),
-            json!({ "@context": [
-                origin.url("/contexts/v2/terms.jsonld").as_str(),
-                { "@import": origin.url("/contexts/shared.jsonld").as_str() }
-            ] })
+            loaded.references_from(&origin.url("/moved.jsonld")),
+            vec![origin.url("/contexts/v2/terms.jsonld"), origin.url("/contexts/shared.jsonld")]
         );
+        pretty_assertions::assert_eq!(processed(&loaded), json!({ "@context": ["terms.jsonld", { "@import": "../shared.jsonld" }] }));
         pretty_assertions::assert_eq!(loaded.document_url(&origin.url("/moved.jsonld")), &origin.url("/contexts/v2/wrapper.jsonld"));
     }
 }

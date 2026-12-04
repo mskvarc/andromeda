@@ -30,7 +30,7 @@ pub(crate) fn syntax_fault(error: &InvalidContext) -> ContextFault {
     }
     let location = ContextLocation::new(keys.into_boxed_slice());
     let Some(last) = location.keys().last() else {
-        return unlocated_fault(cause);
+        return whole_context_fault(cause);
     };
     let last_is_term = matches!(last, KeyOrKeyword::Key(_));
     match cause {
@@ -50,24 +50,30 @@ pub(crate) fn syntax_fault(error: &InvalidContext) -> ContextFault {
         InvalidContext::InvalidDirection => ContextFault::Direction { member: location },
         InvalidContext::InvalidNestValue(_) => ContextFault::NestValue { member: location },
         InvalidContext::TooDeep => ContextFault::TooDeep,
+        // The loop above leaves `cause` past every entry.
         InvalidContext::Entry { .. } => ContextFault::Invalid { reason: cause.code() },
+        // `InvalidContext` is `#[non_exhaustive]`: a refusal added to it names
+        // no member this reading knows, so it is the refusal of the whole
+        // `@context`, under the code the processor gives the located error.
+        _ => whole_context_fault(error),
     }
 }
 
-/// The fault a syntax refusal reports when no entry locates it: one of the
-/// entries of the `@context` itself is refused.
-fn unlocated_fault(cause: &InvalidContext) -> ContextFault {
-    match cause {
-        InvalidContext::InvalidIriRef(reference) => ContextFault::ReferenceNotUrl {
+/// The fault a syntax refusal reports as a refusal of the `@context` as a
+/// whole: one no entry locates, or one this reading names no member for.
+///
+/// Written as `if let` rather than a match because `InvalidContext` is a
+/// foreign `#[non_exhaustive]` enum: every refusal but these two, one added to
+/// it included, is named by its JSON-LD error code.
+fn whole_context_fault(error: &InvalidContext) -> ContextFault {
+    if let InvalidContext::InvalidIriRef(reference) = error {
+        ContextFault::ReferenceNotUrl {
             reference: Arc::new(InvalidIriRef(reference.clone())), // clone: the fault outlives the refusal it is read from
-        },
-        InvalidContext::TooDeep => ContextFault::TooDeep,
-        InvalidContext::Entry { .. }
-        | InvalidContext::Unexpected(..)
-        | InvalidContext::InvalidDirection
-        | InvalidContext::DuplicateKey
-        | InvalidContext::InvalidTermDefinition
-        | InvalidContext::InvalidNestValue(_) => ContextFault::Invalid { reason: cause.code() },
+        }
+    } else if matches!(error, InvalidContext::TooDeep) {
+        ContextFault::TooDeep
+    } else {
+        ContextFault::Invalid { reason: error.code() }
     }
 }
 
@@ -99,6 +105,10 @@ pub(crate) fn extraction_failure(error: &ExtractContextError) -> InvalidContextD
         ExtractContextError::NoContext => InvalidContextDocument::NoContext(UnusableLocalContext::NoContextMember),
         ExtractContextError::DuplicateContext => InvalidContextDocument::DuplicateContext,
         ExtractContextError::Syntax(invalid) => InvalidContextDocument::InvalidContext(syntax_fault(invalid)),
+        // `ExtractContextError` is `#[non_exhaustive]`: a refusal added to it
+        // leaves the document without a valid `@context`, named by its JSON-LD
+        // error code.
+        _ => InvalidContextDocument::InvalidContext(ContextFault::Invalid { reason: error.code() }),
     }
 }
 

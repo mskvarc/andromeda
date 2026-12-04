@@ -5,10 +5,25 @@
 //! for every reader of a document compacted under it. The containers the Core
 //! `@context` gives a core term under its own name are the NGSI-LD shape of
 //! that term and are left out.
+//!
+//! A term whose type mapping is `@json` is left out whatever its container:
+//! the JSON-LD 1.1 API Expansion Algorithm, step 13.6, takes the whole value
+//! of a key whose term has that type mapping as one JSON literal before any
+//! container mapping is read, so an array under such a term is the literal
+//! itself and never a container's array of one.
 
 use andromeda_ngsi_ld_representation::container_terms::{ContainerTerms, TermContainer};
 use andromeda_ngsi_ld_vocabulary::expanded_to_compact;
-use jsonld::{BlankIdBuf, ContainerKind, Context, IriBuf, Term, context::BindingRef, syntax::Keyword};
+use jsonld::{
+    BlankIdBuf,
+    ContainerKind,
+    Context,
+    IriBuf,
+    Term,
+    Type,
+    context::{BindingRef, NormalTermDefinition},
+    syntax::Keyword,
+};
 
 /// The container kinds that write the values of a term as the values of an
 /// object keyed by what the container names.
@@ -32,7 +47,7 @@ pub fn container_terms(context: &Context<IriBuf, BlankIdBuf>) -> ContainerTerms 
             Some(Term::Id(id)) => expanded_to_compact(id.as_str()) == Some(term),
             Some(Term::Keyword(_) | Term::Null) | None => false,
         };
-        if core_shape {
+        if core_shape || holds_one_json_literal(definition) {
             continue;
         }
         let container = definition.container;
@@ -43,6 +58,12 @@ pub fn container_terms(context: &Context<IriBuf, BlankIdBuf>) -> ContainerTerms 
         }
     }
     terms
+}
+
+/// Whether every value written under a term defined by `definition` is one
+/// JSON literal, the term's type mapping being `@json`.
+fn holds_one_json_literal(definition: &NormalTermDefinition) -> bool {
+    definition.typ == Some(Type::Json)
 }
 
 #[cfg(test)]
@@ -74,6 +95,25 @@ mod tests {
         pretty_assertions::assert_eq!(terms.container_of("speed"), Some(TermContainer::Map));
         pretty_assertions::assert_eq!(terms.container_of("n"), Some(TermContainer::Nest));
         pretty_assertions::assert_eq!(terms.container_of("seq"), None);
+    }
+
+    /// JSON-LD 1.1 API Expansion Algorithm step 13.6: the value of a term typed
+    /// `@json` is one JSON literal, so neither `@set` nor a map container
+    /// reshapes it, whether the term stands for a core term or not.
+    #[tokio::test]
+    async fn a_term_typed_json_is_recorded_with_no_container() {
+        let terms = containers_of(&json!({
+            "payload": {"@id": "https://uri.etsi.org/ngsi-ld/hasJSON", "@type": "@json", "@container": "@set"},
+            "v": {"@id": "https://uri.etsi.org/ngsi-ld/hasValue", "@type": "@json", "@container": "@set"},
+            "settings": {"@id": "https://example.org/settings", "@type": "@json", "@container": "@set"},
+            "indexed": {"@id": "https://example.org/indexed", "@type": "@json", "@container": "@index"},
+            "tags": {"@id": "https://example.org/tags", "@container": "@set"}
+        }))
+        .await;
+        for term in ["payload", "v", "settings", "indexed"] {
+            pretty_assertions::assert_eq!(terms.container_of(term), None, "{term}");
+        }
+        pretty_assertions::assert_eq!(terms.container_of("tags"), Some(TermContainer::Set));
     }
 
     /// The Core `@context` writes `languageMap` as an `@language` map, which
