@@ -321,6 +321,7 @@ mod tests {
         context_terms::ContextTerms,
         core_term_aliases::CoreTermAliases,
         decode_message::DecodeMessage,
+        expansion_key_terms::ExpansionKeyTerms,
     };
     use serde::de::DeserializeSeed;
     use serde_json::{Value, json};
@@ -475,7 +476,7 @@ mod tests {
         let mut aliases = CoreTermAliases::keyword_spellings().clone();
         aliases.alias("kind", "type");
         aliases.alias("ident", "id");
-        let terms = ContextTerms::new(aliases, ContainerTerms::none());
+        let terms = ContextTerms::new(aliases, ContainerTerms::none(), ExpansionKeyTerms::core().clone());
         let rendered = |text: &str, reading: ContextReading<'_>| {
             format!(
                 "{:?}",
@@ -505,7 +506,7 @@ mod tests {
     fn a_registration_geometry_reads_its_type_in_every_spelling() {
         let mut aliases = CoreTermAliases::keyword_spellings().clone();
         aliases.alias("tps", "type");
-        let terms = ContextTerms::new(aliases, ContainerTerms::none());
+        let terms = ContextTerms::new(aliases, ContainerTerms::none(), ExpansionKeyTerms::core().clone());
         let mut payload = baseline();
         payload["location"] = json!({"@type": "Point", "coordinates": [1.5, 2.5]});
         payload["observationSpace"] = json!({"type": "Polygon", "coordinates": [[[0, 0], [4, 0], [4, 4], [0, 4], [0, 0]]]});
@@ -609,7 +610,7 @@ mod tests {
     fn a_registration_geometry_foreign_member_under_an_attribute_set_term_reads_as_written() {
         let mut tag_set = ContainerTerms::none();
         tag_set.contain("tags", TermContainer::Set);
-        let tags = ContextTerms::new(CoreTermAliases::keyword_spellings().clone(), tag_set);
+        let tags = ContextTerms::new(CoreTermAliases::keyword_spellings().clone(), tag_set, ExpansionKeyTerms::core().clone());
         for read in location_read(r#"{"type": "Point", "coordinates": [1, 2], "tags": ["a"]}"#, tags.reading()) {
             pretty_assertions::assert_eq!(foreign_members(&read.expect("a point")), vec![("tags".to_owned(), r#"["a"]"#.to_owned())]);
         }
@@ -617,14 +618,14 @@ mod tests {
         aliases.alias("tps", "type");
         let mut type_set = ContainerTerms::none();
         type_set.contain("tps", TermContainer::Set);
-        let types = ContextTerms::new(aliases.clone(), type_set);
+        let types = ContextTerms::new(aliases.clone(), type_set, ExpansionKeyTerms::core().clone());
         for read in location_read(r#"{"tps": ["Point"], "coordinates": [1, 2]}"#, types.reading()) {
             pretty_assertions::assert_eq!(read.map(|geometry| geometry.form().geometry_type()), Ok(GeometryType::Point));
         }
         let mut both_sets = ContainerTerms::none();
         both_sets.contain("tps", TermContainer::Set);
         both_sets.contain("tags", TermContainer::Set);
-        let both = ContextTerms::new(aliases, both_sets);
+        let both = ContextTerms::new(aliases, both_sets, ExpansionKeyTerms::core().clone());
         for read in location_read(r#"{"tps": ["Point"], "coordinates": [1, 2], "tags": ["a"]}"#, both.reading()) {
             let geometry = read.expect("a point");
             pretty_assertions::assert_eq!(geometry.form().geometry_type(), GeometryType::Point);
@@ -639,7 +640,7 @@ mod tests {
         let mut aliases = CoreTermAliases::keyword_spellings().clone();
         aliases.alias("ident", "id");
         aliases.alias("tps", "type");
-        ContextTerms::new(aliases, ContainerTerms::none())
+        ContextTerms::new(aliases, ContainerTerms::none(), ExpansionKeyTerms::core().clone())
     }
 
     /// Clauses 4.5.0, 5.2.1 and 5.5.8 with clause 4.4: under the Core

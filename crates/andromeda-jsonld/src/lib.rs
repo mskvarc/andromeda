@@ -40,7 +40,9 @@
 //! property of that context alone, so [`core_term_aliases`] reads it once for
 //! the request body reader and the compacted-entity reader alike,
 //! [`container_terms`] reads which of its terms reshape what is compacted under
-//! them, and [`context_terms`] reads both for a context when it is processed.
+//! them, [`expansion_key_terms`] which of its terms read a key or a value
+//! otherwise than as a term when a written value is expanded, and
+//! [`context_terms`] reads all three for a context when it is processed.
 //! A member written under a term that redefines a core term means what the
 //! processor makes of it under that term: [`redefined_member_expansion`] has
 //! the processor expand it, and [`core_term_values`] says what the core term's
@@ -82,6 +84,7 @@ pub mod document_context;
 pub mod embedded_context;
 pub mod engine;
 pub mod error;
+pub mod expansion_key_terms;
 pub mod hit_counter;
 pub mod hosted_context_recognizer;
 pub mod loader;

@@ -52,6 +52,7 @@ url = "2.5.9"
 
 [dev-dependencies]
 andromeda-architecture-checks.workspace = true
+jsonld-syntax = "0.29.0"
 pretty_assertions = "1.4.1"
 tokio = { version = "1.54.1", features = ["macros", "rt"] }
 tower = { version = "0.5.3", features = ["util"] }

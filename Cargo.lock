@@ -693,6 +693,7 @@ dependencies = [
  "futures",
  "headers",
  "iri-rs",
+ "jsonld-syntax",
  "pretty_assertions",
  "serde_json",
  "strum",

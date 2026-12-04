@@ -1,0 +1,150 @@
+//! The keys and the nulls the JSON-LD processor drops from a written value are
+//! the ones the clause 4.6.4 rule refuses, and what it keeps the rule admits.
+
+use crate::expansion_fixture::engine;
+use andromeda_json_literal::piece::JsonPiece;
+use andromeda_jsonld::context_spec::ContextSpec;
+use andromeda_ngsi_ld_representation::{
+    compact_key_admission::{CompactKeyError, screen_keys_in_nested_value},
+    expansion_key_terms::ExpansionKeyTerms,
+};
+use jsonld::syntax::Keyword;
+use serde_json::{Value, json, value::RawValue};
+
+/// The expanded `hasValue` of the Property `p`.
+const HAS_VALUE: &str = "https://uri.etsi.org/ngsi-ld/hasValue";
+
+/// The expanded name of the Property `p`.
+const P: &str = "https://uri.etsi.org/ngsi-ld/default-context/p";
+
+/// The expanded name of the member `name` every probed value carries.
+const NAME: &str = "https://uri.etsi.org/ngsi-ld/default-context/name";
+
+/// What the JSON-LD processor expands `value` into, written as the value of
+/// the Property `p` under the Core `@context` alone.
+async fn expanded_value(value: &Value) -> Value {
+    let engine = engine();
+    let context = engine.expansion_context(&ContextSpec::none()).await.expect("the core context processes");
+    let document = json!({"id": "urn:ngsi-ld:Probe:1", "type": "Probe", "p": {"type": "Property", "value": value}});
+    let expanded = context
+        .expand_text(&engine, document.to_string().as_bytes())
+        .await
+        .expect("the processor expands the document")
+        .into_serde_json();
+    expanded[0][P][0][HAS_VALUE].clone()
+}
+
+/// What the rule makes of `value`, written as a Property value.
+fn screened(value: &Value) -> Result<(), CompactKeyError> {
+    let text = RawValue::from_string(value.to_string()).expect("the fixture is JSON");
+    screen_keys_in_nested_value(JsonPiece::new(&text), ExpansionKeyTerms::core())
+}
+
+/// A value a node object may hold under `keyword` without the processor
+/// refusing the document.
+fn probe_value(keyword: Keyword) -> Value {
+    match keyword {
+        Keyword::Base | Keyword::Vocab => json!("https://example.org/"),
+        Keyword::Container => json!("@set"),
+        Keyword::Direction => json!("ltr"),
+        Keyword::Graph => json!([{"@id": "urn:ngsi-ld:C:1", "d": 1}]),
+        Keyword::Id => json!("urn:ngsi-ld:A:1"),
+        Keyword::Import => json!("https://example.org/context.jsonld"),
+        Keyword::Included => json!([{"@id": "urn:ngsi-ld:E:1", "f": 1}]),
+        Keyword::Index => json!("i"),
+        Keyword::Json | Keyword::None => json!(1),
+        Keyword::Language => json!("en"),
+        Keyword::Nest => json!({"b": 1}),
+        Keyword::Prefix | Keyword::Propagate | Keyword::Protected => json!(true),
+        Keyword::Reverse => json!({"r": {"@id": "urn:ngsi-ld:B:1"}}),
+        Keyword::Type => json!("T"),
+        Keyword::Version => json!(1.1),
+        Keyword::Context | Keyword::List | Keyword::Set | Keyword::Value => json!(null),
+    }
+}
+
+/// Every keyword but `@context`, which the clause 5.5.7 rule reads, and
+/// `@value`, `@list` and `@set`, which make the object no node object.
+const NODE_KEYWORDS: [Keyword; 19] = [
+    Keyword::Base,
+    Keyword::Container,
+    Keyword::Direction,
+    Keyword::Graph,
+    Keyword::Id,
+    Keyword::Import,
+    Keyword::Included,
+    Keyword::Index,
+    Keyword::Json,
+    Keyword::Language,
+    Keyword::Nest,
+    Keyword::None,
+    Keyword::Prefix,
+    Keyword::Propagate,
+    Keyword::Protected,
+    Keyword::Reverse,
+    Keyword::Type,
+    Keyword::Version,
+    Keyword::Vocab,
+];
+
+/// JSON-LD 1.1 section 9.2 and the Expansion Algorithm step 13.4: what the
+/// processor keeps of a node object beside `name` is exactly what the rule
+/// admits.
+#[tokio::test]
+async fn every_keyword_the_processor_drops_from_a_node_object_is_one_the_rule_refuses() {
+    let mut dropped = Vec::new();
+    for keyword in NODE_KEYWORDS {
+        let value = json!({(keyword.into_str()): probe_value(keyword), "name": "y"});
+        let expanded = expanded_value(&value).await;
+        let kept = expanded[0].as_object().is_some_and(|node| node.keys().any(|key| key != NAME));
+        let refused = matches!(screened(&value), Err(CompactKeyError::DroppedKeyword { keyword: refused, .. }) if refused == keyword);
+        pretty_assertions::assert_eq!(refused, !kept, "{keyword}: {expanded}");
+        if refused {
+            dropped.push(keyword);
+        }
+    }
+    pretty_assertions::assert_eq!(dropped.len(), 12, "{dropped:?}");
+}
+
+/// JSON-LD 1.1 section 9.7: the processor reads a set object as its values
+/// and keeps no `@index` of it.
+#[tokio::test]
+async fn the_index_beside_set_the_processor_drops_is_refused() {
+    let value = json!({"@set": [1, 2], "@index": "i"});
+    let expanded = expanded_value(&value).await;
+    pretty_assertions::assert_eq!(expanded, json!([{"@value": 1}, {"@value": 2}]));
+    assert!(matches!(screened(&value), Err(CompactKeyError::DroppedSetIndex { .. })));
+}
+
+/// JSON-LD 1.1 section 9.16: `@none` keys the core `languageMap`, and the
+/// processor keeps the string under it.
+#[tokio::test]
+async fn the_none_key_of_a_core_language_map_survives_the_processor_and_the_rule() {
+    let value = json!({"languageMap": {"@none": "x", "en": "y"}});
+    let expanded = expanded_value(&value).await;
+    let kept = expanded[0]["https://uri.etsi.org/ngsi-ld/hasLanguageMap"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|entry| entry["@value"] == json!("x"));
+    assert!(kept, "{expanded}");
+    assert!(screened(&value).is_ok());
+}
+
+/// Clauses 4.5.0 and 5.2.1: the processor removes a JSON `null` with the
+/// entry or the item holding it and keeps the JSON null literal.
+#[tokio::test]
+async fn a_json_null_the_processor_drops_is_refused_and_the_null_literal_it_keeps_is_admitted() {
+    let entry = json!({"a": null, "b": 1});
+    pretty_assertions::assert_eq!(
+        expanded_value(&entry).await,
+        json!([{"https://uri.etsi.org/ngsi-ld/default-context/b": [{"@value": 1}]}])
+    );
+    assert!(matches!(screened(&entry), Err(CompactKeyError::NullValue { .. })));
+    let item = json!(["a", null]);
+    pretty_assertions::assert_eq!(expanded_value(&item).await, json!([{"@value": "a"}]));
+    assert!(matches!(screened(&item), Err(CompactKeyError::NullValue { .. })));
+    let literal = json!({"@type": "@json", "@value": null});
+    pretty_assertions::assert_eq!(expanded_value(&literal).await, json!([{"@type": "@json", "@value": null}]));
+    assert!(screened(&literal).is_ok());
+}

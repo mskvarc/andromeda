@@ -27,8 +27,8 @@
 //! Fragment, and a mismatch is refused here so that no Context Source receives
 //! a Fragment for another Entity.
 //!
-//! A key JSON-LD expansion would drop or rewrite past recovery, which clause
-//! 4.6.4 forbids losing, is refused here for the same reason and at the same
+//! A key or a JSON `null` JSON-LD expansion would drop or rewrite past
+//! recovery, which clause 4.6.4 forbids losing, is refused here for the same reason and at the same
 //! point, before the forwarding phase, because a payload this broker refuses
 //! must reach no Context Source. Clause 5.5.7's two prohibitions on the user
 //! `@context` (no JSON-LD Scoped Context, and no part of it below the
@@ -54,6 +54,7 @@ use andromeda_http_response::problem_response::ProblemResponse;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::temporal::written_temporal_entity::WrittenTemporalEntity;
 use andromeda_ngsi_ld_problem_details::error_type::NgsiLdErrorType;
+use andromeda_ngsi_ld_representation::expansion_key_terms::ExpansionKeyTerms;
 use andromeda_ngsi_ld_request::{fragment_entity_id::admit_fragment_entity_id, temporal_instance_fragment::admit_temporal_instance_fragment};
 use axum::http::Uri as HttpUri;
 use std::fmt::Display;
@@ -63,12 +64,13 @@ use std::fmt::Display;
 ///
 /// # Errors
 ///
-/// Answers `BadRequestData` for a key clause 4.6.4 refuses (see
+/// Answers `BadRequestData` for a key or a null clause 4.6.4 refuses, each key
+/// read through `terms`, the terms of the request's context (see
 /// `WrittenTemporalEntity::screen_keys`). The attribute types and the seals
 /// were refused when the payload was decoded, and the request's `@context` was
 /// admitted before the payload is read (see `crate::request_context_admission`).
-pub(crate) fn admit_written_evolution(payload: &WrittenTemporalEntity, instance: &HttpUri) -> Result<(), ProblemResponse> {
-    payload.screen_keys().map_err(|error| bad_request_data(&error, instance))
+pub(crate) fn admit_written_evolution(payload: &WrittenTemporalEntity, terms: &ExpansionKeyTerms, instance: &HttpUri) -> Result<(), ProblemResponse> {
+    payload.screen_keys(terms).map_err(|error| bad_request_data(&error, instance))
 }
 
 /// Screen the `EntityTemporal` Fragment a clause 5.6.12 addition to `entity`
@@ -79,9 +81,14 @@ pub(crate) fn admit_written_evolution(payload: &WrittenTemporalEntity, instance:
 ///
 /// Answers `BadRequestData` for a Fragment whose `id` is not `entity` (clause
 /// 5.4), and otherwise on the same terms as [`admit_written_evolution`].
-pub(crate) fn admit_added_attributes(entity: &Identifier, payload: &WrittenTemporalEntity, instance: &HttpUri) -> Result<(), ProblemResponse> {
+pub(crate) fn admit_added_attributes(
+    entity: &Identifier,
+    payload: &WrittenTemporalEntity,
+    terms: &ExpansionKeyTerms,
+    instance: &HttpUri,
+) -> Result<(), ProblemResponse> {
     admit_fragment_entity_id(payload.id.as_ref(), entity).map_err(|error| bad_request_data(&error, instance))?;
-    admit_written_evolution(payload, instance)
+    admit_written_evolution(payload, terms, instance)
 }
 
 /// Screen the `EntityTemporal` Fragment a clause 5.6.14 modification of `entity`
@@ -94,9 +101,14 @@ pub(crate) fn admit_added_attributes(entity: &Identifier, payload: &WrittenTempo
 /// one Attribute with an Array of exactly one instance, or whose `id` is not
 /// `entity` (clause 5.4), and otherwise on the same terms as
 /// [`admit_written_evolution`].
-pub(crate) fn admit_written_instance(entity: &Identifier, payload: &WrittenTemporalEntity, instance: &HttpUri) -> Result<(), ProblemResponse> {
+pub(crate) fn admit_written_instance(
+    entity: &Identifier,
+    payload: &WrittenTemporalEntity,
+    terms: &ExpansionKeyTerms,
+    instance: &HttpUri,
+) -> Result<(), ProblemResponse> {
     admit_temporal_instance_fragment(payload, entity).map_err(|error| bad_request_data(&error, instance))?;
-    admit_written_evolution(payload, instance)
+    admit_written_evolution(payload, terms, instance)
 }
 
 /// The clause 5.5.4 answer to a representation this broker refuses.
@@ -112,7 +124,7 @@ mod tests {
     use andromeda_ngsi_ld_lexicon::identifier::Identifier;
     use andromeda_ngsi_ld_model::{request_body::RequestBody, temporal::written_temporal_entity::WrittenTemporalEntity};
     use andromeda_ngsi_ld_problem_details::error_type::NgsiLdErrorType;
-    use andromeda_ngsi_ld_representation::compact_node::context_reading::ContextReading;
+    use andromeda_ngsi_ld_representation::{compact_node::context_reading::ContextReading, expansion_key_terms::ExpansionKeyTerms};
     use axum::http::{StatusCode, Uri as HttpUri};
     use serde_json::{Value, json};
 
@@ -140,7 +152,7 @@ mod tests {
     }
 
     fn evolution_refused(payload: &Value) -> bool {
-        refused(payload, |decoded| admit_written_evolution(decoded, &instance()))
+        refused(payload, |decoded| admit_written_evolution(decoded, ExpansionKeyTerms::core(), &instance()))
     }
 
     /// Clauses 4.5.3.2 and 4.5.3.3, "Prohibited": on a Relationship, in either
@@ -166,7 +178,12 @@ mod tests {
     #[test]
     fn a_forged_seal_on_a_modified_instance_is_refused() {
         let payload = fragment(&json!({"type": "Relationship", "object": "urn:ngsi-ld:Site:1", "entityTypeSealed": "Vehicle"}));
-        assert!(refused(&payload, |decoded| admit_written_instance(&entity(), decoded, &instance())));
+        assert!(refused(&payload, |decoded| admit_written_instance(
+            &entity(),
+            decoded,
+            ExpansionKeyTerms::core(),
+            &instance()
+        )));
     }
 
     /// An ordinary Temporal Evolution passes, instances and all.
@@ -182,7 +199,12 @@ mod tests {
         });
         assert!(!evolution_refused(&payload));
         let modified = fragment(&json!({"type": "Relationship", "object": "urn:ngsi-ld:Site:1"}));
-        assert!(!refused(&modified, |decoded| admit_written_instance(&entity(), decoded, &instance())));
+        assert!(!refused(&modified, |decoded| admit_written_instance(
+            &entity(),
+            decoded,
+            ExpansionKeyTerms::core(),
+            &instance()
+        )));
     }
 
     /// Clause 5.6.14.3 takes an `EntityTemporal` Fragment; the bare instance it
@@ -190,7 +212,12 @@ mod tests {
     #[test]
     fn a_bare_modified_instance_is_refused() {
         let bare = json!({"type": "Relationship", "object": "urn:ngsi-ld:Site:1"});
-        assert!(refused(&bare, |decoded| admit_written_instance(&entity(), decoded, &instance())));
+        assert!(refused(&bare, |decoded| admit_written_instance(
+            &entity(),
+            decoded,
+            ExpansionKeyTerms::core(),
+            &instance()
+        )));
     }
 
     /// The clause 5.6.12.3 Fragment adding a `speed` instance, carrying `id`
@@ -216,7 +243,8 @@ mod tests {
     #[test]
     fn added_attributes_naming_another_entity_are_refused() {
         let payload = decoded(&added_attributes(Some("urn:ngsi-ld:Vehicle:2")));
-        let refusal = admit_added_attributes(&entity(), &payload, &instance()).expect_err("a Fragment naming another Entity is refused");
+        let refusal =
+            admit_added_attributes(&entity(), &payload, ExpansionKeyTerms::core(), &instance()).expect_err("a Fragment naming another Entity is refused");
         pretty_assertions::assert_eq!(refusal.problem().error_type(), NgsiLdErrorType::BadRequestData);
         pretty_assertions::assert_eq!(refusal.problem().status_code(), StatusCode::BAD_REQUEST);
     }
@@ -227,7 +255,7 @@ mod tests {
     fn added_attributes_naming_the_target_or_no_id_are_admitted() {
         for id in [Some("urn:ngsi-ld:Vehicle:1"), None] {
             assert!(
-                admit_added_attributes(&entity(), &decoded(&added_attributes(id)), &instance()).is_ok(),
+                admit_added_attributes(&entity(), &decoded(&added_attributes(id)), ExpansionKeyTerms::core(), &instance()).is_ok(),
                 "{id:?}"
             );
         }
@@ -271,7 +299,30 @@ mod tests {
         assert!(evolution_refused(&payload));
 
         let modified = fragment(&json!({"type": "Property", "value": 10, "unit": {"@foo": {}}}));
-        assert!(refused(&modified, |decoded| admit_written_instance(&entity(), decoded, &instance())));
+        assert!(refused(&modified, |decoded| admit_written_instance(
+            &entity(),
+            decoded,
+            ExpansionKeyTerms::core(),
+            &instance()
+        )));
+    }
+
+    /// Clause 4.6.4: a key standing for a keyword JSON-LD expansion drops from
+    /// a node object, or a JSON `null`, cannot be returned as written, in a
+    /// temporal instance's value as anywhere else, and is located at the
+    /// instance.
+    #[test]
+    fn a_dropped_keyword_or_a_null_in_a_temporal_instance_value_is_bad_request_data() {
+        for (value, path) in [(json!({"@none": 1}), "/p/0/value/@none"), (json!({"a": null}), "/p/0/value/a")] {
+            let payload = decoded(&json!({
+                "id": "urn:ngsi-ld:Vehicle:1",
+                "type": "Vehicle",
+                "p": [{"type": "Property", "value": value, "observedAt": "2024-01-01T00:00:00Z"}]
+            }));
+            let refusal = admit_written_evolution(&payload, ExpansionKeyTerms::core(), &instance()).expect_err("the value is refused");
+            pretty_assertions::assert_eq!(refusal.problem().error_type(), NgsiLdErrorType::BadRequestData);
+            assert!(refusal.problem().detail().contains(path), "{}", refusal.problem().detail());
+        }
     }
 
     /// The `json` element of a `JsonProperty` holds native JSON, so a

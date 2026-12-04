@@ -18,7 +18,7 @@
 use crate::{
     attribute::{
         instance::{Attribute, AttributeValue},
-        key_screening::{member_segment, screen_keys_in_instances},
+        key_screening::{member_segment, screen_keys_in_instances, screen_keys_in_redefined},
         member_decoding::refusal,
         member_value_reading::present_member,
         structure_budget,
@@ -40,9 +40,10 @@ use andromeda_ngsi_ld_lexicon::{
     time::{date_time::NgsiLdDateTime, rendering::instant_text},
 };
 use andromeda_ngsi_ld_representation::{
-    compact_key_admission::CompactKeyError,
+    compact_key_admission::{CompactKeyError, NameStanding, screen_member_name},
     compact_node::{CompactNode, NodeShape, context_reading::ContextReading, produced_node::ProducedNode},
     embedded_context_admission::is_native_json_member,
+    expansion_key_terms::ExpansionKeyTerms,
     redefined_members::RedefinedMembers,
     value_budget::Spent,
 };
@@ -168,15 +169,15 @@ impl WrittenTemporalEntity {
         AttributeStrip::from_counts(before, self.attrs.len())
     }
 
-    /// Screen the body for the keys clause 4.6.4 forbids: the ones JSON-LD
-    /// expansion would drop or rewrite past recovery, in the order the compact
-    /// JSON states them. Read off the decoded instances, never off a copy of
-    /// the whole body.
+    /// Screen the body for the keys and the nulls clause 4.6.4 forbids: the
+    /// ones JSON-LD expansion would drop or rewrite past recovery, each key
+    /// read through `terms`, in the order the compact JSON states them. Read
+    /// off the decoded instances, never off a copy of the whole body.
     ///
     /// # Errors
     ///
-    /// Returns the first key clause 4.6.4 refuses.
-    pub fn screen_keys(&self) -> Result<(), CompactKeyError> {
+    /// Returns the first key or null clause 4.6.4 refuses.
+    pub fn screen_keys(&self, terms: &ExpansionKeyTerms) -> Result<(), CompactKeyError> {
         let mut members: Vec<(&str, &[Attribute])> = self.attrs.iter().map(|(name, instances)| (name.as_str(), instances.as_slice())).collect();
         if let Some(WrittenScope::Reified(instances)) = &self.scope {
             members.push((compact_properties::SCOPE, instances));
@@ -186,7 +187,11 @@ impl WrittenTemporalEntity {
         members
             .into_iter()
             .filter(|(name, _)| !is_native_json_member(name))
-            .try_for_each(|(name, instances)| screen_keys_in_instances(instances, &[member_segment(name)]))
+            .try_for_each(|(name, instances)| {
+                screen_member_name(name, NameStanding::DocumentTop, terms)?;
+                screen_keys_in_instances(instances, &[member_segment(name)], terms)
+            })?;
+        screen_keys_in_redefined(&self.redefined, &[], terms)
     }
 
     /// The body as the entity fragment its paths and instances are, and the

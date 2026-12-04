@@ -56,6 +56,8 @@ mod declined_value_tests;
 #[cfg(test)]
 mod differential_tests;
 #[cfg(test)]
+mod dropped_keyword_parity_tests;
+#[cfg(test)]
 mod empty_value_tests;
 #[cfg(test)]
 mod expansion_fixture;

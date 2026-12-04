@@ -124,3 +124,8 @@ mod o_ent_cre_9057;
 mod o_ent_cre_9058;
 mod o_ent_cre_9059;
 mod o_ent_cre_9070;
+mod o_ent_cre_9550;
+mod o_ent_cre_9551;
+mod o_ent_cre_9552;
+mod o_ent_cre_9553;
+mod o_ent_cre_9554;

@@ -202,7 +202,7 @@ async fn screened_batch_entities<M: WrittenMember + MemberReading + Send + 'stat
                 continue;
             }
         };
-        match screen_compact_entity(&entity) {
+        match screen_compact_entity(&entity, context.terms().key_terms()) {
             Ok(()) => submitted.push(SubmittedEntity { entity, context }),
             Err(refusal) => refused.push(batch_entity_error(
                 entity.id.into(),
@@ -495,6 +495,34 @@ mod tests {
 
         let admitted: Vec<String> = rendered.iter().map(|item| item.entity.id.to_string()).collect();
         pretty_assertions::assert_eq!(admitted, vec!["urn:ngsi-ld:Building:a", "urn:ngsi-ld:Building:c"]);
+        pretty_assertions::assert_eq!(
+            refused_types(&refused),
+            vec![("urn:ngsi-ld:Building:b".to_owned(), "BadRequestData".to_owned())]
+        );
+    }
+
+    /// Clauses 4.6.4 and 5.6.7.4: an item whose own context aliases a key of
+    /// its value to a keyword JSON-LD expansion drops is refused as
+    /// `BadRequestData` on its own, and the item writing the same key under a
+    /// context aliasing nothing is admitted.
+    #[tokio::test]
+    async fn only_the_entity_whose_own_context_drops_a_key_of_its_value_is_refused() {
+        let aliasing = r#"{"nada": "@none"}"#;
+        let batch = items(&[("urn:ngsi-ld:Building:a", ADMITTED), ("urn:ngsi-ld:Building:b", aliasing)])
+            .into_iter()
+            .map(|item| BatchItem {
+                text: Bytes::from(json!({"id": written(&item), "type": "Building", "p": {"type": "Property", "value": {"nada": 1, "b": 2}}}).to_string()),
+                ..item
+            })
+            .collect();
+        let mut refused = Vec::new();
+
+        let rendered = screened_batch_entities::<AttributeValue>(&FakeAdmission::default(), None, batch, None, &mut refused)
+            .await
+            .expect("a dropped key does not fail the operation");
+
+        let admitted: Vec<String> = rendered.iter().map(|item| item.entity.id.to_string()).collect();
+        pretty_assertions::assert_eq!(admitted, vec!["urn:ngsi-ld:Building:a"]);
         pretty_assertions::assert_eq!(
             refused_types(&refused),
             vec![("urn:ngsi-ld:Building:b".to_owned(), "BadRequestData".to_owned())]
