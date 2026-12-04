@@ -1,8 +1,10 @@
 //! A type definition is admitted only with a set container and protection.
 
 use andromeda_test_suite::{
+    attribute_matcher::property,
     broker::{self, BrokerClient},
     core_context::core_entry,
+    entity_matcher::has_attribute,
     hosted_context::HostedContext,
     namespace::Namespace,
     outcome::Done,
@@ -12,7 +14,7 @@ use googletest::prelude::*;
 use http::StatusCode;
 use ngsi_ld::{
     http::{ContextDelivery, headers::Accept},
-    model::{Context, ContextEntry, Entity, ErrorType, InlineContext, NgsiLdMediaType, OneOrMany},
+    model::{Context, ContextEntry, Entity, ErrorType, InlineContext, LocalContext, NgsiLdMediaType, OneOrMany},
 };
 
 /// A client that names, in the body of each request, the @context `{"@type": <type_definition>, <the type term>}`
@@ -28,10 +30,12 @@ fn in_body(broker: &BrokerClient, namespace: &Namespace, type_definition: &str) 
 
 /// Pins: Create Entity under a body @context `[{"@type": {"@protected": true}, <the test's own type term>}, core]` and under
 /// one whose `@type` definition is `{"@container": "@set", "@protected": true}` answers 201 and Retrieve Entity answers
-/// the first Entity, Create Entity under one whose `@type` definition is `{"@id": <an IRI>}` answers 400
-/// `BadRequestData`, and Add @context of a document holding `{"@type": {"@protected": true}}` stores it and Create Entity
-/// under a Link header naming it answers 201
-/// Clause: 5.5.7, 5.13.2.4, JSON-LD 1.1 API section 4.2.2
+/// the first Entity with its type and its Attribute, Create Entity under one whose `@type` definition is
+/// `{"@id": <an IRI>}` answers 400 `BadRequestData`, and Add @context of a document holding
+/// `{"@type": {"@protected": true}}` stores it, Serve @context answers that document as written, Create Entity under a
+/// Link header naming it answers 201 and Retrieve Entity under the same Link header answers the Entity with its type and
+/// its Attribute
+/// Clause: 5.5.7, 5.13.2.4, 5.13.4.4, JSON-LD 1.1 API section 4.2.2
 #[gtest]
 #[tokio::test]
 async fn n_ctx_exp_9087_a_type_definition_is_admitted_only_with_a_set_container_and_protection() -> Result<()> {
@@ -63,6 +67,7 @@ async fn n_ctx_exp_9087_a_type_definition_is_admitted_only_with_a_set_container_
         .await?;
     expect_that!(&retrieved.outcome.body().id, eq(protected_id));
     expect_that!(retrieved.outcome.body().entity_type, eq(&OneOrMany::one(device_type.clone())));
+    expect_that!(retrieved.outcome.body(), has_attribute("speed", property().value(1)));
     let set = in_body(&broker, &namespace, r#"{"@container": "@set", "@protected": true}"#)?;
     set.entities().create(&device(set_id)?).send().await?.done()?;
     let identified = in_body(&broker, &namespace, &format!(r#"{{"@id": "https://example.org/{namespace}/kind"}}"#))?;
@@ -73,12 +78,24 @@ async fn n_ctx_exp_9087_a_type_definition_is_admitted_only_with_a_set_container_
         namespace.suffixed("Device")
     );
     let stored = HostedContext::add(&broker, &Context::Single(ContextEntry::Inline(document.parse::<InlineContext>()?))).await?;
-    broker
-        .with_context(Context::Single(stored.entry()?))?
+    let served = broker.with_responses().with_accept(Accept::any()).contexts().serve(&stored.id).send().await?;
+    let Context::Single(ContextEntry::Inline(terms)) = LocalContext::parse(str::from_utf8(&served.body)?)?.context else {
+        return fail!("the served context is not one inline object");
+    };
+    expect_that!(
+        serde_json::from_str::<serde_json::Value>(&terms.to_string())?,
+        eq(&serde_json::from_str::<serde_json::Value>(&document)?)
+    );
+    let by_link = broker.with_context(Context::Single(stored.entry()?))?;
+    by_link.entities().create(&device(stored_id)?).send().await?.done()?;
+    let read_by_link = by_link
+        .with_responses()
+        .with_accept(Accept::new(NgsiLdMediaType::Json))
         .entities()
-        .create(&device(stored_id)?)
+        .retrieve(stored_id)
         .send()
-        .await?
-        .done()?;
+        .await?;
+    expect_that!(read_by_link.outcome.body().entity_type, eq(&OneOrMany::one(device_type)));
+    expect_that!(read_by_link.outcome.body(), has_attribute("speed", property().value(1)));
     Ok(())
 }
