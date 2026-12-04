@@ -4,6 +4,33 @@ source: crates/andromeda-postgresql-temporal-query/src/aggregated_value.rs
 SELECT
   (
     CASE
-      WHEN ("ah"."attribute_kind" NOT IN (2, 8, 4)) THEN "ah"."value_string"
-    END
-  )
+      WHEN ("ah"."attribute_kind" NOT IN (2, 8, 4)) THEN COALESCE(
+        "ah"."value_string",
+        (
+          (
+            CASE
+              WHEN (
+                jsonb_typeof(
+                  COALESCE(
+                    (
+                      CASE
+                        WHEN (
+                          "ah"."attribute_kind" = (1)
+                          AND ("ah"."value_object" ->> ('@type')) = ('@json')
+                        ) THEN "ah"."value_object" -> ('@value')
+                      END
+                    ),
+                    "ah"."value_object"
+                  )
+                ) = ('string')
+              ) THEN COALESCE(
+                (
+                  CASE
+                    WHEN (
+                      "ah"."attribute_kind" = (1)
+                      AND ("ah"."value_object" ->> ('@type')) = ('@json')
+                    ) THEN "ah"."value_object" -> ('@value')
+                  END
+                ),
+                "ah"."value_object"
+              ) #>> ('{}') END)) COLLATE "C") END)

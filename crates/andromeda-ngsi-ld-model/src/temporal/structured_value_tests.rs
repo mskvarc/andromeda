@@ -213,6 +213,22 @@ fn a_single_json_literal_reads_back_as_the_literal() {
     assert!(matches!(values.as_slice(), [ExpandedValue::Json(_)]), "{values:?}");
 }
 
+/// JSON-LD 1.1 section 4.2.2: a JSON literal holding a scalar is a value of
+/// its own datatype, so its stored value object reads back as the literal, not
+/// as the plain scalar it holds, and writes out unchanged.
+#[test]
+fn a_single_json_literal_holding_a_scalar_reads_back_as_the_literal() {
+    for scalar in [json!(5), json!("text"), json!(true), json!(null)] {
+        let stored = json!({"@value": scalar, "@type": "@json"});
+        let value = StructuredValue::from_stored(AttributeType::Property, &attribute(), &stored.to_string()).expect("a stored literal");
+        let StructuredValue::Values(values) = &value else {
+            panic!("a Property reads as its values: {value:?}");
+        };
+        assert!(matches!(values.as_slice(), [ExpandedValue::Json(_)]), "{scalar}: {values:?}");
+        pretty_assertions::assert_eq!(round_trip(AttributeType::Property, &stored), stored, "{scalar}");
+    }
+}
+
 /// Clause 3.1 makes the empty array a Property value: it is stored as `[]`
 /// and reads back as a Property holding no value, not as a broken row.
 #[test]

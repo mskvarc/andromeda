@@ -14,7 +14,6 @@
 
 use crate::error::TemporalError;
 use andromeda_context_commit::submission_refusal::SubmissionRefusal;
-use andromeda_json_literal::piece::{JsonKind, JsonPiece};
 use andromeda_ngsi_ld_entity::{
     document::{
         instance_document::{InstanceDocument, InstanceDocumentParts},
@@ -43,9 +42,7 @@ use andromeda_ngsi_ld_model::temporal::{
     structured_value::StructuredValue,
     text_annotation::TextAnnotation,
 };
-use andromeda_ngsi_ld_number::JsonNumber;
 use chrono::{DateTime, Utc};
-use std::str::FromStr;
 
 /// One written instance, read as the observation a history row records.
 #[derive(Clone, Debug, PartialEq)]
@@ -230,6 +227,11 @@ fn vocab_value(terms: NonEmpty<NgsiLdReference>) -> TemporalValue {
 /// A Property's value: a single literal with no `@direction` lands in its
 /// typed column, as current state holds it, anything else is kept structured.
 ///
+/// A JSON literal is kept structured whatever it holds, as current state keeps
+/// it: JSON-LD 1.1 section 4.2.2 makes a value typed `@json` a value of its own
+/// datatype, so the number, string or Boolean it holds is not the plain value
+/// a typed column holds, and clause 4.6.4 has the history return it as written.
+///
 /// Clause 4.9 makes an array-valued Property's target value the whole array
 /// ("is included in the target value, if the latter is an array"), and JSON-LD
 /// expands `"value": ["a","b"]` into one value per element, so several values
@@ -239,13 +241,10 @@ fn vocab_value(terms: NonEmpty<NgsiLdReference>) -> TemporalValue {
 /// A declared value is recorded in its served spelling, at every depth of a
 /// structured value too, as current state holds it.
 fn property_value(mut values: Vec<ExpandedValue<Fragment>>, value_type: Option<&NgsiLdReference>) -> Result<TemporalValue, TemporalError> {
-    let scalar = match values.as_slice() {
-        [ExpandedValue::Literal(literal)] if literal.direction().is_none() => Some(scalar_value(literal, value_type)),
-        [ExpandedValue::Json(literal)] => json_scalar_value(literal.piece()),
-        [ExpandedValue::Literal(_) | ExpandedValue::Node(_) | ExpandedValue::List(_)] | [] | [_, _, ..] => None,
-    };
-    if let Some(column) = scalar {
-        return column;
+    if let [ExpandedValue::Literal(literal)] = values.as_slice()
+        && literal.direction().is_none()
+    {
+        return scalar_value(literal, value_type);
     }
     for value in &mut values {
         value.commit_declared_values(value_type);
@@ -264,22 +263,6 @@ fn scalar_value(literal: &Literal, value_type: Option<&NgsiLdReference>) -> Resu
         }),
         LiteralValue::Boolean(flag) => Ok(TemporalValue::Boolean { flag: *flag, datatype }),
         LiteralValue::String(text) => text_value(LiteralDeclaration::new(literal.datatype(), value_type), text, literal),
-    }
-}
-
-/// The column a JSON literal holding a scalar lands in, `None` for one holding
-/// an array or an object, which is kept structured.
-fn json_scalar_value(json: JsonPiece<'_>) -> Option<Result<TemporalValue, TemporalError>> {
-    match json.kind() {
-        JsonKind::Number => Some(
-            JsonNumber::from_str(json.text())
-                .map(|number| TemporalValue::Number { number, datatype: None })
-                .map_err(|source| TemporalError::from(SubmissionRefusal::PropertyNumber(source))),
-        ),
-        JsonKind::String => json.as_str().map(|text| Ok(plain_text(text.into_owned()))),
-        JsonKind::Boolean => json.as_bool().map(|flag| Ok(TemporalValue::Boolean { flag, datatype: None })),
-        JsonKind::Null => Some(Ok(plain_text("null".to_owned()))),
-        JsonKind::Array | JsonKind::Object => None,
     }
 }
 
@@ -314,14 +297,6 @@ fn text_value(declaration: LiteralDeclaration<'_>, text: &str, literal: &Literal
                 (None, None) => TextAnnotation::Plain,
             },
         }),
-    }
-}
-
-/// A plain string value.
-const fn plain_text(text: String) -> TemporalValue {
-    TemporalValue::String {
-        text,
-        annotation: TextAnnotation::Plain,
     }
 }
 

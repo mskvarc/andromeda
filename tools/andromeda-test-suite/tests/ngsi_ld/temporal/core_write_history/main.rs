@@ -2,6 +2,8 @@
 //! behaviour, each a sequence of requests and the requirements on their answers, in the shared default tenant unless
 //! the test names a private one.
 
+mod n_tmp_cwh_9033;
+mod n_tmp_cwh_9034;
 mod o_tmp_cwh_9001;
 mod o_tmp_cwh_9002;
 mod o_tmp_cwh_9003;

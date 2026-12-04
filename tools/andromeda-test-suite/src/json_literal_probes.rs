@@ -1,29 +1,65 @@
 //! Entities that carry one JSON literal, written with a history instance so Retrieve and Query Temporal Evolution
-//! read the same literal as Retrieve and Query Entities.
+//! read the same literal as Retrieve and Query Entities: through the Temporal API, or through a Core API write, which
+//! records the instance it writes in the temporal evolution (clause 4.3.1).
 //!
-//! Each Entity also carries a Property named like the term the `@index` and `@nest` routes of
-//! [`json_literal_contexts`](crate::json_literal_contexts) give a container, and a `GeoProperty`, because the walk hands
-//! an Entity to the processor only when a term it selects for one of the Entity's members is such a term (clause
-//! 5.5.7).
+//! An Entity written through the Temporal API also carries a Property named like the term the `@index` and `@nest`
+//! routes of [`json_literal_contexts`](crate::json_literal_contexts) give a container, and a `GeoProperty`, because the
+//! walk hands an Entity to the processor only when a term it selects for one of the Entity's members is such a term
+//! (clause 5.5.7). One written through the Core API carries its literal Attribute alone, so it is read under the Core
+//! route and the walk route.
 
-use crate::{broker::BrokerClient, namespace::Namespace, outcome::Upserted, raw_temporal, value::from_json};
+use crate::{
+    broker::BrokerClient,
+    namespace::Namespace,
+    outcome::{Done, Upserted},
+    problem::answered,
+    raw_temporal,
+    value::from_json,
+};
 use googletest::prelude::*;
 use http::StatusCode;
-use ngsi_ld::model::{
-    DateTime,
-    EntityId,
-    EntityTypeName,
-    GeoProperty,
-    JsonProperty,
-    Property,
-    RawJson,
-    Value,
-    evolution::TemporalEntity,
-    geometry::{Position, Shape},
+use ngsi_ld::{
+    http::{
+        UncheckedDocument,
+        operation::{AppendAttributes, CreateEntity, UpdateAttributes},
+    },
+    model::{
+        DateTime,
+        Entity,
+        EntityFragment,
+        EntityId,
+        EntityTypeName,
+        GeoProperty,
+        Input,
+        JsonProperty,
+        Lossless,
+        Property,
+        RawJson,
+        Value,
+        evolution::TemporalEntity,
+        geometry::{Position, Shape},
+    },
 };
 
-/// The instant of the one instance every probe holds.
+/// The instant of the one instance every probe holds, inside the window of every temporal read of
+/// [`json_literal_reads`](crate::json_literal_reads).
 const OBSERVED_AT: &str = "2022-08-09T18:25:02Z";
+
+/// An instant before the window of every temporal read of [`json_literal_reads`](crate::json_literal_reads), for an
+/// instance a later write replaces.
+const BEFORE_EVERY_WINDOW: &str = "1999-01-01T00:00:00Z";
+
+/// The Core API write that gives the probe its literal Attribute.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CoreWrite {
+    /// Create Entity with the Attribute (clause 5.6.1).
+    Create,
+    /// Create Entity without the Attribute, then Append Entity Attributes with it (clause 5.6.3).
+    Append,
+    /// Create Entity with the Attribute holding `0`, observed before every read's window, then Update Entity Attributes
+    /// with it (clause 5.6.2).
+    Update,
+}
 
 /// What the probe's literal Attribute holds.
 enum Payload {
@@ -91,6 +127,65 @@ impl Probe {
         broker.temporal().create_or_update(&evolution).send().await?.created()?;
         Ok(())
     }
+
+    /// The probe as Create Entity writes it, holding its literal Attribute as the plain `0` observed at `earlier` when
+    /// an instant is given.
+    fn entity(&self, earlier: Option<DateTime>) -> Result<Entity<Input>> {
+        let entity = Entity::builder().id(self.id.clone()).entity_type(self.entity_type.clone());
+        Ok(match earlier {
+            Some(observed) => entity.property(self.attribute.as_str(), Property::builder(0).observed_at(observed)).build()?,
+            None => entity.build()?,
+        })
+    }
+}
+
+/// Writes the probe on `broker` through the Core API write `write`, with a Property whose `value` member is `value`,
+/// observed at the instant every read's window holds. The Entity and the Fragment are built by the typed model and the
+/// literal Attribute is set on them as written, because the typed model reads a value object into a typed value.
+///
+/// # Errors
+///
+/// Fails when `value` is not JSON, or when a request cannot be sent or a write the literal does not carry is refused.
+pub async fn write_core_value(broker: &BrokerClient, probe: &Probe, write: CoreWrite, value: &str) -> Result<()> {
+    let literal = format!(r#"{{"type": "Property", "value": {value}, "observedAt": "{OBSERVED_AT}"}}"#).parse::<RawJson>()?;
+    let fragment = EntityFragment::builder().build()?;
+    let fragment_document = UncheckedDocument::try_from(fragment.render(Lossless::Normalized))?.set_member(&probe.attribute, &literal);
+    match write {
+        CoreWrite::Create => {
+            let entity = probe.entity(None)?;
+            let document = UncheckedDocument::from_entity(&entity, Lossless::Normalized).set_member(&probe.attribute, &literal);
+            let request = broker.unchecked(&CreateEntity::builder().entity(&entity).build())?.document(&document);
+            expect_that!(&broker.send_unchecked(request).await, answered(StatusCode::CREATED), "Create Entity");
+        }
+        CoreWrite::Append => {
+            broker.entities().create(&probe.entity(None)?).send().await?.done()?;
+            let request = broker
+                .unchecked(&AppendAttributes::builder().id(&probe.id).fragment(&fragment).build())?
+                .document(&fragment_document);
+            expect_that!(
+                &broker.send_unchecked(request).await,
+                answered(StatusCode::NO_CONTENT),
+                "Append Entity Attributes"
+            );
+        }
+        CoreWrite::Update => {
+            broker
+                .entities()
+                .create(&probe.entity(Some(BEFORE_EVERY_WINDOW.parse()?))?)
+                .send()
+                .await?
+                .done()?;
+            let request = broker
+                .unchecked(&UpdateAttributes::builder().id(&probe.id).fragment(&fragment).build())?
+                .document(&fragment_document);
+            expect_that!(
+                &broker.send_unchecked(request).await,
+                answered(StatusCode::NO_CONTENT),
+                "Update Entity Attributes"
+            );
+        }
+    }
+    Ok(())
 }
 
 /// Creates the probe on `broker` with `json` as the `json` of a `JsonProperty`.
@@ -138,4 +233,25 @@ pub async fn create_has_value(broker: &BrokerClient, probe: &Probe, literal: &st
     let created = raw_temporal::create(broker, &body).await?;
     expect_that!(created.status(), eq(StatusCode::CREATED), "the body of the answer is {:?}", created.body());
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{
+        json_literal_probes::{BEFORE_EVERY_WINDOW, OBSERVED_AT},
+        json_literal_reads::WINDOW_START,
+    };
+    use chrono::DateTime;
+    use googletest::prelude::*;
+
+    /// `CoreWrite::Update` replaces an instance observed before every temporal read's window with the probe's own,
+    /// so the window holds the replacing instance alone only while it opens between the two.
+    #[gtest]
+    fn the_replaced_instance_falls_before_every_window_and_the_probe_instance_inside_it() -> Result<()> {
+        let before = DateTime::parse_from_rfc3339(BEFORE_EVERY_WINDOW)?;
+        let start = DateTime::parse_from_rfc3339(WINDOW_START)?;
+        let observed = DateTime::parse_from_rfc3339(OBSERVED_AT)?;
+        expect_that!(before, lt(start));
+        verify_that!(start, lt(observed))
+    }
 }

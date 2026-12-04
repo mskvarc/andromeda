@@ -207,6 +207,24 @@ fn a_tombstone_renders_the_null_member_of_the_family_the_instance_belonged_to() 
     }
 }
 
+/// Clause 4.6.4 returns a value as written: a Property observation holding a
+/// JSON literal with a scalar renders the value object typed `@json`, as the
+/// Entity's current state renders it, not the bare scalar.
+#[test]
+fn a_json_literal_holding_a_scalar_renders_as_the_literal() {
+    for scalar in [json!(5), json!("text"), json!(true), json!(null)] {
+        let literal = json!({"@value": scalar, "@type": "@json"});
+        let value = StructuredValue::from_stored(
+            AttributeType::Property,
+            &"https://example.org/speed".parse().expect("valid attribute name"),
+            &literal.to_string(),
+        )
+        .expect("a stored literal");
+        let rendered = rendered(row(TemporalValue::Structured(value)));
+        pretty_assertions::assert_eq!(member(&rendered, AttributeType::Property.value_key_str()), Some(&json!([literal])), "{scalar}");
+    }
+}
+
 /// Clauses 4.5.21.2 and 4.5.22.2: a live list observation renders as the
 /// ordered `@list` its member is a container for; a `ListRelationship` member
 /// is the normalized `object`-keyed node Table 5.2.37-1 reserves to the

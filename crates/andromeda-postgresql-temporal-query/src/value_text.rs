@@ -5,18 +5,29 @@
 //! `distinctCount` counts distinct values of it and an `aggrGroupBy` value key
 //! groups on it, so both fold the same fields, which are read off
 //! [`ValueField`] rather than listed again.
+//!
+//! The structured field is read as the JSON it stands for, so a JSON literal
+//! reads as the text of the JSON it holds, the text the same value held in a
+//! typed field reads as (Table 4.5.19.1-1 measures a literal by its JSON).
 
+use crate::structured_json::structured_text;
 use andromeda_postgresql_seaquery::{cast::cast, pg_type::PostgresType};
 use andromeda_postgresql_stored_values::value_placement::ValueField;
-use sea_query::{Expr, Func, IntoIden, SimpleExpr};
+use sea_query::{DynIden, Expr, Func, IntoIden, SimpleExpr};
 use strum::IntoEnumIterator;
 
 /// The value of the attribute history row under `row`, as text; SQL `NULL` for
 /// a tombstone.
 #[must_use]
 pub(crate) fn value_text(row: impl IntoIden) -> SimpleExpr {
-    let row = row.into_iden();
-    Func::coalesce(ValueField::iter().map(|field| cast(Expr::col((row.clone(), field.in_history())), PostgresType::Text))).into()
+    let row: DynIden = row.into_iden();
+    Func::coalesce(ValueField::iter().map(|field| match field {
+        ValueField::Object => structured_text(row.clone()),
+        ValueField::Number | ValueField::String | ValueField::Boolean | ValueField::Geometry | ValueField::DateTime | ValueField::Uri => {
+            cast(Expr::col((row.clone(), field.in_history())), PostgresType::Text)
+        }
+    }))
+    .into()
 }
 
 #[cfg(test)]
@@ -29,5 +40,14 @@ mod tests {
     fn every_value_column_is_folded_once() {
         let statement = Query::select().expr(value_text(Alias::new("ah"))).to_owned();
         assert_statement_snapshot!("value-text-every-value-column-is-folded-once", statement);
+    }
+
+    /// A JSON literal and the same value held in a typed field read as one
+    /// text, so `distinctCount` counts them once and a value key groups them
+    /// together.
+    #[test]
+    fn a_json_literal_reads_as_the_text_of_the_json_it_holds() {
+        let statement = Query::select().expr(value_text(Alias::new("ah"))).to_owned();
+        assert_statement_snapshot!("value-text-a-json-literal-reads-as-the-text-of-the-json-it-holds", statement);
     }
 }
