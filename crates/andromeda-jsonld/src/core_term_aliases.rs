@@ -16,12 +16,12 @@
 //! type mapping, its language or direction where it has no type mapping, its
 //! container other than `@set`, its index mapping, a property-scoped context or
 //! its reverse flag differs from the core term's in the same active context.
-//! Where both are typed `@json`, only a list or graph container counts among
-//! the containers, since expansion takes such a value whole before any map
-//! container or index mapping is read. A
-//! term's `@nest`, `@prefix` and `@protected` members are read only when
-//! compacting or defining terms, never when a value under it is expanded, and
-//! change nothing.
+//! Where both are typed `@json`, expansion takes the value whole before any
+//! map container or index mapping is read, so only what still wraps the
+//! literal counts: a list container, and a graph container that is no
+//! identifier or index map. A term's `@nest`, `@prefix` and `@protected`
+//! members are read only when compacting or defining terms, never when a value
+//! under it is expanded, and change nothing.
 
 use crate::container_terms::reshaping_container;
 use andromeda_ngsi_ld_representation::core_term_aliases::CoreTermAliases;
@@ -51,11 +51,29 @@ pub(crate) const EXPANDING_CONTAINERS: [ContainerKind; 6] = [
     ContainerKind::Graph,
 ];
 
-/// The containers that still reshape a value expansion takes whole as a JSON
-/// literal (JSON-LD 1.1 API, Expansion Algorithm steps 13.11 and 13.12); the
+/// What a term's container does to a value expansion takes whole as a JSON
+/// literal (JSON-LD 1.1 API, Expansion Algorithm steps 13.11 and 13.12). The
 /// map containers are read only in steps 13.7 and 13.8, which a term typed
 /// `@json` never reaches (step 13.6), and so is its index mapping.
-const JSON_LITERAL_CONTAINERS: [ContainerKind; 2] = [ContainerKind::List, ContainerKind::Graph];
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct LiteralWrapping {
+    /// A list container wraps the literal in a list object.
+    list: bool,
+    /// A graph container wraps it in a graph object, unless it is an
+    /// identifier or index map as well.
+    graph: bool,
+}
+
+impl LiteralWrapping {
+    /// What the container of `definition` does to a JSON literal.
+    fn of(definition: &NormalTermDefinition) -> LiteralWrapping {
+        let container = definition.container;
+        LiteralWrapping {
+            list: container.contains(ContainerKind::List),
+            graph: container.contains(ContainerKind::Graph) && !container.contains(ContainerKind::Id) && !container.contains(ContainerKind::Index),
+        }
+    }
+}
 
 /// Every term `context` defines for a core term, mapped to that core term and
 /// classed faithful or redefining, beside the clause 4.4 keyword spellings
@@ -101,13 +119,17 @@ fn redefines(context: &Context<IriBuf, BlankIdBuf>, definition: &NormalTermDefin
         return true;
     };
     let json_literal = type_mapping(definition) == Some(&Type::Json) && type_mapping(core_definition) == Some(&Type::Json);
-    let containers: &[ContainerKind] = if json_literal { &JSON_LITERAL_CONTAINERS } else { &EXPANDING_CONTAINERS };
+    let reshapes = if json_literal {
+        LiteralWrapping::of(definition) != LiteralWrapping::of(core_definition)
+    } else {
+        definition.index != core_definition.index
+            || EXPANDING_CONTAINERS
+                .iter()
+                .any(|kind| definition.container.contains(*kind) != core_definition.container.contains(*kind))
+    };
     definition.reverse_property != core_definition.reverse_property
         || definition.context != core_definition.context
-        || (!json_literal && definition.index != core_definition.index)
-        || containers
-            .iter()
-            .any(|kind| definition.container.contains(*kind) != core_definition.container.contains(*kind))
+        || reshapes
         || type_mapping(definition) != type_mapping(core_definition)
         || (type_mapping(definition).is_none()
             && (language(context, definition) != language(context, core_definition) || direction(context, definition) != direction(context, core_definition)))
@@ -143,6 +165,9 @@ mod tests {
     use crate::{context_spec::ContextSpec, core_term_aliases::core_term_aliases, engine::processor::JsonLdEngine, test_documents::literal};
     use andromeda_ngsi_ld_representation::core_term_aliases::CoreTermAliases;
     use andromeda_ngsi_ld_vocabulary::expanded_to_compact;
+    use jsonld::syntax::IntoJsonWithContext;
+    use jstrict::Print;
+    use rdfx::vocabulary::no_vocabulary;
     use serde_json::{Value, json};
     use std::borrow::Cow;
 
@@ -319,18 +344,60 @@ mod tests {
     /// Expansion takes a value under a term typed `@json` whole (JSON-LD 1.1
     /// API, Expansion Algorithm step 13.6), so a language, index or identifier
     /// map never reshapes it (steps 13.7 and 13.8): beside the core term's own
-    /// `@json` such a container changes nothing. A list or graph container
-    /// still wraps the literal (steps 13.11 and 13.12).
+    /// `@json` such a container changes nothing. A list container still wraps
+    /// the literal (step 13.11), and so does a graph container that is no
+    /// identifier or index map (step 13.12).
     #[tokio::test]
-    async fn only_a_list_or_graph_container_redefines_a_core_term_typed_json() {
-        for container in [json!("@index"), json!(["@index", "@set"]), json!("@language"), json!("@id")] {
+    async fn only_a_list_or_plain_graph_container_redefines_a_core_term_typed_json() {
+        for container in [
+            json!("@index"),
+            json!(["@index", "@set"]),
+            json!("@language"),
+            json!("@id"),
+            json!(["@graph", "@index"]),
+            json!(["@graph", "@id"]),
+            json!(["@graph", "@index", "@set"]),
+            json!(["@graph", "@id", "@set"]),
+        ] {
             let context = json!({"t": {"@id": HAS_JSON, "@type": "@json", "@container": container}});
             assert!(!redefines(&context, "t").await, "{context}");
         }
-        for container in [json!("@list"), json!("@graph")] {
+        for container in [json!("@list"), json!("@graph"), json!(["@graph", "@set"])] {
             let context = json!({"t": {"@id": HAS_JSON, "@type": "@json", "@container": container}});
             assert!(redefines(&context, "t").await, "{context}");
         }
+    }
+
+    /// The processor's own reading of the containers above: under a graph
+    /// container that is an identifier or index map, a term typed `@json`
+    /// expands a value to the JSON literal the core `json` term expands it to,
+    /// and under a plain graph container to a graph object around it.
+    #[tokio::test]
+    async fn the_processor_wraps_a_json_literal_only_under_a_plain_graph_container() {
+        let engine = JsonLdEngine::builder().allow_remote(false).build().expect("the offline engine builds");
+        let value = json!({"a": [1, {"b": "c"}]});
+        let core = expanded(&engine, &json!({}), &json!({"json": value})).await;
+        for (container, wraps) in [(json!(["@graph", "@index"]), false), (json!(["@graph", "@id"]), false), (json!("@graph"), true)] {
+            let context = json!({"t": {"@id": HAS_JSON, "@type": "@json", "@container": container}});
+            let under_term = expanded(&engine, &context, &json!({"t": value})).await;
+            pretty_assertions::assert_eq!(under_term != core, wraps, "{container}: {under_term} against {core}");
+        }
+    }
+
+    /// The JSON-LD processor's expansion of `body` under `context`, the Core
+    /// `@context` appended, printed.
+    async fn expanded(engine: &JsonLdEngine, context: &Value, body: &Value) -> String {
+        let processed = engine
+            .expansion_context(&ContextSpec::from_body(literal(context)))
+            .await
+            .expect("the context processes");
+        processed
+            .expand_text(engine, body.to_string().as_bytes())
+            .await
+            .expect("the body expands")
+            .into_json_with(no_vocabulary())
+            .compact_print()
+            .to_string()
     }
 
     /// A property-scoped context other than the core term's own changes how
