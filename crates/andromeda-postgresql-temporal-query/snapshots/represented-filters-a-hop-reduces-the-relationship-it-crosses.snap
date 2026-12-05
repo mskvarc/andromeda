@@ -451,6 +451,7 @@ WHERE
               )
               OR (
                 "qh"."attribute_kind" = (1)
+                AND "qh"."value_object" IS NOT NULL
                 AND (
                   "qh"."value_object" @> ('{"@type": "@json"}'::jsonb)
                 )

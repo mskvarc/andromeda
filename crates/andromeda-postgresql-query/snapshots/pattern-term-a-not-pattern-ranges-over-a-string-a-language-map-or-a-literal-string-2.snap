@@ -2,7 +2,7 @@
 source: crates/andromeda-postgresql-query/src/q_predicate/pattern_term.rs
 ---
 SELECT
-  nullif("ca"."value_kind" = (2), FALSE)
+  nullif("qh"."value_kind" = (2), FALSE)
   OR EXISTS (
     SELECT
       1
@@ -10,20 +10,21 @@ SELECT
       jsonb_array_elements(
         (
           CASE
-            WHEN ("ca"."attribute_kind" = (5)) THEN "ca"."value_object"
+            WHEN ("qh"."attribute_kind" = (5)) THEN "qh"."value_object"
           END
         )
       ) AS "ls"
   )
   OR (
-    "ca"."attribute_kind" = (1)
+    "qh"."attribute_kind" = (1)
+    AND "qh"."value_object" IS NOT NULL
     AND (
-      "ca"."value_object" @> ('{"@type": "@json"}'::jsonb)
+      "qh"."value_object" @> ('{"@type": "@json"}'::jsonb)
     )
     AND (
-      ("ca"."value_object" -> ('@value')) IS NOT NULL
+      ("qh"."value_object" -> ('@value')) IS NOT NULL
       AND (
-        jsonb_typeof("ca"."value_object" -> ('@value')) = ('string')
+        jsonb_typeof("qh"."value_object" -> ('@value')) = ('string')
         AND (
           NOT COALESCE(
             (NULL::text) IN (

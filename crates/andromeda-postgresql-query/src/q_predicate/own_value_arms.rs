@@ -50,14 +50,14 @@ mod tests {
     }
 
     #[test]
-    fn both_readings_are_disjoined() {
+    fn every_reading_is_disjoined() {
         let arms = OwnValueArms {
             typed: Condition::all().add(Expr::col(Alias::new("t")).gt(1)),
             keys: vec![Expr::col(Alias::new("t")).gt(1)],
             language: Some(Expr::col(Alias::new("l")).gt(2)),
-            literal: None,
+            literal: Some(Condition::all().add(Expr::col(Alias::new("j")).gt(3))),
         };
-        assert_statement_snapshot!("own-value-arms-both-readings-are-disjoined", render(arms));
+        assert_statement_snapshot!("own-value-arms-every-reading-is-disjoined", render(arms));
     }
 
     #[test]

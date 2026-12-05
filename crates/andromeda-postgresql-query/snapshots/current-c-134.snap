@@ -34,6 +34,7 @@ WHERE
           )
           OR (
             "ca"."attribute_kind" = (1)
+            AND "ca"."value_object" IS NOT NULL
             AND (
               "ca"."value_object" @> ('{"@type": "@json"}'::jsonb)
             )
@@ -102,6 +103,7 @@ WHERE
             )
             OR (
               "ca"."attribute_kind" = (1)
+              AND "ca"."value_object" IS NOT NULL
               AND (
                 "ca"."value_object" @> ('{"@type": "@json"}'::jsonb)
               )
@@ -143,5 +145,5 @@ WHERE
                   (
                     (
                       ("ca"."value_object" -> ('@value')) #>> ('{}'))::text) ~ $2))), FALSE))) AND "ca"."entity_key" = "entities"."entity_key")
-1: Int 35
+1: Int 36
 2: String '^x'

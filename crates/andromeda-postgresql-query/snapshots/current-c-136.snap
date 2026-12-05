@@ -60,6 +60,8 @@ WHERE
                         COALESCE("dm"."value" -> ('@value'), "dm"."value")
                       ) = ('boolean')
                     ) THEN (
-                      COALESCE("dm"."value" -> ('@value'), "dm"."value") #>> ('{}'))::boolean WHEN (jsonb_typeof(COALESCE("dm"."value" -> ('@value'), "dm"."value")) = ('string') AND (CASE WHEN (NOT ("dm"."value" @> ('{"@type": "@json"}'::jsonb))) THEN COALESCE("dmt"."name", "dm"."value" ->> ('@type')) END) = ('http://www.w3.org/2001/XMLSchema#boolean') AND pg_input_is_valid(COALESCE("dm"."value" -> ('@value'), "dm"."value") #>> ('{}'), 'boolean')) THEN (COALESCE("dm"."value" -> ('@value'), "dm"."value") #>> ('{}'))::boolean END) = ($2::boolean)))) OR ("ca"."attribute_kind" = (1) AND (("ca"."value_object" @> jsonb_build_object('@type', '@json', '@value', TRUE::boolean)) OR ("ca"."value_object" @> jsonb_build_object('@type', '@json', '@value', jsonb_build_array(TRUE::boolean)))))) AND "ca"."entity_key" = "entities"."entity_key")
-1: Int 36
+                      COALESCE("dm"."value" -> ('@value'), "dm"."value") #>> ('{}'))::boolean WHEN (jsonb_typeof(COALESCE("dm"."value" -> ('@value'), "dm"."value")) = ('string') AND (CASE WHEN (NOT ("dm"."value" @> ('{"@type": "@json"}'::jsonb))) THEN COALESCE("dmt"."name", "dm"."value" ->> ('@type')) END) = ('http://www.w3.org/2001/XMLSchema#boolean') AND pg_input_is_valid(COALESCE("dm"."value" -> ('@value'), "dm"."value") #>> ('{}'), 'boolean')) THEN (COALESCE("dm"."value" -> ('@value'), "dm"."value") #>> ('{}'))::boolean END) = ($2::boolean)))) OR ("ca"."attribute_kind" = (1) AND "ca"."value_object" IS NOT NULL AND (("ca"."value_object" @> ($3::jsonb)) OR ("ca"."value_object" @> ($4::jsonb))))) AND "ca"."entity_key" = "entities"."entity_key")
+1: Int 37
 2: String 'true'
+3: String '{"@type": "@json", "@value": true}'
+4: String '{"@type": "@json", "@value": [true]}'

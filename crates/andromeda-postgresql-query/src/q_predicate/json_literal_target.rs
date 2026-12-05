@@ -22,7 +22,11 @@
 //! An equality is a containment test the GIN index on `value_object` answers:
 //! the literal holding the operand, or holding an array one of whose elements
 //! is the operand. Containment applies its array-contains-scalar rule only at
-//! the top level of a document, so the two shapes are probed apart. The other
+//! the top level of a document, so the two shapes are probed apart. Each probe
+//! is written as JSON text and bound as `jsonb`: `jsonb_build_object` is
+//! `STABLE`, so a probe built in the statement is built again for every row it
+//! reads, while the `jsonb` input function is `IMMUTABLE` and the planner reads
+//! the bound text once. The other
 //! operators read the literal out of its value object and compare it as one
 //! JSON value ([`json_value_term`](crate::q_predicate::json_value_term)), on
 //! the rows the containment of `{"@type": "@json"}` keeps.
@@ -32,14 +36,14 @@ use crate::q_predicate::{
     json_value_term::{JsonTarget, json_ordering, json_pattern, json_string, json_within},
     value_column::ValueColumn,
 };
+use andromeda_json_literal::json_text::quoted;
 use andromeda_ngsi_ld_query::{
-    filter::reading::{interval::Interval, operand::Operand, order_relation::OrderRelation, target_kind::TargetKind},
+    filter::reading::{interval::Interval, operand::Operand, order_relation::OrderRelation},
     pattern::Pattern,
 };
 use andromeda_ngsi_ld_vocabulary::keyword;
 use andromeda_postgresql_seaquery::{
     cast::{cast, typed_null},
-    jsonb::{jsonb_build_array, jsonb_build_object},
     literal::{int_literal, text_literal},
     pg_operator::PgBinaryOperator,
     pg_type::PostgresType,
@@ -62,7 +66,6 @@ pub(crate) fn declares_json(object: SimpleExpr) -> SimpleExpr {
 /// values included, whose stored array keys no `@type`.
 #[must_use]
 pub(crate) fn declared_json_literal(object: SimpleExpr) -> SimpleExpr {
-    // clone: the guard and the literal read one value
     CaseStatement::new()
         .case(declares_json(object.clone()), object.json_get(text_literal(keyword::VALUE)))
         .into()
@@ -72,7 +75,7 @@ pub(crate) fn declared_json_literal(object: SimpleExpr) -> SimpleExpr {
 #[must_use]
 pub(crate) fn literal_target(value: SimpleExpr) -> JsonTarget {
     JsonTarget {
-        presence: value.clone().is_not_null(), // clone: the comparisons read the same value
+        presence: value.clone().is_not_null(),
         value,
         datatype: typed_null(PostgresType::Text),
     }
@@ -86,7 +89,8 @@ fn of_a_property(row: InstanceRow) -> SimpleExpr {
 
 /// Whether the own value of `row` is a JSON literal.
 fn holds_json_literal(row: InstanceRow) -> SimpleExpr {
-    of_a_property(row).and(declares_json(row.value(ValueColumn::Field(ValueField::Object))))
+    let object = || row.value(ValueColumn::Field(ValueField::Object));
+    of_a_property(row).and(object().is_not_null()).and(declares_json(object()))
 }
 
 /// The JSON literal the own value of `row` holds, read where
@@ -102,27 +106,26 @@ const fn compares_with_json(operand: &Operand) -> bool {
     operand.time_form().is_none()
 }
 
-/// The JSON value a JSON literal equal to `operand` holds, bound as the
-/// PostgreSQL type its JSON counterpart is built from; `None` for a time
-/// operand, which no JSON literal equals.
+/// The JSON text of the value a JSON literal equal to `operand` holds;
+/// `None` for a time operand, which no JSON literal equals.
 ///
-/// A number binds as `NUMERIC`, so JSONB's numeric equality decides it and
-/// `2` and `2.0` are one number. A URI is the text a String target is
-/// compared with.
-fn literal_json(operand: &Operand) -> Option<SimpleExpr> {
+/// A number is written as its exact decimal, which JSONB compares by numeric
+/// value, so `2` and `2.0` are one number. A URI is the text a String target
+/// is compared with.
+fn literal_json(operand: &Operand) -> Option<String> {
     match operand {
-        // clone: sea-query owns every value in its AST
-        Operand::Number(number) => Some(cast(SeaExpr::val(number.decimal().clone()), PostgresType::Numeric)),
-        Operand::Boolean(flag) => Some(cast(SeaExpr::val(*flag), PostgresType::Boolean)),
-        Operand::Text(text) => Some(cast(SeaExpr::val(text.as_str()), PostgresType::Text)),
-        Operand::Uri(uri) => Some(cast(SeaExpr::val(uri.against(TargetKind::String)), PostgresType::Text)),
+        Operand::Number(number) => Some(number.to_string()),
+        Operand::Boolean(flag) => Some(flag.to_string()),
+        Operand::Text(_) | Operand::Uri(_) => operand.text().map(quoted),
         Operand::DateTime(_) | Operand::Date(_) | Operand::Time(_) => None,
     }
 }
 
-/// The value object of a JSON literal holding `value`.
-fn json_literal_of(value: SimpleExpr) -> SimpleExpr {
-    jsonb_build_object([text_literal(keyword::TYPE), text_literal(keyword::JSON), text_literal(keyword::VALUE), value])
+/// The value object of a JSON literal holding the JSON text `held`, bound as
+/// `jsonb`.
+fn json_literal_of(held: &str) -> SimpleExpr {
+    let object = format!(r#"{{"{}": "{}", "{}": {held}}}"#, keyword::TYPE, keyword::JSON, keyword::VALUE);
+    cast(SeaExpr::val(object), PostgresType::Jsonb)
 }
 
 /// Whether the own value of `row` is a JSON literal equal to `operand` or
@@ -137,11 +140,10 @@ pub(crate) fn literal_carries(operand: &Operand, row: InstanceRow) -> Option<Con
     let held = literal_json(operand)?;
     let object = || row.value(ValueColumn::Field(ValueField::Object));
     Some(
-        Condition::all().add(of_a_property(row)).add(
+        Condition::all().add(of_a_property(row)).add(object().is_not_null()).add(
             Condition::any()
-                // clone: each shape is built around its own copy of the operand
-                .add(object().array_contains(json_literal_of(held.clone())))
-                .add(object().array_contains(json_literal_of(jsonb_build_array(held)))),
+                .add(object().array_contains(json_literal_of(&held)))
+                .add(object().array_contains(json_literal_of(&format!("[{held}]")))),
         ),
     )
 }
@@ -182,7 +184,7 @@ pub(crate) fn holds_literal_string(row: InstanceRow) -> SimpleExpr {
 mod tests {
     use crate::q_predicate::{
         instance_row::InstanceRow,
-        json_literal_target::{declared_json_literal, holds_literal_string, literal_carries, literal_matches, literal_ordered, literal_within},
+        json_literal_target::{declared_json_literal, holds_literal_string, literal_carries, literal_json, literal_matches, literal_ordered, literal_within},
         lowered_filter::term_of,
         value_column::ValueColumn,
     };
@@ -219,6 +221,22 @@ mod tests {
                 format!("json-literal-target-an-equality-probes-the-literal-and-an-array-it-holds-{}", index + 1),
                 render(condition)
             );
+        }
+    }
+
+    /// The probe text is JSON for every number and string an operand holds,
+    /// an exponent and a character JSON escapes included.
+    #[test]
+    fn every_probe_is_json_text() {
+        let operands = [
+            Operand::Number("1e30".parse::<JsonNumber>().expect("a number")),
+            Operand::Number("-0.000001".parse::<JsonNumber>().expect("a number")),
+            Operand::Text("a\"b\\c\n".to_owned()),
+            Operand::Boolean(false),
+        ];
+        for operand in operands {
+            let held = literal_json(&operand).expect("a JSON value equals the operand");
+            assert!(serde_json::from_str::<serde_json::Value>(&held).is_ok(), "{held}");
         }
     }
 

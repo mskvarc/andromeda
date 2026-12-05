@@ -4,6 +4,7 @@ source: crates/andromeda-postgresql-query/src/q_predicate/json_literal_target.rs
 SELECT
 WHERE
   "ca"."attribute_kind" = (1)
+  AND "ca"."value_object" IS NOT NULL
   AND (
     "ca"."value_object" @> ('{"@type": "@json"}'::jsonb)
   )

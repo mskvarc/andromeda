@@ -172,12 +172,15 @@ mod tests {
 
     /// Clause 4.9 `notPatternOp` makes a target of another data type than
     /// String not matching, so its complement ranges over a String the
-    /// instance holds or its `languageMap`.
+    /// instance holds, its `languageMap` or a JSON literal holding a string.
     #[test]
-    fn a_not_pattern_ranges_over_a_string_or_a_language_map() {
+    fn a_not_pattern_ranges_over_a_string_a_language_map_or_a_literal_string() {
         for (index, row) in [InstanceRow::Current, InstanceRow::History].into_iter().enumerate() {
             assert_statement_snapshot!(
-                format!("pattern-term-a-not-pattern-ranges-over-a-string-or-a-language-map-{}", index + 1),
+                format!(
+                    "pattern-term-a-not-pattern-ranges-over-a-string-a-language-map-or-a-literal-string-{}",
+                    index + 1
+                ),
                 Query::select().expr(string_target(row)).to_owned()
             );
         }

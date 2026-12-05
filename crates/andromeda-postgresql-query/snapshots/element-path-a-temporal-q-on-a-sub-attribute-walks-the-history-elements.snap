@@ -186,6 +186,11 @@ WHERE
                 )
                 OR (
                   "l0"."attribute_kind" = (1)
+                  AND sub_attribute_value_object(
+                    "l0"."value_kind",
+                    "l0"."value_object",
+                    "l0"."value_proof"
+                  ) IS NOT NULL
                   AND (
                     sub_attribute_value_object(
                       "l0"."value_kind",

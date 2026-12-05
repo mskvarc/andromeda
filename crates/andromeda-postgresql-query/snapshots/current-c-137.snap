@@ -71,7 +71,7 @@ WHERE
                           AND pg_input_is_valid(
                             regexp_replace(
                               COALESCE("dm"."value" -> ('@value'), "dm"."value") #>> ('{}'), '^0000(.*)$', E'0001\\1 BC'), 'timestamptz')) THEN (regexp_replace(COALESCE("dm"."value" -> ('@value'), "dm"."value") #>> ('{}'), '^0000(.*)$', E'0001\\1 BC'))::timestamptz END) = $2)))))) AND "ca"."entity_key" = "entities"."entity_key")
-1: Int 37
+1: Int 38
 2: ChronoDateTimeUtc '2024-01-15 12:00:00.000000 +00:00'
 3: String '[{"@value": "2024-01-15T12:00:00Z", "@type": "https://uri.etsi.org/ngsi-ld/DateTime"}]'
 4: String 'https://uri.etsi.org/ngsi-ld/DateTime'
