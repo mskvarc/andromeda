@@ -18,6 +18,7 @@ use crate::{
         contained_node::{ContainedElements, ContainedMembers, ContainedNode},
         context_reading::ContextReading,
     },
+    expansion_key_terms::ExpansionKeyTerms,
     value_budget::ValueBudget,
 };
 use andromeda_json_literal::{JsonLiteral, admission::JsonLiteralError};
@@ -190,6 +191,13 @@ impl<'c: 'n, 'n, N: CompactNode<'n>> CompactNode<'n> for ContextNode<'c, N> {
         match self {
             ContextNode::Aliased(node) => node.redefines_core_terms(),
             ContextNode::Contained(node) => node.redefines_core_terms(),
+        }
+    }
+
+    fn key_terms(self) -> &'n ExpansionKeyTerms {
+        match self {
+            ContextNode::Aliased(node) => node.key_terms(),
+            ContextNode::Contained(node) => node.key_terms(),
         }
     }
 }

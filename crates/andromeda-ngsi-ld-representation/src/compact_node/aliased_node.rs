@@ -8,10 +8,16 @@
 //! is never renamed inside: what a node holds as JSON is taken from the node as
 //! it was written. A member written under a term that redefines its core term
 //! is handed up under the core name, marked with the term.
+//!
+//! Every node read through a context is read through this layer, so it also
+//! answers which terms of that context JSON-LD expansion reads otherwise than
+//! as a term ([`ExpansionKeyTerms`]), for a reader to ask what expansion makes
+//! of a member written under one.
 
 use crate::{
     compact_node::{CompactNode, NodeKind, NodeShape, WalkedChildren, compact_member_name::CompactMemberName, context_reading::ContextReading},
     core_term_aliases::{CoreTermAliases, Standing},
+    expansion_key_terms::ExpansionKeyTerms,
     value_budget::ValueBudget,
 };
 use andromeda_json_literal::{JsonLiteral, admission::JsonLiteralError};
@@ -27,17 +33,22 @@ pub struct AliasedNode<'a, N> {
     node: N,
     /// The aliases its members are read through.
     aliases: &'a CoreTermAliases,
+    /// The terms of its context that expansion reads otherwise than as a
+    /// term.
+    keys: &'a ExpansionKeyTerms,
     /// What the node stands for.
     standing: Standing,
 }
 
 impl<'a, N> AliasedNode<'a, N> {
-    /// Read `node` through `aliases`.
+    /// Read `node` through `aliases`, under a context whose terms that
+    /// expansion reads otherwise than as a term are `keys`.
     #[must_use]
-    pub const fn new(node: N, aliases: &'a CoreTermAliases) -> AliasedNode<'a, N> {
+    pub const fn new(node: N, aliases: &'a CoreTermAliases, keys: &'a ExpansionKeyTerms) -> AliasedNode<'a, N> {
         AliasedNode {
             node,
             aliases,
+            keys,
             standing: Standing::Node,
         }
     }
@@ -51,6 +62,9 @@ pub struct AliasedElements<'a, I> {
     items: I,
     /// The aliases they are read through.
     aliases: &'a CoreTermAliases,
+    /// The terms of their context that expansion reads otherwise than as a
+    /// term.
+    keys: &'a ExpansionKeyTerms,
     /// What the array, and so each of its elements, stands for.
     standing: Standing,
 }
@@ -59,8 +73,8 @@ impl<'a, N, I: Iterator<Item = N>> Iterator for AliasedElements<'a, I> {
     type Item = AliasedNode<'a, N>;
 
     fn next(&mut self) -> Option<AliasedNode<'a, N>> {
-        let (aliases, standing) = (self.aliases, self.standing);
-        self.items.next().map(|node| AliasedNode { node, aliases, standing })
+        let (aliases, keys, standing) = (self.aliases, self.keys, self.standing);
+        self.items.next().map(|node| AliasedNode { node, aliases, keys, standing })
     }
 
     fn size_hint(&self) -> (usize, Option<usize>) {
@@ -82,6 +96,9 @@ pub struct AliasedMembers<'a, I> {
     members: I,
     /// The aliases their names are read through.
     aliases: &'a CoreTermAliases,
+    /// The terms of their context that expansion reads otherwise than as a
+    /// term.
+    keys: &'a ExpansionKeyTerms,
 }
 
 impl<'a: 'n, 'n, N, I: Iterator<Item = (CompactMemberName<'n>, N)>> Iterator for AliasedMembers<'a, I> {
@@ -96,6 +113,7 @@ impl<'a: 'n, 'n, N, I: Iterator<Item = (CompactMemberName<'n>, N)>> Iterator for
             AliasedNode {
                 node,
                 aliases: self.aliases,
+                keys: self.keys,
                 standing,
             },
         ))
@@ -117,13 +135,18 @@ impl<'a: 'n, 'n, N: CompactNode<'n>> CompactNode<'n> for AliasedNode<'a, N> {
     type Members = AliasedMembers<'a, N::Members>;
 
     fn walk(self) -> NodeShape<'n, AliasedElements<'a, N::Elements>, AliasedMembers<'a, N::Members>> {
-        let (aliases, standing) = (self.aliases, self.standing);
+        let (aliases, keys, standing) = (self.aliases, self.keys, self.standing);
         match self.node.walk() {
             NodeShape::String(text) => NodeShape::String(aliases.string(text, standing)),
             shape @ (NodeShape::Null | NodeShape::Boolean(_) | NodeShape::Number(_) | NodeShape::Array(_) | NodeShape::Object(_) | NodeShape::Geometry(_)) => {
                 shape.map_children(
-                    |items| AliasedElements { items, aliases, standing },
-                    |members| AliasedMembers { members, aliases },
+                    |items| AliasedElements {
+                        items,
+                        aliases,
+                        keys,
+                        standing,
+                    },
+                    |members| AliasedMembers { members, aliases, keys },
                 )
             }
         }
@@ -175,5 +198,9 @@ impl<'a: 'n, 'n, N: CompactNode<'n>> CompactNode<'n> for AliasedNode<'a, N> {
 
     fn redefines_core_terms(self) -> bool {
         self.aliases.redefines_core_terms()
+    }
+
+    fn key_terms(self) -> &'n ExpansionKeyTerms {
+        self.keys
     }
 }

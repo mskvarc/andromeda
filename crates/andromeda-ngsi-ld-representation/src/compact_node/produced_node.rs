@@ -12,6 +12,7 @@
 
 use crate::{
     compact_node::{CompactNode, NodeKind, NodeShape, WalkedChildren, compact_member_name::CompactMemberName, context_reading::ContextReading},
+    expansion_key_terms::ExpansionKeyTerms,
     value_budget::ValueBudget,
 };
 use andromeda_json_literal::{JsonLiteral, admission::JsonLiteralError};
@@ -193,5 +194,9 @@ impl<'n, N: CompactNode<'n>> CompactNode<'n> for ProducedNode<N> {
 
     fn redefines_core_terms(self) -> bool {
         self.node.redefines_core_terms()
+    }
+
+    fn key_terms(self) -> &'n ExpansionKeyTerms {
+        self.node.key_terms()
     }
 }

@@ -8,6 +8,7 @@ use crate::{
         geo_property_value::GeoPropertyValue,
         instance::{Attribute, AttributeValue},
         member_reading::MemberReading,
+        merge_instance::Declaration,
         merge_member::MergeMember,
         object_list::ObjectListEntryRefusal,
         patched::Patched,
@@ -27,7 +28,7 @@ use andromeda_ngsi_ld_representation::{
     context_terms::ContextTerms,
     core_term_aliases::CoreTermAliases,
     decode_message::DecodeMessage,
-    expansion_key_terms::ExpansionKeyTerms,
+    expansion_key_terms::{ExpansionKeyTerms, TermReading},
     string_literal::StringForm,
 };
 use pretty_assertions::assert_eq;
@@ -263,6 +264,28 @@ fn a_merge_reads_the_null_written_as_a_value_object_as_a_removal() {
         };
         assert_eq!(matches!(read.value, Some(Patched::Null)), removed, "{instance}");
     }
+}
+
+/// JSON-LD 1.1 API, Expansion Algorithm step 13.6: a member written under a
+/// term typed `@json` is one JSON literal, so a merge removes the attribute by
+/// the bare Null alone, and reads the Null written as a value object there as
+/// the JSON data it is.
+#[test]
+fn a_merge_reads_the_null_written_as_a_value_object_under_a_json_term_as_data() {
+    let mut keys = ExpansionKeyTerms::core().clone();
+    keys.record("settings", TermReading::Literal);
+    let terms = ContextTerms::new(CoreTermAliases::keyword_spellings().clone(), ContainerTerms::none(), keys);
+    let merged = |name: &str, member: &Value| {
+        let text = RawValue::from_string(member.to_string()).expect("the member is JSON");
+        <MergeMember as MemberReading>::from_node(name, terms.reading().read(JsonPiece::new(&text))).expect("the merge member reads")
+    };
+    let value_object = json!({"@value": "urn:ngsi-ld:null"});
+    assert!(matches!(merged("settings", &json!("urn:ngsi-ld:null")), MergeMember::NgsiLdNull));
+    assert!(matches!(merged("owner", &value_object), MergeMember::NgsiLdNull));
+    let MergeMember::Single(data) = merged("settings", &value_object) else {
+        panic!("one instance holding the JSON literal");
+    };
+    assert_eq!(data.declaration, Declaration::Concise(literal(r#"{"@value":"urn:ngsi-ld:null"}"#)));
 }
 
 /// The `@language` container of `languageMap` makes every key of an object

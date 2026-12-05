@@ -132,14 +132,23 @@ async fn a_first_level_null_removes_the_member_of_a_merge_only() {
 }
 
 /// Clause 4.5.0 with JSON-LD 1.1 expansion: the Null as the one element of
-/// an array, or as the `@id` of a node reference, is the same Null as the
-/// bare string, so a merge removes the whole member by each, a notification
-/// reports it deleted by each, and any other write reads each as a concise
-/// Property deleting its value.
+/// an array, as the `@id` of a node reference, or as the string of a value
+/// object, the form compaction writes it in under a default language (JSON-LD
+/// 1.1 API section 6.3.2), is the same Null as the bare string, so a merge
+/// removes the whole member by each, a notification reports it deleted by
+/// each, and any other write reads each as a concise Property deleting its
+/// value.
 #[tokio::test]
 async fn every_spelling_of_a_first_level_null_is_read_as_the_bare_null() {
     let engine = engine();
-    for spelling in [json!([NULL]), json!({"@id": NULL}), json!({"id": NULL}), json!([{"@id": NULL}])] {
+    for spelling in [
+        json!([NULL]),
+        json!({"@id": NULL}),
+        json!({"id": NULL}),
+        json!([{"@id": NULL}]),
+        json!({"@value": NULL}),
+        json!([{"@value": NULL}]),
+    ] {
         let merged = patch(&engine, json!({"owner": spelling}), Normalization::MemberDeletions)
             .await
             .expect("expands")

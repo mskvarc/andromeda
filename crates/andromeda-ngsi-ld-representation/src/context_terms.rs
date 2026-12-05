@@ -1,12 +1,12 @@
 //! The terms of one processed context that decide how a document written
 //! under it is read, held for as long as the context is.
 //!
-//! [`ContextReading`] borrows the aliases and the containers of a context for
-//! one reading. A request context is admitted once and read from many places
-//! (the body, each batch item, a Temporal Evolution), so the admission keeps
-//! them together as [`ContextTerms`], beside the terms the clause 4.6.4 key
-//! rule reads a written value through, and lends a [`ContextReading`] to each
-//! reader.
+//! [`ContextReading`] borrows the aliases, the containers and the terms
+//! expansion reads otherwise than as a term of a context for one reading. A
+//! request context is admitted once and read from many places (the body, each
+//! batch item, a Temporal Evolution), so the admission keeps them together as
+//! [`ContextTerms`], the last also the terms the clause 4.6.4 key rule reads a
+//! written value through, and lends a [`ContextReading`] to each reader.
 
 use crate::{
     compact_node::context_reading::ContextReading,
@@ -77,8 +77,8 @@ impl ContextTerms {
 
     /// How a document written under the context is read.
     #[must_use]
-    pub const fn reading(&self) -> ContextReading<'_> {
-        ContextReading::new(&self.aliases, &self.containers)
+    pub fn reading(&self) -> ContextReading<'_> {
+        ContextReading::new(&self.aliases, &self.containers).with_key_terms(&self.keys)
     }
 }
 

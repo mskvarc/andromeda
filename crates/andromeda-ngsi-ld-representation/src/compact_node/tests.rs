@@ -6,10 +6,12 @@ use crate::{
         aliased_node::AliasedNode,
         bounded_piece::BoundedPiece,
         context_reading::ContextReading,
+        null_spelling::is_member_ngsi_ld_null,
         produced_node::ProducedNode,
     },
     container_terms::{ContainerTerms, TermContainer},
     core_term_aliases::CoreTermAliases,
+    expansion_key_terms::{ExpansionKeyTerms, TermReading},
     value_budget::ValueBudget,
 };
 use andromeda_json_literal::{JsonLiteral, piece::JsonPiece};
@@ -124,7 +126,7 @@ fn every_stack_reads_a_document_four_levels_deep_as_written() {
     let read = |summaries: [String; 2], stack: &str| pretty_assertions::assert_eq!(summaries, expected, "{stack}");
     read([summary(piece), walked(piece)], "text");
     read([summary(bounded), walked(bounded)], "bounded");
-    let core_terms = AliasedNode::new(bounded, aliases);
+    let core_terms = AliasedNode::new(bounded, aliases, ExpansionKeyTerms::core());
     read([summary(core_terms), walked(core_terms)], "aliased");
     let produced = ProducedNode::new(core_terms);
     read([summary(produced), walked(produced)], "produced");
@@ -150,8 +152,9 @@ fn every_stack_bounds_the_children_it_hands_up_without_nest_terms() {
     let expected = (Some(3), Some(2));
     pretty_assertions::assert_eq!(upper_bounds(piece), expected, "text");
     pretty_assertions::assert_eq!(upper_bounds(bounded), expected, "bounded");
-    pretty_assertions::assert_eq!(upper_bounds(AliasedNode::new(bounded, aliases)), expected, "aliased");
-    pretty_assertions::assert_eq!(upper_bounds(ProducedNode::new(AliasedNode::new(bounded, aliases))), expected, "produced");
+    let keys = ExpansionKeyTerms::core();
+    pretty_assertions::assert_eq!(upper_bounds(AliasedNode::new(bounded, aliases, keys)), expected, "aliased");
+    pretty_assertions::assert_eq!(upper_bounds(ProducedNode::new(AliasedNode::new(bounded, aliases, keys))), expected, "produced");
     pretty_assertions::assert_eq!(
         upper_bounds(ProducedNode::new(ContextReading::new(aliases, &none).read(bounded))),
         expected,
@@ -207,7 +210,7 @@ fn names_and_type_strings_are_read_as_core_terms_at_every_depth() {
     aliases.alias("Prop", "Property");
     let text = written(r#"{"kind": "Prop", "a": {"kind": ["Prop", "x"], "b": [{"kind": "Prop", "v": "Prop"}]}}"#);
     pretty_assertions::assert_eq!(
-        summary(AliasedNode::new(JsonPiece::new(&text), &aliases)),
+        summary(AliasedNode::new(JsonPiece::new(&text), &aliases, ExpansionKeyTerms::core())),
         r#"{type:"Property",a:{type:["Property","x"],b:[{type:"Property",v:"Prop"}]}}"#
     );
 }
@@ -255,16 +258,17 @@ fn a_geometry_is_read_from_its_text() {
     assert!(written.is_ok(), "{written:?}");
 }
 
-/// Whether `value`, written in place of a whole attribute member, is the
-/// NGSI-LD Null.
+/// Whether `value`, written under the term `owner` in place of a whole
+/// attribute member, is the NGSI-LD Null.
 fn is_member_null(value: &Value) -> bool {
     let text = raw(value);
-    JsonPiece::new(&text).is_member_ngsi_ld_null()
+    is_member_ngsi_ld_null(JsonPiece::new(&text), "owner")
 }
 
 /// Clause 4.5.0 with JSON-LD 1.1 expansion: an array of one element expands
-/// as the element, and a node reference to the Null is the Null, so every
-/// such spelling of a whole member is the Null.
+/// as the element, a node reference to the Null is the Null, and so is a value
+/// object holding it (JSON-LD 1.1 API section 6.3.2), so every such spelling
+/// of a whole member is the Null.
 #[test]
 fn every_spelling_expanding_to_the_null_is_a_member_null() {
     for spelling in [
@@ -273,26 +277,61 @@ fn every_spelling_expanding_to_the_null_is_a_member_null() {
         json!({"@id": "urn:ngsi-ld:null"}),
         json!({"id": "urn:ngsi-ld:null"}),
         json!([{"@id": "urn:ngsi-ld:null"}]),
+        json!({"@value": "urn:ngsi-ld:null"}),
+        json!({"@language": "fr", "@value": "urn:ngsi-ld:null", "@direction": "rtl"}),
+        json!([{"@value": "urn:ngsi-ld:null"}]),
     ] {
         assert!(is_member_null(&spelling), "{spelling}");
     }
 }
 
 /// The Null beside anything else, or under any other member, is no member
-/// Null: an object naming more than its `@id` is a node, and an array of two
+/// Null: an object naming more than its `@id` is a node, a value object
+/// holding another member is no value object of a string, and an array of two
 /// elements is two values.
 #[test]
 fn the_null_beside_other_data_is_no_member_null() {
     for spelling in [
         json!(["urn:ngsi-ld:null", "urn:ngsi-ld:null"]),
         json!({"@id": "urn:ngsi-ld:null", "type": "Thing"}),
+        json!({"@id": "urn:ngsi-ld:null", "@value": "urn:ngsi-ld:null"}),
+        json!({"@value": "urn:ngsi-ld:null", "@id": "urn:ngsi-ld:null"}),
+        json!({"@value": "urn:ngsi-ld:null", "type": "Property"}),
+        json!({"type": "Property", "@value": "urn:ngsi-ld:null"}),
+        json!({"@value": "urn:ngsi-ld:null", "@language": 5}),
+        json!({"@language": "fr"}),
         json!({"value": "urn:ngsi-ld:null"}),
         json!({"object": "urn:ngsi-ld:null"}),
         json!([["urn:ngsi-ld:null"]]),
         json!("https://uri.etsi.org/ngsi-ld/null"),
         json!(null),
         json!([]),
+        json!({}),
     ] {
         assert!(!is_member_null(&spelling), "{spelling}");
+    }
+}
+
+/// JSON-LD 1.1 API, Expansion Algorithm step 13.6: under a term typed `@json`
+/// the member is one JSON literal, which is the Null as the string itself
+/// alone; every other spelling is a JSON object or array, and data.
+#[test]
+fn under_a_term_typed_json_only_the_bare_string_is_a_member_null() {
+    let mut keys = ExpansionKeyTerms::core().clone();
+    keys.record("settings", TermReading::Literal);
+    let reading = ContextReading::keyword_spellings().with_key_terms(&keys);
+    let member_null = |value: &Value, term: &str| {
+        let text = raw(value);
+        is_member_ngsi_ld_null(reading.read(JsonPiece::new(&text)), term)
+    };
+    assert!(member_null(&json!("urn:ngsi-ld:null"), "settings"));
+    for spelling in [
+        json!({"@value": "urn:ngsi-ld:null"}),
+        json!([{"@value": "urn:ngsi-ld:null"}]),
+        json!(["urn:ngsi-ld:null"]),
+        json!({"@id": "urn:ngsi-ld:null"}),
+    ] {
+        assert!(!member_null(&spelling, "settings"), "{spelling}");
+        assert!(member_null(&spelling, "owner"), "{spelling}");
     }
 }

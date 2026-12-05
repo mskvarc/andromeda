@@ -40,17 +40,14 @@ pub mod compact_member_name;
 pub mod contained_node;
 pub mod context_node;
 pub mod context_reading;
-mod null_reference;
+pub mod null_spelling;
 mod piece_node;
 pub mod produced_node;
 pub mod redefined_scan;
 
 use crate::{
-    compact_node::{
-        compact_member_name::CompactMemberName,
-        context_reading::ContextReading,
-        null_reference::{is_null_object, names_the_null},
-    },
+    compact_node::{compact_member_name::CompactMemberName, context_reading::ContextReading},
+    expansion_key_terms::ExpansionKeyTerms,
     value_budget::ValueBudget,
 };
 use andromeda_json_literal::{JsonLiteral, admission::JsonLiteralError};
@@ -200,6 +197,13 @@ pub trait CompactNode<'n>: Copy + 'n {
         false
     }
 
+    /// The terms of the context the node is read under that JSON-LD
+    /// expansion reads otherwise than as a term: those of the Core
+    /// `@context` for a node read under no other.
+    fn key_terms(self) -> &'n ExpansionKeyTerms {
+        ExpansionKeyTerms::core()
+    }
+
     /// The node read as a written `GeoJSON` geometry object (IETF RFC 7946
     /// section 3.1) of an NGSI-LD document, its member names read through the
     /// terms of its context as [`CompactNode::decoded_through_terms`] reads
@@ -253,20 +257,6 @@ pub trait CompactNode<'n>: Copy + 'n {
     /// 4.5.0).
     fn is_ngsi_ld_null(self) -> bool {
         self.text().is_some_and(|text| is_ngsi_ld_null(&text))
-    }
-
-    /// Whether the node, written in place of a whole attribute member, is the
-    /// NGSI-LD Null in a spelling JSON-LD expands to the same Null (clause
-    /// 4.5.0): the string itself, an array holding it alone (an array of one
-    /// element expands as that element), a node reference whose `@id` is it
-    /// or a value object holding it, alone or as the one element of an array.
-    fn is_member_ngsi_ld_null(self) -> bool {
-        match self.walk() {
-            NodeShape::Array(items) => only(items).is_some_and(|item| item.is_ngsi_ld_null() || is_null_object(item)),
-            NodeShape::Object(members) => names_the_null(members),
-            NodeShape::String(text) => is_ngsi_ld_null(&text),
-            NodeShape::Null | NodeShape::Boolean(_) | NodeShape::Number(_) | NodeShape::Geometry(_) => false,
-        }
     }
 }
 
