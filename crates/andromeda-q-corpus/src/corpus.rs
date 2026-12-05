@@ -238,6 +238,12 @@ pub const CORPUS: &[CorpusCase] = &[
     local("C-139", "jt!=2024-01-15T12:00:00Z", &[E21]),
     local("C-140", "jm==5", &[E21]),
     local("C-141", "jm>4", &[]),
+    local("C-142", "jl.sub==5", &[E21]),
+    local("C-143", "jl.sub>3", &[E21]),
+    local("C-144", "jl.sub==\"5\"", &[]),
+    local("C-145", "jd==4", &[]),
+    local("C-146", "jd==\"4\"", &[E21]),
+    local("C-147", "jd==7", &[E21]),
 ];
 
 #[cfg(test)]

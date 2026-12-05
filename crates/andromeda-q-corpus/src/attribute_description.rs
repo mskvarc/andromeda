@@ -28,6 +28,10 @@ pub struct CorpusInstance {
     pub observed_at: Option<&'static str>,
     /// The `unitCode` of the instance, if it has one.
     pub unit_code: Option<&'static str>,
+    /// The data type the instance's `valueType` names, which declares every
+    /// primitive member of its value (clause 4.5.2); `None` when it names
+    /// none.
+    pub value_type: Option<CorpusDatatype>,
     /// The Attributes of the instance, which clause 4.9 reaches with `.`.
     pub sub_attributes: &'static [CorpusAttribute],
 }
@@ -101,6 +105,8 @@ pub enum CorpusDatatype {
     Time,
     /// An `xsd:double`.
     Double,
+    /// An `xsd:integer`.
+    Integer,
 }
 
 /// The object of a Relationship or a `ListRelationship`.

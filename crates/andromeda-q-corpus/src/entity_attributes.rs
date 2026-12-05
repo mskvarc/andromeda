@@ -22,6 +22,7 @@ const fn instance(content: CorpusContent) -> CorpusInstance {
         dataset_id: None,
         observed_at: None,
         unit_code: None,
+        value_type: None,
         sub_attributes: &[],
     }
 }
@@ -208,9 +209,17 @@ const E19_ATTRIBUTES: &[CorpusAttribute] = &[
 /// `rows` the one-element array of the object `{a: 5}`.
 const E20_ATTRIBUTES: &[CorpusAttribute] = &[attribute!("rows", Property(&[Members(&[("a", &[Integer(5)])])]))];
 /// The JSON literals 5, `[1, 2]`, "abc", true and an object shaped as a
-/// `DateTime` value object, and the array of the literal 5 and the number 7.
+/// `DateTime` value object, and the array of the literal 5 and the number 7;
+/// the literal 5 under `jl.sub`, and the literal "4" and the number 7 beside
+/// a `valueType` naming `xsd:integer`.
 const E21_ATTRIBUTES: &[CorpusAttribute] = &[
-    attribute!("jl", Property(&[JsonLiteral("5")])),
+    CorpusAttribute {
+        term: "jl",
+        instances: &[CorpusInstance {
+            sub_attributes: &[attribute!("sub", Property(&[JsonLiteral("5")]))],
+            ..instance(Property(&[JsonLiteral("5")]))
+        }],
+    },
     attribute!("ja", Property(&[JsonLiteral("[1,2]")])),
     attribute!("js", Property(&[JsonLiteral("\"abc\"")])),
     attribute!("jb", Property(&[JsonLiteral("true")])),
@@ -221,6 +230,13 @@ const E21_ATTRIBUTES: &[CorpusAttribute] = &[
         )])
     ),
     attribute!("jm", Property(&[JsonLiteral("5"), Integer(7)])),
+    CorpusAttribute {
+        term: "jd",
+        instances: &[CorpusInstance {
+            value_type: Some(CorpusDatatype::Integer),
+            ..instance(Property(&[JsonLiteral("\"4\""), Integer(7)]))
+        }],
+    },
 ];
 
 impl CorpusEntity {
@@ -287,7 +303,7 @@ mod tests {
             written_terms(),
             [
                 "n", "s", "b", "other", "r", "rl", "l", "d", "tm", "f", "g", "m", "k", "src", "addr", "h", "hp", "location", "vp", "lp", "jp", "jn", "link",
-                "link2", "llink", "hm", "n1", "e0", "t", "jw", "place", "rows", "jl", "ja", "js", "jb", "jt", "jm"
+                "link2", "llink", "hm", "n1", "e0", "t", "jw", "place", "rows", "jl", "sub", "ja", "js", "jb", "jt", "jm", "jd"
             ]
         );
     }
