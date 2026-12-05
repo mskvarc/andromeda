@@ -17,21 +17,29 @@
 //! such a member means what the processor expands it to, which the decoding
 //! cannot ask for. The members are found in one pass over the text and read
 //! in rounds bounded by how deep they nest, never by how many there are, and
-//! the body is decoded once with those readings; the finding, the reading and
-//! the decoding run on the blocking pool together, under one permit, when the
-//! body is large. The first member the decoding meets that the processor read
-//! as no value of its core member refuses the body with `BadRequestData`
-//! naming that member. A body read under any other context is read with no
-//! reading.
+//! the body is decoded once with those readings. A body large enough to leave
+//! the executor by its length alone has its members found, read and decoded on
+//! the blocking pool together, under one permit. A smaller body has its
+//! members found on the calling task, where its decoding alone would run, and
+//! once it holds any, the reading and the decoding are weighed by the work
+//! they are bounded by ([`HELD_MEMBER_WORK_LENGTHS`] body lengths), so a body
+//! whose reading costs what a large decode does leaves the executor too. A
+//! body holding none is decoded where its length decides. The first member
+//! the decoding meets that the processor read as no value of its core member
+//! refuses the body with `BadRequestData` naming that member. A body read
+//! under any other context is read with no reading.
 
 use crate::{
-    blocking_decode::{BlockingDecodePolicy, decode_payload, read_payload},
+    blocking_decode::{BlockingDecodePolicy, DecodeSite, decode_payload, decode_site, read_payload},
     undecodable_body::{DecodeReason, UndecodableBody},
 };
 use andromeda_failure_classification::{classified_report::ClassifiedReport, internal_failure_summary::InternalFailureSummary};
 use andromeda_http_response::problem_response::ProblemResponse;
 use andromeda_jsonld::{redefined_member_expansion::RedefinedMemberExpansion, user_context_admission::AdmittedContext};
-use andromeda_ngsi_ld_expansion::{held_member_readings::HeldMemberReadings, held_member_refusal::HeldMemberRefusal};
+use andromeda_ngsi_ld_expansion::{
+    held_member_readings::{HeldMemberReadings, READ_BODY_LENGTHS},
+    held_member_refusal::HeldMemberRefusal,
+};
 use andromeda_ngsi_ld_lexicon::attribute_name::AttributeName;
 use andromeda_ngsi_ld_model::attribute::{member_reading::MemberReading, written_attribute::WrittenAttribute};
 use andromeda_ngsi_ld_problem_details::error_type::NgsiLdErrorType;
@@ -45,6 +53,14 @@ use andromeda_ngsi_ld_representation::{
 use axum::{body::Bytes, http::Uri};
 use std::sync::Arc;
 use thiserror::Error;
+
+/// How many times the length of a body holding members under terms
+/// redefining core terms the reading of those members and the decoding of the
+/// body weigh against the size from which decoding leaves the executor: the
+/// body decoded once, and at most [`READ_BODY_LENGTHS`] body lengths of values
+/// read by the processor, each expanded under its term and under the core
+/// term.
+pub(crate) const HELD_MEMBER_WORK_LENGTHS: usize = 1 + 2 * READ_BODY_LENGTHS;
 
 /// How a body is read from its admitted text under the terms of its context,
 /// for the request it names.
@@ -125,7 +141,8 @@ impl<T: Send + 'static> SubmittedBody<T> {
     /// Read the body through `terms`, every member under a term redefining a
     /// core term read by the JSON-LD processor through `expansion` first, and
     /// decode it once with those readings: all of it on the blocking pool,
-    /// under one permit, when the body is large.
+    /// under one permit, when the body is large, and otherwise the members
+    /// found on the calling task and the rest placed by the work it weighs.
     async fn read_with_held_members(self, terms: &Arc<ContextTerms>, expansion: &RedefinedMemberExpansion) -> Result<T, ProblemResponse> {
         let SubmittedBody {
             text,
@@ -142,9 +159,15 @@ impl<T: Send + 'static> SubmittedBody<T> {
             expansion: expansion.clone(), // clone: the reading may move to the blocking pool, which takes what it reads by value
             read,
         };
-        read_payload(blocking_decode.as_ref(), bytes, move || body.read())
-            .await
-            .map_err(|failure| ProblemResponse::classified(failure.report(), instance))?
+        let policy = blocking_decode.as_ref();
+        let outcome = match decode_site(policy, bytes) {
+            DecodeSite::BlockingPool => read_payload(policy, bytes, move || body.read()).await,
+            DecodeSite::CallingTask => {
+                let found = body.found()?;
+                read_payload(policy, body.work_bytes(&found), move || body.read_found(found)).await
+            }
+        };
+        outcome.map_err(|failure| ProblemResponse::classified(failure.report(), instance))?
     }
 }
 
@@ -164,12 +187,33 @@ struct HeldMemberBody<T> {
 }
 
 impl<T> HeldMemberBody<T> {
-    /// The members of the text found, read by the processor, and the body
+    /// The members of the text found, then read and the body decoded as
+    /// [`HeldMemberBody::read_found`] does.
+    async fn read(self) -> Result<T, ProblemResponse> {
+        let found = self.found()?;
+        self.read_found(found).await
+    }
+
+    /// The members of the text written under terms redefining core terms,
+    /// outside the values of such members.
+    fn found(&self) -> Result<Vec<HeldMember>, ProblemResponse> {
+        held_members(&self.text, self.terms.reading().aliases()).map_err(|error| self.undecodable(error))
+    }
+
+    /// The length of a payload whose decode costs what reading `found` and
+    /// decoding the body do: the body's own length when it holds no member.
+    const fn work_bytes(&self, found: &[HeldMember]) -> usize {
+        match found {
+            [] => self.text.len(),
+            [_, ..] => self.text.len().saturating_mul(HELD_MEMBER_WORK_LENGTHS),
+        }
+    }
+
+    /// The members `found` in the text read by the processor, and the body
     /// decoded once with their readings; the first member the decoding met
     /// with no reading refuses it.
-    async fn read(self) -> Result<T, ProblemResponse> {
+    async fn read_found(self, found: Vec<HeldMember>) -> Result<T, ProblemResponse> {
         let aliases = self.terms.reading().aliases();
-        let found = held_members(&self.text, aliases).map_err(|error| self.undecodable(error))?;
         let (holding, mut refusals) = HeldMemberReadings::read(found, self.text.len(), aliases, &self.expansion)
             .await
             .map_err(|error| self.undecodable(error))?

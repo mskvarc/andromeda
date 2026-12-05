@@ -7,7 +7,7 @@
 use crate::{
     blocking_decode::BlockingDecodePolicy,
     jsonld::{JsonLd, read_request_body, tests::with_content_length},
-    submitted_body::SubmittedBody,
+    submitted_body::{HELD_MEMBER_WORK_LENGTHS, SubmittedBody},
 };
 use andromeda_failure_classification::classified_report::ClassifiedReport;
 use andromeda_http_response::problem_response::ProblemResponse;
@@ -42,7 +42,7 @@ use std::{
         OnceLock,
         atomic::{AtomicUsize, Ordering},
     },
-    thread,
+    thread::{self, ThreadId},
 };
 
 /// The IRI of a core term.
@@ -517,29 +517,77 @@ async fn a_member_nested_past_the_values_the_body_lets_be_read_is_refused_naming
     );
 }
 
-/// A body at the threshold of the blocking policy has its members found, read
-/// by the processor and decoded on the blocking pool, and reads as the body
-/// read on the calling task does.
-#[tokio::test]
-async fn the_members_of_a_body_at_the_blocking_threshold_are_read_beside_the_executor() {
-    let context = json!({"v": {"@id": core("hasValue"), "@type": "https://example.org/T"}});
-    let text = written(&context, &json!({"type": "Snapshot", "receiverInfo": receiver_info(3, "v")}));
+/// A Snapshot body whose `receiverInfo` entries carry their value under
+/// `value`.
+fn snapshot(value: &str) -> Value {
+    json!({"type": "Snapshot", "receiverInfo": receiver_info(3, value)})
+}
+
+/// A context defining `v` for `value`, typed with a datatype.
+fn value_term() -> Value {
+    json!({"v": {"@id": core("hasValue"), "@type": "https://example.org/T"}})
+}
+
+/// The thread the Snapshot written as `body` under the inline user
+/// `@context` `context` was decoded on, under a blocking policy leaving the
+/// executor from the size `threshold` gives for the length of the body's
+/// text, and what the body read as.
+async fn snapshot_decoding(context: &Value, body: &Value, threshold: impl FnOnce(usize) -> usize) -> (ThreadId, SnapshotInput) {
+    let text = written(context, body);
     let admitted = admitted_context::<SnapshotInput>(&text).await;
     let decoded_on = Arc::new(OnceLock::new());
     let decoding = Arc::clone(&decoded_on);
+    let policy = BlockingDecodePolicy::new(threshold(text.len()), NonZeroUsize::MIN);
     let body = SubmittedBody::new(
         Bytes::from(text),
         Uri::from_static("/ngsi-ld/v1/snapshots"),
-        Some(BlockingDecodePolicy::new(0, NonZeroUsize::MIN)),
+        Some(policy),
         move |text, reading, uri| {
             decoding.get_or_init(|| thread::current().id());
             read_request_body::<SnapshotInput>(text, reading, uri, None)
         },
     );
-    let held = body.admitted(&admitted).await.expect("the entries are read");
-    let expected = read::<SnapshotInput>(&json!({}), &json!({"type": "Snapshot", "receiverInfo": receiver_info(3, "value")}))
+    let read = body.admitted(&admitted).await.expect("the entries are read");
+    (*decoded_on.get().expect("the body is decoded"), read)
+}
+
+/// A body at the threshold of the blocking policy has its members found, read
+/// by the processor and decoded on the blocking pool, and reads as the body
+/// read on the calling task does.
+#[tokio::test]
+async fn the_members_of_a_body_at_the_blocking_threshold_are_read_beside_the_executor() {
+    let (decoded_on, held) = snapshot_decoding(&value_term(), &snapshot("v"), |_| 0).await;
+    let expected = read::<SnapshotInput>(&json!({}), &snapshot("value"))
         .await
         .expect("the entries are read under the core terms");
     pretty_assertions::assert_eq!(format!("{held:?}"), format!("{expected:?}"));
-    assert!(decoded_on.get().is_some_and(|decoded| *decoded != thread::current().id()));
+    assert_ne!(decoded_on, thread::current().id());
+}
+
+/// The reading of the members a body holds under a term redefining a core
+/// term weighs [`HELD_MEMBER_WORK_LENGTHS`] times the body's length, so a body
+/// below the threshold holding one is read and decoded on the blocking pool
+/// once that weight reaches the threshold.
+#[tokio::test]
+async fn a_body_below_the_blocking_threshold_holding_a_member_is_read_beside_the_executor_once_its_reading_reaches_it() {
+    let (decoded_on, held) = snapshot_decoding(&value_term(), &snapshot("v"), |bytes| bytes * HELD_MEMBER_WORK_LENGTHS).await;
+    let expected = read::<SnapshotInput>(&json!({}), &snapshot("value"))
+        .await
+        .expect("the entries are read under the core terms");
+    pretty_assertions::assert_eq!(format!("{held:?}"), format!("{expected:?}"));
+    assert_ne!(decoded_on, thread::current().id());
+}
+
+#[tokio::test]
+async fn a_body_holding_a_member_whose_reading_weighs_less_than_the_blocking_threshold_is_read_on_the_calling_task() {
+    let (decoded_on, _) = snapshot_decoding(&value_term(), &snapshot("v"), |bytes| bytes * HELD_MEMBER_WORK_LENGTHS + 1).await;
+    pretty_assertions::assert_eq!(decoded_on, thread::current().id());
+}
+
+/// A body holding no member under a term redefining a core term is decoded
+/// where a body of its length under any other context is.
+#[tokio::test]
+async fn a_body_below_the_blocking_threshold_holding_no_held_member_is_decoded_on_the_calling_task() {
+    let (decoded_on, _) = snapshot_decoding(&value_term(), &snapshot("value"), |bytes| bytes + 1).await;
+    pretty_assertions::assert_eq!(decoded_on, thread::current().id());
 }
