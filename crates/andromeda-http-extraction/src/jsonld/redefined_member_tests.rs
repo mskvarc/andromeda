@@ -33,7 +33,7 @@ use axum::{
     http::{Request, Uri, header::CONTENT_TYPE},
 };
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::{Deserializer, Value, json};
 use std::{
     fmt::Debug,
     num::NonZeroUsize,
@@ -501,7 +501,7 @@ async fn a_member_nested_past_the_values_the_body_lets_be_read_is_refused_naming
     let admitted = admitted_context::<SubscriptionRequest>(&text).await;
     let limit = READ_BODY_LENGTHS * text.len();
     let body = SubmittedBody::new(Bytes::from(text), Uri::from_static("/ngsi-ld/v1/subscriptions"), None, |text, reading, uri| {
-        let mut reader = serde_json::Deserializer::from_slice(text);
+        let mut reader = Deserializer::from_slice(text);
         NestedNotification::deserialize(AliasedDeserializer::new(&mut reader, reading))
             .map(|nested| nested.values())
             .map_err(|error| ProblemResponse::classified(ClassifiedReport::public(NgsiLdErrorType::BadRequestData, error.to_string()), uri.clone()))
