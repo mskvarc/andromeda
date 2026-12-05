@@ -277,15 +277,15 @@ impl<'n, N: CompactNode<'n>> InstanceMembers<'n, N> {
         Ok(sorted)
     }
 
-    /// The members every family shares: the system members and the
-    /// sub-attributes.
+    /// The members every family shares: the system members, the
+    /// sub-attributes, and `redefined`, the members held as written.
     ///
     /// # Errors
     ///
     /// Returns [`NodeRefusal::Member`] for a system member that does not
     /// decode, [`NodeRefusal::AttributeName`] for a sub-attribute named by no
     /// attribute name, and the refusal of a sub-attribute.
-    pub(crate) fn common(&self) -> Result<CommonAttributeFields, NodeReadError> {
+    pub(crate) fn common(&self, redefined: RedefinedMembers) -> Result<CommonAttributeFields, NodeReadError> {
         let system = &self.system;
         let mut sub_attributes = IndexMap::with_capacity_and_hasher(self.sub_attributes.len(), RandomState::default());
         for (name, (checked, member)) in &self.sub_attributes {
@@ -308,7 +308,7 @@ impl<'n, N: CompactNode<'n>> InstanceMembers<'n, N> {
             modified_at: optional_instant_member(system.modified_at, RefusedMember::ModifiedAt)?,
             observed_at: optional_instant_member(system.observed_at, RefusedMember::ObservedAt)?,
             sub_attributes,
-            redefined: RedefinedMembers::default(),
+            redefined,
         })
     }
 }

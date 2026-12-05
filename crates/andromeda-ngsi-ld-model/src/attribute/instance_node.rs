@@ -55,7 +55,6 @@ impl Attribute {
     /// `family`, located at the member at fault.
     pub(crate) fn from_members<'n, N: CompactNode<'n>>(name: &str, family: AttributeType, members: NodeMembers<'n, N>) -> Result<Attribute, NodeReadError> {
         let mut members = InstanceMembers::sorted(name, family, members)?;
-        let mut held = mem::take(&mut members.redefined);
         let value_member = RefusedMember::Value(family);
         let previous_member = RefusedMember::Previous(family);
         let value = match members.value {
@@ -63,10 +62,11 @@ impl Attribute {
             Some(SortedValue::Node(value)) => required(value, value_member).map(SortedValue::Node),
             Some(SortedValue::Redefined) => Ok(SortedValue::Redefined),
         };
-        let common = members.common()?;
+        let held = mem::take(&mut members.redefined);
+        let mut common = members.common(held)?;
         let value_type = optional_member(members.value_type, RefusedMember::ValueType)?;
         let unit_code = unit_code_member(name, members.unit_code)?;
-        let mut attribute = match family {
+        Ok(match family {
             AttributeType::Property => Attribute::Property(Property {
                 value: value_member_read(value?, |value| ngsi_ld_value(value, value_member))?,
                 unit_code,
@@ -94,10 +94,12 @@ impl Attribute {
                 common,
             }),
             AttributeType::GeoProperty => Attribute::GeoProperty(GeoProperty {
-                value: typed_value_member(value?, &mut held, family.compact_value_key(), |value| geo_value(value, value_member))?,
+                value: typed_value_member(value?, &mut common.redefined, family.compact_value_key(), |value| {
+                    geo_value(value, value_member)
+                })?,
                 unit_code,
                 value_type,
-                previous_value: optional_typed_member(members.previous, &mut held, family.previous_key(), |previous| {
+                previous_value: optional_typed_member(members.previous, &mut common.redefined, family.previous_key(), |previous| {
                     optional_present(previous, previous_member, |previous| geo_value(previous, previous_member))
                 })?,
                 common,
@@ -122,19 +124,19 @@ impl Attribute {
                 common,
             }),
             AttributeType::ListRelationship => Attribute::ListRelationship(ListRelationship {
-                object_list: typed_value_member(value?, &mut held, family.compact_value_key(), |value| object_list(value, value_member))?,
+                object_list: typed_value_member(value?, &mut common.redefined, family.compact_value_key(), |value| {
+                    object_list(value, value_member)
+                })?,
                 object_type: optional_member(members.object_type, RefusedMember::ObjectType)?,
                 entity_list: optional_present(members.inline, RefusedMember::EntityList, |inline| {
                     inline_entities(inline, RefusedMember::EntityList)
                 })?,
-                previous_object_list: optional_typed_member(members.previous, &mut held, family.previous_key(), |previous| {
+                previous_object_list: optional_typed_member(members.previous, &mut common.redefined, family.previous_key(), |previous| {
                     optional_present(previous, previous_member, |previous| object_list(previous, previous_member))
                 })?,
                 common,
             }),
-        };
-        attribute.common_mut().redefined = held;
-        Ok(attribute)
+        })
     }
 
     /// The concise Property a bare value written where an attribute stands

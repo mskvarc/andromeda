@@ -328,7 +328,7 @@ mod tests {
         assert!(matches!(&faithful, CompactMemberName::Written(name) if name == "value"), "{faithful:?}");
         let redefined = aliases.member_name(CompactMemberName::Written(Cow::Borrowed("payload")));
         pretty_assertions::assert_eq!(redefined.as_str(), "json");
-        pretty_assertions::assert_eq!(redefined.redefining_term().map(RedefiningTerm::term), Some("payload"));
+        pretty_assertions::assert_eq!(redefined.redefining_term().map(|term| term.term().as_str()), Some("payload"));
         pretty_assertions::assert_eq!(aliases.core_name(Cow::Borrowed("payload")), "json");
         pretty_assertions::assert_eq!(aliases.redefining_term("payload").map(RedefiningTerm::core), Some("json"));
         assert!(aliases.redefining_term("v").is_none());

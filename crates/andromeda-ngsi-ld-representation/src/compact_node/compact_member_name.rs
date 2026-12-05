@@ -112,9 +112,9 @@ impl<'n> CompactMemberName<'n> {
     }
 }
 
-// Hand-written: the variants hold a `Cow<str>` and a `&AttributeName`, which
-// dereference to different targets, so no derive yields the `&str` both are
-// the text of.
+// Hand-written: the variants hold a `Cow<str>`, a `&AttributeName` and a
+// `&RedefiningTerm` standing for its core term's name, which dereference to
+// different targets, so no derive yields the `&str` each is the text of.
 impl Deref for CompactMemberName<'_> {
     type Target = str;
 
@@ -182,7 +182,7 @@ mod tests {
         let term = RedefiningTerm::new("payload", "json");
         let name = CompactMemberName::Redefined(&term);
         pretty_assertions::assert_eq!((name.as_str(), name.to_string()), ("json", "json".to_owned()));
-        pretty_assertions::assert_eq!(name.redefining_term().map(RedefiningTerm::term), Some("payload"));
+        pretty_assertions::assert_eq!(name.redefining_term().map(|term| term.term().as_str()), Some("payload"));
         assert!(CompactMemberName::Written(Cow::Borrowed("json")).redefining_term().is_none());
     }
 
