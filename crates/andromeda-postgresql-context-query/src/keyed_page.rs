@@ -754,7 +754,7 @@ mod tests {
             OrderingReach::Whole,
         )
         .expect("valid entity query");
-        assert_eq!(built.planning, StatementPlanning::GenericGatedBranches);
+        assert_eq!(built.planning, StatementPlanning::GenericSerial);
         assert_statement_snapshot!("keyed-page-a-date-time-ordering-reads-its-candidates-from-a-range-of-its-index", built.select);
     }
 
@@ -908,7 +908,7 @@ mod tests {
                 OrderingReach::Whole,
             )
             .expect("valid entity query");
-            assert_eq!(built.planning, StatementPlanning::GenericGatedBranches, "{q}");
+            assert_eq!(built.planning, StatementPlanning::GenericSerial, "{q}");
         }
     }
 
@@ -957,7 +957,7 @@ mod tests {
     #[test]
     fn an_equality_page_beside_a_geo_query_is_planned_once_per_connection() {
         let beside_geo = built(&failing_within_square(), &first_page(), CountPolicy::Omit);
-        assert_eq!(beside_geo.planning, StatementPlanning::GenericGatedBranches);
+        assert_eq!(beside_geo.planning, StatementPlanning::GenericSerial);
         assert_eq!(reference_reading(&beside_geo.select), ReferenceReading::Once);
     }
 
@@ -1009,7 +1009,7 @@ mod tests {
             OrderingReach::Whole,
         )
         .expect("valid entity query");
-        assert_eq!(built.planning, StatementPlanning::GenericGatedBranches);
+        assert_eq!(built.planning, StatementPlanning::GenericSerial);
         assert_statement_snapshot!("keyed-page-a-keyed-page-beside-attrs-walks-in-identifier-order", built.select);
     }
 
@@ -1024,7 +1024,7 @@ mod tests {
             OrderingReach::Whole,
         )
         .expect("valid entity query");
-        assert_eq!(built.planning, StatementPlanning::GenericGatedBranches);
+        assert_eq!(built.planning, StatementPlanning::GenericSerial);
         assert_statement_snapshot!("keyed-page-a-keyed-page-without-a-type-beside-attrs-walks-the-identifier-index", built.select);
     }
 
@@ -1238,7 +1238,7 @@ mod tests {
                 OrderingReach::Whole,
             )
             .expect("valid entity query");
-            assert_eq!(built.planning, StatementPlanning::GenericGatedBranches, "{name}");
+            assert_eq!(built.planning, StatementPlanning::GenericSerial, "{name}");
             assert_statement_snapshot!(
                 format!("keyed-page-an-ordered-keyed-page-walks-the-carriers-of-its-attribute-in-value-order-{name}"),
                 built.select

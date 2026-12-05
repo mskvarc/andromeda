@@ -44,6 +44,10 @@ pub struct PostgresRegistrationStore {
     /// Tenant-scoped PostgreSQL connection pool, which the reads and the
     /// forwarding outcomes run on.
     pub(super) pool: PgPool,
+    /// The tenant's read share of the pool, whose planned sessions the
+    /// lookups of the registrations a request may reach run on when one is
+    /// idle, on the whole pool's lane.
+    pub(super) reads: PoolShare,
     /// The tenant's clock-writer share of the pool, which every write that
     /// advances the context source change clock begins its transaction on.
     pub(super) clock_writers: PoolShare,
@@ -54,11 +58,12 @@ pub struct PostgresRegistrationStore {
 
 impl PostgresRegistrationStore {
     /// Create a registration store backed by the supplied tenant pool, the
-    /// tenant's clock-writer share of it and the tenant's shared
+    /// tenant's read and clock-writer shares of it and the tenant's shared
     /// attribute-name dictionary.
-    pub fn new(pool: &PgPool, clock_writers: PoolShare, attribute_names: Arc<dyn NameLookup<AttributeName>>) -> PostgresRegistrationStore {
+    pub fn new(pool: &PgPool, reads: PoolShare, clock_writers: PoolShare, attribute_names: Arc<dyn NameLookup<AttributeName>>) -> PostgresRegistrationStore {
         PostgresRegistrationStore {
             pool: pool.clone(),
+            reads,
             clock_writers,
             attribute_names,
         }

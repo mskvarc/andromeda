@@ -281,7 +281,7 @@ mod tests {
     #[test]
     fn an_index_read_page_runs_serially() {
         let stage1 = recorded_stage1(&id_pattern(None, ".*:0123.*"));
-        assert_eq!(stage1.planning, StatementPlanning::GenericGatedBranches);
+        assert_eq!(stage1.planning, StatementPlanning::GenericSerial);
     }
 
     #[test]

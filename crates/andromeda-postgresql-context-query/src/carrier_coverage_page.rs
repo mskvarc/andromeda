@@ -138,7 +138,7 @@ mod tests {
     #[test]
     fn a_pick_page_of_one_type_walks_the_members_untested_when_the_census_covers_them() {
         let page = vehicles_page(&PageWindow::offset(100, 0));
-        assert_eq!(page.planning, StatementPlanning::GenericGatedBranches);
+        assert_eq!(page.planning, StatementPlanning::GenericSerial);
         assert_statement_snapshot!(
             "carrier-coverage-page-a-pick-page-of-one-type-walks-the-members-untested-when-the-census-covers-them",
             page.select
@@ -158,7 +158,7 @@ mod tests {
     #[test]
     fn a_pick_page_of_two_types_reads_each_stream_in_both_branches() {
         let page = built(&ContextTarget::Live, &picked(&["Vehicle", "Bus"]), &PageWindow::offset(100, 1_000));
-        assert_eq!(page.planning, StatementPlanning::GenericGatedBranches);
+        assert_eq!(page.planning, StatementPlanning::GenericSerial);
         assert_statement_snapshot!("carrier-coverage-page-a-pick-page-of-two-types-reads-each-stream-in-both-branches", page.select);
     }
 

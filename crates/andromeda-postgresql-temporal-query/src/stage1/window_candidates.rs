@@ -147,7 +147,7 @@ mod tests {
     #[test]
     fn a_window_over_a_type_walk_reads_the_horizons_at_or_after_its_start() {
         let stage1 = recorded_stage1(&modified_after());
-        assert_eq!(stage1.planning, StatementPlanning::GenericGatedBranches);
+        assert_eq!(stage1.planning, StatementPlanning::GenericSerial);
         let statement = stage1.select;
         assert_statement_snapshot!(
             "window-candidates-a-window-over-a-type-walk-reads-the-horizons-at-or-after-its-start",

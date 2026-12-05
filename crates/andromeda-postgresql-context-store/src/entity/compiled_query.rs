@@ -90,12 +90,12 @@ impl EntityRepository {
         let reach = self.ordering_reach(target, compiled, window, count, &names).await?;
         let built = entity_sql::build_query(target, compiled, window, count, &names, reach)?;
 
-        let head_rows = self.reads.acquire_planned(built.planning).await?.fetch(&built.select).await?;
+        let head_rows = self.reads.acquire_planned(PoolLane::Reads, built.planning).await?.fetch(&built.select).await?;
         let (built, head_rows) = if answered(built.answer, &head_rows)? {
             (built, head_rows)
         } else {
             let built = entity_sql::build_query(target, compiled, window, count, &names, OrderingReach::Whole)?;
-            let head_rows = self.reads.acquire_planned(built.planning).await?.fetch(&built.select).await?;
+            let head_rows = self.reads.acquire_planned(PoolLane::Reads, built.planning).await?.fetch(&built.select).await?;
             (built, head_rows)
         };
         let window_count = page_total(&head_rows, matches!(built.total, EntityTotal::OnPageRows { .. }))?;
@@ -157,7 +157,7 @@ impl EntityRepository {
         let Some(read) = horizon_read(target, compiled, window, count, names)? else {
             return Ok(OrderingReach::Whole);
         };
-        let rows = self.reads.acquire_planned(read.planning).await?.fetch(&read.select).await?;
+        let rows = self.reads.acquire_planned(PoolLane::Reads, read.planning).await?.fetch(&read.select).await?;
         let row = rows.first().ok_or(sqlx::Error::RowNotFound)?;
         let matched: i64 = row.try_get(MATCHED_COLUMN)?;
         let farthest: Option<f64> = row.try_get(FARTHEST_COLUMN)?;
@@ -178,7 +178,12 @@ impl EntityRepository {
         let names = self.resolve_names(compiled).await?;
         let statement = entity_sql::build_ids_query(target, compiled, window, &names)?;
 
-        let rows = self.reads.acquire_planned(statement.planning).await?.fetch(&statement.select).await?;
+        let rows = self
+            .reads
+            .acquire_planned(PoolLane::Reads, statement.planning)
+            .await?
+            .fetch(&statement.select)
+            .await?;
         let mut ids: Vec<Identifier> = rows
             .iter()
             .map(|row| -> Result<Identifier, ContextStoreError> { stored_uri(row.try_get("id")?) })

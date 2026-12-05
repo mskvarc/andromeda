@@ -99,14 +99,16 @@ pub struct DatabaseConfig {
     pub write_reserve_percent: WriteReserve,
     /// Percentage of a tenant's read connections that may be sessions opened
     /// beside its pool with the planning of its pages that keep one generic
-    /// plan per connection in force, so such a page waits on no
-    /// transaction to set it. The read share admits them with every other
-    /// read, and a page finding none idle sets its planning in a transaction on
-    /// the pool instead. Rounded down to whole sessions, so a small read share
-    /// may open none. Not opened behind `pooler`, which keeps no setting of a
-    /// session. At most 100.
+    /// plan per connection, and of its registration lookups, in force, so
+    /// such a statement waits on no transaction to set it. The read share
+    /// admits the pages on them with every other read. A registration
+    /// lookup, which writes make as well, takes one only when it is idle and
+    /// counts against no share. A statement finding none idle sets its
+    /// planning in a transaction on the pool instead. Rounded down to whole
+    /// sessions, so a small read share may open none. Not opened behind
+    /// `pooler`, which keeps no setting of a session. At most 100.
     #[schemars(
-        description = "The percentage of a tenant's read connections that may be sessions the tenant opens beside its pool for its Entity pages and temporal candidate pages that keep one generic plan per connection, with that planning in force, so such a page starts without a transaction to set it. They count against the reads `database.write_reserve_percent` leaves, so they add connections but no concurrent reads, and a page that finds none of them idle runs on the pool in a transaction of its own. Rounded down to whole sessions, so a small read share may open none. A transaction-pooling proxy keeps no setting of a session, so behind `database.pooler` none are opened."
+        description = "The percentage of a tenant's read connections that may be sessions the tenant opens beside its pool for its Entity pages and temporal candidate pages that keep one generic plan per connection, and for its registration lookups, with that planning in force, so such a statement starts without a transaction to set it. The pages on them count against the reads `database.write_reserve_percent` leaves, so they add connections but no concurrent reads. A registration lookup, which writes make as well, takes one only when it is idle and counts against no share. A statement that finds none of them idle runs on the pool in a transaction of its own. Rounded down to whole sessions, so a small read share may open none. A transaction-pooling proxy keeps no setting of a session, so behind `database.pooler` none are opened."
     )]
     pub planned_sessions_percent: PlannedSessionShare,
     /// How long a request-path connection checkout waits for a free connection

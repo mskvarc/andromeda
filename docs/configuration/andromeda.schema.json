@@ -201,7 +201,7 @@
           "additionalProperties": false
         },
         "planned_sessions_percent": {
-          "description": "The percentage of a tenant's read connections that may be sessions the tenant opens beside its pool for its Entity pages and temporal candidate pages that keep one generic plan per connection, with that planning in force, so such a page starts without a transaction to set it. They count against the reads `database.write_reserve_percent` leaves, so they add connections but no concurrent reads, and a page that finds none of them idle runs on the pool in a transaction of its own. Rounded down to whole sessions, so a small read share may open none. A transaction-pooling proxy keeps no setting of a session, so behind `database.pooler` none are opened.",
+          "description": "The percentage of a tenant's read connections that may be sessions the tenant opens beside its pool for its Entity pages and temporal candidate pages that keep one generic plan per connection, and for its registration lookups, with that planning in force, so such a statement starts without a transaction to set it. The pages on them count against the reads `database.write_reserve_percent` leaves, so they add connections but no concurrent reads. A registration lookup, which writes make as well, takes one only when it is idle and counts against no share. A statement that finds none of them idle runs on the pool in a transaction of its own. Rounded down to whole sessions, so a small read share may open none. A transaction-pooling proxy keeps no setting of a session, so behind `database.pooler` none are opened.",
           "type": "integer",
           "format": "uint8",
           "maximum": 255,

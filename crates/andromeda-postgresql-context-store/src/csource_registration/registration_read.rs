@@ -6,12 +6,16 @@
 //! with the names behind their keys looked up once per read. A discovery page
 //! and its total are two statements, which one REPEATABLE READ transaction
 //! keeps on one snapshot.
+//!
+//! A write looks registrations up as much as a read request does, so the
+//! lookups run on the whole pool's lane, as every read a write makes does, and
+//! never wait on the read share.
 
 use crate::{
     csource_registration::{
         information_read::RegistrationInformationRows,
         mapper::row_to_csr,
-        registration_statements::proxied_mode,
+        registration_lookup::RegistrationLookup,
         registration_store::{PostgresRegistrationStore, registration_count},
         stored_registration_error::StoredRegistrationError,
     },
@@ -21,19 +25,10 @@ use crate::{
 };
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Identifier};
 use andromeda_ngsi_ld_model::registration::ContextSourceRegistration;
-use andromeda_ngsi_ld_query::{
-    csr::{compiled::CompiledCsrQuery, expanded_entity_specification::ExpandedEntitySpecification},
-    page_window::PageWindow,
-};
-use andromeda_postgresql_context_query::csr::{
-    coverage::Coverage,
-    expiry_predicate::not_expired,
-    forwarding_preselect::forwarding_preselect,
-    registration_select::registration_select,
-    statement as csr_sql,
-};
+use andromeda_ngsi_ld_query::{csr::compiled::CompiledCsrQuery, page_window::PageWindow};
+use andromeda_postgresql_context_query::csr::{expiry_predicate::not_expired, registration_select::registration_select, statement as csr_sql};
 use andromeda_postgresql_name_dictionary::name_lookup::{NameLookup, NameLookupError};
-use andromeda_postgresql_pool::idle_checkout::read_idle;
+use andromeda_postgresql_pool::{idle_checkout::read_idle, pool_share::PoolLane};
 use andromeda_postgresql_schema::csr::Csr;
 use andromeda_postgresql_seaquery::{
     aggregate::count_all,
@@ -142,6 +137,22 @@ pub(super) async fn registrations_on(
 /// connection was lost.
 async fn read_registrations(store: &PostgresRegistrationStore, select: &SelectStatement) -> Result<Vec<ContextSourceRegistration>, RegistrationError> {
     let rows = read_idle(&store.pool, |mut connection| async move { select.to_query().fetch_all(&mut *connection).await })
+        .await
+        .map_err(|error| persistence_error::<RegistrationError>(error))?;
+    registrations_of(store.attribute_names.as_ref(), &rows).await
+}
+
+/// The registrations `lookup` finds, each with its `information`, read as its
+/// planning asks on the whole pool's lane: on an idle planned session that
+/// serves the planning when one is idle, and otherwise on an idle connection
+/// of the pool, once more on a probed one when the idle one was lost.
+async fn look_up(store: &PostgresRegistrationStore, lookup: &RegistrationLookup) -> Result<Vec<ContextSourceRegistration>, RegistrationError> {
+    let rows = store
+        .reads
+        .acquire_planned(PoolLane::Whole, lookup.planning)
+        .await
+        .map_err(|error| persistence_error::<RegistrationError>(error))?
+        .fetch(&lookup.select)
         .await
         .map_err(|error| persistence_error::<RegistrationError>(error))?;
     registrations_of(store.attribute_names.as_ref(), &rows).await
@@ -263,7 +274,7 @@ pub(super) async fn find_matching(
     store: &PostgresRegistrationStore,
     preselect: &RegistrationPreselect<'_>,
 ) -> Result<Vec<ContextSourceRegistration>, RegistrationError> {
-    read_registrations(store, &forwarding_preselect(preselect.entities, preselect.geo)).await
+    look_up(store, &RegistrationLookup::matching(preselect)).await
 }
 
 /// The unexpired proxied registrations that may collide with an `(entity, attributes)` footprint (clauses 4.3.6.3, 5.9.2.4), a superset decided by the caller.
@@ -272,24 +283,7 @@ pub(super) async fn find_overlapping(
     entity_id: Option<&Identifier>,
     attributes: &[AttributeName],
 ) -> Result<Vec<ContextSourceRegistration>, RegistrationError> {
-    let mut select = registration_select();
-    select.cond_where(not_expired());
-    select.and_where(proxied_mode());
-    // A row declaring one of the attributes, or none at all, covers them: the
-    // clause 4.3.6.3 overlap, where a whole-entity registration covers every
-    // attribute. The typed residual in registration policy decides.
-    let coverage = Coverage {
-        entities: ExpandedEntitySpecification {
-            ids: entity_id.map_or(&[], from_ref),
-            ..ExpandedEntitySpecification::default()
-        },
-        attributes,
-    };
-    if let Some(covered) = coverage.predicate() {
-        select.and_where(covered);
-    }
-    select.order_by(Csr::CreatedAt, Order::Asc);
-    read_registrations(store, &select).await
+    look_up(store, &RegistrationLookup::overlapping(entity_id, attributes)).await
 }
 
 /// One keyset page of unexpired registrations, ordered by identifier.

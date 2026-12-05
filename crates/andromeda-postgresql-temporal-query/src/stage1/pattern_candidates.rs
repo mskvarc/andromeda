@@ -76,7 +76,7 @@ mod tests {
     #[test]
     fn an_unanchored_pattern_over_the_catalogue_reads_the_identifier_trigrams() {
         let stage1 = catalogue();
-        assert_eq!(stage1.planning, StatementPlanning::GenericGatedBranches);
+        assert_eq!(stage1.planning, StatementPlanning::GenericSerial);
         let statement = stage1.select;
         assert_statement_snapshot!(
             "pattern-candidates-an-unanchored-pattern-over-the-catalogue-reads-the-identifier-trigrams",

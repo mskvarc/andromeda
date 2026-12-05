@@ -121,7 +121,7 @@ mod tests {
     #[test]
     fn a_scope_query_over_a_type_walk_reads_the_recorded_scope_paths() {
         let stage1 = recorded_stage1(&scope_query("/city/moved1"));
-        assert_eq!(stage1.planning, StatementPlanning::GenericGatedBranches);
+        assert_eq!(stage1.planning, StatementPlanning::GenericSerial);
         let statement = stage1.select;
         assert_statement_snapshot!("scope-candidates-a-scope-query-over-a-type-walk-reads-the-recorded-scope-paths", statement);
     }

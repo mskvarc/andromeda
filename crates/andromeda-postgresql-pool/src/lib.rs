@@ -38,7 +38,8 @@ pub mod idle_checkout;
 pub mod pending_work_failure;
 /// How a `sqlx` error is classified into the failure a port carries.
 pub mod persistence_classification;
-/// A connection a read share admitted for one statement of a planning.
+/// A connection a read share admitted, or the whole pool lent, for one
+/// statement of a planning.
 pub mod planned_connection;
 /// Connections of a tenant that open with one statement planning's settings
 /// in force.

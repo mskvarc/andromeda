@@ -417,11 +417,11 @@ mod tests {
     #[test]
     fn a_geo_page_is_planned_once_per_connection() {
         let uncounted = built(&sensors_within_square(), &first_page(), CountPolicy::Omit);
-        assert_eq!(uncounted.planning, StatementPlanning::GenericGatedBranches);
+        assert_eq!(uncounted.planning, StatementPlanning::GenericSerial);
         assert_eq!(reference_reading(&uncounted.select), ReferenceReading::Once);
         assert!(matches!(uncounted.total, EntityTotal::Omitted));
         let counted = built(&sensors_within_square(), &past_first_sensor(), CountPolicy::Emit);
-        assert_eq!(counted.planning, StatementPlanning::GenericGatedBranches);
+        assert_eq!(counted.planning, StatementPlanning::GenericSerial);
         assert_eq!(reference_reading(&counted.select), ReferenceReading::Once);
         assert_eq!(counted.total_planning, StatementPlanning::Cached);
         let EntityTotal::Counted(total) = counted.total else {
@@ -438,7 +438,7 @@ mod tests {
         let mut query = sensors_within_square();
         query.selection.geo.as_mut().expect("a geo-query").geoproperty = OBSERVATION_SPACE.parse().expect("valid attribute name");
         let page = built(&query, &first_page(), CountPolicy::Omit);
-        assert_eq!(page.planning, StatementPlanning::GenericGatedBranches);
+        assert_eq!(page.planning, StatementPlanning::GenericSerial);
         assert_eq!(reference_reading(&page.select), ReferenceReading::Once);
     }
 
@@ -448,7 +448,7 @@ mod tests {
     #[test]
     fn the_envelope_of_a_near_page_is_read_as_its_reference_is() {
         let generic = built(&sensors_near_point(), &first_page(), CountPolicy::Omit);
-        assert_eq!(generic.planning, StatementPlanning::GenericGatedBranches);
+        assert_eq!(generic.planning, StatementPlanning::GenericSerial);
         assert_eq!(envelope_reading(&generic.select), ReferenceReading::Once);
         assert_eq!(reference_reading(&generic.select), ReferenceReading::Once);
         let counted = built(&sensors_near_point(), &first_page(), CountPolicy::Emit);

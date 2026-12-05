@@ -7,9 +7,10 @@ use sqlx::PgPool;
 pub(crate) struct TenantPools {
     /// The tenant's serving pool, which requests run on.
     pub(crate) serving: PgPool,
-    /// The sessions the tenant's generic gated statements run on, beside the
-    /// serving pool; `None` behind a transaction-pooling proxy or when the
-    /// planned session share makes no whole session.
+    /// The sessions the tenant's statements planned once per connection and
+    /// serially run on, beside the serving pool; `None` behind a
+    /// transaction-pooling proxy or when the planned session share makes no
+    /// whole session.
     pub(crate) planned_sessions: Option<PlannedSessions>,
     /// The one-connection pool the build's reads and the background work run
     /// on, closed last: the teardown's final reads run on it.

@@ -58,7 +58,7 @@ use andromeda_entity::{
     error::EntityError,
     port::spatial_snapshot::{BoundedChangeRead, ChangeHorizon, EntitySpatialSnapshotSource, LocationRead, LocationSink},
 };
-use andromeda_postgresql_pool::idle_checkout::read_idle;
+use andromeda_postgresql_pool::{idle_checkout::read_idle, pool_share::PoolLane};
 use andromeda_postgresql_seaquery::statement::Statement;
 use async_trait::async_trait;
 use futures::{TryStreamExt, stream::TryChunksError};
@@ -100,7 +100,12 @@ impl EntityRepository {
     /// [`BOUNDED_CHANGE_PLANNING`] asks.
     async fn bounded_change_rows(&self, horizon: &BoundHorizon, at_most: NonZeroUsize) -> Result<Vec<LocationRow>, sqlx::Error> {
         let statement = bounded_changes_statement(horizon, at_most);
-        let rows = self.reads.acquire_planned(BOUNDED_CHANGE_PLANNING).await?.fetch(&statement).await?;
+        let rows = self
+            .reads
+            .acquire_planned(PoolLane::Reads, BOUNDED_CHANGE_PLANNING)
+            .await?
+            .fetch(&statement)
+            .await?;
         location_rows_of(&rows)
     }
 

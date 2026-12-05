@@ -126,7 +126,7 @@ mod tests {
 
     #[test]
     fn only_a_connection_of_the_pool_sets_the_planning_in_a_transaction() {
-        let planning = StatementPlanning::GenericGatedBranches;
+        let planning = StatementPlanning::GenericSerial;
         assert_eq!(ConnectionOrigin::PlannedSession.transaction(planning), None);
         assert_eq!(ConnectionOrigin::IdlePool.transaction(planning), planning.transaction());
         assert_eq!(ConnectionOrigin::Probed.transaction(planning), planning.transaction());

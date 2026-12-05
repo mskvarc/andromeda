@@ -220,7 +220,7 @@ impl<'q> CandidateStep<'q> {
             | CandidateStep::ScopePaths(..)
             | CandidateStep::GeometryBuckets(_)
             | CandidateStep::GeometryExtents(_)
-            | CandidateStep::Window(_) => StatementPlanning::GenericGatedBranches,
+            | CandidateStep::Window(_) => StatementPlanning::GenericSerial,
         }
     }
 
@@ -317,7 +317,7 @@ mod tests {
             &sensor_names(),
         )
         .expect("valid temporal query");
-        assert_eq!(stage1.planning, StatementPlanning::GenericGatedBranches);
+        assert_eq!(stage1.planning, StatementPlanning::GenericSerial);
         let page = stage1.select;
         assert_statement_snapshot!("candidate-step-a-q-filter-takes-no-step-of-its-own-1", page);
         let count = stage1.count.expect("count requested");

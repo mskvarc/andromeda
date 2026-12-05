@@ -2,6 +2,7 @@
 //! pool: every statement here answers a temporal query.
 
 use crate::{error::TemporalStoreError, repo::TemporalRepository};
+use andromeda_postgresql_pool::pool_share::PoolLane;
 use andromeda_postgresql_seaquery::statement_planning::StatementPlanning;
 use andromeda_telemetry::statement::{ObservedStatement, observe_statement};
 use sea_query::SelectStatement;
@@ -22,7 +23,7 @@ impl TemporalRepository {
         statement: &SelectStatement,
         planning: StatementPlanning,
     ) -> Result<Vec<PgRow>, TemporalStoreError> {
-        let connection = self.reads.acquire_planned(planning).await?;
+        let connection = self.reads.acquire_planned(PoolLane::Reads, planning).await?;
         Ok(observe_statement(family, connection.fetch(statement)).await?)
     }
 }

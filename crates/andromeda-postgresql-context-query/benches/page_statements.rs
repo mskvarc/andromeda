@@ -136,7 +136,7 @@ fn main() -> Result<(), SetupError> {
     for Page { name, entity_type, q } in pages() {
         let query = query(entity_type, q)?;
         let built = build_query(&ContextTarget::Live, &query, &window, CountPolicy::Omit, &names, OrderingReach::Whole)?;
-        if built.planning != StatementPlanning::GenericGatedBranches {
+        if built.planning != StatementPlanning::GenericSerial {
             return Err(SetupError::Planning(name));
         }
         group.bench_function(format!("{name}/build"), |bencher| {

@@ -38,11 +38,13 @@ pub enum StatementPlanning {
     /// `UNION ALL` of branches each gated by a one-time filter.
     GatedBranches,
     /// Planned once per connection without its values, and run without
-    /// parallel workers: a `UNION ALL` of gated branches, or a walk of the
-    /// identifiers an in-memory index named, each of whose reads takes one
-    /// access path whatever values are bound, so a plan made with them would
-    /// cost its planning on every execution and buy nothing.
-    GenericGatedBranches,
+    /// parallel workers: a statement each of whose reads takes one access path
+    /// whatever values are bound, so a plan made with them would cost its
+    /// planning on every execution and buy nothing, and which a worker would
+    /// only slow. That is a `UNION ALL` of gated branches, a walk of the
+    /// identifiers an in-memory index named, or a lookup of the few rows an
+    /// index finds.
+    GenericSerial,
     /// Any plan the plan cache chooses serves it, run without parallel
     /// workers: a merge of streams each read in order up to a bound. The
     /// planner prices a stream for every row of its bound and gives it a
@@ -96,7 +98,7 @@ impl StatementPlanning {
             StatementPlanning::BoundedStreams => &[SERIAL],
             StatementPlanning::BoundValues => &[CUSTOM_PLANS],
             StatementPlanning::GatedBranches => &[CUSTOM_PLANS, SERIAL],
-            StatementPlanning::GenericGatedBranches => &[GENERIC_PLANS, SERIAL],
+            StatementPlanning::GenericSerial => &[GENERIC_PLANS, SERIAL],
             StatementPlanning::Generic => &[GENERIC_PLANS],
         }
     }
@@ -127,9 +129,9 @@ mod tests {
     }
 
     #[test]
-    fn generic_gated_branches_open_a_session_planned_generically_and_serially() {
+    fn generic_serial_planning_opens_a_session_planned_generically_and_serially() {
         assert_eq!(
-            StatementPlanning::GenericGatedBranches
+            StatementPlanning::GenericSerial
                 .settings()
                 .iter()
                 .map(|planning| format!("{}={}", planning.setting, planning.value))
@@ -171,9 +173,9 @@ mod tests {
     }
 
     #[test]
-    fn generic_gated_branches_keep_the_generic_plan_and_run_serially() {
+    fn generic_serial_planning_keeps_the_generic_plan_and_runs_serially() {
         assert_eq!(
-            StatementPlanning::GenericGatedBranches.transaction().map(|start| start.rendered()).as_deref(),
+            StatementPlanning::GenericSerial.transaction().map(|start| start.rendered()).as_deref(),
             Some("BEGIN; SET LOCAL plan_cache_mode = 'force_generic_plan'; SET LOCAL max_parallel_workers_per_gather = '0'")
         );
     }

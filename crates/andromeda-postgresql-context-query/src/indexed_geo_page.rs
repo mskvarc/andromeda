@@ -301,7 +301,7 @@ mod tests {
     #[test]
     fn an_indexed_geo_page_is_planned_once_per_connection() {
         let page = built(&two_named(CandidateExtent::Prefix), &first_page(), CountPolicy::Omit);
-        assert_eq!(page.planning, StatementPlanning::GenericGatedBranches);
+        assert_eq!(page.planning, StatementPlanning::GenericSerial);
         let sql = page.select.to_string(PostgresQueryBuilder);
         let read = sql.matches("ST_MakeValid(ST_GeomFromEWKB(").count();
         assert!(read > 0, "{sql}");

@@ -40,7 +40,7 @@ use std::num::NonZeroUsize;
 /// How a bounded change read is planned: once per session without its
 /// values, since each arm takes one access path whatever horizon is bound, and
 /// without parallel workers.
-pub(super) const BOUNDED_CHANGE_PLANNING: StatementPlanning = StatementPlanning::GenericGatedBranches;
+pub(super) const BOUNDED_CHANGE_PLANNING: StatementPlanning = StatementPlanning::GenericSerial;
 
 /// The search rows written at or above the horizon's ceiling, `above`.
 #[derive(Iden, Clone, Copy)]
@@ -314,7 +314,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_bounded_change_read_is_planned_generically_on_a_planned_session() {
-        let sessions = PlannedSessions::generic_gated_branches(
+        let sessions = PlannedSessions::generic_serial(
             &Url::parse("postgres://andromeda@unreachable.invalid:5432/tenant").expect("a connection URL"),
             1,
             Duration::from_millis(50),
