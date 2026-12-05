@@ -292,16 +292,17 @@ impl Serialize for MergeInstance {
 
 /// Whether the value member `node` of an instance of `family` is the NGSI-LD
 /// Null: the string, bare or as the value object compaction writes it in
-/// under a default language (JSON-LD 1.1 API section 6.3.2), but under the
-/// `@json` term `json`, where a value object is JSON data, bare alone.
+/// under a default language (JSON-LD 1.1 API section 6.3.2). The string alone
+/// is the Null under the `@json` term `json`, where a value object is JSON
+/// data, and under the `@language` map `languageMap`, where every key of an
+/// object is a language tag (Expansion Algorithm step 13.7), `@value` too.
 fn is_null_value<'n, N: CompactNode<'n>>(family: AttributeType, node: N) -> bool {
     match family {
-        AttributeType::JsonProperty => node.is_ngsi_ld_null(),
+        AttributeType::JsonProperty | AttributeType::LanguageProperty => node.is_ngsi_ld_null(),
         AttributeType::Property
         | AttributeType::Relationship
         | AttributeType::VocabProperty
         | AttributeType::GeoProperty
-        | AttributeType::LanguageProperty
         | AttributeType::ListProperty
         | AttributeType::ListRelationship => is_null_string(node),
     }

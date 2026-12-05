@@ -49,6 +49,7 @@ mod n_ent_mrg_9031;
 mod n_ent_mrg_9034;
 mod n_ent_mrg_9551;
 mod n_ent_mrg_9600;
+mod n_ent_mrg_9850;
 mod o_ent_mrg_0003;
 mod o_ent_mrg_0009;
 mod o_ent_mrg_0010;
