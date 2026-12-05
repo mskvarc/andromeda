@@ -16,11 +16,12 @@ use ngsi_ld::{
 
 /// Pins: a Subscription to the deletion of Attributes of a type, notified as `application/json` under a
 /// `jsonldContext` stored with `"@language": "fr"`, is notified of Delete Attribute of `temperature`, and the
-/// notification holds `temperature` as the bare NGSI-LD Null `"urn:ngsi-ld:null"`
-/// Clause: 5.8.6, 4.5.0
+/// notification holds `temperature` as a Property whose value is the bare NGSI-LD Null `"urn:ngsi-ld:null"`
+/// Clause: 5.8.6, 4.5.0, 5.5.4
 ///
-/// Clause 5.8.6 notifies a deleted Attribute as the Null URI in place of the member, whatever default language the
-/// @context sets.
+/// The Subscription sets no format, so the notification is normalized (clause 5.8.6), and a normalized deleted
+/// Property carries the Null as its value (clause 4.5.0); the bare member is the concise form (clause 5.5.4). The
+/// value is the bare Null, never a value object, whatever default language the @context sets.
 #[gtest]
 #[tokio::test]
 async fn n_ntf_pay_9601_a_deleted_attribute_notified_under_a_context_with_a_default_language_is_the_null() -> Result<()> {
@@ -53,7 +54,7 @@ async fn n_ntf_pay_9601_a_deleted_attribute_notified_under_a_context_with_a_defa
         .await?
         .done()?;
     let notification = sink.wait_for(1, 1).await?;
-    expect_that!(&notification.body, json_equals("$.data[0].temperature", "urn:ngsi-ld:null"));
+    expect_that!(&notification.body, json_equals("$.data[0].temperature.value", "urn:ngsi-ld:null"));
     broker.subscriptions().delete(&subscription_id).send().await?;
     Ok(())
 }
