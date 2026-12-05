@@ -11,8 +11,6 @@ use ngsi_ld::{
 /// "PostalAddress", "streetAddress": "Main 1"}` is created by Create Entity and another by Batch Entity Creation, and
 /// Query Entities by their type answers both
 /// Clause: 4.5.2, 5.6.1, 5.6.7, 5.7.2
-///
-/// A structured value is stored as its expanded node object, whose `@type` is an array of type IRIs.
 #[gtest]
 #[tokio::test]
 async fn n_ent_cre_9750_a_sub_attribute_holding_a_typed_structured_value_is_written() -> Result<()> {
