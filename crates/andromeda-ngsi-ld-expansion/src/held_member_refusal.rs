@@ -1,6 +1,7 @@
 //! Why a member written under a term that redefines a core term is no value
-//! of the core member.
+//! of the core member, or is not read.
 
+use crate::held_member_readings::READ_BODY_LENGTHS;
 use andromeda_json_literal::admission::JsonLiteralError;
 use andromeda_jsonld::{core_term_values::CoreTermValues, error::JsonLdError};
 use andromeda_ngsi_ld_entity::refusal::EntityRefusal;
@@ -45,5 +46,16 @@ pub enum HeldMemberRefusal {
         /// The refusal of the value.
         #[source]
         source: JsonLiteralError,
+    },
+    /// Reading the member would take the values read for the body past the
+    /// bound its length sets.
+    #[error(
+        "the member {member} is not read: the values of members written under terms redefining core terms would hold more than {limit} bytes, {READ_BODY_LENGTHS} times the length of the body, a value counted once for every such member it stands in"
+    )]
+    OverRead {
+        /// The term the member was written under.
+        member: RedefiningTerm,
+        /// The bytes the values read for the body may hold together.
+        limit: usize,
     },
 }

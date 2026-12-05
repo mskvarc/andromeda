@@ -8,8 +8,13 @@ use crate::{
     jsonld::{JsonLd, read_request_body, tests::with_content_length},
     submitted_body::SubmittedBody,
 };
+use andromeda_failure_classification::classified_report::ClassifiedReport;
 use andromeda_http_response::problem_response::ProblemResponse;
-use andromeda_jsonld::{engine::processor::JsonLdEngine, user_context_admission::admit_user_context};
+use andromeda_jsonld::{
+    engine::processor::JsonLdEngine,
+    user_context_admission::{AdmittedContext, admit_user_context},
+};
+use andromeda_ngsi_ld_expansion::{held_member_readings::READ_BODY_LENGTHS, held_member_refusal::HeldMemberRefusal};
 use andromeda_ngsi_ld_model::{
     query::body::Query,
     request_body::RequestBody,
@@ -19,12 +24,14 @@ use andromeda_ngsi_ld_model::{
     subscription_request::SubscriptionRequest,
 };
 use andromeda_ngsi_ld_problem_details::error_type::NgsiLdErrorType;
+use andromeda_ngsi_ld_representation::{aliased_deserializer::AliasedDeserializer, redefining_term::RedefiningTerm};
 use andromeda_ngsi_ld_request::body::entity_map::UpdateEntityMapBody;
 use axum::{
     body::{Body, Bytes},
     extract::FromRequest,
     http::{Request, Uri, header::CONTENT_TYPE},
 };
+use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
     fmt::Debug,
@@ -47,19 +54,25 @@ fn written(context: &Value, body: &Value) -> Vec<u8> {
     serde_json::to_vec(&body).expect("a serializable body")
 }
 
-/// The `application/ld+json` body `text` read as a `T` once the context it
-/// carries was admitted, and how many times it was decoded on the way.
-async fn read_text<T: RequestBody + Send + 'static>(text: Vec<u8>) -> (Result<T, ProblemResponse>, usize) {
+/// The context the `application/ld+json` body `text` carries, admitted by an
+/// engine that loads nothing remote.
+async fn admitted_context<T: RequestBody + Send + 'static>(text: &[u8]) -> AdmittedContext {
     let request = Request::builder()
         .uri("/ngsi-ld/v1/subscriptions")
         .header(CONTENT_TYPE, "application/ld+json")
-        .body(Body::from(text.clone()))
+        .body(Body::from(text.to_vec()))
         .expect("request builds");
     let JsonLd { body: _, context } = JsonLd::<T>::from_request(with_content_length(request), &())
         .await
         .unwrap_or_else(|rejection| panic!("the body is admitted: {rejection:?}"));
     let engine = JsonLdEngine::builder().allow_remote(false).build().expect("the offline engine builds");
-    let context = admit_user_context(&engine, context).await.expect("the inline context is admitted");
+    admit_user_context(&engine, context).await.expect("the inline context is admitted")
+}
+
+/// The `application/ld+json` body `text` read as a `T` once the context it
+/// carries was admitted, and how many times it was decoded on the way.
+async fn read_text<T: RequestBody + Send + 'static>(text: Vec<u8>) -> (Result<T, ProblemResponse>, usize) {
+    let context = admitted_context::<T>(&text).await;
     let decodings = Arc::new(AtomicUsize::new(0));
     let counted = Arc::clone(&decodings);
     let body = SubmittedBody::new(
@@ -447,4 +460,55 @@ async fn a_member_inside_the_value_of_an_index_map_is_read_whatever_its_spelling
     let context = nesting_context(&json!({"@id": core("notification"), "@container": "@index"}));
     let (read, _) = read_text::<SubscriptionRequest>(nesting_body(&context, &format!(r#"{{ "@none" : {SPACED_NOTIFICATION} }}"#))).await;
     pretty_assertions::assert_eq!(format!("{:?}", read.expect("the nested members are read")), nesting_expected().await);
+}
+
+/// A notification that holds a notification, as deep as it is written.
+#[derive(Debug, Deserialize)]
+struct NestedNotification {
+    /// The notification it holds.
+    #[serde(default)]
+    notification: Option<Box<NestedNotification>>,
+    /// Values beside it.
+    #[serde(default)]
+    pad: Vec<u32>,
+}
+
+impl NestedNotification {
+    /// How many values it and the notifications it holds carry.
+    fn values(&self) -> usize {
+        self.pad.len() + self.notification.as_deref().map_or(0, NestedNotification::values)
+    }
+}
+
+/// Every member nested in another is read again with the one around it, so
+/// the first member past the values the body's length lets be read is not
+/// read, and the decoding meeting it refuses the body naming it.
+#[tokio::test]
+async fn a_member_nested_past_the_values_the_body_lets_be_read_is_refused_naming_it() {
+    const LEVELS: usize = 12;
+    let context = json!({"notif": {"@id": core("notification"), "@type": "@id"}});
+    let pad = (0..2000).map(|index| index.to_string()).collect::<Vec<_>>().join(",");
+    let text = format!(
+        r#"{{"@context": {context}, {}"pad": [{pad}]{}}}"#,
+        r#""notif": {"#.repeat(LEVELS),
+        "}".repeat(LEVELS)
+    )
+    .into_bytes();
+    let admitted = admitted_context::<SubscriptionRequest>(&text).await;
+    let limit = READ_BODY_LENGTHS * text.len();
+    let body = SubmittedBody::new(Bytes::from(text), Uri::from_static("/ngsi-ld/v1/subscriptions"), None, |text, reading, uri| {
+        let mut reader = serde_json::Deserializer::from_slice(text);
+        NestedNotification::deserialize(AliasedDeserializer::new(&mut reader, reading))
+            .map(|nested| nested.values())
+            .map_err(|error| ProblemResponse::classified(ClassifiedReport::public(NgsiLdErrorType::BadRequestData, error.to_string()), uri.clone()))
+    });
+    let refusal = body.admitted(&admitted).await.expect_err("the member past the bound is not read");
+    let expected = HeldMemberRefusal::OverRead {
+        member: RedefiningTerm::new("notif", "notification"),
+        limit,
+    };
+    pretty_assertions::assert_eq!(
+        (refusal.problem().error_type(), refusal.problem().detail()),
+        (NgsiLdErrorType::BadRequestData, expected.to_string().as_str())
+    );
 }
