@@ -2,7 +2,8 @@
 //! term, before the body is decoded.
 //!
 //! The members the body's text holds are found in one pass over it, and the
-//! JSON-LD processor reads each distinct one once ([`read_held_member`]). A
+//! JSON-LD processor reads each distinct one, a term and the canonical text of
+//! a value, once ([`read_held_member`]). A
 //! member standing inside the value of another is found only once that value
 //! is read, in the value it is delivered as, so the reading goes in rounds:
 //! each round walks the values the members of the round before are delivered
@@ -58,7 +59,9 @@ impl HeldMemberReadings {
                 }
                 match read_held_member(expansion, &member).await {
                     Ok(reading) => {
-                        inside.extend(held_members(reading.delivered(&member).text().as_bytes(), aliases)?);
+                        for delivered in reading.delivered(&member) {
+                            inside.extend(held_members(delivered.text().as_bytes(), aliases)?);
+                        }
                         read.readings.insert(member, reading);
                     }
                     Err(refusal) => {

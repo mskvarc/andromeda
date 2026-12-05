@@ -127,13 +127,18 @@ impl<'a, 'de, A: MapAccess<'de>> ContainedMembers<'a, 'de, A> {
     }
 
     /// The value of a member written under a term redefining a core term, as
-    /// the JSON-LD processor read it: as written, its `@set` undone as for a
-    /// term defining the core term faithfully, or as the value it was read
-    /// as; `None` for a member `holding` has no reading of, which is left out.
+    /// the JSON-LD processor read it: as written, its `@set` or its map
+    /// undone as for a term defining the core term faithfully, or as the value
+    /// it was read as; `None` for a member `holding` has no reading of, which
+    /// is left out.
     fn held(&mut self, holding: &'a MemberHolding, term: &RedefiningTerm, written: Written<'de>) -> Result<Option<Delivered<'a, 'de>>, A::Error> {
         let piece = self.hold(written)?;
         match holding.reading_of(term, piece).map_err(DeserializeError::custom)? {
-            Some(HeldReading::AsWritten) => self.uncontained(term.container().filter(|container| *container == TermContainer::Set), Written::Held(piece)),
+            Some(HeldReading::AsWritten) => self.uncontained(
+                term.container()
+                    .filter(|container| matches!(container, TermContainer::Set | TermContainer::Map)),
+                Written::Held(piece),
+            ),
             Some(HeldReading::Read(read)) => Ok(Some(Delivered::Read(read))),
             None => {
                 self.reading.leave_out(term, piece).map_err(DeserializeError::custom)?;
