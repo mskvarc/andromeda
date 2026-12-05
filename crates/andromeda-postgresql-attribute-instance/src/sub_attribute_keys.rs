@@ -516,6 +516,15 @@ mod tests {
         );
     }
 
+    /// A structured value is stored as its expanded node object, whose `@type`
+    /// is an array of type IRIs.
+    #[test]
+    fn an_element_holding_a_typed_node_object_has_no_key() {
+        let node = r#"{"@id":"urn:ngsi-ld:N:1","@type":["https://example.org/T"],"https://example.org/a":[{"@value":"x"}]}"#;
+        assert_eq!(keys(&[element(0, 5, object(node))]), None);
+        assert_eq!(keys(&[declared(5, object(&format!("[{node}]")), INTEGER)]), None);
+    }
+
     #[test]
     fn an_instance_without_sub_attributes_has_no_key() {
         assert_eq!(keys(&[]), None);

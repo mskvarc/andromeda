@@ -50,15 +50,27 @@ pub enum ArrayMember {
     Time(TimeValue),
 }
 
-/// A member value node, of which `@value` and `@type` are read.
+/// A member node, of which `@value` and `@type` are read.
 #[derive(Deserialize)]
 struct ValueNode<'a> {
     /// The node's `@value`, absent on a node that has none.
     #[serde(rename = "@value", borrow)]
     value: Option<&'a RawValue>,
-    /// The node's datatype IRI, absent on a node that declares none.
+    /// The node's `@type`: one datatype IRI on a value node, an array of type
+    /// IRIs on a node object; absent on a node that declares none.
     #[serde(rename = "@type", borrow)]
-    datatype: Option<&'a str>,
+    declared: Option<&'a RawValue>,
+}
+
+impl<'a> ValueNode<'a> {
+    /// The datatype IRI the node declares; none on a node declaring none and
+    /// on a node object, whose `@type` is an array of type IRIs.
+    fn datatype(&self) -> Result<Option<&'a str>, StoredArrayMemberError> {
+        match self.declared {
+            Some(declared) if declared.get().starts_with('"') => Ok(Some(serde_json::from_str(declared.get())?)),
+            Some(_) | None => Ok(None),
+        }
+    }
 }
 
 /// A stored array whose members do not read back.
@@ -108,7 +120,7 @@ pub fn stored_literal_members(json: &StoredJson) -> Result<Vec<ArrayMember>, Sto
         return Ok(Vec::new());
     }
     let node = serde_json::from_str::<ValueNode<'_>>(text)?;
-    let (Some(keyword::JSON), Some(held)) = (node.datatype, node.value) else {
+    let (Some(keyword::JSON), Some(held)) = (node.datatype()?, node.value) else {
         return Ok(Vec::new());
     };
     if !held.get().starts_with('[') {
@@ -128,10 +140,11 @@ fn array_member(member: &RawValue, value_type: Option<&NgsiLdReference>) -> Resu
         return scalar(member)?.map(|held| declared(held, None, value_type)).transpose().map(Option::flatten);
     }
     let node = serde_json::from_str::<ValueNode<'_>>(member.get())?;
-    if node.datatype == Some(keyword::JSON) {
+    let own_datatype = node.datatype()?;
+    if own_datatype == Some(keyword::JSON) {
         return node.value.map(scalar).transpose().map(Option::flatten);
     }
-    let datatype = node.datatype.and_then(|datatype| datatype.parse::<NgsiLdReference>().ok());
+    let datatype = own_datatype.and_then(|datatype| datatype.parse::<NgsiLdReference>().ok());
     node.value
         .map(scalar)
         .transpose()?
@@ -286,6 +299,17 @@ mod tests {
         assert_eq!(literal(r#"{"@value":{"@value":5},"@type":"@json"}"#), Vec::new());
         assert_eq!(literal(r#"{"@value":5}"#), Vec::new());
         assert_eq!(literal("[5]"), Vec::new());
+    }
+
+    /// The stored form of one structured value is its expanded node object,
+    /// whose `@type` is an array of type IRIs: it holds no JSON literal, and
+    /// as an array member no scalar.
+    #[test]
+    fn a_typed_node_object_holds_no_value() {
+        let node = r#"{"@id":"urn:ngsi-ld:N:1","@type":["https://example.org/T"],"https://example.org/a":[{"@value":"x"}]}"#;
+        assert_eq!(stored_literal_members(&stored(node)).expect("the node reads"), Vec::new());
+        assert_eq!(members(r#"[{"@type":["https://example.org/T"]}]"#), Vec::new());
+        assert_eq!(members(&format!("[{node},2]")), vec![number("2")]);
     }
 
     #[test]
