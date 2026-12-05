@@ -92,9 +92,10 @@ pub(crate) async fn update(
     TypedPath(SnapshotId(snapshot_id)): TypedPath<SnapshotId>,
     JsonLd { body, context }: JsonLd<SnapshotPatch>,
 ) -> Result<Response, ProblemResponse> {
-    // A Snapshot patch names no term a context could define, but clause 5.5.7
-    // refuses an `@context` embedded below its top level all the same.
-    let patch = body.context_free(context).await?;
+    // The fragment is read "according to the @context" (clause 5.5.4): each
+    // member is a term its context may define.
+    let context = admit_user_context(&state.engine, context).await.with_snapshot_instance(&uri)?;
+    let patch = body.admitted(&context).await?;
     let updated = state.snapshots.update(&snapshot_id, patch).await.with_snapshot_instance(&uri)?;
     snapshot_response(accept, &updated, &uri)
 }
@@ -164,10 +165,11 @@ pub(crate) async fn clone(
     locator: ResourceLocator,
     JsonLd { body, context }: JsonLd<SnapshotCloneInput>,
 ) -> Result<Response, ProblemResponse> {
-    // A clone names no term a context could define, and its queries keep the
-    // context the source Snapshot was created under, but clause 5.5.7
-    // refuses an `@context` embedded below its top level all the same.
-    let input = body.context_free(context).await?;
+    // The clone's own members are read "according to the @context" (clause
+    // 5.5.4); its queries keep the context the source Snapshot was created
+    // under.
+    let context = admit_user_context(&state.engine, context).await.with_snapshot_instance(&uri)?;
+    let input = body.admitted(&context).await?;
     let cloned = state.snapshots.clone_snapshot(&snapshot_id, input).await.with_snapshot_instance(&uri)?;
     state.snapshots.prepare_created(&cloned.id);
 

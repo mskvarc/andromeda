@@ -8,4 +8,5 @@ mod n_map_upd_0005;
 mod n_map_upd_0006;
 mod n_map_upd_7603;
 mod n_map_upd_7604;
+mod n_map_upd_9500;
 mod o_map_upd_0007;

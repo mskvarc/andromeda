@@ -85,6 +85,7 @@ andromeda_architecture_checks::dependency_boundary! {
         "andromeda-http-response",
         "andromeda-json-literal",
         "andromeda-jsonld",
+        "andromeda-ngsi-ld-expansion",
         "andromeda-ngsi-ld-geometry",
         "andromeda-ngsi-ld-lexicon",
         "andromeda-ngsi-ld-model",

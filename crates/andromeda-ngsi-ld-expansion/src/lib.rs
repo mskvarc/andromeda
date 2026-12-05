@@ -16,6 +16,13 @@
 //! request from the same processed context, its typed output read through the
 //! same assembly ([`processor_decoding`]). [`entity_expansion::EntityExpansion`]
 //! is the two together; [`typed_expander::TypedExpander`] is the walk alone.
+//!
+//! A body decoded straight into a typed resource (a Subscription, a Context
+//! Source Registration, a Query, a Snapshot, an `EntityMap` update) holds a
+//! member written under a
+//! term redefining a core term for the processor, and
+//! [`held_member_reading`] reads the processor's expansion of it back into the
+//! core member's place, through the same reading of expanded values.
 
 mod assembly;
 pub mod attribute_fragment;
@@ -24,6 +31,8 @@ pub mod decline;
 pub mod entity_expansion;
 pub mod error;
 mod expanded_tree;
+pub mod held_member_reading;
+pub mod held_member_refusal;
 mod literal_values;
 mod model_census;
 pub mod normalization;
@@ -54,6 +63,8 @@ mod expansion_fixture;
 mod family_tests;
 #[cfg(test)]
 mod geometry_members_tests;
+#[cfg(test)]
+mod held_member_reading_tests;
 #[cfg(test)]
 mod json_literal_alias_tests;
 #[cfg(test)]

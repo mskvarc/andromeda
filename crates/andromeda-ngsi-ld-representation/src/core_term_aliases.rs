@@ -18,7 +18,7 @@
 //! stands: a compact node hands its member up under the core name and marks it,
 //! and the member's value is left to the JSON-LD processor under the term.
 
-use crate::{compact_node::compact_member_name::CompactMemberName, redefining_term::RedefiningTerm};
+use crate::{compact_node::compact_member_name::CompactMemberName, container_terms::TermContainer, redefining_term::RedefiningTerm};
 use andromeda_ngsi_ld_vocabulary::keyword;
 use foldhash::fast::RandomState;
 use std::{borrow::Cow, collections::HashMap, sync::LazyLock};
@@ -137,6 +137,13 @@ impl CoreTermAliases {
     /// whose definition changes how a value under it expands.
     pub fn redefine(&mut self, alias: &str, core: &'static str) {
         self.record(alias, CoreAlias::Redefining(RedefiningTerm::new(alias, core)));
+    }
+
+    /// Read a member written under the term `alias` as
+    /// [`CoreTermAliases::redefine`] does, the definition of `alias` naming
+    /// `container`.
+    pub fn redefine_within(&mut self, alias: &str, core: &'static str, container: TermContainer) {
+        self.record(alias, CoreAlias::Redefining(RedefiningTerm::new(alias, core).within(container)));
     }
 
     /// Record what a member written under `alias` is.

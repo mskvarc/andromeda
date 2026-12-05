@@ -125,9 +125,9 @@ impl<'de, V: Visitor<'de>> Visitor<'de> for AliasedVisitor<'_, '_, V> {
     }
 
     fn visit_map<A: MapAccess<'de>>(self, members: A) -> Result<V::Value, A::Error> {
-        match self.reading.undone_containers() {
-            None => self.visitor.visit_map(AliasedMembers::new(members, self.reading)),
-            Some(_) => self.visitor.visit_map(ContainedMembers::new(members, self.reading)),
+        match (self.reading.undone_containers(), self.reading.member_holding()) {
+            (None, None) => self.visitor.visit_map(AliasedMembers::new(members, self.reading)),
+            (Some(_), _) | (None, Some(_)) => self.visitor.visit_map(ContainedMembers::new(members, self.reading)),
         }
     }
 

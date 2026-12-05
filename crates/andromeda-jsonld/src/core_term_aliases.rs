@@ -17,6 +17,7 @@
 //! compacting or defining terms, never when a value under it is expanded, and
 //! change nothing.
 
+use crate::container_terms::reshaping_container;
 use andromeda_ngsi_ld_representation::core_term_aliases::CoreTermAliases;
 use andromeda_ngsi_ld_vocabulary::{expanded_to_compact, keyword};
 use jsonld::{
@@ -35,7 +36,7 @@ use jsonld::{
 
 /// The containers whose presence changes what a value under a term expands
 /// to; `@set` alone changes nothing on expansion.
-const EXPANDING_CONTAINERS: [ContainerKind; 6] = [
+pub(crate) const EXPANDING_CONTAINERS: [ContainerKind; 6] = [
     ContainerKind::List,
     ContainerKind::Language,
     ContainerKind::Index,
@@ -61,7 +62,10 @@ pub fn core_term_aliases(context: &Context<IriBuf, BlankIdBuf>) -> CoreTermAlias
             Some(Term::Id(id)) => {
                 if let Some(core) = expanded_to_compact(id.as_str()) {
                     if redefines(context, definition, core) {
-                        aliases.redefine(term, core);
+                        match reshaping_container(definition) {
+                            Some(container) => aliases.redefine_within(term, core, container),
+                            None => aliases.redefine(term, core),
+                        }
                     } else {
                         aliases.alias(term, core);
                     }
@@ -93,7 +97,7 @@ fn redefines(context: &Context<IriBuf, BlankIdBuf>, definition: &NormalTermDefin
 }
 
 /// The type mapping a term gives a value, `@none` read as no mapping.
-fn type_mapping(definition: &NormalTermDefinition) -> Option<&Type<IriBuf>> {
+pub(crate) fn type_mapping(definition: &NormalTermDefinition) -> Option<&Type<IriBuf>> {
     definition.typ.as_ref().filter(|typ| **typ != Type::None)
 }
 
