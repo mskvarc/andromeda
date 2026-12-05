@@ -66,6 +66,9 @@ fn expanded_instance(instance: &CorpusInstance) -> Value {
             members.insert(member.iri().as_str().to_owned(), json!([node]));
         }
     }
+    if let Some(datatype) = instance.value_type {
+        members.insert("https://uri.etsi.org/ngsi-ld/valueType".to_owned(), json!([{"@id": datatype_iri(datatype)}]));
+    }
     insert_attributes(&mut members, instance.sub_attributes);
     Value::Object(members)
 }
@@ -156,5 +159,6 @@ const fn datatype_iri(datatype: CorpusDatatype) -> &'static str {
         CorpusDatatype::DateTime => "https://uri.etsi.org/ngsi-ld/DateTime",
         CorpusDatatype::Time => "https://uri.etsi.org/ngsi-ld/Time",
         CorpusDatatype::Double => "http://www.w3.org/2001/XMLSchema#double",
+        CorpusDatatype::Integer => "http://www.w3.org/2001/XMLSchema#integer",
     }
 }

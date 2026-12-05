@@ -141,7 +141,7 @@ impl CorpusEntities {
                 .property("rows", Value::Array(vec![object([("a", number("5")?)]), object([("a", number("6")?)])])),
             CorpusEntity::E20 => builder.property("rows", Value::Array(vec![object([("a", number("5")?)])])),
             CorpusEntity::E21 => builder
-                .property("jl", json_literal(number("5")?))
+                .property("jl", Property::builder(json_literal(number("5")?)).property("sub", json_literal(number("5")?)))
                 .property("ja", json_literal(Value::Array(vec![number("1")?, number("2")?])))
                 .property("js", json_literal(Value::from("abc")))
                 .property("jb", json_literal(Value::from(true)))
@@ -152,7 +152,12 @@ impl CorpusEntities {
                         ("@value", Value::from("2024-01-15T12:00:00Z")),
                     ])),
                 )
-                .property("jm", Value::Array(vec![json_literal(number("5")?), number("7")?])),
+                .property("jm", Value::Array(vec![json_literal(number("5")?), number("7")?]))
+                .property(
+                    "jd",
+                    Property::builder(Value::Array(vec![json_literal(Value::from("4")), number("7")?]))
+                        .value_type("http://www.w3.org/2001/XMLSchema#integer".parse::<VocabTerm>()?),
+                ),
         };
         Ok(builder.build()?)
     }
