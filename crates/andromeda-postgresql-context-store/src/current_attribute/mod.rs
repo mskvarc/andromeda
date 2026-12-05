@@ -29,6 +29,9 @@ pub mod staged_grains;
 pub mod staged_rows;
 /// The `instances` staging every statement writing rows reads them from.
 pub mod staging;
+/// Writing again the sub-attribute equality keys of the rows a migration
+/// listed.
+pub mod sub_attribute_rekey;
 /// The two columns a row holds its String field in, and the two its URI field.
 pub mod text_columns;
 /// The statements that write an Entity's rows beside its Entity row.

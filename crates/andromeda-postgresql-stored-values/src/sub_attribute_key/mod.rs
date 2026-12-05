@@ -13,7 +13,9 @@
 //! The hash is XXH3-64, whose output the xxHash specification fixes for every
 //! platform and build, and every byte it hashes is spelled little-endian. A
 //! stored key therefore stays valid across releases until the key layout
-//! itself changes, which re-keys every row.
+//! itself changes, which re-keys every row, or what a value is keyed as
+//! changes, which re-keys the rows a migration lists for the broker to key
+//! again when it opens the tenant.
 
 /// The key of one value at one name path.
 pub mod key;

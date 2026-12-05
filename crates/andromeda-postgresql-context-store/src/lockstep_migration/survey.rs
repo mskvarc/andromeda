@@ -108,7 +108,7 @@ fn versions(applied: &[AppliedMigration]) -> impl Iterator<Item = MigrationVersi
 }
 
 /// Every Snapshot branch whose control record and schema both exist.
-async fn snapshot_branches_of(connection: &mut PgConnection) -> Result<Vec<SnapshotTarget>, ContextStoreError> {
+pub(crate) async fn snapshot_branches_of(connection: &mut PgConnection) -> Result<Vec<SnapshotTarget>, ContextStoreError> {
     if !holds(connection, relation_exists(&Snapshots::Table.to_string())).await? {
         return Ok(Vec::new());
     }

@@ -1,0 +1,24 @@
+---
+source: crates/andromeda-postgresql-context-store/src/current_attribute/sub_attribute_rekey.rs
+---
+SELECT
+  "entity_key",
+  "attribute_name_key",
+  "dataset_key",
+  "sub_attributes"
+FROM
+  "snap_7"."current_attributes"
+WHERE
+  (
+    "entity_key",
+    "attribute_name_key",
+    "dataset_key"
+  ) IN (($1, $2, $3))
+ORDER BY
+  "entity_key" ASC,
+  "attribute_name_key" ASC,
+  "dataset_key" ASC
+FOR UPDATE
+1: BigInt 11
+2: Int 2
+3: String ''

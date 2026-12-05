@@ -4,7 +4,7 @@ use crate::{
     context_hit_flush::ContextHitFlush,
     tenant_factory::{
         TenantFactoryConfig,
-        database_open::{TenantDatabaseAccess, lazy_serving_pool, open_checked_background_pool, reconcile_temporal_storage},
+        database_open::{TenantDatabaseAccess, lazy_serving_pool, open_checked_background_pool, reconcile_temporal_storage, rekey_listed_sub_attribute_rows},
         error::TenantAssemblyError,
         name_dictionaries::NameDictionaries,
         open_record::TenantOpening,
@@ -169,7 +169,10 @@ pub(super) async fn initialize_storage(
     );
     match opening {
         TenantOpening::Verified(_) => {}
-        TenantOpening::Checked(_) => reconcile_temporal_storage(&background.temporal_repo, &config.temporal.storage).await?,
+        TenantOpening::Checked(_) => {
+            rekey_listed_sub_attribute_rows(&background_pool, background_names.entity_type_names().as_ref()).await?;
+            reconcile_temporal_storage(&background.temporal_repo, &config.temporal.storage).await?;
+        }
     }
     let live_target = resolve_live_target();
     let hit_flush = serving.engine.hit_counter().map(|hit_counter| {

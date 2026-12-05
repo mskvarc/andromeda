@@ -2621,6 +2621,7 @@ dependencies = [
  "andromeda-postgresql-name-dictionary",
  "andromeda-postgresql-pool",
  "andromeda-postgresql-seaquery",
+ "andromeda-postgresql-stored-values",
  "andromeda-postgresql-temporal-store",
  "andromeda-retry",
  "andromeda-snapshot",

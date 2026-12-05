@@ -100,6 +100,7 @@ pub fn pending_work_error(error: ContextStoreError, database: &TenantDatabaseNam
         | ContextStoreError::UnencodableSnapshot(_)
         | ContextStoreError::StoredEntity(_)
         | ContextStoreError::StoredEntityMap(_)
+        | ContextStoreError::SubAttributeRekey(_)
         | ContextStoreError::StoredTenantStatus(_)
         | ContextStoreError::CatalogueIdentityGeneration(_)
         | ContextStoreError::Invariant(_)

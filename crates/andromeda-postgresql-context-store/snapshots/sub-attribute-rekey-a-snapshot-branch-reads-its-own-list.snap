@@ -1,0 +1,17 @@
+---
+source: crates/andromeda-postgresql-context-store/src/current_attribute/sub_attribute_rekey.rs
+---
+SELECT
+  "entity_key",
+  "attribute_name_key",
+  "dataset_key"
+FROM
+  "snap_7"."sub_attribute_rekeys"
+ORDER BY
+  "entity_key" ASC,
+  "attribute_name_key" ASC,
+  "dataset_key" ASC
+LIMIT
+  500
+FOR UPDATE
+  SKIP LOCKED
