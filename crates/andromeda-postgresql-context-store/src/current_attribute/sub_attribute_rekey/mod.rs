@@ -13,9 +13,16 @@
 //! from the list. A pass cut short leaves the rest of the list to the next
 //! open.
 
-use crate::{error::ContextStoreError, lockstep_migration::survey::snapshot_branches_of};
+/// The grain of a listed row.
+mod listed_grain;
+
+use crate::{
+    current_attribute::sub_attribute_rekey::listed_grain::{GrainColumns, ListedGrain, grain_columns, grain_tuples},
+    error::ContextStoreError,
+    lockstep_migration::survey::snapshot_branches_of,
+};
 use andromeda_context_space::context_target::ContextTarget;
-use andromeda_ngsi_ld_lexicon::entity_type_name::EntityTypeName;
+use andromeda_ngsi_ld_lexicon::{entity_type_name::EntityTypeName, identifier::IdentifierParseError};
 use andromeda_persistence_failure::persistence_failure::PersistenceFailure;
 use andromeda_postgresql_attribute_instance::{
     name_keys::{HeldKeys, NameKeys},
@@ -33,22 +40,8 @@ use andromeda_postgresql_seaquery::{
     statement::Statement,
     unnest::{UnnestAliased, UnnestColumn, unnest_call},
 };
-use andromeda_postgresql_stored_values::{attribute_name_key::AttributeNameKey, entity_type_name_key::EntityTypeNameKey, resolved_names::ResolvedNames};
-use sea_query::{
-    DeleteStatement,
-    Expr,
-    ExprTrait,
-    Iden,
-    IntoIden,
-    LockBehavior,
-    LockType,
-    Order,
-    Query,
-    SelectStatement,
-    TableRef,
-    UpdateStatement,
-    ValueTuple,
-};
+use andromeda_postgresql_stored_values::{entity_key::EntityKeyOutOfRange, entity_type_name_key::EntityTypeNameKey, resolved_names::ResolvedNames};
+use sea_query::{DeleteStatement, Expr, ExprTrait, Iden, IntoIden, LockBehavior, LockType, Order, Query, SelectStatement, TableRef, UpdateStatement};
 use sqlx::{PgConnection, PgPool};
 use thiserror::Error;
 
@@ -67,6 +60,12 @@ pub enum SubAttributeRekeyError {
     /// The names of the `valueType` keys the tree holds cannot be read.
     #[error("the valueType names of a listed sub-attribute tree cannot be read: {0}")]
     TypeNames(#[from] NameLookupError),
+    /// A listed row's Entity key is outside the range the database assigns.
+    #[error("a listed row's entity key does not read back: {0}")]
+    EntityKey(#[from] EntityKeyOutOfRange),
+    /// A listed row's `datasetId` grain key is no identifier.
+    #[error("a listed row's datasetId does not read back: {0}")]
+    DatasetId(#[from] IdentifierParseError),
 }
 
 impl SubAttributeRekeyError {
@@ -75,25 +74,13 @@ impl SubAttributeRekeyError {
     #[must_use]
     pub fn failure_class(&self) -> PersistenceFailure {
         match self {
-            SubAttributeRekeyError::Element(_) | SubAttributeRekeyError::Keys(_) => PersistenceFailure::Undecodable,
+            SubAttributeRekeyError::Element(_)
+            | SubAttributeRekeyError::Keys(_)
+            | SubAttributeRekeyError::EntityKey(_)
+            | SubAttributeRekeyError::DatasetId(_) => PersistenceFailure::Undecodable,
             SubAttributeRekeyError::TypeNames(error) => error.failure_class(),
         }
     }
-}
-
-/// The grain of one listed row.
-#[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
-struct ListedGrain {
-    /// The row's Entity key.
-    #[sqlx(rename = "entity_key")]
-    entity: i64,
-    /// The row's `attribute_names` key.
-    #[sqlx(rename = "attribute_name_key")]
-    attribute: i32,
-    /// The row's `datasetId` grain, the empty string for the default
-    /// instance.
-    #[sqlx(rename = "dataset_key")]
-    dataset: String,
 }
 
 /// One listed row as it stands, locked.
@@ -101,7 +88,7 @@ struct ListedGrain {
 struct HeldTree {
     /// The row's grain.
     #[sqlx(flatten)]
-    grain: ListedGrain,
+    grain: GrainColumns,
     /// The row's sub-attribute tree, NULL when it holds none.
     sub_attributes: Option<Vec<SubAttributeRecord>>,
 }
@@ -112,8 +99,8 @@ struct HeldTree {
 struct Rekeyed;
 
 /// Write again the equality keys of every row each branch lists, returning
-/// how many listed rows were taken off the lists. `entity_type_names` names the `valueType` keys
-/// the trees hold.
+/// how many listed rows were taken off the lists. `entity_type_names` names
+/// the `valueType` keys the trees hold.
 ///
 /// # Errors
 ///
@@ -145,7 +132,13 @@ async fn rekey_batch(
     branch: &BranchSchema,
     entity_type_names: &dyn NameLookup<EntityTypeName>,
 ) -> Result<usize, ContextStoreError> {
-    let listed: Vec<ListedGrain> = listed_statement(branch).to_query_as().fetch_all(&mut *connection).await?;
+    let listed = listed_statement(branch)
+        .to_query_as::<GrainColumns>()
+        .fetch_all(&mut *connection)
+        .await?
+        .into_iter()
+        .map(ListedGrain::try_from)
+        .collect::<Result<Vec<_>, _>>()?;
     if listed.is_empty() {
         return Ok(0);
     }
@@ -178,7 +171,7 @@ fn read_trees(held: Vec<HeldTree>) -> Result<Vec<(ListedGrain, Vec<SubAttributeE
                 .into_iter()
                 .map(SubAttributeElement::try_from)
                 .collect::<Result<Vec<_>, _>>()?;
-            Ok((tree.grain, elements))
+            Ok((ListedGrain::try_from(tree.grain)?, elements))
         })
         .collect()
 }
@@ -199,22 +192,9 @@ fn rekeyed(trees: Vec<(ListedGrain, Vec<SubAttributeElement>)>, names: &NameKeys
     trees
         .into_iter()
         .map(|(grain, elements)| {
-            let keys = sub_attribute_keys(AttributeNameKey::from(grain.attribute), &elements, names)?;
+            let keys = sub_attribute_keys(grain.attribute, &elements, names)?;
             Ok((grain, keys.map(|keys| keys.as_str().to_owned())))
         })
-        .collect()
-}
-
-/// The grain columns of a row, in key order.
-const fn grain_columns() -> [CurrentAttributes; 3] {
-    [CurrentAttributes::EntityKey, CurrentAttributes::AttributeNameKey, CurrentAttributes::DatasetKey]
-}
-
-/// The grains of `listed` as the tuples a grain is matched against.
-fn grain_tuples(listed: &[ListedGrain]) -> Vec<ValueTuple> {
-    listed
-        .iter()
-        .map(|grain| ValueTuple::Three(grain.entity.into(), grain.attribute.into(), grain.dataset.as_str().into()))
         .collect()
 }
 
@@ -266,9 +246,9 @@ fn rekeyed_columns() -> [UnnestColumn; 4] {
 fn keys_update_statement(branch: &BranchSchema, keyed: Vec<(ListedGrain, Option<String>)>) -> UnnestAliased<UpdateStatement> {
     let columns = rekeyed_columns();
     let (grains, keys): (Vec<ListedGrain>, Vec<Option<String>>) = keyed.into_iter().unzip();
-    let entity_keys: Vec<i64> = grains.iter().map(|grain| grain.entity).collect();
-    let attribute_name_keys: Vec<i32> = grains.iter().map(|grain| grain.attribute).collect();
-    let dataset_keys: Vec<String> = grains.into_iter().map(|grain| grain.dataset).collect();
+    let entity_keys: Vec<i64> = grains.iter().map(|grain| grain.entity.get()).collect();
+    let attribute_name_keys: Vec<i32> = grains.iter().map(|grain| grain.attribute.get()).collect();
+    let dataset_keys: Vec<String> = grains.iter().map(|grain| grain.dataset_key().as_str().to_owned()).collect();
     let source = unnest_call(columns.iter().zip([
         Expr::val(entity_keys),
         Expr::val(attribute_name_keys),
@@ -311,9 +291,9 @@ fn listed_removal_statement(branch: &BranchSchema, listed: &[ListedGrain]) -> De
 mod tests {
     use crate::current_attribute::sub_attribute_rekey::{
         HeldTree,
-        ListedGrain,
         held_trees_statement,
         keys_update_statement,
+        listed_grain::{GrainColumns, ListedGrain},
         listed_removal_statement,
         listed_statement,
         read_trees,
@@ -330,12 +310,25 @@ mod tests {
     };
     use andromeda_postgresql_branch::BranchSchema;
     use andromeda_postgresql_seaquery::assert_statement_snapshot;
-    use andromeda_postgresql_stored_values::{attribute_kind::AttributeKind, attribute_name_key::AttributeNameKey};
+    use andromeda_postgresql_stored_values::{
+        attribute_kind::AttributeKind,
+        attribute_name_key::AttributeNameKey,
+        dataset_key::DatasetKey,
+        entity_key::EntityKey,
+    };
     use pretty_assertions::assert_eq;
     use serde_json::value::RawValue;
 
     fn grain(entity_key: i64, dataset_key: &str) -> ListedGrain {
         ListedGrain {
+            entity: EntityKey::try_from(entity_key).expect("a positive key"),
+            attribute: AttributeNameKey::from(2),
+            dataset_id: DatasetKey::stored(dataset_key).dataset_id().expect("a dataset key"),
+        }
+    }
+
+    fn columns(entity_key: i64, dataset_key: &str) -> GrainColumns {
+        GrainColumns {
             entity: entity_key,
             attribute: 2,
             dataset: dataset_key.to_owned(),
@@ -426,11 +419,11 @@ mod tests {
         assert!(expected.is_some(), "a JSON literal holding 5 has the key of the number 5");
         let held = vec![
             HeldTree {
-                grain: grain(11, ""),
+                grain: columns(11, ""),
                 sub_attributes: Some(vec![SubAttributeRecord::try_from(literal()).expect("the element encodes")]),
             },
             HeldTree {
-                grain: grain(12, ""),
+                grain: columns(12, ""),
                 sub_attributes: None,
             },
         ];
