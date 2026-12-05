@@ -32,6 +32,9 @@ use serde_json::{Value, json};
 enum Expected {
     /// The value as written.
     AsWritten,
+    /// The value as written, delivered as this value once its map container
+    /// is undone.
+    Uncontained(Value),
     /// This value in the core member's place.
     Read(Value),
     /// Refused as the core member holding no such values.
@@ -106,6 +109,15 @@ async fn check(context: &Value, value: &Value, expected: &Expected) {
     match (read_held_member(&expansion, &member).await, expected) {
         (Ok(HeldReading::AsWritten), Expected::AsWritten) => {
             pretty_assertions::assert_eq!(values(&expansion, term.core(), &written).await, under_term().await, "{row}");
+        }
+        (Ok(reading @ HeldReading::AsWritten), Expected::Uncontained(expected)) => {
+            let delivered = match reading.delivered(&member).as_slice() {
+                [one] => one.to_literal(),
+                all => JsonLiteral::admit_value(all),
+            }
+            .expect("JSON");
+            pretty_assertions::assert_eq!(delivered, JsonLiteral::admit(&expected.to_string()).expect("JSON"), "{row}");
+            pretty_assertions::assert_eq!(values(&expansion, term.core(), &delivered).await, under_term().await, "{row}");
         }
         (Ok(HeldReading::Read(read)), Expected::Read(expected)) => {
             pretty_assertions::assert_eq!(read, JsonLiteral::admit(&expected.to_string()).expect("JSON"), "{row}");
@@ -202,13 +214,13 @@ async fn a_plain_member_reads_as_the_scalars_its_term_expands_it_to() {
             core("notification"),
             json!({"@container": "@index"}),
             json!({"@none": {"format": "keyValues"}}),
-            Expected::Read(json!({"format": "keyValues"})),
+            Expected::Uncontained(json!({"format": "keyValues"})),
         ),
         (
             core("notification"),
             json!({"@container": "@id"}),
             json!({"@none": {"format": "keyValues"}}),
-            Expected::Read(json!({"format": "keyValues"})),
+            Expected::Uncontained(json!({"format": "keyValues"})),
         ),
         (
             core("notification"),
@@ -222,13 +234,13 @@ async fn a_plain_member_reads_as_the_scalars_its_term_expands_it_to() {
             core("throttling"),
             json!({"@container": "@index"}),
             json!({"@none": 5}),
-            Expected::Read(json!(5)),
+            Expected::Uncontained(json!(5)),
         ),
         (
             core("isActive"),
             json!({"@container": "@index"}),
             json!({"@none": true}),
-            Expected::Read(json!(true)),
+            Expected::Uncontained(json!(true)),
         ),
         (
             "https://purl.org/geojson/vocab#coordinates".to_owned(),

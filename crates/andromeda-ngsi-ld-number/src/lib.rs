@@ -73,7 +73,7 @@ pub enum JsonNumberError {
 /// Equality and ordering are value-based: `1`, `1.0`, and `1e0` are the same
 /// number. Serialization emits a bare canonical JSON number and does not
 /// preserve the spelling used by the client.
-#[derive(Debug, Clone, Eq, PartialEq, Ord, PartialOrd, Hash, Display)]
+#[derive(Debug, Clone, Eq, PartialEq, Ord, PartialOrd, Display)]
 #[display("{_0}")]
 pub struct JsonNumber(BigDecimal);
 

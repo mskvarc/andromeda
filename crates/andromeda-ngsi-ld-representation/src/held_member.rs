@@ -12,22 +12,58 @@
 //! ([`held_member_scan`](crate::held_member_scan)) and read by the processor
 //! first, and the body is decoded once, each member read in the core member's
 //! place as its reading says. A reading depends on the term and the value
-//! alone, so it is found by them wherever the member stands. A member the
-//! decoding meets with no reading (one the processor read as no value of its
-//! core member) is left out, and the first one met is the body's refusal.
+//! alone, so it is found by them wherever the member stands: by the term and
+//! the canonical text of the value, compared byte for byte, which the scan and
+//! the decoding both write alike for one member, since canonical text is
+//! written level by level from the text's own slices and writes itself again
+//! unchanged. A member the decoding meets with no reading (one the processor
+//! read as no value of its core member) is left out, and the first one met is
+//! the body's refusal.
 
-use crate::redefining_term::RedefiningTerm;
+use crate::{
+    container_terms::{MapValues, TermContainer, map_values},
+    redefining_term::RedefiningTerm,
+};
 use andromeda_json_literal::{JsonLiteral, admission::JsonLiteralError, piece::JsonPiece};
-use std::{cell::RefCell, collections::HashMap};
+use std::{
+    cell::RefCell,
+    collections::HashMap,
+    hash::{Hash, Hasher},
+};
 
 /// A member written under a term redefining a core term, with its value as
 /// written.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+///
+/// Two members are one when written under one term with one canonical text,
+/// byte for byte: a value spelled with its members in another order is
+/// another member, read on its own.
+#[derive(Debug, Clone)]
 pub struct HeldMember {
     /// The term it was written under.
     term: RedefiningTerm,
     /// Its value, as written.
     value: JsonLiteral,
+}
+
+// Hand-written: a member is the term and the canonical text of its value
+// compared byte for byte, so finding one costs the length of its text; a derive
+// would compare the values as JSON values, whose numbers compare by
+// arithmetic.
+impl PartialEq for HeldMember {
+    fn eq(&self, other: &HeldMember) -> bool {
+        self.term == other.term && self.value.text() == other.value.text()
+    }
+}
+
+impl Eq for HeldMember {}
+
+// Hand-written: the hash covers what the equality above compares, the term
+// and the canonical text.
+impl Hash for HeldMember {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.term.hash(state);
+        self.value.text().hash(state);
+    }
 }
 
 impl HeldMember {
@@ -59,22 +95,31 @@ impl HeldMember {
 /// What the JSON-LD processor read a held member as.
 #[derive(Debug, Clone, PartialEq)]
 pub enum HeldReading {
-    /// The value means under the term what it means under the core term, so
-    /// it is read as written in the core member's place.
+    /// The value means under the term what it means under the core term once
+    /// the term's container is undone as for a term defining the core term
+    /// faithfully, so it is read as written in the core member's place: an
+    /// array of one under a `@set` term as its element, a map as its values.
     AsWritten,
-    /// The value means what this value means under the core term, which is
-    /// read in the core member's place instead.
+    /// The value means what this value, a scalar or an array of scalars,
+    /// means under the core term, which is read in the core member's place
+    /// instead.
     Read(JsonLiteral),
 }
 
 impl HeldReading {
-    /// The value `member` is delivered as in the core member's place: its
-    /// own value read as written, or the value it was read as.
+    /// The values `member` is delivered as in the core member's place, as
+    /// the decoding reads them: its own value read as written, the values of
+    /// a map in place of the map, or the value it was read as. An array under
+    /// a `@set` term is delivered whole, its one element standing in it.
     #[must_use]
-    pub const fn delivered<'m>(&'m self, member: &'m HeldMember) -> &'m JsonLiteral {
-        match self {
-            HeldReading::AsWritten => member.value(),
-            HeldReading::Read(read) => read,
+    pub fn delivered<'m>(&'m self, member: &'m HeldMember) -> Vec<JsonPiece<'m>> {
+        match (self, member.term().container()) {
+            (HeldReading::AsWritten, Some(TermContainer::Map)) => match map_values(member.value().piece()) {
+                MapValues::AsWritten(value) | MapValues::One(value) => vec![value],
+                MapValues::Several(values) => values,
+            },
+            (HeldReading::AsWritten, Some(TermContainer::Set | TermContainer::Nest) | None) => vec![member.value().piece()],
+            (HeldReading::Read(read), Some(_) | None) => vec![read.piece()],
         }
     }
 }
@@ -84,8 +129,8 @@ impl HeldReading {
 #[derive(Debug, Default)]
 pub struct MemberHolding {
     /// The reading of each member the processor read as a value of its core
-    /// member, by its term and then by its value.
-    readings: HashMap<RedefiningTerm, HashMap<JsonLiteral, HeldReading>>,
+    /// member.
+    readings: HashMap<HeldMember, HeldReading>,
     /// The first member the decoding met with no reading, left out of the
     /// body.
     unread: RefCell<Option<HeldMember>>,
@@ -93,12 +138,10 @@ pub struct MemberHolding {
 
 impl FromIterator<(HeldMember, HeldReading)> for MemberHolding {
     fn from_iter<I: IntoIterator<Item = (HeldMember, HeldReading)>>(readings: I) -> MemberHolding {
-        let mut holding = MemberHolding::default();
-        readings.into_iter().for_each(|(member, reading)| {
-            let (term, value) = member.into_parts();
-            holding.readings.entry(term).or_default().insert(value, reading);
-        });
-        holding
+        MemberHolding {
+            readings: readings.into_iter().collect(),
+            unread: RefCell::default(),
+        }
     }
 }
 
@@ -109,10 +152,9 @@ impl MemberHolding {
     ///
     /// Returns the refusal of a value no JSON literal admits.
     pub fn reading_of(&self, term: &RedefiningTerm, value: JsonPiece<'_>) -> Result<Option<&HeldReading>, JsonLiteralError> {
-        let Some(values) = self.readings.get(term) else {
-            return Ok(None);
-        };
-        Ok(values.get(&value.to_literal()?))
+        // clone: the key owns its term, as every member the holding keeps does
+        let member = HeldMember::new(term.clone(), value.to_literal()?);
+        Ok(self.readings.get(&member))
     }
 
     /// Note that the decoding met the member written under `term` holding
@@ -141,27 +183,55 @@ impl MemberHolding {
 #[cfg(test)]
 mod tests {
     use crate::{
+        container_terms::TermContainer,
         held_member::{HeldMember, HeldReading, MemberHolding},
         redefining_term::RedefiningTerm,
     };
-    use andromeda_json_literal::JsonLiteral;
+    use andromeda_json_literal::{JsonLiteral, piece::JsonPiece};
+    use serde_json::value::RawValue;
+    use std::{
+        collections::HashSet,
+        hash::{BuildHasher, RandomState},
+    };
 
     fn literal(text: &str) -> JsonLiteral {
         JsonLiteral::admit(text).expect("JSON")
     }
 
+    /// The decoding meets a member as the text the client wrote, whitespace
+    /// and number spellings included, and finds its reading by the canonical
+    /// text admission writes of it; the same members in another order are
+    /// another text.
     #[test]
-    fn a_member_is_read_as_its_reading_says_whatever_its_spelling() {
+    fn a_member_is_read_by_the_canonical_text_of_its_value() {
         let term = RedefiningTerm::new("exp", "expiresAt");
         let held = HeldMember::new(term.clone(), literal(r#"{"a": 1, "b": 2.0}"#));
         let holding = MemberHolding::from_iter([(held, HeldReading::Read(literal("2")))]);
-        let respelled = literal(r#"{"b": 2, "a": 1}"#);
+        let written = RawValue::from_string(r#"{ "a" : 1e0 , "b" : 20e-1 }"#.to_owned()).expect("JSON");
         pretty_assertions::assert_eq!(
-            holding.reading_of(&term, respelled.piece()).expect("JSON"),
+            holding.reading_of(&term, JsonPiece::new(&written)).expect("JSON"),
             Some(&HeldReading::Read(literal("2")))
         );
+        pretty_assertions::assert_eq!(holding.reading_of(&term, literal(r#"{"b": 2, "a": 1}"#).piece()).expect("JSON"), None);
         let other = RedefiningTerm::new("e", "expiresAt");
-        pretty_assertions::assert_eq!(holding.reading_of(&other, respelled.piece()).expect("JSON"), None);
+        pretty_assertions::assert_eq!(holding.reading_of(&other, JsonPiece::new(&written)).expect("JSON"), None);
+    }
+
+    /// Numbers spelling the same digits with the decimal point elsewhere are
+    /// distinct values, so they are distinct members that hash apart.
+    #[test]
+    fn numbers_of_the_same_digits_are_distinct_members_hashed_apart() {
+        let term = RedefiningTerm::new("v", "value");
+        let state = RandomState::new();
+        let members = ["1", "0.1", "0.0001", "1e-5", "10", "11", "1.1"].map(|text| HeldMember::new(term.clone(), literal(text)));
+        let hashes = members.iter().map(|member| state.hash_one(member)).collect::<HashSet<_>>();
+        pretty_assertions::assert_eq!(hashes.len(), members.len());
+        assert!(
+            members
+                .iter()
+                .enumerate()
+                .all(|(index, member)| members.iter().position(|other| other == member) == Some(index))
+        );
     }
 
     #[test]
@@ -174,10 +244,27 @@ mod tests {
         pretty_assertions::assert_eq!(holding.into_unread(), Some(HeldMember::new(first, literal(r#""2030-01-01T00:00:00Z""#))));
     }
 
+    /// The texts of `pieces`.
+    fn texts<'p>(pieces: &[JsonPiece<'p>]) -> Vec<&'p str> {
+        pieces.iter().map(|piece| piece.text()).collect()
+    }
+
     #[test]
     fn a_member_is_delivered_as_written_or_as_it_was_read() {
         let member = HeldMember::new(RedefiningTerm::new("exp", "expiresAt"), literal(r#"["x"]"#));
-        pretty_assertions::assert_eq!(HeldReading::AsWritten.delivered(&member), &literal(r#"["x"]"#));
-        pretty_assertions::assert_eq!(HeldReading::Read(literal(r#""y""#)).delivered(&member), &literal(r#""y""#));
+        pretty_assertions::assert_eq!(texts(&HeldReading::AsWritten.delivered(&member)), vec![r#"["x"]"#]);
+        let read = HeldReading::Read(literal(r#""y""#));
+        pretty_assertions::assert_eq!(texts(&read.delivered(&member)), vec![r#""y""#]);
+    }
+
+    /// A map read as written is delivered as the values its keys hold, the
+    /// elements of a value that is an array taking its place.
+    #[test]
+    fn a_map_read_as_written_is_delivered_as_its_values() {
+        let term = RedefiningTerm::new("notif", "notification").within(TermContainer::Map);
+        let one = HeldMember::new(term.clone(), literal(r#"{"@none": {"format": "keyValues"}}"#));
+        pretty_assertions::assert_eq!(texts(&HeldReading::AsWritten.delivered(&one)), vec![r#"{"format":"keyValues"}"#]);
+        let several = HeldMember::new(term, literal(r#"{"a": [1, 2], "b": 3}"#));
+        pretty_assertions::assert_eq!(texts(&HeldReading::AsWritten.delivered(&several)), vec!["1", "2", "3"]);
     }
 }

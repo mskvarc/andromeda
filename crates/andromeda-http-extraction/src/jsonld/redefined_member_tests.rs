@@ -384,3 +384,67 @@ async fn a_notification_under_an_index_term_keyed_none_reads_as_the_notification
     )
     .await;
 }
+
+/// The context of the members nested in one another below: `notification`
+/// and `receiverInfo` under terms typed `@id`, which changes nothing for an
+/// object, and `value` under a term typed with a datatype.
+fn nesting_context(notification: &Value) -> Value {
+    json!({
+        "notif": notification,
+        "ri": {"@id": core("receiverInfo"), "@type": "@id"},
+        "v": {"@id": core("hasValue"), "@type": "https://example.org/T"}
+    })
+}
+
+/// The notification the nested members are written in, its own members
+/// spaced and its names escaped as a client may write them.
+const SPACED_NOTIFICATION: &str = r#"{ "endpoint" : { "uri" : "http://example.org/notify" , "ri" : [ { "key" : "k" , "v" : "x" } ] } }"#;
+
+/// The Subscription `notif` written as `notification` under `context`, in the
+/// text a client wrote.
+fn nesting_body(context: &Value, notification: &str) -> Vec<u8> {
+    format!(r#"{{"@context": {context}, "type": "Subscription", "entities": [{{"type": "Vehicle"}}], "notif": {notification}}}"#).into_bytes()
+}
+
+/// The Subscription the nested members read as, written under the Core
+/// `@context` alone.
+async fn nesting_expected() -> String {
+    let expected = json!({
+        "type": "Subscription",
+        "entities": [{"type": "Vehicle"}],
+        "notification": {"endpoint": {"uri": "http://example.org/notify", "receiverInfo": [{"key": "k", "value": "x"}]}}
+    });
+    format!(
+        "{:?}",
+        read::<SubscriptionRequest>(&json!({}), &expected).await.expect("the Subscription is read")
+    )
+}
+
+/// The decoding meets a member inside a value read as written in the text the
+/// client wrote, and the reading before it found that member in the canonical
+/// text of the value: both write the same canonical text of the member, so its
+/// reading is found however it is spaced and spelled.
+#[tokio::test]
+async fn a_member_inside_a_value_read_as_written_is_read_whatever_its_spelling() {
+    let context = nesting_context(&json!({"@id": core("notification"), "@type": "@id"}));
+    let (read, _) = read_text::<SubscriptionRequest>(nesting_body(&context, SPACED_NOTIFICATION)).await;
+    pretty_assertions::assert_eq!(format!("{:?}", read.expect("the nested members are read")), nesting_expected().await);
+}
+
+/// A faithful `@set` term has its array of one delivered as the element, and
+/// the members inside the element are found and met alike.
+#[tokio::test]
+async fn a_member_inside_the_element_of_a_set_term_read_as_written_is_read_whatever_its_spelling() {
+    let context = nesting_context(&json!({"@id": core("notification"), "@type": "@id", "@container": "@set"}));
+    let (read, _) = read_text::<SubscriptionRequest>(nesting_body(&context, &format!("[ {SPACED_NOTIFICATION} ]"))).await;
+    pretty_assertions::assert_eq!(format!("{:?}", read.expect("the nested members are read")), nesting_expected().await);
+}
+
+/// An index map keyed `@none` is delivered as its value, and the members
+/// inside that value are found and met alike.
+#[tokio::test]
+async fn a_member_inside_the_value_of_an_index_map_is_read_whatever_its_spelling() {
+    let context = nesting_context(&json!({"@id": core("notification"), "@container": "@index"}));
+    let (read, _) = read_text::<SubscriptionRequest>(nesting_body(&context, &format!(r#"{{ "@none" : {SPACED_NOTIFICATION} }}"#))).await;
+    pretty_assertions::assert_eq!(format!("{:?}", read.expect("the nested members are read")), nesting_expected().await);
+}

@@ -89,7 +89,7 @@ pub async fn read_held_member(expansion: &RedefinedMemberExpansion, member: &Hel
     })?;
     let core_reading = read_under_core_term(expansion, term.core(), faithful.as_ref().unwrap_or(member.value())).await;
     if core_reading.as_ref() == Some(&written) {
-        return Ok(faithful.map_or(HeldReading::AsWritten, HeldReading::Read));
+        return Ok(HeldReading::AsWritten);
     }
     let expected = expansion.core_term_values(term.core());
     let values = written
@@ -113,8 +113,8 @@ pub async fn read_held_member(expansion: &RedefinedMemberExpansion, member: &Hel
 
 /// The value a reader takes from `member` for a term defining its core term
 /// faithfully, where that is not the value as written: the value a map
-/// container holds. `None` takes the value as written, whose `@set` is undone
-/// where the member is delivered.
+/// container holds. `None` takes the value as written. Either is undone the
+/// same way where the member is delivered.
 fn faithful_value(member: &HeldMember) -> Result<Option<JsonLiteral>, JsonLiteralError> {
     match member.term().container() {
         Some(TermContainer::Map) => match map_values(member.value().piece()) {

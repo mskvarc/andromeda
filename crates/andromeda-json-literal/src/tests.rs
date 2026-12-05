@@ -4,11 +4,7 @@ use crate::{
     piece::{JsonKind, JsonPiece},
 };
 use andromeda_ngsi_ld_number::json_value::{READER_NESTING_LIMIT, json_pointer::JsonPointerSegment};
-use serde_json::value::RawValue;
-use std::{
-    hash::{BuildHasher, RandomState},
-    thread,
-};
+use std::thread;
 
 fn literal(text: &str) -> JsonLiteral {
     JsonLiteral::admit(text).expect("an admissible literal")
@@ -90,28 +86,6 @@ fn equality_compares_numbers_by_value() {
     pretty_assertions::assert_eq!(literal(r#""a""#), literal(r#""a""#));
     assert_ne!(literal("1"), literal(r#""1""#));
     assert_ne!(literal("null"), literal("false"));
-}
-
-/// Literals and pieces equal as JSON values hash alike, whatever order their
-/// members were written in and however their numbers and strings are spelled.
-#[test]
-fn equal_values_hash_alike() {
-    let state = RandomState::new();
-    for (left, right) in [
-        (r#"{"a":1,"b":{"c":[1,2],"d":"x"}}"#, r#"{"b":{"d":"x","c":[1,2]},"a":1}"#),
-        (r#"[1.50, "A", {"k": 1e2}]"#, r#"[1.5, "A", {"k": 100}]"#),
-    ] {
-        let (left_raw, right_raw) = (raw(left), raw(right));
-        let (left_piece, right_piece) = (JsonPiece::new(&left_raw), JsonPiece::new(&right_raw));
-        pretty_assertions::assert_eq!(left_piece, right_piece);
-        pretty_assertions::assert_eq!(state.hash_one(left_piece), state.hash_one(right_piece));
-        pretty_assertions::assert_eq!(state.hash_one(literal(left)), state.hash_one(literal(right)));
-    }
-}
-
-/// The raw value `text` is, as written.
-fn raw(text: &str) -> Box<RawValue> {
-    RawValue::from_string(text.to_owned()).expect("one JSON value")
 }
 
 /// A member path is read level by level from the text.
