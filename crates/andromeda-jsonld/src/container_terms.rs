@@ -56,23 +56,30 @@ pub fn container_terms(context: &Context<IriBuf, BlankIdBuf>, aliases: &CoreTerm
             Some(Term::Id(id)) => expanded_to_compact(id.as_str()) == Some(term),
             Some(Term::Keyword(_) | Term::Null) | None => false,
         };
-        if core_shape || holds_one_json_literal(definition) || aliases.redefining_term(term).is_some() {
+        if core_shape || aliases.redefining_term(term).is_some() {
             continue;
         }
-        let container = definition.container;
-        if MAP_CONTAINERS.into_iter().any(|kind| container.contains(kind)) {
-            terms.contain(term, TermContainer::Map);
-        } else if container.contains(ContainerKind::Set) && !container.contains(ContainerKind::List) {
-            terms.contain(term, TermContainer::Set);
+        if let Some(container) = reshaping_container(definition) {
+            terms.contain(term, container);
         }
     }
     terms
 }
 
-/// Whether every value written under a term defined by `definition` is one
-/// JSON literal, the term's type mapping being `@json`.
-fn holds_one_json_literal(definition: &NormalTermDefinition) -> bool {
-    definition.typ == Some(Type::Json)
+/// The container `definition` names that reshapes a value compacted under its
+/// term, as a reader undoes it: none for a term whose type mapping is `@json`,
+/// since every value written under it is one JSON literal.
+pub(crate) fn reshaping_container(definition: &NormalTermDefinition) -> Option<TermContainer> {
+    let container = definition.container;
+    if definition.typ == Some(Type::Json) {
+        None
+    } else if MAP_CONTAINERS.into_iter().any(|kind| container.contains(kind)) {
+        Some(TermContainer::Map)
+    } else if container.contains(ContainerKind::Set) && !container.contains(ContainerKind::List) {
+        Some(TermContainer::Set)
+    } else {
+        None
+    }
 }
 
 #[cfg(test)]

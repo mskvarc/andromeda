@@ -215,4 +215,6 @@ impl<'de, D: Deserializer<'de>> Deserializer<'de> for AliasedDeserializer<'_, '_
 }
 
 #[cfg(test)]
+mod held_member_tests;
+#[cfg(test)]
 mod tests;

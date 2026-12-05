@@ -10,24 +10,45 @@
 //! 4.4), or under a term the context defines for a core term (clause 5.5.7),
 //! is the core term it stands for. The extractor therefore only admits the
 //! text, and the body is decoded once, when its [`AdmittedContext`] is handed
-//! over, on the blocking pool when it is large. An operation that never
-//! resolves its context decodes the body under the clause 4.4 keyword
-//! spellings alone, once the context was found to embed nothing.
+//! over, on the blocking pool when it is large.
+//!
+//! A context with a term that redefines a core term has the body read in
+//! rounds: a member written under such a term means what the JSON-LD processor
+//! expands it to, which the decoding cannot ask for, so a round holds every
+//! such member it has no reading of, the processor reads each one held, and
+//! the next round reads the body again with those readings. A member the
+//! processor reads as no value of its core member refuses the body with
+//! `BadRequestData` naming that member. A body read under any other context is
+//! read once.
 
 use crate::blocking_decode::{BlockingDecodePolicy, decode_payload};
 use andromeda_failure_classification::classified_report::ClassifiedReport;
 use andromeda_http_response::problem_response::ProblemResponse;
-use andromeda_jsonld::user_context_admission::{AdmittedContext, SubmittedContext};
+use andromeda_jsonld::{redefined_member_expansion::RedefinedMemberExpansion, user_context_admission::AdmittedContext};
+use andromeda_ngsi_ld_expansion::held_member_reading::read_held_member;
 use andromeda_ngsi_ld_lexicon::attribute_name::AttributeName;
 use andromeda_ngsi_ld_model::attribute::{member_reading::MemberReading, written_attribute::WrittenAttribute};
 use andromeda_ngsi_ld_problem_details::error_type::NgsiLdErrorType;
-use andromeda_ngsi_ld_representation::{compact_node::context_reading::ContextReading, context_terms::ContextTerms};
+use andromeda_ngsi_ld_representation::{
+    compact_node::context_reading::ContextReading,
+    context_terms::ContextTerms,
+    held_member::{HeldMember, HeldReading, MemberHolding},
+};
 use axum::{body::Bytes, http::Uri};
-use std::{borrow::Borrow, sync::Arc};
+use std::sync::Arc;
 
 /// How a body is read from its admitted text under the terms of its context,
-/// for the request it names.
-type BodyReading<T> = Box<dyn FnOnce(&[u8], ContextReading<'_>, &Uri) -> Result<T, ProblemResponse> + Send>;
+/// for the request it names; a body read in rounds is read with it once per
+/// round.
+type BodyReading<T> = Arc<dyn Fn(&[u8], ContextReading<'_>, &Uri) -> Result<T, ProblemResponse> + Send + Sync>;
+
+/// The members earlier rounds held, each with the reading the JSON-LD
+/// processor gave it.
+type HeldReadings = Vec<(HeldMember, HeldReading)>;
+
+/// What one round of reading a body gives: the body as that round read it,
+/// the readings it was given, and the members it held that none covers.
+type Round<T> = (Result<T, ProblemResponse>, HeldReadings, Vec<HeldMember>);
 
 /// A request body admitted as text, read as a `T` once its context is.
 #[must_use = "a submitted body is read once its context is admitted"]
@@ -50,47 +71,35 @@ impl<T: Send + 'static> SubmittedBody<T> {
         text: Bytes,
         uri: Uri,
         blocking_decode: Option<BlockingDecodePolicy>,
-        read: impl FnOnce(&[u8], ContextReading<'_>, &Uri) -> Result<T, ProblemResponse> + Send + 'static,
+        read: impl Fn(&[u8], ContextReading<'_>, &Uri) -> Result<T, ProblemResponse> + Send + Sync + 'static,
     ) -> SubmittedBody<T> {
         SubmittedBody {
             text,
             uri,
             blocking_decode,
-            read: Box::new(read),
+            read: Arc::new(read),
         }
     }
 
-    /// The body read under `context`, which the operation admitted first.
+    /// The body read under `context`, which the operation admitted first: in
+    /// rounds when a term of the context redefines a core term.
     ///
     /// # Errors
     ///
-    /// Returns the refusal the body's payload rules gave it, and an
+    /// Returns the refusal the body's payload rules gave it, a
+    /// `BadRequestData` naming a member written under a term redefining a core
+    /// term whose expansion is no value of the core member, and an
     /// `InternalError` when the blocking decoding task fails.
     pub async fn admitted(self, context: &AdmittedContext) -> Result<T, ProblemResponse> {
-        self.decoded(Arc::clone(context.terms())).await
-    }
-
-    /// The body of an operation that never resolves `context`, refused first
-    /// when the body embedded a `@context` below its top level (clause 5.5.7),
-    /// and read under the clause 4.4 keyword spellings alone.
-    ///
-    /// # Errors
-    ///
-    /// Returns a `BadRequestData` locating the embedded `@context`, then the
-    /// refusal the body's payload rules gave it.
-    pub async fn context_free(self, context: SubmittedContext) -> Result<T, ProblemResponse> {
-        if let Err(embedded) = context.unused() {
-            return Err(ProblemResponse::classified(
-                ClassifiedReport::public(NgsiLdErrorType::BadRequestData, embedded.to_string()),
-                self.uri,
-            ));
+        match context.redefined_member_expansion() {
+            None => self.decoded(Arc::clone(context.terms())).await,
+            Some(expansion) => self.read_in_rounds(context.terms(), expansion).await,
         }
-        self.decoded(ContextTerms::keyword_spellings()).await
     }
 
     /// Decode the body through `terms`, on the blocking pool when it is
     /// large.
-    async fn decoded(self, terms: impl Borrow<ContextTerms> + Send + 'static) -> Result<T, ProblemResponse> {
+    async fn decoded(self, terms: Arc<ContextTerms>) -> Result<T, ProblemResponse> {
         let SubmittedBody {
             text,
             uri,
@@ -98,9 +107,51 @@ impl<T: Send + 'static> SubmittedBody<T> {
             read,
         } = self;
         let instance = uri.clone(); // clone: the closure moves the URI, so the failure path keeps its own copy
-        decode_payload(blocking_decode.as_ref(), text.len(), move || read(&text, terms.borrow().reading(), &uri))
+        decode_payload(blocking_decode.as_ref(), text.len(), move || read(&text, terms.reading(), &uri))
             .await
             .map_err(|failure| ProblemResponse::classified(failure.report(), instance))?
+    }
+
+    /// Read the body through `terms` in rounds, until a round holds no member
+    /// it has no reading of, each member held read by the JSON-LD processor
+    /// through `expansion`.
+    ///
+    /// Every round that holds a member adds the reading of at least one member
+    /// no earlier round read, and a body holds finitely many, so the rounds
+    /// end.
+    async fn read_in_rounds(self, terms: &Arc<ContextTerms>, expansion: &RedefinedMemberExpansion) -> Result<T, ProblemResponse> {
+        let mut readings = HeldReadings::new();
+        loop {
+            let (read, earlier, unread) = self.round(Arc::clone(terms), readings).await?;
+            if unread.is_empty() {
+                return read;
+            }
+            readings = earlier;
+            for member in unread {
+                let reading = read_held_member(expansion, &member).await.map_err(|refusal| {
+                    // clone: the refusal owns its copy of the request URI
+                    ProblemResponse::classified(ClassifiedReport::public(NgsiLdErrorType::BadRequestData, refusal.to_string()), self.uri.clone())
+                })?;
+                readings.push((member, reading));
+            }
+        }
+    }
+
+    /// One round of reading the body through `terms`, the members earlier
+    /// rounds held read as `readings` say, on the blocking pool when the body
+    /// is large.
+    async fn round(&self, terms: Arc<ContextTerms>, readings: HeldReadings) -> Result<Round<T>, ProblemResponse> {
+        let text = self.text.clone();
+        let uri = self.uri.clone(); // clone: the round's task owns its own copy, as the failure path keeps self's
+        let read = Arc::clone(&self.read);
+        decode_payload(self.blocking_decode.as_ref(), self.text.len(), move || {
+            let holding = MemberHolding::new(readings);
+            let decoded = read(&text, terms.reading().holding(&holding), &uri);
+            let (readings, unread) = holding.into_parts();
+            (decoded, readings, unread)
+        })
+        .await
+        .map_err(|failure| ProblemResponse::classified(failure.report(), self.uri.clone())) // clone: the refusal owns its copy of the request URI
     }
 }
 
@@ -128,31 +179,13 @@ mod tests {
     use crate::submitted_body::SubmittedBody;
     use andromeda_failure_classification::classified_report::ClassifiedReport;
     use andromeda_http_response::problem_response::ProblemResponse;
-    use andromeda_jsonld::{
-        context_spec::ContextSpec,
-        user_context_admission::{AdmittedContext, SubmittedContext},
-    };
-    use andromeda_ngsi_ld_number::json_value::json_pointer::{JsonPointer, JsonPointerSegment};
+    use andromeda_jsonld::user_context_admission::AdmittedContext;
     use andromeda_ngsi_ld_problem_details::error_type::NgsiLdErrorType;
-    use andromeda_ngsi_ld_representation::embedded_context_admission::EmbeddedContext;
     use axum::{body::Bytes, http::Uri};
     use std::{borrow::Cow, fmt::Debug, str};
 
     fn uri() -> Uri {
         Uri::from_static("/ngsi-ld/v1/entityMaps/urn:ngsi-ld:EntityMap:1")
-    }
-
-    /// A context submitted with a `@context` embedded under `/speed`.
-    fn embedding() -> SubmittedContext {
-        let found = EmbeddedContext {
-            path: JsonPointer::from_segments(vec![JsonPointerSegment::Member(Box::from("speed"))]),
-        };
-        SubmittedContext::new(ContextSpec::none(), Some(found))
-    }
-
-    /// A context submitted embedding nothing.
-    fn plain() -> SubmittedContext {
-        SubmittedContext::from(ContextSpec::none())
     }
 
     /// A body read as the number it holds.
@@ -197,23 +230,13 @@ mod tests {
         );
     }
 
-    /// Clause 4.4: the keyword spellings are read as the core terms whether
-    /// or not the operation resolves its context.
+    /// Clause 4.4: the keyword spellings are read as the core terms under the
+    /// Core `@context` alone.
     #[tokio::test]
     async fn a_body_is_read_through_the_aliases_of_its_context() {
-        pretty_assertions::assert_eq!(spelled("@type").admitted(&AdmittedContext::core_only()).await.ok().as_deref(), Some("type"));
-        pretty_assertions::assert_eq!(spelled("@id").context_free(plain()).await.ok().as_deref(), Some("id"));
-        pretty_assertions::assert_eq!(spelled("speed").context_free(plain()).await.ok().as_deref(), Some("speed"));
-    }
-
-    /// Clause 5.5.7 refuses an embedded `@context` before the payload rules
-    /// are applied, so its refusal outranks the body's own.
-    #[tokio::test]
-    async fn a_context_free_body_refuses_an_embedded_context_before_its_own_refusal() {
-        let (error_type, detail) = refusal(refused().context_free(embedding()).await);
-        pretty_assertions::assert_eq!(error_type, NgsiLdErrorType::BadRequestData);
-        assert!(detail.contains("@context is embedded at /speed"), "{detail}");
-        pretty_assertions::assert_eq!(refusal(refused().context_free(plain()).await).1, "undecodable");
-        pretty_assertions::assert_eq!(decodable().context_free(plain()).await.ok(), Some(7));
+        let context = AdmittedContext::core_only();
+        pretty_assertions::assert_eq!(spelled("@type").admitted(&context).await.ok().as_deref(), Some("type"));
+        pretty_assertions::assert_eq!(spelled("@id").admitted(&context).await.ok().as_deref(), Some("id"));
+        pretty_assertions::assert_eq!(spelled("speed").admitted(&context).await.ok().as_deref(), Some("speed"));
     }
 }

@@ -62,6 +62,18 @@ pub fn decode_attribute_fragment(attribute: &AttributeName, document: ExpandedDo
     attribute_fragment(&name, items)
 }
 
+/// Read the values of the one member of the node `{"<key>": <value>}` the
+/// processor expanded: none when expansion dropped the member.
+///
+/// # Errors
+///
+/// Returns [`EntityRefusal::Malformed`] for a document that expanded to more
+/// than one top-level object, to something other than a node, or to a shape no
+/// NGSI-LD document holds.
+pub(crate) fn decode_member_values(document: ExpandedDocument<IriBuf, BlankIdBuf>) -> Result<Option<Vec<ExpandedItem>>, EntityRefusal> {
+    Ok(top_level_node(document)?.and_then(|node| node.members.into_iter().next().map(|(_, values)| values)))
+}
+
 /// The one node a document expanded to, or none.
 fn top_level_node(document: ExpandedDocument<IriBuf, BlankIdBuf>) -> Result<Option<ExpandedNode>, EntityRefusal> {
     let root = || EntityRefusal::Malformed {

@@ -41,6 +41,10 @@
 //! the request body reader and the compacted-entity reader alike,
 //! [`container_terms`] reads which of its terms reshape what is compacted under
 //! them, and [`context_terms`] reads both for a context when it is processed.
+//! A member written under a term that redefines a core term means what the
+//! processor makes of it under that term: [`redefined_member_expansion`] has
+//! the processor expand it, and [`core_term_values`] says what the core term's
+//! own definition expands a value to.
 //!
 //! Four ports point outward and are declared here because this crate or its
 //! callers reach through them: [`context_cache::ContextCache`], the durable
@@ -73,6 +77,7 @@ pub mod core_context;
 pub mod core_context_precedence;
 pub mod core_iri_terms;
 pub mod core_term_aliases;
+pub mod core_term_values;
 pub mod document_context;
 pub mod embedded_context;
 pub mod engine;
@@ -86,6 +91,7 @@ pub mod no_compound_context_host;
 pub mod no_loaded_contexts;
 pub mod operation_hit_scope;
 pub mod presented_context;
+pub mod redefined_member_expansion;
 pub mod request_context;
 pub mod term_expansion;
 /// Fixture documents for unit tests.

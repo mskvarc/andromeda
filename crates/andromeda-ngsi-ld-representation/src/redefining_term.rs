@@ -12,21 +12,43 @@
 //! leaves its value to the JSON-LD processor, under the term it was written
 //! with.
 
+use crate::container_terms::TermContainer;
+
 /// A term a context defines for a core term, whose definition changes how a
-/// value written under it expands.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// value written under it expands. It is shown as the core member written
+/// under the term.
+#[derive(Debug, Clone, PartialEq, Eq, derive_more::Display)]
+#[display("'{core}' written under the term '{term}'")]
 pub struct RedefiningTerm {
     /// The term as the context defines it.
     term: Box<str>,
     /// The core term whose IRI the term expands to.
     core: &'static str,
+    /// The container the term's definition names, as a reader undoes it for
+    /// a term that defines a core term faithfully; `None` when it names none
+    /// that reshapes a compacted value.
+    container: Option<TermContainer>,
 }
 
 impl RedefiningTerm {
-    /// The term `term`, defined for the core term `core`.
+    /// The term `term`, defined for the core term `core` with no container
+    /// that reshapes a compacted value.
     #[must_use]
     pub fn new(term: &str, core: &'static str) -> RedefiningTerm {
-        RedefiningTerm { term: Box::from(term), core }
+        RedefiningTerm {
+            term: Box::from(term),
+            core,
+            container: None,
+        }
+    }
+
+    /// The same term, its definition naming `container`.
+    #[must_use]
+    pub fn within(self, container: TermContainer) -> RedefiningTerm {
+        RedefiningTerm {
+            container: Some(container),
+            ..self
+        }
     }
 
     /// The term as the context defines it.
@@ -40,15 +62,23 @@ impl RedefiningTerm {
     pub const fn core(&self) -> &'static str {
         self.core
     }
+
+    /// The container the term's definition names, as a reader undoes it for
+    /// a term that defines a core term faithfully.
+    #[must_use]
+    pub const fn container(&self) -> Option<TermContainer> {
+        self.container
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::redefining_term::RedefiningTerm;
+    use crate::{container_terms::TermContainer, redefining_term::RedefiningTerm};
 
     #[test]
     fn a_redefining_term_names_the_term_and_the_core_term_it_stands_for() {
-        let term = RedefiningTerm::new("v", "value");
-        pretty_assertions::assert_eq!((term.term(), term.core()), ("v", "value"));
+        let term = RedefiningTerm::new("v", "value").within(TermContainer::Set);
+        pretty_assertions::assert_eq!((term.term(), term.core(), term.container()), ("v", "value", Some(TermContainer::Set)));
+        pretty_assertions::assert_eq!(term.to_string(), "'value' written under the term 'v'");
     }
 }

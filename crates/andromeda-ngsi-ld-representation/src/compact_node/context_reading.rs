@@ -34,6 +34,7 @@ use crate::{
     container_terms::{ContainerTerms, TermContainer},
     context_terms::ContextTerms,
     core_term_aliases::{CoreTermAliases, Standing},
+    held_member::MemberHolding,
 };
 use std::{borrow::Cow, sync::LazyLock};
 
@@ -63,6 +64,10 @@ pub struct ContextReading<'c> {
     containers: &'c ContainerTerms,
     /// Whether the keyword spellings are read as the core terms they spell.
     keywords: KeywordSpellings,
+    /// Where a body decoded straight into a resource holds the members it
+    /// meets under a term redefining a core term, and finds their readings;
+    /// `None` reads such a member under its core term as written.
+    holding: Option<&'c MemberHolding>,
 }
 
 impl<'c> ContextReading<'c> {
@@ -73,6 +78,28 @@ impl<'c> ContextReading<'c> {
             aliases,
             containers,
             keywords: KeywordSpellings::Read,
+            holding: None,
+        }
+    }
+
+    /// The same reading, holding in `holding` every member written under a
+    /// term that redefines a core term, or reading it as `holding` says an
+    /// earlier round read it.
+    #[must_use]
+    pub const fn holding(self, holding: &'c MemberHolding) -> ContextReading<'c> {
+        ContextReading {
+            holding: Some(holding),
+            ..self
+        }
+    }
+
+    /// Where members written under a term redefining a core term are held,
+    /// when the reading holds them and its aliases have such a term.
+    #[must_use]
+    pub const fn member_holding(self) -> Option<&'c MemberHolding> {
+        match self.holding {
+            Some(holding) if self.aliases.redefines_core_terms() => Some(holding),
+            Some(_) | None => None,
         }
     }
 
@@ -188,6 +215,7 @@ impl ContextReading<'static> {
             aliases: &NO_ALIASES,
             containers: &NO_CONTAINERS,
             keywords: KeywordSpellings::AsWritten,
+            holding: None,
         }
     }
 

@@ -2,6 +2,8 @@
 
 pub mod error;
 mod handler;
+#[cfg(test)]
+mod redefined_member_tests;
 pub mod routes;
 pub mod state;
 

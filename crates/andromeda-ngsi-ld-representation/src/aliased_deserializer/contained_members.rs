@@ -10,28 +10,39 @@
 //! several keys is the array of its values in written order, the elements of a
 //! value that is an array taking its place. Only a member under such a term is
 //! held as the slice of text it is, so a document of a context without
-//! containers never reaches this reader.
+//! containers never reaches this reader, unless the reading holds the members
+//! written under a term redefining a core term: such a member is held as the
+//! slice of text it is and left out, or read as an earlier round of reading
+//! the body read it ([`MemberHolding`]).
 
 use crate::{
     aliased_deserializer::{Place, aliased_visitor::AliasedSeed, piece_sequence::PieceSequence},
     compact_node::context_reading::ContextReading,
     container_terms::TermContainer,
     core_term_aliases::Standing,
+    held_member::{HeldReading, MemberHolding},
+    redefining_term::RedefiningTerm,
 };
-use andromeda_json_literal::piece::{JsonPiece, JsonString};
+use andromeda_json_literal::{
+    JsonLiteral,
+    piece::{JsonPiece, JsonString},
+};
 use serde::de::{DeserializeSeed, Error as DeserializeError, MapAccess, value::CowStrDeserializer};
 use serde_json::{Deserializer as JsonReader, value::RawValue};
 use std::{borrow::Cow, cell::Cell, collections::VecDeque};
 
 /// Where the value of the member last named is read from.
 #[derive(Debug)]
-enum Delivery<'de> {
+enum Delivery<'a, 'de> {
     /// The text the members are read from, still to be read.
     Streamed(Standing),
     /// A value already held as the slice of text it is.
     Held(JsonPiece<'de>, Standing),
     /// The values of a map container, read as the elements of one array.
     Values(Vec<JsonPiece<'de>>, Standing),
+    /// The value an earlier round read a member written under a redefining
+    /// term as, in place of the value written.
+    Read(&'a JsonLiteral, Standing),
 }
 
 /// A member written under a term, with its value not yet read.
@@ -55,7 +66,7 @@ pub struct ContainedMembers<'a, 'de, A> {
     /// before the members still to be read from the text.
     nested: VecDeque<(Cow<'de, str>, JsonPiece<'de>)>,
     /// Where the value of the member last named is read from.
-    delivery: Delivery<'de>,
+    delivery: Delivery<'a, 'de>,
 }
 
 impl<'a, 'de, A> ContainedMembers<'a, 'de, A> {
@@ -77,7 +88,7 @@ impl<'a, 'de, A> ContainedMembers<'a, 'de, A> {
     }
 }
 
-impl<'de, A: MapAccess<'de>> ContainedMembers<'_, 'de, A> {
+impl<'a, 'de, A: MapAccess<'de>> ContainedMembers<'a, 'de, A> {
     /// The next member written, whichever place it is read from.
     fn next_written(&mut self) -> Result<Option<(Cow<'de, str>, Written<'de>)>, A::Error> {
         if let Some((name, piece)) = self.nested.pop_front() {
@@ -97,7 +108,7 @@ impl<'de, A: MapAccess<'de>> ContainedMembers<'_, 'de, A> {
 
     /// The value of a member under a term with `container`, read without it:
     /// `None` when the member only stood for the members it nests.
-    fn uncontained(&mut self, container: Option<TermContainer>, written: Written<'de>) -> Result<Option<Delivered<'de>>, A::Error> {
+    fn uncontained(&mut self, container: Option<TermContainer>, written: Written<'de>) -> Result<Option<Delivered<'static, 'de>>, A::Error> {
         let Some(container) = container else {
             return Ok(Some(Delivered::Written(written)));
         };
@@ -114,17 +125,36 @@ impl<'de, A: MapAccess<'de>> ContainedMembers<'_, 'de, A> {
             TermContainer::Map => Ok(Some(map_values(piece))),
         }
     }
+
+    /// The value of a member written under a term redefining a core term:
+    /// as written, its `@set` undone as for a term defining the core term
+    /// faithfully, or as an earlier round read it; `None` once the member is
+    /// held in `holding` for the JSON-LD processor to read.
+    fn held(&mut self, holding: &'a MemberHolding, term: &RedefiningTerm, written: Written<'de>) -> Result<Option<Delivered<'a, 'de>>, A::Error> {
+        let piece = self.hold(written)?;
+        match holding.reading_of(term, piece).map_err(DeserializeError::custom)? {
+            Some(HeldReading::AsWritten) => self.uncontained(term.container().filter(|container| *container == TermContainer::Set), Written::Held(piece)),
+            Some(HeldReading::Read(read)) => Ok(Some(Delivered::Read(read))),
+            None => {
+                holding.hold(term, piece).map_err(DeserializeError::custom)?;
+                Ok(None)
+            }
+        }
+    }
 }
 
 /// What the value of a member is read as, once its container is undone.
 #[derive(Debug)]
-enum Delivered<'de> {
+enum Delivered<'a, 'de> {
     /// The value as it was written.
     Written(Written<'de>),
     /// The value, held as the slice of text it is.
     Piece(JsonPiece<'de>),
     /// The values of a map of several keys, the elements of one array.
     Values(Vec<JsonPiece<'de>>),
+    /// The value an earlier round read a member written under a redefining
+    /// term as.
+    Read(&'a JsonLiteral),
 }
 
 /// The one element of the array `piece` is, when it holds exactly one.
@@ -136,7 +166,7 @@ fn single_element(piece: JsonPiece<'_>) -> Option<JsonPiece<'_>> {
 /// The value of a member under a map container: the value under the one key of
 /// a map of one, the values of a map of several, and any other value as
 /// written.
-fn map_values(piece: JsonPiece<'_>) -> Delivered<'_> {
+fn map_values(piece: JsonPiece<'_>) -> Delivered<'static, '_> {
     let Some(mut members) = piece.members() else {
         return Delivered::Piece(piece);
     };
@@ -160,8 +190,11 @@ impl<'de, A: MapAccess<'de>> MapAccess<'de> for ContainedMembers<'_, 'de, A> {
             let Some((written, value)) = self.next_written()? else {
                 return Ok(None);
             };
-            let container = self.reading.container_of(&written);
-            let Some(delivered) = self.uncontained(container, value)? else {
+            let delivered = match (self.reading.member_holding(), self.reading.aliases().redefining_term(&written)) {
+                (Some(holding), Some(term)) => self.held(holding, term, value)?,
+                (None, None | Some(_)) | (Some(_), None) => self.uncontained(self.reading.container_of(&written), value)?,
+            };
+            let Some(delivered) = delivered else {
                 continue;
             };
             let standing = Cell::new(Standing::Node);
@@ -170,6 +203,7 @@ impl<'de, A: MapAccess<'de>> MapAccess<'de> for ContainedMembers<'_, 'de, A> {
                 Delivered::Written(Written::Streamed) => Delivery::Streamed(standing.get()),
                 Delivered::Written(Written::Held(piece)) | Delivered::Piece(piece) => Delivery::Held(piece, standing.get()),
                 Delivered::Values(pieces) => Delivery::Values(pieces, standing.get()),
+                Delivered::Read(read) => Delivery::Read(read, standing.get()),
             };
             return seed.deserialize(CowStrDeserializer::new(name)).map(Some);
         }
@@ -186,6 +220,11 @@ impl<'de, A: MapAccess<'de>> MapAccess<'de> for ContainedMembers<'_, 'de, A> {
             }
             Delivery::Values(pieces, standing) => AliasedSeed::new(seed, self.reading, Place::Value(*standing))
                 .deserialize(PieceSequence::new(pieces))
+                .map_err(DeserializeError::custom),
+            // Read through a reader that lends no text, since the value lives
+            // in the holding rather than in the body being read.
+            Delivery::Read(read, standing) => AliasedSeed::new(seed, self.reading, Place::Value(*standing))
+                .deserialize(&mut JsonReader::from_reader(read.text().as_bytes()))
                 .map_err(DeserializeError::custom),
         }
     }

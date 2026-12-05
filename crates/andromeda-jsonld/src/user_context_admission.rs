@@ -16,8 +16,7 @@
 //! extractor yields a [`SubmittedContext`], which exposes nothing of the spec
 //! it wraps; [`admit_user_context`] is the only way to turn it into an
 //! [`AdmittedContext`], and every service that reads, expands or forwards
-//! under a request's context takes the admitted one. An operation that never
-//! resolves its context says so with [`SubmittedContext::unused`].
+//! under a request's context takes the admitted one.
 //!
 //! Clause 5.5.7's second prohibition (no part of the user `@context` below
 //! the top level of the document) is a property of the same user
@@ -71,6 +70,7 @@ use crate::{
         user_context_scan::{UserContextScan, scan_written_context},
     },
     error::JsonLdError,
+    redefined_member_expansion::RedefinedMemberExpansion,
 };
 use andromeda_json_literal::piece::JsonKind;
 use andromeda_ngsi_ld_representation::{context_terms::ContextTerms, embedded_context_admission::EmbeddedContext};
@@ -87,7 +87,7 @@ use std::{
 /// It exposes nothing of the context it carries: an operation reads under a
 /// request's context only once [`admit_user_context`] has admitted it.
 #[derive(Debug, PartialEq, Eq)]
-#[must_use = "a submitted context is admitted, or declared unused"]
+#[must_use = "a submitted context is admitted before its body is read"]
 pub struct SubmittedContext {
     /// The context the request named, in its body or `Link` header.
     spec: ContextSpec,
@@ -101,17 +101,6 @@ impl SubmittedContext {
     /// the body embedded below a document's top level.
     pub const fn new(spec: ContextSpec, embedded: Option<EmbeddedContext>) -> SubmittedContext {
         SubmittedContext { spec, embedded }
-    }
-
-    /// Declare that the operation never resolves the context it was submitted
-    /// with: one whose input names no term a context could define.
-    ///
-    /// # Errors
-    ///
-    /// Returns the [`EmbeddedContext`] the body carried: clause 5.5.7 refuses
-    /// it whether or not the context is ever resolved.
-    pub fn unused(self) -> Result<(), EmbeddedContext> {
-        self.embedded.map_or(Ok(()), Err)
     }
 }
 
@@ -139,6 +128,9 @@ pub struct AdmittedContext {
     /// whose container reshapes what is written under them, which the request
     /// body is read through (clause 5.5.4: "according to the @context").
     terms: Arc<ContextTerms>,
+    /// How a member written under a term that redefines a core term is
+    /// expanded; `None` when no term of the context does.
+    redefined_members: Option<RedefinedMemberExpansion>,
 }
 
 impl AdmittedContext {
@@ -150,7 +142,15 @@ impl AdmittedContext {
         AdmittedContext {
             spec: ContextSpec::core_only(),
             terms: Arc::clone(&CORE_TERMS),
+            redefined_members: None,
         }
+    }
+
+    /// How a member written under a term of the context that redefines a core
+    /// term is expanded, when the context has such a term.
+    #[must_use]
+    pub const fn redefined_member_expansion(&self) -> Option<&RedefinedMemberExpansion> {
+        self.redefined_members.as_ref()
     }
 
     /// The aliases and containers of the context, shared with the processed
@@ -191,9 +191,15 @@ pub async fn admit_user_context(engine: &JsonLdEngine, submitted: SubmittedConte
         return Err(JsonLdError::EmbeddedUserContext(embedded));
     }
     let processed = engine.expansion_context(&spec).await?;
+    let terms = Arc::clone(processed.terms());
+    let redefined_members = terms
+        .aliases()
+        .redefines_core_terms()
+        .then(|| RedefinedMemberExpansion::new(engine.clone(), processed)); // clone: the expansion keeps the processor beyond the borrowed engine
     Ok(AdmittedContext {
         spec,
-        terms: Arc::clone(processed.terms()),
+        terms,
+        redefined_members,
     })
 }
 
@@ -605,6 +611,21 @@ mod tests {
         pretty_assertions::assert_eq!(admitted.terms().aliases().core_name(Cow::Borrowed("v")), "value");
         pretty_assertions::assert_eq!(admitted.terms().aliases().core_name(Cow::Borrowed("@id")), "id");
         pretty_assertions::assert_eq!(&**AdmittedContext::core_only().terms(), ContextTerms::keyword_spellings());
+        assert!(admitted.redefined_member_expansion().is_none());
+    }
+
+    /// A member written under a term redefining a core term is expanded by
+    /// the processor, so only a context with such a term carries the means.
+    #[tokio::test]
+    async fn only_a_context_redefining_a_core_term_carries_the_expansion_of_its_members() {
+        let engine = engine_serving(&[]);
+        let redefining = ContextSpec::from_body(literal(&json!({"exp": "https://uri.etsi.org/ngsi-ld/expiresAt"})));
+        let faithful = ContextSpec::from_body(literal(
+            &json!({"exp": {"@id": "https://uri.etsi.org/ngsi-ld/expiresAt", "@type": "https://uri.etsi.org/ngsi-ld/DateTime"}}),
+        ));
+        assert!(admitted(&engine, &redefining).await.expect("admitted").redefined_member_expansion().is_some());
+        assert!(admitted(&engine, &faithful).await.expect("admitted").redefined_member_expansion().is_none());
+        assert!(AdmittedContext::core_only().redefined_member_expansion().is_none());
     }
 
     /// Clause 5.5.4 judges data "according to the @context", so a context that
@@ -680,16 +701,5 @@ mod tests {
         let context = ContextSpec::from_body(literal(&json!({"speed": {"@id": "https://example.org/speed", "@context": {}}})));
         let error = admitted_with_finding(&engine, &context).await.expect_err("clause 5.5.7 refuses it");
         pretty_assertions::assert_eq!(refused_term(&error), "speed");
-    }
-
-    /// An operation that never resolves its context still refuses an embedded
-    /// one.
-    #[test]
-    fn an_unused_context_refuses_only_an_embedded_one() {
-        pretty_assertions::assert_eq!(
-            SubmittedContext::new(ContextSpec::none(), Some(embedded_under_speed())).unused(),
-            Err(embedded_under_speed())
-        );
-        pretty_assertions::assert_eq!(SubmittedContext::new(ContextSpec::none(), None).unused(), Ok(()));
     }
 }

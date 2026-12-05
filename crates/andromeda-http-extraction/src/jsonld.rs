@@ -100,4 +100,6 @@ mod base_context_tests;
 #[cfg(test)]
 mod identifier_refusal_tests;
 #[cfg(test)]
+mod redefined_member_tests;
+#[cfg(test)]
 mod tests;

@@ -19,6 +19,7 @@ use andromeda_http_response::{
     request_refusal::RequestRefusal,
     single::NgsiLdResponse,
 };
+use andromeda_jsonld::user_context_admission::admit_user_context;
 use andromeda_ngsi_ld_render::entity_map_body::EntityMapBody;
 use andromeda_ngsi_ld_request::{body::entity_map::UpdateEntityMapBody, empty::EmptyParams};
 use axum::{
@@ -58,13 +59,12 @@ pub(crate) async fn update(
     tenant_state::ExistingTenantState(state): EntityMapTenantState,
     OriginalUri(uri): OriginalUri,
     TypedPath(EntityMapId(entity_map_id)): TypedPath<EntityMapId>,
-    // Clause 5.14.2.3 takes "A JSON-LD document"; the update names no term,
-    // so its context is never resolved.
+    // Clause 5.14.2.3 takes "A JSON-LD document", read "according to the
+    // @context" (clause 5.5.4): `expiresAt` is a term its context may define.
     JsonLd { body, context }: JsonLd<UpdateEntityMapBody>,
 ) -> Result<Response, ProblemResponse> {
-    // The update names no term a context could define, but clause 5.5.7
-    // refuses an `@context` embedded below its top level all the same.
-    let body = body.context_free(context).await?;
+    let context = admit_user_context(state.entity_query.engine(), context).await.with_entity_map_instance(&uri)?;
+    let body = body.admitted(&context).await?;
     let expires_at = match body.expires_at {
         Some(expires_at) if expires_at > chrono::Utc::now() => expires_at,
         Some(_) => return Err(ExpiryUpdateRefusal::NotInTheFuture.into_problem(uri)),
