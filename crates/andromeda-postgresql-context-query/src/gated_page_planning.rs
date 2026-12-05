@@ -49,7 +49,7 @@ pub(crate) fn gated_page_planning(selection: &EntitySelection, terms: &[KeyedCan
     let scoped = selection.scope_q.is_some();
     let hopped = selection.q.as_ref().is_some_and(|q| q.filter().contains_linked_hop());
     if b_tree_reads && !scoped && !hopped {
-        StatementPlanning::GenericGatedBranches
+        StatementPlanning::GenericSerial
     } else {
         StatementPlanning::GatedBranches
     }

@@ -150,7 +150,7 @@ impl NearestCut<'_> {
                 Some(HorizonBoxes::Lens),
                 StatementPlanning::BoundValues
                 | StatementPlanning::GatedBranches
-                | StatementPlanning::GenericGatedBranches
+                | StatementPlanning::GenericSerial
                 | StatementPlanning::BoundedStreams
                 | StatementPlanning::Generic,
             )
@@ -159,7 +159,7 @@ impl NearestCut<'_> {
                 StatementPlanning::Cached
                 | StatementPlanning::BoundValues
                 | StatementPlanning::GatedBranches
-                | StatementPlanning::GenericGatedBranches
+                | StatementPlanning::GenericSerial
                 | StatementPlanning::BoundedStreams
                 | StatementPlanning::Generic,
             ) => plain,

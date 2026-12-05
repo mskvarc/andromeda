@@ -90,7 +90,8 @@ impl TenantStores {
     /// `contexts` over the same pool.
     ///
     /// One read share serves the whole set, so entity and temporal reads
-    /// together hold no more of the pool than the write reserve leaves them.
+    /// together hold no more of the pool than the write reserve leaves them,
+    /// and the registration lookups take its planned sessions too.
     pub(super) fn over(
         pool: &PgPool,
         names: &NameDictionaries,
@@ -111,10 +112,16 @@ impl TenantStores {
             Arc::clone(&entity_type_names),
             columnstore,
         ));
+        let registrations = Arc::new(PostgresRegistrationStore::new(
+            pool,
+            reads.clone(),
+            clock_writers.clone(),
+            Arc::clone(&attribute_names),
+        ));
         let entity_repository = Arc::new(EntityRepository::new(pool, reads, Arc::clone(&attribute_names), Arc::clone(&entity_type_names)));
         TenantStores {
             pool: pool.clone(),
-            registrations: Arc::new(PostgresRegistrationStore::new(pool, clock_writers.clone(), Arc::clone(&attribute_names))),
+            registrations,
             clock_writers,
             attribute_names,
             entity_type_names,

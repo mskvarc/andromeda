@@ -115,7 +115,7 @@ pub const MATCHED_COLUMN: &str = "matched";
 pub const FARTHEST_COLUMN: &str = "farthest";
 
 /// How the read is planned.
-const HORIZON_PLANNING: StatementPlanning = StatementPlanning::GenericGatedBranches;
+const HORIZON_PLANNING: StatementPlanning = StatementPlanning::GenericSerial;
 
 /// The search rows the read walks nearest first.
 #[derive(Iden, Clone, Copy)]
@@ -379,7 +379,7 @@ mod tests {
         let query = by_distance(sensors(), OrderingDirection::DistAsc);
         assert_eq!(nearest_need(&query, &first_twenty(), CountPolicy::Omit), Some(21));
         let read = read_of(&query, &first_twenty(), CountPolicy::Omit).expect("a nearest read");
-        assert_eq!((read.need, read.planning), (21, StatementPlanning::GenericGatedBranches));
+        assert_eq!((read.need, read.planning), (21, StatementPlanning::GenericSerial));
     }
 
     /// Farthest first has no index order, a counted page carries its total,

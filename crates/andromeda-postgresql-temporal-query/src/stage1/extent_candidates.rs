@@ -182,7 +182,7 @@ mod tests {
     #[test]
     fn a_near_query_over_a_type_walk_reads_the_stream_extents() {
         let stage1 = recorded_stage1(&created(near_query(4.5, "2000")));
-        assert_eq!(stage1.planning, StatementPlanning::GenericGatedBranches);
+        assert_eq!(stage1.planning, StatementPlanning::GenericSerial);
         let statement = stage1.select;
         assert_statement_snapshot!("extent-candidates-a-near-query-over-a-type-walk-reads-the-stream-extents", statement);
     }
@@ -193,7 +193,7 @@ mod tests {
     #[test]
     fn the_page_reads_the_reference_once_and_its_count_spells_it_in() {
         let stage1 = recorded_stage1(&created(near_query(4.5, "2000")));
-        assert_eq!(stage1.planning, StatementPlanning::GenericGatedBranches);
+        assert_eq!(stage1.planning, StatementPlanning::GenericSerial);
         assert_eq!(stage1.count_planning, StatementPlanning::BoundValues);
         let page = stage1.select.to_string(PostgresQueryBuilder);
         let count = stage1.count.expect("count requested").to_string(PostgresQueryBuilder);

@@ -25,7 +25,11 @@
 //! alone on one of them when one is idle; any other statement whose planning
 //! sets anything runs in a transaction of its own on a connection of the pool.
 //! The share's permits admit holders of both together, so the planned sessions
-//! add connections to the tenant but no concurrent reads.
+//! add connections to the tenant but no concurrent reads. A planned statement
+//! that a write makes as well as a read request runs on the whole pool's
+//! [`PoolLane`]: it takes no permit, so a write never waits on the read share,
+//! and takes an idle planned session as a read does, so the sessions' own
+//! bound still holds.
 //!
 //! Every holder takes an idle connection without the probe an acquire runs,
 //! and waits for one the pool probes or opens only when none is idle. Its
@@ -54,7 +58,8 @@ use tokio::{
 /// Which connections of a tenant pool a statement may run on.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PoolLane {
-    /// Any connection, for a write and every read a write makes.
+    /// Any connection, for a write, every read a write makes, and every read
+    /// that writes make as well as read requests.
     Whole,
     /// Only the connections the write reserve leaves to read requests.
     Reads,
@@ -186,10 +191,11 @@ impl PoolShare {
         Ok(answer)
     }
 
-    /// A connection for one statement planned `planning`, once the share
-    /// admits a holder: an idle planned session when the share's sessions
-    /// serve that planning, and otherwise a connection of the pool, on which
-    /// the statement sets its planning in a transaction of its own.
+    /// A connection for one statement planned `planning` on `lane`, once the
+    /// share admits a holder on the read lane, and at once on the whole pool's:
+    /// an idle planned session when the share's sessions serve that planning,
+    /// and otherwise a connection of the pool, on which the statement sets its
+    /// planning in a transaction of its own.
     ///
     /// A statement never waits for a planned session. When none is idle the
     /// sessions open another in the background and the statement takes the
@@ -206,32 +212,39 @@ impl PoolShare {
     /// Returns [`sqlx::Error::PoolTimedOut`] when no permit and connection are
     /// free within the acquire deadline, and the pool's error when a
     /// connection cannot be opened.
-    pub async fn acquire_planned(&self, planning: StatementPlanning) -> Result<PlannedConnection, sqlx::Error> {
+    pub async fn acquire_planned(&self, lane: PoolLane, planning: StatementPlanning) -> Result<PlannedConnection, sqlx::Error> {
         let deadline = AcquireDeadline::starting_now(self.acquire_timeout);
-        let connection = admitted_within(deadline, self.admit_planned(planning)).await?;
-        Ok(PlannedConnection::new(connection, planning, &self.pool, deadline))
+        admitted_within(deadline, self.admit_planned(lane, planning, deadline)).await
     }
 
-    /// Wait for a permit, then take a connection for a statement planned
-    /// `planning`: an idle planned session when the share's sessions serve
-    /// the planning, else a connection of the pool as [`idle_or_probed`]
-    /// takes it.
-    async fn admit_planned(&self, planning: StatementPlanning) -> Result<SharedConnection, sqlx::Error> {
-        let permit = self.permit().await?;
+    /// Take `lane`'s permit, then a connection for a statement planned
+    /// `planning` whose rerun waits within what is left of `deadline`.
+    async fn admit_planned(&self, lane: PoolLane, planning: StatementPlanning, deadline: AcquireDeadline) -> Result<PlannedConnection, sqlx::Error> {
+        let permit = self.lane_permit(lane).await?;
+        let (connection, origin) = self.planned_or_idle(planning).await?;
+        Ok(PlannedConnection::new(connection, origin, permit, planning, &self.pool, deadline))
+    }
+
+    /// The permit a holder on `lane` waits for: one of the share's on the read
+    /// lane, none on the whole pool's, which no share admits.
+    async fn lane_permit(&self, lane: PoolLane) -> Result<Option<OwnedSemaphorePermit>, sqlx::Error> {
+        match lane {
+            PoolLane::Reads => Ok(Some(self.permit().await?)),
+            PoolLane::Whole => Ok(None),
+        }
+    }
+
+    /// A connection for a statement planned `planning`: an idle planned
+    /// session when the share's sessions serve the planning, else a
+    /// connection of the pool as [`idle_or_probed`] takes it.
+    async fn planned_or_idle(&self, planning: StatementPlanning) -> Result<(PoolConnection<Postgres>, ConnectionOrigin), sqlx::Error> {
         if let Some(sessions) = self.planned.as_ref().filter(|sessions| sessions.serves(planning)) {
             match sessions.idle() {
-                Some(session) => {
-                    return Ok(SharedConnection {
-                        connection: session,
-                        origin: ConnectionOrigin::PlannedSession,
-                        permit,
-                    });
-                }
+                Some(session) => return Ok((session, ConnectionOrigin::PlannedSession)),
                 None => sessions.open_another(),
             }
         }
-        let (connection, origin) = idle_or_probed(&self.pool).await?;
-        Ok(SharedConnection { connection, origin, permit })
+        idle_or_probed(&self.pool).await
     }
 
     /// A transaction begun as `start` sets out, once the share admits a
@@ -300,17 +313,14 @@ impl PoolShare {
     }
 }
 
-/// The connection `admission` takes, once it takes one within what is left of
-/// `deadline`.
+/// The connection `admission` takes, a holder's or a planned statement's,
+/// once it takes one within what is left of `deadline`.
 ///
 /// # Errors
 ///
 /// Returns [`sqlx::Error::PoolTimedOut`] when the deadline passes first, and
 /// the admission's error otherwise.
-async fn admitted_within(
-    deadline: AcquireDeadline,
-    admission: impl Future<Output = Result<SharedConnection, sqlx::Error>>,
-) -> Result<SharedConnection, sqlx::Error> {
+async fn admitted_within<Admitted>(deadline: AcquireDeadline, admission: impl Future<Output = Result<Admitted, sqlx::Error>>) -> Result<Admitted, sqlx::Error> {
     timeout(deadline.left(), admission).await.unwrap_or(Err(sqlx::Error::PoolTimedOut))
 }
 
@@ -385,11 +395,16 @@ fn permit_count(connections: u32) -> usize {
 
 #[cfg(test)]
 mod tests {
-    use crate::{planned_sessions::PlannedSessions, pool_options::configure_pool_options, pool_share::PoolShare};
+    use crate::{
+        planned_sessions::PlannedSessions,
+        pool_options::configure_pool_options,
+        pool_share::{PoolLane, PoolShare},
+    };
     use andromeda_configuration::schema::database::write_reserve::WriteReserve;
     use andromeda_postgresql_seaquery::{statement_planning::StatementPlanning, transaction::TransactionStart};
     use pretty_assertions::assert_eq;
     use std::{sync::Arc, time::Duration};
+    use tokio::time::timeout;
     use url::Url;
 
     fn lazy_pool(max_connections: u32) -> sqlx::PgPool {
@@ -443,7 +458,7 @@ mod tests {
     #[tokio::test]
     async fn a_planned_statement_waits_for_the_permits_the_whole_share_draws_on() {
         let share = PoolShare::of_reads(&lazy_pool(4), WriteReserve::DEFAULT);
-        let sessions = PlannedSessions::generic_gated_branches(
+        let sessions = PlannedSessions::generic_serial(
             &Url::parse("postgres://unreachable.invalid/none").expect("a connection URL"),
             share.admitted(),
             Duration::from_millis(50),
@@ -451,10 +466,22 @@ mod tests {
         .expect("a lazily opened pool");
         let share = share.with_planned_sessions(sessions);
         let held: Vec<_> = (0..3).map(|_| Arc::clone(&share.permits).try_acquire_owned().expect("a free permit")).collect();
-        let refused = share.acquire_planned(StatementPlanning::GenericGatedBranches).await;
+        let refused = share.acquire_planned(PoolLane::Reads, StatementPlanning::GenericSerial).await;
         assert!(matches!(refused, Err(sqlx::Error::PoolTimedOut)), "{refused:?}");
         drop(held);
         assert_eq!(share.permits.available_permits(), 3);
+    }
+
+    #[tokio::test]
+    async fn only_a_holder_on_the_read_lane_waits_for_a_permit_of_the_share() {
+        let share = PoolShare::of_reads(&lazy_pool(1), WriteReserve::DEFAULT);
+        let held = Arc::clone(&share.permits).try_acquire_owned().expect("the one permit");
+        assert!(share.lane_permit(PoolLane::Whole).await.expect("no permit to wait for").is_none());
+        assert!(timeout(Duration::from_millis(50), share.lane_permit(PoolLane::Reads)).await.is_err());
+        drop(held);
+        let permit = share.lane_permit(PoolLane::Reads).await.expect("the freed permit");
+        assert!(permit.is_some());
+        assert_eq!(share.permits.available_permits(), 0);
     }
 
     #[tokio::test]

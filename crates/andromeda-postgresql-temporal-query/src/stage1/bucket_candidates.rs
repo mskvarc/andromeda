@@ -268,7 +268,7 @@ mod tests {
     #[test]
     fn a_within_query_over_a_between_window_reads_the_buckets() {
         let stage1 = recorded_stage1(&within_the_hour());
-        assert_eq!(stage1.planning, StatementPlanning::GenericGatedBranches);
+        assert_eq!(stage1.planning, StatementPlanning::GenericSerial);
         let statement = stage1.select;
         assert_statement_snapshot!("bucket-candidates-a-within-query-over-a-between-window-reads-the-buckets", statement);
     }
@@ -279,7 +279,7 @@ mod tests {
     #[test]
     fn the_page_reads_the_reference_once_and_its_count_spells_it_in() {
         let stage1 = recorded_stage1(&within_the_hour());
-        assert_eq!(stage1.planning, StatementPlanning::GenericGatedBranches);
+        assert_eq!(stage1.planning, StatementPlanning::GenericSerial);
         assert_eq!(stage1.count_planning, StatementPlanning::BoundValues);
         let page = stage1.select.to_string(PostgresQueryBuilder);
         let count = stage1.count.expect("count requested").to_string(PostgresQueryBuilder);

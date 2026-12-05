@@ -54,11 +54,12 @@ pub struct PlannedSessions {
 
 impl PlannedSessions {
     /// Sessions of the database `database` names for the statements planned
-    /// [`StatementPlanning::GenericGatedBranches`], at most `max_connections`
+    /// [`StatementPlanning::GenericSerial`], at most `max_connections`
     /// of them, each acquired within `acquire_timeout`.
     ///
     /// Those are the Entity pages and temporal candidate reads that keep one
-    /// generic plan per connection. Such a page binds and executes in a fraction of a
+    /// generic plan per connection, and the lookups of the registrations a
+    /// request may reach. Such a page binds and executes in a fraction of a
     /// millisecond, so opening a transaction to set its planning costs about
     /// as much as the page.
     ///
@@ -66,8 +67,8 @@ impl PlannedSessions {
     ///
     /// Returns the driver's error when `database` is no connection URL it
     /// reads.
-    pub fn generic_gated_branches(database: &Url, max_connections: u32, acquire_timeout: Duration) -> Result<PlannedSessions, sqlx::Error> {
-        PlannedSessions::open(database, StatementPlanning::GenericGatedBranches, max_connections, acquire_timeout)
+    pub fn generic_serial(database: &Url, max_connections: u32, acquire_timeout: Duration) -> Result<PlannedSessions, sqlx::Error> {
+        PlannedSessions::open(database, StatementPlanning::GenericSerial, max_connections, acquire_timeout)
     }
 
     /// Sessions of the database `database` names for statements planned
@@ -163,20 +164,20 @@ mod tests {
     fn a_session_sends_its_planning_settings_after_the_options_its_url_names() {
         let options = PgConnectOptions::from_str("postgres://andromeda@postgres:5432/tenant?options=-c%20work_mem%3D64MB").expect("a connection URL");
         assert_eq!(
-            planned_options(options, StatementPlanning::GenericGatedBranches).get_options(),
+            planned_options(options, StatementPlanning::GenericSerial).get_options(),
             Some("-c work_mem=64MB -c plan_cache_mode=force_generic_plan -c max_parallel_workers_per_gather=0")
         );
     }
 
     #[tokio::test]
     async fn sessions_serve_only_their_own_planning_and_open_none_before_use() {
-        let sessions = PlannedSessions::generic_gated_branches(
+        let sessions = PlannedSessions::generic_serial(
             &Url::parse("postgres://andromeda@unreachable.invalid:5432/tenant").expect("a connection URL"),
             3,
             Duration::from_millis(50),
         )
         .expect("a lazily opened pool");
-        assert!(sessions.serves(StatementPlanning::GenericGatedBranches));
+        assert!(sessions.serves(StatementPlanning::GenericSerial));
         assert!(!sessions.serves(StatementPlanning::GatedBranches));
         assert!(!sessions.serves(StatementPlanning::Generic));
         assert_eq!(sessions.pool().size(), 0);
@@ -185,7 +186,7 @@ mod tests {
 
     #[tokio::test]
     async fn sessions_none_of_which_is_idle_open_one_at_a_time_in_the_background() {
-        let sessions = PlannedSessions::generic_gated_branches(
+        let sessions = PlannedSessions::generic_serial(
             &Url::parse("postgres://andromeda@127.0.0.1:1/tenant").expect("a connection URL"),
             3,
             Duration::from_millis(50),

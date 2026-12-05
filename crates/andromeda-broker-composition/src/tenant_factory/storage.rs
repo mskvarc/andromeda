@@ -31,9 +31,10 @@ use url::Url;
 pub(super) struct TenantStorage {
     /// The tenant this storage graph was opened, migrated and warmed for.
     pub(super) tenant: TenantRef,
-    /// The sessions the serving read share runs generic gated statements on,
-    /// beside the serving pool; `None` behind a transaction-pooling proxy or
-    /// when the planned session share makes no whole session.
+    /// The sessions the serving read share runs its statements planned once
+    /// per connection and serially on, beside the serving pool; `None` behind
+    /// a transaction-pooling proxy or when the planned session share makes no
+    /// whole session.
     pub(super) planned_sessions: Option<PlannedSessions>,
     /// How the database's open went, which the factory records once the
     /// runtime is built.
@@ -71,21 +72,17 @@ pub(super) enum BuiltCache {
     Unloaded,
 }
 
-/// The sessions a tenant reached straight at PostgreSQL runs its generic
-/// gated statements on, the part `database.planned_sessions_percent` takes of
-/// what its read share admits. Behind a transaction-pooling proxy, which keeps
-/// no setting a session opened with, and for a share of no whole session,
-/// there are none.
-fn generic_gated_sessions(config: &TenantFactoryConfig, serving_url: &Url, reads: &PoolShare) -> Result<Option<PlannedSessions>, TenantAssemblyError> {
+/// The sessions a tenant reached straight at PostgreSQL runs its statements
+/// planned once per connection and serially on, the part
+/// `database.planned_sessions_percent` takes of what its read share admits.
+/// Behind a transaction-pooling proxy, which keeps no setting a session opened
+/// with, and for a share of no whole session, there are none.
+fn generic_serial_sessions(config: &TenantFactoryConfig, serving_url: &Url, reads: &PoolShare) -> Result<Option<PlannedSessions>, TenantAssemblyError> {
     let sessions = config.database.planned_sessions_percent.sessions(reads.admitted());
     if config.database.is_pooled() || sessions == 0 {
         return Ok(None);
     }
-    Ok(Some(PlannedSessions::generic_gated_branches(
-        serving_url,
-        sessions,
-        config.database.acquire_timeout(),
-    )?))
+    Ok(Some(PlannedSessions::generic_serial(serving_url, sessions, config.database.acquire_timeout())?))
 }
 
 /// The tenant's JSON-LD engine, recognising the tenant's own stored contexts.
@@ -136,11 +133,12 @@ pub(super) async fn initialize_storage(
     // requests, and the reverse, while each reads what it misses through its
     // own pool.
     let background_engine = serving_engine.through(Arc::clone(&background_contexts) as Arc<dyn ContextCache>);
-    // Only request reads run their generic gated statements on planned
-    // sessions. Background work sets their planning in a transaction on its
-    // one connection, so a woken load opens no connection beside it.
+    // Only requests run their statements planned once per connection and
+    // serially on planned sessions. Background work sets their planning in a
+    // transaction on its one connection, so a woken load opens no connection
+    // beside it.
     let serving_reads = PoolShare::of_reads(&serving_pool, reserve);
-    let planned_sessions = generic_gated_sessions(config, access.serving_url, &serving_reads)?;
+    let planned_sessions = generic_serial_sessions(config, access.serving_url, &serving_reads)?;
     let serving_reads = match &planned_sessions {
         Some(sessions) => serving_reads.with_planned_sessions(sessions.clone()),
         None => serving_reads,

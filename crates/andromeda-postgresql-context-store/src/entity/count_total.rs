@@ -18,6 +18,7 @@ use crate::{entity::repo::EntityRepository, error::ContextStoreError, store_inva
 use andromeda_context_space::context_target::ContextTarget;
 use andromeda_ngsi_ld_query::entity::compiled::CompiledEntityQuery;
 use andromeda_postgresql_context_query::{entity::build_narrowed_count, entity_total::ChosenCount};
+use andromeda_postgresql_pool::pool_share::PoolLane;
 use andromeda_postgresql_query::{
     q_predicate::value_object_guard::{HeldObjects, Holder},
     query_names::QueryNames,
@@ -79,7 +80,7 @@ impl EntityRepository {
     /// acquire deadline, the statement fails or returns no row, or the
     /// transaction it runs in cannot begin.
     async fn count_matches(&self, count: &SelectStatement, planning: StatementPlanning) -> Result<Option<i64>, ContextStoreError> {
-        let rows = self.reads.acquire_planned(planning).await?.fetch(count).await?;
+        let rows = self.reads.acquire_planned(PoolLane::Reads, planning).await?.fetch(count).await?;
         let total = rows.first().ok_or(sqlx::Error::RowNotFound)?;
         Ok(total.try_get(0)?)
     }
@@ -93,7 +94,12 @@ impl EntityRepository {
     /// Returns [`ContextStoreError`] when no connection is free within the
     /// acquire deadline, the read fails, or a row does not read back.
     async fn guard_holders(&self, holders: &SelectStatement) -> Result<Vec<Holder>, ContextStoreError> {
-        let rows = self.reads.acquire_planned(StatementPlanning::Cached).await?.fetch(holders).await?;
+        let rows = self
+            .reads
+            .acquire_planned(PoolLane::Reads, StatementPlanning::Cached)
+            .await?
+            .fetch(holders)
+            .await?;
         Ok(rows.iter().map(holder).collect::<Result<Vec<Holder>, sqlx::Error>>()?)
     }
 }

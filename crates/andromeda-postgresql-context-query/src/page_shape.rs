@@ -207,7 +207,7 @@ impl<'q> PageShape<'q> {
             None => match CarrierCoverage::of(query, names, window, count, relations) {
                 Some(coverage) => PlannedShape {
                     shape: PageShape::CarrierCoverage(coverage),
-                    planning: StatementPlanning::GenericGatedBranches,
+                    planning: StatementPlanning::GenericSerial,
                 },
                 None => PlannedShape {
                     shape: PageShape::Plain,
@@ -461,7 +461,7 @@ mod tests {
         ];
         for (name, query, window, count) in pages {
             let page = built(&query, &window, count);
-            assert_eq!(page.planning, StatementPlanning::GenericGatedBranches, "{name}");
+            assert_eq!(page.planning, StatementPlanning::GenericSerial, "{name}");
             assert_eq!(reference_reading(&page.select), ReferenceReading::Once, "{name}");
         }
     }
@@ -538,7 +538,7 @@ mod tests {
             (
                 "keyed page beside a geo-query",
                 by_distance(filtered(sensors_within_square(), FAILING)),
-                StatementPlanning::GenericGatedBranches,
+                StatementPlanning::GenericSerial,
                 ReferenceReading::Once,
             ),
             ("plain page", by_distance(sensors()), StatementPlanning::Cached, ReferenceReading::Inline),

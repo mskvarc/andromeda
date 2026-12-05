@@ -1,5 +1,5 @@
-//! A connection a read share admitted for one statement of a planning, and
-//! how the statement runs on it.
+//! A connection a read share admitted for one statement of a planning, or
+//! lent it on the whole pool's lane, and how the statement runs on it.
 //!
 //! The share takes an idle connection without the probe an acquire runs, so a
 //! statement that finds one idle sends nothing before its own exchange. On a
@@ -17,17 +17,24 @@
 //! within what is left of the share's acquire deadline counted from the
 //! statement's admission.
 
-use crate::{acquire_deadline::AcquireDeadline, pool_share::SharedConnection, rerun::Rerun};
+use crate::{acquire_deadline::AcquireDeadline, connection_origin::ConnectionOrigin, rerun::Rerun};
 use andromeda_postgresql_seaquery::{statement::Statement, statement_planning::StatementPlanning, transaction::TransactionStart};
 use sea_query::SelectStatement;
-use sqlx::{PgConnection, PgPool, postgres::PgRow};
+use sqlx::{PgConnection, PgPool, Postgres, pool::PoolConnection, postgres::PgRow};
+use tokio::sync::OwnedSemaphorePermit;
 
 /// A connection for one statement, with where it came from and the planning
 /// the statement runs as.
 #[derive(Debug)]
 pub struct PlannedConnection {
-    /// The connection, where it came from, and the share's permit.
-    connection: SharedConnection,
+    /// The connection.
+    connection: PoolConnection<Postgres>,
+    /// Where the connection came from, which decides how the planning is put
+    /// in force and whether the statement runs again when it fails.
+    origin: ConnectionOrigin,
+    /// The read share's permit, released once the connection has been
+    /// returned; `None` on the whole pool's lane, which no share admits.
+    permit: Option<OwnedSemaphorePermit>,
     /// How PostgreSQL plans and runs the statement.
     planning: StatementPlanning,
     /// The share's pool, where the statement runs again when its connection
@@ -39,12 +46,21 @@ pub struct PlannedConnection {
 }
 
 impl PlannedConnection {
-    /// The statement planned `planning` on `connection`, run again on a
-    /// connection of `pool` waited for within what is left of `deadline`
-    /// when the connection was lost.
-    pub(crate) fn new(connection: SharedConnection, planning: StatementPlanning, pool: &PgPool, deadline: AcquireDeadline) -> PlannedConnection {
+    /// The statement planned `planning` on `connection`, which came from
+    /// `origin` under `permit`, run again on a connection of `pool` waited for
+    /// within what is left of `deadline` when the connection was lost.
+    pub(crate) fn new(
+        connection: PoolConnection<Postgres>,
+        origin: ConnectionOrigin,
+        permit: Option<OwnedSemaphorePermit>,
+        planning: StatementPlanning,
+        pool: &PgPool,
+        deadline: AcquireDeadline,
+    ) -> PlannedConnection {
         PlannedConnection {
             connection,
+            origin,
+            permit,
             planning,
             pool: pool.clone(),
             deadline,
@@ -62,7 +78,9 @@ impl PlannedConnection {
     /// the share's acquire deadline.
     pub async fn fetch(self, statement: &SelectStatement) -> Result<Vec<PgRow>, sqlx::Error> {
         let PlannedConnection {
-            connection: SharedConnection { connection, origin, permit },
+            connection,
+            origin,
+            permit,
             planning,
             pool,
             deadline,

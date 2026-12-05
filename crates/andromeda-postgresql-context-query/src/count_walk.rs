@@ -184,7 +184,7 @@ pub(crate) fn count_planning(planning: StatementPlanning, query: &CompiledEntity
         | (
             StatementPlanning::BoundValues
             | StatementPlanning::GatedBranches
-            | StatementPlanning::GenericGatedBranches
+            | StatementPlanning::GenericSerial
             | StatementPlanning::BoundedStreams
             | StatementPlanning::Generic,
             Some(GuardLevel::Literal | GuardLevel::Object) | None,
