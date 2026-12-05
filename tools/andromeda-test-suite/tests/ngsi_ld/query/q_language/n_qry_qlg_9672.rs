@@ -13,8 +13,8 @@ use ngsi_ld::{
     query::q,
 };
 
-/// The total Query Entities answers over the Gauges of `gauge_type` with q `level>3|level<-100` on `level`, limit 0
-/// and count true.
+/// The total Query Entities answers over the Gauges of `gauge_type` with q `level>3|level<-100` on `level`, limit 1,
+/// offset 10 and count true.
 async fn counted(broker: &BrokerClient, gauge_type: &EntityTypeName, level: &AttributeName) -> Result<Option<u64>> {
     let page = broker
         .with_accept(Accept::new(NgsiLdMediaType::Json))
@@ -22,7 +22,8 @@ async fn counted(broker: &BrokerClient, gauge_type: &EntityTypeName, level: &Att
         .query()
         .entity_type(gauge_type)
         .q(q::attr(level).gt(3).or(q::attr(level).lt(-100)))
-        .limit(0)
+        .limit(1)
+        .offset(10)
         .count(ResultsCount::Include)
         .send()
         .await?;
@@ -30,13 +31,15 @@ async fn counted(broker: &BrokerClient, gauge_type: &EntityTypeName, level: &Att
 }
 
 /// Pins: over a Gauge whose `level` is the Number 5 and one whose `level` is the Number 2, Query Entities with q
-/// level>3|level<-100, limit 0 and count true answers the total 1; after Update Attributes sets the second Gauge's
-/// `level` to the JSON literal 7 it answers 2, and after Update Attributes sets the first Gauge's `level` to the JSON
-/// literal 1 it answers 1
+/// level>3|level<-100, limit 1, offset 10 and count true answers the total 1; after Update Attributes sets the second
+/// Gauge's `level` to the JSON literal 7 it answers 2, and after Update Attributes sets the first Gauge's `level` to
+/// the JSON literal 1 it answers 1
 /// Clause: 4.9, 4.5.2, 5.6.2, 5.7.2, 6.3.13
 ///
 /// The target value data type of a JSON literal is the type of the JSON it holds, so the literal 7 is above 3 and the
-/// literal 1 is neither above 3 nor below -100, whether or not an instance of `level` held a literal before.
+/// literal 1 is neither above 3 nor below -100, whether or not an instance of `level` held a literal before. The offset
+/// passes every match, so the page is empty and the total is counted over the whole selection rather than read off the
+/// page's rows.
 #[gtest]
 #[tokio::test]
 async fn n_qry_qlg_9672_a_count_reads_a_json_literal_written_into_an_attribute_that_held_none() -> Result<()> {
