@@ -197,16 +197,17 @@ impl MergeInstance {
         let family = AttributeType::GeoProperty;
         let member = RefusedMember::Value(family);
         let mut redefined = RedefinedMembers::default();
-        let read = typed_value_member(SortedValue::Node(node), &mut redefined, family.compact_value_key(), |node| {
+        let value = match typed_value_member(SortedValue::Node(node), &mut redefined, family.compact_value_key(), |node| {
             GeoPropertyValue::from_node(node).map_err(|refusal| NodeReadError::from(geo_refusal(member, refusal)))
-        })?;
-        let mut instance = MergeInstance::of_family(concise(node)?, family);
-        instance.value = match read {
+        })? {
             ValueMember::Read(value) => Some(Patched::Set(MergeValue::GeoProperty(value))),
             ValueMember::Redefined => None,
         };
-        instance.redefined = redefined;
-        Ok(instance)
+        Ok(MergeInstance {
+            value,
+            redefined,
+            ..MergeInstance::of_family(concise(node)?, family)
+        })
     }
 
     /// The instance of `family` whose value is `written`: how Table
@@ -322,4 +323,83 @@ fn concise<'n, N: CompactNode<'n>>(node: N) -> Result<Declaration, NodeReadError
 /// Write `value` under `key` when present.
 fn optional_entry<M: SerializeMap, T: Serialize>(map: &mut M, key: &str, value: Option<&T>) -> Result<(), M::Error> {
     value.map_or(Ok(()), |value| map.serialize_entry(key, value))
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::attribute::{
+        member_reading::MemberReading,
+        merge_instance::{Declaration, MergeInstance},
+        merge_member::MergeMember,
+        merge_value::MergeValue,
+        patched::Patched,
+    };
+    use andromeda_json_literal::{JsonLiteral, piece::JsonPiece};
+    use andromeda_ngsi_ld_lexicon::attribute_type::AttributeType;
+    use andromeda_ngsi_ld_representation::{container_terms::ContainerTerms, context_terms::ContextTerms, core_term_aliases::CoreTermAliases};
+    use serde_json::{Value, json, value::RawValue};
+
+    /// The one instance `written` is as a merge fragment's member, read under
+    /// a context redefining `value` under `v` and `coordinates` under `c`.
+    fn instance(written: &Value) -> MergeInstance {
+        let mut aliases = CoreTermAliases::keyword_spellings().clone();
+        aliases.redefine("v", "value");
+        aliases.redefine("c", "coordinates");
+        let terms = ContextTerms::new(aliases, ContainerTerms::none());
+        let text = RawValue::from_string(written.to_string()).expect("the member is JSON");
+        let member = <MergeMember as MemberReading>::from_node("member", terms.reading().read(JsonPiece::new(&text))).expect("the member reads");
+        let mut instances = member.instances();
+        match (instances.next(), instances.next()) {
+            (Some(instance), None) => instance.clone(),
+            other => panic!("one instance: {other:?}"),
+        }
+    }
+
+    /// The members `instance` holds as written, each as its core member, its
+    /// key and its JSON.
+    fn held(instance: &MergeInstance) -> Vec<(&'static str, String, Value)> {
+        instance
+            .redefined
+            .iter()
+            .map(|member| {
+                (
+                    member.core(),
+                    member.key().to_owned(),
+                    serde_json::from_str(member.value().piece().text()).expect("JSON"),
+                )
+            })
+            .collect()
+    }
+
+    /// Clause 5.5.12 lets a merge leave its value out, so a value written under
+    /// a term that redefines `value`, and a concise geometry holding a member
+    /// written under one, are held as written and leave the value unset; the
+    /// instance is written with them for the JSON-LD processor.
+    #[test]
+    fn a_merge_value_held_as_written_leaves_the_value_unset() {
+        let typed = instance(&json!({"type": "Property", "v": [1]}));
+        assert!(typed.value.is_none(), "{typed:?}");
+        pretty_assertions::assert_eq!(typed.family, Some(AttributeType::Property));
+        pretty_assertions::assert_eq!(held(&typed), vec![("value", "v".to_owned(), json!([1]))]);
+        pretty_assertions::assert_eq!(
+            serde_json::to_value(&typed).expect("the instance writes"),
+            json!({"type": "Property", "v": [1]})
+        );
+        let geometry = json!({"type": "Point", "c": [1, 2]});
+        let concise = instance(&geometry);
+        assert!(concise.value.is_none(), "{concise:?}");
+        pretty_assertions::assert_eq!(concise.family, Some(AttributeType::GeoProperty));
+        pretty_assertions::assert_eq!(
+            concise.declaration,
+            Declaration::Concise(JsonLiteral::admit(&geometry.to_string()).expect("JSON"))
+        );
+        pretty_assertions::assert_eq!(held(&concise), vec![("value", "value".to_owned(), geometry)]);
+    }
+
+    #[test]
+    fn a_merge_value_under_the_core_term_is_read() {
+        let read = instance(&json!({"type": "Property", "value": 1}));
+        assert!(read.redefined.is_empty(), "{read:?}");
+        assert!(matches!(read.value, Some(Patched::Set(MergeValue::Property(_)))), "{read:?}");
+    }
 }
