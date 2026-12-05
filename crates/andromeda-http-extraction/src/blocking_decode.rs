@@ -6,13 +6,17 @@
 //! every unrelated request queued on that worker waits with it. A payload at or
 //! above the threshold the HTTP stack publishes is therefore decoded on the
 //! blocking pool, and a smaller one inline, where a thread hand-off would cost
-//! more than the decode.
+//! more than the decode. A reading that awaits work of its own between its
+//! stretches of decoding, as the JSON-LD processor reading the members of a
+//! body is, is driven to completion on the blocking pool the same way, under
+//! one permit for all of it.
 
 use andromeda_failure_classification::{classified_report::ClassifiedReport, internal_failure_summary::InternalFailureSummary};
 use std::{num::NonZeroUsize, sync::Arc};
 use thiserror::Error;
 use tokio::{
-    sync::{AcquireError, Semaphore},
+    runtime::Handle,
+    sync::{AcquireError, Semaphore, SemaphorePermit},
     task::{JoinError, spawn_blocking},
 };
 
@@ -82,19 +86,54 @@ where
     T: Send + 'static,
     F: FnOnce() -> T + Send + 'static,
 {
-    match policy {
-        Some(policy) if payload_bytes >= policy.threshold => {
-            // Held until the decode hands its outcome back.
-            let _permit = policy.permits.acquire().await?;
-            Ok(spawn_blocking(decode).await?)
+    match permit_beside_executor(policy, payload_bytes).await? {
+        // Held until the decode hands its outcome back.
+        Some(_permit) => Ok(spawn_blocking(decode).await?),
+        None => Ok(decode()),
+    }
+}
+
+/// Run the reading `read` starts over a payload of `payload_bytes`, which
+/// awaits work of its own between its stretches of decoding: driven to
+/// completion on the blocking pool, once a permit is free, when the payload
+/// reaches the policy's threshold, and awaited on the calling task otherwise.
+///
+/// # Errors
+///
+/// Returns [`DecodeTaskFailure`] when the blocking task ends without handing
+/// back the reading's outcome.
+pub async fn read_payload<T, F, R>(policy: Option<&BlockingDecodePolicy>, payload_bytes: usize, read: F) -> Result<T, DecodeTaskFailure>
+where
+    T: Send + 'static,
+    F: FnOnce() -> R + Send + 'static,
+    R: Future<Output = T>,
+{
+    match permit_beside_executor(policy, payload_bytes).await? {
+        // Held until the reading hands its outcome back.
+        Some(_permit) => {
+            let runtime = Handle::current();
+            Ok(spawn_blocking(move || runtime.block_on(read())).await?)
         }
-        Some(_) | None => Ok(decode()),
+        None => Ok(read().await),
+    }
+}
+
+/// The permit a payload of `payload_bytes` is decoded beside the executor
+/// under, once one is free; `None` for a payload decoded on the calling task.
+///
+/// # Errors
+///
+/// Returns the closing of the permits, which only a shutdown does.
+async fn permit_beside_executor(policy: Option<&BlockingDecodePolicy>, payload_bytes: usize) -> Result<Option<SemaphorePermit<'_>>, AcquireError> {
+    match policy {
+        Some(policy) if payload_bytes >= policy.threshold => policy.permits.acquire().await.map(Some),
+        Some(_) | None => Ok(None),
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::blocking_decode::{BlockingDecodePolicy, decode_payload};
+    use crate::blocking_decode::{BlockingDecodePolicy, decode_payload, read_payload};
     use andromeda_ngsi_ld_problem_details::error_type::NgsiLdErrorType;
     use std::{
         num::NonZeroUsize,
@@ -102,10 +141,10 @@ mod tests {
             Arc,
             atomic::{AtomicUsize, Ordering},
         },
-        thread,
+        thread::{self, ThreadId},
         time::Duration,
     };
-    use tokio::task::JoinSet;
+    use tokio::task::{JoinSet, yield_now};
 
     /// A policy leaving the executor from `threshold` bytes, one decode at a
     /// time.
@@ -131,6 +170,35 @@ mod tests {
     async fn a_payload_at_the_threshold_is_decoded_on_another_thread() {
         let caller = thread::current().name().map(str::to_owned);
         assert_ne!(decoding_thread(Some(&policy(1024)), 1024).await, caller);
+    }
+
+    /// The thread a reading that awaits between its stretches ran on, and
+    /// the thread it resumed on after awaiting.
+    async fn reading_threads(policy: Option<&BlockingDecodePolicy>, payload_bytes: usize) -> (ThreadId, ThreadId) {
+        read_payload(policy, payload_bytes, || async {
+            let started = thread::current().id();
+            yield_now().await;
+            (started, thread::current().id())
+        })
+        .await
+        .expect("the reading completes")
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_reading_below_the_threshold_runs_on_the_calling_thread() {
+        let caller = thread::current().id();
+        pretty_assertions::assert_eq!(reading_threads(Some(&policy(1024)), 1023).await, (caller, caller));
+        pretty_assertions::assert_eq!(reading_threads(None, usize::MAX).await, (caller, caller));
+    }
+
+    /// The reading is driven to completion on the thread it started on, its
+    /// awaits included, so no stretch of it runs on the executor.
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_reading_at_the_threshold_runs_and_resumes_on_another_thread() {
+        let caller = thread::current().id();
+        let (started, resumed) = reading_threads(Some(&policy(1024)), 1024).await;
+        assert_ne!(started, caller);
+        pretty_assertions::assert_eq!(resumed, started);
     }
 
     #[tokio::test(flavor = "current_thread")]

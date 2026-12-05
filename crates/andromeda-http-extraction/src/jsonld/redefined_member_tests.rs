@@ -5,6 +5,7 @@
 //! core member (clause 5.5.7).
 
 use crate::{
+    blocking_decode::BlockingDecodePolicy,
     jsonld::{JsonLd, read_request_body, tests::with_content_length},
     submitted_body::SubmittedBody,
 };
@@ -35,10 +36,13 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
     fmt::Debug,
+    num::NonZeroUsize,
     sync::{
         Arc,
+        OnceLock,
         atomic::{AtomicUsize, Ordering},
     },
+    thread,
 };
 
 /// The IRI of a core term.
@@ -511,4 +515,31 @@ async fn a_member_nested_past_the_values_the_body_lets_be_read_is_refused_naming
         (refusal.problem().error_type(), refusal.problem().detail()),
         (NgsiLdErrorType::BadRequestData, expected.to_string().as_str())
     );
+}
+
+/// A body at the threshold of the blocking policy has its members found, read
+/// by the processor and decoded on the blocking pool, and reads as the body
+/// read on the calling task does.
+#[tokio::test]
+async fn the_members_of_a_body_at_the_blocking_threshold_are_read_beside_the_executor() {
+    let context = json!({"v": {"@id": core("hasValue"), "@type": "https://example.org/T"}});
+    let text = written(&context, &json!({"type": "Snapshot", "receiverInfo": receiver_info(3, "v")}));
+    let admitted = admitted_context::<SnapshotInput>(&text).await;
+    let decoded_on = Arc::new(OnceLock::new());
+    let decoding = Arc::clone(&decoded_on);
+    let body = SubmittedBody::new(
+        Bytes::from(text),
+        Uri::from_static("/ngsi-ld/v1/snapshots"),
+        Some(BlockingDecodePolicy::new(0, NonZeroUsize::MIN)),
+        move |text, reading, uri| {
+            decoding.get_or_init(|| thread::current().id());
+            read_request_body::<SnapshotInput>(text, reading, uri, None)
+        },
+    );
+    let held = body.admitted(&admitted).await.expect("the entries are read");
+    let expected = read::<SnapshotInput>(&json!({}), &json!({"type": "Snapshot", "receiverInfo": receiver_info(3, "value")}))
+        .await
+        .expect("the entries are read under the core terms");
+    pretty_assertions::assert_eq!(format!("{held:?}"), format!("{expected:?}"));
+    assert!(decoded_on.get().is_some_and(|decoded| *decoded != thread::current().id()));
 }

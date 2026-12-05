@@ -17,13 +17,15 @@
 //! such a member means what the processor expands it to, which the decoding
 //! cannot ask for. The members are found in one pass over the text and read
 //! in rounds bounded by how deep they nest, never by how many there are, and
-//! the body is decoded once with those readings. The first member the
-//! decoding meets that the processor read as no value of its core member
-//! refuses the body with `BadRequestData` naming that member. A body read
-//! under any other context is read with no reading.
+//! the body is decoded once with those readings; the finding, the reading and
+//! the decoding run on the blocking pool together, under one permit, when the
+//! body is large. The first member the decoding meets that the processor read
+//! as no value of its core member refuses the body with `BadRequestData`
+//! naming that member. A body read under any other context is read with no
+//! reading.
 
 use crate::{
-    blocking_decode::{BlockingDecodePolicy, decode_payload},
+    blocking_decode::{BlockingDecodePolicy, decode_payload, read_payload},
     undecodable_body::{DecodeReason, UndecodableBody},
 };
 use andromeda_failure_classification::{classified_report::ClassifiedReport, internal_failure_summary::InternalFailureSummary};
@@ -36,7 +38,7 @@ use andromeda_ngsi_ld_problem_details::error_type::NgsiLdErrorType;
 use andromeda_ngsi_ld_representation::{
     compact_node::context_reading::ContextReading,
     context_terms::ContextTerms,
-    held_member::{HeldMember, MemberHolding},
+    held_member::HeldMember,
     held_member_scan::held_members,
     redefining_term::RedefiningTerm,
 };
@@ -122,50 +124,61 @@ impl<T: Send + 'static> SubmittedBody<T> {
 
     /// Read the body through `terms`, every member under a term redefining a
     /// core term read by the JSON-LD processor through `expansion` first, and
-    /// decode it once with those readings.
+    /// decode it once with those readings: all of it on the blocking pool,
+    /// under one permit, when the body is large.
     async fn read_with_held_members(self, terms: &Arc<ContextTerms>, expansion: &RedefinedMemberExpansion) -> Result<T, ProblemResponse> {
-        let found = self.found_members(Arc::clone(terms)).await?;
-        let (holding, mut refusals) = HeldMemberReadings::read(found, self.text.len(), terms.reading().aliases(), expansion)
+        let SubmittedBody {
+            text,
+            uri,
+            blocking_decode,
+            read,
+        } = self;
+        let instance = uri.clone(); // clone: the reading moves the URI, so the failure path keeps its own copy
+        let bytes = text.len();
+        let body = HeldMemberBody {
+            text,
+            uri,
+            terms: Arc::clone(terms),
+            expansion: expansion.clone(), // clone: the reading may move to the blocking pool, which takes what it reads by value
+            read,
+        };
+        read_payload(blocking_decode.as_ref(), bytes, move || body.read())
+            .await
+            .map_err(|failure| ProblemResponse::classified(failure.report(), instance))?
+    }
+}
+
+/// A body read with its members written under a term redefining a core term,
+/// owning what the reading needs wherever it runs.
+struct HeldMemberBody<T> {
+    /// The admitted text of the body.
+    text: Bytes,
+    /// The request URI, the `instance` of every refusal of the body.
+    uri: Uri,
+    /// The terms of the context the body is read under.
+    terms: Arc<ContextTerms>,
+    /// The processor the members are read by, under the same context.
+    expansion: RedefinedMemberExpansion,
+    /// How the body is read from its text.
+    read: BodyReading<T>,
+}
+
+impl<T> HeldMemberBody<T> {
+    /// The members of the text found, read by the processor, and the body
+    /// decoded once with their readings; the first member the decoding met
+    /// with no reading refuses it.
+    async fn read(self) -> Result<T, ProblemResponse> {
+        let aliases = self.terms.reading().aliases();
+        let found = held_members(&self.text, aliases).map_err(|error| self.undecodable(error))?;
+        let (holding, mut refusals) = HeldMemberReadings::read(found, self.text.len(), aliases, &self.expansion)
             .await
             .map_err(|error| self.undecodable(error))?
             .into_parts();
-        let (decoded, unread) = self.decoded_holding(Arc::clone(terms), holding).await?;
-        match unread {
+        let decoded = (self.read)(&self.text, self.terms.reading().holding(&holding), &self.uri);
+        match holding.into_unread() {
             None => decoded,
             Some(member) => Err(self.refused(&member, refusals.remove(&member))),
         }
-    }
-
-    /// The members of the body's text written under a term of `terms`
-    /// redefining a core term, found on the blocking pool when the body is
-    /// large.
-    async fn found_members(&self, terms: Arc<ContextTerms>) -> Result<Vec<HeldMember>, ProblemResponse> {
-        let text = self.text.clone();
-        decode_payload(self.blocking_decode.as_ref(), self.text.len(), move || {
-            held_members(&text, terms.reading().aliases())
-        })
-        .await
-        .map_err(|failure| ProblemResponse::classified(failure.report(), self.uri.clone()))? // clone: the refusal owns its copy of the request URI
-        .map_err(|error| self.undecodable(error))
-    }
-
-    /// The body decoded through `terms`, each member under a term redefining
-    /// a core term read as `holding` says, on the blocking pool when the body
-    /// is large; with the first member the decoding met with no reading.
-    async fn decoded_holding(
-        &self,
-        terms: Arc<ContextTerms>,
-        holding: MemberHolding,
-    ) -> Result<(Result<T, ProblemResponse>, Option<HeldMember>), ProblemResponse> {
-        let text = self.text.clone();
-        let uri = self.uri.clone(); // clone: the decoding task owns its own copy, as the failure path keeps self's
-        let read = Arc::clone(&self.read);
-        decode_payload(self.blocking_decode.as_ref(), self.text.len(), move || {
-            let decoded = read(&text, terms.reading().holding(&holding), &uri);
-            (decoded, holding.into_unread())
-        })
-        .await
-        .map_err(|failure| ProblemResponse::classified(failure.report(), self.uri.clone())) // clone: the refusal owns its copy of the request URI
     }
 
     /// The refusal of the body for `member`, which its decoding met with no
