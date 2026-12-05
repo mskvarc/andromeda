@@ -285,9 +285,9 @@ pub(crate) fn geo_refusal(member: RefusedMember, refusal: GeoValueRefusal) -> No
     }
 }
 
-/// A Property's value, or one item of a `ListProperty` value.
+/// A Property's value or previous value.
 pub(crate) fn ngsi_ld_value<'n, N: CompactNode<'n>>(node: N, name: RefusedMember) -> Result<NgsiLdValue, NodeReadError> {
-    NgsiLdValue::from_node(node).map_err(|refusal| refused_member(name, value_refusal(name, refusal)))
+    NgsiLdValue::of_value_member(node).map_err(|refusal| refused_member(name, value_refusal(name, refusal)))
 }
 
 /// A `GeoProperty` value.
@@ -302,7 +302,7 @@ pub(crate) fn value_list<'n, N: CompactNode<'n>>(node: N, name: RefusedMember) -
             .into_iter()
             .enumerate()
             .map(|(index, item)| {
-                NgsiLdValue::from_node(item).map_err(|refusal| {
+                NgsiLdValue::of_value_member(item).map_err(|refusal| {
                     NodeReadError::from(value_refusal(name, refusal))
                         .within_element(index)
                         .within_member(&name.to_string())
