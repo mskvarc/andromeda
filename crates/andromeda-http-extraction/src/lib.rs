@@ -41,6 +41,7 @@ pub mod json_value_budget;
 pub mod jsonld;
 pub mod language;
 pub mod listener_scheme;
+pub mod member_path;
 pub mod not_json_document;
 pub mod notification_body;
 pub mod operation_hit_scope;
