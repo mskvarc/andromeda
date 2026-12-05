@@ -198,6 +198,24 @@ async fn a_plain_member_reads_as_the_scalars_its_term_expands_it_to() {
             json!({"format": "keyValues"}),
             Expected::Unheld,
         ),
+        (
+            core("notification"),
+            json!({"@container": "@index"}),
+            json!({"@none": {"format": "keyValues"}}),
+            Expected::Read(json!({"format": "keyValues"})),
+        ),
+        (
+            core("notification"),
+            json!({"@container": "@id"}),
+            json!({"@none": {"format": "keyValues"}}),
+            Expected::Read(json!({"format": "keyValues"})),
+        ),
+        (
+            core("notification"),
+            json!({"@container": "@index"}),
+            json!({"k": {"format": "keyValues"}}),
+            Expected::Unshaped,
+        ),
         (core("q"), json!({"@type": "@vocab"}), json!("speed>5"), Expected::Unheld),
         (core("q"), json!({"@language": "en"}), json!("speed>5"), Expected::Read(json!("speed>5"))),
         (

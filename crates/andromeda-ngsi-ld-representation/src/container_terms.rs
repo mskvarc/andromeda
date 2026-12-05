@@ -15,6 +15,7 @@
 //! API, Expansion Algorithm step 13.6), so its container reshapes nothing and
 //! an array under it is read as written.
 
+use andromeda_json_literal::piece::JsonPiece;
 use foldhash::fast::RandomState;
 use std::collections::HashMap;
 
@@ -80,9 +81,40 @@ impl ContainerTerms {
     }
 }
 
+/// A value written under a term with a map container, read without it.
+#[derive(Debug)]
+pub enum MapValues<'a> {
+    /// A value that is no map of keys, read as written.
+    AsWritten(JsonPiece<'a>),
+    /// The value under the one key of a map of one.
+    One(JsonPiece<'a>),
+    /// The values of a map of several keys in written order, the elements of
+    /// a value that is an array taking its place.
+    Several(Vec<JsonPiece<'a>>),
+}
+
+/// `piece`, written under a term with a map container, read without it.
+#[must_use]
+pub fn map_values(piece: JsonPiece<'_>) -> MapValues<'_> {
+    let Some(mut members) = piece.members() else {
+        return MapValues::AsWritten(piece);
+    };
+    match members.len() {
+        0 => MapValues::AsWritten(piece),
+        1 => members.pop().map_or(MapValues::AsWritten(piece), |(_, value)| MapValues::One(value)),
+        _ => MapValues::Several(
+            members
+                .into_iter()
+                .flat_map(|(_, value)| value.elements().unwrap_or_else(|| vec![value]))
+                .collect(),
+        ),
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use crate::container_terms::{ContainerTerms, TermContainer};
+    use crate::container_terms::{ContainerTerms, MapValues, TermContainer, map_values};
+    use andromeda_json_literal::JsonLiteral;
 
     #[test]
     fn a_term_is_read_by_the_container_recorded_for_it() {
@@ -105,5 +137,26 @@ mod tests {
         assert!(terms.nests());
         terms.contain("n", TermContainer::Set);
         assert!(!terms.nests());
+    }
+
+    /// The texts of the values a map written as `text` is read as.
+    fn read_from_map(text: &str) -> (&'static str, Vec<String>) {
+        let written = JsonLiteral::admit(text).expect("JSON");
+        match map_values(written.piece()) {
+            MapValues::AsWritten(value) => ("as written", vec![value.text().to_owned()]),
+            MapValues::One(value) => ("one", vec![value.text().to_owned()]),
+            MapValues::Several(values) => ("several", values.iter().map(|value| value.text().to_owned()).collect()),
+        }
+    }
+
+    #[test]
+    fn a_map_is_read_as_the_value_of_its_one_key_or_the_values_of_its_keys() {
+        pretty_assertions::assert_eq!(read_from_map(r#"{"@none":{"a":1}}"#), ("one", vec![r#"{"a":1}"#.to_owned()]));
+        pretty_assertions::assert_eq!(
+            read_from_map(r#"{"x":[1,2],"y":3}"#),
+            ("several", vec!["1".to_owned(), "2".to_owned(), "3".to_owned()])
+        );
+        pretty_assertions::assert_eq!(read_from_map("{}"), ("as written", vec!["{}".to_owned()]));
+        pretty_assertions::assert_eq!(read_from_map(r#""x""#), ("as written", vec![r#""x""#.to_owned()]));
     }
 }
