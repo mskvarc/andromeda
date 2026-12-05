@@ -56,6 +56,60 @@ async fn a_previous_member_under_a_redefining_term_is_notified_as_the_instance_b
     }
 }
 
+/// A term that means what the core term `core` means and redefines it all the
+/// same: the core definition with a property-scoped context that is empty.
+fn redefining(core: &Value) -> Value {
+    let mut definition = core.clone();
+    definition["@context"] = json!({});
+    definition
+}
+
+/// Table 5.2.14-1 `showChanges`: the instance before the change keeps the
+/// instance's own members, a `datasetId`, `observedAt` or `unitCode` written
+/// under a term that redefines it included, so the previous instance stays in
+/// the dataset it was notified in.
+#[tokio::test]
+async fn a_previous_instance_keeps_its_own_members_written_under_a_redefining_term() {
+    let engine = JsonLdEngine::builder().allow_remote(false).build().expect("the engine builds");
+    let core = expansion(&engine, &json!({})).await;
+    for (core_key, definition, value) in [
+        ("datasetId", json!({"@id": ngsi("datasetId"), "@type": "@id"}), json!("urn:ngsi-ld:Dataset:d")),
+        (
+            "observedAt",
+            json!({"@id": ngsi("observedAt"), "@type": ngsi("DateTime")}),
+            json!("2020-01-01T00:00:00Z"),
+        ),
+        ("unitCode", json!({"@id": ngsi("unitCode")}), json!("CEL")),
+    ] {
+        let aliasing = expansion(&engine, &json!({"own": redefining(&definition)})).await;
+        let body = |key: &str| json!({"id": "urn:ngsi-ld:Thing:n", "type": "Thing", "a": {"type": "Property", "value": 5, "previousValue": 4, key: value}});
+        let notified = aliasing.notified(entity(&aliasing, &body("own"))).await.expect("the notification reads");
+        let expected = core.notified(entity(&core, &body(core_key))).await.expect("the notification reads");
+        assert!(expected.previous.is_some(), "{expected:?}");
+        pretty_assertions::assert_eq!(notified, expected, "{core_key}");
+    }
+}
+
+/// A `GeoProperty` written at the entity level under a term that redefines
+/// `location` carries its previous value as the one written under `location`
+/// does.
+#[tokio::test]
+async fn an_entity_level_geo_property_under_a_redefining_term_reports_its_previous_value() {
+    let engine = JsonLdEngine::builder().allow_remote(false).build().expect("the engine builds");
+    let core = expansion(&engine, &json!({})).await;
+    let aliasing = expansion(&engine, &json!({"loc": redefining(&json!({"@id": ngsi("location")}))})).await;
+    let instance = json!({
+        "type": "GeoProperty",
+        "value": {"type": "Point", "coordinates": [1, 2]},
+        "previousValue": {"type": "Point", "coordinates": [0, 0]}
+    });
+    let body = |key: &str| json!({"id": "urn:ngsi-ld:Thing:n", "type": "Thing", key: instance});
+    let notified = aliasing.notified(entity(&aliasing, &body("loc"))).await.expect("the notification reads");
+    let expected = core.notified(entity(&core, &body("location"))).await.expect("the notification reads");
+    assert!(expected.previous.is_some(), "{expected:?}");
+    pretty_assertions::assert_eq!(notified, expected);
+}
+
 /// Clause 4.5.23: a Linked Entity a peer nests under `entity` or `entityList`
 /// written under a term that redefines it is read beside the entity as the
 /// entity node it expands to, as one nested under the core term is.
