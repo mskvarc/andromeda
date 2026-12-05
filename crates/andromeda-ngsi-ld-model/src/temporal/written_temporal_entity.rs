@@ -40,7 +40,7 @@ use andromeda_ngsi_ld_lexicon::{
     time::{date_time::NgsiLdDateTime, rendering::instant_text},
 };
 use andromeda_ngsi_ld_representation::{
-    compact_key_admission::{CompactKeyError, NameStanding, screen_member_name},
+    compact_key_admission::{NameStanding, compact_key_error::CompactKeyError, screen_member_name},
     compact_node::{CompactNode, NodeShape, compact_member_name::CompactMemberName, context_reading::ContextReading, produced_node::ProducedNode},
     embedded_context_admission::is_native_json_member,
     expansion_key_terms::ExpansionKeyTerms,

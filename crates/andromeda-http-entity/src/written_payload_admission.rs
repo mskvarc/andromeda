@@ -83,7 +83,7 @@ use andromeda_ngsi_ld_expansion::written_member::WrittenMember;
 use andromeda_ngsi_ld_lexicon::attribute_name::AttributeName;
 use andromeda_ngsi_ld_model::entity::{Entity, EntityPatch};
 use andromeda_ngsi_ld_problem_details::error_type::NgsiLdErrorType;
-use andromeda_ngsi_ld_representation::{compact_key_admission::CompactKeyError, expansion_key_terms::ExpansionKeyTerms};
+use andromeda_ngsi_ld_representation::{compact_key_admission::compact_key_error::CompactKeyError, expansion_key_terms::ExpansionKeyTerms};
 use thiserror::Error;
 
 /// Why a payload a client wrote is not admitted.

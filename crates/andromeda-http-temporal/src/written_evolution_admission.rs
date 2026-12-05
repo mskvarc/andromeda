@@ -28,12 +28,13 @@
 //! a Fragment for another Entity.
 //!
 //! A key or a JSON `null` JSON-LD expansion would drop or rewrite past
-//! recovery, which clause 4.6.4 forbids losing, is refused here for the same reason and at the same
-//! point, before the forwarding phase, because a payload this broker refuses
-//! must reach no Context Source. Clause 5.5.7's two prohibitions on the user
-//! `@context` (no JSON-LD Scoped Context, and no part of it below the
-//! document's top level) are the request's: the user `@context` admission
-//! (`crate::request_context_admission`) refuses both before this runs.
+//! recovery, which clause 4.6.4 forbids losing, is refused here for the same
+//! reason and at the same point, before the forwarding phase, because a payload
+//! this broker refuses must reach no Context Source. Clause 5.5.7's two
+//! prohibitions on the user `@context` (no JSON-LD Scoped Context, and no part
+//! of it below the document's top level) are the request's: the user
+//! `@context` admission (`crate::request_context_admission`) refuses both
+//! before this runs.
 //!
 //! The NGSI-LD Null is deliberately not screened here. Clause 5.5.4's second
 //! bullet excepts from its prohibition "the representation of deleted

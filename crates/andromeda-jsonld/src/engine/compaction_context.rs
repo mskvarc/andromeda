@@ -7,8 +7,10 @@
 //! on the document being compacted, so [`CompactionContext`] does it once and
 //! every document of the operation is compacted against the result. The terms
 //! a compacted document is read through (the context's aliases of core terms
-//! and its container terms) are read off every one of those definitions, so
-//! they are read once too, when the context is processed, and held beside it.
+//! and its container terms), and the terms that decide which keys of a value
+//! written under the context expansion keeps, are read off every one of those
+//! definitions, so they are read once too, when the context is processed, and
+//! held beside it.
 
 use crate::{
     context_graph::check_context_graph,
@@ -50,8 +52,10 @@ pub struct CompactionContext {
     /// The active context compaction selects terms from.
     #[debug(skip)]
     processed: ActiveContext<IriBuf, BlankIdBuf>,
-    /// The terms [`CompactionContext::processed`] defines for core terms and
-    /// the terms of it whose container reshapes what is compacted under them.
+    /// The terms [`CompactionContext::processed`] defines for core terms, the
+    /// terms of it whose container reshapes what is compacted under them, and
+    /// the terms that decide which keys of a value written under it expansion
+    /// keeps.
     terms: ContextTerms,
 }
 
@@ -105,7 +109,7 @@ impl CompactionContext {
     }
 
     /// The aliases and containers of the context, which a document compacted
-    /// under it is read through.
+    /// under it is read through, and its expansion key terms.
     #[must_use]
     pub const fn terms(&self) -> &ContextTerms {
         &self.terms

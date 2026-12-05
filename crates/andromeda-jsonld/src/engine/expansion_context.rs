@@ -84,7 +84,8 @@ pub struct ExpansionContext {
     property_scoped: HashMap<Box<str>, ActiveContext<IriBuf, BlankIdBuf>>,
     /// The terms [`ExpansionContext::active`] defines for core terms and the
     /// terms of it whose container reshapes what is written under them, which
-    /// a compact document written under it is read through.
+    /// a compact document written under it is read through, and the terms the
+    /// clause 4.6.4 key rule reads a value written under it through.
     terms: Arc<ContextTerms>,
 }
 
@@ -105,7 +106,8 @@ impl ExpansionContext {
     }
 
     /// The aliases and containers of the context, which a compact document
-    /// written under it is read through.
+    /// written under it is read through, and its expansion key terms, which
+    /// the clause 4.6.4 key rule reads a written value through.
     #[must_use]
     pub const fn terms(&self) -> &Arc<ContextTerms> {
         &self.terms

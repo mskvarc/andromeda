@@ -113,8 +113,9 @@ impl From<ContextSpec> for SubmittedContext {
 }
 
 /// The terms of the Core `@context`: the clause 4.4 keyword spellings alone,
-/// since the Core `@context` defines each core term under its own name, and no
-/// container.
+/// since the Core `@context` defines each core term under its own name, no
+/// container, and the Core terms that read otherwise than as a term when a
+/// value written under it is expanded.
 static CORE_TERMS: LazyLock<Arc<ContextTerms>> = LazyLock::new(|| Arc::new(ContextTerms::keyword_spellings().clone())); // clone: once, into the handle every core-only admission shares
 
 /// A user `@context` [`admit_user_context`] admitted: every context it names
@@ -126,7 +127,8 @@ pub struct AdmittedContext {
     spec: ContextSpec,
     /// The terms the processed context defines for core terms and the terms
     /// whose container reshapes what is written under them, which the request
-    /// body is read through (clause 5.5.4: "according to the @context").
+    /// body is read through (clause 5.5.4: "according to the @context"), and
+    /// the terms the clause 4.6.4 key rule reads its written values through.
     terms: Arc<ContextTerms>,
     /// How a member written under a term that redefines a core term is
     /// expanded; `None` when no term of the context does.
@@ -153,8 +155,8 @@ impl AdmittedContext {
         self.redefined_members.as_ref()
     }
 
-    /// The aliases and containers of the context, shared with the processed
-    /// context they were read from.
+    /// The aliases, containers and expansion key terms of the context, shared
+    /// with the processed context they were read from.
     #[must_use]
     pub const fn terms(&self) -> &Arc<ContextTerms> {
         &self.terms

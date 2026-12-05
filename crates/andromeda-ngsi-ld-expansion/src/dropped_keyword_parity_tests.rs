@@ -2,14 +2,15 @@
 //! the ones the clause 4.6.4 rule refuses, and what it keeps the rule admits.
 
 use crate::expansion_fixture::engine;
-use andromeda_json_literal::piece::JsonPiece;
-use andromeda_jsonld::context_spec::ContextSpec;
+use andromeda_json_literal::{JsonLiteral, piece::JsonPiece};
+use andromeda_jsonld::{context_spec::ContextSpec, engine::expansion_context::ExpansionContext};
 use andromeda_ngsi_ld_representation::{
-    compact_key_admission::{CompactKeyError, screen_keys_in_nested_value},
+    compact_key_admission::{compact_key_error::CompactKeyError, screen_keys_in_nested_value},
     expansion_key_terms::ExpansionKeyTerms,
 };
 use jsonld::syntax::Keyword;
 use serde_json::{Value, json, value::RawValue};
+use std::sync::Arc;
 
 /// The expanded `hasValue` of the Property `p`.
 const HAS_VALUE: &str = "https://uri.etsi.org/ngsi-ld/hasValue";
@@ -23,11 +24,22 @@ const NAME: &str = "https://uri.etsi.org/ngsi-ld/default-context/name";
 /// What the JSON-LD processor expands `value` into, written as the value of
 /// the Property `p` under the Core `@context` alone.
 async fn expanded_value(value: &Value) -> Value {
-    let engine = engine();
-    let context = engine.expansion_context(&ContextSpec::none()).await.expect("the core context processes");
+    let context = engine().expansion_context(&ContextSpec::none()).await.expect("the core context processes");
+    expanded_value_under(&context, value).await
+}
+
+/// The user `@context` `context` processed with the Core `@context`.
+async fn processed(context: &Value) -> Arc<ExpansionContext> {
+    let spec = ContextSpec::from_body(JsonLiteral::admit(&context.to_string()).expect("the context is JSON"));
+    engine().expansion_context(&spec).await.expect("the context processes")
+}
+
+/// What the JSON-LD processor expands `value` into, written as the value of
+/// the Property `p` under `context`.
+async fn expanded_value_under(context: &ExpansionContext, value: &Value) -> Value {
     let document = json!({"id": "urn:ngsi-ld:Probe:1", "type": "Probe", "p": {"type": "Property", "value": value}});
     let expanded = context
-        .expand_text(&engine, document.to_string().as_bytes())
+        .expand_text(&engine(), document.to_string().as_bytes())
         .await
         .expect("the processor expands the document")
         .into_serde_json();
@@ -36,8 +48,14 @@ async fn expanded_value(value: &Value) -> Value {
 
 /// What the rule makes of `value`, written as a Property value.
 fn screened(value: &Value) -> Result<(), CompactKeyError> {
+    screened_under(value, ExpansionKeyTerms::core())
+}
+
+/// What the rule makes of `value`, written as a Property value, its keys read
+/// through `terms`.
+fn screened_under(value: &Value, terms: &ExpansionKeyTerms) -> Result<(), CompactKeyError> {
     let text = RawValue::from_string(value.to_string()).expect("the fixture is JSON");
-    screen_keys_in_nested_value(JsonPiece::new(&text), ExpansionKeyTerms::core())
+    screen_keys_in_nested_value(JsonPiece::new(&text), terms)
 }
 
 /// A value a node object may hold under `keyword` without the processor
@@ -147,4 +165,20 @@ async fn a_json_null_the_processor_drops_is_refused_and_the_null_literal_it_keep
     let literal = json!({"@type": "@json", "@value": null});
     pretty_assertions::assert_eq!(expanded_value(&literal).await, json!([{"@type": "@json", "@value": null}]));
     assert!(screened(&literal).is_ok());
+}
+
+/// JSON-LD 1.1 API, Expansion Algorithm step 13.3: the processor drops a key
+/// whose term the context maps to null, defined as null or with a null `@id`,
+/// with the value under it, and the rule refuses it.
+#[tokio::test]
+async fn a_key_its_context_maps_to_null_is_dropped_by_the_processor_and_refused_by_the_rule() {
+    let value = json!({"dropped": 1, "name": "y"});
+    for context in [json!({"dropped": null}), json!({"dropped": {"@id": null}})] {
+        let context = processed(&context).await;
+        pretty_assertions::assert_eq!(expanded_value_under(&context, &value).await, json!([{(NAME): [{"@value": "y"}]}]));
+        assert!(
+            matches!(screened_under(&value, context.terms().key_terms()), Err(CompactKeyError::NullMappedTerm { .. })),
+            "{value}"
+        );
+    }
 }

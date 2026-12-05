@@ -8,8 +8,10 @@
 //! `@type` they are indexes, identifiers or types, `@none` among them (section
 //! 9.16); and the value of a term whose type mapping is `@json` is one JSON
 //! literal, never expanded, whatever the term's container (JSON-LD 1.1 API,
-//! Expansion Algorithm step 13.6). Every other term is read as a term. The
-//! terms that read otherwise are a property of the processed context alone:
+//! Expansion Algorithm step 13.6). A term the context maps to null expands to
+//! nothing, so expansion drops a key written with it and the value under it
+//! (step 13.3). Every other term is read as a term. The terms that read
+//! otherwise are a property of the processed context alone:
 //! the Core `@context` defines its own ([`ExpansionKeyTerms::core`]), which a
 //! user `@context` cannot redefine, being protected, and adds its own.
 
@@ -54,6 +56,10 @@ pub enum TermReading {
     KeyedMap,
     /// The term's type mapping is `@json`: the value is one JSON literal.
     Literal,
+    /// The term's IRI mapping is null (JSON-LD 1.1 API, Create Term
+    /// Definition step 14.1): the key expands to nothing, and expansion drops
+    /// it with the value under it.
+    NullMapped,
 }
 
 /// The terms of one context that read otherwise than as a term.
@@ -97,7 +103,7 @@ impl ExpansionKeyTerms {
     pub fn keyword_of(&self, name: &str) -> Option<Keyword> {
         match self.reading_of(name) {
             Some(TermReading::Keyword(keyword)) => Some(keyword),
-            Some(TermReading::LanguageMap | TermReading::KeyedMap | TermReading::Literal) | None => None,
+            Some(TermReading::LanguageMap | TermReading::KeyedMap | TermReading::Literal | TermReading::NullMapped) | None => None,
         }
     }
 }
@@ -112,13 +118,16 @@ mod tests {
         let mut terms = ExpansionKeyTerms::none();
         terms.record("nada", TermReading::Keyword(Keyword::None));
         terms.record("settings", TermReading::Literal);
+        terms.record("dropped", TermReading::NullMapped);
         pretty_assertions::assert_eq!(terms.reading_of("nada"), Some(TermReading::Keyword(Keyword::None)));
         pretty_assertions::assert_eq!(terms.reading_of("settings"), Some(TermReading::Literal));
+        pretty_assertions::assert_eq!(terms.reading_of("dropped"), Some(TermReading::NullMapped));
         pretty_assertions::assert_eq!(terms.reading_of("speed"), None);
         pretty_assertions::assert_eq!(terms.reading_of("@set"), Some(TermReading::Keyword(Keyword::Set)));
         pretty_assertions::assert_eq!(terms.keyword_of("nada"), Some(Keyword::None));
         pretty_assertions::assert_eq!(terms.keyword_of("@vocab"), Some(Keyword::Vocab));
         pretty_assertions::assert_eq!(terms.keyword_of("settings"), None);
+        pretty_assertions::assert_eq!(terms.keyword_of("dropped"), None);
         pretty_assertions::assert_eq!(terms.keyword_of("@foo"), None);
     }
 

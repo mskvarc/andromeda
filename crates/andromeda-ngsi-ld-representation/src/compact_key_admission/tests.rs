@@ -1,5 +1,5 @@
 use crate::{
-    compact_key_admission::{self, CompactKeyError, NameStanding, screen_member_name},
+    compact_key_admission::{self, NameStanding, compact_key_error::CompactKeyError, screen_member_name},
     expansion_key_terms::{ExpansionKeyTerms, TermReading},
     written_json::WrittenJson,
 };
@@ -26,6 +26,7 @@ fn refused_path(error: &CompactKeyError) -> String {
         | CompactKeyError::EmptyKey { path }
         | CompactKeyError::EmptyType { path }
         | CompactKeyError::DroppedKeyword { path, .. }
+        | CompactKeyError::NullMappedTerm { path }
         | CompactKeyError::DroppedSetIndex { path }
         | CompactKeyError::DroppedTopLevelList { path }
         | CompactKeyError::NullValue { path } => path.to_string(),
@@ -251,6 +252,7 @@ fn the_none_key_of_a_context_map_term_is_admitted() {
     let terms = core_and(&[("lm", TermReading::LanguageMap), ("ix", TermReading::KeyedMap)]);
     assert!(screened_under(&json!({"lm": {"@none": "x", "en": "y"}, "ix": {"@none": {"a": 1}, "k": {"b": 2}}}), &terms).is_ok());
     let error = screened_under(&json!({"ix": {"k": {"@none": 1}}}), &terms).expect_err("a dropped keyword inside a map value is refused");
+    assert!(matches!(error, CompactKeyError::DroppedKeyword { keyword: Keyword::None, .. }), "{error:?}");
     pretty_assertions::assert_eq!(refused_path(&error), "/ix/k/@none");
 }
 
@@ -280,6 +282,39 @@ fn a_member_name_a_context_aliases_to_a_dropped_keyword_is_refused() {
     pretty_assertions::assert_eq!(refused_path(&error), "/l");
     assert!(screen_member_name("l", NameStanding::Attribute, &terms).is_ok());
     assert!(screen_member_name("speed", NameStanding::DocumentTop, &terms).is_ok());
+}
+
+/// JSON-LD 1.1 API, Expansion Algorithm step 13.3: a key whose term maps to
+/// null expands to nothing and is dropped with its value, whatever object
+/// holds it, before the object is read as a value, list, set or node object.
+#[test]
+fn a_key_a_context_maps_to_null_is_refused_in_every_object() {
+    let terms = core_and(&[("dropped", TermReading::NullMapped)]);
+    for (value, path) in [
+        (json!({"dropped": 1, "name": "y"}), "/dropped"),
+        (json!({"@value": 1, "dropped": 2}), "/dropped"),
+        (json!({"@list": [1], "dropped": 2}), "/dropped"),
+        (json!({"@set": [1], "dropped": 2}), "/dropped"),
+        (json!({"a": [{"dropped": {"b": 1}}]}), "/a/0/dropped"),
+        (json!({"dataset": {"k": {"dropped": 1}}}), "/dataset/k/dropped"),
+    ] {
+        let error = screened_under(&value, &terms).expect_err("a null-mapped key is refused");
+        assert!(matches!(error, CompactKeyError::NullMappedTerm { .. }), "{value}: {error:?}");
+        pretty_assertions::assert_eq!(refused_path(&error), path, "{value}");
+    }
+    assert!(screen_keys_in_nested_value(&json!({"dropped": 1, "name": "y"})).is_ok());
+}
+
+/// A term mapped to null names nothing, as a member name at the top level of
+/// a document or below it.
+#[test]
+fn a_member_name_a_context_maps_to_null_is_refused() {
+    let terms = core_and(&[("dropped", TermReading::NullMapped)]);
+    for standing in [NameStanding::DocumentTop, NameStanding::Attribute] {
+        let error = screen_member_name("dropped", standing, &terms).expect_err("a null-mapped name is refused");
+        assert!(matches!(error, CompactKeyError::NullMappedTerm { .. }), "{standing:?}: {error:?}");
+        pretty_assertions::assert_eq!(refused_path(&error), "/dropped", "{standing:?}");
+    }
 }
 
 #[test]
