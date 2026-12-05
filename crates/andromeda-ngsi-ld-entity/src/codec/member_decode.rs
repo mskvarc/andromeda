@@ -23,7 +23,7 @@ use crate::{
 use andromeda_ngsi_ld_lexicon::{
     attribute_name::AttributeName,
     identifier::Identifier,
-    reference::{NgsiLdReference, NgsiLdReferenceError},
+    reference::NgsiLdReference,
     time::{date_time::NgsiLdDateTime, system_instant::SystemInstant},
     unit_code_resolution::{UnitCodeRefusal, resolve_unit_code},
 };
@@ -156,8 +156,7 @@ pub(crate) fn reference_name(node: &ValueNode<Fragment>, attribute: &AttributeNa
         source,
     };
     match node.id() {
-        Some(NodeId::Uri(uri)) if node.is_reference() => uri.as_str().parse::<NgsiLdReference>().map_err(refused),
-        Some(NodeId::Verbatim(_)) if node.is_reference() => Err(refused(NgsiLdReferenceError::NotAbsolute)),
+        Some(id @ (NodeId::Uri(_) | NodeId::Verbatim(_))) if node.is_reference() => NgsiLdReference::expanded(id.as_str()).map_err(refused),
         Some(NodeId::Uri(_) | NodeId::Blank(_) | NodeId::Verbatim(_)) | None => Err(malformed(Some(attribute), member)),
     }
 }

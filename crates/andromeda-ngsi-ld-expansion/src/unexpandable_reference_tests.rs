@@ -102,3 +102,24 @@ async fn an_object_type_and_a_vocab_naming_a_term_or_an_iri_still_expand() {
     .agreed();
     assert_eq!(document.attributes().len(), 2);
 }
+
+/// IETF RFC 3987 bounds no port, so an IRI whose port passes 65535, which no
+/// URL parser admits, is an absolute IRI all the same.
+#[tokio::test]
+async fn a_reference_that_is_an_absolute_iri_but_no_url_expands() {
+    let document = entity(
+        &engine(),
+        json!({
+            "id": "urn:ngsi-ld:Thing:r",
+            "type": "Thing",
+            "r": {"type": "Relationship", "object": "urn:ngsi-ld:Thing:o", "objectType": "http://example.org:99999/Building"},
+            "v": {"type": "VocabProperty", "vocab": "http://example.org:99999/commercial"},
+            "p": {"type": "Property", "value": 1, "valueType": "http://example.org:99999/Number"}
+        }),
+        Normalization::Entity,
+    )
+    .await
+    .expect("the fixture expands")
+    .agreed();
+    assert_eq!(document.attributes().len(), 3);
+}
