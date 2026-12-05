@@ -20,9 +20,10 @@ use crate::{
     normalization::Normalization,
     written_member::{WrittenMember, WrittenMemberRef},
 };
+use andromeda_json_literal::{JsonLiteral, admission::JsonLiteralError};
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Identifier, time::rendering::instant_text};
 use andromeda_ngsi_ld_model::{
-    attribute::{instance::AttributeValue, merge_member::MergeMember, nested_null::NullProperty},
+    attribute::{inline_entity::InlineEntity, instance::AttributeValue, merge_member::MergeMember, nested_null::NullProperty, one_or_many::OneOrMany},
     entity::{Entity, EntityPatch},
     entity_type::EntityTypeValue,
     scope_member::ScopeMember,
@@ -198,6 +199,36 @@ pub(crate) fn attribute_text<M: WrittenMember>(attribute: &AttributeName, member
         },
     };
     serde_json::to_vec(&written).map_err(ExpansionError::CompactDocument)
+}
+
+/// The Linked Entities a reader read out of a member held as written, as the
+/// JSON literal the processor is handed in that member's place: each entity
+/// written as [`entity_text`] writes one, one entity or an array as they were
+/// written.
+///
+/// # Errors
+///
+/// Returns the [`JsonLiteralError`] of entities no JSON literal admits.
+pub(crate) fn linked_entities_literal(entities: &InlineEntity) -> Result<JsonLiteral, JsonLiteralError> {
+    match entities {
+        OneOrMany::One(entity) => JsonLiteral::admit_value(&ProcessorEntity {
+            entity,
+            normalization: Normalization::Entity,
+        }),
+        OneOrMany::Many(entities) => JsonLiteral::admit_value(&ProcessorEntities(entities)),
+    }
+}
+
+/// Entities as the processor is handed them, in order.
+struct ProcessorEntities<'a>(&'a [Entity]);
+
+impl Serialize for ProcessorEntities<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_seq(self.0.iter().map(|entity| ProcessorEntity {
+            entity,
+            normalization: Normalization::Entity,
+        }))
+    }
 }
 
 /// The object `{"<attribute>": <member>}`.

@@ -14,7 +14,7 @@ use crate::{
         common_fields::CommonAttributeFields,
         geo_property::GeoProperty,
         geo_property_value::{GeoPropertyValue, GeoValueRefusal},
-        inline_entity::InlineEntity,
+        inline_entity::inline_entities,
         instance::Attribute,
         instance_member::{InstanceMembers, SortedValue},
         json_property::JsonProperty,
@@ -31,7 +31,6 @@ use crate::{
         vocab_property::VocabProperty,
     },
     compact_member::decoded,
-    entity::Entity,
     node_refusal::{NodeReadError, NodeRefusal, RefusedMember},
     redefined_reading::hold_as_core,
 };
@@ -321,21 +320,4 @@ pub(crate) fn value_list<'n, N: CompactNode<'n>>(node: N, name: RefusedMember) -
 pub(crate) fn json<'n, N: CompactNode<'n>>(node: N, name: RefusedMember) -> Result<JsonLiteral, NodeReadError> {
     node.literal()
         .map_err(|source| refused_member(name, NodeRefusal::Literal { member: name, source }))
-}
-
-/// The entities a clause 4.5.23 join wrote inline: one entity or an array of
-/// them, each read as an entity is.
-fn inline_entities<'n, N: CompactNode<'n>>(node: N, name: RefusedMember) -> Result<InlineEntity, NodeReadError> {
-    let within = |error: NodeReadError| error.within_member(&name.to_string());
-    match node.shape() {
-        NodeShape::Array(items) => items
-            .into_iter()
-            .enumerate()
-            .map(|(index, item)| <Entity>::from_node(item).map_err(|error| within(error.within_element(index))))
-            .collect::<Result<Vec<_>, _>>()
-            .map(OneOrMany::Many),
-        NodeShape::Null | NodeShape::Boolean(_) | NodeShape::Number(_) | NodeShape::String(_) | NodeShape::Object(_) | NodeShape::Geometry(_) => {
-            <Entity>::from_node(node).map(OneOrMany::One).map_err(within)
-        }
-    }
 }

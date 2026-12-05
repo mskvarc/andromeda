@@ -32,7 +32,7 @@ pub struct RedefinedMember {
     core: &'static str,
     /// The key the member is written under for the JSON-LD processor.
     key: HeldKey,
-    /// The member's value, as written.
+    /// The member's value, as written or as it was replaced.
     value: JsonLiteral,
 }
 
@@ -53,10 +53,18 @@ impl RedefinedMember {
         }
     }
 
-    /// The member's value, as written.
+    /// The member's value, as written or as it was replaced.
     #[must_use]
     pub const fn value(&self) -> &JsonLiteral {
         &self.value
+    }
+
+    /// Replace the member's value with `value`, which the JSON-LD processor
+    /// then reads under the same key: the value as written once NGSI-LD has
+    /// read what JSON-LD does not, such as a concise Linked Entity written
+    /// normalized.
+    pub fn replace_value(&mut self, value: JsonLiteral) {
+        self.value = value;
     }
 }
 
@@ -128,6 +136,12 @@ impl RedefinedMembers {
         self.0.iter().flat_map(|held| iter::once(&held.first).chain(&held.rest))
     }
 
+    /// The members held, in written order, each open to having its value
+    /// replaced.
+    pub fn iter_mut(&mut self) -> impl Iterator<Item = &mut RedefinedMember> {
+        self.0.iter_mut().flat_map(|held| iter::once(&mut held.first).chain(&mut held.rest))
+    }
+
     /// Write every member held into `map`, each under its key.
     ///
     /// # Errors
@@ -184,6 +198,18 @@ mod tests {
         pretty_assertions::assert_eq!(held.iter().map(RedefinedMember::key).collect::<Vec<_>>(), ["b", "c"]);
         held.retain(|_| false);
         assert!(held.is_empty());
+    }
+
+    #[test]
+    fn a_replaced_value_is_written_under_the_key_the_member_is_held_with() {
+        let mut held = RedefinedMembers::default();
+        for (term, core) in [("a", "entity"), ("b", "value")] {
+            held.hold_under(&RedefiningTerm::new(term, core), JsonLiteral::admit("1").expect("JSON"));
+        }
+        for member in held.iter_mut().filter(|member| member.core() == "entity") {
+            member.replace_value(JsonLiteral::admit("2").expect("JSON"));
+        }
+        pretty_assertions::assert_eq!(serde_json::to_string(&held).expect("serializes"), r#"{"a":2,"b":1}"#);
     }
 
     #[test]
