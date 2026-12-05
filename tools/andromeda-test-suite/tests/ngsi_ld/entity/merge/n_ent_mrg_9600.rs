@@ -43,7 +43,6 @@ async fn n_ent_mrg_9600_a_merge_removes_what_the_null_written_as_a_value_object_
         .build()?;
     broker.entities().create(&station).send().await?.done()?;
     let fragment = EntityFragment::builder().build()?;
-    // The model has no place for a member written as a value object, so the members are written as text.
     let document = UncheckedDocument::try_from(fragment.render(Lossless::Normalized))?
         .set_member("temperature", &r#"{"@value": "urn:ngsi-ld:null"}"#.parse::<RawJson>()?)
         .set_member("level", &r#"[{"@value": "urn:ngsi-ld:null"}]"#.parse::<RawJson>()?)

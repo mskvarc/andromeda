@@ -15,7 +15,7 @@ use crate::{
         value_member::ValueMember,
     },
     entity::{Entity, EntityPatch},
-    node_refusal::{NodeReadError, NodeRefusal, RefusedNode},
+    node_refusal::{NodeReadError, NodeRefusal, RefusedMember, RefusedNode},
     request_body::RequestBody,
 };
 use andromeda_json_literal::{JsonLiteral, piece::JsonPiece};
@@ -262,6 +262,33 @@ fn a_merge_reads_the_null_written_as_a_value_object_as_a_removal() {
             panic!("{instance} is one instance");
         };
         assert_eq!(matches!(read.value, Some(Patched::Null)), removed, "{instance}");
+    }
+}
+
+/// The `@language` container of `languageMap` makes every key of an object
+/// under it a language tag (JSON-LD 1.1 API Expansion Algorithm step 13.7),
+/// so a merge reads `{"@value": ...}` there as a language map keyed by
+/// `@value`, which is no BCP 47 tag (clause 4.5.18), and never as the Null.
+#[test]
+fn a_merge_reads_a_language_map_holding_the_null_as_a_language_map() {
+    for language_map in [json!({"@value": "urn:ngsi-ld:null"}), json!({"@value": "urn:ngsi-ld:null", "@language": "fr"})] {
+        let instance = json!({"type": "LanguageProperty", "languageMap": language_map});
+        let text = RawValue::from_string(instance.to_string()).expect("the member is JSON");
+        let read = <MergeMember as MemberReading>::from_node("name", JsonPiece::new(&text));
+        let Err(NodeReadError::Refused(RefusedNode { path, refusal })) = read else {
+            panic!("refused as a language map: {read:?}");
+        };
+        assert_eq!(path.to_string(), "/languageMap", "{instance}");
+        assert!(
+            matches!(
+                refusal,
+                NodeRefusal::Member {
+                    member: RefusedMember::Value(AttributeType::LanguageProperty),
+                    ..
+                }
+            ),
+            "{instance}: {refusal:?}"
+        );
     }
 }
 
