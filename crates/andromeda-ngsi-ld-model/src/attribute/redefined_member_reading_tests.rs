@@ -58,7 +58,7 @@ fn held(held: &RedefinedMembers) -> Vec<(&'static str, String, Value)> {
     held.iter()
         .map(|member| {
             let value = serde_json::from_str(member.value().piece().text()).expect("JSON");
-            (member.core(), member.key().to_owned(), value)
+            (member.core(), member.key().as_str().to_owned(), value)
         })
         .collect()
 }

@@ -77,7 +77,7 @@ async fn a_value_under_a_term_for_has_value_typed_json_is_stored_as_the_json_lit
                 .common
                 .redefined
                 .iter()
-                .map(|member| (member.key(), serde_json::from_str(member.value().piece().text()).expect("JSON")))
+                .map(|member| (member.key().as_str(), serde_json::from_str(member.value().piece().text()).expect("JSON")))
                 .collect();
             pretty_assertions::assert_eq!(held, vec![("v", literal.clone())], "{container:?}");
             let stored = expansion.entity(&entity, Normalization::Entity).await.expect("the entity expands");

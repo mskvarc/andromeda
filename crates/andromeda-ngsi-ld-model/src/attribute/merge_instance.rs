@@ -369,7 +369,7 @@ mod tests {
             .map(|member| {
                 (
                     member.core(),
-                    member.key().to_owned(),
+                    member.key().as_str().to_owned(),
                     serde_json::from_str(member.value().piece().text()).expect("JSON"),
                 )
             })
