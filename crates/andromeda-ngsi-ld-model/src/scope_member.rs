@@ -223,14 +223,63 @@ impl<'de> Visitor<'de> for ScopeElement<'_> {
     }
 }
 
-/// What a member of a value object holds: its text when it is a string.
-#[derive(Deserialize)]
-#[serde(untagged)]
-enum MemberText {
-    /// A string.
-    Text(String),
-    /// Anything else, read to its end.
-    Other(IgnoredAny),
+/// Reads one member of a value object as its text when it is a string, and
+/// anything else to its end as no text, without staging the value.
+struct MemberText;
+
+impl<'de> DeserializeSeed<'de> for MemberText {
+    type Value = Option<String>;
+
+    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<Option<String>, D::Error> {
+        deserializer.deserialize_any(self)
+    }
+}
+
+// Hand-written: a derived untagged union stages the whole value before it
+// tries a variant, so a member of any size would cost its size again before
+// the budget the Scopes are read within could stop it.
+impl<'de> Visitor<'de> for MemberText {
+    type Value = Option<String>;
+
+    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("a JSON value")
+    }
+
+    fn visit_str<E: DeserializeError>(self, text: &str) -> Result<Option<String>, E> {
+        Ok(Some(text.to_owned()))
+    }
+
+    fn visit_string<E: DeserializeError>(self, text: String) -> Result<Option<String>, E> {
+        Ok(Some(text))
+    }
+
+    fn visit_bool<E: DeserializeError>(self, _flag: bool) -> Result<Option<String>, E> {
+        Ok(None)
+    }
+
+    fn visit_i64<E: DeserializeError>(self, _number: i64) -> Result<Option<String>, E> {
+        Ok(None)
+    }
+
+    fn visit_u64<E: DeserializeError>(self, _number: u64) -> Result<Option<String>, E> {
+        Ok(None)
+    }
+
+    fn visit_f64<E: DeserializeError>(self, _number: f64) -> Result<Option<String>, E> {
+        Ok(None)
+    }
+
+    fn visit_unit<E: DeserializeError>(self) -> Result<Option<String>, E> {
+        Ok(None)
+    }
+
+    fn visit_seq<A: SeqAccess<'de>>(self, items: A) -> Result<Option<String>, A::Error> {
+        IgnoredAny.visit_seq(items).map(|_| None)
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, entries: A) -> Result<Option<String>, A::Error> {
+        IgnoredAny.visit_map(entries).map(|_| None)
+    }
 }
 
 /// The string the value object whose members `entries` hands over holds.
@@ -243,10 +292,7 @@ fn value_object_item<'de, A: MapAccess<'de>>(mut entries: A) -> Result<String, A
     let mut reading = ValueObjectReading::default();
     while let Some(name) = entries.next_key::<String>()? {
         let text = if ValueObjectReading::reads_text_of(&name) {
-            match entries.next_value()? {
-                MemberText::Text(text) => Some(Cow::Owned(text)),
-                MemberText::Other(_) => None,
-            }
+            entries.next_value_seed(MemberText)?.map(Cow::Owned)
         } else {
             entries.next_value::<IgnoredAny>()?;
             None
@@ -340,6 +386,10 @@ mod tests {
             json!({"@value": 1}),
             json!({"@value": "/A", "@type": "https://example.org/Scope"}),
             json!([{"code": "/A"}]),
+            json!({"@value": ["/A"]}),
+            json!({"@value": {"path": "/A"}}),
+            json!([{"@value": "/A", "@language": {"tags": [["fr"]]}}]),
+            json!([{"@value": "/A", "@direction": null}]),
         ] {
             assert!(serde_json::from_value::<ScopeMember>(value.clone()).is_err(), "{value}");
         }
