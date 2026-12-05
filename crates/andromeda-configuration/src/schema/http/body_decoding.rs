@@ -27,9 +27,12 @@ pub struct BodyDecodingConfig {
     /// The payload size, in human-readable form (`"256 KiB"`), from which a
     /// payload is parsed and decoded on the blocking thread pool instead of
     /// on an executor worker, so a large payload does not stall unrelated
-    /// requests sharing that worker.
+    /// requests sharing that worker. A body holding members under terms its
+    /// `@context` defines for core terms weighs several times its length
+    /// against the threshold, since the JSON-LD processor reads those members
+    /// before the body is decoded.
     #[schemars(
-        description = "The body size from which a body is parsed on a separate thread pool instead of the request's own worker, so a large body does not stall unrelated requests sharing that worker."
+        description = "The body size from which a body is parsed on a separate thread pool instead of the request's own worker, so a large body does not stall unrelated requests sharing that worker. A body that uses names its @context gives to core terms counts for several times its size, since the members under those names are read separately before the body is parsed."
     )]
     pub blocking_threshold: HumanByteSize,
     /// The most payloads decoded on the blocking thread pool at once. A

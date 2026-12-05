@@ -969,7 +969,7 @@
           "properties": {
             "blocking_threshold": {
               "title": "size",
-              "description": "The body size from which a body is parsed on a separate thread pool instead of the request's own worker, so a large body does not stall unrelated requests sharing that worker.",
+              "description": "The body size from which a body is parsed on a separate thread pool instead of the request's own worker, so a large body does not stall unrelated requests sharing that worker. A body that uses names its @context gives to core terms counts for several times its size, since the members under those names are read separately before the body is parsed.",
               "type": [
                 "string",
                 "integer"
