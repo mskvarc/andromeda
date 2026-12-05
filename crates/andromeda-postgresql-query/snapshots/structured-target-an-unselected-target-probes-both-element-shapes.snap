@@ -7,10 +7,8 @@ WHERE
   "attribute_kind" <> (6)
   AND (
     (
-      ("value_object" @> jsonb_build_array($1::text))
-      OR (
-        "value_object" @> jsonb_build_array(jsonb_build_object('@value', $1::text))
-      )
+      ("value_object" @> ($1::jsonb))
+      OR ("value_object" @> ($2::jsonb))
     )
     AND EXISTS (
       SELECT
@@ -83,5 +81,7 @@ WHERE
                 )
               )
             ) THEN (
-              COALESCE("dm"."value" -> ('@value'), "dm"."value") #>> ('{}'))::text END) = $1))
-1: String 'red'
+              COALESCE("dm"."value" -> ('@value'), "dm"."value") #>> ('{}'))::text END) = $3))
+1: String '["red"]'
+2: String '[{"@value": "red"}]'
+3: String 'red'

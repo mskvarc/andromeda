@@ -163,11 +163,9 @@ pub fn jsonb_typeof(value: SimpleExpr) -> SimpleExpr {
 
 /// JSONB: `jsonb_build_array(element)` - a JSONB array holding one element.
 ///
-/// Used to compare a Query Term against a target the NGSI-LD information model
-/// stores as a structured value (clause 4.9): the comparison is JSONB
-/// containment, so the term is built into the same shape the stored value has.
-/// Building it here rather than as JSON text keeps each operand bound as its
-/// own PostgreSQL type and hand-rolls no JSON escaping.
+/// For an element the statement reads, such as a column: a value the broker
+/// knows is written as JSON text and bound through [`jsonb_text`], which a
+/// custom plan folds into a constant where this is built again for each row.
 #[must_use]
 pub fn jsonb_build_array(element: SimpleExpr) -> SimpleExpr {
     Func::cust(JsonbBuildArray).args([element]).into()

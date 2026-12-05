@@ -1,0 +1,44 @@
+---
+source: crates/andromeda-postgresql-query/src/q_predicate/structured_target.rs
+---
+SELECT
+  1
+WHERE
+  "attribute_kind" <> (6)
+  AND (
+    (
+      ("value_object" @> ($1::jsonb))
+      OR ("value_object" @> ($2::jsonb))
+      OR ("value_object" @> ($3::jsonb))
+      OR ("value_object" @> ($4::jsonb))
+    )
+    AND EXISTS (
+      SELECT
+        1
+      FROM
+        jsonb_array_elements(
+          (
+            CASE
+              WHEN (jsonb_typeof("value_object") = ('array')) THEN "value_object"
+            END
+          )
+        ) AS "dm"
+        LEFT JOIN "entity_type_names" AS "dmt" ON "dmt"."entity_type_name_key" = (
+          CASE
+            WHEN ("attribute_kind" IN (1, 7)) THEN "value_type_key"
+          END
+        )
+      WHERE
+        (
+          CASE
+            WHEN (
+              jsonb_typeof(
+                COALESCE("dm"."value" -> ('@value'), "dm"."value")
+              ) = ('boolean')
+            ) THEN (
+              COALESCE("dm"."value" -> ('@value'), "dm"."value") #>> ('{}'))::boolean WHEN (jsonb_typeof(COALESCE("dm"."value" -> ('@value'), "dm"."value")) = ('string') AND (CASE WHEN (NOT ("dm"."value" @> ('{"@type": "@json"}'::jsonb))) THEN COALESCE("dmt"."name", "dm"."value" ->> ('@type')) END) = ('http://www.w3.org/2001/XMLSchema#boolean') AND pg_input_is_valid(COALESCE("dm"."value" -> ('@value'), "dm"."value") #>> ('{}'), 'boolean')) THEN (COALESCE("dm"."value" -> ('@value'), "dm"."value") #>> ('{}'))::boolean END) = ($5::boolean)))
+1: String '[true]'
+2: String '[{"@value": true}]'
+3: String '["true"]'
+4: String '[{"@value": "true"}]'
+5: String 'true'

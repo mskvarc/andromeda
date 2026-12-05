@@ -50,6 +50,11 @@
 //! it. Every probe stays a containment test the GIN index on `value_object`
 //! answers.
 //!
+//! Each probe is written as JSON text, every string in it escaped, and bound
+//! as `jsonb` ([`jsonb_text`]), which a custom plan folds into a constant; a
+//! generic plan casts it for each row the probe tests, as it would build the
+//! probe with `jsonb_build_array`.
+//!
 //! A `DateTime`, `Date` or `Time` operand matches only a member declared as
 //! a value of its form. A declared member is committed in its one served
 //! spelling, so the operand is contained once: as a value node carrying the
@@ -60,6 +65,7 @@
 //! are read under their declarations.
 
 use crate::q_predicate::declared_member::some_member_equals;
+use andromeda_json_literal::json_text::quoted;
 use andromeda_ngsi_ld_lexicon::{
     datatype::declared_value::NumberSpelling,
     time::{
@@ -72,14 +78,7 @@ use andromeda_ngsi_ld_number::declared_number::DeclaredNumber;
 use andromeda_ngsi_ld_query::filter::reading::{family_reading::hop_families, operand::Operand, target_kind::TargetKind};
 use andromeda_ngsi_ld_vocabulary::keyword;
 use andromeda_postgresql_schema::name_dictionary::EntityTypeNames;
-use andromeda_postgresql_seaquery::{
-    cast::cast,
-    jsonb::{jsonb_build_array, jsonb_build_object, jsonb_text},
-    literal::{int_literal, text_literal},
-    pg_operator::PgBinaryOperator,
-    pg_type::PostgresType,
-    spliced_case::spliced_case,
-};
+use andromeda_postgresql_seaquery::{jsonb::jsonb_text, literal::int_literal, pg_operator::PgBinaryOperator, spliced_case::spliced_case};
 use andromeda_postgresql_stored_values::{attribute_kind::AttributeKind, attribute_kind_code::stored_attribute_kind};
 use sea_query::{CaseStatement, Condition, Expr as SeaExpr, ExprTrait, Query, QueryStatementBuilder, SimpleExpr};
 
@@ -145,15 +144,9 @@ fn declaring_value_type(value_type: &SimpleExpr, family: &SimpleExpr) -> SimpleE
 /// `members` says.
 fn carried(column: &SimpleExpr, value_type: &SimpleExpr, family: &SimpleExpr, operand: &Operand, members: Members) -> Condition {
     match member_text(operand) {
-        MemberText::Read { native, spellings } => {
-            let probes = native
-                .into_iter()
-                .chain(spellings.into_iter().map(|text| cast(SeaExpr::val(text), PostgresType::Text)));
-            let candidate = probes.fold(Condition::any(), |candidate, probe| {
-                candidate
-                    // clone: each element shape is built around its own copy of the operand
-                    .add(contains(column, bare_element(probe.clone())))
-                    .add(contains(column, value_element(probe)))
+        MemberText::Read { values } => {
+            let candidate = values.iter().fold(Condition::any(), |candidate, value| {
+                candidate.add(contains(column, bare_element(value))).add(contains(column, value_element(value)))
             });
             let read = match members {
                 Members::Read => Condition::all().add(candidate).add(some_member_equals(column, value_type, operand)),
@@ -166,21 +159,16 @@ fn carried(column: &SimpleExpr, value_type: &SimpleExpr, family: &SimpleExpr, op
                 Operand::Number(_) | Operand::Text(_) | Operand::Boolean(_) | Operand::DateTime(_) | Operand::Date(_) | Operand::Time(_) => read,
             }
         }
-        MemberText::Declared { form, text } => {
-            // A served time value is digits, `-`, `:`, `T`, `.` and `Z`, and a
-            // form's IRI a fixed URL, none of which a JSON string escapes.
+        MemberText::Declared { form, value } => {
             let contained = Condition::any()
-                .add(contains(column, jsonb_text(format!("[\"{text}\"]").as_str())))
-                .add(contains(column, jsonb_text(format!("[{{\"{}\": \"{text}\"}}]", keyword::VALUE).as_str())));
+                .add(contains(column, bare_element(&value)))
+                .add(contains(column, value_element(&value)));
             let plain = match members {
                 Members::Read => Condition::all().add(contained).add(some_member_equals(column, value_type, operand)),
                 Members::Unread => contained,
             };
             Condition::any()
-                .add(contains(
-                    column,
-                    jsonb_text(format!("[{{\"{}\": \"{text}\", \"{}\": \"{}\"}}]", keyword::VALUE, keyword::TYPE, form.iri().as_str()).as_str()),
-                ))
+                .add(contains(column, typed_element(&value, form)))
                 .add(Condition::all().add(value_type_names(value_type, form)).add(plain))
         }
     }
@@ -191,22 +179,19 @@ enum MemberText {
     /// An operand whose members are read under their declarations to decide
     /// it ([`some_member_equals`]).
     Read {
-        /// The JSON number or boolean a member equal to the operand holds,
-        /// bound as the PostgreSQL type its JSON counterpart is built from;
-        /// none for a String operand.
-        native: Option<SimpleExpr>,
-        /// The JSON strings a member equal to the operand may be: a String
-        /// operand's text, the canonical lexical forms of a number, the
-        /// spelling of a Boolean.
-        spellings: Vec<String>,
+        /// The JSON text of each value a member equal to the operand may be:
+        /// a number and the JSON string of each canonical lexical form of it,
+        /// a Boolean and the JSON string of its spelling, a String operand's
+        /// text as a JSON string.
+        values: Vec<String>,
     },
-    /// The time value a member declared as one of `form` holds, as `text`,
-    /// its one committed spelling.
+    /// The time value a member declared as one of `form` holds, as `value`,
+    /// the JSON string of its one committed spelling.
     Declared {
         /// The time value form the operand is written in.
         form: TimeValueForm,
-        /// The operand's served spelling.
-        text: String,
+        /// The operand's served spelling, as a JSON string.
+        value: String,
     },
 }
 
@@ -234,7 +219,7 @@ fn listed_object(column: &SimpleExpr, family: &SimpleExpr, object: &str) -> Simp
     family
         .clone()
         .is_in(hop_families().map(|family| int_literal(i64::from(stored_attribute_kind(family).code()))))
-        .and(contains(column, bare_element(cast(SeaExpr::val(object), PostgresType::Text))))
+        .and(contains(column, bare_element(&quoted(object))))
 }
 
 /// `column @> element`, the containment test every comparison here is built on.
@@ -243,71 +228,65 @@ fn contains(column: &SimpleExpr, element: SimpleExpr) -> SimpleExpr {
     column.clone().array_contains(element)
 }
 
-/// The one-element array holding the operand as a bare JSON value, which is the
-/// element shape an `objectList`, a multi-term `vocab` and an array Property
-/// value carry.
-fn bare_element(operand: SimpleExpr) -> SimpleExpr {
-    jsonb_build_array(operand)
+/// The one-element array holding the JSON text `value` as a bare JSON value,
+/// which is the element shape an `objectList`, a multi-term `vocab` and an
+/// array Property value carry.
+fn bare_element(value: &str) -> SimpleExpr {
+    jsonb_text(format!("[{value}]").as_str())
 }
 
-/// The one-element array holding the operand as an expanded value node, which is
-/// the element shape a `languageMap` and a `valueList` carry.
-fn value_element(operand: SimpleExpr) -> SimpleExpr {
-    jsonb_build_array(jsonb_build_object([text_literal(keyword::VALUE), operand]))
+/// The one-element array holding the JSON text `value` as an expanded value
+/// node, which is the element shape a `languageMap` and a `valueList` carry.
+fn value_element(value: &str) -> SimpleExpr {
+    jsonb_text(format!(r#"[{{"{}": {value}}}]"#, keyword::VALUE).as_str())
+}
+
+/// The one-element array holding the JSON text `value` as a value node
+/// declaring the datatype of `form`, the shape a member typed as a time value
+/// is committed in.
+fn typed_element(value: &str, form: TimeValueForm) -> SimpleExpr {
+    jsonb_text(format!(r#"[{{"{}": {value}, "{}": {}}}]"#, keyword::VALUE, keyword::TYPE, quoted(form.iri().as_str())).as_str())
 }
 
 /// What a member equal to `operand` holds.
 ///
-/// Every operand carries an explicit cast: `jsonb_build_array` and
-/// `jsonb_build_object` are `VARIADIC "any"`, and an untyped placeholder in that
-/// position has no type for the server to resolve.
-///
-/// A number binds as `NUMERIC`, so an integer beyond 2^53 and an exact fraction
-/// reach the comparison as themselves and JSONB's own numeric equality decides
-/// it: `2` and `2.0` are one number there, as they are in the `value_number`
-/// column. A declared number is committed in the canonical lexical form of its
-/// datatype ([`NumberSpelling`]), of which there are two, often alike.
+/// A number is written as its exact decimal, so an integer beyond 2^53 and an
+/// exact fraction reach the comparison as themselves and JSONB's own numeric
+/// equality decides it: `2` and `2.0` are one number there, as they are in the
+/// `value_number` column. A declared number is committed in the canonical
+/// lexical form of its datatype ([`NumberSpelling`]), of which there are two,
+/// often alike.
 fn member_text(operand: &Operand) -> MemberText {
     match operand {
         Operand::Number(number) => {
             // clone: the declared number the spellings are built from owns its value
             let declared = DeclaredNumber::Finite(number.clone());
-            let mut spellings = vec![NumberSpelling::Decimal.spell(&declared)];
+            let decimal = NumberSpelling::Decimal.spell(&declared);
             let floating = NumberSpelling::Floating.spell(&declared);
-            if !spellings.contains(&floating) {
-                spellings.push(floating);
+            let mut values = vec![number.to_string(), quoted(&decimal)];
+            if floating != decimal {
+                values.push(quoted(&floating));
             }
-            MemberText::Read {
-                // clone: sea-query owns every value in its AST, so the exact
-                // decimal is cloned out of the borrowed query operand exactly as
-                // the typed column comparison clones it.
-                native: Some(cast(SeaExpr::val(number.decimal().clone()), PostgresType::Numeric)),
-                spellings,
-            }
+            MemberText::Read { values }
         }
         Operand::Boolean(value) => MemberText::Read {
-            native: Some(cast(SeaExpr::val(*value), PostgresType::Boolean)),
-            spellings: vec![value.to_string()],
+            values: vec![value.to_string(), quoted(&value.to_string())],
         },
-        Operand::Text(value) => MemberText::Read {
-            native: None,
-            spellings: vec![value.as_str().to_owned()],
-        },
+        Operand::Text(value) => MemberText::Read { values: vec![quoted(value)] },
         Operand::Uri(uri) => MemberText::Read {
-            native: None,
-            spellings: vec![uri.written().to_owned()],
+            values: vec![quoted(uri.written())],
         },
         Operand::DateTime(instant) => MemberText::Declared {
             form: TimeValueForm::DateTime,
-            text: instant_text(*instant),
+            value: quoted(&instant_text(*instant)),
         },
         Operand::Date(date) => MemberText::Declared {
             form: TimeValueForm::Date,
-            text: NgsiLdDate::from(*date).to_string(),
+            value: quoted(&NgsiLdDate::from(*date).to_string()),
         },
         Operand::Time(time) => MemberText::Declared {
             form: TimeValueForm::Time,
-            text: time_of_day_text(*time),
+            value: quoted(&time_of_day_text(*time)),
         },
     }
 }
@@ -316,7 +295,7 @@ fn member_text(operand: &Operand) -> MemberText {
 mod tests {
     use crate::q_predicate::{
         instance_row::InstanceRow,
-        structured_target::{carries_operand, declaring_value_type},
+        structured_target::{MemberText, carries_operand, declaring_value_type, member_text},
     };
     use andromeda_ngsi_ld_lexicon::time::{date::NgsiLdDate, date_time::NgsiLdDateTime, time_of_day::NgsiLdTime};
     use andromeda_ngsi_ld_number::JsonNumber;
@@ -345,7 +324,7 @@ mod tests {
     }
 
     #[test]
-    fn a_number_operand_binds_numeric_so_json_compares_it_as_a_number() {
+    fn a_number_operand_is_probed_as_its_exact_json_number() {
         // A `valueList` of numbers must not be matched by the string spelling of
         // one: clause 4.9 makes a datatype difference a non-match, and JSONB
         // containment enforces exactly that once the operand is a JSON number.
@@ -355,13 +334,52 @@ mod tests {
             &family(),
             &Operand::Number(JsonNumber::from(9_007_199_254_740_993_i64)),
         ));
-        assert_statement_snapshot!("structured-target-a-number-operand-binds-numeric-so-json-compares-it-as-a-number", statement);
+        assert_statement_snapshot!("structured-target-a-number-operand-is-probed-as-its-exact-json-number", statement);
     }
 
     #[test]
-    fn a_boolean_operand_binds_a_native_boolean() {
+    fn a_boolean_operand_is_probed_as_a_json_boolean_and_its_spelling() {
         let statement = render(carries_operand(&column(), &value_type(), &family(), &Operand::Boolean(true)));
-        assert_statement_snapshot!("structured-target-a-boolean-operand-binds-a-native-boolean", statement);
+        assert_statement_snapshot!("structured-target-a-boolean-operand-is-probed-as-a-json-boolean-and-its-spelling", statement);
+    }
+
+    #[test]
+    fn a_string_operand_is_escaped_in_its_json_probe() {
+        let statement = render(carries_operand(&column(), &value_type(), &family(), &Operand::Text("a\"b\\c\u{1}".to_owned())));
+        assert_statement_snapshot!("structured-target-a-string-operand-is-escaped-in-its-json-probe", statement);
+    }
+
+    /// Every value a probe holds is JSON, an exponent, a negative fraction and
+    /// a character JSON escapes included.
+    #[test]
+    fn every_probed_value_is_json_text() {
+        let operands = [
+            Operand::Number("1e30".parse::<JsonNumber>().expect("a number")),
+            Operand::Number("-0.000001".parse::<JsonNumber>().expect("a number")),
+            Operand::Text("a\"b\\c\n\u{1}".to_owned()),
+            Operand::Boolean(false),
+        ];
+        for operand in operands {
+            let MemberText::Read { values } = member_text(&operand) else {
+                panic!("a member read under its declaration");
+            };
+            for value in values {
+                assert!(serde_json::from_str::<serde_json::Value>(&value).is_ok(), "{value}");
+            }
+        }
+    }
+
+    /// JSONB compares numbers by value, and a number is written as its exact
+    /// decimal, so `2` and `2.0` give one probe.
+    #[test]
+    fn numbers_equal_in_value_give_one_probe() {
+        let probes = ["2", "2.0"].map(|written| {
+            let MemberText::Read { values } = member_text(&Operand::Number(written.parse::<JsonNumber>().expect("a number"))) else {
+                panic!("a member read under its declaration");
+            };
+            values
+        });
+        assert_eq!(probes[0], probes[1]);
     }
 
     /// A declared number is committed as a JSON string in the canonical

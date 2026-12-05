@@ -181,12 +181,8 @@ WHERE
           "qh"."attribute_kind" <> (6)
           AND (
             (
-              (
-                "qh"."value_object" @> jsonb_build_array($2::text)
-              )
-              OR (
-                "qh"."value_object" @> jsonb_build_array(jsonb_build_object('@value', $2::text))
-              )
+              ("qh"."value_object" @> ($3::jsonb))
+              OR ("qh"."value_object" @> ($4::jsonb))
             )
             AND EXISTS (
               SELECT
@@ -259,10 +255,12 @@ WHERE
                         )
                       )
                     ) THEN (
-                      COALESCE("dm"."value" -> ('@value'), "dm"."value") #>> ('{}'))::text END) = $2))) OR ("qh"."attribute_kind" = (1) AND "qh"."value_object" IS NOT NULL AND (("qh"."value_object" @> ($3::jsonb)) OR ("qh"."value_object" @> ($4::jsonb))))) AND "qh"."value_kind" <> (0) AND "qh"."observed_at" IS NOT NULL AND "qh"."observed_at" >= $5 AND "qh"."observed_at" < $6)
+                      COALESCE("dm"."value" -> ('@value'), "dm"."value") #>> ('{}'))::text END) = $2))) OR ("qh"."attribute_kind" = (1) AND "qh"."value_object" IS NOT NULL AND (("qh"."value_object" @> ($5::jsonb)) OR ("qh"."value_object" @> ($6::jsonb))))) AND "qh"."value_kind" <> (0) AND "qh"."observed_at" IS NOT NULL AND "qh"."observed_at" >= $7 AND "qh"."observed_at" < $8)
 1: Int 19
 2: String 'https://example.com/Male'
-3: String '{"@type": "@json", "@value": "https://example.com/Male"}'
-4: String '{"@type": "@json", "@value": ["https://example.com/Male"]}'
-5: ChronoDateTimeUtc '2024-01-01 00:00:00.000000 +00:00'
-6: ChronoDateTimeUtc '2025-01-01 00:00:00.000000 +00:00'
+3: String '["https://example.com/Male"]'
+4: String '[{"@value": "https://example.com/Male"}]'
+5: String '{"@type": "@json", "@value": "https://example.com/Male"}'
+6: String '{"@type": "@json", "@value": ["https://example.com/Male"]}'
+7: ChronoDateTimeUtc '2024-01-01 00:00:00.000000 +00:00'
+8: ChronoDateTimeUtc '2025-01-01 00:00:00.000000 +00:00'
