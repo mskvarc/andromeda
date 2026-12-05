@@ -185,17 +185,21 @@ fn read_declared<'n, N: CompactNode<'n>>(object: &NodeMembers<'n, N>, token: &st
 /// Read an object declaring no `type`.
 ///
 /// A `value` written under a term that redefines it is left to the JSON-LD
-/// processor, which reads the value of an instance naming no family as a
-/// Property value, so its family is a Property without the value being read.
+/// processor, which reads every value of an instance naming no family as a
+/// Property value, the one written under `value` beside it included, so an
+/// object holding such a `value` is a Property, wherever it stands among the
+/// members, without the value being read.
 fn read_typeless<'n, N: CompactNode<'n>>(object: &NodeMembers<'n, N>) -> Result<ObjectReading, ObjectRefusal> {
-    Ok(match value_member_family(object)? {
-        Some(family) => ObjectReading::Instance(family),
-        None => match object.named().filter(|(name, _)| *name == compact_properties::VALUE).last() {
-            None => ObjectReading::PropertyValue,
-            Some((name, _)) if name.redefining_term().is_some() => ObjectReading::Instance(AttributeType::Property),
-            Some((_, value)) => ObjectReading::Instance(typeless_value_family(*value)),
-        },
-    })
+    if let Some(family) = value_member_family(object)? {
+        return Ok(ObjectReading::Instance(family));
+    }
+    let values = || object.named().filter(|(name, _)| *name == compact_properties::VALUE);
+    if values().any(|(name, _)| name.redefining_term().is_some()) {
+        return Ok(ObjectReading::Instance(AttributeType::Property));
+    }
+    Ok(values().last().map_or(ObjectReading::PropertyValue, |(_, value)| {
+        ObjectReading::Instance(typeless_value_family(*value))
+    }))
 }
 
 /// Whether one element of an array reads as an attribute instance.
@@ -355,12 +359,11 @@ mod tests {
         pretty_assertions::assert_eq!(read_from_text(&node), Ok(ObjectReading::Instance(AttributeType::GeoProperty)));
     }
 
-    /// The other family's value member names the family; the `value` it then
-    /// carries is refused for that family after expansion.
     /// A `value` written under a term that redefines it is the JSON-LD
-    /// processor's to expand, and an instance naming no family reads the value
-    /// it expands to as a Property value whatever it holds, so the geospatial
-    /// exception is not read off a value written under such a term.
+    /// processor's to expand, and an instance naming no family reads every
+    /// value it expands to as a Property value whatever it holds, so the
+    /// geospatial exception is not read off a value written under such a term,
+    /// nor off a geometry written beside one, in either order.
     #[test]
     fn a_typeless_object_whose_value_is_under_a_redefining_term_is_a_property_instance() {
         let mut aliases = CoreTermAliases::none();
@@ -371,6 +374,8 @@ mod tests {
         for (written, family) in [
             (r#"{"v": {"type": "Point", "coordinates": [1.0, 2.0]}}"#, AttributeType::Property),
             (r#"{"w": {"type": "Point", "coordinates": [1.0, 2.0]}}"#, AttributeType::GeoProperty),
+            (r#"{"v": 1, "value": {"type": "Point", "coordinates": [1.0, 2.0]}}"#, AttributeType::Property),
+            (r#"{"value": {"type": "Point", "coordinates": [1.0, 2.0]}, "v": 1}"#, AttributeType::Property),
         ] {
             let text = RawValue::from_string(written.to_owned()).expect("JSON");
             let NodeShape::Object(members) = reading.read(JsonPiece::new(&text)).shape() else {
@@ -380,6 +385,8 @@ mod tests {
         }
     }
 
+    /// The other family's value member names the family; the `value` it then
+    /// carries is refused for that family after expansion.
     #[test]
     fn a_typeless_object_with_value_and_another_value_member_is_that_family() {
         let node = json!({"value": 1, "object": "urn:ngsi-ld:X:1"});
