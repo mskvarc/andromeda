@@ -22,10 +22,13 @@ use ngsi_ld::{
 };
 
 /// Pins: Query Temporal Evolution of Entities over an inclusive registration whose source answers an Entity under its
-/// own @context aliasing kind to @type and vals to `ngsi-ld:hasValues`, its speed written as kind Property with vals
-/// pairs, answers 200 with the source's two instances merged beside the local one as Property instances and no
-/// NGSILD-Warning
+/// own @context aliasing kind to @type and vals to `ngsi-ld:hasValues` with the `@list` container, its speed written as
+/// kind Property with vals pairs, answers 200 with the source's two instances merged beside the local one as Property
+/// instances and no NGSILD-Warning
 /// Clause: 4.4, 4.5.9, 5.5.4, 5.5.7, 5.7.4.4, 6.3.17
+///
+/// The Core `values` holds its pairs in a list, so the alias carries the same container: without it JSON-LD 1.1
+/// expansion flattens the pairs into one set of values, which is no temporal evolution.
 #[gtest]
 #[tokio::test]
 async fn n_fed_tmp_9023_a_source_evolution_under_an_aliasing_context_merges_with_the_local_history() -> Result<()> {
@@ -50,7 +53,7 @@ async fn n_fed_tmp_9023_a_source_evolution_under_an_aliasing_context_merges_with
                 StatusCode::OK,
                 HeaderValue::from_static("application/json"),
                 &format!(
-                    r#"[{{"@context": {{"kind": "@type", "vals": "https://uri.etsi.org/ngsi-ld/hasValues"}}, "id": "urn:ngsi-ld:AliasedProbe:{namespace}-1", "kind": "AliasedProbe_{namespace}", "speed": {{"kind": "Property", "vals": [[20, "2026-01-01T00:00:00Z"], [21, "2026-01-01T01:00:00Z"]]}}}}]"#
+                    r#"[{{"@context": {{"kind": "@type", "vals": {{"@id": "https://uri.etsi.org/ngsi-ld/hasValues", "@container": "@list"}}}}, "id": "urn:ngsi-ld:AliasedProbe:{namespace}-1", "kind": "AliasedProbe_{namespace}", "speed": {{"kind": "Property", "vals": [[20, "2026-01-01T00:00:00Z"], [21, "2026-01-01T01:00:00Z"]]}}}}]"#
                 ),
             ),
         )
