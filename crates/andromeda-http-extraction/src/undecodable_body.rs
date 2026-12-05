@@ -7,9 +7,13 @@
 //! body that failed to decode is therefore decoded once more, on that failure
 //! path alone, by a deserializer that tracks the member it is in, so the
 //! refusal names it. The second decoding reads the text itself, never a JSON
-//! tree built from it, through the same reading the first one read
-//! it through; the member is tracked beneath them, so the refusal names it as
-//! the client wrote it.
+//! tree built from it, through the same reading the first one read it
+//! through. The member is tracked beneath the reading, so the refusal names it
+//! as the client wrote it, and above it, as the core member it was read as: a
+//! value read apart from the text (the element of a `@set` term, the values of
+//! a map term, the value the JSON-LD processor read a member under a term
+//! redefining a core term as) is seen above the reading alone, so a failure
+//! inside one names the core member ([`MemberPath`]).
 //!
 //! The second decoding also notes the fault a derived decoding raised on its
 //! own (a value none of a member's tokens, a member absent or unknown), so the
@@ -20,6 +24,7 @@
 use crate::{
     decode_fault::DecodeFault,
     fault_recording::{FaultSlot, Recording},
+    member_path::MemberPath,
 };
 use andromeda_ngsi_ld_representation::{
     aliased_deserializer::AliasedDeserializer,
@@ -29,7 +34,7 @@ use andromeda_ngsi_ld_representation::{
 use andromeda_ngsi_ld_vocabulary::keyword;
 use serde::de::DeserializeOwned;
 use serde_json::{Deserializer as JsonReader, value::RawValue};
-use serde_path_to_error::{Deserializer as PathTracker, Path, Track};
+use serde_path_to_error::{Deserializer as PathTracker, Track};
 use std::collections::BTreeMap;
 use thiserror::Error;
 
@@ -46,7 +51,7 @@ pub enum UndecodableBody {
     #[error("the request body member '{member}' does not decode: {reason}")]
     Member {
         /// The path of the failing member, such as `id` or `endpoint.uri`.
-        member: Path,
+        member: MemberPath,
         /// Why it does not decode.
         reason: DecodeReason,
     },
@@ -77,19 +82,20 @@ impl UndecodableBody {
     pub fn of_text<T: DeserializeOwned>(text: &[u8], reading: ContextReading<'_>, source: serde_json::Error) -> UndecodableBody {
         let context_free = without_context(text);
         let mut reader = JsonReader::from_slice(context_free.as_deref().unwrap_or(text));
-        let mut track = Track::new();
+        let mut written = Track::new();
+        let mut read = Track::new();
         let slot = FaultSlot::default();
-        let retraced = T::deserialize(AliasedDeserializer::new(
-            PathTracker::new(Recording::new(&mut reader, &slot), &mut track),
-            reading.retracing(),
+        let retraced = T::deserialize(PathTracker::new(
+            AliasedDeserializer::new(PathTracker::new(Recording::new(&mut reader, &slot), &mut written), reading.retracing()),
+            &mut read,
         ));
-        let member = track.path();
+        let member = MemberPath::joined(&written.path(), &read.path());
         let reason = match slot.fault_reported_by(&source) {
             Some(fault) => DecodeReason::Declared(fault),
             None => DecodeReason::Refused(source),
         };
         match retraced {
-            Err(_) if member.iter().next().is_some() => UndecodableBody::Member { member, reason },
+            Err(_) if !member.is_empty() => UndecodableBody::Member { member, reason },
             Err(_) | Ok(_) => UndecodableBody::Document { reason },
         }
     }
@@ -112,8 +118,15 @@ mod tests {
         decode_fault::{DeclaredName, DecodeFault},
         undecodable_body::{DecodeReason, UndecodableBody},
     };
+    use andromeda_json_literal::JsonLiteral;
     use andromeda_ngsi_ld_query::defined_token::WrittenWord;
-    use andromeda_ngsi_ld_representation::compact_node::context_reading::ContextReading;
+    use andromeda_ngsi_ld_representation::{
+        compact_node::context_reading::ContextReading,
+        container_terms::{ContainerTerms, TermContainer},
+        core_term_aliases::CoreTermAliases,
+        held_member::{HeldMember, HeldReading, MemberHolding},
+        redefining_term::RedefiningTerm,
+    };
     use serde::de::DeserializeOwned;
     use std::{collections::HashMap, fmt::Debug};
 
@@ -184,6 +197,58 @@ mod tests {
         let error = UndecodableBody::of_text::<Typed>(text.as_bytes(), ContextReading::keyword_spellings(), source);
         assert!(
             matches!(&error, UndecodableBody::Member { member, .. } if member.to_string() == "@id"),
+            "{error:?}"
+        );
+    }
+
+    #[derive(Debug, serde::Deserialize)]
+    struct Expiring {
+        #[serde(rename = "expiresAt")]
+        _expires_at: u16,
+    }
+
+    #[derive(Debug, serde::Deserialize)]
+    struct Listing {
+        #[serde(rename = "items")]
+        _items: Vec<Expiring>,
+    }
+
+    fn literal(text: &str) -> JsonLiteral {
+        JsonLiteral::admit(text).expect("JSON")
+    }
+
+    /// The value the JSON-LD processor read a member under a term redefining
+    /// a core term as is decoded apart from the text, so a failure inside it
+    /// is named by the core member, below the members read from the text,
+    /// which keep the names the client wrote.
+    #[test]
+    fn a_failing_value_read_for_a_redefining_term_is_named_by_its_core_member() {
+        let mut aliases = CoreTermAliases::keyword_spellings().clone();
+        aliases.alias("its", "items");
+        aliases.redefine("exp", "expiresAt");
+        let containers = ContainerTerms::none();
+        let held = HeldMember::new(RedefiningTerm::new("exp", "expiresAt"), literal(r#""x""#));
+        let holding = MemberHolding::from_iter([(held, HeldReading::Read(literal(r#""tomorrow""#)))]);
+        let reading = ContextReading::new(&aliases, &containers).holding(&holding);
+        let source = serde_json::from_str::<u16>(r#""tomorrow""#).expect_err("a string is no number");
+        let error = UndecodableBody::of_text::<Listing>(br#"{"its": [{"exp": "x"}]}"#, reading, source);
+        assert!(
+            matches!(&error, UndecodableBody::Member { member, .. } if member.to_string() == "its[0].expiresAt"),
+            "{error:?}"
+        );
+    }
+
+    /// The element of a `@set` term is decoded apart from the text too.
+    #[test]
+    fn a_failing_element_of_a_set_term_is_named_by_its_core_member() {
+        let mut aliases = CoreTermAliases::keyword_spellings().clone();
+        aliases.alias("exps", "expiresAt");
+        let mut containers = ContainerTerms::none();
+        containers.contain("exps", TermContainer::Set);
+        let source = serde_json::from_str::<u16>(r#""tomorrow""#).expect_err("a string is no number");
+        let error = UndecodableBody::of_text::<Expiring>(br#"{"exps": ["tomorrow"]}"#, ContextReading::new(&aliases, &containers), source);
+        assert!(
+            matches!(&error, UndecodableBody::Member { member, .. } if member.to_string() == "expiresAt"),
             "{error:?}"
         );
     }

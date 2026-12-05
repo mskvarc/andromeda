@@ -345,3 +345,28 @@ async fn a_body_failing_before_a_held_member_is_refused_at_the_member_it_failed_
     pretty_assertions::assert_eq!(refusal.problem().error_type(), NgsiLdErrorType::BadRequestData);
     assert!(refusal.problem().detail().contains("'entities'"), "{}", refusal.problem().detail());
 }
+
+/// A member read as another value that the core member then refuses is named
+/// by the core member, as the same value written under the core term is.
+#[tokio::test]
+async fn a_held_value_the_core_member_refuses_is_refused_naming_the_core_member() {
+    assert_refused::<SubscriptionRequest>(&json!({"exp": core("expiresAt")}), &subscription(&json!({"exp": "tomorrow"})), "expiresAt").await;
+    assert_refused::<SnapshotInput>(
+        &json!({"v": {"@id": core("hasValue"), "@type": "https://example.org/T"}}),
+        &json!({"type": "Snapshot", "receiverInfo": [{"key": "k", "v": "a"}, {"key": "k", "v": 5}]}),
+        "receiverInfo[1].value",
+    )
+    .await;
+}
+
+/// A faithful `@set` term has its array of one read as the element, and a
+/// refusal of the element names the core member.
+#[tokio::test]
+async fn an_element_of_a_faithful_set_term_the_core_member_refuses_is_refused_naming_the_core_member() {
+    assert_refused::<SubscriptionRequest>(
+        &json!({"exps": {"@id": core("expiresAt"), "@type": core("DateTime"), "@container": "@set"}}),
+        &subscription(&json!({"exps": ["tomorrow"]})),
+        "expiresAt",
+    )
+    .await;
+}
