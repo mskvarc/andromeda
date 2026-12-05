@@ -9,22 +9,26 @@
 //! context default, a container, a property-scoped context, `@reverse` or
 //! `@nest`. The broker reads the body and expands it as each entry point does
 //! (Create, a patch, a merge, the clause 5.6.4 attribute fragment, a peer's
-//! Temporal Evolution, a notified entity); the processor expands the body as
-//! written. Both store the same document, or both refuse it with
-//! `BadRequestData`, and where both refuse the expanded document they refuse
-//! it alike. A row whose value is read otherwise under the core term itself
+//! Temporal Evolution, an entity a peer notified or answered with); the
+//! processor expands the body as written, and takes the previous members of a
+//! notified entity and the Linked Entities of an answer out of its expansion.
+//! Both store the same document, previous instances and Linked Entities, or
+//! both refuse it with `BadRequestData`, and where both refuse the expanded
+//! document they refuse it alike. A row whose value is read otherwise under the core term itself
 //! is a difference of the core reading, not of the term, and is compared
 //! under the core term to show it is the same difference. A batch item is
 //! read by the Create reader and expanded as Create expands an entity, so the
 //! Create rows stand for it.
 
 use crate::{
+    assembly::entity_document,
     attribute_fragment::AttributeFragment,
     entity_expansion::EntityExpansion,
     error::ExpansionError,
     normalization::Normalization,
-    processor_decoding::{decode_attribute_fragment, decode_entity, decode_temporal},
-    received_state::ReceivedRefusal,
+    output_member_lifting::{lift_previous, system_times},
+    processor_decoding::{decode_attribute_fragment, decode_entity, decode_temporal, top_level_node},
+    received_state::{ReceivedDocument, ReceivedRefusal, ReceivedState, received_node},
 };
 use andromeda_json_literal::{JsonLiteral, piece::JsonPiece};
 use andromeda_jsonld::{context_spec::ContextSpec, engine::processor::JsonLdEngine};
@@ -37,6 +41,7 @@ use andromeda_ngsi_ld_model::{
     request_body::RequestBody,
     temporal::{temporal_document::TemporalDocument, temporal_entity::TemporalEntity},
 };
+use andromeda_ngsi_ld_vocabulary::compact_to_expanded;
 use serde_json::{Value, json, value::RawValue};
 use std::mem;
 
@@ -109,8 +114,11 @@ fn positions() -> Vec<(Position, Comparison)> {
         .into_iter()
         .chain(sub_attribute_positions())
         .chain(member_positions())
+        .chain(previous_positions())
+        .chain(linked_positions())
         .map(|position| (position, Comparison::Whole))
         .chain(typeless_positions().into_iter().map(|position| (position, Comparison::FamilyImplied)))
+        .chain([(scope_position(), Comparison::ScopePaths)])
         .collect()
 }
 
@@ -124,6 +132,11 @@ enum Comparison {
     /// the family its value member implies, which the processor's own route
     /// then writes.
     FamilyImplied,
+    /// Whole, except at a Temporal Evolution: clauses 4.5.6, 4.5.7 and 4.18
+    /// make its `scope` the reified Scope, which a bare path writes concisely
+    /// as undated instances and the typed reading reads so, where the
+    /// processor reads the body as written.
+    ScopePaths,
 }
 
 /// The value members of the attribute families.
@@ -326,12 +339,6 @@ fn member_positions() -> Vec<Position> {
             body: |key, value| attribute(json!({"type": "Relationship", "object": "urn:x"}), key, value),
         },
         Position {
-            core: "scope",
-            iri: format!("{NGSI}scope"),
-            values: vec![json!("/a/b"), json!(["/a/b", "/c"]), json!({"@none": "/a/b"})],
-            body: |key, value| entity(&json!({key: value})),
-        },
-        Position {
             core: "expiresAt",
             iri: format!("{NGSI}expiresAt"),
             values: vec![json!(later), json!({"@none": later})],
@@ -367,6 +374,108 @@ fn member_positions() -> Vec<Position> {
     ]
 }
 
+/// The entity `scope` (clause 4.18).
+fn scope_position() -> Position {
+    Position {
+        core: "scope",
+        iri: format!("{NGSI}scope"),
+        values: vec![json!("/a/b"), json!(["/a/b", "/c"]), json!({"@none": "/a/b"})],
+        body: |key, value| entity(&json!({key: value})),
+    }
+}
+
+/// The IRI of the core term `core`.
+fn core_iri(core: &str) -> String {
+    compact_to_expanded(core).expect("a core term").to_owned()
+}
+
+/// The previous member of each family beside its value member (Table
+/// 5.2.14-1 `showChanges`).
+fn previous_positions() -> Vec<Position> {
+    vec![
+        Position {
+            core: "previousValue",
+            iri: core_iri("previousValue"),
+            values: vec![json!(4), json!([1]), json!("bonjour"), json!({"code": "a"})],
+            body: |key, value| attribute(json!({"type": "Property", "value": 5, "datasetId": "urn:ngsi-ld:Dataset:d"}), key, value),
+        },
+        Position {
+            core: "previousValue",
+            iri: core_iri("previousValue"),
+            values: vec![json!({"type": "Point", "coordinates": [0, 0]})],
+            body: |key, value| attribute(json!({"type": "GeoProperty", "value": {"type": "Point", "coordinates": [1, 2]}}), key, value),
+        },
+        Position {
+            core: "previousObject",
+            iri: core_iri("previousObject"),
+            values: vec![json!("urn:x"), json!(["urn:x", "urn:y"])],
+            body: |key, value| attribute(json!({"type": "Relationship", "object": "urn:z"}), key, value),
+        },
+        Position {
+            core: "previousObjectList",
+            iri: core_iri("previousObjectList"),
+            values: vec![json!([{"object": "urn:x"}, {"object": "urn:y"}])],
+            body: |key, value| attribute(json!({"type": "ListRelationship", "objectList": [{"object": "urn:z"}]}), key, value),
+        },
+        Position {
+            core: "previousVocab",
+            iri: core_iri("previousVocab"),
+            values: vec![json!("Celsius"), json!(["Celsius", "Kelvin"])],
+            body: |key, value| attribute(json!({"type": "VocabProperty", "vocab": "Kelvin"}), key, value),
+        },
+        Position {
+            core: "previousLanguageMap",
+            iri: core_iri("previousLanguageMap"),
+            values: vec![json!({"fr": "bonjour", "en": "hello"})],
+            body: |key, value| attribute(json!({"type": "LanguageProperty", "languageMap": {"en": "b"}}), key, value),
+        },
+        Position {
+            core: "previousJson",
+            iri: core_iri("previousJson"),
+            values: vec![json!({"code": "a"}), json!([1])],
+            body: |key, value| attribute(json!({"type": "JsonProperty", "json": {"b": 2}}), key, value),
+        },
+        Position {
+            core: "previousValueList",
+            iri: core_iri("previousValueList"),
+            values: vec![json!([1, 2])],
+            body: |key, value| attribute(json!({"type": "ListProperty", "valueList": [3]}), key, value),
+        },
+    ]
+}
+
+/// The Linked Entities a peer nests under a Relationship's `entity` or a
+/// `ListRelationship`'s `entityList` (clause 4.5.23).
+fn linked_positions() -> Vec<Position> {
+    let linked = json!({
+        "id": "urn:ngsi-ld:Building:b",
+        "type": "Building",
+        "createdAt": "2020-01-01T00:00:00Z",
+        "name": {"type": "Property", "value": "B"},
+        "owner": {"type": "Relationship", "object": "urn:ngsi-ld:Person:p"}
+    });
+    vec![
+        Position {
+            core: "entity",
+            iri: core_iri("entity"),
+            values: vec![linked.clone(), json!([linked])],
+            body: |key, value| attribute(json!({"type": "Relationship", "object": "urn:ngsi-ld:Building:b"}), key, value),
+        },
+        Position {
+            core: "entityList",
+            iri: core_iri("entityList"),
+            values: vec![json!([linked]), linked],
+            body: |key, value| {
+                attribute(
+                    json!({"type": "ListRelationship", "objectList": [{"object": "urn:ngsi-ld:Building:b"}]}),
+                    key,
+                    value,
+                )
+            },
+        },
+    ]
+}
+
 /// The entry points a written entity reaches expansion by.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Entry {
@@ -382,10 +491,21 @@ enum Entry {
     Temporal,
     /// An entity a peer notified (clause 5.8.6).
     Notified,
+    /// An entity a peer answered with (clause 5.7.1.4), its Linked Entities
+    /// nested (clause 4.5.23).
+    Received,
 }
 
 /// Every entry point.
-const ENTRIES: [Entry; 6] = [Entry::Create, Entry::Patch, Entry::Merge, Entry::Fragment, Entry::Temporal, Entry::Notified];
+const ENTRIES: [Entry; 7] = [
+    Entry::Create,
+    Entry::Patch,
+    Entry::Merge,
+    Entry::Fragment,
+    Entry::Temporal,
+    Entry::Notified,
+    Entry::Received,
+];
 
 impl Entry {
     /// The body `entity` is written as at this entry point: the entity, its
@@ -396,7 +516,7 @@ impl Entry {
         let mut body = entity.clone();
         let members = body.as_object_mut().expect("an entity");
         match self {
-            Entry::Create | Entry::Notified => {}
+            Entry::Create | Entry::Notified | Entry::Received => {}
             Entry::Patch | Entry::Merge => {
                 members.remove("id");
                 members.remove("type");
@@ -417,8 +537,12 @@ impl Entry {
 /// What a route stores of a body.
 #[derive(Debug, PartialEq)]
 enum Stored {
-    /// An entity, a patch, a merge or a notified entity.
+    /// An entity, a patch or a merge.
     Document(EntityDocument),
+    /// A notified entity, with the instances its previous members were.
+    Notified(ReceivedDocument),
+    /// An entity a peer answered with, with its Linked Entities.
+    Received(ReceivedState),
     /// An attribute fragment.
     Fragment(Box<AttributeFragment>),
     /// A Temporal Evolution.
@@ -519,15 +643,32 @@ async fn processor(engine: &JsonLdEngine, entry: Entry, context: &Value, body: &
     let name: AttributeName = "a".parse().expect("an attribute name");
     let text = match entry {
         Entry::Fragment => json!({"a": body}).to_string(),
-        Entry::Create | Entry::Patch | Entry::Merge | Entry::Temporal | Entry::Notified => body.to_string(),
+        Entry::Create | Entry::Patch | Entry::Merge | Entry::Temporal | Entry::Notified | Entry::Received => body.to_string(),
     };
     let expanded = processed.expand_text(engine, text.as_bytes()).await.map_err(|_| Refusal::Processor)?;
     match entry {
-        Entry::Create | Entry::Patch | Entry::Merge | Entry::Notified => decode_entity(expanded).map(Stored::Document),
-        Entry::Fragment => decode_attribute_fragment(&name, expanded).map(|fragment| Stored::Fragment(Box::new(fragment))),
-        Entry::Temporal => decode_temporal(expanded, EntitySystemTimes::default()).map(Stored::Temporal),
+        Entry::Create | Entry::Patch | Entry::Merge => decode_entity(expanded).map(Stored::Document).map_err(Refusal::Entity),
+        Entry::Fragment => decode_attribute_fragment(&name, expanded)
+            .map(|fragment| Stored::Fragment(Box::new(fragment)))
+            .map_err(Refusal::Entity),
+        Entry::Temporal => decode_temporal(expanded, EntitySystemTimes::default())
+            .map(Stored::Temporal)
+            .map_err(Refusal::Entity),
+        Entry::Notified => {
+            let mut node = top_level_node(expanded).map_err(Refusal::Entity)?;
+            let previous = node.as_mut().and_then(lift_previous);
+            let system_times = node.as_ref().map(system_times).transpose().map_err(Refusal::Entity)?.unwrap_or_default();
+            Ok(Stored::Notified(ReceivedDocument {
+                document: entity_document(node).map_err(Refusal::Entity)?,
+                system_times,
+                previous: previous.map(|previous| entity_document(Some(previous))).transpose().map_err(Refusal::Entity)?,
+            }))
+        }
+        Entry::Received => {
+            let node = top_level_node(expanded).map_err(Refusal::Entity)?.unwrap_or_default();
+            received_node(node).map(Stored::Received).map_err(Refusal::from)
+        }
     }
-    .map_err(Refusal::Entity)
 }
 
 /// The broker's reading of `body`, written at `entry` under `context`: read as
@@ -563,12 +704,22 @@ async fn broker(engine: &JsonLdEngine, entry: Entry, context: &Value, body: &Val
         Entry::Notified => {
             let raw = RawValue::from_string(text).expect("the body is JSON");
             let entity = Entity::from_node(expansion.context().reading().read(JsonPiece::new(&raw))).map_err(|_| Refusal::Read)?;
-            let notified = expansion.notified(entity).await.map_err(|refusal| match refusal {
-                ReceivedRefusal::Expansion(error) => Refusal::from(error),
-                ReceivedRefusal::Refused(refusal) => Refusal::Entity(refusal),
-                ReceivedRefusal::NoLinkedEntityNode { .. } | ReceivedRefusal::LinkedEntityUnread(_) => Refusal::LinkedEntity,
-            })?;
-            Ok(Stored::Document(notified.document))
+            Ok(Stored::Notified(expansion.notified(entity).await?))
+        }
+        Entry::Received => {
+            let raw = RawValue::from_string(text).expect("the body is JSON");
+            let entity = Entity::from_node(expansion.context().reading().read(JsonPiece::new(&raw))).map_err(|_| Refusal::Read)?;
+            Ok(Stored::Received(expansion.received(entity).await?))
+        }
+    }
+}
+
+impl From<ReceivedRefusal> for Refusal {
+    fn from(refusal: ReceivedRefusal) -> Refusal {
+        match refusal {
+            ReceivedRefusal::Expansion(error) => Refusal::from(error),
+            ReceivedRefusal::Refused(refusal) => Refusal::Entity(refusal),
+            ReceivedRefusal::NoLinkedEntityNode { .. } | ReceivedRefusal::LinkedEntityUnread(_) => Refusal::LinkedEntity,
         }
     }
 }
@@ -579,7 +730,7 @@ async fn broker(engine: &JsonLdEngine, entry: Entry, context: &Value, body: &Val
 fn agree(broker: &Outcome, processor: &Outcome, comparison: Comparison) -> bool {
     match (broker, processor) {
         (Ok(broker), Ok(processor)) => match comparison {
-            Comparison::Whole => broker == processor,
+            Comparison::Whole | Comparison::ScopePaths => broker == processor,
             Comparison::FamilyImplied => family_free(broker) == family_free(processor),
         },
         (Err(Refusal::Other), _) | (_, Err(Refusal::Other)) | (Ok(_), Err(_)) | (Err(_), Ok(_)) => false,
@@ -594,11 +745,21 @@ fn agree(broker: &Outcome, processor: &Outcome, comparison: Comparison) -> bool 
 /// What `stored` holds, written as JSON without the `@type` of any attribute
 /// instance.
 fn family_free(stored: &Stored) -> Option<Value> {
-    let Stored::Document(document) = stored else {
-        return None;
+    let (document, previous) = match stored {
+        Stored::Document(document) => (document, None),
+        Stored::Notified(notified) => (&notified.document, notified.previous.as_ref()),
+        Stored::Fragment(_) | Stored::Temporal(_) | Stored::Received(_) => return None,
     };
-    let mut written = serde_json::to_value(document).expect("the document writes");
-    for node in written.as_array_mut().into_iter().flatten() {
+    let mut written = json!([
+        serde_json::to_value(document).expect("the document writes"),
+        serde_json::to_value(previous).expect("the document writes")
+    ]);
+    for node in written
+        .as_array_mut()
+        .into_iter()
+        .flatten()
+        .flat_map(|document| document.as_array_mut().into_iter().flatten())
+    {
         drop_instance_types(node);
     }
     Some(written)
@@ -631,7 +792,12 @@ async fn differences(engine: &JsonLdEngine, entry: Entry, rows: &[Row]) -> (Vec<
         let (Some(body), Some(core_body)) = (entry.body(&row.body), entry.body(&row.core_body)) else {
             continue;
         };
-        if row.comparison == Comparison::FamilyImplied && matches!(entry, Entry::Fragment | Entry::Temporal) {
+        let skipped = match row.comparison {
+            Comparison::Whole => false,
+            Comparison::FamilyImplied => matches!(entry, Entry::Fragment | Entry::Temporal | Entry::Received),
+            Comparison::ScopePaths => entry == Entry::Temporal,
+        };
+        if skipped {
             continue;
         }
         compared += 1;
@@ -655,7 +821,7 @@ async fn differences(engine: &JsonLdEngine, entry: Entry, rows: &[Row]) -> (Vec<
 async fn every_member_under_a_user_term_for_a_core_term_is_stored_as_the_processor_reads_the_body_as_written() {
     let engine = JsonLdEngine::builder().allow_remote(false).build().expect("the engine builds");
     let rows = rows();
-    pretty_assertions::assert_eq!(rows.len(), 2027);
+    pretty_assertions::assert_eq!(rows.len(), 2441);
     let (alias_differences, core_differences, _) = differences(&engine, Entry::Create, &rows).await;
     assert!(alias_differences.is_empty(), "{}", alias_differences.join("\n"));
     // The differences of the core reading itself, each under a term that
@@ -664,17 +830,22 @@ async fn every_member_under_a_user_term_for_a_core_term_is_stored_as_the_process
     // node reference and a `valueList` written as an object are refused,
     // Table 5.2.6-1 making `object` a string and Table 5.2.36-1 `valueList` an
     // array; a concise `objectList` of bare targets reads as the targets
-    // (clause 4.5.22.3), which JSON-LD reads as strings; and an attribute
-    // written as an object holding `@none` alone reads as a concise Property.
+    // (clause 4.5.22.3), which JSON-LD reads as strings; an attribute written
+    // as an object holding `@none` alone reads as a concise Property; and a
+    // previous member, which Table 5.2.5-1 and its siblings use only in
+    // notifications, is left out of a write under every term alike, where the
+    // assembly refuses it.
     let faithful_location = ["plain", "none", "set", "nest"]
         .map(|kind| format!(r#"location {kind} {{"@none":{{"type":"GeoProperty","value":{{"coordinates":[1,2],"type":"Point"}}}}}}"#));
     let created_at = core_differences.iter().filter(|label| label.starts_with("createdAt ")).count();
+    let previous = core_differences.iter().filter(|label| label.starts_with("previous")).count();
     let others: Vec<&str> = core_differences
         .iter()
         .map(String::as_str)
-        .filter(|label| !label.starts_with("createdAt "))
+        .filter(|label| !label.starts_with("createdAt ") && !label.starts_with("previous"))
         .collect();
     pretty_assertions::assert_eq!(created_at, 23);
+    pretty_assertions::assert_eq!(previous, rows.iter().filter(|row| row.label.starts_with("previous")).count());
     pretty_assertions::assert_eq!(
         others,
         [
@@ -690,29 +861,45 @@ async fn every_member_under_a_user_term_for_a_core_term_is_stored_as_the_process
 
 /// Every other entry point reads a member under a user term for a core term
 /// as the processor reads the body as written, with no difference of the core
-/// reading beyond the ones Create has, but one: a Temporal Evolution a peer
-/// answered with is read with no entity `scope`, which its typed reading
-/// drops and JSON-LD expansion of the body as written reads as an attribute
-/// the assembly refuses, under the core term as under every term that expands
-/// as it does.
+/// reading beyond the ones Create has, but one: a merge fragment, and the
+/// attribute fragment of clauses 5.6.4 and 5.6.19 read as one, leave the
+/// `entity` or `entityList` of a join (clause 4.5.23) written under the core
+/// term, or under a term that expands as it does, out as an output-only
+/// member, where the assembly refuses it. A Temporal Evolution's `scope` is
+/// not compared: the typed reading reads it as the reified Scope (clauses
+/// 4.5.6, 4.5.7 and 4.18), a bare path the concise form of undated instances,
+/// where the processor reads the body as written.
 #[tokio::test]
 async fn every_entry_point_stores_a_member_under_a_user_term_as_the_processor_reads_it() {
     let engine = JsonLdEngine::builder().allow_remote(false).build().expect("the engine builds");
     let rows = rows();
     let (_, create_core_differences, _) = differences(&engine, Entry::Create, &rows).await;
-    let temporal_scope: Vec<String> = ["plain", "none", "set", "nest"]
+    let merged_inline: Vec<String> = linked_positions()
         .into_iter()
-        .flat_map(|kind| [json!("/a/b"), json!(["/a/b", "/c"]), json!({"@none": "/a/b"})].map(|value| format!("scope {kind} {value}")))
+        .flat_map(|position| {
+            let faithful: &[&str] = if position.core == "entity" {
+                &["plain", "none", "set", "nest"]
+            } else {
+                &["c-list"]
+            };
+            faithful
+                .iter()
+                .flat_map(|kind| position.values.iter().map(move |value| format!("{} {kind} {value}", position.core)))
+                .collect::<Vec<_>>()
+        })
         .collect();
+    let mut failures = Vec::new();
     for entry in ENTRIES.into_iter().filter(|entry| *entry != Entry::Create) {
         let (alias_differences, core_differences, compared) = differences(&engine, entry, &rows).await;
         assert!(compared > 0, "{entry:?}");
-        assert!(alias_differences.is_empty(), "{}", alias_differences.join("\n"));
         let new: Vec<&String> = core_differences.iter().filter(|label| !create_core_differences.contains(label)).collect();
         let expected: Vec<&String> = match entry {
-            Entry::Temporal => temporal_scope.iter().collect(),
-            Entry::Create | Entry::Patch | Entry::Merge | Entry::Fragment | Entry::Notified => Vec::new(),
+            Entry::Merge | Entry::Fragment => merged_inline.iter().collect(),
+            Entry::Create | Entry::Patch | Entry::Temporal | Entry::Notified | Entry::Received => Vec::new(),
         };
-        pretty_assertions::assert_eq!(new, expected, "{entry:?}");
+        if !alias_differences.is_empty() || new != expected {
+            failures.push(format!("{entry:?}\n{}\n  new core differences {new:?}", alias_differences.join("\n")));
+        }
     }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
