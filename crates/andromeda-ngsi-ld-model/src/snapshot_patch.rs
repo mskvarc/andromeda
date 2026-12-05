@@ -15,7 +15,7 @@ use serde::{Deserialize, de::IgnoredAny};
 use url::Url;
 
 /// Input for `PATCH /snapshots/{id}`.
-#[derive(Deserialize)]
+#[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SnapshotPatch {
     /// Optional exact Snapshot discriminator.

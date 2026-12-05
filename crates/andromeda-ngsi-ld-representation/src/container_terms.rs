@@ -19,7 +19,7 @@ use foldhash::fast::RandomState;
 use std::collections::HashMap;
 
 /// What a term's container makes of the members compacted under it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum TermContainer {
     /// `@set`: a single value is written as an array of one.
     Set,

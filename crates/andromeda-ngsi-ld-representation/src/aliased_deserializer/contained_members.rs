@@ -10,10 +10,10 @@
 //! several keys is the array of its values in written order, the elements of a
 //! value that is an array taking its place. Only a member under such a term is
 //! held as the slice of text it is, so a document of a context without
-//! containers never reaches this reader, unless the reading holds the members
-//! written under a term redefining a core term: such a member is held as the
-//! slice of text it is and left out, or read as an earlier round of reading
-//! the body read it ([`MemberHolding`]).
+//! containers never reaches this reader, unless the reading has the readings
+//! of the members written under a term redefining a core term: such a member
+//! is held as the slice of text it is and read as the JSON-LD processor read
+//! it, or left out where it has no reading ([`MemberHolding`]).
 
 use crate::{
     aliased_deserializer::{Place, aliased_visitor::AliasedSeed, piece_sequence::PieceSequence},
@@ -40,8 +40,8 @@ enum Delivery<'a, 'de> {
     Held(JsonPiece<'de>, Standing),
     /// The values of a map container, read as the elements of one array.
     Values(Vec<JsonPiece<'de>>, Standing),
-    /// The value an earlier round read a member written under a redefining
-    /// term as, in place of the value written.
+    /// The value the JSON-LD processor read a member written under a
+    /// redefining term as, in place of the value written.
     Read(&'a JsonLiteral, Standing),
 }
 
@@ -126,17 +126,17 @@ impl<'a, 'de, A: MapAccess<'de>> ContainedMembers<'a, 'de, A> {
         }
     }
 
-    /// The value of a member written under a term redefining a core term:
-    /// as written, its `@set` undone as for a term defining the core term
-    /// faithfully, or as an earlier round read it; `None` once the member is
-    /// held in `holding` for the JSON-LD processor to read.
+    /// The value of a member written under a term redefining a core term, as
+    /// the JSON-LD processor read it: as written, its `@set` undone as for a
+    /// term defining the core term faithfully, or as the value it was read
+    /// as; `None` for a member `holding` has no reading of, which is left out.
     fn held(&mut self, holding: &'a MemberHolding, term: &RedefiningTerm, written: Written<'de>) -> Result<Option<Delivered<'a, 'de>>, A::Error> {
         let piece = self.hold(written)?;
         match holding.reading_of(term, piece).map_err(DeserializeError::custom)? {
             Some(HeldReading::AsWritten) => self.uncontained(term.container().filter(|container| *container == TermContainer::Set), Written::Held(piece)),
             Some(HeldReading::Read(read)) => Ok(Some(Delivered::Read(read))),
             None => {
-                holding.hold(term, piece).map_err(DeserializeError::custom)?;
+                self.reading.leave_out(term, piece).map_err(DeserializeError::custom)?;
                 Ok(None)
             }
         }
@@ -152,8 +152,8 @@ enum Delivered<'a, 'de> {
     Piece(JsonPiece<'de>),
     /// The values of a map of several keys, the elements of one array.
     Values(Vec<JsonPiece<'de>>),
-    /// The value an earlier round read a member written under a redefining
-    /// term as.
+    /// The value the JSON-LD processor read a member written under a
+    /// redefining term as.
     Read(&'a JsonLiteral),
 }
 

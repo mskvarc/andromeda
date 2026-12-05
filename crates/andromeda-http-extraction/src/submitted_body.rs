@@ -12,43 +12,50 @@
 //! text, and the body is decoded once, when its [`AdmittedContext`] is handed
 //! over, on the blocking pool when it is large.
 //!
-//! A context with a term that redefines a core term has the body read in
-//! rounds: a member written under such a term means what the JSON-LD processor
-//! expands it to, which the decoding cannot ask for, so a round holds every
-//! such member it has no reading of, the processor reads each one held, and
-//! the next round reads the body again with those readings. A member the
-//! processor reads as no value of its core member refuses the body with
-//! `BadRequestData` naming that member. A body read under any other context is
-//! read once.
+//! A context with a term that redefines a core term has every member written
+//! under such a term read by the JSON-LD processor before the body is decoded:
+//! such a member means what the processor expands it to, which the decoding
+//! cannot ask for. The members are found in one pass over the text and read
+//! in rounds bounded by how deep they nest, never by how many there are, and
+//! the body is decoded once with those readings. The first member the
+//! decoding meets that the processor read as no value of its core member
+//! refuses the body with `BadRequestData` naming that member. A body read
+//! under any other context is read with no reading.
 
-use crate::blocking_decode::{BlockingDecodePolicy, decode_payload};
-use andromeda_failure_classification::classified_report::ClassifiedReport;
+use crate::{
+    blocking_decode::{BlockingDecodePolicy, decode_payload},
+    undecodable_body::{DecodeReason, UndecodableBody},
+};
+use andromeda_failure_classification::{classified_report::ClassifiedReport, internal_failure_summary::InternalFailureSummary};
 use andromeda_http_response::problem_response::ProblemResponse;
 use andromeda_jsonld::{redefined_member_expansion::RedefinedMemberExpansion, user_context_admission::AdmittedContext};
-use andromeda_ngsi_ld_expansion::held_member_reading::read_held_member;
+use andromeda_ngsi_ld_expansion::{held_member_readings::HeldMemberReadings, held_member_refusal::HeldMemberRefusal};
 use andromeda_ngsi_ld_lexicon::attribute_name::AttributeName;
 use andromeda_ngsi_ld_model::attribute::{member_reading::MemberReading, written_attribute::WrittenAttribute};
 use andromeda_ngsi_ld_problem_details::error_type::NgsiLdErrorType;
 use andromeda_ngsi_ld_representation::{
     compact_node::context_reading::ContextReading,
     context_terms::ContextTerms,
-    held_member::{HeldMember, HeldReading, MemberHolding},
+    held_member::{HeldMember, MemberHolding},
+    held_member_scan::held_members,
+    redefining_term::RedefiningTerm,
 };
 use axum::{body::Bytes, http::Uri};
 use std::sync::Arc;
+use thiserror::Error;
 
 /// How a body is read from its admitted text under the terms of its context,
-/// for the request it names; a body read in rounds is read with it once per
-/// round.
+/// for the request it names.
 type BodyReading<T> = Arc<dyn Fn(&[u8], ContextReading<'_>, &Uri) -> Result<T, ProblemResponse> + Send + Sync>;
 
-/// The members earlier rounds held, each with the reading the JSON-LD
-/// processor gave it.
-type HeldReadings = Vec<(HeldMember, HeldReading)>;
-
-/// What one round of reading a body gives: the body as that round read it,
-/// the readings it was given, and the members it held that none covers.
-type Round<T> = (Result<T, ProblemResponse>, HeldReadings, Vec<HeldMember>);
+/// A member under a term redefining a core term that a decoding met with no
+/// reading and no refusal, though every member it can meet is read before it.
+#[derive(Debug, Error)]
+#[error("the decoding met the member {member}, which no reading before it found")]
+struct UnfoundHeldMember {
+    /// The term the member was written under.
+    member: RedefiningTerm,
+}
 
 /// A request body admitted as text, read as a `T` once its context is.
 #[must_use = "a submitted body is read once its context is admitted"]
@@ -81,8 +88,9 @@ impl<T: Send + 'static> SubmittedBody<T> {
         }
     }
 
-    /// The body read under `context`, which the operation admitted first: in
-    /// rounds when a term of the context redefines a core term.
+    /// The body read under `context`, which the operation admitted first,
+    /// every member under a term of the context redefining a core term read
+    /// by the JSON-LD processor before it.
     ///
     /// # Errors
     ///
@@ -93,7 +101,7 @@ impl<T: Send + 'static> SubmittedBody<T> {
     pub async fn admitted(self, context: &AdmittedContext) -> Result<T, ProblemResponse> {
         match context.redefined_member_expansion() {
             None => self.decoded(Arc::clone(context.terms())).await,
-            Some(expansion) => self.read_in_rounds(context.terms(), expansion).await,
+            Some(expansion) => self.read_with_held_members(context.terms(), expansion).await,
         }
     }
 
@@ -112,46 +120,76 @@ impl<T: Send + 'static> SubmittedBody<T> {
             .map_err(|failure| ProblemResponse::classified(failure.report(), instance))?
     }
 
-    /// Read the body through `terms` in rounds, until a round holds no member
-    /// it has no reading of, each member held read by the JSON-LD processor
-    /// through `expansion`.
-    ///
-    /// Every round that holds a member adds the reading of at least one member
-    /// no earlier round read, and a body holds finitely many, so the rounds
-    /// end.
-    async fn read_in_rounds(self, terms: &Arc<ContextTerms>, expansion: &RedefinedMemberExpansion) -> Result<T, ProblemResponse> {
-        let mut readings = HeldReadings::new();
-        loop {
-            let (read, earlier, unread) = self.round(Arc::clone(terms), readings).await?;
-            if unread.is_empty() {
-                return read;
-            }
-            readings = earlier;
-            for member in unread {
-                let reading = read_held_member(expansion, &member).await.map_err(|refusal| {
-                    // clone: the refusal owns its copy of the request URI
-                    ProblemResponse::classified(ClassifiedReport::public(NgsiLdErrorType::BadRequestData, refusal.to_string()), self.uri.clone())
-                })?;
-                readings.push((member, reading));
-            }
+    /// Read the body through `terms`, every member under a term redefining a
+    /// core term read by the JSON-LD processor through `expansion` first, and
+    /// decode it once with those readings.
+    async fn read_with_held_members(self, terms: &Arc<ContextTerms>, expansion: &RedefinedMemberExpansion) -> Result<T, ProblemResponse> {
+        let found = self.found_members(Arc::clone(terms)).await?;
+        let (holding, mut refusals) = HeldMemberReadings::read(found, terms.reading().aliases(), expansion)
+            .await
+            .map_err(|error| self.undecodable(error))?
+            .into_parts();
+        let (decoded, unread) = self.decoded_holding(Arc::clone(terms), holding).await?;
+        match unread {
+            None => decoded,
+            Some(member) => Err(self.refused(&member, refusals.remove(&member))),
         }
     }
 
-    /// One round of reading the body through `terms`, the members earlier
-    /// rounds held read as `readings` say, on the blocking pool when the body
-    /// is large.
-    async fn round(&self, terms: Arc<ContextTerms>, readings: HeldReadings) -> Result<Round<T>, ProblemResponse> {
+    /// The members of the body's text written under a term of `terms`
+    /// redefining a core term, found on the blocking pool when the body is
+    /// large.
+    async fn found_members(&self, terms: Arc<ContextTerms>) -> Result<Vec<HeldMember>, ProblemResponse> {
         let text = self.text.clone();
-        let uri = self.uri.clone(); // clone: the round's task owns its own copy, as the failure path keeps self's
+        decode_payload(self.blocking_decode.as_ref(), self.text.len(), move || {
+            held_members(&text, terms.reading().aliases())
+        })
+        .await
+        .map_err(|failure| ProblemResponse::classified(failure.report(), self.uri.clone()))? // clone: the refusal owns its copy of the request URI
+        .map_err(|error| self.undecodable(error))
+    }
+
+    /// The body decoded through `terms`, each member under a term redefining
+    /// a core term read as `holding` says, on the blocking pool when the body
+    /// is large; with the first member the decoding met with no reading.
+    async fn decoded_holding(
+        &self,
+        terms: Arc<ContextTerms>,
+        holding: MemberHolding,
+    ) -> Result<(Result<T, ProblemResponse>, Option<HeldMember>), ProblemResponse> {
+        let text = self.text.clone();
+        let uri = self.uri.clone(); // clone: the decoding task owns its own copy, as the failure path keeps self's
         let read = Arc::clone(&self.read);
         decode_payload(self.blocking_decode.as_ref(), self.text.len(), move || {
-            let holding = MemberHolding::new(readings);
             let decoded = read(&text, terms.reading().holding(&holding), &uri);
-            let (readings, unread) = holding.into_parts();
-            (decoded, readings, unread)
+            (decoded, holding.into_unread())
         })
         .await
         .map_err(|failure| ProblemResponse::classified(failure.report(), self.uri.clone())) // clone: the refusal owns its copy of the request URI
+    }
+
+    /// The refusal of the body for `member`, which its decoding met with no
+    /// reading: `refusal`, the processor's, as `BadRequestData`.
+    fn refused(&self, member: &HeldMember, refusal: Option<HeldMemberRefusal>) -> ProblemResponse {
+        let report = match refusal {
+            Some(refusal) => ClassifiedReport::public(NgsiLdErrorType::BadRequestData, refusal.to_string()),
+            None => ClassifiedReport::internal(
+                &UnfoundHeldMember {
+                    member: member.term().clone(), // clone: the failure outlives the borrowed member
+                },
+                InternalFailureSummary::REQUEST_DECODING,
+            ),
+        };
+        ProblemResponse::classified(report, self.uri.clone()) // clone: the refusal owns its copy of the request URI
+    }
+
+    /// The `BadRequestData` of a body whose text, or a value of it, is no
+    /// JSON value the reader reads.
+    fn undecodable(&self, error: serde_json::Error) -> ProblemResponse {
+        let refusal = UndecodableBody::Document {
+            reason: DecodeReason::Refused(error),
+        };
+        ProblemResponse::classified(ClassifiedReport::public(NgsiLdErrorType::BadRequestData, refusal.to_string()), self.uri.clone()) // clone: the refusal owns its copy of the request URI
     }
 }
 

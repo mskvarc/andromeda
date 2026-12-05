@@ -4,41 +4,88 @@
 //! or is refused with `BadRequestData` where that value is no value of the
 //! core member (clause 5.5.7).
 
-use crate::jsonld::{JsonLd, tests::with_content_length};
+use crate::{
+    jsonld::{JsonLd, read_request_body, tests::with_content_length},
+    submitted_body::SubmittedBody,
+};
 use andromeda_http_response::problem_response::ProblemResponse;
 use andromeda_jsonld::{engine::processor::JsonLdEngine, user_context_admission::admit_user_context};
-use andromeda_ngsi_ld_model::{query::body::Query, request_body::RequestBody, snapshot_input::SnapshotInput, subscription_request::SubscriptionRequest};
+use andromeda_ngsi_ld_model::{
+    query::body::Query,
+    request_body::RequestBody,
+    snapshot_clone::SnapshotCloneInput,
+    snapshot_input::SnapshotInput,
+    snapshot_patch::SnapshotPatch,
+    subscription_request::SubscriptionRequest,
+};
 use andromeda_ngsi_ld_problem_details::error_type::NgsiLdErrorType;
 use andromeda_ngsi_ld_request::body::entity_map::UpdateEntityMapBody;
 use axum::{
-    body::Body,
+    body::{Body, Bytes},
     extract::FromRequest,
-    http::{Request, header::CONTENT_TYPE},
+    http::{Request, Uri, header::CONTENT_TYPE},
 };
 use serde_json::{Value, json};
-use std::fmt::Debug;
+use std::{
+    fmt::Debug,
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
+};
 
 /// The IRI of a core term.
 fn core(term: &str) -> String {
     format!("https://uri.etsi.org/ngsi-ld/{term}")
 }
 
-/// `body`, written as an `application/ld+json` body under the inline user
-/// `@context` `context`, read as a `T` once that context was admitted.
-async fn read<T: RequestBody + Send + 'static>(context: &Value, body: &Value) -> Result<T, ProblemResponse> {
+/// `body` under the inline user `@context` `context`, written as the text of
+/// an `application/ld+json` body, its members in the order of their names.
+fn written(context: &Value, body: &Value) -> Vec<u8> {
     let mut body = body.clone();
     body["@context"] = context.clone();
+    serde_json::to_vec(&body).expect("a serializable body")
+}
+
+/// The `application/ld+json` body `text` read as a `T` once the context it
+/// carries was admitted, and how many times it was decoded on the way.
+async fn read_text<T: RequestBody + Send + 'static>(text: Vec<u8>) -> (Result<T, ProblemResponse>, usize) {
     let request = Request::builder()
         .uri("/ngsi-ld/v1/subscriptions")
         .header(CONTENT_TYPE, "application/ld+json")
-        .body(Body::from(serde_json::to_vec(&body).expect("a serializable body")))
+        .body(Body::from(text.clone()))
         .expect("request builds");
-    let JsonLd { body, context } = JsonLd::<T>::from_request(with_content_length(request), &())
+    let JsonLd { body: _, context } = JsonLd::<T>::from_request(with_content_length(request), &())
         .await
         .unwrap_or_else(|rejection| panic!("the body is admitted: {rejection:?}"));
     let engine = JsonLdEngine::builder().allow_remote(false).build().expect("the offline engine builds");
     let context = admit_user_context(&engine, context).await.expect("the inline context is admitted");
-    body.admitted(&context).await
+    let decodings = Arc::new(AtomicUsize::new(0));
+    let counted = Arc::clone(&decodings);
+    let body = SubmittedBody::new(
+        Bytes::from(text),
+        Uri::from_static("/ngsi-ld/v1/subscriptions"),
+        None,
+        move |text, reading, uri| {
+            counted.fetch_add(1, Ordering::SeqCst);
+            read_request_body::<T>(text, reading, uri, None)
+        },
+    );
+    let read = body.admitted(&context).await;
+    (read, decodings.load(Ordering::SeqCst))
+}
+
+/// `body`, written as an `application/ld+json` body under the inline user
+/// `@context` `context`, read as a `T` once that context was admitted, and
+/// how many times its text was decoded on the way.
+async fn read_counted<T: RequestBody + Send + 'static>(context: &Value, body: &Value) -> (Result<T, ProblemResponse>, usize) {
+    read_text::<T>(written(context, body)).await
+}
+
+/// `body`, written as an `application/ld+json` body under the inline user
+/// `@context` `context`, read as a `T` once that context was admitted.
+async fn read<T: RequestBody + Send + 'static>(context: &Value, body: &Value) -> Result<T, ProblemResponse> {
+    read_counted::<T>(context, body).await.0
 }
 
 /// Assert that `written`, under `context`, reads as `expected` under the Core
@@ -208,4 +255,93 @@ async fn an_entity_map_expiry_under_an_untyped_set_term_reads_as_the_date_time()
         &json!({"expiresAt": "2030-01-01T00:00:00Z"}),
     )
     .await;
+}
+
+/// The `receiverInfo` entries of a Snapshot, each holding its `value` under a
+/// term typed with a datatype.
+fn receiver_info(entries: usize, value: &str) -> Value {
+    Value::Array((0..entries).map(|index| json!({"key": "k", (value): index.to_string()})).collect())
+}
+
+/// Clause 5.2.22 makes the `value` of a `receiverInfo` entry a String: under
+/// a term typed with a datatype each is read as the plain string. Every entry
+/// lacks its required `value` until the member is read, yet thousands of them
+/// are read in one decoding of the body, since the members are found and read
+/// before it.
+#[tokio::test]
+async fn thousands_of_held_members_in_one_array_are_read_in_one_decoding() {
+    const ENTRIES: usize = 4000;
+    let context = json!({"v": {"@id": core("hasValue"), "@type": "https://example.org/T"}});
+    let (held, decodings) = read_counted::<SnapshotInput>(&context, &json!({"type": "Snapshot", "receiverInfo": receiver_info(ENTRIES, "v")})).await;
+    let expected = read::<SnapshotInput>(&json!({}), &json!({"type": "Snapshot", "receiverInfo": receiver_info(ENTRIES, "value")}))
+        .await
+        .expect("the entries are read under the core terms");
+    pretty_assertions::assert_eq!(format!("{:?}", held.expect("the entries are read")), format!("{expected:?}"));
+    pretty_assertions::assert_eq!(decodings, 1);
+}
+
+/// Clause 5.16.4.4 reads a Snapshot Fragment under clauses 5.5.4 and 5.5.7: a
+/// faithful term for a core term is the core member, a term redefining one is
+/// read as the processor expands it, and one expanding to no value of the core
+/// member is refused naming it.
+#[tokio::test]
+async fn a_snapshot_fragment_reads_its_members_under_the_terms_of_its_context() {
+    assert_reads_as::<SnapshotPatch>(
+        &json!({"life": core("snapshotLifetime")}),
+        &json!({"life": "PT2H"}),
+        &json!({"snapshotLifetime": "PT2H"}),
+    )
+    .await;
+    assert_reads_as::<SnapshotPatch>(
+        &json!({"v": {"@id": core("hasValue"), "@type": "https://example.org/T"}}),
+        &json!({"receiverInfo": receiver_info(3, "v")}),
+        &json!({"receiverInfo": receiver_info(3, "value")}),
+    )
+    .await;
+    assert_refused::<SnapshotPatch>(
+        &json!({"prio": {"@id": core("snapshotPriority"), "@type": "@json"}}),
+        &json!({"prio": 5}),
+        "snapshotPriority",
+    )
+    .await;
+}
+
+/// Clause 5.16.2.3 takes a JSON-LD document conforming to the Snapshot data
+/// type, read under clauses 5.5.4 and 5.5.7 as a created Snapshot is.
+#[tokio::test]
+async fn a_snapshot_clone_reads_its_members_under_the_terms_of_its_context() {
+    assert_reads_as::<SnapshotCloneInput>(
+        &json!({"life": core("snapshotLifetime")}),
+        &json!({"type": "Snapshot", "life": "PT2H"}),
+        &json!({"type": "Snapshot", "snapshotLifetime": "PT2H"}),
+    )
+    .await;
+    assert_reads_as::<SnapshotCloneInput>(
+        &json!({"v": {"@id": core("hasValue"), "@type": "https://example.org/T"}}),
+        &json!({"type": "Snapshot", "receiverInfo": receiver_info(3, "v")}),
+        &json!({"type": "Snapshot", "receiverInfo": receiver_info(3, "value")}),
+    )
+    .await;
+    assert_refused::<SnapshotCloneInput>(
+        &json!({"prio": {"@id": core("snapshotPriority"), "@type": "@json"}}),
+        &json!({"type": "Snapshot", "prio": 5}),
+        "snapshotPriority",
+    )
+    .await;
+}
+
+/// The refusal of a body is that of the first member its decoding fails at:
+/// a member under a redefining term that decoding never reached is not
+/// answered for, though the decoding retracing the failure reads the members
+/// in the order of their names, `aa` first.
+#[tokio::test]
+async fn a_body_failing_before_a_held_member_is_refused_at_the_member_it_failed_at() {
+    let text = format!(
+        r#"{{"@context": {{"aa": "{}"}}, "type": "Subscription", "entities": 5, "aa": ["speed"]}}"#,
+        core("watchedAttributes")
+    );
+    let (read, _) = read_text::<SubscriptionRequest>(text.into_bytes()).await;
+    let refusal = read.expect_err("the entities are no array");
+    pretty_assertions::assert_eq!(refusal.problem().error_type(), NgsiLdErrorType::BadRequestData);
+    assert!(refusal.problem().detail().contains("'entities'"), "{}", refusal.problem().detail());
 }

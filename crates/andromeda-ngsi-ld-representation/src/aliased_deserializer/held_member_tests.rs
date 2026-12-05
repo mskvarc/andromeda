@@ -31,34 +31,62 @@ fn literal(text: &str) -> JsonLiteral {
     JsonLiteral::admit(text).expect("JSON")
 }
 
-/// `text` read as an [`Expiring`] through [`aliases`], holding in `holding`
-/// when one is given.
-fn read(text: &str, holding: Option<&MemberHolding>) -> Result<Expiring, serde_json::Error> {
+/// Which decoding of a body reads it.
+#[derive(Debug, Clone, Copy)]
+enum Decoding {
+    /// The decoding of the body.
+    First,
+    /// A decoding retracing one that failed.
+    Retracing,
+}
+
+/// `text` read as an [`Expiring`] through [`aliases`] by `decoding`, reading
+/// through `holding` when one is given.
+fn read_by(decoding: Decoding, text: &str, holding: Option<&MemberHolding>) -> Result<Expiring, serde_json::Error> {
     let aliases = aliases();
     let containers = ContainerTerms::none();
-    let reading = ContextReading::new(&aliases, &containers);
-    let reading = holding.map_or(reading, |holding| reading.holding(holding));
+    let plain = ContextReading::new(&aliases, &containers);
+    let reading = holding.map_or(plain, |holding| plain.holding(holding));
+    let reading = match decoding {
+        Decoding::First => reading,
+        Decoding::Retracing => reading.retracing(),
+    };
     let mut reader = serde_json::Deserializer::from_str(text);
     Expiring::deserialize(AliasedDeserializer::new(&mut reader, reading))
 }
 
-#[test]
-fn a_member_under_a_redefining_term_is_held_and_left_out() {
-    let holding = MemberHolding::default();
-    let read = read(r#"{"exp": "2030-01-01T00:00:00Z", "v": 1}"#, Some(&holding)).expect("the body reads");
-    pretty_assertions::assert_eq!(read, Expiring { value: 1, expires_at: None });
-    let (_, unread) = holding.into_parts();
-    pretty_assertions::assert_eq!(
-        unread,
-        vec![HeldMember::new(RedefiningTerm::new("exp", "expiresAt"), literal(r#""2030-01-01T00:00:00Z""#))]
-    );
+/// `text` read as an [`Expiring`] through [`aliases`], reading through
+/// `holding` when one is given.
+fn read(text: &str, holding: Option<&MemberHolding>) -> Result<Expiring, serde_json::Error> {
+    read_by(Decoding::First, text, holding)
 }
 
 #[test]
-fn a_member_held_earlier_is_read_in_the_core_members_place_as_its_reading_says() {
+fn a_member_under_a_redefining_term_with_no_reading_is_left_out_and_the_first_noted() {
+    let holding = MemberHolding::default();
+    let read = read(r#"{"exp": "2030-01-01T00:00:00Z", "v": 1, "exps": ["x"]}"#, Some(&holding)).expect("the body reads");
+    pretty_assertions::assert_eq!(read, Expiring { value: 1, expires_at: None });
+    pretty_assertions::assert_eq!(
+        holding.into_unread(),
+        Some(HeldMember::new(RedefiningTerm::new("exp", "expiresAt"), literal(r#""2030-01-01T00:00:00Z""#)))
+    );
+}
+
+/// A retracing decoding meets the members in another order than the decoding
+/// it retraces, so it notes none: the refusal stays that of the decoding.
+#[test]
+fn a_retracing_reading_leaves_a_member_with_no_reading_out_without_noting_it() {
+    let holding = MemberHolding::default();
+    let read = read_by(Decoding::Retracing, r#"{"exp": "x", "v": 1}"#, Some(&holding)).expect("the body reads");
+    pretty_assertions::assert_eq!(read, Expiring { value: 1, expires_at: None });
+    pretty_assertions::assert_eq!(holding.into_unread(), None);
+}
+
+#[test]
+fn a_member_with_a_reading_is_read_in_the_core_members_place_as_its_reading_says() {
     let held = HeldMember::new(RedefiningTerm::new("exp", "expiresAt"), literal(r#""x""#));
-    let as_read = MemberHolding::new(vec![(held.clone(), HeldReading::Read(literal(r#""y""#)))]);
-    let as_written = MemberHolding::new(vec![(held, HeldReading::AsWritten)]);
+    let as_read = MemberHolding::from_iter([(held.clone(), HeldReading::Read(literal(r#""y""#)))]);
+    let as_written = MemberHolding::from_iter([(held, HeldReading::AsWritten)]);
     pretty_assertions::assert_eq!(
         read(r#"{"v": 1, "exp": "x"}"#, Some(&as_read)).expect("the body reads").expires_at.as_deref(),
         Some("y")
@@ -70,7 +98,7 @@ fn a_member_held_earlier_is_read_in_the_core_members_place_as_its_reading_says()
             .as_deref(),
         Some("x")
     );
-    pretty_assertions::assert_eq!(as_read.into_parts().1, Vec::<HeldMember>::new());
+    pretty_assertions::assert_eq!(as_read.into_unread(), None);
 }
 
 /// A term with `@set` has an array of one read as its element, as a term
@@ -78,7 +106,7 @@ fn a_member_held_earlier_is_read_in_the_core_members_place_as_its_reading_says()
 #[test]
 fn a_set_of_one_read_as_written_under_a_set_term_is_its_element() {
     let held = HeldMember::new(RedefiningTerm::new("exps", "expiresAt").within(TermContainer::Set), literal(r#"["x"]"#));
-    let holding = MemberHolding::new(vec![(held, HeldReading::AsWritten)]);
+    let holding = MemberHolding::from_iter([(held, HeldReading::AsWritten)]);
     pretty_assertions::assert_eq!(
         read(r#"{"v": 1, "exps": ["x"]}"#, Some(&holding))
             .expect("the body reads")

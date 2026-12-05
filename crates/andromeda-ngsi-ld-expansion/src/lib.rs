@@ -18,11 +18,11 @@
 //! is the two together; [`typed_expander::TypedExpander`] is the walk alone.
 //!
 //! A body decoded straight into a typed resource (a Subscription, a Context
-//! Source Registration, a Query, a Snapshot, an `EntityMap` update) holds a
-//! member written under a
-//! term redefining a core term for the processor, and
-//! [`held_member_reading`] reads the processor's expansion of it back into the
-//! core member's place, through the same reading of expanded values.
+//! Source Registration, a Query, a Snapshot, an `EntityMap` update) has every
+//! member written under a term redefining a core term read by the processor
+//! first ([`held_member_readings`]), and [`held_member_reading`] reads the
+//! processor's expansion of one back into the core member's place, through
+//! the same reading of expanded values.
 
 mod assembly;
 pub mod attribute_fragment;
@@ -32,6 +32,7 @@ pub mod entity_expansion;
 pub mod error;
 mod expanded_tree;
 pub mod held_member_reading;
+pub mod held_member_readings;
 pub mod held_member_refusal;
 mod literal_values;
 mod model_census;

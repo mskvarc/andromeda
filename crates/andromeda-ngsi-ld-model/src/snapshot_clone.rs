@@ -9,7 +9,7 @@ use serde::Deserialize;
 use url::Url;
 
 /// Input for `POST /snapshots/{id}/clone`.
-#[derive(Deserialize)]
+#[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SnapshotCloneInput {
     /// Required fixed resource discriminator.

@@ -16,7 +16,7 @@ use serde_json::value::RawValue;
 use std::{borrow::Cow, fmt, str::FromStr};
 
 /// What kind of JSON value a piece is (IETF RFC 8259 section 3).
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub enum JsonKind {
     /// `null`.
     Null,
