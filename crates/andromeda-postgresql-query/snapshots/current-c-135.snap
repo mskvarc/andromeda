@@ -43,6 +43,7 @@ WHERE
         )
         OR (
           "ca"."attribute_kind" = (1)
+          AND "ca"."value_object" IS NOT NULL
           AND (
             "ca"."value_object" @> ('{"@type": "@json"}'::jsonb)
           )
@@ -83,5 +84,5 @@ WHERE
                     )
                   ) THEN (
                     ("ca"."value_object" -> ('@value')) #>> ('{}'))::text END)) COLLATE "und-x-icu") < $2)) AND "ca"."entity_key" = "entities"."entity_key")
-1: Int 35
+1: Int 36
 2: String 'b'

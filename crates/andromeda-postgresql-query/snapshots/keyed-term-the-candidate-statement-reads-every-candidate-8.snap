@@ -33,6 +33,7 @@ FROM
         )
         AND (
           "ca"."attribute_kind" = (1)
+          AND "ca"."value_object" IS NOT NULL
           AND (
             "ca"."value_object" @> ('{"@type": "@json"}'::jsonb)
           )

@@ -5,5 +5,7 @@ SELECT
 WHERE
   "t" > $1
   OR "l" > $2
+  OR "j" > $3
 1: Int 1
 2: Int 2
+3: Int 3

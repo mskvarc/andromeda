@@ -49,20 +49,14 @@ FROM
       WHERE
         "ca"."attribute_name_key" = $1
         AND "ca"."attribute_kind" = (1)
+        AND "ca"."value_object" IS NOT NULL
         AND (
-          (
-            "ca"."value_object" @> jsonb_build_object('@type', '@json', '@value', $2::text)
-          )
-          OR (
-            "ca"."value_object" @> jsonb_build_object(
-              '@type',
-              '@json',
-              '@value',
-              jsonb_build_array($2::text)
-            )
-          )
+          ("ca"."value_object" @> ($3::jsonb))
+          OR ("ca"."value_object" @> ($4::jsonb))
         )
     )
   ) AS "matches"
 1: Int 2
 2: String 'fail'
+3: String '{"@type": "@json", "@value": "fail"}'
+4: String '{"@type": "@json", "@value": ["fail"]}'

@@ -134,7 +134,9 @@ WHERE
                             )
                           )
                         ) THEN (
-                          COALESCE("dm"."value" -> ('@value'), "dm"."value") #>> ('{}'))::text END) = $3))) OR ("ca"."attribute_kind" = (1) AND (("ca"."value_object" @> jsonb_build_object('@type', '@json', '@value', $3::text)) OR ("ca"."value_object" @> jsonb_build_object('@type', '@json', '@value', jsonb_build_array($3::text)))))) AND "ca"."entity_key" = "le1"."entity_key"))
+                          COALESCE("dm"."value" -> ('@value'), "dm"."value") #>> ('{}'))::text END) = $3))) OR ("ca"."attribute_kind" = (1) AND "ca"."value_object" IS NOT NULL AND (("ca"."value_object" @> ($4::jsonb)) OR ("ca"."value_object" @> ($5::jsonb))))) AND "ca"."entity_key" = "le1"."entity_key"))
 1: Int 19
 2: Int 14
 3: String 'x'
+4: String '{"@type": "@json", "@value": "x"}'
+5: String '{"@type": "@json", "@value": ["x"]}'

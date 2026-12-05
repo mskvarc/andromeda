@@ -4,16 +4,10 @@ source: crates/andromeda-postgresql-query/src/q_predicate/json_literal_target.rs
 SELECT
 WHERE
   "ca"."attribute_kind" = (1)
+  AND "ca"."value_object" IS NOT NULL
   AND (
-    (
-      "ca"."value_object" @> jsonb_build_object('@type', '@json', '@value', TRUE::boolean)
-    )
-    OR (
-      "ca"."value_object" @> jsonb_build_object(
-        '@type',
-        '@json',
-        '@value',
-        jsonb_build_array(TRUE::boolean)
-      )
-    )
+    ("ca"."value_object" @> ($1::jsonb))
+    OR ("ca"."value_object" @> ($2::jsonb))
   )
+1: String '{"@type": "@json", "@value": true}'
+2: String '{"@type": "@json", "@value": [true]}'
