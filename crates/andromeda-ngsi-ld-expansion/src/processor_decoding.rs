@@ -75,7 +75,12 @@ pub(crate) fn decode_member_values(document: ExpandedDocument<IriBuf, BlankIdBuf
 }
 
 /// The one node a document expanded to, or none.
-fn top_level_node(document: ExpandedDocument<IriBuf, BlankIdBuf>) -> Result<Option<ExpandedNode>, EntityRefusal> {
+///
+/// # Errors
+///
+/// Returns [`EntityRefusal::Malformed`] for a document that expanded to more
+/// than one top-level object or to something other than a node.
+pub(crate) fn top_level_node(document: ExpandedDocument<IriBuf, BlankIdBuf>) -> Result<Option<ExpandedNode>, EntityRefusal> {
     let root = || EntityRefusal::Malformed {
         attribute: None,
         member: MemberShape::Root,

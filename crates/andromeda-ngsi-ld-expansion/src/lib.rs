@@ -36,6 +36,7 @@ pub mod held_member_refusal;
 mod literal_values;
 mod model_census;
 pub mod normalization;
+mod output_member_lifting;
 pub mod prefixed_names;
 pub mod processor_decoding;
 mod processor_request;
@@ -75,6 +76,8 @@ mod nesting_stack_tests;
 mod null_sentinel_tests;
 #[cfg(test)]
 mod prefixed_name_tests;
+#[cfg(test)]
+mod received_held_member_tests;
 #[cfg(test)]
 mod redefined_member_refusal_tests;
 #[cfg(test)]
