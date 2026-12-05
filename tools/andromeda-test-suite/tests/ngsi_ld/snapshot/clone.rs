@@ -13,4 +13,5 @@ mod n_snp_cln_8107;
 mod n_snp_cln_8108;
 mod n_snp_cln_8109;
 mod n_snp_cln_9169;
+mod n_snp_cln_9900;
 mod o_snp_cln_8101;
