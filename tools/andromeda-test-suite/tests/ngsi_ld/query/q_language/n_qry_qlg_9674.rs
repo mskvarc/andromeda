@@ -32,13 +32,13 @@ async fn counted(broker: &BrokerClient, gauge_type: &EntityTypeName, level: &Att
 
 /// Pins: over three Gauges, the first with `level` the Number 5 and `depth` the Number 1, the second with `level` the
 /// Number 2 and `depth` the JSON literal 9, the third with `level` the Number 1 and `depth` the Number 2, Query
-/// Entities with q level>3|depth>3, limit 1, offset 10 and count true answers the total 2; after Update Attributes sets the third
-/// Gauge's `level` to the JSON literal 7 it answers 3, and after Update Attributes sets the second Gauge's `depth` to
-/// the Number 1 it answers 2
+/// Entities with q level>3|depth>3, limit 1, offset 10 and count true answers the total 2; after Update Attributes sets
+/// the third Gauge's `level` to the JSON literal 7 it answers 3, and after Update Attributes sets the second Gauge's
+/// `depth` to the Number 1 it answers 2
 /// Clause: 4.9, 4.5.2, 5.6.2, 5.7.2, 6.3.13
 ///
-/// The target value data type of a JSON literal is the type of the JSON it holds, so the literal 9 and the literal 7 are
-/// above 3, whichever of the two Attributes holds a literal and whether the other holds one too. The three counts
+/// The target value data type of a JSON literal is the type of the JSON it holds, so the literal 9 and the literal 7
+/// are above 3, whichever of the two Attributes holds a literal and whether the other holds one too. The three counts
 /// read `depth` alone holding a literal, then both Attributes, then `level` alone. The offset passes every match, so
 /// the page is empty and the total is counted over the whole selection rather than read off the page's rows.
 #[gtest]
