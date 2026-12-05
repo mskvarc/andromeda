@@ -1,5 +1,6 @@
 use crate::attribute::value::NgsiLdValue;
 use andromeda_json_literal::{JsonLiteral, admission::JsonLiteralError, piece::JsonPiece};
+use andromeda_ngsi_ld_representation::{compact_node::context_reading::ContextReading, container_terms::ContainerTerms, core_term_aliases::CoreTermAliases};
 use serde_json::{Value, json, value::RawValue};
 
 /// The value `json` reads as, from the text it is written as.
@@ -59,6 +60,39 @@ fn an_ordinate_in_a_property_value_keeps_every_digit() {
     let value = r#"{"type":"Point","coordinates":[13.123456789012345678,52.5]}"#;
     let read = read_text(value).expect("any JSON value");
     pretty_assertions::assert_eq!(serde_json::to_string(&read).expect("serialize"), value);
+}
+
+/// JSON-LD 1.1 section 4.1.6 and API section 6.3.2: a value member holding
+/// the NGSI-LD Null as a value object is held in the keyword spelling,
+/// whatever alias, language or escape it was written with; every other value,
+/// the bare Null and data holding the Null under a key among them, is held as
+/// written.
+#[test]
+fn a_value_member_holding_the_null_as_a_value_object_is_held_in_the_keyword_spelling() {
+    let mut aliases = CoreTermAliases::keyword_spellings().clone();
+    aliases.alias("val", "@value");
+    let none = ContainerTerms::none();
+    let reading = ContextReading::new(&aliases, &none);
+    let held = |text: &str| {
+        let raw = RawValue::from_string(text.to_owned()).expect("the fixture is JSON");
+        NgsiLdValue::of_value_member(reading.read(JsonPiece::new(&raw))).expect("a value")
+    };
+    let keyword_spelling = NgsiLdValue::from(JsonLiteral::admit(r#"{"@value":"urn:ngsi-ld:null"}"#).expect("a literal"));
+    for written in [
+        r#"{"val":"urn:ngsi-ld:null"}"#,
+        r#"{"@value":"urn:ngsi-ld:null","@language":"fr"}"#,
+        "{\"val\":\"\\u0075rn:ngsi-ld:null\"}",
+    ] {
+        pretty_assertions::assert_eq!(held(written), keyword_spelling, "{written}");
+    }
+    for written in [
+        r#""urn:ngsi-ld:null""#,
+        r#"{"street":"urn:ngsi-ld:null"}"#,
+        r#"{"val":"urn:x"}"#,
+        r#"{"a":"b\\c"}"#,
+    ] {
+        pretty_assertions::assert_eq!(held(written), NgsiLdValue::from(JsonLiteral::admit(written).expect("a literal")), "{written}");
+    }
 }
 
 /// A value is admitted as a literal: a name written twice in one object is

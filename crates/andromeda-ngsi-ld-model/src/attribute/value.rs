@@ -1,7 +1,12 @@
 //! The NGSI-LD value family (ETSI GS CIM 009 clause 4.6.3).
 
+use crate::formed_string::FormedString;
 use andromeda_json_literal::{JsonLiteral, admission::JsonLiteralError};
-use andromeda_ngsi_ld_representation::compact_node::CompactNode;
+use andromeda_ngsi_ld_representation::{
+    compact_node::CompactNode,
+    string_literal::{StringForm, StringLiteral, string_literal},
+};
+use andromeda_ngsi_ld_vocabulary::ngsi_ld_null::{NULL_URI, is_ngsi_ld_null};
 use derive_more::From;
 use serde::Serialize;
 
@@ -41,11 +46,47 @@ impl NgsiLdValue {
         node.literal().map(NgsiLdValue)
     }
 
+    /// The value a compact node written as a Property's `value`, or as an
+    /// element of a `valueList`, holds: the JSON value as written, but for the
+    /// NGSI-LD Null written as a value object, which is held as
+    /// `{"@value": "urn:ngsi-ld:null"}` whatever alias of `@value`, and
+    /// whatever language or direction, it was written with.
+    ///
+    /// Neither term has a type mapping, so a value object under it expands to
+    /// the untagged Null (JSON-LD 1.1 section 4.1.6 and API section 6.3.2);
+    /// the Null is no value (clause 5.5.4), so its spelling carries nothing
+    /// clause 4.6.4 preserves, and the keyword spelling keeps it the Null to
+    /// whoever reads the held value without the aliases it was read through.
+    ///
+    /// # Errors
+    ///
+    /// As [`NgsiLdValue::from_node`].
+    pub fn of_value_member<'n, N: CompactNode<'n>>(node: N) -> Result<NgsiLdValue, JsonLiteralError> {
+        let literal = node.literal()?;
+        let text = literal.text();
+        // A value object holding the Null spells its text, plainly or
+        // escaped, so a value whose text holds neither the Null's nor an
+        // escape is no such object and is not walked a second time.
+        if (text.contains(NULL_URI.as_str()) || text.contains('\\')) && is_value_object_null(node) {
+            return JsonLiteral::admit_value(&FormedString::new(NULL_URI.as_str(), StringForm::ValueObject)).map(NgsiLdValue);
+        }
+        Ok(NgsiLdValue(literal))
+    }
+
     /// The value as the JSON literal it was written as.
     #[must_use]
     pub const fn literal(&self) -> &JsonLiteral {
         &self.0
     }
+}
+
+/// Whether `node` is a value object holding the NGSI-LD Null, read under the
+/// keywords its context aliases.
+fn is_value_object_null<'n, N: CompactNode<'n>>(node: N) -> bool {
+    matches!(
+        string_literal(node),
+        Ok(Some(StringLiteral { text, form: StringForm::ValueObject })) if is_ngsi_ld_null(&text)
+    )
 }
 
 #[cfg(test)]

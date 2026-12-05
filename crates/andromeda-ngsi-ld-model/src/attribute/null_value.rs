@@ -22,9 +22,10 @@ impl Attribute {
     /// and the language map holding it under `@none` alone. Under `value` and
     /// `valueList`, which have no type mapping, the Null may be a value object,
     /// the form compaction writes it in under a default language (JSON-LD 1.1
-    /// API section 6.3.2); under the `@json` term `json` a value object is
-    /// JSON data. A value member held as written for the JSON-LD processor is
-    /// no Null to the typed read.
+    /// API section 6.3.2), which the reading holds in the keyword spelling
+    /// whatever alias of `@value` it was written under; under the `@json`
+    /// term `json` a value object is JSON data. A value member held as
+    /// written for the JSON-LD processor is no Null to the typed read.
     #[must_use]
     pub fn holds_ngsi_ld_null(&self) -> bool {
         match self {
@@ -64,6 +65,11 @@ fn is_only_null<T>(values: &OneOrMany<T>, text: impl Fn(&T) -> &str) -> bool {
 mod tests {
     use crate::attribute::instance::Attribute;
     use andromeda_json_literal::piece::JsonPiece;
+    use andromeda_ngsi_ld_representation::{
+        compact_node::context_reading::ContextReading,
+        container_terms::ContainerTerms,
+        core_term_aliases::CoreTermAliases,
+    };
     use serde_json::{Value, json, value::RawValue};
     use std::error::Error;
 
@@ -107,6 +113,31 @@ mod tests {
         }
         let json_data = json!({"type": "JsonProperty", "json": value_object});
         assert!(!instance(&json_data)?.holds_ngsi_ld_null(), "{json_data}");
+        Ok(())
+    }
+
+    /// JSON-LD 1.1 section 4.1.6: a term aliasing `@value` is that keyword, so
+    /// a value object written under the alias holds the Null as the one
+    /// written under the keyword does, whatever context the instance is
+    /// asked of after it is read.
+    #[test]
+    fn a_value_object_under_an_alias_of_value_holding_the_null_is_the_null() -> Result<(), Box<dyn Error>> {
+        let mut aliases = CoreTermAliases::keyword_spellings().clone();
+        aliases.alias("val", "@value");
+        aliases.alias("lng", "@language");
+        let none = ContainerTerms::none();
+        let reading = ContextReading::new(&aliases, &none);
+        for written in [
+            json!({"type": "Property", "value": {"val": "urn:ngsi-ld:null"}}),
+            json!({"type": "Property", "value": {"val": "urn:ngsi-ld:null", "lng": "fr"}}),
+            json!({"type": "ListProperty", "valueList": [{"val": "urn:ngsi-ld:null"}]}),
+        ] {
+            let text = RawValue::from_string(written.to_string())?;
+            let read = Attribute::from_node("member", reading.read(JsonPiece::new(&text))).map_err(|error| format!("{error:?}"))?;
+            assert!(read.holds_ngsi_ld_null(), "{written}");
+        }
+        let data = json!({"type": "Property", "value": {"val": "urn:ngsi-ld:null"}});
+        assert!(!instance(&data)?.holds_ngsi_ld_null(), "{data} read under no alias");
         Ok(())
     }
 
