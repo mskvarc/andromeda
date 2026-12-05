@@ -34,6 +34,7 @@ use crate::{
     container_terms::{ContainerTerms, TermContainer},
     context_terms::ContextTerms,
     core_term_aliases::{CoreTermAliases, Standing},
+    expansion_key_terms::ExpansionKeyTerms,
     held_member::MemberHolding,
 };
 use std::{borrow::Cow, sync::LazyLock};
@@ -62,6 +63,8 @@ pub struct ContextReading<'c> {
     aliases: &'c CoreTermAliases,
     /// The terms whose container reshapes what is compacted under them.
     containers: &'c ContainerTerms,
+    /// The terms JSON-LD expansion reads otherwise than as a term.
+    keys: &'c ExpansionKeyTerms,
     /// Whether the keyword spellings are read as the core terms they spell.
     keywords: KeywordSpellings,
     /// Where a body decoded straight into a resource holds the members it
@@ -71,15 +74,25 @@ pub struct ContextReading<'c> {
 }
 
 impl<'c> ContextReading<'c> {
-    /// Read through `aliases` and without `containers`.
+    /// Read through `aliases` and without `containers`, under a context whose
+    /// terms that expansion reads otherwise than as a term are those of the
+    /// Core `@context` alone.
     #[must_use]
-    pub const fn new(aliases: &'c CoreTermAliases, containers: &'c ContainerTerms) -> ContextReading<'c> {
+    pub fn new(aliases: &'c CoreTermAliases, containers: &'c ContainerTerms) -> ContextReading<'c> {
         ContextReading {
             aliases,
             containers,
+            keys: ExpansionKeyTerms::core(),
             keywords: KeywordSpellings::Read,
             holding: None,
         }
+    }
+
+    /// The same reading, under a context whose terms that expansion reads
+    /// otherwise than as a term are `keys`.
+    #[must_use]
+    pub const fn with_key_terms(self, keys: &'c ExpansionKeyTerms) -> ContextReading<'c> {
+        ContextReading { keys, ..self }
     }
 
     /// The same reading, holding in `holding` every member written under a
@@ -198,8 +211,8 @@ impl<'c> ContextReading<'c> {
     #[must_use]
     pub fn read<N>(self, node: N) -> ContextNode<'c, N> {
         match self.undone_containers() {
-            None => ContextNode::Aliased(AliasedNode::new(node, self.aliases)),
-            Some(containers) => ContextNode::Contained(AliasedNode::new(ContainedNode::new(node, containers), self.aliases)),
+            None => ContextNode::Aliased(AliasedNode::new(node, self.aliases, self.keys)),
+            Some(containers) => ContextNode::Contained(AliasedNode::new(ContainedNode::new(node, containers), self.aliases, self.keys)),
         }
     }
 }
@@ -214,6 +227,7 @@ impl ContextReading<'static> {
         ContextReading {
             aliases: &NO_ALIASES,
             containers: &NO_CONTAINERS,
+            keys: ExpansionKeyTerms::core(),
             keywords: KeywordSpellings::AsWritten,
             holding: None,
         }

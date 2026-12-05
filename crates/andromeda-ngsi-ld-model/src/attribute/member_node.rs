@@ -29,7 +29,7 @@ use andromeda_native_stack::on_sufficient_stack;
 use andromeda_ngsi_ld_lexicon::attribute_type::AttributeType;
 use andromeda_ngsi_ld_representation::{
     attribute_type_validation::AttributeNodeFault,
-    compact_node::{CompactNode, NodeShape},
+    compact_node::{CompactNode, NodeShape, null_spelling::is_member_ngsi_ld_null},
     concise_reading::{ArrayReading, ArrayRefusal, ObjectReading, read_array, read_object},
 };
 
@@ -71,7 +71,7 @@ impl Attribute {
 
 /// Read one attribute member on the stack the caller left.
 fn member_value<'n, N: CompactNode<'n>>(name: &str, member: N) -> Result<AttributeValue, NodeReadError> {
-    if member.is_member_ngsi_ld_null() {
+    if is_member_ngsi_ld_null(member, name) {
         return Ok(AttributeValue::NgsiLdNull);
     }
     match member.shape() {

@@ -42,6 +42,7 @@ use andromeda_ngsi_ld_representation::{
     },
     container_terms::{ContainerTerms, TermContainer},
     core_term_aliases::CoreTermAliases,
+    expansion_key_terms::ExpansionKeyTerms,
     value_budget::ValueBudget,
 };
 use serde_json::value::RawValue;
@@ -155,7 +156,11 @@ fn stack_counts(text: &RawValue, containers: &ContainerTerms) -> [u64; 5] {
         counted(bounded),
         counted(reading.read(piece)),
         counted(ProducedNode::new(reading.read(bounded))),
-        counted(ProducedNode::new(AliasedNode::new(ContainedNode::new(bounded, containers), aliases))),
+        counted(ProducedNode::new(AliasedNode::new(
+            ContainedNode::new(bounded, containers),
+            aliases,
+            ExpansionKeyTerms::core(),
+        ))),
     ]
 }
 

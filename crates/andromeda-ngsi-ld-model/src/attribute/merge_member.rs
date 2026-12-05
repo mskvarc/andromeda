@@ -12,7 +12,7 @@ use crate::{
 use andromeda_native_stack::on_sufficient_stack;
 use andromeda_ngsi_ld_representation::{
     attribute_type_validation::AttributeNodeFault,
-    compact_node::{CompactNode, NodeShape},
+    compact_node::{CompactNode, NodeShape, null_spelling::is_member_ngsi_ld_null},
     concise_reading::{ArrayReading, ObjectReading, read_array, read_object},
 };
 use andromeda_ngsi_ld_vocabulary::ngsi_ld_null::NULL_URI;
@@ -87,7 +87,7 @@ impl Serialize for MergeMember {
 
 /// Read one merge member on the stack the caller left.
 fn member_value<'n, N: CompactNode<'n>>(name: &str, member: N) -> Result<MergeMember, NodeReadError> {
-    if member.is_member_ngsi_ld_null() {
+    if is_member_ngsi_ld_null(member, name) {
         return Ok(MergeMember::NgsiLdNull);
     }
     match member.shape() {
