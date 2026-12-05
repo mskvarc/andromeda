@@ -63,6 +63,7 @@ async fn n_map_upd_9500_an_expiry_under_a_term_redefining_expires_at_is_read_as_
         .send()
         .await?;
     expect_that!(&map.expires_at, eq(&expiry));
+    broker.entity_maps().delete(map_id).send().await?;
     broker.entities().delete(&vehicle_id).send().await?;
     Ok(())
 }
