@@ -9,8 +9,8 @@ use andromeda_test_suite::{
 use googletest::prelude::*;
 use http::StatusCode;
 use ngsi_ld::{
-    http::headers::Accept,
-    model::{Entity, ErrorType, Lossless, NgsiLdMediaType, Value},
+    http::{UncheckedDocument, headers::Accept, operation::CreateEntity},
+    model::{Entity, ErrorType, Lossless, NgsiLdMediaType, RawJson, Value},
 };
 
 /// Pins: Create Entity in the concise representation with the attribute location written as
@@ -29,19 +29,12 @@ async fn o_ent_cre_9550_a_value_holding_a_key_spelled_none_is_bad_request_data()
     let broker = broker::front()?;
     let parcel_type = namespace.entity_type("Parcel")?;
     let concise_id = namespace.urn("Parcel", "concise")?;
-    let point = object([
-        ("type", Value::from("Point")),
-        ("coordinates", Value::Array(vec![Value::Number("1.5".parse()?), Value::Number("2.5".parse()?)])),
-    ]);
-    let concise = Entity::builder()
-        .id(concise_id.clone())
-        .entity_type(parcel_type.clone())
-        .property(
-            "location",
-            object([("@none", object([("type", Value::from("GeoProperty")), ("value", point)]))]),
-        )
-        .build()?;
-    let answer = broker.with_responses().entities().create(&concise).form(Lossless::Concise).send().await;
+    let concise = Entity::builder().id(concise_id.clone()).entity_type(parcel_type.clone()).build()?;
+    // The model holds `location` as a GeoProperty alone, so the member holding `@none` is written as text.
+    let location: RawJson = r#"{"@none": {"type": "GeoProperty", "value": {"type": "Point", "coordinates": [1.5, 2.5]}}}"#.parse()?;
+    let document = UncheckedDocument::from_entity(&concise, Lossless::Concise).set_member("location", &location);
+    let request = broker.unchecked(&CreateEntity::builder().entity(&concise).build())?.document(&document);
+    let answer = broker.send_unchecked(request).await;
     expect_that!(
         &answer,
         problem(StatusCode::BAD_REQUEST, ErrorType::BadRequestData).with_detail_containing("/location/value/@none")
