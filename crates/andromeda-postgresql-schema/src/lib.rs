@@ -27,6 +27,7 @@ pub mod posted_query;
 pub mod queue;
 pub mod snapshot;
 pub mod string_value_column;
+pub mod sub_attribute_rekeys;
 pub mod subscription_forwarding;
 pub mod subscriptions;
 pub mod temporal;

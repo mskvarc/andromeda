@@ -8,7 +8,7 @@ The tests never reach a broker over the network, and they don't need one. They n
 
 ## What is covered
 
-The crate's one test target, `upgrade`, has twelve groups of tests.
+The crate's one test target, `upgrade`, has fourteen groups of tests.
 
 `seal` covers the conversion of data-integrity seals (see [Data-integrity seals](../data-integrity-seals.md)), which migrations 0032, 0033 and 0034 perform.
 
@@ -135,6 +135,8 @@ The crate's one test target, `upgrade`, has twelve groups of tests.
 - The index the page reads the ledger through is defined in `public` and in the Snapshot's schema, keyed by type and name.
 
 `typed_value_index` covers migration 0056, which builds the five typed value indexes again holding the Entity key and the instance's expiry, and the string index the value kind too, so a term's candidate read takes its keys index-only (see [Schema](../database/schema.md#reading-a-page-of-entities)). The tenant a test upgrades holds, in the live branch and in a published Snapshot's branch, an Entity with a number instance and an Entity whose number instance has expired. No broker runs, so no expiry sweep has purged the expired row.
+
+`sub_attribute_rekey` covers migration 0057, which lists the rows whose sub-attribute tree holds a JSON literal in the live branch and in every Snapshot's, and the pass the broker runs when it opens a tenant, which writes the equality keys of each listed row again as a write computes them and empties each list (see [Schema](../database/schema.md#migrations)). The tenant a test upgrades holds, in the live branch, an Entity whose instance has a sub-attribute holding the JSON literal 5 and an Entity whose sub-attribute holds a String, and in a published Snapshot's branch an Entity of its own holding the literal. The pass runs through the broker's own entity type name cache.
 
 - Each of `idx_ca_value_number`, `idx_ca_value_string`, `idx_ca_value_boolean`, `idx_ca_value_date_time` and `idx_ca_value_uri` keeps its name, key and predicate and includes `entity_key` and `expires_at`, the string index `value_kind` as well, in `public` and in the Snapshot's schema.
 - The standing number instance's Entity key reads back by its name and value in both branches, and the candidate read's expiry filter, `expires_at IS NULL OR expires_at > now()`, leaves out the expired instance's Entity.

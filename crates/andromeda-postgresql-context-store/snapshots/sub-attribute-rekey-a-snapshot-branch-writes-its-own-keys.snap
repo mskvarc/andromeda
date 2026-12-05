@@ -1,0 +1,27 @@
+---
+source: crates/andromeda-postgresql-context-store/src/current_attribute/sub_attribute_rekey.rs
+---
+UPDATE
+  "snap_7"."current_attributes"
+SET
+  "sub_eq_keys" = "f"."sub_eq_keys"::bigint[]
+FROM
+  UNNEST(
+    $1::bigint[],
+    $2::integer[],
+    $3::text[],
+    $4::text[]
+  ) AS f(
+    entity_key,
+    attribute_name_key,
+    dataset_key,
+    sub_eq_keys
+  )
+WHERE
+  "current_attributes"."entity_key" = "f"."entity_key"
+  AND "current_attributes"."attribute_name_key" = "f"."attribute_name_key"
+  AND "current_attributes"."dataset_key" = "f"."dataset_key"
+1: Array ARRAY [11]
+2: Array ARRAY [2]
+3: Array ARRAY ['']
+4: Array ARRAY ['{-3,7}']

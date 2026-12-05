@@ -28,6 +28,8 @@ mod scope_query;
 #[cfg(test)]
 mod seal;
 #[cfg(test)]
+mod sub_attribute_rekey;
+#[cfg(test)]
 mod subscription;
 #[cfg(test)]
 mod tenancy;

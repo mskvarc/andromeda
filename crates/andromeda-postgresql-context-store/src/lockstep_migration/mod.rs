@@ -24,7 +24,7 @@ mod plan;
 /// A Snapshot branch schema the migrations could not bring along.
 pub mod snapshot_migration_error;
 /// What a tenant database's ledgers record.
-mod survey;
+pub(crate) mod survey;
 
 use crate::{
     error::ContextStoreError,

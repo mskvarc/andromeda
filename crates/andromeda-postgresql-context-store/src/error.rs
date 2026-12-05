@@ -2,6 +2,7 @@
 
 use crate::{
     csource_registration::stored_registration_error::StoredRegistrationError,
+    current_attribute::sub_attribute_rekey::SubAttributeRekeyError,
     entity::{stored_entity_error::StoredEntityError, types_present::EntityTypesMissing},
     entity_map::mapper::StoredEntityMapError,
     entity_state_record::state_record::StateRecordError,
@@ -122,6 +123,10 @@ pub enum ContextStoreError {
     /// A stored Entity Map no longer reads back.
     #[error("context store entity map row: {0}")]
     StoredEntityMap(#[from] StoredEntityMapError),
+    /// A row listed for its sub-attribute equality keys to be written again
+    /// cannot be re-keyed.
+    #[error("context store sub-attribute re-key: {0}")]
+    SubAttributeRekey(#[from] SubAttributeRekeyError),
     /// A tenant registry row stores a status number no tenant standing is
     /// persisted as.
     #[error("context store tenant status: {0}")]
@@ -193,6 +198,7 @@ impl ContextStoreError {
         match self {
             ContextStoreError::Database(error) | ContextStoreError::InvalidRegex(error) => classify(error),
             ContextStoreError::NameLookup(error) => error.failure_class(),
+            ContextStoreError::SubAttributeRekey(error) => error.failure_class(),
             ContextStoreError::UniqueViolation(_) | ContextStoreError::EntityTypes(EntityTypesMissing::Rejected(_)) => PersistenceFailure::ConstraintViolated,
             ContextStoreError::Collation(_) => PersistenceFailure::StatementRejected,
             ContextStoreError::Encoding(_)
@@ -254,6 +260,7 @@ impl ContextStoreError {
             | ContextStoreError::StoredSnapshot(_)
             | ContextStoreError::UnencodableSnapshot(_)
             | ContextStoreError::StoredEntity(_)
+            | ContextStoreError::SubAttributeRekey(_)
             | ContextStoreError::StoredEntityMap(_)
             | ContextStoreError::StoredTenantStatus(_)
             | ContextStoreError::CatalogueIdentityGeneration(_)
@@ -295,6 +302,7 @@ impl ContextStoreError {
             | ContextStoreError::StoredSnapshot(_)
             | ContextStoreError::UnencodableSnapshot(_)
             | ContextStoreError::StoredEntity(_)
+            | ContextStoreError::SubAttributeRekey(_)
             | ContextStoreError::StoredEntityMap(_)
             | ContextStoreError::StoredTenantStatus(_)
             | ContextStoreError::CatalogueIdentityGeneration(_)

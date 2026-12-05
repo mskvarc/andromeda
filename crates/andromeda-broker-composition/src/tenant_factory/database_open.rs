@@ -6,10 +6,11 @@
 //! for one, so it starts under whatever the checks brought into force.
 //!
 //! The checks are the session defaults, the schema contract (migrating a schema
-//! behind this binary), the stored pattern restatements, the edition probe and
-//! the history storage policy. A database still holding the standing its last
-//! complete open in this process left runs none of them, since each would
-//! decide as it did then.
+//! behind this binary), the stored pattern restatements, the edition probe,
+//! the sub-attribute equality keys a migration listed and the history storage
+//! policy. A database still holding the standing its last complete open in
+//! this process left runs none of them, since each would decide as it did
+//! then.
 
 use crate::tenant_factory::{
     TenantFactoryConfig,
@@ -20,13 +21,15 @@ use crate::tenant_factory::{
     wake_reading::WakeReading,
 };
 use andromeda_configuration::schema::temporal::storage::TemporalStorageConfig;
-use andromeda_ngsi_ld_lexicon::tenant_database_name::TenantDatabaseName;
+use andromeda_ngsi_ld_lexicon::{entity_type_name::EntityTypeName, tenant_database_name::TenantDatabaseName};
 use andromeda_postgresql_context_store::{
     csource_registration::pattern_forms_refresh::refresh_stale_pattern_forms,
+    current_attribute::sub_attribute_rekey::rekey_listed_sub_attributes,
     database_defaults::{DatabaseDefaults, DefaultsReconciliation, reconcile_database_defaults},
     database_standing::read_database_standing,
     tenant_migration::{TenantSchemaState, migrate_single_tenant_db, tenant_schema_state},
 };
+use andromeda_postgresql_name_dictionary::name_lookup::NameLookup;
 use andromeda_postgresql_pool::pool_options::configure_pool_options;
 use andromeda_postgresql_temporal_store::{columnstore_capability::ColumnstoreSupport, repo::TemporalRepository};
 use andromeda_temporal::storage_policy::TemporalStoragePolicy;
@@ -162,6 +165,23 @@ async fn bring_pattern_forms_current(pool: &PgPool) -> Result<(), TenantAssembly
             refreshed,
             event = "registration_pattern_forms_refreshed",
             "registered idPattern restatements rendered again"
+        );
+    }
+    Ok(())
+}
+
+/// Write again the sub-attribute equality keys of the rows a migration listed,
+/// `entity_type_names` naming the `valueType` keys their trees hold.
+///
+/// Runs once the name dictionaries exist and before any request is served: a
+/// keyed `q` page reads the keys, which must be the ones this build computes.
+pub(super) async fn rekey_listed_sub_attribute_rows(pool: &PgPool, entity_type_names: &dyn NameLookup<EntityTypeName>) -> Result<(), TenantAssemblyError> {
+    let rekeyed = rekey_listed_sub_attributes(pool, entity_type_names).await?;
+    if rekeyed > 0 {
+        tracing::info!(
+            rekeyed,
+            event = "sub_attribute_keys_rekeyed",
+            "listed sub-attribute equality keys written again"
         );
     }
     Ok(())

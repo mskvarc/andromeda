@@ -38,6 +38,7 @@ andromeda_architecture_checks::dependency_boundary! {
         "andromeda-postgresql-attribute-instance",
         "andromeda-postgresql-name-dictionary",
         "andromeda-postgresql-seaquery",
+        "andromeda-postgresql-stored-values",
         "andromeda-postgresql-temporal-store",
         "andromeda-snapshot",
         "andromeda-subscription",

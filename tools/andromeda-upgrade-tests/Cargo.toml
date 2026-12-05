@@ -36,6 +36,7 @@ andromeda-notification.workspace = true
 andromeda-postgresql-attribute-instance.workspace = true
 andromeda-postgresql-name-dictionary.workspace = true
 andromeda-postgresql-seaquery = { workspace = true, features = ["test-support"] }
+andromeda-postgresql-stored-values.workspace = true
 andromeda-postgresql-temporal-store.workspace = true
 andromeda-snapshot.workspace = true
 andromeda-subscription.workspace = true
