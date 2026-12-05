@@ -48,8 +48,8 @@ fn json_term(alias: &str, iri: &str, container: Option<&str>) -> ContextSpec {
     ContextSpec::from_body(JsonLiteral::admit(&json!({alias: definition}).to_string()).expect("an admissible context"))
 }
 
-/// #1177: a Property value written under a term for `hasValue` typed `@json`,
-/// with or without `@set`, is the JSON literal of the value as written
+/// A Property value written under a term for `hasValue` typed `@json`, with or
+/// without `@set`, is the JSON literal of the value as written
 /// (JSON-LD 1.1 API, Expansion Algorithm step 13.6, and clause 5.5.7): the
 /// member is held as written, never unwrapped, and stored as the processor
 /// reads the body, which is the core `value` holding the `@json` value object.
@@ -105,8 +105,8 @@ async fn a_value_under_a_term_for_has_value_typed_json_is_stored_as_the_json_lit
     }
 }
 
-/// #1176: an array of one element written under a term for `hasJSON` typed
-/// `@json` with `@set` is the literal array, never its element: step 13.6
+/// An array of one element written under a term for `hasJSON` typed `@json`
+/// with `@set` is the literal array, never its element: step 13.6
 /// takes the value of a term typed `@json` whole before any container
 /// applies, whether or not the term redefines `json`.
 #[tokio::test]

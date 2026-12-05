@@ -17,7 +17,7 @@ use jsonld::{BlankIdBuf, Context, IriBuf, Term, context::BindingRef};
 /// `context` without the terms it defines for the IRI of a Core term other
 /// than the Core term itself.
 #[must_use]
-pub fn without_core_iri_terms(mut context: Context<IriBuf, BlankIdBuf>) -> Context<IriBuf, BlankIdBuf> {
+pub(crate) fn without_core_iri_terms(mut context: Context<IriBuf, BlankIdBuf>) -> Context<IriBuf, BlankIdBuf> {
     let terms: Vec<_> = context
         .definitions()
         .iter()
@@ -37,7 +37,11 @@ pub fn without_core_iri_terms(mut context: Context<IriBuf, BlankIdBuf>) -> Conte
 
 #[cfg(test)]
 mod tests {
-    use crate::{context_spec::ContextSpec, core_iri_terms::without_core_iri_terms, engine::processor::JsonLdEngine, test_documents::literal};
+    use crate::{
+        context_spec::ContextSpec,
+        engine::{core_iri_terms::without_core_iri_terms, processor::JsonLdEngine},
+        test_documents::literal,
+    };
     use serde_json::json;
 
     #[tokio::test]

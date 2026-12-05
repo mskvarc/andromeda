@@ -16,6 +16,7 @@ pub mod context_document_check;
 pub(crate) mod context_fault_reading;
 pub(crate) mod context_syntax;
 pub mod context_url;
+pub(crate) mod core_iri_terms;
 pub(crate) mod document_base;
 pub mod expanded_text;
 pub mod expansion_context;

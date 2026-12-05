@@ -33,14 +33,6 @@ impl<T> ValueMember<T> {
         }
     }
 
-    /// The decoded value for mutation, unless the member is held as written.
-    pub const fn read_mut(&mut self) -> Option<&mut T> {
-        match self {
-            ValueMember::Read(value) => Some(value),
-            ValueMember::Redefined => None,
-        }
-    }
-
     /// Whether the member is held as written by the instance's redefined
     /// members.
     #[must_use]
