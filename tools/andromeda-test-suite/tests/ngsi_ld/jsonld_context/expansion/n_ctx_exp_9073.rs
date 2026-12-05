@@ -12,16 +12,19 @@ use ngsi_ld::{
     model::{Entity, ErrorType, Lossless, NgsiLdMediaType, RawJson},
 };
 
-/// The detail of the refusal of a geometry holding the keyword `@value`.
-const VALUE_KEYWORD: &str = "the request body does not decode: the value at /location/value is refused: invalid 'value' member: the geometry holds the JSON-LD keyword '@value'; a geometry holds GeoJSON members alone, of which 'type' and 'id' may also be written '@type' and '@id'";
+/// The detail of the refusal of a geometry holding the keyword `@index`.
+const INDEX_KEYWORD: &str = "the request body does not decode: the value at /location/value is refused: invalid 'value' member: the geometry holds the JSON-LD keyword '@index'; a geometry holds GeoJSON members alone, of which 'type' and 'id' may also be written '@type' and '@id'";
 
 /// The detail of the refusal of a geometry holding the keyword `@graph`.
 const GRAPH_KEYWORD: &str = "the request body does not decode: the value at /location/value is refused: invalid 'value' member: the geometry holds the JSON-LD keyword '@graph'; a geometry holds GeoJSON members alone, of which 'type' and 'id' may also be written '@type' and '@id'";
 
-/// Pins: Create Entity under the Core @context whose `location` geometry holds `@value` beside its type written
+/// Pins: Create Entity under the Core @context whose `location` geometry holds `@index` beside its type written
 /// `@type`, or `@graph` beside its type written `type`, answers 400 `BadRequestData` naming the keyword, and creates
 /// nothing, so reading `@type` as the geometry's type admits no other keyword
 /// Clause: 4.7.1, 5.5.4, 5.5.7
+///
+/// An object holding `@value` is a value object (JSON-LD 1.1 section 9.5) and is read as the clause 4.7.2 string,
+/// never as a geometry, so the keyword written beside `@type` is `@index`.
 #[gtest]
 #[tokio::test]
 async fn n_ctx_exp_9073_a_geometry_holding_another_json_ld_keyword_is_refused() -> Result<()> {
@@ -29,7 +32,7 @@ async fn n_ctx_exp_9073_a_geometry_holding_another_json_ld_keyword_is_refused() 
     let broker = broker::front()?;
     let vehicle_type = namespace.entity_type("Vehicle")?;
     for (suffix, value, detail) in [
-        ("value", r#"{"@type": "Point", "coordinates": [1.5, 2.5], "@value": 1}"#, VALUE_KEYWORD),
+        ("index", r#"{"@type": "Point", "coordinates": [1.5, 2.5], "@index": "a"}"#, INDEX_KEYWORD),
         ("graph", r#"{"type": "Point", "coordinates": [1.5, 2.5], "@graph": []}"#, GRAPH_KEYWORD),
     ] {
         let id = namespace.urn("Vehicle", suffix)?;
