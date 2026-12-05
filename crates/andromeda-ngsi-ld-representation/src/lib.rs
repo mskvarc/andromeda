@@ -47,8 +47,9 @@
 //! terms a context defines for core terms (clause 5.5.7). Every reader of a
 //! compact document applies it, a request body and a compacted entity alike:
 //! [`aliased_deserializer`] applies it to a body decoded straight from its
-//! text, holding a member written under a term that redefines a core term
-//! ([`held_member`]) until the JSON-LD processor has read it.
+//! text, reading a member written under a term that redefines a core term as
+//! the JSON-LD processor read it ([`held_member`]) once [`held_member_scan`]
+//! has found it.
 //! [`container_terms`] is its companion for the shape compaction gives a
 //! member written under a term with a container of the context's own, and
 //! [`compact_node::context_reading`] reads a node through both.
@@ -78,6 +79,7 @@ pub mod embedded_context_admission;
 pub mod expansion_key_terms;
 pub mod family_member_admission;
 pub mod held_member;
+pub mod held_member_scan;
 pub mod join_mode;
 pub mod linked_resolution_failure;
 pub mod merge_representation;

@@ -26,14 +26,18 @@ mod transcription;
 use crate::{
     admission::{JsonLiteralError, canonical_text},
     canonical_writer::CanonicalWriter,
-    equality::same_value,
+    equality::{hash_value, same_value},
     json_text::quoted,
     piece::JsonPiece,
     transcription::transcribed,
 };
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error as DeserializeError};
 use serde_json::value::RawValue;
-use std::{fmt, str::FromStr};
+use std::{
+    fmt,
+    hash::{Hash, Hasher},
+    str::FromStr,
+};
 
 /// A JSON value carried as data: a `JsonProperty` value, an `@json` literal,
 /// a `GeoJSON` foreign member.
@@ -146,6 +150,14 @@ impl PartialEq for JsonLiteral {
 }
 
 impl Eq for JsonLiteral {}
+
+// Hand-written: the hash must agree with the equality above, which compares
+// the JSON values the texts spell; a derive would hash the text.
+impl Hash for JsonLiteral {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        hash_value(self.piece(), state);
+    }
+}
 
 /// The newtype name a [`JsonLiteral`] asks its deserializer for: a
 /// deserializer that rewrites what it reads, as a request is read through the

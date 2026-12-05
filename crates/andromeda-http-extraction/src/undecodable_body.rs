@@ -70,7 +70,9 @@ impl UndecodableBody {
     /// Called only once a decoding has failed. The retracing decode reads the
     /// text the failed one read, through the same reading, without its
     /// top-level `@context` member, which no decoding reads, so it fails at the
-    /// same member, and with the same fault.
+    /// same member, and with the same fault. Its members come in another
+    /// order, so it notes no member under a term redefining a core term that
+    /// it has no reading of: the failed decoding may never have reached it.
     #[must_use]
     pub fn of_text<T: DeserializeOwned>(text: &[u8], reading: ContextReading<'_>, source: serde_json::Error) -> UndecodableBody {
         let context_free = without_context(text);
@@ -79,7 +81,7 @@ impl UndecodableBody {
         let slot = FaultSlot::default();
         let retraced = T::deserialize(AliasedDeserializer::new(
             PathTracker::new(Recording::new(&mut reader, &slot), &mut track),
-            reading,
+            reading.retracing(),
         ));
         let member = track.path();
         let reason = match slot.fault_reported_by(&source) {

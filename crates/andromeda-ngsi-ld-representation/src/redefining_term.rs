@@ -38,7 +38,7 @@ impl DefinedTerm {
 /// A term a context defines for a core term, whose definition changes how a
 /// value written under it expands. It is shown as the core member written
 /// under the term.
-#[derive(Debug, Clone, PartialEq, Eq, derive_more::Display)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, derive_more::Display)]
 #[display("'{core}' written under the term '{term}'")]
 pub struct RedefiningTerm {
     /// The term as the context defines it.

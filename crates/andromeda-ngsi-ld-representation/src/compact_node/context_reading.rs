@@ -18,15 +18,16 @@
 //! same terms. Its reading starts from [`ContextReading::of_typed_member`] and
 //! takes the aliases and containers of each layer the node is read through; a
 //! typed member of a body decoded straight from its text takes those of the
-//! body's reading at once. It undoes the container of a term only when the term stands for a core
-//! term: inside a typed member only such a term writes a member the decoding
-//! reads, and any other member (a geometry's foreign member) is data, read as
-//! written whatever the container of its term. It leaves the clause 4.4
-//! keyword spellings `@id` and `@type` as written, for the decoding of the
-//! typed member to read by the member's own rule: a geometry reads `@type` as
-//! its `type` and `@id` as its member `id`, and an `objectList` entry refuses
-//! `@id` as it refuses `id`. Under the Core @context alone the reading applies
-//! no term, and the typed member is decoded with no wrapper.
+//! body's reading at once. It undoes the container of a term only when the
+//! term stands for a core term: inside a typed member only such a term writes
+//! a member the decoding reads, and any other member (a geometry's foreign
+//! member) is data, read as written whatever the container of its term. It
+//! leaves the clause 4.4 keyword spellings `@id` and `@type` as written, for
+//! the decoding of the typed member to read by the member's own rule: a
+//! geometry reads `@type` as its `type` and `@id` as its member `id`, and an
+//! `objectList` entry refuses `@id` as it refuses `id`. Under the Core
+//! @context alone the reading applies no term, and the typed member is
+//! decoded with no wrapper.
 
 use crate::{
     aliased_deserializer::{Place, aliased_visitor::AliasedSeed},
@@ -36,7 +37,9 @@ use crate::{
     core_term_aliases::{CoreTermAliases, Standing},
     expansion_key_terms::ExpansionKeyTerms,
     held_member::MemberHolding,
+    redefining_term::RedefiningTerm,
 };
+use andromeda_json_literal::{admission::JsonLiteralError, piece::JsonPiece};
 use std::{borrow::Cow, sync::LazyLock};
 
 /// No alias: the aliases a typed member's reading starts from.
@@ -56,6 +59,18 @@ enum KeywordSpellings {
     AsWritten,
 }
 
+/// What a reading does with a member under a term redefining a core term that
+/// it holds no reading of, beyond leaving it out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum UnreadMembers {
+    /// The member is noted in the holding, the first noted being the body's
+    /// refusal.
+    Noted,
+    /// The member is left out alone: the reading retraces a decoding that
+    /// already noted what it met.
+    LeftOut,
+}
+
 /// The terms of one context a compact node written under it is read through.
 #[derive(Debug, Clone, Copy)]
 pub struct ContextReading<'c> {
@@ -67,10 +82,13 @@ pub struct ContextReading<'c> {
     keys: &'c ExpansionKeyTerms,
     /// Whether the keyword spellings are read as the core terms they spell.
     keywords: KeywordSpellings,
-    /// Where a body decoded straight into a resource holds the members it
-    /// meets under a term redefining a core term, and finds their readings;
-    /// `None` reads such a member under its core term as written.
+    /// Where a body decoded straight into a resource finds the readings of
+    /// the members it meets under a term redefining a core term; `None` reads
+    /// such a member under its core term as written.
     holding: Option<&'c MemberHolding>,
+    /// What becomes of a member under such a term the holding has no reading
+    /// of.
+    unread: UnreadMembers,
 }
 
 impl<'c> ContextReading<'c> {
@@ -85,6 +103,7 @@ impl<'c> ContextReading<'c> {
             keys: ExpansionKeyTerms::core(),
             keywords: KeywordSpellings::Read,
             holding: None,
+            unread: UnreadMembers::Noted,
         }
     }
 
@@ -95,9 +114,9 @@ impl<'c> ContextReading<'c> {
         ContextReading { keys, ..self }
     }
 
-    /// The same reading, holding in `holding` every member written under a
-    /// term that redefines a core term, or reading it as `holding` says an
-    /// earlier round read it.
+    /// The same reading, reading every member written under a term that
+    /// redefines a core term as `holding` says, and noting there the first
+    /// it has no reading of.
     #[must_use]
     pub const fn holding(self, holding: &'c MemberHolding) -> ContextReading<'c> {
         ContextReading {
@@ -106,13 +125,39 @@ impl<'c> ContextReading<'c> {
         }
     }
 
-    /// Where members written under a term redefining a core term are held,
-    /// when the reading holds them and its aliases have such a term.
+    /// The same reading, noting no member it has no reading of: a decoding
+    /// retracing one that failed meets the members in another order, and
+    /// answers for none the failed decoding never reached.
+    #[must_use]
+    pub const fn retracing(self) -> ContextReading<'c> {
+        ContextReading {
+            unread: UnreadMembers::LeftOut,
+            ..self
+        }
+    }
+
+    /// Where the readings of members written under a term redefining a core
+    /// term are found, when the reading has them and its aliases have such a
+    /// term.
     #[must_use]
     pub const fn member_holding(self) -> Option<&'c MemberHolding> {
         match self.holding {
             Some(holding) if self.aliases.redefines_core_terms() => Some(holding),
             Some(_) | None => None,
+        }
+    }
+
+    /// Leave out the member written under `term` holding `value`, which the
+    /// holding has no reading of, noting it there unless the reading
+    /// retraces a failed decoding.
+    ///
+    /// # Errors
+    ///
+    /// Returns the refusal of a value no JSON literal admits.
+    pub(crate) fn leave_out(self, term: &RedefiningTerm, value: JsonPiece<'_>) -> Result<(), JsonLiteralError> {
+        match (self.holding, self.unread) {
+            (Some(holding), UnreadMembers::Noted) => holding.leave_out(term, value),
+            (Some(_), UnreadMembers::LeftOut) | (None, UnreadMembers::Noted | UnreadMembers::LeftOut) => Ok(()),
         }
     }
 
@@ -230,6 +275,7 @@ impl ContextReading<'static> {
             keys: ExpansionKeyTerms::core(),
             keywords: KeywordSpellings::AsWritten,
             holding: None,
+            unread: UnreadMembers::Noted,
         }
     }
 
