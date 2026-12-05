@@ -18,7 +18,7 @@
 use crate::{
     aliased_deserializer::{Place, aliased_visitor::AliasedSeed, piece_sequence::PieceSequence},
     compact_node::context_reading::ContextReading,
-    container_terms::TermContainer,
+    container_terms::{MapValues, TermContainer, map_values},
     core_term_aliases::Standing,
     held_member::{HeldReading, MemberHolding},
     redefining_term::RedefiningTerm,
@@ -122,7 +122,7 @@ impl<'a, 'de, A: MapAccess<'de>> ContainedMembers<'a, 'de, A> {
                 None => Ok(Some(Delivered::Piece(piece))),
             },
             TermContainer::Set => Ok(Some(Delivered::Piece(single_element(piece).unwrap_or(piece)))),
-            TermContainer::Map => Ok(Some(map_values(piece))),
+            TermContainer::Map => Ok(Some(uncontained_map(piece))),
         }
     }
 
@@ -163,22 +163,12 @@ fn single_element(piece: JsonPiece<'_>) -> Option<JsonPiece<'_>> {
     if elements.len() == 1 { elements.pop() } else { None }
 }
 
-/// The value of a member under a map container: the value under the one key of
-/// a map of one, the values of a map of several, and any other value as
-/// written.
-fn map_values(piece: JsonPiece<'_>) -> Delivered<'static, '_> {
-    let Some(mut members) = piece.members() else {
-        return Delivered::Piece(piece);
-    };
-    match members.len() {
-        0 => Delivered::Piece(piece),
-        1 => members.pop().map_or(Delivered::Piece(piece), |(_, value)| Delivered::Piece(value)),
-        _ => Delivered::Values(
-            members
-                .into_iter()
-                .flat_map(|(_, value)| value.elements().unwrap_or_else(|| vec![value]))
-                .collect(),
-        ),
+/// The value of a member under a map container, read as `map_values` reads
+/// it.
+fn uncontained_map(piece: JsonPiece<'_>) -> Delivered<'static, '_> {
+    match map_values(piece) {
+        MapValues::AsWritten(value) | MapValues::One(value) => Delivered::Piece(value),
+        MapValues::Several(values) => Delivered::Values(values),
     }
 }
 

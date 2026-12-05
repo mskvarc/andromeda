@@ -370,3 +370,17 @@ async fn an_element_of_a_faithful_set_term_the_core_member_refuses_is_refused_na
     )
     .await;
 }
+
+/// JSON-LD 1.1 API Expansion Algorithm step 13.8.3.7 adds no `@index` to a
+/// value under `@none`, so an index map of `@none` holding the notification
+/// expands to exactly the notification node and reads as it.
+#[tokio::test]
+async fn a_notification_under_an_index_term_keyed_none_reads_as_the_notification() {
+    let endpoint = json!({"endpoint": {"uri": "http://example.org/notify"}});
+    assert_reads_as::<SubscriptionRequest>(
+        &json!({"notif": {"@id": core("notification"), "@container": "@index"}}),
+        &json!({"type": "Subscription", "entities": [{"type": "Vehicle"}], "notif": {"@none": endpoint}}),
+        &json!({"type": "Subscription", "entities": [{"type": "Vehicle"}], "notification": endpoint}),
+    )
+    .await;
+}

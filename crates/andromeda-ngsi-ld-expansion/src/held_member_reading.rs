@@ -9,27 +9,31 @@
 //! core member, or refused where the expansion gives it no value the core
 //! member holds. The processor decides the meaning; this reads it back:
 //!
-//! - The member and the same value written under the core term expand alike:
-//!   the term changes nothing for this value (a type mapping on an object, an
-//!   absolute IRI under `@id` where the core term has `@vocab`), and the value
-//!   is read as written.
+//! - The member and the value a reader takes from it for a term defining the
+//!   core term faithfully, written under the core term, expand alike: the term
+//!   changes nothing for this value (a type mapping on an object, an absolute
+//!   IRI under `@id` where the core term has `@vocab`, a map container keyed
+//!   `@none`, which JSON-LD 1.1 API Expansion Algorithm step 13.8.3.7 gives no
+//!   index), and that value is read.
 //! - The core term expands a value to node references (`@id`, `@vocab`): each
 //!   expanded value must be a node reference to an absolute IRI, read as that
 //!   IRI. A relative reference names nothing the core member can hold.
 //! - The core term expands a value to value objects: each expanded value must
 //!   be a value object, read as its scalar, whatever its datatype, language or
 //!   direction, as the processor route of an entity reads a date-time or a
-//!   unit code.
+//!   unit code. That holds for every core term expanding to value objects, not
+//!   for date-times alone: such a core member holds an NGSI-LD String, number
+//!   or boolean, which carries no language, direction or datatype of its own,
+//!   so the scalar is all of the value the core member can hold.
 //! - A core term whose definition shapes its values (a list, a language map,
 //!   an index map, one JSON literal) holds no other term's values.
 //!
 //! The NGSI-LD Null, in either expanded spelling, is read as the Null wherever
 //! the core term expands values to node references or value objects. What is
-//! read takes the
-//! shape the member was written in: an array where the client wrote one (an
-//! array of one under a `@set` term counted as its element, as a reader takes
-//! it for a term defining the core term faithfully) or where the expansion
-//! holds several values, one value otherwise.
+//! read takes the shape the member was written in: an array where the client
+//! wrote one (an array of one under a `@set` term counted as its element, as a
+//! reader takes it for a term defining the core term faithfully) or where the
+//! expansion holds several values, one value otherwise.
 
 use crate::{
     assembly::{member_value::reference_id, null_sentinel::is_null},
@@ -37,10 +41,10 @@ use crate::{
     held_member_refusal::HeldMemberRefusal,
     processor_decoding::decode_member_values,
 };
-use andromeda_json_literal::JsonLiteral;
+use andromeda_json_literal::{JsonLiteral, admission::JsonLiteralError};
 use andromeda_jsonld::{core_term_values::CoreTermValues, redefined_member_expansion::RedefinedMemberExpansion};
 use andromeda_ngsi_ld_representation::{
-    container_terms::TermContainer,
+    container_terms::{MapValues, TermContainer, map_values},
     held_member::{HeldMember, HeldReading},
 };
 use andromeda_ngsi_ld_vocabulary::ngsi_ld_null::NULL_URI;
@@ -79,8 +83,13 @@ pub async fn read_held_member(expansion: &RedefinedMemberExpansion, member: &Hel
         member: term.clone(), // clone: the refusal outlives the borrowed member
         source: Box::new(source),
     })?;
-    if read_under_core_term(expansion, member).await.as_ref() == Some(&written) {
-        return Ok(HeldReading::AsWritten);
+    let faithful = faithful_value(member).map_err(|source| HeldMemberRefusal::Unwritable {
+        member: term.clone(), // clone: the refusal outlives the borrowed member
+        source,
+    })?;
+    let core_reading = read_under_core_term(expansion, term.core(), faithful.as_ref().unwrap_or(member.value())).await;
+    if core_reading.as_ref() == Some(&written) {
+        return Ok(faithful.map_or(HeldReading::AsWritten, HeldReading::Read));
     }
     let expected = expansion.core_term_values(term.core());
     let values = written
@@ -102,10 +111,25 @@ pub async fn read_held_member(expansion: &RedefinedMemberExpansion, member: &Hel
     })
 }
 
-/// The values the member's value expands to when written under the core term
+/// The value a reader takes from `member` for a term defining its core term
+/// faithfully, where that is not the value as written: the value a map
+/// container holds. `None` takes the value as written, whose `@set` is undone
+/// where the member is delivered.
+fn faithful_value(member: &HeldMember) -> Result<Option<JsonLiteral>, JsonLiteralError> {
+    match member.term().container() {
+        Some(TermContainer::Map) => match map_values(member.value().piece()) {
+            MapValues::AsWritten(_) => Ok(None),
+            MapValues::One(value) => value.to_literal().map(Some),
+            MapValues::Several(values) => JsonLiteral::admit_value(&values).map(Some),
+        },
+        Some(TermContainer::Set | TermContainer::Nest) | None => Ok(None),
+    }
+}
+
+/// The values `value` expands to when written under the core term `core`
 /// itself, or `None` where the processor refuses that.
-async fn read_under_core_term(expansion: &RedefinedMemberExpansion, member: &HeldMember) -> Option<Option<Vec<ExpandedItem>>> {
-    let document = expansion.expand_member(member.term().core(), member.value()).await.ok()?;
+async fn read_under_core_term(expansion: &RedefinedMemberExpansion, core: &str, value: &JsonLiteral) -> Option<Option<Vec<ExpandedItem>>> {
+    let document = expansion.expand_member(core, value).await.ok()?;
     decode_member_values(document).ok()
 }
 
