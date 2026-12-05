@@ -73,6 +73,49 @@ impl Writers {
         place: Place<'_>,
         expected: &serde_json::Value,
     ) -> Result<()> {
+        let under_aliasing = (reads == Reads::CoreAndAliasing).then_some(expected);
+        self.expect_read(core, probes, written, place, expected, under_aliasing).await
+    }
+
+    /// Creates a probe through each client with the Property `{"type": "Property", "t": <written>}` and records a
+    /// failure unless the answer is 201 and Retrieve Entity answers `core_answer` as the `value` under the Core @context
+    /// and `aliasing_answer` under the stored @context that defines the term, whose defaults the Core term takes there.
+    ///
+    /// # Errors
+    ///
+    /// Fails when a probe cannot be named or sent, or a Retrieve Entity does not answer 200 after a 201.
+    pub async fn expect_value_read_as(
+        &self,
+        core: &BrokerClient,
+        probes: &mut Probes<'_>,
+        written: &str,
+        core_answer: &serde_json::Value,
+        aliasing_answer: &serde_json::Value,
+    ) -> Result<()> {
+        let node = property(written);
+        self.expect_read(
+            core,
+            probes,
+            Written::Attribute(&node),
+            Place::Attribute("value"),
+            core_answer,
+            Some(aliasing_answer),
+        )
+        .await
+    }
+
+    /// Creates a probe through each client with `written` and records a failure unless the answer is 201 and Retrieve
+    /// Entity answers `core_answer` at `place` under the Core @context and, when given, `aliasing_answer` under the
+    /// stored @context that defines the term.
+    async fn expect_read(
+        &self,
+        core: &BrokerClient,
+        probes: &mut Probes<'_>,
+        written: Written<'_>,
+        place: Place<'_>,
+        core_answer: &serde_json::Value,
+        aliasing_answer: Option<&serde_json::Value>,
+    ) -> Result<()> {
         let retrieve = Reading {
             call: Call::Retrieve,
             form: Form::Normalized,
@@ -85,13 +128,13 @@ impl Writers {
             expect_that!(&answer, answered(StatusCode::CREATED), "{label}");
             if answer.as_ref().is_ok_and(|response| response.status() == StatusCode::CREATED) {
                 let path = place.path(&probe);
-                let under_core = read(core, &probe, retrieve).await?;
+                let read_under_core = read(core, &probe, retrieve).await?;
                 // clone: the matcher owns the value it compares with
-                expect_that!(&under_core, json_equals(&path, expected.clone()), "core, {label}");
-                if reads == Reads::CoreAndAliasing {
-                    let under_aliasing = read(&aliasing, &probe, retrieve).await?;
+                expect_that!(&read_under_core, json_equals(&path, core_answer.clone()), "core, {label}");
+                if let Some(expected) = aliasing_answer {
+                    let read_under_aliasing = read(&aliasing, &probe, retrieve).await?;
                     // clone: the matcher owns the value it compares with
-                    expect_that!(&under_aliasing, json_equals(&path, expected.clone()), "aliasing, {label}");
+                    expect_that!(&read_under_aliasing, json_equals(&path, expected.clone()), "aliasing, {label}");
                 }
             }
         }
