@@ -15,7 +15,10 @@
 //! Expansion, and the Expansion Algorithm from step 13 on): its definition's
 //! type mapping, its language or direction where it has no type mapping, its
 //! container other than `@set`, its index mapping, a property-scoped context or
-//! its reverse flag differs from the core term's in the same active context. A
+//! its reverse flag differs from the core term's in the same active context.
+//! Where both are typed `@json`, only a list or graph container counts among
+//! the containers, since expansion takes such a value whole before any map
+//! container or index mapping is read. A
 //! term's `@nest`, `@prefix` and `@protected` members are read only when
 //! compacting or defining terms, never when a value under it is expanded, and
 //! change nothing.
@@ -47,6 +50,12 @@ pub(crate) const EXPANDING_CONTAINERS: [ContainerKind; 6] = [
     ContainerKind::Type,
     ContainerKind::Graph,
 ];
+
+/// The containers that still reshape a value expansion takes whole as a JSON
+/// literal (JSON-LD 1.1 API, Expansion Algorithm steps 13.11 and 13.12); the
+/// map containers are read only in steps 13.7 and 13.8, which a term typed
+/// `@json` never reaches (step 13.6), and so is its index mapping.
+const JSON_LITERAL_CONTAINERS: [ContainerKind; 2] = [ContainerKind::List, ContainerKind::Graph];
 
 /// Every term `context` defines for a core term, mapped to that core term and
 /// classed faithful or redefining, beside the clause 4.4 keyword spellings
@@ -91,12 +100,14 @@ fn redefines(context: &Context<IriBuf, BlankIdBuf>, definition: &NormalTermDefin
     let Some(core_definition) = context.get_normal(core) else {
         return true;
     };
+    let json_literal = type_mapping(definition) == Some(&Type::Json) && type_mapping(core_definition) == Some(&Type::Json);
+    let containers: &[ContainerKind] = if json_literal { &JSON_LITERAL_CONTAINERS } else { &EXPANDING_CONTAINERS };
     definition.reverse_property != core_definition.reverse_property
-        || definition.context.is_some() != core_definition.context.is_some()
-        || definition.index != core_definition.index
-        || EXPANDING_CONTAINERS
-            .into_iter()
-            .any(|kind| definition.container.contains(kind) != core_definition.container.contains(kind))
+        || definition.context != core_definition.context
+        || (!json_literal && definition.index != core_definition.index)
+        || containers
+            .iter()
+            .any(|kind| definition.container.contains(*kind) != core_definition.container.contains(*kind))
         || type_mapping(definition) != type_mapping(core_definition)
         || (type_mapping(definition).is_none()
             && (language(context, definition) != language(context, core_definition) || direction(context, definition) != direction(context, core_definition)))
@@ -137,6 +148,9 @@ mod tests {
 
     /// The IRI of `hasValue`.
     const HAS_VALUE: &str = "https://uri.etsi.org/ngsi-ld/hasValue";
+
+    /// The IRI of `hasJSON`.
+    const HAS_JSON: &str = "https://uri.etsi.org/ngsi-ld/hasJSON";
 
     /// The aliases of `context`, processed with the Core `@context` appended.
     async fn aliases_of(context: &Value) -> CoreTermAliases {
@@ -300,6 +314,31 @@ mod tests {
         ] {
             assert!(redefines(&json!({"t": definition}), "t").await, "{definition}");
         }
+    }
+
+    /// Expansion takes a value under a term typed `@json` whole (JSON-LD 1.1
+    /// API, Expansion Algorithm step 13.6), so a language, index or identifier
+    /// map never reshapes it (steps 13.7 and 13.8): beside the core term's own
+    /// `@json` such a container changes nothing. A list or graph container
+    /// still wraps the literal (steps 13.11 and 13.12).
+    #[tokio::test]
+    async fn only_a_list_or_graph_container_redefines_a_core_term_typed_json() {
+        for container in [json!("@index"), json!(["@index", "@set"]), json!("@language"), json!("@id")] {
+            let context = json!({"t": {"@id": HAS_JSON, "@type": "@json", "@container": container}});
+            assert!(!redefines(&context, "t").await, "{context}");
+        }
+        for container in [json!("@list"), json!("@graph")] {
+            let context = json!({"t": {"@id": HAS_JSON, "@type": "@json", "@container": container}});
+            assert!(redefines(&context, "t").await, "{context}");
+        }
+    }
+
+    /// A property-scoped context other than the core term's own changes how
+    /// a value under the term expands, however the core term scopes one.
+    #[tokio::test]
+    async fn a_scoped_context_other_than_the_core_terms_redefines_it() {
+        let context = json!({"t": {"@id": "https://uri.etsi.org/ngsi-ld/ngsildproof", "@context": {"x": "https://example.org/x"}}});
+        assert!(redefines(&context, "t").await, "{context}");
     }
 
     /// Under a context default `@language`, the core term tags its strings
