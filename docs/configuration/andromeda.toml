@@ -302,7 +302,9 @@ link_field = "combined"
 
 # The body size from which a body is parsed on a separate thread pool instead of
 # the request's own worker, so a large body does not stall unrelated requests
-# sharing that worker.
+# sharing that worker. A body that uses names its @context gives to core terms
+# counts for several times its size, since the members under those names are
+# read separately before the body is parsed.
 #
 # It must fit the platform's address width.
 blocking_threshold = "256 KiB"
