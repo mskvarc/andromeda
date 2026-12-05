@@ -18,9 +18,10 @@
 //! members too, and no state holds them: they are lifted out of a notified
 //! entity as the instances they were, and read beside it.
 //!
-//! An entity holding one of these members under a term that redefines its
-//! core term is expanded whole by the JSON-LD processor, which alone reads
-//! such a member, and the members are lifted out of its expansion instead.
+//! An entity holding a Linked Entity under a term that redefines its core
+//! term, and a notified entity holding any member so, is expanded whole by
+//! the JSON-LD processor, which alone reads such a member, and the output
+//! members are lifted out of its expansion instead.
 
 use crate::{
     assembly::entity_document,
@@ -31,7 +32,6 @@ use crate::{
     output_member_lifting::{lift_linked, lift_previous, system_times},
 };
 use andromeda_ngsi_ld_entity::{document::EntityDocument, entity_state::EntityState, refusal::EntityRefusal};
-use andromeda_ngsi_ld_lexicon::attribute_type::AttributeType;
 use andromeda_ngsi_ld_model::{
     attribute::{
         instance::{Attribute, AttributeValue},
@@ -40,6 +40,7 @@ use andromeda_ngsi_ld_model::{
     entity::Entity,
     entity_system_times::EntitySystemTimes,
 };
+use andromeda_ngsi_ld_representation::redefined_members::RedefinedMember;
 use andromeda_ngsi_ld_vocabulary::compact::properties as compact_properties;
 use derive_more::{AsMut, AsRef};
 use std::{future::Future, pin::Pin};
@@ -98,11 +99,7 @@ impl EntityExpansion<'_> {
     /// nests, does not expand or is no entity.
     pub fn received(&self, entity: Entity) -> Pin<Box<dyn Future<Output = Result<ReceivedState, ReceivedRefusal>> + Send + '_>> {
         Box::pin(async move {
-            if holds_as_written(
-                entity.attrs.values().chain(top_level_geo_members(&entity)),
-                &LINKED_ENTITY_MEMBERS,
-                Depth::Nested,
-            ) {
+            if self.holds_members_as_written() && holds_as_written(entity.attrs.values().chain(top_level_geo_members(&entity)), is_linked_entity) {
                 return self.received_through_processor(&entity).await;
             }
             let mut entity = entity;
@@ -125,16 +122,19 @@ impl EntityExpansion<'_> {
     /// member (clause 5.8.6), and the previous members it reports lifted out
     /// and read the same way, as the instances they were.
     ///
+    /// An entity holding any member as written is expanded whole by the
+    /// processor, which the typed walk leaves it to anyway, so the instances
+    /// its previous members were keep every own member the processor reads,
+    /// one held as written included.
+    ///
     /// # Errors
     ///
     /// Returns [`ReceivedRefusal::Expansion`] when the entity, or the
     /// instances its previous members were, do not expand.
     pub async fn notified(&self, entity: Entity) -> Result<ReceivedDocument, ReceivedRefusal> {
-        if holds_as_written(
-            entity.attrs.values().chain(top_level_geo_members(&entity)),
-            &previous_members(),
-            Depth::TopLevel,
-        ) {
+        if self.holds_members_as_written()
+            && (!entity.redefined.is_empty() || holds_as_written(entity.attrs.values().chain(top_level_geo_members(&entity)), |_| true))
+        {
             return self.notified_through_processor(&entity).await;
         }
         let mut entity = entity;
@@ -153,6 +153,13 @@ impl EntityExpansion<'_> {
 }
 
 impl EntityExpansion<'_> {
+    /// Whether an entity read under this expansion's context may hold a
+    /// member as written: only a term that redefines its core term makes a
+    /// reader hold one.
+    fn holds_members_as_written(&self) -> bool {
+        self.context().terms().aliases().redefines_core_terms()
+    }
+
     /// Read an entity holding a Linked Entity under a term that redefines
     /// `entity` or `entityList` as the processor expands it, every Linked
     /// Entity lifted out of the expansion and read the same way.
@@ -168,9 +175,9 @@ impl EntityExpansion<'_> {
         })
     }
 
-    /// Read a notified entity holding a previous member under a term that
-    /// redefines it as the processor expands it, every previous member lifted
-    /// out of the expansion as the instance it was.
+    /// Read a notified entity holding a member as written as the processor
+    /// expands it, every previous member lifted out of the expansion as the
+    /// instance it was.
     async fn notified_through_processor(&self, entity: &Entity) -> Result<ReceivedDocument, ReceivedRefusal> {
         let mut node = self.processor_entity_node(entity, Normalization::MemberDeletions).await?;
         let previous = node.as_mut().and_then(lift_previous);
@@ -195,21 +202,10 @@ fn received_node(mut node: ExpandedNode) -> Result<ReceivedState, ReceivedRefusa
     Ok(ReceivedState { state, system_times, linked })
 }
 
-/// The core members a peer nests Linked Entities under (clause 4.5.23).
-const LINKED_ENTITY_MEMBERS: [&str; 2] = [compact_properties::ENTITY, compact_properties::ENTITY_LIST];
-
-/// The previous member of every family (Table 5.2.14-1 `showChanges`).
-fn previous_members() -> [&'static str; AttributeType::ALL.len()] {
-    AttributeType::ALL.map(AttributeType::previous_key)
-}
-
-/// How deep into an instance's sub-attributes a held member is looked for.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Depth {
-    /// The instances of the entity's own attributes alone.
-    TopLevel,
-    /// Every instance, sub-attributes at any depth included.
-    Nested,
+/// Whether a member held as written is a Linked Entity a peer nests under
+/// `entity` or `entityList` (clause 4.5.23).
+fn is_linked_entity(member: &RedefinedMember) -> bool {
+    [compact_properties::ENTITY, compact_properties::ENTITY_LIST].contains(&member.core())
 }
 
 /// The `GeoProperty` members an entity holds beside its attributes.
@@ -221,13 +217,12 @@ fn top_level_geo_members(entity: &Entity) -> impl Iterator<Item = &AttributeValu
         .chain(entity.operation_space.iter())
 }
 
-/// Whether an instance of `members`, to `depth`, holds as written a member
-/// whose core name `cores` lists.
-fn holds_as_written<'a>(members: impl Iterator<Item = &'a AttributeValue>, cores: &[&str], depth: Depth) -> bool {
-    members.flat_map(AttributeValue::instances).any(|instance| {
-        instance.common().redefined.iter().any(|member| cores.contains(&member.core()))
-            || (depth == Depth::Nested && holds_as_written(instance.common().sub_attributes.values(), cores, depth))
-    })
+/// Whether an instance of `members`, or of their sub-attributes at any depth,
+/// holds as written a member `held` admits.
+fn holds_as_written<'a>(members: impl Iterator<Item = &'a AttributeValue>, held: fn(&RedefinedMember) -> bool) -> bool {
+    members
+        .flat_map(AttributeValue::instances)
+        .any(|instance| instance.common().redefined.iter().any(held) || holds_as_written(instance.common().sub_attributes.values(), held))
 }
 
 /// Take every previous member out of `entity`'s attributes, as an entity
