@@ -39,11 +39,11 @@ const JSON_VALUES: usize = 1_000;
 
 /// Allocations expanding the Entity of 50 and of 100 attributes under the
 /// Core @context.
-const CORE_ENTITY_EXPANSION_ALLOCATIONS: [u64; 2] = [2_028, 4_029];
+const CORE_ENTITY_EXPANSION_ALLOCATIONS: [u64; 2] = [2_028, 4_030];
 
 /// Allocations expanding the Entity of 50 and of 100 attributes under the
 /// user @context that gives `a0` a container.
-const USER_CONTEXT_ENTITY_EXPANSION_ALLOCATIONS: [u64; 2] = [2_027, 4_028];
+const USER_CONTEXT_ENTITY_EXPANSION_ALLOCATIONS: [u64; 2] = [2_027, 4_029];
 
 /// Allocations expanding the Polygon of 10,000 and of 20,000 fractional
 /// ordinates.

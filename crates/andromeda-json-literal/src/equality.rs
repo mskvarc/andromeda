@@ -1,9 +1,11 @@
 //! Whether two pieces spell the same JSON value.
 //!
 //! IETF RFC 8259 section 4 makes an object "an unordered collection", so
-//! member order is ignored; clause 4.6.3 keeps a number's mathematical value,
-//! so numbers compare by value. Arrays are ordered and compare element by
-//! element. Admission bounds the nesting, which bounds the recursion.
+//! member order is ignored: the members of two objects are compared in the
+//! order of their names, which costs the sorting of each and no search of one
+//! for the members of the other. Clause 4.6.3 keeps a number's mathematical
+//! value, so numbers compare by value. Arrays are ordered and compare element
+//! by element. Admission bounds the nesting, which bounds the recursion.
 
 use crate::piece::{JsonKind, JsonPiece};
 
@@ -29,14 +31,14 @@ pub(crate) fn same_value(left: JsonPiece<'_>, right: JsonPiece<'_>) -> bool {
             (Some(_) | None, Some(_) | None) => false,
         },
         (JsonKind::Object, JsonKind::Object) => match (left.members(), right.members()) {
-            (Some(left), Some(right)) => {
-                left.len() == right.len()
-                    && left.iter().all(|(name, value)| {
-                        right
-                            .iter()
-                            .find(|(other, _)| other == name)
-                            .is_some_and(|(_, other)| same_value(*value, *other))
-                    })
+            (Some(mut left), Some(mut right)) if left.len() == right.len() => {
+                // Stable, so a name written twice in text no literal admitted
+                // keeps its values in written order on both sides.
+                left.sort_by(|(left, _), (right, _)| left.cmp(right));
+                right.sort_by(|(left, _), (right, _)| left.cmp(right));
+                left.into_iter()
+                    .zip(right)
+                    .all(|((left_name, left), (right_name, right))| left_name == right_name && same_value(left, right))
             }
             (Some(_) | None, Some(_) | None) => false,
         },
