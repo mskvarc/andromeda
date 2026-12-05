@@ -133,55 +133,121 @@ struct InstanceParts {
 impl InstanceParts {
     /// Read the member `name` of an instance of `attribute`.
     fn read(&mut self, attribute: &AttributeName, family: Option<AttributeType>, name: &str, items: Vec<ExpandedItem>) -> Result<(), EntityRefusal> {
-        let iri = name;
-        if let Some(carrier) = ValueCarrier::from_iri(iri) {
-            if self.carrier.is_some() {
-                return Err(EntityRefusal::MemberForbidden {
-                    attribute: Some(attribute.clone()), // clone: the refusal outlives the borrowed attribute, so it owns a copy
-                    family,
+        match ExpandedMember::of(name) {
+            ExpandedMember::Carrier(carrier) => {
+                if self.carrier.is_some() {
+                    return Err(EntityRefusal::MemberForbidden {
+                        attribute: Some(attribute.clone()), // clone: the refusal outlives the borrowed attribute, so it owns a copy
+                        family,
+                        member: name.parse::<AttributeName>().map_err(EntityRefusal::ExpandedAttributeName)?,
+                    });
+                }
+                self.carrier = Some(carrier);
+                self.value = Some(value_slot(attribute, family, carrier, items)?);
+            }
+            ExpandedMember::ObservedAt => self.observed_at = Some(date_time_slot(&items, attribute, MemberShape::ObservedAt)?),
+            ExpandedMember::ExpiresAt => self.expires_at = Some(date_time_slot(&items, attribute, MemberShape::ExpiresAt)?),
+            ExpandedMember::UnitCode => self.unit_code = Some(unit_code_slot(&items, attribute)?),
+            ExpandedMember::ValueType => self.value_type = Some(reference_slot(&items, attribute, MemberShape::ValueType)?),
+            ExpandedMember::ObjectType => self.object_types = Some(references_slot(&items, attribute, MemberShape::ObjectType)?),
+            ExpandedMember::DatasetId => self.dataset_id = dataset_id(&items, attribute)?,
+            ExpandedMember::InstanceId => self.instance_id = Some(instance_id(&items, attribute)?),
+            ExpandedMember::CreatedAt => self.created_at = Some(system_instant(&items, attribute, MemberShape::CreatedAt)?),
+            ExpandedMember::ModifiedAt => self.modified_at = Some(system_instant(&items, attribute, MemberShape::ModifiedAt)?),
+            ExpandedMember::DeletedAt => self.deleted_at = Some(date_time(&items, attribute, MemberShape::DeletedAt)?),
+            ExpandedMember::EntityIdSealed => {
+                let values: Vec<ExpandedValue> = expanded_values(attribute, items)?;
+                self.entity_id_sealed = Some(sealed_entity_id(&values).map_err(|fault| EntityRefusal::proof(attribute, fault))?);
+            }
+            ExpandedMember::EntityTypeSealed => {
+                let values: Vec<ExpandedValue> = expanded_values(attribute, items)?;
+                self.entity_types_sealed = Some(sealed_entity_types(&values).map_err(|fault| EntityRefusal::proof(attribute, fault))?);
+            }
+            ExpandedMember::OutputOnly => {
+                return Err(EntityRefusal::OutputOnlyMember {
+                    attribute: attribute.clone(), // clone: the refusal outlives the borrowed attribute, so it owns a copy
                     member: name.parse::<AttributeName>().map_err(EntityRefusal::ExpandedAttributeName)?,
                 });
             }
-            self.carrier = Some(carrier);
-            self.value = Some(value_slot(attribute, family, carrier, items)?);
-        } else if iri == properties::OBSERVED_AT.as_str() {
-            self.observed_at = Some(date_time_slot(&items, attribute, MemberShape::ObservedAt)?);
-        } else if iri == properties::EXPIRES_AT.as_str() {
-            self.expires_at = Some(date_time_slot(&items, attribute, MemberShape::ExpiresAt)?);
-        } else if iri == properties::UNIT_CODE.as_str() {
-            self.unit_code = Some(unit_code_slot(&items, attribute)?);
-        } else if iri == properties::VALUE_TYPE.as_str() {
-            self.value_type = Some(reference_slot(&items, attribute, MemberShape::ValueType)?);
-        } else if iri == properties::OBJECT_TYPE.as_str() {
-            self.object_types = Some(references_slot(&items, attribute, MemberShape::ObjectType)?);
-        } else if iri == properties::DATASET_ID.as_str() {
-            self.dataset_id = dataset_id(&items, attribute)?;
-        } else if iri == properties::INSTANCE_ID.as_str() {
-            self.instance_id = Some(instance_id(&items, attribute)?);
-        } else if iri == properties::CREATED_AT.as_str() {
-            self.created_at = Some(system_instant(&items, attribute, MemberShape::CreatedAt)?);
-        } else if iri == properties::MODIFIED_AT.as_str() {
-            self.modified_at = Some(system_instant(&items, attribute, MemberShape::ModifiedAt)?);
-        } else if iri == properties::DELETED_AT.as_str() {
-            self.deleted_at = Some(date_time(&items, attribute, MemberShape::DeletedAt)?);
-        } else if iri == properties::ENTITY_ID_SEALED.as_str() {
-            let values: Vec<ExpandedValue> = expanded_values(attribute, items)?;
-            self.entity_id_sealed = Some(sealed_entity_id(&values).map_err(|fault| EntityRefusal::proof(attribute, fault))?);
-        } else if iri == properties::ENTITY_TYPE_SEALED.as_str() {
-            let values: Vec<ExpandedValue> = expanded_values(attribute, items)?;
-            self.entity_types_sealed = Some(sealed_entity_types(&values).map_err(|fault| EntityRefusal::proof(attribute, fault))?);
-        } else {
-            let member = name.parse::<AttributeName>().map_err(EntityRefusal::ExpandedAttributeName)?;
-            if is_output_only(iri) {
-                return Err(EntityRefusal::OutputOnlyMember {
-                    attribute: attribute.clone(), // clone: the refusal outlives the borrowed attribute, so it owns a copy
-                    member,
-                });
+            ExpandedMember::SubAttribute => {
+                let member = name.parse::<AttributeName>().map_err(EntityRefusal::ExpandedAttributeName)?;
+                let written = attribute_member(&member, items)?;
+                self.sub_attributes.insert(member, written);
             }
-            let written = attribute_member(&member, items)?;
-            self.sub_attributes.insert(member, written);
         }
         Ok(())
+    }
+}
+
+/// What one member of an expanded attribute instance is, by its expanded IRI.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ExpandedMember {
+    /// The value member of a family.
+    Carrier(ValueCarrier),
+    /// `observedAt`.
+    ObservedAt,
+    /// `expiresAt`.
+    ExpiresAt,
+    /// `unitCode`.
+    UnitCode,
+    /// `valueType`.
+    ValueType,
+    /// `objectType`.
+    ObjectType,
+    /// `datasetId`.
+    DatasetId,
+    /// `instanceId`.
+    InstanceId,
+    /// `createdAt`.
+    CreatedAt,
+    /// `modifiedAt`.
+    ModifiedAt,
+    /// `deletedAt`.
+    DeletedAt,
+    /// `entityIdSealed`.
+    EntityIdSealed,
+    /// `entityTypeSealed`.
+    EntityTypeSealed,
+    /// A member NGSI-LD writes only in responses or in the Temporal API.
+    OutputOnly,
+    /// Any other member: a sub-attribute.
+    SubAttribute,
+}
+
+impl ExpandedMember {
+    /// What the member whose expanded IRI is `iri` is to its instance.
+    pub(crate) fn of(iri: &str) -> ExpandedMember {
+        if let Some(carrier) = ValueCarrier::from_iri(iri) {
+            ExpandedMember::Carrier(carrier)
+        } else if iri == properties::OBSERVED_AT.as_str() {
+            ExpandedMember::ObservedAt
+        } else if iri == properties::EXPIRES_AT.as_str() {
+            ExpandedMember::ExpiresAt
+        } else if iri == properties::UNIT_CODE.as_str() {
+            ExpandedMember::UnitCode
+        } else if iri == properties::VALUE_TYPE.as_str() {
+            ExpandedMember::ValueType
+        } else if iri == properties::OBJECT_TYPE.as_str() {
+            ExpandedMember::ObjectType
+        } else if iri == properties::DATASET_ID.as_str() {
+            ExpandedMember::DatasetId
+        } else if iri == properties::INSTANCE_ID.as_str() {
+            ExpandedMember::InstanceId
+        } else if iri == properties::CREATED_AT.as_str() {
+            ExpandedMember::CreatedAt
+        } else if iri == properties::MODIFIED_AT.as_str() {
+            ExpandedMember::ModifiedAt
+        } else if iri == properties::DELETED_AT.as_str() {
+            ExpandedMember::DeletedAt
+        } else if iri == properties::ENTITY_ID_SEALED.as_str() {
+            ExpandedMember::EntityIdSealed
+        } else if iri == properties::ENTITY_TYPE_SEALED.as_str() {
+            ExpandedMember::EntityTypeSealed
+        } else if is_output_only(iri) {
+            ExpandedMember::OutputOnly
+        } else {
+            ExpandedMember::SubAttribute
+        }
     }
 }
 

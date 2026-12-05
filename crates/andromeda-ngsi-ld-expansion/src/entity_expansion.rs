@@ -8,9 +8,10 @@
 use crate::{
     attribute_fragment::AttributeFragment,
     error::ExpansionError,
+    expanded_tree::ExpandedNode,
     model_census::ModelCensus,
     normalization::Normalization,
-    processor_decoding::{decode_attribute_fragment, decode_entity, decode_temporal},
+    processor_decoding::{decode_attribute_fragment, decode_entity, decode_temporal, top_level_node},
     processor_request::{attribute_text, entity_text, patch_text},
     typed_expander::TypedExpander,
     typed_expansion::TypedExpansion,
@@ -167,6 +168,22 @@ impl<'e> EntityExpansion<'e> {
                 Ok(decode_temporal(self.processor(&text).await?, system_times)?)
             }
         }
+    }
+
+    /// The processor's expansion of an entity holding a member the typed walk
+    /// declines, as the expanded tree the assembly reads.
+    ///
+    /// # Errors
+    ///
+    /// As [`EntityExpansion::entity`].
+    pub(crate) async fn processor_entity_node<M: WrittenMember>(
+        &self,
+        entity: &Entity<M>,
+        normalization: Normalization,
+    ) -> Result<Option<ExpandedNode>, ExpansionError> {
+        self.admit_declined(|census| census.entity(entity))?;
+        let document = self.processor(&entity_text(entity, normalization)?).await?;
+        Ok(top_level_node(document)?)
     }
 
     /// Count a request the typed walk declined with `count`, when the

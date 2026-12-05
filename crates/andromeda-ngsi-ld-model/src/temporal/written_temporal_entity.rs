@@ -44,7 +44,7 @@ use andromeda_ngsi_ld_representation::{
     compact_node::{CompactNode, NodeShape, compact_member_name::CompactMemberName, context_reading::ContextReading, produced_node::ProducedNode},
     embedded_context_admission::is_native_json_member,
     expansion_key_terms::ExpansionKeyTerms,
-    redefined_members::RedefinedMembers,
+    redefined_members::{RedefinedMember, RedefinedMembers},
     string_literal::value_object_text,
     value_budget::Spent,
 };
@@ -154,20 +154,29 @@ impl WrittenTemporalEntity {
     }
 
     /// Whether the body writes any attribute (clause 5.6.11.4: "the
-    /// remaining input data").
+    /// remaining input data"), one held as written included.
     #[must_use]
     pub fn has_attributes(&self) -> bool {
-        !self.attrs.is_empty()
+        !self.attrs.is_empty() || self.held_attribute_keys().next().is_some()
     }
 
-    /// Take the named attributes out of the body, reporting what is left.
+    /// The keys of the attributes the body holds as written, each written
+    /// under a term that redefines the core term it stands for.
+    pub fn held_attribute_keys(&self) -> impl Iterator<Item = &str> {
+        self.redefined.iter().filter(|member| is_held_attribute(member)).map(RedefinedMember::key)
+    }
+
+    /// Take the named attributes out of the body, by the key each is written
+    /// under, reporting what is left.
     pub fn strip_attributes(&mut self, attributes: &[AttributeName]) -> AttributeStrip {
-        let before = self.attrs.len();
+        let before = self.attrs.len() + self.held_attribute_keys().count();
         for attribute in attributes {
             self.attrs.shift_remove(attribute.as_str());
         }
         self.unarrayed.retain(|written| !attributes.contains(written));
-        AttributeStrip::from_counts(before, self.attrs.len())
+        self.redefined
+            .retain(|member| !is_held_attribute(member) || !attributes.iter().any(|attribute| attribute.as_str() == member.key()));
+        AttributeStrip::from_counts(before, self.attrs.len() + self.held_attribute_keys().count())
     }
 
     /// Screen the body for the keys and the nulls clause 4.6.4 forbids: the
@@ -280,6 +289,22 @@ impl NodeRead for WrittenTemporalEntity {
     fn read_node<'n, N: CompactNode<'n>>(node: N) -> Result<WrittenTemporalEntity, serde_json::Error> {
         WrittenTemporalEntity::from_node(ProducedNode::recording_deletions(node)).map_err(refusal)
     }
+}
+
+/// The members of the entity itself a Temporal Evolution may write beside its
+/// identity; every other member is an attribute.
+const ENTITY_MEMBERS: [&str; 5] = [
+    compact_properties::CREATED_AT,
+    compact_properties::MODIFIED_AT,
+    compact_properties::DELETED_AT,
+    compact_properties::EXPIRES_AT,
+    compact_properties::SCOPE,
+];
+
+/// Whether a member held as written is an attribute rather than a member of
+/// the entity itself.
+fn is_held_attribute(member: &RedefinedMember) -> bool {
+    !ENTITY_MEMBERS.contains(&member.core())
 }
 
 /// Read a member the node writes: a JSON `null` is no value of any member

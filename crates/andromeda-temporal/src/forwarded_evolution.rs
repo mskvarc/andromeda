@@ -91,6 +91,14 @@ impl TemporalService {
                 taken.push(member.clone()); // clone: the names must outlive the borrow of `written.attrs` that yields them
             }
         }
+        for key in written.held_attribute_keys() {
+            let expanded = self.engine.expand_term(key, &terms).await?;
+            if claimed.iter().any(|name| name.as_str() == expanded.as_str())
+                && let Ok(member) = key.parse::<AttributeName>()
+            {
+                taken.push(member);
+            }
+        }
         written.strip_attributes(&taken);
         Ok(written)
     }
@@ -104,7 +112,8 @@ mod tests {
         stub_broker::{StubBroker, service},
         temporal_validation_reason::TemporalValidationReason,
     };
-    use andromeda_jsonld::context_spec::ContextSpec;
+    use andromeda_json_literal::JsonLiteral;
+    use andromeda_jsonld::{context_spec::ContextSpec, engine::processor::JsonLdEngine};
     use andromeda_ngsi_ld_entity::refusal::EntityRefusal;
     use andromeda_ngsi_ld_lexicon::attribute_name::AttributeName;
     use andromeda_ngsi_ld_model::{request_body::RequestBody, temporal::written_temporal_entity::WrittenTemporalEntity};
@@ -213,5 +222,33 @@ mod tests {
             .await
             .expect("nothing is taken out");
         pretty_assertions::assert_eq!(untouched.attrs.len(), 2);
+    }
+
+    /// Clause 5.6.11.4: an attribute written under a term that redefines a
+    /// core attribute name is held as written, and a registration claims it by
+    /// the expanded name the term stands for.
+    #[tokio::test]
+    async fn an_attribute_held_as_written_that_a_registration_claimed_leaves_the_local_evolution() {
+        let spec = ContextSpec::from_body(
+            JsonLiteral::admit(&json!({"loc": {"@id": "https://uri.etsi.org/ngsi-ld/location", "@type": "@json"}}).to_string()).expect("an admissible context"),
+        );
+        let engine = JsonLdEngine::builder().allow_remote(false).build().expect("the engine builds");
+        let processed = engine.expansion_context(&spec).await.expect("the context processes");
+        let text = json!({
+            "id": "urn:ngsi-ld:Vehicle:1",
+            "type": "Vehicle",
+            "brand": [{"type": "Property", "value": "x", "observedAt": "2025-01-01T00:00:00Z"}],
+            "loc": [{"type": "GeoProperty", "value": {"type": "Point", "coordinates": [1, 2]}, "observedAt": "2025-01-01T00:00:00Z"}]
+        })
+        .to_string();
+        let written = WrittenTemporalEntity::from_request_text(text.as_bytes(), processed.terms().reading()).expect("a written evolution");
+        pretty_assertions::assert_eq!(written.held_attribute_keys().collect::<Vec<_>>(), ["loc"]);
+        let location: AttributeName = "https://uri.etsi.org/ngsi-ld/location".parse().expect("a valid attribute name");
+        let remainder = service(StubBroker::new([]))
+            .without_claimed(written, &[location], &spec)
+            .await
+            .expect("the claim is taken out");
+        assert!(remainder.held_attribute_keys().next().is_none(), "{remainder:?}");
+        pretty_assertions::assert_eq!(remainder.attrs.keys().map(ToString::to_string).collect::<Vec<_>>(), vec!["brand"]);
     }
 }

@@ -13,7 +13,14 @@ use andromeda_ngsi_ld_entity::{document::slot::Slot, scopes::Scopes};
 use andromeda_ngsi_ld_geometry::geometry_census::GeometryPositionLimit;
 use andromeda_ngsi_ld_lexicon::scope::path::ScopePath;
 use andromeda_ngsi_ld_number::json_value::value_census::JsonValueLimit;
-use andromeda_ngsi_ld_representation::{compact_node::context_reading::ContextReading, decode_message::DecodeMessage};
+use andromeda_ngsi_ld_representation::{
+    compact_node::context_reading::ContextReading,
+    container_terms::ContainerTerms,
+    context_terms::ContextTerms,
+    core_term_aliases::CoreTermAliases,
+    decode_message::DecodeMessage,
+    redefined_members::RedefinedMember,
+};
 use serde_json::{Value, json, value::RawValue};
 use std::num::NonZeroUsize;
 
@@ -338,4 +345,34 @@ fn the_attributes_of_an_evolution_past_the_limit_are_cut() {
     }
     assert!(written_within(&body, 10).attrs.len() < 80);
     pretty_assertions::assert_eq!(written_within(&body, 1_000).attrs.len(), 80);
+}
+
+/// A context redefining `location` under `loc` and `scope` under `sc`.
+fn redefining_terms() -> ContextTerms {
+    let mut aliases = CoreTermAliases::keyword_spellings().clone();
+    aliases.redefine("loc", "location");
+    aliases.redefine("sc", "scope");
+    ContextTerms::new(aliases, ContainerTerms::none())
+}
+
+/// Clause 5.6.11.4: an attribute written under a term that redefines a core
+/// attribute name is held as written and is "remaining input data" all the
+/// same, and the attributes a proxied registration covers leave the body by
+/// the key they are written under, a held one too. A held `scope` is no
+/// attribute.
+#[test]
+fn an_attribute_held_as_written_remains_and_is_stripped_by_its_key() {
+    let terms = redefining_terms();
+    let body = json!({
+        "id": "urn:ngsi-ld:Vehicle:1",
+        "type": "Vehicle",
+        "sc": "/a",
+        "loc": [{"type": "GeoProperty", "value": {"type": "Point", "coordinates": [1, 2]}}]
+    });
+    let mut entity = WrittenTemporalEntity::from_request_text(body.to_string().as_bytes(), terms.reading()).expect("the body decodes");
+    assert!(entity.attrs.is_empty() && entity.has_attributes(), "{entity:?}");
+    let location = "loc".parse().expect("an attribute name");
+    pretty_assertions::assert_eq!(entity.strip_attributes(&[location]), AttributeStrip::Emptied);
+    assert!(!entity.has_attributes(), "{entity:?}");
+    pretty_assertions::assert_eq!(entity.redefined.iter().map(RedefinedMember::key).collect::<Vec<_>>(), ["sc"]);
 }
