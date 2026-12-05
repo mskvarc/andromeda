@@ -183,12 +183,18 @@ fn read_declared<'n, N: CompactNode<'n>>(object: &NodeMembers<'n, N>, token: &st
 }
 
 /// Read an object declaring no `type`.
+///
+/// A `value` written under a term that redefines it is left to the JSON-LD
+/// processor, which reads the value of an instance naming no family as a
+/// Property value, so its family is a Property without the value being read.
 fn read_typeless<'n, N: CompactNode<'n>>(object: &NodeMembers<'n, N>) -> Result<ObjectReading, ObjectRefusal> {
     Ok(match value_member_family(object)? {
         Some(family) => ObjectReading::Instance(family),
-        None => object
-            .get(compact_properties::VALUE)
-            .map_or(ObjectReading::PropertyValue, |value| ObjectReading::Instance(typeless_value_family(value))),
+        None => match object.named().filter(|(name, _)| *name == compact_properties::VALUE).last() {
+            None => ObjectReading::PropertyValue,
+            Some((name, _)) if name.redefining_term().is_some() => ObjectReading::Instance(AttributeType::Property),
+            Some((_, value)) => ObjectReading::Instance(typeless_value_family(*value)),
+        },
     })
 }
 
@@ -224,12 +230,15 @@ fn coordinates_member(token: &str) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use crate::{
-        compact_node::{CompactNode, NodeShape},
+        compact_node::{CompactNode, NodeShape, context_reading::ContextReading},
         concise_reading::{self, ArrayReading, ArrayRefusal, ObjectReading, ObjectRefusal},
+        container_terms::ContainerTerms,
+        core_term_aliases::CoreTermAliases,
         written_json::WrittenJson,
     };
+    use andromeda_json_literal::piece::JsonPiece;
     use andromeda_ngsi_ld_lexicon::attribute_type::AttributeType;
-    use serde_json::{Value, json};
+    use serde_json::{Value, json, value::RawValue};
 
     /// The reading of the object `value` is, from the text it is written as.
     fn read_from_text(value: &Value) -> Result<ObjectReading, ObjectRefusal> {
@@ -348,6 +357,29 @@ mod tests {
 
     /// The other family's value member names the family; the `value` it then
     /// carries is refused for that family after expansion.
+    /// A `value` written under a term that redefines it is the JSON-LD
+    /// processor's to expand, and an instance naming no family reads the value
+    /// it expands to as a Property value whatever it holds, so the geospatial
+    /// exception is not read off a value written under such a term.
+    #[test]
+    fn a_typeless_object_whose_value_is_under_a_redefining_term_is_a_property_instance() {
+        let mut aliases = CoreTermAliases::none();
+        aliases.redefine("v", "value");
+        aliases.alias("w", "value");
+        let containers = ContainerTerms::none();
+        let reading = ContextReading::new(&aliases, &containers);
+        for (written, family) in [
+            (r#"{"v": {"type": "Point", "coordinates": [1.0, 2.0]}}"#, AttributeType::Property),
+            (r#"{"w": {"type": "Point", "coordinates": [1.0, 2.0]}}"#, AttributeType::GeoProperty),
+        ] {
+            let text = RawValue::from_string(written.to_owned()).expect("JSON");
+            let NodeShape::Object(members) = reading.read(JsonPiece::new(&text)).shape() else {
+                panic!("an object: {written}");
+            };
+            pretty_assertions::assert_eq!(concise_reading::read_object(&members), Ok(ObjectReading::Instance(family)), "{written}");
+        }
+    }
+
     #[test]
     fn a_typeless_object_with_value_and_another_value_member_is_that_family() {
         let node = json!({"value": 1, "object": "urn:ngsi-ld:X:1"});
