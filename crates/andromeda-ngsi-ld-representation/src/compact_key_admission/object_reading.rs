@@ -1,16 +1,55 @@
-//! How JSON-LD 1.1 expansion reads one compact object: as a value, list, set
-//! or node object, from the keywords its keys stand for, and what a node
-//! object does with a key standing for each keyword.
+//! How JSON-LD 1.1 expansion reads one compact object: what each of its keys
+//! stands for, read once, the object read as a value, list, set or node
+//! object from the keywords among them, and what a node object does with a
+//! key standing for each keyword.
 
 use crate::{
     compact_node::{CompactNode, NodeMembers},
-    expansion_key_terms::ExpansionKeyTerms,
+    expansion_key_terms::{ExpansionKeyTerms, TermReading},
 };
 use jsonld_syntax::Keyword;
+use smallvec::SmallVec;
+
+/// How many keys an object's reading holds without allocating.
+const KEYS_IN_PLACE: usize = 16;
+
+/// What expansion makes of one object: the reading of each key, in member
+/// order, and what the object is read as.
+#[derive(Debug)]
+pub(super) struct ObjectReading {
+    /// What each key stands for when otherwise than a term, in member order.
+    keys: SmallVec<[Option<TermReading>; KEYS_IN_PLACE]>,
+    /// What expansion reads the object as.
+    kind: ObjectKind,
+}
+
+impl ObjectReading {
+    /// The reading of the object holding `members`, each key read once
+    /// through `terms`.
+    pub(super) fn of<'n, N: CompactNode<'n>>(members: &NodeMembers<'n, N>, terms: &ExpansionKeyTerms) -> ObjectReading {
+        let keys: SmallVec<[Option<TermReading>; KEYS_IN_PLACE]> = members.iter().map(|(name, _)| terms.reading_of(name)).collect();
+        let kind = keys.iter().map(|key| ObjectKind::called_for(*key)).min().unwrap_or(ObjectKind::Node);
+        ObjectReading { keys, kind }
+    }
+
+    /// What each key stands for when otherwise than a term, in member order.
+    pub(super) fn keys(&self) -> &[Option<TermReading>] {
+        &self.keys
+    }
+
+    /// What expansion reads the object as.
+    pub(super) const fn kind(&self) -> ObjectKind {
+        self.kind
+    }
+}
 
 /// What JSON-LD expansion reads an object as, from the keywords its keys
 /// stand for (JSON-LD 1.1 sections 9.5, 9.7 and 9.8).
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+///
+/// Declared from the strongest reading to the weakest: an object is read as
+/// the first one any of its keys calls for (JSON-LD 1.1 API, Expansion
+/// Algorithm steps 15 to 17).
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
 pub(super) enum ObjectKind {
     /// A value object: a key stands for `@value`.
     Value,
@@ -23,17 +62,15 @@ pub(super) enum ObjectKind {
 }
 
 impl ObjectKind {
-    /// What expansion reads the object holding `members` as.
-    pub(super) fn of<'n, N: CompactNode<'n>>(members: &NodeMembers<'n, N>, terms: &ExpansionKeyTerms) -> ObjectKind {
-        let keywords = || members.iter().filter_map(|(name, _)| terms.keyword_of(name));
-        if keywords().any(|keyword| keyword == Keyword::Value) {
-            ObjectKind::Value
-        } else if keywords().any(|keyword| keyword == Keyword::List) {
-            ObjectKind::List
-        } else if keywords().any(|keyword| keyword == Keyword::Set) {
-            ObjectKind::Set
-        } else {
-            ObjectKind::Node
+    /// What a key reading `key` calls the object holding it.
+    const fn called_for(key: Option<TermReading>) -> ObjectKind {
+        match key {
+            Some(TermReading::Keyword(Keyword::Value)) => ObjectKind::Value,
+            Some(TermReading::Keyword(Keyword::List)) => ObjectKind::List,
+            Some(TermReading::Keyword(Keyword::Set)) => ObjectKind::Set,
+            Some(TermReading::Keyword(_) | TermReading::LanguageMap | TermReading::KeyedMap | TermReading::Literal | TermReading::NullMapped) | None => {
+                ObjectKind::Node
+            }
         }
     }
 }
@@ -76,21 +113,28 @@ pub(super) const fn node_key(keyword: Keyword) -> NodeKey {
 #[cfg(test)]
 mod tests {
     use crate::{
-        compact_key_admission::object_reading::{NodeKey, ObjectKind, node_key},
+        compact_key_admission::object_reading::{NodeKey, ObjectKind, ObjectReading, node_key},
         compact_node::{CompactNode, NodeShape},
         expansion_key_terms::{ExpansionKeyTerms, TermReading},
-        written_json::WrittenJson,
     };
+    use andromeda_json_literal::piece::JsonPiece;
     use jsonld_syntax::Keyword;
-    use serde_json::{Value, json};
+    use serde_json::{Value, json, value::RawValue};
+
+    /// What expansion makes of the object written as `text` under `terms`:
+    /// what it reads the object as, and what each key stands for.
+    fn reading_of(text: &str, terms: &ExpansionKeyTerms) -> (ObjectKind, Vec<Option<TermReading>>) {
+        let written = RawValue::from_string(text.to_owned()).expect("the fixture is JSON");
+        let NodeShape::Object(members) = JsonPiece::new(&written).shape() else {
+            panic!("{text} is an object");
+        };
+        let reading = ObjectReading::of(&members, terms);
+        (reading.kind(), reading.keys().to_vec())
+    }
 
     /// What expansion reads `value`, an object, as under `terms`.
     fn kind_of(value: &Value, terms: &ExpansionKeyTerms) -> ObjectKind {
-        let written = WrittenJson::of(value);
-        let NodeShape::Object(members) = written.node().shape() else {
-            panic!("{value} is an object");
-        };
-        ObjectKind::of(&members, terms)
+        reading_of(&value.to_string(), terms).0
     }
 
     /// JSON-LD 1.1 API, Expansion Algorithm steps 15 to 17: an object holding
@@ -108,6 +152,38 @@ mod tests {
         ] {
             pretty_assertions::assert_eq!(kind_of(&value, &terms), kind, "{value}");
         }
+    }
+
+    /// Each key is read once, in member order, as the keyword it is spelled as
+    /// or the term the context records it as; an object holding more keys
+    /// than are held in place is read the same.
+    #[test]
+    fn each_key_of_an_object_is_read_in_member_order() {
+        let mut terms = ExpansionKeyTerms::core().clone();
+        terms.record("dropped", TermReading::NullMapped);
+        pretty_assertions::assert_eq!(
+            reading_of(r#"{"@value": 1, "type": "T", "dropped": 2, "speed": 3, "languageMap": {}}"#, &terms),
+            (
+                ObjectKind::Value,
+                vec![
+                    Some(TermReading::Keyword(Keyword::Value)),
+                    Some(TermReading::Keyword(Keyword::Type)),
+                    Some(TermReading::NullMapped),
+                    None,
+                    Some(TermReading::LanguageMap)
+                ]
+            )
+        );
+        let mut wide = serde_json::Map::new();
+        for index in 0..40 {
+            wide.insert(format!("k{index:02}"), json!(index));
+        }
+        wide.insert("z".to_owned(), json!({"@list": []}));
+        wide.insert("@list".to_owned(), json!([1]));
+        let (kind, keys) = reading_of(&Value::Object(wide).to_string(), &terms);
+        pretty_assertions::assert_eq!(kind, ObjectKind::List);
+        pretty_assertions::assert_eq!(keys.len(), 42);
+        pretty_assertions::assert_eq!(keys.iter().filter(|key| **key == Some(TermReading::Keyword(Keyword::List))).count(), 1);
     }
 
     /// JSON-LD 1.1 section 9.2 lists the seven keywords a node object keeps
