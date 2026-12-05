@@ -27,6 +27,7 @@ fn refused_path(error: &CompactKeyError) -> String {
         | CompactKeyError::EmptyType { path }
         | CompactKeyError::DroppedKeyword { path, .. }
         | CompactKeyError::NullMappedTerm { path }
+        | CompactKeyError::EmptyMapEntry { path }
         | CompactKeyError::DroppedSetIndex { path }
         | CompactKeyError::DroppedTopLevelList { path }
         | CompactKeyError::NullValue { path } => path.to_string(),
@@ -254,6 +255,45 @@ fn the_none_key_of_a_context_map_term_is_admitted() {
     let error = screened_under(&json!({"ix": {"k": {"@none": 1}}}), &terms).expect_err("a dropped keyword inside a map value is refused");
     assert!(matches!(error, CompactKeyError::DroppedKeyword { keyword: Keyword::None, .. }), "{error:?}");
     pretty_assertions::assert_eq!(refused_path(&error), "/ix/k/@none");
+}
+
+/// JSON-LD 1.1 API, Expansion Algorithm steps 13.7.4.2 and 13.8.3.7: a
+/// language, index, identifier or type map keeps a key only for the items of
+/// its value, so an entry holding none is dropped with its key.
+#[test]
+fn a_map_entry_holding_no_value_is_refused() {
+    let terms = core_and(&[("lm", TermReading::LanguageMap), ("ix", TermReading::KeyedMap)]);
+    for (value, path) in [
+        (json!({"languageMap": {"en": [], "fr": "x"}}), "/languageMap/en"),
+        (json!({"previousLanguageMap": {"@none": [], "fr": "x"}}), "/previousLanguageMap/@none"),
+        (json!({"dataset": {"k": [], "@none": {"a": 1}}}), "/dataset/k"),
+        (json!({"dataset": {"k": [[], {"@set": []}]}}), "/dataset/k"),
+        (json!({"entityMap": {"@none": {"@set": [[]]}}}), "/entityMap/@none"),
+        (json!({"a": [{"lm": {"en": []}}]}), "/a/0/lm/en"),
+        (json!({"ix": {"k": {"@set": []}}}), "/ix/k"),
+    ] {
+        let error = screened_under(&value, &terms).expect_err("an empty map entry is refused");
+        assert!(matches!(error, CompactKeyError::EmptyMapEntry { .. }), "{value}: {error:?}");
+        pretty_assertions::assert_eq!(refused_path(&error), path, "{value}");
+    }
+}
+
+/// Expansion keeps an empty array under a term as the member's empty value,
+/// and a map entry holding a value, a null among its items left to the null
+/// rule.
+#[test]
+fn an_empty_array_under_a_term_and_a_map_entry_holding_a_value_are_admitted() {
+    for value in [
+        json!({"a": [], "b": {"@set": []}}),
+        json!({"dataset": {"k": [[], 1]}}),
+        json!({"dataset": {"k": {"@set": [{"a": 1}]}}}),
+        json!({"languageMap": {"en": ["x"]}}),
+    ] {
+        assert!(screen_keys_in_nested_value(&value).is_ok(), "{value}");
+    }
+    let error = screen_keys_in_nested_value(&json!({"languageMap": {"en": [null]}})).expect_err("a null is refused");
+    assert!(matches!(error, CompactKeyError::NullValue { .. }), "{error:?}");
+    pretty_assertions::assert_eq!(refused_path(&error), "/languageMap/en/0");
 }
 
 /// JSON-LD 1.1 API, Expansion Algorithm step 13.6: the value of a term typed

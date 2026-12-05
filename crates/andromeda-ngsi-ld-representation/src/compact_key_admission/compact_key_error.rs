@@ -48,6 +48,15 @@ pub enum CompactKeyError {
         /// Where the key stands, the key itself last.
         path: JsonPointer,
     },
+    /// An entry of a language, index, identifier or type map holds no value
+    /// expansion keeps (clause 4.6.4).
+    #[error(
+        "the map entry at {path} holds no value, only empty arrays or sets, which JSON-LD expansion drops from a language, index, identifier or type map together with its key; an entry is kept when it holds a value, so it could not be returned as written"
+    )]
+    EmptyMapEntry {
+        /// Where the entry stands, its key last.
+        path: JsonPointer,
+    },
     /// A key standing for `@index` beside `@set` (clause 4.6.4).
     #[error(
         "the key at {path} stands for the JSON-LD keyword @index beside @set, which JSON-LD expansion drops when it reads the set object as its values; an index is kept on a node, value or list object, so it could not be returned as written"
@@ -90,6 +99,7 @@ impl CompactKeyError {
                 keyword,
             },
             CompactKeyError::NullMappedTerm { path } => CompactKeyError::NullMappedTerm { path: relocate(&path) },
+            CompactKeyError::EmptyMapEntry { path } => CompactKeyError::EmptyMapEntry { path: relocate(&path) },
             CompactKeyError::DroppedSetIndex { path } => CompactKeyError::DroppedSetIndex { path: relocate(&path) },
             CompactKeyError::DroppedTopLevelList { path } => CompactKeyError::DroppedTopLevelList { path: relocate(&path) },
             CompactKeyError::NullValue { path } => CompactKeyError::NullValue { path: relocate(&path) },

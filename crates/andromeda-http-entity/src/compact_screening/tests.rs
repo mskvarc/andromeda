@@ -110,6 +110,13 @@ fn null_mapped_at(path: &[PathSegment<'_>]) -> Outcome {
     })
 }
 
+/// The screening refusal of a map entry at `path` holding no value.
+fn empty_entry_at(path: &[PathSegment<'_>]) -> Outcome {
+    Outcome::Keyed(CompactKeyError::EmptyMapEntry {
+        path: JsonPointer::from_walk(path),
+    })
+}
+
 /// The screening refusal of a JSON `null` at `path`.
 fn null_at(path: &[PathSegment<'_>]) -> Outcome {
     Outcome::Keyed(CompactKeyError::NullValue {
@@ -948,6 +955,58 @@ async fn a_name_or_a_key_the_context_maps_to_null_is_refused() {
         assert_eq!(outcome_under_context(&context, &payload).await, expected, "{payload}");
         assert_eq!(outcome(&payload), Outcome::Admitted, "{payload}");
     }
+}
+
+/// JSON-LD 1.1 API, Expansion Algorithm steps 13.7.4.2 and 13.8.3.7: a
+/// language or index map keeps a key only for the items of its value, so an
+/// entry holding none is dropped with its key, in a `LanguageProperty`, in a
+/// merge of one, and in a map inside a value.
+#[test]
+fn a_map_entry_holding_no_value_is_refused() {
+    let label = |segments: &[&'static str]| {
+        let mut path = vec![PathSegment::Member("label")];
+        path.extend(segments.iter().copied().map(PathSegment::Member));
+        empty_entry_at(&path)
+    };
+    for (payload, expected) in [
+        (
+            entity(json!({"label": {"type": "LanguageProperty", "languageMap": {"fr": "x", "en": []}}})),
+            label(&["languageMap", "en"]),
+        ),
+        (entity(json!({"label": {"languageMap": {"@none": []}}})), label(&["languageMap", "@none"])),
+        (
+            entity(json!({"p": {"type": "Property", "value": {"languageMap": {"en": [], "fr": "x"}}}})),
+            empty_entry_at(&[
+                PathSegment::Member("p"),
+                PathSegment::Member("value"),
+                PathSegment::Member("languageMap"),
+                PathSegment::Member("en"),
+            ]),
+        ),
+        (
+            entity(json!({"p": {"type": "Property", "value": {"dataset": {"k": {"@set": []}}}}})),
+            empty_entry_at(&[
+                PathSegment::Member("p"),
+                PathSegment::Member("value"),
+                PathSegment::Member("dataset"),
+                PathSegment::Member("k"),
+            ]),
+        ),
+        (
+            entity(json!({"label": {"type": "LanguageProperty", "languageMap": {"en": ["a", "b"], "fr": "x"}}})),
+            Outcome::Admitted,
+        ),
+    ] {
+        assert_eq!(outcome(&payload), expected, "{payload}");
+    }
+    assert_eq!(
+        merge_outcome(&json!({"label": {"type": "LanguageProperty", "languageMap": {"en": []}}})),
+        label(&["languageMap", "en"])
+    );
+    assert_eq!(
+        merge_outcome(&json!({"label": {"type": "LanguageProperty", "languageMap": []}})),
+        label(&["languageMap"])
+    );
 }
 
 /// A key starting with `@` that is no keyword form (it holds more than

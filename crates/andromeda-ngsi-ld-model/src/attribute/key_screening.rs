@@ -19,7 +19,10 @@
 //!   its core term, or inside a sub-attribute, and only those are read;
 //! - a typed geometry is RFC 7946 positions and the foreign members written
 //!   beside them, and only the foreign members are read, which is what keeps a
-//!   large geometry out of the screening.
+//!   large geometry out of the screening;
+//! - a typed language map is keyed by language tags and holds strings, so only
+//!   an entry holding no string is refused, which expansion drops with its key
+//!   (JSON-LD 1.1 API, Expansion Algorithm step 13.7.4.2).
 //!
 //! The rule reports the first fault in the member order of the compact JSON it
 //! is stated over.
@@ -29,11 +32,8 @@ use crate::{
         geo_property_value::GeoPropertyValue,
         inline_entity::InlineEntity,
         instance::{Attribute, AttributeValue},
-        merge_instance::MergeInstance,
-        merge_member::MergeMember,
-        merge_value::MergeValue,
+        language_property::LanguageMap,
         one_or_many::OneOrMany,
-        patched::Patched,
         value::NgsiLdValue,
     },
     entity::Entity,
@@ -56,7 +56,7 @@ pub fn member_segment(name: &str) -> JsonPointerSegment {
 }
 
 /// `prefix` followed by one more segment.
-fn extended(prefix: &[JsonPointerSegment], next: JsonPointerSegment) -> Vec<JsonPointerSegment> {
+pub(crate) fn extended(prefix: &[JsonPointerSegment], next: JsonPointerSegment) -> Vec<JsonPointerSegment> {
     prefix.iter().cloned().chain([next]).collect()
 }
 
@@ -129,6 +129,7 @@ fn screen_keys_in_instance(instance: &Attribute, at: &[JsonPointerSegment], term
                 .try_for_each(|(index, value)| screen_keys_in_value(value, &extended(&at, JsonPointerSegment::Index(index)), terms)),
             WrittenSlot::Literal(literal) => screen_keys_in_written(literal, &at, terms),
             WrittenSlot::Geometry(geometry) => screen_keys_in_geometry(geometry, &at, terms),
+            WrittenSlot::LanguageMap(map) => screen_language_map(map, &at),
             WrittenSlot::Linked(OneOrMany::One(entity)) => screen_keys_in_entity(entity, &at, terms),
             WrittenSlot::Linked(OneOrMany::Many(entities)) => entities
                 .iter()
@@ -154,6 +155,8 @@ enum WrittenSlot<'a> {
     Literal(&'a JsonLiteral),
     /// A `GeoProperty` value, whose foreign members are client-written.
     Geometry(&'a GeoPropertyValue),
+    /// A language map a client wrote.
+    LanguageMap(&'a LanguageMap),
     /// Inline Linked Entities a client wrote.
     Linked(&'a InlineEntity),
     /// A member held as written under the term it was written with.
@@ -214,102 +217,20 @@ fn written_values(instance: &Attribute) -> Vec<(&'static str, WrittenSlot<'_>)> 
             .iter()
             .map(|entities| (compact_properties::ENTITY_LIST, WrittenSlot::Linked(entities)))
             .collect(),
-        Attribute::VocabProperty(_) | Attribute::LanguageProperty(_) | Attribute::JsonProperty(_) => Vec::new(),
-    }
-}
-
-/// The key rule over one merge member standing at `at`; the NGSI-LD Null
-/// carries no key.
-///
-/// # Errors
-///
-/// Returns the first key or null clause 4.6.4 refuses.
-pub fn screen_keys_in_merge_member(member: &MergeMember, at: &[JsonPointerSegment], terms: &ExpansionKeyTerms) -> Result<(), CompactKeyError> {
-    match member {
-        MergeMember::Single(instance) => screen_keys_in_merge_instance(instance, at, terms),
-        MergeMember::Multiple(instances) => instances
-            .iter()
-            .enumerate()
-            .try_for_each(|(index, instance)| screen_keys_in_merge_instance(instance, &extended(at, JsonPointerSegment::Index(index)), terms)),
-        MergeMember::NgsiLdNull => Ok(()),
-    }
-}
-
-/// The key rule over one merge instance standing at `at`: the value it
-/// writes, its seals, its members held as written and its sub-attributes, in
-/// member order.
-fn screen_keys_in_merge_instance(instance: &MergeInstance, at: &[JsonPointerSegment], terms: &ExpansionKeyTerms) -> Result<(), CompactKeyError> {
-    let mut slots: Vec<(&str, MergeSlot<'_>)> = [
-        match &instance.value {
-            Some(Patched::Set(value)) => Some((value.family().compact_value_key(), MergeSlot::Value(value))),
-            Some(Patched::Null) | None => None,
-        },
-        instance
-            .entity_id_sealed
-            .as_ref()
-            .map(|seal| (compact_properties::ENTITY_ID_SEALED, MergeSlot::Literal(seal))),
-        instance
-            .entity_type_sealed
-            .as_ref()
-            .map(|seal| (compact_properties::ENTITY_TYPE_SEALED, MergeSlot::Literal(seal))),
-    ]
-    .into_iter()
-    .flatten()
-    .collect();
-    slots.extend(instance.redefined.iter().map(|member| (member.core(), MergeSlot::Redefined(member))));
-    slots.extend(
-        instance
-            .sub_attributes
-            .iter()
-            .filter(|(name, _)| !is_native_json_member(name.as_str()))
-            .map(|(name, member)| (name.as_str(), MergeSlot::SubAttribute(member))),
-    );
-    slots.sort_unstable_by_key(|(name, _)| *name);
-    slots.into_iter().try_for_each(|(name, slot)| {
-        let at = extended(at, member_segment(name));
-        match slot {
-            MergeSlot::Value(value) => screen_keys_in_merge_value(value, &at, terms),
-            MergeSlot::Literal(literal) => screen_keys_in_written(literal, &at, terms),
-            MergeSlot::Redefined(member) => screen_keys_in_held(member, &at, terms),
-            MergeSlot::SubAttribute(member) => {
-                screen_name(name, &at, terms)?;
-                screen_keys_in_merge_member(member, &at, terms)
-            }
-        }
-    })
-}
-
-/// A member of a merge instance that can carry a key or a null the rule
-/// refuses.
-enum MergeSlot<'a> {
-    /// The value the instance writes.
-    Value(&'a MergeValue),
-    /// A client-written JSON value held as written.
-    Literal(&'a JsonLiteral),
-    /// A member held as written under the term it was written with.
-    Redefined(&'a RedefinedMember),
-    /// A sub-attribute.
-    SubAttribute(&'a MergeMember),
-}
-
-/// The key rule over the value a merge instance writes. A JSON literal of a
-/// `JsonProperty` is data the processor never expands, a language map is
-/// keyed by tags, and the identifiers of the relationship and vocabulary
-/// families are strings, so only a Property's values and a geometry's foreign
-/// members carry keys.
-fn screen_keys_in_merge_value(value: &MergeValue, at: &[JsonPointerSegment], terms: &ExpansionKeyTerms) -> Result<(), CompactKeyError> {
-    match value {
-        MergeValue::Property(value) => screen_keys_in_value(value, at, terms),
-        MergeValue::ListProperty(values) => values
-            .iter()
-            .enumerate()
-            .try_for_each(|(index, value)| screen_keys_in_value(value, &extended(at, JsonPointerSegment::Index(index)), terms)),
-        MergeValue::GeoProperty(geometry) => screen_keys_in_geometry(geometry, at, terms),
-        MergeValue::Relationship(_)
-        | MergeValue::VocabProperty(_)
-        | MergeValue::LanguageProperty(_)
-        | MergeValue::JsonProperty(_)
-        | MergeValue::ListRelationship(_) => Ok(()),
+        Attribute::LanguageProperty(language_property) => [
+            language_property
+                .language_map
+                .read()
+                .map(|map| (compact_properties::LANGUAGE_MAP, WrittenSlot::LanguageMap(map))),
+            language_property
+                .previous_language_map
+                .as_ref()
+                .map(|previous| (compact_properties::PREVIOUS_LANGUAGE_MAP, WrittenSlot::LanguageMap(previous))),
+        ]
+        .into_iter()
+        .flatten()
+        .collect(),
+        Attribute::VocabProperty(_) | Attribute::JsonProperty(_) => Vec::new(),
     }
 }
 
@@ -330,7 +251,7 @@ fn screen_keys_in_entity(entity: &Entity, at: &[JsonPointerSegment], terms: &Exp
 /// The key rule over the foreign members of a geometry standing at `at`: each
 /// name, and each value read under the term its name is. A geometry written
 /// as a string (clause 4.7.2) is no JSON-LD.
-fn screen_keys_in_geometry(geometry: &GeoPropertyValue, at: &[JsonPointerSegment], terms: &ExpansionKeyTerms) -> Result<(), CompactKeyError> {
+pub(crate) fn screen_keys_in_geometry(geometry: &GeoPropertyValue, at: &[JsonPointerSegment], terms: &ExpansionKeyTerms) -> Result<(), CompactKeyError> {
     let foreign = match geometry {
         GeoPropertyValue::Geometry(geometry) => geometry.members().map(GeoJsonMembers::foreign),
         GeoPropertyValue::Encoded(_) | GeoPropertyValue::Null(_) | GeoPropertyValue::Oversized(_) => None,
@@ -344,20 +265,20 @@ fn screen_keys_in_geometry(geometry: &GeoPropertyValue, at: &[JsonPointerSegment
 
 /// The name rule over a member standing below the top level at `at`, its
 /// name last.
-fn screen_name(name: &str, at: &[JsonPointerSegment], terms: &ExpansionKeyTerms) -> Result<(), CompactKeyError> {
+pub(crate) fn screen_name(name: &str, at: &[JsonPointerSegment], terms: &ExpansionKeyTerms) -> Result<(), CompactKeyError> {
     let parent = at.split_last().map_or(at, |(_, parent)| parent);
     screen_member_name(name, NameStanding::Attribute, terms).map_err(|error| error.relocated(|path| located(parent, path)))
 }
 
 /// The key rule over one client-written value.
-fn screen_keys_in_value(value: &NgsiLdValue, at: &[JsonPointerSegment], terms: &ExpansionKeyTerms) -> Result<(), CompactKeyError> {
+pub(crate) fn screen_keys_in_value(value: &NgsiLdValue, at: &[JsonPointerSegment], terms: &ExpansionKeyTerms) -> Result<(), CompactKeyError> {
     screen_keys_in_written(value.literal(), at, terms)
 }
 
 /// The key rule over one value carried as written, standing at `at` below the
 /// top level, read by the representation crate's own walk and located from
 /// the top of the entity.
-fn screen_keys_in_written(value: &JsonLiteral, at: &[JsonPointerSegment], terms: &ExpansionKeyTerms) -> Result<(), CompactKeyError> {
+pub(crate) fn screen_keys_in_written(value: &JsonLiteral, at: &[JsonPointerSegment], terms: &ExpansionKeyTerms) -> Result<(), CompactKeyError> {
     screen_keys_in_nested_value(value.piece(), terms).map_err(|error| error.relocated(|path| located(at, path)))
 }
 
@@ -369,8 +290,20 @@ fn screen_keys_under(name: &str, value: &JsonLiteral, at: &[JsonPointerSegment],
 
 /// The key rule over a member held as written, standing at `at`, read under
 /// the term it was written with.
-fn screen_keys_in_held(member: &RedefinedMember, at: &[JsonPointerSegment], terms: &ExpansionKeyTerms) -> Result<(), CompactKeyError> {
+pub(crate) fn screen_keys_in_held(member: &RedefinedMember, at: &[JsonPointerSegment], terms: &ExpansionKeyTerms) -> Result<(), CompactKeyError> {
     screen_keys_under(member.key(), member.value(), at, terms)
+}
+
+/// The key rule over a language map standing at `at`: an entry holding no
+/// string, which JSON-LD expansion drops with its key (JSON-LD 1.1 API,
+/// Expansion Algorithm step 13.7.4.2). Its keys are language tags, which the
+/// decode reads, and its strings are data.
+pub(crate) fn screen_language_map(map: &LanguageMap, at: &[JsonPointerSegment]) -> Result<(), CompactKeyError> {
+    map.0.iter().find(|(_, strings)| strings.string_count() == 0).map_or(Ok(()), |(key, _)| {
+        Err(CompactKeyError::EmptyMapEntry {
+            path: JsonPointer::from_segments(extended(at, member_segment(&key.to_string()))),
+        })
+    })
 }
 
 /// A pointer the representation crate's walk reported from the value it was
