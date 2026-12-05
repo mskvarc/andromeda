@@ -11,7 +11,10 @@
 //! either polarity, the complements of `!=` and `!~=` included. A statement
 //! that leaves it out reads [`LiteralGuard::held`] beside it, in the same
 //! snapshot, and answers nothing from the narrowed reading when the guard
-//! finds a JSON literal.
+//! finds a JSON literal. A count whose guard finds one reads which guarded
+//! Attributes hold a literal ([`LiteralGuard::holders`]) and walks again,
+//! keeping the literal readings of those alone, behind the guard of the rest
+//! ([`LiteralGuard::without`]).
 //!
 //! Only a comparison of a top-level instance's own value that reads a JSON
 //! literal is guarded. A comparison with a time value reads none, and a member
@@ -27,7 +30,7 @@ use crate::{
         resolved_filter::{ResolvedFilter, ResolvedTerm},
     },
     query_names::QueryNames,
-    written_instance_keys::{holding_kind, instance_of},
+    written_instance_keys::{holding_kind, instance_of, literal_key},
 };
 use andromeda_ngsi_ld_query::filter::reading::{filter_reading::FilterReading, term_reading::Test, terminal::Terminal};
 use andromeda_postgresql_schema::current::CurrentAttributes;
@@ -36,7 +39,7 @@ use andromeda_postgresql_seaquery::{
     literal::{false_literal, int_literal},
 };
 use andromeda_postgresql_stored_values::{attribute_name_key::AttributeNameKey, value_kind::ValueKind};
-use sea_query::{DynIden, Expr, ExprTrait, Query, SimpleExpr};
+use sea_query::{DynIden, Expr, ExprTrait, Query, SelectStatement, SimpleExpr, UnionType};
 
 /// Whether a comparison of an own value reads the JSON literal a Property may
 /// hold.
@@ -123,6 +126,38 @@ impl LiteralGuard {
             .reduce(ExprTrait::or)
             .unwrap_or_else(false_literal)
     }
+
+    /// The guarded Attributes some current instance of which holds a JSON
+    /// literal, in the branch `schema` (`None` for the live branch): one row
+    /// per such Attribute, its key in the one column.
+    ///
+    /// A `UNION ALL` of `SELECT <key> WHERE <probe>`, one arm per Attribute,
+    /// each probe the one [`LiteralGuard::held`] disjoins, its key written into
+    /// the statement, so each arm is read as cheaply as the guard.
+    #[must_use]
+    pub fn holders(&self, schema: Option<&DynIden>) -> SelectStatement {
+        self.attributes
+            .iter()
+            .map(|attribute| Query::select().expr(literal_key(*attribute)).and_where(held_by(*attribute, schema)).take())
+            .reduce(|mut arms, arm| {
+                arms.union(UnionType::All, arm);
+                arms
+            })
+            .unwrap_or_else(|| Query::select().expr(int_literal(0)).and_where(false_literal()).take())
+    }
+
+    /// The guard of the Attributes this guard covers that `holders` does not
+    /// name; `None` when it names every one.
+    ///
+    /// A walk behind it keeps the literal readings of `holders`, which it does
+    /// not cover, and leaves out the rest behind their own probes, in its own
+    /// snapshot, so a literal written into one of them after `holders` was
+    /// read trips it.
+    #[must_use]
+    pub fn without(&self, holders: &[AttributeNameKey]) -> Option<LiteralGuard> {
+        let attributes: Vec<AttributeNameKey> = self.attributes.iter().copied().filter(|attribute| !holders.contains(attribute)).collect();
+        (!attributes.is_empty()).then_some(LiteralGuard { attributes })
+    }
 }
 
 /// Whether some current instance of the Attribute keyed `attribute`, in the
@@ -193,7 +228,12 @@ mod tests {
 
     /// The keys `q` guards, `None` when it guards nothing.
     fn guarded(q: &str) -> Option<Vec<i32>> {
-        LiteralGuard::of(&reading_of(q), &names()).map(|guard| guard.attributes.iter().map(|attribute| attribute.get()).collect())
+        keys(LiteralGuard::of(&reading_of(q), &names()))
+    }
+
+    /// The keys `guard` covers, `None` for no guard.
+    fn keys(guard: Option<LiteralGuard>) -> Option<Vec<i32>> {
+        guard.map(|guard| guard.attributes.iter().map(|attribute| attribute.get()).collect())
     }
 
     #[test]
@@ -304,6 +344,48 @@ mod tests {
         assert_statement_snapshot!(
             "literal-guard-the-guard-writes-each-key-and-the-object-value-kind-into-the-statement",
             statement
+        );
+    }
+
+    /// `q=temperature>1;speed<5`, guarding `speed` (7) and `temperature` (12).
+    fn speed_and_temperature() -> LiteralGuard {
+        LiteralGuard::of(&reading_of("\"https://example.com/temperature\">1;\"https://example.com/speed\"<5"), &names()).expect("two own values compared")
+    }
+
+    #[test]
+    fn the_guard_without_its_holders_guards_the_rest() {
+        assert_eq!(keys(speed_and_temperature().without(&[AttributeNameKey::from(12)])), Some(vec![7]));
+    }
+
+    #[test]
+    fn a_guard_without_every_holder_guards_nothing() {
+        assert_eq!(
+            keys(speed_and_temperature().without(&[AttributeNameKey::from(7), AttributeNameKey::from(12)])),
+            None
+        );
+    }
+
+    #[test]
+    fn a_holder_the_guard_does_not_cover_changes_nothing() {
+        assert_eq!(keys(speed_and_temperature().without(&[AttributeNameKey::from(40)])), Some(vec![7, 12]));
+    }
+
+    /// Each key is written into the statement, as the guard writes it, so the
+    /// read binds no value.
+    #[test]
+    fn the_holders_read_returns_each_guarded_attribute_holding_a_literal() {
+        let statement = speed_and_temperature().holders(None);
+        let (_, values) = statement.build(PostgresQueryBuilder);
+        assert!(values.0.is_empty(), "{values:?}");
+        assert_statement_snapshot!("literal-guard-the-holders-read-returns-each-guarded-attribute-holding-a-literal", statement);
+    }
+
+    #[test]
+    fn the_holders_read_reads_the_attributes_of_its_branch() {
+        let schema = Alias::new("snapshot_1").into_iden();
+        assert_statement_snapshot!(
+            "literal-guard-the-holders-read-reads-the-attributes-of-its-branch",
+            speed_and_temperature().holders(Some(&schema))
         );
     }
 

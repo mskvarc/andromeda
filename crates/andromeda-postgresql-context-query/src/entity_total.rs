@@ -47,26 +47,43 @@ pub enum EntityTotal {
 pub struct TotalCount {
     /// The count over the whole selection. It answers no total (NULL) when
     /// it walks the selection and the guard it walks behind finds a JSON
-    /// literal among the guarded Attributes, and `literal_walk` then runs in
-    /// its place.
+    /// literal among the guarded Attributes, and `literal` then counts.
     pub count: SelectStatement,
     /// The count run instead after some steps of a keyed page, `None` for a
     /// page whose rows name no gated step.
     pub walked: Option<WalkedCount>,
-    /// `SELECT COUNT(*)` over the selection under the whole filter reading
-    /// every JSON literal, run in place of a count whose guard finds one and
-    /// which so answers no total; `None` when no count is guarded.
-    pub literal_walk: Option<SelectStatement>,
+    /// The statements counting in place of a count whose guard finds a JSON
+    /// literal and which so answers no total; `None` when no count is
+    /// guarded. Boxed, as only a count past a tripped guard reads them.
+    pub literal: Option<Box<LiteralCounts>>,
 }
 
-/// The count a page runs for its total, and the walk run in its place when
-/// it answers none.
+/// The count a page runs for its total, and the statements counting in its
+/// place when it answers none.
 pub struct ChosenCount {
     /// The count the page's gated step chose.
     pub count: SelectStatement,
-    /// The walk reading every JSON literal, run when `count` answers no
-    /// total; `None` when `count` always answers one.
-    pub literal_walk: Option<SelectStatement>,
+    /// The statements counting when `count` answers no total; `None` when
+    /// `count` always answers one. Boxed, as only a count past a tripped
+    /// guard reads them.
+    pub literal: Option<Box<LiteralCounts>>,
+}
+
+/// The statements counting a total after the guard of a count found a JSON
+/// literal among the Attributes it reads without one.
+///
+/// The store reads `holders`, then walks the selection keeping the literal
+/// readings of those Attributes alone, behind the guard of the rest
+/// ([`build_narrowed_count`](crate::entity::build_narrowed_count)), and runs
+/// `every_literal` when no Attribute is left to guard or that walk's guard
+/// finds a JSON literal too.
+pub struct LiteralCounts {
+    /// The guarded Attributes holding a JSON literal, one row with its key
+    /// each. It binds no value, so any plan serves it.
+    pub holders: SelectStatement,
+    /// `SELECT COUNT(*)` over the selection under the whole filter reading
+    /// every JSON literal, which always answers.
+    pub every_literal: SelectStatement,
 }
 
 /// The selection walked and counted without reading candidates, behind the
@@ -93,8 +110,7 @@ pub struct WalkedCount {
     /// `SELECT COUNT(*)` over the selection under the whole filter, behind
     /// the guard of the JSON literals its `q` compares: it answers no total
     /// (NULL) when the guard finds a JSON literal among the guarded
-    /// Attributes, and the literal walk of its [`TotalCount`] then runs in
-    /// its place.
+    /// Attributes, and the literal counts of its [`TotalCount`] then count.
     pub select: SelectStatement,
     /// The steps whose page this count is run for.
     pub after: &'static [GatedStep],
@@ -102,18 +118,15 @@ pub struct WalkedCount {
 
 impl TotalCount {
     /// The count to run for a page the gated `step` answered, `None` when
-    /// its rows name none, beside the walk run in its place when it answers
-    /// no total.
+    /// its rows name none, beside the statements counting in its place when
+    /// it answers no total.
     #[must_use]
     pub fn for_step(self, step: Option<GatedStep>) -> ChosenCount {
         let count = match (step, self.walked) {
             (Some(step), Some(walked)) if walked.after.contains(&step) => walked.select,
             (Some(GatedStep::ShortWalk | GatedStep::Candidates | GatedStep::FullWalk | GatedStep::ContinuedWalk) | None, _) => self.count,
         };
-        ChosenCount {
-            count,
-            literal_walk: self.literal_walk,
-        }
+        ChosenCount { count, literal: self.literal }
     }
 }
 
@@ -154,8 +167,8 @@ pub(crate) struct TotalSource<'a> {
 /// page's short walk answered. The whole filter is `whole` when the page
 /// compiled it, and is compiled here otherwise, only for a total that is
 /// counted. A count that walks reads its `q` behind the guard of the JSON
-/// literals it compares ([`CountWalks`]), and the walk reading every literal
-/// counts in its place when the guard finds one.
+/// literals it compares ([`CountWalks`]), and [`LiteralCounts`] count in its
+/// place when the guard finds one.
 ///
 /// # Errors
 ///
@@ -190,7 +203,7 @@ pub(crate) fn entity_total(
         None => TotalCount {
             count: selection_count(source, walk),
             walked: None,
-            literal_walk: literal,
+            literal,
         },
         Some(candidates) => {
             let (reads, after) = match candidates {
@@ -231,7 +244,7 @@ pub(crate) fn entity_total(
             TotalCount {
                 count: keyed_count(&relations, source.schema, source.rows, reads, walk),
                 walked: Some(WalkedCount { select: walked, after }),
-                literal_walk: literal,
+                literal,
             }
         }
     };
@@ -284,9 +297,9 @@ pub(crate) fn count_over(relations: EntityRelations, schema: Option<&DynIden>, s
 #[cfg(test)]
 mod tests {
     use crate::{
-        entity::build_query,
+        entity::{build_narrowed_count, build_query},
         entity_page::GatedStep,
-        entity_total::{EntityTotal, TotalCount, WalkedCount, walked_after},
+        entity_total::{EntityTotal, LiteralCounts, TotalCount, WalkedCount, walked_after},
     };
     use andromeda_context_space::context_target::ContextTarget;
     use andromeda_ngsi_ld_query::{
@@ -314,11 +327,18 @@ mod tests {
         Query::select().column(Alias::new("x")).from(Alias::new(table)).take()
     }
 
+    fn literal() -> Box<LiteralCounts> {
+        Box::new(LiteralCounts {
+            holders: from("holders"),
+            every_literal: from("literal"),
+        })
+    }
+
     fn gated(after: &'static [GatedStep]) -> TotalCount {
         TotalCount {
             count: from("counted"),
             walked: Some(WalkedCount { select: from("walked"), after }),
-            literal_walk: Some(from("literal")),
+            literal: Some(literal()),
         }
     }
 
@@ -331,11 +351,17 @@ mod tests {
     }
 
     /// Whichever count a step chooses, a guard of it that finds a JSON
-    /// literal answers no total, and the walk reading every literal counts
-    /// in its place.
+    /// literal answers no total, and the literal counts count in its place.
     #[test]
-    fn the_literal_walk_is_returned_beside_each_chosen_count() {
-        let rendered = |statement: Option<SelectStatement>| statement.map(|statement| statement.to_string(PostgresQueryBuilder));
+    fn the_literal_counts_are_returned_beside_each_chosen_count() {
+        let rendered = |literal: Option<Box<LiteralCounts>>| {
+            literal.map(|literal| {
+                (
+                    literal.holders.to_string(PostgresQueryBuilder),
+                    literal.every_literal.to_string(PostgresQueryBuilder),
+                )
+            })
+        };
         for step in [
             Some(GatedStep::ShortWalk),
             Some(GatedStep::Candidates),
@@ -344,8 +370,8 @@ mod tests {
             None,
         ] {
             assert_eq!(
-                rendered(gated(&[GatedStep::ShortWalk]).for_step(step).literal_walk),
-                rendered(Some(from("literal"))),
+                rendered(gated(&[GatedStep::ShortWalk]).for_step(step).literal),
+                rendered(Some(literal())),
                 "{step:?}"
             );
         }
@@ -391,7 +417,7 @@ mod tests {
     fn names() -> QueryNames {
         QueryNames {
             attributes: ResolvedNames::from_pairs(
-                [("temperature", 12), ("observedOn", 13)]
+                [("speed", 7), ("temperature", 12), ("observedOn", 13), ("isParkedIn", 19), ("category", 20)]
                     .map(|(name, key)| (format!("https://example.com/{name}").parse().expect("valid name"), AttributeNameKey::from(key))),
             ),
             types: ResolvedNames::default(),
@@ -455,7 +481,7 @@ mod tests {
             &PageWindow::offset(0, 0),
         );
         assert!(total.walked.is_none());
-        assert!(total.literal_walk.is_some());
+        assert!(total.literal.is_some());
         assert_statement_snapshot!("entity-total-a-top-level-disjunction-counts-by-the-guarded-walk-of-the-selection", total.count);
     }
 
@@ -464,7 +490,101 @@ mod tests {
         let total = counts_of("\"https://example.com/temperature\"~=\"text-71.*\"", &PageWindow::offset(100, 0));
         assert_statement_snapshot!(
             "entity-total-the-literal-walk-counts-the-whole-filter-with-every-literal-reading",
-            total.literal_walk.expect("a guarded count has a literal walk")
+            total.literal.expect("a guarded count has literal counts").every_literal
+        );
+    }
+
+    /// The walk counting `q` after the read of its guarded Attributes found
+    /// JSON literals in those keyed `holders`.
+    fn narrowed_of(q: &str, holders: &[i32]) -> Option<SelectStatement> {
+        let compiled = query(q);
+        let planning = build_query(
+            &ContextTarget::Live,
+            &compiled,
+            &PageWindow::offset(100, 0),
+            CountPolicy::Emit,
+            &names(),
+            OrderingReach::Whole,
+        )
+        .expect("valid entity query")
+        .total_planning;
+        let holders: Vec<AttributeNameKey> = holders.iter().copied().map(AttributeNameKey::from).collect();
+        build_narrowed_count(&ContextTarget::Live, &compiled, &names(), planning, &holders).expect("valid narrowed count")
+    }
+
+    /// The guard of a narrowed walk and the walk behind it, values inlined.
+    fn guard_and_walk(statement: &SelectStatement) -> (String, String) {
+        let sql = statement.to_string(PostgresQueryBuilder);
+        let (guard, walk) = sql.split_once("THEN NULL::bigint").expect("a guarded walk");
+        (guard.to_owned(), walk.to_owned())
+    }
+
+    /// Every literal reading, and every probe of the guard, first tests that
+    /// the instance is a Property holding an object, once each.
+    fn literal_readings(sql: &str) -> usize {
+        sql.matches(r#""ca"."attribute_kind" = (1) AND "ca"."value_object" IS NOT NULL"#).count()
+    }
+
+    /// `temperature` (12) holds a JSON literal and `speed` (7) none, so the
+    /// walk keeps `temperature`'s literal reading and probes `speed` alone.
+    #[test]
+    fn the_narrowed_walk_keeps_the_literal_readings_of_its_holders_behind_the_guard_of_the_rest() {
+        let q = "\"https://example.com/speed\">100;\"https://example.com/temperature\">100";
+        let narrowed = narrowed_of(q, &[12]).expect("speed is left to guard");
+        let (guard, walk) = guard_and_walk(&narrowed);
+        assert!(guard.contains(r#""ca"."attribute_name_key" = (7)"#), "{guard}");
+        assert!(!guard.contains("(12)"), "{guard}");
+        assert_eq!(literal_readings(&guard), 1, "{guard}");
+        assert_eq!(literal_readings(&walk), 1, "{walk}");
+        let every_literal = counts_of(q, &PageWindow::offset(100, 0))
+            .literal
+            .expect("a guarded count has literal counts")
+            .every_literal
+            .to_string(PostgresQueryBuilder);
+        assert_eq!(literal_readings(&every_literal), 2, "{every_literal}");
+        assert_statement_snapshot!(
+            "entity-total-the-narrowed-walk-keeps-the-literal-readings-of-its-holders-behind-the-guard-of-the-rest",
+            narrowed
+        );
+    }
+
+    #[test]
+    fn no_narrowed_walk_is_left_when_every_guarded_attribute_holds_a_literal() {
+        assert!(narrowed_of("\"https://example.com/speed\">100;\"https://example.com/temperature\">100", &[7, 12]).is_none());
+    }
+
+    /// No Attribute holds a JSON literal once the one that tripped the guard
+    /// is gone, so the walk is the one the first count ended on.
+    #[test]
+    fn a_narrowed_walk_without_holders_is_the_walk_the_first_count_ended_on() {
+        let q = "\"https://example.com/speed\">100;\"https://example.com/temperature\">100";
+        let walked = counts_of(q, &PageWindow::offset(100, 0))
+            .walked
+            .expect("a keyed page has a walked count")
+            .select;
+        assert_eq!(
+            narrowed_of(q, &[]).expect("both are left to guard").to_string(PostgresQueryBuilder),
+            walked.to_string(PostgresQueryBuilder)
+        );
+    }
+
+    /// A Linked Entity hop's landing Attribute is guarded like an own one, so
+    /// holding a literal it keeps its reading while `speed` is probed.
+    #[test]
+    fn a_hop_landing_on_a_holder_keeps_its_literal_reading_while_the_rest_is_guarded() {
+        let narrowed = narrowed_of(
+            "\"https://example.com/isParkedIn\"{\"https://example.com/category\"}==\"commercial\";\"https://example.com/speed\">1",
+            &[20],
+        )
+        .expect("speed is left to guard");
+        let (guard, walk) = guard_and_walk(&narrowed);
+        assert!(guard.contains(r#""ca"."attribute_name_key" = (7)"#), "{guard}");
+        assert!(!guard.contains("(20)"), "{guard}");
+        assert_eq!(literal_readings(&guard), 1, "{guard}");
+        assert_eq!(literal_readings(&walk), 1, "{walk}");
+        assert_statement_snapshot!(
+            "entity-total-a-hop-landing-on-a-holder-keeps-its-literal-reading-while-the-rest-is-guarded",
+            narrowed
         );
     }
 
@@ -473,10 +593,10 @@ mod tests {
         let count = TotalCount {
             count: from("counted"),
             walked: None,
-            literal_walk: None,
+            literal: None,
         };
         let chosen = count.for_step(Some(GatedStep::ShortWalk));
-        assert!(chosen.literal_walk.is_none());
+        assert!(chosen.literal.is_none());
         assert_statement_snapshot!("entity-total-a-count-without-a-walk-runs-whatever-the-step", chosen.count);
     }
 
