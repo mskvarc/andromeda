@@ -62,6 +62,11 @@ pub enum StoreInvariant {
         /// The value the rows carried.
         step: i16,
     },
+    /// A count of an entity query answered no total, and no count answers one
+    /// in its place: only a count behind a guard of JSON literals answers
+    /// none, and the walk run in its place counts every match.
+    #[error("an entity count answered no total and no count answers in its place")]
+    UnansweredCount,
     /// Counting the registration rows answered a negative number.
     #[error("the registration rows counted {count}, which is no count")]
     NegativeRegistrationCount {
@@ -93,6 +98,14 @@ mod tests {
             rows: 3,
         };
         pretty_assertions::assert_eq!(invariant.to_string(), "entity delete given 2 expectations for 3 rows");
+    }
+
+    #[test]
+    fn an_unanswered_count_says_no_count_answers_in_its_place() {
+        pretty_assertions::assert_eq!(
+            StoreInvariant::UnansweredCount.to_string(),
+            "an entity count answered no total and no count answers in its place"
+        );
     }
 
     #[test]

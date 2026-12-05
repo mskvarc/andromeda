@@ -2,6 +2,7 @@
 //! filter, ordered and windowed, the plan left to the planner.
 
 use crate::{
+    count_walk::CountWalk,
     entity::PageAnswer,
     entity_conditions::{Filtering, GeoFilter, QFilter, entity_conditions},
     entity_page::{PageTotal, StepColumn, heads_over},
@@ -101,7 +102,8 @@ fn plain_total(source: &PageSource<'_>, condition: &Condition, filtering: Filter
                 reading: source.reading,
             };
             let relations = EntityRelations::for_count(source.query, &source.names.types, source.schema);
-            PageTotal::Counted(Box::new(selection_count(&total_source, relations, condition.clone())))
+            let walk = CountWalk::plain(&total_source, relations, condition.clone());
+            PageTotal::Counted(Box::new(selection_count(&total_source, walk)))
         }
     }
 }

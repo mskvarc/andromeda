@@ -1,0 +1,15 @@
+---
+source: crates/andromeda-postgresql-context-query/src/count_walk.rs
+---
+SELECT
+  (
+    CASE
+      WHEN ("held") THEN NULL::bigint
+      ELSE (
+        SELECT
+          COUNT(*)
+        FROM
+          "entities"
+      )
+    END
+  )

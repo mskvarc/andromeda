@@ -245,8 +245,8 @@ fn statements(compiled: &CompiledEntityQuery, window: &PageWindow, count: CountP
     let counts = match total {
         EntityTotal::Omitted => Vec::new(),
         EntityTotal::OnPageRows { uncounted: total } | EntityTotal::Counted(total) => {
-            let TotalCount { count, walked } = total;
-            [count].into_iter().chain(walked.map(|walked| walked.select)).collect()
+            let TotalCount { count, walked, literal_walk } = total;
+            [count].into_iter().chain(walked.map(|walked| walked.select)).chain(literal_walk).collect()
         }
     };
     [select, ids].into_iter().chain(counts).collect()

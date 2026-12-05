@@ -24,7 +24,7 @@ use andromeda_postgresql_branch::schema_iden;
 use andromeda_postgresql_context_query::{
     entity::{self as entity_sql, PageAnswer},
     entity_page::{GATED_STEP_COLUMN, GatedStep, TOTAL_COUNT_COLUMN, WITHIN_HORIZON_COLUMN},
-    entity_total::EntityTotal,
+    entity_total::{ChosenCount, EntityTotal},
     filter_reads::counted_attributes,
     horizon_read::{FARTHEST_COLUMN, MATCHED_COLUMN, horizon_read},
 };
@@ -119,9 +119,9 @@ impl EntityRepository {
             EntityTotal::Omitted => None,
             EntityTotal::OnPageRows { uncounted } => match window_count {
                 Some(count) => Some(count),
-                None => Some(self.count_matches(&uncounted.for_step(step), built.total_planning).await?),
+                None => Some(self.count_total(uncounted.for_step(step), built.total_planning).await?),
             },
-            EntityTotal::Counted(count) => Some(self.count_matches(&count.for_step(step), built.total_planning).await?),
+            EntityTotal::Counted(count) => Some(self.count_total(count.for_step(step), built.total_planning).await?),
         };
 
         Ok(QueryOutcome {
@@ -160,15 +160,38 @@ impl EntityRepository {
         Ok(OrderingReach::read(read.need, matched, farthest))
     }
 
+    /// Run the count `chosen` names as `planning` asks and read back the
+    /// total. A count whose guard finds a JSON literal among the Attributes
+    /// it reads without one answers no total, and the walk reading every
+    /// literal then counts in its place, a statement of its own in a
+    /// snapshot of its own.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ContextStoreError`] when no connection is free within the
+    /// acquire deadline, a statement fails or returns no row, the transaction
+    /// it runs in cannot begin, or a count answers no total and no walk
+    /// answers one in its place.
+    async fn count_total(&self, chosen: ChosenCount, planning: StatementPlanning) -> Result<i64, ContextStoreError> {
+        if let Some(total) = self.count_matches(&chosen.count, planning).await? {
+            return Ok(total);
+        }
+        let walk = chosen.literal_walk.ok_or(StoreInvariant::UnansweredCount)?;
+        self.count_matches(&walk, planning)
+            .await?
+            .ok_or_else(|| ContextStoreError::from(StoreInvariant::UnansweredCount))
+    }
+
     /// Run a `COUNT` statement as `planning` asks, on a connection of the
-    /// read share, and read back its one value.
+    /// read share, and read back its one value, `None` where it answers no
+    /// total.
     ///
     /// # Errors
     ///
     /// Returns [`ContextStoreError`] when no connection is free within the
     /// acquire deadline, the statement fails or returns no row, or the
     /// transaction it runs in cannot begin.
-    async fn count_matches(&self, count: &SelectStatement, planning: StatementPlanning) -> Result<i64, ContextStoreError> {
+    async fn count_matches(&self, count: &SelectStatement, planning: StatementPlanning) -> Result<Option<i64>, ContextStoreError> {
         let rows = self.reads.acquire_planned(planning).await?.fetch(count).await?;
         let total = rows.first().ok_or(sqlx::Error::RowNotFound)?;
         Ok(total.try_get(0)?)

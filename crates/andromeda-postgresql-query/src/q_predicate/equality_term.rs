@@ -7,6 +7,7 @@ use crate::q_predicate::{
     json_literal_target::{literal_carries, literal_within},
     language_map::{LanguageMap, LanguageSelection},
     language_term::some_string_in_range,
+    literal_guard::LiteralReading,
     own_value_arms::OwnValueArms,
     structured_target::{carries_operand, contains_operand},
     typed_column::{typed_column_condition, typed_field_conditions, typed_field_keys},
@@ -30,14 +31,15 @@ use sea_query::{Condition, ExprTrait, SimpleExpr};
 /// Clause 4.9 compares every member of a value list with the equality
 /// operator, so the list holds when any of them matches. A target-language
 /// path addresses `languageMap` keys instead, and is decided over the map's
-/// strings one by one.
+/// strings one by one. The JSON literal a Property holds is read as `literal`
+/// says.
 #[must_use]
-pub(crate) fn equals_any_value(operands: &[Operand], row: InstanceRow) -> Condition {
+pub(crate) fn equals_any_value(operands: &[Operand], row: InstanceRow, literal: LiteralReading) -> Condition {
     match operands {
-        [operand] => carries_any_target_value(operand, row),
+        [operand] => carries_any_target_value(operand, row, literal),
         operands => operands
             .iter()
-            .fold(Condition::any(), |cond, operand| cond.add(carries_any_target_value(operand, row))),
+            .fold(Condition::any(), |cond, operand| cond.add(carries_any_target_value(operand, row, literal))),
     }
 }
 
@@ -48,15 +50,15 @@ pub(crate) fn equals_any_value(operands: &[Operand], row: InstanceRow) -> Condit
 /// `languageMap`, a `ListProperty`'s `valueList`, a `ListRelationship`'s
 /// `objectList`, a multi-term `VocabProperty`'s `vocab` and an array-valued
 /// Property all live in `value_object`, where an equality "Is included in the
-/// target value", and so does a JSON literal, read as the JSON it holds.
-/// Clause 4.9 names each of them a target value, so every reading is tested
-/// and disjoined; the row's own check constraint leaves exactly one value
-/// column populated per row, and a stored structured value is either a JSON
-/// literal or none, so at most one disjunct holds. Unequal is the total
-/// negation of this same disjunction, so the two operators cannot drift
-/// apart.
-fn carries_any_target_value(operand: &Operand, row: InstanceRow) -> Condition {
-    equality_arms(operand, row).either()
+/// target value", and so does a JSON literal, read as the JSON it holds where
+/// `literal` reads it. Clause 4.9 names each of them a target value, so every
+/// reading is tested and disjoined; the row's own check constraint leaves
+/// exactly one value column populated per row, and a stored structured value
+/// is either a JSON literal or none, so at most one disjunct holds. Unequal is
+/// the total negation of this same disjunction, so the two operators cannot
+/// drift apart.
+fn carries_any_target_value(operand: &Operand, row: InstanceRow, literal: LiteralReading) -> Condition {
+    equality_arms(operand, row).reading(literal).either()
 }
 
 /// The readings an equality with one operand disjoins, each answered by an
@@ -94,6 +96,16 @@ pub struct EqualityKeys {
 }
 
 impl EqualityArms {
+    /// The arms with the reading of the JSON literal as `literal` says; the
+    /// structured value is read whatever `literal` says.
+    #[must_use]
+    pub(crate) fn reading(self, literal: LiteralReading) -> EqualityArms {
+        EqualityArms {
+            literal: literal.kept(self.literal),
+            ..self
+        }
+    }
+
     /// The term's condition: some reading holds.
     #[must_use]
     pub fn either(self) -> Condition {
@@ -133,10 +145,11 @@ pub(crate) fn equality_keys(operand: &Operand, row: InstanceRow) -> EqualityKeys
 /// A range is two ordering comparisons, which JSONB containment cannot express,
 /// so the `languageMap` of a `LanguageProperty` is read string by string
 /// instead: clause 4.9 makes each of its strings a target value of its own, so
-/// a map holding a string in the interval is inside it.
+/// a map holding a string in the interval is inside it. The JSON literal a
+/// Property holds is read as `literal` says.
 #[must_use]
-pub(crate) fn within_range(interval: &Interval, row: InstanceRow) -> Condition {
-    range_arms(interval, row).either()
+pub(crate) fn within_range(interval: &Interval, row: InstanceRow, literal: LiteralReading) -> Condition {
+    range_arms(interval, row).reading(literal).either()
 }
 
 /// The readings [`within_range`] disjoins: the typed column holding the

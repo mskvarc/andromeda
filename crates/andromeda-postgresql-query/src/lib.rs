@@ -67,6 +67,7 @@ pub mod type_membership;
 pub mod type_predicate;
 /// Which of the Scope events valid within a temporal window a probe reads.
 pub mod window_reach;
+pub mod written_instance_keys;
 
 #[cfg(test)]
 andromeda_architecture_checks::dependency_boundary! {
