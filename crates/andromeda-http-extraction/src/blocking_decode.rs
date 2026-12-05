@@ -10,14 +10,20 @@
 //! stretches of decoding, as the JSON-LD processor reading the members of a
 //! body is, is driven to completion on the blocking pool the same way, under
 //! one permit for all of it.
+//!
+//! The permit belongs to the job on the blocking pool, not to the request
+//! awaiting it. A request dropped while its job runs (by the request deadline,
+//! a client that goes away or a stream reset) cannot stop the job, which runs
+//! to its end, so the permit stays taken until then and the cap holds for the
+//! work actually running.
 
 use andromeda_failure_classification::{classified_report::ClassifiedReport, internal_failure_summary::InternalFailureSummary};
 use std::{num::NonZeroUsize, sync::Arc};
 use thiserror::Error;
 use tokio::{
     runtime::Handle,
-    sync::{AcquireError, Semaphore, SemaphorePermit},
-    task::{JoinError, spawn_blocking},
+    sync::{AcquireError, OwnedSemaphorePermit, Semaphore},
+    task::{JoinError, JoinHandle, spawn_blocking},
 };
 
 /// How a request payload is decoded beside the executor, carried as a request
@@ -87,8 +93,7 @@ where
     F: FnOnce() -> T + Send + 'static,
 {
     match permit_beside_executor(policy, payload_bytes).await? {
-        // Held until the decode hands its outcome back.
-        Some(_permit) => Ok(spawn_blocking(decode).await?),
+        Some(permit) => Ok(spawn_under(permit, decode).await?),
         None => Ok(decode()),
     }
 }
@@ -109,13 +114,27 @@ where
     R: Future<Output = T>,
 {
     match permit_beside_executor(policy, payload_bytes).await? {
-        // Held until the reading hands its outcome back.
-        Some(_permit) => {
+        Some(permit) => {
             let runtime = Handle::current();
-            Ok(spawn_blocking(move || runtime.block_on(read())).await?)
+            Ok(spawn_under(permit, move || runtime.block_on(read())).await?)
         }
         None => Ok(read().await),
     }
+}
+
+/// Run `job` on the blocking pool, holding `permit` until the job ends,
+/// whether it returns or panics, however long after the request awaiting it
+/// is dropped.
+fn spawn_under<T, F>(permit: OwnedSemaphorePermit, job: F) -> JoinHandle<T>
+where
+    T: Send + 'static,
+    F: FnOnce() -> T + Send + 'static,
+{
+    spawn_blocking(move || {
+        let outcome = job();
+        drop(permit);
+        outcome
+    })
 }
 
 /// The permit a payload of `payload_bytes` is decoded beside the executor
@@ -124,27 +143,31 @@ where
 /// # Errors
 ///
 /// Returns the closing of the permits, which only a shutdown does.
-async fn permit_beside_executor(policy: Option<&BlockingDecodePolicy>, payload_bytes: usize) -> Result<Option<SemaphorePermit<'_>>, AcquireError> {
+async fn permit_beside_executor(policy: Option<&BlockingDecodePolicy>, payload_bytes: usize) -> Result<Option<OwnedSemaphorePermit>, AcquireError> {
     match policy {
-        Some(policy) if payload_bytes >= policy.threshold => policy.permits.acquire().await.map(Some),
+        Some(policy) if payload_bytes >= policy.threshold => Arc::clone(&policy.permits).acquire_owned().await.map(Some),
         Some(_) | None => Ok(None),
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::blocking_decode::{BlockingDecodePolicy, decode_payload, read_payload};
+    use crate::blocking_decode::{BlockingDecodePolicy, DecodeTaskFailure, decode_payload, read_payload};
     use andromeda_ngsi_ld_problem_details::error_type::NgsiLdErrorType;
     use std::{
         num::NonZeroUsize,
         sync::{
             Arc,
             atomic::{AtomicUsize, Ordering},
+            mpsc,
         },
         thread::{self, ThreadId},
         time::Duration,
     };
-    use tokio::task::{JoinSet, yield_now};
+    use tokio::{
+        sync::oneshot,
+        task::{JoinSet, yield_now},
+    };
 
     /// A policy leaving the executor from `threshold` bytes, one decode at a
     /// time.
@@ -201,12 +224,70 @@ mod tests {
         pretty_assertions::assert_eq!(resumed, started);
     }
 
+    /// The permit is freed when the job panics.
     #[tokio::test(flavor = "current_thread")]
     async fn a_panicking_decode_is_an_internal_failure() {
-        let failure = decode_payload(Some(&policy(0)), 1, || -> u8 { panic!("decoder bug") })
+        let policy = policy(0);
+        let failure = decode_payload(Some(&policy), 1, || -> u8 { panic!("decoder bug") })
             .await
             .expect_err("the panic is caught");
         pretty_assertions::assert_eq!(failure.report().error_type(), NgsiLdErrorType::InternalError);
+        pretty_assertions::assert_eq!(policy.permits.available_permits(), 1);
+    }
+
+    /// The permit is freed when the job panics.
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_panicking_reading_is_an_internal_failure() {
+        let policy = policy(0);
+        let failure = read_payload::<u8, _, _>(Some(&policy), 1, || async { panic!("reader bug") })
+            .await
+            .expect_err("the panic is caught");
+        pretty_assertions::assert_eq!(failure.report().error_type(), NgsiLdErrorType::InternalError);
+        pretty_assertions::assert_eq!(policy.permits.available_permits(), 1);
+    }
+
+    /// A job that reports on `started` that it runs, then runs until
+    /// `release` is sent to.
+    fn held_job(started: oneshot::Sender<()>, release: mpsc::Receiver<()>) -> Box<dyn FnOnce() + Send> {
+        Box::new(move || {
+            started.send(()).expect("the test awaits the start");
+            release.recv().expect("the test releases the job");
+        })
+    }
+
+    /// Assert that the request `start` makes, under a policy of one permit
+    /// with a held job, keeps the permit taken after it is cancelled while the
+    /// job runs, and that the permit is freed once the job ends.
+    async fn assert_the_job_holds_the_permit_past_its_request<R>(start: impl FnOnce(BlockingDecodePolicy, Box<dyn FnOnce() + Send>) -> R)
+    where
+        R: Future<Output = Result<(), DecodeTaskFailure>> + Send + 'static,
+    {
+        let policy = policy(0);
+        let (started, running) = oneshot::channel();
+        let (release, released) = mpsc::channel();
+        let request = tokio::spawn(start(policy.clone(), held_job(started, released)));
+        running.await.expect("the job starts");
+        request.abort();
+        assert!(request.await.expect_err("the request is cancelled").is_cancelled());
+        pretty_assertions::assert_eq!(policy.permits.available_permits(), 0);
+        release.send(()).expect("the job waits for its release");
+        decode_payload(Some(&policy), 1, || ()).await.expect("the next decode takes the freed permit");
+        pretty_assertions::assert_eq!(policy.permits.available_permits(), 1);
+    }
+
+    /// A request dropped while its decode runs, as the request deadline or a
+    /// client going away drops it, leaves the decode running on the blocking
+    /// pool, still counted against the permits.
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_cancelled_decode_holds_its_permit_until_the_decode_ends() {
+        assert_the_job_holds_the_permit_past_its_request(|policy, job| async move { decode_payload(Some(&policy), 1, job).await }).await;
+    }
+
+    /// A request dropped while its reading runs leaves the reading running on
+    /// the blocking pool, still counted against the permits.
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_cancelled_reading_holds_its_permit_until_the_reading_ends() {
+        assert_the_job_holds_the_permit_past_its_request(|policy, job| async move { read_payload(Some(&policy), 1, move || async move { job() }).await }).await;
     }
 
     /// No more decodes run beside the executor at once than the policy has
