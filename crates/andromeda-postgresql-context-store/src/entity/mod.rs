@@ -4,6 +4,8 @@
 pub mod census;
 /// Executing a compiled entity query: its page, its total and its identifiers.
 pub mod compiled_query;
+/// Counting a total its page does not carry, past the guard of JSON literals.
+mod count_total;
 /// What one batch create landed.
 pub mod created_entities;
 /// The reads that let a deletion skip the payload it removes.

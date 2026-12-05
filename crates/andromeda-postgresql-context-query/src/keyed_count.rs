@@ -183,7 +183,7 @@ mod tests {
     #[test]
     fn a_count_whose_filter_compares_no_own_value_carries_no_guard_and_no_literal_walk() {
         let total = total_on("\"https://example.com/temperature\"", &PageWindow::offset(100, 0));
-        assert!(total.literal_walk.is_none());
+        assert!(total.literal.is_none());
         assert_statement_snapshot!(
             "keyed-count-a-count-whose-filter-compares-no-own-value-carries-no-guard-and-no-literal-walk-1",
             total.count
@@ -203,7 +203,7 @@ mod tests {
             "\"https://example.com/hasTrip\"{\"https://example.com/temperature\"}==\"x\"",
             &PageWindow::offset(100, 0),
         );
-        assert!(total.literal_walk.is_some());
+        assert!(total.literal.is_some());
         assert_statement_snapshot!(
             "keyed-count-a-count-whose-linked-hop-candidates-are-read-whole-ends-without-a-guard-arm-while-its-walked-count-is-guarded-1",
             total.count

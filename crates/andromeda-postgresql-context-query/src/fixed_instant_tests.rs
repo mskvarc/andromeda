@@ -3,7 +3,7 @@
 //! bound into it.
 
 use crate::{
-    entity::{EntityQuery, build_ids_query, build_query},
+    entity::{EntityQuery, build_ids_query, build_narrowed_count, build_query},
     entity_total::{EntityTotal, TotalCount},
     geo_page_fixtures::ordering_term,
 };
@@ -234,22 +234,30 @@ fn every_page_shape() -> Vec<(&'static str, CompiledEntityQuery, PageWindow, Cou
     shapes
 }
 
-/// Every statement a query runs: its page, every count it may run, and its
-/// identifiers alone.
+/// Every statement a query runs that reads Entities: its page, every count it
+/// may run, the walk narrowed to the guarded Attributes holding no JSON
+/// literal, and its identifiers alone. The read of the Attributes holding one
+/// probes every instance, standing or not, and judges no expiry.
 fn statements(compiled: &CompiledEntityQuery, window: &PageWindow, count: CountPolicy) -> Vec<SelectStatement> {
-    let EntityQuery { select, total, .. } =
-        build_query(&ContextTarget::Live, compiled, window, count, &names(), OrderingReach::Whole).expect("valid entity query");
+    let EntityQuery {
+        select, total, total_planning, ..
+    } = build_query(&ContextTarget::Live, compiled, window, count, &names(), OrderingReach::Whole).expect("valid entity query");
+    let narrowed = build_narrowed_count(&ContextTarget::Live, compiled, &names(), total_planning, &[]).expect("valid narrowed count");
     let ids = build_ids_query(&ContextTarget::Live, compiled, window, &names())
         .expect("valid identifier query")
         .select;
     let counts = match total {
         EntityTotal::Omitted => Vec::new(),
         EntityTotal::OnPageRows { uncounted: total } | EntityTotal::Counted(total) => {
-            let TotalCount { count, walked, literal_walk } = total;
-            [count].into_iter().chain(walked.map(|walked| walked.select)).chain(literal_walk).collect()
+            let TotalCount { count, walked, literal } = total;
+            [count]
+                .into_iter()
+                .chain(walked.map(|walked| walked.select))
+                .chain(literal.map(|literal| literal.every_literal))
+                .collect()
         }
     };
-    [select, ids].into_iter().chain(counts).collect()
+    [select, ids].into_iter().chain(counts).chain(narrowed).collect()
 }
 
 fn at(standing: StandingInstant, mut compiled: CompiledEntityQuery) -> CompiledEntityQuery {

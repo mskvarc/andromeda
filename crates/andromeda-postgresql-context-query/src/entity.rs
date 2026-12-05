@@ -1,6 +1,7 @@
 //! SQL generation for entity queries using sea-query.
 
 use crate::{
+    count_walk::narrowed_walk,
     entity_conditions::{GeoFilter, QFilter, build_entity_conditions},
     entity_page::{PageTotal, ProjectedPage, projected_page},
     entity_relations::{EntityRelations, StreamCount},
@@ -30,8 +31,8 @@ use andromeda_postgresql_query::{
 };
 use andromeda_postgresql_schema::current::Entities;
 use andromeda_postgresql_seaquery::statement_planning::StatementPlanning;
-use andromeda_postgresql_stored_values::resolved_names::ResolvedNames;
-use sea_query::{Query, SelectStatement};
+use andromeda_postgresql_stored_values::{attribute_name_key::AttributeNameKey, resolved_names::ResolvedNames};
+use sea_query::{DynIden, Query, SelectStatement};
 
 /// A compiled entity query: the paginated result statement and how the total
 /// it reports is read, each a statement tree the store binds and executes on
@@ -93,6 +94,41 @@ pub struct EntityIdsQuery {
     pub planning: StatementPlanning,
 }
 
+/// The relations a query reads in the branch a target names, and how the
+/// fragments of its statements reach their rows.
+struct QueryRows {
+    /// The branch schema, `None` for the live branch.
+    schema: Option<DynIden>,
+    /// The relations the query's page reads.
+    relations: EntityRelations,
+    /// How the statements' fragments reach the rows of `relations`.
+    rows: EntityRowRefs,
+}
+
+impl QueryRows {
+    /// The relations `query` reads in the branch `target` names, its types
+    /// resolved through `names`.
+    fn of(target: &ContextTarget, query: &CompiledEntityQuery, names: &QueryNames) -> QueryRows {
+        let schema = schema_iden(target);
+        let relations = EntityRelations::for_query(query, &names.types, schema.as_ref());
+        let rows = relations.rows(schema.clone(), query.selection.standing);
+        QueryRows { schema, relations, rows }
+    }
+
+    /// The query a total counts the matches of, read as a statement planned
+    /// `planning` reads a geo-query's reference.
+    const fn total_source<'a>(&'a self, query: &'a CompiledEntityQuery, names: &'a QueryNames, planning: StatementPlanning) -> TotalSource<'a> {
+        TotalSource {
+            query,
+            names,
+            rows: &self.rows,
+            schema: self.schema.as_ref(),
+            filtered: &self.relations.source,
+            reading: ReferenceReading::under(planning),
+        }
+    }
+}
+
 /// Builds a parameterized SQL query to retrieve the heads of the entities
 /// `window` selects, counting every match when `count` asks for it, a page
 /// ordered by distance sorting the part of the selection `reach` names.
@@ -118,14 +154,12 @@ pub fn build_query(
     names: &QueryNames,
     reach: OrderingReach,
 ) -> Result<EntityQuery, RenderError> {
-    let schema = schema_iden(target);
-    let relations = EntityRelations::for_query(query, &names.types, schema.as_ref());
-    let rows = relations.rows(schema.clone(), query.selection.standing);
-    let shape = PageShape::of(query, names, window, count, reach, &relations, &rows)?;
+    let query_rows = QueryRows::of(target, query, names);
+    let shape = PageShape::of(query, names, window, count, reach, &query_rows.relations, &query_rows.rows)?;
     let source = PageSource {
-        relations: &relations,
-        schema: schema.as_ref(),
-        rows: &rows,
+        relations: &query_rows.relations,
+        schema: query_rows.schema.as_ref(),
+        rows: &query_rows.rows,
         query,
         window,
         names,
@@ -133,14 +167,7 @@ pub fn build_query(
     };
     let page = shape.cut(&source, count)?;
 
-    let total_source = TotalSource {
-        query,
-        names,
-        rows: &rows,
-        schema: schema.as_ref(),
-        filtered: &relations.source,
-        reading: ReferenceReading::under(page.total_planning),
-    };
+    let total_source = query_rows.total_source(query, names, page.total_planning);
     let total = entity_total(&total_source, count, page.counted_on_page, page.whole, page.total_candidates)?;
 
     Ok(EntityQuery {
@@ -152,6 +179,34 @@ pub fn build_query(
         answer: page.answer,
         read_through: page.read_through,
     })
+}
+
+/// Builds the walk counting the matches of `query` after the guard of its
+/// count found a JSON literal among the Attributes it reads without one, and
+/// the read of them named `holders`: the selection walked under the whole
+/// filter as a statement of its own, keeping the literal readings of
+/// `holders`, behind the guard of the other guarded Attributes, which answers
+/// no total when one of them holds a JSON literal too. `None` when the guard
+/// of `query`'s `q` covers no Attribute `holders` does not name.
+///
+/// `planning` is the planning of the count it follows
+/// ([`EntityQuery::total_planning`]), which it runs under too.
+///
+/// # Errors
+///
+/// Renders the same filter as the count of [`build_query`] and so fails in
+/// the same cases: [`RenderError::ReferenceGeometryEncoding`] for a reference
+/// geometry with no EWKB spelling, and [`RenderError::Query`] for a `near`
+/// relation naming no distance (clause 4.10).
+pub fn build_narrowed_count(
+    target: &ContextTarget,
+    query: &CompiledEntityQuery,
+    names: &QueryNames,
+    planning: StatementPlanning,
+    holders: &[AttributeNameKey],
+) -> Result<Option<SelectStatement>, RenderError> {
+    let query_rows = QueryRows::of(target, query, names);
+    narrowed_walk(&query_rows.total_source(query, names, planning), holders)
 }
 
 /// Builds a parameterized SQL query to retrieve only the identifiers of the
@@ -170,9 +225,7 @@ pub fn build_query(
 /// relation naming no distance (clause 4.10) or a distance ordering with no
 /// reference geometry (clause 4.23).
 pub fn build_ids_query(target: &ContextTarget, query: &CompiledEntityQuery, window: &PageWindow, names: &QueryNames) -> Result<EntityIdsQuery, RenderError> {
-    let schema = schema_iden(target);
-    let relations = EntityRelations::for_query(query, &names.types, schema.as_ref());
-    let rows = relations.rows(schema.clone(), query.selection.standing);
+    let QueryRows { schema, relations, rows } = QueryRows::of(target, query, names);
     let planning = match relations.stream_count() {
         StreamCount::One => StatementPlanning::Cached,
         StreamCount::Several => StatementPlanning::BoundedStreams,

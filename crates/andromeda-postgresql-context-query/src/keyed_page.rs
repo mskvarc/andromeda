@@ -1312,7 +1312,13 @@ mod tests {
             "keyed-page-a-counted-ordered-keyed-page-carries-its-total-on-its-index-branches-2",
             ordered_total.count
         );
-        let counts = |total: TotalCount| (total.count, total.walked.map(|walked| (walked.select, walked.after)), total.literal_walk);
+        let counts = |total: TotalCount| {
+            (
+                total.count,
+                total.walked.map(|walked| (walked.select, walked.after)),
+                total.literal.map(|literal| (literal.holders, literal.every_literal)),
+            )
+        };
         assert_eq!(counts(ordered_total), counts(unordered_total));
     }
 
