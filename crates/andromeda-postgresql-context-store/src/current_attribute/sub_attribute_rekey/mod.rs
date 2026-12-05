@@ -15,9 +15,14 @@
 
 /// The grain of a listed row.
 mod listed_grain;
+/// The progress the pass reports.
+mod progress;
 
 use crate::{
-    current_attribute::sub_attribute_rekey::listed_grain::{GrainColumns, ListedGrain, grain_columns, grain_tuples},
+    current_attribute::sub_attribute_rekey::{
+        listed_grain::{GrainColumns, ListedGrain, grain_columns, grain_tuples},
+        progress::{BranchProgress, report_progress},
+    },
     error::ContextStoreError,
     lockstep_migration::survey::snapshot_branches_of,
 };
@@ -47,6 +52,9 @@ use thiserror::Error;
 
 /// The most listed rows one transaction re-keys.
 const BATCH: u64 = 500;
+
+/// How many batches the pass takes between two progress reports.
+const BATCHES_PER_REPORT: usize = 20;
 
 /// A listed row whose keys cannot be written again.
 #[derive(Debug, Error)]
@@ -102,6 +110,9 @@ struct Rekeyed;
 /// how many listed rows were taken off the lists. `entity_type_names` names
 /// the `valueType` keys the trees hold.
 ///
+/// Every [`BATCHES_PER_REPORT`] batches of a branch, and when a branch's list
+/// is empty, the pass reports how many rows of that branch it has taken.
+///
 /// # Errors
 ///
 /// Returns [`ContextStoreError::Database`] when a statement fails, and
@@ -112,15 +123,23 @@ pub async fn rekey_listed_sub_attributes(pool: &PgPool, entity_type_names: &dyn 
     let mut rekeyed = 0;
     for target in [ContextTarget::Live].into_iter().chain(snapshots.into_iter().map(ContextTarget::Snapshot)) {
         let branch = BranchSchema::of(&target);
-        loop {
+        let mut taken_here = 0;
+        for batch in 1.. {
             let mut transaction = pool.begin().await?;
             let taken = rekey_batch(&mut transaction, &branch, entity_type_names).await?;
             transaction.commit().await?;
+            taken_here += taken;
             if taken == 0 {
+                if taken_here > 0 {
+                    report_progress(&target, taken_here, BranchProgress::Done);
+                }
                 break;
             }
-            rekeyed += taken;
+            if batch % BATCHES_PER_REPORT == 0 {
+                report_progress(&target, taken_here, BranchProgress::Running);
+            }
         }
+        rekeyed += taken_here;
     }
     Ok(rekeyed)
 }
