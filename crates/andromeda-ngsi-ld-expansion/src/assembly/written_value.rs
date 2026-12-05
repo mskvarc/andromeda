@@ -112,7 +112,8 @@ fn single_list(attribute: &AttributeName, shape: MemberShape, items: Vec<Expande
 }
 
 /// The geometry of a `GeoProperty` (clause 4.7): the `GeoJSON` node, or the JSON
-/// string of clause 4.7.2.
+/// string of clause 4.7.2, whose text alone is the geometry: the tag a default
+/// `@language` or `@direction` gives the bare string on expansion is dropped.
 fn geo_value(attribute: &AttributeName, items: Vec<ExpandedItem>) -> Result<GeoValue, EntityRefusal> {
     let refused = |source| EntityRefusal::GeoProperty {
         attribute: attribute.clone(), // clone: the refusal outlives the borrowed attribute, so it owns a copy

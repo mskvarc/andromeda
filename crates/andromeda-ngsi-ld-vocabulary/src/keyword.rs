@@ -12,6 +12,10 @@ pub const BASE: &str = "@base";
 /// `@context`: the context a document is interpreted against.
 pub const CONTEXT: &str = "@context";
 
+/// `@direction`: the base direction of a string value (JSON-LD 1.1 section
+/// 4.2.4.1).
+pub const DIRECTION: &str = "@direction";
+
 /// `@id`: a node's identifier.
 pub const ID: &str = "@id";
 
@@ -53,14 +57,26 @@ pub const VALUE: &str = "@value";
 
 #[cfg(test)]
 mod tests {
-    use crate::keyword::{BASE, CONTEXT, ID, ID_ALIAS, IMPORT, JSON, LANGUAGE, LIST, NONE, TYPE, TYPE_ALIAS, VALUE};
+    use crate::keyword::{BASE, CONTEXT, DIRECTION, ID, ID_ALIAS, IMPORT, JSON, LANGUAGE, LIST, NONE, TYPE, TYPE_ALIAS, VALUE};
 
     /// JSON-LD 1.1 section 1.7 spells every keyword with a leading `@`.
     #[test]
     fn every_keyword_is_spelled_as_json_ld_1_1_defines_it() {
         pretty_assertions::assert_eq!(
-            [BASE, CONTEXT, ID, IMPORT, JSON, LANGUAGE, LIST, NONE, TYPE, VALUE],
-            ["@base", "@context", "@id", "@import", "@json", "@language", "@list", "@none", "@type", "@value"]
+            [BASE, CONTEXT, DIRECTION, ID, IMPORT, JSON, LANGUAGE, LIST, NONE, TYPE, VALUE],
+            [
+                "@base",
+                "@context",
+                "@direction",
+                "@id",
+                "@import",
+                "@json",
+                "@language",
+                "@list",
+                "@none",
+                "@type",
+                "@value"
+            ]
         );
     }
 

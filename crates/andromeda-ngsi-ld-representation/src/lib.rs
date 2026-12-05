@@ -54,6 +54,9 @@
 //! [`compact_node::context_reading`] reads a node through both.
 //! [`decode_message`] words a failure of such a decoding without the place the
 //! reader stopped at, which locates nothing for the client.
+//! [`string_literal`] reads a string a core term with no type mapping holds,
+//! which compaction writes bare or as a value object depending on the default
+//! language and direction of the context.
 //!
 //! How a client *asks* for one is not here. Media-type negotiation, version
 //! conformance and language ranges arrive as HTTP headers and are spelled by
@@ -83,6 +86,7 @@ pub mod proof_seal_admission;
 pub mod redefined_members;
 pub mod redefining_term;
 pub mod response_format;
+pub mod string_literal;
 pub mod sys_attrs;
 pub mod value_budget;
 

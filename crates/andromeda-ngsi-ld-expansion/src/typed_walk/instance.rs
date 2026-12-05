@@ -29,7 +29,7 @@ use andromeda_ngsi_ld_model::attribute::{
     value_member::ValueMember,
 };
 use andromeda_ngsi_ld_representation::compact_node::CompactNode;
-use andromeda_ngsi_ld_vocabulary::{compact::properties as compact_properties, keyword, ngsi_ld_null::NULL_URI};
+use andromeda_ngsi_ld_vocabulary::{compact::properties as compact_properties, keyword};
 use jsonld::Term;
 use serde::{Serialize, Serializer};
 use serde_json::value::RawValue;
@@ -209,14 +209,14 @@ pub(crate) fn add_value(node: &mut NodeBuilder, scope: &TermScope<'_>, key: &str
     add_json(node, &scope.in_value(), key, value.literal().piece())
 }
 
-/// A `GeoProperty` `value`: the geometry already read, the clause 4.7.2 string
-/// as written, or the NGSI-LD Null. A geometry read past the position limit
-/// has no coordinates to expand and does not serialize.
+/// A `GeoProperty` `value`: the geometry already read, or the clause 4.7.2
+/// string or the NGSI-LD Null, each as written and in the form written, so it
+/// expands as written. A geometry read past the position limit has no
+/// coordinates to expand and does not serialize.
 pub(crate) fn add_geo_value(node: &mut NodeBuilder, scope: &TermScope<'_>, key: &str, value: &GeoPropertyValue) -> Result<(), Decline> {
     match value {
         GeoPropertyValue::Geometry(geometry) => add_geometry(node, scope, key, geometry),
-        GeoPropertyValue::Encoded(encoded) => add_serialized(node, scope, key, encoded.as_str()),
-        GeoPropertyValue::Null => add_serialized(node, scope, key, NULL_URI.as_str()),
+        GeoPropertyValue::Encoded(_) | GeoPropertyValue::Null(_) => add_serialized(node, scope, key, value),
         GeoPropertyValue::Oversized(_) => Err(Decline::CompactSerialization),
     }
 }

@@ -4,7 +4,10 @@
 //! compacted under a request's context (JSON-LD 1.1 API section 6.2.2) may name
 //! a core term by a term of the context: an alias of `@type`, a shorter term
 //! for `ngsi-ld:hasValue`. Which terms do is a property of the processed
-//! context alone, read here once for every reader of a compact document.
+//! context alone, read here once for every reader of a compact document. A
+//! term aliasing `@value`, `@language` or `@direction` is that keyword wherever
+//! it is used (JSON-LD 1.1 section 4.1.6), and compaction writes a value object
+//! under it, so it is read as the keyword too.
 //!
 //! Each such term is faithful or redefining. A faithful term expands a value as
 //! the core term does, so a member under it is the core member. A redefining
@@ -59,6 +62,9 @@ pub fn core_term_aliases(context: &Context<IriBuf, BlankIdBuf>) -> CoreTermAlias
         match definition.value() {
             Some(Term::Keyword(Keyword::Id)) => aliases.alias(term, keyword::ID_ALIAS),
             Some(Term::Keyword(Keyword::Type)) => aliases.alias(term, keyword::TYPE_ALIAS),
+            Some(Term::Keyword(Keyword::Value)) => aliases.alias(term, keyword::VALUE),
+            Some(Term::Keyword(Keyword::Language)) => aliases.alias(term, keyword::LANGUAGE),
+            Some(Term::Keyword(Keyword::Direction)) => aliases.alias(term, keyword::DIRECTION),
             Some(Term::Id(id)) => {
                 if let Some(core) = expanded_to_compact(id.as_str()) {
                     if redefines(context, definition, core) {
@@ -170,6 +176,18 @@ mod tests {
         let aliases = aliases_of(&json!({"kind": "@type", "ident": "@id"})).await;
         pretty_assertions::assert_eq!(aliases.core_name(Cow::Borrowed("kind")), "type");
         pretty_assertions::assert_eq!(aliases.core_name(Cow::Borrowed("ident")), "id");
+        assert!(!aliases.redefines_core_terms());
+    }
+
+    /// JSON-LD 1.1 section 4.1.6: an alias of a keyword is that keyword, so a
+    /// value object written under aliases of `@value`, `@language` and
+    /// `@direction` reads as one.
+    #[tokio::test]
+    async fn a_context_term_for_a_value_object_keyword_aliases_the_keyword() {
+        let aliases = aliases_of(&json!({"val": "@value", "lng": "@language", "dir": "@direction"})).await;
+        pretty_assertions::assert_eq!(aliases.core_name(Cow::Borrowed("val")), "@value");
+        pretty_assertions::assert_eq!(aliases.core_name(Cow::Borrowed("lng")), "@language");
+        pretty_assertions::assert_eq!(aliases.core_name(Cow::Borrowed("dir")), "@direction");
         assert!(!aliases.redefines_core_terms());
     }
 

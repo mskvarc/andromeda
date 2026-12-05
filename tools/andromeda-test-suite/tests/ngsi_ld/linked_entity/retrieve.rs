@@ -20,6 +20,7 @@ mod n_lnk_ret_9008;
 mod n_lnk_ret_9009;
 mod n_lnk_ret_9012;
 mod n_lnk_ret_9013;
+mod n_lnk_ret_9600;
 mod o_lnk_ret_0011;
 mod o_lnk_ret_0013;
 mod o_lnk_ret_4001;

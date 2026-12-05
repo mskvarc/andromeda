@@ -1,6 +1,9 @@
 //! The Property attribute family (ETSI GS CIM 009 clause 5.2.5).
 
-use crate::attribute::{common_fields::CommonAttributeFields, value::NgsiLdValue, value_member::ValueMember};
+use crate::{
+    attribute::{common_fields::CommonAttributeFields, value::NgsiLdValue, value_member::ValueMember},
+    formed_string::FormedString,
+};
 use andromeda_json_literal::JsonLiteral;
 use andromeda_ngsi_ld_lexicon::coerced_term::CoercedTerm;
 use cefact_units::UnitCode;
@@ -15,8 +18,8 @@ pub struct Property {
     /// Property value.
     #[serde(skip_serializing_if = "ValueMember::is_redefined")]
     pub value: ValueMember<NgsiLdValue>,
-    /// Measurement unit code.
-    pub unit_code: Option<UnitCode>,
+    /// Measurement unit code, in the form it is written in.
+    pub unit_code: Option<FormedString<UnitCode>>,
     /// Optional JSON-LD datatype for `value`, as written (Table 5.2.5-1).
     pub value_type: Option<CoercedTerm>,
     /// Previous value emitted in notifications when `showChanges` is active.
@@ -34,7 +37,10 @@ pub struct Property {
 
 #[cfg(test)]
 mod tests {
-    use crate::attribute::{instance::Attribute, value::NgsiLdValue, value_member::ValueMember};
+    use crate::{
+        attribute::{instance::Attribute, value::NgsiLdValue, value_member::ValueMember},
+        formed_string::FormedString,
+    };
     use andromeda_json_literal::JsonLiteral;
     use andromeda_ngsi_ld_lexicon::coerced_term::CoercedTerm;
     use cefact_units::UnitCode;
@@ -87,7 +93,7 @@ mod tests {
         let Attribute::Property(property) = attr else {
             panic!("expected Property");
         };
-        pretty_assertions::assert_eq!(property.unit_code, Some(UnitCode::Kgm));
+        pretty_assertions::assert_eq!(property.unit_code, Some(FormedString::Bare(UnitCode::Kgm)));
         pretty_assertions::assert_eq!(serde_json::to_value(&property).expect("serialises")["unitCode"], serde_json::json!("KGM"));
     }
 

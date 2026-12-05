@@ -72,9 +72,13 @@ impl ProofSeals {
 }
 
 /// The identifier the expanded values of `entityIdSealed` hold: exactly one
-/// plain string that is an identifier.
+/// untyped string that is an identifier.
 ///
-/// A seal is never deleted, so the NGSI-LD Null (clause 4.5.0) seals nothing.
+/// The `ngsildproof` scoped context sets no default `@language` or
+/// `@direction`, so the default of the user context tags a bare seal on
+/// expansion. The seal is the identifier of the sealed entity, which holds no
+/// language or direction, so the tag is dropped. A seal is never deleted, so
+/// the NGSI-LD Null (clause 4.5.0) seals nothing.
 ///
 /// # Errors
 ///
@@ -84,9 +88,9 @@ pub fn sealed_entity_id(values: &[ExpandedValue]) -> Result<Identifier, ProofFau
     let [ExpandedValue::Literal(literal)] = values else {
         return Err(malformed);
     };
-    match (literal.value(), literal.datatype(), literal.language(), literal.direction()) {
-        (LiteralValue::String(text), None, None, None) if !is_ngsi_ld_null(text) => text.parse().map_err(|_| malformed),
-        (LiteralValue::String(_) | LiteralValue::Number(_) | LiteralValue::Boolean(_), _, _, _) => Err(malformed),
+    match (literal.value(), literal.datatype()) {
+        (LiteralValue::String(text), None) if !is_ngsi_ld_null(text) => text.parse().map_err(|_| malformed),
+        (LiteralValue::String(_) | LiteralValue::Number(_) | LiteralValue::Boolean(_), _) => Err(malformed),
     }
 }
 
@@ -121,7 +125,7 @@ mod tests {
     use crate::{
         entity_types::EntityTypes,
         expanded_value::{ExpandedValue, ValueNode},
-        literal::{Literal, LiteralValue},
+        literal::{Direction, Literal, LiteralValue},
         member_role::ProofSeal,
         node_id::NodeId,
         proof::{
@@ -131,6 +135,7 @@ mod tests {
     };
     use andromeda_ngsi_ld_lexicon::entity_type_name::EntityTypeName;
     use indexmap::IndexMap;
+    use langtag::LangTagBuf;
 
     fn type_name(raw: &str) -> EntityTypeName {
         raw.parse().expect("a type name")
@@ -146,6 +151,27 @@ mod tests {
         let seals = seals();
         pretty_assertions::assert_eq!(sealed_entity_id(&seals.entity_id_values()).as_ref(), Ok(seals.entity_id()));
         pretty_assertions::assert_eq!(sealed_entity_types(&seals.entity_type_values()).as_ref(), Ok(seals.entity_types()));
+    }
+
+    /// The identifier a default `@language` or `@direction` of the user
+    /// context tags on expansion is the identifier itself.
+    #[test]
+    fn an_identifier_seal_tagged_with_a_language_or_a_direction_reads_as_its_identifier() {
+        let text = "urn:ngsi-ld:Store:002";
+        for (language, direction) in [(Some("fr"), None), (None, Some(Direction::Rtl)), (Some("ar"), Some(Direction::Ltr))] {
+            let literal = Literal::try_new(
+                LiteralValue::String(text.into()),
+                None,
+                language.map(|tag| tag.parse::<LangTagBuf>().expect("a language tag")),
+                direction,
+            )
+            .expect("a tagged string");
+            pretty_assertions::assert_eq!(
+                sealed_entity_id(&[ExpandedValue::Literal(literal)]).map(|id| id.to_string()),
+                Ok(text.to_owned()),
+                "{language:?} {direction:?}"
+            );
+        }
     }
 
     #[test]

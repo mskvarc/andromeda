@@ -125,7 +125,9 @@ pub(crate) fn reified_paths<'a>(instances: impl IntoIterator<Item = &'a Instance
         .collect()
 }
 
-/// One value of a reified Scope instance, as a `scope` member item.
+/// One value of a reified Scope instance, as a `scope` member item: the text
+/// of a string, whatever tag a default `@language` or `@direction` gave it on
+/// expansion, since a Scope is an NGSI-LD String, which holds neither.
 fn scope_item(value: &ExpandedValue<Fragment>) -> ScopeItem<'_> {
     let ExpandedValue::Literal(literal) = value else {
         return ScopeItem::NotAString;

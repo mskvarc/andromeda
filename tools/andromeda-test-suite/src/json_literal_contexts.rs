@@ -1,6 +1,6 @@
-//! The stored `@context`s a JSON literal is read under (clause 5.5.7): one the term walk decides alone, and one for
-//! each feature that sends a whole Entity through the JSON-LD processor, an `@index` or `@nest` term for an Attribute
-//! of the Entity and a term for `GeoJSON` `coordinates` other than the Core `@list` term.
+//! The stored `@context`s a JSON literal or a Core String is read under (clause 5.5.7): one the term walk decides
+//! alone, and one for each feature that sends a whole Entity through the JSON-LD processor, an `@index` or `@nest` term
+//! for an Attribute of the Entity and a term for `GeoJSON` `coordinates` other than the Core `@list` term.
 //!
 //! Every document is added through Add @context (clause 6.29.3.1) and named by its served URL. Each term and Attribute
 //! the documents name carries the test's namespace, so a document never reaches another test's Entities.
@@ -60,6 +60,12 @@ pub enum Terms {
     HasValue,
     /// `p`, an alias of `hasJSON`, and `v`, an alias of `hasValue`, each typed `@json` with an `@set` container.
     SetAliases,
+    /// The default language `fr`.
+    Language,
+    /// The default base direction `rtl`.
+    Direction,
+    /// The default language `fr` and `val`, an alias of `@value`.
+    LanguageValueAlias,
 }
 
 impl Route {
@@ -81,6 +87,9 @@ impl Route {
             Terms::SetAliases => format!(
                 r#""p": {{"@id": "{HAS_JSON}", "@type": "@json", "@container": "@set"}}, "v": {{"@id": "{HAS_VALUE}", "@type": "@json", "@container": "@set"}}"#
             ),
+            Terms::Language => r#""@language": "fr""#.to_owned(),
+            Terms::Direction => r#""@direction": "rtl""#.to_owned(),
+            Terms::LanguageValueAlias => r#""@language": "fr", "val": "@value""#.to_owned(),
         };
         let feature = match self {
             Route::Core => return Ok(None),

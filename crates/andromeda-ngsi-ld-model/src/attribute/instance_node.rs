@@ -21,10 +21,11 @@ use crate::{
         language_property::{LanguageMap, LanguageProperty},
         list_property::ListProperty,
         list_relationship::ListRelationship,
-        member_value_reading::{object_list, optional_member, optional_member_within, refused_member, unit_code_member},
+        member_value_reading::{object_list, optional_member, optional_member_within, refused_member},
         one_or_many::OneOrMany,
         property::Property,
         relationship::Relationship,
+        unit_code_member::unit_code_member,
         value::NgsiLdValue,
         value_member::ValueMember,
         vocab_property::VocabProperty,
@@ -280,6 +281,7 @@ pub(crate) fn geo_refusal(member: RefusedMember, refusal: GeoValueRefusal) -> No
         GeoValueRefusal::Typed(source) => NodeRefusal::Geometry { member, source },
         GeoValueRefusal::Written(source) => NodeRefusal::Member { member, source },
         GeoValueRefusal::Geometry(source) => NodeRefusal::Value { member, source },
+        GeoValueRefusal::Literal(source) => NodeRefusal::ValueObject { member, source },
     }
 }
 

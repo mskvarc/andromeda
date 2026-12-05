@@ -37,6 +37,7 @@ pub mod recorded_elements;
 mod redefined_member_reading_tests;
 pub mod relationship;
 pub(crate) mod structure_budget;
+pub mod unit_code_member;
 pub mod value;
 pub mod value_member;
 pub mod vocab_property;

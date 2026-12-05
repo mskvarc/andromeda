@@ -48,6 +48,7 @@ pub mod context_source;
 pub mod context_source_property;
 pub mod context_terms;
 pub mod core_context;
+pub mod core_string_reads;
 pub mod core_term_alias;
 pub mod corrected_context;
 pub mod csf_parity;
