@@ -6,6 +6,10 @@
 //! them: it places them in the node they belong to and holds their value as
 //! written, and the request that carries them is expanded by the JSON-LD
 //! processor.
+//!
+//! A document read under a context with no redefining term never holds a
+//! member, so the holding is kept out of the readers' member loops (`#[cold]`),
+//! which every member of such a document passes through.
 
 use crate::node_refusal::{NodeReadError, NodeRefusal};
 use andromeda_json_literal::admission::JsonLiteralError;
@@ -17,6 +21,7 @@ use andromeda_ngsi_ld_representation::{compact_node::CompactNode, redefined_memb
 ///
 /// Returns [`NodeRefusal::Redefined`] for a value no JSON literal admits,
 /// naming the member by its core name.
+#[cold]
 pub(crate) fn hold_under<'n, N: CompactNode<'n>>(held: &mut RedefinedMembers, term: &RedefiningTerm, member: N) -> Result<(), NodeReadError> {
     held.hold_under(term, member.literal().map_err(|source| refused(source, term.core()))?);
     Ok(())
@@ -28,6 +33,7 @@ pub(crate) fn hold_under<'n, N: CompactNode<'n>>(held: &mut RedefinedMembers, te
 /// # Errors
 ///
 /// As [`hold_under`].
+#[cold]
 pub(crate) fn hold_as_core<'n, N: CompactNode<'n>>(held: &mut RedefinedMembers, core: &'static str, member: N) -> Result<(), NodeReadError> {
     held.hold_as_core(core, member.literal().map_err(|source| refused(source, core))?);
     Ok(())
