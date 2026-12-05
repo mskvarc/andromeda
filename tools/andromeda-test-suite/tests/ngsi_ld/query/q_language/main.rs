@@ -158,6 +158,8 @@ mod n_qry_qlg_9388;
 mod n_qry_qlg_9650;
 mod n_qry_qlg_9651;
 mod n_qry_qlg_9652;
+mod n_qry_qlg_9672;
+mod n_qry_qlg_9673;
 mod o_qry_qlg_0008;
 mod o_qry_qlg_0009;
 mod o_qry_qlg_0011;

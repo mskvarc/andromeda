@@ -38,7 +38,7 @@ use crate::q_predicate::{
 };
 use andromeda_json_literal::json_text::quoted;
 use andromeda_ngsi_ld_query::{
-    filter::reading::{interval::Interval, operand::Operand, order_relation::OrderRelation},
+    filter::reading::{interval::Interval, operand::Operand, order_relation::OrderRelation, scalar_test::ScalarTest},
     pattern::Pattern,
 };
 use andromeda_ngsi_ld_vocabulary::keyword;
@@ -88,8 +88,10 @@ fn of_a_property(row: InstanceRow) -> SimpleExpr {
     row.attribute_family().eq(int_literal(i64::from(AttributeKind::Property.code())))
 }
 
-/// Whether the own value of `row` is a JSON literal.
-fn holds_json_literal(row: InstanceRow) -> SimpleExpr {
+/// Whether the own value of `row` is a JSON literal, which every reading of a
+/// literal by the JSON it holds implies.
+#[must_use]
+pub(crate) fn holds_json_literal(row: InstanceRow) -> SimpleExpr {
     let object = || row.value(ValueColumn::Field(ValueField::Object));
     of_a_property(row).and(object().is_not_null()).and(declares_json(object()))
 }
@@ -105,6 +107,20 @@ fn own_literal(row: InstanceRow) -> JsonTarget {
 /// nothing in a JSON literal declares a datatype.
 const fn compares_with_json(operand: &Operand) -> bool {
     operand.time_form().is_none()
+}
+
+/// Whether a comparison of an own value under `test` reads a JSON literal: a
+/// pattern always, an equality when one of its operands compares with a JSON
+/// value, an ordering and a range when their operand and lower bound do.
+#[must_use]
+pub(crate) fn reads_literal(test: &ScalarTest) -> bool {
+    match test {
+        ScalarTest::EqualsAny(operands) => operands.iter().any(compares_with_json),
+        ScalarTest::Ordered { operand, .. } => compares_with_json(operand),
+        ScalarTest::Within(interval) => compares_with_json(interval.min()),
+        ScalarTest::Matches(_) => true,
+        ScalarTest::Unsatisfiable => false,
+    }
 }
 
 /// The JSON text of the value a JSON literal equal to `operand` holds;

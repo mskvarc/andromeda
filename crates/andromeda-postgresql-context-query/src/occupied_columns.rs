@@ -30,10 +30,10 @@
 //! another kind closes a walk, which keeps the probes on their indexes. The
 //! probes run once, in a materialised CTE every gate of the statement reads.
 
-use crate::ordered_attribute::instance_of;
 use andromeda_postgresql_query::{
     entity_row_refs::EntityRowRefs,
     q_predicate::projection_probe::{Ca, projection_column},
+    written_instance_keys::{holding_kind, instance_of},
 };
 use andromeda_postgresql_schema::current::CurrentAttributes;
 use andromeda_postgresql_seaquery::literal::int_literal;
@@ -184,7 +184,7 @@ fn occupied_probe(rows: &EntityRowRefs, attribute: AttributeNameKey, column: Hel
         }
         Probe::Kinded(kind) => {
             instance
-                .and_where(projection_column(CurrentAttributes::ValueKind).eq(int_literal(i64::from(kind.code()))))
+                .and_where(holding_kind(kind))
                 .and_where(projection_column(column.column()).is_not_null());
             Expr::exists(instance.take())
         }

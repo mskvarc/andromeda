@@ -22,7 +22,7 @@ use andromeda_postgresql_query::{
     geo_predicate as geo_sql,
     geo_reference::ReferenceReading,
     ordering::horizon_envelope::HorizonEnvelope,
-    q_predicate::{instance_scan::InstanceScan, projection as q_filter},
+    q_predicate::{instance_scan::InstanceScan, literal_guard::LiteralGuard, projection as q_filter},
     query_names::QueryNames,
     scope_predicate::{ScopeTarget, condition as scope_condition},
     selected_types::SelectedTypes,
@@ -39,6 +39,11 @@ pub(crate) enum QFilter<'q> {
     /// The expression without one term of its top-level conjunction, which
     /// the statement answers by other means.
     Except(&'q TermReading),
+    /// The whole expression, the own values of the Attributes the guard
+    /// covers read without their JSON literal readings: exact only while no
+    /// current instance of them holds a JSON literal, which a statement tests
+    /// beside it.
+    Guarded(&'q LiteralGuard),
     /// None of it: the statement's rows are filtered by `q` further out.
     Omitted,
 }
@@ -203,6 +208,7 @@ pub(crate) fn tested_conditions(
         match q {
             QFilter::Whole => tested.push(q_filter::compile(compiled.reading(), &scan, names)),
             QFilter::Except(answered) => tested.push(q_filter::compile_except(compiled.reading(), answered, &scan, names)),
+            QFilter::Guarded(guard) => tested.push(q_filter::compile_guarded(compiled.reading(), &scan, names, guard)),
             QFilter::Omitted => {}
         }
     }

@@ -7,6 +7,7 @@
 //! each arm on its own, so all are built here once and none can drift from the
 //! condition the page rechecks.
 
+use crate::q_predicate::literal_guard::LiteralReading;
 use sea_query::{Condition, SimpleExpr};
 
 /// The readings of an instance's own value a comparison holds over.
@@ -29,6 +30,15 @@ pub struct OwnValueArms {
 }
 
 impl OwnValueArms {
+    /// The arms with the reading of the JSON literal as `literal` says.
+    #[must_use]
+    pub(crate) fn reading(self, literal: LiteralReading) -> OwnValueArms {
+        OwnValueArms {
+            literal: literal.kept(self.literal),
+            ..self
+        }
+    }
+
     /// The term's condition: some reading holds.
     #[must_use]
     pub fn either(self) -> Condition {

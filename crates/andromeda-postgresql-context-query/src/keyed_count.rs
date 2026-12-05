@@ -21,7 +21,9 @@
 //! selection is walked. Each bounded read has one gate, the arm of the `CASE`
 //! it answers, which counts the stored candidates itself
 //! ([`OnceGatedCandidates`]). A Linked Entity hop's candidates are read
-//! whole, as its page reads them, so the count never walks past one.
+//! whole, as its page reads them, so the count never walks past one. The walk
+//! is read behind the guard of the JSON literals its `q` compares
+//! ([`CountWalk`]), one more arm of the `CASE` before it.
 //!
 //! A geo-query beside the terms is tested on each candidate by its key. As
 //! the set of every match it is read whole however few the candidates: among
@@ -30,14 +32,18 @@
 //! leaves the geo-query's box hits unread, since reading them first costs the
 //! rare terms more than it saves the common ones.
 
-use crate::{entity_relations::EntityRelations, entity_total::count_over};
+use crate::{
+    count_walk::{CountWalk, arm, ended},
+    entity_relations::EntityRelations,
+    entity_total::count_over,
+};
 use andromeda_postgresql_query::{
     entity_row_refs::EntityRowRefs,
     one_time_gate::{COUNT_CANDIDATE_BOUND, CandidateBound, candidates::OnceGatedCandidates, narrowed_to},
     q_predicate::keyed_term::CandidateRead,
 };
 use andromeda_postgresql_schema::current::Entities;
-use sea_query::{Condition, DynIden, Expr, Query, SelectStatement, WithClause};
+use sea_query::{Condition, DynIden, Query, SelectStatement, WithClause};
 
 /// The most candidates a count reads: [`COUNT_CANDIDATE_BOUND`] for every
 /// read but a hop's, whose candidates are read whole.
@@ -60,16 +66,18 @@ pub(crate) struct CountedRead {
 
 /// The count of the selection `relations` read in the branch `schema`
 /// (`None` for the live branch), from the candidates of the first of `reads`
-/// that are few, by walking it under `whole`, every filter, when none are.
+/// that are few, by `walk`, the selection walked under every filter, when
+/// none are. A count ending on a Linked Entity hop's candidates, read whole,
+/// never reaches the walk.
 pub(crate) fn keyed_count(
     relations: &EntityRelations,
     schema: Option<&DynIden>,
     rows: &EntityRowRefs,
     reads: Vec<CountedRead>,
-    whole: Condition,
+    walk: CountWalk,
 ) -> SelectStatement {
     let mut ctes = WithClause::new();
-    let mut arms = Vec::new();
+    let mut gated = None;
     let mut read_whole = None;
     for (position, read) in reads.into_iter().enumerate() {
         let cte = OnceGatedCandidates::at(position);
@@ -81,7 +89,7 @@ pub(crate) fn keyed_count(
             CandidateBound::AtMost(most) => {
                 let (stored, within) = cte.gated_once(candidates, most);
                 ctes.cte(stored);
-                arms.push((within, indexed));
+                gated = Some(arm(gated, within, indexed));
             }
             CandidateBound::Whole => {
                 ctes.cte(cte.stored(candidates));
@@ -90,18 +98,12 @@ pub(crate) fn keyed_count(
             }
         }
     }
-    let last = read_whole.unwrap_or_else(|| count_over(relations.clone(), schema, rows.standing(), whole));
-    let mut arms = arms.into_iter();
+    let last = match read_whole {
+        Some(indexed) => ended(gated, indexed),
+        None => walk.ending(gated),
+    };
     let mut count = Query::select();
-    match arms.next() {
-        Some((gate, indexed)) => {
-            let case = arms.fold(Expr::case(gate, indexed), |case, (gate, indexed)| case.case(gate, indexed));
-            count.expr(case.finally(last));
-        }
-        None => {
-            count.expr(last);
-        }
-    }
+    count.expr(last);
     count.with_cte(ctes);
     count.take()
 }
@@ -110,7 +112,7 @@ pub(crate) fn keyed_count(
 mod tests {
     use crate::{
         entity::build_query,
-        entity_total::EntityTotal,
+        entity_total::{EntityTotal, TotalCount},
         geo_page_fixtures::{built, filtered, first_page, sensors_within_square},
     };
     use andromeda_context_space::context_target::ContextTarget;
@@ -163,11 +165,53 @@ mod tests {
     }
 
     fn count_on(q: &str, window: &PageWindow) -> SelectStatement {
+        total_on(q, window).count
+    }
+
+    /// The statements counting the total of the counted page of `q` over
+    /// `window`.
+    fn total_on(q: &str, window: &PageWindow) -> TotalCount {
         let built = build_query(&ContextTarget::Live, &query(q), window, CountPolicy::Emit, &names(), OrderingReach::Whole).expect("valid entity query");
         match built.total {
-            EntityTotal::OnPageRows { uncounted: count } | EntityTotal::Counted(count) => count.count,
+            EntityTotal::OnPageRows { uncounted: count } | EntityTotal::Counted(count) => count,
             EntityTotal::Omitted => panic!("a counted query has a total"),
         }
+    }
+
+    /// An existence test reads no own value, so neither count is guarded and
+    /// none needs the walk reading every JSON literal.
+    #[test]
+    fn a_count_whose_filter_compares_no_own_value_carries_no_guard_and_no_literal_walk() {
+        let total = total_on("\"https://example.com/temperature\"", &PageWindow::offset(100, 0));
+        assert!(total.literal_walk.is_none());
+        assert_statement_snapshot!(
+            "keyed-count-a-count-whose-filter-compares-no-own-value-carries-no-guard-and-no-literal-walk-1",
+            total.count
+        );
+        assert_statement_snapshot!(
+            "keyed-count-a-count-whose-filter-compares-no-own-value-carries-no-guard-and-no-literal-walk-2",
+            total.walked.expect("a keyed page has a walked count").select
+        );
+    }
+
+    /// A Linked Entity hop's candidates are read whole, so its keyed count
+    /// never walks and carries no guard, while the walked count run after a
+    /// short walk does.
+    #[test]
+    fn a_count_whose_linked_hop_candidates_are_read_whole_ends_without_a_guard_arm_while_its_walked_count_is_guarded() {
+        let total = total_on(
+            "\"https://example.com/hasTrip\"{\"https://example.com/temperature\"}==\"x\"",
+            &PageWindow::offset(100, 0),
+        );
+        assert!(total.literal_walk.is_some());
+        assert_statement_snapshot!(
+            "keyed-count-a-count-whose-linked-hop-candidates-are-read-whole-ends-without-a-guard-arm-while-its-walked-count-is-guarded-1",
+            total.count
+        );
+        assert_statement_snapshot!(
+            "keyed-count-a-count-whose-linked-hop-candidates-are-read-whole-ends-without-a-guard-arm-while-its-walked-count-is-guarded-2",
+            total.walked.expect("a keyed page has a walked count").select
+        );
     }
 
     #[test]

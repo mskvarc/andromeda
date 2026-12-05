@@ -7,8 +7,9 @@ use strum::{Display, EnumString, IntoStaticStr};
 
 /// An allowlisted index of a hot or queue heap.
 ///
-/// `idx_ca_value_long_text` and `idx_ca_value_long_uri` are left out: both are
-/// keyed on the attribute key alone, so a value update leaves their key
+/// `idx_ca_value_long_text`, `idx_ca_value_long_uri` and `idx_ca_json_literal`
+/// are left out: each is keyed on the attribute key alone, so a value update
+/// leaves their key
 /// unchanged and bottom-up index deletion removes the version churn as it
 /// happens. `idx_ca_dataset_value_geometry` is left out because it is partial
 /// on instances carrying a `datasetId`, which few geometry instances do: it

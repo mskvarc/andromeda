@@ -37,7 +37,6 @@ use crate::{
     entity_relations::EntityRelations,
     gated_page::PageSource,
     occupied_columns::{OccupiedColumns, held_alone, occupied_columns},
-    ordered_attribute::{instance_of, literal_key},
     walked_column::WalkedColumn,
 };
 use andromeda_ngsi_ld_query::{
@@ -53,6 +52,7 @@ use andromeda_postgresql_query::{
     query_names::QueryNames,
     sort_key::{KeyOrder, SortKey},
     standing_instant::instant_of,
+    written_instance_keys::{instance_of, literal_key},
 };
 use andromeda_postgresql_schema::current::CurrentAttributes;
 use andromeda_postgresql_seaquery::{

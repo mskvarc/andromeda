@@ -16,6 +16,7 @@ use crate::{
         json_literal_target::{holds_literal_string, literal_matches},
         language_map::{LanguageMap, LanguageSelection},
         language_term::some_string_matching,
+        literal_guard::LiteralReading,
         typed_column::{as_string, holds_string},
         value_column::ValueColumn,
     },
@@ -74,18 +75,15 @@ pub fn pattern_on(target: PatternTarget, pattern: &Pattern, row: InstanceRow) ->
 
 /// Whether the instance's own value is a String target: a String in its
 /// String field, a `languageMap`, each string of which is one, or a JSON
-/// literal holding a string. The complement of a pattern ranges over these
-/// alone.
+/// literal holding a string, where `literal` reads it. The complement of a
+/// pattern ranges over these alone.
 #[must_use]
-pub(crate) fn string_target(row: InstanceRow) -> SimpleExpr {
-    [
-        holds_string(row),
-        LanguageMap::of_instance(row).holds(LanguageSelection::AnyLanguage),
-        holds_literal_string(row),
-    ]
-    .into_iter()
-    .reduce(ExprTrait::or)
-    .unwrap_or_else(false_literal)
+pub(crate) fn string_target(row: InstanceRow, literal: LiteralReading) -> SimpleExpr {
+    [holds_string(row), LanguageMap::of_instance(row).holds(LanguageSelection::AnyLanguage)]
+        .into_iter()
+        .chain(literal.kept(Some(holds_literal_string(row))))
+        .reduce(ExprTrait::or)
+        .unwrap_or_else(false_literal)
 }
 
 /// The indexes over one String field of `row`: a `current_attributes` row
@@ -105,8 +103,9 @@ const fn column_indexes(row: InstanceRow, column: ValueColumn) -> PatternIndexes
 }
 
 /// A pattern over the instance's own value: the disjunction of its test
-/// against every [`PatternTarget`]. A field the value does not occupy is NULL,
-/// so the disjunction reads the one that holds it.
+/// against every [`PatternTarget`] it reads, the JSON literal as `literal`
+/// says. A field the value does not occupy is NULL, so the disjunction reads
+/// the one that holds it.
 ///
 /// The language-map arm reads `value_object` through an unnested subquery, so
 /// the disjunction has no index for every arm and the planner probes each
@@ -114,14 +113,24 @@ const fn column_indexes(row: InstanceRow, column: ValueColumn) -> PatternIndexes
 /// page through the trigram indexes as well, one target at a time (see
 /// [`keyed_pattern`](crate::q_predicate::keyed_pattern)).
 #[must_use]
-pub(crate) fn pattern_value(pattern: &Pattern, row: InstanceRow) -> Condition {
-    pattern_targets(row).fold(Condition::any(), |any, target| any.add(pattern_on(target, pattern, row)))
+pub(crate) fn pattern_value(pattern: &Pattern, row: InstanceRow, literal: LiteralReading) -> Condition {
+    read_targets(row, literal).fold(Condition::any(), |any, target| any.add(pattern_on(target, pattern, row)))
+}
+
+/// The targets of `row` a pattern reads: every one [`pattern_targets`]
+/// offers, its JSON literal only where `literal` reads it.
+fn read_targets(row: InstanceRow, literal: LiteralReading) -> impl Iterator<Item = PatternTarget> {
+    pattern_targets(row).filter_map(move |target| match target {
+        PatternTarget::JsonLiteral => literal.kept(Some(target)),
+        PatternTarget::Column(_) | PatternTarget::LanguageMap => Some(target),
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use crate::q_predicate::{
         instance_row::InstanceRow,
+        literal_guard::LiteralReading,
         lowered_filter::term_of,
         pattern_term::{PatternTarget, pattern_targets, pattern_value, string_target},
         value_column::ValueColumn,
@@ -140,7 +149,7 @@ mod tests {
         let ScalarTest::Matches(pattern) = value.test() else {
             panic!("a pattern term");
         };
-        Query::select().cond_where(pattern_value(pattern, row)).to_owned()
+        Query::select().cond_where(pattern_value(pattern, row, LiteralReading::Read)).to_owned()
     }
 
     #[test]
@@ -181,7 +190,7 @@ mod tests {
                     "pattern-term-a-not-pattern-ranges-over-a-string-a-language-map-or-a-literal-string-{}",
                     index + 1
                 ),
-                Query::select().expr(string_target(row)).to_owned()
+                Query::select().expr(string_target(row, LiteralReading::Read)).to_owned()
             );
         }
     }

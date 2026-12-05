@@ -2,73 +2,93 @@
 source: crates/andromeda-postgresql-context-query/src/keyed_count.rs
 ---
 SELECT
-  COUNT(*)
-FROM
-  "entities"
-WHERE
-  "entities"."created_at" IS NOT NULL
-  AND (
-    "entities"."expires_at" IS NULL
-    OR "entities"."expires_at" > NOW()
-  )
-  AND EXISTS (
-    SELECT
-      1
-    FROM
-      "current_attributes" AS "ca"
-    WHERE
-      "ca"."attribute_name_key" = $1
-      AND (
-        "ca"."expires_at" IS NULL
-        OR "ca"."expires_at" > NOW()
-      )
-      AND (
-        NOT COALESCE(
-          "ca"."value_number" = $2
-          OR (
-            "ca"."attribute_kind" <> (6)
+  (
+    CASE
+      WHEN (
+        EXISTS (
+          SELECT
+            1
+          FROM
+            "current_attributes" AS "ca"
+          WHERE
+            "ca"."attribute_name_key" = (12)
+            AND "ca"."value_kind" = (5)
             AND (
-              (
-                (
-                  "ca"."value_object" @> jsonb_build_array($2::numeric)
-                )
-                OR (
-                  "ca"."value_object" @> jsonb_build_array(jsonb_build_object('@value', $2::numeric))
-                )
-                OR (
-                  "ca"."value_object" @> jsonb_build_array($3::text)
-                )
-                OR (
-                  "ca"."value_object" @> jsonb_build_array(jsonb_build_object('@value', $3::text))
-                )
+              "ca"."attribute_kind" = (1)
+              AND "ca"."value_object" IS NOT NULL
+              AND (
+                "ca"."value_object" @> ('{"@type": "@json"}'::jsonb)
               )
-              AND EXISTS (
-                SELECT
-                  1
-                FROM
-                  jsonb_array_elements(
-                    (
-                      CASE
-                        WHEN (jsonb_typeof("ca"."value_object") = ('array')) THEN "ca"."value_object"
-                      END
-                    )
-                  ) AS "dm"
-                  LEFT JOIN "entity_type_names" AS "dmt" ON "dmt"."entity_type_name_key" = (
-                    CASE
-                      WHEN ("ca"."attribute_kind" IN (1, 7)) THEN "ca"."value_type_key"
-                    END
-                  )
-                WHERE
-                  (
-                    CASE
-                      WHEN (
-                        jsonb_typeof(
-                          COALESCE("dm"."value" -> ('@value'), "dm"."value")
-                        ) = ('number')
-                      ) THEN (
-                        COALESCE("dm"."value" -> ('@value'), "dm"."value") #>> ('{}'))::numeric WHEN (jsonb_typeof(COALESCE("dm"."value" -> ('@value'), "dm"."value")) = ('string') AND (CASE WHEN (NOT ("dm"."value" @> ('{"@type": "@json"}'::jsonb))) THEN COALESCE("dmt"."name", "dm"."value" ->> ('@type')) END) IN ('http://www.w3.org/2001/XMLSchema#decimal', 'http://www.w3.org/2001/XMLSchema#integer', 'http://www.w3.org/2001/XMLSchema#long', 'http://www.w3.org/2001/XMLSchema#int', 'http://www.w3.org/2001/XMLSchema#short', 'http://www.w3.org/2001/XMLSchema#byte', 'http://www.w3.org/2001/XMLSchema#nonNegativeInteger', 'http://www.w3.org/2001/XMLSchema#positiveInteger', 'http://www.w3.org/2001/XMLSchema#nonPositiveInteger', 'http://www.w3.org/2001/XMLSchema#negativeInteger', 'http://www.w3.org/2001/XMLSchema#unsignedLong', 'http://www.w3.org/2001/XMLSchema#unsignedInt', 'http://www.w3.org/2001/XMLSchema#unsignedShort', 'http://www.w3.org/2001/XMLSchema#unsignedByte', 'http://www.w3.org/2001/XMLSchema#float', 'http://www.w3.org/2001/XMLSchema#double') AND (COALESCE("dm"."value" -> ('@value'), "dm"."value") #>> ('{}')) <> ('NaN') AND pg_input_is_valid(COALESCE("dm"."value" -> ('@value'), "dm"."value") #>> ('{}'), 'numeric')) THEN (COALESCE("dm"."value" -> ('@value'), "dm"."value") #>> ('{}'))::numeric END) = $2))) OR ("ca"."attribute_kind" = (1) AND "ca"."value_object" IS NOT NULL AND (("ca"."value_object" @> ($4::jsonb)) OR ("ca"."value_object" @> ($5::jsonb)))), FALSE)) AND "ca"."entity_key" = "entities"."entity_key")
+            )
+        )
+      ) THEN NULL::bigint
+      ELSE (
+        SELECT
+          COUNT(*)
+        FROM
+          "entities"
+        WHERE
+          "entities"."created_at" IS NOT NULL
+          AND (
+            "entities"."expires_at" IS NULL
+            OR "entities"."expires_at" > NOW()
+          )
+          AND EXISTS (
+            SELECT
+              1
+            FROM
+              "current_attributes" AS "ca"
+            WHERE
+              "ca"."attribute_name_key" = $1
+              AND (
+                "ca"."expires_at" IS NULL
+                OR "ca"."expires_at" > NOW()
+              )
+              AND (
+                NOT COALESCE(
+                  "ca"."value_number" = $2
+                  OR (
+                    "ca"."attribute_kind" <> (6)
+                    AND (
+                      (
+                        (
+                          "ca"."value_object" @> jsonb_build_array($2::numeric)
+                        )
+                        OR (
+                          "ca"."value_object" @> jsonb_build_array(jsonb_build_object('@value', $2::numeric))
+                        )
+                        OR (
+                          "ca"."value_object" @> jsonb_build_array($3::text)
+                        )
+                        OR (
+                          "ca"."value_object" @> jsonb_build_array(jsonb_build_object('@value', $3::text))
+                        )
+                      )
+                      AND EXISTS (
+                        SELECT
+                          1
+                        FROM
+                          jsonb_array_elements(
+                            (
+                              CASE
+                                WHEN (jsonb_typeof("ca"."value_object") = ('array')) THEN "ca"."value_object"
+                              END
+                            )
+                          ) AS "dm"
+                          LEFT JOIN "entity_type_names" AS "dmt" ON "dmt"."entity_type_name_key" = (
+                            CASE
+                              WHEN ("ca"."attribute_kind" IN (1, 7)) THEN "ca"."value_type_key"
+                            END
+                          )
+                        WHERE
+                          (
+                            CASE
+                              WHEN (
+                                jsonb_typeof(
+                                  COALESCE("dm"."value" -> ('@value'), "dm"."value")
+                                ) = ('number')
+                              ) THEN (
+                                COALESCE("dm"."value" -> ('@value'), "dm"."value") #>> ('{}'))::numeric WHEN (jsonb_typeof(COALESCE("dm"."value" -> ('@value'), "dm"."value")) = ('string') AND (CASE WHEN (NOT ("dm"."value" @> ('{"@type": "@json"}'::jsonb))) THEN COALESCE("dmt"."name", "dm"."value" ->> ('@type')) END) IN ('http://www.w3.org/2001/XMLSchema#decimal', 'http://www.w3.org/2001/XMLSchema#integer', 'http://www.w3.org/2001/XMLSchema#long', 'http://www.w3.org/2001/XMLSchema#int', 'http://www.w3.org/2001/XMLSchema#short', 'http://www.w3.org/2001/XMLSchema#byte', 'http://www.w3.org/2001/XMLSchema#nonNegativeInteger', 'http://www.w3.org/2001/XMLSchema#positiveInteger', 'http://www.w3.org/2001/XMLSchema#nonPositiveInteger', 'http://www.w3.org/2001/XMLSchema#negativeInteger', 'http://www.w3.org/2001/XMLSchema#unsignedLong', 'http://www.w3.org/2001/XMLSchema#unsignedInt', 'http://www.w3.org/2001/XMLSchema#unsignedShort', 'http://www.w3.org/2001/XMLSchema#unsignedByte', 'http://www.w3.org/2001/XMLSchema#float', 'http://www.w3.org/2001/XMLSchema#double') AND (COALESCE("dm"."value" -> ('@value'), "dm"."value") #>> ('{}')) <> ('NaN') AND pg_input_is_valid(COALESCE("dm"."value" -> ('@value'), "dm"."value") #>> ('{}'), 'numeric')) THEN (COALESCE("dm"."value" -> ('@value'), "dm"."value") #>> ('{}'))::numeric END) = $2))), FALSE)) AND "ca"."entity_key" = "entities"."entity_key")) END)
 1: Int 12
 2: BigDecimal 1
 3: String '1'
-4: String '{"@type": "@json", "@value": 1}'
-5: String '{"@type": "@json", "@value": [1]}'

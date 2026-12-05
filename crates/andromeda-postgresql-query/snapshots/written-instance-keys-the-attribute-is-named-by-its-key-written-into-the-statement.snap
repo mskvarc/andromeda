@@ -1,0 +1,5 @@
+---
+source: crates/andromeda-postgresql-query/src/written_instance_keys.rs
+---
+SELECT
+  "ca"."attribute_name_key" = (7)

@@ -1,0 +1,20 @@
+---
+source: crates/andromeda-postgresql-query/src/q_predicate/literal_guard.rs
+---
+SELECT
+  EXISTS (
+    SELECT
+      1
+    FROM
+      "snapshot_1"."current_attributes" AS "ca"
+    WHERE
+      "ca"."attribute_name_key" = (7)
+      AND "ca"."value_kind" = (5)
+      AND (
+        "ca"."attribute_kind" = (1)
+        AND "ca"."value_object" IS NOT NULL
+        AND (
+          "ca"."value_object" @> ('{"@type": "@json"}'::jsonb)
+        )
+      )
+  )

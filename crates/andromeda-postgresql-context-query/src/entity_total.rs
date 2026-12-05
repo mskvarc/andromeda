@@ -3,6 +3,7 @@
 
 use crate::{
     census_total::{census_counted_type, census_total},
+    count_walk::{CountWalk, CountWalks},
     entity_conditions::{GeoFilter, QFilter, build_entity_conditions},
     entity_page::GatedStep,
     entity_relations::{EntityRelations, RowSource},
@@ -44,15 +45,33 @@ pub enum EntityTotal {
 
 /// The statements that count a total its page does not carry.
 pub struct TotalCount {
-    /// The count over the whole selection.
+    /// The count over the whole selection. It answers no total (NULL) when
+    /// it walks the selection and the guard it walks behind finds a JSON
+    /// literal among the guarded Attributes, and `literal_walk` then runs in
+    /// its place.
     pub count: SelectStatement,
     /// The count run instead after some steps of a keyed page, `None` for a
     /// page whose rows name no gated step.
     pub walked: Option<WalkedCount>,
+    /// `SELECT COUNT(*)` over the selection under the whole filter reading
+    /// every JSON literal, run in place of a count whose guard finds one and
+    /// which so answers no total; `None` when no count is guarded.
+    pub literal_walk: Option<SelectStatement>,
 }
 
-/// The selection walked and counted without reading candidates, and the
-/// steps of the page after which it is the count run.
+/// The count a page runs for its total, and the walk run in its place when
+/// it answers none.
+pub struct ChosenCount {
+    /// The count the page's gated step chose.
+    pub count: SelectStatement,
+    /// The walk reading every JSON literal, run when `count` answers no
+    /// total; `None` when `count` always answers one.
+    pub literal_walk: Option<SelectStatement>,
+}
+
+/// The selection walked and counted without reading candidates, behind the
+/// guard of the JSON literals its `q` compares, and the steps of the page
+/// after which it is the count run.
 ///
 /// A short walk that fills the page found the matches dense where the
 /// selection starts. A keyed page's short walk of 1 000 fills a page of a
@@ -71,7 +90,11 @@ pub struct TotalCount {
 /// bound. Among 80 000 Vehicles `speed>107;status=="moving"` keeps 3.6%, and
 /// its 8 672 `speed` candidates count without walking the selection.
 pub struct WalkedCount {
-    /// `SELECT COUNT(*)` over the selection under the whole filter.
+    /// `SELECT COUNT(*)` over the selection under the whole filter, behind
+    /// the guard of the JSON literals its `q` compares: it answers no total
+    /// (NULL) when the guard finds a JSON literal among the guarded
+    /// Attributes, and the literal walk of its [`TotalCount`] then runs in
+    /// its place.
     pub select: SelectStatement,
     /// The steps whose page this count is run for.
     pub after: &'static [GatedStep],
@@ -79,12 +102,17 @@ pub struct WalkedCount {
 
 impl TotalCount {
     /// The count to run for a page the gated `step` answered, `None` when
-    /// its rows name none.
+    /// its rows name none, beside the walk run in its place when it answers
+    /// no total.
     #[must_use]
-    pub fn for_step(self, step: Option<GatedStep>) -> SelectStatement {
-        match (step, self.walked) {
+    pub fn for_step(self, step: Option<GatedStep>) -> ChosenCount {
+        let count = match (step, self.walked) {
             (Some(step), Some(walked)) if walked.after.contains(&step) => walked.select,
             (Some(GatedStep::ShortWalk | GatedStep::Candidates | GatedStep::FullWalk | GatedStep::ContinuedWalk) | None, _) => self.count,
+        };
+        ChosenCount {
+            count,
+            literal_walk: self.literal_walk,
         }
     }
 }
@@ -125,7 +153,9 @@ pub(crate) struct TotalSource<'a> {
 /// every Entity for what they answer, the selection walked instead when the
 /// page's short walk answered. The whole filter is `whole` when the page
 /// compiled it, and is compiled here otherwise, only for a total that is
-/// counted.
+/// counted. A count that walks reads its `q` behind the guard of the JSON
+/// literals it compares ([`CountWalks`]), and the walk reading every literal
+/// counts in its place when the guard finds one.
 ///
 /// # Errors
 ///
@@ -155,10 +185,12 @@ pub(crate) fn entity_total(
         )?,
     };
     let relations = EntityRelations::for_count(source.query, &source.names.types, source.schema);
+    let CountWalks { walk, literal } = CountWalks::of(source, &relations, whole)?;
     let total = match candidates {
         None => TotalCount {
-            count: selection_count(source, relations, whole),
+            count: selection_count(source, walk),
             walked: None,
+            literal_walk: literal,
         },
         Some(candidates) => {
             let (reads, after) = match candidates {
@@ -194,10 +226,12 @@ pub(crate) fn entity_total(
                     (vec![read], after)
                 }
             };
-            let walked = count_over(relations.clone(), source.schema, source.rows.standing(), whole.clone());
+            // clone: the walked count runs alone the walk the keyed count ends on
+            let walked = walk.clone().statement();
             TotalCount {
-                count: keyed_count(&relations, source.schema, source.rows, reads, whole),
+                count: keyed_count(&relations, source.schema, source.rows, reads, walk),
                 walked: Some(WalkedCount { select: walked, after }),
+                literal_walk: literal,
             }
         }
     };
@@ -222,13 +256,13 @@ fn walked_after(reads: impl IntoIterator<Item = CandidateRead>, page_bound: impl
     }
 }
 
-/// The statement counting every match of `source`'s query under `whole` with
-/// no candidates to read: the census count of a selection by one type alone
-/// ([`census_total`]), `SELECT COUNT(*)` over `relations` otherwise.
-pub(crate) fn selection_count(source: &TotalSource<'_>, relations: EntityRelations, whole: Condition) -> SelectStatement {
+/// The statement counting every match of `source`'s query with no candidates
+/// to read: the census count of a selection by one type alone
+/// ([`census_total`]), `walk` as a statement of its own otherwise.
+pub(crate) fn selection_count(source: &TotalSource<'_>, walk: CountWalk) -> SelectStatement {
     match census_counted_type(source.query, source.names) {
         Some(entity_type) => census_total(entity_type, source.schema, source.rows.standing()),
-        None => count_over(relations, source.schema, source.rows.standing(), whole),
+        None => walk.statement(),
     }
 }
 
@@ -274,7 +308,7 @@ mod tests {
     use andromeda_postgresql_seaquery::assert_statement_snapshot;
     use andromeda_postgresql_stored_values::{attribute_name_key::AttributeNameKey, resolved_names::ResolvedNames};
     use pretty_assertions::assert_eq;
-    use sea_query::{Alias, Query, SelectStatement};
+    use sea_query::{Alias, PostgresQueryBuilder, Query, SelectStatement};
 
     fn from(table: &str) -> SelectStatement {
         Query::select().column(Alias::new("x")).from(Alias::new(table)).take()
@@ -284,6 +318,7 @@ mod tests {
         TotalCount {
             count: from("counted"),
             walked: Some(WalkedCount { select: from("walked"), after }),
+            literal_walk: Some(from("literal")),
         }
     }
 
@@ -291,8 +326,29 @@ mod tests {
     fn a_page_its_short_walk_answered_is_counted_by_walking() {
         assert_statement_snapshot!(
             "entity-total-a-page-its-short-walk-answered-is-counted-by-walking",
-            gated(&[GatedStep::ShortWalk]).for_step(Some(GatedStep::ShortWalk))
+            gated(&[GatedStep::ShortWalk]).for_step(Some(GatedStep::ShortWalk)).count
         );
+    }
+
+    /// Whichever count a step chooses, a guard of it that finds a JSON
+    /// literal answers no total, and the walk reading every literal counts
+    /// in its place.
+    #[test]
+    fn the_literal_walk_is_returned_beside_each_chosen_count() {
+        let rendered = |statement: Option<SelectStatement>| statement.map(|statement| statement.to_string(PostgresQueryBuilder));
+        for step in [
+            Some(GatedStep::ShortWalk),
+            Some(GatedStep::Candidates),
+            Some(GatedStep::FullWalk),
+            Some(GatedStep::ContinuedWalk),
+            None,
+        ] {
+            assert_eq!(
+                rendered(gated(&[GatedStep::ShortWalk]).for_step(step).literal_walk),
+                rendered(Some(from("literal"))),
+                "{step:?}"
+            );
+        }
     }
 
     #[test]
@@ -303,7 +359,7 @@ mod tests {
         {
             assert_statement_snapshot!(
                 format!("entity-total-a-page-another-step-answered-or-an-empty-page-reads-the-candidates-{}", index + 1),
-                gated(&[GatedStep::ShortWalk]).for_step(step)
+                gated(&[GatedStep::ShortWalk]).for_step(step).count
             );
         }
     }
@@ -313,15 +369,15 @@ mod tests {
         let after = &[GatedStep::ShortWalk, GatedStep::FullWalk];
         assert_statement_snapshot!(
             "entity-total-a-page-its-full-walk-answered-is-walked-when-the-walk-follows-it-1",
-            gated(after).for_step(Some(GatedStep::FullWalk))
+            gated(after).for_step(Some(GatedStep::FullWalk)).count
         );
         assert_statement_snapshot!(
             "entity-total-a-page-its-full-walk-answered-is-walked-when-the-walk-follows-it-2",
-            gated(after).for_step(Some(GatedStep::Candidates))
+            gated(after).for_step(Some(GatedStep::Candidates)).count
         );
     }
 
-    fn after_of(q: &str) -> &'static [GatedStep] {
+    fn query(q: &str) -> CompiledEntityQuery {
         let mut query = CompiledEntityQuery::builder().selection(EntitySelection::builder().build()).build();
         query.selection.q = Some(CompiledFilter::new(
             EXAMPLE_NAMESPACE
@@ -329,45 +385,86 @@ mod tests {
                 .expect("the names expand"),
             LanguageMatching::TagEquality,
         ));
-        let names = QueryNames {
+        query
+    }
+
+    fn names() -> QueryNames {
+        QueryNames {
             attributes: ResolvedNames::from_pairs(
                 [("temperature", 12), ("observedOn", 13)]
                     .map(|(name, key)| (format!("https://example.com/{name}").parse().expect("valid name"), AttributeNameKey::from(key))),
             ),
             types: ResolvedNames::default(),
             ..QueryNames::default()
-        };
-        let built = build_query(
-            &ContextTarget::Live,
-            &query,
-            &PageWindow::offset(100, 0),
-            CountPolicy::Emit,
-            &names,
-            OrderingReach::Whole,
-        )
-        .expect("valid entity query");
-        let EntityTotal::OnPageRows { uncounted } = built.total else {
+        }
+    }
+
+    /// How the total of the counted page of `q` over `window` is read.
+    fn total_of(q: &str, window: &PageWindow) -> EntityTotal {
+        build_query(&ContextTarget::Live, &query(q), window, CountPolicy::Emit, &names(), OrderingReach::Whole)
+            .expect("valid entity query")
+            .total
+    }
+
+    /// The statements counting the total of the counted page of `q` over
+    /// `window`.
+    fn counts_of(q: &str, window: &PageWindow) -> TotalCount {
+        match total_of(q, window) {
+            EntityTotal::OnPageRows { uncounted: count } | EntityTotal::Counted(count) => count,
+            EntityTotal::Omitted => panic!("a counted query has a total"),
+        }
+    }
+
+    fn after_of(q: &str, window: &PageWindow) -> &'static [GatedStep] {
+        let EntityTotal::OnPageRows { uncounted } = total_of(q, window) else {
             panic!("a first keyed page carries its total when its candidates answer");
         };
         uncounted.walked.expect("a keyed page has a walked count").after
     }
 
     /// Every keyed read counts as many candidates as its page reads, so a page
-    /// past every bound is counted by walking. An identifier pattern's page
-    /// reads 1,000 matches and its count 10,000, so a page past its bound may
-    /// still be counted from them.
+    /// past every bound is counted by walking, and so is a page its short walk
+    /// filled, a page of one among them. An identifier pattern's page reads
+    /// 1,000 matches and its count 10,000, so a page past its bound may still
+    /// be counted from them.
     #[test]
     fn a_full_walk_is_counted_by_walking_only_when_every_count_reads_no_more_candidates_than_its_page() {
-        for q in [
-            "\"https://example.com/temperature\"~=\"text-71.*\"",
-            "\"https://example.com/temperature\">2024-01-15T12:00:00Z",
-            "\"https://example.com/temperature\"~=\"text-71.*\";\"https://example.com/observedOn\">2024-01-15T12:00:00Z",
+        for (q, window) in [
+            ("\"https://example.com/temperature\"~=\"text-71.*\"", PageWindow::offset(100, 0)),
+            ("\"https://example.com/temperature\">2024-01-15T12:00:00Z", PageWindow::offset(100, 0)),
+            (
+                "\"https://example.com/temperature\"~=\"text-71.*\";\"https://example.com/observedOn\">2024-01-15T12:00:00Z",
+                PageWindow::offset(100, 0),
+            ),
+            ("\"https://example.com/temperature\">3", PageWindow::offset(1, 0)),
         ] {
-            assert_eq!(after_of(q), &[GatedStep::ShortWalk, GatedStep::FullWalk], "{q}");
+            assert_eq!(after_of(q, &window), &[GatedStep::ShortWalk, GatedStep::FullWalk], "{q}");
         }
         assert_eq!(
             walked_after([CandidateRead::Rechecked], |_| CandidateBound::AtMost(ID_PATTERN_CANDIDATE_BOUND)),
             &[GatedStep::ShortWalk]
+        );
+    }
+
+    /// A top-level disjunction yields no keyed conjunct, so an empty page's
+    /// count walks the selection, behind the guard of both arms' Attribute.
+    #[test]
+    fn a_top_level_disjunction_counts_by_the_guarded_walk_of_the_selection() {
+        let total = counts_of(
+            "\"https://example.com/temperature\">3|\"https://example.com/temperature\"<-100",
+            &PageWindow::offset(0, 0),
+        );
+        assert!(total.walked.is_none());
+        assert!(total.literal_walk.is_some());
+        assert_statement_snapshot!("entity-total-a-top-level-disjunction-counts-by-the-guarded-walk-of-the-selection", total.count);
+    }
+
+    #[test]
+    fn the_literal_walk_counts_the_whole_filter_with_every_literal_reading() {
+        let total = counts_of("\"https://example.com/temperature\"~=\"text-71.*\"", &PageWindow::offset(100, 0));
+        assert_statement_snapshot!(
+            "entity-total-the-literal-walk-counts-the-whole-filter-with-every-literal-reading",
+            total.literal_walk.expect("a guarded count has a literal walk")
         );
     }
 
@@ -376,11 +473,11 @@ mod tests {
         let count = TotalCount {
             count: from("counted"),
             walked: None,
+            literal_walk: None,
         };
-        assert_statement_snapshot!(
-            "entity-total-a-count-without-a-walk-runs-whatever-the-step",
-            count.for_step(Some(GatedStep::ShortWalk))
-        );
+        let chosen = count.for_step(Some(GatedStep::ShortWalk));
+        assert!(chosen.literal_walk.is_none());
+        assert_statement_snapshot!("entity-total-a-count-without-a-walk-runs-whatever-the-step", chosen.count);
     }
 
     #[test]

@@ -6,6 +6,7 @@ use crate::q_predicate::{
     json_literal_target::literal_ordered,
     language_map::{LanguageMap, LanguageSelection},
     language_term::some_string_ordered,
+    literal_guard::LiteralReading,
     own_value_arms::OwnValueArms,
     typed_column::{typed_column_condition, typed_field_keys},
 };
@@ -25,10 +26,10 @@ use sea_query::Condition;
 ///
 /// A number or a boolean reads no `languageMap`, whose strings no such operand
 /// orders against, so a row's probe reads that column's index and the JSON
-/// literal a Property's value object holds.
+/// literal a Property's value object holds, when `literal` reads it.
 #[must_use]
-pub(crate) fn ordering_value(relation: OrderRelation, operand: &Operand, row: InstanceRow) -> Condition {
-    ordering_arms(relation, operand, row).either()
+pub(crate) fn ordering_value(relation: OrderRelation, operand: &Operand, row: InstanceRow, literal: LiteralReading) -> Condition {
+    ordering_arms(relation, operand, row).reading(literal).either()
 }
 
 /// The readings [`ordering_value`] disjoins.

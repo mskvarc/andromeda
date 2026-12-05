@@ -18,6 +18,7 @@ use crate::{
         instance_test::{CompiledTerm, Disjunction, InstanceTest},
         language_map::{LanguageMap, LanguageSelection},
         language_term::language_term,
+        literal_guard::{LiteralGuard, LiteralReading},
         ordering_term::ordering_value,
         pattern_term::{pattern_value, string_target},
         resolved_filter::{ResolvedFilter, ResolvedTerm},
@@ -61,14 +62,26 @@ use sea_query::{Condition, Expr};
 /// drive from the value indexes.
 #[must_use]
 pub fn compile(reading: &FilterReading, scan: &InstanceScan<'_>, names: &QueryNames) -> Condition {
-    ResolvedFilter::of(reading, names).map_or_else(unsatisfiable, |resolved| compile_resolved(&resolved, scan, None))
+    ResolvedFilter::of(reading, names).map_or_else(unsatisfiable, |resolved| compile_resolved(&resolved, scan, None, None))
+}
+
+/// [`compile`], with the own values of the Attributes `guard` covers read
+/// without their JSON literal readings over current rows.
+///
+/// Exact while no current instance of a guarded Attribute holds a JSON
+/// literal, which [`LiteralGuard::held`] answers: a literal reading then holds
+/// on no row, so leaving it out of its disjunction changes no result under
+/// either polarity. A statement reads the condition only behind that test.
+#[must_use]
+pub fn compile_guarded(reading: &FilterReading, scan: &InstanceScan<'_>, names: &QueryNames, guard: &LiteralGuard) -> Condition {
+    ResolvedFilter::of(reading, names).map_or_else(unsatisfiable, |resolved| compile_resolved(&resolved, scan, None, Some(guard)))
 }
 
 /// Compile one term reading on its own, as [`compile`] compiles a filter of
 /// that one term.
 #[must_use]
 pub fn compile_term(term: &TermReading, scan: &InstanceScan<'_>, names: &QueryNames) -> Condition {
-    ResolvedTerm::of(term, names).map_or_else(unsatisfiable, |resolved| compiled_term(&resolved, scan).into_condition(scan))
+    ResolvedTerm::of(term, names).map_or_else(unsatisfiable, |resolved| compiled_term(&resolved, scan, None).into_condition(scan))
 }
 
 /// [`compile`], with `answered` (a term of the reading's top-level
@@ -78,7 +91,7 @@ pub fn compile_term(term: &TermReading, scan: &InstanceScan<'_>, names: &QueryNa
 /// left out, wherever the conjunction repeats it.
 #[must_use]
 pub fn compile_except(reading: &FilterReading, answered: &TermReading, scan: &InstanceScan<'_>, names: &QueryNames) -> Condition {
-    ResolvedFilter::of(reading, names).map_or_else(unsatisfiable, |resolved| compile_resolved(&resolved, scan, Some(answered)))
+    ResolvedFilter::of(reading, names).map_or_else(unsatisfiable, |resolved| compile_resolved(&resolved, scan, Some(answered), None))
 }
 
 /// [`compile`], with `first` (a term of the reading's top-level conjunction)
@@ -97,7 +110,7 @@ pub fn compile_led_by(reading: &FilterReading, first: &TermReading, scan: &Insta
     let Some(resolved) = ResolvedFilter::of(reading, names) else {
         return unsatisfiable();
     };
-    let rest = compile_resolved(&resolved, scan, Some(first));
+    let rest = compile_resolved(&resolved, scan, Some(first), None);
     let first = compile_term(first, scan, names);
     if rest.is_empty() {
         return first;
@@ -106,32 +119,33 @@ pub fn compile_led_by(reading: &FilterReading, first: &TermReading, scan: &Insta
     Condition::from(led)
 }
 
-/// Compile `filter`, leaving out the conjuncts equal to `answered`.
-fn compile_resolved(filter: &ResolvedFilter<'_>, scan: &InstanceScan<'_>, answered: Option<&TermReading>) -> Condition {
+/// Compile `filter`, leaving out the conjuncts equal to `answered`, the
+/// Attributes `guard` covers read without their JSON literal readings.
+fn compile_resolved(filter: &ResolvedFilter<'_>, scan: &InstanceScan<'_>, answered: Option<&TermReading>, guard: Option<&LiteralGuard>) -> Condition {
     match filter {
         ResolvedFilter::All(children) => children
             .iter()
-            .fold(Condition::all(), |cond, child| cond.add(compile_resolved(child, scan, answered))),
-        ResolvedFilter::Any(children) => disjunction(children, Disjunction::default(), scan).into_condition(scan),
+            .fold(Condition::all(), |cond, child| cond.add(compile_resolved(child, scan, answered, guard))),
+        ResolvedFilter::Any(children) => disjunction(children, Disjunction::default(), scan, guard).into_condition(scan),
         ResolvedFilter::Term(term) if answered.is_some_and(|answered| answered == term.term()) => Condition::all(),
-        ResolvedFilter::Term(term) => compiled_term(term, scan).into_condition(scan),
+        ResolvedFilter::Term(term) => compiled_term(term, scan, guard).into_condition(scan),
     }
 }
 
 /// Gather the children of a disjunction, and of every disjunction nested
 /// directly in it, into `gathered`.
-fn disjunction(children: &[ResolvedFilter<'_>], gathered: Disjunction, scan: &InstanceScan<'_>) -> Disjunction {
+fn disjunction(children: &[ResolvedFilter<'_>], gathered: Disjunction, scan: &InstanceScan<'_>, guard: Option<&LiteralGuard>) -> Disjunction {
     children.iter().fold(gathered, |gathered, child| match child {
-        ResolvedFilter::Any(inner) => disjunction(inner, gathered, scan),
-        ResolvedFilter::All(_) => gathered.with(CompiledTerm::Standalone(compile_resolved(child, scan, None))),
-        ResolvedFilter::Term(term) => gathered.with(compiled_term(term, scan)),
+        ResolvedFilter::Any(inner) => disjunction(inner, gathered, scan, guard),
+        ResolvedFilter::All(_) => gathered.with(CompiledTerm::Standalone(compile_resolved(child, scan, None, guard))),
+        ResolvedFilter::Term(term) => gathered.with(compiled_term(term, scan, guard)),
     })
 }
 
 /// Compile one term, descending the linked-entity hops it carries before
 /// compiling its test against the entity it lands on.
-fn compiled_term(term: &ResolvedTerm<'_>, scan: &InstanceScan<'_>) -> CompiledTerm {
-    compile_from_hop(term, scan, 0)
+fn compiled_term(term: &ResolvedTerm<'_>, scan: &InstanceScan<'_>, guard: Option<&LiteralGuard>) -> CompiledTerm {
+    compile_from_hop(term, scan, 0, guard)
 }
 
 /// Compile a term against the entity reached by its hops from the one at
@@ -146,27 +160,28 @@ fn compiled_term(term: &ResolvedTerm<'_>, scan: &InstanceScan<'_>) -> CompiledTe
 /// same window: the `temporal_linked_retrieval` extension renders every Linked
 /// Entity over the window of the roots, so a filter asking about a linked
 /// entity reads the history the answer shows of it.
-fn compile_from_hop(term: &ResolvedTerm<'_>, scan: &InstanceScan<'_>, depth: usize) -> CompiledTerm {
+fn compile_from_hop(term: &ResolvedTerm<'_>, scan: &InstanceScan<'_>, depth: usize, guard: Option<&LiteralGuard>) -> CompiledTerm {
     let Some(hop) = term.hops().get(depth) else {
-        return compile_local(term, scan);
+        return compile_local(term, scan, guard);
     };
     let linked = LinkedHop::at_depth(depth + 1);
     let inner_condition = match scan {
-        InstanceScan::Current(rows) | InstanceScan::Walked(rows) => linked_condition(term, &linked.inner_rows(rows), depth + 1),
+        InstanceScan::Current(rows) | InstanceScan::Walked(rows) => linked_condition(term, &linked.inner_rows(rows), depth + 1, guard),
         InstanceScan::History(window) => {
             let linked_window = window.over(linked.linked_evolution());
             let linked_scan = InstanceScan::History(&linked_window);
-            compile_from_hop(term, &linked_scan, depth + 1).into_condition(&linked_scan)
+            compile_from_hop(term, &linked_scan, depth + 1, guard).into_condition(&linked_scan)
         }
     };
     CompiledTerm::Standalone(linked.probe(hop.relationship(), hop.guard(), scan, inner_condition))
 }
 
 /// What `term` asks, from its hop at `depth` on, of the linked entity `rows`
-/// names, reached `depth` hops into a traversal.
-pub(crate) fn linked_condition(term: &ResolvedTerm<'_>, rows: &EntityRowRefs, depth: usize) -> Condition {
+/// names, reached `depth` hops into a traversal, the Attributes `guard`
+/// covers read without their JSON literal readings.
+pub(crate) fn linked_condition(term: &ResolvedTerm<'_>, rows: &EntityRowRefs, depth: usize, guard: Option<&LiteralGuard>) -> Condition {
     let scan = InstanceScan::Current(rows);
-    compile_from_hop(term, &scan, depth).into_condition(&scan)
+    compile_from_hop(term, &scan, depth, guard).into_condition(&scan)
 }
 
 /// Compile a term over the instances `scan` reads.
@@ -175,13 +190,15 @@ pub(crate) fn linked_condition(term: &ResolvedTerm<'_>, rows: &EntityRowRefs, de
 /// the row's `sub_attributes` for a sub-attribute path; a current row and a
 /// history row hold both alike. A row's test joins the probe of its attribute,
 /// which a disjunction shares; an element's test is a probe of its own (see
-/// [`InstanceScan::exists_in_tree`]).
-fn compile_local(term: &ResolvedTerm<'_>, scan: &InstanceScan<'_>) -> CompiledTerm {
+/// [`InstanceScan::exists_in_tree`]). An own value is read without its JSON
+/// literal reading where `guard` covers the term over current rows
+/// ([`LiteralReading::of`]).
+fn compile_local(term: &ResolvedTerm<'_>, scan: &InstanceScan<'_>, guard: Option<&LiteralGuard>) -> CompiledTerm {
     let element = ElementPath::of_resolved(term, scan.row());
     let holder = element.holder();
     let test = term.term().test();
     let value = match term.term().terminal() {
-        Terminal::OwnValue => own_value(test, holder),
+        Terminal::OwnValue => own_value(test, holder, LiteralReading::of(guard, term, scan)),
         Terminal::InstanceMember(member) => member_condition(*member, holder, test),
         // One trailing member has a second reading beside the compound
         // member, the target language of a `LanguageProperty`, and the stored
@@ -203,30 +220,32 @@ fn compile_local(term: &ResolvedTerm<'_>, scan: &InstanceScan<'_>) -> CompiledTe
     CompiledTerm::Standalone(scan.exists_in_tree(element.attribute, element.condition(value)))
 }
 
-/// A test against the instance's own value.
+/// A test against the instance's own value, its JSON literal read as
+/// `literal` says.
 ///
 /// A complement of `!=` ranges over every instance the probe reads, whatever
 /// its value, and one of `!~=` over an instance holding a String target.
-fn own_value(test: &Test, row: InstanceRow) -> Condition {
+fn own_value(test: &Test, row: InstanceRow, literal: LiteralReading) -> Condition {
     match test {
         // An instance *is* the attribute: an attribute deleted by clause
         // 5.6.16 leaves no row and no element behind, so presence needs no
         // further guard.
         Test::Exists => Condition::all(),
-        Test::Value(value) => verdict_condition(value, own_value_passes(value.test(), row), |scope| match scope {
+        Test::Value(value) => verdict_condition(value, own_value_passes(value.test(), row, literal), |scope| match scope {
             ComplementScope::AnyKind => ComplementTarget::Probed,
-            ComplementScope::StringTarget => ComplementTarget::Where(string_target(row)),
+            ComplementScope::StringTarget => ComplementTarget::Where(string_target(row, literal)),
         }),
     }
 }
 
-/// Whether the instance's own value passes `test`, asserted.
-fn own_value_passes(test: &ScalarTest, row: InstanceRow) -> Condition {
+/// Whether the instance's own value passes `test`, asserted, its JSON literal
+/// read as `literal` says.
+fn own_value_passes(test: &ScalarTest, row: InstanceRow, literal: LiteralReading) -> Condition {
     match test {
-        ScalarTest::EqualsAny(operands) => equals_any_value(operands, row),
-        ScalarTest::Within(interval) => within_range(interval, row),
-        ScalarTest::Ordered { relation, operand } => ordering_value(*relation, operand, row),
-        ScalarTest::Matches(pattern) => pattern_value(pattern, row),
+        ScalarTest::EqualsAny(operands) => equals_any_value(operands, row, literal),
+        ScalarTest::Within(interval) => within_range(interval, row, literal),
+        ScalarTest::Ordered { relation, operand } => ordering_value(*relation, operand, row, literal),
+        ScalarTest::Matches(pattern) => pattern_value(pattern, row, literal),
         ScalarTest::Unsatisfiable => unsatisfiable(),
     }
 }
@@ -257,22 +276,26 @@ pub(crate) fn unsatisfiable() -> Condition {
 mod tests {
     use crate::{
         entity_row_refs::EntityRowRefs,
+        history_source::{HistoryBranch, HistoryOf},
         q_predicate::{
+            history_window::HistoryWindow,
             instance_scan::InstanceScan,
+            literal_guard::LiteralGuard,
             lowered_filter::{reading_of, term_of},
-            projection::{compile, compile_except, compile_led_by},
+            projection::{compile, compile_except, compile_guarded, compile_led_by},
         },
         query_names::QueryNames,
     };
-    use andromeda_ngsi_ld_lexicon::attribute_name::AttributeName;
+    use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, time_prop::TimeProp};
     use andromeda_ngsi_ld_query::{
         filter::{Filter, language_matching::LanguageMatching, reading::filter_reading::FilterReading},
         name_stage::Written,
+        temporal::window::TimeInterval,
     };
     use andromeda_postgresql_schema::{current::Entities, string_value_column::INDEXED_STRING_BYTE_LIMIT};
     use andromeda_postgresql_seaquery::assert_statement_snapshot;
     use andromeda_postgresql_stored_values::{attribute_name_key::AttributeNameKey, entity_type_name_key::EntityTypeNameKey, resolved_names::ResolvedNames};
-    use sea_query::{Alias, Condition, Query, SelectStatement};
+    use sea_query::{Alias, Condition, Expr, Query, SelectStatement};
 
     const SPEED: &str = "https://example.com/speed";
 
@@ -1282,5 +1305,99 @@ mod tests {
                 select_where(compile_led_by(&reading_of(q), &first, &scan, &names()))
             );
         }
+    }
+
+    /// `q` compiled over `scan` under its own guard.
+    fn guarded(q: &str, scan: &InstanceScan<'_>) -> SelectStatement {
+        let reading = reading_of(q);
+        let guard = LiteralGuard::of(&reading, &names()).expect("the filter compares an own value");
+        select_where(compile_guarded(&reading, scan, &names(), &guard))
+    }
+
+    fn guarded_current(q: &str) -> SelectStatement {
+        guarded(q, &InstanceScan::Current(&EntityRowRefs::unaliased(None)))
+    }
+
+    /// A literal reading holds only on an instance holding a JSON literal, so
+    /// behind a guard that finds none the ordering reads its typed column
+    /// alone, the index a count reads index-only.
+    #[test]
+    fn a_guarded_compile_leaves_out_the_literal_readings_of_its_attributes() {
+        assert_statement_snapshot!(
+            "projection-a-guarded-compile-leaves-out-the-literal-readings-of-its-attributes",
+            guarded_current(&format!("{}>100", quoted(SPEED)))
+        );
+    }
+
+    /// The guard reads top-level instances, so an element of a sub-attribute
+    /// keeps its literal reading beside a guarded Attribute.
+    #[test]
+    fn a_guarded_compile_keeps_the_literal_reading_of_a_sub_attribute_beside_a_guarded_attribute() {
+        assert_statement_snapshot!(
+            "projection-a-guarded-compile-keeps-the-literal-reading-of-a-sub-attribute-beside-a-guarded-attribute",
+            guarded_current(&format!(
+                "{}>100;\"https://example.com/address\".\"https://example.com/label\">5",
+                quoted(SPEED)
+            ))
+        );
+    }
+
+    /// A structured value is no JSON literal, so a guarded equality keeps its
+    /// containment test and loses the literal's alone.
+    #[test]
+    fn a_guarded_equality_keeps_its_structured_reading_and_loses_the_literal_one() {
+        assert_statement_snapshot!(
+            "projection-a-guarded-equality-keeps-its-structured-reading-and-loses-the-literal-one",
+            guarded_current(&format!("{}==5", quoted(SPEED)))
+        );
+    }
+
+    /// Clause 4.9 `notPatternOp` ranges over String targets, of which a JSON
+    /// literal holding a string is one only where some instance holds a
+    /// literal.
+    #[test]
+    fn a_guarded_pattern_and_its_complement_leave_out_the_literal_string() {
+        for (index, q) in ["\"https://example.com/name\"~=\"^A\"", "\"https://example.com/name\"!~=\"^A\""]
+            .into_iter()
+            .enumerate()
+        {
+            assert_statement_snapshot!(
+                format!("projection-a-guarded-pattern-and-its-complement-leave-out-the-literal-string-{}", index + 1),
+                guarded_current(q)
+            );
+        }
+    }
+
+    /// The guard reads every current instance of the Attribute a hop lands
+    /// on, the linked Entity's among them.
+    #[test]
+    fn a_guarded_hop_leaves_out_the_literal_reading_of_the_linked_attribute() {
+        assert_statement_snapshot!(
+            "projection-a-guarded-hop-leaves-out-the-literal-reading-of-the-linked-attribute",
+            guarded_current(&format!("{}{{{}}}==\"commercial\"", quoted(IS_PARKED_IN), quoted(CATEGORY)))
+        );
+    }
+
+    /// The guard reads current instances, so a temporal window's history rows
+    /// keep every reading under it.
+    #[test]
+    fn a_history_scan_under_a_guard_reads_every_literal_reading() {
+        let window = HistoryWindow::builder()
+            .branch(HistoryBranch::live())
+            .of(HistoryOf::Entity(Expr::col((Alias::new("e"), Alias::new("id")))))
+            .timeproperty(TimeProp::Modified)
+            .interval(TimeInterval::Unbounded)
+            .build();
+        let reading = reading_of(&format!("{}>100", quoted(SPEED)));
+        let guard = LiteralGuard::of(&reading, &names()).expect("the filter compares an own value");
+        let scan = InstanceScan::History(&window);
+        assert_eq!(
+            select_where(compile_guarded(&reading, &scan, &names(), &guard)).to_string(sea_query::PostgresQueryBuilder),
+            select_where(compile(&reading, &scan, &names())).to_string(sea_query::PostgresQueryBuilder)
+        );
+        assert_statement_snapshot!(
+            "projection-a-history-scan-under-a-guard-reads-every-literal-reading",
+            guarded(&format!("{}>100", quoted(SPEED)), &scan)
+        );
     }
 }
