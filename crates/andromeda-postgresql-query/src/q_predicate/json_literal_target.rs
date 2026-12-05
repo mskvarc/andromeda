@@ -23,10 +23,10 @@
 //! the literal holding the operand, or holding an array one of whose elements
 //! is the operand. Containment applies its array-contains-scalar rule only at
 //! the top level of a document, so the two shapes are probed apart. Each probe
-//! is written as JSON text and bound as `jsonb`: `jsonb_build_object` is
-//! `STABLE`, so a probe built in the statement is built again for every row it
-//! reads, while the `jsonb` input function is `IMMUTABLE` and the planner reads
-//! the bound text once. The other
+//! is written as JSON text and bound as `jsonb`
+//! ([`jsonb_text`](andromeda_postgresql_seaquery::jsonb::jsonb_text)), which a
+//! custom plan folds into a constant; a generic plan casts it for each row the
+//! probe tests, as it would build a probe with `jsonb_build_object`. The other
 //! operators read the literal out of its value object and compare it as one
 //! JSON value ([`json_value_term`](crate::q_predicate::json_value_term)), on
 //! the rows the containment of `{"@type": "@json"}` keeps.
@@ -44,12 +44,13 @@ use andromeda_ngsi_ld_query::{
 use andromeda_ngsi_ld_vocabulary::keyword;
 use andromeda_postgresql_seaquery::{
     cast::{cast, typed_null},
+    jsonb::jsonb_text,
     literal::{int_literal, text_literal},
     pg_operator::PgBinaryOperator,
     pg_type::PostgresType,
 };
 use andromeda_postgresql_stored_values::{attribute_kind::AttributeKind, value_placement::ValueField};
-use sea_query::{CaseStatement, Condition, Expr as SeaExpr, ExprTrait, SimpleExpr};
+use sea_query::{CaseStatement, Condition, ExprTrait, SimpleExpr};
 
 /// Whether the stored value `object` is a value object declaring `@json`.
 ///
@@ -124,8 +125,7 @@ fn literal_json(operand: &Operand) -> Option<String> {
 /// The value object of a JSON literal holding the JSON text `held`, bound as
 /// `jsonb`.
 fn json_literal_of(held: &str) -> SimpleExpr {
-    let object = format!(r#"{{"{}": "{}", "{}": {held}}}"#, keyword::TYPE, keyword::JSON, keyword::VALUE);
-    cast(SeaExpr::val(object), PostgresType::Jsonb)
+    jsonb_text(format!(r#"{{"{}": "{}", "{}": {held}}}"#, keyword::TYPE, keyword::JSON, keyword::VALUE).as_str())
 }
 
 /// Whether the own value of `row` is a JSON literal equal to `operand` or
