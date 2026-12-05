@@ -43,6 +43,7 @@ andromeda-subscription.workspace = true
 andromeda-subscription-forwarding.workspace = true
 andromeda-temporal.workspace = true
 andromeda-tenancy.workspace = true
+bigdecimal = "0.4.11"
 chrono = "0.4.45"
 pretty_assertions = "1.4.1"
 sea-query = { version = "1.0.2", default-features = false, features = ["backend-postgres", "thread-safe"] }

@@ -3,10 +3,10 @@
 //! tree holds no literal is not listed.
 
 use crate::fixtures::{
-    current_state::{insert_entity, insert_number_attribute, intern_attribute},
+    current_state::{insert_entity, insert_number_attribute, intern_attribute, intern_type},
     rehearsal::at_v1_0_0,
     snapshot_records::insert_v1_0_0_snapshot,
-    statements::name,
+    statements::{bigints, name},
     test_error::UpgradeTestError,
     vocabulary::string_element,
 };
@@ -19,9 +19,18 @@ use andromeda_postgresql_attribute_instance::{
     sub_attribute_keys::sub_attribute_keys,
 };
 use andromeda_postgresql_context_store::current_attribute::sub_attribute_rekey::rekey_listed_sub_attributes;
-use andromeda_postgresql_name_dictionary::name_cache::NameCache;
+use andromeda_postgresql_name_dictionary::{name_cache::NameCache, name_lookup::NameLookup};
 use andromeda_postgresql_seaquery::statement::Statement;
-use andromeda_postgresql_stored_values::attribute_name_key::AttributeNameKey;
+use andromeda_postgresql_stored_values::{
+    attribute_name_key::AttributeNameKey,
+    entity_type_name_key::EntityTypeNameKey,
+    resolved_names::ResolvedNames,
+    sub_attribute_key::{
+        key::{KeyedValue, SubAttributeKey, TextKind},
+        path_hash::PathHash,
+    },
+};
+use bigdecimal::BigDecimal;
 use pretty_assertions::assert_eq;
 use sea_query::{Expr, ExprTrait, Order, Query};
 use serde_json::{Value, json};
@@ -33,6 +42,9 @@ const SNAPSHOT: &str = "urn:ngsi-ld:Snapshot:rekeyed";
 /// The sub-attribute the literal is held under.
 const READING: &str = "https://example.org/reading";
 
+/// The `valueType` declaring the members of the array element.
+const INTEGER: &str = "http://www.w3.org/2001/XMLSchema#integer";
+
 /// A Property element under `attribute_key` holding the JSON literal 5.
 fn literal_element(attribute_key: i32) -> Value {
     json!({
@@ -41,6 +53,20 @@ fn literal_element(attribute_key: i32) -> Value {
         "attribute_kind": 1,
         "value_kind": 5,
         "value_object": {"@value": 5, "@type": "@json"}
+    })
+}
+
+/// A Property element under `attribute_key` holding an array of the JSON
+/// literal `"4"` and the number 7, its members declared by the `valueType`
+/// key `value_type_key`.
+fn declared_array_element(attribute_key: i32, value_type_key: i32) -> Value {
+    json!({
+        "parent": 0,
+        "attribute_name_key": attribute_key,
+        "attribute_kind": 1,
+        "value_kind": 5,
+        "value_object": [{"@value": "4", "@type": "@json"}, 7],
+        "value_type_key": value_type_key
     })
 }
 
@@ -54,9 +80,27 @@ async fn listed(pool: &PgPool) -> Result<Vec<(i64, i32, String)>, UpgradeTestErr
     Ok(select.to_query_as().fetch_all(pool).await?)
 }
 
+/// The names of the `valueType` keys `keys`, read from the dictionary as the
+/// broker reads them.
+async fn type_names(pool: &PgPool, keys: &[i32]) -> Result<NameKeys, UpgradeTestError> {
+    let dictionary = NameCache::<EntityTypeName>::new(pool, &NameCacheConfig::default());
+    let keys: Vec<EntityTypeNameKey> = keys.iter().copied().map(EntityTypeNameKey::from).collect();
+    let named = dictionary.names_of(&keys).await?;
+    Ok(NameKeys::new(
+        ResolvedNames::default(),
+        ResolvedNames::from_pairs(named.into_iter().map(|(key, name)| (name, key))),
+    ))
+}
+
 /// The keys the row of `entity_key` stores, and the keys a write computes for
-/// the tree it holds, both as the array literal `sub_eq_keys` holds.
-async fn stored_and_computed(pool: &PgPool, entity_key: i64, attribute_key: i32) -> Result<(Option<String>, Option<String>), UpgradeTestError> {
+/// the tree it holds under `names`, both as the array literal `sub_eq_keys`
+/// holds.
+async fn stored_and_computed(
+    pool: &PgPool,
+    entity_key: i64,
+    attribute_key: i32,
+    names: &NameKeys,
+) -> Result<(Option<String>, Option<String>), UpgradeTestError> {
     let select = Query::select()
         .expr(Expr::col(name("sub_eq_keys")).cast_as(name("text")))
         .column(name("sub_attributes"))
@@ -69,18 +113,51 @@ async fn stored_and_computed(pool: &PgPool, entity_key: i64, attribute_key: i32)
         .into_iter()
         .map(SubAttributeElement::try_from)
         .collect::<Result<Vec<_>, _>>()?;
-    let computed = sub_attribute_keys(AttributeNameKey::from(attribute_key), &elements, &NameKeys::default())
+    let computed = sub_attribute_keys(AttributeNameKey::from(attribute_key), &elements, names)
         .expect("the keys compute")
         .map(|keys| keys.as_str().to_owned());
     Ok((stored, computed))
+}
+
+/// The keys the row of `entity_key` stores.
+async fn stored_keys(pool: &PgPool, entity_key: i64) -> Result<Vec<i64>, UpgradeTestError> {
+    let select = Query::select()
+        .column(name("sub_eq_keys"))
+        .from(name("current_attributes"))
+        .and_where(Expr::col(name("entity_key")).eq(entity_key))
+        .to_owned();
+    let (keys,): (Option<Vec<i64>>,) = select.to_query_as().fetch_one(pool).await?;
+    Ok(keys.unwrap_or_default())
+}
+
+/// Store `keys` as the equality keys of the row of `entity_key`.
+async fn store_keys(pool: &PgPool, entity_key: i64, keys: &[i64]) -> Result<(), UpgradeTestError> {
+    let update = Query::update()
+        .table(name("current_attributes"))
+        .value(name("sub_eq_keys"), bigints(keys))
+        .and_where(Expr::col(name("entity_key")).eq(entity_key))
+        .to_owned();
+    update.to_query().execute(pool).await?;
+    Ok(())
 }
 
 #[tokio::test]
 async fn a_row_holding_a_json_literal_is_listed_and_keyed_again_in_the_live_branch_and_a_snapshot() -> Result<(), UpgradeTestError> {
     let (mut database, keys) = at_v1_0_0().await?;
     let reading = intern_attribute(database.pool(), READING).await?;
+    let integer = intern_type(database.pool(), INTEGER).await?;
     let literal = insert_entity(database.pool(), "urn:ngsi-ld:Sensor:literal").await?;
     insert_number_attribute(database.pool(), literal, keys.temperature, 0, &[literal_element(reading)]).await?;
+    let declared = insert_entity(database.pool(), "urn:ngsi-ld:Sensor:declared").await?;
+    insert_number_attribute(database.pool(), declared, keys.temperature, 0, &[declared_array_element(reading, integer)]).await?;
+    // v1.0.0 read a string member under an XSD number `valueType` as that
+    // number, the JSON literal "4" among them.
+    let path = PathHash::ROOT
+        .child(AttributeNameKey::from(keys.temperature))
+        .child(AttributeNameKey::from(reading));
+    let number = |value: i32| SubAttributeKey::of(path, KeyedValue::Number(&BigDecimal::from(value))).get();
+    let string_four = SubAttributeKey::of(path, KeyedValue::Text("4", TextKind::String)).get();
+    store_keys(database.pool(), declared, &[number(4), number(7)]).await?;
     let plain = insert_entity(database.pool(), "urn:ngsi-ld:Sensor:plain").await?;
     insert_number_attribute(database.pool(), plain, keys.temperature, 0, &[string_element(0, reading, "5")]).await?;
     let snapshot = insert_v1_0_0_snapshot(&database, SNAPSHOT, SnapshotBranch::Published).await?;
@@ -91,22 +168,33 @@ async fn a_row_holding_a_json_literal_is_listed_and_keyed_again_in_the_live_bran
 
     database.migrate_to_current().await?;
 
-    assert_eq!(listed(database.pool()).await?, vec![(literal, keys.temperature, String::new())]);
+    assert_eq!(
+        listed(database.pool()).await?,
+        vec![(literal, keys.temperature, String::new()), (declared, keys.temperature, String::new())]
+    );
+    assert_eq!(stored_keys(database.pool(), declared).await?, vec![number(4), number(7)]);
     let branch = database.branch_pool(snapshot, SnapshotBranch::Published).await?;
     assert_eq!(listed(&branch).await?, vec![(captured, keys.temperature, String::new())]);
-    let (stale, computed) = stored_and_computed(database.pool(), literal, keys.temperature).await?;
+    let names = type_names(database.pool(), &[integer]).await?;
+    let (stale, computed) = stored_and_computed(database.pool(), literal, keys.temperature, &names).await?;
     assert!(computed.is_some(), "a JSON literal holding 5 has the key of the number 5");
     assert_ne!(stale, computed, "v1.0.0 stored no key for the literal");
+    let (stale, computed) = stored_and_computed(database.pool(), declared, keys.temperature, &names).await?;
+    assert_ne!(stale, computed, "v1.0.0 keyed the literal \"4\" as the number 4");
 
     let entity_type_names = NameCache::<EntityTypeName>::new(database.pool(), &NameCacheConfig::default());
-    assert_eq!(rekey_listed_sub_attributes(database.pool(), &entity_type_names).await?, 2);
+    assert_eq!(rekey_listed_sub_attributes(database.pool(), &entity_type_names).await?, 3);
 
-    for (pool, entity_key) in [(database.pool(), literal), (&branch, captured)] {
-        let (stored, computed) = stored_and_computed(pool, entity_key, keys.temperature).await?;
+    for (pool, entity_key) in [(database.pool(), literal), (database.pool(), declared), (&branch, captured)] {
+        let (stored, computed) = stored_and_computed(pool, entity_key, keys.temperature, &names).await?;
         assert_eq!(stored, computed, "entity {entity_key}");
         assert_eq!(listed(pool).await?, Vec::new());
     }
-    let (stored, computed) = stored_and_computed(database.pool(), plain, keys.temperature).await?;
+    let rekeyed = stored_keys(database.pool(), declared).await?;
+    assert!(rekeyed.contains(&string_four), "the literal \"4\" is keyed as the String it holds: {rekeyed:?}");
+    assert!(rekeyed.contains(&number(7)), "the member 7 keeps the key of the number 7: {rekeyed:?}");
+    assert!(!rekeyed.contains(&number(4)), "no member is the number 4: {rekeyed:?}");
+    let (stored, computed) = stored_and_computed(database.pool(), plain, keys.temperature, &names).await?;
     assert_eq!(stored, None, "the unlisted row keeps what v1.0.0 stored");
     assert!(computed.is_some());
     branch.close().await;
