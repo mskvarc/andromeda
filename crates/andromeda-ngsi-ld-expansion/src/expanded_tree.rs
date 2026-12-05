@@ -176,6 +176,7 @@ impl ExpandedNode {
 #[cfg(test)]
 mod tests {
     use crate::expanded_tree::{ExpandedItem, ExpandedNode, Scalar, ValueObject};
+    use std::time::{Duration, Instant};
 
     #[test]
     fn two_keys_expanding_to_one_name_share_one_member_in_key_order() {
@@ -194,18 +195,26 @@ mod tests {
 
     /// A node of more members than are compared name by name is merged
     /// through an index, each name kept once in the order it first came.
+    /// Indexing 200,000 names, and the same names added twice, costs a
+    /// fraction of a second, where looking each added name up among those
+    /// added before it makes about 6 x 10^10 name comparisons, minutes of
+    /// work: the bound sits more than an order of magnitude from each.
     #[test]
     fn a_node_of_many_members_keeps_each_name_once_in_the_order_it_came() {
-        const MEMBERS: usize = 20_000;
+        const MEMBERS: usize = 200_000;
+        const BOUND: Duration = Duration::from_secs(6);
         let name = |index: usize| format!("https://ex.org/m{index}");
         let value = || vec![ExpandedItem::Value(ValueObject::plain(Scalar::Boolean(true)))];
+        let started = Instant::now();
         let mut distinct = ExpandedNode::default();
         (0..MEMBERS).for_each(|index| distinct.add_member(name(index), value()));
         distinct.merge_repeated_names();
-        pretty_assertions::assert_eq!(distinct.members.len(), MEMBERS);
         let mut repeating = ExpandedNode::default();
         (0..MEMBERS).chain(0..MEMBERS).for_each(|index| repeating.add_member(name(index), value()));
         repeating.merge_repeated_names();
+        let elapsed = started.elapsed();
+        assert!(elapsed < BOUND, "merging nodes of {MEMBERS} members took {elapsed:?}");
+        pretty_assertions::assert_eq!(distinct.members.len(), MEMBERS);
         pretty_assertions::assert_eq!(repeating.members.len(), MEMBERS);
         assert!(
             repeating

@@ -5,7 +5,10 @@ use crate::{
 };
 use andromeda_ngsi_ld_number::json_value::{READER_NESTING_LIMIT, json_pointer::JsonPointerSegment};
 use serde_json::value::RawValue;
-use std::thread;
+use std::{
+    thread,
+    time::{Duration, Instant},
+};
 
 fn literal(text: &str) -> JsonLiteral {
     JsonLiteral::admit(text).expect("an admissible literal")
@@ -80,16 +83,25 @@ fn equality_ignores_member_order() {
 }
 
 /// Objects of many members are compared member by member in the order of
-/// their names, whichever order each was written in.
+/// their names, whichever order each was written in. Sorting the members of
+/// two objects of 200,000 costs a fraction of a second, where searching one
+/// for every member of the other written in the opposite order makes
+/// 2 x 10^10 name comparisons, minutes of work: the bound sits more than an
+/// order of magnitude from each.
 #[test]
 fn objects_of_many_members_compare_whatever_their_order() {
-    const MEMBERS: usize = 20_000;
+    const MEMBERS: usize = 200_000;
+    const BOUND: Duration = Duration::from_secs(6);
     let members = (0..MEMBERS).map(|index| format!(r#""m{index}":{index}"#)).collect::<Vec<_>>();
     let forward = literal(&format!("{{{}}}", members.join(",")));
     let backward = literal(&format!("{{{}}}", members.iter().rev().cloned().collect::<Vec<_>>().join(",")));
-    pretty_assertions::assert_eq!(forward, backward);
     let changed = literal(&format!("{{{},\"m0\":1}}", members.get(1..).unwrap_or_default().join(",")));
+    let started = Instant::now();
+    let same = forward == backward;
+    let elapsed = started.elapsed();
+    assert!(same);
     assert_ne!(forward, changed);
+    assert!(elapsed < BOUND, "comparing two objects of {MEMBERS} members took {elapsed:?}");
 }
 
 /// A piece of text no literal admitted may name a member twice; its

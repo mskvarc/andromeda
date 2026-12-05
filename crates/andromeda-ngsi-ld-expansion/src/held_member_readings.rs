@@ -127,6 +127,7 @@ mod tests {
         held_member_scan::held_members,
         redefining_term::RedefiningTerm,
     };
+    use std::time::{Duration, Instant};
 
     fn literal(text: &str) -> JsonLiteral {
         JsonLiteral::admit(text).expect("JSON")
@@ -212,13 +213,23 @@ mod tests {
     }
 
     /// A value of many members is read once, its members holding no member
-    /// under a redefining term.
+    /// under a redefining term. Expanding a value of 200,000 members under
+    /// its term and under the core term, and comparing its reading with it,
+    /// costs a few seconds, where merging each expanded member into those
+    /// before it and searching the value for every member of its reading
+    /// cost minutes: the bound sits about an order of magnitude from each.
     #[tokio::test]
     async fn an_object_of_many_members_is_read_once() {
-        let members = (0..20_000).map(|index| format!(r#""a{index}":{index}"#)).collect::<Vec<_>>();
+        const MEMBERS: usize = 200_000;
+        const BOUND: Duration = Duration::from_secs(20);
+        let context = admitted(NOTIF).await;
+        let members = (0..MEMBERS).map(|index| format!(r#""a{index}":{index}"#)).collect::<Vec<_>>();
         let value = format!("{{{}}}", members.join(","));
         let text = format!(r#"{{"type":"Subscription","notif":{value}}}"#);
-        let (read, notif) = read_under(&admitted(NOTIF).await, &text, "notif").await;
+        let started = Instant::now();
+        let (read, notif) = read_under(&context, &text, "notif").await;
+        let elapsed = started.elapsed();
+        assert!(elapsed < BOUND, "reading a value of {MEMBERS} members took {elapsed:?}");
         pretty_assertions::assert_eq!((read.readings.len(), read.refusals.len(), read.read_bytes), (1, 0, value.len()));
         pretty_assertions::assert_eq!(read.readings.get(&HeldMember::new(notif, literal(&value))), Some(&HeldReading::AsWritten));
     }
