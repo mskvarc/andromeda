@@ -7,9 +7,9 @@
 use crate::compact_screening::{screen_compact_attribute, screen_compact_entity, screen_compact_patch};
 use andromeda_json_literal::{JsonLiteral, piece::JsonPiece};
 use andromeda_jsonld::{context_spec::ContextSpec, engine::processor::JsonLdEngine};
-use andromeda_ngsi_ld_lexicon::attribute_type::AttributeType;
+use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, attribute_type::AttributeType};
 use andromeda_ngsi_ld_model::{
-    attribute::{instance::AttributeValue, member_reading::MemberReading, merge_member::MergeMember},
+    attribute::{instance::AttributeValue, member_reading::MemberReading, merge_member::MergeMember, written_attribute::WrittenAttribute},
     entity::{Entity, EntityPatch},
     request_body::RequestBody,
 };
@@ -185,6 +185,24 @@ fn attribute_outcome(name: &str, node: &Value) -> Outcome {
     match <AttributeValue as MemberReading>::from_node(name, JsonPiece::new(&text)) {
         Ok(member) => screened(screen_compact_attribute(name, &member, ExpansionKeyTerms::core())),
         Err(error) => Outcome::Refused(error.to_string()),
+    }
+}
+
+/// What the request text of `node` decodes and screens as, read as the
+/// Partial Attribute Update fragment of clause 5.6.4 written to the attribute
+/// `name`, as the route decodes it.
+fn written_fragment_outcome(name: &str, node: &Value) -> Outcome {
+    let attribute: AttributeName = name.parse().expect("a valid attribute name");
+    let member = WrittenAttribute::from_request_text(node.to_string().as_bytes(), ContextReading::keyword_spellings())
+        .map_err(|error| error.to_string())
+        .and_then(|written| {
+            written
+                .read::<MergeMember>(&attribute, ContextReading::keyword_spellings())
+                .map_err(|error| error.to_string())
+        });
+    match member {
+        Ok(member) => screened(screen_compact_attribute(name, &member, ExpansionKeyTerms::core())),
+        Err(error) => Outcome::Refused(error),
     }
 }
 
@@ -477,6 +495,21 @@ fn an_attribute_fragment_is_screened_from_its_name() {
     assert_eq!(
         attribute_outcome("p", &json!({"type": "Property", "value": {"@foo": 1}})),
         keyword_form_at(&[PathSegment::Member("p"), PathSegment::Member("value"), PathSegment::Member("@foo")])
+    );
+}
+
+/// JSON-LD 1.1 API Expansion step 13.10 drops a `null` inside a value, so the
+/// partial update fragment holding one is refused where it stands, as an
+/// Entity holding it is.
+#[test]
+fn a_null_inside_a_partial_update_fragment_value_is_refused_where_it_stands() {
+    assert_eq!(
+        written_fragment_outcome("address", &json!({"type": "Property", "value": {"street": null, "city": "y"}})),
+        null_at(&[PathSegment::Member("address"), PathSegment::Member("value"), PathSegment::Member("street")])
+    );
+    assert_eq!(
+        written_fragment_outcome("address", &json!({"type": "Property", "value": {"street": "a", "city": "y"}})),
+        Outcome::Admitted
     );
 }
 

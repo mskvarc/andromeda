@@ -93,11 +93,15 @@ mod tests {
             merge_member::MergeMember,
             written_attribute::WrittenAttribute,
         },
+        node_refusal::NodeRefusal,
         request_body::{DecodeBounds, RequestBody},
     };
     use andromeda_ngsi_ld_geometry::geometry_census::GeometryPositionLimit;
     use andromeda_ngsi_ld_lexicon::attribute_name::AttributeName;
-    use andromeda_ngsi_ld_number::json_value::value_census::JsonValueLimit;
+    use andromeda_ngsi_ld_number::json_value::{
+        json_pointer::{JsonPointer, PathSegment},
+        value_census::JsonValueLimit,
+    };
     use andromeda_ngsi_ld_representation::compact_node::context_reading::ContextReading;
     use std::num::NonZeroUsize;
 
@@ -188,6 +192,29 @@ mod tests {
         assert!(instance.family.is_none() && instance.value.is_none(), "{instance:?}");
         assert!(instance.unit_code.is_some(), "{instance:?}");
         assert!(instance.sub_attributes.contains_key("accuracy"), "{instance:?}");
+    }
+
+    /// A JSON `null` is held as written wherever the fragment holds it, so its
+    /// refusal names the member it stands at: a member's own `null` is refused
+    /// by the reading, and one inside a value, which JSON-LD 1.1 API Expansion
+    /// step 13.10 drops, is left to the clause 4.6.4 key rule.
+    #[test]
+    fn a_null_in_a_fragment_is_held_as_written_and_refused_where_it_stands() {
+        let inside = WrittenAttribute::from_request_text(
+            br#"{"type": "Property", "value": {"street": null, "city": "y"}}"#,
+            ContextReading::keyword_spellings(),
+        )
+        .expect("the fragment decodes");
+        inside
+            .read::<MergeMember>(&name("address"), ContextReading::keyword_spellings())
+            .expect("a merge member");
+        let member =
+            WrittenAttribute::from_request_text(br#"{"type": "Property", "value": null}"#, ContextReading::keyword_spellings()).expect("the fragment decodes");
+        let refused = member
+            .read::<MergeMember>(&name("address"), ContextReading::keyword_spellings())
+            .expect_err("a null value is refused");
+        assert!(matches!(refused.refusal, NodeRefusal::Null), "{refused}");
+        pretty_assertions::assert_eq!(refused.path, JsonPointer::from_walk(&[PathSegment::Member("value")]));
     }
 
     fn bounded(text: &str, positions: usize, entity_values: usize) -> WrittenAttribute {

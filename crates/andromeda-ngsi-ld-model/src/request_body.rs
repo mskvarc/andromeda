@@ -47,7 +47,7 @@ use serde::{
         value::{BorrowedStrDeserializer, MapAccessDeserializer, StringDeserializer},
     },
 };
-use serde_json::Deserializer as JsonReader;
+use serde_json::{Deserializer as JsonReader, de::SliceRead};
 use std::{borrow::Cow, fmt, marker::PhantomData};
 
 /// How much of a request body is recorded before the rest is skipped, so that
@@ -175,16 +175,18 @@ impl<M: MemberReading> NodeRead for EntityPatch<M> {
 }
 
 /// Decode a `T` from the JSON text of a request body, its top-level `@context`
-/// member skipped and no member read as a core term but `@id` and `@type`.
+/// member skipped and every other member held as written: no name is read as
+/// a core term and no value is refused, a JSON `null` inside a value included.
 ///
 /// For a resource that holds the body as written and is read under the
-/// context later, so that the context is applied once.
+/// context later, so that the context is applied once and what it refuses is
+/// refused where it stands.
 ///
 /// # Errors
 ///
 /// Returns the reader's failure, positioned in the text.
 pub(crate) fn read_as_written<T: DeserializeOwned>(text: &[u8]) -> Result<T, serde_json::Error> {
-    read_context_free(text, ContextReading::keyword_spellings(), DeserializedFromMembers::<T>(PhantomData))
+    read_whole(text, |reader| reader.deserialize_map(ContextFree(DeserializedFromMembers::<T>(PhantomData))))
 }
 
 /// The reader's error for a body the compact model's reading refuses.
@@ -201,10 +203,19 @@ fn refused(error: NodeReadError) -> serde_json::Error {
 ///
 /// Returns the reader's failure, trailing content included.
 fn read_context_free<'de, V: Visitor<'de>>(text: &'de [u8], reading: ContextReading<'_>, visitor: V) -> Result<V::Value, serde_json::Error> {
+    read_whole(text, |reader| AliasedDeserializer::new(reader, reading).deserialize_map(ContextFree(visitor)))
+}
+
+/// Read the one JSON value `text` holds with `read`, nothing written after it.
+///
+/// # Errors
+///
+/// Returns the failure of `read`, and the reader's for trailing content.
+fn read_whole<'de, T>(text: &'de [u8], read: impl FnOnce(&mut JsonReader<SliceRead<'de>>) -> Result<T, serde_json::Error>) -> Result<T, serde_json::Error> {
     let mut reader = JsonReader::from_slice(text);
-    let read = AliasedDeserializer::new(&mut reader, reading).deserialize_map(ContextFree(visitor))?;
+    let value = read(&mut reader)?;
     reader.end()?;
-    Ok(read)
+    Ok(value)
 }
 
 /// Hands the members of an object, its `@context` skipped, to the visitor it
