@@ -27,6 +27,10 @@
 //!   (Expansion Algorithm step 13.3);
 //! - `@index` beside `@set`, which expansion drops with the set object it
 //!   reads as its values (section 9.7, Expansion Algorithm step 17.2);
+//! - in a value object, a key standing for `@language` whose value is the
+//!   string `"@none"`: Expansion Algorithm step 13.4.8 keeps it as the
+//!   language, but the JSON-LD processor the broker runs drops it, so the
+//!   value could not be returned as written;
 //! - an entry of a language, index, identifier or type map that holds no
 //!   value, only empty arrays or sets, which expansion drops with its key, as
 //!   it keeps a key only for the items of its value (Expansion Algorithm steps
@@ -280,6 +284,9 @@ fn screen_key<'n, N: CompactNode<'n>>(name: &str, value: N, key: Option<TermRead
     if keyword == Some(Keyword::Type) && names_an_empty_type(value) {
         return Err(CompactKeyError::EmptyType { path: trail.pointer_to(name) });
     }
+    if kind == ObjectKind::Value && keyword == Some(Keyword::Language) && names_the_none_language(value) {
+        return Err(CompactKeyError::NoneLanguage { path: trail.pointer_to(name) });
+    }
     match (kind, keyword) {
         (ObjectKind::Node, Some(keyword)) => refuse_dropped(keyword, name, trail),
         (ObjectKind::Set, Some(Keyword::Index)) => Err(CompactKeyError::DroppedSetIndex { path: trail.pointer_to(name) }),
@@ -304,6 +311,12 @@ fn screen_written_key(name: &str, trail: &Trail<'_>) -> Result<(), CompactKeyErr
 /// 1.1 section 9.1), which expansion ignores.
 fn is_keyword_form(member: &str) -> bool {
     is_keyword_like(member) && !is_keyword(member)
+}
+
+/// Whether a value object's `@language` is the string `"@none"`, which the
+/// JSON-LD processor the broker runs drops from the value object.
+fn names_the_none_language<'n, N: CompactNode<'n>>(value: N) -> bool {
+    value.text().is_some_and(|language| language == Keyword::None.into_str())
 }
 
 /// Whether a `type` member's value is, or holds, the empty string.
