@@ -1316,7 +1316,7 @@ mod tests {
             (
                 total.count,
                 total.walked.map(|walked| (walked.select, walked.after)),
-                total.literal.map(|literal| (literal.holders, literal.every_literal)),
+                total.tripped.map(|tripped| (tripped.holders, tripped.every_reading)),
             )
         };
         assert_eq!(counts(ordered_total), counts(unordered_total));

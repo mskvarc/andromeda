@@ -1,8 +1,9 @@
 ---
-source: crates/andromeda-postgresql-query/src/q_predicate/literal_guard.rs
+source: crates/andromeda-postgresql-query/src/q_predicate/value_object_guard.rs
 ---
 SELECT
-  7
+  7,
+  TRUE
 WHERE
   EXISTS (
     SELECT
@@ -23,15 +24,14 @@ WHERE
 UNION ALL
 (
   SELECT
-    12
-  WHERE
+    14,
     EXISTS (
       SELECT
         1
       FROM
         "current_attributes" AS "ca"
       WHERE
-        "ca"."attribute_name_key" = (12)
+        "ca"."attribute_name_key" = (14)
         AND "ca"."value_kind" = (5)
         AND (
           "ca"."attribute_kind" = (1)
@@ -40,5 +40,15 @@ UNION ALL
             "ca"."value_object" @> ('{"@type": "@json"}'::jsonb)
           )
         )
+    )
+  WHERE
+    EXISTS (
+      SELECT
+        1
+      FROM
+        "current_attributes" AS "ca"
+      WHERE
+        "ca"."attribute_name_key" = (14)
+        AND "ca"."value_kind" = (5)
     )
 )

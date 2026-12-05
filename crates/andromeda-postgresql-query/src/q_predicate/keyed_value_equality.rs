@@ -46,9 +46,10 @@ pub(crate) fn value_equality_candidates(attribute: AttributeNameKey, operand: &O
         .chain([entry(rows, attribute, None, keys.structured)])
         .chain(keys.literal.map(|key| entry(rows, attribute, None, key)));
     let fields = fields.into_iter().map(|field| branch(rows, attribute, None, Condition::all().add(field)));
+    let structured = structured.map(|test| branch(rows, attribute, None, test));
     let literal = literal.map(|test| branch(rows, attribute, None, test));
     Some(BoundedCandidates {
-        candidates: union_of(fields.chain([branch(rows, attribute, None, structured)]).chain(literal))?,
+        candidates: union_of(fields.chain(structured).chain(literal))?,
         entries: entries_of(entries)?,
     })
 }

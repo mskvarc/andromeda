@@ -50,8 +50,9 @@
 //! target value. A Property's JSON literal is stored in `value_object` as its
 //! value object and is read as the JSON it holds (see [`json_literal_target`]).
 //! A count reads the own values of Attributes none of whose current instances
-//! holds a JSON literal without that reading, behind a guard that tells so
-//! (see [`literal_guard`]).
+//! holds an Object value without their readings of `value_object`, and of
+//! those holding no JSON literal without that reading, behind a guard that
+//! tells so (see [`value_object_guard`]).
 //!
 //! # Deleted attributes
 //!
@@ -136,7 +137,6 @@ pub mod keyed_term;
 pub mod keyed_value_equality;
 pub mod language_map;
 pub mod language_term;
-pub mod literal_guard;
 #[cfg(test)]
 mod lowered_filter;
 pub mod ordering_term;
@@ -154,5 +154,6 @@ pub mod sub_attribute;
 pub mod traversal;
 pub mod typed_column;
 pub mod value_column;
+pub mod value_object_guard;
 pub mod value_object_member;
 pub mod verdict_condition;

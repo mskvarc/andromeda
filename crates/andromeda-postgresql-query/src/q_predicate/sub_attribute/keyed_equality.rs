@@ -13,10 +13,10 @@ use crate::{
     q_predicate::{
         equality_term::equals_any_value,
         instance_row::ProbedRow,
-        literal_guard::LiteralReading,
         projection_probe::{Ca, of_attribute, projection_column, standing},
         resolved_filter::ResolvedTerm,
         sub_attribute::element_path::ElementPath,
+        value_object_guard::ValueObjectReading,
     },
     sub_attribute_operand_keys::operand_keys,
 };
@@ -37,7 +37,7 @@ pub(crate) fn equality_candidates(term: &ResolvedTerm<'_>, operand: &Operand, ro
         .into_iter()
         .map(SubAttributeKey::get)
         .collect::<Vec<_>>();
-    let value = equals_any_value(slice::from_ref(operand), element.holder(), LiteralReading::Read);
+    let value = equals_any_value(slice::from_ref(operand), element.holder(), ValueObjectReading::Read);
     let mut select = Query::select();
     select
         .expr(projection_column(CurrentAttributes::EntityKey))

@@ -63,9 +63,9 @@ pub enum StoreInvariant {
         step: i16,
     },
     /// A count of an entity query answered no total, and no count answers one
-    /// in its place: only a count behind a guard of JSON literals answers
-    /// none, and the walk reading every literal, run last, counts every
-    /// match.
+    /// in its place. Only a count behind a guard of the readings of
+    /// `value_object` answers none, and the walk reading every value, run
+    /// last, counts every match.
     #[error("an entity count answered no total and no count answers in its place")]
     UnansweredCount,
     /// Counting the registration rows answered a negative number.

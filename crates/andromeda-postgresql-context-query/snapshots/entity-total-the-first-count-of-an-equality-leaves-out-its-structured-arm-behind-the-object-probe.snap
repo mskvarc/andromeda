@@ -1,0 +1,61 @@
+---
+source: crates/andromeda-postgresql-context-query/src/entity_total.rs
+---
+SELECT
+  (
+    CASE
+      WHEN (
+        EXISTS (
+          SELECT
+            1
+          FROM
+            "current_attributes" AS "ca"
+          WHERE
+            "ca"."attribute_name_key" = (21)
+            AND "ca"."value_kind" = (5)
+        )
+      ) THEN NULL::bigint
+      ELSE (
+        SELECT
+          COUNT(*)
+        FROM
+          "entities"
+        WHERE
+          "entities"."created_at" IS NOT NULL
+          AND (
+            "entities"."expires_at" IS NULL
+            OR "entities"."expires_at" > NOW()
+          )
+          AND EXISTS (
+            SELECT
+              1
+            FROM
+              "current_attributes" AS "ca"
+            WHERE
+              "ca"."attribute_name_key" = $1
+              AND (
+                "ca"."expires_at" IS NULL
+                OR "ca"."expires_at" > NOW()
+              )
+              AND (
+                (
+                  "ca"."value_string" = $2
+                  AND nullif("ca"."value_kind" = (2), FALSE)
+                )
+                OR "ca"."value_uri" = $2
+                OR (
+                  (
+                    "ca"."value_string" = $3
+                    AND nullif("ca"."value_kind" = (2), FALSE)
+                  )
+                  OR "ca"."value_uri" = $3
+                )
+              )
+              AND "ca"."entity_key" = "entities"."entity_key"
+          )
+      )
+    END
+  )
+1: Int 21
+2: String 'idle'
+3: String 'parked'

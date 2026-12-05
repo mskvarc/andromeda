@@ -16,9 +16,9 @@ use crate::{
         json_literal_target::{holds_literal_string, literal_matches},
         language_map::{LanguageMap, LanguageSelection},
         language_term::some_string_matching,
-        literal_guard::LiteralReading,
         typed_column::{as_string, holds_string},
         value_column::ValueColumn,
+        value_object_guard::ValueObjectReading,
     },
 };
 use andromeda_ngsi_ld_query::pattern::Pattern;
@@ -75,13 +75,14 @@ pub fn pattern_on(target: PatternTarget, pattern: &Pattern, row: InstanceRow) ->
 
 /// Whether the instance's own value is a String target: a String in its
 /// String field, a `languageMap`, each string of which is one, or a JSON
-/// literal holding a string, where `literal` reads it. The complement of a
-/// pattern ranges over these alone.
+/// literal holding a string, the last two where `reading` reads them. The
+/// complement of a pattern ranges over these alone.
 #[must_use]
-pub(crate) fn string_target(row: InstanceRow, literal: LiteralReading) -> SimpleExpr {
-    [holds_string(row), LanguageMap::of_instance(row).holds(LanguageSelection::AnyLanguage)]
+pub(crate) fn string_target(row: InstanceRow, reading: ValueObjectReading) -> SimpleExpr {
+    [holds_string(row)]
         .into_iter()
-        .chain(literal.kept(Some(holds_literal_string(row))))
+        .chain(reading.kept_object(Some(LanguageMap::of_instance(row).holds(LanguageSelection::AnyLanguage))))
+        .chain(reading.kept_literal(Some(holds_literal_string(row))))
         .reduce(ExprTrait::or)
         .unwrap_or_else(false_literal)
 }
@@ -103,26 +104,28 @@ const fn column_indexes(row: InstanceRow, column: ValueColumn) -> PatternIndexes
 }
 
 /// A pattern over the instance's own value: the disjunction of its test
-/// against every [`PatternTarget`] it reads, the JSON literal as `literal`
-/// says. A field the value does not occupy is NULL, so the disjunction reads
+/// against every [`PatternTarget`] it reads, the `languageMap` and the JSON
+/// literal as `reading` says. A field the value does not occupy is NULL, so the disjunction reads
 /// the one that holds it.
 ///
 /// The language-map arm reads `value_object` through an unnested subquery, so
-/// the disjunction has no index for every arm and the planner probes each
-/// Entity rather than forming a `BitmapOr`. A `~=` conjunct is offered to the
+/// while it is read the disjunction has no index for every arm and the
+/// planner probes each Entity rather than forming a `BitmapOr`. A `~=` conjunct is offered to the
 /// page through the trigram indexes as well, one target at a time (see
 /// [`keyed_pattern`](crate::q_predicate::keyed_pattern)).
 #[must_use]
-pub(crate) fn pattern_value(pattern: &Pattern, row: InstanceRow, literal: LiteralReading) -> Condition {
-    read_targets(row, literal).fold(Condition::any(), |any, target| any.add(pattern_on(target, pattern, row)))
+pub(crate) fn pattern_value(pattern: &Pattern, row: InstanceRow, reading: ValueObjectReading) -> Condition {
+    read_targets(row, reading).fold(Condition::any(), |any, target| any.add(pattern_on(target, pattern, row)))
 }
 
 /// The targets of `row` a pattern reads: every one [`pattern_targets`]
-/// offers, its JSON literal only where `literal` reads it.
-fn read_targets(row: InstanceRow, literal: LiteralReading) -> impl Iterator<Item = PatternTarget> {
+/// offers, its `languageMap` and its JSON literal only where `reading` reads
+/// them.
+fn read_targets(row: InstanceRow, reading: ValueObjectReading) -> impl Iterator<Item = PatternTarget> {
     pattern_targets(row).filter_map(move |target| match target {
-        PatternTarget::JsonLiteral => literal.kept(Some(target)),
-        PatternTarget::Column(_) | PatternTarget::LanguageMap => Some(target),
+        PatternTarget::Column(_) => Some(target),
+        PatternTarget::LanguageMap => reading.kept_object(Some(target)),
+        PatternTarget::JsonLiteral => reading.kept_literal(Some(target)),
     })
 }
 
@@ -130,10 +133,10 @@ fn read_targets(row: InstanceRow, literal: LiteralReading) -> impl Iterator<Item
 mod tests {
     use crate::q_predicate::{
         instance_row::InstanceRow,
-        literal_guard::LiteralReading,
         lowered_filter::term_of,
         pattern_term::{PatternTarget, pattern_targets, pattern_value, string_target},
         value_column::ValueColumn,
+        value_object_guard::ValueObjectReading,
     };
     use andromeda_ngsi_ld_query::filter::reading::{scalar_test::ScalarTest, term_reading::Test};
     use andromeda_postgresql_seaquery::assert_statement_snapshot;
@@ -149,7 +152,7 @@ mod tests {
         let ScalarTest::Matches(pattern) = value.test() else {
             panic!("a pattern term");
         };
-        Query::select().cond_where(pattern_value(pattern, row, LiteralReading::Read)).to_owned()
+        Query::select().cond_where(pattern_value(pattern, row, ValueObjectReading::Read)).to_owned()
     }
 
     #[test]
@@ -190,7 +193,7 @@ mod tests {
                     "pattern-term-a-not-pattern-ranges-over-a-string-a-language-map-or-a-literal-string-{}",
                     index + 1
                 ),
-                Query::select().expr(string_target(row, LiteralReading::Read)).to_owned()
+                Query::select().expr(string_target(row, ValueObjectReading::Read)).to_owned()
             );
         }
     }
