@@ -15,7 +15,7 @@ use serde_json::json;
 /// `GeoProperty` and `{"@value": "CEL"}` on a `ListProperty`, the `scope` `[{"@value": "/Madrid"}, {"@value":
 /// "/Fleet"}]` and a `GeoProperty` whose value is the clause 4.7.2 string of a Point as a value object answers 201,
 /// under the Core @context and under a stored @context setting `"@language": "fr"`, and each reads back under the
-/// Core @context with every String bare
+/// Core @context with every String bare (the clause 4.7.2 string in the representations of the Entity alone)
 /// Clause: 4.7.2, 4.18, 5.5.7, Table 5.2.5-1, JSON-LD 1.1 API section 6.3.2
 ///
 /// A value object holding a string expands to the untagged string, as a bare string does under the Core @context, so

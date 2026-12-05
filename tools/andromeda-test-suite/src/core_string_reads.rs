@@ -49,9 +49,10 @@ pub enum CoreString<'a> {
 }
 
 impl CoreString<'_> {
-    /// The `JSONPath` at which an answer to `reading` holds the String, `None` for a read that answers no such member:
-    /// `keyValues` and `temporalValues` keep no `unitCode` (clauses 4.5.4 and 4.5.9), and a temporal evolution holds
-    /// the Scope as a history of its own (clause 4.5.6). Every Attribute of the probe carries `observedAt`, so the
+    /// The `JSONPath` at which an answer to `reading` holds the String, `None` for a read that answers no such member
+    /// or that the probe does not read it in: `keyValues` and `temporalValues` keep no `unitCode` (clauses 4.5.4 and
+    /// 4.5.9), a temporal evolution holds the Scope as a history of its own (clause 4.5.6), and the clause 4.7.2 string
+    /// is read in the representations of the Entity alone. Every Attribute of the probe carries `observedAt`, so the
     /// concise form keeps its `value` (clause 4.5.2.3).
     #[must_use]
     pub fn path(self, reading: Reading) -> Option<String> {
@@ -65,9 +66,8 @@ impl CoreString<'_> {
             (CoreString::Scope, Form::Normalized | Form::Concise | Form::KeyValues) => Some(format!("{root}.scope")),
             (CoreString::GeoValue(attribute), Form::Normalized | Form::Concise) => Some(format!("{root}.{attribute}.value")),
             (CoreString::GeoValue(attribute), Form::KeyValues) => Some(format!("{root}.{attribute}")),
-            (CoreString::GeoValue(attribute), Form::EvolutionNormalized) => Some(format!("{root}.{attribute}[0].value")),
-            (CoreString::GeoValue(attribute), Form::EvolutionValues) => Some(format!("{root}.{attribute}.values[0][0]")),
-            (CoreString::UnitCode(_), Form::KeyValues | Form::EvolutionValues) | (CoreString::Scope, Form::EvolutionNormalized | Form::EvolutionValues) => None,
+            (CoreString::UnitCode(_), Form::KeyValues | Form::EvolutionValues)
+            | (CoreString::Scope | CoreString::GeoValue(_), Form::EvolutionNormalized | Form::EvolutionValues) => None,
         }
     }
 }
@@ -226,5 +226,17 @@ mod tests {
         expect_that!(CoreString::UnitCode("a").path(normalized), some(eq("$[0].a.unitCode")));
         expect_that!(CoreString::UnitCode("a").path(key_values), none());
         expect_that!(CoreString::Scope.path(key_values), some(eq("$.scope")));
+    }
+
+    #[gtest]
+    fn a_geometry_string_is_read_in_the_representations_of_the_entity_alone() {
+        let concise = Reading {
+            call: Call::Retrieve,
+            form: Form::Concise,
+        };
+        expect_that!(CoreString::GeoValue("a").path(concise), some(eq("$.a.value")));
+        for form in [Form::EvolutionNormalized, Form::EvolutionValues] {
+            expect_that!(CoreString::GeoValue("a").path(Reading { call: Call::Query, form }), none());
+        }
     }
 }
