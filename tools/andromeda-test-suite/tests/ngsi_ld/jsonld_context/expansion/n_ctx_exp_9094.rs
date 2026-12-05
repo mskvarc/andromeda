@@ -3,7 +3,7 @@
 
 use andromeda_test_suite::{
     broker,
-    core_term_alias::{Aliasing, Core, Probes, Reads, under_core},
+    core_term_alias::{Aliasing, Core, Probes, under_core},
     namespace::Namespace,
 };
 use googletest::prelude::*;
@@ -12,13 +12,17 @@ use serde_json::json;
 /// Pins: Create Entity with the value of a Property written as `"bonjour"` under a term for `hasValue` that sets
 /// `"@language": null` in an @context whose default `@language` is `"fr"`, and under a term that sets
 /// `"@direction": null` in an @context whose default `@direction` is `"rtl"`, under a body @context and under a Link
-/// header naming a stored @context, answers 201, and Retrieve Entity under the Core @context answers the plain string
-/// `"bonjour"`
-/// Clause: 4.6.4, 5.5.7, JSON-LD 1.1 API section 5.3.2 (Value Expansion)
+/// header naming a stored @context, answers 201, Retrieve Entity under the Core @context answers the plain string
+/// `"bonjour"`, and Retrieve Entity under the stored @context answers `{"@value": "bonjour"}`
+/// Clause: 4.6.4, 5.5.7, JSON-LD 1.1 API section 5.3.2 (Value Expansion), JSON-LD 1.1 API section 6.3 (Value
+/// Compaction)
 ///
 /// A term definition whose `@language` or `@direction` is `null` overrides the default of the @context, so Value
 /// Expansion leaves the string untagged, where the same string under `value` takes the default. The Core @context
-/// defaults neither, so compaction writes the untagged string as itself.
+/// defaults neither, so compaction under it writes the untagged string as itself. The Core @context has absolute
+/// precedence in compaction (clause 5.5.7), so under the stored @context the member is written under `value`, which
+/// takes that @context's default, and Value Compaction keeps the untagged string a value object, which expands under
+/// the same @context to the untagged string again.
 #[gtest]
 #[tokio::test]
 async fn n_ctx_exp_9094_a_property_value_written_under_a_term_that_sets_no_language_is_stored_without_the_default() -> Result<()> {
@@ -32,7 +36,7 @@ async fn n_ctx_exp_9094_a_property_value_written_under_a_term_that_sets_no_langu
     ] {
         let writers = Aliasing::of(Core::HasValue, members).under_defaults(defaults).writers(&broker).await?;
         writers
-            .expect_value_stored(&core, Reads::Core, &mut probes, r#""bonjour""#, &json!("bonjour"))
+            .expect_value_read_as(&core, &mut probes, r#""bonjour""#, &json!("bonjour"), &json!({"@value": "bonjour"}))
             .await?;
     }
     Ok(())

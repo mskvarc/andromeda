@@ -112,11 +112,15 @@ async fn stored(engine: &JsonLdEngine, entity: &Value, spec: &ContextSpec) -> Op
     Some((expanded, document))
 }
 
-/// The routes on which `entity`, stored as the processor expands it under
-/// `written_under` and read back under `spec`, gives an answer that does not
-/// expand under `spec` to the stored entity again, each with what it gave;
-/// `None` when the processor stores nothing.
-async fn failed_routes(engine: &JsonLdEngine, entity: &Value, written_under: &ContextSpec, spec: &ContextSpec) -> Option<Vec<String>> {
+/// What the processor stores of `entity` under `written_under`, and the
+/// answers a read of it under `spec` gives on the walk, through the processor
+/// and through the entity compactor; `None` when the processor stores nothing.
+async fn read_back(
+    engine: &JsonLdEngine,
+    entity: &Value,
+    written_under: &ContextSpec,
+    spec: &ContextSpec,
+) -> Option<(EntityDocument, [(&'static str, Result<Entity, String>); 3])> {
     let stamped_at = SystemInstant::new(Utc.with_ymd_and_hms(2025, 6, 1, 8, 30, 15).single().expect("a valid instant"));
     let (expanded, document) = stored(engine, entity, written_under).await?;
     let mut state = EntityState::from_slice(&serde_json::to_vec(&expanded).expect("the expansion renders")).ok()?;
@@ -145,6 +149,15 @@ async fn failed_routes(engine: &JsonLdEngine, entity: &Value, written_under: &Co
             EntityCompactor::new(&compactor).entity(&state, &read).await.map_err(|error| error.to_string()),
         ),
     ];
+    Some((document, answers))
+}
+
+/// The routes on which `entity`, stored as the processor expands it under
+/// `written_under` and read back under `spec`, gives an answer that does not
+/// expand under `spec` to the stored entity again, each with what it gave;
+/// `None` when the processor stores nothing.
+async fn failed_routes(engine: &JsonLdEngine, entity: &Value, written_under: &ContextSpec, spec: &ContextSpec) -> Option<Vec<String>> {
+    let (document, answers) = read_back(engine, entity, written_under, spec).await?;
     let mut failed = Vec::new();
     for (route, answer) in answers {
         let again = match &answer {
@@ -236,4 +249,74 @@ async fn every_member_under_a_user_term_for_a_core_term_reads_back_as_an_answer_
     assert!(alias_failures.is_empty(), "{}", alias_failures.join("\n"));
     pretty_assertions::assert_eq!(stored_rows, 217);
     assert!(core_failures.is_empty(), "{}", core_failures.join("\n"));
+}
+
+/// The Core @context defines the prefix `ngsi-ld` for the Core IRI, so IRI
+/// Compaction (JSON-LD 1.1 API section 6.2), which compacts an `@id` without
+/// the vocabulary mapping, answers the identifier a term typed `@vocab`
+/// expanded against the Core vocabulary mapping as the compact IRI that prefix
+/// makes of it, under the Core @context and under the @context that wrote it
+/// alike.
+#[tokio::test]
+async fn an_identifier_expanded_against_the_core_vocabulary_mapping_reads_back_as_a_compact_iri() {
+    let engine = offline_engine();
+    for (iri, attribute, member, written, expected) in [
+        (
+            format!("{NGSI}hasValue"),
+            json!({"type": "Property"}),
+            "value",
+            "Celsius",
+            json!({"id": "ngsi-ld:default-context/Celsius"}),
+        ),
+        (
+            format!("{NGSI}hasObject"),
+            json!({"type": "Relationship"}),
+            "object",
+            "Building",
+            json!("ngsi-ld:default-context/Building"),
+        ),
+        (
+            format!("{NGSI}datasetId"),
+            json!({"type": "Property", "value": 1}),
+            "datasetId",
+            "x",
+            json!("ngsi-ld:default-context/x"),
+        ),
+    ] {
+        let context = json!({"t": {"@id": iri, "@type": "@vocab"}});
+        let mut written_attribute = attribute;
+        written_attribute["t"] = json!(written);
+        let entity = json!({"id": "urn:ngsi-ld:Thing:read", "type": "Thing", "a": written_attribute});
+        for spec in [ContextSpec::none(), body_context(&context)] {
+            let (_, answers) = read_back(&engine, &entity, &body_context(&context), &spec).await.expect("the entity is stored");
+            for (route, answer) in answers {
+                let answer = serde_json::to_value(answer.expect(route)).expect("the answer renders");
+                pretty_assertions::assert_eq!(&answer["a"][member], &expected, "{route}, {member} under {spec:?}");
+            }
+        }
+    }
+}
+
+/// A term for `hasValue` that sets the @context's default `@language` or
+/// `@direction` to `null` stores an untagged string. Read under that @context,
+/// the string is written under `value`, which takes the default, so Value
+/// Compaction (JSON-LD 1.1 API section 6.3) keeps it a value object; under the
+/// Core @context, which sets no default, it reads as the plain string.
+#[tokio::test]
+async fn an_untagged_string_reads_back_as_a_value_object_under_a_context_default() {
+    let engine = offline_engine();
+    let iri = format!("{NGSI}hasValue");
+    for context in [
+        json!({"@language": "fr", "t": {"@id": iri, "@language": null}}),
+        json!({"@direction": "rtl", "t": {"@id": iri, "@direction": null}}),
+    ] {
+        let entity = json!({"id": "urn:ngsi-ld:Thing:read", "type": "Thing", "a": {"type": "Property", "t": "bonjour"}});
+        for (spec, expected) in [(ContextSpec::none(), json!("bonjour")), (body_context(&context), json!({"@value": "bonjour"}))] {
+            let (_, answers) = read_back(&engine, &entity, &body_context(&context), &spec).await.expect("the entity is stored");
+            for (route, answer) in answers {
+                let answer = serde_json::to_value(answer.expect(route)).expect("the answer renders");
+                pretty_assertions::assert_eq!(&answer["a"]["value"], &expected, "{route} under {spec:?}");
+            }
+        }
+    }
 }
