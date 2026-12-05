@@ -16,9 +16,8 @@ use crate::{
     context_graph::check_context_graph,
     context_spec::ContextSpec,
     context_terms::context_terms,
-    core_iri_terms::without_core_iri_terms,
     document_context::{ReferenceReading, resolved_context},
-    engine::{context_syntax::context_syntax, document_base::without_base_iri, processing_warning::LoggedWarnings},
+    engine::{context_syntax::context_syntax, core_iri_terms::without_core_iri_terms, document_base::without_base_iri, processing_warning::LoggedWarnings},
     error::JsonLdError,
     loader::{error::LoaderError, http::HttpContextLoader},
 };
