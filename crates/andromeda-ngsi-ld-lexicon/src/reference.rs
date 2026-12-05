@@ -85,6 +85,21 @@ impl NgsiLdReference {
     pub fn from_static(iri: Iri<&'static str>) -> NgsiLdReference {
         NgsiLdReference(CompactString::const_new(iri.into_inner()))
     }
+
+    /// The reference an expanded `vocab`, `valueType` or `objectType` names.
+    /// Each is "type coerced to a URI based on the supplied @context" (Tables
+    /// 5.2.35-1, 5.2.5-1 and 5.2.6-1), so an expanded one is an absolute IRI
+    /// (IETF RFC 3987), read by the one rule a write and a stored document
+    /// share.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`NgsiLdReferenceError::NotAbsolute`] for a text that is no
+    /// absolute IRI, and the name grammar's refusal of one no reference is.
+    pub fn expanded(text: &str) -> Result<NgsiLdReference, NgsiLdReferenceError> {
+        Iri::parse(text).map_err(|_| NgsiLdReferenceError::NotAbsolute)?;
+        text.parse()
+    }
 }
 
 // Hand-written: no derive converts between two newtypes. Total, because an

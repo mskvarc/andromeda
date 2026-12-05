@@ -265,6 +265,27 @@ fn a_written_empty_array_value_is_set_and_round_trips() {
     pretty_assertions::assert_eq!(round_trip(&document), document);
 }
 
+/// An absolute IRI (RFC 3987) that no URL parser admits, such as one whose
+/// port passes 65535, is admitted as an expanded `vocab`, `valueType` or
+/// `objectType` on a write, so a stored one decodes too.
+#[test]
+fn an_absolute_iri_that_is_no_url_in_vocab_value_type_or_object_type_decodes() {
+    let document = json!([{
+        "https://ex.org/unit": [{"@type": [ngsi("VocabProperty")], ngsi("hasVocab"): [{"@id": "http://example.org:99999/Celsius"}]}],
+        "https://ex.org/count": [{
+            "@type": [ngsi("Property")],
+            ngsi("hasValue"): [{"@value": 1}],
+            properties::VALUE_TYPE.as_str(): [{"@id": "http://example.org:99999/Number"}]
+        }],
+        "https://ex.org/site": [{
+            "@type": [ngsi("Relationship")],
+            ngsi("hasObject"): [{"@id": "urn:x"}],
+            properties::OBJECT_TYPE.as_str(): [{"@id": "http://example.org:99999/Building"}]
+        }]
+    }]);
+    pretty_assertions::assert_eq!(round_trip(&document), document);
+}
+
 /// `vocab`, `valueType` and `objectType` are each "type coerced to a URI"
 /// (Tables 5.2.35-1, 5.2.5-1 and 5.2.6-1), so an expanded one names an
 /// absolute IRI; a term typed `@id` leaves a bare name a relative reference.

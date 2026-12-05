@@ -15,13 +15,12 @@ use andromeda_ngsi_ld_entity::{document::slot::Slot, member_shape::MemberShape, 
 use andromeda_ngsi_ld_lexicon::{
     attribute_name::AttributeName,
     identifier::Identifier,
-    reference::{NgsiLdReference, NgsiLdReferenceError},
+    reference::NgsiLdReference,
     time::{date_time::NgsiLdDateTime, system_instant::SystemInstant},
     unit_code_resolution::{UnitCodeRefusal, resolve_unit_code},
 };
 use andromeda_ngsi_ld_vocabulary::keyword;
 use cefact_units::UnitCode;
-use iri_rs::Iri;
 
 /// The refusal of a member not shaped as its expanded form shapes it.
 #[must_use]
@@ -224,6 +223,5 @@ pub(crate) fn reference(text: &str, attribute: &AttributeName, member: MemberSha
         member,
         source,
     };
-    Iri::parse(text).map_err(|_| refused(NgsiLdReferenceError::NotAbsolute))?;
-    text.parse::<NgsiLdReference>().map_err(refused)
+    NgsiLdReference::expanded(text).map_err(refused)
 }
