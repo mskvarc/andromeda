@@ -1,29 +1,18 @@
 //! A Snapshot member written under a term redefining its core term is read as its expansion.
 
 use andromeda_test_suite::{
-    broker::{self, BrokerClient},
-    core_context::core_entry,
+    broker,
+    core_context::under_inline_context,
     namespace::Namespace,
     problem::{answered, problem},
 };
 use googletest::prelude::*;
 use http::StatusCode;
 use ngsi_ld::{
-    http::{ContextDelivery, UncheckedDocument, headers::Accept, operation::CreateSnapshot},
-    model::{Context, ContextEntry, Duration, ErrorType, InlineContext, Input, NgsiLdMediaType, RawJson},
+    http::{UncheckedDocument, headers::Accept, operation::CreateSnapshot},
+    model::{Duration, ErrorType, Input, NgsiLdMediaType, RawJson},
     snapshot::{QueryDocument, Snapshot, SnapshotId},
 };
-
-/// The broker, writing its bodies as application/ld+json under the inline @context `definition` and the Core
-/// @context.
-fn under(broker: &BrokerClient, definition: &str) -> Result<BrokerClient> {
-    Ok(broker
-        .with_context(Context::Multiple(vec![
-            ContextEntry::Inline(definition.parse::<InlineContext>()?),
-            core_entry()?,
-        ]))?
-        .with_context_delivery(ContextDelivery::LdJsonBody))
-}
 
 /// Pins: Create Snapshot as application/ld+json under a body @context defining `life` for `snapshotLifetime` with an
 /// `@index` container, with `life` written as `{"@none": "PT1H"}`, answers 201, and Retrieve Snapshot answers
@@ -50,7 +39,7 @@ async fn n_snp_cre_9500_a_member_under_a_term_redefining_its_core_term_is_read_a
 
     let indexed_id = format!("urn:ngsi-ld:Snapshot:{namespace}-indexed").parse::<SnapshotId>()?;
     let indexed = snapshot(&indexed_id)?;
-    let index_term = under(
+    let index_term = under_inline_context(
         &broker,
         r#"{"life": {"@id": "https://uri.etsi.org/ngsi-ld/snapshotLifetime", "@container": "@index"}}"#,
     )?;
@@ -65,7 +54,7 @@ async fn n_snp_cre_9500_a_member_under_a_term_redefining_its_core_term_is_read_a
 
     let literal_id = format!("urn:ngsi-ld:Snapshot:{namespace}-literal").parse::<SnapshotId>()?;
     let literal = snapshot(&literal_id)?;
-    let json_term = under(
+    let json_term = under_inline_context(
         &broker,
         r#"{"life": {"@id": "https://uri.etsi.org/ngsi-ld/snapshotLifetime", "@type": "@json"}}"#,
     )?;

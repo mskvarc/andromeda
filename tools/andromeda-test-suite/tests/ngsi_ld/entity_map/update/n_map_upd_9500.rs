@@ -1,8 +1,8 @@
 //! An `EntityMap` expiry written under a term redefining `expiresAt` is read as its expansion.
 
 use andromeda_test_suite::{
-    broker::{self, BrokerClient},
-    core_context::core_entry,
+    broker,
+    core_context::under_inline_context,
     namespace::Namespace,
     outcome::Done,
     problem::answered,
@@ -11,20 +11,9 @@ use andromeda_test_suite::{
 use googletest::prelude::*;
 use http::StatusCode;
 use ngsi_ld::{
-    http::{ContextDelivery, UncheckedDocument, headers::Accept, operation::UpdateEntityMap},
-    model::{Context, ContextEntry, DateTime, Entity, InlineContext, NgsiLdMediaType, RawJson},
+    http::{UncheckedDocument, headers::Accept, operation::UpdateEntityMap},
+    model::{DateTime, Entity, NgsiLdMediaType, RawJson},
 };
-
-/// The broker, writing its bodies as application/ld+json under the inline @context `definition` and the Core
-/// @context.
-fn under(broker: &BrokerClient, definition: &str) -> Result<BrokerClient> {
-    Ok(broker
-        .with_context(Context::Multiple(vec![
-            ContextEntry::Inline(definition.parse::<InlineContext>()?),
-            core_entry()?,
-        ]))?
-        .with_context_delivery(ContextDelivery::LdJsonBody))
-}
 
 /// Pins: Update `EntityMap` as application/ld+json under a body @context defining `exp` for `expiresAt` with an `@set`
 /// container and no type mapping, with `exp` written as `["2099-01-01T00:00:00Z"]`, answers 204, and Retrieve
@@ -61,7 +50,7 @@ async fn n_map_upd_9500_an_expiry_under_a_term_redefining_expires_at_is_read_as_
         id: map_id,
         expires_at: &expiry,
     };
-    let set_term = under(&broker, r#"{"exp": {"@id": "https://uri.etsi.org/ngsi-ld/expiresAt", "@container": "@set"}}"#)?;
+    let set_term = under_inline_context(&broker, r#"{"exp": {"@id": "https://uri.etsi.org/ngsi-ld/expiresAt", "@container": "@set"}}"#)?;
     // The update model writes `expiresAt` under its core term only, so the member under the term is written as text.
     let expiries: RawJson = r#"["2099-01-01T00:00:00Z"]"#.parse()?;
     let document = UncheckedDocument::empty().set_member("exp", &expiries);

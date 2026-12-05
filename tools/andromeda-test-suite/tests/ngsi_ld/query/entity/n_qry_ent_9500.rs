@@ -1,8 +1,8 @@
 //! A query member written under a term redefining its core term is read as its expansion.
 
 use andromeda_test_suite::{
-    broker::{self, BrokerClient},
-    core_context::core_entry,
+    broker,
+    core_context::under_inline_context,
     identity_matcher::has_id,
     namespace::Namespace,
     outcome::Done,
@@ -13,25 +13,13 @@ use googletest::prelude::*;
 use http::StatusCode;
 use ngsi_ld::{
     http::{
-        ContextDelivery,
         UncheckedDocument,
         operation::{QueryEntities, QueryMethod},
     },
-    model::{Context, ContextEntry, Entity, ErrorType, InlineContext, Lossless, RawJson},
+    model::{Entity, ErrorType, Lossless, RawJson},
     query::builders::SelectorTypeBuilder,
 };
 use std::str;
-
-/// The broker, writing its bodies as application/ld+json under the inline @context `definition` and the Core
-/// @context.
-fn under(broker: &BrokerClient, definition: &str) -> Result<BrokerClient> {
-    Ok(broker
-        .with_context(Context::Multiple(vec![
-            ContextEntry::Inline(definition.parse::<InlineContext>()?),
-            core_entry()?,
-        ]))?
-        .with_context_delivery(ContextDelivery::LdJsonBody))
-}
 
 /// Pins: Query Entities by `POST /entityOperations/query` as application/ld+json under a body @context defining
 /// `ents` for `entities` typed `@id`, with `ents` selecting the type of one created Entity, answers 200 with that
@@ -61,7 +49,7 @@ async fn n_qry_ent_9500_a_member_under_a_term_redefining_its_core_term_is_read_a
         .format(Lossless::Normalized)
         .build();
 
-    let id_term = under(&broker, r#"{"ents": {"@id": "https://uri.etsi.org/ngsi-ld/entities", "@type": "@id"}}"#)?;
+    let id_term = under_inline_context(&broker, r#"{"ents": {"@id": "https://uri.etsi.org/ngsi-ld/entities", "@type": "@id"}}"#)?;
     let posted = id_term.unchecked(&query)?;
     // The query model writes `entities` under its core term only, so its selectors are moved to the term.
     let written: RawJson = str::from_utf8(posted.as_request().body())?.parse()?;
@@ -74,7 +62,7 @@ async fn n_qry_ent_9500_a_member_under_a_term_redefining_its_core_term_is_read_a
     expect_that!(page.items(), len(eq(1)));
     expect_that!(page.items(), contains(has_id(&vehicle_id)));
 
-    let list_free_term = under(&broker, r#"{"coords": "https://purl.org/geojson/vocab#coordinates"}"#)?;
+    let list_free_term = under_inline_context(&broker, r#"{"coords": "https://purl.org/geojson/vocab#coordinates"}"#)?;
     let posted = list_free_term.unchecked(&query)?;
     // The query model writes a geometry's `coordinates` under its core term only, so the `geoQ` holding the term is
     // written as text.

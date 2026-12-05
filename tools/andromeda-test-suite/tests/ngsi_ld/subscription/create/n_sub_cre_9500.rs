@@ -1,30 +1,19 @@
 //! A Subscription member written under a term redefining its core term is read as its expansion.
 
 use andromeda_test_suite::{
-    broker::{self, BrokerClient},
+    broker,
     config::SuiteConfig,
-    core_context::core_entry,
+    core_context::under_inline_context,
     namespace::Namespace,
     problem::{answered, problem},
 };
 use googletest::prelude::*;
 use http::StatusCode;
 use ngsi_ld::{
-    http::{ContextDelivery, UncheckedDocument, headers::Accept, operation::CreateSubscription},
-    model::{Context, ContextEntry, DateTime, ErrorType, InlineContext, Input, NgsiLdMediaType, RawJson},
+    http::{UncheckedDocument, headers::Accept, operation::CreateSubscription},
+    model::{DateTime, ErrorType, Input, NgsiLdMediaType, RawJson},
     subscription::{Endpoint, NotificationParams, Subscription, SubscriptionId},
 };
-
-/// The broker, writing its bodies as application/ld+json under the inline @context `definition` and the Core
-/// @context.
-fn under(broker: &BrokerClient, definition: &str) -> Result<BrokerClient> {
-    Ok(broker
-        .with_context(Context::Multiple(vec![
-            ContextEntry::Inline(definition.parse::<InlineContext>()?),
-            core_entry()?,
-        ]))?
-        .with_context_delivery(ContextDelivery::LdJsonBody))
-}
 
 /// Pins: Create Subscription as application/ld+json under a body @context defining `exp` for `expiresAt` with an
 /// `@set` container and no type mapping, with `exp` written as `["2099-01-01T00:00:00Z"]`, answers 201, and Retrieve
@@ -55,7 +44,7 @@ async fn n_sub_cre_9500_a_member_under_a_term_redefining_its_core_term_is_read_a
 
     let expiring_id = namespace.subscription_id("expiring")?;
     let expiring = subscription(&expiring_id)?;
-    let set_term = under(&broker, r#"{"exp": {"@id": "https://uri.etsi.org/ngsi-ld/expiresAt", "@container": "@set"}}"#)?;
+    let set_term = under_inline_context(&broker, r#"{"exp": {"@id": "https://uri.etsi.org/ngsi-ld/expiresAt", "@container": "@set"}}"#)?;
     // The model writes `expiresAt` under its core term only, so the member under the term is written as text.
     let expiry: RawJson = r#"["2099-01-01T00:00:00Z"]"#.parse()?;
     let document = UncheckedDocument::try_from(expiring.render())?.set_member("exp", &expiry);
@@ -67,7 +56,7 @@ async fn n_sub_cre_9500_a_member_under_a_term_redefining_its_core_term_is_read_a
 
     let watching_id = namespace.subscription_id("watching")?;
     let watching = subscription(&watching_id)?;
-    let plain_term = under(&broker, r#"{"wa": "https://uri.etsi.org/ngsi-ld/watchedAttributes"}"#)?;
+    let plain_term = under_inline_context(&broker, r#"{"wa": "https://uri.etsi.org/ngsi-ld/watchedAttributes"}"#)?;
     // The model writes `watchedAttributes` under its core term only, so the member under the term is written as text.
     let names: RawJson = r#"["speed"]"#.parse()?;
     let document = UncheckedDocument::try_from(watching.render())?.set_member("wa", &names);

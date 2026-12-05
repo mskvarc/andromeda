@@ -1,39 +1,22 @@
 //! A Snapshot Fragment written under the terms of its context is read as their expansion.
 
 use andromeda_test_suite::{
-    broker::{self, BrokerClient},
-    core_context::core_entry,
+    broker,
+    core_context::under_inline_context,
+    key_value_text::pairs_with_values_under,
     namespace::Namespace,
     problem::{answered, problem},
 };
 use googletest::prelude::*;
 use http::StatusCode;
 use ngsi_ld::{
-    http::{ContextDelivery, UncheckedDocument, headers::Accept, operation::UpdateSnapshot},
-    model::{Context, ContextEntry, Duration, ErrorType, InlineContext, KeyValuePair, NgsiLdMediaType, RawJson},
+    http::{UncheckedDocument, headers::Accept, operation::UpdateSnapshot},
+    model::{Duration, ErrorType, KeyValuePair, NgsiLdMediaType},
     snapshot::{QueryDocument, Snapshot, SnapshotFragment, SnapshotId, SnapshotPriority},
 };
-use serde_json::json;
 
 /// How many `receiverInfo` pairs the fragment carries, each holding its value under the term.
 const PAIRS: usize = 300;
-
-/// The broker, writing its bodies as application/ld+json under the inline @context `definition` and the Core
-/// @context.
-fn under(broker: &BrokerClient, definition: &str) -> Result<BrokerClient> {
-    Ok(broker
-        .with_context(Context::Multiple(vec![
-            ContextEntry::Inline(definition.parse::<InlineContext>()?),
-            core_entry()?,
-        ]))?
-        .with_context_delivery(ContextDelivery::LdJsonBody))
-}
-
-/// `pairs` written with each value under the term `v`.
-fn values_under_v(pairs: &[KeyValuePair]) -> Result<RawJson> {
-    let written = pairs.iter().map(|pair| json!({"key": pair.key(), "v": pair.value()})).collect::<Vec<_>>();
-    Ok(serde_json::to_string(&written)?.parse()?)
-}
 
 /// Pins: Update Snapshot Status as application/ld+json under a body @context defining `life` as a plain term for
 /// `snapshotLifetime`, with `life` written as `"PT2H"`, answers 200 and Retrieve Snapshot answers `snapshotLifetime`
@@ -60,7 +43,7 @@ async fn n_snp_upd_9900_a_fragment_under_the_terms_of_its_context_is_read_as_the
         .build()?;
     broker.snapshots().create(&snapshot).send().await?;
 
-    let plain_term = under(&broker, r#"{"life": "https://uri.etsi.org/ngsi-ld/snapshotLifetime"}"#)?;
+    let plain_term = under_inline_context(&broker, r#"{"life": "https://uri.etsi.org/ngsi-ld/snapshotLifetime"}"#)?;
     let longer = SnapshotFragment::builder().lifetime("PT2H".parse()?).build()?;
     // The fragment model writes `snapshotLifetime` under its core term only, so the member is renamed to the term.
     let document = UncheckedDocument::try_from(longer.render())?.rename_member("snapshotLifetime", "life");
@@ -74,7 +57,7 @@ async fn n_snp_upd_9900_a_fragment_under_the_terms_of_its_context_is_read_as_the
     let lengthened = reading.snapshots().retrieve(&snapshot_id).send().await?;
     expect_that!(lengthened.lifetime(), some(eq(&"PT2H".parse::<Duration>()?)));
 
-    let typed_term = under(
+    let typed_term = under_inline_context(
         &broker,
         r#"{"v": {"@id": "https://uri.etsi.org/ngsi-ld/hasValue", "@type": "https://example.org/T"}}"#,
     )?;
@@ -83,7 +66,7 @@ async fn n_snp_upd_9900_a_fragment_under_the_terms_of_its_context_is_read_as_the
         .collect::<Vec<_>>();
     let informed = SnapshotFragment::builder().receiver_info(pairs.iter().cloned()).build()?;
     // The model writes each pair's `value` under its core term only, so the pairs are written as text.
-    let document = UncheckedDocument::try_from(informed.render())?.set_member("receiverInfo", &values_under_v(&pairs)?);
+    let document = UncheckedDocument::try_from(informed.render())?.set_member("receiverInfo", &pairs_with_values_under("v", &pairs)?);
     let request = typed_term
         .unchecked(&UpdateSnapshot {
             id: &snapshot_id,
@@ -94,7 +77,7 @@ async fn n_snp_upd_9900_a_fragment_under_the_terms_of_its_context_is_read_as_the
     let informed_snapshot = reading.snapshots().retrieve(&snapshot_id).send().await?;
     expect_that!(informed_snapshot.receiver_info(), eq(pairs.as_slice()));
 
-    let json_term = under(
+    let json_term = under_inline_context(
         &broker,
         r#"{"prio": {"@id": "https://uri.etsi.org/ngsi-ld/snapshotPriority", "@type": "@json"}}"#,
     )?;

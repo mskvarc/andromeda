@@ -1,30 +1,19 @@
 //! A Subscription member read as a value its core member refuses is refused naming the core member.
 
 use andromeda_test_suite::{
-    broker::{self, BrokerClient},
+    broker,
     config::SuiteConfig,
-    core_context::core_entry,
+    core_context::under_inline_context,
     namespace::Namespace,
     problem::{answered, problem},
 };
 use googletest::prelude::*;
 use http::StatusCode;
 use ngsi_ld::{
-    http::{ContextDelivery, UncheckedDocument, headers::Accept, operation::CreateSubscription},
-    model::{Context, ContextEntry, ErrorType, InlineContext, NgsiLdMediaType, RawJson},
+    http::{UncheckedDocument, headers::Accept, operation::CreateSubscription},
+    model::{ErrorType, NgsiLdMediaType, RawJson},
     subscription::{Endpoint, NotificationParams, Subscription},
 };
-
-/// The broker, writing its bodies as application/ld+json under the inline @context `definition` and the Core
-/// @context.
-fn under(broker: &BrokerClient, definition: &str) -> Result<BrokerClient> {
-    Ok(broker
-        .with_context(Context::Multiple(vec![
-            ContextEntry::Inline(definition.parse::<InlineContext>()?),
-            core_entry()?,
-        ]))?
-        .with_context_delivery(ContextDelivery::LdJsonBody))
-}
 
 /// Pins: Create Subscription as application/ld+json under a body @context defining `exp` as a plain term for
 /// `expiresAt`, with `exp` written as `"tomorrow"`, answers 400 `BadRequestData` naming `expiresAt`, and Retrieve
@@ -47,7 +36,7 @@ async fn n_sub_cre_9900_a_member_read_as_a_value_its_core_member_refuses_is_refu
         .entities([vehicle_type.as_str()])
         .notification(NotificationParams::builder(Endpoint::builder(format!("{unreachable}/notify")).accept(NgsiLdMediaType::Json).build()?).build()?)
         .build()?;
-    let plain_term = under(&broker, r#"{"exp": "https://uri.etsi.org/ngsi-ld/expiresAt"}"#)?;
+    let plain_term = under_inline_context(&broker, r#"{"exp": "https://uri.etsi.org/ngsi-ld/expiresAt"}"#)?;
     // The model writes `expiresAt` as a date-time under its core term only, so the member under the term is written as
     // text.
     let expiry: RawJson = r#""tomorrow""#.parse()?;

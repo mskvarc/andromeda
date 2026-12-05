@@ -1,30 +1,19 @@
 //! A registration member written under a term redefining its core term is read as its expansion.
 
 use andromeda_test_suite::{
-    broker::{self, BrokerClient},
+    broker,
     config::SuiteConfig,
-    core_context::core_entry,
+    core_context::under_inline_context,
     namespace::Namespace,
     problem::{answered, problem},
 };
 use googletest::prelude::*;
 use http::StatusCode;
 use ngsi_ld::{
-    http::{ContextDelivery, UncheckedDocument, headers::Accept, operation::RegisterContextSource},
-    model::{Context, ContextEntry, DateTime, ErrorType, InlineContext, Input, NgsiLdMediaType, RawJson},
+    http::{UncheckedDocument, headers::Accept, operation::RegisterContextSource},
+    model::{DateTime, ErrorType, Input, NgsiLdMediaType, RawJson},
     registration::{CSourceRegistration, EntityInfo, RegistrationId, RegistrationInfo},
 };
-
-/// The broker, writing its bodies as application/ld+json under the inline @context `definition` and the Core
-/// @context.
-fn under(broker: &BrokerClient, definition: &str) -> Result<BrokerClient> {
-    Ok(broker
-        .with_context(Context::Multiple(vec![
-            ContextEntry::Inline(definition.parse::<InlineContext>()?),
-            core_entry()?,
-        ]))?
-        .with_context_delivery(ContextDelivery::LdJsonBody))
-}
 
 /// Pins: Create Context Source Registration as application/ld+json under a body @context defining `exp` for
 /// `expiresAt` with an `@set` container and no type mapping, with `exp` written as `["2099-01-01T00:00:00Z"]`,
@@ -54,7 +43,7 @@ async fn n_csr_cre_9500_a_member_under_a_term_redefining_its_core_term_is_read_a
 
     let expiring_id = namespace.registration_id("expiring")?;
     let expiring = registration(&expiring_id)?;
-    let set_term = under(&broker, r#"{"exp": {"@id": "https://uri.etsi.org/ngsi-ld/expiresAt", "@container": "@set"}}"#)?;
+    let set_term = under_inline_context(&broker, r#"{"exp": {"@id": "https://uri.etsi.org/ngsi-ld/expiresAt", "@container": "@set"}}"#)?;
     // The model writes `expiresAt` under its core term only, so the member under the term is written as text.
     let expiry: RawJson = r#"["2099-01-01T00:00:00Z"]"#.parse()?;
     let document = UncheckedDocument::try_from(expiring.render())?.set_member("exp", &expiry);
@@ -66,7 +55,7 @@ async fn n_csr_cre_9500_a_member_under_a_term_redefining_its_core_term_is_read_a
 
     let naming_id = namespace.registration_id("naming")?;
     let naming = registration(&naming_id)?;
-    let plain_term = under(&broker, r#"{"props": "https://uri.etsi.org/ngsi-ld/propertyNames"}"#)?;
+    let plain_term = under_inline_context(&broker, r#"{"props": "https://uri.etsi.org/ngsi-ld/propertyNames"}"#)?;
     // The model writes `propertyNames` under its core term only, so the `information` holding the term is written as
     // text.
     let information: RawJson = format!(r#"[{{"entities": [{{"type": "{probe_type}"}}], "props": ["speed"]}}]"#).parse()?;
