@@ -118,7 +118,8 @@ pub enum EntityContextAdmission {
     Unprocessable(JsonLdError),
 }
 
-/// A [`BatchContext`] admitted, with the aliases and containers it defines.
+/// A [`BatchContext`] admitted, with the aliases, containers and expansion key
+/// terms it defines.
 #[derive(Debug, Clone, Deref)]
 pub struct AdmittedBatchContext {
     /// The admitted context.
@@ -126,13 +127,14 @@ pub struct AdmittedBatchContext {
     context: BatchContext,
     /// The terms the processed context defines for core terms and the terms
     /// whose container reshapes what is written under them, which every entity
-    /// naming it is read through.
+    /// naming it is read through, and the terms the clause 4.6.4 key rule reads
+    /// its written values through.
     terms: Arc<ContextTerms>,
 }
 
 impl AdmittedBatchContext {
-    /// The aliases and containers of the context, shared with the processed
-    /// context they were read from.
+    /// The aliases, containers and expansion key terms of the context, shared
+    /// with the processed context they were read from.
     #[must_use]
     pub const fn terms(&self) -> &Arc<ContextTerms> {
         &self.terms

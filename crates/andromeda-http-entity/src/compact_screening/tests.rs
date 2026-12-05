@@ -15,7 +15,7 @@ use andromeda_ngsi_ld_model::{
 };
 use andromeda_ngsi_ld_number::json_value::json_pointer::{JsonPointer, PathSegment};
 use andromeda_ngsi_ld_representation::{
-    compact_key_admission::CompactKeyError,
+    compact_key_admission::compact_key_error::CompactKeyError,
     compact_node::context_reading::ContextReading,
     container_terms::ContainerTerms,
     context_terms::ContextTerms,
@@ -99,6 +99,14 @@ fn dropped_at(path: &[PathSegment<'_>], keyword: Keyword) -> Outcome {
     Outcome::Keyed(CompactKeyError::DroppedKeyword {
         path: JsonPointer::from_walk(path),
         keyword,
+    })
+}
+
+/// The screening refusal of a key at `path` whose term the context maps to
+/// null.
+fn null_mapped_at(path: &[PathSegment<'_>]) -> Outcome {
+    Outcome::Keyed(CompactKeyError::NullMappedTerm {
+        path: JsonPointer::from_walk(path),
     })
 }
 
@@ -910,6 +918,36 @@ async fn an_entity_attribute_held_under_a_redefining_term_is_screened_as_an_attr
             Keyword::None
         )
     );
+}
+
+/// JSON-LD 1.1 API, Expansion Algorithm step 13.3: a key whose term the
+/// context maps to null expands to nothing and is dropped with its value, as
+/// an attribute name, a sub-attribute name, a key of a value or the name of a
+/// geometry's foreign member.
+#[tokio::test]
+async fn a_name_or_a_key_the_context_maps_to_null_is_refused() {
+    let context = json!({"dropped": null});
+    for (payload, expected) in [
+        (
+            entity(json!({"dropped": {"type": "Property", "value": 1}})),
+            null_mapped_at(&[PathSegment::Member("dropped")]),
+        ),
+        (
+            entity(json!({"p": {"type": "Property", "value": 1, "dropped": {"type": "Property", "value": 2}}})),
+            null_mapped_at(&[PathSegment::Member("p"), PathSegment::Member("dropped")]),
+        ),
+        (
+            entity(json!({"p": {"type": "Property", "value": {"dropped": 1, "name": "y"}}})),
+            null_mapped_at(&[PathSegment::Member("p"), PathSegment::Member("value"), PathSegment::Member("dropped")]),
+        ),
+        (
+            entity(json!({"location": {"type": "GeoProperty", "value": {"type": "Point", "coordinates": [1.0, 2.0], "dropped": 1}}})),
+            null_mapped_at(&[PathSegment::Member("location"), PathSegment::Member("value"), PathSegment::Member("dropped")]),
+        ),
+    ] {
+        assert_eq!(outcome_under_context(&context, &payload).await, expected, "{payload}");
+        assert_eq!(outcome(&payload), Outcome::Admitted, "{payload}");
+    }
 }
 
 /// A key starting with `@` that is no keyword form (it holds more than

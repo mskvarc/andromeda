@@ -25,29 +25,14 @@
 //! within a `JsonProperty` json element": the processor never expands inside
 //! one, so a key spelled `@context` there is data.
 
+use crate::expansion_key_terms::{ExpansionKeyTerms, TermReading};
 use andromeda_ngsi_ld_number::json_value::{
     json_pointer::{JsonPointer, PathSegment},
     text_observer::{JsonValueKind, MemberValue, TextLocation, TextObserver},
 };
-use andromeda_ngsi_ld_vocabulary::{compact::properties as compact_properties, keyword};
+use andromeda_ngsi_ld_vocabulary::keyword;
 use serde_json::value::RawValue;
 use thiserror::Error;
-
-/// The compacted members the NGSI-LD Core `@context` coerces to
-/// `@type: "@json"`, whose content is a native JSON literal rather than
-/// JSON-LD.
-///
-/// Clause 5.5.7 gives the Core `@context` absolute precedence and states that
-/// it "is protected and cannot be overridden", so a user `@context` cannot
-/// redefine one of these into a member the processor would traverse. What
-/// stands under one of them is therefore data in every request, whatever
-/// contexts it carries.
-const NATIVE_JSON_MEMBERS: &[&str] = &[
-    compact_properties::CONTEXT_SOURCE_EXTRAS,
-    compact_properties::JSON,
-    compact_properties::PREVIOUS_JSON,
-    compact_properties::PROBLEM_DETAILS,
-];
 
 /// A user `@context` standing below the top level of an NGSI-LD document
 /// (clause 5.5.7).
@@ -60,10 +45,17 @@ pub struct EmbeddedContext {
 }
 
 /// Whether a member's content is a native JSON literal the JSON-LD processor
-/// never expands (clause 5.5.7, closing note).
+/// never expands (clause 5.5.7, closing note): the member is one the Core
+/// `@context` types `@json`.
+///
+/// Clause 5.5.7 gives the Core `@context` absolute precedence and states that
+/// it "is protected and cannot be overridden", so a user `@context` cannot
+/// redefine one of these into a member the processor would traverse. What
+/// stands under one of them is therefore data in every request, whatever
+/// contexts it carries.
 #[must_use]
 pub fn is_native_json_member(member: &str) -> bool {
-    NATIVE_JSON_MEMBERS.contains(&member)
+    ExpansionKeyTerms::core().reading_of(member) == Some(TermReading::Literal)
 }
 
 /// Whether the object at `object` stands at a document's top level: the root,

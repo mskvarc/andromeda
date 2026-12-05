@@ -38,7 +38,7 @@ use andromeda_ngsi_ld_model::{
 };
 use andromeda_ngsi_ld_number::json_value::json_pointer::JsonPointerSegment;
 use andromeda_ngsi_ld_representation::{
-    compact_key_admission::{CompactKeyError, NameStanding, screen_member_name},
+    compact_key_admission::{NameStanding, compact_key_error::CompactKeyError, screen_member_name},
     embedded_context_admission::is_native_json_member,
     expansion_key_terms::ExpansionKeyTerms,
     redefined_members::RedefinedMembers,

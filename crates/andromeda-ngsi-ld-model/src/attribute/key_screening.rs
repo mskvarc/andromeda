@@ -42,7 +42,7 @@ use andromeda_json_literal::JsonLiteral;
 use andromeda_ngsi_ld_geometry::{foreign_members::ForeignMembers, geojson_members::GeoJsonMembers};
 use andromeda_ngsi_ld_number::json_value::json_pointer::{JsonPointer, JsonPointerSegment};
 use andromeda_ngsi_ld_representation::{
-    compact_key_admission::{CompactKeyError, NameStanding, screen_keys_in_nested_value, screen_keys_under_term, screen_member_name},
+    compact_key_admission::{NameStanding, compact_key_error::CompactKeyError, screen_keys_in_nested_value, screen_keys_under_term, screen_member_name},
     embedded_context_admission::is_native_json_member,
     expansion_key_terms::ExpansionKeyTerms,
     redefined_members::{RedefinedMember, RedefinedMembers},

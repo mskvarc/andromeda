@@ -22,6 +22,9 @@
 //!   `@none`, `@prefix`, `@propagate`, `@protected`, `@version` and `@vocab`,
 //!   spelled so or written under a term the context aliases to one (section
 //!   4.1.6);
+//! - in any object, a key written with a term the context maps to null, which
+//!   expands to nothing, so expansion drops it with the value under it
+//!   (Expansion Algorithm step 13.3);
 //! - `@index` beside `@set`, which expansion drops with the set object it
 //!   reads as its values (section 9.7, Expansion Algorithm step 17.2);
 //! - an empty key, or an empty `type`, inside an attribute: JSON-LD 1.1 forbids
@@ -34,10 +37,10 @@
 //!   null value the JSON literal `{"@type": "@json", "@value": null}` and a
 //!   removal the NGSI-LD Null.
 //!
-//! A member name is held to the same keyword rule by [`screen_member_name`]: a
-//! name the context aliases to a dropped keyword, and, at the top level of a
-//! document, one aliased to `@list`, which expansion drops there (Expansion
-//! Algorithm step 13.4.11.1). The top level of a document and the names of its
+//! A member name is held to the same rules by [`screen_member_name`]: a name
+//! the context aliases to a dropped keyword or maps to null, and, at the top
+//! level of a document, one aliased to `@list`, which expansion drops there
+//! (Expansion Algorithm step 13.4.11.1). The top level of a document and the names of its
 //! attributes are held to the attribute-name rules by the decode of the
 //! request, so the rules here read the values standing below them:
 //! [`screen_keys_in_nested_value`] reads one such value, located from itself.
@@ -59,96 +62,15 @@
 //! back is not a user `@context` and is never screened.
 
 use crate::{
-    compact_key_admission::object_reading::{NodeKey, ObjectKind, node_key},
+    compact_key_admission::{
+        compact_key_error::CompactKeyError,
+        object_reading::{NodeKey, ObjectKind, node_key},
+    },
     compact_node::{CompactNode, NodeMembers, NodeShape},
     expansion_key_terms::{ExpansionKeyTerms, TermReading},
 };
 use andromeda_ngsi_ld_number::json_value::json_pointer::{JsonPointer, JsonPointerSegment};
 use jsonld_syntax::{Keyword, is_keyword, is_keyword_like};
-use thiserror::Error;
-
-/// A key, or a null, a compact document cannot be written with.
-#[derive(Debug, Error, Clone, PartialEq, Eq)]
-pub enum CompactKeyError {
-    /// A key has the form of a JSON-LD keyword without being one (clause
-    /// 4.6.4).
-    #[error(
-        "the key at {path} has the form of a JSON-LD keyword without being one; JSON-LD expansion drops such a key, so it could not be returned as written"
-    )]
-    KeywordFormKey {
-        /// Where the key stands, the key itself last.
-        path: JsonPointer,
-    },
-    /// A key inside an attribute is empty (clause 4.6.4).
-    #[error("the key at {path} is empty; JSON-LD expansion turns it into the @vocab IRI itself, which compaction cannot return as an empty key")]
-    EmptyKey {
-        /// Where the key stands, the key itself last.
-        path: JsonPointer,
-    },
-    /// A `type` inside an attribute is empty (clause 4.6.4).
-    #[error("the type at {path} is empty; JSON-LD expansion turns it into the @vocab IRI itself, which compaction cannot return as an empty type")]
-    EmptyType {
-        /// Where the `type` member stands.
-        path: JsonPointer,
-    },
-    /// A key of a node object stands for a keyword JSON-LD expansion drops
-    /// from a node object (clause 4.6.4).
-    #[error(
-        "the key at {path} stands for the JSON-LD keyword {keyword}, which JSON-LD expansion drops from a node object; a node object keeps terms, IRIs and the keywords @id, @type, @graph, @included, @reverse, @index and @nest, so the member could not be returned as written"
-    )]
-    DroppedKeyword {
-        /// Where the key stands, the key itself last.
-        path: JsonPointer,
-        /// The keyword the key stands for.
-        keyword: Keyword,
-    },
-    /// A key standing for `@index` beside `@set` (clause 4.6.4).
-    #[error(
-        "the key at {path} stands for the JSON-LD keyword @index beside @set, which JSON-LD expansion drops when it reads the set object as its values; an index is kept on a node, value or list object, so it could not be returned as written"
-    )]
-    DroppedSetIndex {
-        /// Where the key stands, the key itself last.
-        path: JsonPointer,
-    },
-    /// A member at the top level of a document stands for `@list` (clause
-    /// 4.6.4).
-    #[error(
-        "the member at {path} stands for the JSON-LD keyword @list, which JSON-LD expansion drops at the top level of a document; a list is kept as the value of an attribute, so the member could not be returned as written"
-    )]
-    DroppedTopLevelList {
-        /// Where the member stands, its name last.
-        path: JsonPointer,
-    },
-    /// A JSON `null` stands inside a written value (clauses 4.5.0, 5.2.1 and
-    /// 5.5.4).
-    #[error(
-        "the value at {path} is a JSON null, which JSON-LD expansion drops, so it could not be returned as written; a null value is written as the JSON literal {{\"@type\": \"@json\", \"@value\": null}}, and a removal in a merge as the NGSI-LD Null"
-    )]
-    NullValue {
-        /// Where the null stands.
-        path: JsonPointer,
-    },
-}
-
-impl CompactKeyError {
-    /// The same refusal located by `relocate`, for a walk handed one part of a
-    /// document that reports from that part.
-    #[must_use]
-    pub fn relocated(self, relocate: impl FnOnce(&JsonPointer) -> JsonPointer) -> CompactKeyError {
-        match self {
-            CompactKeyError::KeywordFormKey { path } => CompactKeyError::KeywordFormKey { path: relocate(&path) },
-            CompactKeyError::EmptyKey { path } => CompactKeyError::EmptyKey { path: relocate(&path) },
-            CompactKeyError::EmptyType { path } => CompactKeyError::EmptyType { path: relocate(&path) },
-            CompactKeyError::DroppedKeyword { path, keyword } => CompactKeyError::DroppedKeyword {
-                path: relocate(&path),
-                keyword,
-            },
-            CompactKeyError::DroppedSetIndex { path } => CompactKeyError::DroppedSetIndex { path: relocate(&path) },
-            CompactKeyError::DroppedTopLevelList { path } => CompactKeyError::DroppedTopLevelList { path: relocate(&path) },
-            CompactKeyError::NullValue { path } => CompactKeyError::NullValue { path: relocate(&path) },
-        }
-    }
-}
 
 /// Where a member name stands in a document.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -191,8 +113,8 @@ pub fn screen_keys_under_term<'n, N: CompactNode<'n>>(name: &str, value: N, term
 
 /// Refuse a member name, standing where `standing` says, that expansion would
 /// drop: a name of keyword form, an empty name, a name the context aliases to
-/// a keyword a node object drops, and at the top level of a document a name
-/// aliased to `@list`.
+/// a keyword a node object drops or maps to null, and at the top level of a
+/// document a name aliased to `@list`.
 ///
 /// # Errors
 ///
@@ -205,10 +127,11 @@ pub fn screen_member_name(name: &str, standing: NameStanding, terms: &ExpansionK
     if name.is_empty() {
         return Err(CompactKeyError::EmptyKey { path });
     }
-    match (terms.keyword_of(name), standing) {
-        (Some(Keyword::List), NameStanding::DocumentTop) => Err(CompactKeyError::DroppedTopLevelList { path }),
-        (Some(keyword), NameStanding::DocumentTop | NameStanding::Attribute) => refuse_dropped(keyword, path),
-        (None, NameStanding::DocumentTop | NameStanding::Attribute) => Ok(()),
+    match (terms.reading_of(name), standing) {
+        (Some(TermReading::Keyword(Keyword::List)), NameStanding::DocumentTop) => Err(CompactKeyError::DroppedTopLevelList { path }),
+        (Some(TermReading::Keyword(keyword)), NameStanding::DocumentTop | NameStanding::Attribute) => refuse_dropped(keyword, path),
+        (Some(TermReading::NullMapped), NameStanding::DocumentTop | NameStanding::Attribute) => Err(CompactKeyError::NullMappedTerm { path }),
+        (Some(TermReading::LanguageMap | TermReading::KeyedMap | TermReading::Literal) | None, NameStanding::DocumentTop | NameStanding::Attribute) => Ok(()),
     }
 }
 
@@ -235,10 +158,11 @@ fn refuse_dropped(keyword: Keyword, path: JsonPointer) -> Result<(), CompactKeyE
 }
 
 /// How the value of a member written under `name` is read; none where the
-/// processor keeps it as written.
+/// processor keeps it as written, or drops it with a key whose term maps to
+/// null, which the key rule refuses.
 fn slot_under(name: &str, terms: &ExpansionKeyTerms) -> Option<Slot> {
     match terms.reading_of(name) {
-        Some(TermReading::Keyword(Keyword::Context | Keyword::Value) | TermReading::Literal) => None,
+        Some(TermReading::Keyword(Keyword::Context | Keyword::Value) | TermReading::Literal | TermReading::NullMapped) => None,
         Some(TermReading::Keyword(_)) | None => Some(Slot::Node),
         Some(TermReading::LanguageMap) => Some(Slot::LanguageMap),
         Some(TermReading::KeyedMap) => Some(Slot::KeyedMap),
@@ -327,7 +251,11 @@ fn screen_key<'n, N: CompactNode<'n>>(
     path: &[JsonPointerSegment],
 ) -> Result<(), CompactKeyError> {
     screen_written_key(name, path)?;
-    let keyword = terms.keyword_of(name);
+    let keyword = match terms.reading_of(name) {
+        Some(TermReading::Keyword(keyword)) => Some(keyword),
+        Some(TermReading::NullMapped) => return Err(CompactKeyError::NullMappedTerm { path: pointer_to(path, name) }),
+        Some(TermReading::LanguageMap | TermReading::KeyedMap | TermReading::Literal) | None => None,
+    };
     if keyword == Some(Keyword::Type) && names_an_empty_type(value) {
         return Err(CompactKeyError::EmptyType { path: pointer_to(path, name) });
     }
@@ -375,6 +303,7 @@ fn pointer_to(path: &[JsonPointerSegment], member: &str) -> JsonPointer {
     JsonPointer::from_segments(path.iter().cloned().chain([member_segment(member)]).collect())
 }
 
+pub mod compact_key_error;
 mod object_reading;
 
 #[cfg(test)]

@@ -7,7 +7,9 @@
 //! `@type`, alone or beside `@graph`, keys it by what the container names
 //! (section 9.16). A term whose type mapping is `@json` holds one JSON literal
 //! whatever its container, the JSON-LD 1.1 API Expansion Algorithm taking the
-//! whole value under it before any container mapping is read (step 13.6).
+//! whole value under it before any container mapping is read (step 13.6). A
+//! term whose IRI mapping is null, defined as null or with a null `@id`,
+//! expands to nothing, so expansion drops a key written with it (step 13.3).
 //! Which terms do is a property of the processed context alone, read here once
 //! for every value written under it.
 
@@ -44,8 +46,10 @@ pub fn expansion_key_terms(context: &Context<IriBuf, BlankIdBuf>) -> ExpansionKe
 
 /// How a term defined by `definition` reads, when otherwise than as a term.
 fn reading_of(definition: &NormalTermDefinition) -> Option<TermReading> {
-    if let Some(Term::Keyword(keyword)) = definition.value() {
-        return Some(TermReading::Keyword(*keyword));
+    match definition.value() {
+        Some(Term::Keyword(keyword)) => return Some(TermReading::Keyword(*keyword)),
+        Some(Term::Null) | None => return Some(TermReading::NullMapped),
+        Some(Term::Id(_)) => {}
     }
     if definition.typ == Some(Type::Json) {
         return Some(TermReading::Literal);
@@ -94,6 +98,17 @@ mod tests {
         pretty_assertions::assert_eq!(terms.reading_of("nada"), Some(TermReading::Keyword(Keyword::None)));
         pretty_assertions::assert_eq!(terms.reading_of("l"), Some(TermReading::Keyword(Keyword::List)));
         pretty_assertions::assert_eq!(terms.reading_of("s"), Some(TermReading::Keyword(Keyword::Set)));
+        pretty_assertions::assert_eq!(terms.reading_of("speed"), None);
+    }
+
+    /// JSON-LD 1.1 API, Create Term Definition step 14.1: a term defined as
+    /// null, or with a null `@id`, is not used for IRI expansion, so a key
+    /// written with it expands to nothing.
+    #[tokio::test]
+    async fn a_term_mapped_to_null_is_recorded_as_null_mapped() {
+        let terms = key_terms_of(&json!({"dropped": null, "unmapped": {"@id": null}, "speed": "https://example.org/speed"})).await;
+        pretty_assertions::assert_eq!(terms.reading_of("dropped"), Some(TermReading::NullMapped));
+        pretty_assertions::assert_eq!(terms.reading_of("unmapped"), Some(TermReading::NullMapped));
         pretty_assertions::assert_eq!(terms.reading_of("speed"), None);
     }
 
