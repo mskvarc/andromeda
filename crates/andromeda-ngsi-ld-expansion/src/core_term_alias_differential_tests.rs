@@ -437,6 +437,9 @@ enum Refusal {
     /// The expanded document is no write, which the binding answers with
     /// `BadRequestData`.
     Entity(EntityRefusal),
+    /// A Linked Entity a peer nested is no entity, which refuses the entity
+    /// nesting it as the expanded document's refusal does.
+    LinkedEntity,
     /// A failure no row expects: the context, the serialization for the
     /// processor or the value limit.
     Other,
@@ -563,6 +566,7 @@ async fn broker(engine: &JsonLdEngine, entry: Entry, context: &Value, body: &Val
             let notified = expansion.notified(entity).await.map_err(|refusal| match refusal {
                 ReceivedRefusal::Expansion(error) => Refusal::from(error),
                 ReceivedRefusal::Refused(refusal) => Refusal::Entity(refusal),
+                ReceivedRefusal::NoLinkedEntityNode { .. } | ReceivedRefusal::LinkedEntityUnread(_) => Refusal::LinkedEntity,
             })?;
             Ok(Stored::Document(notified.document))
         }
@@ -580,7 +584,10 @@ fn agree(broker: &Outcome, processor: &Outcome, comparison: Comparison) -> bool 
         },
         (Err(Refusal::Other), _) | (_, Err(Refusal::Other)) | (Ok(_), Err(_)) | (Err(_), Ok(_)) => false,
         (Err(Refusal::Entity(broker)), Err(Refusal::Entity(processor))) => mem::discriminant(broker) == mem::discriminant(processor),
-        (Err(Refusal::Read | Refusal::Processor | Refusal::Entity(_)), Err(Refusal::Read | Refusal::Processor | Refusal::Entity(_))) => true,
+        (
+            Err(Refusal::Read | Refusal::Processor | Refusal::Entity(_) | Refusal::LinkedEntity),
+            Err(Refusal::Read | Refusal::Processor | Refusal::Entity(_) | Refusal::LinkedEntity),
+        ) => true,
     }
 }
 

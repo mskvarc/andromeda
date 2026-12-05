@@ -31,6 +31,7 @@ pub mod decline;
 pub mod entity_expansion;
 pub mod error;
 mod expanded_tree;
+mod held_linked_entity;
 pub mod held_member_reading;
 pub mod held_member_readings;
 pub mod held_member_refusal;

@@ -6,18 +6,20 @@
 //! member `showChanges` asks for. No write carries either, so the compact
 //! reading takes them out before the entity is expanded. A member written
 //! under a term that redefines its core term means only what the JSON-LD
-//! processor expands it to, so an entity holding one of these members so is
-//! expanded whole, and they are taken out of the expansion: each Linked Entity
-//! as the entity node it expands to, and each previous member as the instance
-//! it was, the value member in its place beside the instance's own members.
+//! processor expands it to, so an entity holding such a member is expanded
+//! whole, and the output members are taken out of the expansion: each Linked
+//! Entity as the entity node it expands to, and each previous member as the
+//! instance it was, the value member in its place beside the instance's own
+//! members.
 
 use crate::{
     assembly::instance::ExpandedMember,
     expanded_tree::{ExpandedItem, ExpandedNode},
+    received_state::ReceivedRefusal,
 };
 use andromeda_ngsi_ld_entity::{member_shape::MemberShape, refusal::EntityRefusal};
 use andromeda_ngsi_ld_lexicon::{attribute_type::AttributeType, time::date_time::NgsiLdDateTime};
-use andromeda_ngsi_ld_model::entity_system_times::EntitySystemTimes;
+use andromeda_ngsi_ld_model::{entity_system_times::EntitySystemTimes, node_refusal::RefusedMember};
 use andromeda_ngsi_ld_vocabulary::{compact_to_expanded, expanded::properties};
 use chrono::{DateTime, Utc};
 
@@ -85,15 +87,17 @@ fn is_own_member(iri: &str) -> bool {
     }
 }
 
-/// The Linked Entities nested under the `entity` or `entityList` member of an
-/// instance of `entity`, at every attribute and sub-attribute, taken out of
-/// them as the entity nodes they expand to.
+/// The Linked Entities nested under the `entity` member of a Relationship
+/// instance of `entity` or the `entityList` member of a `ListRelationship`
+/// one, at every attribute and sub-attribute, taken out of them as the entity
+/// nodes they expand to. Clause 4.5.23 nests them there alone: such a member
+/// on an instance of another family stays, for the assembly to refuse.
 ///
 /// # Errors
 ///
-/// Returns [`EntityRefusal::Malformed`] for such a member holding anything but
-/// entity nodes.
-pub(crate) fn lift_linked(entity: &mut ExpandedNode) -> Result<Vec<ExpandedNode>, EntityRefusal> {
+/// Returns [`ReceivedRefusal::NoLinkedEntityNode`] for such a member holding
+/// anything but node objects.
+pub(crate) fn lift_linked(entity: &mut ExpandedNode) -> Result<Vec<ExpandedNode>, ReceivedRefusal> {
     let mut lifted = Vec::new();
     for (_, items) in &mut entity.members {
         lift_from_instances(items, &mut lifted)?;
@@ -102,7 +106,7 @@ pub(crate) fn lift_linked(entity: &mut ExpandedNode) -> Result<Vec<ExpandedNode>
 }
 
 /// Take the Linked Entities out of every instance among `items`.
-fn lift_from_instances(items: &mut [ExpandedItem], lifted: &mut Vec<ExpandedNode>) -> Result<(), EntityRefusal> {
+fn lift_from_instances(items: &mut [ExpandedItem], lifted: &mut Vec<ExpandedNode>) -> Result<(), ReceivedRefusal> {
     items.iter_mut().try_for_each(|item| match item {
         ExpandedItem::Node(instance) => lift_from_instance(instance, lifted),
         ExpandedItem::Value(_) | ExpandedItem::Json(_) | ExpandedItem::List(_) | ExpandedItem::Geometry(_) => Ok(()),
@@ -110,10 +114,11 @@ fn lift_from_instances(items: &mut [ExpandedItem], lifted: &mut Vec<ExpandedNode
 }
 
 /// Take the Linked Entities out of one instance and its sub-attributes.
-fn lift_from_instance(instance: &mut ExpandedNode, lifted: &mut Vec<ExpandedNode>) -> Result<(), EntityRefusal> {
-    let inline = [properties::ENTITY.as_str(), properties::ENTITY_LIST.as_str()];
-    for (_, items) in instance.members.extract_if(.., |(name, _)| inline.contains(&name.as_str())) {
-        items.into_iter().try_for_each(|item| linked_nodes(item, lifted))?;
+fn lift_from_instance(instance: &mut ExpandedNode, lifted: &mut Vec<ExpandedNode>) -> Result<(), ReceivedRefusal> {
+    if let Some((inline, name)) = inline_member(instance) {
+        for (_, items) in instance.members.extract_if(.., |(member, _)| member == inline) {
+            items.into_iter().try_for_each(|item| linked_nodes(item, name, lifted))?;
+        }
     }
     instance
         .members
@@ -122,18 +127,37 @@ fn lift_from_instance(instance: &mut ExpandedNode, lifted: &mut Vec<ExpandedNode
         .try_for_each(|(_, items)| lift_from_instances(items, lifted))
 }
 
-/// The entity nodes one item of an `entity` or `entityList` member is.
-fn linked_nodes(item: ExpandedItem, lifted: &mut Vec<ExpandedNode>) -> Result<(), EntityRefusal> {
+/// The member an instance of the family `instance` declares nests Linked
+/// Entities under, by its expanded name and as a refusal names it; `None` for
+/// a family nesting none.
+fn inline_member(instance: &ExpandedNode) -> Option<(&'static str, RefusedMember)> {
+    match instance.types.iter().find_map(|type_iri| AttributeType::from_expanded_iri(type_iri))? {
+        AttributeType::Relationship => Some((properties::ENTITY.as_str(), RefusedMember::Entity)),
+        AttributeType::ListRelationship => Some((properties::ENTITY_LIST.as_str(), RefusedMember::EntityList)),
+        AttributeType::Property
+        | AttributeType::GeoProperty
+        | AttributeType::LanguageProperty
+        | AttributeType::VocabProperty
+        | AttributeType::JsonProperty
+        | AttributeType::ListProperty => None,
+    }
+}
+
+/// The entity nodes one item of the member `name` names is, pushed onto
+/// `lifted`.
+///
+/// # Errors
+///
+/// Returns [`ReceivedRefusal::NoLinkedEntityNode`] for an item holding
+/// anything but node objects.
+fn linked_nodes(item: ExpandedItem, name: RefusedMember, lifted: &mut Vec<ExpandedNode>) -> Result<(), ReceivedRefusal> {
     match item {
         ExpandedItem::Node(node) => {
             lifted.push(node);
             Ok(())
         }
-        ExpandedItem::List(items) => items.into_iter().try_for_each(|item| linked_nodes(item, lifted)),
-        ExpandedItem::Value(_) | ExpandedItem::Json(_) | ExpandedItem::Geometry(_) => Err(EntityRefusal::Malformed {
-            attribute: None,
-            member: MemberShape::NestedValue,
-        }),
+        ExpandedItem::List(items) => items.into_iter().try_for_each(|item| linked_nodes(item, name, lifted)),
+        ExpandedItem::Value(_) | ExpandedItem::Json(_) | ExpandedItem::Geometry(_) => Err(ReceivedRefusal::NoLinkedEntityNode { member: name }),
     }
 }
 

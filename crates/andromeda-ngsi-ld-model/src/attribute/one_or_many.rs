@@ -16,7 +16,7 @@ use serde::{
 use std::{
     fmt,
     marker::PhantomData,
-    slice::{Iter, from_ref},
+    slice::{Iter, IterMut, from_mut, from_ref},
 };
 
 /// A value that can appear in `String` or `String[]` NGSI-LD fields.
@@ -45,6 +45,14 @@ impl<T> OneOrMany<T> {
         match self {
             OneOrMany::One(value) => from_ref(value).iter(),
             OneOrMany::Many(values) => values.iter(),
+        }
+    }
+
+    /// Return an iterator over the contained values, each open to change.
+    pub fn iter_mut(&mut self) -> IterMut<'_, T> {
+        match self {
+            OneOrMany::One(value) => from_mut(value).iter_mut(),
+            OneOrMany::Many(values) => values.iter_mut(),
         }
     }
 
@@ -182,6 +190,15 @@ impl<'a, T> IntoIterator for &'a OneOrMany<T> {
 
     fn into_iter(self) -> Iter<'a, T> {
         self.iter()
+    }
+}
+
+impl<'a, T> IntoIterator for &'a mut OneOrMany<T> {
+    type Item = &'a mut T;
+    type IntoIter = IterMut<'a, T>;
+
+    fn into_iter(self) -> IterMut<'a, T> {
+        self.iter_mut()
     }
 }
 
