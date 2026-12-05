@@ -11,10 +11,10 @@ use googletest::prelude::*;
 use serde_json::json;
 
 /// Pins: an Entity created with a `GeoProperty` whose value is the clause 4.7.2 string of a Point, read with Retrieve
-/// Entity and Query Entities in the normalized, concise and `keyValues` representations and with Retrieve and Query
-/// Temporal Evolution in the normalized and `temporalValues` ones, answers 200 with the value as the value object
-/// `{"@value": <string>}` under a stored @context setting `"@language": "fr"` that the walk decides alone, that adds
-/// an `@index` term and that adds an `@nest` term, and as the bare string under the Core @context
+/// Entity and Query Entities in the normalized, concise and `keyValues` representations, answers 200 with the value
+/// as the value object `{"@value": <string>}` under a stored @context setting `"@language": "fr"` that the walk
+/// decides alone, that adds an `@index` term and that adds an `@nest` term, and as the bare string under the Core
+/// @context
 /// Clause: 4.7.2, 5.5.7, JSON-LD 1.1 API section 6.3.2
 ///
 /// The Core @context gives `value` no type mapping, so the stored string, untagged, is written by value compaction as

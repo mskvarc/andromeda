@@ -12,7 +12,8 @@ use serde_json::json;
 
 /// Pins: an Entity created with the `unitCode` `CEL` on a Property, `MTR` on a `GeoProperty` and `CEL` on a
 /// `ListProperty`, the `scope` `["/Madrid", "/Fleet"]` and a `GeoProperty` whose value is the clause 4.7.2 string of a
-/// Point, read in every representation that holds each, answers 200 with each String as the value object
+/// Point, read in every representation that holds each (the clause 4.7.2 string in the representations of the Entity
+/// alone), answers 200 with each String as the value object
 /// `{"@value": <string>}` under a stored @context setting `"@language": "fr"` and aliasing `@value` as `val`, that the
 /// walk decides alone, that adds an `@index` term and that adds an `@nest` term
 /// Clause: 5.5.7, JSON-LD 1.1 section 4.1.6, JSON-LD 1.1 API section 6.3.2
