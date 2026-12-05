@@ -197,14 +197,14 @@ WHERE
                           "l0"."value_kind",
                           "l0"."value_object",
                           "l0"."value_proof"
-                        ) @> jsonb_build_array($4::text)
+                        ) @> ($5::jsonb)
                       )
                       OR (
                         sub_attribute_value_object(
                           "l0"."value_kind",
                           "l0"."value_object",
                           "l0"."value_proof"
-                        ) @> jsonb_build_array(jsonb_build_object('@value', $4::text))
+                        ) @> ($6::jsonb)
                       )
                     )
                     AND EXISTS (
@@ -290,12 +290,14 @@ WHERE
                                 )
                               )
                             ) THEN (
-                              COALESCE("dm"."value" -> ('@value'), "dm"."value") #>> ('{}'))::text END) = $4))) OR ("l0"."attribute_kind" = (1) AND sub_attribute_value_object("l0"."value_kind", "l0"."value_object", "l0"."value_proof") IS NOT NULL AND ((sub_attribute_value_object("l0"."value_kind", "l0"."value_object", "l0"."value_proof") @> ($5::jsonb)) OR (sub_attribute_value_object("l0"."value_kind", "l0"."value_object", "l0"."value_proof") @> ($6::jsonb)))))))) AND "qh"."value_kind" <> (0) AND "qh"."observed_at" IS NOT NULL AND "qh"."observed_at" >= $7 AND "qh"."observed_at" < $8)
+                              COALESCE("dm"."value" -> ('@value'), "dm"."value") #>> ('{}'))::text END) = $4))) OR ("l0"."attribute_kind" = (1) AND sub_attribute_value_object("l0"."value_kind", "l0"."value_object", "l0"."value_proof") IS NOT NULL AND ((sub_attribute_value_object("l0"."value_kind", "l0"."value_object", "l0"."value_proof") @> ($7::jsonb)) OR (sub_attribute_value_object("l0"."value_kind", "l0"."value_object", "l0"."value_proof") @> ($8::jsonb)))))))) AND "qh"."value_kind" <> (0) AND "qh"."observed_at" IS NOT NULL AND "qh"."observed_at" >= $9 AND "qh"."observed_at" < $10)
 1: Int 33
 2: BigInt 0
 3: Int 34
 4: String '5'
-5: String '{"@type": "@json", "@value": "5"}'
-6: String '{"@type": "@json", "@value": ["5"]}'
-7: ChronoDateTimeUtc '2024-01-01 00:00:00.000000 +00:00'
-8: ChronoDateTimeUtc '2025-01-01 00:00:00.000000 +00:00'
+5: String '["5"]'
+6: String '[{"@value": "5"}]'
+7: String '{"@type": "@json", "@value": "5"}'
+8: String '{"@type": "@json", "@value": ["5"]}'
+9: ChronoDateTimeUtc '2024-01-01 00:00:00.000000 +00:00'
+10: ChronoDateTimeUtc '2025-01-01 00:00:00.000000 +00:00'

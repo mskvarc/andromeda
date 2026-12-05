@@ -85,12 +85,8 @@ WHERE
                   "ca"."attribute_kind" <> (6)
                   AND (
                     (
-                      (
-                        "ca"."value_object" @> jsonb_build_array($4::text)
-                      )
-                      OR (
-                        "ca"."value_object" @> jsonb_build_array(jsonb_build_object('@value', $4::text))
-                      )
+                      ("ca"."value_object" @> ($5::jsonb))
+                      OR ("ca"."value_object" @> ($6::jsonb))
                     )
                     AND EXISTS (
                       SELECT
@@ -163,10 +159,12 @@ WHERE
                                 )
                               )
                             ) THEN (
-                              COALESCE("dm"."value" -> ('@value'), "dm"."value") #>> ('{}'))::text END) = $4))) OR ("ca"."attribute_kind" = (1) AND "ca"."value_object" IS NOT NULL AND (("ca"."value_object" @> ($5::jsonb)) OR ("ca"."value_object" @> ($6::jsonb))))) AND "ca"."entity_key" = "le2"."entity_key")))
+                              COALESCE("dm"."value" -> ('@value'), "dm"."value") #>> ('{}'))::text END) = $4))) OR ("ca"."attribute_kind" = (1) AND "ca"."value_object" IS NOT NULL AND (("ca"."value_object" @> ($7::jsonb)) OR ("ca"."value_object" @> ($8::jsonb))))) AND "ca"."entity_key" = "le2"."entity_key")))
 1: Int 21
 2: Int 22
 3: Int 23
 4: String 'north'
-5: String '{"@type": "@json", "@value": "north"}'
-6: String '{"@type": "@json", "@value": ["north"]}'
+5: String '["north"]'
+6: String '[{"@value": "north"}]'
+7: String '{"@type": "@json", "@value": "north"}'
+8: String '{"@type": "@json", "@value": ["north"]}'

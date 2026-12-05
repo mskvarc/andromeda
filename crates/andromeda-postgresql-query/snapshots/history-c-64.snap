@@ -181,12 +181,8 @@ WHERE
           "qh"."attribute_kind" <> (6)
           AND (
             (
-              (
-                "qh"."value_object" @> jsonb_build_array($2::text)
-              )
-              OR (
-                "qh"."value_object" @> jsonb_build_array(jsonb_build_object('@value', $2::text))
-              )
+              ("qh"."value_object" @> ($3::jsonb))
+              OR ("qh"."value_object" @> ($4::jsonb))
             )
             AND EXISTS (
               SELECT
@@ -259,14 +255,19 @@ WHERE
                         )
                       )
                     ) THEN (
-                      COALESCE("dm"."value" -> ('@value'), "dm"."value") #>> ('{}'))::text END) = $2))) OR ("qh"."attribute_kind" = (1) AND "qh"."value_object" IS NOT NULL AND (("qh"."value_object" @> ($3::jsonb)) OR ("qh"."value_object" @> ($4::jsonb)))) OR (("qh"."value_string" = $5 AND nullif("qh"."value_kind" = (2), FALSE)) OR "qh"."value_uri" = $6 OR ("qh"."attribute_kind" <> (6) AND (((("qh"."value_object" @> jsonb_build_array($5::text)) OR ("qh"."value_object" @> jsonb_build_array(jsonb_build_object('@value', $5::text)))) AND EXISTS(SELECT 1 FROM jsonb_array_elements((CASE WHEN (jsonb_typeof("qh"."value_object") = ('array')) THEN "qh"."value_object" END)) AS "dm" LEFT JOIN "entity_type_names" AS "dmt" ON "dmt"."entity_type_name_key" = (CASE WHEN ("qh"."attribute_kind" IN (1, 7)) THEN "qh"."value_type_key" END) WHERE (CASE WHEN (jsonb_typeof(COALESCE("dm"."value" -> ('@value'), "dm"."value")) = ('string') AND (NOT COALESCE((CASE WHEN (NOT ("dm"."value" @> ('{"@type": "@json"}'::jsonb))) THEN COALESCE("dmt"."name", "dm"."value" ->> ('@type')) END) IN ('https://uri.etsi.org/ngsi-ld/DateTime', 'https://uri.etsi.org/ngsi-ld/Date', 'https://uri.etsi.org/ngsi-ld/Time') OR (CASE WHEN (NOT ("dm"."value" @> ('{"@type": "@json"}'::jsonb))) THEN COALESCE("dmt"."name", "dm"."value" ->> ('@type')) END) IN ('http://www.w3.org/2001/XMLSchema#decimal', 'http://www.w3.org/2001/XMLSchema#integer', 'http://www.w3.org/2001/XMLSchema#long', 'http://www.w3.org/2001/XMLSchema#int', 'http://www.w3.org/2001/XMLSchema#short', 'http://www.w3.org/2001/XMLSchema#byte', 'http://www.w3.org/2001/XMLSchema#nonNegativeInteger', 'http://www.w3.org/2001/XMLSchema#positiveInteger', 'http://www.w3.org/2001/XMLSchema#nonPositiveInteger', 'http://www.w3.org/2001/XMLSchema#negativeInteger', 'http://www.w3.org/2001/XMLSchema#unsignedLong', 'http://www.w3.org/2001/XMLSchema#unsignedInt', 'http://www.w3.org/2001/XMLSchema#unsignedShort', 'http://www.w3.org/2001/XMLSchema#unsignedByte', 'http://www.w3.org/2001/XMLSchema#float', 'http://www.w3.org/2001/XMLSchema#double') OR (CASE WHEN (NOT ("dm"."value" @> ('{"@type": "@json"}'::jsonb))) THEN COALESCE("dmt"."name", "dm"."value" ->> ('@type')) END) = ('http://www.w3.org/2001/XMLSchema#boolean'), FALSE))) THEN (COALESCE("dm"."value" -> ('@value'), "dm"."value") #>> ('{}'))::text END) = $5)) OR ("qh"."attribute_kind" IN (2, 8) AND ("qh"."value_object" @> jsonb_build_array($6::text))))) OR ("qh"."attribute_kind" = (1) AND "qh"."value_object" IS NOT NULL AND (("qh"."value_object" @> ($7::jsonb)) OR ("qh"."value_object" @> ($8::jsonb)))))) AND "qh"."value_kind" <> (0) AND "qh"."observed_at" IS NOT NULL AND "qh"."observed_at" >= $9 AND "qh"."observed_at" < $10)
+                      COALESCE("dm"."value" -> ('@value'), "dm"."value") #>> ('{}'))::text END) = $2))) OR ("qh"."attribute_kind" = (1) AND "qh"."value_object" IS NOT NULL AND (("qh"."value_object" @> ($5::jsonb)) OR ("qh"."value_object" @> ($6::jsonb)))) OR (("qh"."value_string" = $7 AND nullif("qh"."value_kind" = (2), FALSE)) OR "qh"."value_uri" = $8 OR ("qh"."attribute_kind" <> (6) AND (((("qh"."value_object" @> ($9::jsonb)) OR ("qh"."value_object" @> ($10::jsonb))) AND EXISTS(SELECT 1 FROM jsonb_array_elements((CASE WHEN (jsonb_typeof("qh"."value_object") = ('array')) THEN "qh"."value_object" END)) AS "dm" LEFT JOIN "entity_type_names" AS "dmt" ON "dmt"."entity_type_name_key" = (CASE WHEN ("qh"."attribute_kind" IN (1, 7)) THEN "qh"."value_type_key" END) WHERE (CASE WHEN (jsonb_typeof(COALESCE("dm"."value" -> ('@value'), "dm"."value")) = ('string') AND (NOT COALESCE((CASE WHEN (NOT ("dm"."value" @> ('{"@type": "@json"}'::jsonb))) THEN COALESCE("dmt"."name", "dm"."value" ->> ('@type')) END) IN ('https://uri.etsi.org/ngsi-ld/DateTime', 'https://uri.etsi.org/ngsi-ld/Date', 'https://uri.etsi.org/ngsi-ld/Time') OR (CASE WHEN (NOT ("dm"."value" @> ('{"@type": "@json"}'::jsonb))) THEN COALESCE("dmt"."name", "dm"."value" ->> ('@type')) END) IN ('http://www.w3.org/2001/XMLSchema#decimal', 'http://www.w3.org/2001/XMLSchema#integer', 'http://www.w3.org/2001/XMLSchema#long', 'http://www.w3.org/2001/XMLSchema#int', 'http://www.w3.org/2001/XMLSchema#short', 'http://www.w3.org/2001/XMLSchema#byte', 'http://www.w3.org/2001/XMLSchema#nonNegativeInteger', 'http://www.w3.org/2001/XMLSchema#positiveInteger', 'http://www.w3.org/2001/XMLSchema#nonPositiveInteger', 'http://www.w3.org/2001/XMLSchema#negativeInteger', 'http://www.w3.org/2001/XMLSchema#unsignedLong', 'http://www.w3.org/2001/XMLSchema#unsignedInt', 'http://www.w3.org/2001/XMLSchema#unsignedShort', 'http://www.w3.org/2001/XMLSchema#unsignedByte', 'http://www.w3.org/2001/XMLSchema#float', 'http://www.w3.org/2001/XMLSchema#double') OR (CASE WHEN (NOT ("dm"."value" @> ('{"@type": "@json"}'::jsonb))) THEN COALESCE("dmt"."name", "dm"."value" ->> ('@type')) END) = ('http://www.w3.org/2001/XMLSchema#boolean'), FALSE))) THEN (COALESCE("dm"."value" -> ('@value'), "dm"."value") #>> ('{}'))::text END) = $7)) OR ("qh"."attribute_kind" IN (2, 8) AND ("qh"."value_object" @> ($11::jsonb))))) OR ("qh"."attribute_kind" = (1) AND "qh"."value_object" IS NOT NULL AND (("qh"."value_object" @> ($12::jsonb)) OR ("qh"."value_object" @> ($13::jsonb)))))) AND "qh"."value_kind" <> (0) AND "qh"."observed_at" IS NOT NULL AND "qh"."observed_at" >= $14 AND "qh"."observed_at" < $15)
 1: Int 16
 2: String 'urn:x:9'
-3: String '{"@type": "@json", "@value": "urn:x:9"}'
-4: String '{"@type": "@json", "@value": ["urn:x:9"]}'
-5: String 'HTTP://Example.com/a'
-6: String 'http://example.com/a'
-7: String '{"@type": "@json", "@value": "HTTP://Example.com/a"}'
-8: String '{"@type": "@json", "@value": ["HTTP://Example.com/a"]}'
-9: ChronoDateTimeUtc '2024-01-01 00:00:00.000000 +00:00'
-10: ChronoDateTimeUtc '2025-01-01 00:00:00.000000 +00:00'
+3: String '["urn:x:9"]'
+4: String '[{"@value": "urn:x:9"}]'
+5: String '{"@type": "@json", "@value": "urn:x:9"}'
+6: String '{"@type": "@json", "@value": ["urn:x:9"]}'
+7: String 'HTTP://Example.com/a'
+8: String 'http://example.com/a'
+9: String '["HTTP://Example.com/a"]'
+10: String '[{"@value": "HTTP://Example.com/a"}]'
+11: String '["http://example.com/a"]'
+12: String '{"@type": "@json", "@value": "HTTP://Example.com/a"}'
+13: String '{"@type": "@json", "@value": ["HTTP://Example.com/a"]}'
+14: ChronoDateTimeUtc '2024-01-01 00:00:00.000000 +00:00'
+15: ChronoDateTimeUtc '2025-01-01 00:00:00.000000 +00:00'

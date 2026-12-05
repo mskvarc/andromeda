@@ -178,18 +178,10 @@ WHERE
             "qh"."attribute_kind" <> (6)
             AND (
               (
-                (
-                  "qh"."value_object" @> jsonb_build_array($2::numeric)
-                )
-                OR (
-                  "qh"."value_object" @> jsonb_build_array(jsonb_build_object('@value', $2::numeric))
-                )
-                OR (
-                  "qh"."value_object" @> jsonb_build_array($3::text)
-                )
-                OR (
-                  "qh"."value_object" @> jsonb_build_array(jsonb_build_object('@value', $3::text))
-                )
+                ("qh"."value_object" @> ($3::jsonb))
+                OR ("qh"."value_object" @> ($4::jsonb))
+                OR ("qh"."value_object" @> ($5::jsonb))
+                OR ("qh"."value_object" @> ($6::jsonb))
               )
               AND EXISTS (
                 SELECT
@@ -215,11 +207,14 @@ WHERE
                           COALESCE("dm"."value" -> ('@value'), "dm"."value")
                         ) = ('number')
                       ) THEN (
-                        COALESCE("dm"."value" -> ('@value'), "dm"."value") #>> ('{}'))::numeric WHEN (jsonb_typeof(COALESCE("dm"."value" -> ('@value'), "dm"."value")) = ('string') AND (CASE WHEN (NOT ("dm"."value" @> ('{"@type": "@json"}'::jsonb))) THEN COALESCE("dmt"."name", "dm"."value" ->> ('@type')) END) IN ('http://www.w3.org/2001/XMLSchema#decimal', 'http://www.w3.org/2001/XMLSchema#integer', 'http://www.w3.org/2001/XMLSchema#long', 'http://www.w3.org/2001/XMLSchema#int', 'http://www.w3.org/2001/XMLSchema#short', 'http://www.w3.org/2001/XMLSchema#byte', 'http://www.w3.org/2001/XMLSchema#nonNegativeInteger', 'http://www.w3.org/2001/XMLSchema#positiveInteger', 'http://www.w3.org/2001/XMLSchema#nonPositiveInteger', 'http://www.w3.org/2001/XMLSchema#negativeInteger', 'http://www.w3.org/2001/XMLSchema#unsignedLong', 'http://www.w3.org/2001/XMLSchema#unsignedInt', 'http://www.w3.org/2001/XMLSchema#unsignedShort', 'http://www.w3.org/2001/XMLSchema#unsignedByte', 'http://www.w3.org/2001/XMLSchema#float', 'http://www.w3.org/2001/XMLSchema#double') AND (COALESCE("dm"."value" -> ('@value'), "dm"."value") #>> ('{}')) <> ('NaN') AND pg_input_is_valid(COALESCE("dm"."value" -> ('@value'), "dm"."value") #>> ('{}'), 'numeric')) THEN (COALESCE("dm"."value" -> ('@value'), "dm"."value") #>> ('{}'))::numeric END) = $2))) OR ("qh"."attribute_kind" = (1) AND "qh"."value_object" IS NOT NULL AND (("qh"."value_object" @> ($4::jsonb)) OR ("qh"."value_object" @> ($5::jsonb)))), FALSE)) AND "qh"."value_kind" <> (0) AND "qh"."observed_at" IS NOT NULL AND "qh"."observed_at" >= $6 AND "qh"."observed_at" < $7)
+                        COALESCE("dm"."value" -> ('@value'), "dm"."value") #>> ('{}'))::numeric WHEN (jsonb_typeof(COALESCE("dm"."value" -> ('@value'), "dm"."value")) = ('string') AND (CASE WHEN (NOT ("dm"."value" @> ('{"@type": "@json"}'::jsonb))) THEN COALESCE("dmt"."name", "dm"."value" ->> ('@type')) END) IN ('http://www.w3.org/2001/XMLSchema#decimal', 'http://www.w3.org/2001/XMLSchema#integer', 'http://www.w3.org/2001/XMLSchema#long', 'http://www.w3.org/2001/XMLSchema#int', 'http://www.w3.org/2001/XMLSchema#short', 'http://www.w3.org/2001/XMLSchema#byte', 'http://www.w3.org/2001/XMLSchema#nonNegativeInteger', 'http://www.w3.org/2001/XMLSchema#positiveInteger', 'http://www.w3.org/2001/XMLSchema#nonPositiveInteger', 'http://www.w3.org/2001/XMLSchema#negativeInteger', 'http://www.w3.org/2001/XMLSchema#unsignedLong', 'http://www.w3.org/2001/XMLSchema#unsignedInt', 'http://www.w3.org/2001/XMLSchema#unsignedShort', 'http://www.w3.org/2001/XMLSchema#unsignedByte', 'http://www.w3.org/2001/XMLSchema#float', 'http://www.w3.org/2001/XMLSchema#double') AND (COALESCE("dm"."value" -> ('@value'), "dm"."value") #>> ('{}')) <> ('NaN') AND pg_input_is_valid(COALESCE("dm"."value" -> ('@value'), "dm"."value") #>> ('{}'), 'numeric')) THEN (COALESCE("dm"."value" -> ('@value'), "dm"."value") #>> ('{}'))::numeric END) = $2))) OR ("qh"."attribute_kind" = (1) AND "qh"."value_object" IS NOT NULL AND (("qh"."value_object" @> ($7::jsonb)) OR ("qh"."value_object" @> ($8::jsonb)))), FALSE)) AND "qh"."value_kind" <> (0) AND "qh"."observed_at" IS NOT NULL AND "qh"."observed_at" >= $9 AND "qh"."observed_at" < $10)
 1: Int 33
 2: BigDecimal 5
-3: String '5'
-4: String '{"@type": "@json", "@value": 5}'
-5: String '{"@type": "@json", "@value": [5]}'
-6: ChronoDateTimeUtc '2024-01-01 00:00:00.000000 +00:00'
-7: ChronoDateTimeUtc '2025-01-01 00:00:00.000000 +00:00'
+3: String '[5]'
+4: String '[{"@value": 5}]'
+5: String '["5"]'
+6: String '[{"@value": "5"}]'
+7: String '{"@type": "@json", "@value": 5}'
+8: String '{"@type": "@json", "@value": [5]}'
+9: ChronoDateTimeUtc '2024-01-01 00:00:00.000000 +00:00'
+10: ChronoDateTimeUtc '2025-01-01 00:00:00.000000 +00:00'

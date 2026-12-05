@@ -49,14 +49,14 @@ WHERE
                           "l0"."value_kind",
                           "l0"."value_object",
                           "l0"."value_proof"
-                        ) @> jsonb_build_array($4::text)
+                        ) @> ($5::jsonb)
                       )
                       OR (
                         sub_attribute_value_object(
                           "l0"."value_kind",
                           "l0"."value_object",
                           "l0"."value_proof"
-                        ) @> jsonb_build_array(jsonb_build_object('@value', $4::text))
+                        ) @> ($6::jsonb)
                       )
                     )
                     AND EXISTS (
@@ -142,10 +142,12 @@ WHERE
                                 )
                               )
                             ) THEN (
-                              COALESCE("dm"."value" -> ('@value'), "dm"."value") #>> ('{}'))::text END) = $4))) OR ("l0"."attribute_kind" = (1) AND sub_attribute_value_object("l0"."value_kind", "l0"."value_object", "l0"."value_proof") IS NOT NULL AND ((sub_attribute_value_object("l0"."value_kind", "l0"."value_object", "l0"."value_proof") @> ($5::jsonb)) OR (sub_attribute_value_object("l0"."value_kind", "l0"."value_object", "l0"."value_proof") @> ($6::jsonb)))))))) AND "ca"."entity_key" = "entities"."entity_key" OFFSET 0)
+                              COALESCE("dm"."value" -> ('@value'), "dm"."value") #>> ('{}'))::text END) = $4))) OR ("l0"."attribute_kind" = (1) AND sub_attribute_value_object("l0"."value_kind", "l0"."value_object", "l0"."value_proof") IS NOT NULL AND ((sub_attribute_value_object("l0"."value_kind", "l0"."value_object", "l0"."value_proof") @> ($7::jsonb)) OR (sub_attribute_value_object("l0"."value_kind", "l0"."value_object", "l0"."value_proof") @> ($8::jsonb)))))))) AND "ca"."entity_key" = "entities"."entity_key" OFFSET 0)
 1: Int 15
 2: BigInt 0
 3: Int 40
 4: String 'Front'
-5: String '{"@type": "@json", "@value": "Front"}'
-6: String '{"@type": "@json", "@value": ["Front"]}'
+5: String '["Front"]'
+6: String '[{"@value": "Front"}]'
+7: String '{"@type": "@json", "@value": "Front"}'
+8: String '{"@type": "@json", "@value": ["Front"]}'

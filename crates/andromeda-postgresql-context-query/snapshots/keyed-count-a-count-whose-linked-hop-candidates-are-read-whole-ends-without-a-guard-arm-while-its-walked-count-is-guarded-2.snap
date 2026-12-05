@@ -83,12 +83,8 @@ SELECT
                       "ca"."attribute_kind" <> (6)
                       AND (
                         (
-                          (
-                            "ca"."value_object" @> jsonb_build_array($3::text)
-                          )
-                          OR (
-                            "ca"."value_object" @> jsonb_build_array(jsonb_build_object('@value', $3::text))
-                          )
+                          ("ca"."value_object" @> ($4::jsonb))
+                          OR ("ca"."value_object" @> ($5::jsonb))
                         )
                         AND EXISTS (
                           SELECT
@@ -165,3 +161,5 @@ SELECT
 1: Int 14
 2: Int 12
 3: String 'x'
+4: String '["x"]'
+5: String '[{"@value": "x"}]'

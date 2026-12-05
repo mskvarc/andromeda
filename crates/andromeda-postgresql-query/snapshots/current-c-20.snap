@@ -28,12 +28,8 @@ WHERE
             "ca"."attribute_kind" <> (6)
             AND (
               (
-                (
-                  "ca"."value_object" @> jsonb_build_array($2::text)
-                )
-                OR (
-                  "ca"."value_object" @> jsonb_build_array(jsonb_build_object('@value', $2::text))
-                )
+                ("ca"."value_object" @> ($3::jsonb))
+                OR ("ca"."value_object" @> ($4::jsonb))
               )
               AND EXISTS (
                 SELECT
@@ -106,8 +102,10 @@ WHERE
                           )
                         )
                       ) THEN (
-                        COALESCE("dm"."value" -> ('@value'), "dm"."value") #>> ('{}'))::text END) = $2))) OR ("ca"."attribute_kind" = (1) AND "ca"."value_object" IS NOT NULL AND (("ca"."value_object" @> ($3::jsonb)) OR ("ca"."value_object" @> ($4::jsonb)))), FALSE)) AND "ca"."entity_key" = "entities"."entity_key")
+                        COALESCE("dm"."value" -> ('@value'), "dm"."value") #>> ('{}'))::text END) = $2))) OR ("ca"."attribute_kind" = (1) AND "ca"."value_object" IS NOT NULL AND (("ca"."value_object" @> ($5::jsonb)) OR ("ca"."value_object" @> ($6::jsonb)))), FALSE)) AND "ca"."entity_key" = "entities"."entity_key")
 1: Int 5
 2: String 'urn:x:9'
-3: String '{"@type": "@json", "@value": "urn:x:9"}'
-4: String '{"@type": "@json", "@value": ["urn:x:9"]}'
+3: String '["urn:x:9"]'
+4: String '[{"@value": "urn:x:9"}]'
+5: String '{"@type": "@json", "@value": "urn:x:9"}'
+6: String '{"@type": "@json", "@value": ["urn:x:9"]}'
