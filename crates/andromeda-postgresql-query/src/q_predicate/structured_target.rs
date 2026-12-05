@@ -74,7 +74,7 @@ use andromeda_ngsi_ld_vocabulary::keyword;
 use andromeda_postgresql_schema::name_dictionary::EntityTypeNames;
 use andromeda_postgresql_seaquery::{
     cast::cast,
-    jsonb::{jsonb_build_array, jsonb_build_object},
+    jsonb::{jsonb_build_array, jsonb_build_object, jsonb_text},
     literal::{int_literal, text_literal},
     pg_operator::PgBinaryOperator,
     pg_type::PostgresType,
@@ -167,9 +167,11 @@ fn carried(column: &SimpleExpr, value_type: &SimpleExpr, family: &SimpleExpr, op
             }
         }
         MemberText::Declared { form, text } => {
+            // A served time value is digits, `-`, `:`, `T`, `.` and `Z`, and a
+            // form's IRI a fixed URL, none of which a JSON string escapes.
             let contained = Condition::any()
-                .add(contains(column, json_element(&format!("[\"{text}\"]"))))
-                .add(contains(column, json_element(&format!("[{{\"{}\": \"{text}\"}}]", keyword::VALUE))));
+                .add(contains(column, jsonb_text(format!("[\"{text}\"]").as_str())))
+                .add(contains(column, jsonb_text(format!("[{{\"{}\": \"{text}\"}}]", keyword::VALUE).as_str())));
             let plain = match members {
                 Members::Read => Condition::all().add(contained).add(some_member_equals(column, value_type, operand)),
                 Members::Unread => contained,
@@ -177,12 +179,7 @@ fn carried(column: &SimpleExpr, value_type: &SimpleExpr, family: &SimpleExpr, op
             Condition::any()
                 .add(contains(
                     column,
-                    json_element(&format!(
-                        "[{{\"{}\": \"{text}\", \"{}\": \"{}\"}}]",
-                        keyword::VALUE,
-                        keyword::TYPE,
-                        form.iri().as_str()
-                    )),
+                    jsonb_text(format!("[{{\"{}\": \"{text}\", \"{}\": \"{}\"}}]", keyword::VALUE, keyword::TYPE, form.iri().as_str()).as_str()),
                 ))
                 .add(Condition::all().add(value_type_names(value_type, form)).add(plain))
         }
@@ -211,18 +208,6 @@ enum MemberText {
         /// The operand's served spelling.
         text: String,
     },
-}
-
-/// One single-element array a member is contained as, bound as `jsonb`.
-///
-/// The element is written as JSON text rather than built in the statement:
-/// `jsonb_build_array` is `STABLE`, so a probe that reads every row would build
-/// the element again for every row, while the `jsonb` input function is
-/// `IMMUTABLE` and the planner reads the bound text once. A served time value
-/// is digits, `-`, `:`, `T`, `.` and `Z`, and a form's IRI a fixed URL, none
-/// of which a JSON string escapes.
-fn json_element(json: &str) -> SimpleExpr {
-    cast(SeaExpr::val(json), PostgresType::Jsonb)
 }
 
 /// Whether the instance's `valueType` key `value_type` is the dictionary key

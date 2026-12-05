@@ -29,11 +29,10 @@ use andromeda_postgresql_schema::{
     temporal::{AttributeHistory, AttributeHistoryInstanceClaims, TemporalAttributeStreams, TemporalStreamBuckets},
 };
 use andromeda_postgresql_seaquery::{
-    cast::cast,
     clock::now,
+    jsonb::jsonb_text,
     literal::int_literal,
     pg_array::is_any_of,
-    pg_type::PostgresType,
     postgis::{bounding_box_contains, repaired_when_invalid, st_collect, st_envelope, st_geom_from_ewkb},
 };
 use andromeda_postgresql_stored_form::evolution_horizon::horizon_of;
@@ -149,11 +148,6 @@ fn geometry_writes(ewkb: Option<&[u8]>, reach: Option<&[u8]>) -> [(AttributeHist
         (AttributeHistory::ValueGeometryValid, repaired_when_invalid(written())),
         (AttributeHistory::ValueGeometryReach, st_geom_from_ewkb(Expr::val(reach.map(<[u8]>::to_vec)))),
     ]
-}
-
-/// A JSON text bound as `jsonb`, NULL when there is none.
-fn jsonb_text(text: Option<&str>) -> SimpleExpr {
-    cast(Expr::val(text.map(str::to_owned)), PostgresType::Jsonb)
 }
 
 /// What an instance replacement writes beside the sub-attributes.

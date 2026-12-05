@@ -1,11 +1,13 @@
-//! JSONB access: key existence and the escape a jsonpath object key needs on
-//! its way into a statement.
+//! JSONB access: key existence, JSON text bound as `jsonb`, and the escape a
+//! jsonpath object key needs on its way into a statement.
 
 use crate::{
+    cast::cast,
     literal::{text_literal, true_literal},
     pg_operator::PgBinaryOperator,
+    pg_type::PostgresType,
 };
-use sea_query::{Func, FunctionCall, Iden, SimpleExpr};
+use sea_query::{Expr, Func, FunctionCall, Iden, SimpleExpr};
 
 /// The `jsonb_array_elements_text` set-returning function.
 #[derive(Iden, Clone, Copy)]
@@ -85,6 +87,19 @@ struct JsonbPathQuery;
 #[derive(Iden, Clone, Copy)]
 #[iden = "jsonb_path_query_array"]
 struct JsonbPathQueryArray;
+
+/// JSON text bound as a parameter and cast to `jsonb`, NULL when there is
+/// none.
+///
+/// The `jsonb` input function is `IMMUTABLE`, so a custom plan folds the cast
+/// of the bound text into one constant, which `jsonb_build_object` and
+/// `jsonb_build_array`, being `STABLE`, never are: a filter evaluates a built
+/// value again for each row it tests. A generic plan casts the bound text for
+/// each row a filter tests, as it would build the value.
+#[must_use]
+pub fn jsonb_text<'t>(text: impl Into<Option<&'t str>>) -> SimpleExpr {
+    cast(Expr::val(text.into().map(str::to_owned)), PostgresType::Jsonb)
+}
 
 /// JSONB: `col ? key` - tests if JSONB object contains key.
 #[must_use]
@@ -262,9 +277,17 @@ mod tests {
         jsonb_path_query_array,
         jsonb_path_query_first,
         jsonb_path_query_silent,
+        jsonb_text,
     };
     use pretty_assertions::assert_eq;
     use sea_query::{Alias, Expr, PostgresQueryBuilder, Query};
+
+    #[test]
+    fn json_text_is_bound_and_cast_to_jsonb_and_none_binds_null() {
+        let render = |expr| Query::select().expr(expr).to_owned().to_string(PostgresQueryBuilder);
+        assert_eq!(render(jsonb_text(r#"{"@type": "@json"}"#)), r#"SELECT '{"@type": "@json"}'::jsonb"#);
+        assert_eq!(render(jsonb_text(None)), "SELECT NULL::jsonb");
+    }
 
     #[test]
     fn a_silent_path_query_passes_empty_variables_and_the_silent_flag() {
