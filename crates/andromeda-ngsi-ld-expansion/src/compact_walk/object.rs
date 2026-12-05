@@ -166,11 +166,12 @@ impl NodeBuilder {
     /// (written at the top of the document) holding nothing but an `@id`
     /// (step 20).
     #[must_use]
-    pub(crate) fn finish(self, active_property: Option<&str>) -> Expanded {
+    pub(crate) fn finish(mut self, active_property: Option<&str>) -> Expanded {
         let ExpandedNode { types, members, .. } = &self.node;
         if active_property.is_none() && types.is_empty() && members.is_empty() {
             return Expanded::Null;
         }
+        self.node.merge_repeated_names();
         Expanded::One(ExpandedItem::Node(self.node))
     }
 }

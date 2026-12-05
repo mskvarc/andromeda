@@ -18,6 +18,13 @@
 use andromeda_json_literal::JsonLiteral;
 use andromeda_ngsi_ld_entity::literal::Direction;
 use andromeda_ngsi_ld_geometry::{bounding_box::BoundingBox, form::GeometryForm};
+use indexmap::IndexMap;
+use std::collections::HashSet;
+
+/// The members of a node up to which looking for a repeated name compares
+/// each name with those before it, allocating nothing, rather than indexing
+/// them: as many comparisons as a search for each added name makes.
+const SEARCHED_MEMBERS: usize = 64;
 
 /// One expanded item: what JSON-LD 1.1 expansion yields in a value position.
 #[derive(Clone, Debug, PartialEq)]
@@ -113,17 +120,44 @@ pub(crate) struct ExpandedNode {
     /// The `@type` entries, as expanded IRIs, in order.
     pub types: Vec<String>,
     /// The members by expanded name, each with its values in order. A name
-    /// two keys expanded to holds the values of both, in key order.
+    /// two keys expanded to holds the values of both, in key order, once the
+    /// node is built ([`ExpandedNode::merge_repeated_names`]).
     pub members: Vec<(String, Vec<ExpandedItem>)>,
 }
 
 impl ExpandedNode {
-    /// Append `values` to the member `name`, creating it when absent.
+    /// Add `values` as the member `name`, after the members added before it;
+    /// a name added twice is merged once the node is built.
     pub(crate) fn add_member(&mut self, name: String, values: Vec<ExpandedItem>) {
-        match self.members.iter_mut().find(|(existing, _)| *existing == name) {
-            Some((_, existing)) => existing.extend(values),
-            None => self.members.push((name, values)),
+        self.members.push((name, values));
+    }
+
+    /// Merge the members added under one name into the first of them, their
+    /// values in the order they were added. A node of many members is merged
+    /// in time linear in them, and a node repeating no name is left as it
+    /// is.
+    pub(crate) fn merge_repeated_names(&mut self) {
+        if !self.repeats_a_name() {
+            return;
         }
+        let mut merged: IndexMap<String, Vec<ExpandedItem>> = IndexMap::with_capacity(self.members.len());
+        for (name, values) in self.members.drain(..) {
+            merged.entry(name).or_default().extend(values);
+        }
+        self.members.extend(merged);
+    }
+
+    /// Whether two members of the node carry one name.
+    fn repeats_a_name(&self) -> bool {
+        if self.members.len() <= SEARCHED_MEMBERS {
+            return self
+                .members
+                .iter()
+                .enumerate()
+                .any(|(at, (name, _))| self.members.iter().take(at).any(|(earlier, _)| earlier == name));
+        }
+        let mut seen = HashSet::with_capacity(self.members.len());
+        !self.members.iter().all(|(name, _)| seen.insert(name.as_str()))
     }
 
     /// Whether the node carries an identifier and nothing else.
@@ -149,10 +183,37 @@ mod tests {
         let first = ExpandedItem::Value(ValueObject::plain(Scalar::Boolean(true)));
         let second = ExpandedItem::Value(ValueObject::plain(Scalar::Boolean(false)));
         node.add_member("https://ex.org/a".to_owned(), vec![first.clone()]);
+        node.add_member("https://ex.org/b".to_owned(), vec![first.clone()]);
         node.add_member("https://ex.org/a".to_owned(), vec![second.clone()]);
+        node.merge_repeated_names();
 
-        pretty_assertions::assert_eq!(node.member("https://ex.org/a"), Some([first, second].as_slice()));
-        pretty_assertions::assert_eq!(node.members.len(), 1);
+        pretty_assertions::assert_eq!(node.member("https://ex.org/a"), Some([first.clone(), second].as_slice()));
+        pretty_assertions::assert_eq!(node.member("https://ex.org/b"), Some([first].as_slice()));
+        pretty_assertions::assert_eq!(node.members.len(), 2);
+    }
+
+    /// A node of more members than are compared name by name is merged
+    /// through an index, each name kept once in the order it first came.
+    #[test]
+    fn a_node_of_many_members_keeps_each_name_once_in_the_order_it_came() {
+        const MEMBERS: usize = 20_000;
+        let name = |index: usize| format!("https://ex.org/m{index}");
+        let value = || vec![ExpandedItem::Value(ValueObject::plain(Scalar::Boolean(true)))];
+        let mut distinct = ExpandedNode::default();
+        (0..MEMBERS).for_each(|index| distinct.add_member(name(index), value()));
+        distinct.merge_repeated_names();
+        pretty_assertions::assert_eq!(distinct.members.len(), MEMBERS);
+        let mut repeating = ExpandedNode::default();
+        (0..MEMBERS).chain(0..MEMBERS).for_each(|index| repeating.add_member(name(index), value()));
+        repeating.merge_repeated_names();
+        pretty_assertions::assert_eq!(repeating.members.len(), MEMBERS);
+        assert!(
+            repeating
+                .members
+                .iter()
+                .enumerate()
+                .all(|(index, (key, values))| *key == name(index) && values.len() == 2)
+        );
     }
 
     #[test]

@@ -163,12 +163,13 @@ fn node_item(node: Node<IriBuf, BlankIdBuf>) -> Result<ExpandedNode, EntityRefus
     let mut expanded = ExpandedNode {
         id: id.as_ref().map(id_text),
         types: types.unwrap_or_default().iter().map(id_text).collect(),
-        members: Vec::new(),
+        members: Vec::with_capacity(properties.len()),
     };
     for (property, objects) in properties {
         let values = objects.into_iter().map(item).collect::<Result<Vec<_>, EntityRefusal>>()?;
         expanded.add_member(id_text(&property), values);
     }
+    expanded.merge_repeated_names();
     Ok(expanded)
 }
 

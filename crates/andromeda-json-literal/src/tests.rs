@@ -4,6 +4,7 @@ use crate::{
     piece::{JsonKind, JsonPiece},
 };
 use andromeda_ngsi_ld_number::json_value::{READER_NESTING_LIMIT, json_pointer::JsonPointerSegment};
+use serde_json::value::RawValue;
 use std::thread;
 
 fn literal(text: &str) -> JsonLiteral {
@@ -76,6 +77,29 @@ fn equality_ignores_member_order() {
     assert_ne!(literal("[1,2]"), literal("[2,1]"));
     assert_ne!(literal(r#"{"a":1}"#), literal(r#"{"a":1,"b":2}"#));
     assert_ne!(literal(r#"{"a":1,"b":2}"#), literal(r#"{"a":1}"#));
+}
+
+/// Objects of many members are compared member by member in the order of
+/// their names, whichever order each was written in.
+#[test]
+fn objects_of_many_members_compare_whatever_their_order() {
+    const MEMBERS: usize = 20_000;
+    let members = (0..MEMBERS).map(|index| format!(r#""m{index}":{index}"#)).collect::<Vec<_>>();
+    let forward = literal(&format!("{{{}}}", members.join(",")));
+    let backward = literal(&format!("{{{}}}", members.iter().rev().cloned().collect::<Vec<_>>().join(",")));
+    pretty_assertions::assert_eq!(forward, backward);
+    let changed = literal(&format!("{{{},\"m0\":1}}", members.get(1..).unwrap_or_default().join(",")));
+    assert_ne!(forward, changed);
+}
+
+/// A piece of text no literal admitted may name a member twice; its
+/// comparison with another piece answers alike whichever side it stands on.
+#[test]
+fn a_piece_naming_a_member_twice_compares_alike_from_either_side() {
+    let twice = RawValue::from_string(r#"{"a":1,"a":1}"#.to_owned()).expect("JSON");
+    let distinct = RawValue::from_string(r#"{"a":1,"b":2}"#.to_owned()).expect("JSON");
+    let (twice, distinct) = (JsonPiece::new(&twice), JsonPiece::new(&distinct));
+    pretty_assertions::assert_eq!((twice == distinct, distinct == twice), (false, false));
 }
 
 /// Clause 4.6.3: `1.0` and `1` are the same number; strings compare
