@@ -69,7 +69,7 @@ enum HeldValue<'i> {
 pub async fn read_held_member(expansion: &RedefinedMemberExpansion, member: &HeldMember) -> Result<HeldReading, HeldMemberRefusal> {
     let term = member.term();
     let written = expansion
-        .expand_member(term.term(), member.value())
+        .expand_member(term.term().as_str(), member.value())
         .await
         .map_err(|source| HeldMemberRefusal::Unexpandable {
             member: term.clone(), // clone: the refusal outlives the borrowed member

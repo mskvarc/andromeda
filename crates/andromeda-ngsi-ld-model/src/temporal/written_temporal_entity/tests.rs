@@ -19,6 +19,7 @@ use andromeda_ngsi_ld_representation::{
     context_terms::ContextTerms,
     core_term_aliases::CoreTermAliases,
     decode_message::DecodeMessage,
+    expansion_key_terms::ExpansionKeyTerms,
     redefined_members::RedefinedMember,
 };
 use serde_json::{Value, json, value::RawValue};
@@ -352,7 +353,7 @@ fn redefining_terms() -> ContextTerms {
     let mut aliases = CoreTermAliases::keyword_spellings().clone();
     aliases.redefine("loc", "location");
     aliases.redefine("sc", "scope");
-    ContextTerms::new(aliases, ContainerTerms::none())
+    ContextTerms::new(aliases, ContainerTerms::none(), ExpansionKeyTerms::core().clone())
 }
 
 /// Clause 5.6.11.4: an attribute written under a term that redefines a core

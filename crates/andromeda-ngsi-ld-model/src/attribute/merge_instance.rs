@@ -336,7 +336,12 @@ mod tests {
     };
     use andromeda_json_literal::{JsonLiteral, piece::JsonPiece};
     use andromeda_ngsi_ld_lexicon::attribute_type::AttributeType;
-    use andromeda_ngsi_ld_representation::{container_terms::ContainerTerms, context_terms::ContextTerms, core_term_aliases::CoreTermAliases};
+    use andromeda_ngsi_ld_representation::{
+        container_terms::ContainerTerms,
+        context_terms::ContextTerms,
+        core_term_aliases::CoreTermAliases,
+        expansion_key_terms::ExpansionKeyTerms,
+    };
     use serde_json::{Value, json, value::RawValue};
 
     /// The one instance `written` is as a merge fragment's member, read under
@@ -345,7 +350,7 @@ mod tests {
         let mut aliases = CoreTermAliases::keyword_spellings().clone();
         aliases.redefine("v", "value");
         aliases.redefine("c", "coordinates");
-        let terms = ContextTerms::new(aliases, ContainerTerms::none());
+        let terms = ContextTerms::new(aliases, ContainerTerms::none(), ExpansionKeyTerms::core().clone());
         let text = RawValue::from_string(written.to_string()).expect("the member is JSON");
         let member = <MergeMember as MemberReading>::from_node("member", terms.reading().read(JsonPiece::new(&text))).expect("the member reads");
         let mut instances = member.instances();
