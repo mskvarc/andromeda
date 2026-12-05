@@ -41,10 +41,11 @@ use andromeda_ngsi_ld_lexicon::{
 };
 use andromeda_ngsi_ld_representation::{
     compact_key_admission::{CompactKeyError, NameStanding, screen_member_name},
-    compact_node::{CompactNode, NodeShape, context_reading::ContextReading, produced_node::ProducedNode},
+    compact_node::{CompactNode, NodeShape, compact_member_name::CompactMemberName, context_reading::ContextReading, produced_node::ProducedNode},
     embedded_context_admission::is_native_json_member,
     expansion_key_terms::ExpansionKeyTerms,
     redefined_members::RedefinedMembers,
+    string_literal::value_object_text,
     value_budget::Spent,
 };
 use andromeda_ngsi_ld_vocabulary::{compact::properties as compact_properties, keyword};
@@ -287,12 +288,13 @@ fn optional<'n, T: DeserializeOwned, N: CompactNode<'n>>(node: N, name: RefusedM
     present_member(node, name).map(Some)
 }
 
-/// The Scope a node writes: a history of instances when it is one object or an
-/// array of objects (clause 4.5.6), the paths of clause 4.18 otherwise.
+/// The Scope a node writes: a history of instances when it is one instance
+/// object or a non-empty array of them (clause 4.5.6), the paths of clause
+/// 4.18 otherwise.
 fn written_scope<'n, N: CompactNode<'n>>(node: N) -> Result<Option<WrittenScope>, NodeReadError> {
-    let reified = match node.shape() {
-        NodeShape::Object(_) => true,
-        NodeShape::Array(items) => !items.is_empty() && items.iter().all(|item| matches!(item.shape(), NodeShape::Object(_))),
+    let reified = match node.walk() {
+        NodeShape::Object(members) => holds_no_value(members),
+        NodeShape::Array(mut items) => items.next().is_some_and(is_instance_object) && items.all(is_instance_object),
         NodeShape::Null | NodeShape::Boolean(_) | NodeShape::Number(_) | NodeShape::String(_) | NodeShape::Geometry(_) => false,
     };
     if reified {
@@ -301,6 +303,22 @@ fn written_scope<'n, N: CompactNode<'n>>(node: N) -> Result<Option<WrittenScope>
     }
     let paths = present_member_by(node, RefusedMember::Scope, ScopeMember::from_node)?;
     Ok(Some(WrittenScope::Paths(paths)))
+}
+
+/// Whether `node` is an object standing for a Scope instance.
+fn is_instance_object<'n, N: CompactNode<'n>>(node: N) -> bool {
+    match node.walk() {
+        NodeShape::Object(members) => holds_no_value(members),
+        NodeShape::Null | NodeShape::Boolean(_) | NodeShape::Number(_) | NodeShape::String(_) | NodeShape::Array(_) | NodeShape::Geometry(_) => false,
+    }
+}
+
+/// Whether the members of an object hold no `@value`. One that does is a
+/// value object (JSON-LD 1.1 section 9.5), the form compaction writes a Scope
+/// string in under a default language (JSON-LD 1.1 API section 6.3.2), so it
+/// is one Scope item, whatever it holds beside, and never an instance.
+fn holds_no_value<'n, N: CompactNode<'n>>(members: impl IntoIterator<Item = (CompactMemberName<'n>, N)>) -> bool {
+    matches!(value_object_text(members), Ok(None))
 }
 
 #[cfg(test)]

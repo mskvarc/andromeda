@@ -9,7 +9,9 @@ use crate::{
     },
 };
 use andromeda_json_literal::piece::JsonPiece;
+use andromeda_ngsi_ld_entity::{document::slot::Slot, scopes::Scopes};
 use andromeda_ngsi_ld_geometry::geometry_census::GeometryPositionLimit;
+use andromeda_ngsi_ld_lexicon::scope::path::ScopePath;
 use andromeda_ngsi_ld_number::json_value::value_census::JsonValueLimit;
 use andromeda_ngsi_ld_representation::{compact_node::context_reading::ContextReading, decode_message::DecodeMessage};
 use serde_json::{Value, json, value::RawValue};
@@ -219,6 +221,46 @@ fn only_a_reified_scope_is_a_history() {
     assert!(matches!(several.scope, Some(WrittenScope::Reified(ref instances)) if instances.len() == 2));
     let paths = written(&json!({"id": "urn:ngsi-ld:V:1", "scope": ["/Madrid", "/Company"]})).expect("a body");
     assert!(matches!(paths.scope, Some(WrittenScope::Paths(_))));
+}
+
+/// The Scope paths `paths` name.
+fn scopes(paths: &[&str]) -> Scopes {
+    Scopes::try_from_paths(paths.iter().map(|path| path.parse::<ScopePath>().expect("a valid scope path"))).expect("at least one path")
+}
+
+/// Clause 4.18 with JSON-LD 1.1 API section 6.3.2: under a default language
+/// compaction writes each Scope as a value object, which holds the Scope
+/// string and is no instance of a reified Scope, so the entity carries it.
+#[test]
+fn a_scope_written_as_value_objects_is_the_paths_it_holds() {
+    for (scope, paths) in [
+        (json!({"@value": "/Madrid"}), vec!["/Madrid"]),
+        (
+            json!([{"@value": "/Madrid"}, {"@value": "/Fleet", "@language": "fr"}]),
+            vec!["/Madrid", "/Fleet"],
+        ),
+        (json!([{"@value": "/Madrid"}, "/Fleet"]), vec!["/Madrid", "/Fleet"]),
+    ] {
+        let body = written(&json!({"id": "urn:ngsi-ld:V:1", "scope": scope})).expect("a body");
+        let Some(WrittenScope::Paths(member)) = &body.scope else {
+            panic!("the paths of {scope}: {:?}", body.scope);
+        };
+        pretty_assertions::assert_eq!(member.slot(), &Slot::Set(scopes(&paths)), "{scope}");
+        let (fragment, reified) = body.into_fragment();
+        assert!(fragment.scope.is_some() && reified.is_none(), "{scope}");
+    }
+}
+
+/// A value object holding no Scope string, or an array mixing value objects
+/// with instances, is neither a Scope nor a history of instances.
+#[test]
+fn a_scope_mixing_value_objects_and_instances_is_refused() {
+    for scope in [
+        json!({"@value": 5}),
+        json!([{"@value": "/Madrid"}, {"type": "Property", "value": "/Fleet", "observedAt": "2020-01-01T00:00:00Z"}]),
+    ] {
+        assert!(written(&json!({"id": "urn:ngsi-ld:V:1", "scope": scope})).is_err(), "{scope}");
+    }
 }
 
 /// Clause 5.2.2: the entity's own system times, which a producer may not
