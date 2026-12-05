@@ -291,7 +291,7 @@ fn screen_keys_under(name: &str, value: &JsonLiteral, at: &[JsonPointerSegment],
 /// The key rule over a member held as written, standing at `at`, read under
 /// the term it was written with.
 pub(crate) fn screen_keys_in_held(member: &RedefinedMember, at: &[JsonPointerSegment], terms: &ExpansionKeyTerms) -> Result<(), CompactKeyError> {
-    screen_keys_under(member.key(), member.value(), at, terms)
+    screen_keys_under(member.key().as_str(), member.value(), at, terms)
 }
 
 /// The key rule over a language map standing at `at`: an entry holding no
