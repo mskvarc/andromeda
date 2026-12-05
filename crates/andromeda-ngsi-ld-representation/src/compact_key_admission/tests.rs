@@ -28,6 +28,7 @@ fn refused_path(error: &CompactKeyError) -> String {
         | CompactKeyError::DroppedKeyword { path, .. }
         | CompactKeyError::NullMappedTerm { path }
         | CompactKeyError::EmptyMapEntry { path }
+        | CompactKeyError::NoneLanguage { path }
         | CompactKeyError::DroppedSetIndex { path }
         | CompactKeyError::DroppedTopLevelList { path }
         | CompactKeyError::NullValue { path } => path.to_string(),
@@ -188,6 +189,38 @@ fn the_keywords_of_a_value_object_are_admitted() {
 #[test]
 fn the_value_of_a_value_object_is_not_read_for_keys() {
     assert!(screen_keys_in_nested_value(&json!({"@value": {"@none": 1, "@foo": 2, "": 3}, "@type": "@json"})).is_ok());
+}
+
+/// JSON-LD 1.1 API, Expansion Algorithm step 13.4.8 keeps `"@none"` as the
+/// language of a value object, but the processor the broker runs drops it,
+/// spelled or aliased, whatever the value object holds beside it.
+#[test]
+fn a_none_language_of_a_value_object_is_refused() {
+    let terms = core_and(&[("lingua", TermReading::Keyword(Keyword::Language))]);
+    for (value, path) in [
+        (json!({"@value": "x", "@language": "@none"}), "/@language"),
+        (json!({"@value": "x", "@language": "@none", "@direction": "rtl"}), "/@language"),
+        (json!({"a": [{"@value": 1, "lingua": "@none"}]}), "/a/0/lingua"),
+        (json!({"@value": {"b": 1}, "@type": "@json", "@language": "@none"}), "/@language"),
+    ] {
+        let error = screened_under(&value, &terms).expect_err("a none language is refused");
+        assert!(matches!(error, CompactKeyError::NoneLanguage { .. }), "{value}: {error:?}");
+        pretty_assertions::assert_eq!(refused_path(&error), path, "{value}");
+    }
+}
+
+/// A language tag is kept by expansion, `@none` keys a language map, and the
+/// string `"@none"` as a value is data.
+#[test]
+fn a_language_tag_a_none_language_map_key_and_a_none_string_are_admitted() {
+    for value in [
+        json!({"@value": "x", "@language": "en", "@direction": "ltr"}),
+        json!({"languageMap": {"@none": "x"}}),
+        json!({"@value": "@none"}),
+        json!({"a": "@none"}),
+    ] {
+        assert!(screen_keys_in_nested_value(&value).is_ok(), "{value}");
+    }
 }
 
 /// JSON-LD 1.1 section 9.7: on a set object "the @index key will be ignored

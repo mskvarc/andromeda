@@ -42,13 +42,15 @@ async fn processed(context: &Value) -> Arc<ExpansionContext> {
 /// What the JSON-LD processor expands `value` into, written as the value of
 /// the Property `p` under `context`.
 async fn expanded_value_under(context: &ExpansionContext, value: &Value) -> Value {
+    expansion_under(context, value).await.expect("the processor expands the document")
+}
+
+/// What the JSON-LD processor expands `value` into, written as the value of
+/// the Property `p` under `context`; `None` when it refuses the document.
+async fn expansion_under(context: &ExpansionContext, value: &Value) -> Option<Value> {
     let document = json!({"id": "urn:ngsi-ld:Probe:1", "type": "Probe", "p": {"type": "Property", "value": value}});
-    let expanded = context
-        .expand_text(&engine(), document.to_string().as_bytes())
-        .await
-        .expect("the processor expands the document")
-        .into_serde_json();
-    expanded[0][P][0][HAS_VALUE].clone()
+    let expanded = context.expand_text(&engine(), document.to_string().as_bytes()).await.ok()?.into_serde_json();
+    Some(expanded[0][P][0][HAS_VALUE].clone())
 }
 
 /// What the rule makes of `value`, written as a Property value.
@@ -234,4 +236,56 @@ async fn an_empty_entry_of_a_language_property_is_dropped_by_the_processor_and_r
         screen_keys_in_member(&member, &[member_segment("label")], ExpansionKeyTerms::core()),
         Err(CompactKeyError::EmptyMapEntry { .. })
     ));
+}
+
+/// JSON-LD 1.1 API, Expansion Algorithm step 13.4.8 sets the expanded
+/// `@language` of a value object to the string written, `"@none"` among them;
+/// the processor the broker runs drops `"@none"`, spelled or under an alias of
+/// `@language`, and the rule refuses it. A language tag the processor keeps,
+/// and the rule admits.
+#[tokio::test]
+async fn a_none_language_the_processor_drops_from_a_value_object_is_refused_by_the_rule() {
+    let core = engine().expansion_context(&ContextSpec::none()).await.expect("the core context processes");
+    let aliasing = processed(&json!({"lingua": "@language"})).await;
+    for (context, value, kept) in [
+        (&core, json!({"@value": "x", "@language": "@none"}), json!([{"@value": "x"}])),
+        (&core, json!({"@value": 1, "@language": "@none"}), json!([{"@value": 1}])),
+        (
+            &core,
+            json!({"@value": "x", "@language": "@none", "@direction": "rtl"}),
+            json!([{"@value": "x", "@direction": "rtl"}]),
+        ),
+        (&aliasing, json!({"@value": "x", "lingua": "@none"}), json!([{"@value": "x"}])),
+    ] {
+        pretty_assertions::assert_eq!(expanded_value_under(context, &value).await, kept, "{value}");
+        assert!(
+            matches!(screened_under(&value, context.terms().key_terms()), Err(CompactKeyError::NoneLanguage { .. })),
+            "{value}"
+        );
+    }
+    let tagged = json!({"@value": "x", "@language": "en"});
+    pretty_assertions::assert_eq!(expanded_value(&tagged).await, json!([{"@value": "x", "@language": "en"}]));
+    assert!(screened(&tagged).is_ok());
+}
+
+/// JSON-LD 1.1 API, Expansion Algorithm step 13.4.9: the processor keeps the
+/// `@direction` of a value object as written or refuses the document, and
+/// drops none, so the rule refuses no direction.
+#[tokio::test]
+async fn the_processor_keeps_or_refuses_every_direction_of_a_value_object() {
+    let context = engine().expansion_context(&ContextSpec::none()).await.expect("the core context processes");
+    for value in [
+        json!({"@value": "x", "@direction": "ltr"}),
+        json!({"@value": "x", "@direction": "rtl", "@language": "en"}),
+        json!({"@value": "x", "@direction": "LTR"}),
+        json!({"@value": "x", "@direction": "@none"}),
+        json!({"@value": "x", "@direction": ""}),
+        json!({"@value": 1, "@direction": "ltr"}),
+        json!({"@value": {"a": 1}, "@type": "@json", "@direction": "ltr"}),
+    ] {
+        if let Some(expanded) = expansion_under(&context, &value).await {
+            pretty_assertions::assert_eq!(expanded[0]["@direction"], value["@direction"], "{value}");
+        }
+        assert!(screened(&value).is_ok(), "{value}");
+    }
 }

@@ -57,6 +57,14 @@ pub enum CompactKeyError {
         /// Where the entry stands, its key last.
         path: JsonPointer,
     },
+    /// The `@language` of a value object is `"@none"` (clause 4.6.4).
+    #[error(
+        "the @language at {path} is \"@none\", which the JSON-LD processor of this broker drops from a value object; a string without a language is written without @language, so the value could not be returned as written"
+    )]
+    NoneLanguage {
+        /// Where the key standing for `@language` stands, the key itself last.
+        path: JsonPointer,
+    },
     /// A key standing for `@index` beside `@set` (clause 4.6.4).
     #[error(
         "the key at {path} stands for the JSON-LD keyword @index beside @set, which JSON-LD expansion drops when it reads the set object as its values; an index is kept on a node, value or list object, so it could not be returned as written"
@@ -100,6 +108,7 @@ impl CompactKeyError {
             },
             CompactKeyError::NullMappedTerm { path } => CompactKeyError::NullMappedTerm { path: relocate(&path) },
             CompactKeyError::EmptyMapEntry { path } => CompactKeyError::EmptyMapEntry { path: relocate(&path) },
+            CompactKeyError::NoneLanguage { path } => CompactKeyError::NoneLanguage { path: relocate(&path) },
             CompactKeyError::DroppedSetIndex { path } => CompactKeyError::DroppedSetIndex { path: relocate(&path) },
             CompactKeyError::DroppedTopLevelList { path } => CompactKeyError::DroppedTopLevelList { path: relocate(&path) },
             CompactKeyError::NullValue { path } => CompactKeyError::NullValue { path: relocate(&path) },
