@@ -160,6 +160,6 @@ mod tests {
         holding.hold(&first, literal(r#""2030-01-01T00:00:00Z""#).piece()).expect("JSON");
         let (readings, unread) = holding.into_parts();
         pretty_assertions::assert_eq!(readings, Vec::new());
-        pretty_assertions::assert_eq!(unread.iter().map(|member| member.term().term()).collect::<Vec<_>>(), vec!["exp", "wa"]);
+        pretty_assertions::assert_eq!(unread.iter().map(|member| member.term().term().as_str()).collect::<Vec<_>>(), vec!["exp", "wa"]);
     }
 }

@@ -102,7 +102,7 @@ async fn check(context: &Value, value: &Value, expected: &Expected) {
     let written = JsonLiteral::admit(&value.to_string()).expect("JSON");
     let member = HeldMember::new(term.clone(), written.clone());
     let row = format!("{context} {value}");
-    let under_term = || values(&expansion, term.term(), &written);
+    let under_term = || values(&expansion, term.term().as_str(), &written);
     match (read_held_member(&expansion, &member).await, expected) {
         (Ok(HeldReading::AsWritten), Expected::AsWritten) => {
             pretty_assertions::assert_eq!(values(&expansion, term.core(), &written).await, under_term().await, "{row}");
