@@ -202,7 +202,7 @@ impl EntityExpansion<'_> {
 
 /// The received state of a Linked Entity lifted out of an expansion, with the
 /// Linked Entities it nests in turn.
-fn received_node(mut node: ExpandedNode) -> Result<ReceivedState, ReceivedRefusal> {
+pub(crate) fn received_node(mut node: ExpandedNode) -> Result<ReceivedState, ReceivedRefusal> {
     let nested = lift_linked(&mut node)?;
     let system_times = system_times(&node).map_err(ExpansionError::Refused)?;
     let state = EntityState::try_from(entity_document(Some(node)).map_err(ExpansionError::Refused)?)?;
