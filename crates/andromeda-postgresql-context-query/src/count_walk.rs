@@ -1,64 +1,72 @@
 //! The walk a count of an entity query ends on when no read of candidates
 //! answers it (clause 6.3.13), and the guard it is read behind.
 //!
-//! `q` reads a JSON literal Property value by the JSON it holds, so every
-//! comparison of an own value carries a literal reading beside its typed one.
-//! In a walk the literal reading joins the typed index test in an `OR`, and
-//! PostgreSQL then counts from a `BitmapOr` of the typed index and the GIN
-//! index over `value_object` and visits the heap, where the typed index alone
-//! counts index-only. Among 200 000 Vehicles a count of `speed>100` past the
-//! candidate bound takes 38.7 ms with the literal reading and 26.3 ms without.
+//! Beside the typed column holding the operand's kind, `q` reads an own value
+//! in `value_object`: a structured value, the strings of a `languageMap`, and
+//! a JSON literal Property value by the JSON it holds. In a walk those
+//! readings join the typed index test in an `OR`, and PostgreSQL then counts
+//! from a `BitmapOr` of the typed index and the GIN index over `value_object`
+//! and visits the heap, where the typed index alone counts index-only. Among
+//! 200 000 Vehicles a count of `speed>100` past the candidate bound takes
+//! 38.7 ms with the literal reading and 26.3 ms without.
 //!
-//! A literal reading holds only on an instance whose own value is a JSON
-//! literal, so while no current instance of a compared Attribute holds one,
-//! the walk reads that Attribute without it. The guard deciding so is read in
-//! the same statement as the walk, so the count is exact in its own snapshot,
+//! Those readings hold only on an instance holding an Object value, and the
+//! literal ones only on an instance holding a JSON literal, so while no
+//! current instance of a compared Attribute holds what they read, the walk
+//! reads that Attribute without them. The guard deciding so is read in the
+//! same statement as the walk, so the count is exact in its own snapshot,
 //! writes in flight included.
 //!
-//! A guard that finds a JSON literal answers no total. The guarded Attributes
-//! holding one are then read, and the selection is walked again as a
-//! statement of its own, keeping the literal readings of those Attributes
-//! alone, behind the guard of the rest, so an Attribute holding no literal
-//! keeps the index-only count. Where every guarded Attribute holds one, or
-//! that guard finds a literal written after the read, the walk reading every
-//! literal counts, which answers in its own snapshot, so a count runs at most
-//! four statements.
+//! A guard that finds what it probes for answers no total. The guarded
+//! Attributes holding an Object value are then read, with whether a JSON
+//! literal is among them, and the selection is walked again as a statement of
+//! its own behind the guard of the rest. An Attribute holding a literal keeps
+//! every reading there, one holding Object values and no literal keeps its
+//! structured and `languageMap` readings behind the literal probe, and one
+//! holding neither keeps the count its first walk had. Where nothing is left
+//! to guard, or that guard finds a value written after the read, the walk
+//! reading every value counts, which answers in its own snapshot, so a count
+//! runs at most four statements.
 
 use crate::{
     entity_conditions::{GeoFilter, QFilter, build_entity_conditions},
     entity_relations::EntityRelations,
-    entity_total::{LiteralCounts, TotalSource, count_over},
+    entity_total::{TotalSource, TrippedCounts, count_over},
 };
-use andromeda_postgresql_query::{error::RenderError, q_predicate::literal_guard::LiteralGuard};
-use andromeda_postgresql_seaquery::{cast::typed_null, pg_type::PostgresType};
-use andromeda_postgresql_stored_values::attribute_name_key::AttributeNameKey;
+use andromeda_ngsi_ld_query::entity::compiled::CompiledEntityQuery;
+use andromeda_postgresql_query::{
+    error::RenderError,
+    q_predicate::value_object_guard::{GuardLevel, Holder, ValueObjectGuard},
+    query_names::QueryNames,
+};
+use andromeda_postgresql_seaquery::{cast::typed_null, pg_type::PostgresType, statement_planning::StatementPlanning};
 use sea_query::{CaseStatement, Condition, Expr, IntoCondition, Query, SelectStatement, SimpleExpr};
 
 /// `SELECT COUNT(*)` over the selection under the whole filter, and the guard
 /// it is read behind.
 #[derive(Debug, Clone)]
 pub(crate) struct CountWalk {
-    /// The count, its guarded Attributes read without their JSON literal
-    /// readings when `held` guards it.
+    /// The count, its guarded Attributes read without the readings of
+    /// `value_object` their level covers when `held` guards it.
     walk: SelectStatement,
-    /// Whether some current instance of a guarded Attribute holds a JSON
-    /// literal; `None` for a walk reading every literal.
+    /// Whether some current instance of a guarded Attribute holds what the
+    /// probe of its level asks for; `None` for a walk reading every value.
     held: Option<SimpleExpr>,
 }
 
 /// The walk a count ends on and the statements run after it when its guard
-/// finds a JSON literal.
+/// trips.
 pub(crate) struct CountWalks {
     /// The walk the count ends on.
     pub(crate) walk: CountWalk,
     /// The statements run when `walk` answers no total; `None` when `walk`
-    /// reads every literal itself.
-    pub(crate) literal: Option<Box<LiteralCounts>>,
+    /// reads every value itself.
+    pub(crate) tripped: Option<Box<TrippedCounts>>,
 }
 
 impl CountWalk {
     /// The walk counting `source`'s query over `relations` under `whole`,
-    /// reading every JSON literal.
+    /// reading every value.
     pub(crate) fn plain(source: &TotalSource<'_>, relations: EntityRelations, whole: Condition) -> CountWalk {
         CountWalk {
             walk: count_over(relations, source.schema, source.rows.standing(), whole),
@@ -66,14 +74,14 @@ impl CountWalk {
         }
     }
 
-    /// The walk counting `source`'s query over `relations`, the JSON literal
-    /// readings `guard` covers left out behind its probes.
+    /// The walk counting `source`'s query over `relations`, the readings of
+    /// `value_object` `guard` covers left out behind its probes.
     ///
     /// # Errors
     ///
     /// Fails as rendering the query's filter fails: a reference geometry with
     /// no EWKB spelling, or a query-language rule a renderer decides first.
-    fn guarded(source: &TotalSource<'_>, relations: &EntityRelations, guard: &LiteralGuard) -> Result<CountWalk, RenderError> {
+    fn guarded(source: &TotalSource<'_>, relations: &EntityRelations, guard: &ValueObjectGuard) -> Result<CountWalk, RenderError> {
         let typed = build_entity_conditions(
             source.query,
             source.names,
@@ -91,7 +99,7 @@ impl CountWalk {
 
     /// The walk as the end of a count: the `ELSE` of `gated`, the `CASE` of
     /// the reads tried before it, behind one more arm answering no total when
-    /// its guard finds a JSON literal.
+    /// its guard trips.
     pub(crate) fn ending(self, gated: Option<CaseStatement>) -> SimpleExpr {
         let guarded = match self.held {
             None => gated,
@@ -113,53 +121,88 @@ impl CountWalk {
 
 impl CountWalks {
     /// The walks counting `source`'s query over `relations`, `whole` being
-    /// its whole filter reading every JSON literal: behind the guard of its
-    /// `q` when it compares the own value of an Attribute under a test that
-    /// reads a JSON literal, the plain walk under `whole` otherwise.
+    /// its whole filter reading every value. The walk is read behind the
+    /// guard of its `q` when it compares the own value of an Attribute under
+    /// a test that reads `value_object`, and is the plain walk under `whole`
+    /// otherwise.
     ///
     /// # Errors
     ///
     /// Fails as rendering the query's filter fails: a reference geometry with
     /// no EWKB spelling, or a query-language rule a renderer decides first.
     pub(crate) fn of(source: &TotalSource<'_>, relations: &EntityRelations, whole: Condition) -> Result<CountWalks, RenderError> {
-        let Some(guard) = literal_guard(source) else {
+        let Some(guard) = value_object_guard(source) else {
             return Ok(CountWalks {
                 walk: CountWalk::plain(source, relations.clone(), whole),
-                literal: None,
+                tripped: None,
             });
         };
         Ok(CountWalks {
             walk: CountWalk::guarded(source, relations, &guard)?,
-            literal: Some(Box::new(LiteralCounts {
+            tripped: Some(Box::new(TrippedCounts {
                 holders: guard.holders(source.schema),
-                every_literal: count_over(relations.clone(), source.schema, source.rows.standing(), whole),
+                every_reading: count_over(relations.clone(), source.schema, source.rows.standing(), whole),
             })),
         })
     }
 }
 
-/// The walk counting `source`'s query after its guard found JSON literals in
-/// `holders`, as a statement of its own: the literal readings of `holders`
-/// kept, those of the other guarded Attributes left out behind their probes;
-/// `None` when the guard covers no Attribute `holders` does not name, or
-/// there is no guard.
+/// The walk counting `source`'s query after its guard found `holders`, as a
+/// statement of its own, behind what the guard still covers once `holders`
+/// are known ([`ValueObjectGuard::without`]); `None` when it covers nothing
+/// more, or there is no guard.
 ///
 /// # Errors
 ///
 /// Fails as rendering the query's filter fails: a reference geometry with no
 /// EWKB spelling, or a query-language rule a renderer decides first.
-pub(crate) fn narrowed_walk(source: &TotalSource<'_>, holders: &[AttributeNameKey]) -> Result<Option<SelectStatement>, RenderError> {
-    let Some(remainder) = literal_guard(source).and_then(|guard| guard.without(holders)) else {
+pub(crate) fn narrowed_walk(source: &TotalSource<'_>, holders: &[Holder]) -> Result<Option<SelectStatement>, RenderError> {
+    let Some(remainder) = value_object_guard(source).and_then(|guard| guard.without(holders)) else {
         return Ok(None);
     };
     let relations = EntityRelations::for_count(source.query, &source.names.types, source.schema);
     Ok(Some(CountWalk::guarded(source, &relations, &remainder)?.statement()))
 }
 
-/// The guard of the JSON literals `source`'s `q` compares, `None` when it
-/// compares none a guard covers.
-fn literal_guard(source: &TotalSource<'_>) -> Option<LiteralGuard> {
-    source.query.selection.q.as_ref().and_then(|q| LiteralGuard::of(q.reading(), source.names))
+/// How the count of `query` is planned, `planning` being how its page plans
+/// it. The count is planned with its bound values where its walk reads an
+/// Attribute behind the `Object` level of its guard, as it does where `q`
+/// compares the Attribute's own value by equality.
+///
+/// That walk reads the equality through the Attribute's typed columns alone,
+/// and a generic plan, which estimates an equality with a value it does not
+/// know at a handful of rows, walks the matches in a nested loop. The plan
+/// cache adopts it after five executions, its estimated cost far below the
+/// custom plans'. Among 200 000 Vehicles the count of
+/// `status=="parked"|status=="idle"`, 66 971 matches, then takes 100 to
+/// 165 ms against 40 to 50 ms planned with its values.
+pub(crate) fn count_planning(planning: StatementPlanning, query: &CompiledEntityQuery, names: &QueryNames) -> StatementPlanning {
+    let highest = guard_of(query, names).and_then(|guard| guard.levels().max());
+    match (planning, highest) {
+        (StatementPlanning::Cached, Some(GuardLevel::Object)) => StatementPlanning::BoundValues,
+        (StatementPlanning::Cached, Some(GuardLevel::Literal) | None)
+        | (
+            StatementPlanning::BoundValues
+            | StatementPlanning::GatedBranches
+            | StatementPlanning::GenericGatedBranches
+            | StatementPlanning::BoundedStreams
+            | StatementPlanning::Generic,
+            Some(GuardLevel::Literal | GuardLevel::Object) | None,
+        ) => planning,
+    }
+}
+
+/// The guard of the readings of `value_object` `source`'s `q` compares,
+/// `None` when it compares none a guard covers.
+fn value_object_guard(source: &TotalSource<'_>) -> Option<ValueObjectGuard> {
+    guard_of(source.query, source.names)
+}
+
+/// The guard of the readings of `value_object` `query`'s `q` compares, its
+/// names resolved through `names`; `None` when it compares none a guard
+/// covers.
+fn guard_of(query: &CompiledEntityQuery, names: &QueryNames) -> Option<ValueObjectGuard> {
+    query.selection.q.as_ref().and_then(|q| ValueObjectGuard::of(q.reading(), names))
 }
 
 /// `gated` with one more arm, `then` where `when` holds, or that arm alone
@@ -198,7 +241,7 @@ mod tests {
     }
 
     #[test]
-    fn a_walk_reading_every_literal_is_the_count_itself() {
+    fn a_walk_reading_every_value_is_the_count_itself() {
         let plain = CountWalk { walk: walk(), held: None };
         assert_eq!(plain.statement().to_string(PostgresQueryBuilder), walk().to_string(PostgresQueryBuilder));
     }

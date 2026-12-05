@@ -38,7 +38,7 @@ use crate::q_predicate::{
 };
 use andromeda_json_literal::json_text::quoted;
 use andromeda_ngsi_ld_query::{
-    filter::reading::{interval::Interval, operand::Operand, order_relation::OrderRelation, scalar_test::ScalarTest},
+    filter::reading::{interval::Interval, operand::Operand, order_relation::OrderRelation},
     pattern::Pattern,
 };
 use andromeda_ngsi_ld_vocabulary::keyword;
@@ -105,22 +105,9 @@ fn own_literal(row: InstanceRow) -> JsonTarget {
 /// Whether a JSON value compares with `operand`: every operand but a time
 /// value, which compares only with a value declared as one of its form, and
 /// nothing in a JSON literal declares a datatype.
-const fn compares_with_json(operand: &Operand) -> bool {
-    operand.time_form().is_none()
-}
-
-/// Whether a comparison of an own value under `test` reads a JSON literal: a
-/// pattern always, an equality when one of its operands compares with a JSON
-/// value, an ordering and a range when their operand and lower bound do.
 #[must_use]
-pub(crate) fn reads_literal(test: &ScalarTest) -> bool {
-    match test {
-        ScalarTest::EqualsAny(operands) => operands.iter().any(compares_with_json),
-        ScalarTest::Ordered { operand, .. } => compares_with_json(operand),
-        ScalarTest::Within(interval) => compares_with_json(interval.min()),
-        ScalarTest::Matches(_) => true,
-        ScalarTest::Unsatisfiable => false,
-    }
+pub(crate) const fn compares_with_json(operand: &Operand) -> bool {
+    operand.time_form().is_none()
 }
 
 /// The JSON text of the value a JSON literal equal to `operand` holds;

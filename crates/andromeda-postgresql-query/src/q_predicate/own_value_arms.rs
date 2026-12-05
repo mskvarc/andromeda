@@ -7,7 +7,11 @@
 //! each arm on its own, so all are built here once and none can drift from the
 //! condition the page rechecks.
 
-use crate::q_predicate::literal_guard::LiteralReading;
+use crate::q_predicate::value_object_guard::ValueObjectReading;
+use andromeda_ngsi_ld_query::filter::reading::{
+    operand::{Comparison, Operand},
+    target_kind::TargetKind,
+};
 use sea_query::{Condition, SimpleExpr};
 
 /// The readings of an instance's own value a comparison holds over.
@@ -30,11 +34,13 @@ pub struct OwnValueArms {
 }
 
 impl OwnValueArms {
-    /// The arms with the reading of the JSON literal as `literal` says.
+    /// The arms with the readings of `value_object` (the strings of a
+    /// `languageMap` and the JSON literal) as `reading` says.
     #[must_use]
-    pub(crate) fn reading(self, literal: LiteralReading) -> OwnValueArms {
+    pub(crate) fn reading(self, reading: ValueObjectReading) -> OwnValueArms {
         OwnValueArms {
-            literal: literal.kept(self.literal),
+            language: reading.kept_object(self.language),
+            literal: reading.kept_literal(self.literal),
             ..self
         }
     }
@@ -47,6 +53,14 @@ impl OwnValueArms {
             (language, literal) => Condition::any().add(self.typed).add_option(language).add_option(literal),
         }
     }
+}
+
+/// Whether an ordering against `operand`, or a range with `operand` as its
+/// lower bound, reads the strings of a `languageMap`, as it does where a
+/// String orders against `operand`.
+#[must_use]
+pub(crate) const fn orders_language_strings(operand: &Operand) -> bool {
+    operand.compares_with(TargetKind::String, Comparison::Order)
 }
 
 #[cfg(test)]

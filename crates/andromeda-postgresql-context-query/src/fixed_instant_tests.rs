@@ -235,9 +235,10 @@ fn every_page_shape() -> Vec<(&'static str, CompiledEntityQuery, PageWindow, Cou
 }
 
 /// Every statement a query runs that reads Entities: its page, every count it
-/// may run, the walk narrowed to the guarded Attributes holding no JSON
-/// literal, and its identifiers alone. The read of the Attributes holding one
-/// probes every instance, standing or not, and judges no expiry.
+/// may run, the walk narrowed to what its guard still covers, and its
+/// identifiers alone. The read of the guarded Attributes holding what their
+/// probe asks for probes every instance, standing or not, and judges no
+/// expiry.
 fn statements(compiled: &CompiledEntityQuery, window: &PageWindow, count: CountPolicy) -> Vec<SelectStatement> {
     let EntityQuery {
         select, total, total_planning, ..
@@ -249,11 +250,11 @@ fn statements(compiled: &CompiledEntityQuery, window: &PageWindow, count: CountP
     let counts = match total {
         EntityTotal::Omitted => Vec::new(),
         EntityTotal::OnPageRows { uncounted: total } | EntityTotal::Counted(total) => {
-            let TotalCount { count, walked, literal } = total;
+            let TotalCount { count, walked, tripped } = total;
             [count]
                 .into_iter()
                 .chain(walked.map(|walked| walked.select))
-                .chain(literal.map(|literal| literal.every_literal))
+                .chain(tripped.map(|tripped| tripped.every_reading))
                 .collect()
         }
     };

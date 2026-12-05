@@ -1,0 +1,13 @@
+---
+source: crates/andromeda-postgresql-query/src/q_predicate/value_object_guard.rs
+---
+SELECT
+  EXISTS (
+    SELECT
+      1
+    FROM
+      "current_attributes" AS "ca"
+    WHERE
+      "ca"."attribute_name_key" = (14)
+      AND "ca"."value_kind" = (5)
+  )

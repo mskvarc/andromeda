@@ -1,7 +1,7 @@
 //! SQL generation for entity queries using sea-query.
 
 use crate::{
-    count_walk::narrowed_walk,
+    count_walk::{count_planning, narrowed_walk},
     entity_conditions::{GeoFilter, QFilter, build_entity_conditions},
     entity_page::{PageTotal, ProjectedPage, projected_page},
     entity_relations::{EntityRelations, StreamCount},
@@ -26,12 +26,13 @@ use andromeda_postgresql_query::{
     geo_reference::ReferenceReading,
     ordering::{ordering_reach::OrderingReach, result_ordering},
     page_window::bound_to_window,
+    q_predicate::value_object_guard::Holder,
     query_names::QueryNames,
     sort_key::{KeyOrder, NullPlacement, SortKey},
 };
 use andromeda_postgresql_schema::current::Entities;
 use andromeda_postgresql_seaquery::statement_planning::StatementPlanning;
-use andromeda_postgresql_stored_values::{attribute_name_key::AttributeNameKey, resolved_names::ResolvedNames};
+use andromeda_postgresql_stored_values::resolved_names::ResolvedNames;
 use sea_query::{DynIden, Query, SelectStatement};
 
 /// A compiled entity query: the paginated result statement and how the total
@@ -53,7 +54,9 @@ pub struct EntityQuery {
     /// page without the parallel workers a gated-off branch would launch.
     pub planning: StatementPlanning,
     /// How PostgreSQL may plan the statement `total` runs: a keyed count with
-    /// its bound values, for the same pricing.
+    /// its bound values, for the same pricing, and so a count walking behind
+    /// the `Object` level of its guard, whose equalities read typed columns
+    /// alone.
     pub total_planning: StatementPlanning,
     /// Whether the rows `select` reads are the page.
     pub answer: PageAnswer,
@@ -167,7 +170,8 @@ pub fn build_query(
     };
     let page = shape.cut(&source, count)?;
 
-    let total_source = query_rows.total_source(query, names, page.total_planning);
+    let total_planning = count_planning(page.total_planning, query, names);
+    let total_source = query_rows.total_source(query, names, total_planning);
     let total = entity_total(&total_source, count, page.counted_on_page, page.whole, page.total_candidates)?;
 
     Ok(EntityQuery {
@@ -175,19 +179,18 @@ pub fn build_query(
         total,
         read_order: page.read_order,
         planning: page.planning,
-        total_planning: page.total_planning,
+        total_planning,
         answer: page.answer,
         read_through: page.read_through,
     })
 }
 
 /// Builds the walk counting the matches of `query` after the guard of its
-/// count found a JSON literal among the Attributes it reads without one, and
-/// the read of them named `holders`: the selection walked under the whole
-/// filter as a statement of its own, keeping the literal readings of
-/// `holders`, behind the guard of the other guarded Attributes, which answers
-/// no total when one of them holds a JSON literal too. `None` when the guard
-/// of `query`'s `q` covers no Attribute `holders` does not name.
+/// count tripped and the read of the guarded Attributes holding what their
+/// probe asks for found `holders`. The walk is the selection under the whole
+/// filter as a statement of its own, behind what the guard still covers once
+/// `holders` are known, and answers no total when that guard trips too.
+/// `None` when the guard of `query`'s `q` covers nothing more.
 ///
 /// `planning` is the planning of the count it follows
 /// ([`EntityQuery::total_planning`]), which it runs under too.
@@ -203,7 +206,7 @@ pub fn build_narrowed_count(
     query: &CompiledEntityQuery,
     names: &QueryNames,
     planning: StatementPlanning,
-    holders: &[AttributeNameKey],
+    holders: &[Holder],
 ) -> Result<Option<SelectStatement>, RenderError> {
     let query_rows = QueryRows::of(target, query, names);
     narrowed_walk(&query_rows.total_source(query, names, planning), holders)

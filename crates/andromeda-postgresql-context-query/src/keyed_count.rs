@@ -22,8 +22,8 @@
 //! it answers, which counts the stored candidates itself
 //! ([`OnceGatedCandidates`]). A Linked Entity hop's candidates are read
 //! whole, as its page reads them, so the count never walks past one. The walk
-//! is read behind the guard of the JSON literals its `q` compares
-//! ([`CountWalk`]), one more arm of the `CASE` before it.
+//! is read behind the guard of the readings of `value_object` its `q`
+//! compares ([`CountWalk`]), one more arm of the `CASE` before it.
 //!
 //! A geo-query beside the terms is tested on each candidate by its key. As
 //! the set of every match it is read whole however few the candidates: among
@@ -179,17 +179,17 @@ mod tests {
     }
 
     /// An existence test reads no own value, so neither count is guarded and
-    /// none needs the walk reading every JSON literal.
+    /// none needs the tripped counts.
     #[test]
-    fn a_count_whose_filter_compares_no_own_value_carries_no_guard_and_no_literal_walk() {
+    fn a_count_whose_filter_compares_no_own_value_carries_no_guard_and_no_tripped_counts() {
         let total = total_on("\"https://example.com/temperature\"", &PageWindow::offset(100, 0));
-        assert!(total.literal.is_none());
+        assert!(total.tripped.is_none());
         assert_statement_snapshot!(
-            "keyed-count-a-count-whose-filter-compares-no-own-value-carries-no-guard-and-no-literal-walk-1",
+            "keyed-count-a-count-whose-filter-compares-no-own-value-carries-no-guard-and-no-tripped-counts-1",
             total.count
         );
         assert_statement_snapshot!(
-            "keyed-count-a-count-whose-filter-compares-no-own-value-carries-no-guard-and-no-literal-walk-2",
+            "keyed-count-a-count-whose-filter-compares-no-own-value-carries-no-guard-and-no-tripped-counts-2",
             total.walked.expect("a keyed page has a walked count").select
         );
     }
@@ -203,7 +203,7 @@ mod tests {
             "\"https://example.com/hasTrip\"{\"https://example.com/temperature\"}==\"x\"",
             &PageWindow::offset(100, 0),
         );
-        assert!(total.literal.is_some());
+        assert!(total.tripped.is_some());
         assert_statement_snapshot!(
             "keyed-count-a-count-whose-linked-hop-candidates-are-read-whole-ends-without-a-guard-arm-while-its-walked-count-is-guarded-1",
             total.count
@@ -328,7 +328,9 @@ mod tests {
             panic!("an unkeyed first page carries its total on its rows");
         };
         assert_statement_snapshot!("keyed-count-a-count-without-a-keyed-term-is-one-count-over-the-whole-filter", uncounted.count);
-        assert_eq!(built.total_planning, StatementPlanning::Cached);
+        // The inequality guards `temperature` at the Object level, whose walk
+        // is planned with its bound values.
+        assert_eq!(built.total_planning, StatementPlanning::BoundValues);
     }
 
     /// The keyed arm looks each candidate up by its key, so it tests the
