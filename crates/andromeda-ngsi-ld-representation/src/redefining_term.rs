@@ -18,7 +18,7 @@ use std::sync::Arc;
 /// A term as the context that defines it spells it: the key a member is
 /// written under and the JSON-LD processor reads it under (JSON-LD 1.1
 /// section 4.1). Every member held under one term shares its text.
-#[derive(Debug, Clone, PartialEq, Eq, derive_more::Display)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, derive_more::Display)]
 pub struct DefinedTerm(Arc<str>);
 
 impl DefinedTerm {
