@@ -125,7 +125,7 @@ impl<T: Send + 'static> SubmittedBody<T> {
     /// decode it once with those readings.
     async fn read_with_held_members(self, terms: &Arc<ContextTerms>, expansion: &RedefinedMemberExpansion) -> Result<T, ProblemResponse> {
         let found = self.found_members(Arc::clone(terms)).await?;
-        let (holding, mut refusals) = HeldMemberReadings::read(found, terms.reading().aliases(), expansion)
+        let (holding, mut refusals) = HeldMemberReadings::read(found, self.text.len(), terms.reading().aliases(), expansion)
             .await
             .map_err(|error| self.undecodable(error))?
             .into_parts();
