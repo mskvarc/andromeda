@@ -9,7 +9,8 @@
 //! more than the decode. A reading that awaits work of its own between its
 //! stretches of decoding, as the JSON-LD processor reading the members of a
 //! body is, is driven to completion on the blocking pool the same way, under
-//! one permit for all of it.
+//! one permit for all of it. A reading costlier than a decode of its payload
+//! is weighed by the length of the payload whose decode would cost as much.
 //!
 //! The permit belongs to the job on the blocking pool, not to the request
 //! awaiting it. A request dropped while its job runs (by the request deadline,
@@ -58,6 +59,31 @@ impl BlockingDecodePolicy {
     pub const fn threshold_bytes(&self) -> usize {
         self.threshold
     }
+
+    /// Where a payload of `payload_bytes` is decoded: on the blocking pool
+    /// from the threshold, on the calling task below it.
+    const fn site(&self, payload_bytes: usize) -> DecodeSite {
+        if payload_bytes >= self.threshold {
+            DecodeSite::BlockingPool
+        } else {
+            DecodeSite::CallingTask
+        }
+    }
+}
+
+/// Where a payload is decoded.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum DecodeSite {
+    /// On the task awaiting the decode.
+    CallingTask,
+    /// On the blocking pool, once a permit is free.
+    BlockingPool,
+}
+
+/// Where a payload of `payload_bytes` is decoded under `policy`; under no
+/// policy, on the calling task.
+pub(crate) fn decode_site(policy: Option<&BlockingDecodePolicy>, payload_bytes: usize) -> DecodeSite {
+    policy.map_or(DecodeSite::CallingTask, |policy| policy.site(payload_bytes))
 }
 
 /// The decode beside the executor ended without an outcome.
@@ -98,22 +124,23 @@ where
     }
 }
 
-/// Run the reading `read` starts over a payload of `payload_bytes`, which
-/// awaits work of its own between its stretches of decoding: driven to
-/// completion on the blocking pool, once a permit is free, when the payload
-/// reaches the policy's threshold, and awaited on the calling task otherwise.
+/// Run the reading `read` starts, which awaits work of its own between its
+/// stretches of decoding and weighs `work_bytes`, the length of a payload
+/// whose decode costs as much: driven to completion on the blocking pool, once
+/// a permit is free, when the weight reaches the policy's threshold, and
+/// awaited on the calling task otherwise.
 ///
 /// # Errors
 ///
 /// Returns [`DecodeTaskFailure`] when the blocking task ends without handing
 /// back the reading's outcome.
-pub async fn read_payload<T, F, R>(policy: Option<&BlockingDecodePolicy>, payload_bytes: usize, read: F) -> Result<T, DecodeTaskFailure>
+pub async fn read_payload<T, F, R>(policy: Option<&BlockingDecodePolicy>, work_bytes: usize, read: F) -> Result<T, DecodeTaskFailure>
 where
     T: Send + 'static,
     F: FnOnce() -> R + Send + 'static,
     R: Future<Output = T>,
 {
-    match permit_beside_executor(policy, payload_bytes).await? {
+    match permit_beside_executor(policy, work_bytes).await? {
         Some(permit) => {
             let runtime = Handle::current();
             Ok(spawn_under(permit, move || runtime.block_on(read())).await?)
@@ -144,9 +171,12 @@ where
 ///
 /// Returns the closing of the permits, which only a shutdown does.
 async fn permit_beside_executor(policy: Option<&BlockingDecodePolicy>, payload_bytes: usize) -> Result<Option<OwnedSemaphorePermit>, AcquireError> {
-    match policy {
-        Some(policy) if payload_bytes >= policy.threshold => Arc::clone(&policy.permits).acquire_owned().await.map(Some),
-        Some(_) | None => Ok(None),
+    let Some(policy) = policy else {
+        return Ok(None);
+    };
+    match policy.site(payload_bytes) {
+        DecodeSite::BlockingPool => Arc::clone(&policy.permits).acquire_owned().await.map(Some),
+        DecodeSite::CallingTask => Ok(None),
     }
 }
 
