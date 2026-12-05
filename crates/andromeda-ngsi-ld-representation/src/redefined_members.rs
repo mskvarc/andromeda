@@ -16,22 +16,15 @@ use andromeda_json_literal::JsonLiteral;
 use serde::{Serialize, Serializer, ser::SerializeMap};
 use std::iter;
 
-/// The key a held member is written under for the JSON-LD processor.
-#[derive(Debug, Clone, PartialEq)]
-enum HeldKey {
-    /// The term the member was written under, which redefines its core term.
-    Term(DefinedTerm),
-    /// The core term: the member is a typed member holding a redefined one.
-    Core,
-}
-
 /// One member held as written.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RedefinedMember {
     /// The core member it stands in the place of.
     core: &'static str,
-    /// The key the member is written under for the JSON-LD processor.
-    key: HeldKey,
+    /// The key the member is written under for the JSON-LD processor: the
+    /// term it was written under, which redefines its core term, or the core
+    /// term itself for a typed member holding a redefined one.
+    key: DefinedTerm,
     /// The member's value, as written or as it was replaced.
     value: JsonLiteral,
 }
@@ -46,11 +39,8 @@ impl RedefinedMember {
     /// The key the member is written under for the JSON-LD processor: the
     /// term it was written under, or its core term.
     #[must_use]
-    pub fn key(&self) -> &str {
-        match &self.key {
-            HeldKey::Term(term) => term.as_str(),
-            HeldKey::Core => self.core,
-        }
+    pub const fn key(&self) -> &DefinedTerm {
+        &self.key
     }
 
     /// The member's value, as written or as it was replaced.
@@ -88,7 +78,7 @@ impl RedefinedMembers {
     pub fn hold_under(&mut self, term: &RedefiningTerm, value: JsonLiteral) {
         self.hold(RedefinedMember {
             core: term.core(),
-            key: HeldKey::Term(term.term().clone()),
+            key: term.term().clone(),
             value,
         });
     }
@@ -98,7 +88,7 @@ impl RedefinedMembers {
     pub fn hold_as_core(&mut self, core: &'static str, value: JsonLiteral) {
         self.hold(RedefinedMember {
             core,
-            key: HeldKey::Core,
+            key: DefinedTerm::new(core),
             value,
         });
     }
@@ -148,7 +138,7 @@ impl RedefinedMembers {
     ///
     /// Returns the serializer's error.
     pub fn write_into<M: SerializeMap>(&self, map: &mut M) -> Result<(), M::Error> {
-        self.iter().try_for_each(|member| map.serialize_entry(member.key(), member.value()))
+        self.iter().try_for_each(|member| map.serialize_entry(member.key().as_str(), member.value()))
     }
 }
 
@@ -164,10 +154,7 @@ impl Serialize for RedefinedMembers {
 
 #[cfg(test)]
 mod tests {
-    use crate::{
-        redefined_members::{RedefinedMember, RedefinedMembers},
-        redefining_term::RedefiningTerm,
-    };
+    use crate::{redefined_members::RedefinedMembers, redefining_term::RedefiningTerm};
     use andromeda_json_literal::JsonLiteral;
     use std::mem::size_of;
 
@@ -179,7 +166,7 @@ mod tests {
         held.hold_as_core("objectList", JsonLiteral::admit(r#"[{"t":"Building"}]"#).expect("JSON"));
         assert!(!held.is_empty());
         pretty_assertions::assert_eq!(
-            held.iter().map(|member| (member.core(), member.key())).collect::<Vec<_>>(),
+            held.iter().map(|member| (member.core(), member.key().as_str())).collect::<Vec<_>>(),
             vec![("value", "v"), ("objectList", "objectList")]
         );
         pretty_assertions::assert_eq!(
@@ -194,8 +181,8 @@ mod tests {
         for (term, core) in [("a", "value"), ("b", "object"), ("c", "json")] {
             held.hold_under(&RedefiningTerm::new(term, core), JsonLiteral::admit("1").expect("JSON"));
         }
-        held.retain(|member| member.key() != "a");
-        pretty_assertions::assert_eq!(held.iter().map(RedefinedMember::key).collect::<Vec<_>>(), ["b", "c"]);
+        held.retain(|member| member.key().as_str() != "a");
+        pretty_assertions::assert_eq!(held.iter().map(|member| member.key().as_str()).collect::<Vec<_>>(), ["b", "c"]);
         held.retain(|_| false);
         assert!(held.is_empty());
     }

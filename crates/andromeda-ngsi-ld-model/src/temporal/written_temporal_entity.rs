@@ -45,6 +45,7 @@ use andromeda_ngsi_ld_representation::{
     embedded_context_admission::is_native_json_member,
     expansion_key_terms::ExpansionKeyTerms,
     redefined_members::{RedefinedMember, RedefinedMembers},
+    redefining_term::DefinedTerm,
     string_literal::value_object_text,
     value_budget::Spent,
 };
@@ -160,22 +161,23 @@ impl WrittenTemporalEntity {
         !self.attrs.is_empty() || self.held_attribute_keys().next().is_some()
     }
 
-    /// The keys of the attributes the body holds as written, each written
-    /// under a term that redefines the core term it stands for.
-    pub fn held_attribute_keys(&self) -> impl Iterator<Item = &str> {
+    /// The terms of the attributes the body holds as written, each a term
+    /// that redefines the core term it stands for, which need not be spelled as
+    /// an attribute name.
+    pub fn held_attribute_keys(&self) -> impl Iterator<Item = &DefinedTerm> {
         self.redefined.iter().filter(|member| is_held_attribute(member)).map(RedefinedMember::key)
     }
 
     /// Take the named attributes out of the body, by the key each is written
-    /// under, reporting what is left.
-    pub fn strip_attributes(&mut self, attributes: &[AttributeName]) -> AttributeStrip {
+    /// under: `attributes` among those read, `held` among those held as
+    /// written. Reports what is left.
+    pub fn strip_attributes(&mut self, attributes: &[AttributeName], held: &[DefinedTerm]) -> AttributeStrip {
         let before = self.attrs.len() + self.held_attribute_keys().count();
         for attribute in attributes {
             self.attrs.shift_remove(attribute.as_str());
         }
         self.unarrayed.retain(|written| !attributes.contains(written));
-        self.redefined
-            .retain(|member| !is_held_attribute(member) || !attributes.iter().any(|attribute| attribute.as_str() == member.key()));
+        self.redefined.retain(|member| !is_held_attribute(member) || !held.contains(member.key()));
         AttributeStrip::from_counts(before, self.attrs.len() + self.held_attribute_keys().count())
     }
 

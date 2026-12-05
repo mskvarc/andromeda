@@ -20,7 +20,7 @@ use andromeda_ngsi_ld_representation::{
     core_term_aliases::CoreTermAliases,
     decode_message::DecodeMessage,
     expansion_key_terms::ExpansionKeyTerms,
-    redefined_members::RedefinedMember,
+    redefining_term::DefinedTerm,
 };
 use serde_json::{Value, json, value::RawValue};
 use std::num::NonZeroUsize;
@@ -288,7 +288,7 @@ fn a_fragment_may_omit_the_identity_and_drops_system_times() {
 fn stripping_attributes_reports_what_remains() {
     let mut entity = written(&json!({"speed": [{"type": "Property", "value": 1}], "fuel": [{"type": "Property", "value": 2}]})).expect("a body");
     let speed = "speed".parse().expect("an attribute name");
-    pretty_assertions::assert_eq!(entity.strip_attributes(&[speed]), AttributeStrip::Narrowed);
+    pretty_assertions::assert_eq!(entity.strip_attributes(&[speed], &[]), AttributeStrip::Narrowed);
     pretty_assertions::assert_eq!(entity.attrs.len(), 1);
 }
 
@@ -372,8 +372,7 @@ fn an_attribute_held_as_written_remains_and_is_stripped_by_its_key() {
     });
     let mut entity = WrittenTemporalEntity::from_request_text(body.to_string().as_bytes(), terms.reading()).expect("the body decodes");
     assert!(entity.attrs.is_empty() && entity.has_attributes(), "{entity:?}");
-    let location = "loc".parse().expect("an attribute name");
-    pretty_assertions::assert_eq!(entity.strip_attributes(&[location]), AttributeStrip::Emptied);
+    pretty_assertions::assert_eq!(entity.strip_attributes(&[], &[DefinedTerm::new("loc")]), AttributeStrip::Emptied);
     assert!(!entity.has_attributes(), "{entity:?}");
-    pretty_assertions::assert_eq!(entity.redefined.iter().map(RedefinedMember::key).collect::<Vec<_>>(), ["sc"]);
+    pretty_assertions::assert_eq!(entity.redefined.iter().map(|member| member.key().as_str()).collect::<Vec<_>>(), ["sc"]);
 }
