@@ -68,12 +68,12 @@
 use crate::{
     compact_key_admission::{
         compact_key_error::CompactKeyError,
-        object_reading::{NodeKey, ObjectKind, node_key},
+        object_reading::{NodeKey, ObjectKind, ObjectReading, node_key},
+        trail::Trail,
     },
     compact_node::{CompactNode, NodeMembers, NodeShape},
     expansion_key_terms::{ExpansionKeyTerms, TermReading},
 };
-use andromeda_ngsi_ld_number::json_value::json_pointer::{JsonPointer, JsonPointerSegment};
 use jsonld_syntax::{Keyword, is_keyword, is_keyword_like};
 
 /// Where a member name stands in a document.
@@ -96,8 +96,7 @@ pub enum NameStanding {
 /// Returns the [`CompactKeyError`] of the first key or null refused, located
 /// from the value itself.
 pub fn screen_keys_in_nested_value<'n, N: CompactNode<'n>>(value: N, terms: &ExpansionKeyTerms) -> Result<(), CompactKeyError> {
-    let mut path = Vec::new();
-    screen_slot(value, Slot::Node, terms, &mut path)
+    screen_slot(value, Slot::Node, terms, &Trail::Top)
 }
 
 /// Refuse the first key or null the rules do not admit in the value of a
@@ -108,11 +107,7 @@ pub fn screen_keys_in_nested_value<'n, N: CompactNode<'n>>(value: N, terms: &Exp
 ///
 /// As [`screen_keys_in_nested_value`].
 pub fn screen_keys_under_term<'n, N: CompactNode<'n>>(name: &str, value: N, terms: &ExpansionKeyTerms) -> Result<(), CompactKeyError> {
-    let mut path = Vec::new();
-    match slot_under(name, terms) {
-        Some(slot) => screen_slot(value, slot, terms, &mut path),
-        None => Ok(()),
-    }
+    slot_for(terms.reading_of(name)).map_or(Ok(()), |slot| screen_slot(value, slot, terms, &Trail::Top))
 }
 
 /// Refuse a member name, standing where `standing` says, that expansion would
@@ -124,17 +119,15 @@ pub fn screen_keys_under_term<'n, N: CompactNode<'n>>(name: &str, value: N, term
 ///
 /// Returns the [`CompactKeyError`] of the name, located as `/` and the name.
 pub fn screen_member_name(name: &str, standing: NameStanding, terms: &ExpansionKeyTerms) -> Result<(), CompactKeyError> {
-    let path = pointer_to(&[], name);
-    if is_keyword_form(name) {
-        return Err(CompactKeyError::KeywordFormKey { path });
-    }
-    if name.is_empty() {
-        return Err(CompactKeyError::EmptyKey { path });
-    }
+    screen_written_key(name, &Trail::Top)?;
     match (terms.reading_of(name), standing) {
-        (Some(TermReading::Keyword(Keyword::List)), NameStanding::DocumentTop) => Err(CompactKeyError::DroppedTopLevelList { path }),
-        (Some(TermReading::Keyword(keyword)), NameStanding::DocumentTop | NameStanding::Attribute) => refuse_dropped(keyword, path),
-        (Some(TermReading::NullMapped), NameStanding::DocumentTop | NameStanding::Attribute) => Err(CompactKeyError::NullMappedTerm { path }),
+        (Some(TermReading::Keyword(Keyword::List)), NameStanding::DocumentTop) => Err(CompactKeyError::DroppedTopLevelList {
+            path: Trail::Top.pointer_to(name),
+        }),
+        (Some(TermReading::Keyword(keyword)), NameStanding::DocumentTop | NameStanding::Attribute) => refuse_dropped(keyword, name, &Trail::Top),
+        (Some(TermReading::NullMapped), NameStanding::DocumentTop | NameStanding::Attribute) => Err(CompactKeyError::NullMappedTerm {
+            path: Trail::Top.pointer_to(name),
+        }),
         (Some(TermReading::LanguageMap | TermReading::KeyedMap | TermReading::Literal) | None, NameStanding::DocumentTop | NameStanding::Attribute) => Ok(()),
     }
 }
@@ -152,20 +145,23 @@ enum Slot {
     KeyedMap,
 }
 
-/// The refusal of a key at `path` standing for `keyword` in a node object,
-/// when expansion drops it there.
-fn refuse_dropped(keyword: Keyword, path: JsonPointer) -> Result<(), CompactKeyError> {
+/// The refusal of the key `name` of the object at `trail`, standing for
+/// `keyword` in a node object, when expansion drops it there.
+fn refuse_dropped(keyword: Keyword, name: &str, trail: &Trail<'_>) -> Result<(), CompactKeyError> {
     match node_key(keyword) {
-        NodeKey::Dropped => Err(CompactKeyError::DroppedKeyword { path, keyword }),
+        NodeKey::Dropped => Err(CompactKeyError::DroppedKeyword {
+            path: trail.pointer_to(name),
+            keyword,
+        }),
         NodeKey::Kept | NodeKey::Classifies | NodeKey::Context => Ok(()),
     }
 }
 
-/// How the value of a member written under `name` is read; none where the
+/// How the value of a member whose key reads as `key` is read; none where the
 /// processor keeps it as written, or drops it with a key whose term maps to
 /// null, which the key rule refuses.
-fn slot_under(name: &str, terms: &ExpansionKeyTerms) -> Option<Slot> {
-    match terms.reading_of(name) {
+const fn slot_for(key: Option<TermReading>) -> Option<Slot> {
+    match key {
         Some(TermReading::Keyword(Keyword::Context | Keyword::Value) | TermReading::Literal | TermReading::NullMapped) => None,
         Some(TermReading::Keyword(_)) | None => Some(Slot::Node),
         Some(TermReading::LanguageMap) => Some(Slot::LanguageMap),
@@ -173,28 +169,32 @@ fn slot_under(name: &str, terms: &ExpansionKeyTerms) -> Option<Slot> {
     }
 }
 
-/// The pointer segment naming the member `name`.
-fn member_segment(name: &str) -> JsonPointerSegment {
-    JsonPointerSegment::Member(Box::from(name))
+/// Walk one value below the top level, standing at `trail`.
+fn screen_slot<'n, N: CompactNode<'n>>(value: N, slot: Slot, terms: &ExpansionKeyTerms, trail: &Trail<'_>) -> Result<(), CompactKeyError> {
+    screen_shape(value.shape(), slot, terms, trail)
 }
 
-/// Walk one value below the top level: an object read as `slot` says, or
-/// every element of an array, each read as JSON-LD.
-fn screen_slot<'n, N: CompactNode<'n>>(value: N, slot: Slot, terms: &ExpansionKeyTerms, path: &mut Vec<JsonPointerSegment>) -> Result<(), CompactKeyError> {
-    match value.shape() {
-        NodeShape::Null => Err(CompactKeyError::NullValue { path: pointer_at(path) }),
-        NodeShape::Array(items) => items.into_iter().enumerate().try_for_each(|(index, item)| {
-            path.push(JsonPointerSegment::Index(index));
-            let outcome = screen_slot(item, Slot::Node, terms, path);
-            path.pop();
-            outcome
-        }),
+/// Walk one value below the top level, standing at `trail`, as its shape
+/// holds it: an object read as `slot` says, or every element of an array,
+/// each read as JSON-LD.
+fn screen_shape<'n, N: CompactNode<'n>>(
+    shape: NodeShape<'n, Vec<N>, NodeMembers<'n, N>>,
+    slot: Slot,
+    terms: &ExpansionKeyTerms,
+    trail: &Trail<'_>,
+) -> Result<(), CompactKeyError> {
+    match shape {
+        NodeShape::Null => Err(CompactKeyError::NullValue { path: trail.pointer() }),
+        NodeShape::Array(items) => items
+            .into_iter()
+            .enumerate()
+            .try_for_each(|(index, item)| screen_slot(item, Slot::Node, terms, &trail.index(index))),
         NodeShape::Object(members) => match slot {
-            Slot::Node => screen_object(&members, terms, path),
-            Slot::LanguageMap => screen_map_values(&members, terms, path),
+            Slot::Node => screen_object(&members, terms, trail),
+            Slot::LanguageMap => screen_map_values(&members, terms, trail),
             Slot::KeyedMap => {
-                members.iter().try_for_each(|(name, _)| screen_written_key(name, path))?;
-                screen_map_values(&members, terms, path)
+                members.iter().try_for_each(|(name, _)| screen_written_key(name, trail))?;
+                screen_map_values(&members, terms, trail)
             }
         },
         NodeShape::Boolean(_) | NodeShape::Number(_) | NodeShape::String(_) | NodeShape::Geometry(_) => Ok(()),
@@ -203,104 +203,99 @@ fn screen_slot<'n, N: CompactNode<'n>>(value: N, slot: Slot, terms: &ExpansionKe
 
 /// Walk the values of a map whose keys are no terms, each read as JSON-LD,
 /// refusing an entry that holds no value.
-fn screen_map_values<'n, N: CompactNode<'n>>(
-    members: &NodeMembers<'n, N>,
-    terms: &ExpansionKeyTerms,
-    path: &mut Vec<JsonPointerSegment>,
-) -> Result<(), CompactKeyError> {
+fn screen_map_values<'n, N: CompactNode<'n>>(members: &NodeMembers<'n, N>, terms: &ExpansionKeyTerms, trail: &Trail<'_>) -> Result<(), CompactKeyError> {
     members.iter().try_for_each(|(name, value)| {
-        path.push(member_segment(name));
-        let outcome = if expands_to_nothing(value, terms) {
-            Err(CompactKeyError::EmptyMapEntry { path: pointer_at(path) })
+        let entry = trail.member(name);
+        let shape = value.shape();
+        if expands_to_nothing(&shape, terms) {
+            Err(CompactKeyError::EmptyMapEntry { path: entry.pointer() })
         } else {
-            screen_slot(value, Slot::Node, terms, path)
-        };
-        path.pop();
-        outcome
+            screen_shape(shape, Slot::Node, terms, &entry)
+        }
     })
 }
 
-/// Whether `value` expands to no item: an empty array, an array whose
-/// elements each expand to none, or a set object whose `@set` expands to none
-/// (JSON-LD 1.1 API, Expansion Algorithm steps 5.2 and 17.2). A JSON `null`
-/// is left to the null rule.
-fn expands_to_nothing<'n, N: CompactNode<'n>>(value: N, terms: &ExpansionKeyTerms) -> bool {
-    match value.shape() {
-        NodeShape::Array(items) => items.into_iter().all(|item| expands_to_nothing(item, terms)),
+/// Whether the value `shape` holds expands to no item: an empty array, an
+/// array whose elements each expand to none, or a set object whose `@set`
+/// expands to none (JSON-LD 1.1 API, Expansion Algorithm steps 5.2 and 17.2).
+/// A JSON `null` is left to the null rule.
+fn expands_to_nothing<'n, N: CompactNode<'n>>(shape: &NodeShape<'n, Vec<N>, NodeMembers<'n, N>>, terms: &ExpansionKeyTerms) -> bool {
+    match shape {
+        NodeShape::Array(items) => items.iter().all(|item| expands_to_nothing(&item.shape(), terms)),
         NodeShape::Object(members) => {
-            ObjectKind::of(&members, terms) == ObjectKind::Set
+            let reading = ObjectReading::of(members, terms);
+            reading.kind() == ObjectKind::Set
                 && members
                     .iter()
-                    .filter(|(name, _)| terms.keyword_of(name) == Some(Keyword::Set))
-                    .all(|(_, set)| expands_to_nothing(set, terms))
+                    .zip(reading.keys())
+                    .filter(|(_, key)| **key == Some(TermReading::Keyword(Keyword::Set)))
+                    .all(|((_, set), _)| expands_to_nothing(&set.shape(), terms))
         }
         NodeShape::Null | NodeShape::Boolean(_) | NodeShape::Number(_) | NodeShape::String(_) | NodeShape::Geometry(_) => false,
     }
 }
 
-/// Refuse an object read as JSON-LD that carries a key the rules refuse, and
-/// descend into everything it holds the processor expands.
-fn screen_object<'n, N: CompactNode<'n>>(
-    members: &NodeMembers<'n, N>,
-    terms: &ExpansionKeyTerms,
-    path: &mut Vec<JsonPointerSegment>,
-) -> Result<(), CompactKeyError> {
-    let kind = ObjectKind::of(members, terms);
-    members.iter().try_for_each(|(name, value)| screen_key(name, value, kind, terms, path))?;
-    let literal = kind == ObjectKind::Value && is_json_literal(members, terms);
-    members.iter().try_for_each(|(name, value)| {
-        path.push(member_segment(name));
-        let outcome = match terms.keyword_of(name) {
-            Some(Keyword::Value) if literal => Ok(()),
-            Some(Keyword::Value) if value.is_null() => Err(CompactKeyError::NullValue { path: pointer_at(path) }),
-            Some(_) | None => slot_under(name, terms).map_or(Ok(()), |slot| screen_slot(value, slot, terms, path)),
-        };
-        path.pop();
-        outcome
+/// Refuse an object read as JSON-LD, standing at `trail`, that carries a key
+/// the rules refuse, and descend into everything it holds the processor
+/// expands. Each key is read once.
+fn screen_object<'n, N: CompactNode<'n>>(members: &NodeMembers<'n, N>, terms: &ExpansionKeyTerms, trail: &Trail<'_>) -> Result<(), CompactKeyError> {
+    let reading = ObjectReading::of(members, terms);
+    let kind = reading.kind();
+    members
+        .iter()
+        .zip(reading.keys())
+        .try_for_each(|((name, value), key)| screen_key(name, value, *key, kind, trail))?;
+    let literal = kind == ObjectKind::Value && is_json_literal(members, reading.keys(), terms);
+    members.iter().zip(reading.keys()).try_for_each(|((name, value), key)| {
+        let member = trail.member(name);
+        match key {
+            Some(TermReading::Keyword(Keyword::Value)) if literal => Ok(()),
+            Some(TermReading::Keyword(Keyword::Value)) if value.is_null() => Err(CompactKeyError::NullValue { path: member.pointer() }),
+            Some(TermReading::Keyword(_) | TermReading::LanguageMap | TermReading::KeyedMap | TermReading::Literal | TermReading::NullMapped) | None => {
+                slot_for(*key).map_or(Ok(()), |slot| screen_slot(value, slot, terms, &member))
+            }
+        }
     })
 }
 
-/// Whether a value object holding `members` is a JSON literal, its `@type`
-/// standing for `@json` (JSON-LD 1.1 API, Expansion Algorithm step 13.4.7.1).
-fn is_json_literal<'n, N: CompactNode<'n>>(members: &NodeMembers<'n, N>, terms: &ExpansionKeyTerms) -> bool {
-    members
-        .iter()
-        .any(|(name, value)| terms.keyword_of(name) == Some(Keyword::Type) && value.text().is_some_and(|typ| terms.keyword_of(&typ) == Some(Keyword::Json)))
+/// Whether a value object holding `members`, whose keys read as `keys`, is a
+/// JSON literal, its `@type` standing for `@json` (JSON-LD 1.1 API, Expansion
+/// Algorithm step 13.4.7.1).
+fn is_json_literal<'n, N: CompactNode<'n>>(members: &NodeMembers<'n, N>, keys: &[Option<TermReading>], terms: &ExpansionKeyTerms) -> bool {
+    members.iter().zip(keys).any(|((_, value), key)| {
+        *key == Some(TermReading::Keyword(Keyword::Type)) && value.text().is_some_and(|typ| terms.keyword_of(&typ) == Some(Keyword::Json))
+    })
 }
 
-/// Refuse one key of an object read as `kind` that expansion would drop or
-/// rewrite past recovery.
-fn screen_key<'n, N: CompactNode<'n>>(
-    name: &str,
-    value: N,
-    kind: ObjectKind,
-    terms: &ExpansionKeyTerms,
-    path: &[JsonPointerSegment],
-) -> Result<(), CompactKeyError> {
-    screen_written_key(name, path)?;
-    let keyword = match terms.reading_of(name) {
+/// Refuse the key `name` of an object read as `kind`, standing at `trail`,
+/// whose key reads as `key`, when expansion would drop it or rewrite it past
+/// recovery.
+fn screen_key<'n, N: CompactNode<'n>>(name: &str, value: N, key: Option<TermReading>, kind: ObjectKind, trail: &Trail<'_>) -> Result<(), CompactKeyError> {
+    screen_written_key(name, trail)?;
+    let keyword = match key {
         Some(TermReading::Keyword(keyword)) => Some(keyword),
-        Some(TermReading::NullMapped) => return Err(CompactKeyError::NullMappedTerm { path: pointer_to(path, name) }),
+        Some(TermReading::NullMapped) => return Err(CompactKeyError::NullMappedTerm { path: trail.pointer_to(name) }),
         Some(TermReading::LanguageMap | TermReading::KeyedMap | TermReading::Literal) | None => None,
     };
     if keyword == Some(Keyword::Type) && names_an_empty_type(value) {
-        return Err(CompactKeyError::EmptyType { path: pointer_to(path, name) });
+        return Err(CompactKeyError::EmptyType { path: trail.pointer_to(name) });
     }
     match (kind, keyword) {
-        (ObjectKind::Node, Some(keyword)) => refuse_dropped(keyword, pointer_to(path, name)),
-        (ObjectKind::Set, Some(Keyword::Index)) => Err(CompactKeyError::DroppedSetIndex { path: pointer_to(path, name) }),
+        (ObjectKind::Node, Some(keyword)) => refuse_dropped(keyword, name, trail),
+        (ObjectKind::Set, Some(Keyword::Index)) => Err(CompactKeyError::DroppedSetIndex { path: trail.pointer_to(name) }),
         (ObjectKind::Value | ObjectKind::List | ObjectKind::Set, Some(_))
         | (ObjectKind::Value | ObjectKind::List | ObjectKind::Set | ObjectKind::Node, None) => Ok(()),
     }
 }
 
-/// Refuse a key of keyword form and an empty key, whatever object holds them.
-fn screen_written_key(name: &str, path: &[JsonPointerSegment]) -> Result<(), CompactKeyError> {
+/// Refuse a key of keyword form and an empty key of the object at `trail`,
+/// whatever object it is.
+fn screen_written_key(name: &str, trail: &Trail<'_>) -> Result<(), CompactKeyError> {
     if is_keyword_form(name) {
-        return Err(CompactKeyError::KeywordFormKey { path: pointer_to(path, name) });
+        return Err(CompactKeyError::KeywordFormKey { path: trail.pointer_to(name) });
     }
     if name.is_empty() {
-        return Err(CompactKeyError::EmptyKey { path: pointer_to(path, name) });
+        return Err(CompactKeyError::EmptyKey { path: trail.pointer_to(name) });
     }
     Ok(())
 }
@@ -320,18 +315,9 @@ fn names_an_empty_type<'n, N: CompactNode<'n>>(value: N) -> bool {
     }
 }
 
-/// The pointer to the value standing at `path`.
-fn pointer_at(path: &[JsonPointerSegment]) -> JsonPointer {
-    JsonPointer::from_segments(path.to_vec())
-}
-
-/// The pointer to the key `member` of the object standing at `path`.
-fn pointer_to(path: &[JsonPointerSegment], member: &str) -> JsonPointer {
-    JsonPointer::from_segments(path.iter().cloned().chain([member_segment(member)]).collect())
-}
-
 pub mod compact_key_error;
 mod object_reading;
+mod trail;
 
 #[cfg(test)]
 mod tests;
