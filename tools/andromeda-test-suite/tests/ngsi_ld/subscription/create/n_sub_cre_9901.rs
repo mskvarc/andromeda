@@ -1,32 +1,15 @@
 //! A Subscription notification written under an index term keyed `@none` is read as the notification.
 
-use andromeda_test_suite::{
-    broker::{self, BrokerClient},
-    config::SuiteConfig,
-    core_context::core_entry,
-    namespace::Namespace,
-    problem::answered,
-};
+use andromeda_test_suite::{broker, config::SuiteConfig, core_context::under_inline_context, namespace::Namespace, problem::answered};
 use googletest::prelude::*;
 use http::StatusCode;
 use ngsi_ld::{
-    http::{ContextDelivery, UncheckedDocument, headers::Accept, operation::CreateSubscription},
-    model::{Context, ContextEntry, InlineContext, NgsiLdMediaType, RawJson},
+    http::{UncheckedDocument, headers::Accept, operation::CreateSubscription},
+    model::{NgsiLdMediaType, RawJson},
     subscription::{Endpoint, NotificationParams, Subscription},
 };
 use serde_json::{Value, json};
 use url::Url;
-
-/// The broker, writing its bodies as application/ld+json under the inline @context `definition` and the Core
-/// @context.
-fn under(broker: &BrokerClient, definition: &str) -> Result<BrokerClient> {
-    Ok(broker
-        .with_context(Context::Multiple(vec![
-            ContextEntry::Inline(definition.parse::<InlineContext>()?),
-            core_entry()?,
-        ]))?
-        .with_context_delivery(ContextDelivery::LdJsonBody))
-}
 
 /// Pins: Create Subscription as application/ld+json under a body @context defining `notif` for `notification` with
 /// an `@index` container, with `notif` written as `{"@none": <notification>}`, answers 201, and Retrieve Subscription
@@ -50,7 +33,7 @@ async fn n_sub_cre_9901_a_notification_under_an_index_term_keyed_none_is_read_as
         .entities([vehicle_type.as_str()])
         .notification(NotificationParams::builder(Endpoint::builder(notify.as_str()).accept(NgsiLdMediaType::Json).build()?).build()?)
         .build()?;
-    let index_term = under(
+    let index_term = under_inline_context(
         &broker,
         r#"{"notif": {"@id": "https://uri.etsi.org/ngsi-ld/notification", "@container": "@index"}}"#,
     )?;

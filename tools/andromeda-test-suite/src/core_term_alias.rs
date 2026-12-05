@@ -5,11 +5,11 @@
 //! members of its definition. A request names the @context in its body and, separately, through a `Link` header to a
 //! stored copy of the same document, and both must give the reading JSON-LD 1.1 expansion gives the member as written.
 
-use crate::{broker::BrokerClient, core_context::core_entry, hosted_context::HostedContext, json_literal_probes::Probe, namespace::Namespace};
+use crate::{broker::BrokerClient, core_context::under_inline_context, hosted_context::HostedContext, json_literal_probes::Probe, namespace::Namespace};
 use googletest::prelude::*;
 use iri_rs::{Iri, iri};
 use ngsi_ld::{
-    http::{ContextDelivery, headers::Accept},
+    http::headers::Accept,
     model::{Context, ContextEntry, InlineContext, NgsiLdMediaType},
 };
 
@@ -198,9 +198,7 @@ impl<'a> Aliasing<'a> {
     /// Fails when the document is not an @context or the broker does not store it.
     pub async fn writers(self, broker: &BrokerClient) -> Result<Writers> {
         let document = self.document();
-        let body = broker
-            .with_context(Context::Multiple(vec![ContextEntry::Inline(document.parse::<InlineContext>()?), core_entry()?]))?
-            .with_context_delivery(ContextDelivery::LdJsonBody);
+        let body = under_inline_context(broker, &document)?;
         let stored = HostedContext::add(broker, &Context::Single(ContextEntry::Inline(document.parse::<InlineContext>()?))).await?;
         let link = broker.with_context(Context::Single(stored.entry()?))?;
         Ok(Writers { document, body, link })

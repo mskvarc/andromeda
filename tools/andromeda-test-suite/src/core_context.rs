@@ -1,10 +1,15 @@
-//! The NGSI-LD core `@context` the stack's brokers serve, as the `@context` a request body names (clause 5.5.7).
+//! The NGSI-LD core `@context` the stack's brokers serve, as the `@context` a request body names (clause 5.5.7), alone
+//! or after an inline `@context` of the test's own.
 
-use crate::{config::SuiteConfig, config_error::ConfigError};
+use crate::{broker::BrokerClient, config::SuiteConfig, config_error::ConfigError};
 use iri_rs::{IriBuf, IriRefBuf};
 use ngsi_ld::{
-    http::headers::{Link, LinkBuildError},
-    model::{Context, ContextEntry},
+    http::{
+        ContextDelivery,
+        EndpointError,
+        headers::{Link, LinkBuildError},
+    },
+    model::{Context, ContextEntry, InlineContext, InlineContextError},
 };
 use url::Url;
 
@@ -54,6 +59,32 @@ pub fn core_entry() -> Result<ContextEntry, CoreContextError> {
 /// Returns [`CoreContextError`] when the configuration is missing or its URL is not an IRI.
 pub fn core_context_list() -> Result<Context, CoreContextError> {
     Ok(Context::Multiple(vec![core_entry()?]))
+}
+
+/// Why a client writing under an inline `@context` and the core `@context` could not be made.
+#[derive(Debug, thiserror::Error)]
+pub enum InlineContextClientError {
+    /// The definition is not an inline `@context`.
+    #[error("the definition is not an inline @context")]
+    Inline(#[from] InlineContextError),
+    /// The core `@context` cannot be named.
+    #[error("the core @context cannot be named")]
+    Core(#[from] CoreContextError),
+    /// The client refused the `@context`.
+    #[error("the client refused the @context")]
+    Endpoint(#[from] EndpointError),
+}
+
+/// `broker` writing every body as `application/ld+json` under the inline `@context` `definition` followed by the core
+/// `@context`, both carried in the body (clause 6.3.5).
+///
+/// # Errors
+///
+/// Returns [`InlineContextClientError`] when `definition` is not an inline `@context`, the core `@context` cannot be
+/// named, or the client refuses the `@context`.
+pub fn under_inline_context(broker: &BrokerClient, definition: &str) -> Result<BrokerClient, InlineContextClientError> {
+    let context = Context::Multiple(vec![ContextEntry::Inline(definition.parse::<InlineContext>()?), core_entry()?]);
+    Ok(broker.with_context(context)?.with_context_delivery(ContextDelivery::LdJsonBody))
 }
 
 /// The `Link` header naming the core `@context`, as an `application/json` answer carries it (clause 6.3.6):

@@ -1,39 +1,22 @@
 //! A Snapshot clone written under the terms of its context is read as their expansion.
 
 use andromeda_test_suite::{
-    broker::{self, BrokerClient},
-    core_context::core_entry,
+    broker,
+    core_context::under_inline_context,
+    key_value_text::pairs_with_values_under,
     namespace::Namespace,
     problem::{answered, problem},
 };
 use googletest::prelude::*;
 use http::StatusCode;
 use ngsi_ld::{
-    http::{ContextDelivery, UncheckedDocument, headers::Accept, operation::CloneSnapshot},
-    model::{Context, ContextEntry, Duration, ErrorType, InlineContext, KeyValuePair, NgsiLdMediaType, RawJson},
+    http::{UncheckedDocument, headers::Accept, operation::CloneSnapshot},
+    model::{Duration, ErrorType, KeyValuePair, NgsiLdMediaType},
     snapshot::{QueryDocument, Snapshot, SnapshotClone, SnapshotId},
 };
-use serde_json::json;
 
 /// How many `receiverInfo` pairs the clone carries, each holding its value under the term.
 const PAIRS: usize = 300;
-
-/// The broker, writing its bodies as application/ld+json under the inline @context `definition` and the Core
-/// @context.
-fn under(broker: &BrokerClient, definition: &str) -> Result<BrokerClient> {
-    Ok(broker
-        .with_context(Context::Multiple(vec![
-            ContextEntry::Inline(definition.parse::<InlineContext>()?),
-            core_entry()?,
-        ]))?
-        .with_context_delivery(ContextDelivery::LdJsonBody))
-}
-
-/// `pairs` written with each value under the term `v`.
-fn values_under_v(pairs: &[KeyValuePair]) -> Result<RawJson> {
-    let written = pairs.iter().map(|pair| json!({"key": pair.key(), "v": pair.value()})).collect::<Vec<_>>();
-    Ok(serde_json::to_string(&written)?.parse()?)
-}
 
 /// Pins: Clone Snapshot as application/ld+json under a body @context defining `life` as a plain term for
 /// `snapshotLifetime` and `v` for `hasValue` typed `https://example.org/T`, with `life` written as `"PT2H"` and 300
@@ -61,7 +44,7 @@ async fn n_snp_cln_9900_a_clone_under_the_terms_of_its_context_is_read_as_their_
         .build()?;
     broker.snapshots().create(&source).send().await?;
 
-    let terms = under(
+    let terms = under_inline_context(
         &broker,
         r#"{"life": "https://uri.etsi.org/ngsi-ld/snapshotLifetime", "v": {"@id": "https://uri.etsi.org/ngsi-ld/hasValue", "@type": "https://example.org/T"}}"#,
     )?;
@@ -78,14 +61,14 @@ async fn n_snp_cln_9900_a_clone_under_the_terms_of_its_context_is_read_as_their_
     // is renamed to its term and the pairs are written as text.
     let document = UncheckedDocument::try_from(clone.render())?
         .rename_member("snapshotLifetime", "life")
-        .set_member("receiverInfo", &values_under_v(&pairs)?);
+        .set_member("receiverInfo", &pairs_with_values_under("v", &pairs)?);
     let request = terms.unchecked(&CloneSnapshot { id: &source_id, clone: &clone })?.document(&document);
     expect_that!(&terms.send_unchecked(request).await, answered(StatusCode::CREATED));
     let cloned = reading.snapshots().retrieve(&clone_id).send().await?;
     expect_that!(cloned.lifetime(), some(eq(&"PT2H".parse::<Duration>()?)));
     expect_that!(cloned.receiver_info(), eq(pairs.as_slice()));
 
-    let json_term = under(
+    let json_term = under_inline_context(
         &broker,
         r#"{"prio": {"@id": "https://uri.etsi.org/ngsi-ld/snapshotPriority", "@type": "@json"}}"#,
     )?;

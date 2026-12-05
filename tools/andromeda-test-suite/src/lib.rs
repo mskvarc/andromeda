@@ -115,6 +115,7 @@ pub mod json_literal_contexts;
 pub mod json_literal_probes;
 pub mod json_literal_reads;
 pub mod json_scalar;
+pub mod key_value_text;
 pub mod language_map_matcher;
 pub mod lens_circle_fleet;
 pub mod link_header;
