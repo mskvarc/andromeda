@@ -34,6 +34,7 @@ pub mod entity_system_times;
 pub mod entity_type;
 pub mod entity_type_list;
 pub mod expanded_notification_terms;
+pub mod formed_string;
 pub mod http_header_field;
 pub mod ignored_member;
 pub mod jsonld_context;

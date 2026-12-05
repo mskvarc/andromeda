@@ -75,7 +75,7 @@ fn admit_merge_member(limit: GeometryPositionLimit, name: &str, member: &MergeMe
 fn admit_value(limit: GeometryPositionLimit, name: &str, value: &GeoPropertyValue) -> Result<(), PayloadBudgetExceeded> {
     match value {
         GeoPropertyValue::Oversized(_) => Err(refusal(limit, name)),
-        GeoPropertyValue::Geometry(_) | GeoPropertyValue::Encoded(_) | GeoPropertyValue::Null => {
+        GeoPropertyValue::Geometry(_) | GeoPropertyValue::Encoded(_) | GeoPropertyValue::Null(_) => {
             value.form().map_or(Ok(()), |form| admit_form(limit, name, form))
         }
     }

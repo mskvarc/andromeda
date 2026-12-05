@@ -7,12 +7,15 @@
 //! form is another matter, and is told apart: it is a fault of the tree being
 //! read, not of what a client or a peer wrote.
 
-use crate::temporal::{aggregated_decoding::AggregateRefusal, plural_member_refusal::PluralMemberRefusal};
+use crate::{
+    attribute::unit_code_member::UnitCodeFault,
+    temporal::{aggregated_decoding::AggregateRefusal, plural_member_refusal::PluralMemberRefusal},
+};
 use andromeda_json_literal::admission::JsonLiteralError;
 use andromeda_ngsi_ld_geometry::{geojson::GeometryError, typed_geometry_refusal::TypedGeometryRefusal};
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, attribute_type::AttributeType, reference::NgsiLdReferenceError};
 use andromeda_ngsi_ld_number::json_value::json_pointer::{JsonPointer, JsonPointerSegment};
-use andromeda_ngsi_ld_representation::{attribute_type_validation::AttributeNodeFault, decode_message::DecodeMessage};
+use andromeda_ngsi_ld_representation::{attribute_type_validation::AttributeNodeFault, decode_message::DecodeMessage, string_literal::ValueObjectFault};
 use andromeda_ngsi_ld_vocabulary::compact::properties as compact_properties;
 use derive_more::Display;
 use thiserror::Error;
@@ -137,6 +140,16 @@ pub enum NodeRefusal {
         #[source]
         source: JsonLiteralError,
     },
+    /// A member holding a string is a value object holding none (JSON-LD 1.1
+    /// section 9.5).
+    #[error("invalid '{member}' member: {source}")]
+    ValueObject {
+        /// The member.
+        member: RefusedMember,
+        /// Why the value object holds no string.
+        #[source]
+        source: ValueObjectFault,
+    },
     /// A member written under a term that redefines its core term, held as
     /// written, is no JSON value the broker admits. The path of the
     /// [`NodeReadError`] names the member by its core name.
@@ -161,9 +174,9 @@ pub enum NodeRefusal {
     UnitCodeUnusable {
         /// The attribute carrying the unit.
         attribute: AttributeName,
-        /// The decoding's failure.
+        /// Why the member names no code.
         #[source]
-        source: serde_json::Error,
+        source: UnitCodeFault,
     },
     /// A list member is no JSON array.
     #[error("the '{member}' member is no array")]

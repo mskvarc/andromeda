@@ -12,7 +12,7 @@ use crate::{
     node_refusal::{NodeReadError, RefusedMember},
 };
 use andromeda_ngsi_ld_lexicon::time::date_time::NgsiLdDateTime;
-use andromeda_ngsi_ld_representation::compact_node::CompactNode;
+use andromeda_ngsi_ld_representation::{compact_node::CompactNode, string_literal::is_null_string};
 use andromeda_ngsi_ld_vocabulary::ngsi_ld_null::NULL_URI;
 use chrono::{DateTime, Utc};
 use serde::{Serialize, Serializer, de::DeserializeOwned};
@@ -48,8 +48,8 @@ impl<T: Serialize> Serialize for Patched<T> {
 }
 
 /// Read an optional member of a merge fragment: absent is no member, the
-/// NGSI-LD Null is a removal, a JSON `null` no value of any member (clause
-/// 5.2.1), anything else the `T` it decodes as.
+/// NGSI-LD Null, bare or as a value object, is a removal, a JSON `null` no
+/// value of any member (clause 5.2.1), anything else the `T` it decodes as.
 ///
 /// # Errors
 ///
@@ -57,7 +57,7 @@ impl<T: Serialize> Serialize for Patched<T> {
 /// as a `T`, located at the member.
 pub(crate) fn patched_member<'n, T: DeserializeOwned, N: CompactNode<'n>>(member: Option<N>, name: RefusedMember) -> Result<Option<Patched<T>>, NodeReadError> {
     match member {
-        Some(node) if node.is_ngsi_ld_null() => Ok(Some(Patched::Null)),
+        Some(node) if is_null_string(node) => Ok(Some(Patched::Null)),
         Some(_) | None => Ok(optional_member(member, name)?.map(Patched::Set)),
     }
 }

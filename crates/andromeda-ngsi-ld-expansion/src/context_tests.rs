@@ -220,6 +220,42 @@ async fn the_proof_term_expands_under_its_scoped_context() {
     pretty_assertions::assert_eq!(member(value, "https://w3id.org/security#cryptosuite").len(), 1);
 }
 
+/// Clause 4.5.2.2: the `ngsildproof` scoped context sets no default language,
+/// so a request context's default tags the bare `entityIdSealed` on
+/// expansion; the seal is the identifier, which holds no language, and is
+/// stored as the identifier alone.
+#[tokio::test]
+async fn an_identifier_seal_tagged_by_a_default_language_is_stored_as_the_identifier() {
+    let both = entity(
+        &engine(),
+        json!({
+            "@context": {"@language": "fr"},
+            "id": "urn:ngsi-ld:Store:1", "type": "Store",
+            "address": {
+                "type": "Property",
+                "value": "Tiger Street 4",
+                "ngsildproof": {
+                    "type": "Property",
+                    "value": {"type": "DataIntegrityProof", "cryptosuite": "eddsa-jcs-2022"},
+                    "entityIdSealed": "urn:ngsi-ld:Store:1",
+                    "entityTypeSealed": "Store"
+                }
+            }
+        }),
+        Normalization::Entity,
+    )
+    .await
+    .expect("the fixture expands");
+    let document = both.processor.expect("the processor expands a proof under a default language");
+    let address = instance(&document, "https://uri.etsi.org/ngsi-ld/default-context/address");
+    let proof = &address
+        .sub_attributes()
+        .get("https://uri.etsi.org/ngsi-ld/ngsildproof")
+        .expect("the seal is a sub-attribute")
+        .instances()[0];
+    pretty_assertions::assert_eq!(proof.proof_seals().entity_id().map(Identifier::as_str), Some("urn:ngsi-ld:Store:1"));
+}
+
 /// What the walk does not model it declines, and the processor expands
 /// instead: the expansion with the fallback answers exactly what the processor
 /// reads, a document or the refusal of a shape the model cannot hold (a

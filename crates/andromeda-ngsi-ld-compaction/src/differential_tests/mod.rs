@@ -9,6 +9,7 @@
 
 mod checked_names;
 mod contexts;
+mod core_string_form_tests;
 mod core_term_alias_read_tests;
 mod corpus;
 mod deletions;

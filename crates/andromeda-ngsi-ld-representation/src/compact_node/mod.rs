@@ -49,7 +49,7 @@ use crate::{
     compact_node::{
         compact_member_name::CompactMemberName,
         context_reading::ContextReading,
-        null_reference::{is_null_reference, names_the_null},
+        null_reference::{is_null_object, names_the_null},
     },
     value_budget::ValueBudget,
 };
@@ -258,11 +258,11 @@ pub trait CompactNode<'n>: Copy + 'n {
     /// Whether the node, written in place of a whole attribute member, is the
     /// NGSI-LD Null in a spelling JSON-LD expands to the same Null (clause
     /// 4.5.0): the string itself, an array holding it alone (an array of one
-    /// element expands as that element), or a node reference whose `@id` is
-    /// it, alone or as the one element of an array.
+    /// element expands as that element), a node reference whose `@id` is it
+    /// or a value object holding it, alone or as the one element of an array.
     fn is_member_ngsi_ld_null(self) -> bool {
         match self.walk() {
-            NodeShape::Array(items) => only(items).is_some_and(|item| item.is_ngsi_ld_null() || is_null_reference(item)),
+            NodeShape::Array(items) => only(items).is_some_and(|item| item.is_ngsi_ld_null() || is_null_object(item)),
             NodeShape::Object(members) => names_the_null(members),
             NodeShape::String(text) => is_ngsi_ld_null(&text),
             NodeShape::Null | NodeShape::Boolean(_) | NodeShape::Number(_) | NodeShape::Geometry(_) => false,

@@ -333,7 +333,7 @@ fn screen_keys_in_entity(entity: &Entity, at: &[JsonPointerSegment], terms: &Exp
 fn screen_keys_in_geometry(geometry: &GeoPropertyValue, at: &[JsonPointerSegment], terms: &ExpansionKeyTerms) -> Result<(), CompactKeyError> {
     let foreign = match geometry {
         GeoPropertyValue::Geometry(geometry) => geometry.members().map(GeoJsonMembers::foreign),
-        GeoPropertyValue::Encoded(_) | GeoPropertyValue::Null | GeoPropertyValue::Oversized(_) => None,
+        GeoPropertyValue::Encoded(_) | GeoPropertyValue::Null(_) | GeoPropertyValue::Oversized(_) => None,
     };
     foreign.into_iter().flat_map(ForeignMembers::iter).try_for_each(|(name, value)| {
         let at = extended(at, member_segment(name.as_ref()));

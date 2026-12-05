@@ -6,14 +6,13 @@
 //! clause 4.6.3 `DateTime` rules.
 
 use crate::{
-    attribute::{instance_node::required, object_list::RelationshipObjectList},
+    attribute::object_list::RelationshipObjectList,
     compact_member::{decoded, decoded_dataset_selector, decoded_identifier},
     node_refusal::{NodeReadError, NodeRefusal, RefusedMember},
 };
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Identifier, time::date_time::NgsiLdDateTime};
 use andromeda_ngsi_ld_query::dataset_selector::DatasetSelector;
 use andromeda_ngsi_ld_representation::{compact_node::CompactNode, value_budget::ValueBudget};
-use cefact_units::UnitCode;
 use chrono::{DateTime, Utc};
 use serde::de::{DeserializeOwned, DeserializeSeed};
 use serde_json::Error as JsonError;
@@ -26,33 +25,6 @@ use std::{marker::PhantomData, str::FromStr};
 /// Returns [`NodeRefusal::AttributeName`] for a name that is no attribute name.
 pub(crate) fn attribute_name(attribute: &str) -> Result<AttributeName, NodeRefusal> {
     AttributeName::from_str(attribute).map_err(NodeRefusal::AttributeName)
-}
-
-/// Decode the `unitCode` of an instance of the attribute named `attribute`:
-/// absent is no unit, a JSON `null` is no value of any member (clause 5.2.1),
-/// and one that is no UN/CEFACT common code refuses the instance (Table
-/// 5.2.5-1).
-///
-/// # Errors
-///
-/// Returns [`NodeRefusal::Null`] for a `null` member and
-/// [`NodeRefusal::UnitCodeUnusable`] for a member that does not decode as a
-/// common code.
-pub(crate) fn unit_code_member<'n, N: CompactNode<'n>>(attribute: &str, member: Option<N>) -> Result<Option<UnitCode>, NodeReadError> {
-    let Some(member) = member else {
-        return Ok(None);
-    };
-    let member = required(member, RefusedMember::UnitCode)?;
-    match decoded::<UnitCode, N>(member) {
-        Ok(unit_code) => Ok(Some(unit_code)),
-        Err(source) => Err(refused_member(
-            RefusedMember::UnitCode,
-            NodeRefusal::UnitCodeUnusable {
-                attribute: attribute_name(attribute)?,
-                source,
-            },
-        )),
-    }
 }
 
 /// The refusal of the member `member`, located at it.

@@ -10,6 +10,7 @@ use crate::{
         member_reading::MemberReading,
         merge_member::MergeMember,
         object_list::ObjectListEntryRefusal,
+        patched::Patched,
         value::NgsiLdValue,
         value_member::ValueMember,
     },
@@ -27,6 +28,7 @@ use andromeda_ngsi_ld_representation::{
     core_term_aliases::CoreTermAliases,
     decode_message::DecodeMessage,
     expansion_key_terms::ExpansionKeyTerms,
+    string_literal::StringForm,
 };
 use pretty_assertions::assert_eq;
 use serde_json::{Value, json, value::RawValue};
@@ -111,7 +113,7 @@ fn a_typeless_object_with_value_reads_as_a_property_or_geo_property() {
     let Attribute::Property(property) = single(&json!({"value": 21, "unitCode": "CEL"})) else {
         panic!("a Property");
     };
-    assert_eq!(property.unit_code.map(|code| code.as_str().to_owned()).as_deref(), Some("CEL"));
+    assert_eq!(property.unit_code.map(|code| code.value().as_str().to_owned()).as_deref(), Some("CEL"));
     let geo = single(&json!({"value": {"type": "Point", "coordinates": [1, 2]}, "accuracy": 3}));
     let Attribute::GeoProperty(geo) = geo else {
         panic!("a GeoProperty: {geo:?}");
@@ -210,7 +212,7 @@ fn a_string_encoded_geometry_reads_as_a_geo_property() {
     let ValueMember::Read(GeoPropertyValue::Encoded(encoded)) = &geo.value else {
         panic!("the string form: {:?}", geo.value);
     };
-    assert_eq!(encoded.as_str(), text);
+    assert_eq!(encoded.value().as_str(), text);
     assert_eq!(refused(&json!({"type": "GeoProperty", "value": "not json"})).path.to_string(), "/value");
 }
 
@@ -221,8 +223,10 @@ fn a_bare_null_member_reads_as_the_ngsi_ld_null() {
 }
 
 /// Clause 4.5.0 with JSON-LD 1.1 expansion: the Null as the one element of
-/// an array, or as the `@id` of a node reference, expands to the same Null,
-/// so it stands for the whole member as the bare string does.
+/// an array, as the `@id` of a node reference, or as the string of a value
+/// object, the form compaction writes it in under a default language (JSON-LD
+/// 1.1 API section 6.3.2), expands to the same Null, so it stands for the
+/// whole member as the bare string does.
 #[test]
 fn every_spelling_of_the_null_in_place_of_the_member_reads_as_the_ngsi_ld_null() {
     for spelling in [
@@ -230,8 +234,34 @@ fn every_spelling_of_the_null_in_place_of_the_member_reads_as_the_ngsi_ld_null()
         json!({"@id": "urn:ngsi-ld:null"}),
         json!({"id": "urn:ngsi-ld:null"}),
         json!([{"@id": "urn:ngsi-ld:null"}]),
+        json!({"@value": "urn:ngsi-ld:null"}),
+        json!({"@value": "urn:ngsi-ld:null", "@language": "fr"}),
+        json!([{"@value": "urn:ngsi-ld:null"}]),
     ] {
         assert!(matches!(read("owner", &spelling), Ok(AttributeValue::NgsiLdNull)), "{spelling}");
+    }
+}
+
+/// Clause 5.5.12: a merge removes by the Null written as a value object what
+/// it removes by the bare Null, the whole member or an instance's value; under
+/// the `@json` term `json` the value object is JSON data, which a merge sets.
+#[test]
+fn a_merge_reads_the_null_written_as_a_value_object_as_a_removal() {
+    let merged = |member: &Value| {
+        let text = RawValue::from_string(member.to_string()).expect("the member is JSON");
+        <MergeMember as MemberReading>::from_node("owner", JsonPiece::new(&text)).expect("the merge member reads")
+    };
+    let value_object = json!({"@value": "urn:ngsi-ld:null"});
+    assert!(matches!(merged(&value_object), MergeMember::NgsiLdNull));
+    for (instance, removed) in [
+        (json!({"type": "Property", "value": value_object}), true),
+        (json!({"type": "ListProperty", "valueList": value_object}), true),
+        (json!({"type": "JsonProperty", "json": value_object}), false),
+    ] {
+        let MergeMember::Single(read) = merged(&instance) else {
+            panic!("{instance} is one instance");
+        };
+        assert_eq!(matches!(read.value, Some(Patched::Null)), removed, "{instance}");
     }
 }
 
@@ -241,7 +271,7 @@ fn a_geo_property_null_value_reads_typed() {
     let Attribute::GeoProperty(geo) = single(&json!({"type": "GeoProperty", "value": "urn:ngsi-ld:null"})) else {
         panic!("a GeoProperty");
     };
-    assert_eq!(geo.value, ValueMember::Read(GeoPropertyValue::Null));
+    assert_eq!(geo.value, ValueMember::Read(GeoPropertyValue::Null(StringForm::Bare)));
 }
 
 /// Clause 3.1 names the URN alone, so a `GeoProperty` valued with the IRI the

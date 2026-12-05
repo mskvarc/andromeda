@@ -28,9 +28,11 @@ use crate::{
         one_or_many::OneOrMany,
         patched::{Patched, patched_instant_member, patched_member},
         structure_budget,
+        unit_code_member::patched_unit_code_member,
         value::NgsiLdValue,
         value_member::ValueMember,
     },
+    formed_string::FormedString,
     node_refusal::{NodeReadError, NodeRefusal, RefusedMember, RefusedNode},
 };
 use andromeda_json_literal::JsonLiteral;
@@ -44,6 +46,7 @@ use andromeda_ngsi_ld_lexicon::{
 use andromeda_ngsi_ld_representation::{
     compact_node::{CompactNode, NodeMembers, compact_member_name::CompactMemberName},
     redefined_members::RedefinedMembers,
+    string_literal::is_null_string,
 };
 use andromeda_ngsi_ld_vocabulary::{compact::properties as compact_properties, keyword};
 use cefact_units::UnitCode;
@@ -78,8 +81,8 @@ pub struct MergeInstance {
     pub declaration: Declaration,
     /// The family's value member, when written.
     pub value: Option<Patched<MergeValue>>,
-    /// `unitCode`, a Property's own.
-    pub unit_code: Option<Patched<UnitCode>>,
+    /// `unitCode`, a Property's own, in the form it is written in.
+    pub unit_code: Option<Patched<FormedString<UnitCode>>>,
     /// `valueType`, the property families' own.
     pub value_type: Option<Patched<CoercedTerm>>,
     /// `objectType`, the relationship families' own.
@@ -130,7 +133,7 @@ impl MergeInstance {
         let mut redefined = mem::take(&mut members.redefined);
         let value = match members.value {
             None | Some(SortedValue::Redefined) => None,
-            Some(SortedValue::Node(node)) if node.is_ngsi_ld_null() => Some(Patched::Null),
+            Some(SortedValue::Node(node)) if is_null_value(reading, node) => Some(Patched::Null),
             Some(SortedValue::Node(node)) => {
                 let node = required(node, RefusedMember::Value(reading))?;
                 match typed_value_member(SortedValue::Node(node), &mut redefined, reading.compact_value_key(), |node| {
@@ -158,7 +161,7 @@ impl MergeInstance {
             family,
             declaration,
             value,
-            unit_code: patched_member(members.unit_code, RefusedMember::UnitCode)?,
+            unit_code: patched_unit_code_member(name, members.unit_code)?,
             value_type: patched_member(members.value_type, RefusedMember::ValueType)?,
             object_type: patched_member(members.object_type, RefusedMember::ObjectType)?,
             entity_id_sealed: members.entity_id_sealed.map(|seal| json(seal, RefusedMember::EntityIdSealed)).transpose()?,
@@ -284,6 +287,23 @@ impl Serialize for MergeInstance {
         }
         self.redefined.write_into(&mut map)?;
         map.end()
+    }
+}
+
+/// Whether the value member `node` of an instance of `family` is the NGSI-LD
+/// Null: the string, bare or as the value object compaction writes it in
+/// under a default language (JSON-LD 1.1 API section 6.3.2), but under the
+/// `@json` term `json`, where a value object is JSON data, bare alone.
+fn is_null_value<'n, N: CompactNode<'n>>(family: AttributeType, node: N) -> bool {
+    match family {
+        AttributeType::JsonProperty => node.is_ngsi_ld_null(),
+        AttributeType::Property
+        | AttributeType::Relationship
+        | AttributeType::VocabProperty
+        | AttributeType::GeoProperty
+        | AttributeType::LanguageProperty
+        | AttributeType::ListProperty
+        | AttributeType::ListRelationship => is_null_string(node),
     }
 }
 

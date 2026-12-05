@@ -87,6 +87,8 @@ mod temporal_tests;
 mod unexpandable_reference_tests;
 #[cfg(test)]
 mod value_limit_tests;
+#[cfg(test)]
+mod value_object_input_tests;
 
 #[cfg(test)]
 andromeda_architecture_checks::dependency_boundary! {

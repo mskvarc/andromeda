@@ -19,7 +19,7 @@ andromeda-ngsi-ld-geometry.workspace = true
 andromeda-ngsi-ld-lexicon.workspace = true
 andromeda-ngsi-ld-number.workspace = true
 andromeda-ngsi-ld-vocabulary.workspace = true
-derive_more = { version = "2.1.1", features = ["display"] }
+derive_more = { version = "2.1.1", features = ["as_ref", "display"] }
 foldhash = "0.2.0"
 jsonld-syntax = "0.29.0"
 serde = { version = "1.0.229", features = ["derive"] }

@@ -20,7 +20,7 @@ use crate::{
         instance::{Attribute, AttributeValue},
         key_screening::{member_segment, screen_keys_in_instances, screen_keys_in_redefined},
         member_decoding::refusal,
-        member_value_reading::present_member,
+        member_value_reading::{present_member, present_member_by},
         structure_budget,
     },
     attribute_strip::AttributeStrip,
@@ -299,8 +299,8 @@ fn written_scope<'n, N: CompactNode<'n>>(node: N) -> Result<Option<WrittenScope>
         let instances = instances_of(compact_properties::SCOPE, node)?;
         return Ok(Some(WrittenScope::Reified(instances)));
     }
-    let paths: Option<ScopeMember> = optional(node, RefusedMember::Scope)?;
-    Ok(paths.map(WrittenScope::Paths))
+    let paths = present_member_by(node, RefusedMember::Scope, ScopeMember::from_node)?;
+    Ok(Some(WrittenScope::Paths(paths)))
 }
 
 #[cfg(test)]

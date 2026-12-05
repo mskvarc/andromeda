@@ -185,7 +185,7 @@ impl<'a> ReifiedInstance<'a> {
         }
         match self.attribute {
             Attribute::Property(property) => property.value.read().map_or(self.written_family(), |value| ValueBody(value).typeless_family()),
-            Attribute::GeoProperty(geo_property) if geo_property.value.read() == Some(&GeoPropertyValue::Null) => {
+            Attribute::GeoProperty(geo_property) if matches!(geo_property.value.read(), Some(GeoPropertyValue::Null(_))) => {
                 deletion_typeless_family(self.written_family())
             }
             Attribute::VocabProperty(_) | Attribute::LanguageProperty(_) | Attribute::JsonProperty(_) | Attribute::ListProperty(_) => {

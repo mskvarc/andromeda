@@ -204,8 +204,8 @@ fn held_or_typed(geo_property: &GeoProperty) -> FeatureGeometry<'_> {
 const fn typed(value: &GeoPropertyValue) -> FeatureGeometry<'_> {
     match value {
         GeoPropertyValue::Geometry(geometry) => FeatureGeometry::Typed(geometry),
-        GeoPropertyValue::Encoded(encoded) => FeatureGeometry::Form(encoded.form()),
-        GeoPropertyValue::Null | GeoPropertyValue::Oversized(_) => FeatureGeometry::Undefined,
+        GeoPropertyValue::Encoded(encoded) => FeatureGeometry::Form(encoded.value().form()),
+        GeoPropertyValue::Null(_) | GeoPropertyValue::Oversized(_) => FeatureGeometry::Undefined,
     }
 }
 

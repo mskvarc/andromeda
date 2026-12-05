@@ -43,7 +43,7 @@ use ngsi_ld::{
 
 /// The instant of the one instance every probe holds, inside the window of every temporal read of
 /// [`json_literal_reads`](crate::json_literal_reads).
-const OBSERVED_AT: &str = "2022-08-09T18:25:02Z";
+pub(crate) const OBSERVED_AT: &str = "2022-08-09T18:25:02Z";
 
 /// An instant before the window of every temporal read of [`json_literal_reads`](crate::json_literal_reads), for an
 /// instance a later write replaces.

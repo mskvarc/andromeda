@@ -124,7 +124,9 @@ pub(crate) fn attribute_member(name: &AttributeName, items: Vec<ExpandedItem>) -
 }
 
 /// Read the `scope` member (clause 4.18): its paths, or its deletion by the
-/// NGSI-LD Null alone.
+/// NGSI-LD Null alone. A Scope is an NGSI-LD String, which holds no language
+/// or direction, so the tag a default `@language` or `@direction` gives a bare
+/// Scope on expansion is no part of the path stored.
 fn scope_member(items: &[ExpandedItem]) -> Result<Slot<Scopes>, EntityRefusal> {
     scope_slot(items.iter().map(|item| match item {
         item if is_null(item) => ScopeItem::Null,

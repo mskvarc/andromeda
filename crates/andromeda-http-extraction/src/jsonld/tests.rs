@@ -648,8 +648,13 @@ async fn an_entity_refused_for_a_keyword_spelling_names_the_member_in_its_detail
         ),
         (
             "location",
-            location(json!({"@type": "Point", "coordinates": [1.5, 2.5], "@value": 1})),
-            "the request body does not decode: the value at /location/value is refused: invalid 'value' member: the geometry holds the JSON-LD keyword '@value'; a geometry holds GeoJSON members alone, of which 'type' and 'id' may also be written '@type' and '@id'",
+            location(json!({"@type": "Point", "coordinates": [1.5, 2.5], "@index": "a"})),
+            "the request body does not decode: the value at /location/value is refused: invalid 'value' member: the geometry holds the JSON-LD keyword '@index'; a geometry holds GeoJSON members alone, of which 'type' and 'id' may also be written '@type' and '@id'",
+        ),
+        (
+            "location",
+            location(json!({"@value": 1})),
+            "the request body does not decode: the value at /location/value is refused: invalid 'value' member: the '@value' of the value object is not a string",
         ),
         (
             "location",

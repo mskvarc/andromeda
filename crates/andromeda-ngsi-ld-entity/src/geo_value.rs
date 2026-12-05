@@ -10,16 +10,20 @@
 
 use crate::geometry_value::GeometryValue;
 use andromeda_ngsi_ld_geometry::{form::GeometryForm, geojson::GeometryError};
+use serde::Serialize;
 
 /// A geometry written as a JSON string (clause 4.7.2).
 ///
 /// Admitted only when the text parses into a geometry object, so the parsed
-/// form is always available beside the text that is written back.
-#[derive(Clone, Debug, PartialEq)]
+/// form is always available beside the text that is written back. It is
+/// serialised as the string it was written as.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(transparent)]
 pub struct EncodedGeometry {
     /// The text as written.
     text: String,
     /// The geometry the text parses into.
+    #[serde(skip)]
     form: GeometryForm,
 }
 
