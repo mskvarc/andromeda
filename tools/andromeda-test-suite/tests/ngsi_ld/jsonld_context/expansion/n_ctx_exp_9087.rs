@@ -3,7 +3,7 @@
 use andromeda_test_suite::{
     attribute_matcher::property,
     broker::{self, BrokerClient},
-    core_context::core_entry,
+    core_context::under_inline_context,
     entity_matcher::has_attribute,
     hosted_context::HostedContext,
     namespace::Namespace,
@@ -13,7 +13,7 @@ use andromeda_test_suite::{
 use googletest::prelude::*;
 use http::StatusCode;
 use ngsi_ld::{
-    http::{ContextDelivery, headers::Accept},
+    http::headers::Accept,
     model::{Context, ContextEntry, Entity, ErrorType, InlineContext, LocalContext, NgsiLdMediaType, OneOrMany},
 };
 
@@ -22,10 +22,10 @@ use ngsi_ld::{
 /// back under the core @context.
 fn in_body(broker: &BrokerClient, namespace: &Namespace, type_definition: &str) -> Result<BrokerClient> {
     let device = namespace.suffixed("Device");
-    let inline = format!(r#"{{"@type": {type_definition}, "{device}": "https://uri.etsi.org/ngsi-ld/default-context/{device}"}}"#).parse::<InlineContext>()?;
-    Ok(broker
-        .with_context(Context::Multiple(vec![ContextEntry::Inline(inline), core_entry()?]))?
-        .with_context_delivery(ContextDelivery::LdJsonBody))
+    Ok(under_inline_context(
+        broker,
+        &format!(r#"{{"@type": {type_definition}, "{device}": "https://uri.etsi.org/ngsi-ld/default-context/{device}"}}"#),
+    )?)
 }
 
 /// Pins: Create Entity under a body @context `[{"@type": {"@protected": true}, <the test's own type term>}, core]` and under

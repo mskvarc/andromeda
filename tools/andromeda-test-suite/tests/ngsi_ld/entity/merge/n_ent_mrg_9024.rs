@@ -3,7 +3,7 @@
 use andromeda_test_suite::{
     attribute_matcher::any_attribute,
     broker,
-    core_context::core_entry,
+    core_context::under_inline_context,
     entity_matcher::has_attribute,
     namespace::Namespace,
     outcome::Done,
@@ -12,8 +12,8 @@ use andromeda_test_suite::{
 use googletest::prelude::*;
 use http::StatusCode;
 use ngsi_ld::{
-    http::{ContextDelivery, UncheckedDocument, headers::Accept, operation::MergeEntity},
-    model::{Context, ContextEntry, DateTime, Entity, EntityFragment, InlineContext, Lossless, NgsiLdMediaType, RawJson, Value},
+    http::{UncheckedDocument, headers::Accept, operation::MergeEntity},
+    model::{DateTime, Entity, EntityFragment, Lossless, NgsiLdMediaType, RawJson, Value},
 };
 
 /// Pins: Merge Entity with a concise `testedAt` 2018-12-04T12:00:00.000Z under a user @context coercing `testedAt`
@@ -29,7 +29,12 @@ async fn n_ent_mrg_9024_a_concise_value_under_a_term_coerced_to_date_time_is_mer
     let broker = broker::front()?;
     let vehicle_coerced_id = namespace.urn("Vehicle", "coerced")?;
     let vehicle_type = namespace.entity_type("Vehicle")?;
-    let body_context = broker.with_context(Context::Multiple(vec![ContextEntry::Inline(format!(r#"{{"testedAt": {{"@id": "https://example.org/{namespace}/testedAt", "@type": "https://uri.etsi.org/ngsi-ld/DateTime"}}, "testedAtNote": {{"@id": "https://example.org/{namespace}/testedAtNote", "@type": "https://uri.etsi.org/ngsi-ld/DateTime"}}}}"#).parse::<InlineContext>()?), core_entry()?]))?.with_context_delivery(ContextDelivery::LdJsonBody);
+    let body_context = under_inline_context(
+        &broker,
+        &format!(
+            r#"{{"testedAt": {{"@id": "https://example.org/{namespace}/testedAt", "@type": "https://uri.etsi.org/ngsi-ld/DateTime"}}, "testedAtNote": {{"@id": "https://example.org/{namespace}/testedAtNote", "@type": "https://uri.etsi.org/ngsi-ld/DateTime"}}}}"#
+        ),
+    )?;
     let vehicle_coerced = Entity::builder()
         .id(vehicle_coerced_id.clone())
         .entity_type(vehicle_type)

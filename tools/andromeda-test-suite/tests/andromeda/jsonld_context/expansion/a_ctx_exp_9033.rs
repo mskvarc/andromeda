@@ -3,7 +3,7 @@
 use andromeda_test_suite::{
     broker,
     config::BrokerRole,
-    core_context::core_entry,
+    core_context::under_inline_context,
     data_integrity_proof::{proof_json, proof_value, shadowing_terms},
     namespace::Namespace,
     outcome::Done,
@@ -12,10 +12,7 @@ use andromeda_test_suite::{
 };
 use googletest::prelude::*;
 use http::{HeaderValue, Method, StatusCode, header::ACCEPT};
-use ngsi_ld::{
-    http::ContextDelivery,
-    model::{Context, ContextEntry, Entity, InlineContext, Proof, Property},
-};
+use ngsi_ld::model::{Entity, Proof, Property};
 use serde_json::Value as Json;
 
 /// Pins: On a broker with remote @context fetching disabled, an Entity created under a user @context defining every
@@ -32,12 +29,7 @@ async fn a_ctx_exp_9033_a_broker_that_fetches_nothing_keeps_a_w3c_proof_unchange
     let namespace = Namespace::fresh();
     let offline = broker::client(BrokerRole::SingleTenant)?;
     let vocabulary = format!("https://example.org/{namespace}/vocab/");
-    let writer = offline
-        .with_context(Context::Multiple(vec![
-            ContextEntry::Inline(shadowing_terms(&vocabulary).parse::<InlineContext>()?),
-            core_entry()?,
-        ]))?
-        .with_context_delivery(ContextDelivery::LdJsonBody);
+    let writer = under_inline_context(&offline, &shadowing_terms(&vocabulary))?;
     let store_id = namespace.urn("Store", 1)?;
     let proof = Proof::builder(proof_value())
         .entity_id_sealed(store_id.as_str())

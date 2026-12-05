@@ -2,15 +2,15 @@
 
 use andromeda_test_suite::{
     broker,
-    core_context::core_entry,
+    core_context::under_inline_context,
     namespace::Namespace,
     problem::{answered, problem},
 };
 use googletest::prelude::*;
 use http::StatusCode;
 use ngsi_ld::{
-    http::{ContextDelivery, UncheckedDocument, headers::Accept, operation::CreateEntity},
-    model::{Context, ContextEntry, Entity, ErrorType, InlineContext, Lossless, NgsiLdMediaType, RawJson},
+    http::{UncheckedDocument, headers::Accept, operation::CreateEntity},
+    model::{Entity, ErrorType, Lossless, NgsiLdMediaType, RawJson},
 };
 
 /// The detail of the refusal of an entry whose member is the node reference `id`, the Core name of every spelling.
@@ -26,12 +26,7 @@ const NODE_REFERENCE: &str = "the request body does not decode: the value at /ro
 async fn n_ctx_exp_9075_an_object_list_entry_written_as_a_node_reference_is_refused_in_every_spelling() -> Result<()> {
     let namespace = Namespace::fresh();
     let broker = broker::front()?;
-    let aliasing = broker
-        .with_context(Context::Multiple(vec![
-            ContextEntry::Inline(r#"{"ident": "@id"}"#.parse::<InlineContext>()?),
-            core_entry()?,
-        ]))?
-        .with_context_delivery(ContextDelivery::LdJsonBody);
+    let aliasing = under_inline_context(&broker, r#"{"ident": "@id"}"#)?;
     let vehicle_type = namespace.entity_type("Vehicle")?;
     let first = namespace.urn("City", 1)?;
     let second = namespace.urn("City", 2)?;

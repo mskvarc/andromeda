@@ -1,14 +1,14 @@
 //! A followed page presents the base of the client's own context.
 
 use andromeda_test_suite::{
-    base_identifiers::{BaseIdentifiers, based_context},
+    base_identifiers::{BaseIdentifiers, based_context, under_base},
     broker,
     namespace::Namespace,
     outcome::Done,
 };
 use googletest::prelude::*;
 use ngsi_ld::{
-    http::{ContextDelivery, headers::Accept, operation::QueryMethod},
+    http::{headers::Accept, operation::QueryMethod},
     model::NgsiLdMediaType,
 };
 
@@ -29,7 +29,7 @@ async fn n_ctx_cmp_9018_a_followed_page_presents_the_base_of_the_clients_own_con
     let json_ld = broker.with_accept(Accept::new(NgsiLdMediaType::JsonLd));
     for base in &bases {
         let context = based_context(Some(base))?;
-        let posting = json_ld.with_context(context.clone())?.with_context_delivery(ContextDelivery::LdJsonBody);
+        let posting = under_base(&json_ld, Some(base))?;
         let first = posting
             .entities()
             .query()

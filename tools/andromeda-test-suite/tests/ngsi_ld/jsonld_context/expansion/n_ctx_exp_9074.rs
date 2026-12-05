@@ -2,7 +2,7 @@
 
 use andromeda_test_suite::{
     broker,
-    core_context::core_entry,
+    core_context::under_inline_context,
     geometry_matcher::geometry,
     geometry_members::geo_property_geometry,
     namespace::Namespace,
@@ -11,8 +11,8 @@ use andromeda_test_suite::{
 use googletest::prelude::*;
 use http::StatusCode;
 use ngsi_ld::{
-    http::{ContextDelivery, UncheckedDocument, headers::Accept, operation::CreateEntity},
-    model::{Context, ContextEntry, Entity, InlineContext, Lossless, NgsiLdMediaType, RawJson, Value},
+    http::{UncheckedDocument, headers::Accept, operation::CreateEntity},
+    model::{Entity, Lossless, NgsiLdMediaType, RawJson, Value},
 };
 
 /// Pins: Create Entity whose `location` geometry writes the member `id` as `id`, as `@id`, and as `ident` under a
@@ -24,12 +24,7 @@ use ngsi_ld::{
 async fn n_ctx_exp_9074_a_geometry_holding_at_id_or_an_alias_of_it_is_read() -> Result<()> {
     let namespace = Namespace::fresh();
     let broker = broker::front()?;
-    let aliasing = broker
-        .with_context(Context::Multiple(vec![
-            ContextEntry::Inline(r#"{"ident": "@id"}"#.parse::<InlineContext>()?),
-            core_entry()?,
-        ]))?
-        .with_context_delivery(ContextDelivery::LdJsonBody);
+    let aliasing = under_inline_context(&broker, r#"{"ident": "@id"}"#)?;
     let vehicle_type = namespace.entity_type("Vehicle")?;
     let geometry_id = format!("urn:ngsi-ld:Geometry:{namespace}-1");
     for (suffix, spelling, writer) in [("plain", "id", &broker), ("keyword", "@id", &broker), ("alias", "ident", &aliasing)] {

@@ -3,8 +3,7 @@
 use andromeda_test_suite::{
     body_json::json_equals,
     broker::{self, BrokerClient},
-    core_context::core_entry,
-    json_literal_contexts::{Route, Terms, inline_context, reader, stored_context},
+    json_literal_contexts::{Route, Terms, reader, stored_context, writer},
     json_literal_probes::Probe,
     json_literal_reads::{Call, Form, Reading, Subject, read},
     namespace::Namespace,
@@ -12,8 +11,8 @@ use andromeda_test_suite::{
 use googletest::prelude::*;
 use http::StatusCode;
 use ngsi_ld::{
-    http::{ContextDelivery, UncheckedDocument, operation::CreateEntity},
-    model::{Context, ContextEntry, Entity, Lossless, RawJson},
+    http::{UncheckedDocument, operation::CreateEntity},
+    model::{Context, Entity, Lossless, RawJson},
 };
 
 /// The arrays written under the alias of `hasJSON`.
@@ -41,12 +40,7 @@ async fn create(client: &BrokerClient, probe: &Probe, literal: &str) -> Result<(
 async fn n_ctx_exp_9089_a_json_array_written_under_an_alias_with_a_set_container_is_stored_as_written() -> Result<()> {
     let namespace = Namespace::fresh();
     let broker = broker::front()?;
-    let in_body = broker
-        .with_context(Context::Multiple(vec![
-            ContextEntry::Inline(inline_context(&namespace, Route::Walk, Terms::SetAliases)?),
-            core_entry()?,
-        ]))?
-        .with_context_delivery(ContextDelivery::LdJsonBody);
+    let in_body = writer(&broker, &namespace, Route::Walk, Terms::SetAliases)?;
     let stored = stored_context(&broker, &namespace, Route::Walk, Terms::SetAliases).await?;
     let by_link = broker.with_context(Context::Single(stored.entry()?))?;
     let core = reader(&broker, &namespace, Route::Core, Terms::None).await?;

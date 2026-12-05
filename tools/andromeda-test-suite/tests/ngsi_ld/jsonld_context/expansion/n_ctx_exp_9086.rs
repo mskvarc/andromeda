@@ -3,17 +3,14 @@
 use andromeda_test_suite::{
     base_identifiers::BaseIdentifiers,
     broker,
-    core_context::core_entry,
+    core_context::under_inline_context,
     namespace::Namespace,
     problem::problem,
     remote_context::RemoteContexts,
 };
 use googletest::prelude::*;
 use http::StatusCode;
-use ngsi_ld::{
-    http::ContextDelivery,
-    model::{Context, ContextEntry, Entity, ErrorType, InlineContext},
-};
+use ngsi_ld::model::{Context, Entity, ErrorType};
 use serde_json::json;
 
 /// The detail of the refusal of the context where it is written in the body.
@@ -43,12 +40,7 @@ async fn n_ctx_exp_9086_a_relative_vocabulary_beside_a_body_base_expands_as_the_
         .entity_type(ids.entity_type.clone())
         .property("speed", 3)
         .build()?;
-    let in_body = broker
-        .with_context(Context::Multiple(vec![
-            ContextEntry::Inline(definition.to_string().parse::<InlineContext>()?),
-            core_entry()?,
-        ]))?
-        .with_context_delivery(ContextDelivery::LdJsonBody);
+    let in_body = under_inline_context(&broker, &definition.to_string())?;
     expect_that!(
         &in_body.with_responses().entities().create(&fast).send().await,
         problem(StatusCode::BAD_REQUEST, ErrorType::BadRequestData).with_detail(BODY_DETAIL),

@@ -1,10 +1,10 @@
 //! A body base that is null or relative is admitted and changes nothing.
 
 use andromeda_test_suite::{
-    base_identifiers::{BaseIdentifiers, base_definition, base_document, based_context},
+    base_identifiers::{BaseIdentifiers, base_definition, base_document, under_base},
     body_json::json_equals,
     broker,
-    core_context::core_entry,
+    core_context::under_inline_context,
     hosted_context::HostedContext,
     namespace::Namespace,
     outcome::Done,
@@ -14,8 +14,8 @@ use andromeda_test_suite::{
 use googletest::prelude::*;
 use http::StatusCode;
 use ngsi_ld::{
-    http::{ContextDelivery, headers::Accept},
-    model::{Context, ContextEntry, ErrorType, InlineContext, NgsiLdMediaType},
+    http::headers::Accept,
+    model::{Context, ContextEntry, ErrorType, NgsiLdMediaType},
 };
 
 /// The detail of the refusal of a body `@base` that is `true`, which is neither an IRI reference nor `null`.
@@ -38,10 +38,8 @@ async fn n_ctx_exp_9085_a_body_base_that_is_null_or_relative_is_admitted_and_cha
     contexts
         .serve("ctx/relative-base.jsonld", &base_document(Some("things/")), Some("application/ld+json"))
         .await?;
-    let null_base = broker.with_context(based_context(None)?)?.with_context_delivery(ContextDelivery::LdJsonBody);
-    let relative_base = broker
-        .with_context(based_context(Some("things/"))?)?
-        .with_context_delivery(ContextDelivery::LdJsonBody);
+    let null_base = under_base(&broker, None)?;
+    let relative_base = under_base(&broker, Some("things/"))?;
     let served = broker.with_context(Context::Single(contexts.reference("ctx/relative-base.jsonld")?))?;
     let stored = HostedContext::add(&broker, &Context::Single(ContextEntry::Inline(base_definition(Some("things/"))?))).await?;
     let linked = broker.with_context(Context::Single(stored.entry()?))?;
@@ -70,12 +68,7 @@ async fn n_ctx_exp_9085_a_body_base_that_is_null_or_relative_is_admitted_and_cha
         .or_fail()?
         .expect_refused(&relative_base, "a relative id under a relative @base")
         .await?;
-    let not_a_reference = broker
-        .with_context(Context::Multiple(vec![
-            ContextEntry::Inline(r#"{"@base": true}"#.parse::<InlineContext>()?),
-            core_entry()?,
-        ]))?
-        .with_context_delivery(ContextDelivery::LdJsonBody);
+    let not_a_reference = under_inline_context(&broker, r#"{"@base": true}"#)?;
     let refused = not_a_reference
         .with_responses()
         .entities()

@@ -3,7 +3,7 @@
 use andromeda_test_suite::{
     attribute_matcher::{AttributeMatcher, any_attribute},
     broker::{self, BrokerClient},
-    core_context::core_entry,
+    core_context::under_inline_context,
     entity_matcher::has_attribute,
     namespace::Namespace,
     problem::{answered, problem},
@@ -13,28 +13,11 @@ use http::StatusCode;
 use iri_rs::{Iri, iri};
 use ngsi_ld::{
     http::{
-        ContextDelivery,
         UncheckedDocument,
         headers::Accept,
         operation::{AppendAttributes, CreateEntity, PartialAttributeUpdate, ReplaceAttribute, ReplaceEntity, UpdateAttributes},
     },
-    model::{
-        Attribute,
-        AttributeName,
-        Change,
-        Context,
-        ContextEntry,
-        Entity,
-        EntityFragment,
-        EntityId,
-        EntityTypeName,
-        ErrorType,
-        InlineContext,
-        Lossless,
-        NgsiLdMediaType,
-        Property,
-        RawJson,
-    },
+    model::{Attribute, AttributeName, Change, Entity, EntityFragment, EntityId, EntityTypeName, ErrorType, Lossless, NgsiLdMediaType, Property, RawJson},
 };
 
 /// The IRI the `settings` term of the probe context expands to.
@@ -107,10 +90,7 @@ async fn n_cmn_val_9024_every_non_merge_write_refuses_a_json_literal_holding_the
     let broker = broker::front()?;
     let probe_type = namespace.entity_type("LiteralProbe")?;
     let config: AttributeName = "config".parse()?;
-    let settings: InlineContext = format!(r#"{{"settings": {{"@id": "{SETTINGS}", "@type": "@json"}}}}"#).parse()?;
-    let body_context = broker
-        .with_context(Context::Multiple(vec![ContextEntry::Inline(settings), core_entry()?]))?
-        .with_context_delivery(ContextDelivery::LdJsonBody);
+    let body_context = under_inline_context(&broker, &format!(r#"{{"settings": {{"@id": "{SETTINGS}", "@type": "@json"}}}}"#))?;
     for spelling in [Spelling::Keyed, Spelling::Typed] {
         let word = spelling.word();
         let null_property = spelling.property(r#""urn:ngsi-ld:null""#)?;

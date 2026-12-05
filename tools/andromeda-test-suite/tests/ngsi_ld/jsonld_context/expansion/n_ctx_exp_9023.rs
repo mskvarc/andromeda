@@ -3,7 +3,7 @@
 use andromeda_test_suite::{
     broker,
     config::SuiteConfig,
-    core_context::core_entry,
+    core_context::under_inline_context,
     namespace::Namespace,
     notification_sink::NotificationSink,
     problem::{answered, problem},
@@ -13,8 +13,8 @@ use bytes::Bytes;
 use googletest::prelude::*;
 use http::{HeaderValue, Method, StatusCode, header::CONTENT_TYPE};
 use ngsi_ld::{
-    http::{ContextDelivery, headers::Accept},
-    model::{Context, ContextEntry, ErrorType, InlineContext, NgsiLdMediaType},
+    http::headers::Accept,
+    model::{ErrorType, NgsiLdMediaType},
     query::IdPattern,
     registration::{CSourceRegistration, EntityInfo, RegistrationInfo},
     subscription::{Endpoint, NotificationParams, Subscription},
@@ -35,12 +35,7 @@ async fn n_ctx_exp_9023_subscriptions_and_registrations_refuse_an_embedded_conte
     let core = config.core_context();
     let device_type = namespace.entity_type("Device")?;
     let endpoint = Endpoint::builder(sink.endpoint(1)?).accept(NgsiLdMediaType::Json).build()?;
-    let body_context = broker
-        .with_context(Context::Multiple(vec![
-            ContextEntry::Inline(format!(r#"{{"Device_{namespace}": "https://test.andromeda/{namespace}/Device"}}"#).parse::<InlineContext>()?),
-            core_entry()?,
-        ]))?
-        .with_context_delivery(ContextDelivery::LdJsonBody);
+    let body_context = under_inline_context(&broker, &format!(r#"{{"Device_{namespace}": "https://test.andromeda/{namespace}/Device"}}"#))?;
     // The model refuses an @context inside an entity selector, so every refused document is sent as written.
     let refused_subscription = |kind: &str, id: &str, selector: &str, uri: &str| {
         format!(

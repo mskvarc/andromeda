@@ -2,15 +2,15 @@
 
 use andromeda_test_suite::{
     broker,
-    core_context::core_entry,
+    core_context::under_inline_context,
     namespace::Namespace,
     problem::{answered, problem},
 };
 use googletest::prelude::*;
 use http::StatusCode;
 use ngsi_ld::{
-    http::{ContextDelivery, UncheckedDocument, headers::Accept, operation::CreateEntity},
-    model::{Context, ContextEntry, Entity, ErrorType, InlineContext, Lossless, NgsiLdMediaType, RawJson},
+    http::{UncheckedDocument, headers::Accept, operation::CreateEntity},
+    model::{Entity, ErrorType, Lossless, NgsiLdMediaType, RawJson},
 };
 
 /// Pins: Create Entity whose Property value holds a JSON literal (an @json-coerced member or an @json value object)
@@ -21,12 +21,7 @@ use ngsi_ld::{
 async fn n_ent_cre_9018_a_create_refuses_a_json_literal_holding_the_null_under_a_key() -> Result<()> {
     let namespace = Namespace::fresh();
     let broker = broker::front()?;
-    let body_context = broker
-        .with_context(Context::Multiple(vec![
-            ContextEntry::Inline(r#"{"settings": {"@id": "https://example.org/settings", "@type": "@json"}}"#.parse::<InlineContext>()?),
-            core_entry()?,
-        ]))?
-        .with_context_delivery(ContextDelivery::LdJsonBody);
+    let body_context = under_inline_context(&broker, r#"{"settings": {"@id": "https://example.org/settings", "@type": "@json"}}"#)?;
     let literal_probe_create_keyed_id = namespace.urn("LiteralProbe", "create-keyed")?;
     let literal_probe_type = namespace.entity_type("LiteralProbe")?;
     let literal_probe_create_typed_id = namespace.urn("LiteralProbe", "create-typed")?;
