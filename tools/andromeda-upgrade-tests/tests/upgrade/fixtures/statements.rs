@@ -54,6 +54,11 @@ pub(crate) fn integers(values: &[i32]) -> SimpleExpr {
     cast(array_literal(values.iter().map(|value| Expr::val(*value))), PostgresType::IntegerArray)
 }
 
+/// A `bigint[]`.
+pub(crate) fn bigints(values: &[i64]) -> SimpleExpr {
+    cast(array_literal(values.iter().map(|value| Expr::val(*value))), PostgresType::BigintArray)
+}
+
 /// A `smallint[]`.
 pub(crate) fn smallints(values: &[i16]) -> SimpleExpr {
     cast(array_literal(values.iter().map(|value| Expr::val(*value))), PostgresType::SmallintArray)

@@ -2630,6 +2630,7 @@ dependencies = [
  "andromeda-subscription-forwarding",
  "andromeda-temporal",
  "andromeda-tenancy",
+ "bigdecimal",
  "chrono",
  "pretty_assertions",
  "sea-query",
