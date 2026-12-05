@@ -3,7 +3,7 @@
 use andromeda_test_suite::{
     attribute_matcher::attribute_of,
     broker::{self, BrokerClient},
-    core_context::core_entry,
+    core_context::under_inline_context,
     entity_matcher::has_attribute,
     namespace::Namespace,
     problem::{answered, problem},
@@ -11,8 +11,8 @@ use andromeda_test_suite::{
 use googletest::prelude::*;
 use http::StatusCode;
 use ngsi_ld::{
-    http::{ContextDelivery, UncheckedDocument, UncheckedRequest, headers::Accept, operation::CreateEntity},
-    model::{AttributeKind, Context, ContextEntry, Entity, EntityId, EntityTypeName, ErrorType, InlineContext, Lossless, NgsiLdMediaType, RawJson},
+    http::{UncheckedDocument, UncheckedRequest, headers::Accept, operation::CreateEntity},
+    model::{AttributeKind, Entity, EntityId, EntityTypeName, ErrorType, Lossless, NgsiLdMediaType, RawJson},
 };
 
 /// The body @context defining `o` as the term of `ngsi-ld:hasObject`.
@@ -40,12 +40,7 @@ fn create_request(writer: &BrokerClient, id: &EntityId, vehicle_type: &EntityTyp
 async fn n_ctx_exp_9076_the_defined_object_list_entry_spellings_are_read_each_under_its_own_context() -> Result<()> {
     let namespace = Namespace::fresh();
     let broker = broker::front()?;
-    let aliasing = broker
-        .with_context(Context::Multiple(vec![
-            ContextEntry::Inline(OBJECT_ALIAS.parse::<InlineContext>()?),
-            core_entry()?,
-        ]))?
-        .with_context_delivery(ContextDelivery::LdJsonBody);
+    let aliasing = under_inline_context(&broker, OBJECT_ALIAS)?;
     let vehicle_type = namespace.entity_type("Vehicle")?;
     let first = namespace.urn("City", 1)?;
     let second = namespace.urn("City", 2)?;

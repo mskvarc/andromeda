@@ -2,15 +2,15 @@
 
 use andromeda_test_suite::{
     broker,
-    core_context::core_entry,
+    core_context::under_inline_context,
     namespace::Namespace,
     problem::{answered, problem},
 };
 use googletest::prelude::*;
 use http::StatusCode;
 use ngsi_ld::{
-    http::{ContextDelivery, UncheckedDocument, headers::Accept, operation::CreateOrUpdateTemporalEvolution},
-    model::{Context, ContextEntry, ErrorType, InlineContext, JsonProperty, Lossless, NgsiLdMediaType, RawJson, evolution::TemporalEntity},
+    http::{UncheckedDocument, headers::Accept, operation::CreateOrUpdateTemporalEvolution},
+    model::{ErrorType, JsonProperty, Lossless, NgsiLdMediaType, RawJson, evolution::TemporalEntity},
     query::temporal_query,
 };
 
@@ -22,12 +22,7 @@ use ngsi_ld::{
 async fn n_tmp_ups_9007_a_temporal_create_refuses_the_null_under_a_key() -> Result<()> {
     let namespace = Namespace::fresh();
     let broker = broker::front()?;
-    let body_context = broker
-        .with_context(Context::Multiple(vec![
-            ContextEntry::Inline(r#"{"settings": {"@id": "https://example.org/settings", "@type": "@json"}}"#.parse::<InlineContext>()?),
-            core_entry()?,
-        ]))?
-        .with_context_delivery(ContextDelivery::LdJsonBody);
+    let body_context = under_inline_context(&broker, r#"{"settings": {"@id": "https://example.org/settings", "@type": "@json"}}"#)?;
     let literal_probe_temporal_structured_value_id = namespace.urn("LiteralProbe", "temporal-structured-value")?;
     let literal_probe_type = namespace.entity_type("LiteralProbe")?;
     let literal_probe_temporal_json_coerced_key_id = namespace.urn("LiteralProbe", "temporal-json-coerced-key")?;

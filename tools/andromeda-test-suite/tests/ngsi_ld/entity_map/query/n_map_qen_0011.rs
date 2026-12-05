@@ -1,12 +1,12 @@
 //! A posted query under a scoped or unreachable context creates no map.
 
-use andromeda_test_suite::{broker, config::SuiteConfig, core_context::core_entry, namespace::Namespace, outcome::Done, problem::problem};
+use andromeda_test_suite::{broker, config::SuiteConfig, core_context::under_inline_context, namespace::Namespace, outcome::Done, problem::problem};
 use googletest::prelude::*;
 use http::{HeaderName, StatusCode};
 use iri_rs::IriRefBuf;
 use ngsi_ld::{
-    http::{ContextDelivery, headers::Accept, operation::QueryMethod},
-    model::{Context, ContextEntry, Entity, ErrorType, InlineContext, NgsiLdMediaType, Property},
+    http::{headers::Accept, operation::QueryMethod},
+    model::{Context, ContextEntry, Entity, ErrorType, NgsiLdMediaType, Property},
     query::temporal_query,
 };
 
@@ -23,12 +23,10 @@ async fn n_map_qen_0011_a_posted_query_under_a_scoped_or_unreachable_context_cre
     let unreachable = config.unreachable_origin().origin().ascii_serialization();
     let vehicle_id = namespace.urn("Vehicle", 1)?;
     let vehicle_type = namespace.entity_type("Vehicle")?;
-    let body_context = broker
-        .with_context(Context::Multiple(vec![
-            ContextEntry::Inline(format!(r#"{{"speed": {{"@id": "https://test.andromeda/{namespace}/speed", "@context": {{}}}}}}"#).parse::<InlineContext>()?),
-            core_entry()?,
-        ]))?
-        .with_context_delivery(ContextDelivery::LdJsonBody);
+    let body_context = under_inline_context(
+        &broker,
+        &format!(r#"{{"speed": {{"@id": "https://test.andromeda/{namespace}/speed", "@context": {{}}}}}}"#),
+    )?;
     let linked = broker.with_context(Context::Single(ContextEntry::Reference(IriRefBuf::new(format!(
         "{unreachable}/contexts/{namespace}/missing.jsonld"
     ))?)))?;

@@ -3,7 +3,7 @@
 use andromeda_test_suite::{
     attribute_matcher::property,
     broker,
-    core_context::core_entry,
+    core_context::under_inline_context,
     entity_matcher::has_attribute,
     language_map_matcher::has_language_map,
     namespace::Namespace,
@@ -15,27 +15,11 @@ use googletest::prelude::*;
 use http::StatusCode;
 use ngsi_ld::{
     http::{
-        ContextDelivery,
         UncheckedDocument,
         headers::Accept,
         operation::{BatchMerge, MergeEntity},
     },
-    model::{
-        Attribute,
-        Context,
-        ContextEntry,
-        Entity,
-        EntityFragment,
-        InlineContext,
-        LanguageMap,
-        LanguageProperty,
-        Lossless,
-        NgsiLdMediaType,
-        Property,
-        RawJson,
-        Value,
-        ValuePatch,
-    },
+    model::{Attribute, Entity, EntityFragment, LanguageMap, LanguageProperty, Lossless, NgsiLdMediaType, Property, RawJson, Value, ValuePatch},
 };
 
 /// Pins: Merge Entity and Batch Entity Merge setting a key of a structured value, a key of a JSON literal and one
@@ -50,10 +34,7 @@ async fn n_bat_mrg_9004_a_value_key_a_literal_key_and_a_language_are_deleted_as_
     let null_deep_single_id = namespace.urn("NullDeep", "single")?;
     let null_deep_type = namespace.entity_type("NullDeep")?;
     let null_deep_batched_id = namespace.urn("NullDeep", "batched")?;
-    let settings: InlineContext = r#"{"settings": {"@id": "https://example.org/settings", "@type": "@json"}}"#.parse()?;
-    let body_context = broker
-        .with_context(Context::Multiple(vec![ContextEntry::Inline(settings), core_entry()?]))?
-        .with_context_delivery(ContextDelivery::LdJsonBody);
+    let body_context = under_inline_context(&broker, r#"{"settings": {"@id": "https://example.org/settings", "@type": "@json"}}"#)?;
     for id in [&null_deep_single_id, &null_deep_batched_id] {
         let entity = Entity::builder()
             .id(id.clone())

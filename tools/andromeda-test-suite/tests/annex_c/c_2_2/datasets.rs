@@ -3,15 +3,11 @@
 
 use crate::{
     printed_document::{expect_with_any_context, sort_list_by},
-    served_context::{ServedContexts, core_context, linked, ok_body, retrieved_ld},
+    served_context::{ServedContexts, linked, ok_body, retrieved_ld},
 };
-use andromeda_test_suite::{broker, namespace::Namespace};
+use andromeda_test_suite::{broker, core_context::under_inline_context, namespace::Namespace};
 use googletest::prelude::*;
-use iri_rs::IriRefBuf;
-use ngsi_ld::{
-    http::ContextDelivery,
-    model::{Context, ContextEntry, Entity, InlineContext, Input, NgsiLdMediaType, Property, RawJson, Uri, Value},
-};
+use ngsi_ld::model::{Entity, Input, NgsiLdMediaType, Property, Uri, Value};
 use serde_json::{Value as Json, json};
 use url::Url;
 
@@ -28,13 +24,6 @@ fn terms(namespace: &Namespace) -> Json {
 /// Serves the example's multi-attribute `@context` and answers its URL.
 async fn multi_attribute_context(served: &ServedContexts, namespace: &Namespace) -> Result<Url> {
     served.serve("multiAttribute.jsonld", &json!({"@context": terms(namespace)})).await
-}
-
-/// The `@context` the example's create writes in its body: the terms, then the core `@context`.
-fn inline_context(namespace: &Namespace) -> Result<Context> {
-    let inline = InlineContext::try_from(terms(namespace).to_string().parse::<RawJson>()?)?;
-    let core = IriRefBuf::new(core_context()?.to_string())?;
-    Ok(Context::Multiple(vec![ContextEntry::Inline(inline), ContextEntry::Reference(core)]))
 }
 
 /// The dataset id `urn:ngsi-ld:Property:<ns>-<source>-speed`.
@@ -60,9 +49,7 @@ async fn created_vehicle(namespace: &Namespace) -> Result<Entity<Input>> {
                 .dataset_id(dataset(namespace, "gpsBxyz123")?),
         )
         .build()?;
-    broker::front()?
-        .with_context(inline_context(namespace)?)?
-        .with_context_delivery(ContextDelivery::LdJsonBody)
+    under_inline_context(&broker::front()?, &terms(namespace).to_string())?
         .entities()
         .create(&vehicle)
         .send()

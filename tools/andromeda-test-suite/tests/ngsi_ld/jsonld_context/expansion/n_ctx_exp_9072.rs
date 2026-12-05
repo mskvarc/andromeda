@@ -3,7 +3,7 @@
 use andromeda_test_suite::{
     attribute_matcher::geo_property,
     broker::{self, BrokerClient},
-    core_context::core_entry,
+    core_context::under_inline_context,
     entity_matcher::has_attribute,
     namespace::Namespace,
     problem::{answered, problem},
@@ -11,15 +11,12 @@ use andromeda_test_suite::{
 use googletest::prelude::*;
 use http::StatusCode;
 use ngsi_ld::{
-    http::{ContextDelivery, UncheckedDocument, UncheckedRequest, headers::Accept, operation::CreateEntity},
+    http::{UncheckedDocument, UncheckedRequest, headers::Accept, operation::CreateEntity},
     model::{
-        Context,
-        ContextEntry,
         Entity,
         EntityId,
         EntityTypeName,
         ErrorType,
-        InlineContext,
         Lossless,
         NgsiLdMediaType,
         RawJson,
@@ -59,12 +56,7 @@ fn create_request(writer: &BrokerClient, id: &EntityId, vehicle_type: &EntityTyp
 async fn n_ctx_exp_9072_a_geometry_given_as_a_json_string_is_read_as_geojson_and_not_through_the_context() -> Result<()> {
     let namespace = Namespace::fresh();
     let broker = broker::front()?;
-    let aliasing = broker
-        .with_context(Context::Multiple(vec![
-            ContextEntry::Inline(r#"{"tps": "@type"}"#.parse::<InlineContext>()?),
-            core_entry()?,
-        ]))?
-        .with_context_delivery(ContextDelivery::LdJsonBody);
+    let aliasing = under_inline_context(&broker, r#"{"tps": "@type"}"#)?;
     let vehicle_type = namespace.entity_type("Vehicle")?;
     let read_id = namespace.urn("Vehicle", "read")?;
     let request = create_request(&broker, &read_id, &vehicle_type, STRING_TYPE)?;

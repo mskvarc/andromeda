@@ -2,15 +2,15 @@
 
 use andromeda_test_suite::{
     broker::{self, BrokerClient},
-    core_context::core_entry,
+    core_context::under_inline_context,
     namespace::Namespace,
     problem::problem,
 };
 use googletest::prelude::*;
 use http::StatusCode;
 use ngsi_ld::{
-    http::{ContextDelivery, UncheckedDocument, headers::Accept, operation::CreateEntity},
-    model::{Context, ContextEntry, Entity, EntityTypeName, ErrorType, InlineContext, Lossless, NgsiLdMediaType, RawJson},
+    http::{UncheckedDocument, headers::Accept, operation::CreateEntity},
+    model::{Entity, EntityTypeName, ErrorType, Lossless, NgsiLdMediaType, RawJson},
 };
 
 /// Writes the probe `suffix` carrying `location` as a Property under the name `spelling` through `client`, and
@@ -43,10 +43,7 @@ async fn n_ent_cre_9064_location_written_as_a_property_under_any_spelling_of_its
     let probe_type = namespace.entity_type("GeoMemberProbe")?;
     expect_refused(&broker, &namespace, &probe_type, "prefixed", "ngsi-ld:location").await?;
     expect_refused(&broker, &namespace, &probe_type, "expanded", "https://uri.etsi.org/ngsi-ld/location").await?;
-    let alias: InlineContext = r#"{"whereabouts": "https://uri.etsi.org/ngsi-ld/location"}"#.parse()?;
-    let aliasing = broker
-        .with_context(Context::Multiple(vec![ContextEntry::Inline(alias), core_entry()?]))?
-        .with_context_delivery(ContextDelivery::LdJsonBody);
+    let aliasing = under_inline_context(&broker, r#"{"whereabouts": "https://uri.etsi.org/ngsi-ld/location"}"#)?;
     expect_refused(&aliasing, &namespace, &probe_type, "aliased", "whereabouts").await?;
     let page = broker
         .with_accept(Accept::new(NgsiLdMediaType::Json))

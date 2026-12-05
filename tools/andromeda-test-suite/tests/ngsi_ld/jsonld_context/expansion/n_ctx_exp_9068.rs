@@ -2,15 +2,15 @@
 
 use andromeda_test_suite::{
     broker,
-    core_context::core_entry,
+    core_context::under_inline_context,
     namespace::Namespace,
     problem::{answered, problem},
 };
 use googletest::prelude::*;
 use http::StatusCode;
 use ngsi_ld::{
-    http::{ContextDelivery, headers::Accept},
-    model::{Context, ContextEntry, Entity, ErrorType, InlineContext, NgsiLdMediaType},
+    http::headers::Accept,
+    model::{Entity, ErrorType, NgsiLdMediaType},
 };
 
 /// Pins: Create Entity whose body @context defines the empty term answers 400 `BadRequestData` with a detail naming
@@ -21,12 +21,7 @@ use ngsi_ld::{
 async fn n_ctx_exp_9068_a_body_context_defining_the_empty_term_is_refused_with_the_term_named_in_quotes() -> Result<()> {
     let namespace = Namespace::fresh();
     let broker = broker::front()?;
-    let body_context = broker
-        .with_context(Context::Multiple(vec![
-            ContextEntry::Inline(format!(r#"{{"": {{"@id": "https://example.org/{namespace}/x/", "@type": "@id"}}}}"#).parse::<InlineContext>()?),
-            core_entry()?,
-        ]))?
-        .with_context_delivery(ContextDelivery::LdJsonBody);
+    let body_context = under_inline_context(&broker, &format!(r#"{{"": {{"@id": "https://example.org/{namespace}/x/", "@type": "@id"}}}}"#))?;
     let thing_id = namespace.urn("Thing", 1)?;
     let thing = Entity::builder().id(thing_id.clone()).entity_type(namespace.entity_type("Thing")?).build()?;
     let answer = body_context.with_responses().entities().create(&thing).send().await;

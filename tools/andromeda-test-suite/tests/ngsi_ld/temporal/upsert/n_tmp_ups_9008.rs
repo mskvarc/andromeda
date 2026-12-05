@@ -3,7 +3,7 @@
 use andromeda_test_suite::{
     attribute_matcher::any_attribute,
     broker,
-    core_context::core_entry,
+    core_context::under_inline_context,
     evolution_matcher::has_evolution,
     namespace::Namespace,
     problem::answered,
@@ -11,12 +11,9 @@ use andromeda_test_suite::{
 use googletest::prelude::*;
 use http::StatusCode;
 use ngsi_ld::{
-    http::{ContextDelivery, headers::Accept},
+    http::headers::Accept,
     model::{
         AttributeKind,
-        Context,
-        ContextEntry,
-        InlineContext,
         NgsiLdMediaType,
         Property,
         evolution::{DeletedInstance, TemporalEntity},
@@ -32,12 +29,7 @@ use ngsi_ld::{
 async fn n_tmp_ups_9008_a_temporal_create_still_records_a_deleted_instance() -> Result<()> {
     let namespace = Namespace::fresh();
     let broker = broker::front()?;
-    let body_context = broker
-        .with_context(Context::Multiple(vec![
-            ContextEntry::Inline(r#"{"settings": {"@id": "https://example.org/settings", "@type": "@json"}}"#.parse::<InlineContext>()?),
-            core_entry()?,
-        ]))?
-        .with_context_delivery(ContextDelivery::LdJsonBody);
+    let body_context = under_inline_context(&broker, r#"{"settings": {"@id": "https://example.org/settings", "@type": "@json"}}"#)?;
     let literal_probe_temporal_deleted_id = namespace.urn("LiteralProbe", "temporal-deleted")?;
     let literal_probe_type = namespace.entity_type("LiteralProbe")?;
     let literal_probe_temporal_deleted_evolution = TemporalEntity::builder()

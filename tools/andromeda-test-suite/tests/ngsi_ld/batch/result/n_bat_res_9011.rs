@@ -3,7 +3,7 @@
 use andromeda_test_suite::{
     attribute_matcher::any_attribute,
     broker,
-    core_context::core_entry,
+    core_context::under_inline_context,
     entity_matcher::has_attribute,
     namespace::Namespace,
     nth::nth,
@@ -19,26 +19,11 @@ use ngsi_ld::{
     http::{
         BatchOperationResult,
         BatchOutcome,
-        ContextDelivery,
         UncheckedDocument,
         headers::Accept,
         operation::{BatchCreate, BatchUpsert, UpsertMode},
     },
-    model::{
-        Attribute,
-        Context,
-        ContextEntry,
-        Entity,
-        EntityFragment,
-        ErrorType,
-        InlineContext,
-        Lossless,
-        NgsiLdMediaType,
-        Property,
-        RawJson,
-        Value,
-        ValuePatch,
-    },
+    model::{Attribute, Entity, EntityFragment, ErrorType, Lossless, NgsiLdMediaType, Property, RawJson, Value, ValuePatch},
 };
 
 /// Pins: Batch create, upsert, upsert in update mode and update each refuse, as its own `BadRequestData` error,
@@ -50,12 +35,7 @@ use ngsi_ld::{
 async fn n_bat_res_9011_every_batch_write_refuses_only_the_entity_holding_a_null_keyed_json_literal() -> Result<()> {
     let namespace = Namespace::fresh();
     let broker = broker::front()?;
-    let body_context = broker
-        .with_context(Context::Multiple(vec![
-            ContextEntry::Inline(r#"{"settings": {"@id": "https://example.org/settings", "@type": "@json"}}"#.parse::<InlineContext>()?),
-            core_entry()?,
-        ]))?
-        .with_context_delivery(ContextDelivery::LdJsonBody);
+    let body_context = under_inline_context(&broker, r#"{"settings": {"@id": "https://example.org/settings", "@type": "@json"}}"#)?;
     let literal_probe_batch_create_refused_id = namespace.urn("LiteralProbe", "batch-create-refused")?;
     let literal_probe_type = namespace.entity_type("LiteralProbe")?;
     let literal_probe_batch_create_written_id = namespace.urn("LiteralProbe", "batch-create-written")?;

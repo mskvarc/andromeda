@@ -3,7 +3,7 @@
 use andromeda_test_suite::{
     attribute_matcher::geo_property,
     broker::{self, BrokerClient},
-    core_context::core_entry,
+    core_context::under_inline_context,
     entity_matcher::has_attribute,
     namespace::Namespace,
     problem::answered,
@@ -12,13 +12,11 @@ use andromeda_test_suite::{
 use googletest::prelude::*;
 use http::StatusCode;
 use ngsi_ld::{
-    http::{ContextDelivery, UncheckedDocument, headers::Accept, operation::CreateEntity},
+    http::{UncheckedDocument, headers::Accept, operation::CreateEntity},
     model::{
         Context,
-        ContextEntry,
         Entity,
         EntityId,
-        InlineContext,
         Lossless,
         NgsiLdMediaType,
         RawJson,
@@ -82,9 +80,7 @@ async fn n_ctx_exp_9070_the_three_spellings_of_a_geometrys_type_create_the_same_
         // The model writes a geometry's type as `type` only, so `location` is written as text.
         let location: RawJson = format!(r#"{{"type": "GeoProperty", "value": {value}}}"#).parse()?;
         let document = UncheckedDocument::from_entity(&vehicle, Lossless::Normalized).set_member("location", &location);
-        let writer = broker
-            .with_context(Context::Multiple(vec![ContextEntry::Inline(context.parse::<InlineContext>()?), core_entry()?]))?
-            .with_context_delivery(ContextDelivery::LdJsonBody);
+        let writer = under_inline_context(&broker, context)?;
         let request = writer.unchecked(&CreateEntity::builder().entity(&vehicle).build())?.document(&document);
         expect_that!(&writer.send_unchecked(request).await, answered(StatusCode::CREATED), "{value}");
         ids.push(id);

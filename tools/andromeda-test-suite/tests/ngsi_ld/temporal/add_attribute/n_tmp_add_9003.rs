@@ -4,7 +4,7 @@ use andromeda_test_suite::{
     attribute_matcher::any_attribute,
     broker,
     config::SuiteConfig,
-    core_context::core_entry,
+    core_context::under_inline_context,
     evolution_matcher::{has_evolution, instance_id_at},
     namespace::Namespace,
     nth::nth,
@@ -17,8 +17,8 @@ use bytes::Bytes;
 use googletest::prelude::*;
 use http::{HeaderValue, Method, StatusCode, header::CONTENT_TYPE};
 use ngsi_ld::{
-    http::{ContextDelivery, headers::Accept},
-    model::{Context, ContextEntry, ErrorType, InlineContext, JsonProperty, NgsiLdMediaType, Property, RawJson, Value, evolution::TemporalEntity},
+    http::headers::Accept,
+    model::{ErrorType, JsonProperty, NgsiLdMediaType, Property, RawJson, Value, evolution::TemporalEntity},
     query::temporal_query,
 };
 
@@ -32,12 +32,7 @@ async fn n_tmp_add_9003_adding_or_modifying_a_temporal_instance_refuses_the_null
     let namespace = Namespace::fresh();
     let broker = broker::front()?;
     let config = SuiteConfig::get()?;
-    let body_context = broker
-        .with_context(Context::Multiple(vec![
-            ContextEntry::Inline(r#"{"settings": {"@id": "https://example.org/settings", "@type": "@json"}}"#.parse::<InlineContext>()?),
-            core_entry()?,
-        ]))?
-        .with_context_delivery(ContextDelivery::LdJsonBody);
+    let body_context = under_inline_context(&broker, r#"{"settings": {"@id": "https://example.org/settings", "@type": "@json"}}"#)?;
     let literal_probe_temporal_existing_id = namespace.urn("LiteralProbe", "temporal-existing")?;
     let literal_probe_type = namespace.entity_type("LiteralProbe")?;
     let core = config.core_context();

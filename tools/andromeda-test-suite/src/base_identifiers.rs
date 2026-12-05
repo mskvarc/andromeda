@@ -8,7 +8,8 @@
 use crate::{
     attribute_matcher::{AttributeMatcher, attribute_of, property, relationship},
     body_json::json_equals,
-    core_context::{CoreContextError, core_entry},
+    broker::BrokerClient,
+    core_context::{CoreContextError, InlineContextClientError, core_entry, under_inline_context},
     entity_matcher::has_attribute,
     evolution_matcher::has_evolution,
     identity_matcher::has_id,
@@ -69,13 +70,28 @@ pub enum BaseIdentifiersError {
     Json(#[from] InvalidJson),
 }
 
+/// The text of the inline context definition `{"@base": <base>}`, which holds `null` for a `base` of `None`.
+fn base_text(base: Option<&str>) -> String {
+    json!({"@base": base}).to_string()
+}
+
 /// The inline context definition `{"@base": <base>}`, which holds `null` for a `base` of `None`.
 ///
 /// # Errors
 ///
 /// Returns [`InlineContextError`] when the definition does not read back as an object, which it always does.
 pub fn base_definition(base: Option<&str>) -> Result<InlineContext, InlineContextError> {
-    json!({"@base": base}).to_string().parse()
+    base_text(base).parse()
+}
+
+/// `broker` writing every body as `application/ld+json` under the `@base` definition for `base` followed by the core
+/// `@context`, both carried in the body.
+///
+/// # Errors
+///
+/// Returns [`InlineContextClientError`] when the core `@context` cannot be named or the client refuses the `@context`.
+pub fn under_base(broker: &BrokerClient, base: Option<&str>) -> Result<BrokerClient, InlineContextClientError> {
+    under_inline_context(broker, &base_text(base))
 }
 
 /// The `@context` an `application/ld+json` body carries to set `base`: the `@base` definition, then the core `@context`.

@@ -2,7 +2,7 @@
 
 use andromeda_test_suite::{
     broker,
-    core_context::core_entry,
+    core_context::under_inline_context,
     data_integrity_proof::{proof_json, proof_value, shadowing_terms},
     namespace::Namespace,
     outcome::Done,
@@ -11,8 +11,8 @@ use andromeda_test_suite::{
 use googletest::prelude::*;
 use http::StatusCode;
 use ngsi_ld::{
-    http::{ContextDelivery, headers::Accept, operation::RetrieveEntity},
-    model::{Context, ContextEntry, Entity, InlineContext, Lossless, NgsiLdMediaType, Proof, Property},
+    http::{headers::Accept, operation::RetrieveEntity},
+    model::{Entity, Lossless, NgsiLdMediaType, Proof, Property},
 };
 use serde_json::Value as Json;
 
@@ -27,12 +27,7 @@ async fn n_ent_ret_9041_a_proof_written_with_w3c_terms_reads_back_as_written_wha
     let namespace = Namespace::fresh();
     let broker = broker::front()?;
     let vocabulary = format!("https://example.org/{namespace}/vocab/");
-    let writer = broker
-        .with_context(Context::Multiple(vec![
-            ContextEntry::Inline(shadowing_terms(&vocabulary).parse::<InlineContext>()?),
-            core_entry()?,
-        ]))?
-        .with_context_delivery(ContextDelivery::LdJsonBody);
+    let writer = under_inline_context(&broker, &shadowing_terms(&vocabulary))?;
     let store_id = namespace.urn("Store", 1)?;
     let proof = Proof::builder(proof_value())
         .entity_id_sealed(store_id.as_str())

@@ -7,6 +7,7 @@
 
 use crate::{
     broker::BrokerClient,
+    core_context::under_inline_context,
     hosted_context::HostedContext,
     namespace::{Namespace, NamespaceError},
 };
@@ -104,14 +105,15 @@ impl Route {
     }
 }
 
-/// The document of `route` with `terms` as the inline @context a request body names beside the core one.
+/// A client of `broker` writing every body as `application/ld+json` under the document of `route` with `terms` followed
+/// by the core `@context`, both carried in the body.
 ///
 /// # Errors
 ///
-/// Fails when the route is [`Route::Core`], which has no document.
-pub fn inline_context(namespace: &Namespace, route: Route, terms: Terms) -> Result<InlineContext> {
+/// Fails when the route is [`Route::Core`], which has no document, or when the client refuses the `@context`.
+pub fn writer(broker: &BrokerClient, namespace: &Namespace, route: Route, terms: Terms) -> Result<BrokerClient> {
     let text = route.document(namespace, terms)?.or_fail()?;
-    Ok(text.parse::<InlineContext>()?)
+    Ok(under_inline_context(broker, &text)?)
 }
 
 /// Stores the document of `route` with `terms` on `broker`, in the client's tenant, and names it.

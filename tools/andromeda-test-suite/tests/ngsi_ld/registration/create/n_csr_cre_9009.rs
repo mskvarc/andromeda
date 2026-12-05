@@ -3,7 +3,7 @@
 use andromeda_test_suite::{
     broker,
     config::SuiteConfig,
-    core_context::core_entry,
+    core_context::under_inline_context,
     geometry_matcher::{GeometryMatcher, geometry},
     namespace::Namespace,
     problem::answered,
@@ -11,8 +11,8 @@ use andromeda_test_suite::{
 use googletest::prelude::*;
 use http::StatusCode;
 use ngsi_ld::{
-    http::{ContextDelivery, UncheckedDocument, headers::Accept, operation::RegisterContextSource},
-    model::{Context, ContextEntry, InlineContext, NgsiLdMediaType, RawJson, Value},
+    http::{UncheckedDocument, headers::Accept, operation::RegisterContextSource},
+    model::{NgsiLdMediaType, RawJson, Value},
     registration::{CSourceRegistration, EntityInfo, RegistrationInfo},
 };
 
@@ -35,12 +35,7 @@ async fn n_csr_cre_9009_a_registrations_geometries_are_read_in_the_three_spellin
     let namespace = Namespace::fresh();
     let broker = broker::front()?;
     let config = SuiteConfig::get()?;
-    let aliasing = broker
-        .with_context(Context::Multiple(vec![
-            ContextEntry::Inline(r#"{"tps": "@type"}"#.parse::<InlineContext>()?),
-            core_entry()?,
-        ]))?
-        .with_context_delivery(ContextDelivery::LdJsonBody);
+    let aliasing = under_inline_context(&broker, r#"{"tps": "@type"}"#)?;
     let registration_id = namespace.registration_id("geometries")?;
     let probe_type = namespace.entity_type("GeometryProbe")?;
     let registration = CSourceRegistration::builder(config.unreachable_origin().as_str())
