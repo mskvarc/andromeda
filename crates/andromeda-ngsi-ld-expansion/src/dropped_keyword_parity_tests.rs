@@ -4,6 +4,11 @@
 use crate::expansion_fixture::engine;
 use andromeda_json_literal::{JsonLiteral, piece::JsonPiece};
 use andromeda_jsonld::{context_spec::ContextSpec, engine::expansion_context::ExpansionContext};
+use andromeda_ngsi_ld_model::attribute::{
+    instance::AttributeValue,
+    key_screening::{member_segment, screen_keys_in_member},
+    member_reading::MemberReading,
+};
 use andromeda_ngsi_ld_representation::{
     compact_key_admission::{compact_key_error::CompactKeyError, screen_keys_in_nested_value},
     expansion_key_terms::ExpansionKeyTerms,
@@ -181,4 +186,52 @@ async fn a_key_its_context_maps_to_null_is_dropped_by_the_processor_and_refused_
             "{value}"
         );
     }
+}
+
+/// The expanded `hasLanguageMap` of a language map.
+const HAS_LANGUAGE_MAP: &str = "https://uri.etsi.org/ngsi-ld/hasLanguageMap";
+
+/// JSON-LD 1.1 API, Expansion Algorithm steps 13.7.4.2 and 13.8.3.7: the
+/// processor keeps a map key only for the items of its value, and the rule
+/// refuses an entry holding none.
+#[tokio::test]
+async fn a_map_entry_holding_no_value_is_dropped_by_the_processor_and_refused_by_the_rule() {
+    for (value, kept) in [
+        (
+            json!({"languageMap": {"en": [], "fr": "x"}}),
+            json!([{(HAS_LANGUAGE_MAP): [{"@language": "fr", "@value": "x"}]}]),
+        ),
+        (
+            json!({"dataset": {"k": [[], {"@set": []}], "@none": {"name": "y"}}}),
+            json!([{"https://uri.etsi.org/ngsi-ld/hasDataset": [{(NAME): [{"@value": "y"}]}]}]),
+        ),
+    ] {
+        pretty_assertions::assert_eq!(expanded_value(&value).await, kept, "{value}");
+        assert!(matches!(screened(&value), Err(CompactKeyError::EmptyMapEntry { .. })), "{value}");
+    }
+}
+
+/// JSON-LD 1.1 API, Expansion Algorithm step 13.7.4.2: the processor drops
+/// the tag of a `LanguageProperty` written with no string, and the rule over
+/// the typed language map refuses it.
+#[tokio::test]
+async fn an_empty_entry_of_a_language_property_is_dropped_by_the_processor_and_refused_by_the_rule() {
+    let label = json!({"type": "LanguageProperty", "languageMap": {"en": [], "fr": "x"}});
+    let context = engine().expansion_context(&ContextSpec::none()).await.expect("the core context processes");
+    let document = json!({"id": "urn:ngsi-ld:Probe:1", "type": "Probe", "label": label});
+    let expanded = context
+        .expand_text(&engine(), document.to_string().as_bytes())
+        .await
+        .expect("the processor expands the document")
+        .into_serde_json();
+    pretty_assertions::assert_eq!(
+        expanded[0]["https://uri.etsi.org/ngsi-ld/default-context/label"][0][HAS_LANGUAGE_MAP],
+        json!([{"@language": "fr", "@value": "x"}])
+    );
+    let text = RawValue::from_string(label.to_string()).expect("the fixture is JSON");
+    let member = <AttributeValue as MemberReading>::from_node("label", JsonPiece::new(&text)).expect("the attribute decodes");
+    assert!(matches!(
+        screen_keys_in_member(&member, &[member_segment("label")], ExpansionKeyTerms::core()),
+        Err(CompactKeyError::EmptyMapEntry { .. })
+    ));
 }

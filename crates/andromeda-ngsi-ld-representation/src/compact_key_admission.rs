@@ -27,6 +27,10 @@
 //!   (Expansion Algorithm step 13.3);
 //! - `@index` beside `@set`, which expansion drops with the set object it
 //!   reads as its values (section 9.7, Expansion Algorithm step 17.2);
+//! - an entry of a language, index, identifier or type map that holds no
+//!   value, only empty arrays or sets, which expansion drops with its key, as
+//!   it keeps a key only for the items of its value (Expansion Algorithm steps
+//!   13.7.4.2 and 13.8.3.7);
 //! - an empty key, or an empty `type`, inside an attribute: JSON-LD 1.1 forbids
 //!   defining the empty string as a term, so IRI expansion turns it into the
 //!   `@vocab` IRI itself, and IRI compaction returns a vocabulary-relative
@@ -197,7 +201,8 @@ fn screen_slot<'n, N: CompactNode<'n>>(value: N, slot: Slot, terms: &ExpansionKe
     }
 }
 
-/// Walk the values of a map whose keys are no terms, each read as JSON-LD.
+/// Walk the values of a map whose keys are no terms, each read as JSON-LD,
+/// refusing an entry that holds no value.
 fn screen_map_values<'n, N: CompactNode<'n>>(
     members: &NodeMembers<'n, N>,
     terms: &ExpansionKeyTerms,
@@ -205,10 +210,32 @@ fn screen_map_values<'n, N: CompactNode<'n>>(
 ) -> Result<(), CompactKeyError> {
     members.iter().try_for_each(|(name, value)| {
         path.push(member_segment(name));
-        let outcome = screen_slot(value, Slot::Node, terms, path);
+        let outcome = if expands_to_nothing(value, terms) {
+            Err(CompactKeyError::EmptyMapEntry { path: pointer_at(path) })
+        } else {
+            screen_slot(value, Slot::Node, terms, path)
+        };
         path.pop();
         outcome
     })
+}
+
+/// Whether `value` expands to no item: an empty array, an array whose
+/// elements each expand to none, or a set object whose `@set` expands to none
+/// (JSON-LD 1.1 API, Expansion Algorithm steps 5.2 and 17.2). A JSON `null`
+/// is left to the null rule.
+fn expands_to_nothing<'n, N: CompactNode<'n>>(value: N, terms: &ExpansionKeyTerms) -> bool {
+    match value.shape() {
+        NodeShape::Array(items) => items.into_iter().all(|item| expands_to_nothing(item, terms)),
+        NodeShape::Object(members) => {
+            ObjectKind::of(&members, terms) == ObjectKind::Set
+                && members
+                    .iter()
+                    .filter(|(name, _)| terms.keyword_of(name) == Some(Keyword::Set))
+                    .all(|(_, set)| expands_to_nothing(set, terms))
+        }
+        NodeShape::Null | NodeShape::Boolean(_) | NodeShape::Number(_) | NodeShape::String(_) | NodeShape::Geometry(_) => false,
+    }
 }
 
 /// Refuse an object read as JSON-LD that carries a key the rules refuse, and

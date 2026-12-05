@@ -33,7 +33,10 @@
 
 use andromeda_ngsi_ld_expansion::written_member::{WrittenMember, WrittenMemberRef};
 use andromeda_ngsi_ld_model::{
-    attribute::key_screening::{member_segment, screen_keys_in_member, screen_keys_in_merge_member, screen_keys_in_redefined},
+    attribute::{
+        key_screening::{member_segment, screen_keys_in_member, screen_keys_in_redefined},
+        merge_key_screening::screen_keys_in_merge_member,
+    },
     entity::{Entity, EntityPatch},
 };
 use andromeda_ngsi_ld_number::json_value::json_pointer::JsonPointerSegment;

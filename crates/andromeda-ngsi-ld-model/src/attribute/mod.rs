@@ -23,6 +23,7 @@ pub mod member_reading;
 mod member_reading_tests;
 pub(crate) mod member_value_reading;
 pub mod merge_instance;
+pub mod merge_key_screening;
 pub mod merge_member;
 pub mod merge_value;
 pub mod nested_null;
