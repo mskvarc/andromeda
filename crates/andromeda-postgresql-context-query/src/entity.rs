@@ -51,12 +51,15 @@ pub struct EntityQuery {
     /// whose reads take one access path whatever is bound (none changes with
     /// a `scopeQ` or a Linked Entity hop), once per connection without their
     /// values, every other gated page with its bound values, and each gated
-    /// page without the parallel workers a gated-off branch would launch.
+    /// page without the parallel workers a gated-off branch would launch. A
+    /// plain page whose geo-query reads a named `GeoProperty`'s instance rows
+    /// is planned with its bound values too.
     pub planning: StatementPlanning,
     /// How PostgreSQL may plan the statement `total` runs: a keyed count with
     /// its bound values, for the same pricing, and so a count walking behind
     /// the `Object` level of its guard, whose equalities read typed columns
-    /// alone.
+    /// alone, and a count whose geo-query reads a named `GeoProperty`'s
+    /// instance rows.
     pub total_planning: StatementPlanning,
     /// Whether the rows `select` reads are the page.
     pub answer: PageAnswer,

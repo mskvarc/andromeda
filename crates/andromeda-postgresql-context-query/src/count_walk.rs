@@ -32,6 +32,7 @@ use crate::{
     entity_conditions::{GeoFilter, QFilter, build_entity_conditions},
     entity_relations::EntityRelations,
     entity_total::{TotalSource, TrippedCounts, count_over},
+    geo_target_planning::geo_target_planning,
 };
 use andromeda_ngsi_ld_query::entity::compiled::CompiledEntityQuery;
 use andromeda_postgresql_query::{
@@ -167,7 +168,8 @@ pub(crate) fn narrowed_walk(source: &TotalSource<'_>, holders: &[Holder]) -> Res
 /// How the count of `query` is planned, `planning` being how its page plans
 /// it. The count is planned with its bound values where its walk reads an
 /// Attribute behind the `Object` level of its guard, as it does where `q`
-/// compares the Attribute's own value by equality.
+/// compares the Attribute's own value by equality, and where its geo-query
+/// reads a named `GeoProperty`'s instance rows ([`geo_target_planning`]).
 ///
 /// That walk reads the equality through the Attribute's typed columns alone,
 /// and a generic plan, which estimates an equality with a value it does not
@@ -177,6 +179,7 @@ pub(crate) fn narrowed_walk(source: &TotalSource<'_>, holders: &[Holder]) -> Res
 /// `status=="parked"|status=="idle"`, 66 971 matches, then takes 100 to
 /// 165 ms against 40 to 50 ms planned with its values.
 pub(crate) fn count_planning(planning: StatementPlanning, query: &CompiledEntityQuery, names: &QueryNames) -> StatementPlanning {
+    let planning = geo_target_planning(planning, query, names);
     let highest = guard_of(query, names).and_then(|guard| guard.levels().max());
     match (planning, highest) {
         (StatementPlanning::Cached, Some(GuardLevel::Object)) => StatementPlanning::BoundValues,

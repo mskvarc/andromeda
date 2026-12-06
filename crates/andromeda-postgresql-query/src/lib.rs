@@ -34,6 +34,7 @@ pub mod error;
 mod geo_arm;
 pub mod geo_predicate;
 pub mod geo_reference;
+pub mod geo_target;
 pub mod history_source;
 pub mod id_pattern_trigrams;
 pub mod identifier_reach;
