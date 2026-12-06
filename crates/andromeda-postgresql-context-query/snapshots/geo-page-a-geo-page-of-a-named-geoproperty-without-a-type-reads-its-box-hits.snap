@@ -19,27 +19,15 @@ FROM
       FROM
         (
           SELECT
-            "selected"."entity_key",
-            "selected"."id" AS "sort_0"
+            "entities"."entity_key",
+            "entities"."id" AS "sort_0"
           FROM
-            (
-              SELECT
-                "entity_key",
-                "id"
-              FROM
-                "entity_type_members"
-              WHERE
-                "entity_type_name_key" = (3)
-                AND "is_current_member"
-            ) AS "selected"
+            "entities"
           WHERE
-            "selected"."entity_key" NOT IN (
-              SELECT
-                "entity_key"
-              FROM
-                "entities"
-              WHERE
-                "expires_at" <= NOW()
+            "entities"."created_at" IS NOT NULL
+            AND (
+              "entities"."expires_at" IS NULL
+              OR "entities"."expires_at" > NOW()
             )
           ORDER BY
             "sort_0" ASC
@@ -115,27 +103,15 @@ FROM
                 FROM
                   (
                     SELECT
-                      "selected"."entity_key",
-                      "selected"."id" AS "sort_0"
+                      "entities"."entity_key",
+                      "entities"."id" AS "sort_0"
                     FROM
-                      (
-                        SELECT
-                          "entity_key",
-                          "id"
-                        FROM
-                          "entity_type_members"
-                        WHERE
-                          "entity_type_name_key" = (3)
-                          AND "is_current_member"
-                      ) AS "selected"
+                      "entities"
                     WHERE
-                      "selected"."entity_key" NOT IN (
-                        SELECT
-                          "entity_key"
-                        FROM
-                          "entities"
-                        WHERE
-                          "expires_at" <= NOW()
+                      "entities"."created_at" IS NOT NULL
+                      AND (
+                        "entities"."expires_at" IS NULL
+                        OR "entities"."expires_at" > NOW()
                       )
                     ORDER BY
                       "sort_0" ASC
@@ -210,32 +186,24 @@ FROM
       SELECT
         "geo_instance"."entity_key"
       FROM
-        (
-          SELECT
-            "geo_instance"."entity_key"
-          FROM
-            "current_attributes" AS "geo_instance"
-          WHERE
-            "geo_instance"."attribute_name_key" = $1
-            AND "geo_instance"."value_geometry" IS NOT NULL
-            AND (NOT "geo_instance"."is_hoisted")
-            AND (
-              "geo_instance"."expires_at" IS NULL
-              OR "geo_instance"."expires_at" > NOW()
-            )
-            AND (
-              COALESCE(
-                "geo_instance"."value_geometry_reach",
-                "geo_instance"."value_geometry_valid",
-                "geo_instance"."value_geometry"
-              ) && (
-                SELECT
-                  ST_MakeEnvelope($2, $3, $4, $5, $6))
-            ) OFFSET 0
-        ) AS "geo_instance"
-        JOIN "entity_search" AS "geo_entity_search" ON "geo_entity_search"."entity_key" = "geo_instance"."entity_key"
+        "current_attributes" AS "geo_instance"
       WHERE
-        "geo_entity_search"."entity_type_name_keys" @> (ARRAY[3])
+        "geo_instance"."attribute_name_key" = $1
+        AND "geo_instance"."value_geometry" IS NOT NULL
+        AND (NOT "geo_instance"."is_hoisted")
+        AND (
+          "geo_instance"."expires_at" IS NULL
+          OR "geo_instance"."expires_at" > NOW()
+        )
+        AND (
+          COALESCE(
+            "geo_instance"."value_geometry_reach",
+            "geo_instance"."value_geometry_valid",
+            "geo_instance"."value_geometry"
+          ) && (
+            SELECT
+              ST_MakeEnvelope($2, $3, $4, $5, $6))
+        )
       LIMIT
         10001
     ),
@@ -305,29 +273,17 @@ FROM
           FROM
             (
               SELECT
-                "selected"."entity_key",
-                "selected"."id" AS "sort_0"
+                "entities"."entity_key",
+                "entities"."id" AS "sort_0"
               FROM
-                (
-                  SELECT
-                    "entity_key",
-                    "id"
-                  FROM
-                    "entity_type_members"
-                  WHERE
-                    "entity_type_name_key" = (3)
-                    AND "is_current_member"
-                ) AS "selected"
+                "entities"
               WHERE
-                "selected"."entity_key" NOT IN (
-                  SELECT
-                    "entity_key"
-                  FROM
-                    "entities"
-                  WHERE
-                    "expires_at" <= NOW()
+                "entities"."created_at" IS NOT NULL
+                AND (
+                  "entities"."expires_at" IS NULL
+                  OR "entities"."expires_at" > NOW()
                 )
-                AND "selected"."entity_key" = ANY(
+                AND "entities"."entity_key" = ANY(
                   ARRAY (
                     SELECT
                       "entity_key"
@@ -406,27 +362,15 @@ FROM
           FROM
             (
               SELECT
-                "selected"."entity_key",
-                "selected"."id" AS "sort_0"
+                "entities"."entity_key",
+                "entities"."id" AS "sort_0"
               FROM
-                (
-                  SELECT
-                    "entity_key",
-                    "id"
-                  FROM
-                    "entity_type_members"
-                  WHERE
-                    "entity_type_name_key" = (3)
-                    AND "is_current_member"
-                ) AS "selected"
+                "entities"
               WHERE
-                "selected"."entity_key" NOT IN (
-                  SELECT
-                    "entity_key"
-                  FROM
-                    "entities"
-                  WHERE
-                    "expires_at" <= NOW()
+                "entities"."created_at" IS NOT NULL
+                AND (
+                  "entities"."expires_at" IS NULL
+                  OR "entities"."expires_at" > NOW()
                 )
               ORDER BY
                 "sort_0" ASC OFFSET 0

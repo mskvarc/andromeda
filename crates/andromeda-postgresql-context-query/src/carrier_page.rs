@@ -136,7 +136,7 @@ pub(crate) fn carrier_page(source: &PageSource<'_>, carriers: SelectStatement, c
         total: carried,
         step: StepColumn::Unnamed,
     };
-    gated_page(source, &walk, GatedReads::after_walks(vec![read]), columns)
+    gated_page(source, &walk, GatedReads::after_walks(vec![read]), columns, None)
 }
 
 #[cfg(test)]

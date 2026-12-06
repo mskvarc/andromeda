@@ -1,0 +1,22 @@
+---
+source: crates/andromeda-postgresql-context-query/src/walk_cover.rs
+---
+SELECT
+  (
+    SELECT
+      COALESCE(SUM("entity_delta")::bigint, $1)
+    FROM
+      "entity_type_census"
+    WHERE
+      "entity_type_name_key" IN (3)
+  ) > $2 AS "exceeded",
+  (
+    SELECT
+      COALESCE(SUM("entity_delta")::bigint, $1)
+    FROM
+      "entity_type_census"
+    WHERE
+      "entity_type_name_key" IN (3)
+  ) <= $2 AS "covered"
+1: BigInt 0
+2: BigUnsigned 2200
