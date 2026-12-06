@@ -27,7 +27,7 @@
 //! - a Linked Entity hop anywhere in `q`, a disjunction's included, since a
 //!   hop's inner term is read on the linked entities as the term itself is
 //!   read, a pattern through its literal: `hasTrip{headSign}~="^Vaj.*"`
-//!   takes 2 777 ms planned without its values and 215 ms with them. The
+//!   executes in 35 ms planned without its values and in 24 ms with them. The
 //!   walks test the inner term on each linked entity by its key, whatever
 //!   is bound.
 //!
