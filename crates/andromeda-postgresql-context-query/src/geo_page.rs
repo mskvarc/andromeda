@@ -46,6 +46,10 @@
 //! selection costs about what the plain page costs, 0.8 to 1.0 s for a
 //! geo-query nearly every Entity meets, so a counted page that can carry its
 //! total stays plain rather than add a gated page to a count it cannot avoid.
+//! On a named `GeoProperty` that plain page, and the total of every page, is
+//! planned with its bound values
+//! ([`geo_target_planning`](crate::geo_target_planning::geo_target_planning)),
+//! since a generic plan reads the box hits of every type.
 //! A `q` with a keyed term is cut by the keyed page, which reads the
 //! geo-query the same way ahead of its keyed terms: its walks are a
 //! [`GeoWalk`] probed by [`geo_probe`], and its first read is [`geo_read`].

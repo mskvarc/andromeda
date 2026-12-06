@@ -42,6 +42,7 @@ use crate::{
     error::RenderError,
     geo_arm::{ArmRead, ArmRelation, GeoArm},
     geo_reference::{GeoReference, ReferenceReading},
+    geo_target::GeoTarget,
     identifier_reach::IdentifierReach,
     judgement::Judgement,
     location_instance_probe::location_probe,
@@ -58,7 +59,6 @@ use andromeda_ngsi_ld_geometry::{
 };
 use andromeda_ngsi_ld_lexicon::attribute_name::AttributeName;
 use andromeda_ngsi_ld_query::geo::{compiled_geo_query::CompiledGeoQuery, default_location_narrowing::DefaultLocationNarrowing};
-use andromeda_ngsi_ld_vocabulary::expanded::properties::LOCATION;
 use andromeda_postgresql_seaquery::{
     literal::false_literal,
     postgis::{exact_contains, exact_equals, exact_intersects, exact_overlaps, exact_within, st_disjoint},
@@ -325,35 +325,6 @@ fn topological_expression(test: TopologicalTest, subject: SimpleExpr, reference:
         TopologicalTest::Disjoint => st_disjoint(subject, reference),
         TopologicalTest::Equals => exact_equals(subject, reference),
         TopologicalTest::Overlaps => exact_overlaps(subject, reference),
-    }
-}
-
-/// Where the instances of a geo-query's `GeoProperty` are stored.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum GeoTarget {
-    /// The default `location`, hoisted onto the search row, with the
-    /// dictionary key of its instance rows, or `None` when the dictionary has
-    /// never recorded it and no instance row exists.
-    Location(Option<AttributeNameKey>),
-    /// Any other `GeoProperty` the dictionary has recorded, whose instances are
-    /// the `current_attributes` rows under this key.
-    Instances(AttributeNameKey),
-    /// A `GeoProperty` the dictionary has never recorded. Clause 4.10: an
-    /// Entity that does not convey the target `GeoProperty` is non-matching,
-    /// and an IRI with no `attribute_names` row is conveyed by no Entity at
-    /// all.
-    Unrecorded,
-}
-
-impl GeoTarget {
-    /// Where the instances of `geo`'s `GeoProperty` are stored, by the keys
-    /// `attribute_names` resolved.
-    fn of(geo: &CompiledGeoQuery, attribute_names: &ResolvedNames<AttributeName>) -> GeoTarget {
-        let key = attribute_names.get_str(geo.geoproperty.as_str());
-        if geo.geoproperty.as_str() == LOCATION.as_str() {
-            return GeoTarget::Location(key);
-        }
-        key.map_or(GeoTarget::Unrecorded, GeoTarget::Instances)
     }
 }
 

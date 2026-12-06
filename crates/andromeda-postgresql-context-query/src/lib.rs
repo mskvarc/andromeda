@@ -32,6 +32,7 @@ mod gated_steps;
 mod geo_page;
 #[cfg(test)]
 mod geo_page_fixtures;
+mod geo_target_planning;
 pub mod horizon_read;
 pub mod id_pattern_page;
 mod indexed_geo_page;

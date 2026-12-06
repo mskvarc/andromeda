@@ -17,9 +17,10 @@ use andromeda_postgresql_query::error::RenderError;
 use andromeda_postgresql_seaquery::statement_planning::StatementPlanning;
 use sea_query::Condition;
 
-/// How the plain page over `relations` is planned: any plan the plan cache
-/// chooses, run without parallel workers over the several streams of a type
-/// walk ([`StatementPlanning::BoundedStreams`]).
+/// How the plain page over `relations` is planned before its geo-query is
+/// weighed ([`geo_target_planning`](crate::geo_target_planning::geo_target_planning)):
+/// any plan the plan cache chooses, run without parallel workers over the
+/// several streams of a type walk ([`StatementPlanning::BoundedStreams`]).
 pub(crate) const fn plain_planning(relations: &EntityRelations) -> StatementPlanning {
     match relations.stream_count() {
         StreamCount::One => StatementPlanning::Cached,

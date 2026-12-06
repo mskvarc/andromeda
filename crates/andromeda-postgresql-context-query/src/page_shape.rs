@@ -13,6 +13,7 @@ use crate::{
     gated_page::{GatedColumns, PageSource},
     gated_page_planning::gated_page_planning,
     geo_page::{GeoCandidates, candidates_of, geo_candidates, geo_page},
+    geo_target_planning::geo_target_planning,
     id_pattern_page::{PatternMatches, id_pattern_page, pattern_matches},
     indexed_geo_page::{IndexedGeoCandidates, indexed_geo_candidates, indexed_geo_page},
     keyed_page::{KeyedReads, keyed_page, page_bound, walked_value_order},
@@ -124,7 +125,9 @@ impl<'q> PageShape<'q> {
     ///
     /// A plain page takes any plan the plan cache chooses, run without
     /// parallel workers over the several streams of a type walk
-    /// ([`StatementPlanning::BoundedStreams`]). A gated page runs without
+    /// ([`StatementPlanning::BoundedStreams`]). A plain page of one stream
+    /// whose geo-query reads a named `GeoProperty`'s instance rows is planned
+    /// with its bound values ([`geo_target_planning`]). A gated page runs without
     /// parallel workers, since a `Gather` under a branch whose gate fails
     /// still launches them. A keyed page and a geo page, indexed or not, are
     /// planned as the reads of their selection allow
@@ -211,7 +214,7 @@ impl<'q> PageShape<'q> {
                 },
                 None => PlannedShape {
                     shape: PageShape::Plain,
-                    planning: plain,
+                    planning: geo_target_planning(plain, query, names),
                 },
             },
         })
@@ -474,7 +477,6 @@ mod tests {
     #[test]
     fn every_page_planned_with_its_values_reads_the_reference_inline() {
         let mut ordered = sensors_within_square();
-        ordered.selection.geo.as_mut().expect("a geo-query").geoproperty = OBSERVATION_SPACE.parse().expect("valid attribute name");
         ordered.ordering.terms = vec![ordering_term(own_value(TEMPERATURE), OrderingDirection::Asc)];
         let pages = [
             ("ordered plain page", ordered, CountPolicy::Omit, StatementPlanning::Cached),
