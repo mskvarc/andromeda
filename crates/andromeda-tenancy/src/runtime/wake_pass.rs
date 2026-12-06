@@ -21,7 +21,8 @@
 //! more runtimes cached than one after another would. The catch-up loads run
 //! one after another once every wake has ended.
 //!
-//! The budget is also capped by the room the cache has for woken tenants: a
+//! The budget is also capped by the room the cache has for woken tenants, the
+//! places under the cap left once every runtime a wake may unload goes: a
 //! tenant claimed past that room would be probed and then deferred, so it is
 //! left unclaimed with its due instant, and is claimed in turn once room opens.
 //! A pass that finds every place taken while wakes are due first asks the

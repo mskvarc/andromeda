@@ -81,22 +81,35 @@ impl<D: TenantDatabase, F: TenantStateFactory> TenantRuntimeManager<D, F> {
         self.runtimes.len().saturating_add(self.woken_places.held())
     }
 
-    /// Take a place for the woken `tenant_ref`, unloading one runtime when
-    /// every place is taken, or `None` when no place can be made.
+    /// Take a place for the woken `tenant_ref`, unloading runtimes until a
+    /// place is free under `max_resident`, or `None` when no place can be made.
+    ///
+    /// A cache past its cap is unloaded down under it, so a wake never leaves
+    /// more runtimes cached than the cap. Each unload removes one runtime, so
+    /// the runtimes cached when the turn begins bound how many it unloads.
+    pub(super) async fn take_place_for_woken(&self, tenant_ref: &TenantRef) -> Option<WokenPlace<'_>> {
+        let turn = self.woken_places.turn().await;
+        let max_resident = self.config.residency.max_resident.get();
+        for _ in 0..self.runtimes.len() {
+            if self.places_taken() < max_resident {
+                break;
+            }
+            if !self.unload_for_woken(tenant_ref).await {
+                return None;
+            }
+        }
+        (self.places_taken() < max_resident).then(|| turn.take())
+    }
+
+    /// Unload one runtime for the woken `tenant_ref`, returning whether one
+    /// was unloaded.
     ///
     /// The runtime unloaded is the least recently used no request holds that
     /// is past any woken lifetime. With none, a woken runtime whose work has
     /// run gives up its own place first: a request may have taken the place
     /// the wake pass counted on.
-    pub(super) async fn take_place_for_woken(&self, tenant_ref: &TenantRef) -> Option<WokenPlace<'_>> {
-        let turn = self.woken_places.turn().await;
-        if self.places_taken() >= self.config.residency.max_resident.get()
-            && !self.evict_one_for_wake(tenant_ref).await
-            && !(self.release_drained_woken(1).await > 0 && self.evict_one_for_wake(tenant_ref).await)
-        {
-            return None;
-        }
-        Some(turn.take())
+    async fn unload_for_woken(&self, tenant_ref: &TenantRef) -> bool {
+        self.evict_one_for_wake(tenant_ref).await || (self.release_drained_woken(1).await > 0 && self.evict_one_for_wake(tenant_ref).await)
     }
 
     /// Take a free place, unloading nothing, or `None` when every place is
