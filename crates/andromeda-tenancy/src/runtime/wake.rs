@@ -188,10 +188,10 @@ impl<D: TenantDatabase, F: TenantStateFactory> TenantRuntimeManager<D, F> {
     /// A tenant reaches here only with work already due (see
     /// [`read_wake`](Self::read_wake)), so it must run rather than defer behind
     /// runtimes that may have no work at all. When every place is taken, by
-    /// the cached runtimes and the woken builds still in flight, it unloads one
-    /// unleased runtime (the least recently used, whose own next wake is
-    /// rescheduled as it goes) so the connection budget stays flat while the
-    /// due work is admitted. Only genuine backpressure, every cached runtime held
+    /// the cached runtimes and the woken builds still in flight, it unloads
+    /// unleased runtimes (the least recently used first, each one's own next
+    /// wake rescheduled as it goes) until a place is free under the cap, so the
+    /// connection budget stays flat while the due work is admitted. Only genuine backpressure, every cached runtime held
     /// by an in-flight request or within its woken lifetime with its work still
     /// outstanding so no place can be made, defers the wake, until the first of
     /// those places may free. A deferred wake is overdue since `due`, the

@@ -1,11 +1,12 @@
 //! A wake pass claims only as many due tenants as the cache has room for, and
 //! with no room claims and probes none and sleeps until a place frees, so a
 //! full cache costs no probe of a tenant that could not be loaded and delays
-//! no wake past the instant room opens.
+//! no wake past the instant room opens. A cache past its cap has room only
+//! under the cap, and a wake into it unloads down under the cap.
 
 use crate::{
     creation_policy::TenantCreationPolicy,
-    pending_work::PendingWorkProbe,
+    pending_work::{PendingWork, PendingWorkError, PendingWorkProbe},
     runtime::{
         TenantRuntimeManager,
         tests::{
@@ -19,19 +20,29 @@ use crate::{
             wake_timing::{TimedSchedule, resident, run_waker},
         },
         wake_pass::{NextWakePass, WakePassReport},
+        wake_room::WakeRoom,
     },
+    tenant_existence::TenantExistence,
     tenant_ref::TenantRef,
     wake_backlog::OverdueWakes,
     wake_schedule::TenantWakeSchedule,
 };
 use andromeda_configuration::human_duration::HumanDuration;
+use andromeda_ngsi_ld_lexicon::tenant_database_name::TenantDatabaseName;
+use async_trait::async_trait;
 use pretty_assertions::assert_eq;
 use std::{
     num::NonZeroUsize,
-    sync::{Arc, atomic::AtomicUsize},
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
     time::{Duration, SystemTime},
 };
-use tokio::time::{sleep, timeout};
+use tokio::{
+    sync::Semaphore,
+    time::{sleep, timeout},
+};
 
 /// The manager the scenarios run.
 type Manager = TenantRuntimeManager<FakeRegistry, FakeFactory>;
@@ -53,19 +64,98 @@ struct RoomHarness {
 /// a woken tenant loaded for `woken_lifetime`, whose tenants all have work due
 /// since `due`.
 fn harness(registered: &[&str], max_resident: usize, woken_lifetime: HumanDuration, due: SystemTime) -> RoomHarness {
-    let mut tenancy = config(true, max_resident);
-    tenancy.residency.woken_lifetime = woken_lifetime;
     let probe = Arc::new(FakeProbe::due_at(due));
     let schedule = Arc::new(TimedSchedule::default());
-    let manager = TenantRuntimeManager::new(
+    let manager = room_manager(
+        registered,
+        max_resident,
+        woken_lifetime,
+        Arc::clone(&probe) as Arc<dyn PendingWorkProbe>,
+        Arc::clone(&schedule),
+    );
+    RoomHarness { manager, probe, schedule }
+}
+
+/// A manager of `registered` tenants keeping at most `max_resident` loaded and
+/// a woken tenant loaded for `woken_lifetime`, probing through `probe` and
+/// claiming from `schedule`.
+fn room_manager(
+    registered: &[&str],
+    max_resident: usize,
+    woken_lifetime: HumanDuration,
+    probe: Arc<dyn PendingWorkProbe>,
+    schedule: Arc<TimedSchedule>,
+) -> Arc<Manager> {
+    let mut tenancy = config(true, max_resident);
+    tenancy.residency.woken_lifetime = woken_lifetime;
+    TenantRuntimeManager::new(
         tenancy,
         Arc::new(FakeRegistry::new(registered)),
         Arc::new(FakeFactory::new(Arc::new(AtomicUsize::new(0)))),
-        Arc::clone(&probe) as Arc<dyn PendingWorkProbe>,
-        Arc::clone(&schedule) as Arc<dyn TenantWakeSchedule>,
+        probe,
+        schedule as Arc<dyn TenantWakeSchedule>,
         loading_slots(),
-    );
-    RoomHarness { manager, probe, schedule }
+    )
+}
+
+/// A probe answering work due at `due` only once the test opens its gate.
+struct GatedProbe {
+    /// The instant every tenant's work fell due.
+    due: SystemTime,
+    /// Shut until the test opens it, then open for every probe.
+    gate: Semaphore,
+    /// How many probes reached the gate.
+    arrived: AtomicUsize,
+}
+
+impl GatedProbe {
+    /// A shut gate in front of work due at `due`.
+    fn due_at(due: SystemTime) -> GatedProbe {
+        GatedProbe {
+            due,
+            gate: Semaphore::new(0),
+            arrived: AtomicUsize::new(0),
+        }
+    }
+
+    /// Let every probe through, those waiting and those to come.
+    fn open(&self) {
+        self.gate.add_permits(1);
+    }
+
+    /// How many probes reached the gate.
+    fn arrived(&self) -> usize {
+        self.arrived.load(Ordering::Acquire)
+    }
+}
+
+#[async_trait]
+impl PendingWorkProbe for GatedProbe {
+    async fn earliest_pending_work(&self, _database: &TenantDatabaseName, _existence: TenantExistence) -> Result<PendingWork, PendingWorkError> {
+        self.arrived.fetch_add(1, Ordering::AcqRel);
+        let _passed = self.gate.acquire().await;
+        Ok(PendingWork::DueAt(self.due))
+    }
+}
+
+/// Load `tenants` as requests would, each still held while the next loads so
+/// none is unloaded to make room, then let every one go: the cache ends past
+/// its cap with every one of them unloadable.
+async fn load_past_the_cap(manager: &Manager, tenants: &[String]) {
+    let mut held = Vec::new();
+    for tenant in tenants {
+        held.push(
+            manager
+                .resolve_state(&TenantRef::Named(named(tenant)), TenantCreationPolicy::MustExist)
+                .await
+                .expect("the tenant resolves"),
+        );
+    }
+}
+
+/// The tenants of `tenants` a pass has claimed.
+fn claimed<'a>(schedule: &TimedSchedule, tenants: &'a [String]) -> Vec<&'a String> {
+    tenants.iter().filter(|tenant| schedule.claims_of(tenant) > 0).collect()
 }
 
 /// One pass at the current instant.
@@ -259,4 +349,116 @@ async fn a_wake_is_loaded_the_moment_a_woken_lifetime_ends() {
         lateness <= Duration::from_millis(250),
         "loaded {lateness:?} after the first woken lifetime ended"
     );
+}
+
+#[tokio::test]
+async fn a_cache_past_its_cap_counts_only_the_room_under_it() {
+    let (held, loaded) = (names("held", 1), names("loaded", 3));
+    let RoomHarness { manager, .. } = harness(&registered(&held, &loaded), 2, HumanDuration::from_secs(60), SystemTime::now());
+    let lease = manager
+        .resolve_state(&TenantRef::Named(named("held1")), TenantCreationPolicy::MustExist)
+        .await
+        .expect("the tenant resolves");
+    load_past_the_cap(&manager, &loaded).await;
+    assert_eq!(manager.runtimes.len(), 4, "the cache is two past its cap");
+
+    assert_eq!(
+        manager.wake_room(),
+        WakeRoom::Free(NonZeroUsize::MIN),
+        "unloading the three runtimes no request holds leaves one place under the cap beside the held one"
+    );
+    drop(lease);
+}
+
+#[tokio::test]
+async fn a_pass_over_a_cache_past_its_cap_leaves_it_at_its_cap() {
+    let due = SystemTime::now() - Duration::from_secs(30);
+    let (loaded, waiting) = (names("loaded", 4), names("waiting", 4));
+    let RoomHarness { manager, schedule, .. } = harness(&registered(&loaded, &waiting), 2, HumanDuration::from_secs(60), due);
+    load_past_the_cap(&manager, &loaded).await;
+    hold_due(&schedule, &waiting, due);
+
+    let report = pass(&manager).await;
+
+    assert_eq!(report.scheduled, 2, "the cap leaves room for two");
+    assert_eq!(manager.runtimes.len(), 2, "the pass leaves the cache at its cap");
+    assert!(
+        claimed(&schedule, &waiting).iter().all(|tenant| resident(&manager, tenant)),
+        "every claimed tenant is loaded"
+    );
+    assert_eq!(manager.backlog.pending_at(SystemTime::now()), None, "no wake is deferred");
+}
+
+#[tokio::test]
+async fn a_trim_between_the_room_count_and_the_load_defers_no_wake() {
+    let due = SystemTime::now() - Duration::from_secs(30);
+    let (loaded, waiting) = (names("loaded", 3), names("waiting", 2));
+    let probe = Arc::new(GatedProbe::due_at(due));
+    let schedule = Arc::new(TimedSchedule::default());
+    let manager = room_manager(
+        &registered(&loaded, &waiting),
+        1,
+        HumanDuration::from_secs(60),
+        Arc::clone(&probe) as Arc<dyn PendingWorkProbe>,
+        Arc::clone(&schedule),
+    );
+    load_past_the_cap(&manager, &loaded).await;
+    hold_due(&schedule, &waiting, due);
+    let running = tokio::spawn({
+        let manager = Arc::clone(&manager);
+        async move { pass(&manager).await }
+    });
+    // The trim runs once the pass has counted its room and every wake it
+    // claimed waits at the probe, before any of them takes a place.
+    let probing = timeout(Duration::from_secs(5), async {
+        loop {
+            let probing = claimed(&schedule, &waiting).len();
+            if probing > 0 && probe.arrived() == probing {
+                return probing;
+            }
+            sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("every claimed wake reaches the probe");
+
+    manager.trim_excess_runtimes(None).await;
+    probe.open();
+    let report = timeout(Duration::from_secs(5), running)
+        .await
+        .expect("the pass completes")
+        .expect("the pass does not panic");
+
+    assert_eq!(report.scheduled, probing);
+    assert_eq!(manager.backlog.pending_at(SystemTime::now()), None, "no wake is deferred");
+    assert!(
+        claimed(&schedule, &waiting).iter().all(|tenant| resident(&manager, tenant)),
+        "every claimed tenant is loaded"
+    );
+    assert_eq!(manager.runtimes.len(), 1, "the cache ends at its cap");
+}
+
+#[tokio::test]
+async fn a_woken_tenant_unloads_every_runtime_past_the_cap_before_it_takes_its_place() {
+    let (held, loaded) = (names("held", 1), names("loaded", 3));
+    let mut tenants = registered(&held, &loaded);
+    tenants.push("woken");
+    let RoomHarness { manager, .. } = harness(&tenants, 2, HumanDuration::from_secs(60), SystemTime::now());
+    let lease = manager
+        .resolve_state(&TenantRef::Named(named("held1")), TenantCreationPolicy::MustExist)
+        .await
+        .expect("the tenant resolves");
+    load_past_the_cap(&manager, &loaded).await;
+
+    let place = manager.take_place_for_woken(&TenantRef::Named(named("woken"))).await;
+
+    assert!(place.is_some(), "a place is made");
+    assert!(
+        loaded.iter().all(|tenant| !resident(&manager, tenant)),
+        "every runtime no request holds is unloaded"
+    );
+    assert!(resident(&manager, "held1"), "the held runtime stays");
+    assert_eq!(manager.places_taken(), 2, "the held runtime and the woken place fill the cache to its cap");
+    drop(place);
+    drop(lease);
 }

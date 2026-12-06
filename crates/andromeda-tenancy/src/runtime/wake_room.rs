@@ -3,7 +3,11 @@
 //!
 //! A pass loads a woken tenant into a free place, or into the place of a
 //! runtime it may unload: one no request holds that is past its woken lifetime.
-//! A place a woken build still in flight holds is not free.
+//! A place a woken build still in flight holds is not free. The room is the
+//! places under `max_resident` left once every runtime it may unload goes, so
+//! a cache past its cap counts no room for the runtimes past it: a wake
+//! unloads those too, and the janitor's trim of one changes no room a pass
+//! counted on.
 //! A pass that claimed and probed more tenants than that could load none of
 //! the rest, so it claims only as many as there is room for, and with no room
 //! it claims nothing and sleeps until a place frees.
@@ -30,8 +34,8 @@ pub(super) enum RoomOpening {
     /// its woken lifetime ends or it may next be asked whether its work has
     /// run, this long from now.
     In(Duration),
-    /// When a request lets go of a runtime: every runtime that holds no woken
-    /// lifetime is held by a request.
+    /// When a request lets go of a runtime: no runtime holds a woken place
+    /// that may free.
     OnRelease,
 }
 
@@ -47,17 +51,18 @@ impl RoomOpening {
 }
 
 impl<D: TenantDatabase, F: TenantStateFactory> TenantRuntimeManager<D, F> {
-    /// The room the cache has for woken tenants now, the places woken builds
-    /// in flight hold counted as taken.
+    /// The room the cache has for woken tenants now: the places under
+    /// `max_resident` that neither a runtime it may not unload nor a woken
+    /// build in flight holds.
     pub(super) fn wake_room(&self) -> WakeRoom {
         let now = Instant::now();
-        let free = self.config.residency.max_resident.get().saturating_sub(self.places_taken());
         let unloadable = self
             .runtimes
             .iter()
             .filter(|entry| !entry.key().is_unnamed_default() && entry.value().is_unloadable(now))
             .count();
-        match NonZeroUsize::new(free.saturating_add(unloadable)) {
+        let kept = self.places_taken().saturating_sub(unloadable);
+        match NonZeroUsize::new(self.config.residency.max_resident.get().saturating_sub(kept)) {
             Some(places) => WakeRoom::Free(places),
             None => WakeRoom::Full(self.room_for_wake_in().map_or(RoomOpening::OnRelease, RoomOpening::In)),
         }
