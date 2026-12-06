@@ -493,6 +493,28 @@ mod tests {
         }
     }
 
+    /// A hop the page reads as its one keyed conjunct, whose inner term a
+    /// B-tree on the linked entities answers, keeps one generic plan: the
+    /// walks test the inner term on each linked entity by its key and the
+    /// inward read starts at that B-tree, for one value or several. A pattern
+    /// inside the hop, a hop beside another keyed conjunct and a hop in a
+    /// disjunction keep the page planned with its values.
+    #[test]
+    fn a_lone_keyed_hop_read_through_a_b_tree_keeps_one_generic_plan() {
+        const HOP: &str = "\"https://example.com/hasTrip\"{\"https://example.com/temperature\"}";
+        for (q, planning) in [
+            (format!("{HOP}==\"x\""), StatementPlanning::GenericSerial),
+            (format!("{HOP}==\"x\",\"y\""), StatementPlanning::GenericSerial),
+            (format!("{HOP}~=\"^x.*\""), StatementPlanning::GatedBranches),
+            (format!("{FAILING};{HOP}==\"x\""), StatementPlanning::GatedBranches),
+            (format!("{HOP}==\"x\";\"https://example.com/temperature\">3"), StatementPlanning::GatedBranches),
+            (BESIDE_A_HOP.to_owned(), StatementPlanning::GatedBranches),
+        ] {
+            let page = built(&filtered(sensors(), &q), &first_page(), CountPolicy::Omit);
+            assert_eq!(page.planning, planning, "{q}");
+        }
+    }
+
     /// A `scopeQ` lets a probe reject through the scope index only as a
     /// literal, and a hop's inner term is read as the term itself is read, a
     /// pattern through its literal, even inside a disjunction that yields no

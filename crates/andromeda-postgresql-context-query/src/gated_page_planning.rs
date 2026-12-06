@@ -7,12 +7,17 @@
 //! limit are literals, the walks probe each Entity by its key behind fences
 //! the planner cannot flatten, each gate is a one-time filter decided when the
 //! statement runs, and each count and read of a keyed conjunct goes through
-//! the B-tree over the columns it compares. A geo-query beside them changes
-//! nothing: its box hits are read through the spatial index under a bound
-//! written into the statement and each Entity is probed for it by its key.
-//! Planned with its values, the page of one trip among 719 663 stop times
-//! spends 1.5 ms planning on every request and executes on the same plan in
-//! 0.3 ms.
+//! the B-tree over the columns it compares. A `q` of one Linked Entity hop
+//! alone, read as the page's keyed conjunct, keeps it too when its inner term is read through
+//! such a B-tree on the linked entities: the walks test the inner term on each
+//! linked entity by its key, and the inward read starts at that B-tree. A
+//! geo-query beside them changes nothing: its box hits are read through the
+//! spatial index under a bound written into the statement and each Entity is
+//! probed for it by its key. Planned with its values, the page of one trip
+//! among 719 663 stop times spends 1.5 ms planning on every request and
+//! executes on the same plan in 0.3 ms, and the page of the 175 025 stop
+//! times on trips with one of five headsigns spends 3.6 ms planning and
+//! executes in 0.7 ms, or 0.6 ms on the generic plan.
 //!
 //! Three reads change with their values, and a page holding one is planned
 //! with them:
@@ -22,34 +27,36 @@
 //!   attribute: among the trips `direction==0;headSign~="^Vaj.*"` takes 10 ms
 //!   planned with its values and 21 ms without them. A sub-Attribute equality
 //!   and an existence, read through a GIN as a pattern is, are planned with
-//!   their values as well;
+//!   their values as well, and so is a hop whose inner term is one of them:
+//!   `hasTrip{headSign}~="^Vaj.*"` executes in 35 ms planned without its
+//!   values and in 24 ms with them;
 //! - a literal `scopeQ` lets a probe reject an Entity through the scope index;
-//! - a Linked Entity hop anywhere in `q`, a disjunction's included, since a
-//!   hop's inner term is read on the linked entities as the term itself is
-//!   read, a pattern through its literal: `hasTrip{headSign}~="^Vaj.*"`
-//!   executes in 35 ms planned without its values and in 24 ms with them. The
-//!   walks test the inner term on each linked entity by its key, whatever
-//!   is bound.
+//! - a Linked Entity hop beside any other term of `q`, in a disjunction or
+//!   behind a complement included: `hasTrip{headSign}=="Vajnory";stopSequence>30`
+//!   executes in 44.4 ms planned without its values and in 38.4 ms with them.
 //!
 //! The planning decides how the page reads a geo-query's reference geometry
 //! (`ReferenceReading::under`): once per execution under a generic plan, spelled
 //! into every test under a plan made with the values.
 
 use andromeda_ngsi_ld_query::entity_selection::EntitySelection;
-use andromeda_postgresql_query::q_predicate::keyed_term::KeyedCandidates;
+use andromeda_postgresql_query::q_predicate::keyed_term::{AccessPath, CandidateRead, KeyedCandidates};
 use andromeda_postgresql_seaquery::statement_planning::StatementPlanning;
 
 /// How PostgreSQL may plan the gated page of `selection` whose keyed `q`
 /// conjuncts are `terms`, none for a geo page whose `q` has none.
 ///
-/// One generic plan per connection serves it when every term is read through
-/// a B-tree, `selection` has no `scopeQ` and `q` crosses no Linked Entity.
-/// The page is planned with its values otherwise.
+/// One generic plan per connection serves it when every term takes one access
+/// path whatever is bound, `selection` has no `scopeQ`, and `q` crosses no
+/// Linked Entity or is one hop alone, read as the one term in `terms`. The
+/// page is planned with its values otherwise.
 pub(crate) fn gated_page_planning(selection: &EntitySelection, terms: &[KeyedCandidates<'_>]) -> StatementPlanning {
-    let b_tree_reads = terms.iter().all(|keyed| keyed.entries.is_some());
+    let fixed_paths = terms.iter().all(|keyed| keyed.access == AccessPath::Fixed);
     let scoped = selection.scope_q.is_some();
-    let hopped = selection.q.as_ref().is_some_and(|q| q.filter().contains_linked_hop());
-    if b_tree_reads && !scoped && !hopped {
+    let terms_of_q = selection.q.as_ref().map_or_else(Vec::new, |q| q.filter().terms());
+    let hopped = terms_of_q.iter().any(|term| term.path().is_linked());
+    let lone_keyed_hop = matches!((terms_of_q.as_slice(), terms), ([_], [keyed]) if keyed.read == CandidateRead::Linked);
+    if fixed_paths && !scoped && (!hopped || lone_keyed_hop) {
         StatementPlanning::GenericSerial
     } else {
         StatementPlanning::GatedBranches

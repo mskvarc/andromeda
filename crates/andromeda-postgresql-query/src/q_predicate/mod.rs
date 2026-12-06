@@ -123,6 +123,7 @@ pub mod equality_term;
 pub mod extended_filter_pattern;
 pub mod history_aliases;
 pub mod history_window;
+mod index_path;
 pub mod instance_row;
 pub mod instance_scan;
 pub mod instance_test;
