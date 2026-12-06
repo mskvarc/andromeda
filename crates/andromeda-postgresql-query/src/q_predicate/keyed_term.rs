@@ -14,8 +14,10 @@
 //! ([`keyed_ordering`](crate::q_predicate::keyed_ordering)), and the bare
 //! existence of an attribute, read through the GIN over the search row's
 //! attribute names ([`keyed_existence`](crate::q_predicate::keyed_existence)),
-//! and a Linked Entity hop, read inward from the linked entities its inner
-//! term keeps ([`keyed_hop`](crate::q_predicate::keyed_hop)). Each candidate
+//! and a Linked Entity hop whose inner term is one of the others or an
+//! equality with several operands on an own value, read inward from the
+//! linked entities its inner term keeps
+//! ([`keyed_hop`](crate::q_predicate::keyed_hop)). Each candidate
 //! is rechecked by the condition the term compiles to, or is a match as it is
 //! read, so the candidates are exactly the Entities the term keeps.
 //!
@@ -269,13 +271,18 @@ impl<'t> IndexPath<'t> {
     /// A hop is read inward only when an index answers its inner term on the
     /// entities it links: the inward read starts at the linked entities the
     /// inner term keeps, so an inner term no index answers is tested on every
-    /// Entity of the tenant before the first candidate.
+    /// Entity of the tenant before the first candidate. An equality with
+    /// several operands on an own value is answered there too, each operand
+    /// through the indexes one operand is read through. Only a term read on
+    /// its own entity needs one operand, whose index entries bound its
+    /// candidates.
     fn of(term: &'t ResolvedTerm<'_>) -> Option<IndexPath<'t>> {
-        let at_attribute = IndexPath::at_attribute(term)?;
         if term.hops().is_empty() {
-            return Some(at_attribute);
+            return IndexPath::at_attribute(term);
         }
-        inward_hop(term).map(IndexPath::Inward)
+        inward_hop(term)
+            .filter(|_| IndexPath::at_attribute(term).is_some() || several_own_values(term))
+            .map(IndexPath::Inward)
     }
 
     /// The index path of `term`'s test on the Entity its path reaches, past
@@ -352,6 +359,19 @@ impl<'t> IndexPath<'t> {
 fn own_value_attribute(term: &ResolvedTerm<'_>) -> Option<AttributeNameKey> {
     let reading: &TermReading = term.term();
     (reading.sub_attributes().is_empty() && matches!(reading.terminal(), Terminal::OwnValue)).then(|| term.attribute())
+}
+
+/// Whether `term` asserts an equality with several operands on the own value
+/// of the attribute its path reaches.
+fn several_own_values(term: &ResolvedTerm<'_>) -> bool {
+    let several = match term.term().test() {
+        Test::Exists => false,
+        Test::Value(value) => matches!(
+            (value.test(), value.polarity()),
+            (ScalarTest::EqualsAny(operands), Polarity::Asserted) if operands.len() > 1
+        ),
+    };
+    several && own_value_attribute(term).is_some()
 }
 
 #[cfg(test)]
@@ -525,7 +545,6 @@ mod tests {
             "\"https://example.com/hasTrip\"{\"https://example.com/name\"}!=\"x\"",
             "\"https://example.com/hasTrip\"{\"https://example.com/count\".\"https://example.com/source\"}==1..5",
             "\"https://example.com/hasTrip\"{\"https://example.com/name\"}>\"m\"",
-            "\"https://example.com/hasTrip\"{\"https://example.com/count\"}==1,2",
         ] {
             assert_eq!(candidates(q), None, "{q}");
         }
@@ -689,6 +708,21 @@ mod tests {
             let read = keyed_candidates(&reading, &EntityRowRefs::unaliased(None), &names, |_| CandidateBound::AtMost(1000));
             assert_eq!(read.len(), keyable.len(), "{q}");
         }
+    }
+
+    /// The value indexes answer each operand of the inner term on the linked
+    /// entities, so the hop is read inward from those its operands keep.
+    #[test]
+    fn a_hop_whose_inner_term_lists_several_values_is_read_inward() {
+        let names = names();
+        let reading = reading_of("\"https://example.com/hasTrip\"{\"https://example.com/name\"}==\"x\",\"y\"");
+        let keyed = keyed_candidates(&reading, &EntityRowRefs::unaliased(None), &names, |_| CandidateBound::Whole);
+        assert_eq!(keyed.iter().map(|keyed| keyed.read).collect::<Vec<_>>(), vec![CandidateRead::Linked]);
+        assert_eq!(keyed_conjuncts(&reading, &names), KeyedConjuncts::Single);
+        assert_statement_snapshot!(
+            "keyed-term-a-hop-whose-inner-term-lists-several-values-is-read-inward",
+            keyed.into_iter().next().map(|keyed| keyed.select).expect("keyed")
+        );
     }
 
     #[test]

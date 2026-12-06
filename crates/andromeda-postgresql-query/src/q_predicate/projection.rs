@@ -10,7 +10,6 @@
 //! linked-entity hops first.
 
 use crate::{
-    entity_row_refs::EntityRowRefs,
     q_predicate::{
         equality_term::{equals_any_value, within_range},
         instance_row::InstanceRow,
@@ -169,22 +168,25 @@ fn compile_from_hop(term: &ResolvedTerm<'_>, scan: &InstanceScan<'_>, depth: usi
     };
     let linked = LinkedHop::at_depth(depth + 1);
     let inner_condition = match scan {
-        InstanceScan::Current(rows) | InstanceScan::Walked(rows) => linked_condition(term, &linked.inner_rows(rows), depth + 1, guard),
-        InstanceScan::History(window) => {
-            let linked_window = window.over(linked.linked_evolution());
-            let linked_scan = InstanceScan::History(&linked_window);
-            compile_from_hop(term, &linked_scan, depth + 1, guard).into_condition(&linked_scan)
-        }
+        InstanceScan::Current(rows) => linked_condition(term, &InstanceScan::Current(&linked.inner_rows(rows)), depth + 1, guard),
+        // A walk probes the entity a hop lands on as it probes the Entity it
+        // walks, by its key, so a probe costs the same whatever the inner
+        // term keeps. Left to the planner, the probe reads every linked
+        // entity the inner term keeps through the term's value index and
+        // hashes them, from an estimate off by orders of magnitude, so a
+        // common value costs the walk all its holders.
+        InstanceScan::Walked(rows) => linked_condition(term, &InstanceScan::Walked(&linked.inner_rows(rows)), depth + 1, guard),
+        InstanceScan::History(window) => linked_condition(term, &InstanceScan::History(&window.over(linked.linked_evolution())), depth + 1, guard),
     };
     CompiledTerm::Standalone(linked.probe(hop.relationship(), hop.guard(), scan, inner_condition))
 }
 
-/// What `term` asks, from its hop at `depth` on, of the linked entity `rows`
-/// names, reached `depth` hops into a traversal, the Attributes `guard`
-/// covers read without the readings of `value_object` it covers.
-pub(crate) fn linked_condition(term: &ResolvedTerm<'_>, rows: &EntityRowRefs, depth: usize, guard: Option<&ValueObjectGuard>) -> Condition {
-    let scan = InstanceScan::Current(rows);
-    compile_from_hop(term, &scan, depth, guard).into_condition(&scan)
+/// What `term` asks, from its hop at `depth` on, of the linked entity whose
+/// instances `scan` reads, reached `depth` hops into a traversal, the
+/// Attributes `guard` covers read without the readings of `value_object` it
+/// covers.
+pub(crate) fn linked_condition(term: &ResolvedTerm<'_>, scan: &InstanceScan<'_>, depth: usize, guard: Option<&ValueObjectGuard>) -> Condition {
+    compile_from_hop(term, scan, depth, guard).into_condition(scan)
 }
 
 /// Compile a term over the instances `scan` reads.
@@ -1200,6 +1202,31 @@ mod tests {
             "projection-a-sub-attribute-chain-of-depth-three-ends-on-the-member-of-its-last-element",
             statement
         );
+    }
+
+    /// A walk probes the entity a hop lands on as it probes the Entity it
+    /// walks: the inner term is a boolean test no value index answers, read
+    /// on the linked entity's own rows by its key, and nested hops stay walked.
+    #[test]
+    fn a_walked_hop_probes_the_linked_entity_by_its_key() {
+        let rows = EntityRowRefs::unaliased(None);
+        for (index, q) in [
+            format!("{}{{{}}}==\"commercial\"", quoted(IS_PARKED_IN), quoted(CATEGORY)),
+            format!(
+                "{}{{{}{{{}}}}}==\"north\"",
+                quoted("https://example.com/outer"),
+                quoted("https://example.com/inner"),
+                quoted("https://example.com/zone")
+            ),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            assert_statement_snapshot!(
+                format!("projection-a-walked-hop-probes-the-linked-entity-by-its-key-{}", index + 1),
+                select_where(compile(&reading_of(&q), &InstanceScan::Walked(&rows), &names()))
+            );
+        }
     }
 
     #[test]

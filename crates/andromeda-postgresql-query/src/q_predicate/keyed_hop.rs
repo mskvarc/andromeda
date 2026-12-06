@@ -11,6 +11,7 @@
 use crate::{
     entity_row_refs::EntityRowRefs,
     q_predicate::{
+        instance_scan::InstanceScan,
         keyed_branches::union_of,
         projection::linked_condition,
         resolved_filter::{ResolvedHop, ResolvedTerm},
@@ -46,7 +47,7 @@ pub(crate) const fn inward_hop<'t>(term: &'t ResolvedTerm<'_>) -> Option<&'t Res
 pub(crate) fn hop_candidates(term: &ResolvedTerm<'_>, hop: &ResolvedHop, rows: &EntityRowRefs) -> Option<SelectStatement> {
     let linked = LinkedHop::at_depth(1);
     let inner_rows = linked.inner_rows(rows);
-    let inner_condition = linked_condition(term, &inner_rows, 1, None);
+    let inner_condition = linked_condition(term, &InstanceScan::Current(&inner_rows), 1, None);
     union_of(linked.linking_branches(hop.relationship(), hop.guard(), rows, inner_condition))
 }
 

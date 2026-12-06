@@ -24,11 +24,12 @@
 //!   and an existence, read through a GIN as a pattern is, are planned with
 //!   their values as well;
 //! - a literal `scopeQ` lets a probe reject an Entity through the scope index;
-//! - a Linked Entity hop anywhere in `q`, a disjunction's included, since
-//!   without the operand of a hop's inner term the planner reads that term's
-//!   index on every probe instead of following the walked Entity's
-//!   Relationship: `hasTrip{headSign}=="Vajnory"` takes 88 ms where 19 ms
-//!   suffice.
+//! - a Linked Entity hop anywhere in `q`, a disjunction's included, since a
+//!   hop's inner term is read on the linked entities as the term itself is
+//!   read, a pattern through its literal: `hasTrip{headSign}~="^Vaj.*"`
+//!   takes 2 777 ms planned without its values and 215 ms with them. The
+//!   walks test the inner term on each linked entity by its key, whatever
+//!   is bound.
 //!
 //! The planning decides how the page reads a geo-query's reference geometry
 //! (`ReferenceReading::under`): once per execution under a generic plan, spelled

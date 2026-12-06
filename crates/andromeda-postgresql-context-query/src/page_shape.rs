@@ -494,9 +494,9 @@ mod tests {
     }
 
     /// A `scopeQ` lets a probe reject through the scope index only as a
-    /// literal, and a hop reads its inner term's index on every probe without
-    /// its operand, even inside a disjunction that yields no keyed conjunct,
-    /// so a geo page beside either is planned with its values, the indexed
+    /// literal, and a hop's inner term is read as the term itself is read, a
+    /// pattern through its literal, even inside a disjunction that yields no
+    /// keyed conjunct, so a geo page beside either is planned with its values, the indexed
     /// geo page of an in-memory index's candidates as much as the one reading
     /// its own box hits, and reads the reference inline.
     #[test]
