@@ -342,7 +342,20 @@ impl<'t> IndexPath<'t> {
             entries: Some(entries),
         };
         match self {
-            IndexPath::Inward(hop) => hop_candidates(term, hop, rows).map(unbounded),
+            IndexPath::Inward(hop) => {
+                let linked_keys = match IndexPath::at_attribute(term) {
+                    Some(IndexPath::Pattern(attribute, pattern)) => pattern_candidates(attribute, pattern, rows),
+                    Some(
+                        IndexPath::Inward(_)
+                        | IndexPath::Carriers(_)
+                        | IndexPath::OwnValueEquality(..)
+                        | IndexPath::SubAttributeEquality(_)
+                        | IndexPath::Ordering(..),
+                    )
+                    | None => None,
+                };
+                hop_candidates(term, hop, rows, linked_keys).map(unbounded)
+            }
             IndexPath::Carriers(attribute) => Some(unbounded(existence_candidates(attribute, rows))),
             IndexPath::OwnValueEquality(attribute, operand) => value_equality_candidates(attribute, operand, rows).map(bounded),
             IndexPath::SubAttributeEquality(operand) => Some(unbounded(equality_candidates(term, operand, rows))),
@@ -722,6 +735,18 @@ mod tests {
         assert_statement_snapshot!(
             "keyed-term-a-hop-whose-inner-term-lists-several-values-is-read-inward",
             keyed.into_iter().next().map(|keyed| keyed.select).expect("keyed")
+        );
+    }
+
+    /// A pattern's readings form one disjunction no index answers whole, so
+    /// the hop reads the linked entities its pattern's own read offers, each
+    /// tested by its key for the inner term.
+    #[test]
+    fn a_hop_whose_inner_term_is_a_pattern_starts_at_the_linked_entities_its_pattern_read_offers() {
+        let statement = candidates("\"https://example.com/hasTrip\"{\"https://example.com/name\"}~=\"^x.*\"").expect("keyed");
+        assert_statement_snapshot!(
+            "keyed-term-a-hop-whose-inner-term-is-a-pattern-starts-at-the-linked-entities-its-pattern-read-offers",
+            statement
         );
     }
 

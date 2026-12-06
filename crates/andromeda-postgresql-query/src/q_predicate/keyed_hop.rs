@@ -19,7 +19,7 @@ use crate::{
     },
 };
 use andromeda_ngsi_ld_query::filter::reading::{term_reading::Test, value_test::Polarity};
-use sea_query::SelectStatement;
+use sea_query::{Condition, ExprTrait, SelectStatement};
 
 /// The hop `term` is read inward across: its one hop, `None` unless `term`
 /// crosses one hop and its test is one an index can enumerate.
@@ -44,10 +44,29 @@ pub(crate) const fn inward_hop<'t>(term: &'t ResolvedTerm<'_>) -> Option<&'t Res
 /// `SELECT "entity_key"` over the Entities whose standing Relationship
 /// instance named by `hop`, the hop [`inward_hop`] reads `term` across, names
 /// a linked entity `term` keeps.
-pub(crate) fn hop_candidates(term: &ResolvedTerm<'_>, hop: &ResolvedHop, rows: &EntityRowRefs) -> Option<SelectStatement> {
+///
+/// The linked entities are those `term` keeps, read as the filter compiles
+/// it, or, when `linked_keys` offers the keys of every entity whose attribute
+/// may pass the inner term, those among the keys that pass it, each tested by
+/// its key. A pattern's own read offers them: compiled as the filter compiles
+/// it, its readings form one disjunction that no index answers whole, so
+/// every instance of the inner attribute would be read.
+pub(crate) fn hop_candidates(
+    term: &ResolvedTerm<'_>,
+    hop: &ResolvedHop,
+    rows: &EntityRowRefs,
+    linked_keys: Option<SelectStatement>,
+) -> Option<SelectStatement> {
     let linked = LinkedHop::at_depth(1);
     let inner_rows = linked.inner_rows(rows);
-    let inner_condition = linked_condition(term, &InstanceScan::Current(&inner_rows), 1, None);
+    let inner_condition = match linked_keys {
+        None => linked_condition(term, &InstanceScan::Current(&inner_rows), 1, None),
+        Some(keys) => {
+            Condition::all()
+                .add(inner_rows.entity_key_column().in_subquery(keys))
+                .add(linked_condition(term, &InstanceScan::Walked(&inner_rows), 1, None))
+        }
+    };
     union_of(linked.linking_branches(hop.relationship(), hop.guard(), rows, inner_condition))
 }
 
@@ -83,7 +102,7 @@ mod tests {
 
     fn candidates_in(q: &str, rows: &EntityRowRefs) -> Option<SelectStatement> {
         let term = term_of(q);
-        ResolvedTerm::of(&term, &names()).and_then(|resolved| inward_hop(&resolved).and_then(|hop| hop_candidates(&resolved, hop, rows)))
+        ResolvedTerm::of(&term, &names()).and_then(|resolved| inward_hop(&resolved).and_then(|hop| hop_candidates(&resolved, hop, rows, None)))
     }
 
     fn candidates(q: &str) -> Option<SelectStatement> {
