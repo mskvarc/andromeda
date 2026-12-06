@@ -50,7 +50,8 @@ pub struct TotalCount {
     /// `tripped` then counts.
     pub count: SelectStatement,
     /// The count run instead after some steps of a keyed page, `None` for a
-    /// page whose rows name no gated step.
+    /// page whose rows name no gated step and for a page reading a Linked
+    /// Entity hop, whose count always reads the hop's candidates.
     pub walked: Option<WalkedCount>,
     /// The statements counting in place of a count whose guard trips and
     /// which so answers no total; `None` when no count is guarded. Boxed, as
@@ -241,11 +242,14 @@ pub(crate) fn entity_total(
                     (vec![read], after)
                 }
             };
-            // clone: the walked count runs alone the walk the keyed count ends on
-            let walked = walk.clone().statement();
+            let walked = (!after.is_empty()).then(|| WalkedCount {
+                // clone: the walked count runs alone the walk the keyed count ends on
+                select: walk.clone().statement(),
+                after,
+            });
             TotalCount {
                 count: keyed_count(&relations, source.schema, source.rows, reads, walk),
-                walked: Some(WalkedCount { select: walked, after }),
+                walked,
                 tripped,
             }
         }
@@ -262,9 +266,15 @@ pub(crate) fn entity_total(
 /// A page cut by its full walk found more candidates than every read's page
 /// bound, which passes every count bound no larger, so the count would only
 /// read them all to walk; a read whose count bound is larger may still
-/// answer the count.
-fn walked_after(reads: impl IntoIterator<Item = CandidateRead>, page_bound: impl Fn(CandidateRead) -> CandidateBound) -> &'static [GatedStep] {
-    if reads.into_iter().all(|read| count_bound(read).reads_no_more_than(page_bound(read))) {
+/// answer the count. A read whose candidates are counted whole, a Linked
+/// Entity hop's, always answers the count, so a page reading one is never
+/// counted by walking: the walk would probe the hop outward on every Entity
+/// of the selection, which PostgreSQL answers by reading every instance of
+/// the Relationship.
+fn walked_after(reads: impl IntoIterator<Item = CandidateRead> + Clone, page_bound: impl Fn(CandidateRead) -> CandidateBound) -> &'static [GatedStep] {
+    if reads.clone().into_iter().any(|read| count_bound(read) == CandidateBound::Whole) {
+        &[]
+    } else if reads.into_iter().all(|read| count_bound(read).reads_no_more_than(page_bound(read))) {
         &[GatedStep::ShortWalk, GatedStep::FullWalk]
     } else {
         &[GatedStep::ShortWalk]
@@ -302,6 +312,7 @@ mod tests {
         entity::{build_narrowed_count, build_query},
         entity_page::GatedStep,
         entity_total::{EntityTotal, TotalCount, TrippedCounts, WalkedCount, walked_after},
+        keyed_page::page_bound as keyed_page_bound,
     };
     use andromeda_context_space::context_target::ContextTarget;
     use andromeda_ngsi_ld_query::{
@@ -483,6 +494,22 @@ mod tests {
             walked_after([CandidateRead::Rechecked], |_| CandidateBound::AtMost(ID_PATTERN_CANDIDATE_BOUND)),
             &[GatedStep::ShortWalk]
         );
+    }
+
+    /// A Linked Entity hop's candidates are counted whole and always answer
+    /// the count, so a page reading one, alone or after a bounded read, is
+    /// never counted by walking, a page of one its short walk fills included.
+    #[test]
+    fn a_page_reading_a_linked_entity_hop_is_never_counted_by_walking() {
+        for reads in [vec![CandidateRead::Linked], vec![CandidateRead::Ranged, CandidateRead::Linked]] {
+            assert_eq!(walked_after(reads.iter().copied(), keyed_page_bound), &[] as &[GatedStep], "{reads:?}");
+        }
+        for q in [
+            "\"https://example.com/status\"{\"https://example.com/category\"}==\"x\"",
+            "\"https://example.com/temperature\">3;\"https://example.com/status\"{\"https://example.com/category\"}==\"x\"",
+        ] {
+            assert!(counts_of(q, &PageWindow::offset(1, 0)).walked.is_none(), "{q}");
+        }
     }
 
     /// A top-level disjunction yields no keyed conjunct, so an empty page's

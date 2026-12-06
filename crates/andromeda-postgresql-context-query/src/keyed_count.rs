@@ -195,22 +195,18 @@ mod tests {
     }
 
     /// A Linked Entity hop's candidates are read whole, so its keyed count
-    /// never walks and carries no guard, while the walked count run after a
-    /// short walk does.
+    /// never walks and carries no guard, and no walked count runs in its
+    /// place, whichever step answered the page.
     #[test]
-    fn a_count_whose_linked_hop_candidates_are_read_whole_ends_without_a_guard_arm_while_its_walked_count_is_guarded() {
+    fn a_count_whose_linked_hop_candidates_are_read_whole_ends_without_a_guard_arm_and_never_walks() {
         let total = total_on(
             "\"https://example.com/hasTrip\"{\"https://example.com/temperature\"}==\"x\"",
             &PageWindow::offset(100, 0),
         );
-        assert!(total.tripped.is_some());
+        assert!(total.walked.is_none());
         assert_statement_snapshot!(
-            "keyed-count-a-count-whose-linked-hop-candidates-are-read-whole-ends-without-a-guard-arm-while-its-walked-count-is-guarded-1",
+            "keyed-count-a-count-whose-linked-hop-candidates-are-read-whole-ends-without-a-guard-arm-and-never-walks",
             total.count
-        );
-        assert_statement_snapshot!(
-            "keyed-count-a-count-whose-linked-hop-candidates-are-read-whole-ends-without-a-guard-arm-while-its-walked-count-is-guarded-2",
-            total.walked.expect("a keyed page has a walked count").select
         );
     }
 

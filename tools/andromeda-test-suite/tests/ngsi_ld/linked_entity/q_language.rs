@@ -22,6 +22,7 @@ mod n_lnk_qlg_0020;
 mod n_lnk_qlg_0021;
 mod n_lnk_qlg_0022;
 mod n_lnk_qlg_0023;
+mod n_lnk_qlg_0024;
 mod n_lnk_qlg_4001;
 mod n_lnk_qlg_5001;
 mod n_lnk_qlg_5002;
