@@ -22,6 +22,21 @@
 //! 4. the full walk probes every Entity of the selection in identifier order,
 //!    when the box hits pass the bound.
 //!
+//! The box hits of a `GeoProperty` other than `location` are its instance
+//! rows of every type, each tested for the selection's types after the index
+//! yields it, so the bound counts only the hits of those types and never stops
+//! a read crowded by others. Among 510 000 located Entities of other types,
+//! the 2 000 Entities of one type in a box holding 22 of them read 42 319 box
+//! hits, 160 ms, where the full walk takes 5.1 ms. On such a `GeoProperty` the page weighs the census of the
+//! selection's types against the members both walks may visit,
+//! [`GEO_SHORT_WALK`] + [`GEO_CONTINUED_WALK`], and when the census counts no
+//! more it skips the box hits and its full walk probes every member
+//! ([`WalkCover`]). The gate sits on the steps rather than the walks, since
+//! the short walk visits none on a page needing more than its length and the
+//! continued walk runs only on a projection, while the full walk covers the
+//! selection whatever the window. The hoisted `location` holds the Entity's
+//! types beside its geometry, so its index drops other types as it reads.
+//!
 //! A broad geo-query fills its page within the short walk, in 0.4 ms. Among
 //! 200 000 located Entities of three types (80 000 stations and 80 000
 //! vehicles at points, 40 000 buildings as polygons), stations within 500 m of
@@ -81,6 +96,7 @@ use crate::{
     gated_reads::{GatedRead, GatedReads, IndexCut, IndexRead},
     page_shape::carried_on_rows,
     page_walk::{PageWalk, walked_rows},
+    walk_cover::WalkCover,
     walk_selection::WalkOrder,
 };
 use andromeda_ngsi_ld_query::{
@@ -97,6 +113,7 @@ use andromeda_postgresql_query::{
     error::RenderError,
     geo_predicate as geo_sql,
     geo_reference::ReferenceReading,
+    geo_target::GeoTarget,
     one_time_gate::CandidateBound,
     q_predicate::{instance_scan::InstanceScan, keyed_term::CensusCount, projection::compile},
     query_names::QueryNames,
@@ -126,6 +143,10 @@ pub(crate) const GEO_CONTINUED_WALK: u32 = 2_000;
 
 /// The most box hits of the selection's types the index step reads before
 /// the selection is walked in full.
+///
+/// On a `GeoProperty` other than `location` the bound counts the hits of the
+/// selection's types among those of every type, so a selection the census
+/// counts within both walks is walked in full without the read.
 ///
 /// The box hits are the instances of Entities of the types whose indexed box
 /// meets the reference's, read without the relation, so the bound counts them
@@ -318,10 +339,25 @@ pub(crate) fn geo_page(source: &PageSource<'_>, candidates: GeoCandidates<'_>, c
         continued: Some(GEO_CONTINUED_WALK),
         order: WalkOrder::Page,
     };
+    let cover = geo_cover(source, candidates.geo, columns.total);
     let reads = once(GatedRead::AfterWalks(geo_read(source, candidates, columns.total)?))
         .chain(filter_read_before(source, GeoFilter::Probed, Vec::new(), CensusCount::Unbounded)?)
         .collect();
-    gated_page(source, &walk, GatedReads(reads), columns)
+    gated_page(source, &walk, GatedReads(reads), columns, cover)
+}
+
+/// The census gate of a geo page of `source` on `geo` whose rows carry the
+/// total as `total` says: on a `GeoProperty` other than `location`, the
+/// census of the selection's types against [`GEO_SHORT_WALK`] +
+/// [`GEO_CONTINUED_WALK`] members. `None` on `location`, on a `GeoProperty`
+/// never recorded, for a selection the census cannot count, and on a page
+/// whose rows carry the total, which only its index branch counts.
+fn geo_cover(source: &PageSource<'_>, geo: &CompiledGeoQuery, total: CountPolicy) -> Option<WalkCover> {
+    let budget = u64::from(GEO_SHORT_WALK) + u64::from(GEO_CONTINUED_WALK);
+    match (GeoTarget::of(geo, &source.names.attributes), total) {
+        (GeoTarget::Instances(_), CountPolicy::Omit) => WalkCover::of(source, budget),
+        (GeoTarget::Instances(_), CountPolicy::Emit) | (GeoTarget::Location(_) | GeoTarget::Unrecorded, CountPolicy::Emit | CountPolicy::Omit) => None,
+    }
 }
 
 #[cfg(test)]
@@ -341,7 +377,7 @@ mod tests {
             sensors_within_square,
         },
     };
-    use andromeda_ngsi_ld_query::count_policy::CountPolicy;
+    use andromeda_ngsi_ld_query::{count_policy::CountPolicy, entity::compiled::CompiledEntityQuery};
     use andromeda_postgresql_query::geo_reference::ReferenceReading;
     use andromeda_postgresql_seaquery::{assert_statement_snapshot, statement_planning::StatementPlanning};
     use pretty_assertions::assert_eq;
@@ -349,7 +385,8 @@ mod tests {
     /// The short walk probes the first 200 Sensors, the continued walk the
     /// next 2 000 once 10 of them match, the index reads the box hits of the
     /// Sensors and walks the Sensors narrowed to them, each probed behind its
-    /// fence, and the full walk probes every Sensor.
+    /// fence, and the full walk probes every Sensor. The hoisted `location`
+    /// carries the types beside the geometry, so the page reads no census.
     #[test]
     fn a_geo_page_walks_the_type_members_and_probes_each_for_the_relation() {
         assert_statement_snapshot!(
@@ -393,15 +430,15 @@ mod tests {
     }
 
     /// The box hits of `observationSpace` are its instance rows, each tested
-    /// for the Sensor type on the search row of its Entity.
+    /// for the Sensor type on the search row of its Entity, read only when the
+    /// census of the Sensors, key 3, counts more than the 2 200 members both
+    /// walks may visit. The full walk opens when the census fits or the box
+    /// hits pass their bound.
     #[test]
-    fn a_custom_geoproperty_page_reads_the_box_hits_of_its_instances() {
-        let mut query = sensors_within_square();
-        query.selection.geo.as_mut().expect("a geo-query").geoproperty = OBSERVATION_SPACE.parse().expect("valid attribute name");
-        assert_statement_snapshot!(
-            "geo-page-a-custom-geoproperty-page-reads-the-box-hits-of-its-instances",
-            built(&query, &first_page(), CountPolicy::Omit).select
-        );
+    fn a_geo_page_of_a_named_geoproperty_walks_a_selection_its_walks_cover() {
+        let page = built(&observed(sensors_within_square()), &first_page(), CountPolicy::Omit);
+        assert_eq!(page.planning, StatementPlanning::GenericSerial);
+        assert_statement_snapshot!("geo-page-a-geo-page-of-a-named-geoproperty-walks-a-selection-its-walks-cover", page.select);
     }
 
     #[test]
@@ -444,6 +481,34 @@ mod tests {
         let page = built(&query, &first_page(), CountPolicy::Omit);
         assert_eq!(page.planning, StatementPlanning::GenericSerial);
         assert_eq!(reference_reading(&page.select), ReferenceReading::Once);
+    }
+
+    /// The page reads the census of the Sensors, key 3, against the 2 200
+    /// members both walks may visit before it reads the box hits, and opens
+    /// its full walk when the census fits or the box hits pass their bound.
+    #[test]
+    fn a_continued_geo_page_of_a_named_geoproperty_keeps_its_census_gate() {
+        let page = built(&observed(sensors_within_square()), &past_first_sensor(), CountPolicy::Omit);
+        assert_eq!(page.planning, StatementPlanning::GenericSerial);
+        assert_statement_snapshot!("geo-page-a-continued-geo-page-of-a-named-geoproperty-keeps-its-census-gate", page.select);
+    }
+
+    /// A selection of every type has no census to weigh, so its box hits are
+    /// read as on `location`.
+    #[test]
+    fn a_geo_page_of_a_named_geoproperty_without_a_type_reads_its_box_hits() {
+        let mut query = observed(sensors_within_square());
+        query.selection.selectors = Vec::new();
+        assert_statement_snapshot!(
+            "geo-page-a-geo-page-of-a-named-geoproperty-without-a-type-reads-its-box-hits",
+            built(&query, &first_page(), CountPolicy::Omit).select
+        );
+    }
+
+    /// `query` with its geo-query on `observationSpace`.
+    fn observed(mut query: CompiledEntityQuery) -> CompiledEntityQuery {
+        query.selection.geo.as_mut().expect("a geo-query").geoproperty = OBSERVATION_SPACE.parse().expect("valid attribute name");
+        query
     }
 
     /// The box a `near` relation tests is an envelope around the reference,

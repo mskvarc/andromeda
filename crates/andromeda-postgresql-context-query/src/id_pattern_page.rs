@@ -119,7 +119,7 @@ pub(crate) fn id_pattern_page(source: &PageSource<'_>, matches: PatternMatches<'
         // rechecked against it.
         cut: IndexCut::Sorted(Condition::all()),
     };
-    gated_page(source, &walk, GatedReads::after_walks(vec![read]), columns)
+    gated_page(source, &walk, GatedReads::after_walks(vec![read]), columns, None)
 }
 
 #[cfg(test)]

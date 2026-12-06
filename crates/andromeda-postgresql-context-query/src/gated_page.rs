@@ -39,6 +39,11 @@
 //!    the filter, when every trailing read found more candidates than its
 //!    bound.
 //!
+//! A page can also weigh its selection against its trailing reads
+//! ([`WalkCover`]): when the census counts the selection's types at no more
+//! than a budget, the trailing reads stay shut and the full walk follows the
+//! walks directly.
+//!
 //! Each step is one branch of a `UNION ALL` behind a
 //! [`one_time_gate`](andromeda_postgresql_query::one_time_gate). Every branch cuts the same window
 //! over the same order, so whichever runs returns the page the plain
@@ -78,6 +83,7 @@ use crate::{
     gated_reads::{GatedReads, PageReads, TrailingRead, page_reads},
     gated_steps::{GatedSteps, Total, named},
     page_walk::{PageWalk, continued_walk, full_walk, short_walk, walked_rows},
+    walk_cover::WalkCover,
     walk_selection::WalkOrder,
 };
 use andromeda_ngsi_ld_query::{
@@ -93,7 +99,7 @@ use andromeda_postgresql_query::{
     one_time_gate::{CandidateBound, index_entries::IndexEntries, walk_matches::WalkMatches, wrapped},
     query_names::QueryNames,
 };
-use sea_query::{Condition, DynIden, Query, SelectStatement, UnionType};
+use sea_query::{Condition, DynIden, ExprTrait, Query, SelectStatement, SimpleExpr, UnionType};
 
 /// The statement a page is cut from: its relations, in the branch they are
 /// read in, and the query and window it answers.
@@ -191,6 +197,10 @@ pub(crate) struct GatedColumns {
 /// its bound. Returns the order its rows come back in, its rows carrying what
 /// `columns` asks for.
 ///
+/// Under `cover` the trailing reads open only when the census exceeds its
+/// budget, and the full walk also opens when it does not. A read taken whole
+/// answers every page the walks leave, so it keeps no cover.
+///
 /// # Errors
 ///
 /// Fails as rendering the plain page fails: a reference geometry with no EWKB
@@ -200,6 +210,7 @@ pub(crate) fn gated_page(
     walk: &PageWalk<'_>,
     reads: GatedReads,
     columns: GatedColumns,
+    cover: Option<WalkCover>,
 ) -> Result<(ProjectedPage, ReadOrder), RenderError> {
     let need = source.window.need();
     let (short, read_order) = short_walk(walk, source.window, need)?;
@@ -243,9 +254,20 @@ pub(crate) fn gated_page(
         None => steps.fell_short.push(WalkMatches::Short.fewer_than(need)),
     }
 
+    let cover = cover.filter(|_| !taken_whole);
+    let walked_gates = steps.fell_short.len();
+    if let Some(cover) = &cover {
+        steps.fell_short.push(cover.exceeded());
+    }
     for read in trailing {
         for branch in steps.indexed(read, walk)? {
             union.union(UnionType::All, branch);
+        }
+    }
+    if let Some(cover) = cover {
+        let read_gates = steps.fell_short.split_off(walked_gates).into_iter().skip(1);
+        if let Some(passed) = read_gates.reduce(SimpleExpr::and) {
+            steps.fell_short.push(cover.covered().or(passed));
         }
     }
     if !taken_whole {

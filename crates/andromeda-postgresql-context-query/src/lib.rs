@@ -48,6 +48,7 @@ mod plain_page;
 pub mod selector_predicate;
 mod value_order;
 mod value_walk_page;
+mod walk_cover;
 mod walk_fences;
 mod walk_selection;
 mod walk_streams;

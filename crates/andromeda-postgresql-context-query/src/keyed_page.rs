@@ -261,7 +261,7 @@ pub(crate) fn keyed_page(source: &PageSource<'_>, reads: KeyedReads<'_>, columns
             };
             let reads = term_reads(source, q, terms, None, columns)?;
             let reads = GatedReads(filter_read_before(source, GeoFilter::Matched, reads, census)?);
-            gated_page(source, &walk, reads, columns)
+            gated_page(source, &walk, reads, columns, None)
         }
         Some(candidates) => {
             let geo_walk = GeoWalk::of(source);
@@ -278,7 +278,7 @@ pub(crate) fn keyed_page(source: &PageSource<'_>, reads: KeyedReads<'_>, columns
             let reads = once(GatedRead::AfterWalks(geo_read(source, candidates, columns.total)?))
                 .chain(filter_read_before(source, GeoFilter::Probed, reads, census)?)
                 .collect();
-            gated_page(source, &walk, GatedReads(reads), columns)
+            gated_page(source, &walk, GatedReads(reads), columns, None)
         }
     }
 }
