@@ -36,28 +36,12 @@ use crate::{
     entity_row_refs::EntityRowRefs,
     one_time_gate::CandidateBound,
     q_predicate::{
-        keyed_branches::BoundedCandidates,
-        keyed_existence::existence_candidates,
-        keyed_hop::{hop_candidates, inward_hop},
-        keyed_ordering::{OperandOrder, index_order, ordering_candidates},
-        keyed_pattern::pattern_candidates,
-        keyed_value_equality::value_equality_candidates,
-        resolved_filter::{ResolvedFilter, ResolvedHop, ResolvedTerm},
-        sub_attribute::keyed_equality::equality_candidates,
+        index_path::{IndexPath, TermRead},
+        resolved_filter::{ResolvedFilter, ResolvedTerm},
     },
     query_names::QueryNames,
 };
-use andromeda_ngsi_ld_query::{
-    filter::reading::{
-        filter_reading::FilterReading,
-        operand::Operand,
-        scalar_test::ScalarTest,
-        term_reading::{TermReading, Test},
-        terminal::Terminal,
-        value_test::Polarity,
-    },
-    pattern::Pattern,
-};
+use andromeda_ngsi_ld_query::filter::reading::{filter_reading::FilterReading, term_reading::TermReading};
 use andromeda_postgresql_stored_values::attribute_name_key::AttributeNameKey;
 use sea_query::SelectStatement;
 use std::slice::from_ref;
@@ -82,6 +66,20 @@ pub enum CandidateRead {
     Linked,
 }
 
+/// Whether the index path a keyed read takes depends on the values bound to
+/// it, which decides whether a statement reading it can keep one plan made
+/// without them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AccessPath {
+    /// One path whatever is bound: the B-tree over the compared column, of
+    /// the Entity's own attribute or, for a hop, of the linked entity's.
+    Fixed,
+    /// A path the values choose: a pattern is read as a B-tree range over
+    /// its literal prefix or through its trigrams, and a GIN answers a
+    /// sub-attribute equality or an existence only for a literal key.
+    ByValue,
+}
+
 /// One term of a `q` filter's top-level conjunction and the candidates the
 /// index path reads for it.
 #[derive(Debug, Clone)]
@@ -102,6 +100,8 @@ pub struct KeyedCandidates<'q> {
     /// walk and never cuts it from a set missing a match. `None` for a read a
     /// GIN gathers or a hop joins, which no bound stops early.
     pub entries: Option<SelectStatement>,
+    /// Whether the read takes one index path whatever is bound.
+    pub access: AccessPath,
     /// What the census says of how many candidates the read finds.
     pub census: CensusCount,
 }
@@ -229,162 +229,9 @@ fn keyed<'q>(term: &ResolvedTerm<'q>, path: IndexPath<'_>, rows: &EntityRowRefs,
         select,
         read,
         entries,
+        access: path.access(term),
         census,
     })
-}
-
-/// What the index path reads for one term.
-struct TermRead {
-    /// Every candidate.
-    select: SelectStatement,
-    /// How one candidate is read.
-    read: CandidateRead,
-    /// The index entries bounding the candidates, for a read a B-tree yields.
-    entries: Option<SelectStatement>,
-}
-
-/// The index a term's candidates are read through, with the parts of the term
-/// the read is built from.
-#[derive(Debug, Clone, Copy)]
-enum IndexPath<'t> {
-    /// Inward from the linked entities the inner term keeps, across the term's
-    /// one hop.
-    Inward(&'t ResolvedHop),
-    /// The carriers of the attribute's name, each probed for a standing
-    /// instance.
-    Carriers(AttributeNameKey),
-    /// The attribute's rows holding the operand as their own value.
-    OwnValueEquality(AttributeNameKey, &'t Operand),
-    /// The rows whose sub-attribute tree holds the operand at the term's name
-    /// path.
-    SubAttributeEquality(&'t Operand),
-    /// A range of a typed value index under an ordering or a range on the
-    /// attribute's own value.
-    Ordering(AttributeNameKey, &'t ScalarTest),
-    /// The attribute's rows whose String target matches the pattern.
-    Pattern(AttributeNameKey, &'t Pattern),
-}
-
-impl<'t> IndexPath<'t> {
-    /// The index path of `term`, `None` when no index answers it.
-    ///
-    /// A hop is read inward only when an index answers its inner term on the
-    /// entities it links: the inward read starts at the linked entities the
-    /// inner term keeps, so an inner term no index answers is tested on every
-    /// Entity of the tenant before the first candidate. An equality with
-    /// several operands on an own value is answered there too, each operand
-    /// through the indexes one operand is read through. Only a term read on
-    /// its own entity needs one operand, whose index entries bound its
-    /// candidates.
-    fn of(term: &'t ResolvedTerm<'_>) -> Option<IndexPath<'t>> {
-        if term.hops().is_empty() {
-            return IndexPath::at_attribute(term);
-        }
-        inward_hop(term)
-            .filter(|_| IndexPath::at_attribute(term).is_some() || several_own_values(term))
-            .map(IndexPath::Inward)
-    }
-
-    /// The index path of `term`'s test on the Entity its path reaches, past
-    /// any hop, `None` when no index answers it there.
-    ///
-    /// A complement (`!=`, `!~=`) never narrows: an Entity holds when none of
-    /// its values pass the test, which no index of passing values can
-    /// enumerate. The key index answers an equality on a sub-attribute's own
-    /// value.
-    fn at_attribute(term: &'t ResolvedTerm<'_>) -> Option<IndexPath<'t>> {
-        let reading: &'t TermReading = term.term();
-        let value = match reading.test() {
-            Test::Exists => return own_value_attribute(term).map(IndexPath::Carriers),
-            Test::Value(value) => value,
-        };
-        match (value.test(), value.polarity()) {
-            (ScalarTest::EqualsAny(operands), Polarity::Asserted) => match operands.as_slice() {
-                [operand] => match own_value_attribute(term) {
-                    Some(attribute) => Some(IndexPath::OwnValueEquality(attribute, operand)),
-                    None => (!reading.sub_attributes().is_empty() && matches!(reading.terminal(), Terminal::OwnValue))
-                        .then_some(IndexPath::SubAttributeEquality(operand)),
-                },
-                [] | [_, _, ..] => None,
-            },
-            (ScalarTest::Ordered { .. } | ScalarTest::Within(_), Polarity::Asserted) => match index_order(value.test()) {
-                OperandOrder::Indexed => own_value_attribute(term).map(|attribute| IndexPath::Ordering(attribute, value.test())),
-                OperandOrder::Unindexed => None,
-            },
-            (ScalarTest::Matches(pattern), Polarity::Asserted) => own_value_attribute(term).map(|attribute| IndexPath::Pattern(attribute, pattern)),
-            (ScalarTest::Unsatisfiable, Polarity::Asserted)
-            | (
-                ScalarTest::EqualsAny(_) | ScalarTest::Ordered { .. } | ScalarTest::Within(_) | ScalarTest::Matches(_) | ScalarTest::Unsatisfiable,
-                Polarity::Complement,
-            ) => None,
-        }
-    }
-
-    /// How the path reads one candidate.
-    const fn read(self) -> CandidateRead {
-        match self {
-            IndexPath::Inward(_) => CandidateRead::Linked,
-            IndexPath::Carriers(_) => CandidateRead::Probed,
-            IndexPath::OwnValueEquality(..) | IndexPath::SubAttributeEquality(_) | IndexPath::Pattern(..) => CandidateRead::Rechecked,
-            IndexPath::Ordering(..) => CandidateRead::Ranged,
-        }
-    }
-
-    /// The candidates of `term` read along the path in the branch `rows`
-    /// names, and the index entries that bound them for a read a B-tree
-    /// yields.
-    fn candidates(self, term: &ResolvedTerm<'_>, rows: &EntityRowRefs) -> Option<TermRead> {
-        let read = self.read();
-        let unbounded = |select| TermRead { select, read, entries: None };
-        let bounded = |BoundedCandidates { candidates, entries }| TermRead {
-            select: candidates,
-            read,
-            entries: Some(entries),
-        };
-        match self {
-            IndexPath::Inward(hop) => {
-                let linked_keys = match IndexPath::at_attribute(term) {
-                    Some(IndexPath::Pattern(attribute, pattern)) => pattern_candidates(attribute, pattern, rows),
-                    Some(
-                        IndexPath::Inward(_)
-                        | IndexPath::Carriers(_)
-                        | IndexPath::OwnValueEquality(..)
-                        | IndexPath::SubAttributeEquality(_)
-                        | IndexPath::Ordering(..),
-                    )
-                    | None => None,
-                };
-                hop_candidates(term, hop, rows, linked_keys).map(unbounded)
-            }
-            IndexPath::Carriers(attribute) => Some(unbounded(existence_candidates(attribute, rows))),
-            IndexPath::OwnValueEquality(attribute, operand) => value_equality_candidates(attribute, operand, rows).map(bounded),
-            IndexPath::SubAttributeEquality(operand) => Some(unbounded(equality_candidates(term, operand, rows))),
-            IndexPath::Ordering(attribute, test) => ordering_candidates(attribute, test, rows).map(bounded),
-            IndexPath::Pattern(attribute, pattern) => pattern_candidates(attribute, pattern, rows).map(unbounded),
-        }
-    }
-}
-
-/// The attribute whose own value `term` tests on the Entity its path reaches,
-/// `None` when it tests a value below a sub-attribute or inside the value:
-/// those are elements of an instance, which the indexes over a row's own
-/// value do not read.
-fn own_value_attribute(term: &ResolvedTerm<'_>) -> Option<AttributeNameKey> {
-    let reading: &TermReading = term.term();
-    (reading.sub_attributes().is_empty() && matches!(reading.terminal(), Terminal::OwnValue)).then(|| term.attribute())
-}
-
-/// Whether `term` asserts an equality with several operands on the own value
-/// of the attribute its path reaches.
-fn several_own_values(term: &ResolvedTerm<'_>) -> bool {
-    let several = match term.term().test() {
-        Test::Exists => false,
-        Test::Value(value) => matches!(
-            (value.test(), value.polarity()),
-            (ScalarTest::EqualsAny(operands), Polarity::Asserted) if operands.len() > 1
-        ),
-    };
-    several && own_value_attribute(term).is_some()
 }
 
 #[cfg(test)]

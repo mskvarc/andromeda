@@ -778,7 +778,9 @@ mod tests {
 
     /// The hop is read from the linked entities inward, every one of them,
     /// and the index branch leaves it out of the filter it applies to the
-    /// candidates; the page has no full walk to probe it outward.
+    /// candidates; the page has no full walk to probe it outward. Its inner
+    /// equality is read through a B-tree on the linked entities and the walks
+    /// test it by key, so the page keeps one generic plan.
     #[test]
     fn a_linked_entity_hop_pages_through_the_instances_naming_its_linked_matches() {
         let built = build_query(
@@ -790,7 +792,7 @@ mod tests {
             OrderingReach::Whole,
         )
         .expect("valid entity query");
-        assert_eq!(built.planning, StatementPlanning::GatedBranches);
+        assert_eq!(built.planning, StatementPlanning::GenericSerial);
         assert_statement_snapshot!(
             "keyed-page-a-linked-entity-hop-pages-through-the-instances-naming-its-linked-matches",
             built.select
@@ -912,10 +914,10 @@ mod tests {
         }
     }
 
-    /// A pattern, a sub-attribute equality, an existence and a hop, read or
-    /// only probed, take another access path without their values, as does a
-    /// `scopeQ` beside an equality, so each such page is planned with its
-    /// bound values, and runs serially.
+    /// A pattern, a sub-attribute equality, an existence, a hop whose inner
+    /// term is a pattern and a hop only probed take another access path
+    /// without their values, as does a `scopeQ` beside an equality, so each
+    /// such page is planned with its bound values, and runs serially.
     #[test]
     fn a_keyed_page_whose_values_change_its_reads_is_planned_with_them() {
         let mut scoped = query("\"https://example.com/status\"==\"fail\"");
@@ -924,7 +926,7 @@ mod tests {
             "\"https://example.com/temperature\"~=\"^text-71.*\"",
             "\"https://example.com/temperature\".\"https://example.com/source\"==\"uncalibrated\"",
             "\"https://example.com/temperature\"",
-            "\"https://example.com/hasTrip\"{\"https://example.com/temperature\"}==\"x\"",
+            "\"https://example.com/hasTrip\"{\"https://example.com/temperature\"}~=\"^x.*\"",
             "\"https://example.com/status\"==\"fail\";(\"https://example.com/speed\"==1|\"https://example.com/hasTrip\"{\"https://example.com/temperature\"}==\"x\")",
             "\"https://example.com/status\"==\"fail\";\"https://example.com/temperature\"~=\"^text-71.*\"",
         ]
