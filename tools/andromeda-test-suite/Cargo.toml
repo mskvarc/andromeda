@@ -32,7 +32,7 @@ iri-rs = { version = "4.1.1", features = ["static", "serde"] }
 mediatype = "0.23.0"
 ngsi-ld = { version = "2.1.0", default-features = false, features = ["chrono", "reqwest", "reqwest-http2", "reqwest-rustls"] }
 percent-encoding = "2.3.2"
-prometheus-parse = "0.2.5"
+prometheus-parse = "0.3.0"
 proptest = "1.12.0"
 quinn = { version = "0.11.12", default-features = false, features = ["runtime-tokio", "rustls-aws-lc-rs"] }
 rand = { version = "0.10.4", default-features = false, features = ["std", "std_rng"] }
