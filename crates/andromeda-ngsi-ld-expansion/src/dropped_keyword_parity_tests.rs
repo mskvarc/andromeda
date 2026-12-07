@@ -1,5 +1,7 @@
 //! The keys and the nulls the JSON-LD processor drops from a written value are
-//! the ones the clause 4.6.4 rule refuses, and what it keeps the rule admits.
+//! the ones the clause 4.6.4 rule refuses, and what it keeps the rule admits,
+//! except the `"@none"` language of a value object, which the processor keeps
+//! and the rule refuses as no language tag.
 
 use crate::expansion_fixture::engine;
 use andromeda_json_literal::{JsonLiteral, piece::JsonPiece};
@@ -239,25 +241,34 @@ async fn an_empty_entry_of_a_language_property_is_dropped_by_the_processor_and_r
 }
 
 /// JSON-LD 1.1 API, Expansion Algorithm step 13.4.8 sets the expanded
-/// `@language` of a value object to the string written, `"@none"` among them;
-/// the processor the broker runs drops `"@none"`, spelled or under an alias of
-/// `@language`, and the rule refuses it. A language tag the processor keeps,
-/// and the rule admits.
+/// `@language` of a value object to the string written, `"@none"` among them,
+/// and the processor the broker runs keeps it, spelled or under an alias of
+/// `@language`; step 15 refuses it beside a value that is no string. Outside a
+/// language map `"@none"` names no language and is no language tag, so the
+/// rule refuses it. A language tag the processor keeps, and the rule admits.
 #[tokio::test]
-async fn a_none_language_the_processor_drops_from_a_value_object_is_refused_by_the_rule() {
+async fn a_none_language_the_processor_keeps_on_a_value_object_is_refused_by_the_rule() {
     let core = engine().expansion_context(&ContextSpec::none()).await.expect("the core context processes");
     let aliasing = processed(&json!({"lingua": "@language"})).await;
     for (context, value, kept) in [
-        (&core, json!({"@value": "x", "@language": "@none"}), json!([{"@value": "x"}])),
-        (&core, json!({"@value": 1, "@language": "@none"}), json!([{"@value": 1}])),
+        (
+            &core,
+            json!({"@value": "x", "@language": "@none"}),
+            Some(json!([{"@value": "x", "@language": "@none"}])),
+        ),
+        (&core, json!({"@value": 1, "@language": "@none"}), None),
         (
             &core,
             json!({"@value": "x", "@language": "@none", "@direction": "rtl"}),
-            json!([{"@value": "x", "@direction": "rtl"}]),
+            Some(json!([{"@value": "x", "@language": "@none", "@direction": "rtl"}])),
         ),
-        (&aliasing, json!({"@value": "x", "lingua": "@none"}), json!([{"@value": "x"}])),
+        (
+            &aliasing,
+            json!({"@value": "x", "lingua": "@none"}),
+            Some(json!([{"@value": "x", "@language": "@none"}])),
+        ),
     ] {
-        pretty_assertions::assert_eq!(expanded_value_under(context, &value).await, kept, "{value}");
+        pretty_assertions::assert_eq!(expansion_under(context, &value).await, kept, "{value}");
         assert!(
             matches!(screened_under(&value, context.terms().key_terms()), Err(CompactKeyError::NoneLanguage { .. })),
             "{value}"

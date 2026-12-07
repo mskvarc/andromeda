@@ -29,6 +29,6 @@ andromeda-ngsi-ld-geometry.workspace = true
 andromeda-ngsi-ld-query = { workspace = true, features = ["test-support"] }
 andromeda-ngsi-ld-representation.workspace = true
 pretty_assertions = "1.4.1"
-serde_json = "1.0.154"
+serde_json = "1.0.157"
 serde_urlencoded = "0.7.1"
 tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread"] }

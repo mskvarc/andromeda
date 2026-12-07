@@ -24,7 +24,7 @@ const TYPES: usize = 2;
 
 /// Allocations reading the request body whose `type` is an array of 2 and of
 /// 4 names.
-const REQUEST_BODY_TYPE_ARRAY_ALLOCATIONS: [u64; 2] = [18, 20];
+const REQUEST_BODY_TYPE_ARRAY_ALLOCATIONS: [u64; 2] = [19, 21];
 
 /// Allocations reading the Context Source's Entity whose `type` is an array of
 /// 2 and of 4 names.

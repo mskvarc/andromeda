@@ -16,7 +16,7 @@ workspace = true
 bigdecimal = { version = "0.4.11", features = ["serde-json"] }
 derive_more = { version = "2.1.1", features = ["display", "from"] }
 serde = { version = "1.0.229", features = ["derive"] }
-serde_json = { version = "1.0.154", features = ["arbitrary_precision", "raw_value"] }
+serde_json = { version = "1.0.157", features = ["arbitrary_precision", "raw_value"] }
 thiserror = "2.0.21"
 zmij = "1.0.23"
 

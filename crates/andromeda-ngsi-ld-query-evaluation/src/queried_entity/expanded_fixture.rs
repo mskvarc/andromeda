@@ -357,7 +357,7 @@ impl<'a> QueriedValueNode<'a> for &'a FixtureNode {
 /// JSON a client wrote.
 pub(crate) fn target_json(value: &TargetValue<'_>) -> Value {
     match value {
-        TargetValue::Number(number) => Value::Number(number.to_serde_number()),
+        TargetValue::Number(number) => Value::Number(number.to_string().parse().expect("an exact number spells a JSON number")),
         TargetValue::Text(text) => Value::String(text.to_string()),
         TargetValue::Boolean(boolean) => Value::Bool(*boolean),
         TargetValue::Json(json) => serde_json::from_str(json.piece().text()).expect("the JSON a literal spells"),

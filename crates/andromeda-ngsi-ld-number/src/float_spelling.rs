@@ -17,9 +17,8 @@
 //! notation (a whole number ending in zero, a value needing an exponent) is
 //! rendered as text first.
 
-use crate::{JsonNumber, JsonNumberError, number_token::NumberToken};
+use crate::{JsonNumber, JsonNumberError, number_token::NumberToken, spelled_number::SpelledNumber};
 use serde::{Serialize, Serializer, ser::Error};
-use serde_json::Number;
 
 /// Whether `text` is a JSON number token already in its canonical spelling.
 fn is_canonical(text: &str) -> bool {
@@ -80,7 +79,7 @@ impl Serialize for CanonicalFloat {
             }
         }
         let text = canonical_float_text(value).map_err(S::Error::custom)?;
-        Number::from_string_unchecked(text).serialize(serializer)
+        SpelledNumber(&text).serialize(serializer)
     }
 }
 

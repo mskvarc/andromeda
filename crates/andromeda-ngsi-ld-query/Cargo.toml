@@ -32,7 +32,7 @@ langtag = { version = "1.1.0", features = ["serde"] }
 regex = "1.13.2"
 regex-syntax = "0.8.12"
 serde = { version = "1.0.229", features = ["derive"] }
-serde_json = "1.0.154"
+serde_json = "1.0.157"
 strum = { version = "0.28.0", features = ["derive"] }
 thiserror = "2.0.21"
 typed-builder = "0.23.2"

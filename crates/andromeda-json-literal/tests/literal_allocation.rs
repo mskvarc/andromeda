@@ -21,11 +21,11 @@ const VALUES: usize = 1_000;
 
 /// Allocations admitting the literal of 1,000 and of 2,000 values from its
 /// text.
-const LITERAL_ADMISSION_ALLOCATIONS: [u64; 2] = [1_849, 3_800];
+const LITERAL_ADMISSION_ALLOCATIONS: [u64; 2] = [1_961, 4_022];
 
 /// Allocations reading the literal of 1,000 and of 2,000 values through
 /// `serde_json`'s reader, transcription and admission together.
-const LITERAL_TRANSCRIPTION_ALLOCATIONS: [u64; 2] = [3_584, 7_256];
+const LITERAL_TRANSCRIPTION_ALLOCATIONS: [u64; 2] = [3_696, 7_478];
 
 /// The allocations of a second run of `read` over the literal of `values`
 /// values, the literal it gives checked against the text's own admission.

@@ -192,7 +192,7 @@ fn the_value_of_a_value_object_is_not_read_for_keys() {
 }
 
 /// JSON-LD 1.1 API, Expansion Algorithm step 13.4.8 keeps `"@none"` as the
-/// language of a value object, but the processor the broker runs drops it,
+/// language of a value object, where it is no language tag, so it is refused
 /// spelled or aliased, whatever the value object holds beside it.
 #[test]
 fn a_none_language_of_a_value_object_is_refused() {

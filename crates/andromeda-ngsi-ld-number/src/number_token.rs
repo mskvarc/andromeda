@@ -57,8 +57,7 @@ pub(crate) struct NumberToken<'a> {
 impl<'a> NumberToken<'a> {
     /// Split `text` into its parts.
     ///
-    /// Returns `None` when `text` is not RFC 8259 number grammar, which a
-    /// `serde_json::Number` built with `from_string_unchecked` can carry.
+    /// Returns `None` when `text` is not RFC 8259 number grammar.
     pub(crate) fn parse(text: &'a str) -> Option<NumberToken<'a>> {
         let (sign, unsigned) = text.strip_prefix('-').map_or((Sign::NonNegative, text), |rest| (Sign::Negative, rest));
         let (integer, rest) = split_digits(unsigned);

@@ -17,9 +17,9 @@ use crate::compacted_key::CompactedKey;
 use andromeda_json_literal::processor_json::ProcessorJsonReader;
 use andromeda_ngsi_ld_geometry::form::GeometryForm;
 use andromeda_ngsi_ld_lexicon::{entity_type_name::EntityTypeName, uri::Uri};
-use andromeda_ngsi_ld_number::json_value::reader_private_members::SERDE_JSON_PRIVATE_NUMBER_MEMBER;
+use andromeda_ngsi_ld_number::spelled_number::SpelledNumber;
 use jsonld_syntax::NumberBuf;
-use serde::{Serialize, Serializer, ser::SerializeStruct};
+use serde::{Serialize, Serializer};
 use std::{mem, slice::Iter, sync::Arc};
 
 /// One value of a compacted document.
@@ -134,11 +134,7 @@ impl Serialize for Compacted<'_> {
         match self {
             Compacted::Null => serializer.serialize_unit(),
             Compacted::Boolean(flag) => serializer.serialize_bool(*flag),
-            Compacted::Number(number) => {
-                let mut token = serializer.serialize_struct(SERDE_JSON_PRIVATE_NUMBER_MEMBER, 1)?;
-                token.serialize_field(SERDE_JSON_PRIVATE_NUMBER_MEMBER, number.as_str())?;
-                token.end()
-            }
+            Compacted::Number(number) => SpelledNumber(number.as_str()).serialize(serializer),
             Compacted::String(text) => serializer.serialize_str(text),
             Compacted::Array(items) => serializer.collect_seq(items),
             Compacted::Object(members) => serializer.collect_map(members.iter().map(|(name, value)| (&**name, value))),

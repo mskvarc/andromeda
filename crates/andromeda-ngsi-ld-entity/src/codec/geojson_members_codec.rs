@@ -105,7 +105,7 @@ fn bounding_box(values: &[ExpandedValue<Fragment>]) -> Result<BoundingBox, Geome
         .iter()
         .map(|item| match item {
             ExpandedValue::Literal(literal) => match literal.value() {
-                LiteralValue::Number(number) => number.to_serde_number().as_f64().filter(|ordinate| ordinate.is_finite()),
+                LiteralValue::Number(number) => number.nearest_f64(),
                 LiteralValue::String(_) | LiteralValue::Boolean(_) => None,
             },
             ExpandedValue::Json(_) | ExpandedValue::Node(_) | ExpandedValue::List(_) => None,

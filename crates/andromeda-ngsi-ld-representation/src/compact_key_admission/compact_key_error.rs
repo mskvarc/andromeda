@@ -57,9 +57,10 @@ pub enum CompactKeyError {
         /// Where the entry stands, its key last.
         path: JsonPointer,
     },
-    /// The `@language` of a value object is `"@none"` (clause 4.6.4).
+    /// The `@language` of a value object is `"@none"`, which is no language
+    /// tag (clause 4.6.4).
     #[error(
-        "the @language at {path} is \"@none\", which the JSON-LD processor of this broker drops from a value object; a string without a language is written without @language, so the value could not be returned as written"
+        "the @language at {path} is \"@none\", which names no language outside a language map and is no language tag; a string without a language is written without @language"
     )]
     NoneLanguage {
         /// Where the key standing for `@language` stands, the key itself last.

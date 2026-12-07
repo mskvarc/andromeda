@@ -38,7 +38,7 @@ const CORE_ENTITY_BODY_ADMISSION_ALLOCATIONS: [u64; 2] = [207, 408];
 
 /// Allocations admitting the `application/ld+json` Entity body of 50 and of
 /// 100 attributes carrying the user @context that gives `a0` a container.
-const USER_CONTEXT_ENTITY_BODY_ADMISSION_ALLOCATIONS: [u64; 2] = [219, 420];
+const USER_CONTEXT_ENTITY_BODY_ADMISSION_ALLOCATIONS: [u64; 2] = [221, 422];
 
 /// Allocations admitting the Polygon body of 10,000 and of 20,000 fractional
 /// ordinates.

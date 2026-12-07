@@ -77,11 +77,11 @@ mimalloc = "0.1.52"
 
 # Background threads purge freed memory off the allocating threads.
 [target.'cfg(not(any(target_env = "msvc", target_env = "musl", target_vendor = "apple")))'.dependencies]
-tikv-jemallocator = { version = "0.7.0", features = ["background_threads"] }
+tikv-jemallocator = { version = "0.8.0", features = ["background_threads"] }
 
 # jemalloc has no background threads on musl or on Apple targets, so freed memory is purged on the allocating threads.
 [target.'cfg(any(target_env = "musl", target_vendor = "apple"))'.dependencies]
-tikv-jemallocator = { version = "0.7.0", default-features = false }
+tikv-jemallocator = { version = "0.8.0", default-features = false }
 
 [dev-dependencies]
 pretty_assertions = "1.4.1"

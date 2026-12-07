@@ -23,14 +23,14 @@ miette = { version = "7.6.0", features = ["fancy-no-backtrace"] }
 pg_query = "18.1.0"
 semver = "1.0.28"
 serde = { version = "1.0.229", features = ["derive"] }
-serde_json = "1.0.154"
+serde_json = "1.0.157"
 serde_with = "3.25.0"
 sha2 = "0.11.3"
 strum = { version = "0.28.0", features = ["derive"] }
 thiserror = "2.0.21"
 toml = "1.2.3"
 url = "2.5.9"
-which = "8.0.6"
+which = "8.0.7"
 
 [dev-dependencies]
 andromeda-architecture-checks.workspace = true
