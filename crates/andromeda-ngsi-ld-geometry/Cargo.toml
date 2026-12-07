@@ -18,7 +18,7 @@ andromeda-ngsi-ld-number.workspace = true
 andromeda-ngsi-ld-vocabulary.workspace = true
 derive-where = "1.7.0"
 derive_more = { version = "2.1.1", features = ["as_ref", "display"] }
-geo = "0.33.1"
+geo = "0.34.0"
 geojson = "1.0.0"
 rstar = "0.14.0"
 serde = { version = "1.0.229", features = ["derive"] }
