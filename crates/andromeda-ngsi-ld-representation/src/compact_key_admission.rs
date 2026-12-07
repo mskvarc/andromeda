@@ -29,8 +29,9 @@
 //!   reads as its values (section 9.7, Expansion Algorithm step 17.2);
 //! - in a value object, a key standing for `@language` whose value is the
 //!   string `"@none"`: Expansion Algorithm step 13.4.8 keeps it as the
-//!   language, but the JSON-LD processor the broker runs drops it, so the
-//!   value could not be returned as written;
+//!   language, but it names no language outside a language map and is no
+//!   language tag (IETF RFC 5646), the only language the broker holds a
+//!   value with, so the value could not be returned as written;
 //! - an entry of a language, index, identifier or type map that holds no
 //!   value, only empty arrays or sets, which expansion drops with its key, as
 //!   it keeps a key only for the items of its value (Expansion Algorithm steps
@@ -313,8 +314,8 @@ fn is_keyword_form(member: &str) -> bool {
     is_keyword_like(member) && !is_keyword(member)
 }
 
-/// Whether a value object's `@language` is the string `"@none"`, which the
-/// JSON-LD processor the broker runs drops from the value object.
+/// Whether a value object's `@language` is the string `"@none"`, which names
+/// no language outside a language map and is no language tag.
 fn names_the_none_language<'n, N: CompactNode<'n>>(value: N) -> bool {
     value.text().is_some_and(|language| language == Keyword::None.into_str())
 }

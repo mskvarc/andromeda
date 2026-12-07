@@ -44,12 +44,12 @@ chrono = "0.4.45"
 dashmap = { version = "6.2.1", features = ["inline"] }
 derive_more = { version = "2.1.1", features = ["as_ref", "display", "from", "is_variant"] }
 futures = "0.3.34"
-geo = "0.33.1"
+geo = "0.34.0"
 indexmap = { version = "2.14.2", features = ["serde"] }
 iri-rs = { version = "4.1.1", features = ["serde", "static"] }
 langtag = "1.1.0"
 moka = { version = "0.12.16", features = ["future"] }
-serde_json = { version = "1.0.154", features = ["raw_value"] }
+serde_json = { version = "1.0.157", features = ["raw_value"] }
 thiserror = "2.0.21"
 tracing = "0.1.44"
 typed-builder = "0.23.2"

@@ -17,8 +17,8 @@ use ngsi_ld::{
 /// `BadRequestData` naming /p/value/@language, and the Entity is not created
 /// Clause: 4.6.4, 5.5.4, JSON-LD 1.1 API section 5.1.2 (Expansion Algorithm step 13.4.8)
 /// Recorded: 4.6.4 asks for a value back as written; JSON-LD 1.1 expansion keeps the string `"@none"` as the
-/// language of a value object, but the JSON-LD processor Andromeda runs drops it; Andromeda refuses the value with
-/// `BadRequestData` naming the `@language` key rather than store the string without it
+/// language of a value object, where it names no language and is no language tag Andromeda can hold a value with;
+/// Andromeda refuses the value with `BadRequestData` naming the `@language` key
 #[gtest]
 #[tokio::test]
 async fn o_ent_cre_9801_a_value_object_whose_language_is_none_is_bad_request_data() -> Result<()> {

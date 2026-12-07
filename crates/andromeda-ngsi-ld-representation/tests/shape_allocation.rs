@@ -19,6 +19,11 @@
 //! nothing. The text alone and the bounded text undo no container, so their
 //! counts are those of the flat object.
 //!
+//! `serde_json` checks the text of every raw value it hands over, keeping the
+//! containers enclosing the one it reads on a stack it allocates once a
+//! container opens inside another: a member whose value nests a container adds
+//! that allocation each time its text is read as a value of its own.
+//!
 //! The counts are those of the second `shape()`; the measurement counts the
 //! allocations of the calling thread alone, so the other tests of the binary
 //! do not disturb it. A change that moves a count updates its pinned figure in
@@ -55,15 +60,18 @@ const OBJECT_ALLOCATIONS: [[u64; 5]; 2] = [[5, 6, 6, 6, 6], [6, 7, 7, 7, 7]];
 
 /// The same, for the object of 50 and of 100 members one of which, under a
 /// `@nest` alias, holds an object holding a member and a second `@nest`
-/// object of one member: the two nested objects' own members and one growth
-/// of the collected vector come in where the context nests.
-const NESTED_OBJECT_ALLOCATIONS: [[u64; 5]; 2] = [[6, 7, 10, 10, 10], [7, 8, 11, 11, 11]];
+/// object of one member: in every stack the check of the `@nest` member's
+/// text, which nests the second object, and where the context nests, the two
+/// nested objects' own members and one growth of the collected vector.
+const NESTED_OBJECT_ALLOCATIONS: [[u64; 5]; 2] = [[7, 8, 11, 11, 11], [8, 9, 12, 12, 12]];
 
 /// The same, with a third `@nest` object inside the second: its members, the
 /// stack in which the text reader of the second object keeps the levels of
-/// the value it passes over two deep, and the enclosing objects' members
-/// still to be read moved to the heap once a third level encloses it.
-const THRICE_NESTED_OBJECT_ALLOCATIONS: [[u64; 5]; 2] = [[6, 7, 13, 13, 13], [7, 8, 14, 14, 14]];
+/// the value it passes over two deep, the enclosing objects' members still to
+/// be read moved to the heap once a third level encloses it, and where the
+/// context nests, the check of the second object's text, which nests the
+/// third.
+const THRICE_NESTED_OBJECT_ALLOCATIONS: [[u64; 5]; 2] = [[7, 8, 15, 15, 15], [8, 9, 16, 16, 16]];
 
 /// The same, for a member under a `@set` term holding an array of one and of
 /// two elements: the array's elements, read to tell an array of one, whose

@@ -14,7 +14,7 @@ workspace = true
 
 [dependencies]
 andromeda-ngsi-ld-number.workspace = true
-icu_collator = { version = "2.4.0", features = ["unstable"] }
+icu_collator = { version = "2.4.1", features = ["unstable"] }
 
 [dev-dependencies]
 andromeda-architecture-checks.workspace = true

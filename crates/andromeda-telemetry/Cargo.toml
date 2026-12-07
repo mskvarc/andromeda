@@ -14,9 +14,9 @@ workspace = true
 
 [dependencies]
 dashmap = { version = "6.2.1", features = ["inline"] }
-metrics = "0.24.6"
-metrics-exporter-prometheus = { version = "0.18.3", default-features = false }
-metrics-util = { version = "0.20.4", default-features = false }
+metrics = "0.25.1"
+metrics-exporter-prometheus = { version = "0.19.0", default-features = false }
+metrics-util = { version = "0.21.0", default-features = false }
 parking_lot = "0.13.0"
 strum = { version = "0.28.0", features = ["derive"] }
 thiserror = "2.0.21"

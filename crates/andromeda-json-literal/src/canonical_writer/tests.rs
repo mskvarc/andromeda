@@ -3,13 +3,13 @@ use crate::{
     admission::{JsonLiteralError, UnwritableValue},
     literal_fixture::nested_json,
 };
-use andromeda_ngsi_ld_number::{JsonNumberError, json_value::READER_NESTING_LIMIT};
+use andromeda_ngsi_ld_number::{JsonNumberError, json_value::READER_NESTING_LIMIT, spelled_number::SpelledNumber};
 use serde::{
     Serialize,
     Serializer,
     ser::{Error as SerializeError, SerializeMap, SerializeSeq},
 };
-use serde_json::{Number, Value, json, value::RawValue};
+use serde_json::{Value, json, value::RawValue};
 use std::collections::BTreeMap;
 
 /// The literal the text `serde_json` writes for `value` is admitted as.
@@ -41,8 +41,8 @@ fn path_of(refusal: &JsonLiteralError) -> String {
 }
 
 /// An arbitrary-precision number token spelled `spelling`.
-fn token(spelling: &str) -> Number {
-    Number::from_string_unchecked(spelling.to_owned())
+const fn token(spelling: &str) -> SpelledNumber<'_> {
+    SpelledNumber(spelling)
 }
 
 /// Members handed over in the order listed, whatever their names.
@@ -333,7 +333,11 @@ fn a_value_with_no_json_form_is_unwritable() {
 
 #[test]
 fn the_first_refusal_is_the_one_reported() {
-    let value = Members(vec![("a", json!(1)), ("a", json!(2)), ("b", Value::Number(token("1e200000")))]);
+    let value = Members(vec![
+        ("a", json!(1)),
+        ("a", json!(2)),
+        ("b", Value::Number("1e200000".parse().expect("a JSON number"))),
+    ]);
     let refused = refusal(&value);
     assert!(matches!(refused, JsonLiteralError::DuplicateMember { .. }), "{refused}");
     pretty_assertions::assert_eq!(path_of(&refused), "/a");

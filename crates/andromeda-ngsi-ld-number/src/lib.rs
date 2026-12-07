@@ -23,6 +23,7 @@ pub mod float_spelling;
 pub mod held_text;
 pub mod json_value;
 mod number_token;
+pub mod spelled_number;
 
 /// Maximum decimal digits PostgreSQL `NUMERIC` supports before the decimal point.
 pub const MAX_INTEGRAL_DIGITS: i64 = 131_072;
@@ -136,10 +137,11 @@ impl JsonNumber {
         NumberToken::parse(text).is_some_and(|token| token.is_canonical() && token.is_plainly_within_range())
     }
 
-    /// Constructs the native `serde_json` number token for this exact value.
+    /// The binary64 value nearest this number; `None` when its magnitude
+    /// rounds past the largest finite double.
     #[must_use]
-    pub fn to_serde_number(&self) -> Number {
-        Number::from_string_unchecked(self.to_string())
+    pub fn nearest_f64(&self) -> Option<f64> {
+        self.to_string().parse::<f64>().ok().filter(|value| value.is_finite())
     }
 }
 
@@ -463,6 +465,17 @@ mod tests {
         }
         let past_the_range = format!("0.{}1", "1".repeat(16_383));
         assert!(!JsonNumber::is_canonical_spelling(&past_the_range));
+    }
+
+    #[test]
+    fn the_nearest_double_rounds_and_refuses_a_magnitude_past_binary64() {
+        let nearest = |text: &str| JsonNumber::from_str(text).expect("a number").nearest_f64();
+        pretty_assertions::assert_eq!(nearest("13.4"), Some(13.4));
+        pretty_assertions::assert_eq!(nearest("-180"), Some(-180.0));
+        pretty_assertions::assert_eq!(nearest("0.100000000000000005"), Some(0.1));
+        pretty_assertions::assert_eq!(nearest("1e-400"), Some(0.0));
+        pretty_assertions::assert_eq!(nearest("1e400"), None);
+        pretty_assertions::assert_eq!(nearest("-1e400"), None);
     }
 
     #[test]

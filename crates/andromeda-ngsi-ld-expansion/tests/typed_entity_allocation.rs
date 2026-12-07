@@ -54,7 +54,7 @@ const FRACTIONAL_POLYGON_EXPANSION_ALLOCATIONS: [u64; 2] = [41, 41];
 const INTEGRAL_POLYGON_EXPANSION_ALLOCATIONS: [u64; 2] = [41, 41];
 
 /// Allocations expanding the `JsonProperty` of 1,000 and of 2,000 values.
-const JSON_PROPERTY_EXPANSION_ALLOCATIONS: [u64; 2] = [1_888, 3_839];
+const JSON_PROPERTY_EXPANSION_ALLOCATIONS: [u64; 2] = [1_999, 4_060];
 
 /// The processed context of `spec`, from an engine that loads nothing
 /// remote.
