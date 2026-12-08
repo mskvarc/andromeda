@@ -8,7 +8,7 @@
 -- Snapshot's. A branch reads no dictionary of the tenant, so the key the
 -- dictionary gave `location` reaches it through the function of schema
 -- `hoisted_instance_marking`, which nothing else calls. The schema lasts until
--- every branch is marked: the tenant set drops it once the branch set has
+-- every branch is marked, and the tenant set drops it once the branch set has
 -- run.
 -- ============================================================================
 create schema hoisted_instance_marking;

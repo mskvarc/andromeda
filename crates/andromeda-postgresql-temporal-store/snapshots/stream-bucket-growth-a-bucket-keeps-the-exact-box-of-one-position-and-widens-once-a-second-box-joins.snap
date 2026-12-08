@@ -9,10 +9,10 @@ SELECT
         AND COALESCE(
           (
             SELECT
-              ST_XMin("held"."extent") <= ST_XMin("grown"."extent")
-              AND ST_YMin("held"."extent") <= ST_YMin("grown"."extent")
-              AND ST_XMax("held"."extent") >= ST_XMax("grown"."extent")
-              AND ST_YMax("held"."extent") >= ST_YMax("grown"."extent")
+              ST_XMin("held"."value_extent") <= ST_XMin("grown"."value_extent")
+              AND ST_YMin("held"."value_extent") <= ST_YMin("grown"."value_extent")
+              AND ST_XMax("held"."value_extent") >= ST_XMax("grown"."value_extent")
+              AND ST_YMax("held"."value_extent") >= ST_YMax("grown"."value_extent")
             FROM
               "temporal_stream_buckets" AS "held"
             WHERE
@@ -21,23 +21,23 @@ SELECT
           ),
           TRUE
         )
-      ) THEN "grown"."extent"
+      ) THEN "grown"."value_extent"
       ELSE ST_MakeEnvelope(
         LEAST(
-          ST_XMin("grown"."extent"),
-          floor(ST_XMin("grown"."extent") / (0.01)) * (0.01)
+          ST_XMin("grown"."value_extent"),
+          floor(ST_XMin("grown"."value_extent") / (0.01)) * (0.01)
         ),
         LEAST(
-          ST_YMin("grown"."extent"),
-          floor(ST_YMin("grown"."extent") / (0.01)) * (0.01)
+          ST_YMin("grown"."value_extent"),
+          floor(ST_YMin("grown"."value_extent") / (0.01)) * (0.01)
         ),
         GREATEST(
-          ST_XMax("grown"."extent"),
-          ceil(ST_XMax("grown"."extent") / (0.01)) * (0.01)
+          ST_XMax("grown"."value_extent"),
+          ceil(ST_XMax("grown"."value_extent") / (0.01)) * (0.01)
         ),
         GREATEST(
-          ST_YMax("grown"."extent"),
-          ceil(ST_YMax("grown"."extent") / (0.01)) * (0.01)
+          ST_YMax("grown"."value_extent"),
+          ceil(ST_YMax("grown"."value_extent") / (0.01)) * (0.01)
         ),
         4326
       )

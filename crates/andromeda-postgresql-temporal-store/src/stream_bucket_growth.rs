@@ -80,7 +80,7 @@ struct Held;
 /// conflict action negates it, so the two never disagree about which rows
 /// change a bucket.
 fn holds(stored: impl Fn(TemporalStreamBuckets) -> Expr, proposed: impl Fn(TemporalStreamBuckets) -> Expr) -> SimpleExpr {
-    box_covers(&stored(TemporalStreamBuckets::Extent), &proposed(TemporalStreamBuckets::Extent))
+    box_covers(&stored(TemporalStreamBuckets::ValueExtent), &proposed(TemporalStreamBuckets::ValueExtent))
         .and(stored(TemporalStreamBuckets::RecordedThrough).gte(proposed(TemporalStreamBuckets::RecordedThrough)))
 }
 
@@ -123,10 +123,13 @@ fn proposed_box(table: &TableRef) -> SimpleExpr {
     let contained = at_held_bucket(
         table,
         Grown,
-        box_covers(&Expr::col((Held, TemporalStreamBuckets::Extent)), &grown(TemporalStreamBuckets::Extent)),
+        box_covers(
+            &Expr::col((Held, TemporalStreamBuckets::ValueExtent)),
+            &grown(TemporalStreamBuckets::ValueExtent),
+        ),
         true_literal(),
     );
-    bucket_box(Expr::col((Grown, OneBox)).and(contained), grown(TemporalStreamBuckets::Extent))
+    bucket_box(Expr::col((Grown, OneBox)).and(contained), grown(TemporalStreamBuckets::ValueExtent))
 }
 
 /// Grow the bucket of every stream and `observedAt` of the `table` buckets
@@ -154,7 +157,7 @@ pub(crate) fn bucket_growth_statement(table: TableRef, mut rows: SelectStatement
         .expr_as(start(), TemporalStreamBuckets::BucketStart)
         // clone: the attribute is projected and grouped by.
         .expr_as(attribute.clone(), TemporalStreamBuckets::AttributeNameKey)
-        .expr_as(planar_box_of_rows(geometry()), TemporalStreamBuckets::Extent)
+        .expr_as(planar_box_of_rows(geometry()), TemporalStreamBuckets::ValueExtent)
         .expr_as(one_box_of_rows(&geometry()), OneBox)
         .expr_as(Func::max(row(AttributeHistory::RecordedAt)), AttributeHistory::RecordedAt)
         .and_where(row(AttributeHistory::ValueGeometry).is_not_null())
@@ -171,14 +174,14 @@ pub(crate) fn bucket_growth_statement(table: TableRef, mut rows: SelectStatement
             TemporalStreamBuckets::RecordedThrough,
         )
         .expr_as(grown(TemporalStreamBuckets::AttributeNameKey), TemporalStreamBuckets::AttributeNameKey)
-        .expr_as(proposed_box(&table), TemporalStreamBuckets::Extent)
+        .expr_as(proposed_box(&table), TemporalStreamBuckets::ValueExtent)
         .from_subquery(rows, Grown);
     let columns = [
         TemporalStreamBuckets::StreamKey,
         TemporalStreamBuckets::BucketStart,
         TemporalStreamBuckets::RecordedThrough,
         TemporalStreamBuckets::AttributeNameKey,
-        TemporalStreamBuckets::Extent,
+        TemporalStreamBuckets::ValueExtent,
     ];
     let mut changing = Query::select();
     changing
@@ -192,8 +195,11 @@ pub(crate) fn bucket_growth_statement(table: TableRef, mut rows: SelectStatement
         OnConflict::columns([TemporalStreamBuckets::StreamKey, TemporalStreamBuckets::BucketStart])
             .values([
                 (
-                    TemporalStreamBuckets::Extent,
-                    st_envelope(st_collect(stored(TemporalStreamBuckets::Extent), proposed(TemporalStreamBuckets::Extent))),
+                    TemporalStreamBuckets::ValueExtent,
+                    st_envelope(st_collect(
+                        stored(TemporalStreamBuckets::ValueExtent),
+                        proposed(TemporalStreamBuckets::ValueExtent),
+                    )),
                 ),
                 (
                     TemporalStreamBuckets::RecordedThrough,
@@ -212,7 +218,7 @@ mod tests {
     use andromeda_postgresql_schema::temporal::{AttributeHistory, TemporalStreamBuckets};
     use andromeda_postgresql_seaquery::{assert_statement_snapshot, branch::qualified};
     use andromeda_postgresql_temporal_query::alias::Ah;
-    use sea_query::{Alias, Expr, InsertStatement, IntoIden, PostgresQueryBuilder, Query, TableRef};
+    use sea_query::{Alias, Expr, InsertStatement, IntoIden, Query, TableRef};
 
     /// The growth of the `table` buckets from every history row.
     fn growth_of(table: TableRef) -> InsertStatement {
@@ -242,6 +248,12 @@ mod tests {
     /// Each stream's rows are grouped by the bucket of their `observedAt`,
     /// boxed by their reaches, kept exact or widened to the grid and merged
     /// into the stored bucket only when the box or the write clock grows.
+    ///
+    /// IETF RFC 7946 section 3.1.1 makes altitude optional per position, so
+    /// one bucket can hold a geometry with altitude beside one without, which
+    /// `ST_Collect` gathers only flattened; section 3.1 lets a geometry hold no
+    /// coordinates, and an empty one has no box to grow by, so the rows leave
+    /// it out.
     #[test]
     fn each_stream_grows_the_bucket_of_its_rows_observed_at() {
         assert_statement_snapshot!("stream-bucket-growth-each-stream-grows-the-bucket-of-its-rows-observed-at", growth());
@@ -258,23 +270,6 @@ mod tests {
         assert_statement_snapshot!(
             "stream-bucket-growth-a-held-bucket-is-left-unlocked-and-a-later-clock-still-reaches-it",
             growth_of(snapshot)
-        );
-    }
-
-    /// IETF RFC 7946 section 3.1.1 makes altitude optional per position, so
-    /// one bucket can hold a geometry with altitude beside one without, which
-    /// `ST_Collect` gathers only flattened; section 3.1 lets a geometry hold no
-    /// coordinates, and an empty one has no box to grow by.
-    #[test]
-    fn a_bucket_grows_by_the_flat_box_of_its_non_empty_geometries() {
-        let (sql, _) = growth().build(PostgresQueryBuilder);
-        assert!(
-            sql.contains(r#"ST_Envelope(ST_Collect(ST_Force2D(COALESCE("ah"."value_geometry_reach", "ah"."value_geometry")))) AS "extent""#),
-            "{sql}"
-        );
-        assert!(
-            sql.contains(r#"WHERE "ah"."value_geometry" IS NOT NULL AND (NOT ST_IsEmpty("ah"."value_geometry")) AND "ah"."observed_at" IS NOT NULL"#),
-            "{sql}"
         );
     }
 }

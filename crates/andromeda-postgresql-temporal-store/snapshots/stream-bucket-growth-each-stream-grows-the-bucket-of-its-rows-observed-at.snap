@@ -7,14 +7,14 @@ INSERT INTO
     "bucket_start",
     "recorded_through",
     "attribute_name_key",
-    "extent"
+    "value_extent"
   )
 SELECT
   "proposed"."stream_key",
   "proposed"."bucket_start",
   "proposed"."recorded_through",
   "proposed"."attribute_name_key",
-  "proposed"."extent"
+  "proposed"."value_extent"
 FROM
   (
     SELECT
@@ -33,10 +33,10 @@ FROM
             AND COALESCE(
               (
                 SELECT
-                  ST_XMin("held"."extent") <= ST_XMin("grown"."extent")
-                  AND ST_YMin("held"."extent") <= ST_YMin("grown"."extent")
-                  AND ST_XMax("held"."extent") >= ST_XMax("grown"."extent")
-                  AND ST_YMax("held"."extent") >= ST_YMax("grown"."extent")
+                  ST_XMin("held"."value_extent") <= ST_XMin("grown"."value_extent")
+                  AND ST_YMin("held"."value_extent") <= ST_YMin("grown"."value_extent")
+                  AND ST_XMax("held"."value_extent") >= ST_XMax("grown"."value_extent")
+                  AND ST_YMax("held"."value_extent") >= ST_YMax("grown"."value_extent")
                 FROM
                   "temporal_stream_buckets" AS "held"
                 WHERE
@@ -45,28 +45,28 @@ FROM
               ),
               TRUE
             )
-          ) THEN "grown"."extent"
+          ) THEN "grown"."value_extent"
           ELSE ST_MakeEnvelope(
             LEAST(
-              ST_XMin("grown"."extent"),
-              floor(ST_XMin("grown"."extent") / (0.01)) * (0.01)
+              ST_XMin("grown"."value_extent"),
+              floor(ST_XMin("grown"."value_extent") / (0.01)) * (0.01)
             ),
             LEAST(
-              ST_YMin("grown"."extent"),
-              floor(ST_YMin("grown"."extent") / (0.01)) * (0.01)
+              ST_YMin("grown"."value_extent"),
+              floor(ST_YMin("grown"."value_extent") / (0.01)) * (0.01)
             ),
             GREATEST(
-              ST_XMax("grown"."extent"),
-              ceil(ST_XMax("grown"."extent") / (0.01)) * (0.01)
+              ST_XMax("grown"."value_extent"),
+              ceil(ST_XMax("grown"."value_extent") / (0.01)) * (0.01)
             ),
             GREATEST(
-              ST_YMax("grown"."extent"),
-              ceil(ST_YMax("grown"."extent") / (0.01)) * (0.01)
+              ST_YMax("grown"."value_extent"),
+              ceil(ST_YMax("grown"."value_extent") / (0.01)) * (0.01)
             ),
             4326
           )
         END
-      ) AS "extent"
+      ) AS "value_extent"
     FROM
       (
         SELECT
@@ -86,7 +86,7 @@ FROM
                 )
               )
             )
-          ) AS "extent",
+          ) AS "value_extent",
           MIN(
             ST_XMin(
               COALESCE(
@@ -168,10 +168,10 @@ WHERE
   NOT COALESCE(
     (
       SELECT
-        ST_XMin("held"."extent") <= ST_XMin("proposed"."extent")
-        AND ST_YMin("held"."extent") <= ST_YMin("proposed"."extent")
-        AND ST_XMax("held"."extent") >= ST_XMax("proposed"."extent")
-        AND ST_YMax("held"."extent") >= ST_YMax("proposed"."extent")
+        ST_XMin("held"."value_extent") <= ST_XMin("proposed"."value_extent")
+        AND ST_YMin("held"."value_extent") <= ST_YMin("proposed"."value_extent")
+        AND ST_XMax("held"."value_extent") >= ST_XMax("proposed"."value_extent")
+        AND ST_YMax("held"."value_extent") >= ST_YMax("proposed"."value_extent")
         AND "held"."recorded_through" >= "proposed"."recorded_through"
       FROM
         "temporal_stream_buckets" AS "held"
@@ -184,10 +184,10 @@ WHERE
 ON CONFLICT
   ("stream_key", "bucket_start")
 DO UPDATE SET
-  "extent" = ST_Envelope(
+  "value_extent" = ST_Envelope(
     ST_Collect(
-      "temporal_stream_buckets"."extent",
-      "excluded"."extent"
+      "temporal_stream_buckets"."value_extent",
+      "excluded"."value_extent"
     )
   ),
   "recorded_through" = GREATEST(
@@ -196,10 +196,10 @@ DO UPDATE SET
   )
 WHERE
   NOT (
-    ST_XMin("temporal_stream_buckets"."extent") <= ST_XMin("excluded"."extent")
-    AND ST_YMin("temporal_stream_buckets"."extent") <= ST_YMin("excluded"."extent")
-    AND ST_XMax("temporal_stream_buckets"."extent") >= ST_XMax("excluded"."extent")
-    AND ST_YMax("temporal_stream_buckets"."extent") >= ST_YMax("excluded"."extent")
+    ST_XMin("temporal_stream_buckets"."value_extent") <= ST_XMin("excluded"."value_extent")
+    AND ST_YMin("temporal_stream_buckets"."value_extent") <= ST_YMin("excluded"."value_extent")
+    AND ST_XMax("temporal_stream_buckets"."value_extent") >= ST_XMax("excluded"."value_extent")
+    AND ST_YMax("temporal_stream_buckets"."value_extent") >= ST_YMax("excluded"."value_extent")
     AND "temporal_stream_buckets"."recorded_through" >= "excluded"."recorded_through"
   )
 1: Int 7

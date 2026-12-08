@@ -10,22 +10,23 @@
 -- and the page can walk the type without it.
 --
 -- This ledger counts, per type and attribute name, the Entities carrying at
--- least one instance of the name: an Entity counts once per name however
--- many `datasetId` instances of it it holds, which the per-type instance
--- ledger cannot tell apart. Like the discovery census it holds signed
--- changes, which every statement that inserts, rewrites or deletes
--- `entity_search` rows adds in the same statement, from its own
--- `RETURNING`: each image's types crossed with the distinct names of its
+-- least one instance of the name. An Entity counts once per name however
+-- many of its `datasetId` instances carry the name, which
+-- `entity_type_attribute_census` cannot tell apart. Like the discovery census
+-- it holds signed changes, which every statement that inserts, rewrites or
+-- deletes `entity_search` rows adds in the same statement, from its own
+-- `RETURNING`, as each image's types crossed with the distinct names of its
 -- instances. A rewrite that keeps an Entity's names nets out, so a write of
 -- values alone adds no row. The census fold keeps it near one row per key.
 --
 -- A page reads it by type and name on every request, so it has an index by
--- that key, as the stream census has. A write adds an entry only with a row,
--- when it changes which names the Entities of a type carry.
+-- that key, as `stream_type_census` has. A write adds an entry only with a
+-- row, when it changes which names the Entities of a type carry.
 --
 -- The ledger is filled from the branch's own search rows inside the
--- migrator's transaction, before the broker serves the schema: one pass over
--- `entity_search`. A Snapshot created later fills it from empty relations.
+-- migrator's transaction, before the broker serves the schema, in one pass
+-- over `entity_search`. A Snapshot created later fills it from empty
+-- relations, and a clone copies the ledger beside the search rows it counts.
 -- ============================================================================
 create table entity_type_carrier_census (
     carrier_delta bigint not null,
@@ -64,7 +65,7 @@ group by
 -- The carriers of the attributes a projection keeps, read by type.
 create index idx_entity_type_carrier_census_type_attribute on entity_type_carrier_census (entity_type_name_key, attribute_name_key);
 
--- An append ledger folded by deletion, with no natural key: a replica
+-- An append ledger folded by deletion has no natural key, so a replica
 -- identifies a deleted row by all of its columns.
 alter table entity_type_carrier_census replica identity
     full;

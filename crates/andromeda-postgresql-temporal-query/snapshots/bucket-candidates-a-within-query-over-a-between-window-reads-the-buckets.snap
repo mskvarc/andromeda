@@ -34,7 +34,7 @@ WITH
         JOIN LATERAL (
           SELECT
             "qb"."bucket_start",
-            "qb"."extent"
+            "qb"."value_extent"
           FROM
             "temporal_stream_buckets" AS "qb"
           WHERE
@@ -49,7 +49,7 @@ WITH
         "qs"."entity_key" = "e"."entity_key"
         AND "qs"."attribute_name_key" = $3
         AND (
-          "qb"."extent"::box2d && (
+          "qb"."value_extent"::box2d && (
             SELECT
               ST_MakeEnvelope($4, $5, $6, $7, $8))::box2d
         )
@@ -99,7 +99,7 @@ WITH
   WHERE
     "rb"."attribute_name_key" = $3
     AND (
-      "rb"."extent" && (
+      "rb"."value_extent" && (
         SELECT
           ST_MakeEnvelope($4, $5, $6, $7, $8))
     )
@@ -198,7 +198,7 @@ UNION ALL
             JOIN LATERAL (
               SELECT
                 "qb"."bucket_start",
-                "qb"."extent"
+                "qb"."value_extent"
               FROM
                 "temporal_stream_buckets" AS "qb"
               WHERE
@@ -213,7 +213,7 @@ UNION ALL
             "qs"."entity_key" = "e"."entity_key"
             AND "qs"."attribute_name_key" = $3
             AND (
-              "qb"."extent"::box2d && (
+              "qb"."value_extent"::box2d && (
                 SELECT
                   ST_MakeEnvelope($4, $5, $6, $7, $8))::box2d
             )
@@ -302,7 +302,7 @@ UNION ALL
             JOIN LATERAL (
               SELECT
                 "qb"."bucket_start",
-                "qb"."extent"
+                "qb"."value_extent"
               FROM
                 "temporal_stream_buckets" AS "qb"
               WHERE
@@ -317,7 +317,7 @@ UNION ALL
             "qs"."entity_key" = "e"."entity_key"
             AND "qs"."attribute_name_key" = $3
             AND (
-              "qb"."extent"::box2d && (
+              "qb"."value_extent"::box2d && (
                 SELECT
                   ST_MakeEnvelope($4, $5, $6, $7, $8))::box2d
             )

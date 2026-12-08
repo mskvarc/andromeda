@@ -34,7 +34,7 @@ WITH
         JOIN LATERAL (
           SELECT
             "qb"."bucket_start",
-            "qb"."extent"
+            "qb"."value_extent"
           FROM
             "temporal_stream_buckets" AS "qb"
           WHERE
@@ -49,22 +49,22 @@ WITH
         AND "qs"."attribute_name_key" = $2
         AND (
           (
-            "qb"."extent"::box2d && (
+            "qb"."value_extent"::box2d && (
               SELECT
                 ST_MakeEnvelope($3, $4, $5, $6, $7))::box2d
           )
           OR (
-            "qb"."extent"::box2d && (
+            "qb"."value_extent"::box2d && (
               SELECT
                 ST_MakeEnvelope($8, $4, $9, $6, $7))::box2d
           )
           OR (
-            "qb"."extent"::box2d && (
+            "qb"."value_extent"::box2d && (
               SELECT
                 ST_MakeEnvelope($5, $4, $8, $10, $7))::box2d
           )
           OR (
-            "qb"."extent"::box2d && (
+            "qb"."value_extent"::box2d && (
               SELECT
                 ST_MakeEnvelope($5, $11, $8, $6, $7))::box2d
           )
@@ -181,7 +181,7 @@ WITH
                   JOIN LATERAL (
                     SELECT
                       "qb"."bucket_start",
-                      "qb"."extent"
+                      "qb"."value_extent"
                     FROM
                       "temporal_stream_buckets" AS "qb"
                     WHERE
@@ -196,22 +196,22 @@ WITH
                   AND "qs"."attribute_name_key" = $2
                   AND (
                     (
-                      "qb"."extent"::box2d && (
+                      "qb"."value_extent"::box2d && (
                         SELECT
                           ST_MakeEnvelope($3, $4, $5, $6, $7))::box2d
                     )
                     OR (
-                      "qb"."extent"::box2d && (
+                      "qb"."value_extent"::box2d && (
                         SELECT
                           ST_MakeEnvelope($8, $4, $9, $6, $7))::box2d
                     )
                     OR (
-                      "qb"."extent"::box2d && (
+                      "qb"."value_extent"::box2d && (
                         SELECT
                           ST_MakeEnvelope($5, $4, $8, $10, $7))::box2d
                     )
                     OR (
-                      "qb"."extent"::box2d && (
+                      "qb"."value_extent"::box2d && (
                         SELECT
                           ST_MakeEnvelope($5, $11, $8, $6, $7))::box2d
                     )
@@ -305,22 +305,22 @@ WITH
     "rb"."attribute_name_key" = $2
     AND (
       (
-        "rb"."extent" && (
+        "rb"."value_extent" && (
           SELECT
             ST_MakeEnvelope($3, $4, $5, $6, $7))
       )
       OR (
-        "rb"."extent" && (
+        "rb"."value_extent" && (
           SELECT
             ST_MakeEnvelope($8, $4, $9, $6, $7))
       )
       OR (
-        "rb"."extent" && (
+        "rb"."value_extent" && (
           SELECT
             ST_MakeEnvelope($5, $4, $8, $10, $7))
       )
       OR (
-        "rb"."extent" && (
+        "rb"."value_extent" && (
           SELECT
             ST_MakeEnvelope($5, $11, $8, $6, $7))
       )
@@ -419,7 +419,7 @@ UNION ALL
             JOIN LATERAL (
               SELECT
                 "qb"."bucket_start",
-                "qb"."extent"
+                "qb"."value_extent"
               FROM
                 "temporal_stream_buckets" AS "qb"
               WHERE
@@ -434,22 +434,22 @@ UNION ALL
             AND "qs"."attribute_name_key" = $2
             AND (
               (
-                "qb"."extent"::box2d && (
+                "qb"."value_extent"::box2d && (
                   SELECT
                     ST_MakeEnvelope($3, $4, $5, $6, $7))::box2d
               )
               OR (
-                "qb"."extent"::box2d && (
+                "qb"."value_extent"::box2d && (
                   SELECT
                     ST_MakeEnvelope($8, $4, $9, $6, $7))::box2d
               )
               OR (
-                "qb"."extent"::box2d && (
+                "qb"."value_extent"::box2d && (
                   SELECT
                     ST_MakeEnvelope($5, $4, $8, $10, $7))::box2d
               )
               OR (
-                "qb"."extent"::box2d && (
+                "qb"."value_extent"::box2d && (
                   SELECT
                     ST_MakeEnvelope($5, $11, $8, $6, $7))::box2d
               )
@@ -573,7 +573,7 @@ UNION ALL
             JOIN LATERAL (
               SELECT
                 "qb"."bucket_start",
-                "qb"."extent"
+                "qb"."value_extent"
               FROM
                 "temporal_stream_buckets" AS "qb"
               WHERE
@@ -588,22 +588,22 @@ UNION ALL
             AND "qs"."attribute_name_key" = $2
             AND (
               (
-                "qb"."extent"::box2d && (
+                "qb"."value_extent"::box2d && (
                   SELECT
                     ST_MakeEnvelope($3, $4, $5, $6, $7))::box2d
               )
               OR (
-                "qb"."extent"::box2d && (
+                "qb"."value_extent"::box2d && (
                   SELECT
                     ST_MakeEnvelope($8, $4, $9, $6, $7))::box2d
               )
               OR (
-                "qb"."extent"::box2d && (
+                "qb"."value_extent"::box2d && (
                   SELECT
                     ST_MakeEnvelope($5, $4, $8, $10, $7))::box2d
               )
               OR (
-                "qb"."extent"::box2d && (
+                "qb"."value_extent"::box2d && (
                   SELECT
                     ST_MakeEnvelope($5, $11, $8, $6, $7))::box2d
               )

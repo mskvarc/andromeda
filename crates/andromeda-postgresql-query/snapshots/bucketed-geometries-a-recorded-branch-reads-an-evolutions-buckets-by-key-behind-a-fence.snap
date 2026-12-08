@@ -8,7 +8,7 @@ FROM
   JOIN LATERAL (
     SELECT
       "qb"."bucket_start",
-      "qb"."extent"
+      "qb"."value_extent"
     FROM
       "temporal_stream_buckets" AS "qb"
     WHERE

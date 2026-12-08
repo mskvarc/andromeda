@@ -75,7 +75,8 @@ fn the_identity_rows_declare_the_high_volume_profile() -> Result<(), PinError> {
 
 /// A stream bucket is rewritten while its box grows, and every autovacuum
 /// scans its whole box index, so the table vacuums in proportion to its size
-/// like the history tables, with a fixed floor for the changed rows.
+/// like the history tables, with fixed floors for the changed and the
+/// inserted rows that the table sets itself rather than take from the server.
 #[test]
 fn the_stream_buckets_vacuum_in_proportion_to_their_size() -> Result<(), PinError> {
     let schema = schema()?;
@@ -90,6 +91,7 @@ fn the_stream_buckets_vacuum_in_proportion_to_their_size() -> Result<(), PinErro
         [
             ("vacuum_truncate", "false"),
             ("autovacuum_vacuum_insert_scale_factor", "0.05"),
+            ("autovacuum_vacuum_insert_threshold", "1000"),
             ("autovacuum_vacuum_scale_factor", "0.05"),
             ("autovacuum_vacuum_threshold", "200"),
             ("autovacuum_analyze_scale_factor", "0.05"),

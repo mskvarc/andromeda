@@ -4,7 +4,7 @@
 -- Spec: ETSI GS CIM 009 v1.9.1 clauses 4.9 and 4.22
 --
 -- A keyed page reads the Entity keys of a `q` term's standing instances
--- through the term's typed value index: the attribute and the value narrow
+-- through the term's typed value index. The attribute and the value narrow
 -- the entries, each instance is tested for its expiry, and a String, a Date
 -- or a Time for its value kind. Each of the five typed value indexes
 -- includes the Entity key and the expiry, and the string index the value
@@ -16,10 +16,14 @@
 -- An included column turns off the deduplication of equal keys, so an index
 -- whose values repeat, a boolean, a URI many instances name or a String
 -- status, holds one entry per row instead of one posting list per value.
+-- An included column is also one an index names, so an update that changes
+-- an instance's `expires_at` alone is not heap-only, and adds an entry to
+-- every index that holds the row.
 --
 -- The indexes are dropped and built again under their own names, keys and
 -- predicates inside the migrator's transaction, before the broker serves the
--- schema: one pass over the table for each, holding an exclusive lock on it
+-- schema, in one pass over the table for each. Dropping an index takes an
+-- `access exclusive` lock on the table, which blocks its reads and writes
 -- until the transaction commits.
 -- ============================================================================
 drop index idx_ca_value_number;

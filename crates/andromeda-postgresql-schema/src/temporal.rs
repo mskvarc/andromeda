@@ -53,10 +53,11 @@ pub enum TemporalStreamBuckets {
     /// The stream's attribute key, so the box index answers a geo-query on
     /// one `GeoProperty` alone
     AttributeNameKey,
-    /// The box of every geometry the bucket recorded, each read by its
-    /// great-circle reach where it has one, widened outwards to a grid; it
-    /// only grows, so it holds every geometry of the bucket the stream holds
-    Extent,
+    /// The 2D box of every geometry the bucket recorded, each read by its
+    /// great-circle reach where it has one, kept exact while they share one
+    /// box and else widened outwards to a grid; it only grows, so it holds
+    /// every geometry of the bucket the stream holds
+    ValueExtent,
 }
 
 /// The `stream_type_census` table - a signed-delta ledger of how many streams
@@ -229,7 +230,7 @@ mod tests {
                 TemporalStreamBuckets::BucketStart,
                 TemporalStreamBuckets::RecordedThrough,
                 TemporalStreamBuckets::AttributeNameKey,
-                TemporalStreamBuckets::Extent,
+                TemporalStreamBuckets::ValueExtent,
             ]
             .map(|column| column.to_string()),
             [
@@ -238,7 +239,7 @@ mod tests {
                 "bucket_start",
                 "recorded_through",
                 "attribute_name_key",
-                "extent"
+                "value_extent"
             ]
         );
     }
