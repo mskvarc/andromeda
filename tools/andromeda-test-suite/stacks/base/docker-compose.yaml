@@ -5,7 +5,7 @@ name: test-suite-base
 # process, so no service publishes a host port.
 
 x-mosquitto: &mosquitto
-  image: eclipse-mosquitto:2.1.2-alpine
+  image: eclipse-mosquitto:2.1.4-alpine
   volumes:
     - ../mosquitto:/mosquitto/config:ro
   healthcheck:

@@ -469,7 +469,7 @@ services:
   # Announces a 1 MiB maximum packet in its CONNACK, below broker-oversized's 2 MiB max_mqtt_packet. Only the tests of
   # oversized MQTT notifications publish to it.
   mosquitto-capped:
-    image: eclipse-mosquitto:2.1.2-alpine
+    image: eclipse-mosquitto:2.1.4-alpine
     command: ["mosquitto", "-c", "/mosquitto/config/capped.conf"]
     volumes:
       - ../mosquitto:/mosquitto/config:ro
