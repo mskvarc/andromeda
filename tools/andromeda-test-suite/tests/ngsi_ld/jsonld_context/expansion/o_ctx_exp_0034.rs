@@ -32,13 +32,13 @@ async fn o_ctx_exp_0034_a_malformed_or_non_ascii_link_is_refused_with_or_without
     let non_ascii = format!(r#"<https://test.andromeda/{namespace}/é.jsonld>; rel="http://www.w3.org/ns/json-ld#context""#);
     for link in ["this is not a link", non_ascii.as_str()] {
         // The typed client writes only a well-formed Link, so the request is sent as written.
-        let retrieve = request_to(&broker, Method::GET, &format!("entities/{vehicle_id}"))?.append_header(LINK, HeaderValue::from_str(link)?);
+        let retrieve = request_to(&broker, Method::GET, &format!("entities/{vehicle_id}"))?.append_header(LINK, HeaderValue::from_bytes(link.as_bytes())?);
         let answer = broker.send_unchecked(retrieve).await;
         expect_that!(&answer, problem(StatusCode::BAD_REQUEST, ErrorType::BadRequestData));
         // The typed client writes only a well-formed Link, so the request is sent as written.
         let post = request_to(&broker, Method::POST, "entityOperations/query")?
             .append_header(CONTENT_TYPE, HeaderValue::from_static("application/json"))
-            .append_header(LINK, HeaderValue::from_str(link)?)
+            .append_header(LINK, HeaderValue::from_bytes(link.as_bytes())?)
             .body(Bytes::copy_from_slice(query.as_bytes()));
         let answer_2 = broker.send_unchecked(post).await;
         expect_that!(&answer_2, problem(StatusCode::BAD_REQUEST, ErrorType::BadRequestData));
