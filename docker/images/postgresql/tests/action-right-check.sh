@@ -258,7 +258,7 @@ logged "the missing MAINTAIN on the kept chunk is logged" 'capability-unavailabl
 logged "the missing ownership of current_attributes is logged for the leftover" 'capability-unavailable' 'missing-ownership' 'idx_ca_value_number_ccnew' 'public.current_attributes'
 logged "the leftover index is reported as would-drop-artifact" 'would-drop-artifact' 'idx_ca_value_number_ccnew'
 logged "the analyze of entities logs acted" 'action completed' 'acted' 'entities'
-if grep "$tenant" <<< "$logs" | grep -qE 'action-failed|artifact-drop-failed'; then
+if grep -qE 'action-failed|artifact-drop-failed' < <(grep "$tenant" <<< "$logs"); then
 	fail "a statement ran without its right"
 	grep "$tenant" <<< "$logs" | grep -E 'action-failed|artifact-drop-failed' >&2
 else

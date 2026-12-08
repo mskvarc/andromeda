@@ -128,7 +128,7 @@ for tenant in "${tenants[@]}"; do
 	expect "$tenant: rows readable after conversion" 10 "$(sql "$db" 'SELECT count(*) FROM attribute_history')"
 done
 
-if docker logs "$broker" 2>&1 | grep -qE 'ERROR'; then
+if grep -qE 'ERROR' < <(docker logs "$broker" 2>&1); then
 	fail "broker log carries an error"
 	docker logs "$broker" 2>&1 | grep -E 'ERROR' >&2
 else
