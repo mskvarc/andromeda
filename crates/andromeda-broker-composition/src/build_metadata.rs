@@ -36,3 +36,14 @@ pub(crate) const BUILD_OPERATING_SYSTEM: &str = env!("ANDROMEDA_BUILD_OPERATING_
 
 /// The target triple the broker is compiled for.
 pub(crate) const BUILD_TARGET: &str = env!("ANDROMEDA_BUILD_TARGET");
+
+#[cfg(test)]
+mod tests {
+    use crate::build_metadata::VERSION;
+    use andromeda_outbound_http::user_agent::BROKER_USER_AGENT;
+
+    #[test]
+    fn every_outbound_request_names_the_release_the_version_output_prints() {
+        pretty_assertions::assert_eq!(BROKER_USER_AGENT.as_str(), format!("andromeda/{VERSION}"));
+    }
+}

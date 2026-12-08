@@ -25,6 +25,7 @@ pub mod bounded_federation;
 pub mod broker;
 pub mod broker_metrics;
 pub mod broker_process;
+pub mod broker_user_agent;
 pub mod budget;
 pub mod cached_revision;
 pub mod callback_server;

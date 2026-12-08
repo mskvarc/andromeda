@@ -1,8 +1,21 @@
-//! The client policy every outbound HTTP client is built from.
+//! The builders every outbound HTTP client is built from.
+//!
+//! Every client starts from one base: the broker's `User-Agent` as a default
+//! field and field names written in title case. `reqwest` fills a default field
+//! only into a request that leaves it unset, so a request naming its own
+//! `User-Agent` (a `receiverInfo` or `contextSourceInfo` entry) carries that
+//! one alone.
 
-use crate::{address_policy::AddressPolicy, endpoint_guard::PrivateIpGuard, redirect_policy::vetted_redirects, resolver::PrivateIpResolver};
-use reqwest::{ClientBuilder, redirect::Policy};
-use std::time::Duration;
+use crate::{
+    address_policy::AddressPolicy,
+    endpoint_guard::PrivateIpGuard,
+    redirect_policy::vetted_redirects,
+    resolver::PrivateIpResolver,
+    user_agent::BROKER_USER_AGENT,
+};
+use headers::HeaderMapExt;
+use reqwest::{ClientBuilder, header::HeaderMap, redirect::Policy};
+use std::{path::Path, time::Duration};
 
 /// Default time an idle pooled connection is kept for reuse.
 ///
@@ -54,8 +67,7 @@ impl OutboundHttpPolicy {
     /// The builder both client kinds share, with `redirect` deciding what a
     /// redirect does.
     fn builder_with(&self, redirect: Policy) -> ClientBuilder {
-        ClientBuilder::new()
-            .http1_title_case_headers()
+        base_builder()
             .timeout(self.timeout)
             .pool_idle_timeout(self.pool_idle_timeout)
             .redirect(redirect)
@@ -69,14 +81,46 @@ impl OutboundHttpPolicy {
     }
 }
 
+/// A client builder whose every connection goes to the local socket at
+/// `socket`, a socket file on Unix and a named pipe on Windows, for the caller
+/// to add its own settings to before building.
+///
+/// The connection never reaches the network and no name is resolved, so no
+/// address policy applies; the request URL supplies only the `Host` field and
+/// the target. Redirects are never followed.
+pub fn local_socket_client_builder(socket: &Path) -> ClientBuilder {
+    over_local_socket(base_builder().redirect(Policy::none()), socket)
+}
+
+/// `builder` with its connections taken over the Unix domain socket `socket`.
+#[cfg(unix)]
+fn over_local_socket(builder: ClientBuilder, socket: &Path) -> ClientBuilder {
+    builder.unix_socket(socket)
+}
+
+/// `builder` with its connections taken over the named pipe `socket`.
+#[cfg(windows)]
+fn over_local_socket(builder: ClientBuilder, socket: &Path) -> ClientBuilder {
+    builder.windows_named_pipe(socket)
+}
+
+/// The builder every outbound client starts from.
+fn base_builder() -> ClientBuilder {
+    let mut identity = HeaderMap::new();
+    identity.typed_insert(BROKER_USER_AGENT.clone());
+    ClientBuilder::new().default_headers(identity).http1_title_case_headers()
+}
+
 #[cfg(test)]
 mod tests {
     use crate::{
         address_policy::AddressPolicy,
         client::{DEFAULT_POOL_IDLE_TIMEOUT, OutboundHttpPolicy},
         endpoint_refusal::EndpointRefusal,
+        user_agent::BROKER_USER_AGENT,
     };
     use andromeda_configuration::{address_rule::AddressRule, schema::private_addresses::PrivateAddresses};
+    use reqwest::header::USER_AGENT;
     use std::{
         net::{IpAddr, Ipv4Addr, SocketAddr},
         time::Duration,
@@ -84,6 +128,7 @@ mod tests {
     use tokio::{
         io::{AsyncReadExt, AsyncWriteExt},
         net::TcpListener,
+        task::JoinHandle,
     };
 
     /// An origin that answers its connections in turn with `answers`, one
@@ -102,6 +147,35 @@ mod tests {
             }
         });
         address
+    }
+
+    /// An origin that answers one connection with `200 OK` and hands back the
+    /// header section of the request it received.
+    async fn recording_origin() -> (SocketAddr, JoinHandle<String>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("a free port");
+        let address = listener.local_addr().expect("a bound address");
+        let head = tokio::spawn(async move {
+            let (mut stream, _peer) = listener.accept().await.expect("a connection");
+            let mut received = Vec::new();
+            let mut buffer = [0_u8; 1024];
+            while !received.windows(4).any(|window| window == b"\r\n\r\n") {
+                let read = stream.read(&mut buffer).await.expect("a readable request");
+                assert!(read > 0, "the request ends inside its header section");
+                received.extend_from_slice(&buffer[..read]);
+            }
+            let _written = stream.write_all(found(address).as_bytes()).await;
+            String::from_utf8(received).expect("a UTF-8 header section")
+        });
+        (address, head)
+    }
+
+    /// The value of every `User-Agent` field in a request's header section.
+    fn user_agents(head: &str) -> Vec<&str> {
+        head.split("\r\n")
+            .filter_map(|line| line.split_once(':'))
+            .filter(|(name, _value)| name.eq_ignore_ascii_case("user-agent"))
+            .map(|(_name, value)| value.trim())
+            .collect()
     }
 
     fn redirect_to(location: &str) -> String {
@@ -129,6 +203,36 @@ mod tests {
     fn refusing_all_but_the_origin() -> AddressPolicy {
         let origin: AddressRule = "127.0.0.1".parse().expect("a well-formed rule");
         AddressPolicy::new(PrivateAddresses::Refused, vec![origin], Vec::new())
+    }
+
+    #[tokio::test]
+    async fn every_network_client_kind_sends_the_broker_user_agent_once() {
+        let admitting = policy(AddressPolicy::default());
+        for builder in [admitting.client_builder(), admitting.redirecting_client_builder(5)] {
+            let (address, head) = recording_origin().await;
+            let client = builder.build().expect("a buildable client");
+
+            client.get(format!("http://{address}/")).send().await.expect("an answer");
+
+            let head = head.await.expect("the origin records the request");
+            pretty_assertions::assert_eq!(user_agents(&head), [BROKER_USER_AGENT.as_str()]);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_request_naming_its_own_user_agent_carries_that_one_alone() {
+        let (address, head) = recording_origin().await;
+        let client = policy(AddressPolicy::default()).client_builder().build().expect("a buildable client");
+
+        client
+            .get(format!("http://{address}/"))
+            .header(USER_AGENT, "receiver-chosen/1")
+            .send()
+            .await
+            .expect("an answer");
+
+        let head = head.await.expect("the origin records the request");
+        pretty_assertions::assert_eq!(user_agents(&head), ["receiver-chosen/1"]);
     }
 
     #[tokio::test]
