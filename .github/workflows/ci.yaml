@@ -124,7 +124,7 @@ jobs:
         run: rustup toolchain install --profile minimal
       - uses: taiki-e/install-action@v2
         with:
-          tool: cargo-deny@0.22.0
+          tool: cargo-deny@0.22.3
       - run: cargo deny --all-features --locked check
 
   shellcheck:
@@ -142,7 +142,7 @@ jobs:
       - if: *unless-reused
         uses: taiki-e/install-action@v2
         with:
-          tool: shellcheck@0.11.0
+          tool: shellcheck@0.12.0
       - if: *unless-reused
         run: git ls-files -z '*.sh' | xargs -0 shellcheck
       - if: *unless-reused
