@@ -32,7 +32,7 @@ RUN set -eux; \
 # carries the libraries of earlier releases, which a tenant database an earlier
 # image created loads until that update, so the image keeps the library of
 # every version a supported broker release's image shipped, and the settings
-# check fails one without them. TimescaleDB 2.32.1 supports PostgreSQL up to
+# check fails one without them. TimescaleDB 2.32.2 supports PostgreSQL up to
 # 18.7, so the base image moves past 18.7 only after a later TimescaleDB. The
 # maintenance controller drives pg_repack's SQL interface itself and only on the
 # release line it was written for, so pg_repack is pinned like the others.
@@ -47,19 +47,19 @@ RUN set -eux; \
 # a tag that names the base image's version. PGDG rebuilds an extension for
 # each PostgreSQL minor release, and a rebuild for a later minor may not run on
 # this server, so PostGIS and pg_repack are pinned to the PGDG revision built
-# for it: PostGIS 3.7.0's revision pgdg13+2 and pg_repack 1.5.3's revision 2
-# are the builds for 18.7.
+# for it: PostGIS 3.7.0's revision 2.pgdg13+1 and pg_repack 1.5.3's revision
+# 3.pgdg13+1 are builds for 18.7.
 #
 # tini is the init the entrypoint runs the server under. It comes from the
 # distribution at whatever version the base image's release carries, as the
 # base image's own packages do.
-ARG TIMESCALEDB_VERSION=2.32.1
+ARG TIMESCALEDB_VERSION=2.32.2
 ARG POSTGIS_VERSION=3.7.0
-ARG POSTGIS_REVISION=1.pgdg13+2
+ARG POSTGIS_REVISION=2.pgdg13+1
 ARG PG_REPACK_VERSION=1.5.3
-ARG PG_REPACK_REVISION=2.pgdg13+1
+ARG PG_REPACK_REVISION=3.pgdg13+1
 ARG TIMESCALEDB_TUNE_VERSION=0.19.1
-ARG TIMESCALEDB_TOOLKIT_VERSION=1.28.0
+ARG TIMESCALEDB_TOOLKIT_VERSION=1.30.0
 RUN set -eux; \
     apt-mark hold postgresql-18 postgresql-18-jit postgresql-client-18 libpq5; \
     apt-get update; \
