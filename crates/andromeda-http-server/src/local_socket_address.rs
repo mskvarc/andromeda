@@ -1,4 +1,4 @@
-//! Where a broker's local socket lives, and connecting to it.
+//! Where a broker's local socket lives.
 //!
 //! The socket is named after the API port: `andromeda-<port>.sock` in the
 //! configured directory on Unix, the named pipe `\\.\pipe\andromeda-<port>` on
@@ -6,7 +6,7 @@
 //! two sockets share a name only where two API listeners would share a port.
 
 use andromeda_configuration::schema::{management::ManagementConfig, server::ServerConfig};
-use interprocess::local_socket::{ConnectOptions, GenericFilePath, Name, ToFsName, tokio::Stream};
+use interprocess::local_socket::{GenericFilePath, Name, ToFsName};
 use std::{
     io,
     path::{Path, PathBuf},
@@ -52,17 +52,6 @@ impl LocalSocketAddress {
     /// path as a local socket.
     pub(crate) fn name(&self) -> io::Result<Name<'_>> {
         self.path.as_path().to_fs_name::<GenericFilePath>()
-    }
-
-    /// Open a connection to the broker listening on the socket.
-    ///
-    /// # Errors
-    ///
-    /// Returns the error of the connection attempt: `NotFound` when no socket
-    /// exists at the path, `ConnectionRefused` when no broker listens on it any
-    /// more, `PermissionDenied` when the calling user may not open it.
-    pub async fn connect(&self) -> io::Result<Stream> {
-        ConnectOptions::new().name(self.name()?).connect_tokio().await
     }
 }
 

@@ -5,13 +5,14 @@
 //! does. Stopping the server closes its port, so every later download of its documents fails.
 
 use crate::callback_server::{CallbackError, CallbackServer};
-use http::{HeaderName, HeaderValue, StatusCode};
+use http::{HeaderMap, HeaderName, HeaderValue, StatusCode};
 use iri_rs::IriRefBuf;
 use ngsi_ld::model::ContextEntry;
 use std::sync::atomic::{AtomicU8, Ordering};
 use url::Url;
 use wiremock::{
     Mock,
+    Request,
     ResponseTemplate,
     matchers::{method, path, path_regex},
 };
@@ -207,8 +208,28 @@ impl RemoteContexts {
     ///
     /// Returns [`CallbackError`] when `at` breaks the URL.
     pub async fn downloads(&self, at: &str) -> Result<usize, CallbackError> {
+        Ok(self.requests_for(at).await?.len())
+    }
+
+    /// The header fields of every download of `at` the server answered, in arrival order.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CallbackError`] when `at` breaks the URL.
+    pub async fn download_headers(&self, at: &str) -> Result<Vec<HeaderMap>, CallbackError> {
+        Ok(self.requests_for(at).await?.into_iter().map(|request| request.headers).collect())
+    }
+
+    /// Every request for `at` the server received, in arrival order.
+    async fn requests_for(&self, at: &str) -> Result<Vec<Request>, CallbackError> {
         let url = self.url(at)?;
-        Ok(self.server.received().await?.iter().filter(|request| request.url.path() == url.path()).count())
+        Ok(self
+            .server
+            .received()
+            .await?
+            .into_iter()
+            .filter(|request| request.url.path() == url.path())
+            .collect())
     }
 
     /// Stops serving: the port closes, and every later download fails.
@@ -221,7 +242,11 @@ impl RemoteContexts {
 mod tests {
     use crate::remote_context::{RemoteContexts, ServedAnswer};
     use googletest::prelude::*;
-    use http::{StatusCode, header::CACHE_CONTROL};
+    use http::{
+        HeaderValue,
+        StatusCode,
+        header::{CACHE_CONTROL, USER_AGENT},
+    };
 
     #[gtest]
     fn a_served_answer_holds_the_status_media_type_and_headers_it_is_given() -> Result<()> {
@@ -279,6 +304,19 @@ mod tests {
         expect_that!(prefix.path(), eq("/jc/p/"));
         expect_that!(reqwest::get(below).await?.text().await?, eq(r#"{"name": "any"}"#));
         verify_that!(reqwest::get(outside).await?.status().as_u16(), eq(404))
+    }
+
+    #[gtest]
+    #[tokio::test]
+    async fn a_download_keeps_the_header_fields_it_arrived_with() -> Result<()> {
+        let contexts = RemoteContexts::start().await?;
+        let url = contexts.serve("jc/h/terms.jsonld", r#"{"@context": {}}"#, None).await?;
+        reqwest::Client::builder().user_agent("probe/1").build()?.get(url).send().await?;
+        let headers = contexts.download_headers("jc/h/terms.jsonld").await?;
+        verify_that!(
+            headers.iter().map(|fields| fields.get(USER_AGENT)).collect::<Vec<_>>(),
+            elements_are![some(eq(&HeaderValue::from_static("probe/1")))]
+        )
     }
 
     #[gtest]

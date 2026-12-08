@@ -7,10 +7,14 @@
 //! on top of that ([`address_policy`]), the connect-time resolver that vets every
 //! address `reqwest` connects to ([`resolver`]), the pre-send guard that also
 //! covers IP-literal URLs the resolver never sees ([`endpoint_guard`]), the
-//! client policy that disables redirects for an endpoint, since a redirect would
-//! walk a request past a guard that only vets the original URL ([`client`]), and
-//! the redirect policy that vets every hop of a client that follows them
-//! ([`redirect_policy`]).
+//! client builders that disable redirects for an endpoint, since a redirect
+//! would walk a request past a guard that only vets the original URL
+//! ([`client`]), and the redirect policy that vets every hop of a client that
+//! follows them ([`redirect_policy`]).
+//!
+//! Every HTTP request the broker binary sends goes out on a client built here,
+//! the `health` command's probe over the local socket included, so each of them
+//! names the broker with the same `User-Agent` ([`user_agent`]).
 
 pub mod address_class;
 pub mod address_policy;
@@ -19,6 +23,7 @@ pub mod endpoint_guard;
 pub mod endpoint_refusal;
 pub mod redirect_policy;
 pub mod resolver;
+pub mod user_agent;
 
 #[cfg(test)]
 andromeda_architecture_checks::dependency_boundary! {

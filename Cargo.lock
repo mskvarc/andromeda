@@ -194,10 +194,7 @@ dependencies = [
  "futures",
  "h3",
  "h3-quinn",
- "headers",
  "http",
- "hyper",
- "hyper-util",
  "iri-rs",
  "pretty_assertions",
  "quinn",
@@ -1703,6 +1700,7 @@ version = "1.1.0"
 dependencies = [
  "andromeda-architecture-checks",
  "andromeda-configuration",
+ "headers",
  "ip_network",
  "moka",
  "pretty_assertions",
@@ -6455,15 +6453,12 @@ dependencies = [
  "parking_lot 0.13.0",
  "pretty_dtoa",
  "rdfx",
- "reqwest",
- "reqwest-middleware",
  "ryu-js",
  "serde",
  "serde_json",
  "smallvec",
  "thiserror 2.0.21",
  "tracing",
- "utf8-decode",
 ]
 
 [[package]]
@@ -8078,20 +8073,6 @@ dependencies = [
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
-]
-
-[[package]]
-name = "reqwest-middleware"
-version = "0.5.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "07bc3f1384cffa4f274dad2d4ddd73aed32fed8f786d96c6be8aa4e5fd3c3b58"
-dependencies = [
- "anyhow",
- "async-trait",
- "http",
- "reqwest",
- "thiserror 2.0.21",
- "tower-service",
 ]
 
 [[package]]

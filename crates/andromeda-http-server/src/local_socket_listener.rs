@@ -203,6 +203,7 @@ mod tests {
         os::unix::{fs::PermissionsExt, net::UnixListener},
     };
     use tempfile::TempDir;
+    use tokio::net::UnixStream;
 
     #[tokio::test]
     async fn binding_creates_a_directory_only_its_user_can_open_and_a_socket_that_accepts_connections() -> Result<(), Box<dyn Error>> {
@@ -212,7 +213,7 @@ mod tests {
         let mut listener = LocalSocketListener::bind(&address)?;
         assert_eq!(fs::metadata(&directory)?.permissions().mode() & 0o777, 0o700);
         let accepted = tokio::spawn(async move { listener.accept().await });
-        address.connect().await?;
+        UnixStream::connect(address.path()).await?;
         accepted.await?;
         Ok(())
     }
@@ -244,7 +245,7 @@ mod tests {
         assert!(address.path().exists());
         let mut listener = LocalSocketListener::bind(&address)?;
         let accepted = tokio::spawn(async move { listener.accept().await });
-        address.connect().await?;
+        UnixStream::connect(address.path()).await?;
         accepted.await?;
         Ok(())
     }

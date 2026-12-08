@@ -206,6 +206,12 @@ macro_rules! workspace_architecture {
                 $crate::task_runtime_boundary::assert_task_runtime_boundary(concat!(env!("CARGO_MANIFEST_DIR"), "/", $workspace_root));
             }
 
+            /// Every HTTP client the broker sends on is built by the outbound HTTP package.
+            #[test]
+            fn outbound_http_clients_have_one_owner() {
+                $crate::outbound_http_client::assert_outbound_http_has_one_owner(concat!(env!("CARGO_MANIFEST_DIR"), "/", $workspace_root));
+            }
+
             /// Time values are read and written by the lexicon's `time` module only.
             #[test]
             fn time_values_have_one_owner() {
