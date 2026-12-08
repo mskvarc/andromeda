@@ -247,3 +247,56 @@ sha256 = "3c09b47dd36adcd6fb26f387755a54c17e823153e1234473ccb7b8324c3da792"
 set = "branch"
 name = "0048_delivery_holds_without_a_stored_probe.sql"
 sha256 = "8ae3abbb3515bcbfd918a3c8be21184d4a9e413faa30035d1b520ed3d185c68e"
+
+[[release]]
+version = "v1.1.1"
+
+[[release.migration]]
+set = "branch"
+name = "0049_created_at_index_over_every_history_row.sql"
+sha256 = "cc755b25d67e8ee77f1f6636cb59a5c88fc0ee2af4110b6fe91f38310169ae2f"
+
+[[release.migration]]
+set = "branch"
+name = "0050_temporal_stream_buckets.sql"
+sha256 = "c8cf9da17e10a46c83ca0ff426118b282915c63942ca5cbe1de0b1eddf1dabab"
+
+[[release.migration]]
+set = "tenant"
+name = "0051_hoisted_instance_marking.sql"
+sha256 = "2ba29c66284f1d8571c3fcfc026db1766132bb74fa8fc41db6d83d43f744bf36"
+
+[[release.migration]]
+set = "branch"
+name = "0052_default_location_instances_out_of_the_instance_geometry_indexes.sql"
+sha256 = "4a43ac8a0b942f1b5019dd52aab1414fdbcfe245574b8306ecd2b3d90819ea2c"
+
+[[release.migration]]
+set = "branch"
+name = "0053_hoisted_instance_check_validated.sql"
+sha256 = "931efe1033444684356fbf259dd0ee05c87eda0b19771bb0cc6ec7ebb934554c"
+
+[[release.migration]]
+set = "tenant"
+name = "0054_hoisted_instance_marking_dropped.sql"
+sha256 = "b7771030e1d4f9206263d68a3d322d65c2e7f6bcf4ad179d88128bb73ef47ff6"
+
+[[release.migration]]
+set = "branch"
+name = "0055_entity_type_carrier_census.sql"
+sha256 = "b67de7953ea8479f03d7e8b09807fca884ba4cb765d4abfecb2557847b078768"
+
+[[release.migration]]
+set = "branch"
+name = "0056_typed_value_indexes_holding_the_entity_key.sql"
+sha256 = "f7122d8f56414d218085866beba7fbe5a7a3062787406cbf51f441b3811baff6"
+
+[[release.migration]]
+set = "branch"
+name = "0057_sub_attribute_rekeys.sql"
+sha256 = "ab337fbe4e666d170d9455c2691ff6f3cb1781e7edc5bc3654a9565f39d3ece5"
+
+[[release.migration]]
+set = "branch"
+name = "0058_value_object_instances_by_attribute.sql"
+sha256 = "cf98ecd5e3e9cfcbd33bc8ee53870cb82f47809615c9ed8c245fbe60a922a3c0"
