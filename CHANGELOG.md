@@ -1,5 +1,283 @@
 # Changelog
 
+## [1.1.1](https://github.com/mskvarc/andromeda/compare/v1.1.0...v1.1.1) - 2026-12-08
+
+### Highlights
+
+**Reads and queries are much faster.** Entity pages are compacted with far fewer copies and conversions of each value, and keyed pages, pages over a Linked Entity hop and the store's geo pages keep one plan per database connection when the broker reaches PostgreSQL without a pooler. Compared with 1.1.0 on one machine, over a tenant of 20,000 Entities with the broker limited to 4 CPUs and 64 clients, this release retrieves a single Entity 2.4 times as fast, serves a page of 100 Entities 1.5 times as fast, a page selected by `q` 3.6 times, a geo-query page 2.2 times, and applies partial updates 1.5 times as fast. For a single client, a page whose `q` follows a Linked Entity hop to all 20,000 Entities answers in 3.2 ms instead of 5.6 ms and its count in 9.2 ms instead of 33 ms, and beside 50,000 located Entities of another type a geo-query on a GeoProperty other than `location` answers its page in 1.9 ms instead of 9.6 ms and its count in 7.8 ms instead of 18 ms.
+
+**Geo-queries agree with the database.** For Query Entities the in-memory spatial index now only narrows the candidates and the database decides every relation, so an answer no longer depends on whether the index has loaded. `overlaps` against a line keeps a line that shares a segment of it and turns back across it, in Query Entities and in Subscriptions. Under the default `watermark` consistency a tenant's index is read only when its first geo-query asks for it, so a tenant that serves none reads no locations and holds no index. A temporal geo-query with a time window on `observedAt` narrows each stream by the 15-minute boxes its positions fall in during that window.
+
+**A user `@context` reads as JSON-LD defines it.** A term that a `@context` defines for a core term, with its own type mapping, language, direction or container, now means what JSON-LD expansion gives it in every request body, instead of being read as the core member whatever its definition. Reads under a `@context` that aliases `@type` or defines its own terms for GeoJSON members or Relationship objects, and queries posted with a `@context` carrying `@base`, now answer where they failed with `500`. `@base` is admitted and changes nothing, since every NGSI-LD identifier is absolute. Under a `@context` with a default `@language`, the value objects compaction writes for `unitCode`, `scope` and geometry strings are read like the plain strings.
+
+**JSON literals keep their shape and their type.** A JSON literal reads back the same whichever way the broker compacts the Entity, so under a `@context` that sends the Entity through the JSON-LD processor a one-element array no longer turns into its element and an empty array no longer fails. A literal holding a number, a string or a boolean keeps its JSON type in the Temporal Evolution, and aggregation reads the JSON it holds. `q` compares a JSON literal by the JSON it holds, so `level==5` matches the literal `5` in Query Entities, temporal queries and Subscriptions.
+
+**Notifications and tenants.** A tenant that was loaded when a broker stopped or failed is loaded again for its due work within `tenancy.residency.min_wake_interval` of the next start, instead of waiting for the reconciliation sweep to reach it. After a broker was killed, the periodic notifications of the tenants it held resumed 28 s after the restart, where 1.1.0 sent none in the 4.5 minutes measured. An endpoint that never answers holds back far fewer of the durable notifications of the other Subscriptions of its tenant, so in the case measured half of them arrived within 19 ms instead of 900 ms, though about one in six still waited for its attempt to time out. A change can no longer lose its notification while a Subscription's `geoQ` is updated or deleted. A provisional tenant whose database drop was cut short is now retired.
+
+**Federation and outbound requests.** A forwarded read always asks its Context Sources for system attributes, so conflicting instances from several sources are decided by the later `modifiedAt`, and the system attributes are left out of the answer unless the client asked for them. Every outbound HTTP request, from notifications and forwarded requests to `@context` downloads, now carries `User-Agent: andromeda/1.1.1`, and a `User-Agent` named in `receiverInfo` or `contextSourceInfo` replaces it.
+
+**Temporal deletions use an index.** Deleting an Attribute's or an Entity's Temporal Evolution, a temporal delete-by-query without a time window, and modifying or deleting an Attribute instance read the history rows they touch through an index instead of scanning a whole history chunk. Over 160,000 history rows they answer in 1.3 ms, 2.3 ms and 1.5 ms for the first three, where 1.1.0 took 7.6 ms, 32 ms and 11 ms.
+
+### Upgrade notes
+
+The [upgrade guide](https://andromeda.skvarc.com/docs/operations/upgrades/) has the steps and names every setting mentioned here.
+
+- **Back up every database first, because the upgrade is one-way.** Once 1.1.1 has migrated a tenant, 1.1.0 refuses to open it, since it doesn't know the new migrations, and a 1.1.0 broker doesn't start at all once the default tenant has been migrated.
+- **Each tenant takes longer to open once.** The first time a tenant opens under 1.1.1, the broker runs ten schema migrations and writes again the equality keys of the sub-attributes that hold a JSON literal, and only then serves the tenant's requests. Upgrading tenants 1.1.0 had built, on a 16-CPU host under load, this took about 0.6 s for a tenant of 10,000 Entities, 3.5 s for 100,000 Entities with 1 million history rows, and 38 s for 1 million Entities with 10.5 million history rows. Each Snapshot adds about the cost of its own data again, and history the columnstore already holds makes the step that summarises temporal geometries about 60 % slower. Plan the first request to a large tenant accordingly. While the keys are written again, the broker logs `sub_attribute_rekey_progress` every 10,000 rows, `sub_attribute_rekey_branch_done` when a branch is done and `sub_attribute_keys_rekeyed` with the total.
+- **The database grows a little.** The 1-million-Entity tenant above grew from 9.04 GB to 9.20 GB. The typed value indexes now carry each row's Entity key, so they no longer merge equal values into one entry. A new table holds one row for every 15 minutes of `observedAt` in which a stream recorded a geometry, about 115 MB for seven days of 1,535 vehicles, and the retention sweep removes old rows with their history.
+- **The broker may open more database connections.** Each loaded tenant holds one more connection for its background work and, reached without a pooler, up to the new `database.planned_sessions_percent` (50 by default) of its read connections as sessions for the pages that keep one plan per connection. With default settings one broker may open up to 198 connections to PostgreSQL, where 1.1.0 needed about 150. The published database image now allows 250 connections rather than 200, which leaves room beside them for other clients. On a server of your own, make sure `max_connections`, less any slots kept from the broker's role, covers them, or the broker logs `database_connection_capacity_exceeded` at startup. Behind `database.pooler` no such sessions are opened, and the pooler sees one more client for each loaded tenant.
+- **Some requests are now refused with `400`.** A value holding a member JSON-LD expansion would drop is refused, so nothing is stored with a member missing. That covers a key the `@context` maps to `null`, a key spelled as a JSON-LD keyword such as `@base` or `@vocab`, a language-map entry holding no string, a value object whose `@language` is `@none`, a `null` inside the value of a partial update or merge, and `[null]` as a Property value. So is an `objectList` entry written as `{"id": ...}`, a scoped `@context` reached through a relative reference in a stored `@context`, and a member under a term redefining a core term whose definition that member can't take, whose detail names the core member. A body whose members under such terms would read to more than four times its length is refused too, and so is a registration geometry holding `@value`, `@graph` or `@list`.
+- **Some requests are now admitted.** A geometry written with `@type` or an alias of it, a relative `@base`, and `@type` defined with only `@protected` in a user `@context` are now read.
+- **History keeps the form it was recorded in.** No migration rewrites history, so a scalar JSON literal recorded as a plain value before the upgrade still reads back as one, and only instances written afterwards keep the literal.
+- **Some metrics change.** `andromeda_postgresql_pool_connections` and `andromeda_postgresql_pool_idle_connections` include each tenant's background connection, `andromeda_tenant_overdue_wakes` counts a wake only once a pass has passed it over, and `andromeda_subscription_candidates` gains `stage="placed"`.
+- **The database image moves to TimescaleDB 2.32.2, allows 250 connections and runs PostgreSQL under an init.** A health probe the container runtime kills at its timeout no longer makes PostgreSQL restart every backend. The image sizes `work_mem` for the connections it allows, so in a 2 GB container each connection gets 1.9 MB where it got 2.4 MB, and `TS_TUNE_MAX_CONNS` or `-c max_connections` sets another count. The broker updates each tenant's extension when it opens the tenant, and the image keeps the libraries of the versions earlier releases shipped.
+
+### Changes
+
+#### 🐛 Bug Fixes
+
+- **postgresql:** allow 250 connections by default
+- send a user-agent on every outbound request ([#1198](https://github.com/mskvarc/andromeda/issues/1198))
+- **tenancy:** count wake room under the cache cap ([#1183](https://github.com/mskvarc/andromeda/issues/1183))
+- **http:** hold the decode permit until the blocking job ends
+- **jsonld:** bound what the processor reads for held members ([#1177](https://github.com/mskvarc/andromeda/issues/1177))
+- **jsonld:** key held members by their canonical text ([#1177](https://github.com/mskvarc/andromeda/issues/1177))
+- **jsonld:** screen a held member under its defined term ([#1177](https://github.com/mskvarc/andromeda/issues/1177))
+- **jsonld:** class a json graph container by expansion step 13.12 ([#1177](https://github.com/mskvarc/andromeda/issues/1177))
+- **temporal:** strip a held attribute by the term it is written under ([#1177](https://github.com/mskvarc/andromeda/issues/1177))
+- **jsonld:** infer a property from any held value member ([#1177](https://github.com/mskvarc/andromeda/issues/1177))
+- **jsonld:** read a held linked entity by the concise rules ([#1177](https://github.com/mskvarc/andromeda/issues/1177))
+- **jsonld:** read a notified entity holding any member through the processor ([#1177](https://github.com/mskvarc/andromeda/issues/1177))
+- **jsonld:** refuse a null in an attribute fragment where it stands
+- **jsonld:** hash a defined term by its text ([#1177](https://github.com/mskvarc/andromeda/issues/1177))
+- **jsonld:** read a held map value the core term reads ([#1177](https://github.com/mskvarc/andromeda/issues/1177))
+- **jsonld:** name the core member a held value is refused at ([#1177](https://github.com/mskvarc/andromeda/issues/1177))
+- **jsonld:** read held members in rounds bounded by depth ([#1177](https://github.com/mskvarc/andromeda/issues/1177))
+- **jsonld:** read held terms and key terms across the merged readers ([#1177](https://github.com/mskvarc/andromeda/issues/1177))
+- **jsonld:** class a json term by the containers it reads ([#1177](https://github.com/mskvarc/andromeda/issues/1177))
+- **jsonld:** read an expanded reference by one iri rule ([#1177](https://github.com/mskvarc/andromeda/issues/1177))
+- **jsonld:** lift held output members out of the expansion ([#1177](https://github.com/mskvarc/andromeda/issues/1177))
+- **jsonld:** infer a concise family without judging a held value ([#1177](https://github.com/mskvarc/andromeda/issues/1177))
+- **postgresql:** re-key sub-attribute equality keys once
+- **postgresql:** key a typed sub-attribute object without failing the write
+- **query:** read a JSON literal by the JSON it holds in q
+- **jsonld:** refuse a language the processor drops from a value
+- **jsonld:** refuse an empty map value expansion drops
+- **jsonld:** refuse a key its context maps to null in a value
+- **jsonld:** hold a value-object null in the keyword spelling
+- **jsonld:** read a value-object null under a json term as data
+- **temporal:** read a scope written as value objects as scopes
+- **jsonld:** read a language map holding the null as a language map
+- **jsonld:** read core strings in every form
+- **jsonld:** refuse keys expansion drops from a value
+- **jsonld:** read aliases of core terms as defined in every body ([#1177](https://github.com/mskvarc/andromeda/issues/1177))
+- **temporal:** keep a scalar JSON literal typed in the history ([#1179](https://github.com/mskvarc/andromeda/issues/1179))
+- **jsonld:** read aliases of core terms as defined ([#1176](https://github.com/mskvarc/andromeda/issues/1176), [#1177](https://github.com/mskvarc/andromeda/issues/1177))
+- **compaction:** keep JSON literal arrays whole ([#1152](https://github.com/mskvarc/andromeda/issues/1152), [#1174](https://github.com/mskvarc/andromeda/issues/1174), [#1175](https://github.com/mskvarc/andromeda/issues/1175), [#1176](https://github.com/mskvarc/andromeda/issues/1176))
+- **jsonld:** read user contexts with no base IRI ([#1151](https://github.com/mskvarc/andromeda/issues/1151))
+- **registration:** read geometries as entities do ([#1168](https://github.com/mskvarc/andromeda/issues/1168))
+- **jsonld:** read keyword spellings as one key ([#1150](https://github.com/mskvarc/andromeda/issues/1150))
+- **jsonld:** read aliased geometry and objectList ([#1150](https://github.com/mskvarc/andromeda/issues/1150))
+- **subscription:** file a geoQ under the cache lock ([#1141](https://github.com/mskvarc/andromeda/issues/1141))
+- **postgresql:** run the server under an init ([#1075](https://github.com/mskvarc/andromeda/issues/1075))
+- **tenancy:** drop invalid provisional databases ([#1074](https://github.com/mskvarc/andromeda/issues/1074))
+- **temporal:** name the setting a TooManyResults refusal is bounded by
+- **tenancy:** hold a wake for every loaded tenant ([#1065](https://github.com/mskvarc/andromeda/issues/1065))
+- **query:** read a hop inward only when an index answers its inner term
+- **tenancy:** take the teardown slot before choosing a wake's victim ([#1051](https://github.com/mskvarc/andromeda/issues/1051))
+- **jsonld:** name a context's terms in quotes ([#1052](https://github.com/mskvarc/andromeda/issues/1052))
+- **notifications:** claim a commit's deliveries beside a slow attempt ([#1050](https://github.com/mskvarc/andromeda/issues/1050))
+- **query:** keep lines sharing a segment in geo overlaps ([#1049](https://github.com/mskvarc/andromeda/issues/1049))
+- **federation:** compare conflicting instances by modifiedAt ([#783](https://github.com/mskvarc/andromeda/issues/783))
+
+#### ⚡ Performance
+
+- **query:** walk small types of a named geo page ([#1188](https://github.com/mskvarc/andromeda/issues/1188))
+- **query:** plan named geo counts with values ([#1187](https://github.com/mskvarc/andromeda/issues/1187))
+- **query:** plan lone hop pages generically ([#1190](https://github.com/mskvarc/andromeda/issues/1190))
+- **query:** read pattern hops through their index ([#1189](https://github.com/mskvarc/andromeda/issues/1189))
+- **query:** probe linked entity hops by key and read them inward for lists and totals ([#191](https://github.com/mskvarc/andromeda/issues/191))
+- **federation:** plan the registration lookups alike on every connection ([#335](https://github.com/mskvarc/andromeda/issues/335))
+- **query:** leave out the value object arms of attributes that hold no object value ([#1186](https://github.com/mskvarc/andromeda/issues/1186))
+- **query:** keep only the json literal arms of attributes that hold one ([#1185](https://github.com/mskvarc/andromeda/issues/1185))
+- **query:** bind structured equality probes as json text ([#1181](https://github.com/mskvarc/andromeda/issues/1181))
+- **query:** count literal-free attributes without their JSON literal readings ([#1180](https://github.com/mskvarc/andromeda/issues/1180))
+- **http:** weigh held members by their cost bound ([#1177](https://github.com/mskvarc/andromeda/issues/1177))
+- **jsonld:** read held members on the blocking pool ([#1177](https://github.com/mskvarc/andromeda/issues/1177))
+- **jsonld:** read wide expanded objects in linear time ([#1177](https://github.com/mskvarc/andromeda/issues/1177))
+- **model:** keep holding a member off the read loops ([#1177](https://github.com/mskvarc/andromeda/issues/1177))
+- **model:** hold redefined members in one word ([#1177](https://github.com/mskvarc/andromeda/issues/1177))
+- **query:** bind the JSON literal probes as JSON text
+- **jsonld:** classify each key once when screening
+- **entity:** skip instance times no reader needs ([#1158](https://github.com/mskvarc/andromeda/issues/1158))
+- **entity:** read compacted names checked once ([#1166](https://github.com/mskvarc/andromeda/issues/1166))
+- **compaction:** hold objects as ordered vectors ([#1164](https://github.com/mskvarc/andromeda/issues/1164))
+- **compaction:** write self-compacting values ([#1163](https://github.com/mskvarc/andromeda/issues/1163))
+- **entity:** read stored identifiers typed ([#1165](https://github.com/mskvarc/andromeda/issues/1165))
+- **model:** hash read maps with foldhash ([#1162](https://github.com/mskvarc/andromeda/issues/1162))
+- **store:** hold a read's rows by place ([#1161](https://github.com/mskvarc/andromeda/issues/1161))
+- **entity:** hold a lone instance without a map ([#1160](https://github.com/mskvarc/andromeda/issues/1160))
+- **number:** read short numbers from their digits ([#1159](https://github.com/mskvarc/andromeda/issues/1159))
+- **store:** hash a read's rows with foldhash ([#1157](https://github.com/mskvarc/andromeda/issues/1157))
+- **response:** copy a fitting fragment in place ([#1156](https://github.com/mskvarc/andromeda/issues/1156))
+- **logging:** filter stdout by level alone ([#1155](https://github.com/mskvarc/andromeda/issues/1155))
+- **query:** lead keyed pages past a term's keys ([#1064](https://github.com/mskvarc/andromeda/issues/1064))
+- **compaction:** read typed members without text ([#1099](https://github.com/mskvarc/andromeda/issues/1099))
+- **representation:** collect children once ([#1105](https://github.com/mskvarc/andromeda/issues/1105))
+- **query:** walk members past a term's candidates ([#1147](https://github.com/mskvarc/andromeda/issues/1147))
+- **entity:** decode stored values without text ([#1106](https://github.com/mskvarc/andromeda/issues/1106))
+- **temporal:** keep a static stream's exact box ([#1140](https://github.com/mskvarc/andromeda/issues/1140))
+- **query:** walk a covered pick page untested ([#1096](https://github.com/mskvarc/andromeda/issues/1096))
+- **compaction:** remember terms across a page ([#1095](https://github.com/mskvarc/andromeda/issues/1095))
+- **store:** read a page's rows by position ([#1094](https://github.com/mskvarc/andromeda/issues/1094))
+- **query:** skip rows outside the near reach ([#1136](https://github.com/mskvarc/andromeda/issues/1136))
+- **query:** exclude what disjoint cannot match ([#1134](https://github.com/mskvarc/andromeda/issues/1134))
+- **entity:** continue a geo page from the index ([#1133](https://github.com/mskvarc/andromeda/issues/1133))
+- **query:** cover a reference with reach boxes ([#1132](https://github.com/mskvarc/andromeda/issues/1132))
+- **query:** read distance order nearest first ([#1136](https://github.com/mskvarc/andromeda/issues/1136))
+- **entity:** keep hoisted location out of indexes ([#1135](https://github.com/mskvarc/andromeda/issues/1135))
+- **temporal:** bound bucket reads by Evolutions ([#1140](https://github.com/mskvarc/andromeda/issues/1140))
+- **subscription:** reload the index off the lock ([#1144](https://github.com/mskvarc/andromeda/issues/1144))
+- **federation:** preselect geo registrations ([#1145](https://github.com/mskvarc/andromeda/issues/1145))
+- **subscription:** route geoQ matches by place ([#1143](https://github.com/mskvarc/andromeda/issues/1143))
+- **geometry:** index a geometry's arcs once ([#1142](https://github.com/mskvarc/andromeda/issues/1142))
+- **temporal:** vacuum buckets in proportion ([#1146](https://github.com/mskvarc/andromeda/issues/1146))
+- **temporal:** leave unchanged buckets unlocked ([#1139](https://github.com/mskvarc/andromeda/issues/1139))
+- **entity:** seed the index on its first geo query ([#1138](https://github.com/mskvarc/andromeda/issues/1138))
+- **entity:** keep only envelopes in index entries ([#1137](https://github.com/mskvarc/andromeda/issues/1137))
+- **query:** plan the store's geo page once ([#1081](https://github.com/mskvarc/andromeda/issues/1081))
+- **query:** read index catch-up in one statement ([#1080](https://github.com/mskvarc/andromeda/issues/1080))
+- **temporal:** read geo candidates from buckets ([#1079](https://github.com/mskvarc/andromeda/issues/1079))
+- **query:** read a geo page's ids from the R-tree ([#1078](https://github.com/mskvarc/andromeda/issues/1078))
+- **query:** walk a geo page's typed box hits ([#1077](https://github.com/mskvarc/andromeda/issues/1077))
+- **query:** walk an ordered keyed page by value ([#1057](https://github.com/mskvarc/andromeda/issues/1057))
+- **temporal:** probe shape masks by stream alone ([#1062](https://github.com/mskvarc/andromeda/issues/1062))
+- **temporal:** read removed streams through the createdAt index ([#1060](https://github.com/mskvarc/andromeda/issues/1060))
+- **storage:** ping each pool checkout once ([#974](https://github.com/mskvarc/andromeda/issues/974))
+- read a context's term tables once ([#978](https://github.com/mskvarc/andromeda/issues/978))
+- admit a request body in one walk ([#211](https://github.com/mskvarc/andromeda/issues/211))
+- skip expiry writes when nothing is due ([#984](https://github.com/mskvarc/andromeda/issues/984))
+- read no registration in tenants holding none ([#975](https://github.com/mskvarc/andromeda/issues/975))
+- **tenancy:** close the pool of every wake reading no build takes ([#1051](https://github.com/mskvarc/andromeda/issues/1051))
+- **tenancy:** report a tenant's background connection in its pool gauges ([#1051](https://github.com/mskvarc/andromeda/issues/1051))
+- **tenancy:** count a wake overdue only once a pass passed it over ([#1051](https://github.com/mskvarc/andromeda/issues/1051))
+- **tenancy:** run a tenant's background work on one connection of its own ([#1051](https://github.com/mskvarc/andromeda/issues/1051))
+- **jsonld:** let a second engine handle read the durable context cache through its own store ([#1051](https://github.com/mskvarc/andromeda/issues/1051))
+- **tenancy:** wake the tenants of a pass side by side ([#1051](https://github.com/mskvarc/andromeda/issues/1051))
+- **entity:** seed a watermark spatial index when a geo query first needs it ([#1051](https://github.com/mskvarc/andromeda/issues/1051))
+- **tenancy:** load a woken tenant over one connection ([#1051](https://github.com/mskvarc/andromeda/issues/1051))
+- **subscription:** project a geo Subscription's reference once ([#179](https://github.com/mskvarc/andromeda/issues/179))
+- **tenancy:** count a periodic sweep as no write ([#1051](https://github.com/mskvarc/andromeda/issues/1051))
+- **tenancy:** rest the catch-up read while no tenant is behind or no slot is free ([#1051](https://github.com/mskvarc/andromeda/issues/1051))
+- **tenancy:** read the catch-up candidates without scanning every database ([#1051](https://github.com/mskvarc/andromeda/issues/1051))
+- **tenancy:** pace each background timer by its own obligation ([#1051](https://github.com/mskvarc/andromeda/issues/1051))
+- **tenancy:** probe a dormant tenant over one connection ([#1051](https://github.com/mskvarc/andromeda/issues/1051))
+- **tenancy:** check a tenant database only when its standing changed ([#1051](https://github.com/mskvarc/andromeda/issues/1051))
+- drop quadratic scans and avoidable copies ([#179](https://github.com/mskvarc/andromeda/issues/179))
+- **query:** share gate counts and candidate reads ([#1056](https://github.com/mskvarc/andromeda/issues/1056))
+- **query:** render each value-free reading once ([#1056](https://github.com/mskvarc/andromeda/issues/1056))
+- **query:** bind each distinct value once ([#1056](https://github.com/mskvarc/andromeda/issues/1056))
+- **query:** count each leading read once ([#1063](https://github.com/mskvarc/andromeda/issues/1063))
+- **storage:** skip planning round trips ([#1055](https://github.com/mskvarc/andromeda/issues/1055))
+- **temporal:** probe stream shapes by index ([#973](https://github.com/mskvarc/andromeda/issues/973))
+- **query:** page several types stream by stream ([#1058](https://github.com/mskvarc/andromeda/issues/1058))
+- **query:** read type totals from the census ([#166](https://github.com/mskvarc/andromeda/issues/166))
+- **query:** plan a keyed page once per connection when its reads allow ([#1053](https://github.com/mskvarc/andromeda/issues/1053))
+- **query:** count keyed entries before walking ([#1048](https://github.com/mskvarc/andromeda/issues/1048))
+
+<details>
+<summary>Internal changes (70)</summary>
+
+#### 🔧 Refactor
+
+- **postgresql:** tidy the v1.1.1 migrations
+- **suite:** read every inline context through one helper
+- **http:** import the reader a held-member test decodes with
+- **suite:** read under a context through one helper ([#1177](https://github.com/mskvarc/andromeda/issues/1177))
+- **postgresql:** type the grain of a listed re-key row
+- **postgresql:** bind json text through one helper
+- **jsonld:** tidy the core term alias leftovers ([#1177](https://github.com/mskvarc/andromeda/issues/1177))
+- **query:** widen page bounds without unwrap_or ([#87](https://github.com/mskvarc/andromeda/issues/87))
+- **temporal:** build temporal query parameters through a builder ([#48](https://github.com/mskvarc/andromeda/issues/48))
+- **http:** resolve every binding's tenant state through one trait ([#41](https://github.com/mskvarc/andromeda/issues/41))
+- import test modules from the crate root ([#46](https://github.com/mskvarc/andromeda/issues/46))
+- **vocabulary:** name the core context URL by its one constant ([#47](https://github.com/mskvarc/andromeda/issues/47))
+- **jsonld:** gate the context stand-ins behind test-support ([#43](https://github.com/mskvarc/andromeda/issues/43))
+- **lexicon:** ask TimeProp whether a name is a system attribute ([#35](https://github.com/mskvarc/andromeda/issues/35))
+- **http:** name the drain deadline's key in its error ([#32](https://github.com/mskvarc/andromeda/issues/32))
+
+#### 📚 Documentation
+
+- **config:** say held-member bodies weigh their reading against the blocking threshold ([#1177](https://github.com/mskvarc/andromeda/issues/1177))
+- **postgresql:** state what listing the rows to re-key costs
+- **http:** show the response context source in renderer examples ([#31](https://github.com/mskvarc/andromeda/issues/31))
+
+#### 📦 Dependencies
+
+- pin squawk 2.75.0
+- bump mosquitto and pgbouncer images
+- bump timescaledb to 2.32.2
+- bump sccache and cargo-auditable
+- refresh rust and distroless digests
+- build the images from rust 1.100.1
+- bump rust-toolchain
+
+#### 👷 CI
+
+- bump cargo-deny and shellcheck
+- bump the github-actions-minor group across 2 directories with 2 updates
+
+#### 🧪 Tests
+
+- **postgresql:** rehearse upgrades from v1.1.0
+- send non-ascii header bytes through from_bytes ([#1198](https://github.com/mskvarc/andromeda/issues/1198))
+- **postgresql:** avoid the grep -q pipefail race
+- **suite:** count 9672 past its page so it reaches the literal guard ([#1180](https://github.com/mskvarc/andromeda/issues/1180))
+- **jsonld:** pin the cost of reading wide objects
+- **suite:** delete the entity map an expiry update test creates ([#1177](https://github.com/mskvarc/andromeda/issues/1177))
+- **jsonld:** compare previous and linked members in the alias differential ([#1177](https://github.com/mskvarc/andromeda/issues/1177))
+- **suite:** read a geometry string in the entity representations alone
+- **suite:** read a deleted attribute's null as its normalized value
+- **suite:** refuse an `@index` keyword beside a geometry type
+- **suite:** write a concise location holding `@none` as text
+- **suite:** give a source alias of values its list container ([#1177](https://github.com/mskvarc/andromeda/issues/1177))
+- **suite:** drop the stored-form note from a write test
+- **suite:** read a sub-attribute literal through its equality keys
+- **postgresql:** re-key a literal under a value type
+- **suite:** pin redefined members through typed requests ([#1177](https://github.com/mskvarc/andromeda/issues/1177))
+- **suite:** expect the core prefix and defaults in alias reads ([#1177](https://github.com/mskvarc/andromeda/issues/1177))
+- **jsonld:** compare core term aliases at every entry point ([#1177](https://github.com/mskvarc/andromeda/issues/1177))
+- **query:** read JSON literals in sub-attributes, under a valueType and on the keyed path
+- **suite:** read a typeless json array as a JsonProperty ([#1154](https://github.com/mskvarc/andromeda/issues/1154))
+- **suite:** pin the json shapes a JsonProperty admits ([#1153](https://github.com/mskvarc/andromeda/issues/1153))
+- **suite:** read a protected type context back as written ([#1174](https://github.com/mskvarc/andromeda/issues/1174))
+- **suite:** pin JSON literals under set terms ([#1178](https://github.com/mskvarc/andromeda/issues/1178))
+- **suite:** delay the backlog broker's server while overdue wakes are read
+- **query:** group the pick case's private tenant ([#1096](https://github.com/mskvarc/andromeda/issues/1096))
+- **model:** pin entity read and write allocations ([#1098](https://github.com/mskvarc/andromeda/issues/1098))
+- **query:** start geo cursor walks with a cursor ([#1076](https://github.com/mskvarc/andromeda/issues/1076))
+- **tenancy:** read a loaded tenant's hold between renewals
+- lay out delivery snapshots as formatted now
+- **temporal:** pin the unbounded delete-by-query to the createdAt index ([#1061](https://github.com/mskvarc/andromeda/issues/1061))
+- **suite:** read each request kind after the tenant's idle sessions ended ([#1067](https://github.com/mskvarc/andromeda/issues/1067))
+- **suite:** count each tenant's background connection in p_scl_bkd_0002
+- **suite:** read a type-only copy source in a private tenant
+- **suite:** read whole-tenant listings in private tenants
+- **upgrade:** read the receiver obligation by itself ([#1051](https://github.com/mskvarc/andromeda/issues/1051))
+- **etsi:** hold a retrieval stub's token match to its own source
+- **temporal:** pin a Scope replaced inside the window exactly once ([#51](https://github.com/mskvarc/andromeda/issues/51))
+- pin a stored-state compaction failure on a read as internal ([#61](https://github.com/mskvarc/andromeda/issues/61))
+- **federation:** check the problem body of a relayed 501 ([#292](https://github.com/mskvarc/andromeda/issues/292))
+
+#### 🧹 Chores
+
+- update dependencies
+- **postgresql:** log the progress of the sub-attribute re-key
+- replace yanked pin-project-lite
+- update dependencies
+
+</details>
+
 ## [1.1.0](https://github.com/mskvarc/andromeda/compare/v1.0.0...v1.1.0) - 2026-11-27
 
 ### Highlights
@@ -220,212 +498,7 @@ The [upgrade guide](https://andromeda.skvarc.com/docs/operations/upgrades/) has 
 - commit each change clock advance in the round trip that takes the clock ([#571](https://github.com/mskvarc/andromeda/issues/571))
 - bound the pool connections writes queued on the change clock hold ([#629](https://github.com/mskvarc/andromeda/issues/629))
 
-<details>
-<summary>Internal changes (181)</summary>
-
-#### 🔧 Refactor
-
-- move the task runtime boundary checks into a gate
-- mint v7 ids through `uuid`
-- give the v1.1.0 migrations one shape for helpers, codes and calls
-- name the stage conversions and document the name stages ([#1001](https://github.com/mskvarc/andromeda/issues/1001))
-- store the subscription terms in the expanded stage ([#1001](https://github.com/mskvarc/andromeda/issues/1001))
-- merge the entity selectors into one constraint across stages ([#1001](https://github.com/mskvarc/andromeda/issues/1001))
-- hold the type selection as alternatives generic over its stage ([#1001](https://github.com/mskvarc/andromeda/issues/1001))
-- hold the q trees generic over their name stage ([#1001](https://github.com/mskvarc/andromeda/issues/1001))
-- add the expanded attribute and entity type iri names ([#1001](https://github.com/mskvarc/andromeda/issues/1001))
-- read scopeq and projection lists through winnow productions ([#964](https://github.com/mskvarc/andromeda/issues/964))
-- read q filters through scannerless winnow productions ([#964](https://github.com/mskvarc/andromeda/issues/964))
-- read type selection through a shared winnow disjunctive form ([#964](https://github.com/mskvarc/andromeda/issues/964))
-- align query-language docs and remaining names with the naming rules ([#964](https://github.com/mskvarc/andromeda/issues/964))
-- name bindings and helpers after the query trees they hold ([#964](https://github.com/mskvarc/andromeda/issues/964))
-- read every query language through fromstr and write it back through display ([#964](https://github.com/mskvarc/andromeda/issues/964))
-- give each query language its own error under one aggregate ([#964](https://github.com/mskvarc/andromeda/issues/964))
-- name the query-language files, trees and fields under one scheme ([#964](https://github.com/mskvarc/andromeda/issues/964))
-- copy new tenant databases from a template kept at the broker's schema
-- read a geo-query's matches alone and probe one entity for it ([#983](https://github.com/mskvarc/andromeda/issues/983))
-- derive cursor digests and entity map fingerprints from one query identity ([#911](https://github.com/mskvarc/andromeda/issues/911))
-- rank a stored scalar in an ordering by the target kind of its value kind ([#911](https://github.com/mskvarc/andromeda/issues/911))
-- move entity ordering into the postgresql query crate's ordering module ([#911](https://github.com/mskvarc/andromeda/issues/911))
-- render a csf over registration documents from the lowered reading ([#911](https://github.com/mskvarc/andromeda/issues/911))
-- resolve every q name once and fold a filter naming an unknown attribute ([#911](https://github.com/mskvarc/andromeda/issues/911))
-- decide sql q verdicts by target kinds and one complement condition ([#911](https://github.com/mskvarc/andromeda/issues/911))
-- render every sql q filter over attribute rows from the lowered reading ([#911](https://github.com/mskvarc/andromeda/issues/911))
-- put every spelling of a q filter in one normal form ([#911](https://github.com/mskvarc/andromeda/issues/911))
-- run every in-memory q filter on its reading, compiled once with the expression ([#911](https://github.com/mskvarc/andromeda/issues/911))
-- lower q filters to a reading whose verdicts derive from test and polarity ([#911](https://github.com/mskvarc/andromeda/issues/911))
-- place every stored value by one table the writers and readers share ([#911](https://github.com/mskvarc/andromeda/issues/911))
-- move the stored form out of the query crate into stored-values and stored-form ([#911](https://github.com/mskvarc/andromeda/issues/911))
-- admit a q once at validation and compile only admitted filters ([#928](https://github.com/mskvarc/andromeda/issues/928), [#911](https://github.com/mskvarc/andromeda/issues/911))
-- compile every q filter through one entry ([#925](https://github.com/mskvarc/andromeda/issues/925), [#911](https://github.com/mskvarc/andromeda/issues/911))
-- select entities through one entity selector ([#911](https://github.com/mskvarc/andromeda/issues/911))
-- admit an entity by its q, geo-query and scope-query in one place ([#911](https://github.com/mskvarc/andromeda/issues/911))
-- move in-memory query evaluation and the value orders into crates of their own ([#911](https://github.com/mskvarc/andromeda/issues/911))
-- remove the residual query path and the reader capability profiles ([#911](https://github.com/mskvarc/andromeda/issues/911))
-- name a posted query's digest a digest throughout ([#631](https://github.com/mskvarc/andromeda/issues/631))
-- store a posted query's digest as its bytes
-- **http:** serve non-standard routes under /ngsi-ld/andromeda/v1
-- run the mqtt connection health probe as a supervised scheduled task ([#518](https://github.com/mskvarc/andromeda/issues/518))
-- start create-time snapshot preparation on the tenant's supervised slots ([#517](https://github.com/mskvarc/andromeda/issues/517))
-- render inline sql text literals independently of standard_conforming_strings ([#593](https://github.com/mskvarc/andromeda/issues/593))
-
-#### 📚 Documentation
-
-- **seal:** say why a seal's created is served with the decimal point ([#65](https://github.com/mskvarc/andromeda/issues/65))
-- **subscription:** say in the branch scope query rewrite what it stores ([#872](https://github.com/mskvarc/andromeda/issues/872))
-- explain what a replayed side-effect job may do ([#900](https://github.com/mskvarc/andromeda/issues/900))
-- describe the q parser and its type guard in the grammar header ([#964](https://github.com/mskvarc/andromeda/issues/964))
-- state the trade the keyed candidate bounds make ([#934](https://github.com/mskvarc/andromeda/issues/934), [#884](https://github.com/mskvarc/andromeda/issues/884))
-- cite the clauses snapshot failures and result limits rest on ([#638](https://github.com/mskvarc/andromeda/issues/638))
-
-#### 📦 Dependencies
-
-- move the postgresql image to postgresql 18.7 and timescaledb 2.32.1
-- re-render patterns for regex-syntax
-- bump the cargo-minor group with 2 updates
-- bump shopify/toxiproxy
-- bump distroless/cc-debian13
-- update the postgresql image to timescaledb 2.32.0 and postgis 3.7.0
-- bump urn-rs and ngsi-ld
-
-#### 🏗️ Build
-
-- update sccache to 0.19.0
-- pin squawk 2.73.0
-- report unmaintained transitive crates on every cargo-deny version
-- generate the vex document from the advisory rulings
-- hold advisory rulings to the patched release they rely on
-- attest the sboms of each postgresql platform image
-- attest a cyclonedx sbom of each platform image
-- state every advisory ruling to every scanner
-- publish the vex document as a release asset
-- link internal changes by compare range
-- pin rust 1.100.0 images to the toolchain ([#998](https://github.com/mskvarc/andromeda/issues/998))
-- switch the workspace to stable rust 1.100.0 ([#998](https://github.com/mskvarc/andromeda/issues/998))
-- allow unmaintained chrono for time being
-- install the pinned toolchain in the chef stage
-- format the suite manifest and drop unused dev-dependencies ([#911](https://github.com/mskvarc/andromeda/issues/911))
-- rework the changelog and release notes
-- make test-only dependency optional
-- check in the composed lexicon grammars
-- check that images install the pinned toolchain ([#592](https://github.com/mskvarc/andromeda/issues/592))
-- move to nightly-2026-09-25 on the old trait solver ([#592](https://github.com/mskvarc/andromeda/issues/592))
-- drop git-derived stuff from version endpoint ([#611](https://github.com/mskvarc/andromeda/issues/611), [#618](https://github.com/mskvarc/andromeda/issues/618))
-
-#### 👷 CI
-
-- update cargo-nextest to 0.9.152
-- update cargo-machete to 0.10.1
-- update cargo-deny to 0.22.0
-- label the rust-toolchain group entries build
-- drop nightly-only checksum freshness ([#998](https://github.com/mskvarc/andromeda/issues/998))
-- give every target the image context leaves out an empty file ([#911](https://github.com/mskvarc/andromeda/issues/911))
-- optimize ci running time
-- clear actionlint findings in ci and release ([#615](https://github.com/mskvarc/andromeda/issues/615), [#617](https://github.com/mskvarc/andromeda/issues/617))
-- fix the review findings in keys, cleanup, pruning and suite runs ([#612](https://github.com/mskvarc/andromeda/issues/612), [#614](https://github.com/mskvarc/andromeda/issues/614), [#615](https://github.com/mskvarc/andromeda/issues/615), [#616](https://github.com/mskvarc/andromeda/issues/616))
-- move off node 20 and the deprecated sbom attestation action ([#613](https://github.com/mskvarc/andromeda/issues/613))
-- read image references from tags when pruning ([#612](https://github.com/mskvarc/andromeda/issues/612))
-- key the images on what they compile and how they're built ([#612](https://github.com/mskvarc/andromeda/issues/612), [#614](https://github.com/mskvarc/andromeda/issues/614))
-- run every suite tree on the commit's keyed images ([#612](https://github.com/mskvarc/andromeda/issues/612), [#614](https://github.com/mskvarc/andromeda/issues/614), [#615](https://github.com/mskvarc/andromeda/issues/615))
-- keep compiled crates out of the image layer caches ([#613](https://github.com/mskvarc/andromeda/issues/613), [#614](https://github.com/mskvarc/andromeda/issues/614))
-- record the build's commit only when its job passed ([#616](https://github.com/mskvarc/andromeda/issues/616))
-- keep checksum freshness on with newer cargo ([#616](https://github.com/mskvarc/andromeda/issues/616))
-- start main's build cache over on a dependency change ([#616](https://github.com/mskvarc/andromeda/issues/616))
-- keep input images commit tags still point at ([#612](https://github.com/mskvarc/andromeda/issues/612), [#614](https://github.com/mskvarc/andromeda/issues/614), [#617](https://github.com/mskvarc/andromeda/issues/617))
-- key the sql verdict on the seal ledger it verifies against ([#615](https://github.com/mskvarc/andromeda/issues/615))
-- build the amd64 broker image per commit, reuse it on release ([#617](https://github.com/mskvarc/andromeda/issues/617))
-- reuse unchanged workspace crates in clippy, unit and sql ([#616](https://github.com/mskvarc/andromeda/issues/616))
-- skip a check whose inputs already passed on main ([#615](https://github.com/mskvarc/andromeda/issues/615))
-- compile the test suite once per commit into the runner image ([#614](https://github.com/mskvarc/andromeda/issues/614))
-- let sccache be kept in gha cache ([#613](https://github.com/mskvarc/andromeda/issues/613))
-- build the broker image only when its inputs change ([#612](https://github.com/mskvarc/andromeda/issues/612))
-- run the suite workflow on the images ci pushed for the commit ([#620](https://github.com/mskvarc/andromeda/issues/620))
-
-#### 🧪 Tests
-
-- **query:** pin unquoted member and sub-attribute names ([#1045](https://github.com/mskvarc/andromeda/issues/1045))
-- **query:** pin unquoted name spelling ([#1045](https://github.com/mskvarc/andromeda/issues/1045))
-- **query:** select through typed hop chains ([#1033](https://github.com/mskvarc/andromeda/issues/1033))
-- **query:** pin csf name spelling ([#1034](https://github.com/mskvarc/andromeda/issues/1034))
-- **upgrade:** read a release objectType back ([#1038](https://github.com/mskvarc/andromeda/issues/1038))
-- **entities:** refuse bad types in every write ([#1038](https://github.com/mskvarc/andromeda/issues/1038))
-- **notification:** settle two failures at once ([#1040](https://github.com/mskvarc/andromeda/issues/1040))
-- **temporal:** open a registered tenant unchanged ([#1041](https://github.com/mskvarc/andromeda/issues/1041))
-- **notification:** pin the probe of failed groups ([#1040](https://github.com/mskvarc/andromeda/issues/1040))
-- **subscriptions:** quote a copy IRI q name ([#1034](https://github.com/mskvarc/andromeda/issues/1034))
-- **query:** answer q differing in name ends apart ([#1037](https://github.com/mskvarc/andromeda/issues/1037))
-- **query:** list a semicolon IRI q as one name ([#1035](https://github.com/mskvarc/andromeda/issues/1035))
-- **entities:** pin objectType and vocab checks ([#1038](https://github.com/mskvarc/andromeda/issues/1038), [#1039](https://github.com/mskvarc/andromeda/issues/1039))
-- **entities:** pin name refusals in every write ([#1036](https://github.com/mskvarc/andromeda/issues/1036))
-- **entities:** type the name refusal bodies ([#1036](https://github.com/mskvarc/andromeda/issues/1036), [#1038](https://github.com/mskvarc/andromeda/issues/1038), [#1039](https://github.com/mskvarc/andromeda/issues/1039))
-- **suite:** type the quoted q name requests ([#1034](https://github.com/mskvarc/andromeda/issues/1034), [#1035](https://github.com/mskvarc/andromeda/issues/1035))
-- **query:** pin the cache keys of semicolon IRIs ([#1037](https://github.com/mskvarc/andromeda/issues/1037))
-- **upgrade:** give each upgrade test its own hub ([#1034](https://github.com/mskvarc/andromeda/issues/1034))
-- **query:** read back a semicolon IRI as one name ([#1035](https://github.com/mskvarc/andromeda/issues/1035))
-- **query:** pin type lists in q hops ([#1033](https://github.com/mskvarc/andromeda/issues/1033))
-- wait for the delivery state the broker records after a notification
-- run the single-broker lang and projection discovery tests in the ngsi_ld tree
-- pin that a scope change raises no attribute trigger
-- give the scope hierarchy subscription test an attribute to trigger on ([#872](https://github.com/mskvarc/andromeda/issues/872))
-- pin query-string plus and unencoded > ([#863](https://github.com/mskvarc/andromeda/issues/863), [#972](https://github.com/mskvarc/andromeda/issues/972))
-- move the id pattern query test to 9018 ([#870](https://github.com/mskvarc/andromeda/issues/870))
-- pin id pattern matching anywhere in the id ([#870](https://github.com/mskvarc/andromeda/issues/870))
-- draw anchored filters, hops and geoqueries for filter parity ([#596](https://github.com/mskvarc/andromeda/issues/596))
-- draw every attribute shape and geoqueries for filter parity ([#596](https://github.com/mskvarc/andromeda/issues/596))
-- **postgresql:** move the settings check's user file off /run/user
-- parse raw answers and walk trees with libs
-- read only the status of registration discoveries that list other tests' registrations
-- compare core contexts with their recorded digests only
-- hold the etsi mock origin and wait for forwarded requests by stub rule
-- expect clippy's grouped-import absolute paths in the context fault tests
-- pin the system times of a sub-attribute added to an existing attribute ([#279](https://github.com/mskvarc/andromeda/issues/279))
-- pin discovery by a whole entity type selection ([#902](https://github.com/mskvarc/andromeda/issues/902))
-- release the executor gate before reporting ([#998](https://github.com/mskvarc/andromeda/issues/998))
-- expand the filter compilation bench under the default vocabulary ([#1001](https://github.com/mskvarc/andromeda/issues/1001))
-- expect a forwarded context source filter in the terms of its copy's context ([#1001](https://github.com/mskvarc/andromeda/issues/1001))
-- send and read real unicode escapes in the escape tests ([#964](https://github.com/mskvarc/andromeda/issues/964))
-- pin the path-depth refusal one segment past each path ceiling ([#964](https://github.com/mskvarc/andromeda/issues/964))
-- pin what every query-language parse entry point makes of its inputs ([#964](https://github.com/mskvarc/andromeda/issues/964))
-- **postgresql:** fix the image checks' history inserts and volume cleanup
-- let the pgbouncer scale servers use 4 gb
-- pin that a segment naming the value member of any family addresses nothing ([#966](https://github.com/mskvarc/andromeda/issues/966))
-- pin that csf filters no entity a periodic notification carries ([#843](https://github.com/mskvarc/andromeda/issues/843))
-- ask a csf over registration time intervals beside a temporal query and await csource notifications by registration ([#953](https://github.com/mskvarc/andromeda/issues/953))
-- update a subscription's ranked lang and delete it with the ngsi-ld null ([#960](https://github.com/mskvarc/andromeda/issues/960))
-- order a compound member declared as an xsd:boolean ([#932](https://github.com/mskvarc/andromeda/issues/932))
-- run the csf parity grid in a private tenant and wait on every endpoint at once ([#936](https://github.com/mskvarc/andromeda/issues/936))
-- fail the q reading gate on any site that reads q outside the reading ([#911](https://github.com/mskvarc/andromeda/issues/911))
-- pin the sql statement shapes and the evaluator's target kinds against the stored kinds ([#911](https://github.com/mskvarc/andromeda/issues/911))
-- walk the default tenant's subscriptions to the last page ([#911](https://github.com/mskvarc/andromeda/issues/911))
-- add the q parity nets, statement snapshots and the q_reading gate ([#911](https://github.com/mskvarc/andromeda/issues/911), [#922](https://github.com/mskvarc/andromeda/issues/922), [#923](https://github.com/mskvarc/andromeda/issues/923), [#924](https://github.com/mskvarc/andromeda/issues/924))
-- pin the query language divergences and read temporal q inside its window ([#871](https://github.com/mskvarc/andromeda/issues/871), [#912](https://github.com/mskvarc/andromeda/issues/912), [#913](https://github.com/mskvarc/andromeda/issues/913), [#914](https://github.com/mskvarc/andromeda/issues/914), [#915](https://github.com/mskvarc/andromeda/issues/915), [#916](https://github.com/mskvarc/andromeda/issues/916), [#917](https://github.com/mskvarc/andromeda/issues/917), [#918](https://github.com/mskvarc/andromeda/issues/918), [#919](https://github.com/mskvarc/andromeda/issues/919), [#843](https://github.com/mskvarc/andromeda/issues/843), [#881](https://github.com/mskvarc/andromeda/issues/881))
-- read a 503 readiness answer ([#846](https://github.com/mskvarc/andromeda/issues/846), [#849](https://github.com/mskvarc/andromeda/issues/849))
-- run the tests that oversubscribe a tenant pool alone
-- read the expiry sweep's deletion on deletedat ([#839](https://github.com/mskvarc/andromeda/issues/839))
-- run n_sub_cre_6814 and n_inf_ret_7004 in the private-tenants group ([#845](https://github.com/mskvarc/andromeda/issues/845))
-- hold compact code registries to the last sealed release
-- freeze every compact code v1.0.0 sealed
-- run the snapshot quota tests in the private-tenants group
-- re-pin snapshot cases whose only source cannot be reached ([#642](https://github.com/mskvarc/andromeda/issues/642))
-- prove snapshot quota eviction waits for the snapshot it ranks first ([#490](https://github.com/mskvarc/andromeda/issues/490))
-- correct n_map_qen_8001 cleanup comment ([#621](https://github.com/mskvarc/andromeda/issues/621))
-- read relative expiries after the slow request ([#626](https://github.com/mskvarc/andromeda/issues/626))
-- bring up broker b tenant with tenant helper ([#625](https://github.com/mskvarc/andromeda/issues/625))
-- give o_fed_err_7213 and o_fed_err_7216 a 3000 ms forward timeout ([#624](https://github.com/mskvarc/andromeda/issues/624))
-- give the wake backlog and clone tests five minutes ([#623](https://github.com/mskvarc/andromeda/issues/623))
-- run the distributed tests at a size bound alone ([#622](https://github.com/mskvarc/andromeda/issues/622))
-- give n_map_qen_8001 forwards a 20 s timeout ([#621](https://github.com/mskvarc/andromeda/issues/621))
-- probe the suite stack postgres over tcp ([#619](https://github.com/mskvarc/andromeda/issues/619))
-
-#### 🧹 Chores
-
-- update dependencies
-- update dependencies
-- update dependencies
-- update dependencies
-- ignore machete false positive
-
-</details>
+This list leaves out 181 internal changes. The [commit history](https://github.com/mskvarc/andromeda/compare/v1.0.0...v1.1.0) has them.
 
 ## [1.0.0](https://github.com/mskvarc/andromeda/releases/tag/v1.0.0) - 2026-11-09
 

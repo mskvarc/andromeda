@@ -101,7 +101,12 @@ ignore_tags = "-(alpha|beta|rc)\\.[0-9]+$"
 sort_commits = "newest"
 # A bare `@word` (`@context`, `@id`) in a release body is a GitHub mention: it lists that account under the release's
 # Contributors. A word opening a code span, a quoted JSON-LD keyword and an email address are left alone.
-commit_preprocessors = [{ pattern = '(?m)(^|[^`\w@"])@([A-Za-z][\w-]*)', replace = '${1}`@${2}`' }]
+commit_preprocessors = [
+    { pattern = '(?m)(^|[^`\w@"])@([A-Za-z][\w-]*)', replace = '${1}`@${2}`' },
+    # This subject carries `feat`, but its commit only adds two log events. Read as a chore, it calls for no minor release
+    # and lists nothing under Features.
+    { pattern = "^feat\\(postgresql\\): log the progress of the sub-attribute re-key$", replace = "chore(postgresql): log the progress of the sub-attribute re-key" },
+]
 commit_parsers = [
     { message = "^chore\\(release\\)", skip = true },
     { message = "^[a-z]+\\(security\\)", group = "🔒 Security" },
