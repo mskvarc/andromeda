@@ -12,7 +12,7 @@ x-template: &template
 
 # A pooler; its command names the file with its route.
 x-pgbouncer: &pgbouncer
-  image: pgbouncer/pgbouncer:1.25.2-20260911.206
+  image: pgbouncer/pgbouncer:1.25.2-20260920
   entrypoint: ["/opt/pgbouncer/pgbouncer"]
   volumes:
     - ./pgbouncer:/etc/pgbouncer:ro
