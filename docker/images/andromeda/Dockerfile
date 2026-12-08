@@ -25,12 +25,12 @@ RUN cargo chef prepare --recipe-path recipe.json
 FROM chef AS builder
 
 # Survives the lockfile changes that invalidate the chef layer.
-ARG SCCACHE_VERSION=0.19.0
+ARG SCCACHE_VERSION=0.21.0
 RUN set -eux; \
     arch="$(uname -m)"; \
     case "$arch" in \
-        x86_64) sha256=aa73c7270c997894038c0d8f0d297865f57569e1687883322bc431713d4bb9dd ;; \
-        aarch64) sha256=3e47fc4a71b1ddd1b4294a0de9d34498922fdf41e3cd0bda5df3954e3d6deb9d ;; \
+        x86_64) sha256=178e37c0b0d48f8f95f72b6ea9e1f2c1327be93822dc98de36d25c851dc65c80 ;; \
+        aarch64) sha256=3665b29aa28a6bf40eb13cbc559a0597822d3cf6c868015de1dacd8372266918 ;; \
         *) echo "no pinned sccache checksum for $arch" >&2; exit 1 ;; \
     esac; \
     release="sccache-v${SCCACHE_VERSION}-${arch}-unknown-linux-musl"; \
@@ -42,12 +42,12 @@ RUN set -eux; \
     rm -rf /tmp/sccache.tar.gz "/tmp/${release}"
 
 # Embeds the dependency tree in the binary, where SBOM generators and scanners read the image's crates from.
-ARG CARGO_AUDITABLE_VERSION=0.7.7
+ARG CARGO_AUDITABLE_VERSION=0.7.8
 RUN set -eux; \
     arch="$(uname -m)"; \
     case "$arch" in \
-        x86_64) sha256=7676443367c5e33d9fb22acef63cccb5e9202de12dae1b0579995eb3e2bc7a18 ;; \
-        aarch64) sha256=c324af56990601354bbf40080f582ba46f8ec8b807a1388e25bb7e429d285c18 ;; \
+        x86_64) sha256=6de0005fc0d414551da45d679bca258565d521ff8ee51c9da10ceed6b957a033 ;; \
+        aarch64) sha256=3a84e9242f1309e519e7eeb941e08c7857ca62ce663913c222a73481120461a5 ;; \
         *) echo "no pinned cargo-auditable checksum for $arch" >&2; exit 1 ;; \
     esac; \
     release="cargo-auditable-${arch}-unknown-linux-musl"; \
