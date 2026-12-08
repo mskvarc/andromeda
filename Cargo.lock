@@ -83,7 +83,7 @@ dependencies = [
 
 [[package]]
 name = "andromeda"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "andromeda-broker-composition",
  "andromeda-configuration",
@@ -97,7 +97,7 @@ dependencies = [
 
 [[package]]
 name = "andromeda-architecture-checks"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "andromeda-ngsi-ld-vocabulary",
  "jiff 1.1.0",
@@ -119,7 +119,7 @@ dependencies = [
 
 [[package]]
 name = "andromeda-broker-composition"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "andromeda-architecture-checks",
  "andromeda-component-report",
@@ -222,7 +222,7 @@ dependencies = [
 
 [[package]]
 name = "andromeda-component-report"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "andromeda-architecture-checks",
  "derive_more",
@@ -233,7 +233,7 @@ dependencies = [
 
 [[package]]
 name = "andromeda-configuration"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "andromeda-architecture-checks",
  "bytesize",
@@ -263,7 +263,7 @@ dependencies = [
 
 [[package]]
 name = "andromeda-context-commit"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "andromeda-architecture-checks",
  "andromeda-context-space",
@@ -285,7 +285,7 @@ dependencies = [
 
 [[package]]
 name = "andromeda-context-registry"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "andromeda-architecture-checks",
  "andromeda-json-literal",
@@ -311,7 +311,7 @@ dependencies = [
 
 [[package]]
 name = "andromeda-context-space"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "andromeda-architecture-checks",
  "andromeda-ngsi-ld-lexicon",
@@ -321,7 +321,7 @@ dependencies = [
 
 [[package]]
 name = "andromeda-delivery"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "andromeda-architecture-checks",
  "andromeda-configuration",
@@ -362,7 +362,7 @@ dependencies = [
 
 [[package]]
 name = "andromeda-entity"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "andromeda-architecture-checks",
  "andromeda-configuration",
@@ -414,7 +414,7 @@ dependencies = [
 
 [[package]]
 name = "andromeda-entity-map"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "andromeda-architecture-checks",
  "andromeda-ngsi-ld-geometry",
@@ -436,7 +436,7 @@ dependencies = [
 
 [[package]]
 name = "andromeda-extensions"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "andromeda-architecture-checks",
  "andromeda-configuration",
@@ -450,7 +450,7 @@ dependencies = [
 
 [[package]]
 name = "andromeda-failure-classification"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "andromeda-architecture-checks",
  "andromeda-context-commit",
@@ -479,7 +479,7 @@ dependencies = [
 
 [[package]]
 name = "andromeda-fan-out"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "andromeda-architecture-checks",
  "futures",
@@ -489,7 +489,7 @@ dependencies = [
 
 [[package]]
 name = "andromeda-federation"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "andromeda-architecture-checks",
  "andromeda-configuration",
@@ -544,7 +544,7 @@ dependencies = [
 
 [[package]]
 name = "andromeda-health"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "andromeda-architecture-checks",
  "andromeda-ngsi-ld-lexicon",
@@ -558,7 +558,7 @@ dependencies = [
 
 [[package]]
 name = "andromeda-http-api"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "andromeda-architecture-checks",
  "andromeda-component-report",
@@ -600,7 +600,7 @@ dependencies = [
 
 [[package]]
 name = "andromeda-http-component-report"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "andromeda-architecture-checks",
  "andromeda-component-report",
@@ -618,7 +618,7 @@ dependencies = [
 
 [[package]]
 name = "andromeda-http-context-registry"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "andromeda-architecture-checks",
  "andromeda-context-registry",
@@ -657,7 +657,7 @@ dependencies = [
 
 [[package]]
 name = "andromeda-http-entity"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "andromeda-architecture-checks",
  "andromeda-context-space",
@@ -704,7 +704,7 @@ dependencies = [
 
 [[package]]
 name = "andromeda-http-entity-map"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "andromeda-architecture-checks",
  "andromeda-context-space",
@@ -742,7 +742,7 @@ dependencies = [
 
 [[package]]
 name = "andromeda-http-extraction"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "allocation-counter",
  "andromeda-architecture-checks",
@@ -790,7 +790,7 @@ dependencies = [
 
 [[package]]
 name = "andromeda-http-headers"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "andromeda-architecture-checks",
  "andromeda-configuration",
@@ -814,7 +814,7 @@ dependencies = [
 
 [[package]]
 name = "andromeda-http-health"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "andromeda-architecture-checks",
  "andromeda-failure-classification",
@@ -832,7 +832,7 @@ dependencies = [
 
 [[package]]
 name = "andromeda-http-notification-receiver"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "andromeda-architecture-checks",
  "andromeda-failure-classification",
@@ -856,7 +856,7 @@ dependencies = [
 
 [[package]]
 name = "andromeda-http-registration"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "andromeda-architecture-checks",
  "andromeda-failure-classification",
@@ -884,7 +884,7 @@ dependencies = [
 
 [[package]]
 name = "andromeda-http-response"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "andromeda-architecture-checks",
  "andromeda-entity",
@@ -921,7 +921,7 @@ dependencies = [
 
 [[package]]
 name = "andromeda-http-server"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "andromeda-architecture-checks",
  "andromeda-configuration",
@@ -947,7 +947,7 @@ dependencies = [
 
 [[package]]
 name = "andromeda-http-snapshot"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "andromeda-architecture-checks",
  "andromeda-failure-classification",
@@ -970,7 +970,7 @@ dependencies = [
 
 [[package]]
 name = "andromeda-http-source-identity"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "andromeda-architecture-checks",
  "andromeda-context-registry",
@@ -1001,7 +1001,7 @@ dependencies = [
 
 [[package]]
 name = "andromeda-http-stack"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "andromeda-architecture-checks",
  "andromeda-configuration",
@@ -1034,7 +1034,7 @@ dependencies = [
 
 [[package]]
 name = "andromeda-http-subscription"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "andromeda-architecture-checks",
  "andromeda-context-space",
@@ -1064,7 +1064,7 @@ dependencies = [
 
 [[package]]
 name = "andromeda-http-telemetry"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "andromeda-architecture-checks",
  "andromeda-telemetry",
@@ -1079,7 +1079,7 @@ dependencies = [
 
 [[package]]
 name = "andromeda-http-temporal"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "andromeda-architecture-checks",
  "andromeda-context-space",
@@ -1119,7 +1119,7 @@ dependencies = [
 
 [[package]]
 name = "andromeda-http-tenancy"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "andromeda-architecture-checks",
  "andromeda-failure-classification",
@@ -1146,7 +1146,7 @@ dependencies = [
 
 [[package]]
 name = "andromeda-http3-server"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "andromeda-architecture-checks",
  "andromeda-configuration",
@@ -1172,7 +1172,7 @@ dependencies = [
 
 [[package]]
 name = "andromeda-json-literal"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "allocation-counter",
  "andromeda-architecture-checks",
@@ -1190,7 +1190,7 @@ dependencies = [
 
 [[package]]
 name = "andromeda-jsonld"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "andromeda-architecture-checks",
  "andromeda-configuration",
@@ -1230,7 +1230,7 @@ dependencies = [
 
 [[package]]
 name = "andromeda-linked-retrieval"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "andromeda-architecture-checks",
  "andromeda-ngsi-ld-lexicon",
@@ -1250,7 +1250,7 @@ dependencies = [
 
 [[package]]
 name = "andromeda-native-stack"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "andromeda-architecture-checks",
  "pretty_assertions",
@@ -1259,7 +1259,7 @@ dependencies = [
 
 [[package]]
 name = "andromeda-ngsi-ld-compaction"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "allocation-counter",
  "andromeda-architecture-checks",
@@ -1294,7 +1294,7 @@ dependencies = [
 
 [[package]]
 name = "andromeda-ngsi-ld-entity"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "allocation-counter",
  "andromeda-architecture-checks",
@@ -1327,7 +1327,7 @@ dependencies = [
 
 [[package]]
 name = "andromeda-ngsi-ld-expansion"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "allocation-counter",
  "andromeda-architecture-checks",
@@ -1361,7 +1361,7 @@ dependencies = [
 
 [[package]]
 name = "andromeda-ngsi-ld-geometry"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "andromeda-architecture-checks",
  "andromeda-json-literal",
@@ -1382,7 +1382,7 @@ dependencies = [
 
 [[package]]
 name = "andromeda-ngsi-ld-lexicon"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "andromeda-architecture-checks",
  "andromeda-configuration",
@@ -1413,7 +1413,7 @@ dependencies = [
 
 [[package]]
 name = "andromeda-ngsi-ld-model"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "allocation-counter",
  "andromeda-architecture-checks",
@@ -1452,7 +1452,7 @@ dependencies = [
 
 [[package]]
 name = "andromeda-ngsi-ld-number"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "andromeda-architecture-checks",
  "bigdecimal",
@@ -1466,7 +1466,7 @@ dependencies = [
 
 [[package]]
 name = "andromeda-ngsi-ld-problem-details"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "andromeda-architecture-checks",
  "andromeda-ngsi-ld-lexicon",
@@ -1482,7 +1482,7 @@ dependencies = [
 
 [[package]]
 name = "andromeda-ngsi-ld-query"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "andromeda-architecture-checks",
  "andromeda-json-literal",
@@ -1516,7 +1516,7 @@ dependencies = [
 
 [[package]]
 name = "andromeda-ngsi-ld-query-evaluation"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "andromeda-architecture-checks",
  "andromeda-json-literal",
@@ -1538,7 +1538,7 @@ dependencies = [
 
 [[package]]
 name = "andromeda-ngsi-ld-render"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "allocation-counter",
  "andromeda-architecture-checks",
@@ -1570,7 +1570,7 @@ dependencies = [
 
 [[package]]
 name = "andromeda-ngsi-ld-representation"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "allocation-counter",
  "andromeda-architecture-checks",
@@ -1593,7 +1593,7 @@ dependencies = [
 
 [[package]]
 name = "andromeda-ngsi-ld-request"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "andromeda-architecture-checks",
  "andromeda-configuration",
@@ -1622,7 +1622,7 @@ dependencies = [
 
 [[package]]
 name = "andromeda-ngsi-ld-value-order"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "andromeda-architecture-checks",
  "andromeda-ngsi-ld-number",
@@ -1632,7 +1632,7 @@ dependencies = [
 
 [[package]]
 name = "andromeda-ngsi-ld-vocabulary"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "andromeda-architecture-checks",
  "hex",
@@ -1647,7 +1647,7 @@ dependencies = [
 
 [[package]]
 name = "andromeda-notification"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "andromeda-architecture-checks",
  "andromeda-configuration",
@@ -1696,7 +1696,7 @@ dependencies = [
 
 [[package]]
 name = "andromeda-outbound-http"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "andromeda-architecture-checks",
  "andromeda-configuration",
@@ -1712,7 +1712,7 @@ dependencies = [
 
 [[package]]
 name = "andromeda-persistence-failure"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "andromeda-architecture-checks",
  "derive_more",
@@ -1723,7 +1723,7 @@ dependencies = [
 
 [[package]]
 name = "andromeda-posted-query"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "andromeda-architecture-checks",
  "andromeda-configuration",
@@ -1743,7 +1743,7 @@ dependencies = [
 
 [[package]]
 name = "andromeda-postgresql-atomic-write"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "andromeda-architecture-checks",
  "andromeda-configuration",
@@ -1778,7 +1778,7 @@ dependencies = [
 
 [[package]]
 name = "andromeda-postgresql-attribute-instance"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "andromeda-architecture-checks",
  "andromeda-ngsi-ld-entity",
@@ -1805,7 +1805,7 @@ dependencies = [
 
 [[package]]
 name = "andromeda-postgresql-branch"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "andromeda-architecture-checks",
  "andromeda-context-space",
@@ -1816,7 +1816,7 @@ dependencies = [
 
 [[package]]
 name = "andromeda-postgresql-collation"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "andromeda-architecture-checks",
  "andromeda-ngsi-ld-query",
@@ -1830,7 +1830,7 @@ dependencies = [
 
 [[package]]
 name = "andromeda-postgresql-context-query"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "andromeda-architecture-checks",
  "andromeda-context-space",
@@ -1860,7 +1860,7 @@ dependencies = [
 
 [[package]]
 name = "andromeda-postgresql-context-store"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "allocation-counter",
  "andromeda-architecture-checks",
@@ -1934,7 +1934,7 @@ dependencies = [
 
 [[package]]
 name = "andromeda-postgresql-encoding"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "andromeda-architecture-checks",
  "andromeda-ngsi-ld-geometry",
@@ -1950,7 +1950,7 @@ dependencies = [
 
 [[package]]
 name = "andromeda-postgresql-maintenance"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "andromeda-architecture-checks",
  "andromeda-configuration",
@@ -1979,7 +1979,7 @@ dependencies = [
 
 [[package]]
 name = "andromeda-postgresql-name-dictionary"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "andromeda-architecture-checks",
  "andromeda-configuration",
@@ -2003,7 +2003,7 @@ dependencies = [
 
 [[package]]
 name = "andromeda-postgresql-pool"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "andromeda-architecture-checks",
  "andromeda-configuration",
@@ -2025,7 +2025,7 @@ dependencies = [
 
 [[package]]
 name = "andromeda-postgresql-query"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "andromeda-architecture-checks",
  "andromeda-json-literal",
@@ -2058,7 +2058,7 @@ dependencies = [
 
 [[package]]
 name = "andromeda-postgresql-schema"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "andromeda-architecture-checks",
  "pretty_assertions",
@@ -2067,7 +2067,7 @@ dependencies = [
 
 [[package]]
 name = "andromeda-postgresql-seaquery"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "andromeda-architecture-checks",
  "derive_more",
@@ -2084,7 +2084,7 @@ dependencies = [
 
 [[package]]
 name = "andromeda-postgresql-stored-form"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "andromeda-architecture-checks",
  "andromeda-postgresql-schema",
@@ -2098,7 +2098,7 @@ dependencies = [
 
 [[package]]
 name = "andromeda-postgresql-stored-values"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "andromeda-architecture-checks",
  "andromeda-ngsi-ld-lexicon",
@@ -2116,7 +2116,7 @@ dependencies = [
 
 [[package]]
 name = "andromeda-postgresql-temporal-query"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "andromeda-architecture-checks",
  "andromeda-ngsi-ld-geometry",
@@ -2142,7 +2142,7 @@ dependencies = [
 
 [[package]]
 name = "andromeda-postgresql-temporal-store"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "andromeda-architecture-checks",
  "andromeda-context-commit",
@@ -2192,7 +2192,7 @@ dependencies = [
 
 [[package]]
 name = "andromeda-q-corpus"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "andromeda-architecture-checks",
  "andromeda-ngsi-ld-lexicon",
@@ -2205,7 +2205,7 @@ dependencies = [
 
 [[package]]
 name = "andromeda-registration"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "andromeda-architecture-checks",
  "andromeda-json-literal",
@@ -2241,7 +2241,7 @@ dependencies = [
 
 [[package]]
 name = "andromeda-retry"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "andromeda-architecture-checks",
  "derive_more",
@@ -2254,7 +2254,7 @@ dependencies = [
 
 [[package]]
 name = "andromeda-server-tls"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "andromeda-architecture-checks",
  "andromeda-configuration",
@@ -2271,7 +2271,7 @@ dependencies = [
 
 [[package]]
 name = "andromeda-snapshot"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "andromeda-architecture-checks",
  "andromeda-context-commit",
@@ -2309,7 +2309,7 @@ dependencies = [
 
 [[package]]
 name = "andromeda-spatial-index"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "andromeda-architecture-checks",
  "andromeda-ngsi-ld-geometry",
@@ -2328,7 +2328,7 @@ dependencies = [
 
 [[package]]
 name = "andromeda-sql"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "andromeda-architecture-checks",
  "andromeda-ngsi-ld-lexicon",
@@ -2363,7 +2363,7 @@ dependencies = [
 
 [[package]]
 name = "andromeda-subscription"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "andromeda-architecture-checks",
  "andromeda-context-commit",
@@ -2408,7 +2408,7 @@ dependencies = [
 
 [[package]]
 name = "andromeda-subscription-forwarding"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "andromeda-architecture-checks",
  "andromeda-configuration",
@@ -2455,7 +2455,7 @@ dependencies = [
 
 [[package]]
 name = "andromeda-task-runtime"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "andromeda-architecture-checks",
  "andromeda-retry",
@@ -2473,7 +2473,7 @@ dependencies = [
 
 [[package]]
 name = "andromeda-telemetry"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "andromeda-architecture-checks",
  "dashmap",
@@ -2489,7 +2489,7 @@ dependencies = [
 
 [[package]]
 name = "andromeda-temporal"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "andromeda-architecture-checks",
  "andromeda-configuration",
@@ -2534,7 +2534,7 @@ dependencies = [
 
 [[package]]
 name = "andromeda-tenancy"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "andromeda-architecture-checks",
  "andromeda-configuration",
@@ -2556,7 +2556,7 @@ dependencies = [
 
 [[package]]
 name = "andromeda-test-suite"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "andromeda-postgresql-schema",
  "andromeda-postgresql-seaquery",
@@ -2602,7 +2602,7 @@ dependencies = [
 
 [[package]]
 name = "andromeda-upgrade-tests"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "andromeda-architecture-checks",
  "andromeda-configuration",
