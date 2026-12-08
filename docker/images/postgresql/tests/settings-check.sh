@@ -249,13 +249,13 @@ expect 'no TimescaleDB scheduler runs in a database holding the extension' \
 	"$(sql limits-2g "SELECT count(*) FROM pg_stat_activity WHERE backend_type LIKE 'TimescaleDB%'")" 0
 expect 'the TimescaleDB launcher stops at start' \
 	"$(logs_mention limits-2g 'TimescaleDB background worker is set to 0')" yes
-# dpkg writes the Toolkit's version as 1:1.28.0~debian13: an epoch, then the
+# dpkg writes the Toolkit's version as 1:1.30.0~debian13: an epoch, then the
 # upstream version, then the distribution suffix.
 toolkit_version="$(docker exec "$prefix-limits-2g" dpkg-query -W -f '${Version}' timescaledb-toolkit-postgresql-18 2> /dev/null || :)"
 toolkit_version="${toolkit_version#*:}"
 toolkit_version="${toolkit_version%%~*}"
 if [ "$license" = timescale ]; then
-	expect 'TimescaleDB Toolkit version' "$toolkit_version" 1.28.0
+	expect 'TimescaleDB Toolkit version' "$toolkit_version" 1.30.0
 else
 	expect 'the apache edition ships no TimescaleDB Toolkit' "$toolkit_version" ''
 fi
@@ -278,16 +278,19 @@ expect 'PostGIS repairs a self-intersecting polygon through GEOS' \
 	"$(sql limits-2g "SELECT ST_IsValid(ST_MakeValid('POLYGON((0 0, 1 1, 1 0, 0 1, 0 0))'::geometry))" 2> /dev/null)" t
 expect 'PostGIS measures a degree of longitude at 46 degrees north on the WGS 84 spheroid' \
 	"$(sql limits-2g "SELECT round(ST_Distance('POINT(15 46)'::geography, 'POINT(16 46)'::geography))")" 77463
-# The broker updates the extensions of a tenant the previous release created,
-# so the image keeps the TimescaleDB library and an update path from each
-# version that release shipped: TimescaleDB 2.31.0 and PostGIS 3.6.4. Until
-# the update, every session in such a tenant's database loads the 2.31.0
-# library, so an image without it cannot serve the tenant at all.
-sql limits-2g 'CREATE DATABASE previous_release' > /dev/null
-expect 'the image loads the TimescaleDB 2.31.0 library the previous release shipped' \
-	"$(sql_in limits-2g andromeda previous_release "CREATE EXTENSION timescaledb VERSION '2.31.0'; SELECT extversion FROM pg_extension WHERE extname = 'timescaledb'" 2>&1)" 2.31.0
-expect 'a database at TimescaleDB 2.31.0 updates to the version the image ships' \
-	"$(sql_in limits-2g andromeda previous_release "ALTER EXTENSION timescaledb UPDATE; SELECT extversion = default_version FROM pg_extension JOIN pg_available_extensions ON name = extname WHERE extname = 'timescaledb'" 2>&1)" t
+# The broker updates the extensions of a tenant an earlier release created, so
+# the image keeps the TimescaleDB library and an update path from each version
+# a supported release shipped: TimescaleDB 2.31.0 and 2.32.1, and PostGIS
+# 3.6.4. Until the update, every session in such a tenant's database loads that
+# release's library, so an image without it cannot serve the tenant at all.
+for version in 2.31.0 2.32.1; do
+	database="release_timescaledb_${version//./_}"
+	sql limits-2g "CREATE DATABASE $database" > /dev/null
+	expect "the image loads the TimescaleDB $version library a supported release shipped" \
+		"$(sql_in limits-2g andromeda "$database" "CREATE EXTENSION timescaledb VERSION '$version'; SELECT extversion FROM pg_extension WHERE extname = 'timescaledb'" 2>&1)" "$version"
+	expect "a database at TimescaleDB $version updates to the version the image ships" \
+		"$(sql_in limits-2g andromeda "$database" "ALTER EXTENSION timescaledb UPDATE; SELECT extversion = default_version FROM pg_extension JOIN pg_available_extensions ON name = extname WHERE extname = 'timescaledb'" 2>&1)" t
+done
 expect 'PostGIS has an update path from 3.6.4 to the version the image ships' \
 	"$(sql limits-2g "SELECT count(*) FROM pg_extension_update_paths('postgis') JOIN pg_available_extensions ON name = 'postgis' WHERE source = '3.6.4' AND target = default_version AND path IS NOT NULL")" 1
 expect 'pg_stat_statements.max' "$(sql limits-2g 'SHOW pg_stat_statements.max')" 20000
