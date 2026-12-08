@@ -1,35 +1,94 @@
-//! The tenant schema as the v1.0.0 release sealed it.
+//! The tenant schema as each stable release sealed it.
 //!
 //! A sealed migration never changes, so the embedded migrations up to the
-//! last one v1.0.0 sealed build exactly the schema a v1.0.0 tenant holds, in
-//! `public` and in every Snapshot branch schema alike. A rehearsal brings a
-//! schema there with the broker's own migrators, recorded in the ledgers the
-//! broker reads, so the upgrade resumes where a deployed v1.0.0 tenant
-//! resumes.
+//! last one a release sealed build exactly the schema a tenant of that release
+//! holds, in `public` and in every Snapshot branch schema alike. A rehearsal
+//! brings a schema there with the broker's own migrators, recorded in the
+//! ledgers the broker reads, so the upgrade resumes where a deployed tenant of
+//! that release resumes.
 
 use andromeda_postgresql_context_store::migration_set::migration_version::MigrationVersion;
 
-/// The highest migration version v1.0.0 sealed.
-pub const V1_0_0_LAST_MIGRATION: MigrationVersion = MigrationVersion::new(30);
+/// A stable release whose sealed schema a rehearsal starts from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SealedRelease {
+    /// v1.0.0, which sealed migrations 0001 to 0030.
+    V1_0_0,
+    /// v1.1.0, which sealed migrations 0031 to 0048.
+    V1_1_0,
+}
 
-/// The last branch migration v1.0.0 sealed, the notification queue: every
-/// Snapshot branch schema of a v1.0.0 tenant holds the branch migrations
-/// through it.
-pub const V1_0_0_LAST_BRANCH_MIGRATION: MigrationVersion = MigrationVersion::new(22);
+impl SealedRelease {
+    /// The highest migration version the release sealed.
+    #[must_use]
+    pub const fn last_migration(self) -> MigrationVersion {
+        match self {
+            SealedRelease::V1_0_0 => MigrationVersion::new(30),
+            SealedRelease::V1_1_0 => MigrationVersion::new(48),
+        }
+    }
+
+    /// The last branch migration the release sealed: every Snapshot branch
+    /// schema of a tenant of the release holds the branch migrations through
+    /// it. For v1.0.0 that is the notification queue, for v1.1.0 the delivery
+    /// holds without a stored probe.
+    #[must_use]
+    pub const fn last_branch_migration(self) -> MigrationVersion {
+        match self {
+            SealedRelease::V1_0_0 => MigrationVersion::new(22),
+            SealedRelease::V1_1_0 => MigrationVersion::new(48),
+        }
+    }
+}
 
 #[cfg(test)]
 mod tests {
-    use crate::release_schema::{V1_0_0_LAST_BRANCH_MIGRATION, V1_0_0_LAST_MIGRATION};
+    use crate::release_schema::SealedRelease;
     use andromeda_postgresql_context_store::migration_set::{branch::branch_migrations, migration_version::MigrationVersion};
     use pretty_assertions::assert_eq;
 
+    /// Every sealed release a rehearsal starts from.
+    const RELEASES: [SealedRelease; 2] = [SealedRelease::V1_0_0, SealedRelease::V1_1_0];
+
+    /// The seal ledger as committed.
+    const LEDGER: &str = include_str!("../../../migrations/seal-ledger.toml");
+
+    /// The version the seal ledger names `release` by.
+    const fn ledger_version(release: SealedRelease) -> &'static str {
+        match release {
+            SealedRelease::V1_0_0 => "v1.0.0",
+            SealedRelease::V1_1_0 => "v1.1.0",
+        }
+    }
+
+    /// The highest migration version the ledger's section of `version` seals,
+    /// read from the four-digit prefix of each file name the section lists.
+    fn highest_sealed_in(version: &str) -> Option<i64> {
+        let header = format!("version = \"{version}\"");
+        let section = LEDGER.split("[[release]]").find(|section| section.contains(&header))?;
+        section
+            .lines()
+            .filter_map(|line| line.strip_prefix("name = \""))
+            .filter_map(|name| name.get(..4)?.parse::<i64>().ok())
+            .max()
+    }
+
     #[test]
-    fn the_last_branch_migration_v1_0_0_sealed_is_the_last_embedded_one_at_or_below_its_last_migration() {
-        let sealed = branch_migrations()
-            .iter()
-            .map(|migration| MigrationVersion::new(migration.version))
-            .filter(|version| *version <= V1_0_0_LAST_MIGRATION)
-            .max();
-        assert_eq!(sealed, Some(V1_0_0_LAST_BRANCH_MIGRATION));
+    fn each_release_ends_at_the_last_migration_its_ledger_section_seals() {
+        for release in RELEASES {
+            assert_eq!(highest_sealed_in(ledger_version(release)), Some(release.last_migration().get()), "{release:?}");
+        }
+    }
+
+    #[test]
+    fn each_releases_last_branch_migration_is_the_last_embedded_one_at_or_below_its_last_migration() {
+        for release in RELEASES {
+            let sealed = branch_migrations()
+                .iter()
+                .map(|migration| MigrationVersion::new(migration.version))
+                .filter(|version| *version <= release.last_migration())
+                .max();
+            assert_eq!(sealed, Some(release.last_branch_migration()), "{release:?}");
+        }
     }
 }

@@ -10,11 +10,11 @@ use crate::{
     history_index::stored_history::{StoredHistory, rows_by_stream, stored_history},
 };
 use andromeda_context_space::snapshot_branch::SnapshotBranch;
+use andromeda_upgrade_tests::release_schema::SealedRelease;
 use pretty_assertions::assert_eq;
 
-#[tokio::test]
-async fn the_upgrade_brings_public_and_the_snapshot_branch_holding_history_to_the_last_migration() -> Result<(), UpgradeTestError> {
-    let StoredHistory { mut database, snapshot, .. } = stored_history().await?;
+async fn the_upgrade_brings_public_and_the_snapshot_branch_holding_history_to_the_last_migration(release: SealedRelease) -> Result<(), UpgradeTestError> {
+    let StoredHistory { mut database, snapshot, .. } = stored_history(release).await?;
 
     database.migrate_to_current().await?;
 
@@ -27,9 +27,10 @@ async fn the_upgrade_brings_public_and_the_snapshot_branch_holding_history_to_th
     Ok(())
 }
 
-#[tokio::test]
-async fn every_history_row_reads_back_after_the_upgrade_each_deletion_included() -> Result<(), UpgradeTestError> {
-    let history = stored_history().await?;
+crate::from_each_release!(the_upgrade_brings_public_and_the_snapshot_branch_holding_history_to_the_last_migration);
+
+async fn every_history_row_reads_back_after_the_upgrade_each_deletion_included(release: SealedRelease) -> Result<(), UpgradeTestError> {
+    let history = stored_history(release).await?;
     let (live, captured) = (history.live_rows(), history.snapshot_rows());
     let StoredHistory { mut database, snapshot, .. } = history;
     let branch = database.branch_pool(snapshot, SnapshotBranch::Published).await?;
@@ -46,3 +47,5 @@ async fn every_history_row_reads_back_after_the_upgrade_each_deletion_included()
     database.drop_database().await?;
     Ok(())
 }
+
+crate::from_each_release!(every_history_row_reads_back_after_the_upgrade_each_deletion_included);

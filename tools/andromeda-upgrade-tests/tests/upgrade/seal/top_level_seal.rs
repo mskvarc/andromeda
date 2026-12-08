@@ -15,11 +15,12 @@ use crate::fixtures::{
         intern_type,
     },
     history::{InstanceIdentity, RECORDED_AT, insert_claim, insert_history_row, insert_stream},
-    rehearsal::{at_v1_0_0, intern_seal_attribute},
+    rehearsal::{at, intern_seal_attribute},
     statements::{count_rows, read_column},
     test_error::UpgradeTestError,
     vocabulary::{SEALED_TYPE, complete_seals, proof_node, seal_element, seals},
 };
+use andromeda_upgrade_tests::release_schema::SealedRelease;
 use pretty_assertions::assert_eq;
 use serde_json::json;
 use std::collections::BTreeMap;
@@ -29,7 +30,7 @@ const SEAL_INSTANCE: &str = "urn:ngsi-ld:attribute:instance:seal-1";
 
 #[tokio::test]
 async fn a_top_level_seal_leaves_current_state_and_the_search_row() -> Result<(), UpgradeTestError> {
-    let (mut database, keys) = at_v1_0_0().await?;
+    let (mut database, keys) = at(SealedRelease::V1_0_0).await?;
     let seal_key = intern_seal_attribute(database.pool()).await?;
     let humidity_key = intern_attribute(database.pool(), "https://example.org/humidity").await?;
     let entity_key = insert_entity(database.pool(), "urn:ngsi-ld:Store:001").await?;
@@ -55,7 +56,7 @@ async fn a_top_level_seal_leaves_current_state_and_the_search_row() -> Result<()
 
 #[tokio::test]
 async fn a_top_level_seal_nets_out_of_the_census_ledgers() -> Result<(), UpgradeTestError> {
-    let (mut database, keys) = at_v1_0_0().await?;
+    let (mut database, keys) = at(SealedRelease::V1_0_0).await?;
     let seal_key = intern_seal_attribute(database.pool()).await?;
     let entity_key = insert_evolving_entity(database.pool(), "urn:ngsi-ld:Store:001", &[keys.store]).await?;
     insert_entity_search(database.pool(), entity_key, &[keys.store], &[keys.temperature, seal_key]).await?;
@@ -98,7 +99,7 @@ async fn a_top_level_seal_nets_out_of_the_census_ledgers() -> Result<(), Upgrade
 /// records for the Evolution, so the seed holds no type membership row.
 #[tokio::test]
 async fn a_top_level_seal_stream_is_counted_out_under_every_type_its_evolution_records() -> Result<(), UpgradeTestError> {
-    let (mut database, keys) = at_v1_0_0().await?;
+    let (mut database, keys) = at(SealedRelease::V1_0_0).await?;
     let seal_key = intern_seal_attribute(database.pool()).await?;
     let shop_key = intern_type(database.pool(), "https://example.org/Shop").await?;
     let entity_key = insert_evolving_entity(database.pool(), "urn:ngsi-ld:Store:001", &[keys.store, shop_key]).await?;
@@ -118,7 +119,7 @@ async fn a_top_level_seal_stream_is_counted_out_under_every_type_its_evolution_r
 /// a type only a seal among them names is never added.
 #[tokio::test]
 async fn a_seal_under_a_top_level_seal_leaves_with_it_unconverted() -> Result<(), UpgradeTestError> {
-    let (mut database, _) = at_v1_0_0().await?;
+    let (mut database, _) = at(SealedRelease::V1_0_0).await?;
     let seal_key = intern_seal_attribute(database.pool()).await?;
     let entity_key = insert_entity(database.pool(), "urn:ngsi-ld:Store:001").await?;
     let nested = seal_element(0, seal_key, &proof_node(), &seals(&json!([{"@id": "https://example.org/Unseen"}])));
@@ -134,7 +135,7 @@ async fn a_seal_under_a_top_level_seal_leaves_with_it_unconverted() -> Result<()
 
 #[tokio::test]
 async fn a_top_level_seal_takes_its_history_streams_rows_and_claims_with_it() -> Result<(), UpgradeTestError> {
-    let (mut database, keys) = at_v1_0_0().await?;
+    let (mut database, keys) = at(SealedRelease::V1_0_0).await?;
     let seal_key = intern_seal_attribute(database.pool()).await?;
     let entity_key = insert_entity(database.pool(), "urn:ngsi-ld:Store:001").await?;
     insert_object_attribute(database.pool(), entity_key, seal_key, 0, &proof_node(), &complete_seals()).await?;

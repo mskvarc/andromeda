@@ -6,13 +6,14 @@
 //! path of every other scheme, and the characters of an IRI.
 
 use crate::fixtures::{
-    rehearsal::at_v1_0_0,
+    rehearsal::at,
     statements::{name, texts},
     test_error::UpgradeTestError,
 };
 use andromeda_ngsi_ld_lexicon::{identifier::Identifier, uri::Uri};
 use andromeda_postgresql_context_store::migration_set::migration_version::MigrationVersion;
 use andromeda_postgresql_seaquery::{seal_conversion::admits_uri, statement::Statement, unnest::unnest_of};
+use andromeda_upgrade_tests::release_schema::SealedRelease;
 use sea_query::{Expr, Query};
 use sqlx::PgPool;
 use std::collections::HashSet;
@@ -163,7 +164,7 @@ async fn admitted(pool: &PgPool, batch: &[String]) -> Result<Vec<String>, Upgrad
 /// an identifier one byte below the identifier bound on that account.
 #[tokio::test]
 async fn every_uri_the_conversion_admits_is_one_the_broker_reads() -> Result<(), UpgradeTestError> {
-    let (database, _) = at_v1_0_0().await?;
+    let (database, _) = at(SealedRelease::V1_0_0).await?;
     database.migrate_public_through(CONVERSION).await?;
     let corpus = corpus();
     let mut kept = HashSet::new();

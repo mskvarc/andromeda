@@ -1,5 +1,5 @@
-//! The rows of an Entity's current state as v1.0.0 wrote them: the
-//! dictionaries, the Entity, its search row, its type membership and its
+//! The rows of an Entity's current state as the sealed releases wrote them:
+//! the dictionaries, the Entity, its search row, its type membership and its
 //! attribute instances.
 
 use crate::fixtures::{
@@ -141,11 +141,23 @@ pub(crate) async fn insert_object_attribute(
     object: &Value,
     seals: &Value,
 ) -> Result<(), UpgradeTestError> {
+    let mut row = object_instance_row(entity_key, attribute_key, ordinal, object);
+    row.push(("proof_seals", document(seals)));
+    insert(pool, "current_attributes", row).await
+}
+
+/// Inserts a Property instance whose value is the expanded object `object`,
+/// a structured value, several values or a JSON literal alike.
+pub(crate) async fn insert_value_object_attribute(pool: &PgPool, entity_key: i64, attribute_key: i32, object: &Value) -> Result<(), UpgradeTestError> {
+    insert(pool, "current_attributes", object_instance_row(entity_key, attribute_key, 0, object)).await
+}
+
+/// The columns of a Property instance holding the expanded object `object`.
+fn object_instance_row(entity_key: i64, attribute_key: i32, ordinal: i32, object: &Value) -> Vec<(&'static str, SimpleExpr)> {
     let mut row = instance_row(entity_key, attribute_key, ordinal);
     row.push(("value_kind", smallint(5)));
     row.push(("value_object", document(object)));
-    row.push(("proof_seals", document(seals)));
-    insert(pool, "current_attributes", row).await
+    row
 }
 
 /// The columns every instance shares: its grain, its times and its family.

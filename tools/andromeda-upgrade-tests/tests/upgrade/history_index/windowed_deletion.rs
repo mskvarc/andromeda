@@ -14,11 +14,13 @@ use crate::{
     },
 };
 use andromeda_postgresql_seaquery::statement::Statement;
+use andromeda_upgrade_tests::release_schema::SealedRelease;
 use pretty_assertions::assert_eq;
 
-#[tokio::test]
-async fn the_delete_of_an_unbounded_delete_all_removes_its_streams_from_both_chunks_while_a_statement_may_decompress_one_row() -> Result<(), UpgradeTestError> {
-    let history = stored_history().await?;
+async fn the_delete_of_an_unbounded_delete_all_removes_its_streams_from_both_chunks_while_a_statement_may_decompress_one_row(
+    release: SealedRelease,
+) -> Result<(), UpgradeTestError> {
+    let history = stored_history(release).await?;
     let removal = history.entity_removal();
     let StoredHistory {
         mut database, entity_streams, ..
@@ -37,3 +39,5 @@ async fn the_delete_of_an_unbounded_delete_all_removes_its_streams_from_both_chu
     database.drop_database().await?;
     Ok(())
 }
+
+crate::from_each_release!(the_delete_of_an_unbounded_delete_all_removes_its_streams_from_both_chunks_while_a_statement_may_decompress_one_row);

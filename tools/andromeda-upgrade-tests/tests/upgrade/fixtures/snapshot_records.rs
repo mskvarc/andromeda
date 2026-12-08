@@ -1,6 +1,6 @@
-//! A Snapshot as v1.0.0 stored it: its control record and preparation row in
-//! `public`, and its branch schema built by the branch migrations v1.0.0
-//! sealed.
+//! A Snapshot as a sealed release stored it: its control record and
+//! preparation row in `public`, and its branch schema built by the branch
+//! migrations the release sealed.
 
 use crate::fixtures::{
     statements::{insert, insert_returning, instant, json_document, name, smallint},
@@ -8,11 +8,8 @@ use crate::fixtures::{
 };
 use andromeda_context_space::{snapshot_branch::SnapshotBranch, snapshot_key::SnapshotKey};
 use andromeda_postgresql_seaquery::{cast::cast, pg_type::PostgresType, statement::Statement};
-use andromeda_upgrade_tests::{
-    release_schema::{V1_0_0_LAST_BRANCH_MIGRATION, V1_0_0_LAST_MIGRATION},
-    upgrade_database::UpgradeDatabase,
-};
-use sea_query::{Expr, ExprTrait, Order, Query};
+use andromeda_upgrade_tests::{release_schema::SealedRelease, upgrade_database::UpgradeDatabase};
+use sea_query::{Expr, ExprTrait, Order, Query, SimpleExpr};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
@@ -28,10 +25,15 @@ const SUCCESS: i16 = 2;
 /// The stored status of a Snapshot still preparing.
 const PREPARING: i16 = 1;
 
-/// Writes the Snapshot `id` as v1.0.0 stored it, published when `branch` is
+/// Writes the Snapshot `id` as `release` stored it, published when `branch` is
 /// the published branch and still preparing otherwise, builds that branch
-/// schema at the branch migrations v1.0.0 sealed, and returns its key.
-pub(crate) async fn insert_v1_0_0_snapshot(database: &UpgradeDatabase, id: &str, branch: SnapshotBranch) -> Result<SnapshotKey, UpgradeTestError> {
+/// schema at the branch migrations `release` sealed, and returns its key.
+pub(crate) async fn insert_snapshot(
+    database: &UpgradeDatabase,
+    id: &str,
+    branch: SnapshotBranch,
+    release: SealedRelease,
+) -> Result<SnapshotKey, UpgradeTestError> {
     let raw_key = insert_returning::<i64>(
         database.pool(),
         "snapshots",
@@ -48,19 +50,22 @@ pub(crate) async fn insert_v1_0_0_snapshot(database: &UpgradeDatabase, id: &str,
         SnapshotBranch::Published => SUCCESS,
         SnapshotBranch::Staging => PREPARING,
     };
-    insert(
-        database.pool(),
-        "snapshot_preparation",
-        vec![
-            ("snapshot_key", Expr::val(raw_key)),
-            ("status", smallint(status)),
-            ("branch_schema_version", Expr::val(V1_0_0_LAST_BRANCH_MIGRATION.get())),
-        ],
-    )
-    .await?;
+    insert(database.pool(), "snapshot_preparation", preparation_row(raw_key, status, release)).await?;
     let key = SnapshotKey::try_from(raw_key)?;
-    database.build_branch_schema(key, branch, V1_0_0_LAST_MIGRATION).await?;
+    database.build_branch_schema(key, branch, release.last_migration()).await?;
     Ok(key)
+}
+
+/// The preparation row of the Snapshot keyed `raw_key` as `release` wrote it.
+/// v1.0.0 recorded the branch schema's version beside the status; v1.1.0
+/// migrates every branch in lockstep with `public`, so its row holds none.
+fn preparation_row(raw_key: i64, status: i16, release: SealedRelease) -> Vec<(&'static str, SimpleExpr)> {
+    let mut row = vec![("snapshot_key", Expr::val(raw_key)), ("status", smallint(status))];
+    match release {
+        SealedRelease::V1_0_0 => row.push(("branch_schema_version", Expr::val(release.last_branch_migration().get()))),
+        SealedRelease::V1_1_0 => {}
+    }
+    row
 }
 
 /// Stores `queries` and `temporal_queries`, each a JSON array of clause 5.2.23

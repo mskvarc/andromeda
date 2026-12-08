@@ -7,11 +7,12 @@ use crate::fixtures::{
     columnstore::{convert_history_to_columnstore, history_chunks_in_columnstore},
     current_state::insert_entity,
     history::{InstanceIdentity, RECORDED_AT, insert_history_row, insert_stream, insert_tombstone},
-    rehearsal::at_v1_0_0,
+    rehearsal::at,
     statements::{instant, name},
     test_error::UpgradeTestError,
 };
 use andromeda_postgresql_seaquery::statement::Statement;
+use andromeda_upgrade_tests::release_schema::SealedRelease;
 use pretty_assertions::assert_eq;
 use sea_query::{Expr, ExprTrait, Query};
 use sqlx::PgPool;
@@ -64,7 +65,7 @@ async fn assert_tombstone_members_are_refused(pool: &PgPool, stream_key: i64) ->
 /// read.
 #[tokio::test]
 async fn the_upgrade_adds_the_tombstone_check_without_reading_history_and_it_refuses_a_tombstone_holding_a_member() -> Result<(), UpgradeTestError> {
-    let (mut database, keys) = at_v1_0_0().await?;
+    let (mut database, keys) = at(SealedRelease::V1_0_0).await?;
     let entity_key = insert_entity(database.pool(), "urn:ngsi-ld:Store:001").await?;
     let stream = insert_stream(database.pool(), entity_key, keys.temperature).await?;
     insert_history_row(database.pool(), stream, RECORDED_AT, &InstanceIdentity::Generated(OBSERVED_INSTANCE), &[]).await?;
@@ -79,7 +80,7 @@ async fn the_upgrade_adds_the_tombstone_check_without_reading_history_and_it_ref
 
 #[tokio::test]
 async fn a_tombstone_holding_a_member_is_refused_in_history_the_columnstore_holds() -> Result<(), UpgradeTestError> {
-    let (mut database, keys) = at_v1_0_0().await?;
+    let (mut database, keys) = at(SealedRelease::V1_0_0).await?;
     let entity_key = insert_entity(database.pool(), "urn:ngsi-ld:Store:001").await?;
     let stream = insert_stream(database.pool(), entity_key, keys.temperature).await?;
     insert_history_row(database.pool(), stream, RECORDED_AT, &InstanceIdentity::Generated(OBSERVED_INSTANCE), &[]).await?;

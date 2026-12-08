@@ -4,16 +4,17 @@
 use crate::fixtures::{
     current_state::{insert_entity, insert_number_attribute, intern_attribute},
     observed::{current_sub_attributes, field_of_each},
-    rehearsal::{at_v1_0_0, intern_seal_attribute},
+    rehearsal::{at, intern_seal_attribute},
     test_error::UpgradeTestError,
     vocabulary::{SEALED_TYPE, complete_seals, proof_node, proof_node_without, seal_element, seals, string_element},
 };
+use andromeda_upgrade_tests::release_schema::SealedRelease;
 use pretty_assertions::assert_eq;
 use serde_json::json;
 
 #[tokio::test]
 async fn a_seal_naming_a_type_and_a_non_reference_is_dropped_with_its_sub_attributes() -> Result<(), UpgradeTestError> {
-    let (mut database, keys) = at_v1_0_0().await?;
+    let (mut database, keys) = at(SealedRelease::V1_0_0).await?;
     let seal_key = intern_seal_attribute(database.pool()).await?;
     let note_key = intern_attribute(database.pool(), "https://example.org/note").await?;
     let entity_key = insert_entity(database.pool(), "urn:ngsi-ld:Store:001").await?;
@@ -30,7 +31,7 @@ async fn a_seal_naming_a_type_and_a_non_reference_is_dropped_with_its_sub_attrib
 
 #[tokio::test]
 async fn a_seal_missing_a_proof_member_is_dropped_and_the_sibling_behind_it_is_renumbered() -> Result<(), UpgradeTestError> {
-    let (mut database, keys) = at_v1_0_0().await?;
+    let (mut database, keys) = at(SealedRelease::V1_0_0).await?;
     let seal_key = intern_seal_attribute(database.pool()).await?;
     let precision_key = intern_attribute(database.pool(), "https://example.org/precision").await?;
     let source_key = intern_attribute(database.pool(), "https://example.org/source").await?;

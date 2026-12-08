@@ -28,7 +28,7 @@ use andromeda_postgresql_seaquery::{
     timescale_scheduler::stop_background_workers,
 };
 use andromeda_tenancy::database::TenantDatabase;
-use andromeda_upgrade_tests::{upgrade_database::UpgradeDatabase, upgrade_server::UpgradeServer};
+use andromeda_upgrade_tests::{release_schema::SealedRelease, upgrade_database::UpgradeDatabase, upgrade_server::UpgradeServer};
 use pretty_assertions::{assert_eq, assert_ne};
 use sea_query::{Alias, Expr, ExprTrait, Query};
 use sqlx::PgPool;
@@ -108,9 +108,9 @@ async fn a_registry_started_on_a_fresh_platform_database_builds_the_template_and
 async fn a_registry_started_on_a_v1_0_0_platform_database_builds_the_template_and_leaves_v1_0_0_tenants_alone() -> Result<(), UpgradeTestError> {
     let server = UpgradeServer::from_environment()?;
     let platform = UpgradeDatabase::create(&server).await?;
-    platform.migrate_platform_to_v1_0_0().await?;
+    platform.migrate_platform_to_release(SealedRelease::V1_0_0).await?;
     let established = UpgradeDatabase::create(&server).await?;
-    established.migrate_to_v1_0_0().await?;
+    established.migrate_to_release(SealedRelease::V1_0_0).await?;
     insert_v1_0_0_tenant(platform.pool(), "initech", established.database_name().as_str(), ACTIVE).await?;
     let established_oid = database_oid(platform.pool(), established.database_name()).await?;
     let established_ledger = public_applied_through(established.pool()).await?;
@@ -151,7 +151,7 @@ async fn a_template_behind_this_builds_migrations_is_brought_forward_in_place() 
     let platform = UpgradeDatabase::create(&server).await?;
     let prefix = fresh_prefix()?;
     let stale = UpgradeDatabase::create_named(&server, template_database_name(&prefix)).await?;
-    stale.migrate_to_v1_0_0().await?;
+    stale.migrate_to_release(SealedRelease::V1_0_0).await?;
     let template_first_migration = first_migration_applied_at(stale.pool()).await?;
     lock_template(platform.pool(), stale.pool(), stale.database_name()).await?;
     let template = stale.close().await;

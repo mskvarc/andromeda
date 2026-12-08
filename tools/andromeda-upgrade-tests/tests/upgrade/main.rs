@@ -1,9 +1,10 @@
-//! Upgrade rehearsals of a v1.0.0 tenant.
+//! Upgrade rehearsals of a tenant of a sealed release.
 //!
-//! Each test builds a database at the schema v1.0.0 sealed, writes the rows
-//! that release stored, applies the migrations this build embeds on top, and
-//! reads the result back. The expected behaviour is the one the
-//! documentation and the migrations' own headers state.
+//! Each test builds a database at the schema a sealed release left, writes
+//! the rows that release stored, applies the migrations this build embeds on
+//! top, and reads the result back. A rehearsal of a migration no sealed
+//! release holds runs from every sealed release. The expected behaviour is the
+//! one the documentation and the migrations' own headers state.
 
 #[cfg(test)]
 mod carrier_census;
@@ -28,6 +29,8 @@ mod scope_query;
 #[cfg(test)]
 mod seal;
 #[cfg(test)]
+mod stream_buckets;
+#[cfg(test)]
 mod sub_attribute_rekey;
 #[cfg(test)]
 mod subscription;
@@ -35,3 +38,5 @@ mod subscription;
 mod tenancy;
 #[cfg(test)]
 mod typed_value_index;
+#[cfg(test)]
+mod value_object_index;

@@ -4,8 +4,8 @@
 
 use crate::fixtures::{
     current_state::{insert_entity, insert_number_attribute, intern_attribute, intern_type},
-    rehearsal::at_v1_0_0,
-    snapshot_records::insert_v1_0_0_snapshot,
+    rehearsal::at,
+    snapshot_records::insert_snapshot,
     statements::{bigints, name},
     test_error::UpgradeTestError,
     vocabulary::string_element,
@@ -30,6 +30,7 @@ use andromeda_postgresql_stored_values::{
         path_hash::PathHash,
     },
 };
+use andromeda_upgrade_tests::release_schema::SealedRelease;
 use bigdecimal::BigDecimal;
 use pretty_assertions::assert_eq;
 use sea_query::{Expr, ExprTrait, Order, Query};
@@ -141,17 +142,16 @@ async fn store_keys(pool: &PgPool, entity_key: i64, keys: &[i64]) -> Result<(), 
     Ok(())
 }
 
-#[tokio::test]
-async fn a_row_holding_a_json_literal_is_listed_and_keyed_again_in_the_live_branch_and_a_snapshot() -> Result<(), UpgradeTestError> {
-    let (mut database, keys) = at_v1_0_0().await?;
+async fn a_row_holding_a_json_literal_is_listed_and_keyed_again_in_the_live_branch_and_a_snapshot(release: SealedRelease) -> Result<(), UpgradeTestError> {
+    let (mut database, keys) = at(release).await?;
     let reading = intern_attribute(database.pool(), READING).await?;
     let integer = intern_type(database.pool(), INTEGER).await?;
     let literal = insert_entity(database.pool(), "urn:ngsi-ld:Sensor:literal").await?;
     insert_number_attribute(database.pool(), literal, keys.temperature, 0, &[literal_element(reading)]).await?;
     let declared = insert_entity(database.pool(), "urn:ngsi-ld:Sensor:declared").await?;
     insert_number_attribute(database.pool(), declared, keys.temperature, 0, &[declared_array_element(reading, integer)]).await?;
-    // v1.0.0 read a string member under an XSD number `valueType` as that
-    // number, the JSON literal "4" among them.
+    // Every sealed release read a string member under an XSD number
+    // `valueType` as that number, the JSON literal "4" among them.
     let path = PathHash::ROOT
         .child(AttributeNameKey::from(keys.temperature))
         .child(AttributeNameKey::from(reading));
@@ -160,7 +160,7 @@ async fn a_row_holding_a_json_literal_is_listed_and_keyed_again_in_the_live_bran
     store_keys(database.pool(), declared, &[number(4), number(7)]).await?;
     let plain = insert_entity(database.pool(), "urn:ngsi-ld:Sensor:plain").await?;
     insert_number_attribute(database.pool(), plain, keys.temperature, 0, &[string_element(0, reading, "5")]).await?;
-    let snapshot = insert_v1_0_0_snapshot(&database, SNAPSHOT, SnapshotBranch::Published).await?;
+    let snapshot = insert_snapshot(&database, SNAPSHOT, SnapshotBranch::Published, release).await?;
     let branch = database.branch_pool(snapshot, SnapshotBranch::Published).await?;
     let captured = insert_entity(&branch, "urn:ngsi-ld:Sensor:literal").await?;
     insert_number_attribute(&branch, captured, keys.temperature, 0, &[literal_element(reading)]).await?;
@@ -178,9 +178,9 @@ async fn a_row_holding_a_json_literal_is_listed_and_keyed_again_in_the_live_bran
     let names = type_names(database.pool(), &[integer]).await?;
     let (stale, computed) = stored_and_computed(database.pool(), literal, keys.temperature, &names).await?;
     assert!(computed.is_some(), "a JSON literal holding 5 has the key of the number 5");
-    assert_ne!(stale, computed, "v1.0.0 stored no key for the literal");
+    assert_ne!(stale, computed, "the sealed release stored no key for the literal");
     let (stale, computed) = stored_and_computed(database.pool(), declared, keys.temperature, &names).await?;
-    assert_ne!(stale, computed, "v1.0.0 keyed the literal \"4\" as the number 4");
+    assert_ne!(stale, computed, "the sealed release keyed the literal \"4\" as the number 4");
 
     let entity_type_names = NameCache::<EntityTypeName>::new(database.pool(), &NameCacheConfig::default());
     assert_eq!(rekey_listed_sub_attributes(database.pool(), &entity_type_names).await?, 3);
@@ -195,10 +195,12 @@ async fn a_row_holding_a_json_literal_is_listed_and_keyed_again_in_the_live_bran
     assert!(rekeyed.contains(&number(7)), "the member 7 keeps the key of the number 7: {rekeyed:?}");
     assert!(!rekeyed.contains(&number(4)), "no member is the number 4: {rekeyed:?}");
     let (stored, computed) = stored_and_computed(database.pool(), plain, keys.temperature, &names).await?;
-    assert_eq!(stored, None, "the unlisted row keeps what v1.0.0 stored");
+    assert_eq!(stored, None, "the unlisted row keeps what the sealed release stored");
     assert!(computed.is_some());
     branch.close().await;
     assert_eq!(rekey_listed_sub_attributes(database.pool(), &entity_type_names).await?, 0);
     database.drop_database().await?;
     Ok(())
 }
+
+crate::from_each_release!(a_row_holding_a_json_literal_is_listed_and_keyed_again_in_the_live_branch_and_a_snapshot);

@@ -8,7 +8,7 @@
 //! `TimescaleDB` and `ltree` extensions, so rehearsals run side by side without
 //! sharing state. Nothing here reaches a broker over the network.
 
-/// The tenant schema as the v1.0.0 release sealed it.
+/// The tenant schema as each stable release sealed it.
 pub mod release_schema;
 /// The database one rehearsal runs in.
 pub mod upgrade_database;

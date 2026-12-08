@@ -19,11 +19,12 @@ use crate::fixtures::{
         temporal_entry,
         top_level_seal_entry,
     },
-    rehearsal::{at_v1_0_0, intern_seal_attribute},
+    rehearsal::{at, intern_seal_attribute},
     statements::{read_documents, read_row_versions},
     test_error::UpgradeTestError,
     vocabulary::{complete_seals, proof_node, seal_element, string_element},
 };
+use andromeda_upgrade_tests::release_schema::SealedRelease;
 use pretty_assertions::assert_eq;
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -47,7 +48,7 @@ async fn queue_row_versions(pool: &PgPool) -> Result<Vec<(&'static str, Vec<Stri
 
 #[tokio::test]
 async fn a_seal_in_a_history_row_becomes_a_typed_seal() -> Result<(), UpgradeTestError> {
-    let (mut database, keys) = at_v1_0_0().await?;
+    let (mut database, keys) = at(SealedRelease::V1_0_0).await?;
     let seal_key = intern_seal_attribute(database.pool()).await?;
     let entity_key = insert_entity(database.pool(), "urn:ngsi-ld:Store:001").await?;
     let stream = insert_stream(database.pool(), entity_key, keys.temperature).await?;
@@ -72,7 +73,7 @@ async fn a_seal_in_a_history_row_becomes_a_typed_seal() -> Result<(), UpgradeTes
 
 #[tokio::test]
 async fn a_seal_in_a_pending_change_snapshot_becomes_a_typed_seal() -> Result<(), UpgradeTestError> {
-    let (mut database, keys) = at_v1_0_0().await?;
+    let (mut database, keys) = at(SealedRelease::V1_0_0).await?;
     let seal_key = intern_seal_attribute(database.pool()).await?;
     let seal = seal_element(0, seal_key, &proof_node(), &complete_seals());
     let state = entity_state(keys.store, keys.temperature, &[seal]);
@@ -89,7 +90,7 @@ async fn a_seal_in_a_pending_change_snapshot_becomes_a_typed_seal() -> Result<()
 
 #[tokio::test]
 async fn a_seal_in_a_notification_event_snapshot_becomes_a_typed_seal() -> Result<(), UpgradeTestError> {
-    let (mut database, keys) = at_v1_0_0().await?;
+    let (mut database, keys) = at(SealedRelease::V1_0_0).await?;
     let seal_key = intern_seal_attribute(database.pool()).await?;
     let seal = seal_element(0, seal_key, &proof_node(), &complete_seals());
     let state = entity_state(keys.store, keys.temperature, &[seal]);
@@ -106,7 +107,7 @@ async fn a_seal_in_a_notification_event_snapshot_becomes_a_typed_seal() -> Resul
 
 #[tokio::test]
 async fn a_seal_in_an_append_intent_entry_becomes_a_typed_seal() -> Result<(), UpgradeTestError> {
-    let (mut database, keys) = at_v1_0_0().await?;
+    let (mut database, keys) = at(SealedRelease::V1_0_0).await?;
     let seal_key = intern_seal_attribute(database.pool()).await?;
     let seal = seal_element(0, seal_key, &proof_node(), &complete_seals());
     insert_append_intent(database.pool(), keys.store, &[temporal_entry(keys.temperature, &[seal])]).await?;
@@ -122,7 +123,7 @@ async fn a_seal_in_an_append_intent_entry_becomes_a_typed_seal() -> Result<(), U
 
 #[tokio::test]
 async fn a_top_level_seal_entry_of_an_append_intent_is_dropped() -> Result<(), UpgradeTestError> {
-    let (mut database, keys) = at_v1_0_0().await?;
+    let (mut database, keys) = at(SealedRelease::V1_0_0).await?;
     let seal_key = intern_seal_attribute(database.pool()).await?;
     let entries = [
         top_level_seal_entry(seal_key, &proof_node(), &complete_seals()),
@@ -141,7 +142,7 @@ async fn a_top_level_seal_entry_of_an_append_intent_is_dropped() -> Result<(), U
 
 #[tokio::test]
 async fn a_top_level_seal_held_only_in_the_previous_state_of_a_queued_change_is_dropped() -> Result<(), UpgradeTestError> {
-    let (mut database, keys) = at_v1_0_0().await?;
+    let (mut database, keys) = at(SealedRelease::V1_0_0).await?;
     let seal_key = intern_seal_attribute(database.pool()).await?;
     let state = entity_state(keys.store, keys.temperature, &[]);
     let previous = entity_state_of(
@@ -187,7 +188,7 @@ fn change_arrays(change: &Value) -> Value {
 /// change arrays name it.
 #[tokio::test]
 async fn a_top_level_seal_a_queued_change_touched_leaves_its_change_arrays() -> Result<(), UpgradeTestError> {
-    let (mut database, keys) = at_v1_0_0().await?;
+    let (mut database, keys) = at(SealedRelease::V1_0_0).await?;
     let seal_key = intern_seal_attribute(database.pool()).await?;
     let state = entity_state(keys.store, keys.temperature, &[]);
     let touched = [
@@ -231,7 +232,7 @@ async fn a_top_level_seal_a_queued_change_touched_leaves_its_change_arrays() -> 
 /// update of the row replaces it.
 #[tokio::test]
 async fn a_queued_row_holding_no_seal_is_not_rewritten() -> Result<(), UpgradeTestError> {
-    let (mut database, keys) = at_v1_0_0().await?;
+    let (mut database, keys) = at(SealedRelease::V1_0_0).await?;
     intern_seal_attribute(database.pool()).await?;
     let note_key = intern_attribute(database.pool(), "https://example.org/note").await?;
     let elements = [string_element(0, note_key, "plain")];

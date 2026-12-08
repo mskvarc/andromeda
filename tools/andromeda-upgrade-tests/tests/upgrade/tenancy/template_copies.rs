@@ -20,7 +20,7 @@ use andromeda_postgresql_context_store::{
     tenant_template::template_name::template_database_name,
 };
 use andromeda_tenancy::database::TenantDatabase;
-use andromeda_upgrade_tests::{upgrade_database::UpgradeDatabase, upgrade_server::UpgradeServer};
+use andromeda_upgrade_tests::{release_schema::SealedRelease, upgrade_database::UpgradeDatabase, upgrade_server::UpgradeServer};
 use pretty_assertions::{assert_eq, assert_ne};
 
 #[tokio::test]
@@ -96,11 +96,11 @@ async fn tenants_provisioned_side_by_side_are_all_copied_from_the_one_template()
 async fn a_tenant_database_an_earlier_provisioning_left_is_migrated_where_it_stands_and_never_copied() -> Result<(), UpgradeTestError> {
     let server = UpgradeServer::from_environment()?;
     let platform = UpgradeDatabase::create(&server).await?;
-    platform.migrate_platform_to_v1_0_0().await?;
+    platform.migrate_platform_to_release(SealedRelease::V1_0_0).await?;
     let prefix = fresh_prefix()?;
     let globex = TenantName::try_from("globex".to_owned())?;
     let left = UpgradeDatabase::create_named(&server, derive_database_name(&prefix, &globex)).await?;
-    left.migrate_to_v1_0_0().await?;
+    left.migrate_to_release(SealedRelease::V1_0_0).await?;
     let left_first_migration = first_migration_applied_at(left.pool()).await?;
     let left_name = left.close().await;
     insert_v1_0_0_tenant(platform.pool(), "globex", left_name.as_str(), PROVISIONAL).await?;

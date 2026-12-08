@@ -5,8 +5,8 @@
 //! Snapshot's branch. Every other `scopeQ` reads back as stored.
 
 use crate::fixtures::{
-    rehearsal::at_v1_0_0,
-    snapshot_records::{insert_v1_0_0_snapshot, store_v1_0_0_snapshot_queries},
+    rehearsal::at,
+    snapshot_records::{insert_snapshot, store_v1_0_0_snapshot_queries},
     statements::{insert, instant, json_document, smallint},
     test_error::UpgradeTestError,
 };
@@ -18,6 +18,7 @@ use andromeda_postgresql_context_store::{snapshot::repo::SnapshotRepository, sub
 use andromeda_postgresql_name_dictionary::name_cache::NameCache;
 use andromeda_snapshot::store::SnapshotStore;
 use andromeda_subscription::store::SubscriptionStore;
+use andromeda_upgrade_tests::release_schema::SealedRelease;
 use pretty_assertions::assert_eq;
 use sea_query::Expr;
 use serde_json::{Value, json};
@@ -144,7 +145,7 @@ fn expect_snapshot_queries_read_back(queries: Option<&[Query]>, member: &str) ->
 #[tokio::test]
 async fn a_scope_query_of_a_live_subscription_holding_the_bare_any_scope_beside_other_scopes_reads_back_as_the_expression_it_meant()
 -> Result<(), UpgradeTestError> {
-    let (mut database, _) = at_v1_0_0().await?;
+    let (mut database, _) = at(SealedRelease::V1_0_0).await?;
     insert_scoped_subscriptions(database.pool()).await?;
 
     database.migrate_to_current().await?;
@@ -157,8 +158,8 @@ async fn a_scope_query_of_a_live_subscription_holding_the_bare_any_scope_beside_
 #[tokio::test]
 async fn a_scope_query_a_snapshot_was_captured_by_holding_the_bare_any_scope_beside_other_scopes_reads_back_as_the_expression_it_meant()
 -> Result<(), UpgradeTestError> {
-    let (mut database, _) = at_v1_0_0().await?;
-    insert_v1_0_0_snapshot(&database, SNAPSHOT, SnapshotBranch::Published).await?;
+    let (mut database, _) = at(SealedRelease::V1_0_0).await?;
+    insert_snapshot(&database, SNAPSHOT, SnapshotBranch::Published, SealedRelease::V1_0_0).await?;
     let stored = stored_snapshot_queries();
     store_v1_0_0_snapshot_queries(database.pool(), SNAPSHOT, &stored, &stored).await?;
 
@@ -177,8 +178,8 @@ async fn a_scope_query_a_snapshot_was_captured_by_holding_the_bare_any_scope_bes
 #[tokio::test]
 async fn a_scope_query_of_a_snapshot_subscription_holding_the_bare_any_scope_beside_other_scopes_reads_back_as_the_expression_it_meant()
 -> Result<(), UpgradeTestError> {
-    let (mut database, _) = at_v1_0_0().await?;
-    let key = insert_v1_0_0_snapshot(&database, SNAPSHOT, SnapshotBranch::Published).await?;
+    let (mut database, _) = at(SealedRelease::V1_0_0).await?;
+    let key = insert_snapshot(&database, SNAPSHOT, SnapshotBranch::Published, SealedRelease::V1_0_0).await?;
     let pool = database.branch_pool(key, SnapshotBranch::Published).await?;
     insert_scoped_subscriptions(&pool).await?;
     pool.close().await;

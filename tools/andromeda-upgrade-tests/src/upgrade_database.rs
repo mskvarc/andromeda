@@ -2,7 +2,7 @@
 //! released schema, seeded by the test, upgraded to this build's schema and
 //! dropped.
 
-use crate::{release_schema::V1_0_0_LAST_MIGRATION, upgrade_database_error::UpgradeDatabaseError, upgrade_server::UpgradeServer};
+use crate::{release_schema::SealedRelease, upgrade_database_error::UpgradeDatabaseError, upgrade_server::UpgradeServer};
 use andromeda_context_space::{snapshot_branch::SnapshotBranch, snapshot_key::SnapshotKey};
 use andromeda_ngsi_ld_lexicon::tenant_database_name::TenantDatabaseName;
 use andromeda_postgresql_branch::{snapshot_schema_name, snapshot_search_path};
@@ -65,15 +65,15 @@ impl UpgradeDatabase {
         })
     }
 
-    /// Applies the tenant migrations v1.0.0 sealed, leaving `public` as a
-    /// v1.0.0 tenant holds it.
+    /// Applies the tenant migrations through the last one `release` sealed,
+    /// leaving `public` as a tenant of that release holds it.
     ///
     /// # Errors
     ///
     /// Returns [`UpgradeDatabaseError::ReleaseMigration`] when a migration
     /// fails.
-    pub async fn migrate_to_v1_0_0(&self) -> Result<(), UpgradeDatabaseError> {
-        self.migrate_public_through(V1_0_0_LAST_MIGRATION).await
+    pub async fn migrate_to_release(&self, release: SealedRelease) -> Result<(), UpgradeDatabaseError> {
+        self.migrate_public_through(release.last_migration()).await
     }
 
     /// Applies the tenant migrations through `through` in `public` alone,
@@ -135,17 +135,17 @@ impl UpgradeDatabase {
         self.reconnect().await
     }
 
-    /// Applies the platform migrations v1.0.0 sealed, then the tenant
-    /// migrations it sealed, leaving the database as v1.0.0 holds the platform
-    /// database, which is also the default tenant's.
+    /// Applies the platform migrations `release` sealed, then the tenant
+    /// migrations it sealed, leaving the database as that release holds the
+    /// platform database, which is also the default tenant's.
     ///
     /// # Errors
     ///
     /// Returns [`UpgradeDatabaseError::ReleaseMigration`] when a migration
     /// fails.
-    pub async fn migrate_platform_to_v1_0_0(&self) -> Result<(), UpgradeDatabaseError> {
-        platform_migrator().run_to(V1_0_0_LAST_MIGRATION.get(), &self.pool).await?;
-        self.migrate_to_v1_0_0().await
+    pub async fn migrate_platform_to_release(&self, release: SealedRelease) -> Result<(), UpgradeDatabaseError> {
+        platform_migrator().run_to(release.last_migration().get(), &self.pool).await?;
+        self.migrate_to_release(release).await
     }
 
     /// Applies every migration this build embeds that the platform database

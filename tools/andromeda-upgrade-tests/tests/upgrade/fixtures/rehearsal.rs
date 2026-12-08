@@ -1,12 +1,12 @@
-//! The start of every test: a database at the v1.0.0 schema holding the
-//! dictionary entries the seeded rows refer to.
+//! The start of every test: a database at the schema a sealed release left,
+//! holding the dictionary entries the seeded rows refer to.
 
 use crate::fixtures::{
     current_state::{intern_attribute, intern_type},
     test_error::UpgradeTestError,
     vocabulary::{SEAL_ATTRIBUTE, SEALED_TYPE},
 };
-use andromeda_upgrade_tests::{upgrade_database::UpgradeDatabase, upgrade_server::UpgradeServer};
+use andromeda_upgrade_tests::{release_schema::SealedRelease, upgrade_database::UpgradeDatabase, upgrade_server::UpgradeServer};
 use sqlx::PgPool;
 
 /// The expanded name of the attribute the seeded Entities carry.
@@ -21,19 +21,19 @@ pub(crate) struct Keys {
     pub(crate) store: i32,
 }
 
-/// A tenant database at the v1.0.0 schema, with the dictionary entries every
-/// test starts from.
-pub(crate) async fn at_v1_0_0() -> Result<(UpgradeDatabase, Keys), UpgradeTestError> {
+/// A tenant database at the schema `release` sealed, with the dictionary
+/// entries every test starts from.
+pub(crate) async fn at(release: SealedRelease) -> Result<(UpgradeDatabase, Keys), UpgradeTestError> {
     let database = UpgradeDatabase::create(&UpgradeServer::from_environment()?).await?;
-    database.migrate_to_v1_0_0().await?;
+    database.migrate_to_release(release).await?;
     with_keys(database).await
 }
 
-/// The platform database at the v1.0.0 schema, with the dictionary entries
-/// every test starts from.
-pub(crate) async fn platform_at_v1_0_0() -> Result<(UpgradeDatabase, Keys), UpgradeTestError> {
+/// The platform database at the schema `release` sealed, with the dictionary
+/// entries every test starts from.
+pub(crate) async fn platform_at(release: SealedRelease) -> Result<(UpgradeDatabase, Keys), UpgradeTestError> {
     let database = UpgradeDatabase::create(&UpgradeServer::from_environment()?).await?;
-    database.migrate_platform_to_v1_0_0().await?;
+    database.migrate_platform_to_release(release).await?;
     with_keys(database).await
 }
 

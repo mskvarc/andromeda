@@ -4,10 +4,11 @@
 
 use crate::fixtures::{
     registrations::{insert_registration, stored_by_v1_0_0, written_document},
-    rehearsal::at_v1_0_0,
+    rehearsal::at,
     statements::read_documents,
     test_error::UpgradeTestError,
 };
+use andromeda_upgrade_tests::release_schema::SealedRelease;
 use pretty_assertions::assert_eq;
 use serde_json::{Value, json};
 
@@ -44,7 +45,7 @@ fn plain_registration() -> Value {
 
 #[tokio::test]
 async fn a_stored_time_interval_is_declared_as_this_build_writes_it_and_nothing_else_moves() -> Result<(), UpgradeTestError> {
-    let (mut database, _) = at_v1_0_0().await?;
+    let (mut database, _) = at(SealedRelease::V1_0_0).await?;
     let (intervals, plain) = (interval_registration(), plain_registration());
     let stored = stored_by_v1_0_0(&intervals)?;
     assert_ne!(stored, written_document(&intervals)?, "v1.0.0 wrote each interval otherwise");

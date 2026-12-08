@@ -7,13 +7,13 @@
 use crate::fixtures::{
     current_state::{insert_entity, insert_number_attribute},
     observed::{current_proofs_as_written, current_seals_as_the_broker_reads, current_sub_attributes},
-    rehearsal::{Keys, at_v1_0_0, intern_seal_attribute},
+    rehearsal::{Keys, at, intern_seal_attribute},
     server_settings::read_backslash_escapes_in_plain_strings,
     test_error::UpgradeTestError,
     vocabulary::{SEALED_ENTITY_ID, SEALED_TYPE, proof_node, proof_node_with, seal_element, seals_naming},
 };
 use andromeda_postgresql_attribute_instance::stored_proof::StoredProof;
-use andromeda_upgrade_tests::upgrade_database::UpgradeDatabase;
+use andromeda_upgrade_tests::{release_schema::SealedRelease, upgrade_database::UpgradeDatabase};
 use pretty_assertions::assert_eq;
 use serde_json::{Value, json};
 
@@ -47,7 +47,7 @@ struct Upgraded {
 /// A v1.0.0 database whose one temperature carries one seal of `proof`
 /// naming the entity `entity_id`.
 async fn seed_one_seal(proof: &Value, entity_id: &str) -> Result<(UpgradeDatabase, Keys), UpgradeTestError> {
-    let (database, keys) = at_v1_0_0().await?;
+    let (database, keys) = at(SealedRelease::V1_0_0).await?;
     let seal_key = intern_seal_attribute(database.pool()).await?;
     let entity_key = insert_entity(database.pool(), "urn:ngsi-ld:Store:001").await?;
     let subproperties = seals_naming(entity_id, &json!([{"@id": SEALED_TYPE}]));

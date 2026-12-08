@@ -1,20 +1,21 @@
 //! Each typed value index after the upgrade holds the Entity key and the
 //! instance's expiry beside its key, and the string index the value kind as
-//! well, in the live branch and in a Snapshot's, and an instance v1.0.0 wrote
-//! reads back through the number index's columns, an instance whose expiry has
-//! passed excepted.
+//! well, in the live branch and in a Snapshot's, and an instance a sealed
+//! release wrote reads back through the number index's columns, an instance
+//! whose expiry has passed excepted.
 
 use crate::fixtures::{
     current_state::{insert_entity, insert_expired_number_attribute, insert_number_attribute, intern_attribute},
     database_catalog::index_definition_in,
-    rehearsal::at_v1_0_0,
-    snapshot_records::insert_v1_0_0_snapshot,
+    rehearsal::at,
+    snapshot_records::insert_snapshot,
     statements::name,
     test_error::UpgradeTestError,
 };
 use andromeda_context_space::snapshot_branch::SnapshotBranch;
 use andromeda_postgresql_branch::snapshot_schema_name;
 use andromeda_postgresql_seaquery::statement::Statement;
+use andromeda_upgrade_tests::release_schema::SealedRelease;
 use pretty_assertions::assert_eq;
 use sea_query::{Expr, ExprTrait, Query};
 use sqlx::PgPool;
@@ -81,15 +82,16 @@ async fn keys_above_twenty(pool: &PgPool, attribute: i32) -> Result<Vec<i64>, Up
     Ok(select.to_query_scalar::<i64>().fetch_all(pool).await?)
 }
 
-#[tokio::test]
-async fn every_typed_value_index_of_the_live_branch_and_a_snapshot_holds_the_entity_key_and_filters_by_the_expiry() -> Result<(), UpgradeTestError> {
-    let (mut database, _) = at_v1_0_0().await?;
+async fn every_typed_value_index_of_the_live_branch_and_a_snapshot_holds_the_entity_key_and_filters_by_the_expiry(
+    release: SealedRelease,
+) -> Result<(), UpgradeTestError> {
+    let (mut database, _) = at(release).await?;
     let speed = intern_attribute(database.pool(), SPEED).await?;
     let live = insert_entity(database.pool(), VEHICLE).await?;
     insert_number_attribute(database.pool(), live, speed, 0, &[]).await?;
     let lapsed = insert_entity(database.pool(), EXPIRED_VEHICLE).await?;
     insert_expired_number_attribute(database.pool(), lapsed, speed, EXPIRED_AT).await?;
-    let snapshot = insert_v1_0_0_snapshot(&database, SNAPSHOT, SnapshotBranch::Published).await?;
+    let snapshot = insert_snapshot(&database, SNAPSHOT, SnapshotBranch::Published, release).await?;
     let branch = database.branch_pool(snapshot, SnapshotBranch::Published).await?;
     let captured = insert_entity(&branch, VEHICLE).await?;
     insert_number_attribute(&branch, captured, speed, 0, &[]).await?;
@@ -108,3 +110,5 @@ async fn every_typed_value_index_of_the_live_branch_and_a_snapshot_holds_the_ent
     database.drop_database().await?;
     Ok(())
 }
+
+crate::from_each_release!(every_typed_value_index_of_the_live_branch_and_a_snapshot_holds_the_entity_key_and_filters_by_the_expiry);

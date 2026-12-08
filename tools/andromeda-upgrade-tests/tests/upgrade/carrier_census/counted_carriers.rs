@@ -7,14 +7,15 @@
 use crate::fixtures::{
     current_state::{insert_entity, intern_attribute, intern_type},
     database_catalog::index_definition_in,
-    rehearsal::at_v1_0_0,
-    snapshot_records::insert_v1_0_0_snapshot,
+    rehearsal::at,
+    snapshot_records::insert_snapshot,
     statements::{insert, integers, name, smallints},
     test_error::UpgradeTestError,
 };
 use andromeda_context_space::snapshot_branch::SnapshotBranch;
 use andromeda_postgresql_branch::snapshot_schema_name;
 use andromeda_postgresql_seaquery::statement::Statement;
+use andromeda_upgrade_tests::release_schema::SealedRelease;
 use pretty_assertions::assert_eq;
 use sea_query::{Expr, Query};
 use sqlx::PgPool;
@@ -43,8 +44,9 @@ struct Vocabulary {
 type Carriers = BTreeMap<(i32, i32), i64>;
 
 /// Inserts the Entity `id` with a search row of `types` holding one instance,
-/// of the Property family, per element of `instances`, as v1.0.0 wrote it:
-/// the names once each, sorted, and the instances in their stored order.
+/// of the Property family, per element of `instances`, as the sealed releases
+/// wrote it: the names once each, sorted, and the instances in their stored
+/// order.
 async fn insert_searched_entity(pool: &PgPool, id: &str, types: &[i32], instances: &[i32]) -> Result<(), UpgradeTestError> {
     let entity_key = insert_entity(pool, id).await?;
     let mut carried = instances.to_vec();
@@ -87,9 +89,8 @@ fn indexed_by_type_and_name(schema: &str) -> String {
     format!("CREATE INDEX {INDEX} ON {schema}.entity_type_carrier_census USING btree (entity_type_name_key, attribute_name_key)")
 }
 
-#[tokio::test]
-async fn each_branch_counts_every_entity_once_per_type_and_name_its_instances_carry() -> Result<(), UpgradeTestError> {
-    let (mut database, _) = at_v1_0_0().await?;
+async fn each_branch_counts_every_entity_once_per_type_and_name_its_instances_carry(release: SealedRelease) -> Result<(), UpgradeTestError> {
+    let (mut database, _) = at(release).await?;
     let pool = database.pool();
     let vocabulary = Vocabulary {
         vehicle: intern_type(pool, "https://example.org/Vehicle").await?,
@@ -101,7 +102,7 @@ async fn each_branch_counts_every_entity_once_per_type_and_name_its_instances_ca
     insert_searched_entity(pool, "urn:ngsi-ld:Vehicle:001", &[vehicle], &[speed, speed, status]).await?;
     insert_searched_entity(pool, "urn:ngsi-ld:Vehicle:002", &[vehicle], &[status]).await?;
     insert_searched_entity(pool, "urn:ngsi-ld:Vehicle:003", &[bus, vehicle], &[speed]).await?;
-    let snapshot = insert_v1_0_0_snapshot(&database, SNAPSHOT, SnapshotBranch::Published).await?;
+    let snapshot = insert_snapshot(&database, SNAPSHOT, SnapshotBranch::Published, release).await?;
     let branch = database.branch_pool(snapshot, SnapshotBranch::Published).await?;
     insert_searched_entity(&branch, "urn:ngsi-ld:Vehicle:101", &[vehicle], &[speed, speed]).await?;
     branch.close().await;
@@ -123,3 +124,5 @@ async fn each_branch_counts_every_entity_once_per_type_and_name_its_instances_ca
     database.drop_database().await?;
     Ok(())
 }
+
+crate::from_each_release!(each_branch_counts_every_entity_once_per_type_and_name_its_instances_carry);

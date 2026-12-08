@@ -20,7 +20,7 @@ use andromeda_postgresql_seaquery::{
 };
 use andromeda_postgresql_temporal_store::{hypertable_policy::HypertableName, storage_policy::PolicyReconciliation};
 use andromeda_temporal::storage_policy::TemporalStoragePolicy;
-use andromeda_upgrade_tests::{upgrade_database::UpgradeDatabase, upgrade_server::UpgradeServer};
+use andromeda_upgrade_tests::{release_schema::SealedRelease, upgrade_database::UpgradeDatabase, upgrade_server::UpgradeServer};
 use pretty_assertions::assert_eq;
 use sea_query::{Alias, Iden, Query};
 use sqlx::{Error, PgExecutor, PgPool, Row};
@@ -139,7 +139,7 @@ async fn two_opens_of_a_tenant_at_once_register_each_column_once_and_history_cre
 async fn a_column_v1_0_0_registered_twice_is_registered_once_when_the_tenant_opens_and_history_creates_chunks_again() -> Result<(), UpgradeTestError> {
     let server = UpgradeServer::from_environment()?;
     let mut database = UpgradeDatabase::create(&server).await?;
-    database.migrate_to_v1_0_0().await?;
+    database.migrate_to_release(SealedRelease::V1_0_0).await?;
     record_ranges_by_default(&database).await?;
     let first = open_tenant_pool(&server, database.database_name()).await?;
     let second = open_tenant_pool(&server, database.database_name()).await?;

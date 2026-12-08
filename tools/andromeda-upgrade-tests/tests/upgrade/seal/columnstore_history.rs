@@ -7,11 +7,12 @@ use crate::fixtures::{
     current_state::insert_entity,
     history::{InstanceIdentity, RECORDED_AT, insert_history_row, insert_stream},
     observed::assert_typed_seal,
-    rehearsal::{at_v1_0_0, intern_seal_attribute},
+    rehearsal::{at, intern_seal_attribute},
     statements::{read_column, read_documents},
     test_error::UpgradeTestError,
     vocabulary::{complete_seals, proof_node, seal_element},
 };
+use andromeda_upgrade_tests::release_schema::SealedRelease;
 use pretty_assertions::assert_eq;
 use std::slice;
 
@@ -28,7 +29,7 @@ const TOP_LEVEL_INSTANCE: &str = "00000000-0000-4000-8000-0000000000f4";
 
 #[tokio::test]
 async fn seals_in_history_the_columnstore_holds_are_converted_past_the_decompression_bound() -> Result<(), UpgradeTestError> {
-    let (mut database, keys) = at_v1_0_0().await?;
+    let (mut database, keys) = at(SealedRelease::V1_0_0).await?;
     let seal_key = intern_seal_attribute(database.pool()).await?;
     let entity_key = insert_entity(database.pool(), "urn:ngsi-ld:Store:001").await?;
     let temperature_stream = insert_stream(database.pool(), entity_key, keys.temperature).await?;

@@ -4,7 +4,7 @@
 
 use crate::fixtures::{
     ledgers::{branch_applied_through, last_branch_migration},
-    rehearsal::{at_v1_0_0, intern_seal_attribute},
+    rehearsal::{at, intern_seal_attribute},
     snapshot_records::snapshot_key_of,
     test_error::UpgradeTestError,
 };
@@ -14,6 +14,7 @@ use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::snapshot::SnapshotStatus;
 use andromeda_postgresql_context_store::snapshot::repo::SnapshotRepository;
 use andromeda_snapshot::store::{InsertSnapshotParams, SnapshotStore};
+use andromeda_upgrade_tests::release_schema::SealedRelease;
 use chrono::{TimeDelta, Utc};
 use pretty_assertions::assert_eq;
 
@@ -22,7 +23,7 @@ const CREATED: &str = "urn:ngsi-ld:Snapshot:created";
 
 #[tokio::test]
 async fn a_snapshot_created_after_the_upgrade_builds_its_branch_through_every_branch_migration() -> Result<(), UpgradeTestError> {
-    let (mut database, _) = at_v1_0_0().await?;
+    let (mut database, _) = at(SealedRelease::V1_0_0).await?;
     // With a seal attribute interned, the replayed seal conversion goes past
     // its first check, and must reach no statement that calls a function the
     // upgrade dropped.

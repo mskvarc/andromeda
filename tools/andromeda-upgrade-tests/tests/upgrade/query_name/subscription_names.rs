@@ -8,8 +8,8 @@
 //! wrote.
 
 use crate::fixtures::{
-    rehearsal::at_v1_0_0,
-    snapshot_records::insert_v1_0_0_snapshot,
+    rehearsal::at,
+    snapshot_records::insert_snapshot,
     statements::{insert, instant, json_document, name, read_row_versions, smallint},
     test_error::UpgradeTestError,
 };
@@ -25,6 +25,7 @@ use andromeda_postgresql_name_dictionary::name_cache::NameCache;
 use andromeda_postgresql_seaquery::statement::Statement;
 use andromeda_snapshot::store::SnapshotStore;
 use andromeda_subscription::store::SubscriptionStore;
+use andromeda_upgrade_tests::release_schema::SealedRelease;
 use pretty_assertions::assert_eq;
 use sea_query::{Expr, ExprTrait, Query, SimpleExpr};
 use serde_json::json;
@@ -222,7 +223,7 @@ fn a_quoted_name_inside_a_hop_reads_as_the_name_v1_0_0_read() -> Result<(), Upgr
 
 #[tokio::test]
 async fn the_names_holding_a_colon_of_a_live_subscription_read_back_as_the_filters_v1_0_0_read() -> Result<(), UpgradeTestError> {
-    let (mut database, _) = at_v1_0_0().await?;
+    let (mut database, _) = at(SealedRelease::V1_0_0).await?;
     for subscription in &SUBSCRIPTIONS {
         insert_subscription(database.pool(), subscription).await?;
     }
@@ -236,8 +237,8 @@ async fn the_names_holding_a_colon_of_a_live_subscription_read_back_as_the_filte
 
 #[tokio::test]
 async fn the_names_holding_a_colon_of_a_snapshot_subscription_read_back_as_in_the_live_branch() -> Result<(), UpgradeTestError> {
-    let (mut database, _) = at_v1_0_0().await?;
-    let key = insert_v1_0_0_snapshot(&database, SNAPSHOT, SnapshotBranch::Published).await?;
+    let (mut database, _) = at(SealedRelease::V1_0_0).await?;
+    let key = insert_snapshot(&database, SNAPSHOT, SnapshotBranch::Published, SealedRelease::V1_0_0).await?;
     let pool = database.branch_pool(key, SnapshotBranch::Published).await?;
     for subscription in &SUBSCRIPTIONS {
         insert_subscription(&pool, subscription).await?;
@@ -261,7 +262,7 @@ async fn the_names_holding_a_colon_of_a_snapshot_subscription_read_back_as_in_th
 
 #[tokio::test]
 async fn a_subscription_holding_no_unquoted_name_with_a_colon_keeps_the_row_version_v1_0_0_wrote() -> Result<(), UpgradeTestError> {
-    let (mut database, _) = at_v1_0_0().await?;
+    let (mut database, _) = at(SealedRelease::V1_0_0).await?;
     insert_subscription(database.pool(), &UNTOUCHED).await?;
     let before = read_row_versions(database.pool(), "subscriptions").await?;
 

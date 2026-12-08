@@ -6,8 +6,8 @@
 //! hop's braces.
 
 use crate::fixtures::{
-    rehearsal::at_v1_0_0,
-    snapshot_records::{insert_v1_0_0_snapshot, store_v1_0_0_snapshot_queries},
+    rehearsal::at,
+    snapshot_records::{insert_snapshot, store_v1_0_0_snapshot_queries},
     test_error::UpgradeTestError,
 };
 use andromeda_context_space::snapshot_branch::SnapshotBranch;
@@ -16,6 +16,7 @@ use andromeda_ngsi_ld_model::query::body::Query;
 use andromeda_ngsi_ld_query::filter::{Filter, attribute_path::AttributePath, query_term::QueryTerm};
 use andromeda_postgresql_context_store::snapshot::repo::SnapshotRepository;
 use andromeda_snapshot::store::SnapshotStore;
+use andromeda_upgrade_tests::release_schema::SealedRelease;
 use pretty_assertions::assert_eq;
 use serde_json::{Value, json};
 
@@ -86,8 +87,8 @@ fn expect_queries_read_back(queries: Option<&[Query]>, member: &str) -> Result<(
 
 #[tokio::test]
 async fn the_names_holding_a_colon_of_the_queries_a_snapshot_was_captured_by_read_back_as_v1_0_0_read_them() -> Result<(), UpgradeTestError> {
-    let (mut database, _) = at_v1_0_0().await?;
-    insert_v1_0_0_snapshot(&database, SNAPSHOT, SnapshotBranch::Published).await?;
+    let (mut database, _) = at(SealedRelease::V1_0_0).await?;
+    insert_snapshot(&database, SNAPSHOT, SnapshotBranch::Published, SealedRelease::V1_0_0).await?;
     let stored = stored_queries();
     store_v1_0_0_snapshot_queries(database.pool(), SNAPSHOT, &stored, &stored).await?;
 

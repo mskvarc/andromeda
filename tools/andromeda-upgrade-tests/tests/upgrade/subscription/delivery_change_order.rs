@@ -6,11 +6,12 @@
 
 use crate::fixtures::{
     deliveries::{insert_delivery, insert_event, insert_subscription},
-    rehearsal::at_v1_0_0,
+    rehearsal::at,
     statements::{instant, name},
     test_error::UpgradeTestError,
 };
 use andromeda_postgresql_seaquery::statement::Statement;
+use andromeda_upgrade_tests::release_schema::SealedRelease;
 use pretty_assertions::assert_eq;
 use sea_query::{Alias, Expr, ExprTrait, JoinType, Order, Query, SelectStatement};
 use sqlx::{PgPool, error::ErrorKind, postgres::PgDatabaseError};
@@ -64,7 +65,7 @@ async fn events_in_change_order(pool: &PgPool) -> Result<Vec<i64>, UpgradeTestEr
 
 #[tokio::test]
 async fn a_queued_v1_0_0_delivery_takes_the_commit_instant_and_write_position_of_its_change() -> Result<(), UpgradeTestError> {
-    let (mut database, _) = at_v1_0_0().await?;
+    let (mut database, _) = at(SealedRelease::V1_0_0).await?;
     let subscription = insert_subscription(database.pool()).await?;
     let first_of_later_write = insert_event(database.pool(), "00000000-0000-4000-8000-0000000000d1", 0, "2025-01-27T21:00:02Z").await?;
     let earlier_write = insert_event(database.pool(), "00000000-0000-4000-8000-0000000000d2", 3, "2025-01-27T21:00:01Z").await?;
@@ -88,7 +89,7 @@ async fn a_queued_v1_0_0_delivery_takes_the_commit_instant_and_write_position_of
 
 #[tokio::test]
 async fn a_delivery_queued_after_the_upgrade_without_its_change_order_is_refused() -> Result<(), UpgradeTestError> {
-    let (mut database, _) = at_v1_0_0().await?;
+    let (mut database, _) = at(SealedRelease::V1_0_0).await?;
     let subscription = insert_subscription(database.pool()).await?;
     let event = insert_event(database.pool(), "00000000-0000-4000-8000-0000000000d3", 0, "2025-01-27T21:00:01Z").await?;
 
