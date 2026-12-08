@@ -4,11 +4,12 @@
 //! check is added without reading a row, and the rows v1.0.0 stored stay.
 
 use crate::fixtures::{
-    rehearsal::at_v1_0_0,
+    rehearsal::at,
     statements::{insert, instant, json_document, name, read_column, smallint, texts},
     test_error::UpgradeTestError,
 };
 use andromeda_postgresql_seaquery::statement::Statement;
+use andromeda_upgrade_tests::release_schema::SealedRelease;
 use pretty_assertions::assert_eq;
 use sea_query::{Expr, ExprTrait, Query, SimpleExpr};
 use serde_json::json;
@@ -56,7 +57,7 @@ async fn csource_check_validations(pool: &PgPool) -> Result<Vec<bool>, UpgradeTe
 
 #[tokio::test]
 async fn a_context_source_subscription_row_holds_its_dataset_ids_and_still_no_local_only() -> Result<(), UpgradeTestError> {
-    let (mut database, _) = at_v1_0_0().await?;
+    let (mut database, _) = at(SealedRelease::V1_0_0).await?;
     insert_csource_subscription(database.pool(), "urn:ngsi-ld:Subscription:stored", Vec::new()).await?;
     let refused_by_v1_0_0 = insert_csource_subscription(
         database.pool(),

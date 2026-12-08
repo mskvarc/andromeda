@@ -4,11 +4,12 @@
 //! that creates them.
 
 use crate::fixtures::{
-    rehearsal::{at_v1_0_0, intern_seal_attribute},
+    rehearsal::{at, intern_seal_attribute},
     statements::name,
     test_error::UpgradeTestError,
 };
 use andromeda_postgresql_seaquery::statement::Statement;
+use andromeda_upgrade_tests::release_schema::SealedRelease;
 use pretty_assertions::assert_eq;
 use sea_query::{Expr, ExprTrait, Query};
 use sqlx::PgPool;
@@ -28,7 +29,7 @@ async fn conversion_schemas(pool: &PgPool) -> Result<Vec<String>, UpgradeTestErr
 
 #[tokio::test]
 async fn the_upgrade_leaves_no_conversion_schema() -> Result<(), UpgradeTestError> {
-    let (mut database, _) = at_v1_0_0().await?;
+    let (mut database, _) = at(SealedRelease::V1_0_0).await?;
     intern_seal_attribute(database.pool()).await?;
 
     database.migrate_to_current().await?;

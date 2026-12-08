@@ -1,15 +1,17 @@
-//! The temporal rows of an Entity as v1.0.0 wrote them: one stream per
-//! attribute grain, the history rows of a stream, observations and deletions
-//! alike, and the claims a client-supplied instance identifier takes.
+//! The temporal rows of an Entity as the sealed releases wrote them: one
+//! stream per attribute grain, the history rows of a stream, observations and
+//! deletions alike, and the claims a client-supplied instance identifier
+//! takes.
 
 use crate::fixtures::{
     statements::{composites, insert, insert_returning, instant, numeric, smallint, uuid},
     test_error::UpgradeTestError,
 };
-use andromeda_postgresql_seaquery::pg_type::PostgresType;
+use andromeda_postgresql_seaquery::{pg_type::PostgresType, postgis::st_geom_from_text_wgs84};
 use sea_query::{Expr, SimpleExpr};
 use serde_json::Value;
 use sqlx::PgPool;
+use uuid::Uuid;
 
 /// The write clock of the seeded history: a row recorded at this instant lands
 /// in the chunk whose seven days hold it.
@@ -64,6 +66,43 @@ pub(crate) async fn insert_history_row(
     }
     if !sub_attributes.is_empty() {
         row.push(("sub_attributes", composites(PostgresType::SubAttribute, sub_attributes)));
+    }
+    insert(pool, "attribute_history", row).await
+}
+
+/// One `GeoProperty` observation a history row records.
+pub(crate) struct GeometryObservation<'text> {
+    /// When the row was recorded, on the write clock.
+    pub(crate) recorded_at: &'text str,
+    /// When the geometry was observed, `None` for an instance carrying no
+    /// `observedAt`.
+    pub(crate) observed_at: Option<&'text str>,
+    /// The geometry, as WKT in WGS 84.
+    pub(crate) wkt: &'text str,
+    /// The great-circle reach recorded beside the geometry, as WKT in WGS 84,
+    /// `None` for a geometry that has none.
+    pub(crate) reach: Option<&'text str>,
+}
+
+/// Records `observation` on `stream_key` as an instance of a `GeoProperty`,
+/// identified by a broker-minted identifier of its own.
+pub(crate) async fn insert_geometry_history_row(pool: &PgPool, stream_key: i64, observation: &GeometryObservation<'_>) -> Result<(), UpgradeTestError> {
+    let instance = Uuid::new_v4().to_string();
+    let mut row = vec![
+        ("recorded_at", instant(observation.recorded_at)),
+        ("write_id", uuid(&instance)),
+        ("stream_key", Expr::val(stream_key)),
+        ("write_ordinal", Expr::val(0_i32)),
+        ("attribute_kind", smallint(3)),
+        ("value_kind", smallint(4)),
+        ("value_geometry", st_geom_from_text_wgs84(Expr::val(observation.wkt))),
+        ("generated_instance_id", uuid(&instance)),
+    ];
+    if let Some(observed_at) = observation.observed_at {
+        row.push(("observed_at", instant(observed_at)));
+    }
+    if let Some(reach) = observation.reach {
+        row.push(("value_geometry_reach", st_geom_from_text_wgs84(Expr::val(reach))));
     }
     insert(pool, "attribute_history", row).await
 }

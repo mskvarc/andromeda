@@ -18,6 +18,7 @@ use andromeda_postgresql_seaquery::{
     statement::Statement,
     system_catalog::{PgClass, PgNamespace},
 };
+use andromeda_upgrade_tests::release_schema::SealedRelease;
 use pretty_assertions::assert_eq;
 use sea_query::{Expr, ExprTrait, JoinType, Query};
 use sqlx::PgPool;
@@ -78,9 +79,8 @@ async fn index_shape(pool: &PgPool, schema: &str, index: &str) -> Result<Option<
     Ok(shape.map(|(holds_every_row, definition)| IndexShape { holds_every_row, definition }))
 }
 
-#[tokio::test]
-async fn the_created_at_index_holds_every_row_on_history_its_rowstore_chunk_and_a_snapshot_branch() -> Result<(), UpgradeTestError> {
-    let StoredHistory { mut database, snapshot, .. } = stored_history().await?;
+async fn the_created_at_index_holds_every_row_on_history_its_rowstore_chunk_and_a_snapshot_branch(release: SealedRelease) -> Result<(), UpgradeTestError> {
+    let StoredHistory { mut database, snapshot, .. } = stored_history(release).await?;
 
     database.migrate_to_current().await?;
 
@@ -105,3 +105,5 @@ async fn the_created_at_index_holds_every_row_on_history_its_rowstore_chunk_and_
     database.drop_database().await?;
     Ok(())
 }
+
+crate::from_each_release!(the_created_at_index_holds_every_row_on_history_its_rowstore_chunk_and_a_snapshot_branch);

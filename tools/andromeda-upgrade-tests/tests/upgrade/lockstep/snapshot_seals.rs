@@ -5,22 +5,23 @@
 use crate::{
     fixtures::{
         ledgers::{branch_applied_through, last_branch_migration, last_tenant_migration, public_applied_through},
-        rehearsal::{at_v1_0_0, intern_seal_attribute},
-        snapshot_records::{insert_v1_0_0_snapshot, snapshot_preparation_columns},
+        rehearsal::{at, intern_seal_attribute},
+        snapshot_records::{insert_snapshot, snapshot_preparation_columns},
         test_error::UpgradeTestError,
     },
     lockstep::sealed_branch::{assert_converted, seed_sealed_entity},
 };
 use andromeda_context_space::snapshot_branch::SnapshotBranch;
+use andromeda_upgrade_tests::release_schema::SealedRelease;
 use pretty_assertions::assert_eq;
 
 #[tokio::test]
 async fn every_snapshot_branch_converts_its_seals_as_the_live_branch_does() -> Result<(), UpgradeTestError> {
-    let (mut database, keys) = at_v1_0_0().await?;
+    let (mut database, keys) = at(SealedRelease::V1_0_0).await?;
     let seal_key = intern_seal_attribute(database.pool()).await?;
     seed_sealed_entity(database.pool(), keys, seal_key).await?;
-    let published = insert_v1_0_0_snapshot(&database, "urn:ngsi-ld:Snapshot:published", SnapshotBranch::Published).await?;
-    let staging = insert_v1_0_0_snapshot(&database, "urn:ngsi-ld:Snapshot:staging", SnapshotBranch::Staging).await?;
+    let published = insert_snapshot(&database, "urn:ngsi-ld:Snapshot:published", SnapshotBranch::Published, SealedRelease::V1_0_0).await?;
+    let staging = insert_snapshot(&database, "urn:ngsi-ld:Snapshot:staging", SnapshotBranch::Staging, SealedRelease::V1_0_0).await?;
     let branches = [(published, SnapshotBranch::Published), (staging, SnapshotBranch::Staging)];
     for (key, branch) in branches {
         let pool = database.branch_pool(key, branch).await?;
@@ -44,8 +45,8 @@ async fn every_snapshot_branch_converts_its_seals_as_the_live_branch_does() -> R
 
 #[tokio::test]
 async fn no_snapshot_records_a_branch_version_or_an_upgrade_failure_of_its_own() -> Result<(), UpgradeTestError> {
-    let (mut database, _) = at_v1_0_0().await?;
-    insert_v1_0_0_snapshot(&database, "urn:ngsi-ld:Snapshot:published", SnapshotBranch::Published).await?;
+    let (mut database, _) = at(SealedRelease::V1_0_0).await?;
+    insert_snapshot(&database, "urn:ngsi-ld:Snapshot:published", SnapshotBranch::Published, SealedRelease::V1_0_0).await?;
 
     database.migrate_to_current().await?;
 

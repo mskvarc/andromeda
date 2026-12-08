@@ -8,7 +8,7 @@
 
 use crate::fixtures::{
     registrations::insert_registration,
-    rehearsal::at_v1_0_0,
+    rehearsal::at,
     statements::{insert, insert_returning, instant, json_document, smallint},
     test_error::UpgradeTestError,
 };
@@ -22,6 +22,7 @@ use andromeda_subscription_forwarding::{
     receiver::ReceiverEndpoint,
     redirect_ledger::{OwedRedirect, RedirectLedger, RedirectTarget},
 };
+use andromeda_upgrade_tests::release_schema::SealedRelease;
 use pretty_assertions::assert_eq;
 use sea_query::Expr;
 use serde_json::json;
@@ -100,7 +101,7 @@ fn current_receiver() -> Result<ReceiverEndpoint, UpgradeTestError> {
 
 #[tokio::test]
 async fn a_v1_0_0_companion_and_settled_copy_owe_the_receiver_this_build_serves_once_it_is_adopted() -> Result<(), UpgradeTestError> {
-    let (mut database, _) = at_v1_0_0().await?;
+    let (mut database, _) = at(SealedRelease::V1_0_0).await?;
     let local = insert_subscription(database.pool(), LOCAL, 1, "https://subscriber.example.com/notify").await?;
     let companion = insert_subscription(database.pool(), COMPANION, 2, V1_0_0_RECEIVER).await?;
     insert(

@@ -5,7 +5,7 @@
 //! `deleteAll` of the temporal delete-by-query extension, the pre-count that
 //! holds its matches to `max_matches` and the probe it runs before it removes
 //! the streams it emptied. The streams imply the predicate of no index a
-//! v1.0.0 tenant holds on history, so there, even with sequential scans
+//! sealed release holds on history, so there, even with sequential scans
 //! disabled, the chunk is read whole.
 
 use crate::{
@@ -27,6 +27,7 @@ use andromeda_postgresql_seaquery::{
     setting::{Setting, SettingAssignment, SettingScope},
     statement::Statement,
 };
+use andromeda_upgrade_tests::release_schema::SealedRelease;
 use sea_query::{DeleteStatement, Expr, ExprTrait, Query};
 use sqlx::PgPool;
 
@@ -112,10 +113,10 @@ fn reads_through_created_at_index(plan: &[String], chunk: &RowstoreChunk) -> boo
 /// Holds the plan `statement` builds over the rowstore chunk of the group's
 /// history to a read of the whole chunk before the upgrade, and to a read
 /// through the chunk's copy of the `createdAt` index after it.
-async fn assert_rowstore_chunk_read_through_created_at_index<S: Statement>(statement: fn(&[i64]) -> S) -> Result<(), UpgradeTestError> {
+async fn assert_rowstore_chunk_read_through_created_at_index<S: Statement>(release: SealedRelease, statement: fn(&[i64]) -> S) -> Result<(), UpgradeTestError> {
     let StoredHistory {
         mut database, entity_streams, ..
-    } = stored_history().await?;
+    } = stored_history(release).await?;
     let chunks = rowstore_history_chunks(database.pool()).await?;
     let chunk = chunks.first().ok_or(UpgradeTestError::Missing { what: "the rowstore chunk" })?;
     let before = plan_without_sequential_scans(database.pool(), statement(&entity_streams)).await?;
@@ -130,17 +131,26 @@ async fn assert_rowstore_chunk_read_through_created_at_index<S: Statement>(state
     Ok(())
 }
 
-#[tokio::test]
-async fn a_removal_naming_streams_alone_reads_a_rowstore_chunk_through_its_created_at_index_once_upgraded() -> Result<(), UpgradeTestError> {
-    assert_rowstore_chunk_read_through_created_at_index(stream_removal).await
+async fn a_removal_naming_streams_alone_reads_a_rowstore_chunk_through_its_created_at_index_once_upgraded(
+    release: SealedRelease,
+) -> Result<(), UpgradeTestError> {
+    assert_rowstore_chunk_read_through_created_at_index(release, stream_removal).await
 }
 
-#[tokio::test]
-async fn the_pre_count_of_an_unbounded_delete_all_reads_a_rowstore_chunk_through_its_created_at_index_once_upgraded() -> Result<(), UpgradeTestError> {
-    assert_rowstore_chunk_read_through_created_at_index(unbounded_match_count).await
+crate::from_each_release!(a_removal_naming_streams_alone_reads_a_rowstore_chunk_through_its_created_at_index_once_upgraded);
+
+async fn the_pre_count_of_an_unbounded_delete_all_reads_a_rowstore_chunk_through_its_created_at_index_once_upgraded(
+    release: SealedRelease,
+) -> Result<(), UpgradeTestError> {
+    assert_rowstore_chunk_read_through_created_at_index(release, unbounded_match_count).await
 }
 
-#[tokio::test]
-async fn the_surviving_history_probe_of_emptied_streams_reads_a_rowstore_chunk_through_its_created_at_index_once_upgraded() -> Result<(), UpgradeTestError> {
-    assert_rowstore_chunk_read_through_created_at_index(emptied_stream_removal).await
+crate::from_each_release!(the_pre_count_of_an_unbounded_delete_all_reads_a_rowstore_chunk_through_its_created_at_index_once_upgraded);
+
+async fn the_surviving_history_probe_of_emptied_streams_reads_a_rowstore_chunk_through_its_created_at_index_once_upgraded(
+    release: SealedRelease,
+) -> Result<(), UpgradeTestError> {
+    assert_rowstore_chunk_read_through_created_at_index(release, emptied_stream_removal).await
 }
+
+crate::from_each_release!(the_surviving_history_probe_of_emptied_streams_reads_a_rowstore_chunk_through_its_created_at_index_once_upgraded);

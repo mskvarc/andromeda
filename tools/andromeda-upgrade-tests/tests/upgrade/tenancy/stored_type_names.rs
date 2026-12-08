@@ -3,10 +3,11 @@
 //! read back by this build's type dictionary once the tenant is upgraded, so
 //! the tenant still opens.
 
-use crate::fixtures::{rehearsal::at_v1_0_0, statements::insert, test_error::UpgradeTestError};
+use crate::fixtures::{rehearsal::at, statements::insert, test_error::UpgradeTestError};
 use andromeda_configuration::schema::database::name_cache::NameCacheConfig;
 use andromeda_ngsi_ld_lexicon::entity_type_name::EntityTypeName;
 use andromeda_postgresql_name_dictionary::name_cache::NameCache;
+use andromeda_upgrade_tests::release_schema::SealedRelease;
 use sea_query::Expr;
 
 /// The type v1.0.0 interned for the `objectType` `ex:a{b`, which it expanded
@@ -26,7 +27,7 @@ const INTERNED_URL_BRACE: &str = "https://example.org/{";
 
 #[tokio::test]
 async fn a_type_name_v1_0_0_interned_that_is_no_iri_is_read_back_by_the_type_dictionary_after_the_upgrade() -> Result<(), UpgradeTestError> {
-    let (mut database, _) = at_v1_0_0().await?;
+    let (mut database, _) = at(SealedRelease::V1_0_0).await?;
     for name in [INTERNED_BRACE, INTERNED_PERCENT, INTERNED_URN_BRACE, INTERNED_URL_BRACE] {
         insert(database.pool(), "entity_type_names", vec![("name", Expr::val(name))]).await?;
     }

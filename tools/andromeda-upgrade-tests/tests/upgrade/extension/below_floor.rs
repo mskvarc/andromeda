@@ -10,7 +10,7 @@ use andromeda_postgresql_context_store::{
     tenant_migration::{TenantSchemaState, migrate_single_tenant_db, tenant_schema_state},
 };
 use andromeda_postgresql_seaquery::{command::Command, introspection::extension_version, statement::Statement, test_extension::ExtensionCreationAtVersion};
-use andromeda_upgrade_tests::{upgrade_database::UpgradeDatabase, upgrade_server::UpgradeServer};
+use andromeda_upgrade_tests::{release_schema::SealedRelease, upgrade_database::UpgradeDatabase, upgrade_server::UpgradeServer};
 use pretty_assertions::assert_eq;
 use sea_query::{Alias, Query};
 use std::time::Duration;
@@ -26,7 +26,7 @@ async fn a_timescaledb_below_the_floor_with_an_update_shipped_is_migrated_rather
         .to_query()
         .execute(database.pool())
         .await?;
-    database.migrate_to_v1_0_0().await?;
+    database.migrate_to_release(SealedRelease::V1_0_0).await?;
     let url = server.url().with_database_name(database.database_name());
 
     assert_eq!(tenant_schema_state(database.pool()).await?, TenantSchemaState::NeedsMigration);

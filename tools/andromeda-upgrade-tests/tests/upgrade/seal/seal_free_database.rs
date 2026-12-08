@@ -6,11 +6,12 @@ use crate::fixtures::{
     current_state::{insert_entity_search, insert_evolving_entity, insert_number_attribute, insert_type_member, intern_attribute},
     history::{InstanceIdentity, RECORDED_AT, insert_history_row, insert_stream},
     queues::{QueuedChange, entity_state, insert_append_intent, insert_notification_event, insert_pending_change, temporal_entry},
-    rehearsal::at_v1_0_0,
+    rehearsal::at,
     statements::{count_rows, read_column, read_documents},
     test_error::UpgradeTestError,
     vocabulary::string_element,
 };
+use andromeda_upgrade_tests::release_schema::SealedRelease;
 use pretty_assertions::assert_eq;
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -122,7 +123,7 @@ async fn observe(pool: &PgPool) -> Result<Observation, UpgradeTestError> {
 
 #[tokio::test]
 async fn a_database_holding_no_seal_upgrades_with_nothing_changed() -> Result<(), UpgradeTestError> {
-    let (mut database, keys) = at_v1_0_0().await?;
+    let (mut database, keys) = at(SealedRelease::V1_0_0).await?;
     let note_key = intern_attribute(database.pool(), "https://example.org/note").await?;
     let entity_key = insert_evolving_entity(database.pool(), "urn:ngsi-ld:Store:001", &[keys.store]).await?;
     insert_type_member(database.pool(), entity_key, keys.store, "urn:ngsi-ld:Store:001").await?;

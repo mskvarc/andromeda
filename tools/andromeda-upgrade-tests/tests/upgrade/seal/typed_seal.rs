@@ -4,17 +4,18 @@
 use crate::fixtures::{
     current_state::{insert_entity, insert_number_attribute},
     observed::{assert_typed_seal, current_proofs_as_written, current_seals_as_the_broker_reads, current_sub_attributes},
-    rehearsal::{at_v1_0_0, intern_seal_attribute},
+    rehearsal::{at, intern_seal_attribute},
     statements::{count_rows, read_column},
     test_error::UpgradeTestError,
     vocabulary::{PROOF_CREATED, SEALED_ENTITY_ID, SEALED_TYPE, complete_seals, proof_node, seal_element, seals},
 };
+use andromeda_upgrade_tests::release_schema::SealedRelease;
 use pretty_assertions::assert_eq;
 use serde_json::json;
 
 #[tokio::test]
 async fn a_complete_seal_becomes_a_typed_seal_naming_the_interned_type() -> Result<(), UpgradeTestError> {
-    let (mut database, keys) = at_v1_0_0().await?;
+    let (mut database, keys) = at(SealedRelease::V1_0_0).await?;
     let seal_key = intern_seal_attribute(database.pool()).await?;
     let entity_key = insert_entity(database.pool(), "urn:ngsi-ld:Store:001").await?;
     let seal = seal_element(0, seal_key, &proof_node(), &complete_seals());
@@ -48,7 +49,7 @@ async fn a_complete_seal_becomes_a_typed_seal_naming_the_interned_type() -> Resu
 #[tokio::test]
 async fn a_seal_naming_a_type_no_entity_carries_interns_it_and_names_each_type_once() -> Result<(), UpgradeTestError> {
     const UNSEEN_TYPE: &str = "https://example.org/Warehouse";
-    let (mut database, keys) = at_v1_0_0().await?;
+    let (mut database, keys) = at(SealedRelease::V1_0_0).await?;
     let seal_key = intern_seal_attribute(database.pool()).await?;
     let entity_key = insert_entity(database.pool(), "urn:ngsi-ld:Store:001").await?;
     let subproperties = seals(&json!([{"@id": UNSEEN_TYPE}, {"@id": SEALED_TYPE}, {"@id": UNSEEN_TYPE}]));

@@ -6,8 +6,8 @@
 use crate::fixtures::{
     current_state::{insert_entity, insert_geometry_attribute, intern_attribute},
     database_catalog::index_definition_in,
-    rehearsal::at_v1_0_0,
-    snapshot_records::insert_v1_0_0_snapshot,
+    rehearsal::at,
+    snapshot_records::insert_snapshot,
     statements::name,
     test_error::UpgradeTestError,
 };
@@ -15,6 +15,7 @@ use andromeda_context_space::snapshot_branch::SnapshotBranch;
 use andromeda_ngsi_ld_vocabulary::expanded::properties::{LOCATION, OBSERVATION_SPACE};
 use andromeda_postgresql_branch::snapshot_schema_name;
 use andromeda_postgresql_seaquery::statement::Statement;
+use andromeda_upgrade_tests::release_schema::SealedRelease;
 use pretty_assertions::assert_eq;
 use sea_query::{Order, Query};
 use sqlx::PgPool;
@@ -116,14 +117,14 @@ async fn assert_indexes_leave_marked_rows_out(pool: &PgPool, schema: &str) -> Re
     Ok(())
 }
 
-#[tokio::test]
-async fn only_the_default_location_instances_of_the_live_branch_and_a_snapshot_are_marked_and_both_geometry_indexes_leave_them_out()
--> Result<(), UpgradeTestError> {
-    let (mut database, _) = at_v1_0_0().await?;
+async fn only_the_default_location_instances_of_the_live_branch_and_a_snapshot_are_marked_and_both_geometry_indexes_leave_them_out(
+    release: SealedRelease,
+) -> Result<(), UpgradeTestError> {
+    let (mut database, _) = at(release).await?;
     let location = intern_attribute(database.pool(), LOCATION.as_str()).await?;
     let observation_space = intern_attribute(database.pool(), OBSERVATION_SPACE.as_str()).await?;
     let live = seed(database.pool(), location, observation_space).await?;
-    let snapshot = insert_v1_0_0_snapshot(&database, SNAPSHOT, SnapshotBranch::Published).await?;
+    let snapshot = insert_snapshot(&database, SNAPSHOT, SnapshotBranch::Published, release).await?;
     let branch = database.branch_pool(snapshot, SnapshotBranch::Published).await?;
     let captured = seed(&branch, location, observation_space).await?;
     branch.close().await;
@@ -139,3 +140,5 @@ async fn only_the_default_location_instances_of_the_live_branch_and_a_snapshot_a
     database.drop_database().await?;
     Ok(())
 }
+
+crate::from_each_release!(only_the_default_location_instances_of_the_live_branch_and_a_snapshot_are_marked_and_both_geometry_indexes_leave_them_out);

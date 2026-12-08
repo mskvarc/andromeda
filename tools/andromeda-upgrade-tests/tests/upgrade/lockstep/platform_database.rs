@@ -12,21 +12,28 @@ use crate::{
             platform_applied_through,
             public_applied_through,
         },
-        rehearsal::{intern_seal_attribute, platform_at_v1_0_0},
-        snapshot_records::insert_v1_0_0_snapshot,
+        rehearsal::{intern_seal_attribute, platform_at},
+        snapshot_records::insert_snapshot,
         test_error::UpgradeTestError,
     },
     lockstep::sealed_branch::{assert_converted, seed_sealed_entity},
 };
 use andromeda_context_space::snapshot_branch::SnapshotBranch;
+use andromeda_upgrade_tests::release_schema::SealedRelease;
 use pretty_assertions::assert_eq;
 
 #[tokio::test]
 async fn the_platform_database_converts_the_seals_of_its_snapshot_branches_as_its_live_branch_does() -> Result<(), UpgradeTestError> {
-    let (mut database, keys) = platform_at_v1_0_0().await?;
+    let (mut database, keys) = platform_at(SealedRelease::V1_0_0).await?;
     let seal_key = intern_seal_attribute(database.pool()).await?;
     seed_sealed_entity(database.pool(), keys, seal_key).await?;
-    let snapshot = insert_v1_0_0_snapshot(&database, "urn:ngsi-ld:Snapshot:default-tenant", SnapshotBranch::Published).await?;
+    let snapshot = insert_snapshot(
+        &database,
+        "urn:ngsi-ld:Snapshot:default-tenant",
+        SnapshotBranch::Published,
+        SealedRelease::V1_0_0,
+    )
+    .await?;
     let pool = database.branch_pool(snapshot, SnapshotBranch::Published).await?;
     seed_sealed_entity(&pool, keys, seal_key).await?;
     pool.close().await;

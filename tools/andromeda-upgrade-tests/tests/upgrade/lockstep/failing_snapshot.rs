@@ -5,8 +5,8 @@
 use crate::{
     fixtures::{
         ledgers::{branch_applied_through, last_branch_migration, last_tenant_migration, public_applied_through},
-        rehearsal::{Keys, at_v1_0_0, intern_seal_attribute},
-        snapshot_records::insert_v1_0_0_snapshot,
+        rehearsal::{Keys, at, intern_seal_attribute},
+        snapshot_records::insert_snapshot,
         statements::name,
         test_error::UpgradeTestError,
     },
@@ -27,7 +27,7 @@ use andromeda_postgresql_context_store::{
     migration_set::branch::BRANCH_LEDGER,
 };
 use andromeda_postgresql_seaquery::command::Command;
-use andromeda_upgrade_tests::{release_schema::V1_0_0_LAST_BRANCH_MIGRATION, upgrade_database::UpgradeDatabase, upgrade_database_error::UpgradeDatabaseError};
+use andromeda_upgrade_tests::{release_schema::SealedRelease, upgrade_database::UpgradeDatabase, upgrade_database_error::UpgradeDatabaseError};
 use pretty_assertions::assert_eq;
 use sea_query::Table;
 
@@ -49,10 +49,10 @@ struct StoppingTenant {
 
 /// Builds the [`StoppingTenant`].
 async fn stopping_tenant() -> Result<StoppingTenant, UpgradeTestError> {
-    let (database, keys) = at_v1_0_0().await?;
+    let (database, keys) = at(SealedRelease::V1_0_0).await?;
     let seal_key = intern_seal_attribute(database.pool()).await?;
-    let following = insert_v1_0_0_snapshot(&database, "urn:ngsi-ld:Snapshot:following", SnapshotBranch::Published).await?;
-    let failing = insert_v1_0_0_snapshot(&database, "urn:ngsi-ld:Snapshot:failing", SnapshotBranch::Staging).await?;
+    let following = insert_snapshot(&database, "urn:ngsi-ld:Snapshot:following", SnapshotBranch::Published, SealedRelease::V1_0_0).await?;
+    let failing = insert_snapshot(&database, "urn:ngsi-ld:Snapshot:failing", SnapshotBranch::Staging, SealedRelease::V1_0_0).await?;
     for (key, branch) in [(following, SnapshotBranch::Published), (failing, SnapshotBranch::Staging)] {
         let pool = database.branch_pool(key, branch).await?;
         seed_sealed_entity(&pool, keys, seal_key).await?;
@@ -106,7 +106,7 @@ async fn a_snapshot_branch_that_cannot_convert_its_seals_stops_the_upgrade_befor
     );
     assert_eq!(
         branch_applied_through(database.pool(), failing, SnapshotBranch::Staging).await?,
-        Some(V1_0_0_LAST_BRANCH_MIGRATION)
+        Some(SealedRelease::V1_0_0.last_branch_migration())
     );
     let pool = database.branch_pool(failing, SnapshotBranch::Staging).await?;
     assert_held_seal_unconverted(&pool).await?;
@@ -142,8 +142,8 @@ async fn a_stopped_upgrade_resumes_once_the_snapshot_branch_can_follow() -> Resu
 
 #[tokio::test]
 async fn a_snapshot_branch_whose_ledger_cannot_be_read_stops_the_upgrade_before_any_migration() -> Result<(), UpgradeTestError> {
-    let (mut database, _) = at_v1_0_0().await?;
-    let lost = insert_v1_0_0_snapshot(&database, "urn:ngsi-ld:Snapshot:ledger-lost", SnapshotBranch::Published).await?;
+    let (mut database, _) = at(SealedRelease::V1_0_0).await?;
+    let lost = insert_snapshot(&database, "urn:ngsi-ld:Snapshot:ledger-lost", SnapshotBranch::Published, SealedRelease::V1_0_0).await?;
     Table::drop()
         .table((snapshot_schema(lost, SnapshotBranch::Published), name(BRANCH_LEDGER)))
         .to_owned()

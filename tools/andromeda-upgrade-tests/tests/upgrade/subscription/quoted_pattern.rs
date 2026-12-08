@@ -4,7 +4,7 @@
 //! stored text reads as the same filter, so the upgrade rewrites no row.
 
 use crate::fixtures::{
-    rehearsal::at_v1_0_0,
+    rehearsal::at,
     statements::{insert, instant, json_document, smallint},
     test_error::UpgradeTestError,
 };
@@ -14,6 +14,7 @@ use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Ident
 use andromeda_postgresql_context_store::subscription::repo::SubscriptionRepository;
 use andromeda_postgresql_name_dictionary::name_cache::NameCache;
 use andromeda_subscription::store::SubscriptionStore;
+use andromeda_upgrade_tests::release_schema::SealedRelease;
 use pretty_assertions::assert_eq;
 use sea_query::Expr;
 use serde_json::json;
@@ -70,7 +71,7 @@ fn subscription_id(index: usize) -> String {
 
 #[tokio::test]
 async fn a_q_holding_quoted_patterns_reads_back_with_each_pattern_bare_unless_the_bare_form_would_change_it() -> Result<(), UpgradeTestError> {
-    let (mut database, _) = at_v1_0_0().await?;
+    let (mut database, _) = at(SealedRelease::V1_0_0).await?;
     for (index, (stored, _)) in STORED_AND_READ.iter().enumerate() {
         insert_filtered_subscription(database.pool(), &subscription_id(index), stored).await?;
     }

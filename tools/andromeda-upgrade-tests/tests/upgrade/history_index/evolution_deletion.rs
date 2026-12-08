@@ -12,6 +12,7 @@ use crate::{
 use andromeda_context_space::context_target::ContextTarget;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_postgresql_seaquery::{introspection::current_setting, setting::Setting, statement::Statement};
+use andromeda_upgrade_tests::release_schema::SealedRelease;
 use pretty_assertions::assert_eq;
 use sea_query::Query;
 use sqlx::PgPool;
@@ -24,9 +25,10 @@ async fn decompression_bound(pool: &PgPool) -> Result<String, UpgradeTestError> 
     Ok(select.to_query_scalar::<String>().fetch_one(pool).await?)
 }
 
-#[tokio::test]
-async fn deleting_a_temporal_evolution_removes_its_history_from_both_chunks_while_a_statement_may_decompress_one_row() -> Result<(), UpgradeTestError> {
-    let history = stored_history().await?;
+async fn deleting_a_temporal_evolution_removes_its_history_from_both_chunks_while_a_statement_may_decompress_one_row(
+    release: SealedRelease,
+) -> Result<(), UpgradeTestError> {
+    let history = stored_history(release).await?;
     let removal = history.entity_removal();
     let StoredHistory { mut database, .. } = history;
     database.migrate_to_current().await?;
@@ -46,3 +48,5 @@ async fn deleting_a_temporal_evolution_removes_its_history_from_both_chunks_whil
     database.drop_database().await?;
     Ok(())
 }
+
+crate::from_each_release!(deleting_a_temporal_evolution_removes_its_history_from_both_chunks_while_a_statement_may_decompress_one_row);

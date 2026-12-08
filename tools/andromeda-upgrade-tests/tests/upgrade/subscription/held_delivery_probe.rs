@@ -6,7 +6,7 @@
 
 use crate::fixtures::{
     deliveries::{insert_delivery, insert_event, insert_subscription},
-    rehearsal::at_v1_0_0,
+    rehearsal::at,
     statements::{insert, instant, name, read_column, uuid},
     test_error::UpgradeTestError,
 };
@@ -36,7 +36,7 @@ use andromeda_postgresql_seaquery::{
     statement::Statement,
 };
 use andromeda_retry::schedule::BackoffSchedule;
-use andromeda_upgrade_tests::upgrade_database::UpgradeDatabase;
+use andromeda_upgrade_tests::{release_schema::SealedRelease, upgrade_database::UpgradeDatabase};
 use pretty_assertions::assert_eq;
 use sea_query::{Expr, ExprTrait, Order, Query, SelectStatement, SimpleExpr};
 use sqlx::PgPool;
@@ -69,7 +69,7 @@ const PROBE_AFTER: Duration = Duration::from_secs(5);
 /// the first `changes` of [`CHANGES`], each the creation that its own write
 /// committed; returns the database, the Subscription's key and the events'.
 async fn with_changes(changes: usize) -> Result<(UpgradeDatabase, i64, Vec<i64>), UpgradeTestError> {
-    let (mut database, _) = at_v1_0_0().await?;
+    let (mut database, _) = at(SealedRelease::V1_0_0).await?;
     let subscription = insert_subscription(database.pool()).await?;
     let events = insert_events(database.pool(), changes).await?;
     database.migrate_to_current().await?;
@@ -404,7 +404,7 @@ async fn an_exhausted_delivery_that_is_not_the_probe_leaves_the_probe_as_it_is()
 
 #[tokio::test]
 async fn the_upgrade_takes_back_the_earliest_change_of_a_hold_whose_probe_is_a_later_one() -> Result<(), UpgradeTestError> {
-    let (mut database, _) = at_v1_0_0().await?;
+    let (mut database, _) = at(SealedRelease::V1_0_0).await?;
     let subscription = insert_subscription(database.pool()).await?;
     let events = insert_events(database.pool(), 3).await?;
     let event = |change: usize| events.get(change).copied().ok_or(UpgradeTestError::Missing { what: "the event of a change" });

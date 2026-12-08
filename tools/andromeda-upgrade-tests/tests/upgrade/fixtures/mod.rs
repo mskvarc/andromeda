@@ -1,4 +1,4 @@
-//! The rows a v1.0.0 tenant stored, written as that release wrote them, the
+//! The rows a tenant of a sealed release stored, written as it wrote them, the
 //! reads that hold the upgraded rows to what the migrations promise, the
 //! registry and catalogue the tenant template is checked through, and the
 //! broker's temporal store.
@@ -8,6 +8,7 @@ pub(crate) mod columnstore;
 pub(crate) mod current_state;
 pub(crate) mod database_catalog;
 pub(crate) mod deliveries;
+pub(crate) mod each_release;
 pub(crate) mod history;
 pub(crate) mod ledgers;
 pub(crate) mod observed;

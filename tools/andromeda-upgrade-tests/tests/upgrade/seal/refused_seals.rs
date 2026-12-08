@@ -7,7 +7,7 @@
 use crate::fixtures::{
     current_state::{insert_entity, insert_number_attribute},
     observed::current_seals_as_the_broker_reads,
-    rehearsal::{at_v1_0_0, intern_seal_attribute},
+    rehearsal::{at, intern_seal_attribute},
     statements::read_documents,
     test_error::UpgradeTestError,
     vocabulary::{
@@ -24,6 +24,7 @@ use crate::fixtures::{
         seals_naming,
     },
 };
+use andromeda_upgrade_tests::release_schema::SealedRelease;
 use pretty_assertions::assert_eq;
 use serde_json::{Value, json};
 
@@ -93,7 +94,7 @@ fn refused_seals() -> Vec<(&'static str, Value, Value)> {
 
 #[tokio::test]
 async fn a_seal_no_write_admits_is_dropped_beside_a_complete_one_that_is_kept() -> Result<(), UpgradeTestError> {
-    let (mut database, keys) = at_v1_0_0().await?;
+    let (mut database, keys) = at(SealedRelease::V1_0_0).await?;
     let seal_key = intern_seal_attribute(database.pool()).await?;
     let refused = refused_seals();
     for (position, (_, proof, subproperties)) in refused.iter().enumerate() {

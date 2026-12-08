@@ -5,7 +5,7 @@
 
 use crate::fixtures::{
     ledgers::{branch_applied_through, last_branch_migration},
-    rehearsal::at_v1_0_0,
+    rehearsal::at,
     snapshot_records::snapshot_key_of,
     statements::{count_rows, name},
     test_error::UpgradeTestError,
@@ -17,6 +17,7 @@ use andromeda_ngsi_ld_model::snapshot::SnapshotStatus;
 use andromeda_postgresql_context_store::snapshot::repo::SnapshotRepository;
 use andromeda_postgresql_seaquery::statement::Statement;
 use andromeda_snapshot::store::{InsertSnapshotParams, SnapshotStore};
+use andromeda_upgrade_tests::release_schema::SealedRelease;
 use chrono::{TimeDelta, Utc};
 use pretty_assertions::assert_eq;
 use sea_query::{Expr, ExprTrait, Query};
@@ -40,7 +41,7 @@ async fn rewrite_schemas(pool: &PgPool) -> Result<Vec<String>, UpgradeTestError>
 
 #[tokio::test]
 async fn the_upgrade_leaves_no_rewrite_schema_and_a_snapshot_created_after_it_builds_its_branch() -> Result<(), UpgradeTestError> {
-    let (mut database, _) = at_v1_0_0().await?;
+    let (mut database, _) = at(SealedRelease::V1_0_0).await?;
     database.migrate_to_current().await?;
     assert_eq!(rewrite_schemas(database.pool()).await?, Vec::<String>::new());
 
@@ -78,7 +79,7 @@ async fn the_upgrade_leaves_no_rewrite_schema_and_a_snapshot_created_after_it_bu
 
 #[tokio::test]
 async fn a_tenant_holding_no_subscription_and_no_snapshot_upgrades_with_nothing_changed() -> Result<(), UpgradeTestError> {
-    let (mut database, _) = at_v1_0_0().await?;
+    let (mut database, _) = at(SealedRelease::V1_0_0).await?;
 
     database.migrate_to_current().await?;
 

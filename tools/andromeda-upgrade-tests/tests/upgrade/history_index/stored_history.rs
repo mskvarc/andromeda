@@ -1,20 +1,20 @@
-//! History as a v1.0.0 tenant stored it: the observations and deletions of
-//! two Entities in a chunk the columnstore holds and in a later chunk the
-//! rowstore holds, and a Snapshot branch holding history of its own in its
-//! plain `attribute_history`.
+//! History as a tenant of a sealed release stored it: the observations and
+//! deletions of two Entities in a chunk the columnstore holds and in a later
+//! chunk the rowstore holds, and a Snapshot branch holding history of its own
+//! in its plain `attribute_history`.
 
 use crate::fixtures::{
     columnstore::{convert_history_to_columnstore, history_chunks_in_columnstore},
     current_state::{insert_entity, insert_evolving_entity, intern_attribute},
     history::{InstanceIdentity, RECORDED_AT, insert_history_row, insert_stream, insert_tombstone},
-    rehearsal::at_v1_0_0,
-    snapshot_records::insert_v1_0_0_snapshot,
+    rehearsal::at,
+    snapshot_records::insert_snapshot,
     statements::name,
     test_error::UpgradeTestError,
 };
 use andromeda_context_space::{snapshot_branch::SnapshotBranch, snapshot_key::SnapshotKey};
 use andromeda_postgresql_seaquery::statement::Statement;
-use andromeda_upgrade_tests::upgrade_database::UpgradeDatabase;
+use andromeda_upgrade_tests::{release_schema::SealedRelease, upgrade_database::UpgradeDatabase};
 use pretty_assertions::assert_eq;
 use sea_query::{Asterisk, Expr, Func, Query};
 use sqlx::PgPool;
@@ -76,9 +76,9 @@ const ROWSTORE: [StreamRows; 3] = [
 /// What the Snapshot's branch holds of its one stream.
 const CAPTURED: StreamRows = StreamRows { rows: 3, deletions: 1 };
 
-/// A tenant v1.0.0 stored, holding the history the group upgrades.
+/// A tenant of a sealed release, holding the history the group upgrades.
 pub(crate) struct StoredHistory {
-    /// The tenant database, at the v1.0.0 schema until a test upgrades it.
+    /// The tenant database, at the release's schema until a test upgrades it.
     pub(crate) database: UpgradeDatabase,
     /// The published Snapshot whose branch holds history of its own.
     pub(crate) snapshot: SnapshotKey,
@@ -149,12 +149,12 @@ async fn record(pool: &PgPool, stream_key: i64, recorded_at: &str, rows: StreamR
     Ok(())
 }
 
-/// A tenant at the v1.0.0 schema holding the group's history. The first
-/// chunk is written and converted to the columnstore with the layout the
+/// A tenant at the schema `release` sealed holding the group's history. The
+/// first chunk is written and converted to the columnstore with the layout the
 /// broker gives it, then the later chunk is written, so it stays in the
 /// rowstore, and the Snapshot's branch is written last.
-pub(crate) async fn stored_history() -> Result<StoredHistory, UpgradeTestError> {
-    let (database, keys) = at_v1_0_0().await?;
+pub(crate) async fn stored_history(release: SealedRelease) -> Result<StoredHistory, UpgradeTestError> {
+    let (database, keys) = at(release).await?;
     let pool = database.pool();
     let humidity = intern_attribute(pool, HUMIDITY).await?;
     let entity_key = insert_evolving_entity(pool, ENTITY, &[keys.store]).await?;
@@ -172,7 +172,7 @@ pub(crate) async fn stored_history() -> Result<StoredHistory, UpgradeTestError> 
         record(pool, stream, LATER, rows).await?;
     }
     assert_eq!(history_chunks_in_columnstore(pool).await?, [true, false]);
-    let snapshot = insert_v1_0_0_snapshot(&database, SNAPSHOT, SnapshotBranch::Published).await?;
+    let snapshot = insert_snapshot(&database, SNAPSHOT, SnapshotBranch::Published, release).await?;
     let branch = database.branch_pool(snapshot, SnapshotBranch::Published).await?;
     let captured_key = insert_entity(&branch, ENTITY).await?;
     let snapshot_stream = insert_stream(&branch, captured_key, keys.temperature).await?;

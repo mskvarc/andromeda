@@ -9,7 +9,7 @@ use crate::fixtures::{
 use andromeda_ngsi_ld_lexicon::{tenant::TenantName, tenant_database_name::TenantDatabaseName};
 use andromeda_postgresql_context_store::tenant_database_naming::derive_database_name;
 use andromeda_tenancy::{database::TenantDatabase, registered_tenant::RegisteredTenant};
-use andromeda_upgrade_tests::{upgrade_database::UpgradeDatabase, upgrade_server::UpgradeServer};
+use andromeda_upgrade_tests::{release_schema::SealedRelease, upgrade_database::UpgradeDatabase, upgrade_server::UpgradeServer};
 use pretty_assertions::assert_eq;
 
 /// The suffix v1.0.0 put after the label of the tenant `acme`: the low 32 bits
@@ -24,7 +24,7 @@ const GLOBEX_V1_0_0_SUFFIX: &str = "cd13640c";
 async fn tenants_v1_0_0_registered_keep_their_database_names_and_a_new_tenant_sharing_a_label_gets_its_own() -> Result<(), UpgradeTestError> {
     let server = UpgradeServer::from_environment()?;
     let database = UpgradeDatabase::create(&server).await?;
-    database.migrate_platform_to_v1_0_0().await?;
+    database.migrate_platform_to_release(SealedRelease::V1_0_0).await?;
     // The prefix keeps the databases the registry creates apart from every
     // other rehearsal's, and v1.0.0 put the same suffix after any prefix.
     let prefix = fresh_prefix()?;

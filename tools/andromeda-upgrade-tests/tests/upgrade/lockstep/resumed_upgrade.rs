@@ -4,20 +4,21 @@
 use crate::{
     fixtures::{
         ledgers::{branch_applied_through, last_branch_migration},
-        rehearsal::{at_v1_0_0, intern_seal_attribute},
-        snapshot_records::insert_v1_0_0_snapshot,
+        rehearsal::{at, intern_seal_attribute},
+        snapshot_records::insert_snapshot,
         test_error::UpgradeTestError,
     },
     lockstep::sealed_branch::{SEAL_CONVERSION, assert_converted, seed_sealed_entity},
 };
 use andromeda_context_space::snapshot_branch::SnapshotBranch;
+use andromeda_upgrade_tests::release_schema::SealedRelease;
 use pretty_assertions::assert_eq;
 
 #[tokio::test]
 async fn a_snapshot_branch_behind_public_converts_its_seals_before_the_types_change() -> Result<(), UpgradeTestError> {
-    let (mut database, keys) = at_v1_0_0().await?;
+    let (mut database, keys) = at(SealedRelease::V1_0_0).await?;
     let seal_key = intern_seal_attribute(database.pool()).await?;
-    let published = insert_v1_0_0_snapshot(&database, "urn:ngsi-ld:Snapshot:published", SnapshotBranch::Published).await?;
+    let published = insert_snapshot(&database, "urn:ngsi-ld:Snapshot:published", SnapshotBranch::Published, SealedRelease::V1_0_0).await?;
     let pool = database.branch_pool(published, SnapshotBranch::Published).await?;
     seed_sealed_entity(&pool, keys, seal_key).await?;
     pool.close().await;

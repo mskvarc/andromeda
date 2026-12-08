@@ -4,16 +4,17 @@
 //! 5.5.14), so a request naming it is answered as one naming an expired map.
 
 use crate::fixtures::{
-    rehearsal::at_v1_0_0,
+    rehearsal::at,
     statements::{count_rows, insert, insert_returning, instant},
     test_error::UpgradeTestError,
 };
+use andromeda_upgrade_tests::release_schema::SealedRelease;
 use pretty_assertions::assert_eq;
 use sea_query::Expr;
 
 #[tokio::test]
 async fn every_entity_map_v1_0_0_stored_is_removed_with_its_entries_and_links() -> Result<(), UpgradeTestError> {
-    let (mut database, _) = at_v1_0_0().await?;
+    let (mut database, _) = at(SealedRelease::V1_0_0).await?;
     let map_key: i64 = insert_returning(
         database.pool(),
         "entity_maps",
