@@ -9,7 +9,7 @@ use andromeda_test_suite::{
     remote_context::{RemoteContexts, ServedAnswer},
 };
 use googletest::prelude::*;
-use http::header::CACHE_CONTROL;
+use http::{HeaderValue, header::CACHE_CONTROL};
 use ngsi_ld::{
     http::{ContextDelivery, headers::Accept, operation::ContextKindFilter},
     model::{Context, Entity, NgsiLdMediaType},
@@ -36,7 +36,7 @@ async fn n_ctx_exp_9010_an_unreadable_cache_control_does_not_discard_no_store() 
             ServedAnswer::ok()
                 .with_media_type("application/ld+json")
                 .with_header(CACHE_CONTROL, "no-store".parse()?)
-                .with_header(CACHE_CONTROL, "private, note=\u{ff}\u{fe}".parse()?),
+                .with_header(CACHE_CONTROL, HeaderValue::from_bytes("private, note=\u{ff}\u{fe}".as_bytes())?),
         )
         .await?;
     let body_context = broker
