@@ -204,7 +204,7 @@ expect 'the server is the base image'"'"'s PostgreSQL' \
 
 start limits-2g --memory 2g --cpus 2 --
 # timescaledb-tune: shared_buffers 25% and effective_cache_size 75% of memory.
-expect '2g max_connections defaults to 200' "$(sql limits-2g 'SHOW max_connections')" 200
+expect '2g max_connections defaults to 250' "$(sql limits-2g 'SHOW max_connections')" 250
 expect '2g shared_buffers' "$(setting_mb limits-2g shared_buffers)" 512
 expect '2g effective_cache_size' "$(setting_mb limits-2g effective_cache_size)" 1536
 expect '2g max_parallel_workers' "$(sql limits-2g 'SHOW max_parallel_workers')" 2
@@ -217,12 +217,12 @@ expect '2g timescaledb.max_background_workers turned off' \
 	"$(sql limits-2g 'SHOW timescaledb.max_background_workers')" 0
 # The tuner's sizing without TimescaleDB's background workers, 2 CPUs plus 3.
 expect '2g max_worker_processes' "$(sql limits-2g 'SHOW max_worker_processes')" 5
-# The tuner's 4MB for 200 connections would make the ceilings 2688MB
-# (512MB + 200 x 4MB x 2 + 10 x 32MB + 256MB). What the rest leaves, over 200
-# connections' hash tables: (2048MB - 512MB - 10 x 32MB - 256MB) / (200 x 2).
+# The tuner's 3276kB for 250 connections would make the ceilings about 2688MB
+# (512MB + 250 x 3276kB x 2 + 10 x 32MB + 256MB). What the rest leaves, over 250
+# connections' hash tables: (2048MB - 512MB - 10 x 32MB - 256MB) / (250 x 2).
 expect_true '2g work_mem below the tuner'"'"'s' \
-	"$(( $(sql limits-2g "SELECT pg_size_bytes(current_setting('work_mem'))") < $(tuned limits-2g work_mem --memory=2048MB --cpus=2 --max-conns=200) * 1048576 ))"
-expect '2g work_mem fits the memory' "$(sql limits-2g "SELECT pg_size_bytes(current_setting('work_mem')) / 1024")" 2457
+	"$(( $(sql limits-2g "SELECT pg_size_bytes(current_setting('work_mem'))") < $(tuned limits-2g work_mem --memory=2048MB --cpus=2 --max-conns=250) * 1048576 ))"
+expect '2g work_mem fits the memory' "$(sql limits-2g "SELECT pg_size_bytes(current_setting('work_mem')) / 1024")" 1966
 expect '2g logs no memory budget warning' "$(logs_mention limits-2g "$budget_warning")" no
 expect '2g the init and the server hold no POSTGRES_ variable in their environment' \
 	"$(docker exec -u postgres "$prefix-limits-2g" sh -c 'for pid in 1 "$(head -n 1 "$PGDATA/postmaster.pid")"; do tr "\0" "\n" < "/proc/$pid/environ"; done | grep -c "^POSTGRES_"' || :)" 0
@@ -319,19 +319,19 @@ wait_ready "$prefix-limits-2g"
 expect 'ALTER SYSTEM work_mem survives re-tuning' "$(setting_mb limits-2g work_mem)" 48
 file="$(sourcefile limits-2g work_mem)"
 expect 'ALTER SYSTEM work_mem from postgresql.auto.conf' "${file##*/}" postgresql.auto.conf
-# 512MB + 200 x 48MB x 2 + 10 x 32MB + 256MB.
+# 512MB + 250 x 48MB x 2 + 10 x 32MB + 256MB.
 expect 'the memory budget counts ALTER SYSTEM values' \
-	"$(logs_mention limits-2g "$budget_warning of 20288MB exceed the 2048MB available")" yes
+	"$(logs_mention limits-2g "$budget_warning of 25088MB exceed the 2048MB available")" yes
 
 # A runner can have fewer than 4 CPUs, which Docker refuses as --cpus, and less
 # than 8GB of memory, which caps the cgroup limit. The overrides give the tuner
 # both on any host.
 start limits-8g --memory 8g --cpus 2 -e TS_TUNE_MEMORY=8GB -e TS_TUNE_NUM_CPUS=4 --
 expect '8g shared_buffers' "$(setting_mb limits-8g shared_buffers)" 2048
-expect '8g max_connections defaults to 200' "$(sql limits-8g 'SHOW max_connections')" 200
-# 8192MB - 2048MB - 10 x 40MB - 1024MB leaves more than the tuner's value for 200 connections.
+expect '8g max_connections defaults to 250' "$(sql limits-8g 'SHOW max_connections')" 250
+# 8192MB - 2048MB - 10 x 40MB - 1024MB leaves more than the tuner's value for 250 connections.
 expect '8g work_mem is the tuner'"'"'s' "$(setting_mb limits-8g work_mem)" \
-	"$(tuned limits-8g work_mem --memory=8192MB --cpus=4 --max-conns=200)"
+	"$(tuned limits-8g work_mem --memory=8192MB --cpus=4 --max-conns=250)"
 expect '8g max_parallel_workers' "$(sql limits-8g 'SHOW max_parallel_workers')" 4
 # A 32nd of 2048MB shared_buffers, above the tuner's 16MB.
 expect '8g wal_buffers' "$(setting_mb limits-8g wal_buffers)" 64

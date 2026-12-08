@@ -151,8 +151,9 @@ andromeda_tune() {
 		wal_disk_mb=$(( wal_disk_mb / 4 ))
 	fi
 	max_conns="$(andromeda_command_line_max_connections "$@")"
-	# The broker's default pools need about 180 connections.
-	: "${max_conns:=${TS_TUNE_MAX_CONNS:-200}}"
+	# The broker's default pools hold up to 198 connections, and the default
+	# leaves room beside them for the superuser slots and other clients.
+	: "${max_conns:=${TS_TUNE_MAX_CONNS:-250}}"
 	bg_workers="$(andromeda_background_workers)"
 
 	# The tuner refuses fewer than its own default of background workers, and
@@ -279,7 +280,7 @@ andromeda_write_derived() {
 
 # usage: andromeda_work_mem_kb TUNE_MB SHARED_KB AUTOVACUUM_KB [server-args...]
 # The tuner sizes work_mem without hash_mem_multiplier or autovacuum, so its
-# ceilings exceed memory at the default 200 connections in 2GB. Prints the
+# ceilings exceed memory at the default 250 connections in 2GB. Prints the
 # memory left by shared_buffers, every autovacuum worker and
 # maintenance_work_mem, over max_connections hash tables, never above the
 # tuner's value and never below PostgreSQL's 64kB minimum.
