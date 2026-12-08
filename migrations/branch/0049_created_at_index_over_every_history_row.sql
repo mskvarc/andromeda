@@ -1,5 +1,5 @@
 -- ============================================================================
--- 0049: The createdAt index over every history row
+-- 0049: createdAt index over every history row
 -- ============================================================================
 -- Spec: ETSI GS CIM 009 v1.9.1 clauses 5.6.13 and 5.6.16
 --
@@ -9,7 +9,7 @@
 -- checks that no row of an emptied stream survives before it removes the
 -- stream. Each stream-led index that holds only the rows carrying its column
 -- has a predicate the stream key alone does not imply, so none of them serves
--- those statements, and each reads every row of a rowstore chunk.
+-- those statements, and each statement reads every row of a rowstore chunk.
 --
 -- The `createdAt` index holds every row instead. An observation carries the
 -- write instant on `createdAt`, and a deletion, which carries none, sorts

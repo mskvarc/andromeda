@@ -104,7 +104,7 @@ impl<'q> BucketRead<'q> {
         let geo = compiled.entities.geo.as_ref()?;
         let window = BucketWindow::of(compiled.window.timeproperty, compiled.window.interval)?;
         let geoproperty = names.attributes.get_str(geo.geoproperty.as_str())?;
-        GeometryOverlap::of(geo, &GeometryBox::stream_bucket(Expr::col((Rb, TemporalStreamBuckets::Extent)))).map(|overlap| BucketRead {
+        GeometryOverlap::of(geo, &GeometryBox::stream_bucket(Expr::col((Rb, TemporalStreamBuckets::ValueExtent)))).map(|overlap| BucketRead {
             geoproperty,
             overlap,
             window,

@@ -9,16 +9,16 @@ WHERE
   "rb"."attribute_name_key" = $1
   AND (
     (
-      "rb"."extent" && ST_MakeEnvelope($2, $3, $4, $5, $6)
+      "rb"."value_extent" && ST_MakeEnvelope($2, $3, $4, $5, $6)
     )
     OR (
-      "rb"."extent" && ST_MakeEnvelope($7, $3, $8, $5, $6)
+      "rb"."value_extent" && ST_MakeEnvelope($7, $3, $8, $5, $6)
     )
     OR (
-      "rb"."extent" && ST_MakeEnvelope($4, $3, $7, $9, $6)
+      "rb"."value_extent" && ST_MakeEnvelope($4, $3, $7, $9, $6)
     )
     OR (
-      "rb"."extent" && ST_MakeEnvelope($4, $10, $7, $5, $6)
+      "rb"."value_extent" && ST_MakeEnvelope($4, $10, $7, $5, $6)
     )
   )
   AND "rb"."bucket_start" < $11

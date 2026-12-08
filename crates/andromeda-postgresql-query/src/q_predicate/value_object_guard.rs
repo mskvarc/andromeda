@@ -206,7 +206,7 @@ impl ValueObjectGuard {
     /// its first row, and the GIN index `idx_ca_value_object` yields every
     /// instance of an Attribute holding Object values, so each probe has a
     /// partial index of its own, keyed by the Attribute, whose predicate its
-    /// conditions imply. `idx_ca_object_value` holds the instances holding an
+    /// conditions imply. `idx_ca_object_kind` holds the instances holding an
     /// Object value, `idx_ca_json_literal` those holding a JSON literal. A
     /// probe then reads at most what it asks for of its own Attribute. Neither
     /// answers an `= ANY` of an array, so each Attribute is a probe of its

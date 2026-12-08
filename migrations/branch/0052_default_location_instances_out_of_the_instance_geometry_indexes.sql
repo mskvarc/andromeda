@@ -4,23 +4,24 @@
 -- Spec: ETSI GS CIM 009 v1.9.1 clauses 4.5.16.1, 4.10 and 4.23
 --
 -- The default `location` instance, the one carrying no `datasetId`, is held
--- twice: in its `current_attributes` row, and hoisted into the `location`
+-- twice, in its `current_attributes` row and hoisted into the `location`
 -- columns of `entity_search`, where every `location` geo-query and distance
 -- ordering reads it. No reader looks it up through the two instance geometry
--- indexes, which serve the other GeoProperties and the `location` instances
--- carrying a `datasetId`, yet each move of a located Entity rewrites its row
--- and adds an entry to both of them.
+-- indexes, `idx_ca_value_geometry` and `idx_ca_entity_geometry`, which serve
+-- the other GeoProperties and the `location` instances carrying a
+-- `datasetId`, yet each move of a located Entity rewrites its row and adds an
+-- entry to both of them.
 --
 -- `is_hoisted` marks that row. It follows from the grain alone, the core
 -- `location` name with the empty `dataset_key`, so a row keeps it for life,
--- and both indexes leave the marked rows out: a move adds an entry to the
--- primary key alone, unless the location instance has sub-attributes holding
--- keyed scalar values, which `idx_ca_sub_eq_keys` indexes. Every reader of the
--- two indexes states `not is_hoisted`, so the planner proves their predicate
--- from the statement's own text under a generic plan as under a custom one.
--- The instance hoisted when every instance carries a `datasetId` is not
--- marked: which one that is depends on the others, so it stays in both
--- indexes, where the `datasetId` arm reads it.
+-- and both indexes leave the marked rows out. A move then adds an entry to
+-- the primary key alone, unless the location instance has sub-attributes
+-- holding keyed scalar values, which `idx_ca_sub_eq_keys` indexes. Every
+-- reader of the two indexes states `not is_hoisted`, so the planner proves
+-- their predicate from the statement's own text under a generic plan as under
+-- a custom one. The instance hoisted when every instance carries a
+-- `datasetId` is not marked. Which one that is depends on the others, so it
+-- stays in both indexes, where the `datasetId` arm reads it.
 --
 -- The check holds the mark to default instances. It is added `not valid`, so
 -- it tests only the rows written from now on, and validated on its own later.
@@ -34,7 +35,7 @@
 -- on the `entities` row of each located Entity, and, on the live branch,
 -- `trg_ca_name_keys_update`, which reads the transition table of every marked
 -- row and takes `for key share` on the attribute names it references. The
--- block ends at once when the branch holds no attribute instance: the tenant
+-- block ends at once when the branch holds no attribute instance. The tenant
 -- set drops the schema once every branch is marked, and a Snapshot branch
 -- created after that runs this file over relations that are still empty, so
 -- it never names the dropped function. It ends too while no instance has
@@ -73,9 +74,9 @@ drop index idx_ca_value_geometry;
 
 drop index idx_ca_entity_geometry;
 
--- Geo-queries against a named GeoProperty (clause 4.10): every relation tests
--- this box before its exact predicate. The default `location` instance is
--- read hoisted, so it is not held here.
+-- Geo-queries against a named GeoProperty (clause 4.10) test this box in
+-- every relation before its exact predicate. The default `location` instance
+-- is read hoisted, so it is not held here.
 create index idx_ca_value_geometry on current_attributes using gist (attribute_name_key, coalesce(value_geometry_reach, value_geometry_valid, value_geometry))
 where
     value_geometry is not null and not is_hoisted;

@@ -70,7 +70,7 @@ struct ProbedEvolution;
 /// box.
 #[must_use]
 pub(crate) fn probed_bucket_box() -> GeometryBox {
-    GeometryBox::stream_bucket(Expr::col((ProbedBucket, TemporalStreamBuckets::Extent)))
+    GeometryBox::stream_bucket(Expr::col((ProbedBucket, TemporalStreamBuckets::ValueExtent)))
 }
 
 /// The recorded rows of the Evolution `of` names in `branch` whose stream
@@ -129,7 +129,7 @@ fn probed_buckets(schema: Option<&DynIden>, window: &BucketWindow) -> SelectStat
     buckets
         .columns([
             (ProbedBucket, TemporalStreamBuckets::BucketStart),
-            (ProbedBucket, TemporalStreamBuckets::Extent),
+            (ProbedBucket, TemporalStreamBuckets::ValueExtent),
         ])
         .from(qualified(schema, TemporalStreamBuckets::Table).alias(ProbedBucket))
         .and_where(Expr::col((ProbedBucket, TemporalStreamBuckets::StreamKey)).equals((ProbedStream, TemporalAttributeStreams::StreamKey)))
