@@ -195,12 +195,12 @@ expect "no B-tree or GiST index records a rebuild or a queued one" 0 \
 expect "pgstattuple is still absent" 0 "$(sql "SELECT count(*) FROM pg_extension WHERE extname = 'pgstattuple'")"
 
 logs="$(docker logs "$broker" 2>&1)"
-if grep 'autovacuum-overdue' <<< "$logs" | grep -q 'current_attributes'; then
+if grep -q 'current_attributes' < <(grep 'autovacuum-overdue' <<< "$logs"); then
 	pass "autovacuum-overdue is reported for current_attributes"
 else
 	fail "autovacuum-overdue is not reported for current_attributes"
 fi
-if grep 'action completed' <<< "$logs" | grep 'acted' | grep -q 'current_attributes'; then
+if grep -q 'current_attributes' < <(grep 'action completed' <<< "$logs" | grep 'acted'); then
 	pass "the catch-up vacuum logs acted"
 else
 	fail "the catch-up vacuum logs no acted decision"

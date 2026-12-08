@@ -151,7 +151,7 @@ docker restart "$broker" > /dev/null
 wait_broker
 expect "retrieve temporal entity after a restart" 200 \
 	"$(curl -sS -o /dev/null -w '%{http_code}' -H "NGSILD-Tenant: $tenant" "$base/temporal/entities/urn:ngsi-ld:Probe:1")"
-if docker logs "$broker" 2>&1 | grep -qE 'ERROR|not the settings the broker enables'; then
+if grep -qE 'ERROR|not the settings the broker enables' < <(docker logs "$broker" 2>&1); then
 	fail "broker log carries an error"
 	docker logs "$broker" 2>&1 | grep -E 'ERROR|not the settings the broker enables' >&2
 else
@@ -190,7 +190,7 @@ for name in wa wb wc wd; do
 "
 done
 expect "first migration instants of the four tenants with background workers on" 1 "$(printf '%s' "$first_migrations" | sort -u | grep -c .)"
-if docker logs "$broker" 2>&1 | grep -qE 'ERROR|tenant_template_not_copied|tenant_template_unavailable'; then
+if grep -qE 'ERROR|tenant_template_not_copied|tenant_template_unavailable' < <(docker logs "$broker" 2>&1); then
 	fail "broker log with background workers on carries an error or a tenant created without the template"
 	docker logs "$broker" 2>&1 | grep -E 'ERROR|tenant_template_not_copied|tenant_template_unavailable' >&2
 else

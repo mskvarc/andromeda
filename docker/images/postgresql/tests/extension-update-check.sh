@@ -178,7 +178,7 @@ start_refused() {
 	done
 	expect "$2 does not serve" no "$served"
 	if [ -n "${3:-}" ]; then
-		expect "$2 names the refusal" yes "$(docker logs "$broker" 2>&1 | grep -qF -- "$3" && echo yes || echo no)"
+		expect "$2 names the refusal" yes "$(grep -qF -- "$3" < <(docker logs "$broker" 2>&1) && echo yes || echo no)"
 	fi
 	docker rm -f "$broker" > /dev/null
 }
@@ -546,7 +546,7 @@ custom_role_case() {
 	stop_database
 	start_database "$image" -e POSTGRES_USER=custom -e POSTGRES_DB=customdb
 	expect "the health check connects as POSTGRES_USER to POSTGRES_DB" no \
-		"$(docker logs "$database" 2>&1 | grep -q 'does not exist' && echo yes || echo no)"
+		"$(grep -q 'does not exist' < <(docker logs "$database" 2>&1) && echo yes || echo no)"
 	stop_database
 	docker volume rm "$volume" > /dev/null
 }

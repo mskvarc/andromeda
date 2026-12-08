@@ -181,12 +181,12 @@ if [ -n "$missing" ] && grep -q 'capability-unavailable' <<< "$missing" && grep 
 else
 	fail "no capability-unavailable warning names the live branch"
 fi
-if grep 'autovacuum-overdue' <<< "$logs" | grep "$tenant" | grep -q 'entities'; then
+if grep -q 'entities' < <(grep 'autovacuum-overdue' <<< "$logs" | grep "$tenant"); then
 	pass "autovacuum-overdue is reported for entities"
 else
 	fail "autovacuum-overdue is not reported for entities"
 fi
-if grep 'statistics-stale' <<< "$logs" | grep "$tenant" | grep -q 'attribute_census'; then
+if grep -q 'attribute_census' < <(grep 'statistics-stale' <<< "$logs" | grep "$tenant"); then
 	pass "statistics-stale is reported for attribute_census"
 else
 	fail "statistics-stale is not reported for attribute_census"
