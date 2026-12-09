@@ -2,28 +2,42 @@
 
 use andromeda_test_suite::{
     attribute_matcher::{geo_property, property, relationship},
-    broker,
+    broker::{self, BrokerClient},
     entity_matcher::{has_attribute, member_count},
     identity_matcher::has_id,
     namespace::Namespace,
     outcome::Done,
+    raw_call::{call, target},
+    unchecked_page::entities,
 };
 use googletest::prelude::*;
-use ngsi_ld::{
-    http::headers::Accept,
-    model::{
-        Entity,
-        EntityId,
-        GeoProperty,
-        NgsiLdMediaType,
-        OneOrMany,
-        Property,
-        Relationship,
-        Value,
-        geometry::{Position, Shape},
-    },
-    query::type_selection,
+use http::{Method, StatusCode};
+use ngsi_ld::model::{
+    Entity,
+    EntityId,
+    GeoProperty,
+    OneOrMany,
+    Output,
+    Property,
+    Relationship,
+    Value,
+    geometry::{Position, Shape},
 };
+
+/// Query Entities by GET with the type selection text `selection`, as written: the entities of its 200 answer.
+async fn query_by_types(broker: &BrokerClient, selection: &str) -> Result<Vec<Entity<Output>>> {
+    // The type selection of the model prints the or operator as a pipe, so the comma form is sent as written.
+    let response = call(
+        broker,
+        Method::GET,
+        &target("entities", &[("type", selection)]),
+        &[("Accept", "application/json")],
+        None,
+    )
+    .await?;
+    verify_that!(response.status(), eq(StatusCode::OK))?;
+    Ok(entities(&response)?)
+}
 
 /// Pins: a comma-separated type list is a disjunction: each listed type selects its entities, every attribute of
 /// each comes back, and an entity of an unlisted type is left out
@@ -71,16 +85,10 @@ async fn n_qry_typ_0001_a_comma_separated_type_list_is_a_disjunction() -> Result
             .build()?,
     ];
     broker.entities().batch_create(&entities).send().await?.done()?;
-    let page = broker
-        .with_accept(Accept::new(NgsiLdMediaType::Json))
-        .entities()
-        .query()
-        .entity_type(type_selection::entity_type(&vehicle_type).or(&parking_type))
-        .send()
-        .await?;
-    expect_that!(page.items(), len(eq(2)));
-    expect_that!(page.items(), not(contains(has_id(&monument_id))));
-    let vehicle = page.items().iter().find(|entity| entity.id == vehicle_id).or_fail()?;
+    let page = query_by_types(&broker, &format!("{vehicle_type},{parking_type}")).await?;
+    expect_that!(page, len(eq(2)));
+    expect_that!(page, not(contains(has_id(&monument_id))));
+    let vehicle = page.iter().find(|entity| entity.id == vehicle_id).or_fail()?;
     expect_that!(vehicle.entity_type, eq(&OneOrMany::one(vehicle_type.clone())));
     expect_that!(member_count(vehicle), eq(4));
     expect_that!(vehicle, has_attribute("brandName", property().value("Mercedes")));
@@ -94,7 +102,7 @@ async fn n_qry_typ_0001_a_comma_separated_type_list_is_a_disjunction() -> Result
                 .sub_attribute("providedBy", relationship().object(bob_id.clone()))
         )
     );
-    let parking = page.items().iter().find(|entity| entity.id == parking_id).or_fail()?;
+    let parking = page.iter().find(|entity| entity.id == parking_id).or_fail()?;
     expect_that!(parking.entity_type, eq(&OneOrMany::one(parking_type.clone())));
     expect_that!(member_count(parking), eq(6));
     expect_that!(parking, has_attribute("name", property().value("Downtown One")));
@@ -139,34 +147,22 @@ async fn n_qry_typ_0001_a_comma_separated_type_list_is_a_disjunction() -> Result
             .build()?,
     ];
     broker.entities().batch_create(&multi_types).send().await?.done()?;
-    let page_2 = broker
-        .with_accept(Accept::new(NgsiLdMediaType::Json))
-        .entities()
-        .query()
-        .entity_type(type_selection::entity_type(&building_type).or(&parking_kind_type))
-        .send()
-        .await?;
-    expect_that!(page_2.items(), len(eq(3)));
-    let first = page_2.items().iter().find(|entity| entity.id == building_1_id).or_fail()?;
+    let page_2 = query_by_types(&broker, &format!("{building_type},{parking_kind_type}")).await?;
+    expect_that!(page_2, len(eq(3)));
+    let first = page_2.iter().find(|entity| entity.id == building_1_id).or_fail()?;
     expect_that!(first.entity_type, eq(&OneOrMany::one(building_type.clone())));
-    let second = page_2.items().iter().find(|entity| entity.id == building_2_id).or_fail()?;
+    let second = page_2.iter().find(|entity| entity.id == building_2_id).or_fail()?;
     expect_that!(second.entity_type, eq(&OneOrMany::one(parking_kind_type.clone())));
-    let third = page_2.items().iter().find(|entity| entity.id == building_3_id).or_fail()?;
+    let third = page_2.iter().find(|entity| entity.id == building_3_id).or_fail()?;
     expect_that!(third.entity_type.as_slice().len(), eq(2));
-    let page_3 = broker
-        .with_accept(Accept::new(NgsiLdMediaType::Json))
-        .entities()
-        .query()
-        .entity_type(type_selection::entity_type(&parking_kind_type).or(&tourist_type))
-        .send()
-        .await?;
-    expect_that!(page_3.items(), len(eq(2)));
-    let ids = page_3.items().iter().map(|entity| entity.id.clone()).collect::<Vec<EntityId>>();
+    let page_3 = query_by_types(&broker, &format!("{parking_kind_type},{tourist_type}")).await?;
+    expect_that!(page_3, len(eq(2)));
+    let ids = page_3.iter().map(|entity| entity.id.clone()).collect::<Vec<EntityId>>();
     expect_that!(ids, unordered_elements_are![eq(&building_2_id), eq(&building_3_id)]);
-    let second_2 = page_3.items().iter().find(|entity| entity.id == building_2_id).or_fail()?;
+    let second_2 = page_3.iter().find(|entity| entity.id == building_2_id).or_fail()?;
     expect_that!(second_2.entity_type, eq(&OneOrMany::one(parking_kind_type.clone())));
-    let third_2 = page_3.items().iter().find(|entity| entity.id == building_3_id).or_fail()?;
+    let third_2 = page_3.iter().find(|entity| entity.id == building_3_id).or_fail()?;
     expect_that!(third_2.entity_type.as_slice().len(), eq(2));
-    expect_that!(page_3.items(), not(contains(has_id(&building_1_id))));
+    expect_that!(page_3, not(contains(has_id(&building_1_id))));
     Ok(())
 }
