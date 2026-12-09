@@ -4,7 +4,7 @@
 use andromeda_http_extraction::jsonld::JsonLd;
 use andromeda_http_response::extraction_rejection::ExtractorRejection;
 use andromeda_jsonld::user_context_admission::AdmittedContext;
-use andromeda_ngsi_ld_model::request_body::RequestBody;
+use andromeda_ngsi_ld_model::request_body::{Bounding, RequestBody};
 use andromeda_ngsi_ld_problem_details::error_type::NgsiLdErrorType;
 use axum::{
     body::{Body, to_bytes},
@@ -24,7 +24,9 @@ struct RequiredIdentifier {
     id: String,
 }
 
-impl RequestBody for RequiredIdentifier {}
+impl RequestBody for RequiredIdentifier {
+    const BOUNDING: Bounding<RequiredIdentifier> = Bounding::NothingToBound;
+}
 
 /// Build a JSON request carrying the `Content-Length` the extractor requires
 /// before it will look at a body at all: without it the extraction ends in

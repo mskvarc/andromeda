@@ -215,7 +215,10 @@ impl<T: Serialize> Serialize for Clearable<T> {
 
 #[cfg(test)]
 mod tests {
-    use crate::{clearable::Clearable, request_body::RequestBody};
+    use crate::{
+        clearable::Clearable,
+        request_body::{Bounding, RequestBody},
+    };
     use andromeda_json_literal::JsonLiteral;
     use andromeda_ngsi_ld_number::JsonNumber;
     use andromeda_ngsi_ld_representation::{
@@ -241,7 +244,9 @@ mod tests {
         kind: Clearable<Kind>,
     }
 
-    impl RequestBody for WrittenFragment {}
+    impl RequestBody for WrittenFragment {
+        const BOUNDING: Bounding<WrittenFragment> = Bounding::NothingToBound;
+    }
 
     /// A fragment whose member is an object naming a core term.
     #[derive(Debug, Deserialize)]
@@ -250,7 +255,9 @@ mod tests {
         member: Clearable<Typed>,
     }
 
-    impl RequestBody for TypedFragment {}
+    impl RequestBody for TypedFragment {
+        const BOUNDING: Bounding<TypedFragment> = Bounding::NothingToBound;
+    }
 
     /// An object naming the core term `type`.
     #[derive(Debug, PartialEq, Eq, Deserialize)]

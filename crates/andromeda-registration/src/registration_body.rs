@@ -42,7 +42,7 @@ use andromeda_ngsi_ld_model::{
     key_value_pair::KeyValuePair,
     registration::{ContextSourceRegistrationType, forwarding_mode::ForwardingMode, info::RegistrationInfo, operation::CsrOperation},
     registration_management::RegistrationManagementInfo,
-    request_body::RequestBody,
+    request_body::{Bounding, RequestBody},
     time_interval::TimeInterval,
 };
 use andromeda_ngsi_ld_query::dataset_selector::DatasetSelector;
@@ -106,7 +106,11 @@ pub struct RegistrationBody {
 
 // Decoded straight from the request text by the body's own reading, which
 // skips the top-level `@context`.
-impl RequestBody for RegistrationBody {}
+impl RequestBody for RegistrationBody {
+    /// `location`, `observationSpace` and `operationSpace` are each read whole
+    /// before the registration's limits admit them.
+    const BOUNDING: Bounding<RegistrationBody> = Bounding::GeometryReadWhole;
+}
 
 /// Table 5.2.9-1: `information` is an array of at least one block; an empty
 /// array is not allowed.

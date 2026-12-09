@@ -42,7 +42,7 @@ use crate::{
     notification::NotificationTrigger,
     notification_request::NotificationRequest,
     query::temporal_query::TemporalQuery,
-    request_body::RequestBody,
+    request_body::{Bounding, RequestBody},
     subscription::SubscriptionType,
     subscription_member::SubscriptionMember,
 };
@@ -203,7 +203,11 @@ pub struct SubscriptionRequest {
     pub modified_at: (),
 }
 
-impl RequestBody for SubscriptionRequest {}
+impl RequestBody for SubscriptionRequest {
+    /// The reference geometry of a `geoQ` written with JSON coordinates is
+    /// read whole.
+    const BOUNDING: Bounding<SubscriptionRequest> = Bounding::GeometryReadWhole;
+}
 
 impl SubscriptionRequest {
     /// Every member, in the order of Table 5.2.12-1, which the body wrote as

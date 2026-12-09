@@ -35,6 +35,7 @@ pub mod raw_constant;
 pub mod raw_sql;
 pub mod raw_sql_shape;
 pub mod registration_matching;
+pub mod request_body_bounding;
 pub mod scope_grammar;
 mod source_imports;
 mod source_scan;

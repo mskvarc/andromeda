@@ -16,7 +16,7 @@ use andromeda_ngsi_ld_geometry::geometry_census::GeometryPositionLimit;
 use andromeda_ngsi_ld_model::{
     attribute::instance::AttributeValue,
     entity::Entity,
-    request_body::{DecodeBounds, RequestBody},
+    request_body::{DecodeBounds, read_within_bounds},
     request_body_fixture::{BodyContext, OrdinateSpelling, entity_body, json_property_body, polygon_body, user_context_terms},
 };
 use andromeda_ngsi_ld_number::json_value::value_census::JsonValueLimit;
@@ -61,7 +61,7 @@ const fn default_bounds() -> DecodeBounds {
 /// The Entity `text` reads into under `terms`, and the allocations of
 /// reading it a second time.
 fn counted_read(text: &str, terms: &ContextTerms) -> (Entity<AttributeValue>, u64) {
-    let read = || Entity::<AttributeValue>::from_bounded_request_text(text.as_bytes(), terms.reading(), default_bounds()).expect("the body reads");
+    let read = || read_within_bounds::<Entity<AttributeValue>>(text.as_bytes(), terms.reading(), default_bounds()).expect("the body reads");
     drop(read());
     let mut entity = None;
     let measured = allocation_counter::measure(|| entity = Some(read()));

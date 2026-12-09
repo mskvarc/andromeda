@@ -212,6 +212,12 @@ macro_rules! workspace_architecture {
                 $crate::background_spawn::assert_background_work_has_listed_owners(concat!(env!("CARGO_MANIFEST_DIR"), "/", $workspace_root));
             }
 
+            /// Every request body type declares how it is read within the decode bounds, and the declaration agrees with what it holds.
+            #[test]
+            fn request_bodies_declare_what_they_bound() {
+                $crate::request_body_bounding::assert_request_bodies_declare_what_they_bound(concat!(env!("CARGO_MANIFEST_DIR"), "/", $workspace_root));
+            }
+
             /// Every HTTP client the broker sends on is built by the outbound HTTP package.
             #[test]
             fn outbound_http_clients_have_one_owner() {
