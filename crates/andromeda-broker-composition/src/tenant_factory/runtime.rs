@@ -12,7 +12,7 @@ use crate::{
 };
 use andromeda_delivery::{dispatch::TransportDispatcher, mqtt::pool::MqttTransportPool};
 use andromeda_notification::pending_change::PendingCommits;
-use andromeda_task_runtime::supervisor::TaskSupervisor;
+use andromeda_task_runtime::{detached_work::DetachedWork, supervisor::TaskSupervisor};
 use andromeda_tenancy::{
     due_work::DueWorkSource,
     state_factory::{RuntimeActivity, TenantRuntime},
@@ -20,7 +20,6 @@ use andromeda_tenancy::{
 };
 use async_trait::async_trait;
 use std::{sync::Arc, time::SystemTime};
-use tokio_util::task::TaskTracker;
 use tracing::info;
 
 /// Everything one tenant's runtime holds open.
@@ -29,7 +28,7 @@ pub(crate) struct BrokerTenantRuntime {
     /// hits land before the pool closes; `None` when the engine counts none.
     hit_flush: Option<Arc<ContextHitFlush>>,
     /// The hand-offs of committed changes to notification evaluation.
-    handoffs: Vec<TaskTracker>,
+    handoffs: Vec<DetachedWork>,
     /// The committed changes handed to live evaluation and not yet evaluated.
     commits: Arc<PendingCommits>,
     /// The tenant's notification transports, shut down once no task can send.
@@ -129,10 +128,9 @@ async fn stop_supervised_tasks(supervisor: &TaskSupervisor, bound: TeardownBound
 ///
 /// The notification workers have stopped by now, and with them the readers of
 /// the queues, so a hand-off still waiting for room ends at its next send.
-async fn wait_for_handoffs(handoffs: &[TaskTracker]) {
-    for tracker in handoffs {
-        tracker.close();
-        tracker.wait().await;
+async fn wait_for_handoffs(handoffs: &[DetachedWork]) {
+    for handoff in handoffs {
+        handoff.settled().await;
     }
 }
 

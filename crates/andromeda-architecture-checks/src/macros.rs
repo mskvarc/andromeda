@@ -206,6 +206,12 @@ macro_rules! workspace_architecture {
                 $crate::task_runtime_boundary::assert_task_runtime_boundary(concat!(env!("CARGO_MANIFEST_DIR"), "/", $workspace_root));
             }
 
+            /// Background work is started by the task runtime and its listed owners only.
+            #[test]
+            fn background_work_is_started_by_its_listed_owners_only() {
+                $crate::background_spawn::assert_background_work_has_listed_owners(concat!(env!("CARGO_MANIFEST_DIR"), "/", $workspace_root));
+            }
+
             /// Every HTTP client the broker sends on is built by the outbound HTTP package.
             #[test]
             fn outbound_http_clients_have_one_owner() {

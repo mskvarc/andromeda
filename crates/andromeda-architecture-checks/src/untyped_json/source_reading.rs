@@ -10,7 +10,7 @@
 //! segment of another path).
 
 use crate::{
-    source_scan::{is_test_only, item_is_test_only},
+    source_scan::{impl_item_is_test_only, item_is_test_only},
     untyped_json::forbidden_name::{UntypedTree, names_the_json_macro, untyped_tree_of},
 };
 use proc_macro2::{Spacing, TokenStream, TokenTree};
@@ -239,27 +239,6 @@ impl TokenScan {
         }
         next
     }
-}
-
-/// Whether an impl member is compiled only when the `test` configuration is
-/// active.
-///
-/// `syn::ImplItem` is `#[non_exhaustive]`, so the shapes that carry attributes
-/// are tested one by one; any other shape carries none and is never test-only.
-fn impl_item_is_test_only(item: &ImplItem) -> bool {
-    if let ImplItem::Const(member) = item {
-        return is_test_only(&member.attrs);
-    }
-    if let ImplItem::Fn(member) = item {
-        return is_test_only(&member.attrs);
-    }
-    if let ImplItem::Type(member) = item {
-        return is_test_only(&member.attrs);
-    }
-    if let ImplItem::Macro(member) = item {
-        return is_test_only(&member.attrs);
-    }
-    false
 }
 
 /// The path starting at `index` (`a::b::c`), and the index after it.

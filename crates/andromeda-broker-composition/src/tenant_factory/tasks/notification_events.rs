@@ -37,6 +37,7 @@ use andromeda_retry::schedule::BackoffSchedule;
 use andromeda_subscription::{cache::SubscriptionCache, change::SubscriptionChange, store::SubscriptionStore};
 use andromeda_task_runtime::{
     criticality::TaskCriticality,
+    detached_work::DetachedWork,
     keyed_lanes::KeyedLanes,
     registration::TaskRegistration,
     resident_task::ResidentTask,
@@ -59,7 +60,6 @@ use tokio::sync::{
     broadcast::error::{RecvError, TryRecvError},
     mpsc,
 };
-use tokio_util::task::TaskTracker;
 
 /// Committed entity changes one live evaluation lane queues behind the change
 /// it is evaluating; a full lane holds the rest in the tenant's change queue.
@@ -83,7 +83,7 @@ pub(super) struct EntityNotificationStreams {
     pub(super) entity_changes: Arc<Mutex<mpsc::Receiver<PendingChange>>>,
     /// The hand-offs of writes that found the entity queue full, which the
     /// processor waits for when it stops.
-    pub(super) handoffs: TaskTracker,
+    pub(super) handoffs: DetachedWork,
     /// The changes handed to evaluation and not yet evaluated.
     pub(super) commits: Arc<PendingCommits>,
     /// Subscription changes keeping the evaluated set current.

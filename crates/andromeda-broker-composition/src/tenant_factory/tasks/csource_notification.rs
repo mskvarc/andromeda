@@ -44,6 +44,7 @@ use andromeda_retry::schedule::BackoffSchedule;
 use andromeda_subscription::{change::CsourceSubscriptionChange, store::SubscriptionStore};
 use andromeda_task_runtime::{
     criticality::TaskCriticality,
+    detached_work::DetachedWork,
     failure::TaskFailure,
     registration::TaskRegistration,
     resident_task::ResidentTask,
@@ -62,7 +63,6 @@ use tokio::sync::{
     broadcast::error::{RecvError, TryRecvError},
     mpsc,
 };
-use tokio_util::task::TaskTracker;
 
 /// The change streams a context-source notification worker reacts to.
 ///
@@ -75,7 +75,7 @@ pub(super) struct CsourceNotificationStreams {
     pub(super) registrations: Arc<Mutex<mpsc::Receiver<CsrChangeEvent>>>,
     /// The hand-offs of writes that found the registration queue full, which
     /// the worker waits for when it stops.
-    pub(super) handoffs: TaskTracker,
+    pub(super) handoffs: DetachedWork,
     /// Context-source subscription changes keeping the evaluated set current.
     pub(super) subscriptions: broadcast::Sender<CsourceSubscriptionChange>,
     /// The longest a stop spends evaluating what the tenant holds; it is the

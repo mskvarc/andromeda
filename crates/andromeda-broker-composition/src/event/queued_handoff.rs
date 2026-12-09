@@ -8,15 +8,15 @@
 //! queue hands each freed slot to the longest waiter, so the changes of one
 //! write stay in commit order. Once a write waits, a task of its own finishes
 //! the hand-off: the changes have committed, and abandoning the request must
-//! not lose them. Those tasks belong to a tracker the tenant owns, so stopping
-//! the tenant waits for every one of them, and [`settle`] reads the queue empty
-//! before its reader stops.
+//! not lose them. Those tasks belong to detached work the tenant owns, so
+//! stopping the tenant waits for every one of them, and [`settle`] reads the
+//! queue empty before its reader stops.
 
+use andromeda_task_runtime::detached_work::DetachedWork;
 use futures::{future, future::BoxFuture};
 use std::{future::Future, iter};
 use strum::Display;
 use tokio::sync::{mpsc, mpsc::error::TrySendError};
-use tokio_util::task::TaskTracker;
 use tracing::{debug, warn};
 
 /// The kind of change a queue carries, as its log lines name it.
@@ -34,7 +34,7 @@ pub(crate) enum QueuedChange {
 ///
 /// The changes that fit are queued before this returns; the rest are queued
 /// from a task of `handoffs`, which the returned future waits for.
-pub(crate) fn queue_in_order<T, I>(sender: &mpsc::Sender<T>, handoffs: &TaskTracker, changes: I, kind: QueuedChange) -> BoxFuture<'static, ()>
+pub(crate) fn queue_in_order<T, I>(sender: &mpsc::Sender<T>, handoffs: &DetachedWork, changes: I, kind: QueuedChange) -> BoxFuture<'static, ()>
 where
     T: Send + 'static,
     I: IntoIterator<Item = T>,
@@ -53,12 +53,12 @@ where
 
 /// Queue `changes` from a task of `handoffs`, resolving once the last of them
 /// is queued.
-fn wait_for_room<T, I>(sender: mpsc::Sender<T>, handoffs: &TaskTracker, changes: I, kind: QueuedChange) -> BoxFuture<'static, ()>
+fn wait_for_room<T, I>(sender: mpsc::Sender<T>, handoffs: &DetachedWork, changes: I, kind: QueuedChange) -> BoxFuture<'static, ()>
 where
     T: Send + 'static,
     I: Iterator<Item = T> + Send + 'static,
 {
-    let handoff = handoffs.spawn(async move {
+    let handoff = handoffs.start(async move {
         for change in changes {
             if sender.send(change).await.is_err() {
                 debug!(changes = %kind, "no notification evaluation receives the committed changes");
@@ -84,13 +84,12 @@ where
 ///
 /// Returns the first error `accept` fails with; the changes behind it stay
 /// unread.
-pub(crate) async fn settle<T, E, F, Fut>(handoffs: &TaskTracker, receiver: &mut mpsc::Receiver<T>, mut accept: F) -> Result<(), E>
+pub(crate) async fn settle<T, E, F, Fut>(handoffs: &DetachedWork, receiver: &mut mpsc::Receiver<T>, mut accept: F) -> Result<(), E>
 where
     F: FnMut(T) -> Fut,
     Fut: Future<Output = Result<(), E>>,
 {
-    handoffs.close();
-    let finished = handoffs.wait();
+    let finished = handoffs.settled();
     tokio::pin!(finished);
     loop {
         tokio::select! {
@@ -111,6 +110,7 @@ where
 #[cfg(test)]
 mod tests {
     use crate::event::queued_handoff::{QueuedChange, queue_in_order, settle};
+    use andromeda_task_runtime::detached_work::DetachedWork;
     use futures::future;
     use std::{
         convert::Infallible,
@@ -118,14 +118,13 @@ mod tests {
         sync::{Arc, Mutex},
     };
     use tokio::sync::mpsc;
-    use tokio_util::task::TaskTracker;
     use tracing::{
         Level,
         subscriber::{DefaultGuard, set_default},
     };
     use tracing_subscriber::fmt::MakeWriter;
 
-    async fn settled(handoffs: &TaskTracker, receiver: &mut mpsc::Receiver<u32>) -> Vec<u32> {
+    async fn settled(handoffs: &DetachedWork, receiver: &mut mpsc::Receiver<u32>) -> Vec<u32> {
         let mut arrived = Vec::new();
         settle(handoffs, receiver, |change| {
             arrived.push(change);
@@ -139,7 +138,7 @@ mod tests {
     #[tokio::test]
     async fn settling_reads_out_the_changes_still_in_the_queue() {
         let (sender, mut receiver) = mpsc::channel(4);
-        let handoffs = TaskTracker::new();
+        let handoffs = DetachedWork::default();
         queue_in_order(&sender, &handoffs, [1, 2, 3], QueuedChange::Entity).await;
         assert_eq!(settled(&handoffs, &mut receiver).await, [1, 2, 3]);
     }
@@ -147,7 +146,7 @@ mod tests {
     #[tokio::test]
     async fn settling_reads_while_a_handoff_waits_for_room_and_loses_no_change() {
         let (sender, mut receiver) = mpsc::channel(1);
-        let handoffs = TaskTracker::new();
+        let handoffs = DetachedWork::default();
         drop(queue_in_order(&sender, &handoffs, [1, 2, 3, 4, 5], QueuedChange::Entity));
         assert_eq!(settled(&handoffs, &mut receiver).await, [1, 2, 3, 4, 5]);
         assert!(handoffs.is_empty(), "no hand-off is still running once the queue is settled");
@@ -156,7 +155,7 @@ mod tests {
     #[tokio::test]
     async fn settling_closes_the_queue_to_later_changes() {
         let (sender, mut receiver) = mpsc::channel(4);
-        let handoffs = TaskTracker::new();
+        let handoffs = DetachedWork::default();
         settled(&handoffs, &mut receiver).await;
         assert!(sender.try_send(1).is_err(), "a settled queue takes no further change");
     }
@@ -164,7 +163,7 @@ mod tests {
     #[tokio::test]
     async fn settling_stops_at_the_first_refused_change() {
         let (sender, mut receiver) = mpsc::channel(4);
-        let handoffs = TaskTracker::new();
+        let handoffs = DetachedWork::default();
         queue_in_order(&sender, &handoffs, [1, 2, 3], QueuedChange::Entity).await;
         let result = settle(&handoffs, &mut receiver, |change| future::ready(if change == 2 { Err(change) } else { Ok(()) })).await;
         assert_eq!(result, Err(2));
@@ -215,7 +214,7 @@ mod tests {
     async fn a_graceful_stop_logs_no_dropped_change() {
         let (log, _guard) = captured_log();
         let (sender, mut receiver) = mpsc::channel(1);
-        let handoffs = TaskTracker::new();
+        let handoffs = DetachedWork::default();
         drop(queue_in_order(&sender, &handoffs, [1, 2, 3, 4], QueuedChange::Entity));
         assert_eq!(settled(&handoffs, &mut receiver).await, [1, 2, 3, 4]);
         assert!(
@@ -230,7 +229,7 @@ mod tests {
         let (log, _guard) = captured_log();
         let (sender, receiver) = mpsc::channel::<u32>(1);
         drop(receiver);
-        queue_in_order(&sender, &TaskTracker::new(), [1], QueuedChange::Entity).await;
+        queue_in_order(&sender, &DetachedWork::default(), [1], QueuedChange::Entity).await;
         assert!(log.text().contains(NO_RECEIVER_LINE));
     }
 }

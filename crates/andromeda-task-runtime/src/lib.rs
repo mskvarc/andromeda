@@ -7,6 +7,8 @@ mod bounded_driver;
 pub mod control;
 /// The operational effect of an exhausted task.
 pub mod criticality;
+/// Unbounded detached work its owner waits for before it stops.
+pub mod detached_work;
 /// Pure idle-interval backoff schedule for wake-triggered drains.
 pub mod drain_backoff;
 mod drain_driver;

@@ -10,7 +10,7 @@
 
 use crate::{
     source_imports::{Imports, TestCode},
-    source_scan::{collect_use_paths, is_build_script, item_is_test_only, workspace_sources},
+    source_scan::{collect_use_paths, is_broker_production, item_is_test_only, workspace_sources},
 };
 use std::path::Path;
 use syn::{
@@ -22,10 +22,6 @@ use syn::{
 
 /// The package that builds every outbound HTTP client.
 const OWNER: &str = "crates/andromeda-outbound-http/";
-
-/// The source roots of the broker: its library packages and the binary's own
-/// `src/`. The tooling packages are clients of the broker, not the broker.
-const BROKER_ROOTS: [&str; 2] = ["crates/", "src/"];
 
 /// The path prefixes that build an HTTP client or open a client connection.
 const CLIENT_CONSTRUCTIONS: &[&[&str]] = &[
@@ -63,11 +59,7 @@ pub fn assert_outbound_http_has_one_owner(workspace_root: &str) {
 /// Whether the source at a workspace-relative path is broker production code
 /// the rule holds.
 fn is_held(path: &str) -> bool {
-    BROKER_ROOTS.iter().any(|root| path.starts_with(root))
-        && !path.starts_with(OWNER)
-        && !path.contains("/tests/")
-        && !path.ends_with("tests.rs")
-        && !is_build_script(path)
+    is_broker_production(path) && !path.starts_with(OWNER)
 }
 
 /// The violations in the production source at `workspace_path`.
