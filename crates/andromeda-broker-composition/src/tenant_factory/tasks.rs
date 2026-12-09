@@ -77,6 +77,7 @@ use andromeda_subscription::{
     store::SubscriptionStore,
 };
 use andromeda_task_runtime::{
+    detached_work::DetachedWork,
     keyed_slots::KeyedSlots,
     supervisor::TaskSupervisor,
     wake_trigger::{DrainWakeReceiver, WakeHandle},
@@ -84,7 +85,6 @@ use andromeda_task_runtime::{
 use andromeda_temporal::storage_policy::TemporalStoragePolicy;
 use std::{num::NonZeroUsize, sync::Arc, time::Duration};
 use tokio::sync::{Mutex, broadcast, mpsc};
-use tokio_util::task::TaskTracker;
 
 /// Committed registration changes queued for context source notification
 /// evaluation before a further write waits for room.
@@ -138,7 +138,7 @@ impl TenantSignals {
 pub(super) struct TaskSupervision {
     /// The tasks finishing the hand-off of committed changes to notification
     /// evaluation, which the runtime waits for after its tasks stop.
-    pub(super) handoffs: Vec<TaskTracker>,
+    pub(super) handoffs: Vec<DetachedWork>,
     /// The committed changes handed to live evaluation and not yet evaluated,
     /// which the runtime cache reads to spare a tenant with a backlog.
     pub(super) commits: Arc<PendingCommits>,

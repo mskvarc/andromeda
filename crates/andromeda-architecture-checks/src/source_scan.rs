@@ -4,7 +4,7 @@ use std::{
     fs,
     path::{Path, PathBuf},
 };
-use syn::{Attribute, File, Item, UseTree};
+use syn::{Attribute, File, ImplItem, Item, UseTree};
 use walkdir::{DirEntry, WalkDir};
 
 /// The directories holding one workspace package per subdirectory: the broker
@@ -140,6 +140,19 @@ pub(crate) fn is_build_script(workspace_path: &str) -> bool {
     }
 }
 
+/// Whether a workspace-relative path is a production source of the broker:
+/// below the `src/` of a broker package or of the binary, and no test module.
+///
+/// Integration tests, benchmarks, examples and build scripts lie outside those
+/// trees, and the tooling packages are clients of the broker, not the broker.
+pub(crate) fn is_broker_production(workspace_path: &str) -> bool {
+    let in_source_tree = match workspace_path.split('/').collect::<Vec<_>>().as_slice() {
+        ["src", ..] | ["crates", _, "src", ..] => true,
+        [..] => false,
+    };
+    in_source_tree && !workspace_path.contains("/tests/") && !workspace_path.ends_with("tests.rs")
+}
+
 /// Recursively discover every file below one directory that `wanted` selects,
 /// ordered by path.
 ///
@@ -226,6 +239,27 @@ pub(crate) fn item_is_test_only(item: &Item) -> bool {
     false
 }
 
+/// Whether an impl member is compiled only when the `test` configuration is
+/// active.
+///
+/// `syn::ImplItem` is `#[non_exhaustive]`, so the shapes that carry attributes
+/// are tested one by one; any other shape carries none and is never test-only.
+pub(crate) fn impl_item_is_test_only(item: &ImplItem) -> bool {
+    if let ImplItem::Const(member) = item {
+        return is_test_only(&member.attrs);
+    }
+    if let ImplItem::Fn(member) = item {
+        return is_test_only(&member.attrs);
+    }
+    if let ImplItem::Type(member) = item {
+        return is_test_only(&member.attrs);
+    }
+    if let ImplItem::Macro(member) = item {
+        return is_test_only(&member.attrs);
+    }
+    false
+}
+
 /// Call `found` with the full segment list of every path a `use` tree imports.
 pub(crate) fn collect_use_paths(tree: &UseTree, prefix: &mut Vec<String>, found: &mut impl FnMut(&[String])) {
     match tree {
@@ -308,7 +342,7 @@ fn test_only_external_modules(source: &RustSource) -> Vec<PathBuf> {
 
 #[cfg(test)]
 mod tests {
-    use crate::source_scan::{is_build_script, is_production_path};
+    use crate::source_scan::{is_broker_production, is_build_script, is_production_path};
 
     #[test]
     fn a_build_rs_at_the_workspace_root_or_a_package_root_is_a_build_script() {
@@ -322,6 +356,24 @@ mod tests {
         assert!(!is_build_script("crates/andromeda-postgresql-encoding/src/ewkb_build.rs"));
         assert!(!is_build_script("crates/andromeda-postgresql-maintenance/src/rowstore_rebuild.rs"));
         assert!(!is_build_script("crates/andromeda-spatial-index/src/partitioned_rtree/rebuild.rs"));
+    }
+
+    #[test]
+    fn the_source_trees_of_the_broker_packages_and_the_binary_are_broker_production() {
+        assert!(is_broker_production("crates/andromeda-federation/src/lib.rs"));
+        assert!(is_broker_production("crates/andromeda-delivery/src/mqtt/dial.rs"));
+        assert!(is_broker_production("src/main.rs"));
+    }
+
+    #[test]
+    fn tests_benchmarks_build_scripts_and_tooling_are_no_broker_production() {
+        assert!(!is_broker_production("crates/andromeda-http-server/src/execution/bounds_tests.rs"));
+        assert!(!is_broker_production("crates/andromeda-tenancy/src/runtime/tests/flight.rs"));
+        assert!(!is_broker_production("crates/andromeda-http-entity/tests/jsonld_rejection.rs"));
+        assert!(!is_broker_production("crates/andromeda-subscription/benches/subscription_matching/reload.rs"));
+        assert!(!is_broker_production("crates/andromeda-broker-composition/build.rs"));
+        assert!(!is_broker_production("tools/andromeda-test-suite/src/broker.rs"));
+        assert!(!is_broker_production("tools/andromeda-upgrade-tests/src/lib.rs"));
     }
 
     #[test]

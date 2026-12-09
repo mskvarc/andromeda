@@ -11,10 +11,10 @@ use crate::event::queued_handoff::{QueuedChange, queue_in_order};
 use andromeda_context_commit::context_change_event::ContextChangeEvent;
 use andromeda_entity::change_sink::EntityChangeSink;
 use andromeda_notification::pending_change::{PendingChange, PendingCommits};
+use andromeda_task_runtime::detached_work::DetachedWork;
 use futures::future::BoxFuture;
 use std::sync::Arc;
 use tokio::sync::mpsc;
-use tokio_util::task::TaskTracker;
 
 /// Queues committed entity changes for the tenant's live notification
 /// evaluation.
@@ -25,7 +25,7 @@ pub(crate) struct QueuedEntityChangeSink {
     /// The changes handed off and not yet evaluated.
     commits: Arc<PendingCommits>,
     /// The tasks finishing the hand-off of writes that found the queue full.
-    handoffs: TaskTracker,
+    handoffs: DetachedWork,
 }
 
 impl QueuedEntityChangeSink {
@@ -35,13 +35,13 @@ impl QueuedEntityChangeSink {
         QueuedEntityChangeSink {
             sender,
             commits,
-            handoffs: TaskTracker::new(),
+            handoffs: DetachedWork::default(),
         }
     }
 
     /// The tasks finishing the hand-off of writes that found the queue full;
     /// stopping the tenant waits for them.
-    pub(crate) const fn handoffs(&self) -> &TaskTracker {
+    pub(crate) const fn handoffs(&self) -> &DetachedWork {
         &self.handoffs
     }
 

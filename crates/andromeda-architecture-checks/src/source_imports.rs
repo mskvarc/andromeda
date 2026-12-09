@@ -1,5 +1,6 @@
-//! What the `use` declarations of one Rust source bind, so a gate reads a name
-//! written short (`Client::new`) as the full path it stands for.
+//! What the `use` declarations of one Rust source bind, so a gate reads a path
+//! written under an imported, renamed or glob-imported name as the full path it
+//! stands for.
 
 use crate::source_scan::item_is_test_only;
 use std::collections::BTreeMap;
@@ -48,6 +49,11 @@ impl Imports {
                 prefix.push(path.ident.to_string());
                 self.record(&path.tree, prefix);
                 prefix.pop();
+            }
+            UseTree::Name(name) if name.ident == "self" => {
+                if let Some(module) = prefix.last() {
+                    self.named.insert(module.clone(), prefix.clone());
+                }
             }
             UseTree::Name(name) => {
                 self.named
@@ -131,6 +137,21 @@ mod tests {
     }
 
     #[test]
+    fn a_self_import_binds_the_module_name_to_its_full_path() {
+        let source = "use tokio::{spawn as go, task::{self, JoinSet}};";
+        assert_eq!(
+            readings(source, TestCode::Skipped, &["task", "JoinSet"]),
+            vec![path(&["task", "JoinSet"]), path(&["tokio", "task", "JoinSet"])]
+        );
+        assert_eq!(
+            readings(source, TestCode::Skipped, &["JoinSet", "new"]),
+            vec![path(&["JoinSet", "new"]), path(&["tokio", "task", "JoinSet", "new"])]
+        );
+        assert_eq!(readings(source, TestCode::Skipped, &["go"]), vec![path(&["go"]), path(&["tokio", "spawn"])]);
+        assert_eq!(readings(source, TestCode::Skipped, &["spawn"]), vec![path(&["spawn"])]);
+    }
+
+    #[test]
     fn a_glob_reads_a_name_from_its_module() {
         assert_eq!(
             readings("use axum::extract::*;", TestCode::Included, &["Json"]),
@@ -151,5 +172,12 @@ mod tests {
         let source = "#[cfg(test)]\nmod tests {\n    use axum::Json;\n}\n";
         assert_eq!(readings(source, TestCode::Skipped, &["Json"]), vec![path(&["Json"])]);
         assert_eq!(readings(source, TestCode::Included, &["Json"]), vec![path(&["Json"]), path(&["axum", "Json"])]);
+    }
+
+    #[test]
+    fn a_test_only_import_item_binds_only_when_test_code_counts() {
+        let source = "#[cfg(test)] use tokio::spawn as go;";
+        assert_eq!(readings(source, TestCode::Skipped, &["go"]), vec![path(&["go"])]);
+        assert_eq!(readings(source, TestCode::Included, &["go"]), vec![path(&["go"]), path(&["tokio", "spawn"])]);
     }
 }

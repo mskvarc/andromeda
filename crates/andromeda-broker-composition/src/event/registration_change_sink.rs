@@ -8,10 +8,10 @@
 use crate::event::queued_handoff::{QueuedChange, queue_in_order};
 use andromeda_ngsi_ld_model::notification::CsrChangeEvent;
 use andromeda_registration::RegistrationChangeSink;
+use andromeda_task_runtime::detached_work::DetachedWork;
 use futures::future::BoxFuture;
 use std::iter;
 use tokio::sync::mpsc;
-use tokio_util::task::TaskTracker;
 
 /// Queues committed registration changes for the tenant's context source
 /// notification evaluation.
@@ -20,7 +20,7 @@ pub(crate) struct QueuedRegistrationChangeSink {
     /// The queue context source notification evaluation reads.
     sender: mpsc::Sender<CsrChangeEvent>,
     /// The tasks finishing the hand-off of writes that found the queue full.
-    handoffs: TaskTracker,
+    handoffs: DetachedWork,
 }
 
 impl QueuedRegistrationChangeSink {
@@ -28,13 +28,13 @@ impl QueuedRegistrationChangeSink {
     pub(crate) fn new(sender: mpsc::Sender<CsrChangeEvent>) -> QueuedRegistrationChangeSink {
         QueuedRegistrationChangeSink {
             sender,
-            handoffs: TaskTracker::new(),
+            handoffs: DetachedWork::default(),
         }
     }
 
     /// The tasks finishing the hand-off of writes that found the queue full;
     /// stopping the tenant waits for them.
-    pub(crate) const fn handoffs(&self) -> &TaskTracker {
+    pub(crate) const fn handoffs(&self) -> &DetachedWork {
         &self.handoffs
     }
 }
