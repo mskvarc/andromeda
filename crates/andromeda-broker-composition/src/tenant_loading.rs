@@ -18,7 +18,7 @@ use andromeda_task_runtime::{
     supervisor::TaskSupervisor,
     task_name::{TaskName, TaskNameError},
 };
-use andromeda_tenancy::runtime::flight::FlightSlot;
+use andromeda_tenancy::runtime::slot_ticket::SlotTicket;
 use std::time::Duration;
 use thiserror::Error;
 
@@ -48,7 +48,7 @@ pub(crate) enum TenantLoadingRegistrationError {
 pub(crate) fn register_tenant_loading(
     supervisor: &TaskSupervisor,
     build: &TenantBuildConfig,
-) -> Result<KeyedSlots<FlightSlot>, TenantLoadingRegistrationError> {
+) -> Result<KeyedSlots<SlotTicket>, TenantLoadingRegistrationError> {
     let registration = TaskRegistration::new(
         TaskName::try_from("tenant-loading")?,
         TaskCriticality::Observed,

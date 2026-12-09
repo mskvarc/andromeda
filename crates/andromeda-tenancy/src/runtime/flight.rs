@@ -10,41 +10,23 @@
 //! deadline. The request is then shed as saturated, and the request that
 //! retries joins the work still under way or finds it done.
 
-use crate::{error::TenancyError, runtime::admission::saturated, saturated_wait::SaturatedWait, tenant_ref::TenantRef};
-use andromeda_task_runtime::keyed_slots::{Admission, KeyedSlots};
+use crate::{
+    error::TenancyError,
+    runtime::{
+        admission::saturated,
+        slot_ticket::{SlotTicket, offer_ticketed},
+    },
+    saturated_wait::SaturatedWait,
+    tenant_ref::TenantRef,
+};
+use andromeda_task_runtime::keyed_slots::KeyedSlots;
 use andromeda_telemetry::tenancy::record_build_admission_wait;
 use dashmap::{DashMap, mapref::entry::Entry};
-use std::{
-    hash::Hash,
-    sync::{
-        Arc,
-        atomic::{AtomicU64, Ordering},
-    },
-    time::Instant as StdInstant,
-};
+use std::{hash::Hash, sync::Arc, time::Instant as StdInstant};
 use tokio::{
     sync::{Semaphore, watch},
     time::{Instant, timeout_at},
 };
-
-/// The id the next flight is offered under, unique across every set of
-/// flights sharing one set of slots.
-static NEXT_SLOT: AtomicU64 = AtomicU64::new(0);
-
-/// The slot one flight runs under.
-///
-/// Each flight is offered under an id no other has held, so the slots never
-/// refuse one as busy. Work for one key runs at most once at a time because
-/// the flights join every request for the key to the work under way.
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub struct FlightSlot(u64);
-
-impl FlightSlot {
-    /// An id no flight has held yet.
-    fn next() -> FlightSlot {
-        FlightSlot(NEXT_SLOT.fetch_add(1, Ordering::Relaxed))
-    }
-}
 
 /// How a flight ended, `None` while it is under way.
 type Landed<T> = Option<Result<T, TenancyError>>;
@@ -54,13 +36,15 @@ pub(super) struct Flights<K: Eq + Hash, T> {
     /// Each key whose work is under way, with the channel its outcome is
     /// published on.
     in_flight: Arc<DashMap<K, watch::Receiver<Landed<T>>>>,
-    /// The supervised slots every flight runs in.
-    slots: KeyedSlots<FlightSlot>,
+    /// The supervised slots every flight runs in, each under a ticket of its
+    /// own; work for one key runs at most once at a time because the flights
+    /// join every request for the key to the work under way.
+    slots: KeyedSlots<SlotTicket>,
 }
 
 impl<K: Eq + Hash + Clone + Send + Sync + 'static, T: Clone + Send + Sync + 'static> Flights<K, T> {
     /// No work under way, each flight to run in `slots`.
-    pub(super) fn new(slots: KeyedSlots<FlightSlot>) -> Flights<K, T> {
+    pub(super) fn new(slots: KeyedSlots<SlotTicket>) -> Flights<K, T> {
         Flights {
             in_flight: Arc::new(DashMap::new()),
             slots,
@@ -139,11 +123,9 @@ impl<K: Eq + Hash + Clone + Send + Sync + 'static, T: Clone + Send + Sync + 'sta
             publish.send_replace(Some(landed));
             drop(landing);
         };
-        // A refused or cancelled flight drops its publisher unread, which every
-        // request waiting for it reads as cut off.
-        match self.slots.offer(FlightSlot::next(), flight, || {}) {
-            Admission::Started | Admission::Busy => {}
-        }
+        // A cancelled flight drops its publisher unread, which every request
+        // waiting for it reads as cut off.
+        offer_ticketed(&self.slots, flight);
         awaited(outcome, tenant, deadline, wait).await
     }
 }
@@ -163,8 +145,8 @@ async fn awaited<T: Clone + Send + Sync>(
     landed.unwrap_or_else(|| Err(saturated(tenant, wait)))
 }
 
-/// Clears a key's flight however its work ends: run out, refused by the
-/// slots, cut off at shutdown, or never admitted.
+/// Clears a key's flight however its work ends: run out, cut off at shutdown,
+/// or never admitted.
 struct Landing<K: Eq + Hash, T> {
     /// The flights the work is recorded in.
     in_flight: Arc<DashMap<K, watch::Receiver<Landed<T>>>>,

@@ -15,7 +15,7 @@ use crate::{
     registered_tenant::RegisteredTenant,
     runtime::{
         TenantRuntimeManager,
-        flight::FlightSlot,
+        slot_ticket::SlotTicket,
         tests::{FakeFactory, FakeProbe, FakeRegistry, FakeSchedule, GatedFactory, bounded_config, deadline_config, loading_slots, named},
     },
     saturated_wait::SaturatedWait,
@@ -125,7 +125,7 @@ impl TenantDatabase for HeldProvisioning {
 type Manager = TenantRuntimeManager<HeldProvisioning, FakeFactory>;
 
 /// A manager over `registry` whose admission deadline is 300 ms.
-fn manager(registry: &Arc<HeldProvisioning>, factory: &Arc<FakeFactory>, slots: KeyedSlots<FlightSlot>) -> Arc<Manager> {
+fn manager(registry: &Arc<HeldProvisioning>, factory: &Arc<FakeFactory>, slots: KeyedSlots<SlotTicket>) -> Arc<Manager> {
     TenantRuntimeManager::new(
         deadline_config(64, 8, 8),
         Arc::clone(registry),
@@ -364,7 +364,7 @@ async fn finishing_the_loading_slots_cuts_off_the_provisioning_and_sheds_its_wai
 fn gated_manager(
     config: TenancyConfig,
     gate: &Arc<Notify>,
-    slots: KeyedSlots<FlightSlot>,
+    slots: KeyedSlots<SlotTicket>,
 ) -> (Arc<TenantRuntimeManager<HeldProvisioning, GatedFactory>>, Arc<GatedFactory>) {
     let factory = Arc::new(GatedFactory {
         built: AtomicUsize::new(0),

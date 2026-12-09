@@ -4,7 +4,12 @@
 use crate::{
     database::TenantDatabase,
     pending_work::PendingWork,
-    runtime::{TenantRuntimeManager, eviction_rank::EvictionRank, last_used::LastUsed, teardown::next_wake_at},
+    runtime::{
+        TenantRuntimeManager,
+        eviction_rank::EvictionRank,
+        last_used::LastUsed,
+        teardown::{next_wake_at, offer_teardown},
+    },
     state_factory::{TenantRuntime, TenantStateFactory},
     tenant_ref::TenantRef,
 };
@@ -43,10 +48,6 @@ impl<D: TenantDatabase, F: TenantStateFactory> TenantRuntimeManager<D, F> {
             // A retired runtime whose release signal raced a sweep is picked up
             // on the tick instead.
             self.evict_retired_runtimes().await;
-
-            // Reap teardowns and wake probes the request path detached, so the
-            // eviction set does not accumulate finished tasks between shutdowns.
-            self.reap_evictions().await;
 
             let orphaned = self.evict_orphan_runtimes().await;
             if orphaned > 0 {
@@ -121,10 +122,12 @@ impl<D: TenantDatabase, F: TenantStateFactory> TenantRuntimeManager<D, F> {
                 continue;
             }
 
-            let permit = self.teardown_slot().await;
+            let Ok(slot) = self.teardown_slots.reserve().await else {
+                break;
+            };
             if let Some(cached) = self.remove_unleased(&tenant, chosen_at) {
                 record_eviction(EvictionReason::Dormant);
-                self.detach_shutdown(permit, cached.runtime).await;
+                offer_teardown(slot, cached.runtime);
                 if let TenantRef::Named(name) = &tenant {
                     let wake_at = next_wake_at(&self.waker, &probe, now);
                     self.record_schedule(name, now, wake_at).await;
@@ -275,20 +278,23 @@ impl<D: TenantDatabase, F: TenantStateFactory> TenantRuntimeManager<D, F> {
     /// no unleased victim to take (every runtime is held by an in-flight request),
     /// so the caller defers rather than exceeding the connection budget.
     ///
-    /// The teardown slot is taken before the victim is chosen, so nothing is
-    /// awaited between the choice and the removal: the idle sweep counts work
-    /// falling due soon as use, and a victim chosen before a wait for a slot
-    /// would be found used by the time the slot frees. A victim used between
-    /// its choice and its removal is still spared; the next victim is then
-    /// tried, at most once per place, so a wake is deferred only when no
-    /// runtime may be unloaded.
+    /// The teardown slot is reserved before the victim is chosen, so nothing
+    /// is awaited between the choice and the removal: the idle sweep counts
+    /// work falling due soon as use, and a victim chosen before a wait for a
+    /// slot would be found used by the time the slot frees. A victim used
+    /// between its choice and its removal is still spared; the next victim is
+    /// then tried, at most once per place, so a wake is deferred only when no
+    /// runtime may be unloaded. A wake is deferred too once the teardown slots
+    /// are finished, as the broker is then stopping.
     pub(super) async fn evict_one_for_wake(&self, woken: &TenantRef) -> bool {
         for _ in 0..self.config.residency.max_resident.get() {
-            let permit = self.teardown_slot().await;
+            let Ok(slot) = self.teardown_slots.reserve().await else {
+                return false;
+            };
             let Some((victim, chosen_at)) = self.lru_unleased_named(woken) else {
                 return false;
             };
-            if self.evict_holding(permit, victim, chosen_at).await {
+            if self.evict_holding(slot, &victim, chosen_at) {
                 return true;
             }
         }

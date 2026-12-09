@@ -11,7 +11,7 @@ use crate::{
     pending_work::{PendingWork, PendingWorkError, PendingWorkProbe},
     provisional::{Establishment, Retirement},
     registered_tenant::RegisteredTenant,
-    runtime::{TenantRuntimeManager, flight::FlightSlot, last_used::LastUsed, provisional_sweep::ProvisionalSettlement},
+    runtime::{TenantRuntimeManager, last_used::LastUsed, provisional_sweep::ProvisionalSettlement, slot_ticket::SlotTicket},
     runtime_build_failure::RuntimeBuildFailure,
     saturated_wait::SaturatedWait,
     state_factory::{RuntimeActivity, TenantRuntime, TenantStateFactory},
@@ -62,6 +62,7 @@ mod periodic_eviction;
 mod reconcile;
 mod restart;
 mod shutdown;
+mod teardown_slots;
 mod wake_pass;
 mod wake_room;
 mod wake_timing;
@@ -258,7 +259,7 @@ fn named(raw: &str) -> TenantName {
 /// Slots for the loading a manager launches, wider than any test's build
 /// bound so that the build permits alone bound it, and stopped by nothing but
 /// the end of the test.
-fn loading_slots() -> KeyedSlots<FlightSlot> {
+fn loading_slots() -> KeyedSlots<SlotTicket> {
     KeyedSlots::new(NonZeroUsize::MIN.saturating_add(63), CancellationToken::new())
 }
 
@@ -1930,7 +1931,7 @@ async fn a_due_wake_unloads_a_runtime_touched_while_the_wake_waits_for_a_teardow
     let victim = TenantRef::Named(named("victim"));
     drop(manager.resolve_state(&victim, TenantCreationPolicy::MustExist).await.expect("resolves"));
     manager.runtimes.get(&victim).expect("the victim is cached").backdate(Duration::from_secs(5));
-    let slot = Arc::clone(&manager.eviction_permits).acquire_owned().await.expect("the only teardown slot");
+    let slot = manager.teardown_slots.reserve().await.expect("the only teardown slot");
     let waking = tokio::spawn({
         let manager = Arc::clone(&manager);
         async move { manager.wake(&named("woken")).await }
