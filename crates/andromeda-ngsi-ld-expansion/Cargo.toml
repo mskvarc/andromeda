@@ -32,7 +32,7 @@ iri-rs = "4.1.1"
 jsonld = "0.29.1"
 langtag = "1.1.0"
 rdfx = "0.25.0"
-serde = { version = "1.0.229", features = ["derive"] }
+serde = { version = "1.0.230", features = ["derive"] }
 serde_json = { version = "1.0.157", features = ["arbitrary_precision", "raw_value"] }
 strum = { version = "0.28.0", features = ["derive"] }
 thiserror = "2.0.21"
@@ -43,6 +43,6 @@ andromeda-architecture-checks.workspace = true
 andromeda-ngsi-ld-model = { workspace = true, features = ["test-support"] }
 jsonld = { version = "0.29.1", features = ["serde-json"] }
 pretty_assertions = "1.4.1"
-serde = { version = "1.0.229", features = ["derive"] }
+serde = { version = "1.0.230", features = ["derive"] }
 tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread"] }
 url = "2.5.9"

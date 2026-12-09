@@ -37,7 +37,7 @@ indexmap = "2.14.2"
 iri-rs = "4.1.1"
 jsonld = "0.29.1"
 jsonld-syntax = "0.29.1"
-serde = "1.0.229"
+serde = "1.0.230"
 serde_json = { version = "1.0.157", features = ["arbitrary_precision"] }
 strum = { version = "0.28.0", features = ["derive"] }
 thiserror = "2.0.21"

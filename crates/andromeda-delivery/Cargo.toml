@@ -36,7 +36,7 @@ rumqttc = { version = "0.25.1", features = ["use-rustls-no-provider"] }
 rustls = { version = "0.23.48", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
 rustls-platform-verifier = "0.7.1"
 secrecy = "0.10.3"
-serde = "1.0.229"
+serde = "1.0.230"
 serde_json = { version = "1.0.157", features = ["arbitrary_precision", "raw_value"] }
 strum = { version = "0.28.0", features = ["derive"] }
 thiserror = "2.0.21"

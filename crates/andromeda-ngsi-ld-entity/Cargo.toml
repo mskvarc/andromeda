@@ -31,7 +31,7 @@ hashbrown = { version = "0.17.2", default-features = false }
 indexmap = "2.14.2"
 iri-rs = "4.1.1"
 langtag = "1.1.0"
-serde = { version = "1.0.229", features = ["derive"] }
+serde = { version = "1.0.230", features = ["derive"] }
 serde_json = { version = "1.0.157", features = ["arbitrary_precision", "raw_value"] }
 smallvec = "1.16.6"
 strum = { version = "0.28.0", features = ["derive"] }
