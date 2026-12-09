@@ -34,6 +34,7 @@ use andromeda_ngsi_ld_model::attribute::{
     patched::Patched,
 };
 use andromeda_ngsi_ld_vocabulary::{compact::properties as compact_properties, keyword, ngsi_ld_null::NULL_URI};
+use compact_str::CompactString;
 use jsonld::Type;
 use std::slice::from_ref;
 
@@ -116,7 +117,7 @@ fn coerced_time_literal(parent: &TermScope<'_>, key: &str, instance: &MergeInsta
     };
     TimeValueForm::named_by(datatype.as_str())?;
     Some(ExpandedItem::Value(ValueObject {
-        scalar: Scalar::String(text.into_owned()),
+        scalar: Scalar::String(CompactString::from(text)),
         datatype: Some(datatype.as_str().to_owned()),
         language: None,
         direction: None,

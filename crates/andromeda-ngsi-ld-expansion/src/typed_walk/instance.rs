@@ -3,13 +3,14 @@
 //! Each member of the typed instance is expanded exactly as the member its
 //! serialization writes would be, under the key that serialization writes it
 //! with: a typed member is expanded from the node its serialization stands
-//! for (the string it holds, the instant it is, or the JSON text it serializes
-//! to), a value held as a JSON literal is expanded in place, and a geometry
-//! stays the positions the transport read it into.
+//! for (the string it holds, or the JSON text it serializes to), an instant
+//! stays the instant it is, a value held as a JSON literal is expanded in
+//! place, and a geometry stays the positions the transport read it into.
 
 use crate::{
     compact_walk::{
         element::{Expanded, expand_element},
+        literal::expand_instant,
         member::{Written, expand_member, expanded_member},
         object::{KeyedEntry, NodeBuilder, property_name},
     },
@@ -35,8 +36,9 @@ use andromeda_ngsi_ld_model::{
     },
     formed_string::FormedString,
 };
-use andromeda_ngsi_ld_representation::compact_node::{CompactNode, instant_node::InstantNode, string_node::StringNode};
+use andromeda_ngsi_ld_representation::compact_node::{CompactNode, string_node::StringNode};
 use andromeda_ngsi_ld_vocabulary::{compact::properties as compact_properties, keyword, ngsi_ld_null::NULL_URI};
+use chrono::{DateTime, Utc};
 use jsonld::Term;
 use serde::{Serialize, Serializer};
 use serde_json::value::RawValue;
@@ -317,9 +319,26 @@ pub(crate) fn add_counted<F: WrittenField + ?Sized>(node: &mut NodeBuilder, scop
 pub(crate) fn add_field<F: WrittenField + ?Sized>(node: &mut NodeBuilder, scope: &TermScope<'_>, key: &str, field: &F) -> Result<(), Decline> {
     match field.node()? {
         FieldNode::String(text) => add_json(node, scope, key, StringNode::new(text)),
-        FieldNode::Instant(instant) => add_json(node, scope, key, InstantNode::new(instant)),
+        FieldNode::Instant(instant) => add_instant(node, scope, key, instant),
         FieldNode::Json(text) => add_json(node, scope, key, JsonPiece::new(&text)),
     }
+}
+
+/// An instant member, expanded as the scalar spelling it would be while the
+/// expanded value holds the instant.
+fn add_instant(node: &mut NodeBuilder, scope: &TermScope<'_>, key: &str, instant: DateTime<Utc>) -> Result<(), Decline> {
+    let Some(name) = member_name(scope, key)? else {
+        return Ok(());
+    };
+    // As for any scalar, a property-scoped context is one the precomputed
+    // scoped contexts do not cover.
+    if scope.has_scoped_context(key) {
+        return Err(Decline::ScopedScalar);
+    }
+    scope.count_value()?;
+    let items = vec![expand_instant(scope, key, instant)?];
+    node.add_expanded(name, expanded_member(scope, key, items, Written::Single)?);
+    Ok(())
 }
 
 /// A member held as JSON, expanded in place.

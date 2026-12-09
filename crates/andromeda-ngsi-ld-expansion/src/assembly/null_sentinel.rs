@@ -87,13 +87,14 @@ mod tests {
     };
     use andromeda_json_literal::JsonLiteral;
     use andromeda_ngsi_ld_entity::document::value_carrier::ValueCarrier;
+    use compact_str::CompactString;
 
     fn literal(text: &str) -> JsonLiteral {
         JsonLiteral::admit(text).expect("a JSON literal")
     }
 
     fn text(value: &str) -> ExpandedItem {
-        ExpandedItem::Value(ValueObject::plain(Scalar::String(value.to_owned())))
+        ExpandedItem::Value(ValueObject::plain(Scalar::String(CompactString::from(value))))
     }
 
     fn reference(id: &str) -> ExpandedItem {

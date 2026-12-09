@@ -9,15 +9,19 @@
 //! The tree keeps exactly what JSON-LD 1.1 expansion produces (value
 //! objects, JSON literals, node objects, list objects) with every identifier
 //! and IRI still the text expansion produced and every number the exact text
-//! it was written with. One shape is added: a geometry the transport already
+//! it was written with. Two shapes are added. A geometry the transport already
 //! read into its positions stays those positions, so a `GeoProperty` of a
 //! million positions never becomes a million value objects; its `bbox` and its
 //! foreign members stand beside them, the foreign members expanded as the
-//! members of any node.
+//! members of any node. An instant member of the typed model stays the instant
+//! it is, so it is not spelled only for assembly to read the spelling back.
 
 use andromeda_json_literal::JsonLiteral;
 use andromeda_ngsi_ld_entity::literal::Direction;
 use andromeda_ngsi_ld_geometry::{bounding_box::BoundingBox, form::GeometryForm};
+use andromeda_ngsi_ld_lexicon::time::date_time::{NgsiLdDateTime, NgsiLdDateTimeError};
+use chrono::{DateTime, Utc};
+use compact_str::CompactString;
 use indexmap::IndexMap;
 use std::collections::HashSet;
 
@@ -66,15 +70,19 @@ impl ExpandedGeometry {
     }
 }
 
-/// The scalar of a value object.
+/// The scalar of a value object. A number's text or a string of 24 bytes or
+/// fewer is held inline, with no heap allocation.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum Scalar {
     /// A number, as the exact text it was written with.
-    Number(String),
+    Number(CompactString),
     /// A string.
-    String(String),
+    String(CompactString),
     /// A boolean.
     Boolean(bool),
+    /// An instant the typed model holds. It stands for the string the broker
+    /// spells it with, and is never spelled only to be read back.
+    Instant(DateTime<Utc>),
 }
 
 /// A value object.
@@ -106,7 +114,20 @@ impl ValueObject {
     #[must_use]
     pub(crate) fn as_str(&self) -> Option<&str> {
         match &self.scalar {
-            Scalar::String(text) => Some(text),
+            Scalar::String(text) => Some(text.as_str()),
+            Scalar::Number(_) | Scalar::Boolean(_) | Scalar::Instant(_) => None,
+        }
+    }
+
+    /// The NGSI-LD `DateTime` the value object holds: its instant, or the one
+    /// its string names; `None` for a number or a boolean. The typed model
+    /// reads every instant it holds as an NGSI-LD `DateTime`, so an instant is
+    /// the one its spelling names.
+    #[must_use]
+    pub(crate) fn date_time(&self) -> Option<Result<NgsiLdDateTime, NgsiLdDateTimeError>> {
+        match &self.scalar {
+            Scalar::Instant(instant) => Some(NgsiLdDateTime::normalise(*instant)),
+            Scalar::String(text) => Some(text.parse()),
             Scalar::Number(_) | Scalar::Boolean(_) => None,
         }
     }

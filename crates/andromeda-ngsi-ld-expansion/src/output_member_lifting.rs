@@ -181,11 +181,7 @@ fn system_time(entity: &ExpandedNode, iri: &str, member: MemberShape) -> Result<
     entity
         .member(iri)
         .map(|items| match items {
-            [ExpandedItem::Value(value)] => value
-                .as_str()
-                .and_then(|text| text.parse::<NgsiLdDateTime>().ok())
-                .map(NgsiLdDateTime::get)
-                .ok_or_else(malformed),
+            [ExpandedItem::Value(value)] => value.date_time().and_then(Result::ok).map(NgsiLdDateTime::get).ok_or_else(malformed),
             [] | [_, ..] => Err(malformed()),
         })
         .transpose()

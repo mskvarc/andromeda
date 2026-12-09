@@ -81,28 +81,27 @@ pub(crate) fn date_time_slot(items: &[ExpandedItem], attribute: &AttributeName, 
 ///
 /// # Errors
 ///
-/// Returns [`EntityRefusal::DateTime`] for a text that is not RFC 3339.
+/// Returns [`EntityRefusal::Malformed`] for a member that is not one string or
+/// instant, and [`EntityRefusal::DateTime`] for a text that is not RFC 3339.
 pub(crate) fn date_time(items: &[ExpandedItem], attribute: &AttributeName, member: MemberShape) -> Result<NgsiLdDateTime, EntityRefusal> {
-    single_text(items, attribute, member)?
-        .parse::<NgsiLdDateTime>()
-        .map_err(|_| EntityRefusal::DateTime {
-            attribute: attribute.clone(), // clone: the refusal outlives the borrowed attribute, so it owns a copy
-            member,
-        })
+    let date_time = match items {
+        [ExpandedItem::Value(value)] => value.date_time().ok_or_else(|| malformed(attribute, member))?,
+        [] | [_, ..] => return Err(malformed(attribute, member)),
+    };
+    date_time.map_err(|_| EntityRefusal::DateTime {
+        attribute: attribute.clone(), // clone: the refusal outlives the borrowed attribute, so it owns a copy
+        member,
+    })
 }
 
 /// A broker-stamped time (`createdAt`, `modifiedAt`).
 ///
 /// # Errors
 ///
-/// Returns [`EntityRefusal::DateTime`] for a text that is not RFC 3339.
+/// Returns [`EntityRefusal::Malformed`] for a member that is not one string or
+/// instant, and [`EntityRefusal::DateTime`] for a text that is not RFC 3339.
 pub(crate) fn system_instant(items: &[ExpandedItem], attribute: &AttributeName, member: MemberShape) -> Result<SystemInstant, EntityRefusal> {
-    single_text(items, attribute, member)?
-        .parse::<SystemInstant>()
-        .map_err(|_| EntityRefusal::DateTime {
-            attribute: attribute.clone(), // clone: the refusal outlives the borrowed attribute, so it owns a copy
-            member,
-        })
+    date_time(items, attribute, member).map(|date_time| SystemInstant::new(date_time.get()))
 }
 
 /// The `datasetId` (clause 4.5.5), `None` for the default instance.

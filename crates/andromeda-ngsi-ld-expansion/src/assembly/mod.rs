@@ -143,11 +143,7 @@ fn entity_expiry(items: &[ExpandedItem]) -> Result<Slot<NgsiLdDateTime>, EntityR
         return Ok(Slot::Remove);
     }
     match items {
-        [ExpandedItem::Value(value)] => value
-            .as_str()
-            .and_then(|text| text.parse::<NgsiLdDateTime>().ok())
-            .map(Slot::Set)
-            .ok_or(EntityRefusal::EntityExpiresAt),
+        [ExpandedItem::Value(value)] => value.date_time().and_then(Result::ok).map(Slot::Set).ok_or(EntityRefusal::EntityExpiresAt),
         [] | [_, ..] => Err(EntityRefusal::Malformed {
             attribute: None,
             member: MemberShape::EntityExpiresAt,

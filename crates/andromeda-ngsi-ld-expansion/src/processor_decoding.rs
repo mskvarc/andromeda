@@ -21,6 +21,7 @@ use andromeda_native_stack::on_sufficient_stack;
 use andromeda_ngsi_ld_entity::{document::EntityDocument, member_shape::MemberShape, refusal::EntityRefusal};
 use andromeda_ngsi_ld_lexicon::attribute_name::AttributeName;
 use andromeda_ngsi_ld_model::{entity_system_times::EntitySystemTimes, temporal::temporal_document::TemporalDocument};
+use compact_str::CompactString;
 use iri_rs::IriBuf;
 use jsonld::{ExpandedDocument, IndexedObject, Node, NodeParts, Object, Value as ObjectValue, object::Literal};
 use rdfx::BlankIdBuf;
@@ -127,7 +128,7 @@ fn value_item(value: ObjectValue<IriBuf>) -> Result<ExpandedItem, EntityRefusal>
         ObjectValue::LangString(text) => {
             let (text, language, direction) = text.into_parts();
             Ok(ExpandedItem::Value(ValueObject {
-                scalar: Scalar::String(text.as_str().to_owned()),
+                scalar: Scalar::String(CompactString::from(text.as_str())),
                 datatype: None,
                 language: language.map(|language| language.as_str().to_owned()),
                 direction: direction.map(direction_of),
@@ -142,8 +143,8 @@ fn scalar(literal: Literal) -> Result<Scalar, EntityRefusal> {
     match literal {
         Literal::Null => Err(unsupported()),
         Literal::Boolean(flag) => Ok(Scalar::Boolean(flag)),
-        Literal::Number(number) => Ok(Scalar::Number(number.as_str().to_owned())),
-        Literal::String(text) => Ok(Scalar::String(text.as_str().to_owned())),
+        Literal::Number(number) => Ok(Scalar::Number(CompactString::from(number.as_str()))),
+        Literal::String(text) => Ok(Scalar::String(CompactString::from(text.as_str()))),
     }
 }
 

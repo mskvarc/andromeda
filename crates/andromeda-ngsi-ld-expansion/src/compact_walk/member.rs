@@ -13,6 +13,7 @@ use crate::{
     term_scope::TermScope,
 };
 use andromeda_ngsi_ld_representation::compact_node::{CompactNode, NodeMembers, NodeShape};
+use compact_str::CompactString;
 use jsonld::{ContainerKind, Nullable, Term, Type, syntax::Keyword};
 
 /// Expand the value written under the member `key`, or `None` when the value
@@ -135,7 +136,7 @@ fn language_map<'n, N: CompactNode<'n>>(scope: &TermScope<'_>, key: &str, map: N
             NodeShape::String(text) => {
                 scope.count_value()?;
                 values.push(ExpandedItem::Value(ValueObject {
-                    scalar: Scalar::String(text.into_owned()),
+                    scalar: Scalar::String(CompactString::from(text)),
                     datatype: None,
                     language: language.clone(), // clone: every string of the entry carries the entry's language
                     direction: direction.map(direction_of),
