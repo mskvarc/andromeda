@@ -48,10 +48,7 @@ pub(super) fn register_context_hit_flush(supervisor: &TaskSupervisor, flush: Opt
         let flush = Arc::clone(&flush);
         async move { flush.flush().await.map_err(classify_flush_failure) }
     });
-    supervisor
-        .register_scheduled(task)
-        .map(drop)
-        .map_err(|error| AssemblyInvariant::from(error).into())
+    supervisor.register_scheduled(task).map_err(|error| AssemblyInvariant::from(error).into())
 }
 
 /// A store that is busy or unreachable may take the hits on a later attempt; a

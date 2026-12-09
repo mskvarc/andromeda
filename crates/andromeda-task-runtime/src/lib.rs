@@ -3,7 +3,7 @@
 //! This crate owns runtime mechanics only. Policy operations and concrete adapters remain independent and are adapted into these execution forms by broker composition.
 
 mod bounded_driver;
-/// Cancellation and scheduled-task control handles.
+/// The context each execution receives.
 pub mod control;
 /// The operational effect of an exhausted task.
 pub mod criticality;

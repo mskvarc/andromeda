@@ -49,8 +49,5 @@ pub(super) fn register_subscription_cache_reconcile(supervisor: &TaskSupervisor,
             Ok::<(), TaskFailure<Infallible>>(())
         }
     });
-    supervisor
-        .register_scheduled(task)
-        .map(drop)
-        .map_err(|error| AssemblyInvariant::from(error).into())
+    supervisor.register_scheduled(task).map_err(|error| AssemblyInvariant::from(error).into())
 }

@@ -198,10 +198,7 @@ fn register_delivery_cleanup(
         let observed = Arc::clone(&observed);
         async move { paced_cleanup(&pacer, &observed, &drain, retention, DateTime::<Utc>::from(execution.cutoff())).await }
     });
-    supervisor
-        .register_scheduled(task)
-        .map(drop)
-        .map_err(|error| AssemblyInvariant::from(error).into())
+    supervisor.register_scheduled(task).map_err(|error| AssemblyInvariant::from(error).into())
 }
 
 /// Run one cleanup tick if the tenant may have written since the last cleanup

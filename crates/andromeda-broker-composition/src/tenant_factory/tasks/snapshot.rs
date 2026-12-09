@@ -160,10 +160,7 @@ fn register_snapshot_preparation(supervisor: &TaskSupervisor, recovery: Preparat
                 .await
         }
     });
-    supervisor
-        .register_scheduled(task)
-        .map(drop)
-        .map_err(|error| AssemblyInvariant::from(error).into())
+    supervisor.register_scheduled(task).map_err(|error| AssemblyInvariant::from(error).into())
 }
 
 /// Wakes the Snapshot status-delivery drain from the service paths that enqueue
@@ -267,10 +264,7 @@ fn register_snapshot_status_cleanup(
             Ok(())
         }
     });
-    supervisor
-        .register_scheduled(task)
-        .map(drop)
-        .map_err(|error| AssemblyInvariant::from(error).into())
+    supervisor.register_scheduled(task).map_err(|error| AssemblyInvariant::from(error).into())
 }
 
 /// Classify a snapshot policy failure at the task boundary.

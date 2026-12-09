@@ -9,9 +9,6 @@ pub enum RuntimeFailure {
     /// A resident operation returned although nothing cancelled it.
     #[error("resident task completed without cancellation")]
     ResidentCompleted,
-    /// The run-now channel of a scheduled task closed while the task was active.
-    #[error("scheduled run-now channel closed while task was active")]
-    RunNowChannelClosed,
     /// The wake channel of a durable drain closed while the task was active.
     #[error("drain wake channel closed while task was active")]
     DrainWakeChannelClosed,

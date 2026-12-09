@@ -1,4 +1,4 @@
-//! Cancellation context and coalescing run-now control.
+//! The context each scheduled, drain and resident execution receives.
 
 use crate::pass_wakes::PassWakes;
 use std::{
@@ -8,7 +8,7 @@ use std::{
     },
     time::SystemTime,
 };
-use tokio::sync::{Notify, mpsc};
+use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 
 /// Context supplied to one bounded scheduled execution.
@@ -157,40 +157,4 @@ impl ResidentReadiness {
             notified.await;
         }
     }
-}
-
-/// Result of signalling a scheduled task to execute promptly.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum RunNowRequest {
-    /// A prompt execution was queued.
-    Scheduled,
-    /// A prompt execution was already pending and the signals coalesced.
-    Coalesced,
-    /// The scheduled task has stopped and no execution can be requested.
-    Closed,
-}
-
-/// Capability to request prompt execution of one scheduled task.
-#[derive(Clone, Debug)]
-pub struct RunNowHandle {
-    /// Bounded signal sender whose single slot supplies coalescing.
-    sender: mpsc::Sender<()>,
-}
-
-impl RunNowHandle {
-    /// Request one prompt execution, coalescing with an existing request.
-    #[must_use]
-    pub fn request(&self) -> RunNowRequest {
-        match self.sender.try_send(()) {
-            Ok(()) => RunNowRequest::Scheduled,
-            Err(mpsc::error::TrySendError::Full(())) => RunNowRequest::Coalesced,
-            Err(mpsc::error::TrySendError::Closed(())) => RunNowRequest::Closed,
-        }
-    }
-}
-
-/// Construct a one-slot prompt-execution channel.
-pub(crate) fn run_now_channel() -> (RunNowHandle, mpsc::Receiver<()>) {
-    let (sender, receiver) = mpsc::channel(1);
-    (RunNowHandle { sender }, receiver)
 }

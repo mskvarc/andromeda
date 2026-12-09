@@ -77,7 +77,7 @@ pub(crate) fn register_postgresql_maintenance(
             Ok(())
         }
     });
-    supervisor.register_scheduled(task).map(drop).map_err(MaintenanceRegistrationError::from)?;
+    supervisor.register_scheduled(task).map_err(MaintenanceRegistrationError::from)?;
     register_repack_task(supervisor, repack, profile)
 }
 
@@ -101,7 +101,7 @@ fn register_repack_task(supervisor: &TaskSupervisor, repack: Arc<RepackTask>, pr
             Ok(())
         }
     });
-    supervisor.register_scheduled(task).map(drop).map_err(MaintenanceRegistrationError::from)
+    supervisor.register_scheduled(task).map_err(MaintenanceRegistrationError::from)
 }
 
 /// Classify platform failures; per-tenant capability and action failures are pass outcomes.

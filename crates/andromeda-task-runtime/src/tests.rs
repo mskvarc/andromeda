@@ -1,5 +1,5 @@
 use crate::{
-    control::{DrainCause, DrainExecution, RunNowRequest},
+    control::{DrainCause, DrainExecution},
     criticality::TaskCriticality,
     drain_task::{DrainPassOutcome, DrainTask},
     failure::{FailureClass, TaskFailure},
@@ -107,7 +107,7 @@ async fn immediate_scheduled_execution_obeys_the_first_cadence() -> Result<(), T
             }
         },
     );
-    drop(supervisor.register_scheduled(task)?);
+    supervisor.register_scheduled(task)?;
     settle().await;
     assert_eq!(executions.load(Ordering::SeqCst), 1);
     advance(Duration::from_secs(59)).await;
@@ -136,7 +136,7 @@ async fn delayed_scheduled_execution_waits_one_complete_cadence() -> Result<(), 
             }
         },
     );
-    drop(supervisor.register_scheduled(task)?);
+    supervisor.register_scheduled(task)?;
     settle().await;
     assert_eq!(executions.load(Ordering::SeqCst), 0);
     advance(Duration::from_secs(60)).await;
@@ -179,7 +179,7 @@ async fn elapsed_ticks_coalesce_without_concurrent_execution() -> Result<(), Tes
             }
         },
     );
-    drop(supervisor.register_scheduled(task)?);
+    supervisor.register_scheduled(task)?;
     settle().await;
     advance(Duration::from_secs(180)).await;
     settle().await;
@@ -208,7 +208,7 @@ async fn idle_scheduled_task_cancels_without_waiting_for_its_cadence() -> Result
             }
         },
     );
-    drop(supervisor.register_scheduled(task)?);
+    supervisor.register_scheduled(task)?;
     settle().await;
     supervisor.shutdown().await;
     assert_eq!(executions.load(Ordering::SeqCst), 0);
@@ -235,7 +235,7 @@ async fn active_operation_can_return_its_lease_before_cancellation_completes() -
             }
         },
     );
-    drop(supervisor.register_scheduled(task)?);
+    supervisor.register_scheduled(task)?;
     settle().await;
     supervisor.shutdown().await;
     assert!(lease_returned.load(Ordering::SeqCst));
@@ -532,31 +532,6 @@ async fn process_cancellation_reaches_process_and_all_tenant_tasks() -> Result<(
     first.shutdown().await;
     second.shutdown().await;
     process.shutdown().await;
-    Ok(())
-}
-
-#[tokio::test(start_paused = true)]
-async fn run_now_signals_coalesce_into_one_prompt_execution() -> Result<(), TestError> {
-    let supervisor = TaskSupervisor::process(Handle::current());
-    let executions = Arc::new(AtomicUsize::new(0));
-    let observed = Arc::clone(&executions);
-    let task = ScheduledTask::new(
-        registration("run-now", RestartPolicy::Never, Duration::from_secs(1))?,
-        schedule(Duration::from_secs(3_600), InitialExecution::AfterCadence)?,
-        move |_| {
-            let observed = Arc::clone(&observed);
-            async move {
-                observed.fetch_add(1, Ordering::SeqCst);
-                Scripted::Ok(())
-            }
-        },
-    );
-    let run_now = supervisor.register_scheduled(task)?;
-    assert_eq!(run_now.request(), RunNowRequest::Scheduled);
-    assert_eq!(run_now.request(), RunNowRequest::Coalesced);
-    settle().await;
-    assert_eq!(executions.load(Ordering::SeqCst), 1);
-    supervisor.shutdown().await;
     Ok(())
 }
 
@@ -865,7 +840,7 @@ async fn missed_cadences_need_no_persisted_timer_jobs_for_level_triggered_work()
             }
         },
     );
-    drop(supervisor.register_scheduled(task)?);
+    supervisor.register_scheduled(task)?;
     settle().await;
     due.store(3, Ordering::SeqCst);
     advance(Duration::from_secs(180)).await;
@@ -944,7 +919,7 @@ async fn health_transitions_from_backoff_to_success_and_resets_failures() -> Res
             }
         },
     );
-    drop(supervisor.register_scheduled(task)?);
+    supervisor.register_scheduled(task)?;
     settle().await;
     let name = TaskName::try_from("health-transition")?;
     let backing_off = supervisor.health(&name).await;
@@ -991,7 +966,7 @@ async fn managed_tasks_run_on_the_supplied_primary_execution_host() -> Result<()
             }
         },
     );
-    drop(supervisor.register_scheduled(task)?);
+    supervisor.register_scheduled(task)?;
     ran.notified().await;
     let lock = observed.lock();
     match lock {

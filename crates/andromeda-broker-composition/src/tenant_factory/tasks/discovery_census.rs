@@ -62,8 +62,5 @@ pub(super) fn register_discovery_census_fold(supervisor: &TaskSupervisor, pacer:
                 .await
         }
     });
-    supervisor
-        .register_scheduled(task)
-        .map(drop)
-        .map_err(|error| AssemblyInvariant::from(error).into())
+    supervisor.register_scheduled(task).map_err(|error| AssemblyInvariant::from(error).into())
 }

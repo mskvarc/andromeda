@@ -1,7 +1,6 @@
 //! Registration of periodic bounded tasks on a supervisor.
 
 use crate::{
-    control::{RunNowHandle, run_now_channel},
     driver_supervision::DriverSupervision,
     registration::TaskRegistrationError,
     scheduled_driver,
@@ -16,7 +15,7 @@ impl TaskSupervisor {
     /// # Errors
     ///
     /// Returns [`TaskRegistrationError`] when the task name is already reserved by this supervisor.
-    pub fn register_scheduled(&self, task: ScheduledTask) -> Result<RunNowHandle, TaskRegistrationError> {
+    pub fn register_scheduled(&self, task: ScheduledTask) -> Result<(), TaskRegistrationError> {
         let (registration, schedule, operation) = task.into_parts();
         // Spread this scope's tasks: the seed distinguishes them from the same
         // task in other scopes, and a scope with a default fills in a spread for
@@ -26,9 +25,6 @@ impl TaskSupervisor {
         let health = self.reserve(&registration)?;
         let name = registration.name().clone(); // clone: the driver and supervisor registry both retain the stable task identity.
         let cancellation = self.inner.cancellation.child_token();
-        let (run_now, receiver) = run_now_channel();
-        // Keeping a sender in the driver prevents a dropped external handle from closing the select branch.
-        let run_now_guard = run_now.clone();
         let driver_health = Arc::clone(&health);
         let lifecycle = self.inner.lifecycle.clone();
         let driver_name = name.clone(); // clone: the asynchronous driver owns its task identity.
@@ -40,11 +36,8 @@ impl TaskSupervisor {
             health: driver_health,
             lifecycle,
         };
-        let driver = self.inner.host.spawn(async move {
-            let _run_now_guard = run_now_guard;
-            scheduled_driver::run(supervision, schedule, operation, receiver).await
-        });
+        let driver = self.inner.host.spawn(scheduled_driver::run(supervision, schedule, operation));
         self.observe(name, &registration, health, driver);
-        Ok(run_now)
+        Ok(())
     }
 }
