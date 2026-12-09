@@ -37,6 +37,7 @@ WITH
     "d"."loc_expires_at" AS "location_expires_at",
     "d"."expires_at" AS "expires_at",
     "d"."min_attribute_expires_at" AS "min_attribute_expires_at",
+    "d"."establishes_evolution",
     "d"."loc_kept",
     "d"."expected_entity_key",
     "d"."expected_write_count"
@@ -47,8 +48,8 @@ WITH
       $3::text[],
       $4::text[],
       $5::text[],
-      $49::jsonb[],
-      $50::jsonb[],
+      $55::jsonb[],
+      $56::jsonb[],
       $6::bytea[],
       $7::bytea[],
       $8::timestamptz[],
@@ -56,7 +57,8 @@ WITH
       $10::timestamptz[],
       $11::boolean[],
       $12::bigint[],
-      $13::bigint[]
+      $13::bigint[],
+      $14::boolean[]
     ) AS d(
       id,
       entity_type_name_keys_literal,
@@ -72,10 +74,18 @@ WITH
       min_attribute_expires_at,
       loc_kept,
       expected_entity_key,
-      expected_write_count
+      expected_write_count,
+      establishes_evolution
     )
 ),
-"stamped" ("entity_key", "id", "latest_instant") AS (
+"stamped" (
+  "entity_key",
+  "id",
+  "latest_instant",
+  "establishes_evolution",
+  "held_modified_at",
+  "held_type_keys"
+) AS (
   UPDATE
     "entities"
   SET
@@ -86,7 +96,7 @@ WITH
             "entities"."modified_at",
             "entities"."evolution_modified_at",
             "entities"."deleted_or_queued_at"
-          ) > $14
+          ) > $15
         ) THEN "entities"."write_count"
         ELSE "entities"."write_count" + 1
       END
@@ -98,9 +108,9 @@ WITH
             "entities"."modified_at",
             "entities"."evolution_modified_at",
             "entities"."deleted_or_queued_at"
-          ) > $15
+          ) > $16
         ) THEN "entities"."modified_at"
-        ELSE $16
+        ELSE $17
       END
     ),
     "expires_at" = (
@@ -110,7 +120,7 @@ WITH
             "entities"."modified_at",
             "entities"."evolution_modified_at",
             "entities"."deleted_or_queued_at"
-          ) > $17
+          ) > $18
         ) THEN "entities"."expires_at"
         ELSE "proj"."expires_at"
       END
@@ -122,9 +132,87 @@ WITH
             "entities"."modified_at",
             "entities"."evolution_modified_at",
             "entities"."deleted_or_queued_at"
-          ) > $18
+          ) > $19
         ) THEN "entities"."min_attribute_expires_at"
         ELSE "proj"."min_attribute_expires_at"
+      END
+    ),
+    "evolution_created_at" = (
+      CASE
+        WHEN (
+          "proj"."establishes_evolution"
+          AND (
+            NOT GREATEST(
+              "entities"."modified_at",
+              "entities"."evolution_modified_at",
+              "entities"."deleted_or_queued_at"
+            ) > $20
+          )
+        ) THEN COALESCE("entities"."evolution_created_at", $21)
+        ELSE "entities"."evolution_created_at"
+      END
+    ),
+    "evolution_modified_at" = (
+      CASE
+        WHEN (
+          "proj"."establishes_evolution"
+          AND (
+            NOT GREATEST(
+              "entities"."modified_at",
+              "entities"."evolution_modified_at",
+              "entities"."deleted_or_queued_at"
+            ) > $22
+          )
+        ) THEN GREATEST("entities"."evolution_modified_at", $23)
+        ELSE "entities"."evolution_modified_at"
+      END
+    ),
+    "evolution_type_name_keys" = (
+      CASE
+        WHEN (
+          "proj"."establishes_evolution"
+          AND (
+            NOT GREATEST(
+              "entities"."modified_at",
+              "entities"."evolution_modified_at",
+              "entities"."deleted_or_queued_at"
+            ) > $24
+          )
+        ) THEN (
+          CASE
+            WHEN (
+              COALESCE(
+                "entities"."evolution_type_name_keys",
+                '{}'::integer[]
+              ) @> "proj"."entity_type_name_keys"
+            ) THEN COALESCE(
+              "entities"."evolution_type_name_keys",
+              '{}'::integer[]
+            )
+            ELSE array_cat(
+              COALESCE(
+                "entities"."evolution_type_name_keys",
+                '{}'::integer[]
+              ),
+              ARRAY (
+                SELECT
+                  "added"."added"
+                FROM
+                  UNNEST("proj"."entity_type_name_keys") AS "added"
+                WHERE
+                  "added"."added" <> ALL (
+                    COALESCE(
+                      "entities"."evolution_type_name_keys",
+                      '{}'::integer[]
+                    )
+                  )
+                ORDER BY
+                  array_position("proj"."entity_type_name_keys", "added"."added") ASC
+              )
+            )
+          END
+        )
+        ELSE "entities"."evolution_type_name_keys"
       END
     )
   FROM
@@ -151,7 +239,10 @@ WITH
         )
         ELSE NULL
       END
-    )
+    ),
+    "proj"."establishes_evolution",
+    "old"."evolution_modified_at",
+    "old"."evolution_type_name_keys"
 ),
 "ents" AS (
   SELECT
@@ -354,35 +445,35 @@ WITH
     ) AS "value_geometry_valid"
   FROM
     UNNEST(
-      $19::text[],
-      $20::integer[],
-      $21::text[],
-      $22::boolean[],
-      $23::integer[],
-      $24::smallint[],
-      $25::smallint[],
-      $51::numeric[],
-      $26::text[],
+      $25::text[],
+      $26::integer[],
       $27::text[],
       $28::boolean[],
-      $29::timestamptz[],
-      $30::bytea[],
-      $31::bytea[],
-      $52::jsonb[],
-      $53::jsonb[],
+      $29::integer[],
+      $30::smallint[],
+      $31::smallint[],
+      $57::numeric[],
       $32::text[],
       $33::text[],
-      $34::integer[],
-      $35::text[],
-      $36::integer[],
-      $37::text[],
-      $38::smallint[],
-      $39::timestamptz[],
-      $40::timestamptz[],
-      $41::timestamptz[],
-      $42::timestamptz[],
-      $54::sub_attribute_tree[],
-      $43::text[]
+      $34::boolean[],
+      $35::timestamptz[],
+      $36::bytea[],
+      $37::bytea[],
+      $58::jsonb[],
+      $59::jsonb[],
+      $38::text[],
+      $39::text[],
+      $40::integer[],
+      $41::text[],
+      $42::integer[],
+      $43::text[],
+      $44::smallint[],
+      $45::timestamptz[],
+      $46::timestamptz[],
+      $47::timestamptz[],
+      $48::timestamptz[],
+      $60::sub_attribute_tree[],
+      $49::text[]
     ) AS r(
       id,
       attribute_name_key,
@@ -423,10 +514,10 @@ WITH
     "g"."ordinal" AS "ordinal"
   FROM
     UNNEST(
-      $44::text[],
-      $45::integer[],
-      $46::text[],
-      $47::integer[]
+      $50::text[],
+      $51::integer[],
+      $52::text[],
+      $53::integer[]
     ) AS g(id, attribute_name_key, dataset_key, ordinal)
 ),
 "gone" AS (
@@ -439,7 +530,7 @@ WITH
       FROM
         "ents"
       WHERE
-        "id" = ANY($48::text[])
+        "id" = ANY($54::text[])
     )
     AND (
       "current_attributes"."entity_key",
@@ -843,6 +934,9 @@ WITH
 SELECT
   "id",
   NOW(),
-  "latest_instant"
+  "latest_instant",
+  "establishes_evolution",
+  "held_modified_at",
+  "held_type_keys"
 FROM
   "stamped"

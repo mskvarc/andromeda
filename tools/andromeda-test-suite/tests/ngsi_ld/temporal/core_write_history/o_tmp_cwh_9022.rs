@@ -10,7 +10,7 @@ use ngsi_ld::{
 
 /// Pins: a Replace Entity turning a recorded Vehicle into a Car leaves a current Entity typed Car alone, which a
 /// Core query on Vehicle no longer lists, while its Temporal Evolution holds Vehicle and Car and a temporal query
-/// on Vehicle still lists it
+/// on Vehicle still lists it, as one on Car does
 /// Clause: 5.6.18.4, 4.3.1, 5.6.11.4, 5.7.4.4
 /// Recorded: clause 4.3.1 leaves to the broker how a Core API write updates the Temporal Evolution; Andromeda
 /// records it, and since no operation removes a type from a Temporal Evolution (clauses 5.6.11.4 and 5.6.12.4 only
@@ -54,14 +54,16 @@ async fn o_tmp_cwh_9022_a_replace_narrowing_the_types_keeps_every_type_in_the_ev
     expect_that!(evolution.entity_type.as_slice(), contains(eq(&vehicle_type)));
     expect_that!(evolution.entity_type.as_slice(), contains(eq(&car_type)));
     expect_that!(evolution, has_evolution("speed", len(eq(2))));
-    let page_2 = broker
-        .with_accept(Accept::new(NgsiLdMediaType::Json))
-        .temporal()
-        .query(temporal_query::after("2023-01-01T00:00:00Z".parse()?))
-        .entity_type(&vehicle_type)
-        .send()
-        .await?;
-    expect_that!(page_2.items(), len(eq(1)));
-    expect_that!(page_2.items(), nth(0, has_id(&vehicle_id)));
+    for entity_type in [&vehicle_type, &car_type] {
+        let page_2 = broker
+            .with_accept(Accept::new(NgsiLdMediaType::Json))
+            .temporal()
+            .query(temporal_query::after("2023-01-01T00:00:00Z".parse()?))
+            .entity_type(entity_type)
+            .send()
+            .await?;
+        expect_that!(page_2.items(), len(eq(1)));
+        expect_that!(page_2.items(), nth(0, has_id(&vehicle_id)));
+    }
     Ok(())
 }

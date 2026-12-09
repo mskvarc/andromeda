@@ -1,0 +1,52 @@
+---
+source: crates/andromeda-postgresql-context-store/src/entity/write/evolution_withdrawal.rs
+---
+WITH
+"withdrawn" AS (
+  UPDATE
+    "entities"
+  SET
+    "evolution_created_at" = (
+      CASE
+        WHEN ("w"."held_modified_at" IS NULL) THEN NULL
+        ELSE "entities"."evolution_created_at"
+      END
+    ),
+    "evolution_modified_at" = "w"."held_modified_at",
+    "evolution_active_until" = (
+      CASE
+        WHEN ("w"."held_modified_at" IS NULL) THEN NULL
+        ELSE "entities"."evolution_active_until"
+      END
+    ),
+    "evolution_type_name_keys" = "w"."held_type_keys"::integer[]
+  FROM
+    UNNEST(
+      $1::text[],
+      $2::timestamptz[],
+      $3::text[],
+      $4::boolean[]
+    ) AS w(id, held_modified_at, held_type_keys, minted)
+  WHERE
+    "entities"."id" = "w"."id"
+  RETURNING
+    "entities"."entity_key",
+    "w"."minted"
+)
+UPDATE
+  "entity_type_members"
+SET
+  "is_evolution_member" = FALSE
+WHERE
+  "entity_key" IN (
+    SELECT
+      "entity_key"
+    FROM
+      "withdrawn"
+    WHERE
+      "minted"
+  )
+1: Array ARRAY ['urn:ngsi-ld:Vehicle:1','urn:ngsi-ld:Vehicle:2','urn:ngsi-ld:Vehicle:3']
+2: Array ARRAY [NULL,NULL,'2026-01-01 00:00:00.000000 +00:00']
+3: Array ARRAY [NULL,NULL,'{7}']
+4: Array ARRAY [TRUE,FALSE,FALSE]

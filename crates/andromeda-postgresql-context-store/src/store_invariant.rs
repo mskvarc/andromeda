@@ -42,6 +42,11 @@ pub enum StoreInvariant {
     /// stored geometry, which a row being created does not have.
     #[error("a created search row was staged to keep a geometry it does not hold")]
     KeptGeometryWithoutStoredRow,
+    /// An update returned the `modifiedAt` of the Temporal Evolution its row
+    /// held without the types it was recorded under, or the types without the
+    /// instant, which the row's evolution check never lets it hold.
+    #[error("an updated row held only one of its evolution's modification instant and types")]
+    PartialHeldEvolution,
     /// A registration's information rows were built before one of its
     /// declared attribute names was interned.
     #[error("registration information names {name}, which was not interned before its rows were built")]

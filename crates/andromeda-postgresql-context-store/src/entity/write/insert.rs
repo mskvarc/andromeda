@@ -9,7 +9,6 @@ use crate::{
     },
     entity::{
         census::delta::{CensusChange, CensusStatements},
-        created_entities::CreatedEntities,
         landed_entity::LandedEntity,
         mapper::stored_uri,
         params::PreparedEntityColumns,
@@ -25,12 +24,14 @@ use crate::{
             type_membership::{Mbrs, created_memberships},
             version_guard::next_write_count,
         },
+        written_evolution::WrittenEvolution,
+        written_states::WrittenStates,
     },
     error::ContextStoreError,
 };
 use andromeda_context_commit::store_instant::StoreInstant;
 use andromeda_context_space::context_target::ContextTarget;
-use andromeda_ngsi_ld_lexicon::{identifier::Identifier, time::system_instant::SystemInstant};
+use andromeda_ngsi_ld_lexicon::time::system_instant::SystemInstant;
 use andromeda_postgresql_branch::table_of;
 use andromeda_postgresql_schema::current::{Entities, EntitySearch};
 use andromeda_postgresql_seaquery::{
@@ -59,11 +60,10 @@ use sea_query::{
     WithQuery,
 };
 use sqlx::{Postgres, Transaction};
-use std::collections::HashSet;
 
 /// Build the batch insert of `entities` and the attribute instance rows
 /// `rows` stages for them, each entity created and modified at `accepted_at`,
-/// establishing the Temporal Evolution of those in `establishing`.
+/// establishing the Temporal Evolution of those staged as establishing it.
 ///
 /// ```sql
 /// WITH proj AS (SELECT … FROM UNNEST($1::text[], …, $12::boolean[]) AS d(…)),
@@ -131,8 +131,8 @@ use std::collections::HashSet;
 /// sub-attributes, so one insert lands every instance of every entity, paired
 /// with its entity by identifier.
 ///
-/// An entity in `establishing` is one whose commit records its history in
-/// the same transaction, and that history creates its Temporal Evolution
+/// An entity staged as establishing is one whose commit records its history
+/// in the same transaction, and that history creates its Temporal Evolution
 /// (clause 4.5.6) at `accepted_at` under the types the create states. A new
 /// identity row is minted with that evolution and with its memberships on
 /// both sides, which the history application then leaves as they are, so
@@ -152,12 +152,11 @@ pub(super) fn entity_insert_statement<'entities>(
     entities: &'entities PreparedEntityColumns,
     rows: StagedRows<'_>,
     accepted_at: DateTime<Utc>,
-    establishing: &HashSet<Identifier>,
 ) -> Result<ExternallyBound<'entities, UnnestAliased<WithQuery>>, ContextStoreError> {
     let columns = insert_staging_columns();
     let mut external = ExternalArguments::default();
     let mut staged_entities = entity_arrays(entities, &written_column(&entities.locations)?, &mut external);
-    staged_entities.push(Expr::val(entities.ids.iter().map(|id| establishing.contains(id)).collect::<Vec<bool>>()));
+    staged_entities.push(Expr::val(entities.establishes_evolution.clone())); // clone: the bound value owns its array.
     let instance_arrays = rows.into_arrays(&mut external);
 
     let identity = identity_insert(target, accepted_at)?;
@@ -324,11 +323,12 @@ impl EntityRepository {
     /// attribute instance rows `rows` stages for it, returning the entities
     /// actually inserted. Each is created and modified at `accepted_at`, the
     /// instant its attributes carry (clause 4.8), so every entity one commit
-    /// writes shares it. A new identity row of an entity in `establishing` is
-    /// minted with its Temporal Evolution too ([`entity_insert_statement`]),
-    /// and those come back as established. An identity row holding no
-    /// current state and an instant later than `accepted_at` is
-    /// left without a current state, and comes back as predated.
+    /// writes shares it. A new identity row of an entity staged as
+    /// establishing is minted with its Temporal Evolution too
+    /// ([`entity_insert_statement`]), and those come back as minted
+    /// evolutions. An identity row holding no current state and an instant
+    /// later than `accepted_at` is left without a current state, and comes
+    /// back as predated.
     ///
     /// # Errors
     ///
@@ -341,23 +341,22 @@ impl EntityRepository {
         entities: &PreparedEntityColumns,
         rows: StagedRows<'_>,
         accepted_at: DateTime<Utc>,
-        establishing: &HashSet<Identifier>,
-    ) -> Result<CreatedEntities, ContextStoreError> {
+    ) -> Result<WrittenStates, ContextStoreError> {
         if entities.ids.is_empty() {
-            return Ok(CreatedEntities::default());
+            return Ok(WrittenStates::none());
         }
         types_present(entities)?;
 
-        let rows = entity_insert_statement(target, entities, rows, accepted_at, establishing)?
+        let rows = entity_insert_statement(target, entities, rows, accepted_at)?
             .into_query_as::<(String, bool, DateTime<Utc>, Option<DateTime<Utc>>)>()
             .fetch_all(&mut **tx);
         let rows = observe_statement(ObservedStatement::EntityInsert, rows).await.map_err(entity_write_failure)?;
 
-        let mut created = CreatedEntities::default();
+        let mut created = WrittenStates::none();
         for (id, established, committed_at, latest) in &rows {
             let id = stored_uri(id)?;
             if let Some(latest) = latest {
-                created.predated.push(PredatedEntity {
+                created.written.predated.push(PredatedEntity {
                     id,
                     latest: SystemInstant::new(*latest),
                 });
@@ -365,9 +364,9 @@ impl EntityRepository {
             }
             if *established {
                 // clone: the identifier is both landed and established.
-                created.established.push(id.clone());
+                created.evolutions.push(WrittenEvolution::Minted(id.clone()));
             }
-            created.landed.push(LandedEntity {
+            created.written.landed.push(LandedEntity {
                 id,
                 committed_at: StoreInstant::new(*committed_at),
             });
@@ -390,7 +389,7 @@ mod tests {
     use andromeda_context_space::context_target::ContextTarget;
     use andromeda_postgresql_seaquery::statement_snapshot::laid_out;
     use chrono::{DateTime, Utc};
-    use std::collections::{BTreeSet, HashSet};
+    use std::collections::BTreeSet;
 
     /// The instant every rendered insert is accepted at.
     fn accepted_at() -> DateTime<Utc> {
@@ -401,7 +400,7 @@ mod tests {
     fn entity_insert_sql(target: &ContextTarget) -> String {
         let entities = PreparedEntityColumns::with_capacity(0);
         text_of_query(
-            entity_insert_statement(target, &entities, StagedRows::default(), accepted_at(), &HashSet::new())
+            entity_insert_statement(target, &entities, StagedRows::default(), accepted_at())
                 .expect("the fixed insert builds")
                 .into_query(),
         )
@@ -603,8 +602,7 @@ mod tests {
     #[test]
     fn an_established_evolution_with_instances_is_minted_with_the_horizon_of_its_creation() {
         let entities = PreparedEntityColumns::with_capacity(0);
-        let statement =
-            entity_insert_statement(&ContextTarget::Live, &entities, StagedRows::default(), accepted_at(), &HashSet::new()).expect("the fixed insert builds");
+        let statement = entity_insert_statement(&ContextTarget::Live, &entities, StagedRows::default(), accepted_at()).expect("the fixed insert builds");
         let sql = text_of_query(statement.into_query());
         assert!(
             sql.contains(r#"(CASE WHEN ("proj"."establishes_evolution" AND cardinality("proj"."attribute_instance_name_keys") > 0) THEN date_trunc('hour', $16, 'UTC') + (make_interval(secs => $17)) ELSE NULL END)"#),

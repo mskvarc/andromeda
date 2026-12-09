@@ -19,8 +19,10 @@
 mod catalog_statements;
 /// Which ends of an instance an application records.
 mod deletion_judgement;
-/// The Temporal Evolutions a commit's own create established.
-mod established_evolutions;
+/// A Temporal Evolution the commit's own entity write established.
+pub mod established_evolution;
+/// The rows the application reads the established evolutions as.
+mod established_rows;
 /// The Temporal Evolutions an application writes, and their type memberships.
 mod evolution_upsert;
 /// The history and Scope rows, the stream extents, buckets and shapes and the

@@ -8,29 +8,27 @@
 //! selection walks only gains rows.
 
 use crate::intent_application::{
-    established_evolutions::{Upserted, among, left_established, no_types},
+    established_rows::{Upserted, among, established_ids, established_rows},
     intent_source::{E, I, StagedSource, attribute_entry, intent, latest_entry_instant, source_intents, source_intents_as},
 };
 use andromeda_postgresql_schema::{current::Entities, queue::TemporalAppendIntents, type_membership::MembershipSide};
 use andromeda_postgresql_seaquery::{
     branch::qualified,
-    cast::cast,
     conflict_image::Excluded,
-    literal::{false_literal, text_literal},
-    pg_array::{all, array_cat, array_of_subquery, array_position, has_elements},
-    pg_type::PostgresType,
+    literal::{false_literal, true_literal},
+    pg_array::has_elements,
     returning_image::{New, Old},
     scalar_subquery::scalar_subquery,
     unnest::unnest_of,
 };
 use andromeda_postgresql_stored_form::{
     evolution_horizon::horizon_of,
+    evolution_merge::ProposedEvolution,
     memberships::Memberships,
     type_list_union::{TypeListColumn, type_list_union},
     type_membership_moves::{Member, carried_among, membership_insert},
 };
 use sea_query::{
-    CaseStatement,
     CommonTableExpression,
     DynIden,
     Expr,
@@ -50,13 +48,15 @@ use sea_query::{
     error::Error as SeaQueryError,
 };
 
-/// The Temporal Evolutions the statement wrote, `evolved`.
+/// The Temporal Evolutions the statement wrote or the commit established,
+/// `evolved`.
 #[derive(Iden, Clone, Copy)]
 #[iden = "evolved"]
 pub(crate) struct Evolved;
 
-/// Whether the statement inserted the evolution rather than updating one,
-/// `created`, a column of `evolved` and `grains`.
+/// Whether the evolution came into being with the statement or with the
+/// commit's entity write rather than being extended, `created`, a column of
+/// `evolved` and `grains`.
 #[derive(Iden, Clone, Copy)]
 #[iden = "created"]
 pub(crate) struct Created;
@@ -67,11 +67,19 @@ pub(crate) struct Created;
 #[iden = "new_types"]
 pub(crate) struct NewTypes;
 
-/// The types the evolution was recorded under before the statement, null for
-/// one it created, `old_types`, a column of `evolved`.
+/// The types the evolution was recorded under before the statement or the
+/// commit's entity write, null for one either brought into being,
+/// `old_types`, a column of `evolved`.
 #[derive(Iden, Clone, Copy)]
 #[iden = "old_types"]
 pub(crate) struct OldTypes;
+
+/// Whether the application lands the memberships of the types the evolution
+/// gained, `owes_memberships`, a column of `evolved`: false only for an
+/// evolution a create minted with every membership on both sides.
+#[derive(Iden, Clone, Copy)]
+#[iden = "owes_memberships"]
+pub(crate) struct OwesMemberships;
 
 /// The insert of the memberships of the types an evolution gained,
 /// `added_members`, whose only purpose is to run.
@@ -90,116 +98,89 @@ struct StatingIntent;
 #[iden = "stated_types"]
 struct StatedTypes;
 
-/// One type key of the row an evolution upsert proposed, `added`, both the
-/// unnested relation and its one column.
-#[derive(Iden, Clone, Copy)]
-#[iden = "added"]
-struct Added;
-
 /// The columns `evolved` and `upserted` carry.
-fn evolution_columns() -> [DynIden; 5] {
+fn evolution_columns() -> [DynIden; 6] {
     [
         Entities::EntityKey.into_iden(),
         Entities::Id.into_iden(),
         Created.into_iden(),
         NewTypes.into_iden(),
         OldTypes.into_iden(),
+        OwesMemberships.into_iden(),
     ]
 }
 
 /// Add to `with` the evolutions of the Entities the intents of `source` state
-/// types for, as `evolved` ([`evolutions_statement`]), and the membership rows
-/// of the types they gained, as `added_members` ([`gained_memberships`]).
+/// types for, as `evolved`, and the membership rows of the types they gained,
+/// as `added_members` ([`gained_memberships`]).
 ///
-/// When the commit established some evolutions itself, the upsert runs as
-/// `upserted` and `evolved` adds the established evolutions it left alone
-/// ([`left_established`]); the memberships are read from `upserted` alone,
-/// since the create that established an evolution wrote its memberships
-/// with both flags.
+/// An evolution the commit's own entity write established is not proposed
+/// to the upsert: the write left the identity row as the upsert would, so
+/// `evolved` reads it from there ([`established_rows`]). The upsert
+/// ([`evolutions_statement`]) runs for every other Entity, as `upserted`
+/// beside them, and not at all where the commit established every evolution
+/// its intents state types for.
 ///
 /// # Errors
 ///
 /// Returns [`SeaQueryError`] if a projection ever stops matching its column
 /// list, which the fixed shapes here make unreachable.
 pub(crate) fn with_evolutions(with: &mut WithClause, source: &StagedSource<'_>, schema: Option<&DynIden>) -> Result<(), SeaQueryError> {
-    let established = source.established_evolutions();
-    let upsert = evolutions_statement(source, schema, established.as_ref())?;
-    let written = match established {
-        None => {
-            with.cte(
-                CommonTableExpression::new()
-                    .table_name(Evolved)
-                    .columns(evolution_columns())
-                    .query(upsert)
-                    .to_owned(),
-            );
-            Evolved.into_iden()
-        }
-        Some(established) => {
-            let mut evolved = Query::select();
-            evolved
-                .columns(evolution_columns().map(|column| (Upserted, column)))
-                .from(Upserted)
-                .union(UnionType::All, left_established(source, schema, &established));
-            with.cte(
-                CommonTableExpression::new()
-                    .table_name(Upserted)
-                    .columns(evolution_columns())
-                    .query(upsert)
-                    .to_owned(),
-            )
-            .cte(
-                CommonTableExpression::new()
-                    .table_name(Evolved)
-                    .columns(evolution_columns())
-                    .query(evolved)
-                    .to_owned(),
-            );
-            Upserted.into_iden()
-        }
-    };
-    with.cte(
+    let established = source.established();
+    let mut evolved = CommonTableExpression::new();
+    evolved.table_name(Evolved).columns(evolution_columns());
+    if established.is_empty() {
+        evolved.query(evolutions_statement(source, schema, None)?);
+    } else if source.proposes_evolutions() {
+        with.cte(
+            CommonTableExpression::new()
+                .table_name(Upserted)
+                .columns(evolution_columns())
+                .query(evolutions_statement(source, schema, Some(established_ids(established)))?)
+                .to_owned(),
+        );
+        let mut union = Query::select();
+        union
+            .columns(evolution_columns().map(|column| (Upserted, column)))
+            .from(Upserted)
+            .union(UnionType::All, established_rows(established, schema));
+        evolved.query(union);
+    } else {
+        evolved.query(established_rows(established, schema));
+    }
+    with.cte(evolved).cte(
         CommonTableExpression::new()
             .table_name(AddedMembers)
-            .query(gained_memberships(schema, &written)?)
+            .query(gained_memberships(schema)?)
             .to_owned(),
     );
     Ok(())
 }
 
-/// The Temporal Evolution of every Entity an intent states types for, created
-/// when it is missing and given every type those intents state that it lacks,
-/// returning its key, its identifier, whether the insert created it and the
-/// types it had and has.
+/// The Temporal Evolution of every Entity an intent states types for, but
+/// those `established` names, created when it is missing and given every
+/// type those intents state that it lacks, returning its key, its identifier,
+/// whether the insert created it and the types it had and has.
 ///
 /// Clause 4.5.6 makes the Temporal Evolution "the Entity [...] as mandated by
 /// clause 4.5.1", so an intent stating types brings it into being; one stating
-/// none (every deletion among them) only extends one that exists. Clauses
-/// 5.6.11.4 and 5.6.12.4 add the Entity Type names a write states that the
-/// Temporal Evolution does not hold yet to its list, and no operation removes
-/// one, so the list only grows. The merge reads the stored list in the conflict
-/// action, which sees the row as the last writer to commit left it, so a type a
-/// concurrent writer added is kept whichever of them commits first.
+/// none (every deletion among them) only extends one that exists. The conflict
+/// action merges the stored evolution with the proposed row
+/// ([`ProposedEvolution`]), reading it as the last writer to commit left it,
+/// so a type a concurrent writer added is kept whichever of them commits
+/// first.
 ///
 /// A source can hold several intents of one Entity, and a conflict action may
 /// change a row once per statement, so one row per Entity is inserted: every
 /// type its intents state ([`stated_types`]), its first intent's instant as
 /// `created_at` and its latest's as `modified_at`, which is what applying them
-/// one after the other leaves. `created_at` is never moved and `modified_at`
-/// never moves back ([`latest_modification`], clause 4.8).
+/// one after the other leaves.
 ///
 /// A row the insert creates carries the activity horizon the attribute
 /// entries of its intents reach ([`reached_horizon`]), so the history the
 /// application records next leaves it as it is and the row keeps one version.
 /// The conflict action leaves a stored horizon to the raise that follows.
-///
-/// An Entity in `established` holds the evolution its commit's create wrote,
-/// which is what the upsert writes into an identity row holding none. Its
-/// conflict action takes the inserted row's values as they are, and writes
-/// nothing where the row already holds them, so the create's row stays the
-/// only version. Such an evolution, when rewritten, is returned as one the
-/// statement created, with no types before.
-fn evolutions_statement(source: &StagedSource<'_>, schema: Option<&DynIden>, established: Option<&SimpleExpr>) -> Result<InsertStatement, SeaQueryError> {
+fn evolutions_statement(source: &StagedSource<'_>, schema: Option<&DynIden>, established: Option<SimpleExpr>) -> Result<InsertStatement, SeaQueryError> {
     let mut select = Query::select();
     select
         .distinct_on([(I, TemporalAppendIntents::EntityId)])
@@ -215,78 +196,40 @@ fn evolutions_statement(source: &StagedSource<'_>, schema: Option<&DynIden>, est
     select
         .from_subquery(stated_types(source), StatedTypes)
         .and_where(Expr::col((StatedTypes, TypeListColumn::Id)).equals((I, TemporalAppendIntents::EntityId)))
-        .and_where(has_elements(intent(TemporalAppendIntents::EntityTypeNameKeys)))
+        .and_where(has_elements(intent(TemporalAppendIntents::EntityTypeNameKeys)));
+    if let Some(established) = established {
+        select.and_where(among(intent(TemporalAppendIntents::EntityId), established).not());
+    }
+    select
         .order_by((I, TemporalAppendIntents::EntityId), Order::Asc)
         .order_by((I, TemporalAppendIntents::IntentKey), Order::Desc);
+    let proposed = ProposedEvolution {
+        created_at: Expr::col((Excluded, Entities::EvolutionCreatedAt)),
+        modified_at: Expr::col((Excluded, Entities::EvolutionModifiedAt)),
+        type_keys: Expr::col((Excluded, Entities::EvolutionTypeNameKeys)),
+    };
+    let merged = proposed.merged_into(Entities::Table);
     let mut statement = Query::insert();
     statement
         .into_table(qualified(schema, Entities::Table))
         .columns(
             [Entities::Id]
                 .into_iter()
-                .chain(MERGED_COLUMNS.map(|(column, _)| column))
+                .chain(merged.iter().map(|(column, _)| *column))
                 .chain([Entities::EvolutionActiveUntil]),
         )
-        .select_from(select)?;
-    match established {
-        None => {
-            statement
-                .on_conflict(
-                    OnConflict::column(Entities::Id)
-                        .values(MERGED_COLUMNS.map(|(column, merged)| (column, merged())))
-                        .to_owned(),
-                )
-                .returning(Query::returning().exprs([
-                    Expr::col((New, Entities::EntityKey)),
-                    Expr::col((New, Entities::Id)),
-                    Expr::col((Old, Entities::EvolutionCreatedAt)).is_null(),
-                    Expr::col((New, Entities::EvolutionTypeNameKeys)),
-                    Expr::col((Old, Entities::EvolutionTypeNameKeys)),
-                ]));
-        }
-        Some(established) => {
-            let stored_established = || among(Expr::col((Entities::Table, Entities::Id)), established);
-            let returned_established = || among(Expr::col((New, Entities::Id)), established);
-            let held = MERGED_COLUMNS.into_iter().fold(stored_established(), |held, (column, _)| {
-                held.and(Expr::col((Entities::Table, column)).eq(Expr::col((Excluded, column))))
-            });
-            statement
-                .on_conflict(
-                    OnConflict::column(Entities::Id)
-                        .values(MERGED_COLUMNS.map(|(column, merged)| {
-                            let value: SimpleExpr = CaseStatement::new()
-                                .case(stored_established(), Expr::col((Excluded, column)))
-                                .finally(merged())
-                                .into();
-                            (column, value)
-                        }))
-                        .action_and_where(held.not())
-                        .to_owned(),
-                )
-                .returning(
-                    Query::returning().exprs([
-                        Expr::col((New, Entities::EntityKey)),
-                        Expr::col((New, Entities::Id)),
-                        Expr::col((Old, Entities::EvolutionCreatedAt)).is_null().or(returned_established()),
-                        Expr::col((New, Entities::EvolutionTypeNameKeys)),
-                        CaseStatement::new()
-                            .case(returned_established(), no_types())
-                            .finally(Expr::col((Old, Entities::EvolutionTypeNameKeys)))
-                            .into(),
-                    ]),
-                );
-        }
-    }
+        .select_from(select)?
+        .on_conflict(OnConflict::column(Entities::Id).values(merged).to_owned())
+        .returning(Query::returning().exprs([
+            Expr::col((New, Entities::EntityKey)),
+            Expr::col((New, Entities::Id)),
+            Expr::col((Old, Entities::EvolutionCreatedAt)).is_null(),
+            Expr::col((New, Entities::EvolutionTypeNameKeys)),
+            Expr::col((Old, Entities::EvolutionTypeNameKeys)),
+            true_literal(),
+        ]));
     Ok(statement)
 }
-
-/// The evolution columns of the identity row the upsert writes, each with the
-/// value its conflict action merges into a stored evolution.
-const MERGED_COLUMNS: [(Entities, fn() -> SimpleExpr); 3] = [
-    (Entities::EvolutionCreatedAt, first_creation),
-    (Entities::EvolutionModifiedAt, latest_modification),
-    (Entities::EvolutionTypeNameKeys, merged_types),
-];
 
 /// The activity horizon the attribute entries of the intents of one Entity
 /// reach, as a window aggregate partitioned by the Entity: the latest instant
@@ -319,77 +262,32 @@ fn stated_types(source: &StagedSource<'_>) -> SelectStatement {
     type_list_union(lists)
 }
 
-/// The stored evolution's `createdAt`, or the proposed row's for an identity
-/// row that held no Temporal Evolution yet: an Entity whose current state
-/// was written before any history was recorded, or whose Evolution a clause
-/// 5.6.16 deletion removed.
-fn first_creation() -> SimpleExpr {
-    Func::coalesce([
-        Expr::col((Entities::Table, Entities::EvolutionCreatedAt)),
-        Expr::col((Excluded, Entities::EvolutionCreatedAt)),
-    ])
-    .into()
-}
-
-/// The later of the stored evolution's `modified_at` and the proposed row's,
-/// the proposed one alone where the identity row held no evolution.
+/// The membership rows of the types each evolution under `evolved` gained,
+/// for the evolutions whose memberships the application owes: every type it
+/// is recorded under that it was not, which is every type of one created.
 ///
-/// Clause 4.8 makes `modifiedAt` the instant the Entity was last modified.
-/// Writers whose history is not applied in entity order (a Temporal API write
-/// whose fold stores no entity row) can commit after a later-stamped one, and
-/// that later instant stays the last modification.
-fn latest_modification() -> SimpleExpr {
-    Func::greatest([
-        Expr::col((Entities::Table, Entities::EvolutionModifiedAt)),
-        Expr::col((Excluded, Entities::EvolutionModifiedAt)),
-    ])
-    .into()
-}
-
-/// The types of the stored evolution, then those of the proposed row it
-/// lacks, in the proposed row's order: the list a conflict action leaves. An
-/// identity row holding no evolution holds no type yet.
-fn merged_types() -> SimpleExpr {
-    let stored = || -> SimpleExpr {
-        Func::coalesce([
-            Expr::col((Entities::Table, Entities::EvolutionTypeNameKeys)),
-            cast(text_literal("{}"), PostgresType::IntegerArray),
-        ])
-        .into()
-    };
-    let proposed = || Expr::col((Excluded, Entities::EvolutionTypeNameKeys));
-    let mut lacking = Query::select();
-    lacking
-        .column((Added, Added))
-        .from_function(unnest_of(proposed()), Added)
-        .and_where(Expr::col((Added, Added)).ne(all(stored())))
-        .order_by_expr(array_position(proposed(), Expr::col((Added, Added))), Order::Asc);
-    array_cat(stored(), array_of_subquery(lacking))
-}
-
-/// The membership rows of the types each evolution `written` returns gained:
-/// every type it is recorded under that it was not, which is every type of one
-/// the statement created.
-///
-/// It reads the types the evolution had and has from the images its upsert
-/// returned, never from `entities` itself: the row the upsert
+/// It reads the types an upserted evolution had and has from the images the
+/// upsert returned, never from `entities` itself: the row the upsert
 /// replaced is the one it found after waiting on any concurrent writer, while
-/// the relation read in the same `WITH` is the statement's snapshot. The
-/// upsert only adds types, so no membership row ever leaves.
-fn gained_memberships(schema: Option<&DynIden>, written: &DynIden) -> Result<InsertStatement, SeaQueryError> {
+/// the relation read in the same `WITH` is the statement's snapshot. An
+/// evolution the commit's entity write established is read from `entities`
+/// beside the types that write answered it held: the commit has held its row
+/// lock since that write, so the snapshot holds the row as the write left it.
+/// An evolution only gains types, so no membership row ever leaves.
+fn gained_memberships(schema: Option<&DynIden>) -> Result<InsertStatement, SeaQueryError> {
     let memberships = Memberships {
         side: MembershipSide::Evolution,
         schema,
     };
-    let column = |name: DynIden| Expr::col((DynIden::clone(written), name));
+    let column = |name: DynIden| Expr::col((Evolved, name));
     let member = Member {
         key: column(Entities::EntityKey.into_iden()),
         id: column(Entities::Id.into_iden()),
     };
-    let gained = column(Created.into_iden()).or(carried_among(column(OldTypes.into_iden())).not());
+    let gained = column(OwesMemberships.into_iden()).and(column(Created.into_iden()).or(carried_among(column(OldTypes.into_iden())).not()));
     membership_insert(
         memberships,
-        Query::select().from(DynIden::clone(written)).take(),
+        Query::select().from(Evolved).take(),
         column(NewTypes.into_iden()),
         member,
         Some(gained),

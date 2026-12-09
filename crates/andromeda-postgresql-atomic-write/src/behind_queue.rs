@@ -13,8 +13,8 @@
 //! intents, and an intent a drain is applying but has not committed is still
 //! seen queued. Each intent is numbered from its own base ordinal, so splitting
 //! the commit's intents by Entity leaves every history row's identity as it
-//! was. A Temporal Evolution the commit's create established stands only for
-//! an Entity recorded inline; one queued behind gets it back
+//! was. A Temporal Evolution the commit's create or update established stands
+//! only for an Entity recorded inline; one queued behind has it put back
 //! ([`evolution_establishment`]).
 
 use crate::{
@@ -29,6 +29,7 @@ use crate::{
 use andromeda_context_commit::write_record::WriteRecord;
 use andromeda_context_space::context_target::ContextTarget;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
+use andromeda_postgresql_context_store::entity::written_evolution::WrittenEvolution;
 use andromeda_postgresql_temporal_store::recorder::TemporalRecorder;
 use andromeda_temporal::append_intent::TemporalAppendIntent;
 use sqlx::{Postgres, Transaction};
@@ -36,14 +37,14 @@ use std::collections::HashSet;
 
 /// Record the live-branch intents of the commit `record` inline for every
 /// Entity with no queued history, and queue those of the others, reporting
-/// whether anything was queued. `established` names the Entities whose
-/// Temporal Evolution the commit's create wrote.
+/// whether anything was queued. `established` holds the Temporal Evolutions
+/// the commit's creates and updates wrote.
 pub(crate) async fn apply(
     tx: &mut Transaction<'_, Postgres>,
     recorder: &TemporalRecorder,
     record: &WriteRecord,
     intents: Vec<TemporalAppendIntent>,
-    established: Vec<Identifier>,
+    established: Vec<WrittenEvolution>,
 ) -> Result<ConsequenceWrite, AttemptFailure> {
     let entity_ids: Vec<&Identifier> = intents.iter().map(|intent| &intent.entity_id).collect();
     let queued = PostgresTemporalIntentStore::queued_entities_in_tx(tx, &entity_ids)

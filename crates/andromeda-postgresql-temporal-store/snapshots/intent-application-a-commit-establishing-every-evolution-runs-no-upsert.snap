@@ -1,0 +1,380 @@
+---
+source: crates/andromeda-postgresql-temporal-store/src/intent_application/tests.rs
+---
+WITH
+"evolved" (
+  "entity_key",
+  "id",
+  "created",
+  "new_types",
+  "old_types",
+  "owes_memberships"
+) AS (
+  SELECT
+    "est"."entity_key",
+    "est"."id",
+    "eb"."held_type_keys" IS NULL AS "created",
+    "est"."evolution_type_name_keys" AS "new_types",
+    "eb"."held_type_keys"::integer[] AS "old_types",
+    "eb"."owes_memberships"
+  FROM
+    (
+      SELECT
+        UNNEST($1::text[]) AS "id",
+        UNNEST($2::text[]) AS "held_type_keys",
+        UNNEST($3::boolean[]) AS "owes_memberships"
+    ) AS "eb"
+    INNER JOIN "entities" AS "est" ON "est"."id" = "eb"."id"
+),
+"added_members" AS (
+  INSERT INTO
+    "entity_type_members" (
+      "entity_key",
+      "entity_type_name_key",
+      "id",
+      "is_current_member",
+      "is_evolution_member"
+    )
+  SELECT
+    "evolved"."entity_key",
+    "carried"."entity_type_name_key",
+    "evolved"."id",
+    FALSE,
+    TRUE
+  FROM
+    "evolved"
+    INNER JOIN LATERAL (
+      SELECT
+        UNNEST("evolved"."new_types") AS "entity_type_name_key"
+    ) AS "carried" ON TRUE
+  WHERE
+    "evolved"."owes_memberships"
+    AND (
+      "evolved"."created"
+      OR (
+        NOT "carried"."entity_type_name_key" = ANY("evolved"."old_types")
+      )
+    )
+  ON CONFLICT
+    ("entity_type_name_key", "id")
+  DO UPDATE SET
+    "is_evolution_member" = TRUE
+),
+"grains" (
+  "entity_key",
+  "attribute_name_key",
+  "dataset_key",
+  "created",
+  "first_intent",
+  "first_ordinal",
+  "shape_mask",
+  "value_extent"
+) AS (
+  SELECT
+    "ah"."entity_key",
+    "ah"."attribute_name_key",
+    "ah"."dataset_key",
+    "ah"."created",
+    MIN("ah"."first_intent"),
+    MIN("ah"."first_ordinal"),
+    COALESCE(
+      bit_or(
+        (
+          B '1'::bit(80) >> (
+            (("ah"."attribute_kind" - $4) * (10)) + (
+              (
+                CASE
+                  WHEN ("ah"."value_kind" = (5)) THEN (
+                    CASE
+                      WHEN (
+                        jsonb_typeof(
+                          COALESCE(
+                            (
+                              CASE
+                                WHEN (
+                                  "ah"."attribute_kind" = (1)
+                                  AND ("ah"."value_object" ->> ('@type')) = ('@json')
+                                ) THEN "ah"."value_object" -> ('@value')
+                              END
+                            ),
+                            "ah"."value_object"
+                          )
+                        ) = ('array')
+                      ) THEN 6::smallint
+                      WHEN (
+                        jsonb_typeof(
+                          COALESCE(
+                            (
+                              CASE
+                                WHEN (
+                                  "ah"."attribute_kind" = (1)
+                                  AND ("ah"."value_object" ->> ('@type')) = ('@json')
+                                ) THEN "ah"."value_object" -> ('@value')
+                              END
+                            ),
+                            "ah"."value_object"
+                          )
+                        ) = ('number')
+                      ) THEN 1::smallint
+                      WHEN (
+                        jsonb_typeof(
+                          COALESCE(
+                            (
+                              CASE
+                                WHEN (
+                                  "ah"."attribute_kind" = (1)
+                                  AND ("ah"."value_object" ->> ('@type')) = ('@json')
+                                ) THEN "ah"."value_object" -> ('@value')
+                              END
+                            ),
+                            "ah"."value_object"
+                          )
+                        ) = ('string')
+                      ) THEN 2::smallint
+                      WHEN (
+                        jsonb_typeof(
+                          COALESCE(
+                            (
+                              CASE
+                                WHEN (
+                                  "ah"."attribute_kind" = (1)
+                                  AND ("ah"."value_object" ->> ('@type')) = ('@json')
+                                ) THEN "ah"."value_object" -> ('@value')
+                              END
+                            ),
+                            "ah"."value_object"
+                          )
+                        ) = ('boolean')
+                      ) THEN 3::smallint
+                      ELSE 5::smallint
+                    END
+                  )
+                  WHEN ("ah"."value_kind" = (9)) THEN 9::smallint
+                  WHEN ("ah"."value_kind" = (8)) THEN 8::smallint
+                  WHEN ("ah"."value_kind" = (2)) THEN 2::smallint
+                  WHEN ("ah"."value_kind" IN (1, 10)) THEN 1::smallint
+                  WHEN ("ah"."value_kind" IN (3, 11)) THEN 3::smallint
+                  WHEN ("ah"."value_kind" = (4)) THEN 4::smallint
+                  WHEN ("ah"."value_kind" = (6)) THEN 7::smallint
+                  WHEN ("ah"."value_kind" = (7)) THEN 10::smallint
+                END
+              ) - $5
+            )
+          )
+        )
+      ),
+      B '0'::bit(80)
+    ),
+    ST_Envelope(ST_Collect(ST_Force2D("ah"."extent_geometry")))
+  FROM
+    (
+      SELECT
+        "evolved"."entity_key" AS "entity_key",
+        "e"."attribute_name_key" AS "attribute_name_key",
+        "e"."dataset_key" AS "dataset_key",
+        "evolved"."created" AS "created",
+        "i"."intent_key" AS "first_intent",
+        "i"."base_ordinal" + ("e"."ordinality" - $6) AS "first_ordinal",
+        "e"."attribute_kind" AS "attribute_kind",
+        "e"."value_kind" AS "value_kind",
+        "e"."observed_at" AS "observed_at",
+        "e"."created_at" AS "created_at",
+        "e"."modified_at" AS "modified_at",
+        "e"."deleted_at" AS "deleted_at",
+        "e"."value_date_time" AS "value_date_time",
+        "e"."expires_at" AS "expires_at",
+        "e"."generated_instance_id" AS "generated_instance_id",
+        "e"."value_type_key" AS "value_type_key",
+        "e"."value_datatype_key" AS "value_datatype_key",
+        "e"."unit_code_id" AS "unit_code_id",
+        "e"."value_boolean" AS "value_boolean",
+        "e"."verbatim_instance_id" AS "verbatim_instance_id",
+        "e"."value_number" AS "value_number",
+        "e"."value_string" AS "value_string",
+        "e"."value_language" AS "value_language",
+        "e"."value_geometry" AS "value_geometry",
+        (
+          CASE
+            WHEN (ST_IsValid("e"."value_geometry")) THEN NULL
+            ELSE ST_MakeValid("e"."value_geometry")
+          END
+        ) AS "value_geometry_valid",
+        "e"."value_geometry_reach" AS "value_geometry_reach",
+        "e"."value_geometry_members" AS "value_geometry_members",
+        "e"."value_object" AS "value_object",
+        "e"."value_uri" AS "value_uri",
+        "e"."object_type_keys" AS "object_type_keys",
+        "e"."sub_attributes" AS "sub_attributes",
+        COALESCE("e"."value_geometry_reach", "e"."value_geometry") AS "extent_geometry"
+      FROM
+        (
+          SELECT
+            $7::uuid AS "write_id",
+            $8::timestamptz AS "recorded_at",
+            "input"."entity_id",
+            "input"."entity_type_name_keys",
+            "input"."base_ordinal",
+            "input"."entries",
+            "input"."ordinality" AS "intent_key",
+            MIN(
+              (
+                CASE
+                  WHEN (cardinality("input"."entity_type_name_keys") > 0) THEN "input"."ordinality"
+                END
+              )
+            ) OVER (
+              PARTITION BY
+                "input"."entity_id") AS "first_typed_intent"
+          FROM
+            UNNEST($12::temporal_intent[])
+          WITH
+          ORDINALITY AS "input"
+        ) AS "i",
+        UNNEST("i"."entries")
+      WITH
+      ORDINALITY AS "e",
+      "evolved"
+      WHERE
+        "evolved"."id" = "i"."entity_id"
+        AND "e"."entry_kind" IN ($9, $10)
+        AND (
+          NOT (
+            "e"."entry_kind" = $11
+            AND "evolved"."created"
+            AND (
+              "i"."first_typed_intent" IS NULL
+              OR "i"."first_typed_intent" > "i"."intent_key"
+            )
+          )
+        )
+    ) AS "ah"
+  GROUP BY
+    "ah"."entity_key",
+    "ah"."attribute_name_key",
+    "ah"."dataset_key",
+    "ah"."created"
+),
+"created_streams" AS (
+  INSERT INTO
+    "temporal_attribute_streams" (
+      "entity_key",
+      "attribute_name_key",
+      "dataset_key",
+      "shape_mask",
+      "value_extent"
+    )
+  SELECT
+    "grains"."entity_key",
+    "grains"."attribute_name_key",
+    "grains"."dataset_key",
+    "grains"."shape_mask",
+    "grains"."value_extent"
+  FROM
+    "grains"
+  WHERE
+    "grains"."created"
+  ORDER BY
+    "grains"."first_intent" ASC,
+    "grains"."first_ordinal" ASC
+  RETURNING
+    "entity_key",
+    "attribute_name_key"
+),
+"existing_streams" AS (
+  INSERT INTO
+    "temporal_attribute_streams" (
+      "entity_key",
+      "attribute_name_key",
+      "dataset_key",
+      "shape_mask",
+      "value_extent"
+    )
+  SELECT
+    "grains"."entity_key",
+    "grains"."attribute_name_key",
+    "grains"."dataset_key",
+    "grains"."shape_mask",
+    "grains"."value_extent"
+  FROM
+    "grains"
+  WHERE
+    NOT "grains"."created"
+  ORDER BY
+    "grains"."first_intent" ASC,
+    "grains"."first_ordinal" ASC
+  ON CONFLICT
+    (
+      "entity_key",
+      "attribute_name_key",
+      "dataset_key"
+    ) DO NOTHING
+  RETURNING
+    "entity_key",
+    "attribute_name_key"
+),
+"stream_census" AS (
+  INSERT INTO
+    "stream_type_census" (
+      "entity_type_name_key",
+      "attribute_name_key",
+      "stream_delta"
+    )
+  SELECT
+    "counted"."entity_type_name_key",
+    "counted"."attribute_name_key",
+    COUNT(*)
+  FROM
+    (
+      SELECT
+        "typed"."entity_type_name_key" AS "entity_type_name_key",
+        "created_streams"."attribute_name_key" AS "attribute_name_key"
+      FROM
+        "created_streams"
+        JOIN "evolved" ON "evolved"."entity_key" = "created_streams"."entity_key"
+        INNER JOIN LATERAL (
+          SELECT
+            UNNEST("evolved"."new_types") AS "entity_type_name_key"
+        ) AS "typed" ON TRUE
+      UNION ALL
+      (
+        SELECT
+          "typed"."entity_type_name_key" AS "entity_type_name_key",
+          "existing_streams"."attribute_name_key" AS "attribute_name_key"
+        FROM
+          "existing_streams"
+          JOIN "evolved" ON "evolved"."entity_key" = "existing_streams"."entity_key"
+          INNER JOIN LATERAL (
+            SELECT
+              UNNEST("evolved"."old_types") AS "entity_type_name_key"
+          ) AS "typed" ON TRUE
+      )
+    ) AS "counted"
+  GROUP BY
+    "counted"."entity_type_name_key",
+    "counted"."attribute_name_key"
+)
+SELECT
+  "evolved"."entity_key",
+  "evolved"."created",
+  ARRAY (
+    SELECT
+      "gt"
+    FROM
+      UNNEST("evolved"."new_types") AS "gt"
+    WHERE
+      NOT "gt" = ANY("evolved"."old_types")
+  )
+FROM
+  "evolved"
+WHERE
+  "evolved"."created"
+  OR cardinality(
+    ARRAY (
+      SELECT
+        "gt"
+      FROM
+        UNNEST("evolved"."new_types") AS "gt"
+      WHERE
+        NOT "gt" = ANY("evolved"."old_types")
+    )
+  ) > 0

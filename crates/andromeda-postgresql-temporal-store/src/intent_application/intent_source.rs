@@ -14,15 +14,19 @@
 //! differ in that one relation alone, so the drain and the commit record
 //! history through the same statements.
 
-use crate::{error::TemporalStoreError, stored_catalog_error::StoredCatalogError, temporal_entry_record::TemporalIntentRecord};
+use crate::{
+    error::TemporalStoreError,
+    intent_application::established_evolution::EstablishedEvolution,
+    stored_catalog_error::StoredCatalogError,
+    temporal_entry_record::TemporalIntentRecord,
+};
 use andromeda_context_commit::write_record::WriteRecord;
-use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_postgresql_schema::{current::Entities, queue::TemporalAppendIntents, temporal_intent::TemporalEntry};
 use andromeda_postgresql_seaquery::{
     branch::qualified,
     cast::cast,
     external_arguments::ExternalArguments,
-    pg_array::{has_elements, is_any_of, text_array},
+    pg_array::{has_elements, is_any_of},
     pg_type::PostgresType,
     scalar_subquery::scalar_subquery,
     statement::Statement,
@@ -31,6 +35,7 @@ use andromeda_postgresql_seaquery::{
 use andromeda_postgresql_stored_values::{temporal_entry_kind::TemporalEntryKind, temporal_intent_reach::TemporalIntentReach};
 use sea_query::{Asterisk, CaseStatement, DynIden, Expr, ExprTrait, Func, Iden, IntoIden, Query, SelectStatement, SimpleExpr, WindowStatement};
 use sqlx::PgConnection;
+use std::collections::HashSet;
 
 /// The source relation's alias, `i`.
 #[derive(Iden, Clone, Copy)]
@@ -87,13 +92,13 @@ pub enum IntentSource<'a> {
         record: &'a WriteRecord,
         /// The intents, in commit order, which is the order their keys take.
         intents: &'a [TemporalIntentRecord],
-        /// The Entities whose Temporal Evolution the commit's own create
-        /// wrote beside their current state, exactly as these intents
-        /// establish it: created and modified at the commit's instant, under
-        /// the types their one intent states. The application counts each as
-        /// an evolution it created and leaves its identity row and its
-        /// memberships as they are.
-        established: &'a [Identifier],
+        /// The Temporal Evolutions the commit's own creates and updates
+        /// wrote beside the current state, exactly as these intents establish
+        /// or extend them: each Entity's one intent states its types at the
+        /// commit's instant. The application proposes none of them to its
+        /// upsert, reads each from its identity row, and lands only the
+        /// memberships its write left to it.
+        established: &'a [EstablishedEvolution],
     },
 }
 
@@ -155,9 +160,9 @@ pub(crate) struct StagedSource<'a> {
     relation: StagedRelation<'a>,
     /// The keys of the Temporal Evolutions the application created so far.
     created: &'a [i64],
-    /// The Entities whose Temporal Evolution the commit established beside
-    /// their current state, empty for a queued source.
-    established: &'a [Identifier],
+    /// The Temporal Evolutions the commit's entity writes established, empty
+    /// for a queued source.
+    established: &'a [EstablishedEvolution],
     /// The external arguments the statements of the step carry.
     external: ExternalArguments<'a>,
 }
@@ -173,6 +178,8 @@ enum StagedRelation<'a> {
     Bound {
         /// The write identity and instant every intent shares.
         record: &'a WriteRecord,
+        /// The intents the array binds, in commit order.
+        records: &'a [TemporalIntentRecord],
         /// The expression standing for the bound intents.
         intents: SimpleExpr,
     },
@@ -188,6 +195,7 @@ impl<'a> StagedSource<'a> {
             IntentSource::Bound { record, intents, established } => (
                 StagedRelation::Bound {
                     record,
+                    records: intents,
                     intents: match reads {
                         EntryReads::Identities => external.push(intents.iter().map(TemporalIntentRecord::identities).collect::<Vec<_>>()),
                         EntryReads::Everything => external.push(*intents),
@@ -231,7 +239,7 @@ impl<'a> StagedSource<'a> {
                     );
                 }
             }
-            StagedRelation::Bound { record, intents } => {
+            StagedRelation::Bound { record, intents, .. } => {
                 relation
                     .expr_as(cast(Expr::val(record.write_id().as_uuid()), PostgresType::Uuid), TemporalAppendIntents::WriteId)
                     .expr_as(
@@ -267,17 +275,25 @@ impl<'a> StagedSource<'a> {
         is_any_of(key, self.created.iter().copied())
     }
 
-    /// The identifiers of the Entities whose Temporal Evolution the commit
-    /// established beside their current state, as a `text[]` value; `None`
-    /// when there is none, so the statements of every other source keep
-    /// their plain shape.
-    pub(crate) fn established_evolutions(&self) -> Option<SimpleExpr> {
-        (!self.established.is_empty()).then(|| {
-            cast(
-                text_array(&self.established.iter().map(Identifier::as_str).collect::<Vec<_>>()),
-                PostgresType::TextArray,
-            )
-        })
+    /// The Temporal Evolutions the commit's entity writes established, empty
+    /// for a queued source and for a commit that established none.
+    pub(crate) const fn established(&self) -> &'a [EstablishedEvolution] {
+        self.established
+    }
+
+    /// Whether some intent of the source states types for an Entity whose
+    /// evolution the commit did not establish, so the evolution upsert has a
+    /// row to propose. A queued source establishes none.
+    pub(crate) fn proposes_evolutions(&self) -> bool {
+        match &self.relation {
+            StagedRelation::Queued { .. } => true,
+            StagedRelation::Bound { records, .. } => {
+                let established: HashSet<&str> = self.established.iter().map(|evolution| evolution.id.as_str()).collect();
+                records
+                    .iter()
+                    .any(|intent| !intent.entity_type_name_keys.is_empty() && !established.contains(intent.entity_id.as_str()))
+            }
+        }
     }
 }
 
