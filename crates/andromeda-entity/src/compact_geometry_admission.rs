@@ -104,7 +104,7 @@ mod tests {
     use andromeda_ngsi_ld_model::{
         attribute::merge_member::MergeMember,
         entity::{Entity, EntityPatch},
-        request_body::{DecodeBounds, RequestBody},
+        request_body::{DecodeBounds, read_within_bounds},
     };
     use andromeda_ngsi_ld_number::json_value::value_census::JsonValueLimit;
     use andromeda_ngsi_ld_representation::{
@@ -223,8 +223,7 @@ mod tests {
     fn a_geometry_read_past_the_limit_is_refused_by_its_written_name() {
         let written = json!({"id": "urn:ngsi-ld:Area:1", "type": "Area", "location": {"type": "GeoProperty", "value": square()}});
         let text = written.to_string();
-        let located =
-            <Entity as RequestBody>::from_bounded_request_text(text.as_bytes(), ContextReading::keyword_spellings(), bounds(1)).expect("the body decodes");
+        let located = read_within_bounds::<Entity>(text.as_bytes(), ContextReading::keyword_spellings(), bounds(1)).expect("the body decodes");
         let refusal = admit_compact_geometries(limit(1), located.attribute_members()).expect_err("read past the limit");
         pretty_assertions::assert_eq!(owner(refusal), "location");
     }

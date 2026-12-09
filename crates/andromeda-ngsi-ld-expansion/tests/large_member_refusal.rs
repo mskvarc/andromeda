@@ -25,7 +25,7 @@ use andromeda_ngsi_ld_geometry::geometry_census::GeometryPositionLimit;
 use andromeda_ngsi_ld_model::{
     attribute::instance::AttributeValue,
     entity::Entity,
-    request_body::{DecodeBounds, RequestBody},
+    request_body::{DecodeBounds, read_within_bounds},
 };
 use andromeda_ngsi_ld_number::json_value::value_census::JsonValueLimit;
 use andromeda_ngsi_ld_representation::{compact_node::context_reading::ContextReading, payload_budget::PayloadBudgetExceeded};
@@ -75,7 +75,7 @@ async fn assert_refused_within_budget(body: &RawJson) {
 
     let decoding = allocation_counter::measure(|| {
         decoded = Some(
-            Entity::<AttributeValue>::from_bounded_request_text(
+            read_within_bounds::<Entity<AttributeValue>>(
                 body.text().as_bytes(),
                 ContextReading::keyword_spellings(),
                 DecodeBounds::new(GeometryPositionLimit::new(NonZeroUsize::MIN.saturating_add(999_999)), entity_limit()),

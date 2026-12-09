@@ -1,7 +1,7 @@
 //! How much of a request payload is recorded before the rest is skipped.
 
 use andromeda_ngsi_ld_geometry::geometry_census::GeometryPositionLimit;
-use andromeda_ngsi_ld_model::request_body::{DecodeBounds, RequestBody};
+use andromeda_ngsi_ld_model::request_body::{DecodeBounds, RequestBody, read_within_bounds};
 use andromeda_ngsi_ld_number::json_value::value_census::JsonValueLimit;
 use andromeda_ngsi_ld_representation::compact_node::context_reading::ContextReading;
 
@@ -12,12 +12,13 @@ use andromeda_ngsi_ld_representation::compact_node::context_reading::ContextRead
 /// bounds the payload, not what it costs once it is read: a geometry is
 /// recorded ordinate by ordinate, a language map entry by entry, and a payload
 /// may hold millions of either. The HTTP stack installs these bounds beside the
-/// value limit on every NGSI-LD request, and the decoding of a body stops
-/// recording a geometry at the first ordinate no geometry within the bound can
-/// hold, and an entity at the first value past the entity value limit, so a
-/// payload that will be refused (clause 6.3.2) costs what the bounds cost
-/// whatever its size. A request carrying none (a router assembled without the
-/// stack, as in a unit test) records every payload whole.
+/// value limit on every NGSI-LD request, and the decoding of a body whose type
+/// reads within them ([`Bounding::Within`](andromeda_ngsi_ld_model::request_body::Bounding::Within))
+/// stops recording a geometry at the first ordinate no geometry within the
+/// bound can hold, and an entity at the first value past the entity value
+/// limit, so a payload that will be refused (clause 6.3.2) costs what the
+/// bounds cost whatever its size. A request carrying none (a router assembled
+/// without the stack, as in a unit test) records every payload whole.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct RequestDecodeBounds(DecodeBounds);
 
@@ -37,15 +38,15 @@ impl RequestDecodeBounds {
     }
 }
 
-/// Read the body `text` as a `T` through `reading`, recorded within `bounds`
-/// when the stack published them.
+/// Read the body `text` as a `T` through `reading`, within `bounds` as `T`
+/// declares when the stack published them, whole otherwise.
 ///
 /// # Errors
 ///
 /// Returns the reader's failure, positioned in the text.
 pub fn read_within<T: RequestBody>(bounds: Option<RequestDecodeBounds>, text: &[u8], reading: ContextReading<'_>) -> Result<T, sonic_rs::Error> {
     match bounds {
-        Some(bounds) => T::from_bounded_request_text(text, reading, bounds.bounds()),
+        Some(bounds) => read_within_bounds(text, reading, bounds.bounds()),
         None => T::from_request_text(text, reading),
     }
 }

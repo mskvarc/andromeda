@@ -10,7 +10,7 @@ use andromeda_ngsi_ld_lexicon::attribute_name::AttributeName;
 use andromeda_ngsi_ld_model::{
     attribute::{instance::AttributeValue, member_reading::MemberReading, merge_member::MergeMember, written_attribute::WrittenAttribute},
     entity::{Entity, EntityPatch},
-    request_body::RequestBody,
+    request_body::{Bounding, RequestBody},
     temporal::written_temporal_entity::WrittenTemporalEntity,
 };
 use andromeda_ngsi_ld_number::json_value::{
@@ -42,7 +42,9 @@ use std::num::NonZeroUsize;
 #[derive(Debug, Deserialize)]
 struct AnyObject {}
 
-impl RequestBody for AnyObject {}
+impl RequestBody for AnyObject {
+    const BOUNDING: Bounding<AnyObject> = Bounding::NothingToBound;
+}
 
 /// A body that refuses every member but the two an Entity must carry, so a
 /// top-level `@context` left in the text it is decoded from is a failure.
@@ -56,7 +58,9 @@ struct Identified {
     entity_type: String,
 }
 
-impl RequestBody for Identified {}
+impl RequestBody for Identified {
+    const BOUNDING: Bounding<Identified> = Bounding::NothingToBound;
+}
 
 /// Declare the fixed length of a test request's body.
 pub(super) fn with_content_length(mut request: Request<Body>) -> Request<Body> {
@@ -608,7 +612,9 @@ async fn a_typed_body_that_does_not_decode_is_bad_request_data_naming_the_member
         name: String,
     }
 
-    impl RequestBody for Named {}
+    impl RequestBody for Named {
+        const BOUNDING: Bounding<Named> = Bounding::NothingToBound;
+    }
 
     match extract::<Named>(json_request(r#"{"name":5}"#)).await {
         Err(ExtractorRejection::Classified(response)) => {
@@ -776,7 +782,9 @@ async fn a_nested_member_that_does_not_decode_is_named_by_its_path() {
         endpoint: Endpoint,
     }
 
-    impl RequestBody for Hooked {}
+    impl RequestBody for Hooked {
+        const BOUNDING: Bounding<Hooked> = Bounding::NothingToBound;
+    }
 
     match extract::<Hooked>(json_request(r#"{"endpoint":{"port":"x"}}"#)).await {
         Err(ExtractorRejection::Classified(response)) => {

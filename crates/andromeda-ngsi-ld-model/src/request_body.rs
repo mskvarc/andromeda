@@ -85,8 +85,35 @@ impl DecodeBounds {
     }
 }
 
+/// How a request body type is read within the [`DecodeBounds`] the HTTP stack
+/// publishes on a request.
+///
+/// A geometry is recorded ordinate by ordinate and a growing member entry by
+/// entry, so a body type that holds either decides whether its reading stops
+/// at the bounds. Every [`RequestBody`] declares the choice once, as
+/// [`RequestBody::BOUNDING`], and [`read_within_bounds`] reads a body by it.
+pub enum Bounding<T> {
+    /// The type holds neither a geometry nor a member that grows without
+    /// bound, so a body is read whole, as [`RequestBody::from_request_text`]
+    /// reads it, at a cost its value count already bounds.
+    NothingToBound,
+    /// The type holds a geometry its reading records whole: a body is read as
+    /// [`RequestBody::from_request_text`] reads it, and a geometry past the
+    /// position limit is refused only once it is read in full.
+    GeometryReadWhole,
+    /// The type is read by this reading, which records each geometry no
+    /// further than a geometry of the bounds' positions can hold and each
+    /// member that grows without bound no further than the bounds' entity
+    /// values (clause 6.3.2), so refusing an oversized body costs what the
+    /// bounds cost whatever its size.
+    Within(fn(&[u8], ContextReading<'_>, DecodeBounds) -> Result<T, sonic_rs::Error>),
+}
+
 /// A resource an NGSI-LD request body is decoded into.
 pub trait RequestBody: DeserializeOwned {
+    /// How a body of this type is read within the decode bounds.
+    const BOUNDING: Bounding<Self>;
+
     /// Decode the resource from the JSON text of a request body, skipping its
     /// top-level `@context` member, each member read under the core term
     /// `reading` says it stands for and without the container of its term.
@@ -101,34 +128,46 @@ pub trait RequestBody: DeserializeOwned {
     fn from_request_text(text: &[u8], reading: ContextReading<'_>) -> Result<Self, sonic_rs::Error> {
         read_context_free(text, reading, DeserializedFromMembers::<Self>(PhantomData))
     }
+}
 
-    /// Decode the resource as [`RequestBody::from_request_text`] does, a
-    /// geometry it carries recorded no further than a geometry of the bounds'
-    /// positions can hold and the members of an entity that grow without bound
-    /// recorded no further than the bounds' entity values (clause 6.3.2), so
-    /// refusing an oversized geometry or entity costs what the bounds cost
-    /// whatever its size.
-    ///
-    /// A resource that carries neither reads exactly as
-    /// [`RequestBody::from_request_text`] reads it.
-    ///
-    /// # Errors
-    ///
-    /// Returns the reader's failure, positioned in the text.
-    fn from_bounded_request_text(text: &[u8], reading: ContextReading<'_>, _bounds: DecodeBounds) -> Result<Self, sonic_rs::Error> {
-        Self::from_request_text(text, reading)
+/// Decode a `T` from the JSON text of a request body as
+/// [`RequestBody::from_request_text`] does, within `bounds` as
+/// [`RequestBody::BOUNDING`] declares for `T`.
+///
+/// # Errors
+///
+/// Returns the reader's failure, positioned in the text.
+pub fn read_within_bounds<T: RequestBody>(text: &[u8], reading: ContextReading<'_>, bounds: DecodeBounds) -> Result<T, sonic_rs::Error> {
+    match T::BOUNDING {
+        Bounding::Within(read) => read(text, reading, bounds),
+        Bounding::NothingToBound | Bounding::GeometryReadWhole => T::from_request_text(text, reading),
     }
 }
 
-impl RequestBody for Query {}
+impl RequestBody for Query {
+    /// The reference geometry of a `geoQ` written with JSON coordinates is
+    /// read whole.
+    const BOUNDING: Bounding<Query> = Bounding::GeometryReadWhole;
+}
 
-impl RequestBody for SnapshotInput {}
+impl RequestBody for SnapshotInput {
+    /// The reference geometry of the `geoQ` of each query it holds is read
+    /// whole, as a [`Query`] reads it.
+    const BOUNDING: Bounding<SnapshotInput> = Bounding::GeometryReadWhole;
+}
 
-impl RequestBody for SnapshotPatch {}
+impl RequestBody for SnapshotPatch {
+    const BOUNDING: Bounding<SnapshotPatch> = Bounding::NothingToBound;
+}
 
-impl RequestBody for SnapshotCloneInput {}
+impl RequestBody for SnapshotCloneInput {
+    const BOUNDING: Bounding<SnapshotCloneInput> = Bounding::NothingToBound;
+}
 
 impl<M: MemberReading> RequestBody for Entity<M> {
+    /// Each geometry and each growing member is recorded within the bounds.
+    const BOUNDING: Bounding<Entity<M>> = Bounding::Within(read_bounded_request_node);
+
     /// Decode an Entity from the JSON text of a request body, read in place
     /// as a Context Producer wrote it.
     ///
@@ -140,12 +179,6 @@ impl<M: MemberReading> RequestBody for Entity<M> {
     fn from_request_text(text: &[u8], reading: ContextReading<'_>) -> Result<Entity<M>, sonic_rs::Error> {
         read_request_node(text, reading)
     }
-
-    /// Decode an Entity as [`Entity::from_request_text`] does, each geometry
-    /// and each growing member recorded within `bounds`.
-    fn from_bounded_request_text(text: &[u8], reading: ContextReading<'_>, bounds: DecodeBounds) -> Result<Entity<M>, sonic_rs::Error> {
-        read_bounded_request_node(text, reading, bounds)
-    }
 }
 
 impl<M: MemberReading> NodeRead for Entity<M> {
@@ -155,16 +188,14 @@ impl<M: MemberReading> NodeRead for Entity<M> {
 }
 
 impl<M: MemberReading> RequestBody for EntityPatch<M> {
+    /// Each geometry and each growing member is recorded within the bounds,
+    /// as an [`Entity`]'s are.
+    const BOUNDING: Bounding<EntityPatch<M>> = Bounding::Within(read_bounded_request_node);
+
     /// Decode a partial Entity from the JSON text of a request body, as
     /// [`Entity`] is decoded.
     fn from_request_text(text: &[u8], reading: ContextReading<'_>) -> Result<EntityPatch<M>, sonic_rs::Error> {
         read_request_node(text, reading)
-    }
-
-    /// Decode a partial Entity as [`EntityPatch::from_request_text`] does,
-    /// each geometry and each growing member recorded within `bounds`.
-    fn from_bounded_request_text(text: &[u8], reading: ContextReading<'_>, bounds: DecodeBounds) -> Result<EntityPatch<M>, sonic_rs::Error> {
-        read_bounded_request_node(text, reading, bounds)
     }
 }
 
@@ -270,14 +301,17 @@ mod tests {
     use crate::{
         attribute::{instance::AttributeValue, written_attribute::WrittenAttribute},
         entity::{Entity, EntityPatch},
+        query::body::Query,
         received::{ReceivedDocumentError, ReceivedEntities},
-        request_body::{DecodeBounds, RequestBody},
+        request_body::{DecodeBounds, RequestBody, read_within_bounds},
+        snapshot_patch::SnapshotPatch,
         subscription_request::SubscriptionRequest,
         temporal::written_temporal_entity::WrittenTemporalEntity,
     };
     use andromeda_ngsi_ld_geometry::geometry_census::GeometryPositionLimit;
     use andromeda_ngsi_ld_number::json_value::value_census::JsonValueLimit;
-    use andromeda_ngsi_ld_representation::context_terms::ContextTerms;
+    use andromeda_ngsi_ld_query::geo::reference_geometry::ReferenceGeometry;
+    use andromeda_ngsi_ld_representation::{compact_node::context_reading::ContextReading, context_terms::ContextTerms};
     use sonic_rs::error::Category;
     use std::num::NonZeroUsize;
 
@@ -294,7 +328,7 @@ mod tests {
         let bounds = DecodeBounds::new(GeometryPositionLimit::new(million), JsonValueLimit::new(million));
         let refusals = [
             Entity::<AttributeValue>::from_request_text(NOT_UTF_8, terms.reading()).err(),
-            Entity::<AttributeValue>::from_bounded_request_text(NOT_UTF_8, terms.reading(), bounds).err(),
+            read_within_bounds::<Entity<AttributeValue>>(NOT_UTF_8, terms.reading(), bounds).err(),
             EntityPatch::<AttributeValue>::from_request_text(NOT_UTF_8, terms.reading()).err(),
             SubscriptionRequest::from_request_text(NOT_UTF_8, terms.reading()).err(),
             WrittenAttribute::from_request_text(NOT_UTF_8, terms.reading()).err(),
@@ -304,5 +338,45 @@ mod tests {
             pretty_assertions::assert_eq!(refusal.map(|error| error.classify()), Some(Category::Syntax), "reading {index}");
         }
         assert!(matches!(ReceivedEntities::from_slice(NOT_UTF_8), Err(ReceivedDocumentError::Syntax(_))));
+    }
+
+    /// Bounds that hold a geometry of one position.
+    fn one_position() -> DecodeBounds {
+        DecodeBounds::new(
+            GeometryPositionLimit::new(NonZeroUsize::MIN),
+            JsonValueLimit::new(NonZeroUsize::new(1_000_000).expect("a positive limit")),
+        )
+    }
+
+    #[test]
+    fn read_within_bounds_reads_a_type_with_nothing_to_bound_whole() {
+        let text = br#"{"snapshotLifetime": "PT1H", "endpoint": "http://example.org/notify"}"#;
+        let bounded = read_within_bounds::<SnapshotPatch>(text, ContextReading::keyword_spellings(), one_position()).expect("the fragment reads");
+        let whole = SnapshotPatch::from_request_text(text, ContextReading::keyword_spellings()).expect("the fragment reads");
+        pretty_assertions::assert_eq!(format!("{bounded:?}"), format!("{whole:?}"));
+    }
+
+    #[test]
+    fn read_within_bounds_reads_a_geometry_read_whole_type_whole() {
+        let text = br#"{"type": "Query", "geoQ": {"georel": "intersects", "geometry": "LineString", "coordinates": [[0, 0], [1, 1], [2, 2]]}}"#;
+        let bounded = read_within_bounds::<Query>(text, ContextReading::keyword_spellings(), one_position()).expect("the query reads");
+        let whole = Query::from_request_text(text, ContextReading::keyword_spellings()).expect("the query reads");
+        assert!(
+            matches!(bounded.geo_q.as_ref().map(|constraint| &constraint.reference), Some(ReferenceGeometry::Read(_))),
+            "{bounded:?}"
+        );
+        pretty_assertions::assert_eq!(bounded, whole);
+    }
+
+    /// Clause 6.3.2: a geometry past the position limit is recorded no further
+    /// than the limit, so writing it back is refused; read without the bounds
+    /// it is recorded whole.
+    #[test]
+    fn read_within_bounds_bounds_a_within_type() {
+        let text = br#"{"id": "urn:ngsi-ld:Road:1", "type": "Road", "location": {"type": "GeoProperty", "value": {"type": "LineString", "coordinates": [[0, 0], [1, 1], [2, 2]]}}}"#;
+        let bounded = read_within_bounds::<Entity>(text, ContextReading::keyword_spellings(), one_position()).expect("the body decodes");
+        sonic_rs::to_string(&bounded).expect_err("a geometry past the limit is not recorded");
+        let whole = <Entity>::from_request_text(text, ContextReading::keyword_spellings()).expect("the body decodes");
+        sonic_rs::to_string(&whole).expect("a geometry read without the bounds is recorded whole");
     }
 }

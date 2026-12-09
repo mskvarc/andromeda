@@ -2,7 +2,7 @@ use crate::{
     attribute::object_list::ObjectListEntryRefusal,
     attribute_strip::AttributeStrip,
     node_refusal::{NodeReadError, NodeRefusal, RefusedNode},
-    request_body::{DecodeBounds, RequestBody},
+    request_body::{DecodeBounds, RequestBody, read_within_bounds},
     temporal::{
         plural_member_refusal::PluralMemberRefusal,
         written_temporal_entity::{WrittenScope, WrittenTemporalEntity},
@@ -318,7 +318,7 @@ fn written_within(body: &Value, entity_values: usize) -> WrittenTemporalEntity {
         GeometryPositionLimit::new(NonZeroUsize::new(1_000_000).expect("a positive limit")),
         JsonValueLimit::new(NonZeroUsize::new(entity_values).expect("a positive limit")),
     );
-    WrittenTemporalEntity::from_bounded_request_text(body.to_string().as_bytes(), ContextReading::keyword_spellings(), bounds).expect("the body decodes")
+    read_within_bounds::<WrittenTemporalEntity>(body.to_string().as_bytes(), ContextReading::keyword_spellings(), bounds).expect("the body decodes")
 }
 
 fn instances(count: usize) -> Value {

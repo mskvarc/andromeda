@@ -28,7 +28,7 @@ use crate::{
     entity_type::EntityTypeValue,
     node_refusal::{NodeReadError, NodeRefusal, RefusedMember},
     redefined_reading::hold_under,
-    request_body::{DecodeBounds, RequestBody},
+    request_body::{Bounding, RequestBody},
     request_node::{NodeRead, read_bounded_request_node, read_request_node},
     scope_member::ScopeMember,
     temporal::simplified_unfold::instances_of,
@@ -272,18 +272,15 @@ impl<'de> Deserialize<'de> for WrittenTemporalEntity {
 }
 
 impl RequestBody for WrittenTemporalEntity {
+    /// Each geometry and each growing member is recorded within the bounds.
+    /// The evolution document is held to the entity value limit as a whole
+    /// (clause 6.3.2), so the same budget bounds the instances it carries.
+    const BOUNDING: Bounding<WrittenTemporalEntity> = Bounding::Within(read_bounded_request_node);
+
     /// Decode a Temporal Evolution from the JSON text of a request body, read
     /// in place as a Context Producer wrote it.
     fn from_request_text(text: &[u8], reading: ContextReading<'_>) -> Result<WrittenTemporalEntity, sonic_rs::Error> {
         read_request_node(text, reading)
-    }
-
-    /// Decode a Temporal Evolution as [`WrittenTemporalEntity::from_request_text`]
-    /// does, each geometry and each growing member recorded within `bounds`.
-    /// The evolution document is held to the entity value limit as a whole
-    /// (clause 6.3.2), so the same budget bounds the instances it carries.
-    fn from_bounded_request_text(text: &[u8], reading: ContextReading<'_>, bounds: DecodeBounds) -> Result<WrittenTemporalEntity, sonic_rs::Error> {
-        read_bounded_request_node(text, reading, bounds)
     }
 }
 

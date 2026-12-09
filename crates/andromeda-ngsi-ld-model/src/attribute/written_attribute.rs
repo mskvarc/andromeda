@@ -11,7 +11,7 @@
 use crate::{
     attribute::member_reading::MemberReading,
     node_refusal::{NodeReadError, RefusedNode},
-    request_body::{DecodeBounds, RequestBody},
+    request_body::{Bounding, DecodeBounds, RequestBody},
 };
 use andromeda_json_literal::{JsonLiteral, piece::JsonPiece};
 use andromeda_ngsi_ld_lexicon::attribute_name::AttributeName;
@@ -58,6 +58,10 @@ pub struct WrittenAttribute {
 }
 
 impl RequestBody for WrittenAttribute {
+    /// The fragment keeps the bounds, and [`WrittenAttribute::read`] records
+    /// each geometry and each growing member within them.
+    const BOUNDING: Bounding<WrittenAttribute> = Bounding::Within(WrittenAttribute::held_within);
+
     /// Hold the fragment as written, its top-level `@context` left out: which
     /// members it has depends on the attribute it is read for, so the reading
     /// of its context is applied once, by [`WrittenAttribute::read`].
@@ -66,17 +70,22 @@ impl RequestBody for WrittenAttribute {
         let literal = JsonLiteral::admit_value(&WithoutContext(&members)).map_err(sonic_rs::Error::custom)?;
         Ok(WrittenAttribute { literal, bounds: None })
     }
+}
 
-    /// Hold the fragment as [`RequestBody::from_request_text`] does and keep
-    /// the bounds it is read within once the attribute name is known.
-    fn from_bounded_request_text(text: &[u8], reading: ContextReading<'_>, bounds: DecodeBounds) -> Result<WrittenAttribute, sonic_rs::Error> {
+impl WrittenAttribute {
+    /// The fragment held as written, as [`RequestBody::from_request_text`]
+    /// holds it, together with `bounds`: the fragment is read within them once
+    /// the attribute it stands for is named.
+    ///
+    /// # Errors
+    ///
+    /// Returns the reader's failure, positioned in the text.
+    fn held_within(text: &[u8], reading: ContextReading<'_>, bounds: DecodeBounds) -> Result<WrittenAttribute, sonic_rs::Error> {
         let mut written = WrittenAttribute::from_request_text(text, reading)?;
         written.bounds = Some(bounds);
         Ok(written)
     }
-}
 
-impl WrittenAttribute {
     /// The member the fragment is, written for the attribute `attribute`, as a
     /// Context Producer wrote it under a context read as `reading` reads it:
     /// each member is read as the core term it stands for and without the
@@ -121,7 +130,7 @@ mod tests {
             written_attribute::WrittenAttribute,
         },
         node_refusal::NodeRefusal,
-        request_body::{DecodeBounds, RequestBody},
+        request_body::{DecodeBounds, RequestBody, read_within_bounds},
     };
     use andromeda_ngsi_ld_geometry::geometry_census::GeometryPositionLimit;
     use andromeda_ngsi_ld_lexicon::attribute_name::AttributeName;
@@ -249,7 +258,7 @@ mod tests {
             GeometryPositionLimit::new(NonZeroUsize::new(positions).expect("a positive limit")),
             JsonValueLimit::new(NonZeroUsize::new(entity_values).expect("a positive limit")),
         );
-        WrittenAttribute::from_bounded_request_text(text.as_bytes(), ContextReading::keyword_spellings(), bounds).expect("the fragment decodes")
+        read_within_bounds::<WrittenAttribute>(text.as_bytes(), ContextReading::keyword_spellings(), bounds).expect("the fragment decodes")
     }
 
     /// Clause 6.3.2: a geometry past the position limit is recorded no further

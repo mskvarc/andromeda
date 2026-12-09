@@ -13,7 +13,7 @@ use andromeda_ngsi_ld_model::{
     attribute::instance::AttributeValue,
     entity::Entity,
     received::{ReceivedElement, ReceivedEntities},
-    request_body::{DecodeBounds, RequestBody},
+    request_body::{DecodeBounds, read_within_bounds},
 };
 use andromeda_ngsi_ld_number::json_value::value_census::JsonValueLimit;
 use andromeda_ngsi_ld_representation::compact_node::context_reading::ContextReading;
@@ -42,8 +42,7 @@ fn reading_a_request_body_whose_type_is_an_array_makes_the_pinned_allocations() 
     let bounds = DecodeBounds::new(GeometryPositionLimit::new(million), JsonValueLimit::new(million));
     let counts = [TYPES, 2 * TYPES].map(|types| {
         let text = entity_text(types);
-        let read =
-            || Entity::<AttributeValue>::from_bounded_request_text(text.as_bytes(), ContextReading::keyword_spellings(), bounds).expect("the body reads");
+        let read = || read_within_bounds::<Entity<AttributeValue>>(text.as_bytes(), ContextReading::keyword_spellings(), bounds).expect("the body reads");
         drop(read());
         let mut entity = None;
         let measured = allocation_counter::measure(|| entity = Some(read()));

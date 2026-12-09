@@ -57,7 +57,7 @@ mod tests {
             structure_budget::{is_spent, mark, refund, spend, spent_since},
         },
         entity::Entity,
-        request_body::{DecodeBounds, RequestBody},
+        request_body::{DecodeBounds, RequestBody, read_within_bounds},
     };
     use andromeda_json_literal::raw_json::RawJson;
     use andromeda_ngsi_ld_geometry::geometry_census::GeometryPositionLimit;
@@ -79,7 +79,7 @@ mod tests {
     fn read(text: &str, limit: Option<usize>) -> Entity<AttributeValue> {
         let reading = ContextReading::keyword_spellings();
         match limit {
-            Some(limit) => <Entity>::from_bounded_request_text(text.as_bytes(), reading, bounds(limit)),
+            Some(limit) => read_within_bounds::<Entity>(text.as_bytes(), reading, bounds(limit)),
             None => <Entity>::from_request_text(text.as_bytes(), reading),
         }
         .expect("the entity reads")

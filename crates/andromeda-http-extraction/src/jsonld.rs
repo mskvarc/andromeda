@@ -76,9 +76,9 @@ where
     }
 }
 
-/// Read the request body `text` as a `T` through `reading`, its geometries
-/// recorded within `decode_bounds`, a body that does not decode refused
-/// as `BadRequestData` naming the member it failed at.
+/// Read the request body `text` as a `T` through `reading`, within
+/// `decode_bounds` as `T` declares, a body that does not decode refused as
+/// `BadRequestData` naming the member it failed at.
 ///
 /// # Errors
 ///
