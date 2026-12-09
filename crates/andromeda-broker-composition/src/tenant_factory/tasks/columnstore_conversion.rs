@@ -137,10 +137,7 @@ pub(super) fn register_columnstore_conversion(
                 .await
         }
     });
-    supervisor
-        .register_scheduled(task)
-        .map(drop)
-        .map_err(|error| AssemblyInvariant::from(error).into())
+    supervisor.register_scheduled(task).map_err(|error| AssemblyInvariant::from(error).into())
 }
 
 /// Convert `chunks` in order with `convert`, stopping before the next chunk

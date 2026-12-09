@@ -49,10 +49,7 @@ pub(super) fn register_mqtt_health_probe(supervisor: &TaskSupervisor, tenant: &T
             Ok::<(), TaskFailure<Infallible>>(())
         }
     });
-    supervisor
-        .register_scheduled(task)
-        .map(drop)
-        .map_err(|error| AssemblyInvariant::from(error).into())
+    supervisor.register_scheduled(task).map_err(|error| AssemblyInvariant::from(error).into())
 }
 
 #[cfg(test)]

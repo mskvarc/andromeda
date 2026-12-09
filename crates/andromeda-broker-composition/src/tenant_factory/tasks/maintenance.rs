@@ -184,10 +184,7 @@ fn register_entity_side_effect_reap(
             Ok(())
         }
     });
-    supervisor
-        .register_scheduled(task)
-        .map(drop)
-        .map_err(|error| AssemblyInvariant::from(error).into())
+    supervisor.register_scheduled(task).map_err(|error| AssemblyInvariant::from(error).into())
 }
 
 /// Classify a Subscription expiry failure: store faults are transient, an

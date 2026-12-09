@@ -209,7 +209,7 @@ fn register_reconciliation<D: TenantDatabase, F: TenantStateFactory>(
             Ok(())
         }
     });
-    supervisor.register_scheduled(task).map(drop).map_err(TenantWakerRegistrationError::from)
+    supervisor.register_scheduled(task).map_err(TenantWakerRegistrationError::from)
 }
 
 /// A wake pass failure is transient: a leased claim re-fires, and the next pass

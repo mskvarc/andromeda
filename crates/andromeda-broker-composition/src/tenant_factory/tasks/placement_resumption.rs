@@ -67,10 +67,7 @@ pub(super) fn register_placement_resumption(
                 .await
         }
     });
-    supervisor
-        .register_scheduled(task)
-        .map(drop)
-        .map_err(|error| AssemblyInvariant::from(error).into())
+    supervisor.register_scheduled(task).map_err(|error| AssemblyInvariant::from(error).into())
 }
 
 /// How the runtime treats a pass that could not read the abandoned claims or
