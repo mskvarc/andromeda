@@ -1,5 +1,5 @@
 //! A batch of fragments merged into two existing entities and one absent entity answers 207, names the absent one in
-//! error and merges the others (clause 5.6.17).
+//! error and merges the others (clause 5.6.20).
 
 use crate::{
     batch_operations::{expect_partial_batch, partial_batch_outcome},
@@ -13,7 +13,7 @@ use ngsi_ld::model::NgsiLdMediaType;
 use serde_json::json;
 
 /// Pins: Check that you can merge a batch of non-existing and existing entities
-/// Clause: 5.6.17
+/// Clause: 5.6.20
 #[gtest]
 #[tokio::test]
 async fn e057_02_01_merge_a_batch_of_existing_and_non_existing_entities_returns_207() -> Result<()> {
