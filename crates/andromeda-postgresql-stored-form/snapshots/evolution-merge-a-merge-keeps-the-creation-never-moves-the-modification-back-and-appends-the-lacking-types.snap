@@ -1,0 +1,51 @@
+---
+source: crates/andromeda-postgresql-stored-form/src/evolution_merge.rs
+---
+UPDATE
+  "entities"
+SET
+  "evolution_created_at" = COALESCE(
+    "entities"."evolution_created_at",
+    "excluded"."evolution_created_at"
+  ),
+  "evolution_modified_at" = GREATEST(
+    "entities"."evolution_modified_at",
+    "excluded"."evolution_modified_at"
+  ),
+  "evolution_type_name_keys" = (
+    CASE
+      WHEN (
+        COALESCE(
+          "entities"."evolution_type_name_keys",
+          '{}'::integer[]
+        ) @> "excluded"."evolution_type_name_keys"
+      ) THEN COALESCE(
+        "entities"."evolution_type_name_keys",
+        '{}'::integer[]
+      )
+      ELSE array_cat(
+        COALESCE(
+          "entities"."evolution_type_name_keys",
+          '{}'::integer[]
+        ),
+        ARRAY (
+          SELECT
+            "added"."added"
+          FROM
+            UNNEST("excluded"."evolution_type_name_keys") AS "added"
+          WHERE
+            "added"."added" <> ALL (
+              COALESCE(
+                "entities"."evolution_type_name_keys",
+                '{}'::integer[]
+              )
+            )
+          ORDER BY
+            array_position(
+              "excluded"."evolution_type_name_keys",
+              "added"."added"
+            ) ASC
+        )
+      )
+    END
+  )

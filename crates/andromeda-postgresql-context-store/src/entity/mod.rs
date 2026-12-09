@@ -6,8 +6,6 @@ pub mod census;
 pub mod compiled_query;
 /// Counting a total its page does not carry, past the guard of JSON literals.
 mod count_total;
-/// What one batch create landed.
-pub mod created_entities;
 /// The reads that let a deletion skip the payload it removes.
 pub mod deletion_outline;
 /// Reading interned keys back as the names the dictionaries hold.
@@ -55,3 +53,7 @@ pub(crate) mod unreadable_entity;
 pub mod write;
 /// What one update or delete statement wrote and refused.
 pub mod written_entities;
+/// The Temporal Evolution a create or update writes beside the current state.
+pub mod written_evolution;
+/// What one batch create or update landed, and the evolutions it wrote.
+pub mod written_states;

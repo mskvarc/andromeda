@@ -24,8 +24,8 @@ mod consequences;
 mod contention_retry;
 mod deferred_history;
 mod entity_group;
-/// Which Temporal Evolutions a commit's creates establish, and confirming
-/// them against the history it records inline.
+/// Which Temporal Evolutions a commit's creates and updates establish, and
+/// confirming them against the history it records inline.
 mod evolution_establishment;
 mod history;
 mod history_interpretation;

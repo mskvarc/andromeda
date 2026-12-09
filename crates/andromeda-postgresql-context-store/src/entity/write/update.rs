@@ -10,10 +10,7 @@ use crate::{
     },
     entity::{
         census::delta::{CensusChange, CensusStatements},
-        landed_entity::LandedEntity,
-        mapper::stored_uri,
         params::PreparedEntityColumns,
-        predated_entity::PredatedEntity,
         repo::EntityRepository,
         staged_geometry::{kept_column, staged_column},
         types_present::{entity_write_failure, types_present},
@@ -23,17 +20,16 @@ use crate::{
             staging::{HOISTED_LOCATION, ProjectedWrite, entity_arrays, projected, projection_cte, update_staging_columns, with_staged_alias},
             statement_ctes::{Attrs, Dropped, Ents, Gone, Moved, Proj, Srch, Stamped},
             type_membership::{Mbrs, Strays, Unflagged, added_memberships, dropped_memberships},
-            update_anchor::update_anchor,
+            update_anchor::{UpdatedRow, anchor_columns, answered_columns, update_anchor, written_states},
             version_guard::expectation_arrays,
         },
-        written_entities::WrittenEntities,
+        written_states::WrittenStates,
     },
     error::ContextStoreError,
     store_invariant::{GuardedEntityWrite, StoreInvariant},
 };
-use andromeda_context_commit::{entity_version::EntityVersion, store_instant::StoreInstant};
+use andromeda_context_commit::entity_version::EntityVersion;
 use andromeda_context_space::context_target::ContextTarget;
-use andromeda_ngsi_ld_lexicon::time::system_instant::SystemInstant;
 use andromeda_postgresql_branch::table_of;
 use andromeda_postgresql_schema::current::{Entities, EntitySearch};
 use andromeda_postgresql_seaquery::{
@@ -49,24 +45,29 @@ use andromeda_postgresql_seaquery::{
 };
 use andromeda_telemetry::statement::{ObservedStatement, observe_statement};
 use chrono::{DateTime, Utc};
-use sea_query::{CaseStatement, CommonTableExpression, Cond, Expr, ExprTrait, IntoIden, Query, SimpleExpr, WithClause, WithQuery};
+use sea_query::{CaseStatement, CommonTableExpression, Cond, Expr, ExprTrait, IntoIden, Query, SimpleExpr, UpdateStatement, WithClause, WithQuery};
 use sqlx::{Postgres, Transaction};
 
 /// Build the batch update of `entities`, each held to its entry of
 /// `expected` and modified at `accepted_at`, with the attribute
-/// instance rows `rows` and the grains `grains` stage for them.
+/// instance rows `rows` and the grains `grains` stage for them, setting the
+/// Temporal Evolution of those staged as establishing it.
 ///
 /// ```sql
 /// WITH proj AS (SELECT … FROM UNNEST($1::text[], …, $14::bigint[]) AS d(…)),
 ///      stamped AS (UPDATE entities SET write_count = CASE WHEN <refused> THEN entities.write_count ELSE entities.write_count + 1 END,
 ///                                      modified_at = CASE WHEN <refused> THEN entities.modified_at ELSE $accepted_at END,
-///                                      expires_at = CASE WHEN <refused> THEN entities.expires_at ELSE proj.expires_at END, …
+///                                      expires_at = CASE WHEN <refused> THEN entities.expires_at ELSE proj.expires_at END, …,
+///                                      evolution_modified_at = CASE WHEN proj.establishes_evolution AND NOT <refused>
+///                                                                   THEN GREATEST(entities.evolution_modified_at, $accepted_at)
+///                                                                   ELSE entities.evolution_modified_at END, …
 ///               FROM proj
 ///               WHERE entities.id = proj.id
 ///                 AND (proj.expected_entity_key IS NULL
 ///                      OR (entities.entity_key = proj.expected_entity_key AND entities.write_count = proj.expected_write_count))
 ///               RETURNING entities.entity_key, entities.id,
-///                         CASE WHEN new.write_count = old.write_count THEN <latest of old> END AS latest_instant),
+///                         CASE WHEN new.write_count = old.write_count THEN <latest of old> END AS latest_instant,
+///                         proj.establishes_evolution, old.evolution_modified_at, old.evolution_type_name_keys),
 ///      ents AS (SELECT entity_key, id FROM stamped WHERE latest_instant IS NULL),
 ///      srch(entity_key, id, old_types, new_types, old_instance_names, …) AS
 ///              (UPDATE entity_search SET entity_type_name_keys = proj.entity_type_name_keys, …,
@@ -92,7 +93,7 @@ use sqlx::{Postgres, Transaction};
 ///      census_shapes AS (SELECT <image arrays>, SUM(±1) FROM srch … GROUP BY <image arrays>),
 ///      census_types AS (INSERT INTO entity_type_census …), census_type_attributes AS (…), census_attributes AS (…),
 ///      census_carriers AS (INSERT INTO entity_type_carrier_census …)
-/// SELECT id, now(), latest_instant FROM stamped
+/// SELECT id, now(), latest_instant, establishes_evolution, held_modified_at, held_type_keys FROM stamped
 /// ```
 ///
 /// `<refused>` is `GREATEST(entities.modified_at, entities.evolution_modified_at,
@@ -107,7 +108,13 @@ use sqlx::{Postgres, Transaction};
 /// stamps the clause 4.8 `modifiedAt` and replaces both expiries, which are
 /// derived from the state just written: an entity whose new state no longer
 /// carries `expiresAt` (clause 4.22) must not keep an expiry instant that would
-/// later delete it. Its expectation columns are nullable so one statement carries both an
+/// later delete it. An entity staged as establishing is one whose commit may
+/// record its history in the same transaction, in one intent stating the
+/// Entity's types, and the anchor merges what that history makes of its
+/// Temporal Evolution into the same version of the row, answering the
+/// evolution the row held: the history application reads what it gained, and
+/// the commit puts it back where the history lands elsewhere.
+/// Its expectation columns are nullable so one statement carries both an
 /// unconditional overwrite and a compare-and-set in the same batch: a null
 /// expectation matches whatever is there, a non-null one matches only an
 /// untouched row. An identifier that does not come back therefore means
@@ -158,12 +165,85 @@ pub(super) fn entity_update_statement<'entities>(
     let mut staged_entities = entity_arrays(entities, &staged_column(&entities.locations), &mut external);
     staged_entities.push(Expr::val(kept_column(&entities.locations)));
     staged_entities.extend(expectation_arrays(expected));
+    staged_entities.push(Expr::val(entities.establishes_evolution.clone())); // clone: the bound value owns its array.
     let instance_arrays = rows.into_arrays(&mut external);
     let GrainArrays {
         grains: grain_arrays,
         overwritten,
     } = grains.into_arrays();
 
+    let dropped = dropped_memberships(target);
+    let mut with = WithClause::new();
+    with.cte(projection_cte(&columns, staged_entities, ProjectedWrite::Update))
+        .cte(
+            CommonTableExpression::new()
+                .table_name(Stamped)
+                .columns(anchor_columns())
+                .query(update_anchor(target, accepted_at))
+                .to_owned(),
+        )
+        .cte(
+            CommonTableExpression::new()
+                .table_name(Ents)
+                .query(
+                    Query::select()
+                        .columns([Entities::EntityKey, Entities::Id])
+                        .from(Stamped)
+                        .and_where(Expr::col(LatestInstant).is_null())
+                        .take(),
+                )
+                .to_owned(),
+        )
+        .cte(
+            CommonTableExpression::new()
+                .table_name(Srch)
+                .columns([
+                    EntitySearch::EntityKey.into_iden(),
+                    Entities::Id.into_iden(),
+                    SearchImage::OldTypes.into_iden(),
+                    SearchImage::NewTypes.into_iden(),
+                    SearchImage::OldInstanceNames.into_iden(),
+                    SearchImage::NewInstanceNames.into_iden(),
+                    SearchImage::OldInstanceKinds.into_iden(),
+                    SearchImage::NewInstanceKinds.into_iden(),
+                ])
+                .query(search_rewrite(target))
+                .to_owned(),
+        )
+        .cte(CommonTableExpression::new().table_name(Unflagged).query(dropped.cleared).to_owned())
+        .cte(CommonTableExpression::new().table_name(Strays).query(dropped.deleted).to_owned())
+        .cte(CommonTableExpression::new().table_name(Mbrs).query(added_memberships(target)?).to_owned())
+        .cte(instances_cte(instance_arrays))
+        .cte(grains_cte(grain_arrays))
+        .cte(
+            CommonTableExpression::new()
+                .table_name(Gone)
+                .query(vanished_rows(target, Ents, cast(overwritten, PostgresType::TextArray)))
+                .to_owned(),
+        )
+        .cte(CommonTableExpression::new().table_name(Dropped).query(dropped_rows(target, Ents)).to_owned())
+        .cte(CommonTableExpression::new().table_name(Moved).query(moved_rows(target, Ents)).to_owned())
+        .cte(CommonTableExpression::new().table_name(Attrs).query(written_rows(target, Ents)?).to_owned());
+    for census in CensusStatements::of(target, Srch, CensusChange::Replaced)?.ctes() {
+        with.cte(census);
+    }
+    let statement = with.query(
+        Query::select()
+            .column(Entities::Id)
+            .expr(now())
+            .columns(answered_columns())
+            .from(Stamped)
+            .take(),
+    );
+
+    let statement = with_grains_alias(with_instances_alias(with_staged_alias(UnnestAliased::new(statement), &columns)));
+    Ok(ExternallyBound::new(statement, external))
+}
+
+/// The rewrite of the search row of each entity the anchor landed, `srch`:
+/// every projected column written where any of them differs from what is
+/// stored, returning both images of each row it rewrote.
+fn search_rewrite(target: &ContextTarget) -> UpdateStatement {
     let mut search = Query::update();
     search.table(table_of(target, EntitySearch::Table));
     for column in SCALAR_SEARCH_COLUMNS {
@@ -194,66 +274,7 @@ pub(super) fn entity_update_statement<'entities>(
         Expr::col((Old, EntitySearch::AttributeInstanceKinds)),
         Expr::col((New, EntitySearch::AttributeInstanceKinds)),
     ]));
-
-    let dropped = dropped_memberships(target);
-    let mut with = WithClause::new();
-    with.cte(projection_cte(&columns, staged_entities, ProjectedWrite::Update))
-        .cte(
-            CommonTableExpression::new()
-                .table_name(Stamped)
-                .columns([Entities::EntityKey.into_iden(), Entities::Id.into_iden(), LatestInstant.into_iden()])
-                .query(update_anchor(target, accepted_at))
-                .to_owned(),
-        )
-        .cte(
-            CommonTableExpression::new()
-                .table_name(Ents)
-                .query(
-                    Query::select()
-                        .columns([Entities::EntityKey, Entities::Id])
-                        .from(Stamped)
-                        .and_where(Expr::col(LatestInstant).is_null())
-                        .take(),
-                )
-                .to_owned(),
-        )
-        .cte(
-            CommonTableExpression::new()
-                .table_name(Srch)
-                .columns([
-                    EntitySearch::EntityKey.into_iden(),
-                    Entities::Id.into_iden(),
-                    SearchImage::OldTypes.into_iden(),
-                    SearchImage::NewTypes.into_iden(),
-                    SearchImage::OldInstanceNames.into_iden(),
-                    SearchImage::NewInstanceNames.into_iden(),
-                    SearchImage::OldInstanceKinds.into_iden(),
-                    SearchImage::NewInstanceKinds.into_iden(),
-                ])
-                .query(search)
-                .to_owned(),
-        )
-        .cte(CommonTableExpression::new().table_name(Unflagged).query(dropped.cleared).to_owned())
-        .cte(CommonTableExpression::new().table_name(Strays).query(dropped.deleted).to_owned())
-        .cte(CommonTableExpression::new().table_name(Mbrs).query(added_memberships(target)?).to_owned())
-        .cte(instances_cte(instance_arrays))
-        .cte(grains_cte(grain_arrays))
-        .cte(
-            CommonTableExpression::new()
-                .table_name(Gone)
-                .query(vanished_rows(target, Ents, cast(overwritten, PostgresType::TextArray)))
-                .to_owned(),
-        )
-        .cte(CommonTableExpression::new().table_name(Dropped).query(dropped_rows(target, Ents)).to_owned())
-        .cte(CommonTableExpression::new().table_name(Moved).query(moved_rows(target, Ents)).to_owned())
-        .cte(CommonTableExpression::new().table_name(Attrs).query(written_rows(target, Ents)?).to_owned());
-    for census in CensusStatements::of(target, Srch, CensusChange::Replaced)?.ctes() {
-        with.cte(census);
-    }
-    let statement = with.query(Query::select().column(Entities::Id).expr(now()).column(LatestInstant).from(Stamped).take());
-
-    let statement = with_grains_alias(with_instances_alias(with_staged_alias(UnnestAliased::new(statement), &columns)));
-    Ok(ExternallyBound::new(statement, external))
+    search
 }
 
 /// The seven scalar `entity_search` columns the update projects, each written
@@ -303,7 +324,10 @@ impl EntityRepository {
     /// holds no instant later than `accepted_at`, its attribute instances
     /// edited as `rows` and `grains` stage it, returning the entities actually
     /// written with the instant of the transaction that wrote them, and every
-    /// entity refused for holding a later instant, with that instant.
+    /// entity refused for holding a later instant, with that instant. A
+    /// written entity staged as establishing has its Temporal Evolution set
+    /// beside its current state ([`entity_update_statement`]), and comes back
+    /// with the evolution its row held.
     ///
     /// `expected` is positionally aligned with `entities`; a `None`
     /// entry overwrites unconditionally.
@@ -322,9 +346,9 @@ impl EntityRepository {
         grains: StagedGrains<'_>,
         expected: &[Option<EntityVersion>],
         accepted_at: DateTime<Utc>,
-    ) -> Result<WrittenEntities<LandedEntity>, ContextStoreError> {
+    ) -> Result<WrittenStates, ContextStoreError> {
         if entities.ids.is_empty() {
-            return Ok(WrittenEntities::none());
+            return Ok(WrittenStates::none());
         }
         if expected.len() != entities.ids.len() {
             return Err(StoreInvariant::ExpectationCount {
@@ -339,26 +363,11 @@ impl EntityRepository {
         // The statement reads the written entities through `UNNEST` of bound arrays.
         let stretch = GenericPlanStretch::begin(tx).await.map_err(entity_write_failure)?;
         let rows = entity_update_statement(target, entities, rows, grains, expected, accepted_at)?
-            .into_query_as::<(String, DateTime<Utc>, Option<DateTime<Utc>>)>()
+            .into_query_as::<UpdatedRow>()
             .fetch_all(&mut **tx);
         let rows = observe_statement(ObservedStatement::EntityUpdate, rows).await.map_err(entity_write_failure)?;
         stretch.end(tx).await.map_err(entity_write_failure)?;
-
-        let mut written = WrittenEntities::none();
-        for (id, committed_at, latest) in &rows {
-            let id = stored_uri(id)?;
-            match latest {
-                Some(latest) => written.predated.push(PredatedEntity {
-                    id,
-                    latest: SystemInstant::new(*latest),
-                }),
-                None => written.landed.push(LandedEntity {
-                    id,
-                    committed_at: StoreInstant::new(*committed_at),
-                }),
-            }
-        }
-        Ok(written)
+        written_states(rows)
     }
 }
 
@@ -409,76 +418,21 @@ mod tests {
     }
 
     #[test]
-    fn the_update_binds_contiguous_placeholders_and_names_its_staging_columns() {
+    fn the_update_binds_contiguous_placeholders() {
         let sql = update();
         // The write instant binds once as the stamp and once in the refusal
-        // each of the four columns the anchor sets tests.
-        let binds = update_staging_columns().len() + ROW_COLUMNS.len() + 1 + 5 + 5;
+        // each of the four columns of the current state tests, and once in
+        // the refusal each of the three evolution columns tests and once as
+        // each of the two proposed evolution instants.
+        let binds = update_staging_columns().len() + ROW_COLUMNS.len() + 1 + 5 + 5 + 5;
         pretty_assertions::assert_eq!(
             placeholders(&sql),
             (1..=u32::try_from(binds).expect("a small count")).collect::<BTreeSet<u32>>()
         );
         assert!(
-            sql.contains(
-                " AS d(id, entity_type_name_keys_literal, attribute_name_keys_literal, attribute_instance_name_keys_literal, attribute_instance_kinds_literal, scope_paths_json, verbatim_scope_paths_json, loc, loc_reach, loc_expires_at, expires_at, min_attribute_expires_at, loc_kept, expected_entity_key, expected_write_count)"
-            ),
-            "{sql}"
-        );
-        assert!(
             !sql.to_lowercase().contains("ordinality"),
             "no row is paired by its position in the batch: {sql}"
         );
-    }
-
-    /// The compare-and-set version is the row's key and write count, which
-    /// the anchor compares with what the caller read and moves by one; the
-    /// clause 4.8 `modifiedAt` is stamped with the instant the commit was
-    /// accepted at, the one its attributes carry, and is not the version: two
-    /// writes accepted in the same microsecond stamp the same one.
-    #[test]
-    fn a_compare_and_set_write_states_the_read_version() {
-        let sql = update();
-        assert!(
-            sql.contains(r#""stamped" ("entity_key", "id", "latest_instant") AS (UPDATE "entities" SET "write_count" = (CASE WHEN"#),
-            "{sql}"
-        );
-        assert!(
-            sql.contains(r#"FROM "proj" WHERE "entities"."id" = "proj"."id" AND "entities"."created_at" IS NOT NULL AND ("proj"."expected_entity_key" IS NULL OR ("entities"."entity_key" = "proj"."expected_entity_key" AND "entities"."write_count" = "proj"."expected_write_count"))"#),
-            "{sql}"
-        );
-        assert!(
-            sql.contains(r#""ents" AS (SELECT "entity_key", "id" FROM "stamped" WHERE "latest_instant" IS NULL)"#),
-            "{sql}"
-        );
-        assert!(sql.ends_with(r#"SELECT "id", NOW(), "latest_instant" FROM "stamped""#), "{sql}");
-    }
-
-    /// Clause 4.8: the anchor refuses a write stamped before the latest
-    /// instant the Entity holds, its current state's, its Temporal
-    /// Evolution's or a queued write's, read from the row the anchor writes, by
-    /// keeping every column it sets, write count included; the row then answers that instant and is
-    /// none of the rows every other relation is written for.
-    #[test]
-    fn the_anchor_refuses_a_write_stamped_before_the_entity_s_latest_instant() {
-        let sql = update();
-        let refused = r#"GREATEST("entities"."modified_at", "entities"."evolution_modified_at", "entities"."deleted_or_queued_at") > $"#;
-        pretty_assertions::assert_eq!(sql.matches(refused).count(), 4, "{sql}");
-        for (column, written) in [
-            ("write_count", r#""entities"."write_count" + 1"#),
-            ("modified_at", "$16"),
-            ("expires_at", r#""proj"."expires_at""#),
-            ("min_attribute_expires_at", r#""proj"."min_attribute_expires_at""#),
-        ] {
-            assert!(
-                sql.contains(&format!(r#"THEN "entities"."{column}" ELSE {written} END)"#)),
-                "{column} keeps its value when refused: {sql}"
-            );
-        }
-        assert!(
-            sql.contains(r#"RETURNING "entities"."entity_key", "entities"."id", (CASE WHEN ("new"."write_count" = "old"."write_count") THEN GREATEST("old"."modified_at", "old"."evolution_modified_at", "old"."deleted_or_queued_at") ELSE NULL END))"#),
-            "{sql}"
-        );
-        assert!(!sql.contains("temporal_append_intents"), "{sql}");
     }
 
     /// A Snapshot branch's anchor refuses as the live branch's does.

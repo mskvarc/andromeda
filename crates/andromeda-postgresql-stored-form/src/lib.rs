@@ -5,7 +5,8 @@
 //! a deletion, whether a stored Entity or instance still stands, which side of
 //! an identity row a statement serves, the activity horizon a write rounds to,
 //! whether a Scope assertion restates the Scope in force, how a write moves the
-//! type-membership relation and merges type lists, which history columns a
+//! type-membership relation and merges type lists, how a write merges what
+//! its history establishes into a Temporal Evolution, which history columns a
 //! queued entry is recorded in, which bucket of `observedAt` summarises a
 //! recorded geometry and how wide its box is, how a column of dictionary keys
 //! reads back as names, how the default instance's grain key is told apart,
@@ -20,6 +21,7 @@
 pub mod default_instance;
 pub mod entity_sides;
 pub mod evolution_horizon;
+pub mod evolution_merge;
 pub mod expiry;
 pub mod history_entry_values;
 pub mod history_grain;

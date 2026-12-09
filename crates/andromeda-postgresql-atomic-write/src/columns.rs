@@ -11,6 +11,7 @@ use andromeda_context_commit::{
     precondition::Precondition,
     projected_attributes::ProjectedAttributes,
 };
+use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_persistence_failure::persistence_failure::PersistenceFailure;
 use andromeda_postgresql_attribute_instance::{flatten::FlattenError, name_keys::NameKeys};
 use andromeda_postgresql_context_store::{
@@ -18,6 +19,7 @@ use andromeda_postgresql_context_store::{
     entity::{params::PreparedEntityColumns, staged_geometry::StagedGeometry, staged_scopes::StagedScopes},
 };
 use andromeda_postgresql_stored_values::{attribute_kind::AttributeKind, attribute_kind_code::stored_attribute_kind, attribute_name_key::AttributeNameKey};
+use std::collections::HashSet;
 
 /// The binds of one fused entity statement: one entry per entity, and the
 /// `current_attributes` rows and grains each entity's edit writes.
@@ -31,14 +33,16 @@ pub(crate) struct EntityBinds<'a> {
     pub(crate) grains: StagedGrains<'a>,
 }
 
-/// Build the binds of one fused entity statement.
+/// Build the binds of one fused entity statement, each entity of
+/// `establishing` staged as setting its Temporal Evolution beside its current
+/// state.
 ///
 /// `keys` is the resolution of every name the writes project or store; one it
 /// does not hold is an invariant failure, because the keys were minted from
 /// these very writes in this transaction. An update that states the state it
 /// replaces stages only what differs from it ([`RowEdit`]); an insert, or an
 /// update that read nothing, stages every instance.
-pub(crate) fn columns_for<'a>(writes: &[IndexedWrite<'a>], keys: &NameKeys) -> Result<EntityBinds<'a>, CommitError> {
+pub(crate) fn columns_for<'a>(writes: &[IndexedWrite<'a>], keys: &NameKeys, establishing: &HashSet<Identifier>) -> Result<EntityBinds<'a>, CommitError> {
     let mut columns = PreparedEntityColumns::with_capacity(writes.len());
     let mut rows = StagedRows::default();
     let mut grains = StagedGrains::default();
@@ -67,6 +71,7 @@ pub(crate) fn columns_for<'a>(writes: &[IndexedWrite<'a>], keys: &NameKeys) -> R
         columns.location_expires_ats.push(projection.location_expires_at);
         columns.expires_ats.push(record.expires_at);
         columns.min_attribute_expires_ats.push(record.min_attribute_expires_at);
+        columns.establishes_evolution.push(establishing.contains(write.entity_id.as_ref()));
     }
     Ok(EntityBinds {
         entities: columns,
@@ -180,7 +185,7 @@ mod tests {
     use andromeda_postgresql_stored_values::{attribute_name_key::AttributeNameKey, entity_type_name_key::EntityTypeNameKey, resolved_names::ResolvedNames};
     use chrono::Utc;
     use serde_json::json;
-    use std::sync::Arc;
+    use std::{collections::HashSet, sync::Arc};
 
     const VEHICLE: &str = "https://example.org/Vehicle";
     const SPEED: &str = "https://example.org/speed";
@@ -273,7 +278,7 @@ mod tests {
     fn types_and_attribute_names_are_encoded_as_their_dictionary_keys() {
         let writes = [scoped_write("urn:ngsi-ld:A", Vec::new(), None)];
         let indexed: Vec<_> = writes.iter().enumerate().collect();
-        let columns = columns_for(&indexed, &resolved()).expect("valid columns");
+        let columns = columns_for(&indexed, &resolved(), &HashSet::new()).expect("valid columns");
         pretty_assertions::assert_eq!(columns.entities.entity_type_name_keys[0].as_str(), "{7}");
         pretty_assertions::assert_eq!(columns.entities.attribute_name_keys[0].as_str(), "{11}");
         pretty_assertions::assert_eq!(columns.entities.attribute_instance_name_keys[0].as_str(), "{11}");
@@ -282,6 +287,15 @@ mod tests {
             "{1}",
             "a Property is stored as family code 1"
         );
+    }
+
+    #[test]
+    fn only_an_establishing_entity_is_staged_as_setting_its_evolution() {
+        let writes = [scoped_write("urn:ngsi-ld:A", Vec::new(), None), scoped_write("urn:ngsi-ld:B", Vec::new(), None)];
+        let indexed: Vec<_> = writes.iter().enumerate().collect();
+        let establishing = HashSet::from(["urn:ngsi-ld:B".parse::<Identifier>().expect("valid entity URI")]);
+        let columns = columns_for(&indexed, &resolved(), &establishing).expect("valid columns");
+        pretty_assertions::assert_eq!(columns.entities.establishes_evolution, vec![false, true]);
     }
 
     /// The stored instance arrays are compared whole to decide whether a write
@@ -298,7 +312,7 @@ mod tests {
             }
             let writes = [write];
             let indexed: Vec<_> = writes.iter().enumerate().collect();
-            let columns = columns_for(&indexed, &names).expect("valid columns");
+            let columns = columns_for(&indexed, &names, &HashSet::new()).expect("valid columns");
             (
                 columns.entities.attribute_instance_name_keys[0].as_str().to_owned(),
                 columns.entities.attribute_instance_kinds[0].as_str().to_owned(),
@@ -328,7 +342,7 @@ mod tests {
         }
         let writes = [write];
         let indexed: Vec<_> = writes.iter().enumerate().collect();
-        let columns = columns_for(&indexed, &names).expect("valid columns");
+        let columns = columns_for(&indexed, &names, &HashSet::new()).expect("valid columns");
         pretty_assertions::assert_eq!(columns.entities.attribute_name_keys[0].as_str(), "{11,5}");
         pretty_assertions::assert_eq!(columns.entities.attribute_instance_name_keys[0].as_str(), "{11}");
     }
@@ -339,10 +353,10 @@ mod tests {
     fn a_name_the_dictionary_did_not_resolve_is_an_invariant_failure() {
         let writes = [scoped_write("urn:ngsi-ld:A", Vec::new(), None)];
         let indexed: Vec<_> = writes.iter().enumerate().collect();
-        let refused = columns_for(&indexed, &NameKeys::default()).expect_err("an unresolved name is refused");
+        let refused = columns_for(&indexed, &NameKeys::default(), &HashSet::new()).expect_err("an unresolved name is refused");
         assert!(matches!(refused, CommitError::Invariant(_)), "{refused:?}");
         let types_only = keys(vec![(vehicle(), 7)], Vec::new());
-        let refused = columns_for(&indexed, &types_only).expect_err("an unresolved attribute name is refused");
+        let refused = columns_for(&indexed, &types_only, &HashSet::new()).expect_err("an unresolved attribute name is refused");
         assert!(
             matches!(refused, CommitError::Invariant(CommitInvariant::UnresolvedName(NameDictionary::AttributeName))),
             "{refused:?}"
@@ -355,7 +369,7 @@ mod tests {
     fn scopes_are_encoded_as_ltree_paths_beside_their_written_text() {
         let writes = [scoped_write("urn:ngsi-ld:A", vec!["/a/b", "c"], None)];
         let indexed: Vec<_> = writes.iter().enumerate().collect();
-        let columns = columns_for(&indexed, &resolved()).expect("valid columns");
+        let columns = columns_for(&indexed, &resolved(), &HashSet::new()).expect("valid columns");
         let scopes = &columns.entities.scopes[0];
         pretty_assertions::assert_eq!(scopes.label_paths().map(|paths| paths.0), Some(["a.b".to_owned(), "c".to_owned()].as_slice()));
         pretty_assertions::assert_eq!(scopes.written().map(|written| written.0), Some(["/a/b".to_owned(), "c".to_owned()].as_slice()));
@@ -371,7 +385,7 @@ mod tests {
             scoped_write("urn:ngsi-ld:C", Vec::new(), Some((3.0, 4.0))),
         ];
         let indexed: Vec<_> = writes.iter().enumerate().collect();
-        let columns = columns_for(&indexed, &resolved()).expect("valid columns");
+        let columns = columns_for(&indexed, &resolved(), &HashSet::new()).expect("valid columns");
         pretty_assertions::assert_eq!(columns.rows.len(), 2);
     }
 
@@ -385,7 +399,7 @@ mod tests {
         }
         let writes = [write];
         let indexed: Vec<_> = writes.iter().enumerate().collect();
-        let refused = columns_for(&indexed, &resolved()).expect_err("an unstamped state is refused");
+        let refused = columns_for(&indexed, &resolved(), &HashSet::new()).expect_err("an unstamped state is refused");
         assert!(matches!(refused, CommitError::Persistence(_)), "{refused:?}");
     }
 
@@ -397,7 +411,7 @@ mod tests {
             scoped_write("urn:ngsi-ld:C", vec!["/c"], Some((1.0, 2.0))),
         ];
         let indexed: Vec<_> = writes.iter().enumerate().collect();
-        let columns = columns_for(&indexed, &resolved()).expect("valid columns");
+        let columns = columns_for(&indexed, &resolved(), &HashSet::new()).expect("valid columns");
         for length in [
             columns.entities.ids.len(),
             columns.entities.entity_type_name_keys.len(),
@@ -443,7 +457,7 @@ mod tests {
     fn an_update_holding_against_its_read_keeps_an_unchanged_geometry() {
         let writes = [update_sharing_the_location(Precondition::UnchangedSince(EntityVersion::new(1, 1)))];
         let indexed: Vec<_> = writes.iter().enumerate().collect();
-        let columns = columns_for(&indexed, &located_names()).expect("valid columns");
+        let columns = columns_for(&indexed, &located_names(), &HashSet::new()).expect("valid columns");
         pretty_assertions::assert_eq!(columns.entities.locations, vec![StagedGeometry::Kept]);
     }
 
@@ -453,7 +467,7 @@ mod tests {
     fn an_unconditional_update_writes_even_an_unchanged_geometry() {
         let writes = [update_sharing_the_location(Precondition::MustExist)];
         let indexed: Vec<_> = writes.iter().enumerate().collect();
-        let columns = columns_for(&indexed, &located_names()).expect("valid columns");
+        let columns = columns_for(&indexed, &located_names(), &HashSet::new()).expect("valid columns");
         assert!(columns.entities.locations[0].ewkb().is_some(), "{:?}", columns.entities.locations);
     }
 
@@ -463,7 +477,7 @@ mod tests {
     fn an_update_of_the_state_it_read_stages_no_row() {
         let writes = [update_sharing_the_location(Precondition::UnchangedSince(EntityVersion::new(1, 1)))];
         let indexed: Vec<_> = writes.iter().enumerate().collect();
-        let columns = columns_for(&indexed, &located_names()).expect("valid columns");
+        let columns = columns_for(&indexed, &located_names(), &HashSet::new()).expect("valid columns");
         assert!(columns.rows.is_empty(), "{:?}", columns.rows);
         assert!(columns.grains.is_empty(), "{:?}", columns.grains);
     }
@@ -480,10 +494,10 @@ mod tests {
             .precondition(Precondition::UnchangedSince(EntityVersion::new(1, 1)))
             .build()];
         let indexed: Vec<_> = writes.iter().enumerate().collect();
-        let columns = columns_for(&indexed, &located_names()).expect("valid columns");
+        let columns = columns_for(&indexed, &located_names(), &HashSet::new()).expect("valid columns");
         assert!(columns.rows.is_empty(), "{:?}", columns.rows);
         pretty_assertions::assert_eq!(columns.grains.len(), 1);
-        let unresolved = columns_for(&indexed, &keys(vec![(vehicle(), 7)], Vec::new())).expect_err("the removed name has no key");
+        let unresolved = columns_for(&indexed, &keys(vec![(vehicle(), 7)], Vec::new()), &HashSet::new()).expect_err("the removed name has no key");
         assert!(
             matches!(
                 unresolved,

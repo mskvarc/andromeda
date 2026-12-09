@@ -1,0 +1,170 @@
+---
+source: crates/andromeda-postgresql-context-store/src/entity/write/update_anchor.rs
+---
+UPDATE
+  "entities"
+SET
+  "write_count" = (
+    CASE
+      WHEN (
+        GREATEST(
+          "entities"."modified_at",
+          "entities"."evolution_modified_at",
+          "entities"."deleted_or_queued_at"
+        ) > $1
+      ) THEN "entities"."write_count"
+      ELSE "entities"."write_count" + 1
+    END
+  ),
+  "modified_at" = (
+    CASE
+      WHEN (
+        GREATEST(
+          "entities"."modified_at",
+          "entities"."evolution_modified_at",
+          "entities"."deleted_or_queued_at"
+        ) > $2
+      ) THEN "entities"."modified_at"
+      ELSE $3
+    END
+  ),
+  "expires_at" = (
+    CASE
+      WHEN (
+        GREATEST(
+          "entities"."modified_at",
+          "entities"."evolution_modified_at",
+          "entities"."deleted_or_queued_at"
+        ) > $4
+      ) THEN "entities"."expires_at"
+      ELSE "proj"."expires_at"
+    END
+  ),
+  "min_attribute_expires_at" = (
+    CASE
+      WHEN (
+        GREATEST(
+          "entities"."modified_at",
+          "entities"."evolution_modified_at",
+          "entities"."deleted_or_queued_at"
+        ) > $5
+      ) THEN "entities"."min_attribute_expires_at"
+      ELSE "proj"."min_attribute_expires_at"
+    END
+  ),
+  "evolution_created_at" = (
+    CASE
+      WHEN (
+        "proj"."establishes_evolution"
+        AND (
+          NOT GREATEST(
+            "entities"."modified_at",
+            "entities"."evolution_modified_at",
+            "entities"."deleted_or_queued_at"
+          ) > $6
+        )
+      ) THEN COALESCE("entities"."evolution_created_at", $7)
+      ELSE "entities"."evolution_created_at"
+    END
+  ),
+  "evolution_modified_at" = (
+    CASE
+      WHEN (
+        "proj"."establishes_evolution"
+        AND (
+          NOT GREATEST(
+            "entities"."modified_at",
+            "entities"."evolution_modified_at",
+            "entities"."deleted_or_queued_at"
+          ) > $8
+        )
+      ) THEN GREATEST("entities"."evolution_modified_at", $9)
+      ELSE "entities"."evolution_modified_at"
+    END
+  ),
+  "evolution_type_name_keys" = (
+    CASE
+      WHEN (
+        "proj"."establishes_evolution"
+        AND (
+          NOT GREATEST(
+            "entities"."modified_at",
+            "entities"."evolution_modified_at",
+            "entities"."deleted_or_queued_at"
+          ) > $10
+        )
+      ) THEN (
+        CASE
+          WHEN (
+            COALESCE(
+              "entities"."evolution_type_name_keys",
+              '{}'::integer[]
+            ) @> "proj"."entity_type_name_keys"
+          ) THEN COALESCE(
+            "entities"."evolution_type_name_keys",
+            '{}'::integer[]
+          )
+          ELSE array_cat(
+            COALESCE(
+              "entities"."evolution_type_name_keys",
+              '{}'::integer[]
+            ),
+            ARRAY (
+              SELECT
+                "added"."added"
+              FROM
+                UNNEST("proj"."entity_type_name_keys") AS "added"
+              WHERE
+                "added"."added" <> ALL (
+                  COALESCE(
+                    "entities"."evolution_type_name_keys",
+                    '{}'::integer[]
+                  )
+                )
+              ORDER BY
+                array_position("proj"."entity_type_name_keys", "added"."added") ASC
+            )
+          )
+        END
+      )
+      ELSE "entities"."evolution_type_name_keys"
+    END
+  )
+FROM
+  "proj"
+WHERE
+  "entities"."id" = "proj"."id"
+  AND "entities"."created_at" IS NOT NULL
+  AND (
+    "proj"."expected_entity_key" IS NULL
+    OR (
+      "entities"."entity_key" = "proj"."expected_entity_key"
+      AND "entities"."write_count" = "proj"."expected_write_count"
+    )
+  )
+RETURNING
+  "entities"."entity_key",
+  "entities"."id",
+  (
+    CASE
+      WHEN ("new"."write_count" = "old"."write_count") THEN GREATEST(
+        "old"."modified_at",
+        "old"."evolution_modified_at",
+        "old"."deleted_or_queued_at"
+      )
+      ELSE NULL
+    END
+  ),
+  "proj"."establishes_evolution",
+  "old"."evolution_modified_at",
+  "old"."evolution_type_name_keys"
+1: ChronoDateTimeUtc '2026-01-01 00:00:00.000000 +00:00'
+2: ChronoDateTimeUtc '2026-01-01 00:00:00.000000 +00:00'
+3: ChronoDateTimeUtc '2026-01-01 00:00:00.000000 +00:00'
+4: ChronoDateTimeUtc '2026-01-01 00:00:00.000000 +00:00'
+5: ChronoDateTimeUtc '2026-01-01 00:00:00.000000 +00:00'
+6: ChronoDateTimeUtc '2026-01-01 00:00:00.000000 +00:00'
+7: ChronoDateTimeUtc '2026-01-01 00:00:00.000000 +00:00'
+8: ChronoDateTimeUtc '2026-01-01 00:00:00.000000 +00:00'
+9: ChronoDateTimeUtc '2026-01-01 00:00:00.000000 +00:00'
+10: ChronoDateTimeUtc '2026-01-01 00:00:00.000000 +00:00'

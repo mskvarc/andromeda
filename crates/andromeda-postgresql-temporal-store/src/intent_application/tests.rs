@@ -3,6 +3,8 @@ use crate::{
         StepRole,
         StepStatement,
         application_steps,
+        catalog_statements::evolutions_and_streams_statement,
+        established_evolution::{EstablishedEvolution, EstablishedMemberships},
         history_statements::stream_buckets_statement,
         intent_source::{EntryReads, IntentSource, StagedSource, reach_statement},
     },
@@ -11,12 +13,13 @@ use crate::{
         tests::{intent, keys, observation, recorded_at},
     },
 };
+use andromeda_architecture_checks::assert_named_snapshot;
 use andromeda_context_commit::{write_id::WriteId, write_record::WriteRecord};
 use andromeda_ngsi_ld_lexicon::{attribute_type::AttributeType, identifier::Identifier, instance_identity::InstanceIdentity, scope::path::ScopePath};
 use andromeda_ngsi_ld_model::temporal::TemporalValue;
 use andromeda_ngsi_ld_number::JsonNumber;
-use andromeda_postgresql_seaquery::assert_statement_snapshot;
-use andromeda_postgresql_stored_values::temporal_intent_reach::TemporalIntentReach;
+use andromeda_postgresql_seaquery::{assert_statement_snapshot, statement_snapshot::laid_out};
+use andromeda_postgresql_stored_values::{entity_type_name_key::EntityTypeNameKey, temporal_intent_reach::TemporalIntentReach};
 use andromeda_temporal::{
     append_intent::{TemporalAppendEntry, TemporalAppendIntent},
     scope_entry_kind::ScopeEntryKind,
@@ -24,6 +27,7 @@ use andromeda_temporal::{
 };
 use pretty_assertions::assert_eq;
 use sea_query::{Alias, DynIden, Expr, InsertStatement, IntoIden, PostgresQueryBuilder, Query};
+use sqlx::Execute;
 use std::{collections::BTreeSet, sync::LazyLock};
 
 /// The queue rows the drain reads, as every statement names them.
@@ -730,24 +734,6 @@ fn a_created_evolution_is_minted_with_the_horizon_its_attribute_entries_reach() 
     assert!(!evolutions.contains(r#""evolution_active_until" = "#), "{evolutions}");
 }
 
-/// Clauses 5.6.11.4 and 5.6.12.4 add the types a write states that the
-/// evolution lacks to its list, and the conflict action reads the list as the
-/// last committed writer left it, so a concurrent writer's types are kept.
-#[test]
-fn an_existing_evolution_keeps_its_types_and_gains_the_ones_it_lacks() {
-    let evolving = evolving();
-    let evolutions = common_table(&evolving, "evolved");
-    assert!(
-        evolutions.contains(concat!(
-            r#""evolution_type_name_keys" = array_cat(COALESCE("entities"."evolution_type_name_keys", '{}'::integer[]), "#,
-            r#"ARRAY (SELECT "added"."added" FROM UNNEST("excluded"."evolution_type_name_keys") AS "added" "#,
-            r#"WHERE "added"."added" <> ALL(COALESCE("entities"."evolution_type_name_keys", '{}'::integer[])) "#,
-            r#"ORDER BY array_position("excluded"."evolution_type_name_keys", "added"."added") ASC))"#
-        )),
-        "{evolutions}"
-    );
-}
-
 /// Clause 4.8 makes `modifiedAt` the instant of the last modification, so an
 /// application stamped before the stored evolution leaves it where it is, and
 /// `createdAt` the instant the Evolution began, which an identity row holding
@@ -766,38 +752,31 @@ fn an_evolutions_modification_instant_never_moves_back() {
     assert!(!evolutions.contains(r#" "created_at" ="#), "the current state is left alone: {evolutions}");
 }
 
-/// The membership moves read the types the evolution had and has from the
-/// upsert's own images: the replaced row is the one it found after waiting on
-/// a concurrent writer, which the statement's snapshot may predate.
-#[test]
-fn an_evolution_returns_the_types_it_had_and_has() {
-    let evolving = evolving();
-    let evolutions = common_table(&evolving, "evolved");
-    assert!(
-        evolutions.starts_with(r#""evolved" ("entity_key", "id", "created", "new_types", "old_types") AS"#),
-        "{evolutions}"
-    );
-    assert!(
-        evolutions.ends_with(r#"RETURNING "new"."entity_key", "new"."id", "old"."evolution_created_at" IS NULL, "new"."evolution_type_name_keys", "old"."evolution_type_name_keys""#),
-        "{evolutions}"
-    );
+/// The evolution statement of an application over `source`, as the driver
+/// receives it, laid out.
+fn evolution_text(source: &IntentSource<'_>) -> String {
+    let staged = StagedSource::new(source, EntryReads::Everything, &CREATED);
+    let statement = evolutions_and_streams_statement(&staged, None).expect("the evolution statement builds");
+    let query = StepStatement::from(statement).into_query(staged.into_external());
+    laid_out(query.sql().as_str())
 }
 
-/// Clause 4.17 selects on membership: an evolution the statement created
-/// lands a row for every type, and an updated one for each type its old types
-/// lacked.
+/// Clauses 5.6.11.4 and 5.6.12.4 add the types a write states that the
+/// evolution lacks to its list, and the conflict action reads the list as the
+/// last committed writer left it, so a concurrent writer's types are kept.
+/// The upsert returns the types each evolution had and has from its own
+/// images: the replaced row is the one it found after waiting on a concurrent
+/// writer, which the statement's snapshot may predate. Clause 4.17 selects on
+/// membership, so an evolution the statement created lands a membership row
+/// for every type, and an updated one for each type its old types lacked.
 #[test]
-fn an_evolution_lands_a_membership_row_for_every_type_it_gained() {
-    let evolving = evolving();
-    let added = common_table(&evolving, "added_members");
-    assert!(
-        added.contains(r#"AS (INSERT INTO "entity_type_members" ("entity_key", "entity_type_name_key", "id", "is_current_member", "is_evolution_member") SELECT "evolved"."entity_key", "carried"."entity_type_name_key", "evolved"."id", FALSE, TRUE FROM "evolved""#),
-        "{added}"
-    );
-    assert!(added.contains(r#"UNNEST("evolved"."new_types")"#), "{added}");
-    assert!(
-        added.contains(r#"WHERE "evolved"."created" OR (NOT "carried"."entity_type_name_key" = ANY("evolved"."old_types"))"#),
-        "{added}"
+fn a_drain_evolves_every_typed_entity_and_lands_the_memberships_its_types_gained() {
+    assert_named_snapshot!(
+        "intent-application-a-drain-evolves-every-typed-entity-and-lands-the-memberships-its-types-gained",
+        evolution_text(&IntentSource::Queued {
+            keys: &[3, 5],
+            reach: TemporalIntentReach::ALL.to_vec(),
+        })
     );
 }
 
@@ -830,34 +809,50 @@ fn a_snapshot_moves_its_memberships_in_its_own_schema() {
     assert!(evolving.contains(r#"INSERT INTO "snap_4"."entity_type_members""#), "{evolving}");
 }
 
-/// The Entity a commit's create established the Temporal Evolution of.
-fn established_vehicle() -> Identifier {
-    "urn:ngsi-ld:Vehicle:1".parse().expect("a valid identifier")
+/// The intent of `urn:ngsi-ld:Vehicle:{index}`, a Vehicle, carrying no entry.
+fn vehicle_intent(index: u8) -> TemporalIntentRecord {
+    let mut typed = intent(Vec::new());
+    typed.entity_id = format!("urn:ngsi-ld:Vehicle:{index}").parse().expect("a valid identifier");
+    record_of(&typed)
 }
 
-/// The evolution statement of a commit whose create established the
-/// evolution of [`established_vehicle`].
-fn established_evolving() -> String {
-    let established = [established_vehicle()];
-    steps_over(
-        &IntentSource::Bound {
-            record: &COMMIT_RECORD,
-            intents: &[],
-            established: &established,
+/// The Vehicle `urn:ngsi-ld:Vehicle:{index}`.
+fn vehicle(index: u8) -> Identifier {
+    format!("urn:ngsi-ld:Vehicle:{index}").parse().expect("a valid identifier")
+}
+
+/// The evolution a create minted for the Vehicle 1, and the one an update
+/// merged into the Vehicle 3, which held the type 7.
+fn established() -> [EstablishedEvolution; 2] {
+    [
+        EstablishedEvolution {
+            id: vehicle(1),
+            held_type_keys: None,
+            memberships: EstablishedMemberships::Landed,
         },
-        None,
-    )
-    .into_iter()
-    .map(|(_, sql)| sql)
-    .find(|sql| sql.starts_with(r#"WITH "upserted""#))
-    .expect("an evolution statement over the upsert")
+        EstablishedEvolution {
+            id: vehicle(3),
+            held_type_keys: Some(vec![EntityTypeNameKey::from(7)]),
+            memberships: EstablishedMemberships::Owed,
+        },
+    ]
 }
 
-/// The established identifiers, as the statement names them.
-const ESTABLISHED_ARRAY: &str = r"IN (SELECT UNNEST(ARRAY ['urn:ngsi-ld:Vehicle:1']::text[]))";
+/// The evolution statement of a commit recording the intents of the Vehicles
+/// `indices`, whose entity writes established [`established`].
+fn established_evolving(indices: &[u8]) -> String {
+    let intents: Vec<TemporalIntentRecord> = indices.iter().map(|index| vehicle_intent(*index)).collect();
+    let established = established();
+    evolution_text(&IntentSource::Bound {
+        record: &COMMIT_RECORD,
+        intents: &intents,
+        established: &established,
+    })
+}
 
 /// A drain and a commit establishing nothing keep the one plain statement,
-/// so only a commit whose create wrote an evolution runs the other shape.
+/// so only a commit whose entity writes wrote an evolution runs another
+/// shape.
 #[test]
 fn a_source_establishing_no_evolution_keeps_the_plain_evolution_statement() {
     for steps in [rendered_steps(), commit_steps()] {
@@ -872,88 +867,29 @@ fn a_source_establishing_no_evolution_keeps_the_plain_evolution_statement() {
     }
 }
 
-/// The create wrote the evolution an identity row holding none is given, so
-/// the conflict action proposes the inserted values as they are and writes
-/// nothing where the row already holds them: the create's row stays the only
-/// version.
+/// The entity write left an established evolution's row as the upsert
+/// would, so the upsert proposes only the other Entities and the row keeps
+/// one version. `evolved` reads an established evolution from its identity
+/// row as the write left it, created where the write found none, beside the
+/// types the write answered it held, so its streams are inserted and counted
+/// as an upserted one's would be. A create landed its memberships on both
+/// sides and an update none, so the memberships of the gained types are
+/// landed for the upserted evolutions and the merged ones alone.
 #[test]
-fn an_established_evolution_is_left_where_its_row_holds_what_the_intents_establish() {
-    let evolving = established_evolving();
-    let upserted = common_table(&evolving, "upserted");
-    let established = format!(r#""entities"."id" {ESTABLISHED_ARRAY}"#);
-    assert!(
-        upserted.contains(&format!(
-            r#"DO UPDATE SET "evolution_created_at" = (CASE WHEN ({established}) THEN "excluded"."evolution_created_at" ELSE COALESCE("entities"."evolution_created_at", "excluded"."evolution_created_at") END)"#
-        )),
-        "{upserted}"
-    );
-    assert!(
-        upserted.contains(&format!(
-            r#""evolution_modified_at" = (CASE WHEN ({established}) THEN "excluded"."evolution_modified_at" ELSE GREATEST("entities"."evolution_modified_at", "excluded"."evolution_modified_at") END)"#
-        )),
-        "{upserted}"
-    );
-    assert!(
-        upserted.contains(&format!(
-            r#"WHERE NOT ({established} AND "entities"."evolution_created_at" = "excluded"."evolution_created_at" AND "entities"."evolution_modified_at" = "excluded"."evolution_modified_at" AND "entities"."evolution_type_name_keys" = "excluded"."evolution_type_name_keys")"#
-        )),
-        "{upserted}"
+fn a_commit_upserts_the_evolutions_its_entity_writes_left_and_reads_the_others() {
+    assert_named_snapshot!(
+        "intent-application-a-commit-upserts-the-evolutions-its-entity-writes-left-and-reads-the-others",
+        established_evolving(&[1, 2, 3])
     );
 }
 
-/// An established evolution the upsert rewrites is still one the statement
-/// created, with no types before, as an identity row holding none returns.
+/// A commit whose entity writes established every evolution its intents
+/// state types for proposes nothing, so it runs no upsert at all.
 #[test]
-fn a_rewritten_established_evolution_is_returned_as_created() {
-    let evolving = established_evolving();
-    let upserted = common_table(&evolving, "upserted");
-    let established = format!(r#""new"."id" {ESTABLISHED_ARRAY}"#);
-    assert!(
-        upserted.ends_with(&format!(
-            r#"RETURNING "new"."entity_key", "new"."id", "old"."evolution_created_at" IS NULL OR {established}, "new"."evolution_type_name_keys", (CASE WHEN ({established}) THEN NULL::integer[] ELSE "old"."evolution_type_name_keys" END)"#
-        )),
-        "{upserted}"
-    );
-}
-
-/// An established evolution the upsert left joins `evolved` from the
-/// identity row as the create wrote it, as created, so its streams are
-/// inserted without arbitration and counted under its types, but only where
-/// the source states types for it and the upsert did not return it already.
-#[test]
-fn an_established_evolution_the_upsert_left_is_evolved_as_created() {
-    let evolving = established_evolving();
-    assert!(
-        evolving.contains(concat!(
-            r#""evolved" ("entity_key", "id", "created", "new_types", "old_types") AS (SELECT "upserted"."entity_key", "upserted"."id", "upserted"."created", "upserted"."new_types", "upserted"."old_types" FROM "upserted" "#,
-            r#"UNION ALL (SELECT "est"."entity_key", "est"."id", TRUE, "est"."evolution_type_name_keys", NULL::integer[] FROM "entities" AS "est" "#
-        )),
-        "{evolving}"
-    );
-    assert!(
-        evolving.contains(&format!(
-            r#"WHERE "est"."id" {ESTABLISHED_ARRAY} AND "est"."id" IN (SELECT "ei"."entity_id" FROM "#
-        )),
-        "{evolving}"
-    );
-    assert!(evolving.contains(r#"WHERE cardinality("ei"."entity_type_name_keys") > 0)"#), "{evolving}");
-    assert!(
-        evolving.contains(r#"AND (NOT "est"."id" IN (SELECT "upserted"."id" FROM "upserted")))"#),
-        "{evolving}"
-    );
-}
-
-/// The create wrote an established evolution's memberships on both sides,
-/// so the memberships are moved from what the upsert wrote alone.
-#[test]
-fn an_established_evolution_lands_no_second_membership_row() {
-    let evolving = established_evolving();
-    let added = common_table(&evolving, "added_members");
-    assert!(
-        added.contains(r#"SELECT "upserted"."entity_key", "carried"."entity_type_name_key", "upserted"."id", FALSE, TRUE FROM "upserted""#),
-        "{added}"
-    );
-    assert!(!added.contains(r#"FROM "evolved""#), "{added}");
+fn a_commit_establishing_every_evolution_runs_no_upsert() {
+    let evolving = established_evolving(&[1, 3]);
+    assert!(!evolving.contains(r#"INSERT INTO "entities""#), "{evolving}");
+    assert_named_snapshot!("intent-application-a-commit-establishing-every-evolution-runs-no-upsert", evolving);
 }
 
 #[test]

@@ -3,13 +3,12 @@
 
 use crate::{
     error::TemporalStoreError,
-    intent_application::{apply_intents_in_tx, intent_source::IntentSource},
+    intent_application::{apply_intents_in_tx, established_evolution::EstablishedEvolution, intent_source::IntentSource},
     repo::TemporalRepository,
     temporal_entry_record::{TemporalIntentRecord, mention_intent},
 };
 use andromeda_context_commit::write_record::WriteRecord;
 use andromeda_context_space::context_target::ContextTarget;
-use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_postgresql_attribute_instance::{name_keys::MentionedNames, name_resolution::resolve_mentioned};
 use andromeda_temporal::append_intent::TemporalAppendIntent;
 use sqlx::{Postgres, Transaction};
@@ -37,7 +36,7 @@ impl TemporalRecorder {
     ///
     /// History only. Current entity state is written by the same transaction, but by the crate that owns the commit rather than from here, and the temporal catalogue keeps Temporal Evolution independent of it in both directions.
     ///
-    /// `established` names the Entities whose Temporal Evolution the commit's own create already wrote beside their current state, exactly as their intent here establishes it (see [`IntentSource::Bound`]); the application counts each as an evolution it created and writes its identity row and memberships no second time.
+    /// `established` holds the Temporal Evolutions the commit's own creates and updates already wrote beside the current state, exactly as their intent here establishes or extends them (see [`IntentSource::Bound`]); the application writes their identity rows no second time, and lands only the memberships those writes left to it.
     ///
     /// # Errors
     ///
@@ -56,7 +55,7 @@ impl TemporalRecorder {
         target: &ContextTarget,
         record: &WriteRecord,
         intents: &[TemporalAppendIntent],
-        established: &[Identifier],
+        established: &[EstablishedEvolution],
     ) -> Result<(), TemporalStoreError> {
         if intents.is_empty() {
             return Ok(());

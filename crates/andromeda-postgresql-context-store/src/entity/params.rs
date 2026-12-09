@@ -50,6 +50,10 @@ pub struct PreparedEntityColumns {
     pub expires_ats: Vec<Option<DateTime<Utc>>>,
     /// Earliest attribute-instance expiration timestamps.
     pub min_attribute_expires_ats: Vec<Option<DateTime<Utc>>>,
+    /// Whether the write sets the Entity's Temporal Evolution beside its
+    /// current state, as the history its commit records in the same
+    /// transaction establishes it.
+    pub establishes_evolution: Vec<bool>,
 }
 
 impl PreparedEntityColumns {
@@ -67,6 +71,7 @@ impl PreparedEntityColumns {
             location_expires_ats: Vec::with_capacity(len),
             expires_ats: Vec::with_capacity(len),
             min_attribute_expires_ats: Vec::with_capacity(len),
+            establishes_evolution: Vec::with_capacity(len),
         }
     }
 
@@ -84,8 +89,7 @@ impl PreparedEntityColumns {
 
     /// Append one row's type keys, in declaration order.
     pub fn push_entity_type_name_keys(&mut self, keys: impl IntoIterator<Item = EntityTypeNameKey>) {
-        self.entity_type_name_keys
-            .push(IntegerArrayLiteral::of(keys.into_iter().map(|key| i64::from(key.get()))));
+        self.entity_type_name_keys.push(type_keys_literal(keys));
     }
 
     /// Append one row's attribute-name keys, in payload member order.
@@ -123,6 +127,12 @@ impl PreparedEntityColumns {
         self.locations.push(location.encoded()?);
         Ok(())
     }
+}
+
+/// The array literal of `keys`, in the order given: how an identity or search
+/// row's type keys are bound.
+pub(crate) fn type_keys_literal(keys: impl IntoIterator<Item = EntityTypeNameKey>) -> IntegerArrayLiteral {
+    IntegerArrayLiteral::of(keys.into_iter().map(|key| i64::from(key.get())))
 }
 
 /// The texts of one literal column, in row order, as a statement binds them

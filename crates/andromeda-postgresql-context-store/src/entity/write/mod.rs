@@ -33,7 +33,7 @@ use std::collections::BTreeSet;
 
 /// The batch delete.
 mod delete;
-/// Taking back the Temporal Evolution a create established.
+/// Taking back the Temporal Evolution a create or update wrote.
 mod evolution_withdrawal;
 /// The batch insert.
 mod insert;
@@ -51,7 +51,7 @@ pub(crate) mod statement_ctes;
 pub(crate) mod type_membership;
 /// The batch update.
 mod update;
-/// The batch update's identity row write.
+/// The batch update's identity row write, and what it answers.
 mod update_anchor;
 /// The version a guarded write compares and the count every write moves.
 mod version_guard;

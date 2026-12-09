@@ -3,7 +3,7 @@
 use crate::{
     attempt_failure::AttemptFailure,
     behind_queue,
-    columns::{columns_for, expectations},
+    columns::{EntityBinds, columns_for, expectations},
     commit_continuation::CommitContinuation,
     commit_lock,
     commit_refusal::{context_store, database, entity_statement},
@@ -37,12 +37,11 @@ use andromeda_context_commit::{
 };
 use andromeda_context_space::context_target::ContextTarget;
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, entity_type_name::EntityTypeName, identifier::Identifier, time::system_instant::SystemInstant};
-use andromeda_postgresql_attribute_instance::name_keys::NameKeys;
 use andromeda_postgresql_context_store::entity::{
-    created_entities::CreatedEntities,
     removed_entity::RemovedEntity,
     repo::EntityRepository,
-    written_entities::WrittenEntities,
+    written_evolution::WrittenEvolution,
+    written_states::WrittenStates,
 };
 use andromeda_postgresql_name_dictionary::name_lookup::NameLookup;
 use andromeda_postgresql_pool::idle_checkout::begin_idle;
@@ -55,8 +54,9 @@ use std::{collections::HashSet, sync::Arc};
 struct EntityMutations {
     /// Submission-order outcome of every write in the commit.
     outcomes: Vec<WriteOutcome>,
-    /// The created Entities whose Temporal Evolution the create established.
-    established: Vec<Identifier>,
+    /// The Temporal Evolutions the creates and updates wrote beside the
+    /// current state.
+    established: Vec<WrittenEvolution>,
 }
 
 /// Atomic context committer backed by one tenant's PostgreSQL database.
@@ -98,7 +98,7 @@ impl PostgresAtomicCommitter {
 
     /// Apply every current-state mutation and preserve submission-order
     /// outcomes. Every entity inserted or updated is stamped `accepted_at`,
-    /// the instant its attributes carry (clause 4.8), and a created entity in
+    /// the instant its attributes carry (clause 4.8), and an entity in
     /// `establishing` has its Temporal Evolution established beside it. A
     /// write to an Entity holding a later instant lands nothing, and its
     /// outcome carries that instant. The rows the commit writes are locked
@@ -123,12 +123,15 @@ impl PostgresAtomicCommitter {
         untouched_writes::settle(&untouched, locked, &mut outcomes);
         // Minted before the fused statements run: both bind the key arrays.
         let names = resolve_write_names(tx, writes, self.entity_type_names.as_ref(), self.attribute_names.as_ref()).await?;
-        let CreatedEntities { landed, established, predated } = self.apply_inserts(tx, target, &inserts, &names, accepted_at, establishing).await?;
-        let mut returned = returned_rows(WrittenEntities { landed, predated }, |entity| (entity.id, entity.committed_at));
+        let insert_binds = columns_for(&inserts, &names, establishing)?;
+        let update_binds = columns_for(&updates, &names, establishing)?;
+        let WrittenStates { written, mut evolutions } = Self::apply_inserts(tx, target, insert_binds, accepted_at).await?;
+        let mut returned = returned_rows(written, |entity| (entity.id, entity.committed_at));
         for (index, write) in &inserts {
             outcomes[*index] = Some(insert_outcome(write.precondition, take_returned(&mut returned, write.entity_id.as_ref())));
         }
-        self.apply_updates(tx, target, &updates, &names, accepted_at, &mut outcomes).await?;
+        evolutions.extend(Self::apply_updates(tx, target, &updates, update_binds, accepted_at, &mut outcomes).await?);
+        let established = evolutions;
         self.apply_deletes(tx, target, &deletes, accepted_at, &mut outcomes).await?;
         let outcomes = outcomes
             .into_iter()
@@ -138,49 +141,42 @@ impl PostgresAtomicCommitter {
         Ok(EntityMutations { outcomes, established })
     }
 
-    /// Insert the grouped entity rows with one fused statement, returning
-    /// what it landed.
+    /// Insert the entity rows `binds` stages with one fused statement,
+    /// returning what it landed.
     async fn apply_inserts(
-        &self,
         tx: &mut Transaction<'_, Postgres>,
         target: &ContextTarget,
-        inserts: &[IndexedWrite<'_>],
-        names: &NameKeys,
+        binds: EntityBinds<'_>,
         accepted_at: DateTime<Utc>,
-        establishing: &HashSet<Identifier>,
-    ) -> Result<CreatedEntities, AttemptFailure> {
-        if inserts.is_empty() {
-            return Ok(CreatedEntities::default());
-        }
-        let binds = columns_for(inserts, names)?;
-        EntityRepository::create_batch_in_tx(tx, target, &binds.entities, binds.rows, accepted_at, establishing)
+    ) -> Result<WrittenStates, AttemptFailure> {
+        EntityRepository::create_batch_in_tx(tx, target, &binds.entities, binds.rows, accepted_at)
             .await
             .map_err(|error| entity_statement(error))
     }
 
-    /// Update the grouped entity rows with one fused statement.
+    /// Update the grouped entity rows `binds` stages with one fused
+    /// statement, returning the Temporal Evolutions it wrote beside them.
     async fn apply_updates(
-        &self,
         tx: &mut Transaction<'_, Postgres>,
         target: &ContextTarget,
         updates: &[IndexedWrite<'_>],
-        names: &NameKeys,
+        binds: EntityBinds<'_>,
         accepted_at: DateTime<Utc>,
         outcomes: &mut [Option<WriteOutcome>],
-    ) -> Result<(), AttemptFailure> {
+    ) -> Result<Vec<WrittenEvolution>, AttemptFailure> {
         if updates.is_empty() {
-            return Ok(());
+            return Ok(Vec::new());
         }
-        let binds = columns_for(updates, names)?;
         let expected = expectations(updates);
-        let saved = EntityRepository::save_batch_in_tx(tx, target, &binds.entities, binds.rows, binds.grains, &expected, accepted_at)
-            .await
-            .map_err(|error| entity_statement(error))?;
-        let mut returned = returned_rows(saved, |entity| (entity.id, entity.committed_at));
+        let WrittenStates { written, evolutions } =
+            EntityRepository::save_batch_in_tx(tx, target, &binds.entities, binds.rows, binds.grains, &expected, accepted_at)
+                .await
+                .map_err(|error| entity_statement(error))?;
+        let mut returned = returned_rows(written, |entity| (entity.id, entity.committed_at));
         for (index, write) in updates {
             outcomes[*index] = Some(update_outcome(write.precondition, take_returned(&mut returned, write.entity_id.as_ref())));
         }
-        Ok(())
+        Ok(evolutions)
     }
 
     /// Delete the grouped entity rows stamped `accepted_at` and retain their

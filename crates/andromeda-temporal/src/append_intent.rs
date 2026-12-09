@@ -171,6 +171,26 @@ impl TemporalAppendIntent {
         prepare(entity_id, entity_types, history, record, base_ordinal)
     }
 
+    /// Whether `history`, before it is interpreted, is sure to prepare an
+    /// intent whose [`write_purpose`](TemporalAppendIntent::write_purpose) is
+    /// [`TemporalWritePurpose::Observation`], and so one stating the write's
+    /// types.
+    ///
+    /// A record that is not the end of an instance yields no ending among the
+    /// entries, so a history holding at least one record and no ending
+    /// prepares an observation whatever its records hold. A history ending an
+    /// instance observes only where another record yields an entry, which
+    /// [`from_history`](TemporalAppendIntent::from_history) alone tells, so it
+    /// answers false for it.
+    #[must_use]
+    pub fn surely_observes(history: &[HistoryRecord]) -> bool {
+        !history.is_empty()
+            && history.iter().all(|record| match record {
+                HistoryRecord::Tombstone(_) => false,
+                HistoryRecord::Observations(_) | HistoryRecord::EvolutionInstances(_) | HistoryRecord::ScopeRemoval => true,
+            })
+    }
+
     /// What this intent's entries are for.
     ///
     /// An intent whose every entry ends an instance records only endings: it is
@@ -418,6 +438,47 @@ mod tests {
             }],
         };
         pretty_assertions::assert_eq!(intent.write_purpose(), TemporalWritePurpose::Observation);
+    }
+
+    #[test]
+    fn a_history_ending_no_instance_is_sure_to_prepare_an_observation() {
+        let entity_id = "urn:ngsi-ld:Vehicle:1".parse::<Identifier>().expect("valid entity ID");
+        let recorded_at = Utc.timestamp_opt(1_700_000_000, 0).single().expect("valid instant");
+        let attributeless = state(&json!([{"@id": entity_id, "@type": [VEHICLE]}]));
+        for history in [
+            vec![HistoryRecord::Observations(speed_payload(&entity_id))],
+            vec![HistoryRecord::Observations(attributeless), HistoryRecord::ScopeRemoval],
+        ] {
+            assert!(TemporalAppendIntent::surely_observes(&history), "{history:?}");
+            let intent = TemporalAppendIntent::from_history(
+                &entity_id,
+                &vehicle_types(),
+                &history,
+                WriteRecord::restored(WriteId::mint(), recorded_at),
+                WriteOrdinal::at(0),
+            )
+            .expect("valid history")
+            .expect("a history prepares an intent");
+            pretty_assertions::assert_eq!(intent.write_purpose(), TemporalWritePurpose::Observation);
+        }
+    }
+
+    /// An ending beside a record whose entries are known only once prepared
+    /// may prepare a deletion, so the answer is false even where it observes.
+    #[test]
+    fn a_history_ending_an_instance_or_holding_nothing_is_not_sure_to_observe() {
+        let entity_id = "urn:ngsi-ld:Vehicle:1".parse::<Identifier>().expect("valid entity ID");
+        let colour = "https://example.com/colour".parse::<AttributeName>().expect("valid attribute name");
+        for history in [
+            vec![tombstone(&colour, None, AttributeType::Property)],
+            vec![
+                HistoryRecord::Observations(speed_payload(&entity_id)),
+                tombstone(&colour, None, AttributeType::Property),
+            ],
+            Vec::new(),
+        ] {
+            assert!(!TemporalAppendIntent::surely_observes(&history), "{history:?}");
+        }
     }
 
     /// The commit that produced this intent may have landed other entities
