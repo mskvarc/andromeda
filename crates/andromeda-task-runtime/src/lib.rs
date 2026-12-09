@@ -26,6 +26,7 @@ pub mod keyed_slots;
 mod keyed_slots_registration;
 /// Observable task lifecycle events.
 pub mod lifecycle_event;
+mod operation;
 /// The wakes that reach a drain while one of its passes runs.
 pub mod pass_wakes;
 /// Periodic scheduling policy.

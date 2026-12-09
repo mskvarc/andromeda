@@ -1,6 +1,7 @@
 //! Named task supervision on a supplied Tokio execution host.
 
 use crate::{
+    driver_supervision::DriverSupervision,
     failure_report::FailureReport,
     lifecycle_event::TaskLifecycleEvent,
     registration::{TaskRegistration, TaskRegistrationError},
@@ -11,6 +12,7 @@ use crate::{
 };
 use dashmap::{DashMap, mapref::entry::Entry};
 use std::{
+    future::Future,
     sync::{
         Arc,
         OnceLock,
@@ -250,8 +252,36 @@ impl TaskSupervisor {
         }
     }
 
+    /// Reserve the registration's name, build its driver from a fresh
+    /// supervision, spawn the driver on the host and observe its terminal.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`TaskRegistrationError`] when the task name is already reserved by this supervisor.
+    pub(crate) fn spawn_driver<Driver>(
+        &self,
+        registration: &TaskRegistration,
+        driver: impl FnOnce(DriverSupervision) -> Driver,
+    ) -> Result<(), TaskRegistrationError>
+    where
+        Driver: Future<Output = DriverTerminal> + Send + 'static,
+    {
+        let health = self.reserve(registration)?;
+        let name = registration.name().clone(); // clone: the driver and supervisor registry both retain the stable task identity.
+        let supervision = DriverSupervision {
+            name: name.clone(), // clone: the asynchronous driver owns its task identity.
+            restart_policy: registration.restart_policy(),
+            cancellation: self.inner.cancellation.child_token(),
+            health: Arc::clone(&health),
+            lifecycle: self.inner.lifecycle.clone(),
+        };
+        let driver = self.inner.host.spawn(driver(supervision));
+        self.observe(name, registration, health, driver);
+        Ok(())
+    }
+
     /// Reserve one task name and create its registered health record.
-    pub(crate) fn reserve(&self, registration: &TaskRegistration) -> Result<Arc<RwLock<TaskHealth>>, TaskRegistrationError> {
+    fn reserve(&self, registration: &TaskRegistration) -> Result<Arc<RwLock<TaskHealth>>, TaskRegistrationError> {
         let name = registration.name().clone(); // clone: registration remains complete while the supervisor owns the lookup key.
         match self.inner.registered.entry(name.clone()) {
             Entry::Occupied(_) => Err(TaskRegistrationError { name }),
@@ -265,7 +295,7 @@ impl TaskSupervisor {
     }
 
     /// Spawn an observer that attributes every terminal driver result.
-    pub(crate) fn observe(&self, name: TaskName, registration: &TaskRegistration, health: Arc<RwLock<TaskHealth>>, driver: JoinHandle<DriverTerminal>) {
+    fn observe(&self, name: TaskName, registration: &TaskRegistration, health: Arc<RwLock<TaskHealth>>, driver: JoinHandle<DriverTerminal>) {
         let abort = driver.abort_handle();
         let forced = Arc::new(AtomicBool::new(false));
         // Shutdown sets the flag while the observer classifies cancellation.

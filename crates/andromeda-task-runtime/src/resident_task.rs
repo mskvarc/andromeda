@@ -1,20 +1,19 @@
 //! Resident task definition for long-lived asynchronous processing.
 
-use crate::{control::ResidentExecution, failure::TaskFailure, failure_report::FailureReport, registration::TaskRegistration};
-use std::{error::Error, future::Future, pin::Pin, sync::Arc};
-
-/// Type-erased resident operation invoked by task execution mechanics.
-///
-/// The operation's typed failure is rendered into a [`FailureReport`] where it
-/// is adapted, so drivers of unrelated tasks share one operation shape.
-pub(crate) type ResidentOperation = dyn Fn(ResidentExecution) -> Pin<Box<dyn Future<Output = Result<(), FailureReport>> + Send + 'static>> + Send + Sync;
+use crate::{
+    control::ResidentExecution,
+    failure::TaskFailure,
+    operation::{Operation, erase},
+    registration::TaskRegistration,
+};
+use std::{error::Error, future::Future, sync::Arc};
 
 /// Complete resident task definition accepted by a supervisor.
 pub struct ResidentTask {
     /// Complete metadata fixed before execution.
     registration: TaskRegistration,
     /// Long-lived operation supplied by composition.
-    operation: Arc<ResidentOperation>,
+    operation: Arc<Operation<ResidentExecution, ()>>,
 }
 
 impl ResidentTask {
@@ -27,15 +26,12 @@ impl ResidentTask {
     {
         ResidentTask {
             registration,
-            operation: Arc::new(move |execution| {
-                let attempt = operation(execution);
-                Box::pin(async move { attempt.await.map_err(|failure| FailureReport::of(&failure)) })
-            }),
+            operation: erase(operation),
         }
     }
 
     /// Decompose the task for supervisor registration.
-    pub(crate) fn into_parts(self) -> (TaskRegistration, Arc<ResidentOperation>) {
+    pub(crate) fn into_parts(self) -> (TaskRegistration, Arc<Operation<ResidentExecution, ()>>) {
         (self.registration, self.operation)
     }
 }
