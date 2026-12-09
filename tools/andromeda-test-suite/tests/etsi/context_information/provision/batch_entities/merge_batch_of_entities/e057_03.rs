@@ -1,5 +1,5 @@
 //! A merge batch whose body is not JSON is refused with 400, and one whose entity carries a null Property is answered
-//! 207 with the entity in error (clause 5.6.17).
+//! 207 with the entity in error (clause 5.6.20).
 
 use crate::{
     batch_operations::{expect_bad_request_entity, partial_batch_answer},
@@ -15,7 +15,7 @@ use ngsi_ld::{
 };
 
 /// Pins: Check that you cannot merge a batch of entities with an invalid request
-/// Clause: 5.6.17
+/// Clause: 5.6.20
 #[gtest]
 #[tokio::test]
 async fn e057_03_01_invalid_json() -> Result<()> {
@@ -34,7 +34,7 @@ async fn e057_03_01_invalid_json() -> Result<()> {
 }
 
 /// Pins: Check that you cannot merge a batch of entities with an invalid request
-/// Clause: 5.6.17
+/// Clause: 5.6.20
 #[gtest]
 #[tokio::test]
 async fn e057_03_02_invalid_json_ld() -> Result<()> {

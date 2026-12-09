@@ -10,8 +10,8 @@ use ngsi_ld::{http::operation::ContextKindFilter, model::StoredContextKind};
 /// Clause: 5.13.3
 /// Expected: a listed URL is compared as the broker lists it: clause 5.13.3.1 has a client use each listed URL as given
 /// Tenant: private (the test looks its own @contexts up in a listing of the tenant, which in the shared tenant holds
-/// every other file's entries; Andromeda answers at most the first 1000 entries of a kind in identifier order and drops
-/// the rest, so the file's own entries are listed reliably only in a tenant of its own)
+/// every other file's entries; Andromeda answers a listing in pages of at most 1000 entries in identifier order and the
+/// test reads only the first page, so the file's own entries are listed reliably only in a tenant of its own)
 /// Vocabulary: none (the test is about @context storage itself and needs no vocabulary)
 #[gtest]
 #[tokio::test]
@@ -34,8 +34,8 @@ async fn e052_05_01_list_contexts_details_true_no_kind_several_added() -> Result
 /// Expected: a listed URL is compared as the broker lists it: clause 5.13.3.1 has a client use each listed URL as given
 /// Expected: lastUsage and numberOfHits are absent or of their type (a `DateTime` and a number, clause 5.13.3.5)
 /// Tenant: private (the test looks its own @contexts up in a listing of the tenant, which in the shared tenant holds
-/// every other file's entries; Andromeda answers at most the first 1000 entries of a kind in identifier order and drops
-/// the rest, so the file's own entries are listed reliably only in a tenant of its own)
+/// every other file's entries; Andromeda answers a listing in pages of at most 1000 entries in identifier order and the
+/// test reads only the first page, so the file's own entries are listed reliably only in a tenant of its own)
 /// Vocabulary: none (the test is about @context storage itself and needs no vocabulary)
 #[gtest]
 #[tokio::test]

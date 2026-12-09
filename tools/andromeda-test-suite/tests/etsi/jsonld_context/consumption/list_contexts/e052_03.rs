@@ -41,8 +41,8 @@ async fn lists_the_added_set(kind: Option<ContextKindFilter>, details: SummaryDe
 /// Clause: 5.13.3
 /// Expected: a listed URL is compared as the broker lists it: clause 5.13.3.1 has a client use each listed URL as given
 /// Tenant: private (the test looks its own @contexts up in a listing of the tenant, which in the shared tenant holds
-/// every other file's entries; Andromeda answers at most the first 1000 entries of a kind in identifier order and drops
-/// the rest, so the file's own entries are listed reliably only in a tenant of its own)
+/// every other file's entries; Andromeda answers a listing in pages of at most 1000 entries in identifier order and the
+/// test reads only the first page, so the file's own entries are listed reliably only in a tenant of its own)
 /// Vocabulary: none (the test is about @context storage itself and needs no vocabulary)
 #[gtest]
 #[tokio::test]
@@ -54,8 +54,8 @@ async fn e052_03_01_list_contexts_no_details_no_kind_several_added() -> Result<(
 /// Clause: 5.13.3
 /// Expected: a listed URL is compared as the broker lists it: clause 5.13.3.1 has a client use each listed URL as given
 /// Tenant: private (the test looks its own @contexts up in a listing of the tenant, which in the shared tenant holds
-/// every other file's entries; Andromeda answers at most the first 1000 entries of a kind in identifier order and drops
-/// the rest, so the file's own entries are listed reliably only in a tenant of its own)
+/// every other file's entries; Andromeda answers a listing in pages of at most 1000 entries in identifier order and the
+/// test reads only the first page, so the file's own entries are listed reliably only in a tenant of its own)
 /// Vocabulary: none (the test is about @context storage itself and needs no vocabulary)
 #[gtest]
 #[tokio::test]
@@ -67,8 +67,8 @@ async fn e052_03_02_list_contexts_no_details_kind_hosted_several_added() -> Resu
 /// Clause: 5.13.3
 /// Expected: a listed URL is compared as the broker lists it: clause 5.13.3.1 has a client use each listed URL as given
 /// Tenant: private (the test looks its own @contexts up in a listing of the tenant, which in the shared tenant holds
-/// every other file's entries; Andromeda answers at most the first 1000 entries of a kind in identifier order and drops
-/// the rest, so the file's own entries are listed reliably only in a tenant of its own)
+/// every other file's entries; Andromeda answers a listing in pages of at most 1000 entries in identifier order and the
+/// test reads only the first page, so the file's own entries are listed reliably only in a tenant of its own)
 /// Vocabulary: none (the test is about @context storage itself and needs no vocabulary)
 #[gtest]
 #[tokio::test]
@@ -80,8 +80,8 @@ async fn e052_03_03_list_contexts_details_false_no_kind_several_added() -> Resul
 /// Clause: 5.13.3
 /// Expected: a listed URL is compared as the broker lists it: clause 5.13.3.1 has a client use each listed URL as given
 /// Tenant: private (the test looks its own @contexts up in a listing of the tenant, which in the shared tenant holds
-/// every other file's entries; Andromeda answers at most the first 1000 entries of a kind in identifier order and drops
-/// the rest, so the file's own entries are listed reliably only in a tenant of its own)
+/// every other file's entries; Andromeda answers a listing in pages of at most 1000 entries in identifier order and the
+/// test reads only the first page, so the file's own entries are listed reliably only in a tenant of its own)
 /// Vocabulary: none (the test is about @context storage itself and needs no vocabulary)
 #[gtest]
 #[tokio::test]

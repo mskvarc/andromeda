@@ -1,5 +1,5 @@
 //! A batch of fragments is merged into two existing entities, and the broker retrieves the merged entities (clause
-//! 5.6.17).
+//! 5.6.20).
 
 use crate::{
     batch_operations::expect_batch_done,
@@ -45,7 +45,7 @@ fn partially_merged_building_json(namespace: &Namespace, n: u32, context: &str) 
 }
 
 /// Pins: Check that you can merge a batch of entities
-/// Clause: 5.6.17
+/// Clause: 5.6.20
 #[gtest]
 #[tokio::test]
 async fn e057_01_01_merge_an_empty_entity() -> Result<()> {
@@ -81,7 +81,7 @@ async fn e057_01_01_merge_an_empty_entity() -> Result<()> {
 }
 
 /// Pins: Check that you can merge a batch of entities
-/// Clause: 5.6.17
+/// Clause: 5.6.20
 #[gtest]
 #[tokio::test]
 async fn e057_01_02_merge_simple_properties() -> Result<()> {
@@ -110,7 +110,7 @@ async fn e057_01_02_merge_simple_properties() -> Result<()> {
 }
 
 /// Pins: Check that you can merge a batch of entities
-/// Clause: 5.6.17
+/// Clause: 5.6.20
 #[gtest]
 #[tokio::test]
 async fn e057_01_03_merge_simple_relationship() -> Result<()> {
@@ -146,7 +146,7 @@ async fn e057_01_03_merge_simple_relationship() -> Result<()> {
 }
 
 /// Pins: Check that you can merge a batch of entities
-/// Clause: 5.6.17
+/// Clause: 5.6.20
 #[gtest]
 #[tokio::test]
 async fn e057_01_04_merge_property_with_partial_data() -> Result<()> {
