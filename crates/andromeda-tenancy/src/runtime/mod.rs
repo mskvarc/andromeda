@@ -7,7 +7,7 @@ mod cached_runtime;
 mod catch_up_rest;
 mod eviction;
 mod eviction_rank;
-pub mod flight;
+mod flight;
 mod last_used;
 mod overdue_report;
 mod pass_cutoffs;
@@ -15,6 +15,7 @@ mod process_epoch;
 mod provisional_sweep;
 mod resident_view;
 mod shed_report;
+pub mod slot_ticket;
 mod teardown;
 #[cfg(test)]
 mod tests;
@@ -38,11 +39,12 @@ use crate::{
     runtime::{
         cached_runtime::CachedRuntime,
         catch_up_rest::CatchUpRest,
-        flight::{FlightSlot, Flights},
+        flight::Flights,
         lease::{LeaseOrigin, RuntimeLease},
         overdue_report::OverdueReport,
         pass_cutoffs::PassCutoffs,
         shed_report::report_shed,
+        slot_ticket::SlotTicket,
         wake_hold::HoldRenewal,
         woken_place::WokenPlaces,
     },
@@ -65,10 +67,8 @@ use andromeda_telemetry::tenancy::set_runtimes_cached;
 use async_trait::async_trait;
 use dashmap::DashMap;
 use std::sync::{Arc, Weak};
-use tokio::{
-    sync::{Mutex, Notify, Semaphore},
-    task::JoinSet,
-};
+use tokio::sync::{Mutex, Notify, Semaphore};
+use tokio_util::sync::CancellationToken;
 
 /// Manages per-tenant runtimes: builds them on demand, hands them out, and
 /// evicts the ones nobody is using.
@@ -113,26 +113,26 @@ pub struct TenantRuntimeManager<D: TenantDatabase, F: TenantStateFactory> {
     /// is a lease that keeps the built runtime resident until every request
     /// waiting for it has taken its own.
     builds: Flights<TenantRef, RuntimeLease>,
-    /// Bounds how many evicted tenant runtimes are alive at once.
+    /// The slots evicted runtimes are torn down in, which bound how many are
+    /// alive at once.
     ///
-    /// Every eviction path takes a permit before it removes a runtime from the
-    /// cache and the permit travels with the runtime into its teardown, so an
-    /// evicted runtime is always inside one of these slots: the runtimes alive at
-    /// once (cached plus being torn down) stay bounded however slowly their
-    /// pools close, instead of piling up behind a teardown queue.
-    eviction_permits: Arc<Semaphore>,
-    /// Bounds how many evicted tenants' databases are probed for due work at
-    /// once, so a thrashing cache cannot flood the pooler with probes.
-    ///
-    /// Separate from [`eviction_permits`](Self::eviction_permits) because the
-    /// probe runs after the runtime has been released: holding a teardown slot
-    /// across it would slow teardown, and with it every cold build waiting for
-    /// room, to the pace of the probe.
-    wake_probe_permits: Arc<Semaphore>,
-    /// Teardowns and wake probes the eviction paths detached, so no request
-    /// waits on another tenant's shutdown. Drained by
+    /// Every eviction path reserves a slot before it removes a runtime from the
+    /// cache and tears the runtime down in it, so an evicted runtime is always
+    /// inside one of these slots: the runtimes alive at once (cached plus being
+    /// torn down) stay bounded however slowly their pools close, instead of
+    /// piling up behind a teardown queue. A request that evicts waits at most
+    /// for a free slot, never for the teardown it offers. Finished by
     /// [`shutdown_all`](Self::shutdown_all) after the server stops.
-    eviction_set: Mutex<JoinSet<()>>,
+    teardown_slots: KeyedSlots<SlotTicket>,
+    /// The slots an excess-evicted tenant's next wake is probed for and
+    /// recorded in, so a thrashing cache cannot flood the pooler with probes.
+    ///
+    /// Separate from [`teardown_slots`](Self::teardown_slots) because the wake
+    /// is scheduled after the runtime has been released: holding a teardown
+    /// slot across the probe would slow teardown, and with it every cold build
+    /// waiting for room, to the pace of the probe. Finished by
+    /// [`shutdown_all`](Self::shutdown_all) after the teardown slots.
+    wake_slots: KeyedSlots<SlotTicket>,
     /// Woken when the last lease on a retired runtime drops, so the janitor
     /// releases a suspended tenant's runtime as soon as nothing holds it.
     release_signal: Arc<Notify>,
@@ -179,11 +179,11 @@ impl<D: TenantDatabase, F: TenantStateFactory> TenantRuntimeManager<D, F> {
         factory: Arc<F>,
         probe: Arc<dyn PendingWorkProbe>,
         schedule: Arc<dyn TenantWakeSchedule>,
-        loading_slots: KeyedSlots<FlightSlot>,
+        loading_slots: KeyedSlots<SlotTicket>,
     ) -> Arc<TenantRuntimeManager<D, F>> {
         let build_permits = Arc::new(Semaphore::new(config.build.max_concurrent.get()));
-        let eviction_permits = Arc::new(Semaphore::new(config.residency.max_concurrent_evictions.get()));
-        let wake_probe_permits = Arc::new(Semaphore::new(config.residency.max_concurrent_evictions.get()));
+        let teardown_slots = KeyedSlots::new(config.residency.max_concurrent_evictions, CancellationToken::new());
+        let wake_slots = KeyedSlots::new(config.residency.max_concurrent_evictions, CancellationToken::new());
         let waker = WakerPolicy::new(
             config.residency.min_wake_interval.duration(),
             config.residency.woken_lifetime.duration(),
@@ -200,9 +200,8 @@ impl<D: TenantDatabase, F: TenantStateFactory> TenantRuntimeManager<D, F> {
             build_permits,
             provisioning: Flights::new(loading_slots.clone()),
             builds: Flights::new(loading_slots),
-            eviction_permits,
-            wake_probe_permits,
-            eviction_set: Mutex::new(JoinSet::new()),
+            teardown_slots,
+            wake_slots,
             release_signal: Arc::new(Notify::new()),
             probe,
             schedule,

@@ -179,7 +179,7 @@ impl<D: TenantDatabase, F: TenantStateFactory> TenantRuntimeManager<D, F> {
         // Bring the cache back inside runtime_max_cached if concurrent builds
         // overshot it. The freshly built runtime is leased and protected, so it
         // is never itself the victim.
-        self.detach_trim_excess_runtimes(tenant).await;
+        self.detach_trim_excess_runtimes(tenant);
         self.admit_cached(tenant, policy, cached).await
     }
 
@@ -336,10 +336,11 @@ impl<D: TenantDatabase, F: TenantStateFactory> TenantRuntimeManager<D, F> {
     /// wake is about to cache its runtime into. It never waits for the turn
     /// wakes take places in.
     ///
-    /// Each release takes a teardown slot first, so when every slot is busy
+    /// Each release reserves a teardown slot first, so when every slot is busy
     /// with a slow teardown the cold build waits for one, up to `deadline`
     /// and then is refused as saturated, rather than adding a runtime while the
-    /// evicted ones pile up alive behind their teardowns. Only unleased named
+    /// evicted ones pile up alive behind their teardowns. A build is refused
+    /// the same way once the teardown slots are finished. Only unleased named
     /// runtimes are released; when every cached runtime is leased the build
     /// proceeds and the cache overshoots by at most the requests in flight, as
     /// `runtime_max_cached` documents.
@@ -348,11 +349,10 @@ impl<D: TenantDatabase, F: TenantStateFactory> TenantRuntimeManager<D, F> {
             let Some((victim, chosen_at)) = self.lru_unleased_named(tenant) else {
                 return Ok(());
             };
-            let permit = timeout_at(deadline, Arc::clone(&self.eviction_permits).acquire_owned())
-                .await
-                .map_err(|_| saturated(tenant, SaturatedWait::TeardownSlot))?
-                .ok();
-            self.evict_holding(permit, victim, chosen_at).await;
+            let Ok(Ok(slot)) = timeout_at(deadline, self.teardown_slots.reserve()).await else {
+                return Err(saturated(tenant, SaturatedWait::TeardownSlot));
+            };
+            self.evict_holding(slot, &victim, chosen_at);
         }
         Ok(())
     }
