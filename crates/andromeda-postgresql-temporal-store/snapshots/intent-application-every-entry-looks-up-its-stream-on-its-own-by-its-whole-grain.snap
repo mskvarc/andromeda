@@ -1,0 +1,93 @@
+---
+source: crates/andromeda-postgresql-temporal-store/src/intent_application/tests.rs
+---
+"recorded" AS MATERIALIZED (
+  SELECT
+    "i"."recorded_at" AS "recorded_at",
+    "i"."write_id" AS "write_id",
+    "i"."base_ordinal" + ("e"."ordinality" - 1) AS "write_ordinal",
+    "e"."attribute_kind" AS "attribute_kind",
+    "e"."value_kind" AS "value_kind",
+    "e"."observed_at" AS "observed_at",
+    "e"."created_at" AS "created_at",
+    "e"."modified_at" AS "modified_at",
+    "e"."deleted_at" AS "deleted_at",
+    "e"."value_date_time" AS "value_date_time",
+    "e"."expires_at" AS "expires_at",
+    "e"."generated_instance_id" AS "generated_instance_id",
+    "e"."value_type_key" AS "value_type_key",
+    "e"."value_datatype_key" AS "value_datatype_key",
+    "e"."unit_code_id" AS "unit_code_id",
+    "e"."value_boolean" AS "value_boolean",
+    "e"."verbatim_instance_id" AS "verbatim_instance_id",
+    "e"."value_number" AS "value_number",
+    "e"."value_string" AS "value_string",
+    "e"."value_language" AS "value_language",
+    "e"."value_geometry" AS "value_geometry",
+    (
+      CASE
+        WHEN (ST_IsValid("e"."value_geometry")) THEN NULL
+        ELSE ST_MakeValid("e"."value_geometry")
+      END
+    ) AS "value_geometry_valid",
+    "e"."value_geometry_reach" AS "value_geometry_reach",
+    "e"."value_geometry_members" AS "value_geometry_members",
+    "e"."value_object" AS "value_object",
+    "e"."value_uri" AS "value_uri",
+    "e"."object_type_keys" AS "object_type_keys",
+    "e"."sub_attributes" AS "sub_attributes",
+    COALESCE("e"."value_geometry_reach", "e"."value_geometry") AS "extent_geometry",
+    GREATEST(
+      "e"."observed_at",
+      "e"."created_at",
+      "e"."modified_at",
+      "e"."deleted_at"
+    ) AS "latest_instant",
+    "e"."attribute_name_key" AS "attribute_name_key",
+    "te"."entity_key" AS "entity_key",
+    "s"."stream_key" AS "stream_key"
+  FROM
+    (
+      SELECT
+        *,
+        MIN(
+          (
+            CASE
+              WHEN (cardinality("entity_type_name_keys") > 0) THEN "intent_key"
+            END
+          )
+        ) OVER (
+          PARTITION BY
+            "entity_id") AS "first_typed_intent"
+      FROM
+        "temporal_append_intents"
+      WHERE
+        "intent_key" = ANY(ARRAY[3, 5])
+    ) AS "i",
+    UNNEST("i"."entries") AS "e",
+    "entities" AS "te"
+    JOIN LATERAL (
+      SELECT
+        "s"."stream_key"
+      FROM
+        "temporal_attribute_streams" AS "s"
+      WHERE
+        "s"."entity_key" = "te"."entity_key"
+        AND "s"."attribute_name_key" = "e"."attribute_name_key"
+        AND "s"."dataset_key" = "e"."dataset_key" OFFSET 0
+    ) AS "s" ON TRUE
+  WHERE
+    "te"."id" = "i"."entity_id"
+    AND "te"."evolution_created_at" IS NOT NULL
+    AND "e"."entry_kind" IN (1, 2)
+    AND (
+      NOT (
+        "e"."entry_kind" = 2
+        AND "te"."entity_key" = ANY(ARRAY[7, 9])
+        AND (
+          "i"."first_typed_intent" IS NULL
+          OR "i"."first_typed_intent" > "i"."intent_key"
+        )
+      )
+    )
+)

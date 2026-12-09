@@ -75,8 +75,8 @@ WITH
     "ah"."attribute_name_key",
     "ah"."dataset_key",
     "ah"."created",
-    MIN("ah"."first_intent"),
-    MIN("ah"."first_ordinal"),
+    MIN("ah"."intent_key"),
+    MIN("ah"."write_ordinal"),
     COALESCE(
       bit_or(
         (
@@ -169,12 +169,9 @@ WITH
   FROM
     (
       SELECT
-        "evolved"."entity_key" AS "entity_key",
-        "e"."attribute_name_key" AS "attribute_name_key",
-        "e"."dataset_key" AS "dataset_key",
-        "evolved"."created" AS "created",
-        "i"."intent_key" AS "first_intent",
-        "i"."base_ordinal" + ("e"."ordinality" - $6) AS "first_ordinal",
+        "i"."recorded_at" AS "recorded_at",
+        "i"."write_id" AS "write_id",
+        "i"."base_ordinal" + ("e"."ordinality" - $6) AS "write_ordinal",
         "e"."attribute_kind" AS "attribute_kind",
         "e"."value_kind" AS "value_kind",
         "e"."observed_at" AS "observed_at",
@@ -205,7 +202,19 @@ WITH
         "e"."value_uri" AS "value_uri",
         "e"."object_type_keys" AS "object_type_keys",
         "e"."sub_attributes" AS "sub_attributes",
-        COALESCE("e"."value_geometry_reach", "e"."value_geometry") AS "extent_geometry"
+        COALESCE("e"."value_geometry_reach", "e"."value_geometry") AS "extent_geometry",
+        GREATEST(
+          "e"."observed_at",
+          "e"."created_at",
+          "e"."modified_at",
+          "e"."deleted_at"
+        ) AS "latest_instant",
+        "e"."attribute_name_key" AS "attribute_name_key",
+        "evolved"."entity_key" AS "entity_key",
+        "evolved"."created" AS "created",
+        "e"."dataset_key" AS "dataset_key",
+        "i"."intent_key" AS "intent_key",
+        "s"."stream_key" AS "found_stream"
       FROM
         (
           SELECT
@@ -234,6 +243,16 @@ WITH
       WITH
       ORDINALITY AS "e",
       "evolved"
+      LEFT JOIN LATERAL (
+        SELECT
+          "s"."stream_key"
+        FROM
+          "temporal_attribute_streams" AS "s"
+        WHERE
+          "s"."entity_key" = "evolved"."entity_key"
+          AND "s"."attribute_name_key" = "e"."attribute_name_key"
+          AND "s"."dataset_key" = "e"."dataset_key" OFFSET 0
+      ) AS "s" ON TRUE
       WHERE
         "evolved"."id" = "i"."entity_id"
         AND "e"."entry_kind" IN ($9, $10)
@@ -248,6 +267,8 @@ WITH
           )
         )
     ) AS "ah"
+  WHERE
+    "ah"."found_stream" IS NULL
   GROUP BY
     "ah"."entity_key",
     "ah"."attribute_name_key",
@@ -277,8 +298,10 @@ WITH
     "grains"."first_intent" ASC,
     "grains"."first_ordinal" ASC
   RETURNING
+    "stream_key",
     "entity_key",
-    "attribute_name_key"
+    "attribute_name_key",
+    "dataset_key"
 ),
 "existing_streams" AS (
   INSERT INTO
@@ -309,8 +332,10 @@ WITH
       "dataset_key"
     ) DO NOTHING
   RETURNING
+    "stream_key",
     "entity_key",
-    "attribute_name_key"
+    "attribute_name_key",
+    "dataset_key"
 ),
 "stream_census" AS (
   INSERT INTO

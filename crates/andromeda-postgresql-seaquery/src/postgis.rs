@@ -9,7 +9,7 @@ use crate::{
     literal::{int_literal, true_literal},
     pg_type::PostgresType,
 };
-use sea_query::{BinOper, Expr, ExprTrait, Func, Iden, SimpleExpr};
+use sea_query::{BinOper, Expr, ExprTrait, Func, FunctionCall, Iden, SimpleExpr};
 
 /// The `PostGIS` functions clause 4.10's spatial predicates are built from.
 ///
@@ -276,10 +276,11 @@ pub fn st_collect(a: SimpleExpr, b: SimpleExpr) -> SimpleExpr {
 /// `PostGIS`: the aggregate `ST_Collect(geom)` - the collection of the
 /// geometries of every row of a group, `NULL` ones left out. It refuses
 /// geometries of mixed dimensions, so a statement boxes a group's geometries
-/// through `planar_box_of_rows`, which flattens them first.
+/// through `planar_box_of_rows`, which flattens them first. The call is
+/// returned unconverted, so a caller can restrict its rows with a `FILTER`.
 #[must_use]
-pub(crate) fn st_collect_rows(geom: SimpleExpr) -> SimpleExpr {
-    Func::cust(PostgisFunction::Collect).args([geom]).into()
+pub(crate) fn st_collect_rows(geom: SimpleExpr) -> FunctionCall {
+    Func::cust(PostgisFunction::Collect).args([geom])
 }
 
 /// `PostGIS`: `ST_GeomFromEWKB(bytes)` - creates geometry from EWKB (SRID embedded).
@@ -465,7 +466,7 @@ mod tests {
     fn an_extent_grows_by_the_envelope_of_its_collection_with_a_geometry() {
         let sql = render(st_envelope(st_collect(
             Expr::col(("s", "value_extent")),
-            st_envelope(st_collect_rows(Expr::col(("e", "value_geometry")))),
+            st_envelope(st_collect_rows(Expr::col(("e", "value_geometry"))).into()),
         )));
         pretty_assertions::assert_eq!(
             sql,

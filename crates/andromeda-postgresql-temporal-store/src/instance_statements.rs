@@ -18,6 +18,7 @@ use crate::{
     history_value_columns::HistoryValueColumns,
     horizon_raise::{horizon_raise_statement, project_horizon},
     stream_bucket_growth::bucket_growth_statement,
+    stream_extent_growth::{extent_covering, extent_misses},
     stream_shape_growth::shape_growth_statement,
 };
 use andromeda_context_space::context_target::ContextTarget;
@@ -33,14 +34,13 @@ use andromeda_postgresql_seaquery::{
     jsonb::jsonb_text,
     literal::int_literal,
     pg_array::is_any_of,
-    postgis::{bounding_box_contains, repaired_when_invalid, st_collect, st_envelope, st_geom_from_ewkb},
+    postgis::{repaired_when_invalid, st_envelope, st_geom_from_ewkb},
 };
 use andromeda_postgresql_stored_form::evolution_horizon::horizon_of;
 use andromeda_postgresql_stored_values::attribute_name_key::AttributeNameKey;
 use andromeda_postgresql_temporal_query::alias::{Ah, S, Te};
 use chrono::{DateTime, Utc};
 use sea_query::{
-    Condition,
     DeleteStatement,
     Expr,
     ExprTrait,
@@ -257,12 +257,9 @@ pub(crate) fn grow_stream_extent_statement(target: &ContextTarget, stream_keys: 
     let geometry = || st_geom_from_ewkb(Expr::val(ewkb.to_vec()));
     Query::update()
         .table(table_of(target, TemporalAttributeStreams::Table))
-        .value(
-            TemporalAttributeStreams::ValueExtent,
-            st_envelope(st_collect(extent(), st_envelope(geometry()))),
-        )
+        .value(TemporalAttributeStreams::ValueExtent, extent_covering(extent(), st_envelope(geometry())))
         .and_where(is_any_of(Expr::col(TemporalAttributeStreams::StreamKey), stream_keys.iter().copied()))
-        .cond_where(Condition::any().add(extent().is_null()).add(bounding_box_contains(extent(), geometry()).not()))
+        .cond_where(extent_misses(extent, geometry()))
         .to_owned()
 }
 

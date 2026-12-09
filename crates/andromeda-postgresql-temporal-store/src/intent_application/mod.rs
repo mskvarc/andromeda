@@ -1,20 +1,25 @@
 //! Applying temporal append intents to a branch's history in SQL.
 //!
 //! An intent's entries are already in the shape of the history rows they
-//! become (`temporal_entry`), so an application is a fixed sequence of
+//! become (`temporal_entry`), so an application is a short sequence of
 //! statements that read the intents where they are: the claimed rows of the
 //! queue for the drain, the commit's own intents bound as one array for a
 //! commit that records natively. The statements write the Temporal Evolutions
-//! and streams, the instance replacements and claims, the history rows, the
-//! stream extents and the buckets of `observedAt` covering their geometries
-//! and the stream shapes their values carry, and the Scope rows; nothing is
-//! read back into the broker beyond the keys of the evolutions the application
-//! created, which the statements after them are sent, the types the existing
-//! evolutions gained, whose streams the stream census counts next, and the
-//! rows a replacement removes. The drain runs the sequence in the transaction
-//! that also removes the intents, so a reader sees each entry queued or
-//! recorded, never both.
+//! and the streams their entries lack, the instance replacements and claims,
+//! then in one statement the history rows, the activity horizons they reach
+//! and the stream extents, shape masks and buckets of `observedAt` covering
+//! their geometries and values, and last the Scope rows. A commit whose entity
+//! writes established every evolution its intents state types for writes the
+//! evolutions, the streams and the attribute history in one statement.
+//! Nothing is read back into the broker beyond the keys of the evolutions the
+//! application created, which the statements after them are sent, the types
+//! the existing evolutions gained, whose streams the stream census counts
+//! next, and the rows a replacement removes. The drain runs the statements in
+//! the transaction that also removes the intents, so a reader sees each entry
+//! queued or recorded, never both.
 
+/// Which statements an application runs, and in which order.
+mod application_plan;
 /// The catalogue an application establishes first.
 mod catalog_statements;
 /// Which ends of an instance an application records.
@@ -25,33 +30,33 @@ pub mod established_evolution;
 mod established_rows;
 /// The Temporal Evolutions an application writes, and their type memberships.
 mod evolution_upsert;
-/// The history and Scope rows, the stream extents, buckets and shapes and the
-/// instance claims an application records.
+/// The evolutions, the missing streams and the attribute history in one
+/// statement.
+mod fused_statement;
+/// The instance claims and the Scope rows an application records.
 mod history_statements;
 /// The intents an application reads, and their entries.
 pub mod intent_source;
+/// The entries an application records, and the history rows they become.
+mod recorded_entries;
+/// The statement recording the attribute entries of an application.
+mod recording_statement;
 /// Removing the history rows an application's entries replace.
 mod replaced_rows;
 /// Which Scope entries an application records.
 mod scope_judgement;
+/// Growing the extent and the shape mask of streams in one update.
+mod stream_growth;
+/// The streams an application inserts for the grains that hold none.
+mod stream_insertion;
 
 use crate::{
     error::TemporalStoreError,
     instance_claim_race::claim_write_failure,
     intent_application::{
-        catalog_statements::{evolutions_and_streams_statement, untyped_observations_statement, untyped_streams_statement},
-        history_statements::{
-            claims_statement,
-            extent_growth_statement,
-            history_statement,
-            horizon_statement,
-            released_claims_statement,
-            replaced_instances_statement,
-            scope_history_statement,
-            stream_buckets_statement,
-            stream_shapes_statement,
-        },
+        application_plan::ApplicationPlan,
         intent_source::{E, EntryReads, Input, IntentSource, StagedSource},
+        recording_statement::history_statement,
         replaced_rows::remove_replaced,
     },
     stored_catalog_error::StoredCatalogError,
@@ -184,65 +189,6 @@ impl Step {
     }
 }
 
-/// The statements applying the intents of a source to a branch, in the order
-/// they run: the Temporal Evolutions and streams before the history that
-/// references them, the refusal of an untyped observation after the
-/// evolutions the source itself creates, the streams of the intents stating
-/// no type after that refusal, the instance replacements before the claims
-/// and rows that take their place, the stream extents, buckets and shapes
-/// after the history rows whose geometries and values they cover, and the activity
-/// horizons beside the history rows whose instants they bound. Every statement
-/// reading attribute entries after the evolutions are written reads the keys
-/// of the ones the application created, which decide the ends of an instance
-/// it records.
-fn application_steps() -> Vec<Step> {
-    let (identities, everything) = (EntryReads::Identities, EntryReads::Everything);
-    vec![
-        Step::of(StepRole::Evolve, Some(TemporalIntentReach::TypedIntent), everything, |source, schema| {
-            evolutions_and_streams_statement(source, schema).map(StepStatement::from)
-        }),
-        Step::of(
-            StepRole::RefuseUntyped,
-            Some(TemporalIntentReach::UntypedObservation),
-            identities,
-            |source, schema| Ok(untyped_observations_statement(source, schema).into()),
-        ),
-        Step::of(
-            StepRole::Write,
-            Some(TemporalIntentReach::UntypedAttributeEntry),
-            everything,
-            |source, schema| untyped_streams_statement(source, schema).map(StepStatement::from),
-        ),
-        Step::of(StepRole::Replace, Some(TemporalIntentReach::VerbatimInstance), identities, |source, schema| {
-            Ok(replaced_instances_statement(source, schema).into())
-        }),
-        Step::of(StepRole::Write, Some(TemporalIntentReach::VerbatimInstance), identities, |source, schema| {
-            Ok(released_claims_statement(source, schema).into())
-        }),
-        Step::of(StepRole::Claim, Some(TemporalIntentReach::VerbatimInstance), identities, |source, schema| {
-            claims_statement(source, schema).map(StepStatement::from)
-        }),
-        Step::of(StepRole::Write, Some(TemporalIntentReach::AttributeEntry), everything, |source, schema| {
-            history_statement(source, schema).map(StepStatement::from)
-        }),
-        Step::of(StepRole::Write, Some(TemporalIntentReach::AttributeEntry), everything, |source, schema| {
-            Ok(horizon_statement(source, schema).into())
-        }),
-        Step::of(StepRole::Write, Some(TemporalIntentReach::AttributeEntry), everything, |source, schema| {
-            Ok(extent_growth_statement(source, schema).into())
-        }),
-        Step::of(StepRole::Write, Some(TemporalIntentReach::AttributeEntry), everything, |source, schema| {
-            stream_buckets_statement(source, schema).map(StepStatement::from)
-        }),
-        Step::of(StepRole::Write, Some(TemporalIntentReach::AttributeEntry), everything, |source, schema| {
-            Ok(stream_shapes_statement(source, schema).into())
-        }),
-        Step::of(StepRole::Write, Some(TemporalIntentReach::ScopeEntry), everything, |source, schema| {
-            scope_history_statement(source, schema).map(StepStatement::from)
-        }),
-    ]
-}
-
 /// Apply the intents of `source` to the history of `target`, in the caller's
 /// transaction, which holds the identity row of every Entity the source
 /// records history for. The statements read whether an Entity holds a
@@ -268,7 +214,7 @@ pub async fn apply_intents_in_tx(connection: &mut PgConnection, source: &IntentS
     // Every step reads the intents through `UNNEST` of one bound array.
     let stretch = GenericPlanStretch::begin(&mut *connection).await?;
     let mut created = Vec::new();
-    for step in application_steps() {
+    for step in ApplicationPlan::of(source).steps() {
         if step.need.is_none_or(|need| source.may_meet(need))
             && let Some(evolutions) = run(connection, source, schema.as_ref(), &created, step).await?
         {

@@ -1,0 +1,228 @@
+---
+source: crates/andromeda-postgresql-temporal-store/src/intent_application/tests.rs
+---
+"evolved" (
+  "entity_key",
+  "id",
+  "created",
+  "new_types",
+  "old_types",
+  "owes_memberships"
+) AS (
+  INSERT INTO
+    "entities" (
+      "id",
+      "evolution_created_at",
+      "evolution_modified_at",
+      "evolution_type_name_keys",
+      "evolution_active_until"
+    )
+  SELECT DISTINCT
+    ON ("i"."entity_id") "i"."entity_id",
+    MIN("i"."recorded_at") OVER (
+      PARTITION BY
+        "i"."entity_id"),
+    "i"."recorded_at",
+    "stated_types"."entity_type_name_keys",
+    MAX(
+      date_trunc(
+        'hour',
+        (
+          SELECT
+            MAX(
+              GREATEST(
+                "e"."observed_at",
+                "e"."created_at",
+                "e"."modified_at",
+                "e"."deleted_at"
+              )
+            )
+          FROM
+            UNNEST("i"."entries") AS "e"
+          WHERE
+            "e"."entry_kind" IN (1, 2)
+        ),
+        'UTC'
+      ) + (make_interval(secs => 3600))
+    ) OVER (
+      PARTITION BY
+        "i"."entity_id")
+  FROM
+    (
+      SELECT
+        *
+      FROM
+        "temporal_append_intents"
+      WHERE
+        "intent_key" = ANY(ARRAY[3, 5])
+    ) AS "i",
+    (
+      SELECT
+        "first_stated"."id",
+        array_agg(
+          "first_stated"."stated_key"
+          ORDER BY
+            (
+              "first_stated"."list_rank",
+              "first_stated"."key_position"
+            )
+        ) AS "entity_type_name_keys"
+      FROM
+        (
+          SELECT DISTINCT
+            ON ("stated_list"."id", "stated_key"."stated_key") "stated_list"."id",
+            "stated_key"."stated_key",
+            "stated_list"."list_rank",
+            array_position(
+              "stated_list"."entity_type_name_keys",
+              "stated_key"."stated_key"
+            ) AS "key_position"
+          FROM
+            (
+              SELECT
+                "si"."entity_id" AS "id",
+                "si"."entity_type_name_keys" AS "entity_type_name_keys",
+                "si"."intent_key" AS "list_rank"
+              FROM
+                (
+                  SELECT
+                    *
+                  FROM
+                    "temporal_append_intents"
+                  WHERE
+                    "intent_key" = ANY(ARRAY[3, 5])
+                ) AS "si"
+            ) AS "stated_list",
+            UNNEST("stated_list"."entity_type_name_keys") AS "stated_key"
+          ORDER BY
+            "stated_list"."id" ASC,
+            "stated_key"."stated_key" ASC,
+            "stated_list"."list_rank" ASC
+        ) AS "first_stated"
+      GROUP BY
+        "first_stated"."id"
+    ) AS "stated_types"
+  WHERE
+    "stated_types"."id" = "i"."entity_id"
+    AND cardinality("i"."entity_type_name_keys") > 0
+  ORDER BY
+    "i"."entity_id" ASC,
+    "i"."intent_key" DESC
+  ON CONFLICT
+    ("id")
+  DO UPDATE SET
+    "evolution_created_at" = COALESCE(
+      "entities"."evolution_created_at",
+      "excluded"."evolution_created_at"
+    ),
+    "evolution_modified_at" = GREATEST(
+      "entities"."evolution_modified_at",
+      "excluded"."evolution_modified_at"
+    ),
+    "evolution_type_name_keys" = (
+      CASE
+        WHEN (
+          COALESCE(
+            "entities"."evolution_type_name_keys",
+            '{}'::integer[]
+          ) @> "excluded"."evolution_type_name_keys"
+        ) THEN COALESCE(
+          "entities"."evolution_type_name_keys",
+          '{}'::integer[]
+        )
+        ELSE array_cat(
+          COALESCE(
+            "entities"."evolution_type_name_keys",
+            '{}'::integer[]
+          ),
+          ARRAY (
+            SELECT
+              "added"."added"
+            FROM
+              UNNEST("excluded"."evolution_type_name_keys") AS "added"
+            WHERE
+              "added"."added" <> ALL (
+                COALESCE(
+                  "entities"."evolution_type_name_keys",
+                  '{}'::integer[]
+                )
+              )
+            ORDER BY
+              array_position(
+                "excluded"."evolution_type_name_keys",
+                "added"."added"
+              ) ASC
+          )
+        )
+      END
+    )
+  RETURNING
+    "new"."entity_key",
+    "new"."id",
+    "old"."evolution_created_at" IS NULL,
+    "new"."evolution_type_name_keys",
+    "old"."evolution_type_name_keys",
+    TRUE
+)
+"created_streams" AS (
+  INSERT INTO
+    "temporal_attribute_streams" (
+      "entity_key",
+      "attribute_name_key",
+      "dataset_key",
+      "shape_mask",
+      "value_extent"
+    )
+  SELECT
+    "grains"."entity_key",
+    "grains"."attribute_name_key",
+    "grains"."dataset_key",
+    "grains"."shape_mask",
+    "grains"."value_extent"
+  FROM
+    "grains"
+  WHERE
+    "grains"."created"
+  ORDER BY
+    "grains"."first_intent" ASC,
+    "grains"."first_ordinal" ASC
+  RETURNING
+    "stream_key",
+    "entity_key",
+    "attribute_name_key",
+    "dataset_key"
+)
+"existing_streams" AS (
+  INSERT INTO
+    "temporal_attribute_streams" (
+      "entity_key",
+      "attribute_name_key",
+      "dataset_key",
+      "shape_mask",
+      "value_extent"
+    )
+  SELECT
+    "grains"."entity_key",
+    "grains"."attribute_name_key",
+    "grains"."dataset_key",
+    "grains"."shape_mask",
+    "grains"."value_extent"
+  FROM
+    "grains"
+  WHERE
+    NOT "grains"."created"
+  ORDER BY
+    "grains"."first_intent" ASC,
+    "grains"."first_ordinal" ASC
+  ON CONFLICT
+    (
+      "entity_key",
+      "attribute_name_key",
+      "dataset_key"
+    ) DO NOTHING
+  RETURNING
+    "stream_key",
+    "entity_key",
+    "attribute_name_key",
+    "dataset_key"
+)

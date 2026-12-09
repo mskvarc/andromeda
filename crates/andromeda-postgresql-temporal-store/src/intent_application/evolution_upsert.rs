@@ -16,7 +16,7 @@ use andromeda_postgresql_seaquery::{
     branch::qualified,
     conflict_image::Excluded,
     literal::{false_literal, true_literal},
-    pg_array::has_elements,
+    pg_array::{any, array_of_subquery, has_elements},
     returning_image::{New, Old},
     scalar_subquery::scalar_subquery,
     unnest::unnest_of,
@@ -30,6 +30,7 @@ use andromeda_postgresql_stored_form::{
 };
 use sea_query::{
     CommonTableExpression,
+    Cond,
     DynIden,
     Expr,
     ExprTrait,
@@ -87,6 +88,11 @@ pub(crate) struct OwesMemberships;
 #[iden = "added_members"]
 struct AddedMembers;
 
+/// Alias `gt`: one type an evolution is recorded under after the statement.
+#[derive(Iden, Clone, Copy)]
+#[iden = "gt"]
+struct GainedTypeKey;
+
 /// An intent of the source read for the types it states, `si`.
 #[derive(Iden, Clone, Copy)]
 #[iden = "si"]
@@ -126,12 +132,12 @@ fn evolution_columns() -> [DynIden; 6] {
 /// Returns [`SeaQueryError`] if a projection ever stops matching its column
 /// list, which the fixed shapes here make unreachable.
 pub(crate) fn with_evolutions(with: &mut WithClause, source: &StagedSource<'_>, schema: Option<&DynIden>) -> Result<(), SeaQueryError> {
-    let established = source.established();
+    let established = source.intent_source().established();
     let mut evolved = CommonTableExpression::new();
     evolved.table_name(Evolved).columns(evolution_columns());
     if established.is_empty() {
         evolved.query(evolutions_statement(source, schema, None)?);
-    } else if source.proposes_evolutions() {
+    } else if source.intent_source().proposes_evolutions() {
         with.cte(
             CommonTableExpression::new()
                 .table_name(Upserted)
@@ -293,4 +299,32 @@ fn gained_memberships(schema: Option<&DynIden>) -> Result<InsertStatement, SeaQu
         Some(gained),
         false_literal(),
     )
+}
+
+/// The evolutions under `evolved` the statement created or gave a type, each
+/// as its key, whether the statement created it and the types it gained: the
+/// rows the application keeps the created keys of and counts the gained types
+/// of into the stream census.
+pub(crate) fn changed_evolutions() -> SelectStatement {
+    let created = || Expr::col((Evolved, Created));
+    let mut changed = Query::select();
+    changed
+        .column((Evolved, Entities::EntityKey))
+        .expr(created())
+        .expr(gained_types())
+        .from(Evolved)
+        .cond_where(Cond::any().add(created()).add(has_elements(gained_types())));
+    changed
+}
+
+/// The types the evolution under `evolved` is recorded under after the
+/// statement that it was not before, empty for one the statement created:
+/// `ARRAY(SELECT gt FROM UNNEST(new_types) AS gt WHERE NOT gt = ANY(old_types))`.
+fn gained_types() -> SimpleExpr {
+    let mut gained = Query::select();
+    gained
+        .column(GainedTypeKey)
+        .from_function(unnest_of(Expr::col((Evolved, NewTypes))), GainedTypeKey)
+        .and_where(Expr::col(GainedTypeKey).eq(any(Expr::col((Evolved, OldTypes)))).not());
+    array_of_subquery(gained.take())
 }

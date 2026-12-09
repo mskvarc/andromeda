@@ -150,6 +150,30 @@ impl<'a> IntentSource<'a> {
             IntentSource::Bound { intents, .. } => intents.iter().any(|intent| intent.reaches(need)),
         }
     }
+
+    /// The Temporal Evolutions the commit's entity writes established, empty
+    /// for a queued source and for a commit that established none.
+    pub(crate) const fn established(&self) -> &'a [EstablishedEvolution] {
+        match self {
+            IntentSource::Queued { .. } => &[],
+            IntentSource::Bound { established, .. } => established,
+        }
+    }
+
+    /// Whether some intent of the source states types for an Entity whose
+    /// evolution the commit did not establish, so the evolution upsert has a
+    /// row to propose. A queued source establishes none.
+    pub(crate) fn proposes_evolutions(&self) -> bool {
+        match self {
+            IntentSource::Queued { .. } => true,
+            IntentSource::Bound { intents, established, .. } => {
+                let established: HashSet<&str> = established.iter().map(|evolution| evolution.id.as_str()).collect();
+                intents
+                    .iter()
+                    .any(|intent| !intent.entity_type_name_keys.is_empty() && !established.contains(intent.entity_id.as_str()))
+            }
+        }
+    }
 }
 
 /// An [`IntentSource`] staged for the statements of one step: a bound
@@ -160,9 +184,8 @@ pub(crate) struct StagedSource<'a> {
     relation: StagedRelation<'a>,
     /// The keys of the Temporal Evolutions the application created so far.
     created: &'a [i64],
-    /// The Temporal Evolutions the commit's entity writes established, empty
-    /// for a queued source.
-    established: &'a [EstablishedEvolution],
+    /// The source staged.
+    source: &'a IntentSource<'a>,
     /// The external arguments the statements of the step carry.
     external: ExternalArguments<'a>,
 }
@@ -178,8 +201,6 @@ enum StagedRelation<'a> {
     Bound {
         /// The write identity and instant every intent shares.
         record: &'a WriteRecord,
-        /// The intents the array binds, in commit order.
-        records: &'a [TemporalIntentRecord],
         /// The expression standing for the bound intents.
         intents: SimpleExpr,
     },
@@ -190,24 +211,20 @@ impl<'a> StagedSource<'a> {
     /// `created` the keys of the evolutions the application created so far.
     pub(crate) fn new(source: &'a IntentSource<'a>, reads: EntryReads, created: &'a [i64]) -> StagedSource<'a> {
         let mut external = ExternalArguments::default();
-        let (relation, established) = match source {
-            IntentSource::Queued { keys, .. } => (StagedRelation::Queued { keys }, &[][..]),
-            IntentSource::Bound { record, intents, established } => (
-                StagedRelation::Bound {
-                    record,
-                    records: intents,
-                    intents: match reads {
-                        EntryReads::Identities => external.push(intents.iter().map(TemporalIntentRecord::identities).collect::<Vec<_>>()),
-                        EntryReads::Everything => external.push(*intents),
-                    },
+        let relation = match source {
+            IntentSource::Queued { keys, .. } => StagedRelation::Queued { keys },
+            IntentSource::Bound { record, intents, .. } => StagedRelation::Bound {
+                record,
+                intents: match reads {
+                    EntryReads::Identities => external.push(intents.iter().map(TemporalIntentRecord::identities).collect::<Vec<_>>()),
+                    EntryReads::Everything => external.push(*intents),
                 },
-                *established,
-            ),
+            },
         };
         StagedSource {
             relation,
             created,
-            established,
+            source,
             external,
         }
     }
@@ -275,25 +292,9 @@ impl<'a> StagedSource<'a> {
         is_any_of(key, self.created.iter().copied())
     }
 
-    /// The Temporal Evolutions the commit's entity writes established, empty
-    /// for a queued source and for a commit that established none.
-    pub(crate) const fn established(&self) -> &'a [EstablishedEvolution] {
-        self.established
-    }
-
-    /// Whether some intent of the source states types for an Entity whose
-    /// evolution the commit did not establish, so the evolution upsert has a
-    /// row to propose. A queued source establishes none.
-    pub(crate) fn proposes_evolutions(&self) -> bool {
-        match &self.relation {
-            StagedRelation::Queued { .. } => true,
-            StagedRelation::Bound { records, .. } => {
-                let established: HashSet<&str> = self.established.iter().map(|evolution| evolution.id.as_str()).collect();
-                records
-                    .iter()
-                    .any(|intent| !intent.entity_type_name_keys.is_empty() && !established.contains(intent.entity_id.as_str()))
-            }
-        }
+    /// The source staged.
+    pub(crate) const fn intent_source(&self) -> &'a IntentSource<'a> {
+        self.source
     }
 }
 
