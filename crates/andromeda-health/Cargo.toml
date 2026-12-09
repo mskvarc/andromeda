@@ -14,7 +14,7 @@ workspace = true
 [dependencies]
 andromeda-ngsi-ld-lexicon.workspace = true
 async-trait = "0.1.92"
-serde = { version = "1.0.229", features = ["derive"] }
+serde = { version = "1.0.230", features = ["derive"] }
 
 [dev-dependencies]
 andromeda-architecture-checks.workspace = true

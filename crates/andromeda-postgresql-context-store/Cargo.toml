@@ -64,7 +64,7 @@ indexmap = { version = "2.14.2", features = ["serde"] }
 iri-rs = { version = "4.1.1", features = ["serde", "static"] }
 mediatype = "0.23.0"
 sea-query = { version = "1.0.2", features = ["backend-postgres", "postgres-array", "with-chrono", "with-uuid"] }
-serde = { version = "1.0.229", features = ["derive", "rc"] }
+serde = { version = "1.0.230", features = ["derive", "rc"] }
 serde_json = { version = "1.0.157", features = ["arbitrary_precision", "raw_value"] }
 sha2 = "0.11.3"
 sqlx = { version = "0.9.1", features = ["runtime-tokio", "postgres", "json", "chrono", "uuid"] }

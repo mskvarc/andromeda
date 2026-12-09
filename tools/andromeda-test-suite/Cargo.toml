@@ -35,13 +35,13 @@ percent-encoding = "2.3.2"
 prometheus-parse = "0.3.0"
 proptest = "1.12.0"
 quinn = { version = "0.11.12", default-features = false, features = ["runtime-tokio", "rustls-aws-lc-rs"] }
-rand = { version = "0.10.4", default-features = false, features = ["std", "std_rng"] }
+rand = { version = "0.10.5", default-features = false, features = ["std", "std_rng"] }
 regex = "1.13.2"
 reqwest = { version = "0.13.5", default-features = false, features = ["http2", "http3", "rustls"] }
 rumqttc = { version = "0.25.1", default-features = false }
 rustls = { version = "0.23.48", default-features = false, features = ["aws_lc_rs", "std"] }
 sea-query = { version = "1.0.2", default-features = false, features = ["backend-postgres", "thread-safe"] }
-serde = { version = "1.0.229", features = ["derive"] }
+serde = { version = "1.0.230", features = ["derive"] }
 serde_json = { version = "1.0.157", features = ["raw_value"] }
 serde_json_path = "0.7.2"
 sqlx = { version = "0.9.1", default-features = false, features = ["chrono", "postgres", "runtime-tokio"] }
