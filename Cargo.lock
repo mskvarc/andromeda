@@ -1580,6 +1580,7 @@ dependencies = [
  "andromeda-ngsi-ld-lexicon",
  "andromeda-ngsi-ld-number",
  "andromeda-ngsi-ld-vocabulary",
+ "chrono",
  "derive_more",
  "foldhash",
  "jsonld-syntax",

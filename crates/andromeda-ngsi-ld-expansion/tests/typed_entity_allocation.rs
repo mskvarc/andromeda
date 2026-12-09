@@ -39,22 +39,26 @@ const JSON_VALUES: usize = 1_000;
 
 /// Allocations expanding the Entity of 50 and of 100 attributes under the
 /// Core @context.
-const CORE_ENTITY_EXPANSION_ALLOCATIONS: [u64; 2] = [2_028, 4_030];
+const CORE_ENTITY_EXPANSION_ALLOCATIONS: [u64; 2] = [1_318, 2_620];
 
 /// Allocations expanding the Entity of 50 and of 100 attributes under the
 /// user @context that gives `a0` a container.
-const USER_CONTEXT_ENTITY_EXPANSION_ALLOCATIONS: [u64; 2] = [2_027, 4_029];
+const USER_CONTEXT_ENTITY_EXPANSION_ALLOCATIONS: [u64; 2] = [1_317, 2_619];
 
 /// Allocations expanding the Polygon of 10,000 and of 20,000 fractional
 /// ordinates.
-const FRACTIONAL_POLYGON_EXPANSION_ALLOCATIONS: [u64; 2] = [41, 41];
+const FRACTIONAL_POLYGON_EXPANSION_ALLOCATIONS: [u64; 2] = [27, 27];
 
 /// Allocations expanding the Polygon of 10,000 and of 20,000 integral
 /// ordinates.
-const INTEGRAL_POLYGON_EXPANSION_ALLOCATIONS: [u64; 2] = [41, 41];
+const INTEGRAL_POLYGON_EXPANSION_ALLOCATIONS: [u64; 2] = [27, 27];
 
 /// Allocations expanding the `JsonProperty` of 1,000 and of 2,000 values.
-const JSON_PROPERTY_EXPANSION_ALLOCATIONS: [u64; 2] = [1_999, 4_060];
+const JSON_PROPERTY_EXPANSION_ALLOCATIONS: [u64; 2] = [1_985, 4_046];
+
+/// Allocations expanding the Entity whose one Property value is a string
+/// written without an escape, and the one whose value is written with two.
+const STRING_VALUE_EXPANSION_ALLOCATIONS: [u64; 2] = [27, 29];
 
 /// The processed context of `spec`, from an engine that loads nothing
 /// remote.
@@ -126,6 +130,23 @@ async fn expanding_a_polygon_of_integral_ordinates_makes_the_pinned_allocations(
         polygon_expansion_counts(OrdinateSpelling::Integral).await,
         INTEGRAL_POLYGON_EXPANSION_ALLOCATIONS
     );
+}
+
+/// Reading the string `say hi there` borrows it from the text, and the
+/// expanded value copies it once. Reading `say \"hi\" there` unescapes it into
+/// the reader's buffer, which grows twice for this text, and copies it out
+/// into a string the expanded value takes over: three allocations. The two
+/// Entities differ by two allocations while the value is read once, and each
+/// further read adds three.
+#[tokio::test]
+async fn a_string_value_written_with_an_escape_is_read_once() {
+    let processed = expansion_context(&ContextSpec::core_only()).await;
+    let counts = [
+        r#"{"id":"urn:ngsi-ld:Note:1","type":"Note","text":{"type":"Property","value":"say hi there"}}"#,
+        r#"{"id":"urn:ngsi-ld:Note:1","type":"Note","text":{"type":"Property","value":"say \"hi\" there"}}"#,
+    ]
+    .map(|text| counted_expansion(&processed, text));
+    assert_eq!(counts, STRING_VALUE_EXPANSION_ALLOCATIONS);
 }
 
 #[tokio::test]

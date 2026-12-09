@@ -2,7 +2,7 @@
 //!
 //! The result is the tree the JSON-LD processor's expansion of the request's
 //! normalized serialization yields, built without that serialization: entity
-//! members are expanded as the JSON their typed values serialize to, attribute
+//! members are expanded from the node each typed value stands for, attribute
 //! instances member by member ([`crate::written_member::WrittenMember`]). The model
 //! read every concise member into the family it abbreviates already; the one
 //! member the write decides is the NGSI-LD Null written in place of a whole
@@ -11,16 +11,17 @@
 pub(crate) mod instance;
 pub(crate) mod member_census;
 pub(crate) mod merge_instance;
+pub(crate) mod written_field;
 
 use crate::{
     compact_walk::{element::Expanded, object::NodeBuilder},
     decline::Decline,
     normalization::Normalization,
     term_scope::TermScope,
-    typed_walk::instance::{add_counted, add_member, add_optional, add_serialized},
+    typed_walk::instance::{add_counted, add_field, add_member, add_optional},
     written_member::WrittenMember,
 };
-use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, time::rendering::instant_text};
+use andromeda_ngsi_ld_lexicon::attribute_name::AttributeName;
 use andromeda_ngsi_ld_model::{
     entity::{Entity, EntityPatch},
     scope_member::ScopeMember,
@@ -37,13 +38,13 @@ pub(crate) fn entity_node<M: WrittenMember>(scope: &TermScope<'_>, entity: &Enti
         return Err(Decline::RedefinedTerm);
     }
     let mut node = NodeBuilder::default();
-    add_serialized(&mut node, scope, keyword::ID_ALIAS, &entity.id)?;
-    add_serialized(&mut node, scope, keyword::TYPE_ALIAS, &entity.type_)?;
+    add_field(&mut node, scope, keyword::ID_ALIAS, &entity.id)?;
+    add_field(&mut node, scope, keyword::TYPE_ALIAS, &entity.type_)?;
     add_scope(&mut node, scope, entity.scope.as_ref())?;
-    add_optional(&mut node, scope, compact_properties::EXPIRES_AT, entity.expires_at.map(instant_text).as_ref())?;
-    add_optional(&mut node, scope, compact_properties::CREATED_AT, entity.created_at.map(instant_text).as_ref())?;
-    add_optional(&mut node, scope, compact_properties::MODIFIED_AT, entity.modified_at.map(instant_text).as_ref())?;
-    add_optional(&mut node, scope, compact_properties::DELETED_AT, entity.deleted_at.map(instant_text).as_ref())?;
+    add_optional(&mut node, scope, compact_properties::EXPIRES_AT, entity.expires_at.as_ref())?;
+    add_optional(&mut node, scope, compact_properties::CREATED_AT, entity.created_at.as_ref())?;
+    add_optional(&mut node, scope, compact_properties::MODIFIED_AT, entity.modified_at.as_ref())?;
+    add_optional(&mut node, scope, compact_properties::DELETED_AT, entity.deleted_at.as_ref())?;
     let geo_members = [
         (compact_properties::LOCATION, entity.location.as_ref()),
         (compact_properties::OBSERVATION_SPACE, entity.observation_space.as_ref()),
@@ -66,7 +67,7 @@ pub(crate) fn patch_node<M: WrittenMember>(scope: &TermScope<'_>, patch: &Entity
     add_optional(&mut node, scope, keyword::ID_ALIAS, patch.id.as_ref())?;
     add_optional(&mut node, scope, keyword::TYPE_ALIAS, patch.type_.as_ref())?;
     add_scope(&mut node, scope, patch.scope.as_ref())?;
-    add_optional(&mut node, scope, compact_properties::EXPIRES_AT, patch.expires_at.map(instant_text).as_ref())?;
+    add_optional(&mut node, scope, compact_properties::EXPIRES_AT, patch.expires_at.as_ref())?;
     let geo_members = [
         (compact_properties::LOCATION, patch.location.as_ref()),
         (compact_properties::OBSERVATION_SPACE, patch.observation_space.as_ref()),
@@ -97,7 +98,7 @@ fn attributes<'a, M: WrittenMember + 'a>(
         match normalization {
             // A merge removes the whole member by the Null (clause 5.5.12), and
             // a notification reports it deleted by it (clause 5.8.6).
-            Normalization::MemberDeletions if member.written().is_ngsi_ld_null() => add_serialized(node, scope, key, NULL_URI.as_str())?,
+            Normalization::MemberDeletions if member.written().is_ngsi_ld_null() => add_field(node, scope, key, NULL_URI.as_str())?,
             Normalization::MemberDeletions | Normalization::Entity => add_member(node, scope, key, member)?,
         }
     }

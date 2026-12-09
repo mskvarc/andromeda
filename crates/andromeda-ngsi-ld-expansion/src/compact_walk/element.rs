@@ -7,7 +7,7 @@ use crate::{
     expanded_tree::ExpandedItem,
     term_scope::TermScope,
 };
-use andromeda_ngsi_ld_representation::compact_node::{CompactNode, NodeShape};
+use andromeda_ngsi_ld_representation::compact_node::{CompactNode, NodeMembers, NodeShape};
 use jsonld::ContainerKind;
 
 /// What one element expands to.
@@ -40,7 +40,22 @@ impl Expanded {
 ///
 /// Declines whatever the walk does not model.
 pub(crate) fn expand_element<'n, N: CompactNode<'n>>(scope: &TermScope<'_>, active_property: Option<&str>, element: N) -> Result<Expanded, Decline> {
-    match element.shape() {
+    expand_shaped(scope, active_property, element.shape())
+}
+
+/// Expand an element whose shape `shape` was read already, the value of
+/// `active_property` (`None` at the top of the document), so the element is
+/// read once whatever it is expanded as.
+///
+/// # Errors
+///
+/// Declines whatever the walk does not model.
+pub(crate) fn expand_shaped<'n, N: CompactNode<'n>>(
+    scope: &TermScope<'_>,
+    active_property: Option<&str>,
+    shape: NodeShape<'n, Vec<N>, NodeMembers<'n, N>>,
+) -> Result<Expanded, Decline> {
+    match shape {
         NodeShape::Null => Ok(Expanded::Null),
         NodeShape::Array(items) => {
             let mut result = Vec::with_capacity(scope.value_capacity(items.len()));
@@ -53,7 +68,7 @@ pub(crate) fn expand_element<'n, N: CompactNode<'n>>(scope: &TermScope<'_>, acti
         // A geometry is held typed only where the typed walk expands it as
         // the geometry it is; met as JSON, it is not the walk's to expand.
         NodeShape::Geometry(_) => Err(Decline::CompactSerialization),
-        NodeShape::Boolean(_) | NodeShape::Number(_) | NodeShape::String(_) => {
+        scalar @ (NodeShape::Boolean(_) | NodeShape::Number(_) | NodeShape::String(_)) => {
             let Some(property) = active_property else {
                 return Ok(Expanded::Null);
             };
@@ -64,7 +79,7 @@ pub(crate) fn expand_element<'n, N: CompactNode<'n>>(scope: &TermScope<'_>, acti
                 return Err(Decline::ScopedScalar);
             }
             scope.count_value()?;
-            expand_scalar(scope, property, element).map(Expanded::One)
+            expand_scalar(scope, property, scalar).map(Expanded::One)
         }
     }
 }

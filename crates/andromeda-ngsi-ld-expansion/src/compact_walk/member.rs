@@ -3,9 +3,9 @@
 
 use crate::{
     compact_walk::{
-        element::{Expanded, expand_element},
+        element::{Expanded, expand_shaped},
         literal::direction_of,
-        object::force_array,
+        object::each_item,
         value_object::json_literal,
     },
     decline::Decline,
@@ -39,13 +39,13 @@ pub(crate) fn expand_member<'n, N: CompactNode<'n>>(scope: &TermScope<'_>, key: 
     }
     let expanded = match value.shape() {
         NodeShape::Object(map) if has(ContainerKind::Language) => Expanded::Many(language_map(scope, key, map)?),
-        NodeShape::Null
+        shape @ (NodeShape::Null
         | NodeShape::Boolean(_)
         | NodeShape::Number(_)
         | NodeShape::String(_)
         | NodeShape::Array(_)
         | NodeShape::Object(_)
-        | NodeShape::Geometry(_) => expand_element(scope, Some(key), value)?,
+        | NodeShape::Geometry(_)) => expand_shaped(scope, Some(key), shape)?,
     };
     wrap_list(scope, has(ContainerKind::List), expanded)
 }
@@ -130,23 +130,20 @@ fn language_map<'n, N: CompactNode<'n>>(scope: &TermScope<'_>, key: &str, map: N
             Term::Keyword(Keyword::None) => None,
             Term::Null | Term::Id(_) | Term::Keyword(_) => Some(tag.into_text().into_owned()),
         };
-        for text in force_array(texts) {
-            match text.shape() {
-                NodeShape::Null => {}
-                NodeShape::String(text) => {
-                    scope.count_value()?;
-                    values.push(ExpandedItem::Value(ValueObject {
-                        scalar: Scalar::String(text.into_owned()),
-                        datatype: None,
-                        language: language.clone(), // clone: every string of the entry carries the entry's language
-                        direction: direction.map(direction_of),
-                    }));
-                }
-                NodeShape::Boolean(_) | NodeShape::Number(_) | NodeShape::Array(_) | NodeShape::Object(_) | NodeShape::Geometry(_) => {
-                    return Err(Decline::MalformedJsonLd);
-                }
+        each_item(texts, |text| match text {
+            NodeShape::Null => Ok(()),
+            NodeShape::String(text) => {
+                scope.count_value()?;
+                values.push(ExpandedItem::Value(ValueObject {
+                    scalar: Scalar::String(text.into_owned()),
+                    datatype: None,
+                    language: language.clone(), // clone: every string of the entry carries the entry's language
+                    direction: direction.map(direction_of),
+                }));
+                Ok(())
             }
-        }
+            NodeShape::Boolean(_) | NodeShape::Number(_) | NodeShape::Array(_) | NodeShape::Object(_) | NodeShape::Geometry(_) => Err(Decline::MalformedJsonLd),
+        })?;
     }
     Ok(values)
 }

@@ -10,13 +10,14 @@ use crate::compact_node::{
     NodeKind,
     NodeShape,
     compact_member_name::{CompactMemberName, WrittenMembers},
+    string_node::StringNode,
 };
 use andromeda_json_literal::{
     JsonLiteral,
     admission::JsonLiteralError,
     piece::{JsonKind, JsonPiece},
 };
-use serde::de::{DeserializeSeed, value::BorrowedStrDeserializer};
+use serde::de::DeserializeSeed;
 use serde_json::Deserializer as JsonReader;
 use std::{borrow::Cow, vec::IntoIter};
 
@@ -59,22 +60,11 @@ impl<'n> CompactNode<'n> for JsonPiece<'n> {
         // a node per item, and held across the decode it would add the size of
         // the value to the size of what it decodes into.
         match self.kind() {
-            JsonKind::String => decoded_string(&self.as_str().unwrap_or(Cow::Borrowed("")), seed),
+            JsonKind::String => StringNode::new(&self.as_str().unwrap_or(Cow::Borrowed(""))).decoded_by(seed),
             JsonKind::Null | JsonKind::Boolean | JsonKind::Number | JsonKind::Array | JsonKind::Object => {
                 let mut reader = JsonReader::from_str(self.text());
                 seed.deserialize(&mut reader).and_then(|read| reader.end().map(|()| read))
             }
         }
     }
-}
-
-/// Decode a string node by `seed`, the string handed over borrowed, as the
-/// text of a document hands it over: some types (a UN/CEFACT unit code) decode
-/// only from a borrowed string.
-///
-/// # Errors
-///
-/// Returns the decoding's failure.
-fn decoded_string<T, S: for<'de> DeserializeSeed<'de, Value = T>>(text: &str, seed: S) -> Result<T, serde_json::Error> {
-    seed.deserialize(BorrowedStrDeserializer::new(text))
 }
