@@ -6,7 +6,7 @@
 //! combine only when their widths are equal, so every constructor here takes
 //! the width and spells the explicit cast that pads a literal to it.
 
-use sea_query::{BinOper, Expr, ExprTrait, Func, Iden, SimpleExpr};
+use sea_query::{BinOper, Condition, Expr, ExprTrait, Func, FunctionCall, Iden, SimpleExpr};
 
 /// The bitwise OR operator `|`, the union of two sets of one width.
 const BIT_UNION: &str = "|";
@@ -52,12 +52,27 @@ pub fn bit_union(left: SimpleExpr, right: SimpleExpr) -> SimpleExpr {
 /// empty group.
 #[must_use]
 pub fn bit_union_of_rows(bits: SimpleExpr) -> SimpleExpr {
-    Func::cust(BitFunction::BitOr).args([bits]).into()
+    bit_or(bits).into()
+}
+
+/// The union of `bits` over the rows of a group that `kept` holds on:
+/// `bit_or(bits) FILTER (WHERE kept)`, NULL when it holds on none.
+///
+/// The filter lets one grouped query unite some rows of a group beside an
+/// aggregate over all of them.
+#[must_use]
+pub fn bit_union_of_rows_where(bits: SimpleExpr, kept: SimpleExpr) -> SimpleExpr {
+    bit_or(bits).filter(Condition::all().add(kept)).into()
+}
+
+/// The `bit_or(bits)` aggregate call both unions of a group's rows make.
+fn bit_or(bits: SimpleExpr) -> FunctionCall {
+    Func::cust(BitFunction::BitOr).args([bits])
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::bit_string::{bit_is_set, bit_union, bit_union_of_rows, empty_bit_set, single_bit};
+    use crate::bit_string::{bit_is_set, bit_union, bit_union_of_rows, bit_union_of_rows_where, empty_bit_set, single_bit};
     use pretty_assertions::assert_eq;
     use sea_query::{Alias, Expr, PostgresQueryBuilder, Query, SimpleExpr};
 
@@ -90,5 +105,13 @@ mod tests {
     fn two_sets_unite_through_the_bitwise_or() {
         assert_eq!(render(bit_union(mask(), empty_bit_set(8))), r#"SELECT "mask" | (B'0'::bit(8))"#);
         assert_eq!(render(bit_union_of_rows(mask())), r#"SELECT bit_or("mask")"#);
+    }
+
+    #[test]
+    fn a_filtered_union_unites_the_rows_it_keeps() {
+        assert_eq!(
+            render(bit_union_of_rows_where(mask(), Expr::col(Alias::new("kept")))),
+            r#"SELECT bit_or("mask") FILTER (WHERE "kept")"#
+        );
     }
 }

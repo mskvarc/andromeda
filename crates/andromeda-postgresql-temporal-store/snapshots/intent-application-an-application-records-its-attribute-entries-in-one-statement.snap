@@ -1,0 +1,546 @@
+---
+source: crates/andromeda-postgresql-temporal-store/src/intent_application/tests.rs
+---
+WITH
+"recorded" AS MATERIALIZED (
+  SELECT
+    "i"."recorded_at" AS "recorded_at",
+    "i"."write_id" AS "write_id",
+    "i"."base_ordinal" + ("e"."ordinality" - $1) AS "write_ordinal",
+    "e"."attribute_kind" AS "attribute_kind",
+    "e"."value_kind" AS "value_kind",
+    "e"."observed_at" AS "observed_at",
+    "e"."created_at" AS "created_at",
+    "e"."modified_at" AS "modified_at",
+    "e"."deleted_at" AS "deleted_at",
+    "e"."value_date_time" AS "value_date_time",
+    "e"."expires_at" AS "expires_at",
+    "e"."generated_instance_id" AS "generated_instance_id",
+    "e"."value_type_key" AS "value_type_key",
+    "e"."value_datatype_key" AS "value_datatype_key",
+    "e"."unit_code_id" AS "unit_code_id",
+    "e"."value_boolean" AS "value_boolean",
+    "e"."verbatim_instance_id" AS "verbatim_instance_id",
+    "e"."value_number" AS "value_number",
+    "e"."value_string" AS "value_string",
+    "e"."value_language" AS "value_language",
+    "e"."value_geometry" AS "value_geometry",
+    (
+      CASE
+        WHEN (ST_IsValid("e"."value_geometry")) THEN NULL
+        ELSE ST_MakeValid("e"."value_geometry")
+      END
+    ) AS "value_geometry_valid",
+    "e"."value_geometry_reach" AS "value_geometry_reach",
+    "e"."value_geometry_members" AS "value_geometry_members",
+    "e"."value_object" AS "value_object",
+    "e"."value_uri" AS "value_uri",
+    "e"."object_type_keys" AS "object_type_keys",
+    "e"."sub_attributes" AS "sub_attributes",
+    COALESCE("e"."value_geometry_reach", "e"."value_geometry") AS "extent_geometry",
+    GREATEST(
+      "e"."observed_at",
+      "e"."created_at",
+      "e"."modified_at",
+      "e"."deleted_at"
+    ) AS "latest_instant",
+    "e"."attribute_name_key" AS "attribute_name_key",
+    "te"."entity_key" AS "entity_key",
+    "s"."stream_key" AS "stream_key"
+  FROM
+    (
+      SELECT
+        *,
+        MIN(
+          (
+            CASE
+              WHEN (cardinality("entity_type_name_keys") > 0) THEN "intent_key"
+            END
+          )
+        ) OVER (
+          PARTITION BY
+            "entity_id") AS "first_typed_intent"
+      FROM
+        "temporal_append_intents"
+      WHERE
+        "intent_key" = ANY($2)
+    ) AS "i",
+    UNNEST("i"."entries")
+  WITH
+  ORDINALITY AS "e",
+  "entities" AS "te"
+  JOIN LATERAL (
+    SELECT
+      "s"."stream_key"
+    FROM
+      "temporal_attribute_streams" AS "s"
+    WHERE
+      "s"."entity_key" = "te"."entity_key"
+      AND "s"."attribute_name_key" = "e"."attribute_name_key"
+      AND "s"."dataset_key" = "e"."dataset_key" OFFSET 0
+  ) AS "s" ON TRUE
+  WHERE
+    "te"."id" = "i"."entity_id"
+    AND "te"."evolution_created_at" IS NOT NULL
+    AND "e"."entry_kind" IN ($3, $4)
+    AND (
+      NOT (
+        "e"."entry_kind" = $5
+        AND "te"."entity_key" = ANY($6)
+        AND (
+          "i"."first_typed_intent" IS NULL
+          OR "i"."first_typed_intent" > "i"."intent_key"
+        )
+      )
+    )
+),
+"raised_horizons" AS (
+  UPDATE
+    "entities"
+  SET
+    "evolution_active_until" = "reached"."reached"
+  FROM
+    (
+      SELECT
+        "ah"."entity_key",
+        date_trunc('hour', MAX("ah"."latest_instant"), 'UTC') + (make_interval(secs => $7)) AS "reached"
+      FROM
+        "recorded" AS "ah"
+      GROUP BY
+        "ah"."entity_key"
+    ) AS "reached"
+  WHERE
+    "entities"."entity_key" = "reached"."entity_key"
+    AND (
+      "entities"."evolution_active_until" IS NULL
+      OR "entities"."evolution_active_until" < "reached"."reached"
+    )
+),
+"grown_streams" AS (
+  UPDATE
+    "temporal_attribute_streams"
+  SET
+    "value_extent" = (
+      CASE
+        WHEN (
+          "grown"."extent" IS NOT NULL
+          AND (
+            "temporal_attribute_streams"."value_extent" IS NULL
+            OR (
+              NOT (
+                "temporal_attribute_streams"."value_extent" ~ "grown"."extent"
+              )
+            )
+          )
+        ) THEN ST_Envelope(
+          ST_Collect(
+            "temporal_attribute_streams"."value_extent",
+            "grown"."extent"
+          )
+        )
+        ELSE "temporal_attribute_streams"."value_extent"
+      END
+    ),
+    "shape_mask" = (
+      CASE
+        WHEN (
+          "grown"."shape_mask" IS NOT NULL
+          AND (
+            "temporal_attribute_streams"."shape_mask" | "grown"."shape_mask"
+          ) <> "temporal_attribute_streams"."shape_mask"
+        ) THEN "temporal_attribute_streams"."shape_mask" | "grown"."shape_mask"
+        ELSE "temporal_attribute_streams"."shape_mask"
+      END
+    )
+  FROM
+    (
+      SELECT
+        "ah"."stream_key",
+        ST_Envelope(
+          ST_Collect(ST_Force2D("ah"."extent_geometry")) FILTER (
+            WHERE
+              "ah"."value_geometry" IS NOT NULL
+              AND (NOT ST_IsEmpty("ah"."value_geometry"))
+          )
+        ) AS "extent",
+        bit_or(
+          (
+            B '1'::bit(80) >> (
+              (("ah"."attribute_kind" - $8) * (10)) + (
+                (
+                  CASE
+                    WHEN ("ah"."value_kind" = (5)) THEN (
+                      CASE
+                        WHEN (
+                          jsonb_typeof(
+                            COALESCE(
+                              (
+                                CASE
+                                  WHEN (
+                                    "ah"."attribute_kind" = (1)
+                                    AND ("ah"."value_object" ->> ('@type')) = ('@json')
+                                  ) THEN "ah"."value_object" -> ('@value')
+                                END
+                              ),
+                              "ah"."value_object"
+                            )
+                          ) = ('array')
+                        ) THEN 6::smallint
+                        WHEN (
+                          jsonb_typeof(
+                            COALESCE(
+                              (
+                                CASE
+                                  WHEN (
+                                    "ah"."attribute_kind" = (1)
+                                    AND ("ah"."value_object" ->> ('@type')) = ('@json')
+                                  ) THEN "ah"."value_object" -> ('@value')
+                                END
+                              ),
+                              "ah"."value_object"
+                            )
+                          ) = ('number')
+                        ) THEN 1::smallint
+                        WHEN (
+                          jsonb_typeof(
+                            COALESCE(
+                              (
+                                CASE
+                                  WHEN (
+                                    "ah"."attribute_kind" = (1)
+                                    AND ("ah"."value_object" ->> ('@type')) = ('@json')
+                                  ) THEN "ah"."value_object" -> ('@value')
+                                END
+                              ),
+                              "ah"."value_object"
+                            )
+                          ) = ('string')
+                        ) THEN 2::smallint
+                        WHEN (
+                          jsonb_typeof(
+                            COALESCE(
+                              (
+                                CASE
+                                  WHEN (
+                                    "ah"."attribute_kind" = (1)
+                                    AND ("ah"."value_object" ->> ('@type')) = ('@json')
+                                  ) THEN "ah"."value_object" -> ('@value')
+                                END
+                              ),
+                              "ah"."value_object"
+                            )
+                          ) = ('boolean')
+                        ) THEN 3::smallint
+                        ELSE 5::smallint
+                      END
+                    )
+                    WHEN ("ah"."value_kind" = (9)) THEN 9::smallint
+                    WHEN ("ah"."value_kind" = (8)) THEN 8::smallint
+                    WHEN ("ah"."value_kind" = (2)) THEN 2::smallint
+                    WHEN ("ah"."value_kind" IN (1, 10)) THEN 1::smallint
+                    WHEN ("ah"."value_kind" IN (3, 11)) THEN 3::smallint
+                    WHEN ("ah"."value_kind" = (4)) THEN 4::smallint
+                    WHEN ("ah"."value_kind" = (6)) THEN 7::smallint
+                    WHEN ("ah"."value_kind" = (7)) THEN 10::smallint
+                  END
+                ) - $9
+              )
+            )
+          )
+        ) FILTER (
+          WHERE
+            "ah"."value_kind" <> (0)) AS "shape_mask"
+      FROM
+        "recorded" AS "ah"
+      GROUP BY
+        "ah"."stream_key"
+    ) AS "grown"
+  WHERE
+    "temporal_attribute_streams"."stream_key" = "grown"."stream_key"
+    AND (
+      (
+        "grown"."extent" IS NOT NULL
+        AND (
+          "temporal_attribute_streams"."value_extent" IS NULL
+          OR (
+            NOT (
+              "temporal_attribute_streams"."value_extent" ~ "grown"."extent"
+            )
+          )
+        )
+      )
+      OR (
+        "grown"."shape_mask" IS NOT NULL
+        AND (
+          "temporal_attribute_streams"."shape_mask" | "grown"."shape_mask"
+        ) <> "temporal_attribute_streams"."shape_mask"
+      )
+    )
+),
+"grown_buckets" AS (
+  INSERT INTO
+    "temporal_stream_buckets" (
+      "stream_key",
+      "bucket_start",
+      "recorded_through",
+      "attribute_name_key",
+      "value_extent"
+    )
+  SELECT
+    "proposed"."stream_key",
+    "proposed"."bucket_start",
+    "proposed"."recorded_through",
+    "proposed"."attribute_name_key",
+    "proposed"."value_extent"
+  FROM
+    (
+      SELECT
+        "grown"."stream_key" AS "stream_key",
+        "grown"."bucket_start" AS "bucket_start",
+        date_bin(
+          interval '15 minutes',
+          "grown"."recorded_at",
+          'epoch'::timestamptz
+        ) + (interval '15 minutes') AS "recorded_through",
+        "grown"."attribute_name_key" AS "attribute_name_key",
+        (
+          CASE
+            WHEN (
+              "grown"."one_box"
+              AND COALESCE(
+                (
+                  SELECT
+                    ST_XMin("held"."value_extent") <= ST_XMin("grown"."value_extent")
+                    AND ST_YMin("held"."value_extent") <= ST_YMin("grown"."value_extent")
+                    AND ST_XMax("held"."value_extent") >= ST_XMax("grown"."value_extent")
+                    AND ST_YMax("held"."value_extent") >= ST_YMax("grown"."value_extent")
+                  FROM
+                    "temporal_stream_buckets" AS "held"
+                  WHERE
+                    "held"."stream_key" = "grown"."stream_key"
+                    AND "held"."bucket_start" = "grown"."bucket_start"
+                ),
+                TRUE
+              )
+            ) THEN "grown"."value_extent"
+            ELSE ST_MakeEnvelope(
+              LEAST(
+                ST_XMin("grown"."value_extent"),
+                floor(ST_XMin("grown"."value_extent") / (0.01)) * (0.01)
+              ),
+              LEAST(
+                ST_YMin("grown"."value_extent"),
+                floor(ST_YMin("grown"."value_extent") / (0.01)) * (0.01)
+              ),
+              GREATEST(
+                ST_XMax("grown"."value_extent"),
+                ceil(ST_XMax("grown"."value_extent") / (0.01)) * (0.01)
+              ),
+              GREATEST(
+                ST_YMax("grown"."value_extent"),
+                ceil(ST_YMax("grown"."value_extent") / (0.01)) * (0.01)
+              ),
+              4326
+            )
+          END
+        ) AS "value_extent"
+      FROM
+        (
+          SELECT
+            "ah"."stream_key" AS "stream_key",
+            date_bin(
+              interval '15 minutes',
+              "ah"."observed_at",
+              'epoch'::timestamptz
+            ) AS "bucket_start",
+            "ah"."attribute_name_key" AS "attribute_name_key",
+            ST_Envelope(
+              ST_Collect(
+                ST_Force2D(
+                  COALESCE(
+                    "ah"."value_geometry_reach",
+                    "ah"."value_geometry"
+                  )
+                )
+              )
+            ) AS "value_extent",
+            MIN(
+              ST_XMin(
+                COALESCE(
+                  "ah"."value_geometry_reach",
+                  "ah"."value_geometry"
+                )
+              )
+            ) = MAX(
+              ST_XMin(
+                COALESCE(
+                  "ah"."value_geometry_reach",
+                  "ah"."value_geometry"
+                )
+              )
+            )
+            AND MIN(
+              ST_YMin(
+                COALESCE(
+                  "ah"."value_geometry_reach",
+                  "ah"."value_geometry"
+                )
+              )
+            ) = MAX(
+              ST_YMin(
+                COALESCE(
+                  "ah"."value_geometry_reach",
+                  "ah"."value_geometry"
+                )
+              )
+            )
+            AND MIN(
+              ST_XMax(
+                COALESCE(
+                  "ah"."value_geometry_reach",
+                  "ah"."value_geometry"
+                )
+              )
+            ) = MAX(
+              ST_XMax(
+                COALESCE(
+                  "ah"."value_geometry_reach",
+                  "ah"."value_geometry"
+                )
+              )
+            )
+            AND MIN(
+              ST_YMax(
+                COALESCE(
+                  "ah"."value_geometry_reach",
+                  "ah"."value_geometry"
+                )
+              )
+            ) = MAX(
+              ST_YMax(
+                COALESCE(
+                  "ah"."value_geometry_reach",
+                  "ah"."value_geometry"
+                )
+              )
+            ) AS "one_box",
+            MAX("ah"."recorded_at") AS "recorded_at"
+          FROM
+            "recorded" AS "ah"
+          WHERE
+            "ah"."value_geometry" IS NOT NULL
+            AND (NOT ST_IsEmpty("ah"."value_geometry"))
+            AND "ah"."observed_at" IS NOT NULL
+          GROUP BY
+            "ah"."stream_key",
+            date_bin(
+              interval '15 minutes',
+              "ah"."observed_at",
+              'epoch'::timestamptz
+            ),
+            "ah"."attribute_name_key"
+        ) AS "grown"
+    ) AS "proposed"
+  WHERE
+    NOT COALESCE(
+      (
+        SELECT
+          ST_XMin("held"."value_extent") <= ST_XMin("proposed"."value_extent")
+          AND ST_YMin("held"."value_extent") <= ST_YMin("proposed"."value_extent")
+          AND ST_XMax("held"."value_extent") >= ST_XMax("proposed"."value_extent")
+          AND ST_YMax("held"."value_extent") >= ST_YMax("proposed"."value_extent")
+          AND "held"."recorded_through" >= "proposed"."recorded_through"
+        FROM
+          "temporal_stream_buckets" AS "held"
+        WHERE
+          "held"."stream_key" = "proposed"."stream_key"
+          AND "held"."bucket_start" = "proposed"."bucket_start"
+      ),
+      FALSE
+    )
+  ON CONFLICT
+    ("stream_key", "bucket_start")
+  DO UPDATE SET
+    "value_extent" = ST_Envelope(
+      ST_Collect(
+        "temporal_stream_buckets"."value_extent",
+        "excluded"."value_extent"
+      )
+    ),
+    "recorded_through" = GREATEST(
+      "temporal_stream_buckets"."recorded_through",
+      "excluded"."recorded_through"
+    )
+  WHERE
+    NOT (
+      ST_XMin("temporal_stream_buckets"."value_extent") <= ST_XMin("excluded"."value_extent")
+      AND ST_YMin("temporal_stream_buckets"."value_extent") <= ST_YMin("excluded"."value_extent")
+      AND ST_XMax("temporal_stream_buckets"."value_extent") >= ST_XMax("excluded"."value_extent")
+      AND ST_YMax("temporal_stream_buckets"."value_extent") >= ST_YMax("excluded"."value_extent")
+      AND "temporal_stream_buckets"."recorded_through" >= "excluded"."recorded_through"
+    )
+)
+INSERT INTO
+  "attribute_history" (
+    "recorded_at",
+    "write_id",
+    "stream_key",
+    "write_ordinal",
+    "attribute_kind",
+    "value_kind",
+    "observed_at",
+    "created_at",
+    "modified_at",
+    "deleted_at",
+    "value_date_time",
+    "expires_at",
+    "generated_instance_id",
+    "value_type_key",
+    "value_datatype_key",
+    "unit_code_id",
+    "value_boolean",
+    "verbatim_instance_id",
+    "value_number",
+    "value_string",
+    "value_language",
+    "value_geometry",
+    "value_geometry_valid",
+    "value_geometry_reach",
+    "value_geometry_members",
+    "value_object",
+    "value_uri",
+    "object_type_keys",
+    "sub_attributes"
+  )
+SELECT
+  "ah"."recorded_at",
+  "ah"."write_id",
+  "ah"."stream_key",
+  "ah"."write_ordinal",
+  "ah"."attribute_kind",
+  "ah"."value_kind",
+  "ah"."observed_at",
+  "ah"."created_at",
+  "ah"."modified_at",
+  "ah"."deleted_at",
+  "ah"."value_date_time",
+  "ah"."expires_at",
+  "ah"."generated_instance_id",
+  "ah"."value_type_key",
+  "ah"."value_datatype_key",
+  "ah"."unit_code_id",
+  "ah"."value_boolean",
+  "ah"."verbatim_instance_id",
+  "ah"."value_number",
+  "ah"."value_string",
+  "ah"."value_language",
+  "ah"."value_geometry",
+  "ah"."value_geometry_valid",
+  "ah"."value_geometry_reach",
+  "ah"."value_geometry_members",
+  "ah"."value_object",
+  "ah"."value_uri",
+  "ah"."object_type_keys",
+  "ah"."sub_attributes"
+FROM
+  "recorded" AS "ah"

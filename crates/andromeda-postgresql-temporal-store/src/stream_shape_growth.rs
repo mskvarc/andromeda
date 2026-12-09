@@ -19,6 +19,12 @@ use sea_query::{Expr, ExprTrait, Iden, IntoIden, Query, SelectStatement, SimpleE
 #[iden = "grown"]
 struct Grown;
 
+/// Whether `grown` holds a combination the stored `mask` lacks:
+/// `(mask | grown) <> mask`, never true where `grown` is `NULL`.
+pub(crate) fn mask_misses(mask: impl Fn() -> SimpleExpr, grown: SimpleExpr) -> SimpleExpr {
+    bit_union(mask(), grown).ne(mask())
+}
+
 /// Grow the mask of every stream of the `table` catalogue that a row of
 /// `rows` belongs to by the combinations those rows carry.
 ///
@@ -37,7 +43,7 @@ pub(crate) fn shape_growth_statement(table: TableRef, mut rows: SelectStatement)
         .value(TemporalAttributeStreams::ShapeMask, bit_union(mask(), grown()))
         .from(TableRef::SubQuery(Box::new(rows), Grown.into_iden()))
         .and_where(Expr::col((TemporalAttributeStreams::Table, TemporalAttributeStreams::StreamKey)).equals((Grown, AttributeHistory::StreamKey)))
-        .and_where(bit_union(mask(), grown()).ne(mask()))
+        .and_where(mask_misses(mask, grown()))
         .take()
 }
 

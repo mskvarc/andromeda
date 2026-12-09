@@ -1,0 +1,164 @@
+---
+source: crates/andromeda-postgresql-temporal-store/src/intent_application/tests.rs
+---
+"grown_streams" AS (
+  UPDATE
+    "temporal_attribute_streams"
+  SET
+    "value_extent" = (
+      CASE
+        WHEN (
+          "grown"."extent" IS NOT NULL
+          AND (
+            "temporal_attribute_streams"."value_extent" IS NULL
+            OR (
+              NOT (
+                "temporal_attribute_streams"."value_extent" ~ "grown"."extent"
+              )
+            )
+          )
+        ) THEN ST_Envelope(
+          ST_Collect(
+            "temporal_attribute_streams"."value_extent",
+            "grown"."extent"
+          )
+        )
+        ELSE "temporal_attribute_streams"."value_extent"
+      END
+    ),
+    "shape_mask" = (
+      CASE
+        WHEN (
+          "grown"."shape_mask" IS NOT NULL
+          AND (
+            "temporal_attribute_streams"."shape_mask" | "grown"."shape_mask"
+          ) <> "temporal_attribute_streams"."shape_mask"
+        ) THEN "temporal_attribute_streams"."shape_mask" | "grown"."shape_mask"
+        ELSE "temporal_attribute_streams"."shape_mask"
+      END
+    )
+  FROM
+    (
+      SELECT
+        "ah"."stream_key",
+        ST_Envelope(
+          ST_Collect(ST_Force2D("ah"."extent_geometry")) FILTER (
+            WHERE
+              "ah"."value_geometry" IS NOT NULL
+              AND (NOT ST_IsEmpty("ah"."value_geometry"))
+          )
+        ) AS "extent",
+        bit_or(
+          (
+            B '1'::bit(80) >> (
+              (("ah"."attribute_kind" - 1) * (10)) + (
+                (
+                  CASE
+                    WHEN ("ah"."value_kind" = (5)) THEN (
+                      CASE
+                        WHEN (
+                          jsonb_typeof(
+                            COALESCE(
+                              (
+                                CASE
+                                  WHEN (
+                                    "ah"."attribute_kind" = (1)
+                                    AND ("ah"."value_object" ->> ('@type')) = ('@json')
+                                  ) THEN "ah"."value_object" -> ('@value')
+                                END
+                              ),
+                              "ah"."value_object"
+                            )
+                          ) = ('array')
+                        ) THEN 6::smallint
+                        WHEN (
+                          jsonb_typeof(
+                            COALESCE(
+                              (
+                                CASE
+                                  WHEN (
+                                    "ah"."attribute_kind" = (1)
+                                    AND ("ah"."value_object" ->> ('@type')) = ('@json')
+                                  ) THEN "ah"."value_object" -> ('@value')
+                                END
+                              ),
+                              "ah"."value_object"
+                            )
+                          ) = ('number')
+                        ) THEN 1::smallint
+                        WHEN (
+                          jsonb_typeof(
+                            COALESCE(
+                              (
+                                CASE
+                                  WHEN (
+                                    "ah"."attribute_kind" = (1)
+                                    AND ("ah"."value_object" ->> ('@type')) = ('@json')
+                                  ) THEN "ah"."value_object" -> ('@value')
+                                END
+                              ),
+                              "ah"."value_object"
+                            )
+                          ) = ('string')
+                        ) THEN 2::smallint
+                        WHEN (
+                          jsonb_typeof(
+                            COALESCE(
+                              (
+                                CASE
+                                  WHEN (
+                                    "ah"."attribute_kind" = (1)
+                                    AND ("ah"."value_object" ->> ('@type')) = ('@json')
+                                  ) THEN "ah"."value_object" -> ('@value')
+                                END
+                              ),
+                              "ah"."value_object"
+                            )
+                          ) = ('boolean')
+                        ) THEN 3::smallint
+                        ELSE 5::smallint
+                      END
+                    )
+                    WHEN ("ah"."value_kind" = (9)) THEN 9::smallint
+                    WHEN ("ah"."value_kind" = (8)) THEN 8::smallint
+                    WHEN ("ah"."value_kind" = (2)) THEN 2::smallint
+                    WHEN ("ah"."value_kind" IN (1, 10)) THEN 1::smallint
+                    WHEN ("ah"."value_kind" IN (3, 11)) THEN 3::smallint
+                    WHEN ("ah"."value_kind" = (4)) THEN 4::smallint
+                    WHEN ("ah"."value_kind" = (6)) THEN 7::smallint
+                    WHEN ("ah"."value_kind" = (7)) THEN 10::smallint
+                  END
+                ) - 1
+              )
+            )
+          )
+        ) FILTER (
+          WHERE
+            "ah"."value_kind" <> (0)) AS "shape_mask"
+      FROM
+        "recorded" AS "ah"
+      GROUP BY
+        "ah"."stream_key"
+    ) AS "grown"
+  WHERE
+    "temporal_attribute_streams"."stream_key" = "grown"."stream_key"
+    AND (
+      (
+        "grown"."extent" IS NOT NULL
+        AND (
+          "temporal_attribute_streams"."value_extent" IS NULL
+          OR (
+            NOT (
+              "temporal_attribute_streams"."value_extent" ~ "grown"."extent"
+            )
+          )
+        )
+      )
+      OR (
+        "grown"."shape_mask" IS NOT NULL
+        AND (
+          "temporal_attribute_streams"."shape_mask" | "grown"."shape_mask"
+        ) <> "temporal_attribute_streams"."shape_mask"
+      )
+    )
+)

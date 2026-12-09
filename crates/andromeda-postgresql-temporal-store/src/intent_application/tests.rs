@@ -1,12 +1,14 @@
 use crate::{
     intent_application::{
+        StepBuilder,
         StepRole,
         StepStatement,
-        application_steps,
+        application_plan::ApplicationPlan,
         catalog_statements::evolutions_and_streams_statement,
         established_evolution::{EstablishedEvolution, EstablishedMemberships},
-        history_statements::stream_buckets_statement,
+        fused_statement::fused_statement,
         intent_source::{EntryReads, IntentSource, StagedSource, reach_statement},
+        recording_statement::recording_statement,
     },
     temporal_entry_record::{
         TemporalIntentRecord,
@@ -18,7 +20,7 @@ use andromeda_context_commit::{write_id::WriteId, write_record::WriteRecord};
 use andromeda_ngsi_ld_lexicon::{attribute_type::AttributeType, identifier::Identifier, instance_identity::InstanceIdentity, scope::path::ScopePath};
 use andromeda_ngsi_ld_model::temporal::TemporalValue;
 use andromeda_ngsi_ld_number::JsonNumber;
-use andromeda_postgresql_seaquery::{assert_statement_snapshot, statement_snapshot::laid_out};
+use andromeda_postgresql_seaquery::statement_snapshot::laid_out;
 use andromeda_postgresql_stored_values::{entity_type_name_key::EntityTypeNameKey, temporal_intent_reach::TemporalIntentReach};
 use andromeda_temporal::{
     append_intent::{TemporalAppendEntry, TemporalAppendIntent},
@@ -26,7 +28,7 @@ use andromeda_temporal::{
     scope_observation::ScopeObservation,
 };
 use pretty_assertions::assert_eq;
-use sea_query::{Alias, DynIden, Expr, InsertStatement, IntoIden, PostgresQueryBuilder, Query};
+use sea_query::{Alias, DynIden, Expr, IntoIden, PostgresQueryBuilder, Query};
 use sqlx::Execute;
 use std::{collections::BTreeSet, sync::LazyLock};
 
@@ -91,7 +93,8 @@ fn steps_over(source: &IntentSource<'_>, schema: Option<&DynIden>) -> Vec<(StepR
 /// The statements of an application over `source` in the branch `schema`, in
 /// order, each with the entries it reads.
 fn steps_with_reads(source: &IntentSource<'_>, schema: Option<&DynIden>) -> Vec<(StepRole, EntryReads, String)> {
-    application_steps()
+    ApplicationPlan::of(source)
+        .steps()
         .into_iter()
         .map(|step| {
             let staged = StagedSource::new(source, step.reads, &CREATED);
@@ -101,15 +104,17 @@ fn steps_with_reads(source: &IntentSource<'_>, schema: Option<&DynIden>) -> Vec<
         .collect()
 }
 
+/// The queued intents 3 and 5, every need met.
+fn drain() -> IntentSource<'static> {
+    IntentSource::Queued {
+        keys: &[3, 5],
+        reach: TemporalIntentReach::ALL.to_vec(),
+    }
+}
+
 /// The statements of an application over the queued intents 3 and 5.
 fn rendered_steps() -> Vec<(StepRole, String)> {
-    steps_over(
-        &IntentSource::Queued {
-            keys: &[3, 5],
-            reach: TemporalIntentReach::ALL.to_vec(),
-        },
-        None,
-    )
+    steps_over(&drain(), None)
 }
 
 /// The statements of a commit recording no intent, in the live branch.
@@ -124,15 +129,17 @@ fn commit_steps() -> Vec<(StepRole, String)> {
     )
 }
 
-/// The statement among `steps` that writes into `table`, a stream insert
-/// counting its streams into the census from the common table it runs in.
+/// The statement among `steps` that writes into `table`: one inserting into
+/// it, a stream insert counting its streams into the census from the common
+/// table it runs in, or a `WITH` query inserting into it.
 fn writing_in(steps: Vec<(StepRole, String)>, table: &str) -> String {
     let prefix = format!(r#"INSERT INTO "{table}""#);
     let counted = format!("{COUNTED_STREAMS}{prefix}");
+    let inserting = format!(") {prefix}");
     steps
         .into_iter()
         .map(|(_, sql)| sql)
-        .find(|sql| sql.starts_with(&prefix) || sql.starts_with(&counted))
+        .find(|sql| sql.starts_with(&prefix) || sql.starts_with(&counted) || sql.contains(&inserting))
         .unwrap_or_else(|| panic!("no statement writes {table}"))
 }
 
@@ -145,6 +152,27 @@ const UNTYPED_STREAMS: &str = r#"WITH "changed_streams" AS (INSERT INTO "tempora
 /// The statement of the drain that writes into `table`.
 fn writing(table: &str) -> String {
     writing_in(rendered_steps(), table)
+}
+
+/// The head of the statement recording the attribute entries.
+const RECORDING: &str = r#"WITH "recorded" AS "#;
+
+/// The statement of the drain recording its attribute entries.
+fn recording() -> String {
+    writing("attribute_history")
+}
+
+/// The common table `sql` names `name`, closed and laid out.
+fn cte_text(sql: &str, name: &str) -> String {
+    laid_out(&format!("{})", common_table(sql, name)))
+}
+
+/// The statement `build` builds over `source` in the branch `schema` names,
+/// as the driver receives it, laid out.
+fn step_text(source: &IntentSource<'_>, schema: Option<&DynIden>, build: StepBuilder) -> String {
+    let staged = StagedSource::new(source, EntryReads::Everything, &CREATED);
+    let query = build(&staged, schema).expect("the statement builds").into_query(staged.into_external());
+    laid_out(query.sql().as_str())
 }
 
 /// The statement of the drain that writes the Temporal Evolutions and the
@@ -617,7 +645,7 @@ fn a_bound_identity_drops_every_value() {
 fn missing_evolutions_and_streams_are_created_before_the_history() {
     let evolutions = position(r#"WITH "evolved""#);
     let untyped_streams = position(UNTYPED_STREAMS);
-    let history = position(r#"INSERT INTO "attribute_history""#);
+    let history = position(RECORDING);
     let scopes = position(r#"INSERT INTO "scope_history""#);
     assert!(
         evolutions < untyped_streams && untyped_streams < history && evolutions < scopes,
@@ -628,57 +656,15 @@ fn missing_evolutions_and_streams_are_created_before_the_history() {
     assert!(position(r#"INSERT INTO "attribute_history_instance_claims""#) < history);
 }
 
-/// Clause 5.7.4.4 decides eligibility from every family and shape a stream
-/// holds, so the application grows each stream's mask by the combination of
-/// each recorded instance, as the aggregation projection refines it, once the
-/// history rows exist; a tombstone carries no value and adds none, and a mask
-/// already holding every combination is not rewritten.
-#[test]
-fn the_shapes_of_the_recorded_instances_are_added_to_their_streams() {
-    let shapes = shape_growth();
-    assert!(position(r#"INSERT INTO "attribute_history""#) < position(SHAPE_GROWTH));
-    assert!(
-        shapes.contains(r#""s"."stream_key", "e"."#) && shapes.contains(r#") AS "ah" WHERE "ah"."value_kind" <> (0) GROUP BY "ah"."stream_key") AS "grown""#),
-        "{shapes}"
-    );
-    assert!(
-        shapes.contains(r#"bit_or((B'1'::bit(80) >> ((("ah"."attribute_kind" - 1) * (10)) + ((CASE"#),
-        "{shapes}"
-    );
-    assert!(
-        shapes.ends_with(r#"("temporal_attribute_streams"."shape_mask" | "grown"."shape_mask") <> "temporal_attribute_streams"."shape_mask""#),
-        "{shapes}"
-    );
-}
-
-/// The head of the statement raising the activity horizons.
-const HORIZON_RAISE: &str = r#"UPDATE "entities" SET "evolution_active_until" = "reached"."reached" FROM (SELECT"#;
-
 /// Every instant an attribute entry records, on each clause 4.11 axis, stays
 /// at or before its Evolution's horizon, which is raised once per Evolution
-/// and only where it would move.
+/// from the latest instant each recorded row holds, and only where it would
+/// move.
 #[test]
 fn the_horizon_of_every_recorded_evolution_covers_the_instants_its_entries_record() {
-    assert!(position(r#"INSERT INTO "attribute_history""#) < position(HORIZON_RAISE));
-    let horizon = rendered_steps()
-        .into_iter()
-        .map(|(_, sql)| sql)
-        .find(|sql| sql.starts_with(HORIZON_RAISE))
-        .expect("a horizon raise");
-    assert!(
-        horizon.contains(concat!(
-            r#"date_trunc('hour', MAX(GREATEST("e"."observed_at", "e"."created_at", "e"."modified_at", "e"."deleted_at")), 'UTC')"#,
-            r#" + (make_interval(secs => 3600)) AS "reached""#
-        )),
-        "{horizon}"
-    );
-    assert!(
-        horizon.contains(r#"GROUP BY "te"."entity_key") AS "reached" WHERE "entities"."entity_key" = "reached"."entity_key""#),
-        "{horizon}"
-    );
-    assert!(
-        horizon.ends_with(r#"AND ("entities"."evolution_active_until" IS NULL OR "entities"."evolution_active_until" < "reached"."reached")"#),
-        "{horizon}"
+    assert_named_snapshot!(
+        "intent-application-the-horizon-of-every-recorded-evolution-covers-the-instants-its-entries-record",
+        cte_text(&recording(), "raised_horizons")
     );
 }
 
@@ -755,10 +741,9 @@ fn an_evolutions_modification_instant_never_moves_back() {
 /// The evolution statement of an application over `source`, as the driver
 /// receives it, laid out.
 fn evolution_text(source: &IntentSource<'_>) -> String {
-    let staged = StagedSource::new(source, EntryReads::Everything, &CREATED);
-    let statement = evolutions_and_streams_statement(&staged, None).expect("the evolution statement builds");
-    let query = StepStatement::from(statement).into_query(staged.into_external());
-    laid_out(query.sql().as_str())
+    step_text(source, None, |source, schema| {
+        evolutions_and_streams_statement(source, schema).map(StepStatement::from)
+    })
 }
 
 /// Clauses 5.6.11.4 and 5.6.12.4 add the types a write states that the
@@ -773,10 +758,7 @@ fn evolution_text(source: &IntentSource<'_>) -> String {
 fn a_drain_evolves_every_typed_entity_and_lands_the_memberships_its_types_gained() {
     assert_named_snapshot!(
         "intent-application-a-drain-evolves-every-typed-entity-and-lands-the-memberships-its-types-gained",
-        evolution_text(&IntentSource::Queued {
-            keys: &[3, 5],
-            reach: TemporalIntentReach::ALL.to_vec(),
-        })
+        evolution_text(&drain())
     );
 }
 
@@ -932,18 +914,16 @@ fn every_sibling_stream_and_claim_probe_is_keyed_by_the_entity_of_the_intent() {
 
 /// The stream an entry extends is looked up behind `OFFSET 0` by its whole
 /// grain, so no plan can read every stream of the Entity and test it against
-/// every entry.
+/// every entry. The recording reads each recorded entry once, as the history
+/// row it becomes beside its Entity, its attribute, the geometry its stream's
+/// extent grows by (its reach, else its geometry) and the latest instant it
+/// holds on any clause 4.11 axis.
 #[test]
 fn every_entry_looks_up_its_stream_on_its_own_by_its_whole_grain() {
-    let lookup = concat!(
-        r#"JOIN LATERAL (SELECT "s"."stream_key" FROM "temporal_attribute_streams" AS "s" WHERE "s"."entity_key" = "te"."entity_key""#,
-        r#" AND "s"."attribute_name_key" = "e"."attribute_name_key" AND "s"."dataset_key" = "e"."dataset_key""#,
-        r#" OFFSET 0) AS "s" ON TRUE"#,
+    assert_named_snapshot!(
+        "intent-application-every-entry-looks-up-its-stream-on-its-own-by-its-whole-grain",
+        cte_text(&recording(), "recorded")
     );
-    for sql in [writing("attribute_history"), shape_growth(), growth()] {
-        assert!(sql.contains(lookup), "{sql}");
-        assert!(!sql.contains(r#""temporal_attribute_streams" AS "s" WHERE "te"."id""#), "{sql}");
-    }
 }
 
 /// Clause 4.5.1 makes at least one type part of an Entity: an intent that
@@ -976,28 +956,14 @@ fn an_observation_without_evolution_or_types_is_named_by_the_pre_check() {
 #[test]
 fn the_streams_of_an_evolution_the_statement_creates_are_inserted_without_arbitration() {
     let evolving = evolving();
-    assert!(
-        common_table(&evolving, "evolved").contains(r#"RETURNING "new"."entity_key", "new"."id", "old"."evolution_created_at" IS NULL, "#),
-        "{evolving}"
-    );
-    let created = common_table(&evolving, "created_streams");
-    assert!(created.contains(r#"AS (INSERT INTO "temporal_attribute_streams""#), "{created}");
-    assert!(
-        created.ends_with(concat!(
-            r#"FROM "grains" WHERE "grains"."created" ORDER BY "grains"."first_intent" ASC, "grains"."first_ordinal" ASC "#,
-            r#"RETURNING "entity_key", "attribute_name_key""#
-        )),
-        "{created}"
-    );
-    assert!(!created.contains("ON CONFLICT"), "{created}");
-    let existing = common_table(&evolving, "existing_streams");
-    assert!(existing.contains(r#"AS (INSERT INTO "temporal_attribute_streams""#), "{existing}");
-    assert!(
-        existing.ends_with(concat!(
-            r#"FROM "grains" WHERE NOT "grains"."created" ORDER BY "grains"."first_intent" ASC, "grains"."first_ordinal" ASC "#,
-            r#"ON CONFLICT ("entity_key", "attribute_name_key", "dataset_key") DO NOTHING RETURNING "entity_key", "attribute_name_key""#
-        )),
-        "{existing}"
+    assert_named_snapshot!(
+        "intent-application-the-streams-of-an-evolution-the-statement-creates-are-inserted-without-arbitration",
+        format!(
+            "{}\n{}\n{}",
+            cte_text(&evolving, "evolved"),
+            cte_text(&evolving, "created_streams"),
+            cte_text(&evolving, "existing_streams")
+        )
     );
 }
 
@@ -1063,10 +1029,8 @@ fn every_statement_reading_attribute_entries_judges_the_ends_of_an_instance_by_t
     for sql in [
         writing("attribute_history"),
         writing("attribute_history_instance_claims"),
-        shape_growth(),
         writing("temporal_attribute_streams"),
         in_role(StepRole::Replace),
-        growth(),
     ] {
         assert!(sql.contains(JUDGED), "{sql}");
     }
@@ -1093,8 +1057,6 @@ fn every_statement_reading_attribute_entries_reads_its_source_once() {
     for (sql, source) in [
         (writing("attribute_history"), "\"temporal_append_intents\""),
         (writing("attribute_history_instance_claims"), "\"temporal_append_intents\""),
-        (shape_growth(), "\"temporal_append_intents\""),
-        (growth(), "\"temporal_append_intents\""),
         (in_role(StepRole::Replace), "\"temporal_append_intents\""),
         (released(rendered_steps()), "\"temporal_append_intents\""),
         (writing_in(commit_steps(), "attribute_history"), "::temporal_intent[]"),
@@ -1160,10 +1122,6 @@ fn only_the_statements_after_the_evolutions_name_the_created_keys() {
                 (StepRole::Write, true),
                 (StepRole::Claim, true),
                 (StepRole::Write, true),
-                (StepRole::Write, true),
-                (StepRole::Write, true),
-                (StepRole::Write, true),
-                (StepRole::Write, true),
                 (StepRole::Write, false),
             ]
         );
@@ -1173,27 +1131,16 @@ fn only_the_statements_after_the_evolutions_name_the_created_keys() {
 /// The streams of the Entities intents state types for take the evolution's
 /// key from what its insert returned, never from a read of the evolutions,
 /// so an evolution another writer committed while the statement ran still
-/// gets its streams, and every intent of such an Entity is read.
+/// gets its streams, and every intent of such an Entity is read. Each entry
+/// looks its grain's stream up in the statement's snapshot, and only the
+/// grains holding none are aggregated, one row a grain, so a write extending
+/// streams that exist seeds no value and inserts no stream.
 #[test]
 fn the_streams_of_a_typed_entity_take_the_key_its_evolution_insert_returned() {
-    let evolving = evolving();
-    let grains = common_table(&evolving, "grains");
-    assert!(
-        grains.contains(concat!(
-            r#"FROM (SELECT "evolved"."entity_key" AS "entity_key", "e"."attribute_name_key" AS "attribute_name_key","#,
-            r#" "e"."dataset_key" AS "dataset_key", "evolved"."created" AS "created""#
-        )),
-        "{grains}"
+    assert_named_snapshot!(
+        "intent-application-the-streams-of-a-typed-entity-take-the-key-its-evolution-insert-returned",
+        cte_text(&evolving(), "grains")
     );
-    assert!(
-        grains.contains(r#"GROUP BY "ah"."entity_key", "ah"."attribute_name_key", "ah"."dataset_key", "ah"."created""#),
-        "one row a grain: {grains}"
-    );
-    assert!(
-        grains.contains(r#"WHERE "evolved"."id" = "i"."entity_id" AND "e"."entry_kind" IN (1, 2)"#),
-        "{grains}"
-    );
-    assert!(!grains.contains("entities") && !grains.contains(r#"cardinality("i"."#), "{grains}");
 }
 
 /// A stream is inserted with the combinations and the box of the instances
@@ -1215,17 +1162,12 @@ fn a_stream_is_inserted_with_the_shapes_and_extent_of_its_entries() {
 }
 
 /// The streams are keyed in the order the history insert reaches their
-/// entries, so the history rows arrive in ascending stream key and every
-/// index led by it is extended at its right edge.
+/// entries (each grain's first intent, then its lowest write ordinal, as the
+/// grains carry them), so the history rows arrive in ascending stream key
+/// and every index led by it is extended at its right edge.
 #[test]
 fn the_streams_of_a_typed_entity_are_keyed_in_the_order_its_entries_are_recorded() {
     let evolving = evolving();
-    let grains = common_table(&evolving, "grains");
-    assert!(
-        grains.contains(r#""i"."intent_key" AS "first_intent", "i"."base_ordinal" + ("e"."ordinality" - 1) AS "first_ordinal""#),
-        "{grains}"
-    );
-    assert!(grains.contains(r#"MIN("ah"."first_intent"), MIN("ah"."first_ordinal")"#), "{grains}");
     assert_eq!(
         evolving
             .matches(r#"ORDER BY "grains"."first_intent" ASC, "grains"."first_ordinal" ASC"#)
@@ -1333,178 +1275,167 @@ fn a_duplicate_claim_fails_the_claim_insert() {
     assert!(!claims.contains("ON CONFLICT"), "{claims}");
 }
 
-/// The prefix of the extent growth, in the live branch.
-const GROWTH: &str = r#"UPDATE "temporal_attribute_streams" SET "value_extent" = "#;
-
-const SHAPE_GROWTH: &str = r#"UPDATE "temporal_attribute_streams" SET "shape_mask" = "#;
-
-/// The shape mask growth of the drain.
-fn shape_growth() -> String {
-    rendered_steps()
-        .into_iter()
-        .map(|(_, sql)| sql)
-        .find(|sql| sql.starts_with(SHAPE_GROWTH))
-        .expect("a shape mask growth")
-}
-
-/// The extent growth of the drain.
-fn growth() -> String {
-    rendered_steps()
-        .into_iter()
-        .map(|(_, sql)| sql)
-        .find(|sql| sql.starts_with(GROWTH))
-        .expect("an extent growth")
-}
-
+/// The recorded entries are read once, into one materialized relation of the
+/// history rows they become, and every write of the recording reads that
+/// relation: the history insert, the horizon raise, the growth of the stream
+/// extents and shape masks, and the bucket growth.
 #[test]
-fn an_application_grows_the_extent_after_recording_the_history() {
-    let history = position(r#"INSERT INTO "attribute_history""#);
-    assert!(history < position(GROWTH), "{:?}", rendered_steps());
-}
-
-#[test]
-fn the_extent_grows_from_the_reach_else_the_geometry_the_history_row_stores() {
-    let sql = growth();
-    assert!(
-        sql.starts_with(concat!(
-            r#"UPDATE "temporal_attribute_streams" SET "value_extent" = "#,
-            r#"ST_Envelope(ST_Collect("temporal_attribute_streams"."value_extent", "grown"."extent")) FROM (SELECT "s"."stream_key", "#,
-            r#"ST_Envelope(ST_Collect(ST_Force2D(COALESCE("e"."value_geometry_reach", "e"."value_geometry")))) AS "extent" FROM "#
-        )),
-        "{sql}"
-    );
-    assert!(
-        writing("attribute_history")
-            .contains(r#", "e"."value_geometry", (CASE WHEN (ST_IsValid("e"."value_geometry")) THEN NULL ELSE ST_MakeValid("e"."value_geometry") END), "#)
-    );
-    assert!(sql.contains(r#" GROUP BY "s"."stream_key") AS "grown""#), "{sql}");
-    assert!(sql.contains(r#""temporal_attribute_streams"."stream_key" = "grown"."stream_key""#), "{sql}");
-}
-
-#[test]
-fn an_extent_covering_the_write_is_left_alone() {
-    let sql = growth();
-    assert!(
-        sql.ends_with(concat!(
-            r#"AND ("temporal_attribute_streams"."value_extent" IS NULL"#,
-            r#" OR (NOT ("temporal_attribute_streams"."value_extent" ~ "grown"."extent")))"#
-        )),
-        "{sql}"
+fn an_application_records_its_attribute_entries_in_one_statement() {
+    assert!(position(r#"INSERT INTO "attribute_history_instance_claims""#) < position(RECORDING));
+    assert_named_snapshot!(
+        "intent-application-an-application-records-its-attribute-entries-in-one-statement",
+        step_text(&drain(), None, |source, schema| recording_statement(source, schema).map(StepStatement::from))
     );
 }
 
-/// A tombstone records no value, a value of another kind no geometry, and an
-/// empty geometry (IETF RFC 7946 section 3.1) no coordinates, so none has a
-/// box to grow an extent by.
-#[test]
-fn a_tombstone_a_non_geometry_entry_or_an_empty_geometry_never_grows_an_extent() {
-    let sql = growth();
-    let grouped = &sql[sql.find(r"FROM (SELECT").expect("the grouped entries")..sql.find(r#") AS "grown""#).expect("the grouped entries end")];
-    assert!(
-        grouped.contains(r#"AND "e"."value_geometry" IS NOT NULL AND (NOT ST_IsEmpty("e"."value_geometry")) GROUP BY"#),
-        "{grouped}"
-    );
-    assert!(grouped.contains(r#""e"."entry_kind" IN (1, 2)"#), "{grouped}");
-}
-
+/// Clause 5.7.4.4 decides eligibility from every family and shape a stream
+/// holds, and a temporal query on an axis no bucket keys reads its candidates
+/// through the stream extents, so the application grows each stream's mask
+/// by the combination of each recorded instance carrying a value, as the
+/// aggregation projection refines it, and its extent by the 2D box of the
+/// reach, else the geometry, each history row stores. A tombstone carries no
+/// value and adds no combination; a tombstone, a value of another kind and an
+/// empty geometry (IETF RFC 7946 section 3.1) have no box and grow no extent.
 /// IETF RFC 7946 section 3.1.1 makes altitude optional per position, so one
 /// application can record a geometry with altitude beside one without on one
-/// stream, which `ST_Collect` gathers only flattened.
+/// stream, which `ST_Collect` gathers only flattened. A stream is rewritten
+/// only where its extent misses the box or its mask lacks a combination, and
+/// each column keeps its value where only the other grows, in one update,
+/// since PostgreSQL changes a row once per statement.
 #[test]
-fn geometries_with_and_without_altitude_grow_an_extent_and_a_bucket_by_their_flat_box() {
-    let extent = growth();
-    assert!(
-        extent.contains(r#"ST_Collect(ST_Force2D(COALESCE("e"."value_geometry_reach", "e"."value_geometry")))"#),
-        "{extent}"
-    );
-    let buckets = writing("temporal_stream_buckets");
-    assert!(
-        buckets.contains(r#"ST_Collect(ST_Force2D(COALESCE("ah"."value_geometry_reach", "ah"."value_geometry")))"#),
-        "{buckets}"
+fn an_application_grows_each_stream_extent_and_mask_in_one_update_only_where_either_grows() {
+    assert_named_snapshot!(
+        "intent-application-an-application-grows-each-stream-extent-and-mask-in-one-update-only-where-either-grows",
+        cte_text(&recording(), "grown_streams")
     );
 }
 
+/// A Snapshot branch records its history, grows its streams and its buckets
+/// and raises its horizons in its own relations, and looks its streams up
+/// there.
 #[test]
-fn a_snapshot_application_grows_its_own_streams() {
+fn a_snapshot_application_records_in_its_own_relations() {
     let schema = Alias::new("snap_4").into_iden();
-    let steps = steps_over(
-        &IntentSource::Queued {
-            keys: &[3, 5],
-            reach: TemporalIntentReach::ALL.to_vec(),
-        },
-        Some(&schema),
+    assert_named_snapshot!(
+        "intent-application-a-snapshot-application-records-in-its-own-relations",
+        step_text(&drain(), Some(&schema), |source, schema| recording_statement(source, schema)
+            .map(StepStatement::from))
     );
-    let growth = steps
-        .into_iter()
-        .map(|(_, sql)| sql)
-        .find(|sql| sql.starts_with(r#"UPDATE "snap_4"."temporal_attribute_streams" SET "value_extent" = "#))
-        .expect("an extent growth in the Snapshot");
-    assert!(growth.contains(r#""snap_4"."temporal_attribute_streams" AS "s""#), "{growth}");
-    assert!(!growth.contains(r#"FROM "temporal_attribute_streams""#), "{growth}");
 }
 
+/// Every path that applies entries applies them exactly once, so the history
+/// insert carries no conflict target, and reads each row's columns, the
+/// repaired geometry among them, from the recorded relation.
 #[test]
-fn attribute_history_is_inserted_without_a_conflict_target_and_scope_history_under_its_write_identity() {
-    let history = writing("attribute_history");
-    assert!(!history.contains("ON CONFLICT"), "{history}");
-    let scope = writing("scope_history");
-    assert!(
-        scope.contains(r#"ON CONFLICT ("recorded_at", "write_id", "write_ordinal") DO NOTHING"#),
-        "{scope}"
-    );
-    assert!(
-        history.contains(r#"(CASE WHEN (ST_IsValid("e"."value_geometry")) THEN NULL ELSE ST_MakeValid("e"."value_geometry") END)"#),
-        "{history}"
-    );
-    assert!(scope.contains(r#""e"."scope_path"::ltree"#), "{scope}");
+fn attribute_history_is_inserted_without_a_conflict_target() {
+    let history = recording();
+    let insert = &history[history.find(r#") INSERT INTO "attribute_history""#).expect("the history insert") + 2..];
+    assert_named_snapshot!("intent-application-attribute-history-is-inserted-without-a-conflict-target", laid_out(insert));
 }
 
-/// The prefix of the bucket growth, in the live branch.
-const BUCKET_GROWTH: &str = r#"INSERT INTO "temporal_stream_buckets""#;
-
-/// The bucket growth of an application over the queued intents 3 and 5 in
-/// the branch `schema` names.
-fn bucket_growth_over(schema: Option<&DynIden>) -> InsertStatement {
-    let source = IntentSource::Queued {
-        keys: &[3, 5],
-        reach: TemporalIntentReach::ALL.to_vec(),
-    };
-    let staged = StagedSource::new(&source, EntryReads::Everything, &CREATED);
-    stream_buckets_statement(&staged, schema).expect("the bucket growth builds")
+/// A Scope row is named by its write identity, its label path cast to the
+/// `ltree` a `scopeQ` matches.
+#[test]
+fn scope_history_is_inserted_under_its_write_identity() {
+    assert_named_snapshot!(
+        "intent-application-scope-history-is-inserted-under-its-write-identity",
+        laid_out(&writing("scope_history"))
+    );
 }
 
 /// Clause 5.7.4.4 step S3 reads a temporal geo-query's candidates through the
-/// buckets, so the application grows them in the transaction recording the
+/// buckets, so the application grows them in the statement recording the
 /// history rows they summarise, one row per stream and bucket of
-/// `observedAt`.
+/// `observedAt`, collected flattened. A tombstone records no value, a value
+/// of another kind no geometry and an empty geometry (IETF RFC 7946 section
+/// 3.1) no coordinates, so none has a box to grow a bucket by, and clause 4.11
+/// places an instance without `observedAt` in no window on it.
 #[test]
 fn an_application_upserts_the_bucket_of_each_stream_and_observed_bucket() {
-    let history = position(r#"INSERT INTO "attribute_history""#);
-    assert!(history < position(BUCKET_GROWTH), "{:?}", rendered_steps());
-    let statement = bucket_growth_over(None);
-    assert_statement_snapshot!(
+    assert_named_snapshot!(
         "intent-application-an-application-upserts-the-bucket-of-each-stream-and-observed-bucket",
-        statement
+        cte_text(&recording(), "grown_buckets")
     );
 }
 
-/// A tombstone records no value, a value of another kind no geometry and an
-/// empty geometry (IETF RFC 7946 section 3.1) no coordinates, so none has a
-/// box to grow a bucket by, and clause 4.11 places an instance without
-/// `observedAt` in no window on it.
+/// A commit whose entity writes established every evolution its intents state
+/// types for, recording attribute entries of those intents alone, is planned
+/// as one statement writing the evolutions, the missing streams and the
+/// history; any other source runs the steps one after the other.
 #[test]
-fn a_tombstone_a_non_geometry_entry_an_empty_geometry_or_an_entry_without_observed_at_writes_no_bucket() {
-    let sql = writing("temporal_stream_buckets");
-    let grouped = &sql[sql.find(r"FROM (SELECT").expect("the grouped entries")..sql.find(r#") AS "grown""#).expect("the grouped entries end")];
-    assert!(
-        grouped.contains(r#"WHERE "ah"."value_geometry" IS NOT NULL AND (NOT ST_IsEmpty("ah"."value_geometry")) AND "ah"."observed_at" IS NOT NULL GROUP BY"#),
-        "{grouped}"
+fn the_fused_statement_records_exactly_a_source_whose_every_typed_entity_its_commit_established() {
+    let established = established();
+    let observing = |index: u8, instance: InstanceIdentity| {
+        let mut typed = intent(vec![observation(
+            TemporalValue::Number {
+                number: JsonNumber::from(42),
+                datatype: None,
+            },
+            instance,
+            None,
+        )]);
+        typed.entity_id = vehicle(index);
+        record_of(&typed)
+    };
+    let plan = |intents: &[TemporalIntentRecord], established: &[EstablishedEvolution]| {
+        ApplicationPlan::of(&IntentSource::Bound {
+            record: &COMMIT_RECORD,
+            intents,
+            established,
+        })
+    };
+    let both = [observing(1, InstanceIdentity::generate()), observing(3, InstanceIdentity::generate())];
+    assert_eq!(plan(&both, &established), ApplicationPlan::Fused);
+    assert_eq!(plan(&both, &[]), ApplicationPlan::Sequenced, "every evolution is proposed");
+    let unestablished = [observing(1, InstanceIdentity::generate()), observing(2, InstanceIdentity::generate())];
+    assert_eq!(plan(&unestablished, &established), ApplicationPlan::Sequenced, "one evolution is proposed");
+    let claimed = [observing(1, InstanceIdentity::Verbatim("urn:x".parse().expect("an instance identifier")))];
+    assert_eq!(plan(&claimed, &established), ApplicationPlan::Sequenced, "a client instanceId");
+    let mut untyped = intent(vec![tombstone()]);
+    untyped.entity_types.clear();
+    untyped.entity_id = vehicle(3);
+    let with_untyped = [observing(1, InstanceIdentity::generate()), record_of(&untyped)];
+    assert_eq!(plan(&with_untyped, &established), ApplicationPlan::Sequenced, "an untyped attribute entry");
+    let mut unobserved = intent(Vec::new());
+    unobserved.entity_types.clear();
+    unobserved.entity_id = vehicle(3);
+    let with_unobserved = [observing(1, InstanceIdentity::generate()), record_of(&unobserved)];
+    assert_eq!(plan(&with_unobserved, &established), ApplicationPlan::Sequenced, "an untyped observation");
+    assert_eq!(plan(&[vehicle_intent(1)], &established), ApplicationPlan::Sequenced, "no attribute entry");
+    assert_eq!(ApplicationPlan::of(&drain()), ApplicationPlan::Sequenced);
+    let roles = |plan: ApplicationPlan| plan.steps().iter().map(|step| step.role).collect::<Vec<_>>();
+    assert_eq!(roles(ApplicationPlan::Fused), [StepRole::Evolve, StepRole::Write]);
+    assert_eq!(
+        roles(ApplicationPlan::Sequenced),
+        [
+            StepRole::Evolve,
+            StepRole::RefuseUntyped,
+            StepRole::Write,
+            StepRole::Replace,
+            StepRole::Write,
+            StepRole::Claim,
+            StepRole::Write,
+            StepRole::Write,
+        ]
     );
-    assert!(grouped.contains(r#""e"."entry_kind" IN (1, 2)"#), "{grouped}");
 }
 
+/// The fused statement writes the evolutions and the streams their entries
+/// lack as the evolution statement does, reads the recorded rows from the
+/// evolutions it reads, keys each by the stream the snapshot holds, else the
+/// one it inserts, records them as the recording statement does, and returns
+/// what the evolution statement returns.
 #[test]
-fn a_snapshot_application_writes_its_own_buckets() {
-    let statement = bucket_growth_over(Some(&Alias::new("snap_4").into_iden()));
-    assert_statement_snapshot!("intent-application-a-snapshot-application-writes-its-own-buckets", statement);
+fn a_commit_establishing_every_evolution_records_its_attribute_entries_in_one_statement() {
+    let intents = [vehicle_intent(1), vehicle_intent(3)];
+    let established = established();
+    let source = IntentSource::Bound {
+        record: &COMMIT_RECORD,
+        intents: &intents,
+        established: &established,
+    };
+    assert_named_snapshot!(
+        "intent-application-a-commit-establishing-every-evolution-records-its-attribute-entries-in-one-statement",
+        step_text(&source, None, |source, schema| fused_statement(source, schema).map(StepStatement::from))
+    );
 }

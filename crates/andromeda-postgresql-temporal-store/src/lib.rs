@@ -118,6 +118,8 @@ pub mod stored_instance_columns;
 /// Growing the buckets of `observedAt` that summarise recorded geometries.
 pub(crate) mod stream_bucket_growth;
 pub(crate) mod stream_census;
+/// Growing the extent of a stream to cover the geometries a write records.
+pub(crate) mod stream_extent_growth;
 pub(crate) mod stream_shape_growth;
 /// Removing the families and value shapes a stream no longer holds.
 pub(crate) mod stream_shape_pruning;

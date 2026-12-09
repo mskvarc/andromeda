@@ -6,7 +6,7 @@ use crate::{
     literal::int_literal,
     postgis::{WGS84_SRID, st_collect_rows, st_envelope},
 };
-use sea_query::{Expr, ExprTrait, Func, Iden, SimpleExpr};
+use sea_query::{Condition, Expr, ExprTrait, Func, FunctionCall, Iden, SimpleExpr};
 
 /// The `PostGIS` functions a rectangle is built from and read back by.
 #[derive(Iden, Clone, Copy)]
@@ -125,7 +125,25 @@ pub fn box_covers(outer: &SimpleExpr, inner: &SimpleExpr) -> SimpleExpr {
 /// span: a bounding box bounds longitude and latitude alone.
 #[must_use]
 pub fn planar_box_of_rows(geom: SimpleExpr) -> SimpleExpr {
-    st_envelope(st_collect_rows(Func::cust(EnvelopeFunction::Force2d).arg(geom).into()))
+    st_envelope(flattened_collection(geom).into())
+}
+
+/// `PostGIS`: the 2D bounding box of the geometries of the rows of a group
+/// that `kept` holds on, as [`planar_box_of_rows`] boxes them, `NULL` when it
+/// holds on none: `ST_Envelope(ST_Collect(ST_Force2D(geom)) FILTER (WHERE
+/// kept))`.
+///
+/// The filter lets one grouped query box some rows of a group beside an
+/// aggregate over all of them.
+#[must_use]
+pub fn planar_box_of_rows_where(geom: SimpleExpr, kept: SimpleExpr) -> SimpleExpr {
+    st_envelope(flattened_collection(geom).filter(Condition::all().add(kept)).into())
+}
+
+/// `ST_Collect(ST_Force2D(geom))`, the aggregate both boxes of a group's rows
+/// collect their geometries with.
+fn flattened_collection(geom: SimpleExpr) -> FunctionCall {
+    st_collect_rows(Func::cust(EnvelopeFunction::Force2d).arg(geom).into())
 }
 
 /// `PostGIS`: `NOT ST_IsEmpty(geom)` - whether `geom` has a bounding box.
@@ -146,6 +164,7 @@ mod tests {
         envelope_of_corners,
         has_bounding_box,
         planar_box_of_rows,
+        planar_box_of_rows_where,
         st_make_envelope,
         st_xmax,
         st_xmin,
@@ -205,6 +224,18 @@ mod tests {
             .to_owned()
             .to_string(PostgresQueryBuilder);
         assert_eq!(sql, r#"SELECT ST_Envelope(ST_Collect(ST_Force2D("g")))"#);
+    }
+
+    #[test]
+    fn a_filtered_group_is_boxed_over_the_geometries_of_the_rows_it_keeps() {
+        let sql = Query::select()
+            .expr(planar_box_of_rows_where(
+                Expr::col(Alias::new("g")),
+                has_bounding_box(Expr::col(Alias::new("w"))),
+            ))
+            .to_owned()
+            .to_string(PostgresQueryBuilder);
+        assert_eq!(sql, r#"SELECT ST_Envelope(ST_Collect(ST_Force2D("g")) FILTER (WHERE NOT ST_IsEmpty("w")))"#);
     }
 
     #[test]

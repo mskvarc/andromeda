@@ -1,0 +1,25 @@
+---
+source: crates/andromeda-postgresql-temporal-store/src/intent_application/tests.rs
+---
+"raised_horizons" AS (
+  UPDATE
+    "entities"
+  SET
+    "evolution_active_until" = "reached"."reached"
+  FROM
+    (
+      SELECT
+        "ah"."entity_key",
+        date_trunc('hour', MAX("ah"."latest_instant"), 'UTC') + (make_interval(secs => 3600)) AS "reached"
+      FROM
+        "recorded" AS "ah"
+      GROUP BY
+        "ah"."entity_key"
+    ) AS "reached"
+  WHERE
+    "entities"."entity_key" = "reached"."entity_key"
+    AND (
+      "entities"."evolution_active_until" IS NULL
+      OR "entities"."evolution_active_until" < "reached"."reached"
+    )
+)
