@@ -4,10 +4,11 @@ use crate::{
     bounded_driver,
     control::{DrainCause, DrainExecution},
     drain_backoff::DrainBackoff,
-    drain_task::{DrainOperation, DrainPassOutcome},
+    drain_task::DrainPassOutcome,
     driver_supervision::DriverSupervision,
     failure::TaskFailure,
     failure_report::FailureReport,
+    operation::Operation,
     pass_wakes::PassWakes,
     runtime_failure::RuntimeFailure,
     task_observer::DriverTerminal,
@@ -26,7 +27,7 @@ use tokio::time::sleep;
 pub(crate) async fn run(
     supervision: DriverSupervision,
     policy: DrainFallbackPolicy,
-    operation: Arc<DrainOperation>,
+    operation: Arc<Operation<DrainExecution, DrainPassOutcome>>,
     mut wake: DrainWakeReceiver,
 ) -> DriverTerminal {
     supervision.health.write().await.running(SystemTime::now());
@@ -81,7 +82,7 @@ struct NextSleep {
 /// as it would have had it arrived between passes.
 async fn drain_until_settled(
     supervision: &DriverSupervision,
-    operation: &Arc<DrainOperation>,
+    operation: &Arc<Operation<DrainExecution, DrainPassOutcome>>,
     backoff: &mut DrainBackoff,
     cause: DrainCause,
     wake: &mut DrainWakeReceiver,

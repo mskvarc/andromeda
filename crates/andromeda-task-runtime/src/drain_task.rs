@@ -1,7 +1,13 @@
 //! Wake-triggered bounded durable drain definition.
 
-use crate::{control::DrainExecution, failure::TaskFailure, failure_report::FailureReport, registration::TaskRegistration, wake_trigger::DrainFallbackPolicy};
-use std::{error::Error, future::Future, pin::Pin, sync::Arc, time::SystemTime};
+use crate::{
+    control::DrainExecution,
+    failure::TaskFailure,
+    operation::{Operation, erase},
+    registration::TaskRegistration,
+    wake_trigger::DrainFallbackPolicy,
+};
+use std::{error::Error, future::Future, sync::Arc, time::SystemTime};
 
 /// How a bounded drain pass resolved, deciding when the next pass runs.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -24,13 +30,6 @@ pub enum DrainPassOutcome {
     RestUntil(SystemTime),
 }
 
-/// Type-erased bounded operation invoked by drain execution mechanics.
-///
-/// The operation's typed failure is rendered into a [`FailureReport`] where it
-/// is adapted, so drivers of unrelated tasks share one operation shape.
-pub(crate) type DrainOperation =
-    dyn Fn(DrainExecution) -> Pin<Box<dyn Future<Output = Result<DrainPassOutcome, FailureReport>> + Send + 'static>> + Send + Sync;
-
 /// Complete drain task definition accepted by a supervisor.
 pub struct DrainTask {
     /// Complete metadata fixed before execution.
@@ -38,7 +37,7 @@ pub struct DrainTask {
     /// Backoff band recovering from a missed edge wake or process restart.
     fallback: DrainFallbackPolicy,
     /// Policy operation supplied by composition.
-    operation: Arc<DrainOperation>,
+    operation: Arc<Operation<DrainExecution, DrainPassOutcome>>,
 }
 
 impl DrainTask {
@@ -52,15 +51,12 @@ impl DrainTask {
         DrainTask {
             registration,
             fallback,
-            operation: Arc::new(move |execution| {
-                let pass = operation(execution);
-                Box::pin(async move { pass.await.map_err(|failure| FailureReport::of(&failure)) })
-            }),
+            operation: erase(operation),
         }
     }
 
     /// Decompose the task for supervisor registration.
-    pub(crate) fn into_parts(self) -> (TaskRegistration, DrainFallbackPolicy, Arc<DrainOperation>) {
+    pub(crate) fn into_parts(self) -> (TaskRegistration, DrainFallbackPolicy, Arc<Operation<DrainExecution, DrainPassOutcome>>) {
         (self.registration, self.fallback, self.operation)
     }
 }

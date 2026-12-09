@@ -6,25 +6,24 @@ use crate::{
     failure::TaskFailure,
     failure_report::FailureReport,
     lifecycle_event::{LifecycleEventKind, TaskLifecycleEvent},
-    resident_task::ResidentOperation,
+    operation::Operation,
     runtime_failure::RuntimeFailure,
     task_observer::{DriverTerminal, emit},
 };
 use std::{sync::Arc, time::SystemTime};
-use tokio::time::sleep;
 
 /// Execute a resident operation, treating unrequested completion as an unexpected transient exit.
-pub(crate) async fn run(supervision: DriverSupervision, operation: Arc<ResidentOperation>) -> DriverTerminal {
+pub(crate) async fn run(supervision: DriverSupervision, operation: Arc<Operation<ResidentExecution, ()>>) -> DriverTerminal {
     let DriverSupervision {
         name,
-        restart_policy,
         cancellation,
         health,
         lifecycle,
-    } = supervision;
+        ..
+    } = &supervision;
     loop {
         health.write().await.running(SystemTime::now());
-        emit(&lifecycle, TaskLifecycleEvent::new(name.clone(), LifecycleEventKind::Started)); // clone: restart attempts retain one stable task identity.
+        emit(lifecycle, TaskLifecycleEvent::new(name.clone(), LifecycleEventKind::Started)); // clone: restart attempts retain one stable task identity.
         let readiness = Arc::new(ResidentReadiness::default());
         let execution = ResidentExecution::new(cancellation.clone(), Arc::clone(&readiness));
         let attempt = operation(execution);
@@ -47,25 +46,8 @@ pub(crate) async fn run(supervision: DriverSupervision, operation: Arc<ResidentO
             Ok(()) => FailureReport::of(&TaskFailure::transient(RuntimeFailure::ResidentCompleted)),
             Err(failure) => failure,
         };
-        let count = health.write().await.failed_attempt(SystemTime::now(), &failure);
-        let Some(delay) = restart_policy.delay(failure.class(), count) else {
-            return DriverTerminal::Failed(failure);
-        };
-        health.write().await.backing_off(SystemTime::now() + delay);
-        emit(
-            &lifecycle,
-            TaskLifecycleEvent::new(
-                name.clone(), // clone: restart preserves the same task identity.
-                LifecycleEventKind::BackingOff {
-                    class: failure.class(),
-                    summary: failure.shared_summary(),
-                    delay,
-                },
-            ),
-        );
-        tokio::select! {
-            () = cancellation.cancelled() => return DriverTerminal::Cancelled,
-            () = sleep(delay) => {}
+        if let Err(terminal) = supervision.restart_after(failure).await {
+            return terminal;
         }
     }
 }

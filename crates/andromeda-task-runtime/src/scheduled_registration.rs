@@ -1,13 +1,6 @@
 //! Registration of periodic bounded tasks on a supervisor.
 
-use crate::{
-    driver_supervision::DriverSupervision,
-    registration::TaskRegistrationError,
-    scheduled_driver,
-    scheduled_task::ScheduledTask,
-    supervisor::TaskSupervisor,
-};
-use std::sync::Arc;
+use crate::{registration::TaskRegistrationError, scheduled_driver, scheduled_task::ScheduledTask, supervisor::TaskSupervisor};
 
 impl TaskSupervisor {
     /// Register and start one periodic bounded task.
@@ -22,22 +15,6 @@ impl TaskSupervisor {
         // any task that chose none. The process scope leaves both zero, so its
         // singleton tasks keep their exact cadence.
         let schedule = schedule.seeded(self.inner.scope_seed).with_default_jitter(self.inner.scope_default_jitter);
-        let health = self.reserve(&registration)?;
-        let name = registration.name().clone(); // clone: the driver and supervisor registry both retain the stable task identity.
-        let cancellation = self.inner.cancellation.child_token();
-        let driver_health = Arc::clone(&health);
-        let lifecycle = self.inner.lifecycle.clone();
-        let driver_name = name.clone(); // clone: the asynchronous driver owns its task identity.
-        let restart_policy = registration.restart_policy();
-        let supervision = DriverSupervision {
-            name: driver_name,
-            restart_policy,
-            cancellation,
-            health: driver_health,
-            lifecycle,
-        };
-        let driver = self.inner.host.spawn(scheduled_driver::run(supervision, schedule, operation));
-        self.observe(name, &registration, health, driver);
-        Ok(())
+        self.spawn_driver(&registration, |supervision| scheduled_driver::run(supervision, schedule, operation))
     }
 }
