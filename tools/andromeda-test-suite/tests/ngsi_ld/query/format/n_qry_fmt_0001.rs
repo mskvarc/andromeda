@@ -11,7 +11,7 @@ use andromeda_test_suite::{
 use cefact_units::UnitCode;
 use googletest::prelude::*;
 use ngsi_ld::{
-    http::headers::Accept,
+    http::{headers::Accept, operation::RepresentationSpelling},
     model::{Entity, NgsiLdMediaType, Property, SimplifiedEntity},
 };
 
@@ -48,6 +48,7 @@ async fn n_qry_fmt_0001_options_key_values_answers_the_simplified_representation
         .query_simplified()
         .ids(vec![ids[0].clone(), ids[1].clone()])
         .entity_type(&building_type)
+        .spelling(RepresentationSpelling::default().in_options().key_values())
         .send()
         .await?;
     expect_that!(page.items(), len(eq(2)));
