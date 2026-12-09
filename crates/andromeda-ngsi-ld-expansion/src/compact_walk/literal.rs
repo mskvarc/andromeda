@@ -7,18 +7,18 @@ use crate::{
     term_scope::{TermScope, identifier_text},
 };
 use andromeda_ngsi_ld_entity::literal::Direction;
-use andromeda_ngsi_ld_representation::compact_node::{CompactNode, NodeShape};
+use andromeda_ngsi_ld_representation::compact_node::NodeShape;
 use jsonld::{Direction as JsonLdDirection, Nullable, Type};
 
-/// Expand the scalar `value` written under `property`.
+/// Expand the scalar whose shape is `shape`, written under `property`.
 ///
 /// # Errors
 ///
 /// Declines a type mapping the algorithm refuses for a scalar.
-pub(crate) fn expand_scalar<'n, N: CompactNode<'n>>(scope: &TermScope<'_>, property: &str, value: N) -> Result<ExpandedItem, Decline> {
+pub(crate) fn expand_scalar<E, M>(scope: &TermScope<'_>, property: &str, shape: NodeShape<'_, E, M>) -> Result<ExpandedItem, Decline> {
     let definition = scope.definition(property);
     let type_mapping = definition.and_then(|definition| definition.typ());
-    match (type_mapping, value.shape()) {
+    match (type_mapping, shape) {
         // An `@id`-typed term makes a string a node reference (step 1).
         (Some(Type::Id), NodeShape::String(text)) => Ok(node_reference(identifier_text(scope.expand_id(&text)?.as_ref()))),
         // A `@vocab`-typed term expands it with the vocabulary mapping (step 2).

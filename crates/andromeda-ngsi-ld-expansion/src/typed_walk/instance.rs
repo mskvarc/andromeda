@@ -2,9 +2,10 @@
 //!
 //! Each member of the typed instance is expanded exactly as the member its
 //! serialization writes would be, under the key that serialization writes it
-//! with: a typed member is written as the JSON text it serializes to and
-//! expanded from that text, a value held as a JSON literal is expanded in
-//! place, and a geometry stays the positions the transport read it into.
+//! with: a typed member is expanded from the node its serialization stands
+//! for (the string it holds, the instant it is, or the JSON text it serializes
+//! to), a value held as a JSON literal is expanded in place, and a geometry
+//! stays the positions the transport read it into.
 
 use crate::{
     compact_walk::{
@@ -15,21 +16,27 @@ use crate::{
     decline::Decline,
     expanded_tree::{ExpandedGeometry, ExpandedItem},
     term_scope::TermScope,
-    typed_walk::{member_census, merge_instance::merge_expanded},
+    typed_walk::{
+        member_census,
+        merge_instance::merge_expanded,
+        written_field::{FieldNode, WrittenField, written_text},
+    },
     written_member::{WrittenMember, WrittenMemberRef},
 };
 use andromeda_json_literal::piece::JsonPiece;
 use andromeda_ngsi_ld_geometry::{foreign_members::ForeignMembers, geometry::Geometry};
-use andromeda_ngsi_ld_lexicon::time::rendering::instant_text;
-use andromeda_ngsi_ld_model::attribute::{
-    common_fields::CommonAttributeFields,
-    geo_property_value::GeoPropertyValue,
-    instance::{Attribute, AttributeValue},
-    value::NgsiLdValue,
-    value_member::ValueMember,
+use andromeda_ngsi_ld_model::{
+    attribute::{
+        common_fields::CommonAttributeFields,
+        geo_property_value::GeoPropertyValue,
+        instance::{Attribute, AttributeValue},
+        value::NgsiLdValue,
+        value_member::ValueMember,
+    },
+    formed_string::FormedString,
 };
-use andromeda_ngsi_ld_representation::compact_node::CompactNode;
-use andromeda_ngsi_ld_vocabulary::{compact::properties as compact_properties, keyword};
+use andromeda_ngsi_ld_representation::compact_node::{CompactNode, instant_node::InstantNode, string_node::StringNode};
+use andromeda_ngsi_ld_vocabulary::{compact::properties as compact_properties, keyword, ngsi_ld_null::NULL_URI};
 use jsonld::Term;
 use serde::{Serialize, Serializer};
 use serde_json::value::RawValue;
@@ -95,7 +102,7 @@ fn instance_items(parent: &TermScope<'_>, key: &str, instance: &Attribute) -> Re
     }
     let scope = parent.object_scope(Some(key))?;
     let mut node = NodeBuilder::default();
-    add_serialized(&mut node, &scope, keyword::TYPE_ALIAS, instance.attribute_type().short_name())?;
+    add_field(&mut node, &scope, keyword::TYPE_ALIAS, instance.attribute_type().short_name())?;
     family_members(&mut node, &scope, instance)?;
     common_members(&mut node, &scope, instance.common())?;
     Ok(node.finish(Some(key)).into_items())
@@ -191,13 +198,13 @@ fn read<T>(member: &ValueMember<T>) -> Result<&T, Decline> {
 
 /// The members every family carries, sub-attributes included.
 fn common_members(node: &mut NodeBuilder, scope: &TermScope<'_>, common: &CommonAttributeFields) -> Result<(), Decline> {
-    add_optional(node, scope, compact_properties::CREATED_AT, common.created_at.map(instant_text).as_ref())?;
+    add_optional(node, scope, compact_properties::CREATED_AT, common.created_at.as_ref())?;
     add_optional(node, scope, compact_properties::DATASET_ID, common.dataset_id.as_ref())?;
-    add_optional(node, scope, compact_properties::DELETED_AT, common.deleted_at.map(instant_text).as_ref())?;
-    add_optional(node, scope, compact_properties::EXPIRES_AT, common.expires_at.map(instant_text).as_ref())?;
+    add_optional(node, scope, compact_properties::DELETED_AT, common.deleted_at.as_ref())?;
+    add_optional(node, scope, compact_properties::EXPIRES_AT, common.expires_at.as_ref())?;
     add_optional(node, scope, compact_properties::INSTANCE_ID, common.instance_id.as_ref())?;
-    add_optional(node, scope, compact_properties::MODIFIED_AT, common.modified_at.map(instant_text).as_ref())?;
-    add_optional(node, scope, compact_properties::OBSERVED_AT, common.observed_at.map(instant_text).as_ref())?;
+    add_optional(node, scope, compact_properties::MODIFIED_AT, common.modified_at.as_ref())?;
+    add_optional(node, scope, compact_properties::OBSERVED_AT, common.observed_at.as_ref())?;
     for (name, member) in &common.sub_attributes {
         add_member(node, scope, name.as_str(), member)?;
     }
@@ -216,7 +223,8 @@ pub(crate) fn add_value(node: &mut NodeBuilder, scope: &TermScope<'_>, key: &str
 pub(crate) fn add_geo_value(node: &mut NodeBuilder, scope: &TermScope<'_>, key: &str, value: &GeoPropertyValue) -> Result<(), Decline> {
     match value {
         GeoPropertyValue::Geometry(geometry) => add_geometry(node, scope, key, geometry),
-        GeoPropertyValue::Encoded(_) | GeoPropertyValue::Null(_) => add_serialized(node, scope, key, value),
+        GeoPropertyValue::Encoded(encoded) => add_field(node, scope, key, encoded),
+        GeoPropertyValue::Null(form) => add_field(node, scope, key, &FormedString::new(NULL_URI.as_str(), *form)),
         GeoPropertyValue::Oversized(_) => Err(Decline::CompactSerialization),
     }
 }
@@ -293,29 +301,25 @@ pub(crate) fn member_name(scope: &TermScope<'_>, key: &str) -> Result<Option<Str
 }
 
 /// A typed member written when present.
-pub(crate) fn add_optional<T: Serialize + ?Sized>(node: &mut NodeBuilder, scope: &TermScope<'_>, key: &str, value: Option<&T>) -> Result<(), Decline> {
-    value.map_or(Ok(()), |value| add_serialized(node, scope, key, value))
+pub(crate) fn add_optional<F: WrittenField + ?Sized>(node: &mut NodeBuilder, scope: &TermScope<'_>, key: &str, field: Option<&F>) -> Result<(), Decline> {
+    field.map_or(Ok(()), |field| add_field(node, scope, key, field))
 }
 
 /// A typed member holding `values` values by the census rule, counted before
-/// it is serialized and expanded, so a member over the entity value limit is
+/// it is written and expanded, so a member over the entity value limit is
 /// refused without being held whole.
-pub(crate) fn add_counted<T: Serialize + ?Sized>(node: &mut NodeBuilder, scope: &TermScope<'_>, key: &str, values: usize, value: &T) -> Result<(), Decline> {
+pub(crate) fn add_counted<F: WrittenField + ?Sized>(node: &mut NodeBuilder, scope: &TermScope<'_>, key: &str, values: usize, field: &F) -> Result<(), Decline> {
     scope.count_member(values)?;
-    add_serialized(node, scope, key, value)
+    add_field(node, scope, key, field)
 }
 
-/// A typed member, expanded as the JSON text it serializes to.
-pub(crate) fn add_serialized<T: Serialize + ?Sized>(node: &mut NodeBuilder, scope: &TermScope<'_>, key: &str, value: &T) -> Result<(), Decline> {
-    let text = written_text(value)?;
-    add_json(node, scope, key, JsonPiece::new(&text))
-}
-
-/// The JSON text a typed member serializes to.
-fn written_text<T: Serialize + ?Sized>(value: &T) -> Result<Box<RawValue>, Decline> {
-    serde_json::to_string(value)
-        .and_then(RawValue::from_string)
-        .map_err(|_| Decline::CompactSerialization)
+/// A typed member, expanded from the node it names.
+pub(crate) fn add_field<F: WrittenField + ?Sized>(node: &mut NodeBuilder, scope: &TermScope<'_>, key: &str, field: &F) -> Result<(), Decline> {
+    match field.node()? {
+        FieldNode::String(text) => add_json(node, scope, key, StringNode::new(text)),
+        FieldNode::Instant(instant) => add_json(node, scope, key, InstantNode::new(instant)),
+        FieldNode::Json(text) => add_json(node, scope, key, JsonPiece::new(&text)),
+    }
 }
 
 /// A member held as JSON, expanded in place.

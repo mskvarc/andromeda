@@ -22,11 +22,11 @@ use crate::{
     expanded_tree::{ExpandedItem, Scalar, ValueObject},
     term_scope::TermScope,
     typed_walk::{
-        instance::{add_counted, add_geo_value, add_json, add_member, add_optional, add_serialized, add_value, add_value_list, member_name, null_property},
+        instance::{add_counted, add_field, add_geo_value, add_json, add_member, add_optional, add_value, add_value_list, member_name, null_property},
         member_census,
     },
 };
-use andromeda_ngsi_ld_lexicon::time::{rendering::instant_text, value::TimeValueForm};
+use andromeda_ngsi_ld_lexicon::time::value::TimeValueForm;
 use andromeda_ngsi_ld_model::attribute::{
     merge_instance::{Declaration, MergeInstance},
     merge_member::MergeMember,
@@ -67,7 +67,7 @@ fn instance_items(parent: &TermScope<'_>, key: &str, instance: &MergeInstance) -
     // An instance that names no family is merged into the family of the
     // attribute it updates (clauses 5.6.4 and 5.6.17), so none is written.
     if let Some(family) = instance.family {
-        add_serialized(&mut node, &scope, keyword::TYPE_ALIAS, family.short_name())?;
+        add_field(&mut node, &scope, keyword::TYPE_ALIAS, family.short_name())?;
         match &instance.value {
             Some(Patched::Set(value)) => match coerced_time_literal(parent, key, instance) {
                 Some(literal) => {
@@ -77,7 +77,7 @@ fn instance_items(parent: &TermScope<'_>, key: &str, instance: &MergeInstance) -
                 }
                 None => add_merge_value(&mut node, &scope, family.compact_value_key(), value)?,
             },
-            Some(Patched::Null) => add_serialized(&mut node, &scope, family.compact_value_key(), NULL_URI.as_str())?,
+            Some(Patched::Null) => add_field(&mut node, &scope, family.compact_value_key(), NULL_URI.as_str())?,
             None => {}
         }
     }
@@ -93,19 +93,9 @@ fn instance_items(parent: &TermScope<'_>, key: &str, instance: &MergeInstance) -
         add_json(&mut node, &scope, compact_properties::ENTITY_TYPE_SEALED, seal.piece())?;
     }
     add_optional(&mut node, &scope, compact_properties::DATASET_ID, instance.dataset_id.as_ref())?;
-    add_optional(
-        &mut node,
-        &scope,
-        compact_properties::EXPIRES_AT,
-        instance.expires_at.as_ref().map(|patched| patched.map(|at| instant_text(*at))).as_ref(),
-    )?;
+    add_optional(&mut node, &scope, compact_properties::EXPIRES_AT, instance.expires_at.as_ref())?;
     add_optional(&mut node, &scope, compact_properties::INSTANCE_ID, instance.instance_id.as_ref())?;
-    add_optional(
-        &mut node,
-        &scope,
-        compact_properties::OBSERVED_AT,
-        instance.observed_at.as_ref().map(|patched| patched.map(|at| instant_text(*at))).as_ref(),
-    )?;
+    add_optional(&mut node, &scope, compact_properties::OBSERVED_AT, instance.observed_at.as_ref())?;
     for (name, member) in &instance.sub_attributes {
         add_member(&mut node, &scope, name.as_str(), member)?;
     }

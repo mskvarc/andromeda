@@ -3,7 +3,7 @@
 
 use crate::{
     compact_walk::{
-        element::{Expanded, expand_element},
+        element::{Expanded, expand_element, expand_shaped},
         member::expand_member,
         value_object::expand_value_object,
     },
@@ -15,7 +15,7 @@ use andromeda_ngsi_ld_representation::compact_node::{CompactNode, NodeMembers, N
 use iri_rs::IriBuf;
 use jsonld::{Id, Term, syntax::Keyword};
 use rdfx::BlankIdBuf;
-use std::borrow::Cow;
+use std::{borrow::Cow, slice::from_ref};
 
 /// One member of an object with its key expanded.
 pub(crate) struct KeyedEntry<'k, N> {
@@ -43,7 +43,7 @@ pub(crate) fn expand_object<'n, N: CompactNode<'n>>(
         let term = scope.expand_key(&key)?;
         match term.as_ref() {
             Term::Keyword(Keyword::Context) => return Err(Decline::EmbeddedContext),
-            Term::Keyword(Keyword::Type) if declares_type_scoped_context(scope, value) => return Err(Decline::TypeScopedContext),
+            Term::Keyword(Keyword::Type) if TypeNames::of(value).declare_scoped_context(scope) => return Err(Decline::TypeScopedContext),
             Term::Null | Term::Id(_) | Term::Keyword(_) => {}
         }
         entries.push(KeyedEntry {
@@ -65,9 +65,10 @@ pub(crate) fn expand_object<'n, N: CompactNode<'n>>(
             return Err(Decline::UnsupportedKeyword);
         }
         let mut items = Vec::new();
-        for item in force_array(list.value) {
-            items.extend(expand_element(scope, active_property, item)?.into_items());
-        }
+        each_item(list.value, |item| {
+            items.extend(expand_shaped(scope, active_property, item)?.into_items());
+            Ok(())
+        })?;
         scope.count_value()?;
         return Ok(Expanded::One(ExpandedItem::List(items)));
     }
@@ -88,19 +89,54 @@ pub(crate) fn expand_object<'n, N: CompactNode<'n>>(
     Ok(finished)
 }
 
-/// Whether one of the `@type` values names a term with a scoped context.
-fn declares_type_scoped_context<'n, N: CompactNode<'n>>(scope: &TermScope<'_>, value: N) -> bool {
-    force_array(value)
-        .into_iter()
-        .filter_map(CompactNode::text)
-        .any(|term| scope.has_scoped_context(&term))
+/// The names a `@type` value holds, in order, each read once: `None` for an
+/// item that is no string.
+enum TypeNames<'n> {
+    /// The names of a value that is no array: the value itself.
+    One(Option<Cow<'n, str>>),
+    /// The names of the elements of an array.
+    Many(Vec<Option<Cow<'n, str>>>),
 }
 
-/// The items of a value read as an array (`[value]` for a non-array).
-pub(crate) fn force_array<'n, N: CompactNode<'n>>(value: N) -> Vec<N> {
+impl<'n> TypeNames<'n> {
+    /// The names the `@type` value `value` holds.
+    fn of<N: CompactNode<'n>>(value: N) -> TypeNames<'n> {
+        match value.shape() {
+            NodeShape::Array(items) => TypeNames::Many(items.into_iter().map(CompactNode::text).collect()),
+            NodeShape::String(name) => TypeNames::One(Some(name)),
+            NodeShape::Null | NodeShape::Boolean(_) | NodeShape::Number(_) | NodeShape::Object(_) | NodeShape::Geometry(_) => TypeNames::One(None),
+        }
+    }
+
+    /// The names, in order.
+    fn names(&self) -> &[Option<Cow<'n, str>>] {
+        match self {
+            TypeNames::One(name) => from_ref(name),
+            TypeNames::Many(names) => names,
+        }
+    }
+
+    /// Whether one of the names is a term with a scoped context.
+    fn declare_scoped_context(&self, scope: &TermScope<'_>) -> bool {
+        self.names().iter().flatten().any(|name| scope.has_scoped_context(name))
+    }
+}
+
+/// Hand `each` the shape of every item of `value` read as an array (`[value]`
+/// for a non-array), each item read once.
+///
+/// # Errors
+///
+/// Returns the first refusal of `each`.
+pub(crate) fn each_item<'n, N: CompactNode<'n>>(
+    value: N,
+    mut each: impl FnMut(NodeShape<'n, Vec<N>, NodeMembers<'n, N>>) -> Result<(), Decline>,
+) -> Result<(), Decline> {
     match value.shape() {
-        NodeShape::Array(items) => items,
-        NodeShape::Null | NodeShape::Boolean(_) | NodeShape::Number(_) | NodeShape::String(_) | NodeShape::Object(_) | NodeShape::Geometry(_) => vec![value],
+        NodeShape::Array(items) => items.into_iter().try_for_each(|item| each(item.shape())),
+        shape @ (NodeShape::Null | NodeShape::Boolean(_) | NodeShape::Number(_) | NodeShape::String(_) | NodeShape::Object(_) | NodeShape::Geometry(_)) => {
+            each(shape)
+        }
     }
 }
 
@@ -133,12 +169,13 @@ impl NodeBuilder {
                 Ok(())
             }
             Term::Keyword(Keyword::Type) => {
-                if declares_type_scoped_context(scope, entry.value) {
+                let type_names = TypeNames::of(entry.value);
+                if type_names.declare_scoped_context(scope) {
                     return Err(Decline::TypeScopedContext);
                 }
-                for type_name in force_array(entry.value) {
-                    let type_name = type_name.text().ok_or(Decline::MalformedJsonLd)?;
-                    match scope.expand_vocab(&type_name)?.as_ref() {
+                for type_name in type_names.names() {
+                    let type_name = type_name.as_deref().ok_or(Decline::MalformedJsonLd)?;
+                    match scope.expand_vocab(type_name)?.as_ref() {
                         expanded @ Term::Id(_) => self.node.types.extend(identifier_text(expanded)),
                         Term::Null | Term::Keyword(_) => return Err(Decline::MalformedJsonLd),
                     }

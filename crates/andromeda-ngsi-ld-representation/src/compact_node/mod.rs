@@ -40,10 +40,12 @@ pub mod compact_member_name;
 pub mod contained_node;
 pub mod context_node;
 pub mod context_reading;
+pub mod instant_node;
 pub mod null_spelling;
 mod piece_node;
 pub mod produced_node;
 pub mod redefined_scan;
+pub mod string_node;
 
 use crate::{
     compact_node::{compact_member_name::CompactMemberName, context_reading::ContextReading},
@@ -55,7 +57,13 @@ use andromeda_ngsi_ld_geometry::{form::GeometryForm, geometry_census::GeometryPo
 use andromeda_ngsi_ld_lexicon::{entity_type_name::EntityTypeName, uri::Uri};
 use andromeda_ngsi_ld_vocabulary::ngsi_ld_null::is_ngsi_ld_null;
 use serde::de::{DeserializeOwned, DeserializeSeed};
-use std::{borrow::Cow, iter::Map, marker::PhantomData, slice::Iter, vec::IntoIter};
+use std::{
+    borrow::Cow,
+    iter::{Empty, Map},
+    marker::PhantomData,
+    slice::Iter,
+    vec::IntoIter,
+};
 
 /// The elements or members a walk hands over, with the room the one vector
 /// collecting them reserves.
@@ -75,6 +83,8 @@ pub trait WalkedChildren: Iterator {
 impl<T> WalkedChildren for IntoIter<T> {}
 
 impl<T> WalkedChildren for Iter<'_, T> {}
+
+impl<T> WalkedChildren for Empty<T> {}
 
 impl<B, I: Iterator, F: FnMut(I::Item) -> B> WalkedChildren for Map<I, F> {}
 
