@@ -43,11 +43,13 @@ use crate::{
 };
 use andromeda_json_literal::{JsonLiteral, admission::JsonLiteralError};
 use andromeda_jsonld::{core_term_values::CoreTermValues, redefined_member_expansion::RedefinedMemberExpansion};
+use andromeda_ngsi_ld_lexicon::time::instant_serde::required;
 use andromeda_ngsi_ld_representation::{
     container_terms::{MapValues, TermContainer, map_values},
     held_member::{HeldMember, HeldReading},
 };
 use andromeda_ngsi_ld_vocabulary::ngsi_ld_null::NULL_URI;
+use chrono::{DateTime, Utc};
 use iri_rs::Iri;
 use serde::Serialize;
 
@@ -61,6 +63,8 @@ enum HeldValue<'i> {
     Number(serde_json::Number),
     /// A boolean.
     Boolean(bool),
+    /// An instant, as the string the broker spells it with.
+    Instant(#[serde(serialize_with = "required::serialize")] DateTime<Utc>),
 }
 
 /// Read `member` as the JSON-LD processor expands it under the request's
@@ -140,9 +144,10 @@ fn held_value(expected: CoreTermValues, item: &ExpandedItem) -> Option<HeldValue
         (CoreTermValues::References | CoreTermValues::Literals, item) if is_null(item) => Some(HeldValue::Text(NULL_URI.as_str())),
         (CoreTermValues::References, ExpandedItem::Node(node)) => reference_id(node).filter(|id| Iri::parse(*id).is_ok()).map(HeldValue::Text),
         (CoreTermValues::Literals, ExpandedItem::Value(value)) => match &value.scalar {
-            Scalar::String(text) => Some(HeldValue::Text(text)),
+            Scalar::String(text) => Some(HeldValue::Text(text.as_str())),
             Scalar::Number(text) => text.parse().ok().map(HeldValue::Number),
             Scalar::Boolean(flag) => Some(HeldValue::Boolean(*flag)),
+            Scalar::Instant(instant) => Some(HeldValue::Instant(*instant)),
         },
         (
             CoreTermValues::Shaped,

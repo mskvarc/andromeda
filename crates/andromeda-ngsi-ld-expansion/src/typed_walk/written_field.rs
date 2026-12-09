@@ -25,7 +25,8 @@ use serde_json::value::{RawValue, to_raw_value};
 pub(crate) enum FieldNode<'a> {
     /// A field written as one bare string: the text it holds.
     String(&'a str),
-    /// An instant member: the instant, spelled when it is read.
+    /// An instant member: the instant, which the expanded value holds as it
+    /// is.
     Instant(DateTime<Utc>),
     /// Any other field: the JSON text it serializes to.
     Json(Box<RawValue>),

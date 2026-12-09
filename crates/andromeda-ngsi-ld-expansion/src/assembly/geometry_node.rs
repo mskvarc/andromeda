@@ -130,7 +130,7 @@ fn ordinate_value(item: &ExpandedItem) -> Option<f64> {
     match item {
         ExpandedItem::Value(value) => match &value.scalar {
             Scalar::Number(text) => text.parse::<f64>().ok(),
-            Scalar::String(_) | Scalar::Boolean(_) => None,
+            Scalar::String(_) | Scalar::Boolean(_) | Scalar::Instant(_) => None,
         },
         ExpandedItem::Json(_) | ExpandedItem::Node(_) | ExpandedItem::List(_) | ExpandedItem::Geometry(_) => None,
     }

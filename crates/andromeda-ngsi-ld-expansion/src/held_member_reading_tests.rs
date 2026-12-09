@@ -25,6 +25,7 @@ use andromeda_ngsi_ld_representation::{
     redefining_term::RedefiningTerm,
 };
 use andromeda_ngsi_ld_vocabulary::ngsi_ld_null::NULL_URI;
+use compact_str::CompactString;
 use serde_json::{Value, json};
 
 /// What a row is expected to read as.
@@ -87,7 +88,7 @@ fn scalars(items: Option<Vec<ExpandedItem>>) -> Option<Vec<ExpandedItem>> {
             .into_iter()
             .map(|item| {
                 if is_null(&item) {
-                    return ExpandedItem::Value(ValueObject::plain(Scalar::String(NULL_URI.as_str().to_owned())));
+                    return ExpandedItem::Value(ValueObject::plain(Scalar::String(CompactString::from(NULL_URI.as_str()))));
                 }
                 match item {
                     ExpandedItem::Value(value) => ExpandedItem::Value(ValueObject::plain(value.scalar)),

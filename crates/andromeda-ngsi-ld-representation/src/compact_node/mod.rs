@@ -40,7 +40,6 @@ pub mod compact_member_name;
 pub mod contained_node;
 pub mod context_node;
 pub mod context_reading;
-pub mod instant_node;
 pub mod null_spelling;
 mod piece_node;
 pub mod produced_node;

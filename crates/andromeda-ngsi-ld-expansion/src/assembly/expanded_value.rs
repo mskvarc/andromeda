@@ -22,7 +22,7 @@ use andromeda_ngsi_ld_entity::{
     refusal::EntityRefusal,
     value_mode::{Fragment, FragmentMember, Stored, ValueMode},
 };
-use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, reference::NgsiLdReference};
+use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, reference::NgsiLdReference, time::rendering::instant_text};
 use andromeda_ngsi_ld_number::JsonNumber;
 use andromeda_ngsi_ld_vocabulary::ngsi_ld_null::is_ngsi_ld_null;
 use compact_str::CompactString;
@@ -106,8 +106,9 @@ pub(crate) fn literal(attribute: &AttributeName, value: ValueObject) -> Result<L
     let malformed = || nested_malformed(attribute);
     let scalar = match value.scalar {
         Scalar::Number(text) => LiteralValue::Number(text.parse::<JsonNumber>().map_err(|_| malformed())?),
-        Scalar::String(text) => LiteralValue::String(CompactString::from(text)),
+        Scalar::String(text) => LiteralValue::String(text),
         Scalar::Boolean(flag) => LiteralValue::Boolean(flag),
+        Scalar::Instant(instant) => LiteralValue::String(CompactString::from(instant_text(instant))),
     };
     let datatype = value
         .datatype
@@ -175,13 +176,14 @@ mod tests {
         value_mode::{Fragment, FragmentMember, Stored},
     };
     use andromeda_ngsi_ld_lexicon::attribute_name::AttributeName;
+    use compact_str::CompactString;
 
     fn attribute() -> AttributeName {
         "https://example.org/address".parse().expect("an attribute name")
     }
 
     fn text(value: &str) -> ExpandedItem {
-        ExpandedItem::Value(ValueObject::plain(Scalar::String(value.to_owned())))
+        ExpandedItem::Value(ValueObject::plain(Scalar::String(CompactString::from(value))))
     }
 
     /// A structured value whose member `street` holds `items`.

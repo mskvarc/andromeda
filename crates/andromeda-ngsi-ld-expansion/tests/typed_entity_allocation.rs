@@ -39,11 +39,11 @@ const JSON_VALUES: usize = 1_000;
 
 /// Allocations expanding the Entity of 50 and of 100 attributes under the
 /// Core @context.
-const CORE_ENTITY_EXPANSION_ALLOCATIONS: [u64; 2] = [1_318, 2_620];
+const CORE_ENTITY_EXPANSION_ALLOCATIONS: [u64; 2] = [1_168, 2_320];
 
 /// Allocations expanding the Entity of 50 and of 100 attributes under the
 /// user @context that gives `a0` a container.
-const USER_CONTEXT_ENTITY_EXPANSION_ALLOCATIONS: [u64; 2] = [1_317, 2_619];
+const USER_CONTEXT_ENTITY_EXPANSION_ALLOCATIONS: [u64; 2] = [1_167, 2_319];
 
 /// Allocations expanding the Polygon of 10,000 and of 20,000 fractional
 /// ordinates.
@@ -58,7 +58,7 @@ const JSON_PROPERTY_EXPANSION_ALLOCATIONS: [u64; 2] = [1_985, 4_046];
 
 /// Allocations expanding the Entity whose one Property value is a string
 /// written without an escape, and the one whose value is written with two.
-const STRING_VALUE_EXPANSION_ALLOCATIONS: [u64; 2] = [27, 29];
+const STRING_VALUE_EXPANSION_ALLOCATIONS: [u64; 2] = [26, 29];
 
 /// The processed context of `spec`, from an engine that loads nothing
 /// remote.
@@ -133,11 +133,12 @@ async fn expanding_a_polygon_of_integral_ordinates_makes_the_pinned_allocations(
 }
 
 /// Reading the string `say hi there` borrows it from the text, and the
-/// expanded value copies it once. Reading `say \"hi\" there` unescapes it into
-/// the reader's buffer, which grows twice for this text, and copies it out
-/// into a string the expanded value takes over: three allocations. The two
-/// Entities differ by two allocations while the value is read once, and each
-/// further read adds three.
+/// expanded value holds a copy inline, with no allocation. Reading
+/// `say \"hi\" there` unescapes it into the reader's buffer, which grows twice
+/// for this text, and copies it out into a string, which the expanded value
+/// holds inline and frees: three allocations. The two Entities differ by three
+/// allocations while the value is read once, and each further read adds
+/// three.
 #[tokio::test]
 async fn a_string_value_written_with_an_escape_is_read_once() {
     let processed = expansion_context(&ContextSpec::core_only()).await;
