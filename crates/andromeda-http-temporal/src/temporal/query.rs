@@ -32,6 +32,7 @@ use crate::{
         },
     },
 };
+use andromeda_entity_map::reuse::EntityMapUse;
 use andromeda_http_context_registry::response_rendering::ResponseContextSource;
 use andromeda_http_extraction::prefer::PreferHeader;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
@@ -285,12 +286,12 @@ async fn start_rendering<'a>(
 
 /// The status a temporal query answers with (Table 6.18.3.2-2 and Table
 /// 6.24.3.1-1): 206 when the history (the local read's or a context
-/// source's) was cut short at `range`, else 201 when an `EntityMap` has been
-/// (re)created, else 200.
-const fn response_status(range: Option<&TemporalRange>, map_created: bool) -> StatusCode {
+/// source's) was cut short at `range`, else 201 when `map_use` (re)creates an
+/// `EntityMap`, else 200.
+const fn response_status(range: Option<&TemporalRange>, map_use: &EntityMapUse) -> StatusCode {
     if range.is_some() {
         StatusCode::PARTIAL_CONTENT
-    } else if map_created {
+    } else if map_use.mints() {
         StatusCode::CREATED
     } else {
         StatusCode::OK

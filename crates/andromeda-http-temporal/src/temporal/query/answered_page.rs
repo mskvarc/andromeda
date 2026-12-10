@@ -106,9 +106,8 @@ impl<'a> QueryAnswering<'a> {
             boundary,
             contributions,
         } = outline;
-        let map_created = map_use.mints();
+        let status = response_status(range.as_ref(), &map_use);
         let entity_map_uri = record_query_map(&self.state.entity_maps, self.read, map_use, contributions, linked_ids, self.uri).await?;
-        let status = response_status(range.as_ref(), map_created);
         // Reach is read from the matching entities alone: a flat clause 4.5.23
         // join appends linked entities that accompany the result set rather
         // than belonging to it.

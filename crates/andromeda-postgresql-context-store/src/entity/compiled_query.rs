@@ -104,7 +104,7 @@ impl EntityRepository {
             let head_rows = self.reads.acquire_planned(PoolLane::Reads, built.planning).await?.fetch(&built.select).await?;
             (built, head_rows)
         };
-        let window_count = page_total(&head_rows, matches!(built.total, EntityTotal::OnPageRows { .. }))?;
+        let window_count = page_total(&head_rows, &built.total)?;
         let step = match &built.total {
             EntityTotal::OnPageRows { uncounted: total, .. } | EntityTotal::Counted(total) if total.walked.is_some() => page_step(&head_rows)?,
             EntityTotal::Omitted | EntityTotal::OnPageRows { .. } | EntityTotal::Counted(_) => None,
@@ -252,17 +252,28 @@ fn page_head(row: &PgRow) -> Result<PageHead, ContextStoreError> {
     })
 }
 
-/// The piggybacked total of a page, read off its first row when the page
-/// carries one (`COUNT(*) OVER ()` is constant across the set). A gated page
-/// whose index branch did not answer carries a null total.
+/// The piggybacked total `row` carries (`COUNT(*) OVER ()` is constant across
+/// the set). A gated page whose index branch did not answer carries a null
+/// total.
+///
+/// # Errors
+///
+/// Returns [`sqlx::Error`] when the row has no total column.
+pub(super) fn row_total(row: &PgRow) -> Result<Option<i64>, sqlx::Error> {
+    row.try_get::<Option<i64>, _>(TOTAL_COUNT_COLUMN)
+}
+
+/// The piggybacked total of a page, read off its first row when `total` says
+/// the page rows carry one (`COUNT(*) OVER ()` is constant across the set). A
+/// gated page whose index branch did not answer carries a null total.
 ///
 /// # Errors
 ///
 /// Returns [`sqlx::Error`] when the page's rows have no total column.
-pub(super) fn page_total(rows: &[PgRow], read_total_count: bool) -> Result<Option<i64>, sqlx::Error> {
-    match (read_total_count, rows.first()) {
-        (true, Some(first)) => first.try_get::<Option<i64>, _>(TOTAL_COUNT_COLUMN),
-        (true, None) | (false, _) => Ok(None),
+fn page_total(rows: &[PgRow], total: &EntityTotal) -> Result<Option<i64>, sqlx::Error> {
+    match (total, rows.first()) {
+        (EntityTotal::OnPageRows { .. }, Some(first)) => row_total(first),
+        (EntityTotal::OnPageRows { .. }, None) | (EntityTotal::Omitted | EntityTotal::Counted(_), _) => Ok(None),
     }
 }
 
