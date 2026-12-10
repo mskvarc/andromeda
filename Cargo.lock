@@ -1413,6 +1413,7 @@ dependencies = [
 name = "andromeda-ngsi-ld-geometry"
 version = "1.1.1"
 dependencies = [
+ "allocation-counter",
  "andromeda-architecture-checks",
  "andromeda-json-literal",
  "andromeda-ngsi-ld-number",
