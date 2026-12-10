@@ -10,12 +10,15 @@
 //! geometry the relation can match. A rectangle cut along a segment holds
 //! points beside it; the segment holds none.
 //!
-//! Each rectangle keeps the segments that meet it, and a box is tested only
-//! against the segments of the rectangles it meets, so the test grows with
-//! the segments near the box rather than with the whole reference. The point
-//! a box shares with a segment lies on a piece the segment was cut into, and
-//! the rectangle holding that piece holds the point with the reach tolerance
-//! to spare: that rectangle meets the box and keeps the segment.
+//! Each rectangle keeps the segments whose pieces it holds, and a box is
+//! tested only against the segments of the rectangles it meets, so the test
+//! grows with the segments near the box rather than with the whole reference.
+//! The point a box shares with a segment lies on a piece the segment was cut
+//! into, and the rectangle holding that piece holds the point with the reach
+//! tolerance to spare: that rectangle meets the box and keeps the segment. A
+//! segment is kept by one rectangle for each rectangle its pieces fall in, so
+//! the cover holds as many segments as the reference has pieces however much
+//! its rectangles overlap.
 
 use crate::cover_budget::padded;
 use geo::{Intersects, Line, Rect};
@@ -42,9 +45,10 @@ struct SegmentPieces {
     /// [`crate::cover_budget::COVER_RECTS_AT_MOST`] of them.
     boxes: Vec<Rect<f64>>,
     /// For each rectangle of the cover, in the cover's order, the
-    /// reference's line segments that meet it, as written: the repair
-    /// returns a line of two distinct positions unchanged. A segment
-    /// crossing several rectangles is kept by each of them.
+    /// reference's line segments one of whose pieces it is the first to hold,
+    /// as written: the repair returns a line of two distinct positions
+    /// unchanged. A segment cut into pieces held by several rectangles is
+    /// kept by each of them.
     near: Vec<Vec<Line<f64>>>,
 }
 
@@ -56,16 +60,13 @@ impl ReachCover {
 
     /// The reach of an area relation against a reference: inside the union
     /// of `rects`, and meeting one of `boxes` (its positions and polygon
-    /// parts) or one of its `segments`. With no segment, the rectangles are
-    /// the closest reading.
-    pub(crate) fn pieced(rects: Vec<Rect<f64>>, boxes: Vec<Rect<f64>>, segments: &[Line<f64>]) -> ReachCover {
-        if segments.is_empty() {
+    /// parts) or one of its segments, which `near` gives for each of `rects`
+    /// as the segments whose pieces it holds. With no segment, the rectangles
+    /// are the closest reading.
+    pub(crate) fn pieced(rects: Vec<Rect<f64>>, boxes: Vec<Rect<f64>>, near: Vec<Vec<Line<f64>>>) -> ReachCover {
+        if near.iter().all(Vec::is_empty) {
             return ReachCover::rectangles(rects);
         }
-        let near = rects
-            .iter()
-            .map(|rect| segments.iter().filter(|segment| segment.intersects(rect)).copied().collect())
-            .collect();
         ReachCover {
             rects,
             pieces: Some(SegmentPieces { boxes, near }),
@@ -120,6 +121,7 @@ impl SegmentPieces {
 #[cfg(test)]
 mod tests {
     use crate::{
+        cover_budget::padded,
         geo_rel::GeoRel,
         great_circle_reach::REACH_TOLERANCE_DEGREES,
         planar::PlanarGeometry,
@@ -127,7 +129,7 @@ mod tests {
         reach_cover::ReachCover,
         reach_region::ReachRegion,
     };
-    use geo::{Coord, Intersects, LineString, MultiLineString, MultiPoint, Point, Rect};
+    use geo::{Coord, Covers, Intersects, LineString, MultiLineString, MultiPoint, Point, Rect};
     use proptest::{collection::vec, prelude::*};
     use std::str::FromStr;
 
@@ -199,7 +201,7 @@ mod tests {
     /// 1,000 piece boxes merge into 32 rectangles along the route, so a box
     /// on one segment meets one or two of them, which keep a few dozen.
     #[test]
-    fn a_box_on_a_long_route_tests_only_the_segments_of_the_rectangles_it_meets() {
+    fn a_box_on_a_long_route_tests_only_the_segments_whose_pieces_the_rectangles_it_meets_hold() {
         let positions: Vec<(f64, f64)> = (0..=1_000_u32)
             .map(|step| (10.0 + f64::from(step) * 0.01, 48.0 + f64::from(step % 2) * 0.01))
             .collect();
@@ -209,16 +211,35 @@ mod tests {
         let entry = at(15.005, 48.005);
         let pieces = route.pieces.as_ref().expect("a route has segments");
         let tested = pieces.kept_by(route.reached(&entry)).count();
-        let kept: usize = route
+        // A thousand segments outnumber the rectangles, so each is one piece,
+        // and the first rectangle holding its padded box keeps it.
+        let holder = |segment: &geo::Line<f64>| {
+            route
+                .rects()
+                .iter()
+                .position(|rect| rect.covers(&padded(Rect::new(segment.start, segment.end))))
+        };
+        let held: usize = route
             .rects()
             .iter()
-            .filter(|rect| rect.intersects(&entry))
-            .map(|rect| segments.iter().filter(|segment| segment.intersects(rect)).count())
+            .enumerate()
+            .filter(|(_, rect)| rect.intersects(&entry))
+            .map(|(index, _)| segments.iter().filter(|segment| holder(segment) == Some(index)).count())
             .sum();
         assert_eq!(segments.len(), 1_000);
+        assert!(segments.iter().all(|segment| holder(segment).is_some()));
         assert!(route.meets(&entry));
-        assert_eq!(tested, kept);
+        assert_eq!(tested, held);
         assert!(tested < 100, "{tested} of 1,000 segments tested");
+    }
+
+    #[test]
+    fn a_line_doubling_back_over_its_whole_box_keeps_each_segment_once() {
+        let positions: Vec<(f64, f64)> = (0..=2_000_u32).map(|step| (f64::from(step % 100) * 0.1, f64::from(step % 50) * 0.1)).collect();
+        let line = LineString::from(positions);
+        let route = cover(&GeoRel::Intersects, geo::Geometry::LineString(line));
+        let pieces = route.pieces.as_ref().expect("a line has segments");
+        assert_eq!(pieces.near.iter().map(Vec::len).sum::<usize>(), 2_000);
     }
 
     /// Lines of one to three line strings, each of two to five positions,

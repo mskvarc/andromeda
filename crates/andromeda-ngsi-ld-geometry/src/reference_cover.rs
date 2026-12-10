@@ -41,7 +41,7 @@ use crate::{
     polygon_parts::{PartLayout, rings_bounds},
     reach_cover::ReachCover,
 };
-use geo::{Coord, Haversine, InterpolatePoint, Line, LineString, Point, Polygon, Rect};
+use geo::{Coord, Covers, Haversine, InterpolatePoint, Line, LineString, Point, Polygon, Rect};
 use std::borrow::Cow;
 
 /// One piece of a reference a cover holds rectangles for.
@@ -66,13 +66,9 @@ pub(crate) fn area_cover(reference: &PlanarGeometry) -> ReachCover {
     let allotments = allotted(&lengths(&pieces, planar_length));
     let mut boxes = Vec::new();
     let mut whole = Vec::new();
-    let mut segments = Vec::new();
-    for (piece, allotment) in pieces.iter().zip(allotments) {
+    for (piece, allotment) in pieces.iter().zip(&allotments) {
         match piece {
-            Piece::Segment(segment) => {
-                boxes.extend(planar_pieces(*segment, allotment).map(padded));
-                segments.push(*segment);
-            }
+            Piece::Segment(segment) => boxes.extend(planar_pieces(*segment, *allotment).map(padded)),
             Piece::Position(_) | Piece::Part(_) | Piece::Meeting(_) => {
                 let held = planar_box(piece).map(padded);
                 boxes.extend(held);
@@ -80,7 +76,34 @@ pub(crate) fn area_cover(reference: &PlanarGeometry) -> ReachCover {
             }
         }
     }
-    ReachCover::pieced(fitted(boxes), fitted(whole), &segments)
+    let rects = fitted(boxes);
+    let near = segments_held(&rects, &pieces, &allotments);
+    ReachCover::pieced(rects, fitted(whole), near)
+}
+
+/// For each of `rects`, the segments among `pieces` one of whose padded
+/// pieces, cut as `allotments` allots, it is the first to hold.
+///
+/// Every padded piece is one of the boxes `rects` were fitted from, and
+/// fitting only merges, so one of `rects` holds it: each segment is kept by
+/// at least one rectangle, and by no more than it has pieces.
+fn segments_held(rects: &[Rect<f64>], pieces: &[Piece<'_>], allotments: &[u32]) -> Vec<Vec<Line<f64>>> {
+    let mut near = vec![Vec::new(); rects.len()];
+    for (piece, allotment) in pieces.iter().zip(allotments) {
+        match piece {
+            Piece::Segment(segment) => {
+                for held in planar_pieces(*segment, *allotment).map(padded) {
+                    if let Some(kept) = rects.iter().position(|rect| rect.covers(&held)).and_then(|index| near.get_mut(index))
+                        && kept.last() != Some(segment)
+                    {
+                        kept.push(*segment);
+                    }
+                }
+            }
+            Piece::Position(_) | Piece::Part(_) | Piece::Meeting(_) => {}
+        }
+    }
+    near
 }
 
 /// The box on the plane holding a position or polygon parts, `None` for a
