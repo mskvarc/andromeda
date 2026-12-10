@@ -4,6 +4,7 @@
 use crate::{
     current_attribute::{
         staged_grains::{GrainArrays, StagedGrains, grains_cte, with_grains_alias},
+        staged_removals::with_removals_alias,
         staged_rows::StagedRows,
         staging::{instances_cte, with_instances_alias},
         write::{DroppedRows, added_rows, dropped_rows, moved_rows, rewritten_rows, vanished_rows, with_dropped_using},
@@ -87,12 +88,15 @@ use sqlx::{Postgres, Transaction};
 ///      grains AS (SELECT g.id, g.attribute_name_key, g.dataset_key, g.ordinal FROM UNNEST($42::text[], …) AS g(…)),
 ///      gone AS (DELETE FROM current_attributes WHERE entity_key IN (SELECT entity_key FROM ents WHERE id = ANY($46::text[]))
 ///               AND (<the row's grain>) NOT IN (<every staged grain>)),
-///      removed AS NOT MATERIALIZED (SELECT ents.entity_key, grains.attribute_name_key, grains.dataset_key FROM ents JOIN grains ON grains.id = ents.id
-///                                   WHERE grains.ordinal IS NULL OFFSET 0),
-///      dropped AS (DELETE FROM current_attributes AS doomed USING removed WHERE <the row's grain> = <the removed grain>),
+///      removed AS NOT MATERIALIZED (SELECT ents.entity_key, k.attribute_name_key, k.first_key, k.last_key
+///                                   FROM ents JOIN UNNEST($47::text[], …) AS k(id, attribute_name_key, first_key, last_key) ON k.id = ents.id
+///                                   OFFSET 0),
+///      dropped AS (DELETE FROM current_attributes AS doomed USING removed
+///                  WHERE doomed.entity_key = removed.entity_key AND doomed.attribute_name_key = removed.attribute_name_key
+///                    AND doomed.dataset_key = ANY(($51::text[])[removed.first_key:removed.last_key])),
 ///      moved AS (UPDATE current_attributes SET ordinal = reordered.ordinal
 ///                FROM (SELECT ents.entity_key, grains.attribute_name_key, grains.dataset_key, grains.ordinal FROM ents JOIN grains ON grains.id = ents.id
-///                      WHERE grains.ordinal IS NOT NULL OFFSET 0) AS reordered
+///                      OFFSET 0) AS reordered
 ///                WHERE <the row's grain> = <the moved grain> AND (current_attributes.ordinal) IS DISTINCT FROM (reordered.ordinal)),
 ///      attrs AS (UPDATE current_attributes SET ordinal = restated.ordinal, …
 ///                FROM (SELECT ents.entity_key, instances.… FROM ents JOIN instances ON instances.id = ents.id OFFSET 0) AS restated
@@ -141,14 +145,16 @@ use sqlx::{Postgres, Transaction};
 /// The attribute instances are written as each entity's edit says
 /// ([`RowEdit`](crate::current_attribute::row_edit::RowEdit)): a staged row
 /// updates its stored grain (clause 4.5.5) in place, keeping its `createdAt`,
-/// or is inserted when the grain is new; a staged grain with an ordinal moves
-/// its row there and a staged grain without one deletes its row; and an entity
+/// or is inserted when the grain is new; a moved grain moves its row to the
+/// ordinal it carries, and each (Entity, attribute) removal group deletes the
+/// rows of its dataset keys; and an entity
 /// whose staged rows are every row it keeps, named in the overwritten list,
 /// loses every stored grain none of them has. A row the edit does not name is
 /// not touched. A stored grain is reached by a probe of its primary key and a
 /// new one inserted plainly, so no row is locked before it is written
-/// ([`rewritten_rows`], [`added_rows`]); a moved or removed grain reaches its
-/// row by the same probe ([`moved_rows`], [`dropped_rows`]). The search row is rewritten only where
+/// ([`rewritten_rows`], [`added_rows`]); a moved grain reaches its row by the
+/// same probe ([`moved_rows`]), and a removal group its rows by one index scan
+/// of its key set ([`dropped_rows`]). The search row is rewritten only where
 /// a projected column actually differs from what is stored: `IS DISTINCT FROM`
 /// on every column, so a value-only write and a move leave it and every search
 /// index untouched. The location row ([`relocated`], [`first_location`]) is
@@ -184,12 +190,13 @@ pub(super) fn entity_update_statement<'entities>(
     staged_entities.push(Expr::val(entities.establishes_evolution.clone())); // clone: the bound value owns its array.
     let instance_arrays = rows.into_arrays(&mut external);
     let GrainArrays {
-        grains: grain_arrays,
+        moved,
+        removed: removals,
         overwritten,
     } = grains.into_arrays();
 
     let dropped = dropped_memberships(target);
-    let DroppedRows { removed, deletion } = dropped_rows(target, Ents);
+    let DroppedRows { removed, deletion } = dropped_rows(target, Ents, removals);
     let mut with = WithClause::new();
     with.cte(projection_cte(&columns, staged_entities, ProjectedWrite::Update))
         .cte(
@@ -233,7 +240,7 @@ pub(super) fn entity_update_statement<'entities>(
         .cte(CommonTableExpression::new().table_name(Relocated).query(relocated(target)).to_owned())
         .cte(CommonTableExpression::new().table_name(Located).query(first_location(target)?).to_owned())
         .cte(instances_cte(instance_arrays))
-        .cte(grains_cte(grain_arrays))
+        .cte(grains_cte(moved))
         .cte(
             CommonTableExpression::new()
                 .table_name(Gone)
@@ -257,10 +264,10 @@ pub(super) fn entity_update_statement<'entities>(
             .take(),
     );
 
-    let statement = with_dropped_using(with_grains_alias(with_instances_alias(with_staged_alias(
+    let statement = with_dropped_using(with_removals_alias(with_grains_alias(with_instances_alias(with_staged_alias(
         UnnestAliased::new(statement),
         &columns,
-    ))));
+    )))));
     Ok(ExternallyBound::new(statement, external))
 }
 
@@ -419,8 +426,9 @@ mod tests {
         // The write instant binds once as the stamp and once in the refusal
         // each of the four columns of the current state tests, and once in
         // the refusal each of the three evolution columns tests and once as
-        // each of the two proposed evolution instants.
-        let binds = update_staging_columns().len() + ROW_COLUMNS.len() + 1 + 5 + 5 + 5;
+        // each of the two proposed evolution instants. The removal groups bind
+        // their four columns and the dataset keys they bound.
+        let binds = update_staging_columns().len() + ROW_COLUMNS.len() + 1 + 5 + 5 + 5 + 4 + 1;
         pretty_assertions::assert_eq!(
             placeholders(&sql),
             (1..=u32::try_from(binds).expect("a small count")).collect::<BTreeSet<u32>>()
@@ -461,6 +469,7 @@ mod tests {
         let sql = update();
         assert!(!sql.to_lowercase().contains("ordinality"), "{sql}");
         assert!(sql.contains(r#""grains"."id" = "ents"."id""#), "{sql}");
+        assert!(sql.contains(r#""k"."id" = "ents"."id""#), "{sql}");
         assert!(sql.contains(r#""instances"."id" = "ents"."id""#), "{sql}");
     }
 

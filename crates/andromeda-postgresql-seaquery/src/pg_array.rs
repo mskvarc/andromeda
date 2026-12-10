@@ -1,6 +1,9 @@
 //! PostgreSQL array constructs sea-query has no native form for.
 
-use crate::literal::{false_literal, true_literal};
+use crate::{
+    identifier::quoted_column,
+    literal::{false_literal, true_literal},
+};
 use sea_query::{Expr, ExprTrait, Func, Iden, Nullable, QueryStatementBuilder, SelectStatement, SimpleExpr, Value, ValueType};
 
 /// `ARRAY(subquery)`: a single-column result set collected into one Postgres
@@ -68,6 +71,18 @@ pub fn array_subscript(array: SimpleExpr, position: SimpleExpr) -> SimpleExpr {
     // sea-query substitutes nothing inside a bracketed span of a template, so
     // the brackets are operands of their own, as in `array_literal`.
     Expr::cust_with_exprs("$1 $2 $3 $4 $5", [Expr::cust("("), array, Expr::cust(")["), position, Expr::cust("]")])
+}
+
+/// `(array)[relation.first:relation.last]` - the elements of `array` from the
+/// 1-based position the column `first` of `relation` holds through the one
+/// `last` holds, in array order: empty when `first` lies past `last`, NULL for
+/// a NULL bound.
+#[must_use]
+pub fn array_slice(array: SimpleExpr, relation: &dyn Iden, first: &dyn Iden, last: &dyn Iden) -> SimpleExpr {
+    // sea-query copies a bracketed span of a template as it stands, so the
+    // bounds are spelled into it as quoted columns, which bind no value.
+    let bounds = format!("[{}:{}]", quoted_column(relation, first), quoted_column(relation, last));
+    Expr::cust_with_exprs(format!("($1){bounds}"), [array])
 }
 
 /// `ARRAY[element, ...]` - an array built from expressions, such as the
@@ -277,23 +292,28 @@ where
 
 #[cfg(test)]
 mod tests {
-    use crate::pg_array::{
-        all,
-        any,
-        array_append,
-        array_element,
-        array_literal,
-        array_of_subquery,
-        array_position,
-        array_positions,
-        array_prefix,
-        array_subscript,
-        cardinality,
-        has_elements,
-        is_any_of,
-        is_none_of,
-        nullable_array,
-        width_bucket,
+    use crate::{
+        cast::cast,
+        pg_array::{
+            all,
+            any,
+            array_append,
+            array_element,
+            array_literal,
+            array_of_subquery,
+            array_position,
+            array_positions,
+            array_prefix,
+            array_slice,
+            array_subscript,
+            cardinality,
+            has_elements,
+            is_any_of,
+            is_none_of,
+            nullable_array,
+            width_bucket,
+        },
+        pg_type::PostgresType,
     };
     use pretty_assertions::assert_eq;
     use sea_query::{Alias, ArrayType, Expr, ExprTrait, PostgresQueryBuilder, Query, SimpleExpr, Value};
@@ -371,6 +391,21 @@ mod tests {
             .to_owned()
             .build(PostgresQueryBuilder);
         assert_eq!(sql, "SELECT ( $1 )[ \"position\" ]");
+        assert_eq!(values.0.len(), 1);
+    }
+
+    #[test]
+    fn an_array_slice_renders_its_bounds() {
+        let (sql, values) = Query::select()
+            .expr(array_slice(
+                cast(Expr::val(vec!["a".to_owned(), "b".to_owned()]), PostgresType::TextArray),
+                &Alias::new("r"),
+                &Alias::new("first_key"),
+                &Alias::new("last_key"),
+            ))
+            .to_owned()
+            .build(PostgresQueryBuilder);
+        assert_eq!(sql, r#"SELECT ($1::text[])["r"."first_key":"r"."last_key"]"#);
         assert_eq!(values.0.len(), 1);
     }
 
