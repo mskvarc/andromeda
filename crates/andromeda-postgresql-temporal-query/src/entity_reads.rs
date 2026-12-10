@@ -17,7 +17,10 @@
 //! count its one element, and the plan cache keeps the generic plan with no
 //! setting of its own. A page of several stays one bound array, so the number
 //! of statement texts does not grow with the page size, and is planned
-//! generically on purpose.
+//! generically and serially on purpose. It then runs on an idle session opened
+//! with those settings, with no transaction of its own to set them. Serial
+//! planning changes no plan: the LATERAL is driven by a function scan, which
+//! is never a partial path, so the generic plan holds no `Gather`.
 
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_postgresql_query::history_source::HistoryOf;
@@ -94,12 +97,13 @@ pub(crate) fn read_entity_of() -> HistoryOf {
 
 /// How PostgreSQL may plan a statement [`each_entity`] builds over
 /// `entity_ids`: the plan cache's own choice for one identifier, whose
-/// generic plan it adopts, and the generic plan for any other number.
+/// generic plan it adopts, and the generic plan without parallel workers for
+/// any other number, which the planned sessions run.
 #[must_use]
 pub const fn entity_read_planning(entity_ids: &[Identifier]) -> StatementPlanning {
     match entity_ids {
         [_] => StatementPlanning::Cached,
-        [] | [_, _, ..] => StatementPlanning::Generic,
+        [] | [_, _, ..] => StatementPlanning::GenericSerial,
     }
 }
 
@@ -137,23 +141,34 @@ mod tests {
     fn every_entity_is_bound_in_one_array_and_read_in_a_lateral() {
         let statement = read_of(&ids());
         assert_statement_snapshot!("entity-reads-every-entity-is-bound-in-one-array-and-read-in-a-lateral", statement);
-        assert_eq!(entity_read_planning(&ids()), StatementPlanning::Generic);
     }
 
     /// One identifier binds as the one element of an array constructor, which
     /// a generic plan counts as the one row it is.
     #[test]
     fn one_entity_binds_its_identifier_as_the_element_of_an_array_constructor() {
-        let one = &ids()[..1];
-        let statement = read_of(one);
+        let statement = read_of(&ids()[..1]);
         assert_statement_snapshot!("entity-reads-one-entity-binds-its-identifier-as-the-element-of-an-array-constructor", statement);
-        pretty_assertions::assert_eq!(entity_read_planning(one), StatementPlanning::Cached);
     }
 
     #[test]
     fn an_empty_page_reads_an_empty_array_planned_generically() {
         let statement = read_of(&[]);
         assert_statement_snapshot!("entity-reads-an-empty-page-reads-an-empty-array-planned-generically", statement);
-        pretty_assertions::assert_eq!(entity_read_planning(&[]), StatementPlanning::Generic);
+    }
+
+    #[test]
+    fn several_identifiers_read_under_the_serial_generic_plan() {
+        pretty_assertions::assert_eq!(entity_read_planning(&ids()), StatementPlanning::GenericSerial);
+    }
+
+    #[test]
+    fn no_identifier_reads_under_the_serial_generic_plan() {
+        pretty_assertions::assert_eq!(entity_read_planning(&[]), StatementPlanning::GenericSerial);
+    }
+
+    #[test]
+    fn one_identifier_reads_under_the_plan_cache() {
+        pretty_assertions::assert_eq!(entity_read_planning(&ids()[..1]), StatementPlanning::Cached);
     }
 }
