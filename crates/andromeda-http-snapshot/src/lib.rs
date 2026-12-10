@@ -12,6 +12,7 @@ andromeda_architecture_checks::dependency_boundary! {
         "andromeda-failure-classification",
         "andromeda-federation",
         "andromeda-http-extraction",
+        "andromeda-http-middleware",
         "andromeda-http-response",
         "andromeda-jsonld",
         "andromeda-ngsi-ld-lexicon",

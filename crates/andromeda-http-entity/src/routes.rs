@@ -2,11 +2,11 @@
 
 use crate::{attribute, entity, entity_operations, entity_type, state::EntityRouteServices};
 use andromeda_extensions::enabled::EnabledExtensions;
-use andromeda_http_extraction::{accept_language::AcceptLanguageReading, scoped_response::echo_scope_headers, tenant_state::TenantServicesResolver};
+use andromeda_http_extraction::{accept_language::AcceptLanguageReading, scoped_response::SnapshotEcho, tenant_state::TenantServicesResolver};
+use andromeda_http_middleware::exchange_hook::ExchangeHookLayer;
 use axum::{
     Extension,
     Router,
-    middleware::from_fn,
     routing::{delete, get, patch, post, put},
 };
 use std::sync::Arc;
@@ -67,7 +67,7 @@ impl EntityRoutes {
             .nest("/entityOperations", entity_operation_routes)
             .nest("/types", type_routes)
             .nest("/attributes", attribute_routes)
-            .layer(from_fn(echo_scope_headers))
+            .layer(ExchangeHookLayer::new(SnapshotEcho))
             .with_state(state);
         EntityRoutes { router }
     }

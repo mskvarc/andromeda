@@ -156,7 +156,7 @@ pub(crate) async fn query(
 /// entry's kind resolved (RFC 7232 section 5). A HEAD request runs this handler
 /// and loses the body on the way out, so it answers with exactly the headers a
 /// GET does. The route marks every answer, errors included, as varying on the
-/// tenant header ([`crate::served_document::vary_on_tenant`]).
+/// tenant header ([`crate::served_document::VaryOnTenant`]).
 pub(crate) async fn get(
     ValidatedQuery(params): ValidatedQuery<ServeParams>,
     ExistingTenantState(state): ContextRegistryTenantState,

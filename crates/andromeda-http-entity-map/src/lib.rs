@@ -22,6 +22,7 @@ andromeda_architecture_checks::dependency_boundary! {
         "andromeda-http-context-registry",
         "andromeda-http-extraction",
         "andromeda-http-headers",
+        "andromeda-http-middleware",
         "andromeda-http-response",
         "andromeda-http-temporal",
         "andromeda-jsonld",

@@ -1,31 +1,42 @@
 //! Request metrics for the API listener: each answered request, its latency
 //! and the requests in progress, labelled by the route the request matched.
 
+use andromeda_http_middleware::exchange_hook::ExchangeHook;
 use andromeda_telemetry::http::{HttpEndpoint, HttpMethod, HttpRequestObservation, SCRAPE_PATH};
 use axum::{
-    extract::{MatchedPath, Request},
-    http::Method,
-    middleware::Next,
-    response::Response,
+    extract::MatchedPath,
+    http::{Method, Request, Response},
 };
 use std::sync::Arc;
 
-/// Observe one request: pending while it runs, then counted and timed under
-/// the status it was answered with. A scrape of the metrics is not observed.
+/// Observes every request: pending while it runs, then counted and timed
+/// under the status it was answered with. A scrape of the metrics is not
+/// observed, and a request whose answer is dropped unfinished leaves the
+/// pending count without being counted.
 ///
 /// Installed with `Router::layer`, so routing has already put the matched
 /// route template in the request's extensions; a request no route matched
 /// carries none and is labelled `unmatched`.
-pub(crate) async fn observe_request(request: Request, next: Next) -> Response {
-    let endpoint = match request.extensions().get::<MatchedPath>() {
-        Some(route) if route.as_str() == SCRAPE_PATH => return next.run(request).await,
-        Some(route) => HttpEndpoint::Route(Arc::from(route.as_str())),
-        None => HttpEndpoint::Unmatched,
-    };
-    let observation = HttpRequestObservation::start(http_method(request.method()), endpoint);
-    let response = next.run(request).await;
-    observation.finish(response.status().as_u16());
-    response
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct RequestMetrics;
+
+impl ExchangeHook for RequestMetrics {
+    type Carried = Option<HttpRequestObservation>;
+
+    fn on_request<B>(&self, request: &mut Request<B>) -> Option<HttpRequestObservation> {
+        let endpoint = match request.extensions().get::<MatchedPath>() {
+            Some(route) if route.as_str() == SCRAPE_PATH => return None,
+            Some(route) => HttpEndpoint::Route(Arc::from(route.as_str())),
+            None => HttpEndpoint::Unmatched,
+        };
+        Some(HttpRequestObservation::start(http_method(request.method()), endpoint))
+    }
+
+    fn on_response<B>(carried: Option<HttpRequestObservation>, response: &mut Response<B>) {
+        if let Some(observation) = carried {
+            observation.finish(response.status().as_u16());
+        }
+    }
 }
 
 /// The `method` label of `method`: one of the methods RFC 9110 section 9.3 and
@@ -47,7 +58,8 @@ fn http_method(method: &Method) -> HttpMethod {
 
 #[cfg(test)]
 mod tests {
-    use crate::stack::request_metrics::{http_method, observe_request};
+    use crate::stack::request_metrics::{RequestMetrics, http_method};
+    use andromeda_http_middleware::exchange_hook::ExchangeHookLayer;
     use andromeda_telemetry::{
         http::{HttpMethod, SCRAPE_PATH},
         names::{HTTP_REQUESTS_PENDING, HTTP_REQUESTS_TOTAL},
@@ -57,7 +69,6 @@ mod tests {
         Router,
         body::Body,
         http::{Method, Request, StatusCode},
-        middleware,
         routing::get,
     };
     use std::error::Error;
@@ -68,7 +79,7 @@ mod tests {
         Router::new()
             .route("/entities/{entity_id}", get(|| async { StatusCode::OK }))
             .route(SCRAPE_PATH, get(|| async { "scrape" }))
-            .layer(middleware::from_fn(observe_request))
+            .layer(ExchangeHookLayer::new(RequestMetrics))
     }
 
     /// Send each of `requests` through [`router`] inside the recorder's local scope.

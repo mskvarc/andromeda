@@ -16,6 +16,7 @@ workspace = true
 andromeda-context-space.workspace = true
 andromeda-failure-classification.workspace = true
 andromeda-http-headers.workspace = true
+andromeda-http-middleware.workspace = true
 andromeda-http-response.workspace = true
 andromeda-json-literal.workspace = true
 andromeda-jsonld.workspace = true
@@ -48,6 +49,7 @@ serde_urlencoded = "0.7.1"
 strum = { version = "0.28.0", features = ["derive"] }
 thiserror = "2.0.21"
 tokio = { version = "1.54.1", features = ["rt", "sync"] }
+tower = "0.5.3"
 tracing = "0.1.44"
 url = "2.5.9"
 

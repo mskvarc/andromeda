@@ -17,6 +17,7 @@ andromeda-context-registry.workspace = true
 andromeda-failure-classification.workspace = true
 andromeda-http-extraction.workspace = true
 andromeda-http-headers.workspace = true
+andromeda-http-middleware.workspace = true
 andromeda-http-response.workspace = true
 andromeda-json-literal.workspace = true
 andromeda-jsonld.workspace = true

@@ -14,6 +14,7 @@ andromeda_architecture_checks::dependency_boundary! {
         "andromeda-http-entity-map",
         "andromeda-http-extraction",
         "andromeda-http-health",
+        "andromeda-http-middleware",
         "andromeda-http-notification-receiver",
         "andromeda-http-registration",
         "andromeda-http-response",

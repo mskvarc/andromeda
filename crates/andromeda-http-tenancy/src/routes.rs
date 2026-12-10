@@ -1,9 +1,10 @@
 //! Typed, state-complete tenant-management route inventory.
 
 use crate::{handler, state::TenancyRouteState};
-use andromeda_http_extraction::snapshot_scope_guard::reject_snapshot_scope;
+use andromeda_http_extraction::snapshot_scope_guard::SnapshotScopeGuard;
+use andromeda_http_middleware::request_guard::RequestGuardLayer;
 use andromeda_tenancy::{administration::TenantAdministration, usage_probe::TenantUsageProbe};
-use axum::{Router, middleware::from_fn, routing::get};
+use axum::{Router, routing::get};
 use std::sync::Arc;
 
 /// Whether the tenant-management surface is routed.
@@ -44,7 +45,7 @@ impl TenancyRoutes {
         }
         let router = router.with_state(TenancyRouteState::new(administration, usage));
         TenancyRoutes {
-            router: Router::new().nest("/tenants", router).layer(from_fn(reject_snapshot_scope)),
+            router: Router::new().nest("/tenants", router).layer(RequestGuardLayer::new(SnapshotScopeGuard)),
         }
     }
 

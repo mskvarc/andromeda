@@ -23,11 +23,18 @@
 
 use iri_rs::IriBuf;
 use std::{cell::RefCell, collections::HashSet, future::Future};
+use tokio::task::futures::TaskLocalFuture;
 
 tokio::task_local! {
     /// Context URLs already counted in the current operation.
-    static OPERATION_HITS: RefCell<HashSet<IriBuf>>;
+    static OPERATION_HITS: OperationHits;
 }
+
+/// The context URLs one operation scope has already counted.
+pub struct OperationHits(
+    /// The URLs whose first access the scope has counted.
+    RefCell<HashSet<IriBuf>>,
+);
 
 /// Whether a context access is the first of its URL in the current operation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -38,17 +45,17 @@ pub(crate) enum HitAccounting {
     AlreadyCounted,
 }
 
-/// Run `future` within a fresh operation scope.
+/// `future`, run within a fresh operation scope once polled.
 ///
 /// Every context access made while the future runs on this task counts at most
 /// once per URL. Nesting re-scopes: an inner call establishes its own fresh set,
 /// which is the correct reading when a boundary is entered directly rather than
 /// through an outer one.
-pub async fn run_in_operation_scope<F>(future: F) -> F::Output
+pub fn run_in_operation_scope<F>(future: F) -> TaskLocalFuture<OperationHits, F>
 where
     F: Future,
 {
-    OPERATION_HITS.scope(RefCell::new(HashSet::new()), future).await
+    OPERATION_HITS.scope(OperationHits(RefCell::new(HashSet::new())), future)
 }
 
 /// Record an access and report whether it is the first for `url` in this scope.
@@ -57,7 +64,7 @@ where
 /// resolution that is not part of a bounded operation is counted as it happens.
 pub(crate) fn record_access(url: &IriBuf) -> HitAccounting {
     OPERATION_HITS
-        .try_with(|seen| {
+        .try_with(|OperationHits(seen)| {
             if seen.borrow().contains(url) {
                 HitAccounting::AlreadyCounted
             } else {

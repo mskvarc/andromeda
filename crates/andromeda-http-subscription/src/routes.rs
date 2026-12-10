@@ -1,10 +1,10 @@
 //! Typed, state-complete inventory of subscription routes.
 
 use crate::{csource_subscription, state::SubscriptionRouteServices, subscription};
-use andromeda_http_extraction::{scoped_response::echo_scope_headers, snapshot_scope_guard::reject_snapshot_scope, tenant_state::TenantServicesResolver};
+use andromeda_http_extraction::{scoped_response::SnapshotEcho, snapshot_scope_guard::SnapshotScopeGuard, tenant_state::TenantServicesResolver};
+use andromeda_http_middleware::{exchange_hook::ExchangeHookLayer, request_guard::RequestGuardLayer};
 use axum::{
     Router,
-    middleware::from_fn,
     routing::{get, post},
 };
 use std::sync::Arc;
@@ -27,7 +27,7 @@ impl SubscriptionRoutes {
                 "/{subscription_id}",
                 get(subscription::get).patch(subscription::update).delete(subscription::delete),
             )
-            .layer(from_fn(echo_scope_headers));
+            .layer(ExchangeHookLayer::new(SnapshotEcho));
         let csource_subscriptions = Router::new()
             .route("/", post(csource_subscription::create).get(csource_subscription::query))
             .route(
@@ -36,7 +36,7 @@ impl SubscriptionRoutes {
                     .patch(csource_subscription::update)
                     .delete(csource_subscription::delete),
             )
-            .layer(from_fn(reject_snapshot_scope));
+            .layer(RequestGuardLayer::new(SnapshotScopeGuard));
         let router = Router::new()
             .nest("/subscriptions", subscriptions)
             .nest("/csourceSubscriptions", csource_subscriptions)

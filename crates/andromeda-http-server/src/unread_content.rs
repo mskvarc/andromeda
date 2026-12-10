@@ -4,20 +4,18 @@
 //! RFC 9110 section 10.1.1: "A server that responds with a final status code
 //! before reading the entire request content SHOULD indicate whether it
 //! intends to close the connection", and over HTTP/1.x closing it is the only
-//! way to stop the upload. Every response is checked here, whichever layer
-//! produced it (a `404` or `405` of the routing, a bare `411`, a `415`, a
-//! `413`, a `408` or any other refusal), so none of them has to announce the
-//! close itself. The announcement lets the connection close in stages
-//! ([`crate::staged_close_stream`]), so a client still sending reads the
-//! response instead of a reset. HTTP/2 and HTTP/3 stop an unread upload with a
-//! stream reset, and RFC 9113 section 8.2.2 forbids the field there.
+//! way to stop the upload. The connection's service checks every response
+//! here, whichever layer produced it (a `404` or `405` of the routing, a bare
+//! `411`, a `415`, a `413`, a `408` or any other refusal), so none of them has
+//! to announce the close itself. The announcement lets the connection close in
+//! stages, so a client still sending reads the response instead of a reset.
+//! HTTP/2 and HTTP/3 stop an unread upload with a stream reset, and RFC 9113
+//! section 8.2.2 forbids the field there.
 
 use axum::{
+    BoxError,
     body::{Body, Bytes, HttpBody},
-    extract::Request,
-    http::Version,
-    middleware::Next,
-    response::Response,
+    http::{Request, Response, Version},
 };
 use headers::{Connection, HeaderMapExt};
 use http_body::{Frame, SizeHint};
@@ -30,39 +28,63 @@ use std::{
     task::{Context, Poll},
 };
 
-/// Announce `Connection: close` on the response to an HTTP/1.x request whose
-/// content was not read to its end by the time the response was ready.
-pub(crate) async fn announce_close_of_unread_content(request: Request, next: Next) -> Response {
-    if request.version() >= Version::HTTP_2 || request.body().is_end_stream() {
-        return next.run(request).await;
+/// The watch on whether an HTTP/1.x request's content was read to its end.
+#[derive(Debug)]
+pub(crate) struct UnreadContent(
+    /// Raised once the content was read to its end; absent when nothing of
+    /// the request is watched.
+    Option<Arc<AtomicBool>>,
+);
+
+impl UnreadContent {
+    /// `request` with its content as the broker's service reads it, and the
+    /// watch on that content.
+    ///
+    /// Only the content of an HTTP/1.x request is watched, and only when it
+    /// has any: a request without content leaves nothing unread.
+    pub(crate) fn watch<B>(request: Request<B>) -> (Request<Body>, UnreadContent)
+    where
+        B: HttpBody<Data = Bytes> + Send + Unpin + 'static,
+        B::Error: Into<BoxError>,
+    {
+        if request.version() >= Version::HTTP_2 || request.body().is_end_stream() {
+            return (request.map(Body::new), UnreadContent(None));
+        }
+        let read_to_end = Arc::new(AtomicBool::new(false));
+        let watched = request.map(|inner| {
+            Body::new(ReadContent {
+                inner,
+                read_to_end: Arc::clone(&read_to_end),
+            })
+        });
+        (watched, UnreadContent(Some(read_to_end)))
     }
-    let read_to_end = Arc::new(AtomicBool::new(false));
-    let watched = request.map(|inner| {
-        Body::new(ReadContent {
-            inner,
-            read_to_end: Arc::clone(&read_to_end),
-        })
-    });
-    let mut response = next.run(watched).await;
-    if !read_to_end.load(Ordering::Acquire) {
-        response.headers_mut().typed_insert(Connection::close());
+
+    /// Announce `Connection: close` on `response` when the watched content
+    /// was not read to its end by the time the response was ready.
+    pub(crate) fn announce_close_if_unread<B>(&self, response: &mut Response<B>) {
+        if self.0.as_ref().is_some_and(|read_to_end| !read_to_end.load(Ordering::Acquire)) {
+            response.headers_mut().typed_insert(Connection::close());
+        }
     }
-    response
 }
 
 /// A request body that records whether it was read to its end.
-struct ReadContent {
+struct ReadContent<B> {
     /// The body as the connection delivers it.
-    inner: Body,
+    inner: B,
     /// Raised once `inner` has nothing more to deliver.
     read_to_end: Arc<AtomicBool>,
 }
 
-impl HttpBody for ReadContent {
+impl<B> HttpBody for ReadContent<B>
+where
+    B: HttpBody<Data = Bytes> + Unpin,
+{
     type Data = Bytes;
-    type Error = axum::Error;
+    type Error = B::Error;
 
-    fn poll_frame(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Result<Frame<Bytes>, axum::Error>>> {
+    fn poll_frame(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Result<Frame<Bytes>, B::Error>>> {
         let content = self.get_mut();
         let polled = Pin::new(&mut content.inner).poll_frame(cx);
         // A reader may stop at the last frame once the body reports its end,
@@ -84,12 +106,11 @@ impl HttpBody for ReadContent {
 
 #[cfg(test)]
 mod tests {
-    use crate::unread_content::announce_close_of_unread_content;
+    use crate::unread_content::UnreadContent;
     use axum::{
         Router,
         body::{Body, to_bytes},
         http::{Request, StatusCode, Version, header::CONNECTION},
-        middleware::from_fn,
         routing::post,
     };
     use pretty_assertions::assert_eq;
@@ -108,14 +129,15 @@ mod tests {
                 }),
             )
             .route("/refuse", post(|| async { StatusCode::UNSUPPORTED_MEDIA_TYPE }))
-            .layer(from_fn(announce_close_of_unread_content))
     }
 
     /// The `Connection` field of the answer to a `POST` of `content` to `path`
     /// over `version`.
     async fn connection_field(path: &str, version: Version, content: Body) -> Option<String> {
         let request = Request::post(path).version(version).body(content).expect("a valid request");
-        let response = router().oneshot(request).await.expect("the router answers");
+        let (request, unread) = UnreadContent::watch(request);
+        let mut response = router().oneshot(request).await.expect("the router answers");
+        unread.announce_close_if_unread(&mut response);
         response.headers().get(CONNECTION).and_then(|value| value.to_str().ok()).map(str::to_owned)
     }
 

@@ -15,6 +15,7 @@ workspace = true
 [dependencies]
 andromeda-failure-classification.workspace = true
 andromeda-http-extraction.workspace = true
+andromeda-http-middleware.workspace = true
 andromeda-http-response.workspace = true
 andromeda-jsonld.workspace = true
 andromeda-ngsi-ld-lexicon.workspace = true

@@ -16,6 +16,7 @@ workspace = true
 andromeda-failure-classification.workspace = true
 andromeda-http-extraction.workspace = true
 andromeda-http-headers.workspace = true
+andromeda-http-middleware.workspace = true
 andromeda-http-response.workspace = true
 andromeda-ngsi-ld-lexicon.workspace = true
 andromeda-ngsi-ld-model.workspace = true

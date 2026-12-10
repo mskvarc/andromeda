@@ -13,7 +13,7 @@ use hyper_util::{rt::TokioExecutor, server::conn::auto::Builder};
 /// limit is smaller than its measured size, since each field costs 4 raw
 /// octets against 32, so only a head over the limit fills the buffer and is
 /// refused 431 there; the rest are measured by
-/// [`refuse_oversized_http1_section`](crate::field_section::refuse_oversized_http1_section).
+/// [`HeaderSectionPolicy::refusal`](crate::field_section::HeaderSectionPolicy::refusal).
 /// Its count of header lines is raised to the most fields a section within
 /// the limit can hold, so the count never refuses what HTTP/2 accepts.
 pub(crate) fn connection_builder(limit: HeaderSectionLimit) -> Builder<TokioExecutor> {

@@ -571,6 +571,7 @@ dependencies = [
  "andromeda-http-entity-map",
  "andromeda-http-extraction",
  "andromeda-http-health",
+ "andromeda-http-middleware",
  "andromeda-http-notification-receiver",
  "andromeda-http-registration",
  "andromeda-http-response",
@@ -606,6 +607,7 @@ dependencies = [
  "andromeda-component-report",
  "andromeda-failure-classification",
  "andromeda-http-extraction",
+ "andromeda-http-middleware",
  "andromeda-http-response",
  "andromeda-ngsi-ld-lexicon",
  "axum",
@@ -625,6 +627,7 @@ dependencies = [
  "andromeda-failure-classification",
  "andromeda-http-extraction",
  "andromeda-http-headers",
+ "andromeda-http-middleware",
  "andromeda-http-response",
  "andromeda-json-literal",
  "andromeda-jsonld",
@@ -669,6 +672,7 @@ dependencies = [
  "andromeda-http-context-registry",
  "andromeda-http-extraction",
  "andromeda-http-headers",
+ "andromeda-http-middleware",
  "andromeda-http-response",
  "andromeda-json-literal",
  "andromeda-jsonld",
@@ -716,6 +720,7 @@ dependencies = [
  "andromeda-http-context-registry",
  "andromeda-http-extraction",
  "andromeda-http-headers",
+ "andromeda-http-middleware",
  "andromeda-http-response",
  "andromeda-http-temporal",
  "andromeda-jsonld",
@@ -749,6 +754,7 @@ dependencies = [
  "andromeda-context-space",
  "andromeda-failure-classification",
  "andromeda-http-headers",
+ "andromeda-http-middleware",
  "andromeda-http-response",
  "andromeda-json-literal",
  "andromeda-jsonld",
@@ -832,6 +838,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "andromeda-http-middleware"
+version = "1.1.1"
+dependencies = [
+ "andromeda-architecture-checks",
+ "axum",
+ "pin-project",
+ "pretty_assertions",
+ "tokio",
+ "tower",
+]
+
+[[package]]
 name = "andromeda-http-notification-receiver"
 version = "1.1.1"
 dependencies = [
@@ -864,6 +882,7 @@ dependencies = [
  "andromeda-http-context-registry",
  "andromeda-http-extraction",
  "andromeda-http-headers",
+ "andromeda-http-middleware",
  "andromeda-http-response",
  "andromeda-jsonld",
  "andromeda-ngsi-ld-geometry",
@@ -935,6 +954,7 @@ dependencies = [
  "hyper",
  "hyper-util",
  "interprocess",
+ "pin-project",
  "pretty_assertions",
  "reqwest",
  "tempfile",
@@ -944,6 +964,7 @@ dependencies = [
  "tokio-rustls",
  "tower",
  "tracing",
+ "typed-builder",
 ]
 
 [[package]]
@@ -953,6 +974,7 @@ dependencies = [
  "andromeda-architecture-checks",
  "andromeda-failure-classification",
  "andromeda-http-extraction",
+ "andromeda-http-middleware",
  "andromeda-http-response",
  "andromeda-jsonld",
  "andromeda-ngsi-ld-lexicon",
@@ -979,6 +1001,7 @@ dependencies = [
  "andromeda-failure-classification",
  "andromeda-http-context-registry",
  "andromeda-http-extraction",
+ "andromeda-http-middleware",
  "andromeda-http-response",
  "andromeda-json-literal",
  "andromeda-jsonld",
@@ -1004,11 +1027,13 @@ dependencies = [
 name = "andromeda-http-stack"
 version = "1.1.1"
 dependencies = [
+ "allocation-counter",
  "andromeda-architecture-checks",
  "andromeda-configuration",
  "andromeda-failure-classification",
  "andromeda-http-extraction",
  "andromeda-http-headers",
+ "andromeda-http-middleware",
  "andromeda-http-response",
  "andromeda-http-tenancy",
  "andromeda-ngsi-ld-geometry",
@@ -1023,6 +1048,8 @@ dependencies = [
  "futures",
  "headers",
  "http-body",
+ "http-body-util",
+ "pin-project",
  "pretty_assertions",
  "serde_json",
  "thiserror 2.0.21",
@@ -1044,6 +1071,7 @@ dependencies = [
  "andromeda-http-context-registry",
  "andromeda-http-extraction",
  "andromeda-http-headers",
+ "andromeda-http-middleware",
  "andromeda-http-response",
  "andromeda-jsonld",
  "andromeda-ngsi-ld-geometry",
@@ -1092,6 +1120,7 @@ dependencies = [
  "andromeda-http-context-registry",
  "andromeda-http-extraction",
  "andromeda-http-headers",
+ "andromeda-http-middleware",
  "andromeda-http-response",
  "andromeda-jsonld",
  "andromeda-linked-retrieval",
@@ -1127,6 +1156,7 @@ dependencies = [
  "andromeda-failure-classification",
  "andromeda-http-extraction",
  "andromeda-http-headers",
+ "andromeda-http-middleware",
  "andromeda-http-response",
  "andromeda-ngsi-ld-lexicon",
  "andromeda-ngsi-ld-model",
@@ -7505,6 +7535,26 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 1.0.69",
+]
+
+[[package]]
+name = "pin-project"
+version = "1.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a6c2123f4708bbd422630a6dae7c03f678b1ce1f1c99e4c4b3beac69c8174cc9"
+dependencies = [
+ "pin-project-internal",
+]
+
+[[package]]
+name = "pin-project-internal"
+version = "1.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "358938fd6df944c1e44bb328b60fb275f13c804aac47ba26a1165d45a3f87756"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
 ]
 
 [[package]]

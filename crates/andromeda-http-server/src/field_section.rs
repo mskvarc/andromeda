@@ -11,9 +11,7 @@
 
 use andromeda_configuration::{header_section_limit::HeaderSectionLimit, schema::listener_transport::ListenerTransport};
 use axum::{
-    extract::{Request, State},
-    http::{HeaderValue, StatusCode, Version, header::HOST, uri::Authority},
-    middleware::Next,
+    http::{HeaderValue, Request, StatusCode, Version, header::HOST, uri::Authority},
     response::{IntoResponse, Response},
 };
 use headers::{Connection, HeaderMapExt};
@@ -35,8 +33,25 @@ pub struct HeaderSectionPolicy {
     pub transport: ListenerTransport,
 }
 
+impl HeaderSectionPolicy {
+    /// The bare 431 answering `request` when it is an HTTP/1.x request whose
+    /// header section is over the limit, as the HTTP/2 and HTTP/3 libraries
+    /// answer theirs; `None` for every other request.
+    ///
+    /// The request's content is never read, and over HTTP/1.1 closing the
+    /// connection is the only way to stop it, so the refusal announces the
+    /// close.
+    pub(crate) fn refusal<B>(self, request: &Request<B>) -> Option<Response> {
+        (request.version() < Version::HTTP_2 && field_section_size(request, self.transport) > usize::from(self.limit.octets())).then(|| {
+            let mut response = StatusCode::REQUEST_HEADER_FIELDS_TOO_LARGE.into_response();
+            response.headers_mut().typed_insert(Connection::close());
+            response
+        })
+    }
+}
+
 /// The size of `request`'s header section as HTTP/2 would carry it.
-pub(crate) fn field_section_size(request: &Request, transport: ListenerTransport) -> usize {
+pub(crate) fn field_section_size<B>(request: &Request<B>, transport: ListenerTransport) -> usize {
     let scheme = match transport {
         ListenerTransport::Plaintext => "http",
         ListenerTransport::Tls => "https",
@@ -68,31 +83,15 @@ const fn field_size(name: &str, value: usize) -> usize {
     name.len() + value + FIELD_OVERHEAD
 }
 
-/// Answer an HTTP/1.x request whose header section is over the limit with a
-/// bare 431, as the HTTP/2 and HTTP/3 libraries answer theirs.
-///
-/// The request's content is never read, and over HTTP/1.1 closing the
-/// connection is the only way to stop it, so the refusal announces the close.
-pub(crate) async fn refuse_oversized_http1_section(State(policy): State<HeaderSectionPolicy>, request: Request, next: Next) -> Response {
-    if request.version() < Version::HTTP_2 && field_section_size(&request, policy.transport) > usize::from(policy.limit.octets()) {
-        let mut response = StatusCode::REQUEST_HEADER_FIELDS_TOO_LARGE.into_response();
-        response.headers_mut().typed_insert(Connection::close());
-        response
-    } else {
-        next.run(request).await
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use crate::field_section::{HeaderSectionPolicy, field_section_size, refuse_oversized_http1_section};
+    use crate::field_section::{HeaderSectionPolicy, field_section_size};
     use andromeda_configuration::{header_section_limit::HeaderSectionLimit, schema::listener_transport::ListenerTransport};
     use axum::{
         Router,
         body::Body,
         extract::Request,
         http::{StatusCode, Version, header::CONNECTION},
-        middleware::from_fn_with_state,
         routing::get,
     };
     use pretty_assertions::assert_eq;
@@ -156,15 +155,16 @@ mod tests {
             limit: HeaderSectionLimit::MINIMUM,
             transport: ListenerTransport::Plaintext,
         };
-        let router = Router::new()
-            .route("/", get(|| async { "served" }))
-            .layer(from_fn_with_state(policy, refuse_oversized_http1_section));
+        let router = Router::new().route("/", get(|| async { "served" }));
         let request = Request::get("/")
             .version(version)
             .header("host", "h")
             .header("x", "v".repeat(value_length))
             .body(Body::empty())?;
-        let response = router.oneshot(request).await?;
+        let response = match policy.refusal(&request) {
+            Some(refusal) => refusal,
+            None => router.oneshot(request).await?,
+        };
         let connection = response.headers().get(CONNECTION).map(|value| value.to_str().map(str::to_owned)).transpose()?;
         Ok((response.status(), connection))
     }

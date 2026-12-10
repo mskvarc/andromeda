@@ -1,0 +1,24 @@
+[package]
+name = "andromeda-http-middleware"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+publish.workspace = true
+description = "Typed HTTP middleware primitives with unboxed futures: exchange hooks and request guards"
+
+[lints]
+workspace = true
+
+[dependencies]
+axum = "0.8.9"
+pin-project = "1.2.0"
+tower = "0.5.3"
+
+[dev-dependencies]
+andromeda-architecture-checks.workspace = true
+pretty_assertions = "1.4.1"
+tokio = { version = "1.54.1", features = ["macros", "rt"] }
+tower = { version = "0.5.3", features = ["util"] }

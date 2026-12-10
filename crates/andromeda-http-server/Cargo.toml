@@ -23,12 +23,14 @@ humantime = "2.4.0"
 hyper = "1.13.1"
 hyper-util = { version = "0.1.21", features = ["http1", "http2", "server-auto", "server-graceful", "service", "tokio"] }
 interprocess = { version = "2.4.11", features = ["tokio"] }
+pin-project = "1.2.0"
 thiserror = "2.0.21"
 tls-listener = { version = "0.11.2", default-features = false, features = ["rustls-aws-lc", "tokio-net"] }
 tokio = { version = "1.54.1", features = ["net", "sync", "time"] }
 tokio-rustls = { version = "0.26.6", default-features = false }
 tower = "0.5.3"
 tracing = "0.1.44"
+typed-builder = "0.23.2"
 
 [dev-dependencies]
 andromeda-architecture-checks.workspace = true

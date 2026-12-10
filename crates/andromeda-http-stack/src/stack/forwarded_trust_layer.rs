@@ -10,11 +10,8 @@ use andromeda_configuration::{
     schema::http::forwarded::{ForwardedConfig, ForwardedTrust},
 };
 use andromeda_http_extraction::forwarded_field_trust::ForwardedFieldTrust;
-use axum::{
-    extract::{ConnectInfo, Request, State},
-    middleware::Next,
-    response::Response,
-};
+use andromeda_http_middleware::exchange_hook::ExchangeHook;
+use axum::{extract::ConnectInfo, http::Request};
 use std::{
     net::{IpAddr, SocketAddr},
     sync::Arc,
@@ -55,25 +52,28 @@ impl ForwardedTrustPolicy {
     }
 }
 
-/// Installs on `request` whether its forwarded fields are believed, so the
+/// Installs on every request whether its forwarded fields are believed, so the
 /// origin extractor reads a decision rather than making one.
-pub(crate) async fn install_forwarded_trust(State(policy): State<ForwardedTrustPolicy>, mut request: Request, next: Next) -> Response {
-    let peer = request.extensions().get::<ConnectInfo<SocketAddr>>().map(|ConnectInfo(address)| address.ip());
-    request.extensions_mut().insert(policy.trust_for(peer));
-    next.run(request).await
+impl ExchangeHook for ForwardedTrustPolicy {
+    type Carried = ();
+
+    fn on_request<B>(&self, request: &mut Request<B>) {
+        let peer = request.extensions().get::<ConnectInfo<SocketAddr>>().map(|ConnectInfo(address)| address.ip());
+        request.extensions_mut().insert(self.trust_for(peer));
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::stack::forwarded_trust_layer::{ForwardedTrustPolicy, install_forwarded_trust};
+    use crate::stack::forwarded_trust_layer::ForwardedTrustPolicy;
     use andromeda_configuration::schema::http::forwarded::{ForwardedConfig, ForwardedTrust};
     use andromeda_http_extraction::forwarded_field_trust::ForwardedFieldTrust;
+    use andromeda_http_middleware::exchange_hook::ExchangeHookLayer;
     use axum::{
         Extension,
         Router,
         body::{Body, to_bytes},
         extract::{ConnectInfo, Request},
-        middleware::from_fn_with_state,
         routing::get,
     };
     use pretty_assertions::assert_eq;
@@ -140,7 +140,7 @@ mod tests {
                 "/probe",
                 get(|Extension(trust): Extension<ForwardedFieldTrust>| async move { format!("{trust:?}") }),
             )
-            .layer(from_fn_with_state(policy, install_forwarded_trust));
+            .layer(ExchangeHookLayer::new(policy));
         let mut request = Request::get("/probe").body(Body::empty())?;
         if let Some(peer) = peer {
             request.extensions_mut().insert(ConnectInfo(peer));
