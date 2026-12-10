@@ -1,0 +1,14 @@
+---
+source: crates/andromeda-postgresql-context-store/src/entity/census/delta.rs
+---
+INSERT INTO
+  "attribute_census" ("attribute_name_key", "instance_delta")
+SELECT
+  "i"."name_key",
+  SUM("i"."rows" * "i"."instances")
+FROM
+  "census_instances" AS "i"
+GROUP BY
+  "i"."name_key"
+HAVING
+  SUM("i"."rows" * "i"."instances") <> (0)

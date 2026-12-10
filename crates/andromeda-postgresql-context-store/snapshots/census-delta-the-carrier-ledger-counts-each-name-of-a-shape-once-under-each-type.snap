@@ -9,20 +9,23 @@ INSERT INTO
   )
 SELECT
   "t"."type_key",
-  "n"."name_key",
-  SUM("census_shapes"."rows")
+  "c"."name_key",
+  SUM("c"."rows")
 FROM
-  "census_shapes"
+  (
+    SELECT DISTINCT
+      "i"."shape_id",
+      "i"."types",
+      "i"."rows",
+      "i"."name_key"
+    FROM
+      "census_instances" AS "i"
+  ) AS "c"
   INNER JOIN LATERAL (
     SELECT
-      UNNEST("census_shapes"."types") AS "type_key"
-  ) AS "t" ON TRUE
-  INNER JOIN LATERAL (
-    SELECT DISTINCT
-      UNNEST("census_shapes"."names") AS "name_key"
-  ) AS "n" ON TRUE
+      UNNEST("c"."types") AS "type_key") AS "t" ON TRUE
 GROUP BY
   "t"."type_key",
-  "n"."name_key"
+  "c"."name_key"
 HAVING
-  SUM("census_shapes"."rows") <> (0)
+  SUM("c"."rows") <> (0)

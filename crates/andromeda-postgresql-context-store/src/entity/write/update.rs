@@ -100,6 +100,7 @@ use sqlx::{Postgres, Transaction};
 ///      added AS (INSERT INTO current_attributes (entity_key, …) SELECT ents.entity_key, instances.… FROM ents JOIN instances ON instances.id = ents.id
 ///                WHERE NOT EXISTS (<the stored row of the staged grain>)),
 ///      census_shapes AS (SELECT <image arrays>, SUM(±1) FROM srch … GROUP BY <image arrays>),
+///      census_instances AS (SELECT <shape>, name_key, kind, COUNT(*) … FROM census_shapes … GROUP BY name_key, kind),
 ///      census_types AS (INSERT INTO entity_type_census …), census_type_attributes AS (…), census_attributes AS (…),
 ///      census_carriers AS (INSERT INTO entity_type_carrier_census …)
 /// SELECT id, now(), latest_instant, establishes_evolution, held_modified_at, held_type_keys FROM stamped

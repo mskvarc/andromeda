@@ -98,10 +98,12 @@ use sqlx::{Postgres, Transaction};
 ///      instances AS (SELECT r.id, r.attribute_name_key, … FROM UNNEST($12::text[], …) AS r(…)),
 ///      attrs AS (INSERT INTO current_attributes (entity_key, …)
 ///                SELECT ins.entity_key, instances.… FROM ins JOIN instances ON instances.id = ins.id),
-///      census_types AS (INSERT INTO entity_type_census … FROM srch …),
-///      census_type_attributes AS (INSERT INTO entity_type_attribute_census … FROM srch …),
-///      census_attributes AS (INSERT INTO attribute_census … FROM srch …),
-///      census_carriers AS (INSERT INTO entity_type_carrier_census … FROM srch …)
+///      census_shapes AS (SELECT <image arrays>, SUM(1) FROM srch … GROUP BY <image arrays>),
+///      census_instances AS (SELECT <shape>, name_key, kind, COUNT(*) … FROM census_shapes … GROUP BY name_key, kind),
+///      census_types AS (INSERT INTO entity_type_census … FROM census_shapes …),
+///      census_type_attributes AS (INSERT INTO entity_type_attribute_census … FROM census_instances …),
+///      census_attributes AS (INSERT INTO attribute_census … FROM census_instances …),
+///      census_carriers AS (INSERT INTO entity_type_carrier_census … FROM census_instances …)
 /// SELECT id, established, now(), latest_instant FROM stamped
 /// ```
 ///
