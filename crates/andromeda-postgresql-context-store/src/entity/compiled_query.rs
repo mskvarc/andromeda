@@ -245,7 +245,7 @@ fn answered(answer: PageAnswer, rows: &[PgRow]) -> Result<bool, sqlx::Error> {
 /// Returns [`ContextStoreError`] when the row's columns are not those of a
 /// head, or when its key or identifier does not read back.
 fn page_head(row: &PgRow) -> Result<PageHead, ContextStoreError> {
-    let cells = ContractReader::<EntityHead>::default().cells(row).map_err(StoreInvariant::from)?;
+    let cells = ContractReader::<EntityHead>::for_one_result().cells(row).map_err(StoreInvariant::from)?;
     Ok(PageHead {
         id: stored_uri(cells.id()?)?,
         row: StoredRow::new(stored_entity_key(cells.entity_key()?)?.get()),

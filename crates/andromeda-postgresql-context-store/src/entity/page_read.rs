@@ -254,7 +254,7 @@ impl EntityRepository {
 /// its reader reads it, or carries one no page window holds.
 fn heads_read_on(row: &PgRow) -> Result<u32, ContextStoreError> {
     heads_read(
-        ContractReader::<ReadPositions>::default()
+        ContractReader::<ReadPositions>::for_one_result()
             .cells(row)
             .map_err(StoreInvariant::from)?
             .read_heads()?,

@@ -113,7 +113,7 @@ impl GatheredEntities {
     /// Returns [`ContextStoreError`] when the result's columns are not those
     /// of a head, or when a head's key or identifier does not read back.
     pub fn of_heads(rows: &[PgRow]) -> Result<GatheredEntities, ContextStoreError> {
-        let mut heads = ContractReader::<EntityHead>::default();
+        let mut heads = ContractReader::<EntityHead>::for_one_result();
         let mut gathered = GatheredEntities::default();
         for row in rows {
             let head = StoredHead::of(&heads.cells(row).map_err(StoreInvariant::from)?)?;
@@ -165,7 +165,7 @@ impl GatheredEntities {
     /// of the rows, or when a row's Entity key does not read back.
     pub fn add_rows(&mut self, rows: &[PgRow], statement: &RowStatement) -> Result<(), ContextStoreError> {
         let instance_times = statement.instance_times();
-        let (mut keys, mut attribute_rows) = (ContractReader::<RowKey>::default(), ContractReader::<RowColumn>::default());
+        let (mut keys, mut attribute_rows) = (ContractReader::<RowKey>::for_one_result(), ContractReader::<RowColumn>::for_one_result());
         for row in rows {
             let key = stored_entity_key(keys.cells(row).map_err(StoreInvariant::from)?.entity_key()?)?;
             self.hold(key, row_of(&attribute_rows.cells(row).map_err(StoreInvariant::from)?, instance_times));
