@@ -20,6 +20,7 @@ use andromeda_ngsi_ld_entity::{
     family_value::FamilyValue,
     instance::Instance,
 };
+use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_number::json_value::value_census::{JsonValueCount, JsonValueLimit};
 use andromeda_ngsi_ld_representation::payload_budget::PayloadBudgetExceeded;
 
@@ -53,7 +54,7 @@ fn attributes(attributes: &Attributes) -> usize {
         .map(|(_, instances)| {
             instances
                 .iter()
-                .map(|(dataset_id, held)| instance(dataset_id.is_some(), held))
+                .map(|(dataset_id, held)| instance(dataset_id, held))
                 .fold(1, usize::saturating_add)
         })
         .fold(0, usize::saturating_add)
@@ -61,10 +62,10 @@ fn attributes(attributes: &Attributes) -> usize {
 
 /// The values of one instance: the instance, its family and every member it
 /// holds, its value and its sub-attributes.
-fn instance(dataset_id: bool, instance: &Instance) -> usize {
+fn instance(dataset_id: Option<&Identifier>, instance: &Instance) -> usize {
     let value = instance.value();
     let members = [
-        dataset_id,
+        dataset_id.is_some(),
         instance.observed_at().is_some(),
         instance.expires_at().is_some(),
         value.unit_code().is_some(),

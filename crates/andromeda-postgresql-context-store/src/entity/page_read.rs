@@ -21,7 +21,7 @@ use crate::{
     current_attribute::read::{RowSelection, RowStatement},
     entity::{
         built_page::BuiltPage,
-        compiled_query::page_total,
+        compiled_query::row_total,
         count_total::CountedQuery,
         fused_page::{FusedPage, ReadPositions},
         repo::EntityRepository,
@@ -51,7 +51,6 @@ use futures::{
     stream::{self, BoxStream},
 };
 use sqlx::postgres::PgRow;
-use std::slice;
 
 /// A page read with the rows of the heads it keeps.
 pub struct ReadPage {
@@ -232,7 +231,7 @@ impl EntityRepository {
         let total_count = match total {
             RowsTotal::Omitted => None,
             RowsTotal::OnEveryRow(uncounted) => Some(match &first {
-                Some(row) => page_total(slice::from_ref(row), true)?.ok_or(StoreInvariant::UncarriedTotal)?,
+                Some(row) => row_total(row)?.ok_or(StoreInvariant::UncarriedTotal)?,
                 None => self.count_total(query, uncounted.for_step(None), total_planning).await?,
             }),
         };

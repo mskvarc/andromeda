@@ -159,25 +159,28 @@ impl<'c> TermScope<'c> {
         self.active.default_base_direction()
     }
 
-    /// Expand a member key (`vocab` on, not document-relative).
+    /// Expand a member key.
     pub(crate) fn expand_key(&self, key: &str) -> Result<ExpandedTerm, Decline> {
-        self.expand(key, false, Some(Action::Keep))
+        self.expand(key, IriExpansion::Key)
     }
 
-    /// Expand an `@id` value or an `@id`-coerced value (document-relative,
-    /// `vocab` off).
+    /// Expand an `@id` value or an `@id`-coerced value.
     pub(crate) fn expand_id(&self, value: &str) -> Result<ExpandedTerm, Decline> {
-        self.expand(value, true, None)
+        self.expand(value, IriExpansion::DocumentRelative)
     }
 
-    /// Expand an `@type` value or a `@vocab`-coerced value (document-relative,
-    /// `vocab` on).
+    /// Expand an `@type` value or a `@vocab`-coerced value.
     pub(crate) fn expand_vocab(&self, value: &str) -> Result<ExpandedTerm, Decline> {
-        self.expand(value, true, Some(Action::Keep))
+        self.expand(value, IriExpansion::Vocabulary)
     }
 
     /// The one IRI expansion every other method is.
-    fn expand(&self, value: &str, document_relative: bool, vocab: Option<Action>) -> Result<ExpandedTerm, Decline> {
+    fn expand(&self, value: &str, expansion: IriExpansion) -> Result<ExpandedTerm, Decline> {
+        let (document_relative, vocab) = match expansion {
+            IriExpansion::Key => (false, Some(Action::Keep)),
+            IriExpansion::DocumentRelative => (true, None),
+            IriExpansion::Vocabulary => (true, Some(Action::Keep)),
+        };
         let mut warnings = ();
         let mut environment = Environment {
             vocabulary: no_vocabulary_mut(),
@@ -199,6 +202,20 @@ impl<'c> TermScope<'c> {
         .flatten()
         .ok_or(Decline::MalformedJsonLd)
     }
+}
+
+/// What an IRI expansion reads its value as, which fixes the `vocab` and
+/// document-relative flags of the JSON-LD 1.1 IRI expansion algorithm.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum IriExpansion {
+    /// A member key: `vocab` on, not document-relative.
+    Key,
+    /// An `@id` value or an `@id`-coerced value: document-relative, `vocab`
+    /// off.
+    DocumentRelative,
+    /// An `@type` value or a `@vocab`-coerced value: document-relative,
+    /// `vocab` on.
+    Vocabulary,
 }
 
 /// The text of an identifier as expansion leaves it in the expanded document:
