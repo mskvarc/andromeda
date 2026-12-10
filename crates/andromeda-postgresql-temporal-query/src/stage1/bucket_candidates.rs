@@ -174,6 +174,7 @@ mod tests {
     use crate::stage1::{
         bucket_candidates::{BUCKET_CANDIDATE_BOUND, BUCKET_ROW_WORK_BOUND, BUCKET_ROWS, BucketRead},
         query_fixture::{
+            answered_of,
             candidates_of,
             geo_query,
             ids,
@@ -185,7 +186,6 @@ mod tests {
             sensor_names,
             square_query,
             stage1_on,
-            walk_of,
             within_the_hour,
         },
     };
@@ -361,15 +361,14 @@ mod tests {
         }
     }
 
-    /// The short walk, the walk narrowed to the candidates and the full walk
-    /// probe each Evolution through its buckets alike, so an Evolution with
-    /// no bucket meeting the window and the box reads no history row on any
-    /// of them.
+    /// The stored walk and the walk narrowed to the candidates probe each
+    /// Evolution through its buckets alike, so an Evolution with no bucket
+    /// meeting the window and the box reads no history row on either.
     #[test]
     fn every_branch_probes_through_the_buckets() {
         let statement = recorded_stage1(&within_the_hour()).select;
         let sql = statement.to_string(PostgresQueryBuilder);
-        assert_eq!(sql.matches(BUCKET_PROBE).count(), 3, "{sql}");
+        assert_eq!(sql.matches(BUCKET_PROBE).count(), 2, "{sql}");
         assert_statement_snapshot!("bucket-candidates-every-branch-probes-through-the-buckets", statement);
     }
 
@@ -461,14 +460,14 @@ mod tests {
         assert_statement_snapshot!("bucket-candidates-an-untyped-selection-tests-no-type-before-the-bound", candidates);
     }
 
-    /// The page's walk runs once the rows pass the work bound or the
+    /// The page's full walk runs once the rows pass the work bound or the
     /// candidates pass theirs; the candidate branch runs only within both.
     #[test]
     fn the_gate_walks_when_either_count_passes_its_bound() {
         let page = recorded_stage1(&within_the_hour()).select.to_string(PostgresQueryBuilder);
-        let walk = walk_of(&page);
-        assert_eq!(walk.matches(&beyond_either_bound(BUCKET_CANDIDATE_BOUND)).count(), 1, "{walk}");
-        assert_eq!(walk.matches(&within_both_bounds(BUCKET_CANDIDATE_BOUND)).count(), 0, "{walk}");
+        let answered = answered_of(&page);
+        assert_eq!(answered.matches(&beyond_either_bound(BUCKET_CANDIDATE_BOUND)).count(), 1, "{answered}");
+        assert_eq!(answered.matches(&within_both_bounds(BUCKET_CANDIDATE_BOUND)).count(), 0, "{answered}");
         assert_eq!(page.matches(&within_both_bounds(BUCKET_CANDIDATE_BOUND)).count(), 1, "{page}");
     }
 }

@@ -2,31 +2,10 @@
 source: crates/andromeda-postgresql-temporal-query/src/stage1/candidate_step.rs
 ---
 WITH
-"short_walk" AS MATERIALIZED (
+"dense_walk" AS MATERIALIZED (
   SELECT
-    "e"."id" AS "entity_id"
-  FROM
+    "e"."id" AS "entity_id",
     (
-      SELECT
-        *
-      FROM
-        (
-          SELECT
-            "entity_key",
-            "id"
-          FROM
-            "entity_type_members"
-          WHERE
-            "entity_type_name_key" = (1)
-            AND "is_evolution_member"
-        ) AS "e"
-      ORDER BY
-        "e"."id" ASC
-      LIMIT
-        200 OFFSET 0
-    ) AS "e"
-  WHERE
-    EXISTS (
       SELECT
         1
       FROM
@@ -79,10 +58,12 @@ WITH
         AND "qh"."value_kind" <> (0)
         AND "qh"."observed_at" IS NOT NULL
         AND "qh"."observed_at" < $1
-    )
-    AND EXISTS (
+      LIMIT
+        1
+    ) IS NOT NULL
+    AND (
       SELECT
-        $10
+        1
       FROM
         (
           SELECT
@@ -104,19 +85,73 @@ WITH
         ) AS "sh"
       WHERE
         "sh"."observed_at" IS NOT NULL
-        AND ("sh"."scope_path" ~ ($11::lquery))
+        AND ("sh"."scope_path" ~ ($10::lquery))
         AND "sh"."observed_at" < $1
-    )
-  ORDER BY
-    "e"."id" ASC
-  LIMIT
-    20
+      LIMIT
+        1
+    ) IS NOT NULL AS "matched"
+  FROM
+    (
+      SELECT
+        *
+      FROM
+        (
+          SELECT
+            "entity_key",
+            "id"
+          FROM
+            "entity_type_members"
+          WHERE
+            "entity_type_name_key" = (1)
+            AND "is_evolution_member"
+        ) AS "e"
+      ORDER BY
+        "e"."id" ASC OFFSET 0
+    ) AS "e"
 ),
 "short_walk_count" AS MATERIALIZED (
   SELECT
     COUNT(*) AS "counted"
   FROM
-    "short_walk"
+    (
+      SELECT
+        1
+      FROM
+        (
+          SELECT
+            "matched"
+          FROM
+            "dense_walk"
+          LIMIT
+            200
+        ) AS "visit"
+      WHERE
+        "visit"."matched"
+      LIMIT
+        20
+    ) AS "short_matches"
+),
+"continued_walk_count" AS MATERIALIZED (
+  SELECT
+    COUNT(*) AS "counted"
+  FROM
+    (
+      SELECT
+        1
+      FROM
+        (
+          SELECT
+            "matched"
+          FROM
+            "dense_walk"
+          LIMIT
+            1000
+        ) AS "visit"
+      WHERE
+        "visit"."matched"
+      LIMIT
+        20
+    ) AS "continued_matches"
 ),
 "candidates" AS MATERIALIZED (
   SELECT
@@ -125,7 +160,7 @@ WITH
     "scope_history"
   WHERE
     "scope_history"."value_kind" = (1)
-    AND ("scope_history"."scope_path" ~ ($11::lquery))
+    AND ("scope_history"."scope_path" ~ ($10::lquery))
   LIMIT
     10001
 ),
@@ -142,14 +177,55 @@ FROM
     SELECT
       *
     FROM
-      "short_walk"
-    WHERE
       (
         SELECT
-          "counted"
+          "entity_id"
         FROM
-          "short_walk_count"
-      ) >= $12
+          "dense_walk"
+        WHERE
+          "dense_walk"."matched"
+          AND (
+            CASE
+              WHEN (
+                (
+                  SELECT
+                    "counted"
+                  FROM
+                    "short_walk_count"
+                ) >= $11
+              ) THEN TRUE
+              WHEN (
+                (
+                  SELECT
+                    "counted"
+                  FROM
+                    "short_walk_count"
+                ) < $12
+              ) THEN (
+                SELECT
+                  "counted"
+                FROM
+                  "candidates_count"
+              ) > $13
+              WHEN (
+                (
+                  SELECT
+                    "counted"
+                  FROM
+                    "continued_walk_count"
+                ) >= $11
+              ) THEN TRUE
+              ELSE (
+                SELECT
+                  "counted"
+                FROM
+                  "candidates_count"
+              ) > $13
+            END
+          )
+        LIMIT
+          20
+      ) AS "first_matches"
     ORDER BY
       "entity_id" ASC
     LIMIT
@@ -239,7 +315,7 @@ UNION ALL
         )
         AND EXISTS (
           SELECT
-            $10
+            $14
           FROM
             (
               SELECT
@@ -261,145 +337,53 @@ UNION ALL
             ) AS "sh"
           WHERE
             "sh"."observed_at" IS NOT NULL
-            AND ("sh"."scope_path" ~ ($11::lquery))
+            AND ("sh"."scope_path" ~ ($10::lquery))
             AND "sh"."observed_at" < $1
         )
         AND (
-          SELECT
-            "counted"
-          FROM
-            "short_walk_count"
-        ) < $12
-        AND (
-          SELECT
-            "counted"
-          FROM
-            "candidates_count"
-        ) <= $13
+          CASE
+            WHEN (
+              (
+                SELECT
+                  "counted"
+                FROM
+                  "short_walk_count"
+              ) >= $11
+            ) THEN FALSE
+            WHEN (
+              (
+                SELECT
+                  "counted"
+                FROM
+                  "short_walk_count"
+              ) < $12
+            ) THEN (
+              SELECT
+                "counted"
+              FROM
+                "candidates_count"
+            ) <= $13
+            WHEN (
+              (
+                SELECT
+                  "counted"
+                FROM
+                  "continued_walk_count"
+              ) >= $11
+            ) THEN FALSE
+            ELSE (
+              SELECT
+                "counted"
+              FROM
+                "candidates_count"
+            ) <= $13
+          END
+        )
       ORDER BY
         "e"."id" ASC
       LIMIT
         20 OFFSET 0
     ) AS "indexed"
-)
-UNION ALL
-(
-  SELECT
-    *
-  FROM
-    (
-      SELECT
-        "e"."id" AS "entity_id"
-      FROM
-        (
-          SELECT
-            "entity_key",
-            "id"
-          FROM
-            "entity_type_members"
-          WHERE
-            "entity_type_name_key" = (1)
-            AND "is_evolution_member"
-        ) AS "e"
-      WHERE
-        EXISTS (
-          SELECT
-            1
-          FROM
-            "temporal_attribute_streams" AS "qs"
-            JOIN LATERAL (
-              SELECT
-                "qb"."bucket_start",
-                "qb"."value_extent"
-              FROM
-                "temporal_stream_buckets" AS "qb"
-              WHERE
-                "qb"."stream_key" = "qs"."stream_key"
-                AND "qb"."bucket_start" < $1
-              ORDER BY
-                "qb"."bucket_start" DESC OFFSET 0
-            ) AS "qb" ON TRUE
-            JOIN "attribute_history" AS "qh" ON "qh"."stream_key" = "qs"."stream_key"
-          WHERE
-            "qs"."entity_key" = "e"."entity_key"
-            AND "qs"."attribute_name_key" = $2
-            AND (
-              "qb"."value_extent"::box2d && (
-                SELECT
-                  ST_MakeEnvelope($3, $4, $5, $6, $7))::box2d
-            )
-            AND "qh"."observed_at" >= "qb"."bucket_start"
-            AND "qh"."observed_at" < "qb"."bucket_start" + (interval '15 minutes')
-            AND (
-              (
-                COALESCE(
-                  "qh"."value_geometry_reach",
-                  "qh"."value_geometry_valid",
-                  "qh"."value_geometry"
-                )::box2d && (
-                  SELECT
-                    ST_MakeEnvelope($3, $4, $5, $6, $7))::box2d
-              )
-              AND _ST_DWithin(
-                COALESCE(
-                  "qh"."value_geometry_valid",
-                  "qh"."value_geometry"
-                )::geography,
-                (
-                  SELECT
-                    ST_MakeValid(ST_GeomFromEWKB($8))::geography
-                ),
-                $9
-              )
-            )
-            AND "qh"."value_kind" <> (0)
-            AND "qh"."observed_at" IS NOT NULL
-            AND "qh"."observed_at" < $1
-        )
-        AND EXISTS (
-          SELECT
-            $10
-          FROM
-            (
-              SELECT
-                "rsh"."entity_key" AS "entity_key",
-                "rsh"."recorded_at",
-                "rsh"."write_id",
-                "rsh"."write_ordinal",
-                "rsh"."value_kind",
-                "rsh"."observed_at",
-                "rsh"."created_at",
-                "rsh"."modified_at",
-                "rsh"."deleted_at",
-                "rsh"."scope_path",
-                "rsh"."verbatim_scope_path"
-              FROM
-                "scope_history" AS "rsh"
-              WHERE
-                "rsh"."entity_key" = "e"."entity_key"
-            ) AS "sh"
-          WHERE
-            "sh"."observed_at" IS NOT NULL
-            AND ("sh"."scope_path" ~ ($11::lquery))
-            AND "sh"."observed_at" < $1
-        )
-        AND (
-          SELECT
-            "counted"
-          FROM
-            "short_walk_count"
-        ) < $12
-        AND (
-          SELECT
-            "counted"
-          FROM
-            "candidates_count"
-        ) > $13
-      ORDER BY
-        "e"."id" ASC
-      LIMIT
-        20 OFFSET 0
-    ) AS "walk"
 )
 1: ChronoDateTimeUtc '2030-01-01 00:00:00.000000 +00:00'
 2: Int 2
@@ -410,7 +394,8 @@ UNION ALL
 7: Int 4326
 8: Bytes '\x0101000020E610000000000000000012400000000000404A40'
 9: Double 2000
-10: Int 1
-11: String 'city.moved1'
-12: BigUnsigned 20
+10: String 'city.moved1'
+11: BigUnsigned 20
+12: BigUnsigned 4
 13: BigUnsigned 10000
+14: Int 1

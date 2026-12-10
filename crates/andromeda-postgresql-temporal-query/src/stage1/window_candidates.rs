@@ -243,13 +243,14 @@ mod tests {
 
     /// A page of 20 behind a short walk of 200 is projected full within the
     /// 1,500-Evolution dense walk once the short walk finds 3 matches (20 *
-    /// 200 / 1,500, rounded up), and then walks on over the next 1,300.
+    /// 200 / 1,500, rounded up), and then reads on over the walk's first
+    /// 1,500 Evolutions.
     #[test]
     fn a_short_walk_projecting_the_page_full_continues_with_the_candidates_unread() {
         let statement = page_of(&modified_after());
         let sql = statement.to_string(PostgresQueryBuilder);
-        assert!(sql.contains(r#""counted" < 20 AND "counted" >= 3"#), "{sql}");
-        assert!(sql.contains("LIMIT 1300 OFFSET 200"), "{sql}");
+        assert!(sql.contains(r#"WHEN ((SELECT "counted" FROM "short_walk_count") < 3)"#), "{sql}");
+        assert!(sql.contains(r#"(SELECT "matched" FROM "dense_walk" LIMIT 1500) AS "visit""#), "{sql}");
         assert_statement_snapshot!(
             "window-candidates-a-short-walk-projecting-the-page-full-continues-with-the-candidates-unread",
             statement

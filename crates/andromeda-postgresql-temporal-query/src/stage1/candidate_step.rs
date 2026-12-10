@@ -15,7 +15,7 @@ use crate::stage1::{
     entity_conditions::PatternTest,
     extent_candidates::{EXTENT_CANDIDATE_BOUND, EXTENT_SHORT_WALK, ExtentRead},
     pattern_candidates::pattern_candidates,
-    scope_candidates::{SCOPE_CANDIDATE_BOUND, SCOPE_SHORT_WALK, scope_candidates},
+    scope_candidates::{SCOPE_CANDIDATE_BOUND, SCOPE_DENSE_WALK, SCOPE_SHORT_WALK, scope_candidates},
     window_candidates::{WINDOW_CANDIDATE_BOUND, WINDOW_DENSE_WALK, WINDOW_SHORT_WALK, WindowRead},
 };
 use andromeda_ngsi_ld_query::{
@@ -187,17 +187,19 @@ impl<'q> CandidateStep<'q> {
     /// within them; `None` when the candidates are read whenever the short
     /// walk falls short.
     ///
-    /// A read that costs what it reads rather than what the filter keeps
-    /// has one. The window's yields every Evolution written since the hour
-    /// before the window's start; a bucket or extent read of an exclusion
-    /// yields every Evolution outside the box, each at the cost of every row
-    /// it holds there, which for a fleet outside the box is nearly every
-    /// Evolution and row of the type. The trigram and Scope path reads, and
-    /// the bucket and extent reads of a cover, yield close to the Evolutions
-    /// their filter keeps.
+    /// A read that costs more than the page it serves has one. The window's
+    /// yields every Evolution written since the hour before the window's
+    /// start; a bucket or extent read of an exclusion yields every Evolution
+    /// outside the box, each at the cost of every row it holds there, which
+    /// for a fleet outside the box is nearly every Evolution and row of the
+    /// type. The Scope path read costs what its filter keeps, which at a high
+    /// hit rate is far more than the page needs. The trigram read and the
+    /// bucket and extent reads of a cover yield close to the Evolutions their
+    /// filter keeps, and their pages are cut from them.
     pub(super) const fn dense_walk(&self) -> Option<DenseWalk> {
         match self {
-            CandidateStep::IdPattern(_) | CandidateStep::ScopePaths(..) => None,
+            CandidateStep::IdPattern(_) => None,
+            CandidateStep::ScopePaths(..) => Some(SCOPE_DENSE_WALK),
             CandidateStep::GeometryBuckets(buckets) => buckets.reach().dense_walk(),
             CandidateStep::GeometryExtents(extents) => extents.reach().dense_walk(),
             CandidateStep::Window(_) => Some(WINDOW_DENSE_WALK),
@@ -207,9 +209,9 @@ impl<'q> CandidateStep<'q> {
     /// How PostgreSQL may plan the page.
     ///
     /// Every branch reads one access path whatever the request binds: the
-    /// short walk and the full walk probe each Evolution in identifier order,
-    /// and the generic plan reads the candidates from the step's own index
-    /// whatever the value selects. Planning the page with its values costs
+    /// walk probes each Evolution in identifier order, and the generic plan
+    /// reads the candidates from the step's own index whatever the value
+    /// selects. Planning the page with its values costs
     /// several times the page's execution and at most trades that index for a
     /// sequential read of a small table, so the page keeps the generic plan.
     pub(super) const fn page_planning(&self) -> StatementPlanning {
@@ -274,7 +276,21 @@ mod tests {
         candidate_step::CandidateStep,
         dense_walk::BeyondShortWalk,
         geometry_overlap::EXCLUSION_DENSE_WALK,
-        query_fixture::{geo_query, id_pattern, instant, near_query, on_axis, opened, recorded_stage1, sensor_names, sensors, square_query, within_the_hour},
+        query_fixture::{
+            geo_query,
+            id_pattern,
+            instant,
+            near_query,
+            on_axis,
+            opened,
+            recorded_stage1,
+            scope_query,
+            sensor_names,
+            sensors,
+            square_query,
+            within_the_hour,
+        },
+        scope_candidates::SCOPE_DENSE_WALK,
         window_candidates::WINDOW_DENSE_WALK,
     };
     use andromeda_ngsi_ld_geometry::{geo_rel::GeoRel, positive_distance::PositiveDistance};
@@ -396,6 +412,21 @@ mod tests {
         assert_eq!(dense, Some(WINDOW_DENSE_WALK));
         assert_eq!(dense.map(|dense| dense.beyond_short_walk), Some(BeyondShortWalk::Unprojected));
         assert_eq!(EXCLUSION_DENSE_WALK.beyond_short_walk, BeyondShortWalk::Projected);
+    }
+
+    /// A Scope read costs what its filter keeps, so a page the short walk's
+    /// matches project full within 1 000 Evolutions walks on in place of it;
+    /// a page the short walk cannot fill keeps no short walk.
+    #[test]
+    fn a_scope_step_walks_densely_up_to_1000_evolutions() {
+        let names = sensor_names();
+        let compiled = scope_query("/city/moved1");
+        let step = CandidateStep::chosen(&compiled, &names);
+        assert!(matches!(step, Some(CandidateStep::ScopePaths(..))), "{step:?}");
+        let dense = step.and_then(|step| step.dense_walk());
+        assert_eq!(dense, Some(SCOPE_DENSE_WALK));
+        assert_eq!(dense.map(|dense| dense.visits), Some(1_000));
+        assert_eq!(dense.map(|dense| dense.beyond_short_walk), Some(BeyondShortWalk::Unprojected));
     }
 
     #[test]

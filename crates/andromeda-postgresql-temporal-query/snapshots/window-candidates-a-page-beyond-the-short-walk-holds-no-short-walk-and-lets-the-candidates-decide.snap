@@ -2,6 +2,76 @@
 source: crates/andromeda-postgresql-temporal-query/src/stage1/window_candidates.rs
 ---
 WITH
+"dense_walk" AS MATERIALIZED (
+  SELECT
+    "e"."id" AS "entity_id",
+    (
+      SELECT
+        1
+      FROM
+        (
+          SELECT
+            "re"."id" AS "entity_id",
+            "rs"."attribute_name_key" AS "attribute_name_key",
+            "rs"."dataset_key" AS "dataset_key",
+            "rh"."recorded_at",
+            "rh"."write_id",
+            "rh"."write_ordinal",
+            "rh"."attribute_kind",
+            "rh"."value_kind",
+            "rh"."observed_at",
+            "rh"."created_at",
+            "rh"."modified_at",
+            "rh"."deleted_at",
+            "rh"."value_date_time",
+            "rh"."expires_at",
+            "rh"."generated_instance_id",
+            "rh"."value_type_key",
+            "rh"."value_datatype_key",
+            "rh"."unit_code_id",
+            "rh"."value_boolean",
+            "rh"."verbatim_instance_id",
+            "rh"."value_number",
+            "rh"."value_string",
+            "rh"."value_language",
+            "rh"."value_geometry",
+            "rh"."value_geometry_valid",
+            "rh"."value_geometry_reach",
+            "rh"."value_geometry_members",
+            "rh"."value_object",
+            "rh"."value_uri",
+            "rh"."object_type_keys",
+            "rh"."sub_attributes"
+          FROM
+            "attribute_history" AS "rh"
+            JOIN "temporal_attribute_streams" AS "rs" ON "rs"."stream_key" = "rh"."stream_key"
+            JOIN "entities" AS "re" ON "re"."entity_key" = "rs"."entity_key"
+        ) AS "ah"
+      WHERE
+        "ah"."modified_at" >= $1
+        AND "ah"."entity_id" = "e"."id"
+      LIMIT
+        1
+    ) IS NOT NULL AS "matched"
+  FROM
+    (
+      SELECT
+        *
+      FROM
+        (
+          SELECT
+            "entity_key",
+            "id"
+          FROM
+            "entity_type_members"
+          WHERE
+            "entity_type_name_key" = (1)
+            AND "is_evolution_member"
+        ) AS "e"
+      ORDER BY
+        "e"."id" ASC OFFSET 0
+    ) AS "e"
+),
 "candidates" AS MATERIALIZED (
   SELECT
     "entities"."entity_key"
@@ -23,84 +93,29 @@ SELECT
 FROM
   (
     SELECT
-      "e"."id" AS "entity_id"
+      *
     FROM
       (
         SELECT
-          "entity_key",
-          "id"
+          "entity_id"
         FROM
-          "entity_type_members"
+          "dense_walk"
         WHERE
-          "entity_type_name_key" = (1)
-          AND "is_evolution_member"
-          AND "entity_key" IN (
+          "dense_walk"."matched"
+          AND (
             SELECT
-              "entity_key"
+              "counted"
             FROM
-              "candidates"
-          )
-        ORDER BY
-          "id" ASC OFFSET 0
-      ) AS "e"
-    WHERE
-      (
-        SELECT
-          "counted"
-        FROM
-          "candidates_count"
-      ) <= $2
-      AND EXISTS (
-        SELECT
-          1
-        FROM
-          (
-            SELECT
-              "re"."id" AS "entity_id",
-              "rs"."attribute_name_key" AS "attribute_name_key",
-              "rs"."dataset_key" AS "dataset_key",
-              "rh"."recorded_at",
-              "rh"."write_id",
-              "rh"."write_ordinal",
-              "rh"."attribute_kind",
-              "rh"."value_kind",
-              "rh"."observed_at",
-              "rh"."created_at",
-              "rh"."modified_at",
-              "rh"."deleted_at",
-              "rh"."value_date_time",
-              "rh"."expires_at",
-              "rh"."generated_instance_id",
-              "rh"."value_type_key",
-              "rh"."value_datatype_key",
-              "rh"."unit_code_id",
-              "rh"."value_boolean",
-              "rh"."verbatim_instance_id",
-              "rh"."value_number",
-              "rh"."value_string",
-              "rh"."value_language",
-              "rh"."value_geometry",
-              "rh"."value_geometry_valid",
-              "rh"."value_geometry_reach",
-              "rh"."value_geometry_members",
-              "rh"."value_object",
-              "rh"."value_uri",
-              "rh"."object_type_keys",
-              "rh"."sub_attributes"
-            FROM
-              "attribute_history" AS "rh"
-              JOIN "temporal_attribute_streams" AS "rs" ON "rs"."stream_key" = "rh"."stream_key"
-              JOIN "entities" AS "re" ON "re"."entity_key" = "rs"."entity_key"
-          ) AS "ah"
-        WHERE
-          "ah"."modified_at" >= $1
-          AND "ah"."entity_id" = "e"."id"
-      )
+              "candidates_count"
+          ) > $2
+        LIMIT
+          270
+      ) AS "first_matches"
     ORDER BY
-      "e"."id" ASC
+      "entity_id" ASC
     LIMIT
       20 OFFSET 250
-  ) AS "indexed"
+  ) AS "answered"
 UNION ALL
 (
   SELECT
@@ -119,6 +134,14 @@ UNION ALL
           WHERE
             "entity_type_name_key" = (1)
             AND "is_evolution_member"
+            AND "entity_key" IN (
+              SELECT
+                "entity_key"
+              FROM
+                "candidates"
+            )
+          ORDER BY
+            "id" ASC OFFSET 0
         ) AS "e"
       WHERE
         (
@@ -126,7 +149,7 @@ UNION ALL
             "counted"
           FROM
             "candidates_count"
-        ) > $2
+        ) <= $2
         AND EXISTS (
           SELECT
             1
@@ -177,7 +200,7 @@ UNION ALL
         "e"."id" ASC
       LIMIT
         20 OFFSET 250
-    ) AS "walk"
+    ) AS "indexed"
 )
 1: ChronoDateTimeUtc '2026-10-18 03:00:00.000000 +00:00'
 2: BigUnsigned 10000

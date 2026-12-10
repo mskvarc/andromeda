@@ -1,34 +1,27 @@
 //! The bounded continuation of a gated page's short walk.
 //!
 //! When the short walk's matches project the page full within the step's
-//! dense walk but do not fill it, the page walks on over the Evolutions after
-//! the short walk's, up to the dense walk, probing each for every filter, and
-//! is answered from both walks once they hold what it needs. Each walk is cut
-//! under an inner `LIMIT`, so PostgreSQL keeps its ordered nested loop and it
-//! stops at the page's last match; an unbounded walk may instead be planned as
-//! a sort of every in-window instance of the attribute, so no projection opens
-//! one. Every Evolution is probed once at most across both walks.
+//! dense walk but do not fill it, the page reads on over the stored walk past
+//! the short walk's Evolutions, up to the dense walk, and is answered from
+//! the walk once it holds what the page needs there. The continuation counts
+//! the walk's matches among its first dense-walk Evolutions, stopping at the
+//! page's need, so the walk visits the Evolutions after the short walk's only
+//! when the short walk's count opens the continuation, and no further than
+//! the page's last match.
 
-use crate::{
-    alias::EntityIdColumn,
-    stage1::{
-        dense_walk::{BeyondShortWalk, DenseWalk},
-        walk_span::{WalkSpan, span_matches},
-    },
+use crate::stage1::{
+    dense_walk::{BeyondShortWalk, DenseWalk},
+    walk_visits::matches_among,
 };
-use andromeda_ngsi_ld_query::page_window::PageWindow;
-use andromeda_postgresql_query::{
-    entity_ordering::sql_order,
-    one_time_gate::{walk_matches::WalkMatches, wrapped},
-};
-use sea_query::{CommonTableExpression, Condition, SimpleExpr, TableRef, UnionType};
+use andromeda_postgresql_query::one_time_gate::walk_matches::WalkMatches;
+use sea_query::CommonTableExpression;
 
 /// The continuation of a short walk.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct DenseContinuation {
-    /// Which Evolutions it visits: those after the short walk's, up to the
-    /// dense walk.
-    span: WalkSpan,
+    /// How many Evolutions the short walk and the continuation visit
+    /// together from where the page starts: the dense walk's.
+    visits: u32,
     /// The fewest short-walk matches that open it.
     least: u64,
     /// How many matches the page needs from where the walks start.
@@ -54,43 +47,33 @@ impl DenseContinuation {
             BeyondShortWalk::Unprojected if need <= walked => {}
             BeyondShortWalk::Unprojected => return None,
         }
-        if short_walk == 0 {
+        if short_walk == 0 || dense.visits <= short_walk {
             return None;
         }
-        let visited = dense.visits.checked_sub(short_walk).filter(|visited| *visited > 0)?;
         let least = need.saturating_mul(walked).div_ceil(u64::from(dense.visits));
         (least < need && least <= walked).then_some(DenseContinuation {
-            span: WalkSpan { skipped: short_walk, visited },
+            visits: dense.visits,
             least,
             need,
         })
     }
 
-    /// The `continued_walk` CTE and its count: the short walk's matches, then
-    /// those of the Evolutions of `evolutions` in the continuation's span that
-    /// `conditions` and the step S1 `window_match` keep, at most `need`
-    /// together, in the window's order.
+    /// The fewest short-walk matches that open the continuation: fewer, and
+    /// the candidates decide the page.
+    pub(super) const fn least(&self) -> u64 {
+        self.least
+    }
+
+    /// `continued_walk_count`: how many of the stored walk's first
+    /// dense-walk Evolutions match, counted up to the page's need, which the
+    /// short walk's matches are among. It reaches the need exactly when the
+    /// walks answer the page.
     ///
-    /// The walk on runs only when the short walk kept at least the least
-    /// matches and fewer than the page needs, both read off its stored count
-    /// in one gate; it then needs at most what that leaves the short walk
-    /// lacking. When it does not run, the CTE holds the short walk's matches
-    /// alone, so its count reaches `need` exactly when either walk answers the
-    /// page.
-    pub(super) fn counted(
-        &self,
-        evolutions: TableRef,
-        conditions: Condition,
-        window_match: Option<SimpleExpr>,
-        window: &PageWindow,
-    ) -> [CommonTableExpression; 2] {
-        let (mut on, read_order) = span_matches(evolutions, conditions, window_match, window, self.span, self.need - self.least);
-        on.cond_where(WalkMatches::Short.between(self.least, self.need));
-        let mut walks = WalkMatches::Short.rows();
-        walks.union(UnionType::All, wrapped(on, "walked_on"));
-        let mut continued = wrapped(walks.take(), "walks");
-        continued.order_by(EntityIdColumn, sql_order(read_order.into())).limit(self.need);
-        WalkMatches::Continued.counted(continued)
+    /// Its gate reads it only once the short walk kept at least the least
+    /// matches and fewer than the page needs, so the walk visits the
+    /// Evolutions past the short walk's for no other page.
+    pub(super) fn count(&self) -> CommonTableExpression {
+        WalkMatches::Continued.counted_only(matches_among(self.visits, self.need))
     }
 }
 
@@ -101,6 +84,7 @@ mod tests {
         dense_continuation::DenseContinuation,
         dense_walk::{BeyondShortWalk, DenseWalk},
         geometry_overlap::EXCLUSION_DENSE_WALK,
+        scope_candidates::{SCOPE_DENSE_WALK, SCOPE_SHORT_WALK},
         window_candidates::{WINDOW_DENSE_WALK, WINDOW_SHORT_WALK},
     };
     use pretty_assertions::assert_eq;
@@ -118,12 +102,52 @@ mod tests {
         beyond_short_walk: BeyondShortWalk::Projected,
     };
 
+    /// The continuation counts the matches of the walk's first Evolutions
+    /// up to the dense walk, the short walk's among them.
     #[test]
-    fn the_continuation_visits_the_dense_walk_less_the_short_walk() {
-        let exclusion = DenseContinuation::of(EXCLUSION_DENSE_WALK, BUCKET_SHORT_WALK, 101).map(|continuation| continuation.span.visited);
-        assert_eq!(exclusion, Some(350));
-        let window = DenseContinuation::of(WINDOW_DENSE_WALK, WINDOW_SHORT_WALK, 21).map(|continuation| continuation.span.visited);
-        assert_eq!(window, Some(1_300));
+    fn the_continuation_counts_the_walk_up_to_the_dense_walk() {
+        let exclusion = DenseContinuation::of(EXCLUSION_DENSE_WALK, BUCKET_SHORT_WALK, 101).map(|continuation| continuation.visits);
+        assert_eq!(exclusion, Some(400));
+        let window = DenseContinuation::of(WINDOW_DENSE_WALK, WINDOW_SHORT_WALK, 21).map(|continuation| continuation.visits);
+        assert_eq!(window, Some(1_500));
+    }
+
+    /// 21 matches among the first 200 Evolutions fill a page of 101 within
+    /// 101 * 200 / 21 = 962 Evolutions, while 20 project it full only at
+    /// 1 010, past the Scope's dense walk of 1 000.
+    #[test]
+    fn a_scope_page_of_101_continues_from_21_matches_within_1000_evolutions() {
+        let continuation = DenseContinuation::of(SCOPE_DENSE_WALK, SCOPE_SHORT_WALK, 101);
+        let expected = DenseContinuation {
+            visits: 1_000,
+            least: 21,
+            need: 101,
+        };
+        assert_eq!(continuation, Some(expected));
+    }
+
+    /// 11 * 200 / 1 000 = 2.2, rounded up.
+    #[test]
+    fn a_scope_page_of_11_continues_from_3_matches() {
+        let continuation = DenseContinuation::of(SCOPE_DENSE_WALK, SCOPE_SHORT_WALK, 11);
+        let expected = DenseContinuation {
+            visits: 1_000,
+            least: 3,
+            need: 11,
+        };
+        assert_eq!(continuation, Some(expected));
+    }
+
+    /// The Scope keeps no short walk for a page needing more matches than it
+    /// visits Evolutions, so such a page lets its candidates decide.
+    #[test]
+    fn a_scope_page_of_201_has_no_continuation() {
+        assert_eq!(DenseContinuation::of(SCOPE_DENSE_WALK, SCOPE_SHORT_WALK, 201), None);
+    }
+
+    #[test]
+    fn a_scope_page_of_1001_has_no_continuation() {
+        assert_eq!(DenseContinuation::of(SCOPE_DENSE_WALK, SCOPE_SHORT_WALK, 1_001), None);
     }
 
     /// 21 matches behind a 200-Evolution short walk fill within a

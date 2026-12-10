@@ -1,0 +1,39 @@
+---
+source: crates/andromeda-postgresql-temporal-query/src/stage1/walk_visits.rs
+---
+WITH
+"dense_walk" AS MATERIALIZED (
+  SELECT
+    "e"."id" AS "entity_id",
+    (
+      SELECT
+        1
+      FROM
+        "scope_history"
+      WHERE
+        "entity_key" = "e"."entity_key"
+      LIMIT
+        1
+    ) IS NOT NULL AS "matched"
+  FROM
+    (
+      SELECT
+        *
+      FROM
+        (
+          SELECT
+            *
+          FROM
+            "entities"
+        ) AS "e"
+      WHERE
+        "e"."id" < $1
+      ORDER BY
+        "e"."id" DESC OFFSET 0
+    ) AS "e"
+)
+SELECT
+  *
+FROM
+  "dense_walk"
+1: String 'urn:ngsi-ld:Sensor:000042'

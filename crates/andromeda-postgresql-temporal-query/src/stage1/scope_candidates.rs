@@ -18,7 +18,11 @@
 //! parts from the Context Sources are aggregated, so an Entity a source
 //! contributed is a candidate whatever its local Scope rows hold.
 
-use crate::stage1::{contributed_candidates::contributed_candidates, queued_candidates::queued_candidates};
+use crate::stage1::{
+    contributed_candidates::contributed_candidates,
+    dense_walk::{BeyondShortWalk, DenseWalk},
+    queued_candidates::queued_candidates,
+};
 use andromeda_ngsi_ld_query::{scope::scope_query::ScopeQuery, temporal::contributed_entities::ContributedEntities};
 use andromeda_postgresql_query::{
     history_source::{HistoryBranch, PendingEntries},
@@ -29,12 +33,36 @@ use andromeda_postgresql_seaquery::{branch::qualified, literal::int_literal};
 use andromeda_postgresql_stored_values::scope_value_kind::ScopeValueKind;
 use sea_query::{Condition, Expr, ExprTrait, JoinType, Query, SelectStatement, UnionType};
 
-/// How many Evolutions a Scope page walks before it reads the candidates.
+/// How many Evolutions a Scope page walks before it decides between walking
+/// on and reading the candidates.
 ///
-/// A Scope probe costs under a microsecond an Evolution, so a walk that falls
-/// short costs a fraction of a millisecond, and a Scope one Evolution in five
-/// holds fills the page within it in about half a millisecond at every size.
+/// A Scope probe costs under a microsecond an Evolution, so a short walk that
+/// leaves the page to the candidates costs a fraction of a millisecond, and a
+/// Scope one Evolution in five holds fills a page of 20 within it in about
+/// half a millisecond at every size. Matches numbering a fifth of the page's
+/// need project the page full within the dense walk ([`SCOPE_DENSE_WALK`]).
 pub(super) const SCOPE_SHORT_WALK: u32 = 200;
+
+/// The dense walk of a Scope's candidates: at most 1 000 Evolutions walked
+/// in their place, when the matches the short walk found project the page
+/// full within them.
+///
+/// A Scope read costs what its filter keeps: every Evolution holding a
+/// matching Scope row, read from the path index, narrowed to the walk and
+/// sorted, which at a high hit rate is far more than the page needs. Among
+/// 5 000 Evolutions half of which hold the Scope, a page of 100 takes 3.3 ms
+/// with its candidates and 0.66 ms walked on; among 200 000 the read stops at
+/// the bound and the page falls to the full walk, 8.6 ms against 0.73 ms
+/// walked on. A Scope one Evolution in a hundred holds leaves the short walk
+/// with about 2 of the 21 matches that project a page of 100 full, so its
+/// candidates decide that page.
+///
+/// A page needing more matches than the short walk visits holds no short
+/// walk, so its candidates decide it alone.
+pub(super) const SCOPE_DENSE_WALK: DenseWalk = DenseWalk {
+    visits: 1_000,
+    beyond_short_walk: BeyondShortWalk::Unprojected,
+};
 
 /// The most Scope rows a page reads before it walks instead.
 ///
@@ -111,7 +139,7 @@ mod tests {
     use andromeda_postgresql_query::history_source::HistoryBranch;
     use andromeda_postgresql_seaquery::{assert_statement_snapshot, statement_planning::StatementPlanning};
     use pretty_assertions::assert_eq;
-    use sea_query::{Alias, IntoIden, SelectStatement};
+    use sea_query::{Alias, IntoIden, PostgresQueryBuilder, SelectStatement};
 
     /// The page of `scopeQ=<raw>` over the `Sensor` walk.
     fn type_page(raw: &str) -> SelectStatement {
@@ -205,6 +233,52 @@ mod tests {
         assert_statement_snapshot!("scope-candidates-a-contributed-entity-is-a-candidate-whatever-its-scope-1", recorded);
         let queued = stage1_on(&HistoryBranch::live(), &compiled, &PageWindow::offset(20, 0)).select;
         assert_statement_snapshot!("scope-candidates-a-contributed-entity-is-a-candidate-whatever-its-scope-2", queued);
+    }
+
+    /// The Scope page of `limit` over recorded rows, read with the one
+    /// identifier past it that tells whether another page follows.
+    fn lookahead_page(limit: u32) -> SelectStatement {
+        stage1_on(
+            &HistoryBranch::live_recorded(),
+            &scope_query("/city/moved1"),
+            &PageWindow::offset(limit, 0).with_lookahead(),
+        )
+        .select
+    }
+
+    /// The statement holds its filters twice, in the stored walk and in the
+    /// candidate branch, and no walk of its own beside the stored one.
+    fn assert_one_walk(sql: &str) {
+        assert_eq!(sql.matches(r#""dense_walk" AS  MATERIALIZED"#).count(), 1, "{sql}");
+        assert_eq!(sql.matches(r#"FROM "scope_history" AS "rsh""#).count(), 2, "{sql}");
+        assert!(!sql.contains(r#""short_walk" AS"#), "{sql}");
+        assert!(!sql.contains(r#""continued_walk" AS"#), "{sql}");
+        assert!(!sql.contains(r#"AS "walk""#), "{sql}");
+    }
+
+    /// A page needing 101 matches counts the walk's matches among its first
+    /// 200 Evolutions, then, from 21 of them, among its first 1 000, and
+    /// reads the walk on past both only once the candidates pass the bound.
+    #[test]
+    fn a_scope_page_reads_one_walk_for_its_short_walk_its_continuation_and_its_full_walk() {
+        let statement = lookahead_page(100);
+        let sql = statement.to_string(PostgresQueryBuilder);
+        assert_one_walk(&sql);
+        assert!(sql.contains(r#"WHEN ((SELECT "counted" FROM "short_walk_count") < 21)"#), "{sql}");
+        assert_statement_snapshot!(
+            "scope-candidates-a-scope-page-reads-one-walk-for-its-short-walk-its-continuation-and-its-full-walk",
+            statement
+        );
+    }
+
+    /// A page needing 11 matches continues from 3 short-walk matches.
+    #[test]
+    fn a_scope_page_of_10_reads_one_walk() {
+        let statement = lookahead_page(10);
+        let sql = statement.to_string(PostgresQueryBuilder);
+        assert_one_walk(&sql);
+        assert!(sql.contains(r#"WHEN ((SELECT "counted" FROM "short_walk_count") < 3)"#), "{sql}");
+        assert_statement_snapshot!("scope-candidates-a-scope-page-of-10-reads-one-walk", statement);
     }
 
     #[test]

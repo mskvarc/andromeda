@@ -43,7 +43,7 @@ mod pattern_candidates;
 mod query_fixture;
 mod queued_candidates;
 mod scope_candidates;
-mod walk_span;
+mod walk_visits;
 mod window_candidates;
 mod window_match;
 
@@ -228,7 +228,7 @@ fn counted_ids(evolutions: TableRef, conditions: Condition, window_match: Option
 mod tests {
     use crate::stage1::{
         build_stage1_entity_ids,
-        query_fixture::{built, built_count, built_windowed, ids, instant, iri, minimal_compiled, point, sensor_names, sensors, speed_and_address, walk_of},
+        query_fixture::{built, built_count, built_windowed, ids, instant, iri, minimal_compiled, point, sensor_names, sensors, speed_and_address, walked_of},
     };
     use andromeda_ngsi_ld_geometry::geo_rel::GeoRel;
     use andromeda_ngsi_ld_lexicon::identifier::Identifier;
@@ -506,15 +506,12 @@ mod tests {
         assert_statement_snapshot!("stage1-the-count-reads-the-same-source-as-the-page-2", count_statement);
         let page = page_statement.to_string(PostgresQueryBuilder);
         let count = count_statement.to_string(PostgresQueryBuilder);
-        let walk = walk_of(&page).replace(
-            r#"(CASE WHEN ((SELECT "counted" FROM "continued_walk_count") >= 20) THEN FALSE ELSE (SELECT "counted" FROM "candidates_count") > 10000 END) AND "#,
-            "",
-        );
-        let source = |sql: &str, head: &str| {
-            let from = sql.find(head).unwrap_or_else(|| panic!("{head} in {sql}")) + head.len();
-            let tail = sql[from..].find(r#" ORDER BY "e"."id""#).map_or(sql.len(), |at| from + at);
-            sql[from..tail].to_owned()
-        };
-        assert_eq!(source(&walk, r#"AS "entity_id" FROM "#), source(&count, r#"COUNT("e"."id") FROM "#));
+        let head = format!(r#"SELECT COUNT("e"."id") FROM {} WHERE EXISTS(SELECT 1 FROM "#, walked_of(&page));
+        let window_match = count
+            .strip_prefix(&head)
+            .and_then(|rest| rest.strip_suffix(')'))
+            .unwrap_or_else(|| panic!("{head} in {count}"));
+        let visited = format!(r#"(SELECT 1 FROM {window_match} LIMIT 1) IS NOT NULL AS "matched""#);
+        assert!(page.contains(&visited), "{visited} in {page}");
     }
 }
