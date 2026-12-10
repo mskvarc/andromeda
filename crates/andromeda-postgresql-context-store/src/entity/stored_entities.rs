@@ -127,15 +127,21 @@ impl GatheredEntities {
     /// rows to its head, each row's own system times read as the statement
     /// selected them: an Entity's head is read from the first result row
     /// that names it, and an Entity without rows contributes its head alone.
+    /// The rows are read through `heads` and `attribute_rows`, which a read
+    /// of one result in parts lends to every part.
     ///
     /// # Errors
     ///
     /// Returns [`ContextStoreError`] when the result's columns are not those
     /// of a head and its rows, or when a head's key or identifier does not
     /// read back.
-    pub fn of_joined(rows: &[PgRow], statement: &RowStatement) -> Result<GatheredEntities, ContextStoreError> {
+    pub fn of_joined(
+        rows: &[PgRow],
+        statement: &RowStatement,
+        heads: &mut ContractReader<EntityHead>,
+        attribute_rows: &mut ContractReader<RowColumn>,
+    ) -> Result<GatheredEntities, ContextStoreError> {
         let instance_times = statement.instance_times();
-        let (mut heads, mut attribute_rows) = (ContractReader::<EntityHead>::default(), ContractReader::<RowColumn>::default());
         let mut gathered = GatheredEntities::default();
         for row in rows {
             let head = heads.cells(row).map_err(StoreInvariant::from)?;

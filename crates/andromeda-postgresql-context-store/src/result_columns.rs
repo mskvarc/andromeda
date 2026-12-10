@@ -18,7 +18,7 @@ use sqlx::{
     Row,
     postgres::{PgColumn, PgRow, PgTypeInfo},
 };
-use std::{fmt::Debug, marker::PhantomData, ptr};
+use std::{fmt::Debug, marker::PhantomData};
 use thiserror::Error;
 
 /// The columns a statement selects for one reader, in the order it selects
@@ -125,18 +125,32 @@ pub fn contract_start<C: ColumnContract, R: ResultColumn>(columns: &[R]) -> Resu
 }
 
 /// Reads the rows of a result by the contract `C`, its columns checked once.
+///
+/// A reader knows a result's description of its columns by their address,
+/// which no other description takes while a row of the result, or the stream
+/// reading it, still holds it. A reader is therefore kept only as long as the
+/// results it reads: one reader serves every row of one streamed result,
+/// however the rows are grouped and dropped along the way.
 #[derive(Debug)]
-pub struct ContractReader<'rows, C> {
-    /// The columns last checked, which every row of one result shares, and
-    /// the position the contract starts at among them.
-    checked: Option<(&'rows [PgColumn], usize)>,
+pub struct ContractReader<C> {
+    /// The description last checked, which every row of one result shares.
+    checked: Option<CheckedColumns>,
     /// The contract the rows are read by.
     contract: PhantomData<C>,
 }
 
+/// A result's description of its columns as a [`ContractReader`] checked it.
+#[derive(Debug, Clone, Copy)]
+struct CheckedColumns {
+    /// The address of the description's columns.
+    address: usize,
+    /// The position the contract starts at among them.
+    start: usize,
+}
+
 // Hand-written: a derive would bound the contract by `Default`, which a
 // contract enum does not implement and a reader of it does not need.
-impl<C> Default for ContractReader<'_, C> {
+impl<C> Default for ContractReader<C> {
     fn default() -> Self {
         ContractReader {
             checked: None,
@@ -145,7 +159,7 @@ impl<C> Default for ContractReader<'_, C> {
     }
 }
 
-impl<'rows, C: ColumnContract> ContractReader<'rows, C> {
+impl<C: ColumnContract> ContractReader<C> {
     /// The cells of `row`. Its columns are checked against `C` unless they are
     /// the columns this reader checked last, which every row of one result
     /// shares.
@@ -153,13 +167,14 @@ impl<'rows, C: ColumnContract> ContractReader<'rows, C> {
     /// # Errors
     ///
     /// Returns the [`ColumnDrift`] the check of `row`'s columns finds.
-    pub fn cells(&mut self, row: &'rows PgRow) -> Result<ContractCells<'rows, C>, ColumnDrift<C>> {
+    pub fn cells<'r>(&mut self, row: &'r PgRow) -> Result<ContractCells<'r, C>, ColumnDrift<C>> {
         let columns = row.columns();
+        let address = columns.as_ptr().addr();
         let start = match self.checked {
-            Some((checked, start)) if ptr::eq(checked, columns) => start,
+            Some(checked) if checked.address == address => checked.start,
             Some(_) | None => {
                 let start = contract_start::<C, PgColumn>(columns)?;
-                self.checked = Some((columns, start));
+                self.checked = Some(CheckedColumns { address, start });
                 start
             }
         };

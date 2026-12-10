@@ -25,6 +25,7 @@ use crate::{
         unreadable_entity::every_entity,
     },
     error::ContextStoreError,
+    result_columns::ContractReader,
 };
 use andromeda_context_space::context_target::ContextTarget;
 use andromeda_entity::{entity_snapshot::EntitySnapshot, port::retrieved_entity::RetrievedEntity};
@@ -176,14 +177,16 @@ impl EntityRepository {
     /// caller asked for each of them by identifier.
     async fn read_joined(&self, lane: PoolLane, statement: RowStatement) -> Result<Vec<RetrievedEntity>, ContextStoreError> {
         let rows = self.fetch_on(lane, statement.select()).await?;
-        every_entity(self.assembled(GatheredEntities::of_joined(&rows, &statement)?).await?)
+        let gathered = GatheredEntities::of_joined(&rows, &statement, &mut ContractReader::default(), &mut ContractReader::default())?;
+        every_entity(self.assembled(gathered).await?)
     }
 
     /// [`read_joined`](EntityRepository::read_joined), each Entity with the
     /// version its row stood at.
     async fn read_versioned(&self, lane: PoolLane, statement: RowStatement) -> Result<Vec<VersionedEntity>, ContextStoreError> {
         let rows = self.fetch_on(lane, statement.select()).await?;
-        every_entity(self.versioned(GatheredEntities::of_joined(&rows, &statement)?).await?)
+        let gathered = GatheredEntities::of_joined(&rows, &statement, &mut ContractReader::default(), &mut ContractReader::default())?;
+        every_entity(self.versioned(gathered).await?)
     }
 }
 
