@@ -2,7 +2,7 @@
 
 use andromeda_test_suite::{
     attribute_matcher::property,
-    config::BrokerRole,
+    broker_role::BrokerRole,
     entity_matcher::has_attribute,
     namespace::Namespace,
     tls_connection::{Connection, HttpVersion},

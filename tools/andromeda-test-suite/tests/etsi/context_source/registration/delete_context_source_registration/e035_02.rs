@@ -4,7 +4,7 @@
 use crate::{
     entity_operations::ld_json_body_client,
     registration_payloads::{VEHICLE_PARKING_TERMS, vehicle_parking_registration},
-    unchecked_requests::refused,
+    unchecked_requests::{refused, refused_method},
 };
 use andromeda_test_suite::{
     broker::{self, BrokerClient},
@@ -36,6 +36,8 @@ async fn initial_registration(broker: &BrokerClient, namespace: &Namespace, voca
 /// Clause: 5.9.4
 /// Isolation: each idPattern is prefixed with the test's namespace (`urn:ngsi-ld:OffStreetParking:<ns>-`), so it
 /// matches only the test's own entities
+/// Expected: an empty id sends the request to the collection `csourceRegistrations/`, which serves GET and POST only
+/// (clause 6.8.3), so the 405 carries an Allow header naming both and not DELETE (clause 6.3.2)
 #[gtest]
 #[tokio::test]
 async fn e035_02_01_delete_a_context_source_registration_if_the_id_is_not_present() -> Result<()> {
@@ -44,8 +46,8 @@ async fn e035_02_01_delete_a_context_source_registration_if_the_id_is_not_presen
     let vocabulary = Vocabulary::register(&broker, &namespace, &VEHICLE_PARKING_TERMS).await?;
     let _registration = initial_registration(&broker, &namespace, &vocabulary).await?;
 
-    let deleted = broker.send_unchecked(request_to(&broker, Method::DELETE, "csourceRegistrations/")?).await;
-    verify_that!(&deleted, answered(StatusCode::METHOD_NOT_ALLOWED))?;
+    let collection = "csourceRegistrations/";
+    refused_method(&broker, request_to(&broker, Method::DELETE, collection)?, collection).await?;
 
     let id: RegistrationId = namespace.urn_text("ContextSourceRegistration", 1).parse()?;
     let torn_down = broker.with_responses().registrations().delete(&id).send().await;

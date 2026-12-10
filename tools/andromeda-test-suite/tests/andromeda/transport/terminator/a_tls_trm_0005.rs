@@ -1,7 +1,8 @@
 //! The terminator replaces a forwarded scheme the client sent.
 
 use andromeda_test_suite::{
-    config::{BrokerRole, SuiteConfig},
+    broker_role::BrokerRole,
+    config::SuiteConfig,
     namespace::Namespace,
     tls_connection::Connection,
     tls_hosted_context::expect_https_url,

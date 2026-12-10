@@ -3,7 +3,7 @@
 use andromeda_test_suite::{
     answer_warning::warns_first_with,
     broker,
-    config::BrokerRole,
+    broker_role::BrokerRole,
     identity_matcher::has_id,
     namespace::Namespace,
     outcome::Done,

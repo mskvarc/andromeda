@@ -2,7 +2,7 @@
 
 use andromeda_test_suite::{
     broker,
-    config::BrokerRole,
+    broker_role::BrokerRole,
     namespace::Namespace,
     problem::answered,
     ranked_snapshot::{ranked_id, ranked_snapshot},

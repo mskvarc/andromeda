@@ -1,6 +1,6 @@
 //! The deliveries held behind an endpoint that recovers are each sent once.
 
-use andromeda_test_suite::{broker, config::BrokerRole, eventually::retried, namespace::Namespace, notification_sink::NotificationSink, outcome::Done};
+use andromeda_test_suite::{broker, broker_role::BrokerRole, eventually::retried, namespace::Namespace, notification_sink::NotificationSink, outcome::Done};
 use googletest::prelude::*;
 use ngsi_ld::{
     http::headers::Accept,

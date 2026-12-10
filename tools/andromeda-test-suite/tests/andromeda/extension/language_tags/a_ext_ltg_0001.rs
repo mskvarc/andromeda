@@ -1,6 +1,6 @@
 //! A region tag selector matches a map key in either case.
 
-use andromeda_test_suite::{broker, config::BrokerRole, identity_matcher::has_id, namespace::Namespace, outcome::Done};
+use andromeda_test_suite::{broker, broker_role::BrokerRole, identity_matcher::has_id, namespace::Namespace, outcome::Done};
 use googletest::prelude::*;
 use ngsi_ld::{
     http::headers::Accept,

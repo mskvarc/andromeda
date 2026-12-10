@@ -1,19 +1,14 @@
 //! A `PUT` or `PATCH` on the Entities collection gets a 405 problem document.
 
 use andromeda_test_suite::{
-    answered_status::AnsweredStatus,
+    api_resource::defined_methods,
     broker,
     problem::{instance_of, problem},
-    wire::{header_values, request_to},
+    wire::request_to,
 };
 use bytes::Bytes;
 use googletest::prelude::*;
-use http::{
-    HeaderValue,
-    Method,
-    StatusCode,
-    header::{ALLOW, CONTENT_TYPE},
-};
+use http::{HeaderValue, Method, StatusCode, header::CONTENT_TYPE};
 use ngsi_ld::model::ErrorType;
 
 /// Pins: a `PUT` or a `PATCH` on `/entities`, with or without a trailing slash and with a JSON body, is answered 405
@@ -39,15 +34,7 @@ async fn o_cmn_err_9004_put_and_patch_on_the_entities_collection_get_a_405_probl
                 &answer,
                 problem(StatusCode::METHOD_NOT_ALLOWED, method_not_allowed.clone())
                     .with_detail_containing(method.as_str())
-                    .with_header_containing(ALLOW, "GET")
-                    .with_header_containing(ALLOW, "POST")
-                    .with_header_containing(ALLOW, "DELETE"),
-                "{method} {path}"
-            );
-            let allow = answer.answered_headers().map_or_default(|headers| header_values(headers, &ALLOW));
-            expect_that!(
-                allow,
-                each(not(any![contains_substring("PUT"), contains_substring("PATCH")])),
+                    .allowing(defined_methods(path), method.clone()),
                 "{method} {path}"
             );
             expect_that!(instance_of(&answer), some(eq("/ngsi-ld/v1/entities")), "{method} {path}");

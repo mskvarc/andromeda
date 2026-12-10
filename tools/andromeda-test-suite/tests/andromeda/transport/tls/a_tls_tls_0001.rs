@@ -1,6 +1,6 @@
 //! The native listener serves https over http2.
 
-use andromeda_test_suite::{config::BrokerRole, tls_connection::Connection};
+use andromeda_test_suite::{broker_role::BrokerRole, tls_connection::Connection};
 use googletest::prelude::*;
 use http::Version;
 use ngsi_ld::{http::headers::Accept, model::ContextSourceAlias};

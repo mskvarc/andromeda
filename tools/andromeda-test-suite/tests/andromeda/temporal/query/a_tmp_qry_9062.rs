@@ -3,7 +3,7 @@
 use andromeda_test_suite::{
     aggregation_matcher::{has_aggregate, period},
     broker,
-    config::BrokerRole,
+    broker_role::BrokerRole,
     namespace::Namespace,
     nth::nth,
     outcome::Upserted,

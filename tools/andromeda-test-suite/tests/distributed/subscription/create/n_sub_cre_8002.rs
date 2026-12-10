@@ -3,7 +3,7 @@
 use andromeda_test_suite::{
     body_pattern::BodyPattern,
     broker,
-    config::BrokerRole,
+    broker_role::BrokerRole,
     identity_matcher::has_id,
     namespace::Namespace,
     notification_sink::NotificationSink,

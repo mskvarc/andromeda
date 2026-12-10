@@ -1,6 +1,6 @@
 //! A plaintext request to the TLS listener gets no HTTP answer.
 
-use andromeda_test_suite::{broker, config::BrokerRole, connection_outcome::ConnectionOutcome};
+use andromeda_test_suite::{broker, broker_role::BrokerRole, connection_outcome::ConnectionOutcome};
 use googletest::prelude::*;
 use ngsi_ld::http::headers::Accept;
 

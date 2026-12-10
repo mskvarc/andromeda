@@ -47,6 +47,8 @@ pub enum ProxiedServer {
     Outage,
     /// `postgres-backlog`, which `broker-backlog` reaches through its proxy.
     Backlog,
+    /// `postgres-deadline`, which `broker-deadline` reaches through its proxy.
+    Deadline,
 }
 
 /// What a proxy was asked to become.

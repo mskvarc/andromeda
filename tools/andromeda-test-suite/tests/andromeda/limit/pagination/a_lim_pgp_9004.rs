@@ -1,6 +1,6 @@
 //! A broker without cursor pagination refuses a cursor.
 
-use andromeda_test_suite::{broker, config::BrokerRole, namespace::Namespace, outcome::Done, page_link::carries, problem::problem, wire::request_to};
+use andromeda_test_suite::{broker, broker_role::BrokerRole, namespace::Namespace, outcome::Done, page_link::carries, problem::problem, wire::request_to};
 use googletest::prelude::*;
 use http::{HeaderValue, Method, StatusCode, header::ACCEPT};
 use ngsi_ld::{

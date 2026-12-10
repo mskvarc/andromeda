@@ -1,7 +1,8 @@
 //! Requests the conformance tests write as text rather than through a typed operation, and the checks on their answers:
-//! refusals, not found, a status alone, or a JSON body.
+//! refusals, a method the resource does not serve, not found, a status alone, or a JSON body.
 
 use andromeda_test_suite::{
+    api_resource::defined_methods,
     broker::BrokerClient,
     problem::{answered, problem},
     wire::{content_type, header_value, request_to},
@@ -59,6 +60,15 @@ pub(crate) async fn refused(broker: &BrokerClient, request: UncheckedRequest, er
 pub(crate) async fn not_found(broker: &BrokerClient, request: UncheckedRequest) -> Result<()> {
     let answer = broker.send_unchecked(request).await;
     verify_that!(&answer, problem(StatusCode::NOT_FOUND, ErrorType::ResourceNotFound).with_title())
+}
+
+/// Sends `request` with `client` to `resource` (relative to the API root, as written in the request), which does not
+/// serve the request's method, and requires 405 with an Allow header naming every method Table 6.2-1 defines on
+/// `resource` and not the request's own (clause 6.3.2).
+pub(crate) async fn refused_method(client: &BrokerClient, request: UncheckedRequest, resource: &str) -> Result<()> {
+    let refused = request.as_request().method().clone();
+    let answer = client.send_unchecked(request).await;
+    verify_that!(&answer, answered(StatusCode::METHOD_NOT_ALLOWED).allowing(defined_methods(resource), refused))
 }
 
 /// Sends `request` with `client` and requires `status`, whatever the body: the refusals whose test names the status

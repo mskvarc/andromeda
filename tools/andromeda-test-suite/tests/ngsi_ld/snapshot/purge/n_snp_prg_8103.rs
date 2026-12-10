@@ -4,13 +4,10 @@ use andromeda_test_suite::{
     broker,
     namespace::Namespace,
     notification_sink::NotificationSink,
-    problem::{answered, problem, problem_status},
+    problem::{no_content, problem, problem_status},
 };
 use googletest::prelude::*;
-use http::{
-    StatusCode,
-    header::{CONTENT_LENGTH, CONTENT_TYPE},
-};
+use http::{StatusCode, header::CONTENT_TYPE};
 use ngsi_ld::{
     http::{headers::Accept, operation::PurgeSnapshots},
     model::{ErrorType, NgsiLdMediaType},
@@ -45,7 +42,7 @@ async fn n_snp_prg_8103_a_full_purge_answers_204_without_content_and_a_purge_of_
     let query = selection.clone().build()?;
     // The typed purge keeps no body or header field of its answer, which the test states.
     let purged = broker.send_unchecked(broker.unchecked(&PurgeSnapshots { q: &query })?).await;
-    expect_that!(&purged, answered(StatusCode::NO_CONTENT).without_header(CONTENT_LENGTH).without_body());
+    expect_that!(&purged, no_content());
     for id in [&snapshot_1_id, &snapshot_2_id] {
         let answer = broker
             .with_responses()

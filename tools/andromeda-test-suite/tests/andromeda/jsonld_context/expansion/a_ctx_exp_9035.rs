@@ -1,6 +1,6 @@
 //! The Data Integrity context is neither listed nor served after use.
 
-use andromeda_test_suite::{broker, config::BrokerRole, data_integrity_proof::proof_value, namespace::Namespace, outcome::Done, problem::problem};
+use andromeda_test_suite::{broker, broker_role::BrokerRole, data_integrity_proof::proof_value, namespace::Namespace, outcome::Done, problem::problem};
 use googletest::prelude::*;
 use http::StatusCode;
 use iri_rs::{Iri, IriBuf, iri};

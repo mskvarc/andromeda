@@ -3,8 +3,9 @@
 
 use andromeda_test_suite::{
     broker,
+    broker_role::BrokerRole,
     cleanup::Cleanup,
-    config::{BrokerRole, SuiteConfig},
+    config::SuiteConfig,
     identity_matcher::ids_in_order,
     namespace::Namespace,
     server_backends::ServerBackends,

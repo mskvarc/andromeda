@@ -1,6 +1,6 @@
 //! A map unknown to another broker is recreated by it.
 
-use andromeda_test_suite::{broker, config::BrokerRole, header_matcher::present, namespace::Namespace, outcome::Done, received_status::ExpectedStatus};
+use andromeda_test_suite::{broker, broker_role::BrokerRole, header_matcher::present, namespace::Namespace, outcome::Done, received_status::ExpectedStatus};
 use googletest::prelude::*;
 use http::StatusCode;
 use ngsi_ld::{

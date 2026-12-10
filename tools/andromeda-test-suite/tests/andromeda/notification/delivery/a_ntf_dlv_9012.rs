@@ -1,7 +1,7 @@
 //! An endpoint that never answers leaves the other Subscriptions on the same Entities notified on time, while its
 //! attempts wait out the request timeout.
 
-use andromeda_test_suite::{broker, config::BrokerRole, namespace::Namespace, notification_sink::NotificationSink, outcome::Done};
+use andromeda_test_suite::{broker, broker_role::BrokerRole, namespace::Namespace, notification_sink::NotificationSink, outcome::Done};
 use googletest::prelude::*;
 use ngsi_ld::{
     model::{Entity, EntityId, Lossless, NgsiLdMediaType},

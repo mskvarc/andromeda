@@ -1,6 +1,6 @@
 //! A temporal q on a sub attribute is answered at once.
 
-use andromeda_test_suite::{broker, config::BrokerRole, identity_matcher::has_id, namespace::Namespace, nth::nth, outcome::Upserted};
+use andromeda_test_suite::{broker, broker_role::BrokerRole, identity_matcher::has_id, namespace::Namespace, nth::nth, outcome::Upserted};
 use googletest::prelude::*;
 use ngsi_ld::{
     http::headers::Accept,

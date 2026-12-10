@@ -5,12 +5,12 @@
 //! status (Create Entity's `Created` is 201). These matchers state the status of everything else: the error
 //! response of a typed call and every response of an unchecked request.
 
-use crate::answered_status::AnsweredStatus;
+use crate::{answered_status::AnsweredStatus, wire::allowed_methods};
 use googletest::{
     description::Description,
     matcher::{Matcher, MatcherBase, MatcherResult},
 };
-use http::{HeaderMap, HeaderName, StatusCode};
+use http::{HeaderMap, HeaderName, Method, StatusCode, header::CONTENT_LENGTH};
 use iri_rs::{Iri, IriBuf, IriRefBuf, iri};
 use ngsi_ld::{client::ClientError, model::ErrorType};
 use std::{fmt::Debug, result::Result as StdResult};
@@ -65,6 +65,13 @@ enum HeaderCheck {
     Contains(HeaderName, String),
     /// The field is absent.
     Absent(HeaderName),
+    /// The `Allow` field lists every served method and not the refused one.
+    Allows {
+        /// The methods the resource serves.
+        served: Vec<Method>,
+        /// The method the request used, which the resource does not serve.
+        refused: Method,
+    },
 }
 
 impl HeaderCheck {
@@ -75,6 +82,10 @@ impl HeaderCheck {
             Self::Equals(name, expected) => value(name) == Some(expected.as_str()),
             Self::Contains(name, part) => value(name).is_some_and(|value| value.contains(part.as_str())),
             Self::Absent(name) => !headers.contains_key(name),
+            Self::Allows { served, refused } => {
+                let listed = allowed_methods(headers);
+                served.iter().all(|method| listed.contains(method)) && !listed.contains(refused)
+            }
         }
     }
 }
@@ -93,6 +104,12 @@ pub const fn answered(status: StatusCode) -> AnsweredMatcher {
         headers: Vec::new(),
         without_body: false,
     }
+}
+
+/// A 204 answer as clause 6.3.6 has it: no body and no `Content-Length` header.
+#[must_use]
+pub fn no_content() -> AnsweredMatcher {
+    answered(StatusCode::NO_CONTENT).without_header(CONTENT_LENGTH).without_body()
 }
 
 /// An error answer with `status` and a problem of `error_type` (clause 6.3.3).
@@ -178,6 +195,18 @@ impl AnsweredMatcher {
     #[must_use]
     pub fn without_header(mut self, name: HeaderName) -> AnsweredMatcher {
         self.headers.push(HeaderCheck::Absent(name));
+        self
+    }
+
+    /// Also requires an `Allow` header listing every method of `served` and not `refused`, the method the request used
+    /// (clause 6.3.2, IETF RFC 9110 section 10.2.1). The header may list more: a resource that serves GET may also serve
+    /// HEAD.
+    #[must_use]
+    pub fn allowing(mut self, served: impl IntoIterator<Item = Method>, refused: Method) -> AnsweredMatcher {
+        self.headers.push(HeaderCheck::Allows {
+            served: served.into_iter().collect(),
+            refused,
+        });
         self
     }
 
@@ -307,10 +336,18 @@ pub fn instance_of<A: AnsweredStatus>(answer: &A) -> Option<&str> {
 
 #[cfg(test)]
 mod tests {
-    use crate::problem::{answered, instance_of, problem, problem_among, problem_status, request_entity_too_large};
+    use crate::problem::{answered, instance_of, no_content, problem, problem_among, problem_status, request_entity_too_large};
     use bytes::Bytes;
     use googletest::prelude::*;
-    use http::{HeaderMap, HeaderName, HeaderValue, Response, StatusCode, header::LOCATION};
+    use http::{
+        HeaderMap,
+        HeaderName,
+        HeaderValue,
+        Method,
+        Response,
+        StatusCode,
+        header::{ALLOW, CONTENT_LENGTH, LOCATION},
+    };
     use iri_rs::IriRefBuf;
     use ngsi_ld::{
         client::ClientError,
@@ -351,6 +388,38 @@ mod tests {
         );
         expect_that!(&answer, answered(StatusCode::NOT_FOUND).with_header_containing(tenant.clone(), "fuse"));
         verify_that!(&answer, not(answered(StatusCode::NOT_FOUND).without_header(tenant)))
+    }
+
+    #[gtest]
+    fn the_allow_header_must_list_every_served_method_and_not_the_refused_one() -> Result<()> {
+        let mut headers = HeaderMap::new();
+        headers.insert(ALLOW, HeaderValue::from_static("GET, HEAD, PATCH, DELETE"));
+        let answer: Answer = Err(ClientError::Response(ResponseError::Status {
+            status: StatusCode::METHOD_NOT_ALLOWED,
+            head: Box::new(ResponseHead::new(headers)),
+        }));
+        expect_that!(
+            &answer,
+            answered(StatusCode::METHOD_NOT_ALLOWED).allowing([Method::GET, Method::PATCH, Method::DELETE], Method::POST)
+        );
+        expect_that!(
+            &answer,
+            not(answered(StatusCode::METHOD_NOT_ALLOWED).allowing([Method::GET, Method::POST], Method::PUT))
+        );
+        verify_that!(&answer, not(answered(StatusCode::METHOD_NOT_ALLOWED).allowing([Method::GET], Method::PATCH)))
+    }
+
+    #[gtest]
+    fn no_content_refuses_a_content_length_or_a_body() -> Result<()> {
+        let bare: Answer = Ok(Response::builder().status(StatusCode::NO_CONTENT).body(Bytes::new())?);
+        expect_that!(&bare, no_content());
+        let measured: Answer = Ok(Response::builder()
+            .status(StatusCode::NO_CONTENT)
+            .header(CONTENT_LENGTH, "0")
+            .body(Bytes::new())?);
+        expect_that!(&measured, not(no_content()));
+        let other: Answer = Ok(Response::builder().status(StatusCode::OK).body(Bytes::new())?);
+        verify_that!(&other, not(no_content()))
     }
 
     #[gtest]

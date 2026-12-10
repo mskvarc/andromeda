@@ -2,8 +2,8 @@
 
 use andromeda_test_suite::{
     broker,
+    broker_role::BrokerRole,
     cleanup::Cleanup,
-    config::BrokerRole,
     identity_matcher::has_id,
     instance_time::instance_time_at,
     namespace::Namespace,

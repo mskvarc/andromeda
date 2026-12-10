@@ -7,7 +7,7 @@
 
 use crate::{
     broker::BrokerClient,
-    config::BrokerRole,
+    broker_role::BrokerRole,
     problem::AnsweredMatcher,
     tls_connection::{Connection, HttpVersion, RawClient, TlsError},
 };

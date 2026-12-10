@@ -2,7 +2,7 @@
 
 use andromeda_test_suite::{
     broker,
-    config::BrokerRole,
+    broker_role::BrokerRole,
     eventually::retried,
     evolution_matcher::has_evolution,
     identity_matcher::has_id,

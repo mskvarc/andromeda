@@ -1,6 +1,6 @@
 //! The deployment names its brokers and reports its extras.
 
-use andromeda_test_suite::{body_json::json_equals, broker, config::BrokerRole};
+use andromeda_test_suite::{body_json::json_equals, broker, broker_role::BrokerRole};
 use googletest::prelude::*;
 use ngsi_ld::{http::headers::Accept, model::NgsiLdMediaType};
 

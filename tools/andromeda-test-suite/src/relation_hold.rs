@@ -2,10 +2,7 @@
 //! server with its administrative login, until the test releases them: every statement of the broker that reads or
 //! writes a held relation waits, holding its connection, until then.
 
-use crate::{
-    config::{BrokerRole, SuiteConfig},
-    config_error::ConfigError,
-};
+use crate::{broker_role::BrokerRole, config::SuiteConfig, config_error::ConfigError};
 use andromeda_postgresql_seaquery::{command::Command, relation_lock::RelationLock};
 use sqlx::{Connection, PgConnection};
 use tokio::{

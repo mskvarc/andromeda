@@ -1,10 +1,6 @@
 //! A tls ht3 0001 tcp responses advertise http3 on the same port.
 
-use andromeda_test_suite::{
-    config::{BrokerRole, SuiteConfig},
-    tls_connection::Connection,
-    wire::header_values,
-};
+use andromeda_test_suite::{broker_role::BrokerRole, config::SuiteConfig, tls_connection::Connection, wire::header_values};
 use googletest::prelude::*;
 use http::{HeaderName, StatusCode};
 use ngsi_ld::{http::headers::Accept, model::ContextSourceAlias};

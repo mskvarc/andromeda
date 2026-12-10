@@ -3,8 +3,9 @@
 use andromeda_test_suite::{
     body_json::{json_count, json_equals},
     broker,
+    broker_role::BrokerRole,
     budget::Budget,
-    config::{BrokerRole, SuiteConfig},
+    config::SuiteConfig,
     eventually::retried,
     generated_payload::polygon,
     namespace::Namespace,

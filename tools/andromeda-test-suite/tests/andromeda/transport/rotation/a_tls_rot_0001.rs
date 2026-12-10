@@ -1,7 +1,7 @@
 //! A rotated certificate reaches new connections while an open connection keeps its session.
 
 use andromeda_test_suite::{
-    config::BrokerRole,
+    broker_role::BrokerRole,
     identity_rotation::{IdentityFiles, await_presented},
     presented_certificate::PresentedCertificate,
     tls_connection::Connection,

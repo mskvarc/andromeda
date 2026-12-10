@@ -1,6 +1,6 @@
 //! Responses carry strict transport security.
 
-use andromeda_test_suite::{config::BrokerRole, tls_connection::Connection, wire::header_value};
+use andromeda_test_suite::{broker_role::BrokerRole, tls_connection::Connection, wire::header_value};
 use googletest::prelude::*;
 use http::{HeaderName, StatusCode};
 use ngsi_ld::{http::headers::Accept, model::ContextSourceAlias};

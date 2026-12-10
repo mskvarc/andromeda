@@ -2,7 +2,7 @@
 
 use andromeda_test_suite::{
     broker,
-    config::BrokerRole,
+    broker_role::BrokerRole,
     load_run::run_load,
     namespace::Namespace,
     pooler_console::{PoolerConsole, PoolerConsoleError},

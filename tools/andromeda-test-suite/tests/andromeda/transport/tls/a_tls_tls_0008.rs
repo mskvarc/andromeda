@@ -1,7 +1,8 @@
 //! Forwarded fields claiming plaintext cannot downgrade the minted url.
 
 use andromeda_test_suite::{
-    config::{BrokerRole, SuiteConfig},
+    broker_role::BrokerRole,
+    config::SuiteConfig,
     namespace::Namespace,
     tls_connection::{Connection, HttpVersion},
     tls_hosted_context::expect_https_url,

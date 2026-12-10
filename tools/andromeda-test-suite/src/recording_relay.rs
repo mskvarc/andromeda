@@ -12,8 +12,9 @@
 //! names it.
 
 use crate::{
+    broker_role::BrokerRole,
     callback_server::{CallbackError, listen},
-    config::{BrokerRole, SuiteConfig},
+    config::SuiteConfig,
     config_error::ConfigError,
     context_source::SourceError,
     source_request::SourceRequest,

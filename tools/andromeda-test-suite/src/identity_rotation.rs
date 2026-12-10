@@ -4,7 +4,8 @@
 //! tells a test which identity is in service.
 
 use crate::{
-    config::{BrokerRole, SuiteConfig},
+    broker_role::BrokerRole,
+    config::SuiteConfig,
     config_error::ConfigError,
     eventually::retried,
     presented_certificate::PresentedCertificate,

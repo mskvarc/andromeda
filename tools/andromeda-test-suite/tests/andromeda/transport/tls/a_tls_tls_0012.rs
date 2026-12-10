@@ -1,11 +1,6 @@
 //! A plaintext request to the TLS management listener gets no HTTP answer.
 
-use andromeda_test_suite::{
-    broker,
-    config::{BrokerRole, SuiteConfig},
-    connection_outcome::ConnectionOutcome,
-    wire::request_to,
-};
+use andromeda_test_suite::{broker, broker_role::BrokerRole, config::SuiteConfig, connection_outcome::ConnectionOutcome, wire::request_to};
 use googletest::prelude::*;
 use http::Method;
 

@@ -3,7 +3,7 @@
 use andromeda_test_suite::{
     body_json::{json_count, json_equals, json_exists},
     broker,
-    config::BrokerRole,
+    broker_role::BrokerRole,
     namespace::Namespace,
     outcome::Upserted,
     peer_role::PeerRole,

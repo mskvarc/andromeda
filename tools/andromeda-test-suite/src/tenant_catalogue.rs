@@ -5,11 +5,7 @@
 //! registry row in the platform database is where a test learns its database. The catalogue says whether the server
 //! still holds that database, and takes the mark an unfinished `DROP DATABASE` leaves on one.
 
-use crate::{
-    config::{BrokerRole, SuiteConfig},
-    config_error::ConfigError,
-    database_name::DatabaseName,
-};
+use crate::{broker_role::BrokerRole, config::SuiteConfig, config_error::ConfigError, database_name::DatabaseName};
 use andromeda_postgresql_schema::tenancy::Tenants;
 use andromeda_postgresql_seaquery::{
     statement::Statement,

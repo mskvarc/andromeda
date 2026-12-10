@@ -1,6 +1,6 @@
 //! Attrs naming only attributes held by an unregistered peer is not found.
 
-use andromeda_test_suite::{broker, config::BrokerRole, namespace::Namespace, outcome::Done, problem::problem};
+use andromeda_test_suite::{broker, broker_role::BrokerRole, namespace::Namespace, outcome::Done, problem::problem};
 use googletest::prelude::*;
 use http::StatusCode;
 use ngsi_ld::{

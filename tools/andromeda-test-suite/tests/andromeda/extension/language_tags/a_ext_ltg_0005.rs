@@ -1,6 +1,13 @@
 //! A subscription with a full tag notifies on that tag alone.
 
-use andromeda_test_suite::{body_pattern::BodyPattern, broker, config::BrokerRole, namespace::Namespace, notification_sink::NotificationSink, outcome::Done};
+use andromeda_test_suite::{
+    body_pattern::BodyPattern,
+    broker,
+    broker_role::BrokerRole,
+    namespace::Namespace,
+    notification_sink::NotificationSink,
+    outcome::Done,
+};
 use googletest::prelude::*;
 use ngsi_ld::{
     model::{Entity, LanguageMap, LanguageProperty, NgsiLdMediaType},

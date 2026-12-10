@@ -1,19 +1,12 @@
 //! A delete on the attributes collection is 405.
 
-use andromeda_test_suite::{
-    answered_status::AnsweredStatus,
-    broker,
-    namespace::Namespace,
-    outcome::Done,
-    problem::answered,
-    wire::{header_values, request_to},
-};
+use andromeda_test_suite::{api_resource::defined_methods, broker, namespace::Namespace, outcome::Done, problem::answered, wire::request_to};
 use googletest::prelude::*;
-use http::{Method, StatusCode, header::ALLOW};
+use http::{Method, StatusCode};
 use ngsi_ld::model::{Entity, Property, Relationship, Value};
 
 /// Pins: DELETE on /entities/{entityId}/attrs, which names no Attribute and serves only POST and PATCH, is refused
-/// with 405 and an Allow header naming the supported methods
+/// with 405 and an Allow header naming POST and PATCH and not DELETE
 /// Clause: 5.6.5.4, 6.6.3, 6.3.2
 /// Recorded: clause 5.6.5.4 asks for `BadRequestData` when the target Attribute name is not present, but the HTTP
 /// binding has no Delete Attribute resource without an attrId: /entities/{entityId}/attrs (clause 6.6.3) serves only
@@ -45,15 +38,12 @@ async fn o_att_del_0006_a_delete_on_the_attributes_collection_is_405() -> Result
         .build()?;
     broker.entities().create(&vehicle).send().await?.done()?;
     // No operation of the specification deletes the attributes collection, so the request is sent as written.
-    let request = request_to(&broker, Method::DELETE, &format!("entities/{vehicle_id}/attrs"))?;
+    let attributes = format!("entities/{vehicle_id}/attrs");
+    let request = request_to(&broker, Method::DELETE, &attributes)?;
     let answer = broker.send_unchecked(request).await;
     expect_that!(
         &answer,
-        answered(StatusCode::METHOD_NOT_ALLOWED)
-            .with_header_containing(ALLOW, "POST")
-            .with_header_containing(ALLOW, "PATCH")
+        answered(StatusCode::METHOD_NOT_ALLOWED).allowing(defined_methods(&attributes), Method::DELETE)
     );
-    let allowed = answer.answered_headers().map_or_default(|headers| header_values(headers, &ALLOW));
-    expect_that!(allowed.iter().any(|line| line.contains("DELETE")), eq(false));
     Ok(())
 }

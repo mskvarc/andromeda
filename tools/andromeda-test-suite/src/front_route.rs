@@ -4,10 +4,7 @@
 //! Connecting a UDP socket sends nothing: it only selects the route, and the socket's local address is then this
 //! container's address on the network the front broker is on.
 
-use crate::{
-    config::{BrokerRole, SuiteConfig},
-    config_error::ConfigError,
-};
+use crate::{broker_role::BrokerRole, config::SuiteConfig, config_error::ConfigError};
 use std::{
     net::{IpAddr, UdpSocket},
     sync::{Arc, OnceLock},

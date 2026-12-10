@@ -5,7 +5,7 @@ use andromeda_test_suite::{
     body_json::json_equals,
     broker::{self, BrokerClient},
     broker_process::BrokerProcess,
-    config::BrokerRole,
+    broker_role::BrokerRole,
     example_prefix::{UNEXPANDABLE_VALUES, under_example_prefix},
     namespace::Namespace,
     problem::answered,

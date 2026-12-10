@@ -2,7 +2,7 @@
 
 use andromeda_test_suite::{
     broker,
-    config::BrokerRole,
+    broker_role::BrokerRole,
     identity_matcher::ids_in_order,
     namespace::Namespace,
     paged_buildings::PagedBuildings,

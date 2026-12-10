@@ -1,8 +1,8 @@
 //! Andromeda's own routes are served over HTTP/3.
 
 use andromeda_test_suite::{
+    broker_role::BrokerRole,
     component_report::{ComponentReportList, ReportType},
-    config::BrokerRole,
     tls_connection::{Connection, HttpVersion},
     wire::andromeda_request_to,
 };

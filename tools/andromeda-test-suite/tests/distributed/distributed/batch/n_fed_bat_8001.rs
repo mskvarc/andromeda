@@ -3,8 +3,9 @@
 use andromeda_test_suite::{
     attribute_matcher::any_attribute,
     broker,
+    broker_role::BrokerRole,
     cleanup::Cleanup,
-    config::{BrokerRole, SuiteConfig},
+    config::SuiteConfig,
     entity_matcher::has_attribute,
     namespace::Namespace,
     nth::nth,

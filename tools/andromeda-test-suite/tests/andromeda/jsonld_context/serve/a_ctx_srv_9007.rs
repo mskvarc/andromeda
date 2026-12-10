@@ -2,7 +2,7 @@
 
 use andromeda_test_suite::{
     broker,
-    config::BrokerRole,
+    broker_role::BrokerRole,
     hosted_context::HostedContext,
     namespace::Namespace,
     problem::answered,

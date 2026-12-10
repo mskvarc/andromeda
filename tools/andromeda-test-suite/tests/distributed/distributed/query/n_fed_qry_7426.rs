@@ -3,8 +3,8 @@
 use andromeda_test_suite::{
     attribute_matcher::property,
     broker,
+    broker_role::BrokerRole,
     cleanup::Cleanup,
-    config::BrokerRole,
     entity_lookup::with_id,
     entity_matcher::{has_instance, has_instances},
     namespace::Namespace,

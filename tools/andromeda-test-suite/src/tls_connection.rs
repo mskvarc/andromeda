@@ -8,7 +8,8 @@
 
 use crate::{
     broker::{BrokerClient, SuiteTransport},
-    config::{BrokerRole, SuiteConfig},
+    broker_role::BrokerRole,
+    config::SuiteConfig,
     config_error::ConfigError,
     exchange_log::ExchangeLog,
     request_version::RequestVersion,

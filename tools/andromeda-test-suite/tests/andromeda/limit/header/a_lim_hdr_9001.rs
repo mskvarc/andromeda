@@ -1,7 +1,7 @@
 //! A 24 kib query is served over http11 and http2.
 
 use andromeda_test_suite::{
-    config::BrokerRole,
+    broker_role::BrokerRole,
     namespace::Namespace,
     problem::answered,
     tls_connection::{Connection, HttpVersion},

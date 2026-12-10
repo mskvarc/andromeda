@@ -3,7 +3,7 @@
 use andromeda_test_suite::{
     broker,
     broker_metrics::{BrokerMetric, DEFAULT_TENANT_LABEL, MetricLabel, MetricsReading},
-    config::BrokerRole,
+    broker_role::BrokerRole,
     identity_matcher::has_id,
     namespace::Namespace,
     outcome::Done,

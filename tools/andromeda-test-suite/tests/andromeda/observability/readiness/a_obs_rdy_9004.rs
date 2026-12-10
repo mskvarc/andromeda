@@ -1,7 +1,7 @@
 //! A database that stops answering fails readiness within the probe's bound, and readiness returns once it answers.
 
 use andromeda_test_suite::{
-    config::BrokerRole,
+    broker_role::BrokerRole,
     database_proxy::{DatabaseProxy, ProxiedServer},
     eventually::{Poll, delivery_deadline, eventually},
     health_check::{AggregateStatus, IndicatorName},

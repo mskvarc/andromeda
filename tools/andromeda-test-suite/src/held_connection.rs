@@ -3,7 +3,7 @@
 //! keep-alive connection left idle after its response.
 
 use crate::{
-    config::BrokerRole,
+    broker_role::BrokerRole,
     raw_http::{AnswerHead, RawHttpError, RawTarget},
 };
 use bytes::Bytes;

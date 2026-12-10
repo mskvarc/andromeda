@@ -3,11 +3,7 @@
 //! server's administrative login. An operator reads the same view to see whether a vacuum has caught up with a
 //! deletion, or how many rows a load rewrote.
 
-use crate::{
-    config::{BrokerRole, SuiteConfig},
-    config_error::ConfigError,
-    database_name::DatabaseName,
-};
+use crate::{broker_role::BrokerRole, config::SuiteConfig, config_error::ConfigError, database_name::DatabaseName};
 use andromeda_postgresql_seaquery::{command::Command, maintenance::vacuum_analyze, statement::Statement, system_catalog::PgStatUserTables};
 use derive_more::Display;
 use sea_query::{Alias, Expr, ExprTrait, Iden, Query};

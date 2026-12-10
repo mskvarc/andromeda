@@ -3,7 +3,7 @@
 use andromeda_test_suite::{
     broker,
     broker_metrics::{BrokerMetric, BrokerMetricsError, MetricLabel, MetricsReading},
-    config::BrokerRole,
+    broker_role::BrokerRole,
     eventually::{Poll, eventually},
     load_run::run_load,
     maintenance_seed::{CURRENT_ATTRIBUTES_REPACK, MaintenanceSeed},

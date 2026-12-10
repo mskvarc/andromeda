@@ -9,7 +9,7 @@ use http::{
     Method,
     Response,
     Uri,
-    header::{ACCEPT, CONTENT_TYPE, InvalidHeaderValue, VARY},
+    header::{ACCEPT, ALLOW, CONTENT_TYPE, InvalidHeaderValue, VARY},
     uri::InvalidUri,
 };
 use mediatype::MediaType;
@@ -22,6 +22,7 @@ use ngsi_ld::{
     },
 };
 use sonic_rs::Value;
+use std::collections::HashSet;
 use url::{ParseError, Url};
 
 /// Andromeda's own API root (`/ngsi-ld/andromeda/v1/`), relative to the NGSI-LD API root (`/ngsi-ld/v1/`) a client
@@ -176,19 +177,44 @@ pub fn vary(headers: &HeaderMap) -> Vec<HeaderName> {
         .collect()
 }
 
+/// The methods an `Allow` header lists (RFC 9110 section 10.2.1) over all its field lines; an empty member, which the
+/// field's list syntax admits, names no method.
+#[must_use]
+pub fn allowed_methods(headers: &HeaderMap) -> HashSet<Method> {
+    header_values(headers, &ALLOW)
+        .into_iter()
+        .flat_map(|line| line.split(',').map(str::trim))
+        .filter(|member| !member.is_empty())
+        .filter_map(|member| Method::from_bytes(member.as_bytes()).ok())
+        .collect()
+}
+
+/// The media type the single `Content-Type` field of `headers` names, without its parameters; `None` when no single
+/// field carries a media type.
+#[must_use]
+pub fn content_media_type(headers: &HeaderMap) -> Option<MediaType<'_>> {
+    header_value(headers, &CONTENT_TYPE)
+        .and_then(|text| MediaType::parse(text).ok())
+        .map(|media_type| MediaType::from_parts(media_type.ty, media_type.subty, media_type.suffix, &[]))
+}
+
 #[cfg(test)]
 mod tests {
     use crate::{
         broker::client_at,
-        wire::{accept, andromeda_uri, header_value, header_values, vary},
+        wire::{accept, allowed_methods, andromeda_uri, content_media_type, header_value, header_values, vary},
     };
     use googletest::prelude::*;
     use http::{
         HeaderMap,
         HeaderValue,
-        header::{ACCEPT, ACCEPT_LANGUAGE, LINK, VARY},
+        Method,
+        header::{ACCEPT, ACCEPT_LANGUAGE, ALLOW, CONTENT_TYPE, LINK, VARY},
     };
-    use ngsi_ld::http::operation::RetrieveEntityTypes;
+    use ngsi_ld::{
+        http::operation::RetrieveEntityTypes,
+        model::{APPLICATION_JSON, APPLICATION_LD_JSON},
+    };
     use url::Url;
 
     #[gtest]
@@ -229,5 +255,32 @@ mod tests {
         headers.append(LINK, HeaderValue::from_static("<b>"));
         expect_that!(header_value(&headers, &LINK), none());
         expect_that!(header_values(&headers, &LINK), elements_are![eq(&"<a>"), eq(&"<b>")]);
+    }
+
+    #[gtest]
+    fn allow_lists_the_methods_of_every_line() {
+        let mut headers = HeaderMap::new();
+        headers.append(ALLOW, HeaderValue::from_static("GET, HEAD,PATCH"));
+        headers.append(ALLOW, HeaderValue::from_static(" , DELETE"));
+        expect_that!(
+            allowed_methods(&headers),
+            unordered_elements_are![eq(&Method::GET), eq(&Method::HEAD), eq(&Method::PATCH), eq(&Method::DELETE)]
+        );
+    }
+
+    #[gtest]
+    fn an_answer_without_allow_lists_no_method() {
+        expect_that!(allowed_methods(&HeaderMap::new()), is_empty());
+    }
+
+    #[gtest]
+    fn the_content_type_is_read_without_its_parameters() {
+        let mut headers = HeaderMap::new();
+        headers.insert(CONTENT_TYPE, HeaderValue::from_static("Application/JSON; charset=utf-8"));
+        expect_that!(content_media_type(&headers), some(eq(&APPLICATION_JSON)));
+        headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/ld+json"));
+        expect_that!(content_media_type(&headers), some(eq(&APPLICATION_LD_JSON)));
+        headers.insert(CONTENT_TYPE, HeaderValue::from_static("not a media type"));
+        expect_that!(content_media_type(&headers), none());
     }
 }

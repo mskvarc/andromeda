@@ -1,6 +1,6 @@
 //! A regional key matches whatever case the selector spells.
 
-use andromeda_test_suite::{broker, config::BrokerRole, identity_matcher::has_id, namespace::Namespace, nth::nth, outcome::Done};
+use andromeda_test_suite::{broker, broker_role::BrokerRole, identity_matcher::has_id, namespace::Namespace, nth::nth, outcome::Done};
 use googletest::prelude::*;
 use ngsi_ld::{
     http::headers::Accept,

@@ -4,7 +4,8 @@
 //! the broker offers, following no redirect, through no proxy and with no content decoding.
 
 use crate::{
-    config::{BrokerRole, SuiteConfig},
+    broker_role::BrokerRole,
+    config::SuiteConfig,
     config_error::ConfigError,
     eventually::{Poll, TimedOut, delivery_deadline, eventually},
     exchange_log::ExchangeLog,

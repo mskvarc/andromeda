@@ -2,10 +2,7 @@
 //! only as a metric: how many tenants it built cold, how many it keeps resident, the maintenance decisions it took, or
 //! whether a series is exposed at all.
 
-use crate::{
-    config::{BrokerRole, SuiteConfig},
-    config_error::ConfigError,
-};
+use crate::{broker_role::BrokerRole, config::SuiteConfig, config_error::ConfigError};
 use prometheus_parse::{Sample, Scrape, Value};
 use std::io;
 use strum::IntoStaticStr;

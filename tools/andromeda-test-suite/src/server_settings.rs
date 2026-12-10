@@ -1,7 +1,7 @@
 //! The PostgreSQL servers behind the brokers of a stack, as the suite configuration names them, each reached directly
 //! with the server's administrative login.
 
-use crate::{config::BrokerRole, config_error::ConfigError, database_name::DatabaseName};
+use crate::{broker_role::BrokerRole, config_error::ConfigError, database_name::DatabaseName};
 use serde::Deserialize;
 use std::collections::BTreeMap;
 use url::Url;

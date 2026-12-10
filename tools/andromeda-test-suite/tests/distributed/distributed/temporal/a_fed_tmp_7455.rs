@@ -2,8 +2,8 @@
 
 use andromeda_test_suite::{
     broker,
+    broker_role::BrokerRole,
     cleanup::Cleanup,
-    config::BrokerRole,
     context_source::ContextSource,
     linked_temporal_hop::{expect_hop_selects, register_parking_source, register_peer, write_parking, write_vehicles},
     namespace::Namespace,

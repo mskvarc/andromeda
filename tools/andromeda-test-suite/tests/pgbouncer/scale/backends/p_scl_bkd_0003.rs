@@ -3,7 +3,8 @@
 use andromeda_test_suite::{
     backend_sampler::{BackendSampler, BackendSeries},
     broker,
-    config::{BrokerRole, SuiteConfig},
+    broker_role::BrokerRole,
+    config::SuiteConfig,
     load_run::run_load,
     namespace::Namespace,
     server_backends::{BackendScope, ServerBackends},

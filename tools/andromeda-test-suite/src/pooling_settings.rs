@@ -1,7 +1,7 @@
 //! The poolers in front of the brokers of the pgbouncer stack and the size of its scale tests, as the suite
 //! configuration names them.
 
-use crate::{config::BrokerRole, config_error::ConfigError};
+use crate::{broker_role::BrokerRole, config_error::ConfigError};
 use serde::Deserialize;
 use std::{collections::BTreeMap, time::Duration};
 use url::Url;

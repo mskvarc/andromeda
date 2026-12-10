@@ -1,5 +1,8 @@
 //! The tests of `common_behaviour/error`.
 
+mod n_cmn_err_9006;
+mod n_cmn_err_9007;
+mod n_cmn_err_9008;
 mod o_cmn_err_0001;
 mod o_cmn_err_0002;
 mod o_cmn_err_0003;

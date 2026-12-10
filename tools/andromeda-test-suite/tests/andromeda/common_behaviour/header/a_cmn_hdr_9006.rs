@@ -2,7 +2,8 @@
 
 use andromeda_test_suite::{
     broker,
-    config::{BrokerRole, SuiteConfig},
+    broker_role::BrokerRole,
+    config::SuiteConfig,
     minted_context_url::{mint, remove},
     namespace::Namespace,
 };

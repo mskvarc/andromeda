@@ -1,6 +1,6 @@
 //! Conformance mode refuses a dataset id on purge entities.
 
-use andromeda_test_suite::{broker, config::BrokerRole, namespace::Namespace, problem::problem, wire::request_to};
+use andromeda_test_suite::{broker, broker_role::BrokerRole, namespace::Namespace, problem::problem, wire::request_to};
 use googletest::prelude::*;
 use http::{Method, StatusCode};
 use ngsi_ld::model::ErrorType;

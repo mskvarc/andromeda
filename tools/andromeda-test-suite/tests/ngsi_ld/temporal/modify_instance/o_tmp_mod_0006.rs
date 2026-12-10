@@ -1,8 +1,8 @@
 //! An empty instance id is 405.
 
-use andromeda_test_suite::{answered_status::AnsweredStatus, broker, namespace::Namespace, outcome::Upserted, problem::answered, wire::api_uri};
+use andromeda_test_suite::{api_resource::defined_methods, broker, namespace::Namespace, outcome::Upserted, problem::answered, wire::api_uri};
 use googletest::prelude::*;
-use http::{Method, StatusCode, header::ALLOW};
+use http::{Method, StatusCode};
 use ngsi_ld::{
     http::operation::AddTemporalAttributes,
     model::{
@@ -14,7 +14,7 @@ use ngsi_ld::{
 };
 
 /// Pins: PATCH on the Attribute path with an empty `instanceId` segment after it is refused with 405 and an Allow
-/// header naming DELETE, the one method the Attribute resource serves
+/// header naming DELETE, the one method the Attribute resource serves, and not PATCH
 /// Clause: 5.6.14.4, 6.22.3.1, 6.21.3, 6.3.2
 /// Recorded: clause 5.6.14.4 asks for `BadRequestData` when the target `instanceId` is not present, but the HTTP
 /// binding has no Modify Attribute instance resource without an `instanceId`:
@@ -50,16 +50,15 @@ async fn o_tmp_mod_0006_an_empty_instance_id_is_405() -> Result<()> {
         "speed".parse()?,
         Attribute::from(Property::builder(129).observed_at("2020-09-01T12:03:00Z".parse()?).build()?),
     )?;
+    let target = format!("temporal/entities/{vehicle_id}/attrs/speed/");
     let request = broker
         .unchecked(&AddTemporalAttributes::builder().id(&vehicle_id).attributes(&fragment).build())?
         .method(Method::PATCH)
-        .uri(api_uri(&broker, &format!("temporal/entities/{vehicle_id}/attrs/speed/"))?);
+        .uri(api_uri(&broker, &target)?);
     let answer = broker.send_unchecked(request).await;
-    expect_that!(&answer, answered(StatusCode::METHOD_NOT_ALLOWED).with_header_containing(ALLOW, "DELETE"));
-    let allow = answer
-        .answered_headers()
-        .and_then(|headers| headers.get(ALLOW))
-        .and_then(|value| value.to_str().ok());
-    expect_that!(allow, some(not(contains_substring("PATCH"))));
+    expect_that!(
+        &answer,
+        answered(StatusCode::METHOD_NOT_ALLOWED).allowing(defined_methods(&target), Method::PATCH)
+    );
     Ok(())
 }

@@ -1,6 +1,6 @@
 //! A client not trusting the stack authority fails the handshake.
 
-use andromeda_test_suite::{config::BrokerRole, connection_outcome::ConnectionOutcome, tls_connection::Connection};
+use andromeda_test_suite::{broker_role::BrokerRole, connection_outcome::ConnectionOutcome, tls_connection::Connection};
 use googletest::prelude::*;
 use ngsi_ld::http::headers::Accept;
 

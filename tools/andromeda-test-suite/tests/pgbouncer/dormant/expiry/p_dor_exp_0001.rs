@@ -2,8 +2,8 @@
 
 use andromeda_test_suite::{
     broker,
+    broker_role::BrokerRole,
     clock_wait::wait_past,
-    config::BrokerRole,
     eventually::retried,
     eviction::evict_by_pressure,
     namespace::Namespace,

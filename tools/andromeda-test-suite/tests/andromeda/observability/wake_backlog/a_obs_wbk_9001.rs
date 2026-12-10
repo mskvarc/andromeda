@@ -3,7 +3,7 @@
 use andromeda_test_suite::{
     broker,
     broker_metrics::{BrokerMetric, MetricsReading},
-    config::BrokerRole,
+    broker_role::BrokerRole,
     database_proxy::{DatabaseProxy, ProxiedServer},
     namespace::Namespace,
     notification_sink::NotificationSink,

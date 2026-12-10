@@ -1,6 +1,6 @@
 //! A broker without multi tenancy refuses a snapshot in a tenant.
 
-use andromeda_test_suite::{broker, config::BrokerRole, namespace::Namespace, problem::problem};
+use andromeda_test_suite::{broker, broker_role::BrokerRole, namespace::Namespace, problem::problem};
 use googletest::prelude::*;
 use http::StatusCode;
 use ngsi_ld::{

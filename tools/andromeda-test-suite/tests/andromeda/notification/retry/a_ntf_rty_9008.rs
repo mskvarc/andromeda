@@ -2,7 +2,7 @@
 
 use andromeda_test_suite::{
     broker,
-    config::BrokerRole,
+    broker_role::BrokerRole,
     delivery_queue::DeliveryQueue,
     eventually::retried,
     namespace::Namespace,

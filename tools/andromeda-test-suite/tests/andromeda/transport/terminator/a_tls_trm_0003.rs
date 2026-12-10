@@ -1,6 +1,6 @@
 //! The terminator redirects a plaintext client to its TLS listener.
 
-use andromeda_test_suite::{broker, config::BrokerRole, problem::answered, wire::request_to};
+use andromeda_test_suite::{broker, broker_role::BrokerRole, problem::answered, wire::request_to};
 use googletest::prelude::*;
 use http::{Method, StatusCode, header::LOCATION};
 

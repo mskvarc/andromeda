@@ -2,7 +2,7 @@
 
 use andromeda_test_suite::{
     broker,
-    config::BrokerRole,
+    broker_role::BrokerRole,
     namespace::Namespace,
     outcome::Done,
     page_link::{carries_parameter, links},

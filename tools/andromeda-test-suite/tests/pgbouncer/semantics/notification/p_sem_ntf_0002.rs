@@ -1,6 +1,6 @@
 //! A deferred creation is notified once by a broker delivering durably through the pooler.
 
-use andromeda_test_suite::{broker, config::BrokerRole, deferred_creation::expect_deferred_creation_notified_once, namespace::Namespace};
+use andromeda_test_suite::{broker, broker_role::BrokerRole, deferred_creation::expect_deferred_creation_notified_once, namespace::Namespace};
 use googletest::prelude::*;
 
 /// Pins: a Batch Entity Create of one Device with `Prefer: respond-async`, in a tenant with a Subscription to the

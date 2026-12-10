@@ -3,8 +3,8 @@
 use andromeda_test_suite::{
     answered_status::AnsweredStatus,
     broker,
+    broker_role::BrokerRole,
     cleanup::Cleanup,
-    config::BrokerRole,
     identity_matcher::has_id,
     namespace::Namespace,
     peer_role::PeerRole,

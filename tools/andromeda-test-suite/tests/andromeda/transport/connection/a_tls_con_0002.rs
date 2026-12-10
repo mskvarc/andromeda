@@ -1,6 +1,6 @@
 //! An idle keep-alive connection is closed after the idle bound.
 
-use andromeda_test_suite::{config::BrokerRole, held_connection::HeldConnection};
+use andromeda_test_suite::{broker_role::BrokerRole, held_connection::HeldConnection};
 use googletest::prelude::*;
 use http::StatusCode;
 use std::time::Duration;

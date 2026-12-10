@@ -4,10 +4,10 @@ use andromeda_test_suite::{
     broker,
     namespace::Namespace,
     notification_sink::NotificationSink,
-    problem::{answered, problem},
+    problem::{answered, no_content, problem},
 };
 use googletest::prelude::*;
-use http::{StatusCode, header::CONTENT_LENGTH};
+use http::StatusCode;
 use ngsi_ld::{
     http::{headers::Accept, operation::PurgeSnapshots},
     model::{ErrorType, NgsiLdMediaType},
@@ -51,7 +51,7 @@ async fn n_snp_prg_9002_purge_snapshots_honours_parentheses_a_missing_member_a_d
         .and(q::attr("endpoint").eq(endpoint.as_str()))
         .build()?;
     let purged = broker.send_unchecked(broker.unchecked(&PurgeSnapshots { q: &association })?).await;
-    expect_that!(&purged, answered(StatusCode::NO_CONTENT).without_header(CONTENT_LENGTH).without_body());
+    expect_that!(&purged, no_content());
     for id in [&snapshot_1_id, &snapshot_3_id] {
         let answer = broker
             .with_responses()

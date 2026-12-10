@@ -5,11 +5,7 @@
 //! and closes it again: the console is no pooled workload. Every control command names one database, so a test acts on
 //! its own tenants' pools and leaves every other test's alone.
 
-use crate::{
-    config::{BrokerRole, SuiteConfig},
-    config_error::ConfigError,
-    database_name::DatabaseName,
-};
+use crate::{broker_role::BrokerRole, config::SuiteConfig, config_error::ConfigError, database_name::DatabaseName};
 use andromeda_postgresql_seaquery::{
     command::Command,
     pooler_console::{PoolerCommand, PoolerDatabase, UnacceptedPoolerDatabase},

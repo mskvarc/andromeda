@@ -4,7 +4,7 @@ use andromeda_postgresql_schema::tenancy::Tenants;
 use andromeda_postgresql_seaquery::relation_lock::{LockMode, RelationLock};
 use andromeda_test_suite::{
     broker,
-    config::BrokerRole,
+    broker_role::BrokerRole,
     eventually::{Poll, delivery_deadline, eventually},
     health_check::{AggregateStatus, HealthDocument, IndicatorName},
     load_outcome::LoadOutcome,

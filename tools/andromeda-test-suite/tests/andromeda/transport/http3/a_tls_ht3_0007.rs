@@ -1,7 +1,7 @@
 //! A client trusting no authority fails the QUIC handshake.
 
 use andromeda_test_suite::{
-    config::BrokerRole,
+    broker_role::BrokerRole,
     connection_outcome::ConnectionOutcome,
     tls_connection::{Connection, HttpVersion},
 };

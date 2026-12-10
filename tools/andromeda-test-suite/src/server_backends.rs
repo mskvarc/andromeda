@@ -5,11 +5,7 @@
 //! pools through the pooler, its platform and maintenance connections, and nothing of another test's broker. The
 //! session reading the count is not counted.
 
-use crate::{
-    config::{BrokerRole, SuiteConfig},
-    config_error::ConfigError,
-    database_name::DatabaseName,
-};
+use crate::{broker_role::BrokerRole, config::SuiteConfig, config_error::ConfigError, database_name::DatabaseName};
 use andromeda_postgresql_seaquery::{
     aggregate::count_all,
     catalog_function::{backend_pid, terminate_backend},

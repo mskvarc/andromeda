@@ -1,6 +1,6 @@
 //! The terminator serves the plaintext broker behind it.
 
-use andromeda_test_suite::{config::BrokerRole, tls_connection::Connection};
+use andromeda_test_suite::{broker_role::BrokerRole, tls_connection::Connection};
 use googletest::prelude::*;
 use http::{StatusCode, Version};
 use ngsi_ld::{http::headers::Accept, model::ContextSourceAlias};
