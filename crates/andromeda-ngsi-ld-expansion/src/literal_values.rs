@@ -1,14 +1,23 @@
 //! Counting the values of a JSON literal a Property carries, without the
 //! request's context.
 //!
-//! The count is a lower bound of what the document census counts for the
-//! literal, whatever the context expands it under: a scalar is one value, an
-//! array is the values of its elements, a non-empty object is one value plus the
-//! values of its members that are no keyword. A keyword member (`@value`,
-//! `@id`, `@type`, ...) is not descended into, because the census counts a
-//! value object or a node once however many keywords it holds. The count is
-//! taken from the text token by token, so nothing is built and a literal far
-//! over the limit is refused at the first value past it.
+//! A scalar is one value, an array is the values of its elements, and a
+//! non-empty object is one value plus the values of its members. A member
+//! written under a term, or under a keyword whose value expansion expands as it
+//! expands a term's (`@list`, `@set`, `@nest`, `@graph`, `@included`,
+//! `@reverse`), is descended into. Any other keyword member (`@value`, `@id`,
+//! `@type`, ...) holds what expansion keeps as written or reads as one
+//! identifier, which the document census counts with the value object or node
+//! holding it. The count is taken from the text token by token, so nothing is
+//! built and a literal far over the limit is refused at the first value past
+//! it.
+//!
+//! Read under no context, the count is what the census counts for a literal
+//! whose terms all map to IRIs and declare neither a type nor a container. A
+//! context moves the census either way: a `@list` container adds the list
+//! object it wraps a member's values in, while a member the context drops
+//! counts nothing there, the value of a term typed `@json` counts once, and
+//! the object of a container map, a set or a nest is no value of its own.
 
 use crate::error::ExpansionError;
 use andromeda_ngsi_ld_number::json_value::{
@@ -16,6 +25,7 @@ use andromeda_ngsi_ld_number::json_value::{
     value_census::ValueTally,
 };
 use andromeda_ngsi_ld_representation::payload_budget::PayloadBudgetExceeded;
+use jsonld::syntax::Keyword;
 
 /// The innermost container open around the count.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -40,18 +50,18 @@ pub(crate) fn count_literal(tally: &ValueTally, text: &str) -> Result<(), Expans
     let refused = |_exceeded| ExpansionError::PayloadBudget(PayloadBudgetExceeded::EntityJsonValues { limit: tally.limit() });
     let mut tokens = JsonTokens::of_text(text);
     let mut open = Vec::new();
-    // The containers open inside the value of a keyword member, which is not
-    // counted by value, and whether the next value is such a value.
+    // The containers open inside the value of an uncounted member, and whether
+    // the next value is such a value.
     let mut passed_over = 0_usize;
-    let mut keyword_value = false;
+    let mut uncounted_value = false;
     while let Some(token) = tokens.next_token().map_err(ExpansionError::CompactDocument)? {
-        if passed_over > 0 || keyword_value {
+        if passed_over > 0 || uncounted_value {
             match token {
                 JsonToken::ArrayStart | JsonToken::ObjectStart => passed_over += 1,
                 JsonToken::ArrayEnd | JsonToken::ObjectEnd => passed_over -= 1,
                 JsonToken::Null | JsonToken::Boolean(_) | JsonToken::Number(_) | JsonToken::String(_) | JsonToken::MemberName(_) => {}
             }
-            keyword_value = false;
+            uncounted_value = false;
             continue;
         }
         match token {
@@ -65,13 +75,46 @@ pub(crate) fn count_literal(tally: &ValueTally, text: &str) -> Result<(), Expans
                     *object = OpenContainer::Object { counted: true };
                     tally.admit_one().map_err(refused)?;
                 }
-                keyword_value = name.as_str().starts_with('@');
+                uncounted_value = MemberKind::of(name.as_str()) == MemberKind::Uncounted;
             }
             JsonToken::Null => {}
             JsonToken::Boolean(_) | JsonToken::Number(_) | JsonToken::String(_) => tally.admit_one().map_err(refused)?,
         }
     }
     Ok(())
+}
+
+/// What the name of an object member says about the member.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum MemberKind {
+    /// A keyword whose value expansion keeps as written or reads as one
+    /// identifier, or a name of the keyword form expansion ignores: a member
+    /// whose values the census does not count by value.
+    Uncounted,
+    /// A term, or a keyword whose value expansion expands: a member whose
+    /// values the census counts.
+    Counted,
+}
+
+impl MemberKind {
+    /// The kind of the member written under `name`.
+    fn of(name: &str) -> MemberKind {
+        if expands_values(name) || !name.starts_with('@') {
+            MemberKind::Counted
+        } else {
+            MemberKind::Uncounted
+        }
+    }
+}
+
+/// Whether `name` is a keyword whose value JSON-LD 1.1 expansion expands as
+/// it expands the value of a term: list and set items, the members of a nest,
+/// and the nodes of a graph, of included nodes and of reverse properties.
+fn expands_values(name: &str) -> bool {
+    matches!(
+        Keyword::try_from(name),
+        Ok(Keyword::List | Keyword::Set | Keyword::Nest | Keyword::Graph | Keyword::Included | Keyword::Reverse)
+    )
 }
 
 #[cfg(test)]
@@ -89,7 +132,7 @@ mod tests {
 
     #[test]
     fn a_scalar_is_one_value_and_null_is_none() {
-        for (text, values) in [("1", 1), ("\"a\"", 1), ("true", 1), ("1.5", 1), ("null", 0)] {
+        for (text, values) in [("1", 1), ("-1", 1), ("\"a\"", 1), ("true", 1), ("1.5", 1), ("-1.5", 1), ("null", 0)] {
             pretty_assertions::assert_eq!(counted(text), values, "{text}");
         }
     }
@@ -107,10 +150,25 @@ mod tests {
     }
 
     #[test]
-    fn a_keyword_member_is_not_counted_by_value() {
+    fn a_keyword_holding_what_expansion_keeps_is_not_counted_by_value() {
         pretty_assertions::assert_eq!(counted(r#"{"@value":5,"@type":"T"}"#), 1);
         pretty_assertions::assert_eq!(counted(r#"{"@id":"urn:a"}"#), 1);
-        pretty_assertions::assert_eq!(counted(r#"{"@list":[1,2,3],"a":[1]}"#), 2);
+        pretty_assertions::assert_eq!(counted(r#"{"@value":[1,2,3],"@type":"@json"}"#), 1);
+        pretty_assertions::assert_eq!(counted(r#"{"@value":"a","@language":"en","@direction":"ltr"}"#), 1);
+        pretty_assertions::assert_eq!(counted(r#"{"@foo":[1,2,3]}"#), 1);
+    }
+
+    /// JSON-LD 1.1 expansion expands list and set items, the members of a
+    /// nest and the nodes of a graph, of included nodes and of reverse
+    /// properties as it expands the value of a term.
+    #[test]
+    fn a_keyword_whose_value_expansion_expands_is_counted_like_a_term() {
+        pretty_assertions::assert_eq!(counted(r#"{"@list":[1,2,3],"a":[1]}"#), 5);
+        pretty_assertions::assert_eq!(counted(r#"{"@set":[1,2,3]}"#), 4);
+        pretty_assertions::assert_eq!(counted(r#"{"@nest":{"a":[1,2]}}"#), 4);
+        pretty_assertions::assert_eq!(counted(r#"{"@graph":[{"a":1}]}"#), 3);
+        pretty_assertions::assert_eq!(counted(r#"{"@included":[{"a":1}]}"#), 3);
+        pretty_assertions::assert_eq!(counted(r#"{"@reverse":{"p":{"a":1}}}"#), 4);
     }
 
     #[test]
