@@ -15,64 +15,41 @@
 use crate::{
     store_fault::persistence_error,
     subscription_store::{
-        conformance_text::stored_conformance,
-        dataset_text::stored_dataset_ids,
         interned_attributes::InternedAttributeLists,
         json_document::json_document,
         notifying_columns::{created_since, restarted_since},
-        status_code::stored_status,
         stored_kind::{StoredKind, of_kind},
-        trigger_code::stored_trigger_list,
+        written_columns::written_columns,
     },
 };
 use andromeda_context_space::context_target::ContextTarget;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::subscription::SubscriptionStatus;
-use andromeda_ngsi_ld_query::filter::Filter;
 use andromeda_postgresql_branch::table_of;
 use andromeda_postgresql_schema::subscriptions::Subscriptions;
 use andromeda_postgresql_seaquery::clock::now;
 use andromeda_subscription::{error::SubscriptionError, notifying_since::NotifyingRestart, store::SubscriptionFields};
-use iri_rs::IriBuf;
 use sea_query::{Expr, ExprTrait, InsertStatement, Query, SimpleExpr, UpdateStatement};
 
-/// The columns a create and a replacement both write, each with the value it
-/// takes.
+/// The columns an entity-subscription create and replacement both write: those
+/// of every subscription, then `local_only` and `split_entities`, each with the
+/// value it takes.
 ///
 /// # Errors
 ///
 /// Returns the persistence failure of a document that cannot be written as
 /// JSON.
-fn written_columns(
+fn entity_columns(
     fields: &SubscriptionFields<'_>,
     interned: InternedAttributeLists,
     status: SubscriptionStatus,
 ) -> Result<Vec<(Subscriptions, SimpleExpr)>, SubscriptionError> {
-    Ok(vec![
-        (Subscriptions::SubscriptionName, Expr::val(fields.subscription_name)),
-        (Subscriptions::Description, Expr::val(fields.description)),
-        (Subscriptions::Entities, json_document(fields.entities)?),
-        (Subscriptions::WatchedAttributes, Expr::val(interned.watched_attributes)),
-        (Subscriptions::NotificationTriggers, Expr::val(stored_trigger_list(fields.notification_trigger))),
-        (Subscriptions::TimeInterval, Expr::val(fields.time_interval)),
-        (Subscriptions::Q, Expr::val(fields.q.map(ToString::to_string))),
-        (Subscriptions::GeoQ, json_document(fields.geo_q)?),
-        (Subscriptions::ScopeQ, Expr::val(fields.scope_q.map(ToString::to_string))),
-        (Subscriptions::Csf, Expr::val(fields.csf.map(ToString::to_string))),
-        (Subscriptions::ExpandValues, Expr::val(interned.expand_values)),
-        (Subscriptions::JsonKeys, Expr::val(interned.json_keys)),
-        (Subscriptions::DatasetIds, Expr::val(stored_dataset_ids(fields.dataset_id))),
-        (Subscriptions::Notification, json_document(fields.notification)?),
-        (Subscriptions::ExpiresAt, Expr::val(fields.expires_at)),
-        (Subscriptions::Throttling, Expr::val(fields.throttling)),
-        (Subscriptions::Status, Expr::val(stored_status(status).code())),
-        (Subscriptions::Lang, Expr::val(fields.lang.map(ToString::to_string))),
-        (Subscriptions::JsonldContext, Expr::val(fields.jsonld_context.map(IriBuf::as_str))),
+    let mut columns = written_columns(fields, interned, status)?;
+    columns.extend([
         (Subscriptions::LocalOnly, Expr::val(fields.local_only)),
         (Subscriptions::SplitEntities, Expr::val(fields.split_entities)),
-        (Subscriptions::NgsildConformance, Expr::val(stored_conformance(fields.ngsild_conformance))),
-        (Subscriptions::QWrittenMembers, Expr::val(fields.q.map(Filter::written_member_text))),
-    ])
+    ]);
+    Ok(columns)
 }
 
 /// The entity-subscription insert of `id` with the values `fields` carries.
@@ -88,7 +65,7 @@ pub(super) fn entity_create(
     interned: InternedAttributeLists,
     status: SubscriptionStatus,
 ) -> Result<InsertStatement, SubscriptionError> {
-    let mut columns = written_columns(fields, interned, status)?;
+    let mut columns = entity_columns(fields, interned, status)?;
     columns.push((Subscriptions::TemporalQ, json_document(fields.temporal_q)?));
     let (names, values): (Vec<Subscriptions>, Vec<SimpleExpr>) = columns.into_iter().unzip();
     let mut insert = Query::insert();
@@ -131,7 +108,7 @@ pub(super) fn entity_update(
     Ok(Query::update()
         .table(table_of(target, Subscriptions::Table))
         .values(
-            written_columns(fields, interned, status)?
+            entity_columns(fields, interned, status)?
                 .into_iter()
                 .chain([(Subscriptions::ModifiedAt, now())])
                 .chain(restarted_since(restart)),
