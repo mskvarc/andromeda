@@ -6,7 +6,7 @@ use googletest::prelude::*;
 use http::StatusCode;
 use ngsi_ld::{
     http::headers::Accept,
-    model::{DateTime, Entity, NgsiLdMediaType, Property},
+    model::{Entity, NgsiLdMediaType, Property},
     query::temporal_query,
 };
 
@@ -29,8 +29,7 @@ async fn n_map_qte_9009_a_temporal_entity_map_creation_takes_a_suggested_lifetim
         .property("speed", Property::builder(50).observed_at("2021-01-01T00:00:00Z".parse()?))
         .build()?];
     broker.entities().batch_create(&entities).send().await?.done()?;
-    let plus_240: DateTime = (Utc::now() + TimeDelta::seconds(240)).format("%Y-%m-%dT%H:%M:%SZ").to_string().parse()?;
-    let plus_301: DateTime = (Utc::now() + TimeDelta::seconds(301)).format("%Y-%m-%dT%H:%M:%SZ").to_string().parse()?;
+    let requested_at = Utc::now();
     let created = broker
         .with_heads()
         .with_accept(Accept::new(NgsiLdMediaType::Json))
@@ -41,10 +40,13 @@ async fn n_map_qte_9009_a_temporal_entity_map_creation_takes_a_suggested_lifetim
         .send()
         .await?
         .expecting(StatusCode::CREATED)?;
+    // Read once the map is answered, since the broker stamps its creation up to then.
+    let answered_at = Utc::now();
     expect_that!(created.entity_map(), present());
     let map = created.body();
     expect_that!(map.entity_map.get(&vehicle_id), some(anything()));
-    expect_that!(map.expires_at.timestamp(), gt(plus_240.timestamp()));
-    expect_that!(map.expires_at.timestamp(), lt(plus_301.timestamp()));
+    let expires_at = chrono::DateTime::<Utc>::from(map.expires_at);
+    expect_that!(expires_at, gt(requested_at + TimeDelta::seconds(240)));
+    expect_that!(expires_at, lt(answered_at + TimeDelta::seconds(301)));
     Ok(())
 }

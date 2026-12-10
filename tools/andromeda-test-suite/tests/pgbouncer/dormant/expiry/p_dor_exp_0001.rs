@@ -11,7 +11,7 @@ use andromeda_test_suite::{
     tenant_management::{TenantView, read_tenant},
     tenant_set::TenantSet,
 };
-use chrono::{TimeDelta, Utc};
+use chrono::{SubsecRound, TimeDelta, Utc};
 use googletest::prelude::*;
 use http::StatusCode;
 use ngsi_ld::model::{DateTime, Entity};
@@ -33,11 +33,12 @@ async fn p_dor_exp_0001_an_entity_expires_in_a_tenant_that_was_evicted_before_it
     let dormant = broker::client(BrokerRole::Dormant)?;
     let set = TenantSet::provision(&dormant, &namespace, 1, 1).await?;
     let member = set.member(0);
-    let expires_at = Utc::now() + EXPIRES_IN;
+    // Whole seconds, so the instant the guard below reads is the one the Entity is written with.
+    let expires_at = (Utc::now() + EXPIRES_IN).trunc_subsecs(0);
     let expiring = Entity::builder()
         .id(namespace.urn("Device", "expiring")?)
         .entity_type(namespace.entity_type("Device")?)
-        .expires_at(expires_at.format("%Y-%m-%dT%H:%M:%SZ").to_string().parse::<DateTime>()?)
+        .expires_at(DateTime::try_from(expires_at)?)
         .build()?;
     let created = member.client.with_responses().entities().create(&expiring).send().await;
     expect_that!(&created, answered(StatusCode::CREATED));
