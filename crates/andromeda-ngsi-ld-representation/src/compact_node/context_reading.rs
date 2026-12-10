@@ -30,7 +30,7 @@
 //! decoded with no wrapper.
 
 use crate::{
-    aliased_deserializer::{Place, aliased_visitor::AliasedSeed},
+    aliased_deserializer::{Place, aliased_visitor::AliasedSeed, body_reading::BodyReading},
     compact_node::{aliased_node::AliasedNode, contained_node::ContainedNode, context_node::ContextNode},
     container_terms::{ContainerTerms, TermContainer},
     context_terms::ContextTerms,
@@ -198,7 +198,7 @@ impl<'c> ContextReading<'c> {
     /// `seed`, handed the value of a typed member read through the reading.
     #[must_use]
     pub const fn typed_member_seed<S>(self, seed: S) -> AliasedSeed<'c, 'static, S> {
-        AliasedSeed::new(seed, self, Place::Value(Standing::Node))
+        AliasedSeed::new(seed, BodyReading::new(self, None), Place::Value(Standing::Node))
     }
 
     /// The reading a typed member of a document read through this reading is

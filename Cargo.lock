@@ -901,9 +901,11 @@ dependencies = [
  "andromeda-jsonld",
  "andromeda-ngsi-ld-geometry",
  "andromeda-ngsi-ld-lexicon",
+ "andromeda-ngsi-ld-number",
  "andromeda-ngsi-ld-problem-details",
  "andromeda-ngsi-ld-query",
  "andromeda-ngsi-ld-render",
+ "andromeda-ngsi-ld-representation",
  "andromeda-ngsi-ld-request",
  "andromeda-persistence-failure",
  "andromeda-registration",
@@ -1778,8 +1780,10 @@ dependencies = [
  "andromeda-configuration",
  "andromeda-json-literal",
  "andromeda-jsonld",
+ "andromeda-ngsi-ld-geometry",
  "andromeda-ngsi-ld-model",
  "andromeda-ngsi-ld-number",
+ "andromeda-ngsi-ld-query",
  "andromeda-ngsi-ld-request",
  "andromeda-persistence-failure",
  "chrono",
@@ -2278,6 +2282,7 @@ dependencies = [
 name = "andromeda-registration"
 version = "1.1.1"
 dependencies = [
+ "allocation-counter",
  "andromeda-architecture-checks",
  "andromeda-json-literal",
  "andromeda-jsonld",
@@ -2356,6 +2361,7 @@ dependencies = [
  "andromeda-jsonld",
  "andromeda-ngsi-ld-entity",
  "andromeda-ngsi-ld-expansion",
+ "andromeda-ngsi-ld-geometry",
  "andromeda-ngsi-ld-lexicon",
  "andromeda-ngsi-ld-model",
  "andromeda-ngsi-ld-number",

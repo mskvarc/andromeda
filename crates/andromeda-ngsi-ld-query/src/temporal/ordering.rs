@@ -1,13 +1,17 @@
 //! How a temporal query orders the entities it matched (clause 5.7.4).
 
-use crate::ordering::{
-    icu_collation::IcuCollation,
-    ordering_direction::OrderingDirection,
-    ordering_error::OrderingError,
-    ordering_parameters::OrderingParameters,
-    sort_direction::SortDirection,
-    written_ordering_target::WrittenOrderingTarget,
-    written_ordering_term::WrittenOrderingTerm,
+use crate::{
+    geo::reference_budget::ReferenceBudgetError,
+    ordering::{
+        icu_collation::IcuCollation,
+        ordering_direction::OrderingDirection,
+        ordering_error::OrderingError,
+        ordering_geometry::OrderingReference,
+        ordering_parameters::OrderingParameters,
+        sort_direction::SortDirection,
+        written_ordering_target::WrittenOrderingTarget,
+        written_ordering_term::WrittenOrderingTerm,
+    },
 };
 use typed_builder::TypedBuilder;
 
@@ -54,8 +58,14 @@ impl TemporalEntityOrdering {
     /// `BadRequestData`, and [`OrderingError::TemporalDirection`] when a
     /// term sorts by distance: Table 6.18.3.2-1 admits only the sorting styles
     /// `asc` and `desc`, and clause 4.23.1 limits sorting by distance to
-    /// `GeoProperties`, which the `id` member is not.
+    /// `GeoProperties`, which the `id` member is not. Returns
+    /// [`OrderingError::ReferenceBudget`] for a reference geometry read past
+    /// the position limit of the request (clause 6.3.2), which no query
+    /// resolves (clause 5.5.6), as an entity query refuses it.
     pub fn of_parameters(ordering: &OrderingParameters) -> Result<Option<TemporalEntityOrdering>, OrderingError> {
+        if let Some(limit) = ordering.geometry.as_ref().and_then(OrderingReference::past_limit) {
+            return Err(OrderingError::ReferenceBudget(ReferenceBudgetError::unrecorded(limit)));
+        }
         for term in &ordering.order_by {
             check_term(term)?;
         }
@@ -92,10 +102,18 @@ fn check_term(term: &WrittenOrderingTerm) -> Result<(), OrderingError> {
 #[cfg(test)]
 mod tests {
     use crate::{
-        ordering::{icu_collation::IcuCollation, ordering_error::OrderingError, ordering_parameters::OrderingParameters, sort_direction::SortDirection},
+        ordering::{
+            icu_collation::IcuCollation,
+            ordering_error::OrderingError,
+            ordering_geometry::OrderingReference,
+            ordering_parameters::OrderingParameters,
+            sort_direction::SortDirection,
+        },
         temporal::ordering::TemporalEntityOrdering,
     };
+    use andromeda_ngsi_ld_geometry::geometry_census::GeometryPositionLimit;
     use pretty_assertions::assert_eq;
+    use std::num::NonZeroUsize;
 
     fn parameters(order_by: &str) -> OrderingParameters {
         sonic_rs::from_value(&sonic_rs::json!({"orderBy": order_by})).expect("a well-formed orderBy")
@@ -164,6 +182,18 @@ mod tests {
             let error = TemporalEntityOrdering::of_parameters(&ordering).expect_err("a distance ordering has no GeoProperty to measure");
             assert!(matches!(error, OrderingError::TemporalDirection(_)), "{rejected}: got {error:?}");
         }
+    }
+
+    /// Clause 6.3.2 and clause 5.5.6: a reference geometry read past the
+    /// position limit of the request holds nothing to measure from, so it is
+    /// refused as too complex before the terms are read, as an entity query
+    /// refuses it.
+    #[test]
+    fn a_reference_geometry_read_past_the_position_limit_is_refused_as_too_complex() {
+        let mut ordering = parameters("id");
+        ordering.geometry = Some(OrderingReference::PastLimit(GeometryPositionLimit::new(NonZeroUsize::MIN)));
+        let error = TemporalEntityOrdering::of_parameters(&ordering).expect_err("nothing of the geometry was recorded");
+        assert!(matches!(error, OrderingError::ReferenceBudget(_)), "{error:?}");
     }
 
     /// A later term can only name `id` again, and an identifier is unique, so

@@ -88,6 +88,12 @@ pub fn compile_geo_q(geo_q: &GeoConstraint<Expanded>) -> Result<CompiledGeoQuery
             .map_err(|source| GeoQError::Coordinates { source })?
             .read_as(*geometry_type)
             .map_err(|source| GeoQError::ReferenceGeometry { source })?,
+        // Admission refuses such a geometry before any Subscription holds it.
+        ReferenceGeometry::PastLimit { limit, .. } => {
+            return Err(GeoQError::Reference {
+                source: Box::new(GeoQueryError::ReferenceBudget(ReferenceBudgetError::unrecorded(*limit))),
+            });
+        }
     };
     // clone: the compiled query owns its geoproperty apart from the stored subscription
     let geoproperty = geo_q
@@ -177,10 +183,13 @@ mod tests {
         geo_filter::{GeoQError, SubscriptionGeoFilter, admit_geo_q, compile_geo_q},
         subscription_validation_reason::SubscriptionValidationReason,
     };
-    use andromeda_ngsi_ld_geometry::geometry_census::{GeometryCensusLimits, GeometryOverLimit, GeometryPositionLimit};
+    use andromeda_ngsi_ld_geometry::{
+        geometry_census::{GeometryCensusLimits, GeometryOverLimit, GeometryPositionLimit},
+        geometry_type::GeometryType,
+    };
     use andromeda_ngsi_ld_number::json_value::value_census::JsonValueLimit;
     use andromeda_ngsi_ld_query::{
-        geo::{admission::GeoQueryAdmission, geo_constraint::GeoConstraint, near_distance_band::NearDistanceBand},
+        geo::{admission::GeoQueryAdmission, geo_constraint::GeoConstraint, near_distance_band::NearDistanceBand, reference_geometry::ReferenceGeometry},
         name_stage::{Expanded, Written},
     };
     use andromeda_ngsi_ld_vocabulary::expanded::properties as expanded_properties;
@@ -367,5 +376,23 @@ mod tests {
         let filter = SubscriptionGeoFilter::from_stored(Some(&stored), SUBSCRIPTION);
         assert!(matches!(filter, SubscriptionGeoFilter::Restricts(_)), "got {filter:?}");
         assert!(filter.restriction().is_some());
+    }
+
+    /// Clause 6.3.2: a `geoQ` read past the position limit of the request is
+    /// too large, naming the smaller of that limit and the admission's.
+    #[test]
+    fn a_geo_q_read_past_the_limit_of_the_request_is_too_large() {
+        let mut past = geo_q(&json!({"georel": "intersects", "geometry": "LineString", "coordinates": line(2)}));
+        past.reference = ReferenceGeometry::PastLimit {
+            geometry_type: GeometryType::LineString,
+            limit: GeometryPositionLimit::new(NonZeroUsize::new(3).expect("a positive limit")),
+        };
+        for (admitted, named) in [(10, 3), (2, 2)] {
+            let refused = admit_geo_q(&past, limits(admitted)).expect_err("the geometry was not recorded");
+            assert!(
+                matches!(refused, SubscriptionError::GeoQTooLarge { over: GeometryOverLimit::Positions { limit } } if limit.get() == named),
+                "{refused:?}"
+            );
+        }
     }
 }

@@ -19,6 +19,7 @@ use crate::{
     aliased_deserializer::{
         Place,
         aliased_visitor::AliasedSeed,
+        body_reading::BodyReading,
         held_text::{HeldText, HoldSeed, UncontainedMap},
         piece_sequence::PieceSequence,
         unlent_text::UnlentText,
@@ -63,8 +64,9 @@ enum Written<'de> {
 pub struct ContainedMembers<'a, 'de, A> {
     /// The members as written.
     members: A,
-    /// The aliases and containers each member is read through.
-    reading: ContextReading<'a>,
+    /// The aliases and containers each member is read through, and the
+    /// position limit of a geometry among them.
+    reading: BodyReading<'a>,
     /// The members of the objects written under `@nest` aliases, which come
     /// before the members still to be read from the text.
     nested: VecDeque<(Cow<'de, str>, HeldText<'de>)>,
@@ -76,6 +78,11 @@ impl<'a, 'de, A> ContainedMembers<'a, 'de, A> {
     /// The `members` of an object, read through `reading`.
     #[must_use]
     pub const fn new(members: A, reading: ContextReading<'a>) -> ContainedMembers<'a, 'de, A> {
+        ContainedMembers::of_body(members, BodyReading::new(reading, None))
+    }
+
+    /// The `members` of an object of a body read as `reading` reads it.
+    pub(crate) const fn of_body(members: A, reading: BodyReading<'a>) -> ContainedMembers<'a, 'de, A> {
         ContainedMembers {
             members,
             reading,
@@ -143,7 +150,7 @@ impl<'a, 'de, A: MapAccess<'de>> ContainedMembers<'a, 'de, A> {
             ),
             Some(HeldReading::Read(read)) => Ok(Some(Delivered::Read(read))),
             None => {
-                self.reading.leave_out(term, held.piece()).map_err(DeserializeError::custom)?;
+                self.reading.context().leave_out(term, held.piece()).map_err(DeserializeError::custom)?;
                 Ok(None)
             }
         }
@@ -180,15 +187,18 @@ impl<'de, A: MapAccess<'de>> MapAccess<'de> for ContainedMembers<'_, 'de, A> {
             let Some((written, value)) = self.next_written()? else {
                 return Ok(None);
             };
-            let delivered = match (self.reading.member_holding(), self.reading.aliases().redefining_term(&written)) {
+            let delivered = match (
+                self.reading.context().member_holding(),
+                self.reading.context().aliases().redefining_term(&written),
+            ) {
                 (Some(holding), Some(term)) => self.held(holding, term, value)?,
-                (None, None | Some(_)) | (Some(_), None) => self.uncontained(self.reading.container_of(&written), value)?,
+                (None, None | Some(_)) | (Some(_), None) => self.uncontained(self.reading.context().container_of(&written), value)?,
             };
             let Some(delivered) = delivered else {
                 continue;
             };
             let standing = Cell::new(Standing::Node);
-            let name = Place::Name(&standing).read(self.reading, written);
+            let name = Place::Name(&standing).read(self.reading.context(), written);
             self.delivery = match delivered {
                 Delivered::Written(Written::Streamed) => Delivery::Streamed(standing.get()),
                 Delivered::Written(Written::Held(held)) | Delivered::Piece(held) => Delivery::Held(held, standing.get()),

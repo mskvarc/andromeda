@@ -17,8 +17,8 @@
 
 use crate::ngsi_ld_null_spotting::{NullSighting, NullSpotting};
 use andromeda_ngsi_ld_vocabulary::ngsi_ld_null::{NULL_URI, is_ngsi_ld_null};
-use serde::{Deserialize, Deserializer, Serialize, Serializer};
-use std::cell::Cell;
+use serde::{Deserialize, Deserializer, Serialize, Serializer, de::DeserializeSeed};
+use std::{cell::Cell, marker::PhantomData};
 
 /// A member of an update fragment, as the fragment wrote it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -194,14 +194,7 @@ impl<T> Default for Clearable<T> {
 // string: the string is told from the value before the value is read.
 impl<'de, T: Deserialize<'de>> Deserialize<'de> for Clearable<T> {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Clearable<T>, D::Error> {
-        let sighting = Cell::new(NullSighting::Unseen);
-        match T::deserialize(NullSpotting::new(deserializer, &sighting)) {
-            Ok(value) => Ok(Clearable::Set(value)),
-            Err(refusal) => match sighting.get() {
-                NullSighting::Seen => Ok(Clearable::NgsiLdNull),
-                NullSighting::Unseen => Err(refusal),
-            },
-        }
+        ClearableSeed::new(PhantomData).deserialize(deserializer)
     }
 }
 
@@ -210,6 +203,35 @@ impl<'de, T: Deserialize<'de>> Deserialize<'de> for Clearable<T> {
 impl<T: Serialize> Serialize for Clearable<T> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         self.serialize_with(serializer, T::serialize)
+    }
+}
+
+/// Reads a member as [`Clearable`] does, its value read by a seed: the
+/// NGSI-LD Null is told from a value, which every other JSON value is handed
+/// on to the seed to be read as.
+#[derive(Debug, Clone, Copy)]
+pub struct ClearableSeed<S>(S);
+
+impl<S> ClearableSeed<S> {
+    /// Read a member whose value `seed` reads.
+    #[must_use]
+    pub const fn new(seed: S) -> ClearableSeed<S> {
+        ClearableSeed(seed)
+    }
+}
+
+impl<'de, S: DeserializeSeed<'de>> DeserializeSeed<'de> for ClearableSeed<S> {
+    type Value = Clearable<S::Value>;
+
+    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<Clearable<S::Value>, D::Error> {
+        let sighting = Cell::new(NullSighting::Unseen);
+        match self.0.deserialize(NullSpotting::new(deserializer, &sighting)) {
+            Ok(value) => Ok(Clearable::Set(value)),
+            Err(refusal) => match sighting.get() {
+                NullSighting::Seen => Ok(Clearable::NgsiLdNull),
+                NullSighting::Unseen => Err(refusal),
+            },
+        }
     }
 }
 

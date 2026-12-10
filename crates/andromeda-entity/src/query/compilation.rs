@@ -17,12 +17,16 @@ use andromeda_ngsi_ld_query::{
         language_targeting::LanguageTargeting,
         nested_names::NestedNames,
     },
-    geo::{compilation as geo_compile, compiled_geo_query::CompiledGeoQuery, reference_budget::admit_reference_geometry},
+    geo::{
+        compilation as geo_compile,
+        compiled_geo_query::CompiledGeoQuery,
+        reference_budget::{ReferenceBudgetError, admit_reference_geometry},
+    },
     ordering::{
         compiled_ordering_term::CompiledOrderingTerm,
         expanded_ordering_target::ExpandedOrderingTarget,
         ordering_error::OrderingError,
-        ordering_geometry::OrderingGeometry,
+        ordering_geometry::{OrderingGeometry, OrderingReference},
         result_ordering::ResultOrdering,
         written_ordering_target::WrittenOrderingTarget,
     },
@@ -218,10 +222,18 @@ async fn compile_ordering_terms(
 /// # Errors
 ///
 /// Returns the `TooComplexQuery` of clause 5.5.6 for a reference geometry
-/// holding more positions than `limits` admits.
+/// holding more positions than `limits` admits, or read past the limit of the
+/// request.
 fn compile_ordering_geometry(params: &EntityQueryParameters, limits: GeometryCensusLimits) -> Result<Option<OrderingGeometry>, EntityError> {
-    let Some(ordering) = &params.ordering.geometry else {
-        return Ok(None);
+    let ordering = match &params.ordering.geometry {
+        None => return Ok(None),
+        Some(OrderingReference::Read(ordering)) => ordering,
+        Some(OrderingReference::PastLimit(read_within)) => {
+            let budget = ReferenceBudgetError {
+                over: limits.refusal_past(*read_within),
+            };
+            return Err(QueryError::Ordering(OrderingError::ReferenceBudget(budget)).into());
+        }
     };
     admit_reference_geometry(&ordering.geometry, limits).map_err(|budget| QueryError::Ordering(OrderingError::ReferenceBudget(budget)))?;
     // The compiled query owns the geometry independently of the reusable request parameters.
@@ -234,6 +246,7 @@ mod tests {
         error::EntityError,
         query::{
             EntityQueryService,
+            compilation::compile_ordering_geometry,
             service_test_double::{admitted_query, service_expanding_through, service_resolving},
         },
     };
@@ -250,9 +263,10 @@ mod tests {
         entity::compiled::CompiledEntityQuery,
         filter::language_targeting::LanguageTargeting,
         geo::geo_query_error::GeoQueryError,
-        ordering::{expanded_ordering_target::ExpandedOrderingTarget, ordering_error::OrderingError},
+        ordering::{expanded_ordering_target::ExpandedOrderingTarget, ordering_error::OrderingError, ordering_geometry::OrderingReference},
         query_error::QueryError,
     };
+    use andromeda_ngsi_ld_request::query::entity::parameters::EntityQueryParameters;
     use iri_rs::IriBuf;
     use sonic_rs::{Value, json};
     use std::{
@@ -491,5 +505,16 @@ mod tests {
             matches!(&error, EntityError::JsonLd(failure) if failure.is_context_not_available()),
             "{error:?}"
         );
+    }
+
+    /// Clause 6.3.2 and clause 5.5.6: an `ordering` reference geometry read
+    /// past the position limit of the request is refused as too complex.
+    #[test]
+    fn an_ordering_reference_read_past_the_limit_of_the_request_is_too_complex() {
+        let mut params = serde_urlencoded::from_str::<EntityQueryParameters>("type=Vehicle").expect("valid query parameters");
+        params.ordering.geometry = Some(OrderingReference::PastLimit(GeometryPositionLimit::new(
+            NonZeroUsize::new(3).expect("a positive limit"),
+        )));
+        assert_too_complex(compile_ordering_geometry(&params, limit(10)).map(drop));
     }
 }

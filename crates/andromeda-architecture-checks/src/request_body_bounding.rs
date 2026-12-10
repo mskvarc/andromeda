@@ -3,15 +3,14 @@
 //!
 //! A geometry is recorded ordinate by ordinate and a growing member entry by
 //! entry, so a body type holding either is read within the bounds the HTTP
-//! stack publishes, or says that it reads its geometry whole. The compiler
-//! makes every `impl RequestBody` declare its `BOUNDING`. This gate checks that
-//! the declaration is true: it reads the variant each production impl names,
-//! then walks the types of the body's fields, and of theirs, by name. A walk
-//! that reaches one of [`BOUNDED_TYPES`] is a hit. `NothingToBound` with a hit
-//! fails, and so does `GeometryReadWhole` without one. A declaration written
-//! through anything but the variant itself fails, so the choice stays visible
-//! where the body is declared, and a tree with no impl at all fails, so a
-//! rename cannot leave the gate checking nothing.
+//! stack publishes. The compiler makes every `impl RequestBody` declare its
+//! `BOUNDING`. This gate checks that the declaration is true: it reads the
+//! variant each production impl names, then walks the types of the body's
+//! fields, and of theirs, by name. A walk that reaches one of
+//! [`BOUNDED_TYPES`] is a hit, and `NothingToBound` with a hit fails. A
+//! declaration written through anything but the variant itself fails, so the
+//! choice stays visible where the body is declared, and a tree with no impl at
+//! all fails, so a rename cannot leave the gate checking nothing.
 //!
 //! A type is found by its name among the broker's production sources, every
 //! definition of a name counting. A name the workspace does not define (a
@@ -90,8 +89,6 @@ pub fn assert_request_bodies_declare_what_they_bound(workspace_root: &str) {
 enum Choice {
     /// The type holds nothing to bound.
     NothingToBound,
-    /// The type reads the geometry it holds whole.
-    GeometryReadWhole,
     /// The type is read within the bounds.
     Within,
 }
@@ -139,9 +136,8 @@ fn declaration_failure(declaration: &Declaration, held: &HeldTypes) -> Option<St
     let Declaration { path, line, body, choice } = declaration;
     match choice {
         None => Some(format!(
-            "{path}:{line} {body} declares no `{DECLARATION}` the gate can read; write `{BOUNDING}::{}`, `{BOUNDING}::{}` or `{BOUNDING}::{}(reading)` itself",
+            "{path}:{line} {body} declares no `{DECLARATION}` the gate can read; write `{BOUNDING}::{}` or `{BOUNDING}::{}(reading)` itself",
             Choice::NothingToBound,
-            Choice::GeometryReadWhole,
             Choice::Within
         )),
         Some(Choice::Within) => None,
@@ -152,14 +148,6 @@ fn declaration_failure(declaration: &Declaration, held: &HeldTypes) -> Option<St
                 chain.join(" > ")
             )
         }),
-        Some(Choice::GeometryReadWhole) => match reach(body, held) {
-            Some(_) => None,
-            None => Some(format!(
-                "{path}:{line} {body} declares `{BOUNDING}::{}` and holds no geometry; declare `{BOUNDING}::{}`",
-                Choice::GeometryReadWhole,
-                Choice::NothingToBound
-            )),
-        },
     }
 }
 
@@ -381,23 +369,12 @@ mod tests {
     }
 
     #[test]
-    fn geometry_read_whole_on_a_type_reaching_nothing_fails() {
-        let source = declared("Bounding::GeometryReadWhole", "struct Held { name: String, tags: Vec<Tag> }\nstruct Tag(u8);");
-        assert_eq!(
-            failures(&source),
-            [format!(
-                "{BODY_SOURCE}:5 Body declares `Bounding::GeometryReadWhole` and holds no geometry; declare `Bounding::NothingToBound`"
-            )]
-        );
-    }
-
-    #[test]
     fn each_choice_that_agrees_with_what_its_type_holds_passes() {
         for (choice, holding) in [
             ("Bounding::Within(read_bounded_request_node)", "struct Held { location: Option<Geometry> }"),
             ("Bounding::Within(Body::held_within)", "struct Held { name: String }"),
             (
-                "Bounding::GeometryReadWhole",
+                "Bounding::Within(read_members_within)",
                 "struct Held { geo_q: Clearable<Constraint> }\nstruct Constraint { reference: Geometry }",
             ),
             ("Bounding::NothingToBound", "struct Held { name: String, receivers: Vec<KeyValuePair> }"),
@@ -421,11 +398,12 @@ mod tests {
             "Bounding::NothingToBound(read)",
             "NothingToBound",
             "Shape::NothingToBound",
+            "Bounding::GeometryReadWhole",
         ] {
             assert_eq!(
                 failures(&declared(choice, "struct Held;")),
                 [format!(
-                    "{BODY_SOURCE}:4 Body declares no `BOUNDING` the gate can read; write `Bounding::NothingToBound`, `Bounding::GeometryReadWhole` or `Bounding::Within(reading)` itself"
+                    "{BODY_SOURCE}:4 Body declares no `BOUNDING` the gate can read; write `Bounding::NothingToBound` or `Bounding::Within(reading)` itself"
                 )],
                 "{choice}"
             );
@@ -437,7 +415,7 @@ mod tests {
         assert_eq!(
             failures("struct Body;\nimpl RequestBody for Body {}\n"),
             [format!(
-                "{BODY_SOURCE}:2 Body declares no `BOUNDING` the gate can read; write `Bounding::NothingToBound`, `Bounding::GeometryReadWhole` or `Bounding::Within(reading)` itself"
+                "{BODY_SOURCE}:2 Body declares no `BOUNDING` the gate can read; write `Bounding::NothingToBound` or `Bounding::Within(reading)` itself"
             )]
         );
     }

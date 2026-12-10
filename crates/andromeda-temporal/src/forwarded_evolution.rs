@@ -8,10 +8,14 @@
 //! which the claimed attributes are taken out by the expanded name each of its
 //! member names stands for.
 
-use crate::{error::TemporalError, service::TemporalService, written_evolution::expand_reified_scope};
+use crate::{
+    error::TemporalError,
+    service::TemporalService,
+    written_evolution::{expand_fragment, expand_reified_scope},
+};
 use andromeda_jsonld::context_spec::ContextSpec;
 use andromeda_ngsi_ld_entity::document::EntityDocument;
-use andromeda_ngsi_ld_expansion::{entity_expansion::EntityExpansion, normalization::Normalization};
+use andromeda_ngsi_ld_expansion::entity_expansion::EntityExpansion;
 use andromeda_ngsi_ld_lexicon::attribute_name::AttributeName;
 use andromeda_ngsi_ld_model::temporal::written_temporal_entity::WrittenTemporalEntity;
 
@@ -50,15 +54,17 @@ impl TemporalService {
     ///
     /// # Errors
     ///
-    /// Returns [`TemporalError::JsonLd`] when the context does not resolve or
-    /// the processor refuses the payload, and [`TemporalError::Validation`]
-    /// when the payload is no Temporal Evolution the model admits.
+    /// Returns [`TemporalError::PayloadBudget`] when a geometry holds more
+    /// positions than the budget an entity is admitted under,
+    /// [`TemporalError::JsonLd`] when the context does not resolve or the
+    /// processor refuses the payload, and [`TemporalError::Validation`] when
+    /// the payload is no Temporal Evolution the model admits.
     pub async fn forwardable_document(&self, written: &WrittenTemporalEntity, context: &ContextSpec) -> Result<ForwardableEvolution, TemporalError> {
         let expansion = EntityExpansion::prepare(&self.engine, context)
             .await?
             .bounded_by(self.limits.payload_budget.json_values);
         let (fragment, reified) = written.clone().into_fragment(); // clone: the local phase still needs the payload that into_fragment consumes
-        let document = expansion.entity_patch(&fragment, Normalization::Entity).await?;
+        let document = expand_fragment(&expansion, &fragment, self.limits.payload_budget.geometry_positions).await?;
         let scope_history = match reified {
             Some(instances) => Some(expand_reified_scope(&expansion, instances).await?),
             None => None,

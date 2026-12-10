@@ -8,8 +8,12 @@
 //! text (the element of a `@set` term, the values of a map term, the value the
 //! JSON-LD processor read a member under a term redefining a core term as) is
 //! seen above the reading alone, so the path names each member as written as
-//! deep as the text was read, and as the core member below that.
+//! deep as the text was read, and as the core member below that. The reading
+//! hands a geometry the position limit it is read within as an object of
+//! members it names itself, seen above the reading alone and no member of the
+//! body, so the path leaves them out.
 
+use andromeda_ngsi_ld_representation::aliased_deserializer::geometry_bound_capture::is_bound_answer_member;
 use serde_path_to_error::{Path, Segment};
 use std::fmt;
 
@@ -19,11 +23,13 @@ pub struct MemberPath(Vec<Segment>);
 
 impl MemberPath {
     /// The members `written` names as the client wrote them, followed by
-    /// those `read` names below the deepest of them.
+    /// those `read` names below the deepest of them, the members of the
+    /// reading's own answers left out.
     #[must_use]
     pub fn joined(written: &Path, read: &Path) -> MemberPath {
         let depth = written.iter().len();
-        MemberPath(written.iter().chain(read.iter().skip(depth)).cloned().collect())
+        let read = read.iter().filter(|segment| !is_reading_answer(segment));
+        MemberPath(written.iter().chain(read.skip(depth)).cloned().collect())
     }
 
     /// Whether the path names no member, the document as a whole failing.
@@ -31,6 +37,12 @@ impl MemberPath {
     pub const fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
+}
+
+/// Whether `segment` names a member of the object the reading answers a
+/// reader asking for a position limit with, which no body holds.
+fn is_reading_answer(segment: &Segment) -> bool {
+    matches!(segment, Segment::Map { key } if is_bound_answer_member(key))
 }
 
 // Hand-written: the segments are joined the way `serde_path_to_error` writes a

@@ -10,10 +10,11 @@ use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, constant_string, 
 use andromeda_ngsi_ld_query::{
     dataset_selector::DatasetSelector,
     filter::Filter,
-    geo::geo_constraint::GeoConstraint,
+    geo::{geo_constraint::GeoConstraint, geo_query_error::GeoQueryError, reference_budget::ReferenceBudgetError},
     name_stage::Written,
-    ordering::ordering_parameters::OrderingParameters,
+    ordering::{ordering_error::OrderingError, ordering_geometry::OrderingReference, ordering_parameters::OrderingParameters},
     projection::written_projection_term::WrittenProjectionTerm,
+    query_error::QueryError,
     scope::scope_query::ScopeQuery,
 };
 use andromeda_ngsi_ld_representation::join_mode::JoinMode;
@@ -118,6 +119,27 @@ pub struct Query {
     pub split_entities: Option<bool>,
 }
 
+impl Query {
+    /// The refusal of the query's first reference geometry read past the
+    /// position limit of the request (clause 6.3.2), a `geoQ` one before an
+    /// `ordering` one: it holds no geometry, so the query cannot be resolved
+    /// against it (clause 5.5.6).
+    #[must_use]
+    pub fn unrecorded_reference(&self) -> Option<QueryError> {
+        let geo_q = self.geo_q.as_ref().and_then(|geo_q| geo_q.reference.past_limit());
+        let ordering = self
+            .ordering
+            .as_ref()
+            .and_then(|ordering| ordering.geometry.as_ref())
+            .and_then(OrderingReference::past_limit);
+        match (geo_q, ordering) {
+            (Some(limit), _) => Some(QueryError::GeoQuery(GeoQueryError::ReferenceBudget(ReferenceBudgetError::unrecorded(limit)))),
+            (None, Some(limit)) => Some(QueryError::Ordering(OrderingError::ReferenceBudget(ReferenceBudgetError::unrecorded(limit)))),
+            (None, None) => None,
+        }
+    }
+}
+
 /// Serde support for the `pick` / `omit` clause 4.21 member.
 ///
 /// Clause 5.2.23 defines `pick` and `omit` as `String[]`, each member a
@@ -177,7 +199,17 @@ pub mod projection_term_list {
 #[cfg(test)]
 mod tests {
     use crate::query::body::Query;
-    use andromeda_ngsi_ld_query::dataset_selector::DatasetSelector;
+    use andromeda_ngsi_ld_geometry::{
+        geometry_census::{GeometryOverLimit, GeometryPositionLimit},
+        geometry_type::GeometryType,
+    };
+    use andromeda_ngsi_ld_query::{
+        dataset_selector::DatasetSelector,
+        geo::{geo_query_error::GeoQueryError, reference_budget::ReferenceBudgetError, reference_geometry::ReferenceGeometry},
+        ordering::{ordering_error::OrderingError, ordering_geometry::OrderingReference},
+        query_error::QueryError,
+    };
+    use std::num::NonZeroUsize;
 
     #[test]
     fn the_query_discriminator_is_required_and_exact() {
@@ -223,5 +255,39 @@ mod tests {
     fn a_ranked_language_filter_is_read_whole() {
         let query: Query = sonic_rs::from_value(&sonic_rs::json!({"type": "Query", "lang": "fr-CH,fr;q=0.9,*;q=0.5"})).expect("a ranked language filter");
         pretty_assertions::assert_eq!(query.lang.map(|lang| lang.preferences().len()), Some(3));
+    }
+
+    /// A query whose `geoQ` or `ordering` reference geometry was read past the
+    /// limit of the request is refused as too complex (clause 5.5.6), the
+    /// `geoQ` first; one holding neither is not.
+    #[test]
+    fn a_query_holding_a_reference_read_past_the_limit_names_its_refusal() {
+        let limit = GeometryPositionLimit::new(NonZeroUsize::new(2).expect("a positive limit"));
+        let mut query: Query = sonic_rs::from_value(&sonic_rs::json!({
+            "type": "Query",
+            "geoQ": {"georel": "intersects", "geometry": "Point", "coordinates": [1, 2]},
+            "ordering": {"orderBy": ["location;dist-asc"], "coordinates": [1, 2]}
+        }))
+        .expect("a valid query");
+        assert!(query.unrecorded_reference().is_none());
+        if let Some(ordering) = query.ordering.as_mut() {
+            ordering.geometry = Some(OrderingReference::PastLimit(limit));
+        }
+        assert!(matches!(
+            query.unrecorded_reference(),
+            Some(QueryError::Ordering(OrderingError::ReferenceBudget(_)))
+        ));
+        if let Some(geo_q) = query.geo_q.as_mut() {
+            geo_q.reference = ReferenceGeometry::PastLimit {
+                geometry_type: GeometryType::Point,
+                limit,
+            };
+        }
+        assert!(matches!(
+            query.unrecorded_reference(),
+            Some(QueryError::GeoQuery(GeoQueryError::ReferenceBudget(ReferenceBudgetError {
+                over: GeometryOverLimit::Positions { limit: named }
+            }))) if named == limit
+        ));
     }
 }

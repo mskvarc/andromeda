@@ -2,14 +2,12 @@
 //! string is read where it stands, and every container is handed on read the
 //! same way.
 
-use crate::{
-    aliased_deserializer::{
-        AliasedDeserializer,
-        Place,
-        aliased_access::{AliasedElements, AliasedEnum, AliasedMembers},
-        contained_members::ContainedMembers,
-    },
-    compact_node::context_reading::ContextReading,
+use crate::aliased_deserializer::{
+    AliasedDeserializer,
+    Place,
+    aliased_access::{AliasedElements, AliasedEnum, AliasedMembers},
+    body_reading::BodyReading,
+    contained_members::ContainedMembers,
 };
 use serde::de::{DeserializeSeed, Deserializer, EnumAccess, Error as DeserializeError, MapAccess, SeqAccess, Unexpected, Visitor};
 use std::{borrow::Cow, fmt};
@@ -19,7 +17,7 @@ pub(crate) struct AliasedVisitor<'a, 's, V> {
     /// The visitor of the typed resource.
     visitor: V,
     /// The aliases and containers the value is read through.
-    reading: ContextReading<'a>,
+    reading: BodyReading<'a>,
     /// Where the value stands.
     place: Place<'s>,
 }
@@ -27,7 +25,7 @@ pub(crate) struct AliasedVisitor<'a, 's, V> {
 impl<'a, 's, V> AliasedVisitor<'a, 's, V> {
     /// `visitor`, handed the value standing at `place` read through
     /// `reading`.
-    pub(crate) const fn new(visitor: V, reading: ContextReading<'a>, place: Place<'s>) -> AliasedVisitor<'a, 's, V> {
+    pub(crate) const fn new(visitor: V, reading: BodyReading<'a>, place: Place<'s>) -> AliasedVisitor<'a, 's, V> {
         AliasedVisitor { visitor, reading, place }
     }
 
@@ -78,21 +76,21 @@ impl<'de, V: Visitor<'de>> Visitor<'de> for AliasedVisitor<'_, '_, V> {
     );
 
     fn visit_str<E: DeserializeError>(self, text: &str) -> Result<V::Value, E> {
-        match self.place.read(self.reading, Cow::Borrowed(text)) {
+        match self.place.read(self.reading.context(), Cow::Borrowed(text)) {
             Cow::Borrowed(read) => self.visitor.visit_str(read),
             Cow::Owned(read) => self.visitor.visit_string(read),
         }
     }
 
     fn visit_borrowed_str<E: DeserializeError>(self, text: &'de str) -> Result<V::Value, E> {
-        match self.place.read(self.reading, Cow::Borrowed(text)) {
+        match self.place.read(self.reading.context(), Cow::Borrowed(text)) {
             Cow::Borrowed(read) => self.visitor.visit_borrowed_str(read),
             Cow::Owned(read) => self.visitor.visit_string(read),
         }
     }
 
     fn visit_string<E: DeserializeError>(self, text: String) -> Result<V::Value, E> {
-        let read: Cow<'de, str> = self.place.read(self.reading, Cow::Owned(text));
+        let read: Cow<'de, str> = self.place.read(self.reading.context(), Cow::Owned(text));
         match read {
             Cow::Borrowed(read) => self.visitor.visit_borrowed_str(read),
             Cow::Owned(read) => self.visitor.visit_string(read),
@@ -125,9 +123,9 @@ impl<'de, V: Visitor<'de>> Visitor<'de> for AliasedVisitor<'_, '_, V> {
     }
 
     fn visit_map<A: MapAccess<'de>>(self, members: A) -> Result<V::Value, A::Error> {
-        match (self.reading.undone_containers(), self.reading.member_holding()) {
+        match (self.reading.context().undone_containers(), self.reading.context().member_holding()) {
             (None, None) => self.visitor.visit_map(AliasedMembers::new(members, self.reading)),
-            (Some(_), _) | (None, Some(_)) => self.visitor.visit_map(ContainedMembers::new(members, self.reading)),
+            (Some(_), _) | (None, Some(_)) => self.visitor.visit_map(ContainedMembers::of_body(members, self.reading)),
         }
     }
 
@@ -141,14 +139,14 @@ pub struct AliasedSeed<'a, 's, S> {
     /// The seed of the typed resource.
     seed: S,
     /// The aliases and containers the value is read through.
-    reading: ContextReading<'a>,
+    reading: BodyReading<'a>,
     /// Where the value stands.
     place: Place<'s>,
 }
 
 impl<'a, 's, S> AliasedSeed<'a, 's, S> {
     /// `seed`, handed the value standing at `place` read through `reading`.
-    pub(crate) const fn new(seed: S, reading: ContextReading<'a>, place: Place<'s>) -> AliasedSeed<'a, 's, S> {
+    pub(crate) const fn new(seed: S, reading: BodyReading<'a>, place: Place<'s>) -> AliasedSeed<'a, 's, S> {
         AliasedSeed { seed, reading, place }
     }
 }

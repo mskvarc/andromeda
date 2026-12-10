@@ -6,8 +6,8 @@ use crate::{
     aliased_deserializer::{
         Place,
         aliased_visitor::{AliasedSeed, AliasedVisitor},
+        body_reading::BodyReading,
     },
-    compact_node::context_reading::ContextReading,
     core_term_aliases::Standing,
 };
 use serde::de::{DeserializeSeed, EnumAccess, MapAccess, SeqAccess, VariantAccess, Visitor};
@@ -18,7 +18,7 @@ pub(crate) struct AliasedElements<'a, A> {
     /// The elements as written.
     elements: A,
     /// The terms each element is read through.
-    reading: ContextReading<'a>,
+    reading: BodyReading<'a>,
     /// Where each element stands.
     standing: Standing,
 }
@@ -26,7 +26,7 @@ pub(crate) struct AliasedElements<'a, A> {
 impl<'a, A> AliasedElements<'a, A> {
     /// The `elements` of an array, each standing at `standing`, read through
     /// `reading`.
-    pub(crate) const fn new(elements: A, reading: ContextReading<'a>, standing: Standing) -> AliasedElements<'a, A> {
+    pub(crate) const fn new(elements: A, reading: BodyReading<'a>, standing: Standing) -> AliasedElements<'a, A> {
         AliasedElements { elements, reading, standing }
     }
 }
@@ -49,14 +49,14 @@ pub(crate) struct AliasedMembers<'a, A> {
     /// The members as written.
     members: A,
     /// The terms each member is read through.
-    reading: ContextReading<'a>,
+    reading: BodyReading<'a>,
     /// Where the value of the member last named stands.
     value: Standing,
 }
 
 impl<'a, A> AliasedMembers<'a, A> {
     /// The `members` of an object, read through `reading`.
-    pub(crate) const fn new(members: A, reading: ContextReading<'a>) -> AliasedMembers<'a, A> {
+    pub(crate) const fn new(members: A, reading: BodyReading<'a>) -> AliasedMembers<'a, A> {
         AliasedMembers {
             members,
             reading,
@@ -90,12 +90,12 @@ pub(crate) struct AliasedEnum<'a, E> {
     /// The enum as written.
     data: E,
     /// The terms the variant and its content are read through.
-    reading: ContextReading<'a>,
+    reading: BodyReading<'a>,
 }
 
 impl<'a, E> AliasedEnum<'a, E> {
     /// The enum `data`, read through `reading`.
-    pub(crate) const fn new(data: E, reading: ContextReading<'a>) -> AliasedEnum<'a, E> {
+    pub(crate) const fn new(data: E, reading: BodyReading<'a>) -> AliasedEnum<'a, E> {
         AliasedEnum { data, reading }
     }
 }
@@ -123,7 +123,7 @@ pub(crate) struct AliasedVariant<'a, C> {
     /// The content as written.
     content: C,
     /// The terms the content is read through.
-    reading: ContextReading<'a>,
+    reading: BodyReading<'a>,
     /// Where the content stands.
     standing: Standing,
 }

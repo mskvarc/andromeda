@@ -15,7 +15,7 @@ use crate::{
     error::SnapshotError,
     preparation_start::PreparationStart,
     prepare::to_insert_params,
-    query_validation::validate_snapshot_query_shapes,
+    query_validation::{refuse_unrecorded_references, validate_snapshot_query_shapes},
     receiver_info_admission::validate_receiver_info,
     service::lifetime::effective_snapshot_lifetime,
     snapshot_invariant::SnapshotInvariant,
@@ -105,7 +105,10 @@ impl SnapshotService {
     /// Returns [`SnapshotError::Validation`] when both query collections are
     /// absent, when a query occupies the wrong collection, when an `http`
     /// endpoint carries a `receiverInfo` entry that is not an HTTP header field,
-    /// or when the requested lifetime is not positive; [`SnapshotError::AlreadyExists`] when the
+    /// or when the requested lifetime is not positive; [`SnapshotError::Entity`]
+    /// carrying the `TooComplexQuery` refusal of a query whose reference
+    /// geometry was read past the position limit of the request;
+    /// [`SnapshotError::AlreadyExists`] when the
     /// requested identifier is already taken; [`SnapshotError::Internal`] when a
     /// generated identifier, the configured default lifetime or the request
     /// context cannot be materialised; and the store's own failure when the
@@ -118,6 +121,7 @@ impl SnapshotService {
         // an unparseable `q`, geometry or `timerel` is a 400 rather than a
         // snapshot created 201 that only fails when its queries execute.
         validate_snapshot_query_shapes(input.snapshot_queries.as_deref(), input.snapshot_temporal_queries.as_deref())?;
+        refuse_unrecorded_references(input.snapshot_queries.as_deref(), input.snapshot_temporal_queries.as_deref())?;
         validate_receiver_info(input.endpoint.as_ref(), input.receiver_info.as_deref())?;
 
         let id = match input.id {

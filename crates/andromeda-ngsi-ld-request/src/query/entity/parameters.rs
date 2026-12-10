@@ -224,7 +224,10 @@ mod tests {
     };
     use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Identifier};
     use andromeda_ngsi_ld_model::query::body::Query;
-    use andromeda_ngsi_ld_query::{ordering::ordering_direction::OrderingDirection, projection::exclusivity::ProjectionConflict};
+    use andromeda_ngsi_ld_query::{
+        ordering::{ordering_direction::OrderingDirection, ordering_geometry::OrderingReference},
+        projection::exclusivity::ProjectionConflict,
+    };
     use andromeda_ngsi_ld_representation::response_format::ResponseFormat;
 
     fn params_from_query(query: &str) -> EntityQueryParameters {
@@ -567,7 +570,9 @@ mod tests {
     #[test]
     fn parse_order_from_accepted() {
         let p = params_from_query("type=Vehicle&local=true&orderFrom=%5B13.3986%2C52.5547%5D");
-        let geometry = p.ordering.geometry.as_ref().expect("typed ordering geometry");
+        let Some(OrderingReference::Read(geometry)) = p.ordering.geometry.as_ref() else {
+            panic!("a read ordering geometry: {:?}", p.ordering.geometry);
+        };
         pretty_assertions::assert_eq!(
             sonic_rs::to_value(&geometry.geometry.to_geojson()).expect("geometry serializes"),
             sonic_rs::json!({"type": "Point", "coordinates": [13.3986, 52.5547]})
@@ -578,7 +583,9 @@ mod tests {
     #[test]
     fn parse_order_from_with_geometry() {
         let p = params_from_query("type=Vehicle&local=true&orderFrom=%5B%5B2.3%2C48.8%5D%2C%5B2.4%2C48.9%5D%5D&orderGeometry=LineString");
-        let geometry = p.ordering.geometry.as_ref().expect("typed ordering geometry");
+        let Some(OrderingReference::Read(geometry)) = p.ordering.geometry.as_ref() else {
+            panic!("a read ordering geometry: {:?}", p.ordering.geometry);
+        };
         pretty_assertions::assert_eq!(
             sonic_rs::to_value(&geometry.geometry.to_geojson()).expect("geometry serializes"),
             sonic_rs::json!({"type": "LineString", "coordinates": [[2.3, 48.8], [2.4, 48.9]]})

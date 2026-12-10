@@ -90,7 +90,7 @@ fn read_request_body<T: RequestBody>(
     decode_bounds: Option<RequestDecodeBounds>,
 ) -> Result<T, ProblemResponse> {
     read_within::<T>(decode_bounds, text, reading).map_err(|source| {
-        let refusal = UndecodableBody::of_text::<T>(text, reading, source);
+        let refusal = UndecodableBody::of_text::<T>(text, reading, decode_bounds, source);
         ProblemResponse::classified(ClassifiedReport::public(NgsiLdErrorType::BadRequestData, refusal.to_string()), uri.clone())
     })
 }

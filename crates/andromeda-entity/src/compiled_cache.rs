@@ -28,7 +28,7 @@ use andromeda_ngsi_ld_query::{
     ordering::{
         icu_collation::IcuCollation,
         ordering_direction::OrderingDirection,
-        ordering_geometry::OrderingGeometry,
+        ordering_geometry::OrderingReference,
         written_ordering_term::WrittenOrderingTerm,
     },
     projection::written_projection_term::WrittenProjectionTerm,
@@ -176,13 +176,16 @@ fn push_dataset_list(buffer: &mut String, value: Option<&[DatasetSelector]>) {
 /// Append a decoded geo-query without retaining URL component strings.
 ///
 /// Coordinates still encoded are keyed by their text, so two spellings of one
-/// geometry compile once each.
+/// geometry compile once each. A read geometry's key opens with `{`, an
+/// encoded one's with its type's name, and one past the limit of the request
+/// with `>`, so no two of them share a key.
 fn push_geo_query(buffer: &mut String, value: Option<&GeoConstraint<Written>>) {
     if let Some(value) = value {
         push_field(buffer, Some(&value.georel.to_string()));
         let geometry = match &value.reference {
             ReferenceGeometry::Read(geometry) => geometry.to_geojson().to_string(),
             ReferenceGeometry::Encoded { geometry_type, coordinates } => format!("{geometry_type}{coordinates}"),
+            ReferenceGeometry::PastLimit { geometry_type, limit } => format!(">{geometry_type}{limit}"),
         };
         push_field(buffer, Some(&geometry));
         push_field(buffer, value.geoproperty.as_ref().map(AsRef::<str>::as_ref));
@@ -211,9 +214,13 @@ fn push_ordering_terms(buffer: &mut String, terms: &[WrittenOrderingTerm]) {
     }
 }
 
-/// Append the typed ordering reference geometry.
-fn push_ordering_geometry(buffer: &mut String, geometry: Option<&OrderingGeometry>) {
-    let rendered = geometry.map(|value| value.geometry.to_geojson().to_string());
+/// Append the typed ordering reference geometry: a read one's key opens with
+/// `{`, and one past the limit of the request with `>`.
+fn push_ordering_geometry(buffer: &mut String, geometry: Option<&OrderingReference>) {
+    let rendered = geometry.map(|value| match value {
+        OrderingReference::Read(read) => read.geometry.to_geojson().to_string(),
+        OrderingReference::PastLimit(limit) => format!(">{limit}"),
+    });
     push_field(buffer, rendered.as_deref());
 }
 

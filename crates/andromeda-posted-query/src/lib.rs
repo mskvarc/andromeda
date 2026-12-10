@@ -21,10 +21,11 @@ andromeda_architecture_checks::dependency_boundary! {
         "andromeda-jsonld",
         "andromeda-ngsi-ld-model",
         "andromeda-ngsi-ld-number",
+        "andromeda-ngsi-ld-query",
         "andromeda-ngsi-ld-request",
         "andromeda-persistence-failure",
     ],
-    allow_workspace_dev_dependencies: ["andromeda-json-literal"],
+    allow_workspace_dev_dependencies: ["andromeda-json-literal", "andromeda-ngsi-ld-geometry"],
     allow_production_dependencies: [],
 }
 

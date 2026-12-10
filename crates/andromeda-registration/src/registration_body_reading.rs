@@ -11,18 +11,26 @@
 //! catch-all a derive offers (`#[serde(flatten)]`) buffers the whole body,
 //! geometries included, before reading any of it.
 
-use crate::{csr_member::CsrMember, registration_body::RegistrationBody};
+use crate::{
+    csr_member::CsrMember,
+    geometry::{RegistrationGeometry, RegistrationGeometrySeed},
+    registration_body::RegistrationBody,
+};
 use andromeda_json_literal::{JsonLiteral, piece::JsonKind};
+use andromeda_ngsi_ld_geometry::geometry_census::GeometryPositionLimit;
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Identifier};
-use andromeda_ngsi_ld_model::{clearable::Clearable, clearable_array};
-use andromeda_ngsi_ld_representation::aliased_deserializer::typed_member_capture::TypedMemberCapture;
+use andromeda_ngsi_ld_model::{
+    clearable::{Clearable, ClearableSeed},
+    clearable_array,
+};
+use andromeda_ngsi_ld_representation::aliased_deserializer::{geometry_bound_capture::GeometryBoundCapture, typed_member_capture::TypedMemberCapture};
 use andromeda_ngsi_ld_vocabulary::keyword;
 use serde::{
     Deserialize,
     Deserializer,
     de::{Error as DeserializeError, IgnoredAny, MapAccess, Unexpected, Visitor},
 };
-use std::{fmt, marker::PhantomData, str::FromStr};
+use std::{fmt, str::FromStr};
 use thiserror::Error;
 
 /// A Context Source Property a body names more than once.
@@ -136,9 +144,9 @@ fn read_defined<'de, A: MapAccess<'de>>(body: &mut RegistrationBody, member: Csr
         CsrMember::Tenant => read(&mut body.tenant, member, members),
         CsrMember::ObservationInterval => read(&mut body.observation_interval, member, members),
         CsrMember::ManagementInterval => read(&mut body.management_interval, member, members),
-        CsrMember::Location => read_typed_member(&mut body.location, member, members),
-        CsrMember::ObservationSpace => read_typed_member(&mut body.observation_space, member, members),
-        CsrMember::OperationSpace => read_typed_member(&mut body.operation_space, member, members),
+        CsrMember::Location => read_geometry(&mut body.location, member, members),
+        CsrMember::ObservationSpace => read_geometry(&mut body.observation_space, member, members),
+        CsrMember::OperationSpace => read_geometry(&mut body.operation_space, member, members),
         CsrMember::ExpiresAt => read(&mut body.expires_at, member, members),
         CsrMember::Endpoint => read(&mut body.endpoint, member, members),
         CsrMember::Accept => read(&mut body.accept, member, members),
@@ -158,13 +166,20 @@ fn read<'de, T: Deserialize<'de>, A: MapAccess<'de>>(slot: &mut Clearable<T>, me
     Ok(())
 }
 
-/// Read the value of `member`, a typed member whose objects hold core terms
-/// of their own (a geometry's `type`), into `slot`, through the typed-member
-/// reading of the body's @context.
-fn read_typed_member<'de, T: Deserialize<'de>, A: MapAccess<'de>>(slot: &mut Clearable<T>, member: CsrMember, members: &mut A) -> Result<(), A::Error> {
+/// Read the value of `member`, a geometry, into `slot`: a typed member whose
+/// objects hold core terms of their own (a geometry's `type`), read through
+/// the typed-member reading of the body's @context, its `coordinates` recorded
+/// within the position limit the body is read within.
+fn read_geometry<'de, A: MapAccess<'de>>(slot: &mut Clearable<RegistrationGeometry>, member: CsrMember, members: &mut A) -> Result<(), A::Error> {
     unwritten(slot, member)?;
-    *slot = members.next_value_seed(TypedMemberCapture::new(PhantomData))?;
+    *slot = members.next_value_seed(GeometryBoundCapture::new(geometry_member))?;
     Ok(())
+}
+
+/// The seed of a geometry member read within `positions`: the NGSI-LD Null or
+/// a geometry, read as a typed member.
+const fn geometry_member(positions: Option<GeometryPositionLimit>) -> TypedMemberCapture<ClearableSeed<RegistrationGeometrySeed>> {
+    TypedMemberCapture::new(ClearableSeed::new(RegistrationGeometry::within(positions)))
 }
 
 /// Read the value of `member`, whose data type is an array, into `slot`: an

@@ -61,6 +61,7 @@ pub mod query_flag;
 pub mod query_identity;
 mod query_text;
 pub mod read_order;
+mod request_coordinates;
 pub mod scope;
 pub mod source_merge;
 pub mod split_filter;

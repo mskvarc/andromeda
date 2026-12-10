@@ -25,6 +25,7 @@ use crate::{
     decode_fault::DecodeFault,
     fault_recording::{FaultSlot, Recording},
     member_path::MemberPath,
+    request_decode_bounds::RequestDecodeBounds,
 };
 use andromeda_ngsi_ld_number::json_value::{json_error_text::JsonErrorText, json_text::json_text};
 use andromeda_ngsi_ld_representation::{aliased_deserializer::AliasedDeserializer, compact_node::context_reading::ContextReading};
@@ -67,16 +68,23 @@ pub enum DecodeReason {
 
 impl UndecodableBody {
     /// The failure decoding the admitted body `text` as a `T` through
-    /// `reading` ended in with `source`, naming the member it failed at.
+    /// `reading`, within `decode_bounds` when the stack published them, ended
+    /// in with `source`, naming the member it failed at.
     ///
     /// Called only once a decoding has failed. The retracing decode reads the
-    /// text the failed one read, through the same reading, without its
-    /// top-level `@context` member, which no decoding reads, so it fails at the
-    /// same member, and with the same fault. Its members come in another
-    /// order, so it notes no member under a term redefining a core term that
-    /// it has no reading of: the failed decoding may never have reached it.
+    /// text the failed one read, through the same reading and within the same
+    /// position limit of a geometry, without its top-level `@context` member,
+    /// which no decoding reads, so it fails at the same member, and with the
+    /// same fault. Its members come in another order, so it notes no member
+    /// under a term redefining a core term that it has no reading of: the
+    /// failed decoding may never have reached it.
     #[must_use]
-    pub fn of_text<T: DeserializeOwned>(text: &[u8], reading: ContextReading<'_>, source: sonic_rs::Error) -> UndecodableBody {
+    pub fn of_text<T: DeserializeOwned>(
+        text: &[u8],
+        reading: ContextReading<'_>,
+        decode_bounds: Option<RequestDecodeBounds>,
+        source: sonic_rs::Error,
+    ) -> UndecodableBody {
         // Every text a decoding reached was admitted as UTF-8, so one that is
         // not is no member's failure.
         let Ok(text) = json_text(text) else {
@@ -89,10 +97,12 @@ impl UndecodableBody {
         let mut written = Track::new();
         let mut read = Track::new();
         let slot = FaultSlot::default();
-        let retraced = T::deserialize(PathTracker::new(
-            AliasedDeserializer::new(PathTracker::new(Recording::new(&mut reader, &slot), &mut written), reading.retracing()),
-            &mut read,
-        ));
+        let tracked = PathTracker::new(Recording::new(&mut reader, &slot), &mut written);
+        let aliased = match decode_bounds {
+            Some(bounds) => AliasedDeserializer::within(tracked, reading.retracing(), bounds.bounds().geometry_positions()),
+            None => AliasedDeserializer::new(tracked, reading.retracing()),
+        };
+        let retraced = T::deserialize(PathTracker::new(aliased, &mut read));
         let member = MemberPath::joined(&written.path(), &read.path());
         let reason = match slot.fault_reported_by(&source) {
             Some(fault) => DecodeReason::Declared(fault),
@@ -141,7 +151,7 @@ mod tests {
     /// Decode `text` as a `T` and classify the failure.
     fn undecodable<T: DeserializeOwned + Debug>(text: &str) -> UndecodableBody {
         let source = sonic_rs::from_str::<T>(text).expect_err("the fixture must not decode");
-        UndecodableBody::of_text::<T>(text.as_bytes(), ContextReading::keyword_spellings(), source)
+        UndecodableBody::of_text::<T>(text.as_bytes(), ContextReading::keyword_spellings(), None, source)
     }
 
     #[test]
@@ -183,7 +193,7 @@ mod tests {
 
         let text = r#"{"@context": "https://example.org/a", "id": "x"}"#;
         let source = sonic_rs::from_str::<u16>("\"x\"").expect_err("a string is no number");
-        let error = UndecodableBody::of_text::<Strict>(text.as_bytes(), ContextReading::keyword_spellings(), source);
+        let error = UndecodableBody::of_text::<Strict>(text.as_bytes(), ContextReading::keyword_spellings(), None, source);
         assert!(
             matches!(&error, UndecodableBody::Member { member, .. } if member.to_string() == "id"),
             "{error:?}"
@@ -202,7 +212,7 @@ mod tests {
 
         let text = r#"{"@id": "x"}"#;
         let source = sonic_rs::from_str::<u16>("\"x\"").expect_err("a string is no number");
-        let error = UndecodableBody::of_text::<Typed>(text.as_bytes(), ContextReading::keyword_spellings(), source);
+        let error = UndecodableBody::of_text::<Typed>(text.as_bytes(), ContextReading::keyword_spellings(), None, source);
         assert!(
             matches!(&error, UndecodableBody::Member { member, .. } if member.to_string() == "@id"),
             "{error:?}"
@@ -239,7 +249,7 @@ mod tests {
         let holding = MemberHolding::from_iter([(held, HeldReading::Read(literal(r#""tomorrow""#)))]);
         let reading = ContextReading::new(&aliases, &containers).holding(&holding);
         let source = sonic_rs::from_str::<u16>(r#""tomorrow""#).expect_err("a string is no number");
-        let error = UndecodableBody::of_text::<Listing>(br#"{"its": [{"exp": "x"}]}"#, reading, source);
+        let error = UndecodableBody::of_text::<Listing>(br#"{"its": [{"exp": "x"}]}"#, reading, None, source);
         assert!(
             matches!(&error, UndecodableBody::Member { member, .. } if member.to_string() == "its[0].expiresAt"),
             "{error:?}"
@@ -254,7 +264,7 @@ mod tests {
         let mut containers = ContainerTerms::none();
         containers.contain("exps", TermContainer::Set);
         let source = sonic_rs::from_str::<u16>(r#""tomorrow""#).expect_err("a string is no number");
-        let error = UndecodableBody::of_text::<Expiring>(br#"{"exps": ["tomorrow"]}"#, ContextReading::new(&aliases, &containers), source);
+        let error = UndecodableBody::of_text::<Expiring>(br#"{"exps": ["tomorrow"]}"#, ContextReading::new(&aliases, &containers), None, source);
         assert!(
             matches!(&error, UndecodableBody::Member { member, .. } if member.to_string() == "expiresAt"),
             "{error:?}"

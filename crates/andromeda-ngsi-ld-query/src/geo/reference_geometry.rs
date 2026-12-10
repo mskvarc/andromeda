@@ -9,6 +9,12 @@
 //! against that before parsing it, and refuses one too large without having
 //! built it. Coordinates given as JSON were counted with the request, and are
 //! read into a geometry when the request is decoded.
+//!
+//! A request body is read within the position limit of a geometry (clause
+//! 6.3.2), so coordinates holding more positions than that limit, as JSON or
+//! as a string, are recorded no further than it and read into no geometry:
+//! compilation refuses them as it refuses any reference geometry past its
+//! limits, having built nothing.
 
 use crate::geo::{
     geo_query_error::GeoQueryError,
@@ -17,14 +23,16 @@ use crate::geo::{
 use andromeda_ngsi_ld_geometry::{
     coordinates_member::CoordinatesMember,
     geometry::Geometry,
-    geometry_census::{GeometryCensusError, GeometryCensusLimits, text_coordinates_census},
+    geometry_census::{GeometryCensusError, GeometryCensusLimits, GeometryPositionLimit, text_coordinates_census},
     geometry_type::GeometryType,
-    query_coordinates::WrittenCoordinates,
+    query_coordinates::{QueryCoordinates, WrittenCoordinates},
 };
-use serde::Serialize;
+use serde::{Serialize, ser::Error as SerializeError};
 use std::borrow::Cow;
+use thiserror::Error;
 
-/// A geo-query's reference geometry, read or still encoded.
+/// A geo-query's reference geometry, read, still encoded, or past the
+/// position limit the request was read within.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ReferenceGeometry {
     /// Coordinates given as JSON, read into a geometry when the request was
@@ -38,19 +46,56 @@ pub enum ReferenceGeometry {
         /// The JSON text of the coordinates.
         coordinates: String,
     },
+    /// Coordinates holding more positions than the limit the request was read
+    /// within, recorded no further than it and read into no geometry.
+    PastLimit {
+        /// The `GeoJSON` geometry type the coordinates name.
+        geometry_type: GeometryType,
+        /// The limit the coordinates hold more positions than.
+        limit: GeometryPositionLimit,
+    },
+}
+
+/// Coordinates past the position limit a request was read within, which hold
+/// no recorded geometry to write.
+#[derive(Clone, Copy, Debug, Eq, Error, PartialEq)]
+#[error("the reference geometry holds more than the {limit} positions it was read within, so none of them were recorded")]
+pub struct UnrecordedCoordinates {
+    /// The limit the coordinates hold more positions than.
+    pub limit: GeometryPositionLimit,
 }
 
 impl ReferenceGeometry {
+    /// The reference geometry `coordinates` of `geometry_type` stand for: an
+    /// encoded string held as written, JSON read into a geometry, and
+    /// coordinates past the limit they were read within held as such.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`GeoQueryError::InvalidReferenceGeometry`] when JSON
+    /// coordinates do not form a geometry of `geometry_type`.
+    pub fn of_coordinates(coordinates: QueryCoordinates, geometry_type: GeometryType) -> Result<ReferenceGeometry, GeoQueryError> {
+        match coordinates {
+            QueryCoordinates::Text(coordinates) => Ok(ReferenceGeometry::Encoded { geometry_type, coordinates }),
+            QueryCoordinates::Written(written) => written
+                .read_as(geometry_type)
+                .map(ReferenceGeometry::Read)
+                .map_err(GeoQueryError::InvalidReferenceGeometry),
+            QueryCoordinates::PastLimit(limit) => Ok(ReferenceGeometry::PastLimit { geometry_type, limit }),
+        }
+    }
+
     /// The geometry, admitted within `limits`: a read one by its positions,
-    /// an encoded one counted from its text before it is parsed.
+    /// an encoded one counted from its text before it is parsed, and one past
+    /// the limit it was read within refused unread.
     ///
     /// # Errors
     ///
     /// Returns [`GeoQueryError::ReferenceBudget`] for a geometry past
-    /// `limits` (clause 5.5.6), [`GeoQueryError::InvalidCoordinates`] for
-    /// encoded coordinates that are no JSON text, and
-    /// [`GeoQueryError::InvalidReferenceGeometry`] for coordinates that do not form the
-    /// named geometry.
+    /// `limits` or past the limit it was read within (clause 5.5.6),
+    /// [`GeoQueryError::InvalidCoordinates`] for encoded coordinates that are
+    /// no JSON text, and [`GeoQueryError::InvalidReferenceGeometry`] for
+    /// coordinates that do not form the named geometry.
     pub fn admit(&self, limits: GeometryCensusLimits) -> Result<Geometry, GeoQueryError> {
         match self {
             ReferenceGeometry::Read(geometry) => {
@@ -66,6 +111,9 @@ impl ReferenceGeometry {
                 let written = WrittenCoordinates::from_text(coordinates).map_err(GeoQueryError::InvalidCoordinates)?;
                 written.read_as(*geometry_type).map_err(GeoQueryError::InvalidReferenceGeometry)
             }
+            ReferenceGeometry::PastLimit { limit, .. } => Err(GeoQueryError::ReferenceBudget(ReferenceBudgetError {
+                over: limits.refusal_past(*limit),
+            })),
         }
     }
 
@@ -74,17 +122,32 @@ impl ReferenceGeometry {
     pub const fn geometry_type(&self) -> GeometryType {
         match self {
             ReferenceGeometry::Read(geometry) => geometry.form().geometry_type(),
-            ReferenceGeometry::Encoded { geometry_type, .. } => *geometry_type,
+            ReferenceGeometry::Encoded { geometry_type, .. } | ReferenceGeometry::PastLimit { geometry_type, .. } => *geometry_type,
+        }
+    }
+
+    /// The limit the coordinates hold more positions than, when they were
+    /// read past the limit of the request.
+    #[must_use]
+    pub const fn past_limit(&self) -> Option<GeometryPositionLimit> {
+        match self {
+            ReferenceGeometry::PastLimit { limit, .. } => Some(*limit),
+            ReferenceGeometry::Read(_) | ReferenceGeometry::Encoded { .. } => None,
         }
     }
 
     /// The coordinates member as Table 5.2.13-1 writes it: a read geometry's
     /// coordinates as JSON, an encoded one's as the string it arrived as.
-    #[must_use]
-    pub const fn coordinates_member(&self) -> ReferenceCoordinates<'_> {
+    ///
+    /// # Errors
+    ///
+    /// Returns [`UnrecordedCoordinates`] for coordinates past the limit the
+    /// request was read within, which no admitted query holds.
+    pub const fn coordinates_member(&self) -> Result<ReferenceCoordinates<'_>, UnrecordedCoordinates> {
         match self {
-            ReferenceGeometry::Read(geometry) => ReferenceCoordinates::Read(CoordinatesMember::new(geometry)),
-            ReferenceGeometry::Encoded { coordinates, .. } => ReferenceCoordinates::Encoded(coordinates.as_str()),
+            ReferenceGeometry::Read(geometry) => Ok(ReferenceCoordinates::Read(CoordinatesMember::new(geometry))),
+            ReferenceGeometry::Encoded { coordinates, .. } => Ok(ReferenceCoordinates::Encoded(coordinates.as_str())),
+            ReferenceGeometry::PastLimit { limit, .. } => Err(UnrecordedCoordinates { limit: *limit }),
         }
     }
 
@@ -95,11 +158,13 @@ impl ReferenceGeometry {
     /// # Errors
     ///
     /// Returns the serializer's failure of writing a read geometry, which is a
-    /// broken invariant of its own serialisation.
+    /// broken invariant of its own serialisation, and of coordinates past the
+    /// limit the request was read within, which no admitted query holds.
     pub fn coordinates_text(&self) -> Result<Cow<'_, str>, sonic_rs::Error> {
         match self {
             ReferenceGeometry::Read(geometry) => sonic_rs::to_string(&CoordinatesMember::new(geometry)).map(Cow::Owned),
             ReferenceGeometry::Encoded { coordinates, .. } => Ok(Cow::Borrowed(coordinates.as_str())),
+            ReferenceGeometry::PastLimit { limit, .. } => Err(sonic_rs::Error::custom(UnrecordedCoordinates { limit: *limit })),
         }
     }
 }
@@ -212,7 +277,10 @@ mod tests {
         let text = line(2).to_string();
         let encoded = encoded(&text);
         pretty_assertions::assert_eq!(encoded.geometry_type(), GeometryType::LineString);
-        pretty_assertions::assert_eq!(sonic_rs::to_value(&encoded.coordinates_member()).expect("renders"), Value::from(&text));
+        pretty_assertions::assert_eq!(
+            sonic_rs::to_value(&encoded.coordinates_member().expect("recorded coordinates")).expect("renders"),
+            Value::from(&text)
+        );
         pretty_assertions::assert_eq!(encoded.coordinates_text().expect("renders"), text);
         let read = ReferenceGeometry::Read(
             WrittenCoordinates::from_text("[1.0, 2.0]")
@@ -221,7 +289,38 @@ mod tests {
                 .expect("a point"),
         );
         pretty_assertions::assert_eq!(read.geometry_type(), GeometryType::Point);
-        pretty_assertions::assert_eq!(sonic_rs::to_value(&read.coordinates_member()).expect("renders"), json!([1, 2]));
+        pretty_assertions::assert_eq!(
+            sonic_rs::to_value(&read.coordinates_member().expect("recorded coordinates")).expect("renders"),
+            json!([1, 2])
+        );
         pretty_assertions::assert_eq!(read.coordinates_text().expect("renders"), "[1,2]");
+    }
+
+    /// Clause 6.3.2 and clause 5.5.6: coordinates read past the limit of the
+    /// request are refused as too complex, naming the smaller of that limit
+    /// and the broker's, which they are known to pass, and hold nothing to
+    /// write.
+    #[test]
+    fn a_reference_geometry_past_the_limit_of_the_request_is_refused_unread() {
+        let past = ReferenceGeometry::PastLimit {
+            geometry_type: GeometryType::Polygon,
+            limit: GeometryPositionLimit::new(NonZeroUsize::new(4).expect("a positive limit")),
+        };
+        for (admitted, named) in [(10, 4), (3, 3)] {
+            let refused = past.admit(limits(admitted)).expect_err("nothing was recorded");
+            assert!(
+                matches!(
+                    refused,
+                    GeoQueryError::ReferenceBudget(ReferenceBudgetError {
+                        over: GeometryOverLimit::Positions { limit }
+                    }) if limit.get() == named
+                ),
+                "{refused:?}"
+            );
+        }
+        pretty_assertions::assert_eq!(past.geometry_type(), GeometryType::Polygon);
+        pretty_assertions::assert_eq!(past.past_limit().map(GeometryPositionLimit::get), Some(4));
+        assert!(past.coordinates_member().is_err());
+        assert!(past.coordinates_text().is_err());
     }
 }

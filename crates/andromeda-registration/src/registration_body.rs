@@ -42,7 +42,7 @@ use andromeda_ngsi_ld_model::{
     key_value_pair::KeyValuePair,
     registration::{ContextSourceRegistrationType, forwarding_mode::ForwardingMode, info::RegistrationInfo, operation::CsrOperation},
     registration_management::RegistrationManagementInfo,
-    request_body::{Bounding, RequestBody},
+    request_body::{Bounding, RequestBody, read_members_within},
     time_interval::TimeInterval,
 };
 use andromeda_ngsi_ld_query::dataset_selector::DatasetSelector;
@@ -107,9 +107,9 @@ pub struct RegistrationBody {
 // Decoded straight from the request text by the body's own reading, which
 // skips the top-level `@context`.
 impl RequestBody for RegistrationBody {
-    /// `location`, `observationSpace` and `operationSpace` are each read whole
-    /// before the registration's limits admit them.
-    const BOUNDING: Bounding<RegistrationBody> = Bounding::GeometryReadWhole;
+    /// `location`, `observationSpace` and `operationSpace` are each recorded
+    /// within the bounds.
+    const BOUNDING: Bounding<RegistrationBody> = Bounding::Within(read_members_within);
 }
 
 /// Table 5.2.9-1: `information` is an array of at least one block; an empty
@@ -121,14 +121,26 @@ fn non_empty_information(information: Vec<RegistrationInfo>) -> Result<Vec<Regis
     Ok(information)
 }
 
-/// The geometry a member holds, as the registration stores it.
-fn stored_geometry(member: Clearable<RegistrationGeometry>) -> Clearable<Geometry> {
-    member.map(RegistrationGeometry::into_geometry)
+/// The geometry the member `name` holds, as the registration stores it.
+///
+/// # Errors
+///
+/// Returns [`RegistrationError::GeometryTooLarge`] for a geometry past the
+/// limit the body was read within, which its admission refuses first.
+fn stored_geometry(written: Clearable<RegistrationGeometry>, name: CsrMember) -> Result<Clearable<Geometry>, RegistrationError> {
+    match written {
+        Clearable::Set(written) => written
+            .into_geometry()
+            .map(Clearable::Set)
+            .map_err(|over| RegistrationError::GeometryTooLarge { member: name, over }),
+        Clearable::Absent => Ok(Clearable::Absent),
+        Clearable::NgsiLdNull => Ok(Clearable::NgsiLdNull),
+    }
 }
 
 impl RegistrationBody {
     /// The geometries the body writes, by the member that holds each.
-    pub(crate) fn geometries(&self) -> impl Iterator<Item = (CsrMember, &Geometry)> {
+    pub(crate) fn geometries(&self) -> impl Iterator<Item = (CsrMember, &RegistrationGeometry)> {
         [
             (CsrMember::Location, &self.location),
             (CsrMember::ObservationSpace, &self.observation_space),
@@ -136,7 +148,7 @@ impl RegistrationBody {
         ]
         .into_iter()
         .filter_map(|(member, written)| match written {
-            Clearable::Set(written) => Some((member, written.geometry())),
+            Clearable::Set(written) => Some((member, written)),
             Clearable::Absent | Clearable::NgsiLdNull => None,
         })
     }
@@ -209,9 +221,9 @@ impl RegistrationBody {
             tenant: present(tenant, CsrMember::Tenant)?,
             observation_interval: present(observation_interval, CsrMember::ObservationInterval)?,
             management_interval: present(management_interval, CsrMember::ManagementInterval)?,
-            location: present(stored_geometry(location), CsrMember::Location)?,
-            observation_space: present(stored_geometry(observation_space), CsrMember::ObservationSpace)?,
-            operation_space: present(stored_geometry(operation_space), CsrMember::OperationSpace)?,
+            location: present(stored_geometry(location, CsrMember::Location)?, CsrMember::Location)?,
+            observation_space: present(stored_geometry(observation_space, CsrMember::ObservationSpace)?, CsrMember::ObservationSpace)?,
+            operation_space: present(stored_geometry(operation_space, CsrMember::OperationSpace)?, CsrMember::OperationSpace)?,
             expires_at: present(expires_at.map(NgsiLdDateTime::get), CsrMember::ExpiresAt)?,
             endpoint: required(endpoint.map(DereferenceableUri::from), CsrMember::Endpoint)?,
             accept: present(accept, CsrMember::Accept)?,
@@ -273,9 +285,9 @@ impl RegistrationBody {
             tenant,
             observation_interval,
             management_interval,
-            location: stored_geometry(location),
-            observation_space: stored_geometry(observation_space),
-            operation_space: stored_geometry(operation_space),
+            location: stored_geometry(location, CsrMember::Location)?,
+            observation_space: stored_geometry(observation_space, CsrMember::ObservationSpace)?,
+            operation_space: stored_geometry(operation_space, CsrMember::OperationSpace)?,
             expires_at: expires_at.map(NgsiLdDateTime::get),
             endpoint: present(endpoint.map(DereferenceableUri::from), CsrMember::Endpoint)?,
             accept,
@@ -293,10 +305,17 @@ impl RegistrationBody {
 
 #[cfg(test)]
 mod tests {
-    use crate::{registration_body::RegistrationBody, store::create_params::CreateCsrParams};
+    use crate::{
+        csr_member::CsrMember,
+        error::RegistrationError,
+        geometry::admit_registration_geometries,
+        registration_body::RegistrationBody,
+        store::create_params::CreateCsrParams,
+    };
     use andromeda_ngsi_ld_geometry::{
         geojson::GeometryError,
         geometry::Geometry,
+        geometry_census::{GeometryCensusLimits, GeometryOverLimit, GeometryPositionLimit},
         geometry_type::GeometryType,
         member_naming::MemberNaming,
         typed_geometry_refusal::TypedGeometryRefusal,
@@ -317,9 +336,9 @@ mod tests {
         clearable::Clearable,
         entity::Entity,
         registration::operation::CsrOperation,
-        request_body::RequestBody,
+        request_body::{DecodeBounds, RequestBody, read_within_bounds},
     };
-    use andromeda_ngsi_ld_number::json_value::json_error_text::JsonErrorText;
+    use andromeda_ngsi_ld_number::json_value::{json_error_text::JsonErrorText, value_census::JsonValueLimit};
     use andromeda_ngsi_ld_representation::{
         compact_node::context_reading::ContextReading,
         container_terms::{ContainerTerms, TermContainer},
@@ -329,6 +348,7 @@ mod tests {
     };
     use serde::de::DeserializeSeed;
     use sonic_rs::{JsonValueMutTrait, Value, json};
+    use std::num::NonZeroUsize;
 
     fn baseline() -> Value {
         json!({
@@ -951,6 +971,40 @@ mod tests {
                 .map_err(|error| error.to_string())
                 .and_then(|body| body.into_update_fragment().map_err(|error| error.to_string()));
             assert!(refused.is_err(), "{member} = {spelling} must be rejected");
+        }
+    }
+
+    /// Clause 6.3.2: read within a position limit, each geometry member past
+    /// it is recorded no further than the limit, and its admission refuses it
+    /// as too large naming the member; at the limit it reads as without one.
+    #[test]
+    fn a_registration_geometry_past_the_limit_its_body_is_read_within_is_refused_as_too_large() {
+        let bounds = |positions: usize| {
+            DecodeBounds::new(
+                GeometryPositionLimit::new(NonZeroUsize::new(positions).expect("a positive limit")),
+                JsonValueLimit::new(NonZeroUsize::new(1_000).expect("a positive limit")),
+            )
+        };
+        let admitted = GeometryCensusLimits {
+            positions: GeometryPositionLimit::new(NonZeroUsize::new(10).expect("a positive limit")),
+            values: JsonValueLimit::new(NonZeroUsize::new(100).expect("a positive limit")),
+        };
+        for member in [CsrMember::Location, CsrMember::ObservationSpace, CsrMember::OperationSpace] {
+            let text = format!(r#"{{"{}": {{"type": "LineString", "coordinates": [[0, 0], [1, 1], [2, 2]]}}}}"#, member.key());
+            let past = read_within_bounds::<RegistrationBody>(text.as_bytes(), ContextReading::keyword_spellings(), bounds(2)).expect("the body reads");
+            let refused = admit_registration_geometries(past.geometries(), admitted).expect_err("a geometry past the limit");
+            assert!(
+                matches!(
+                    refused,
+                    RegistrationError::GeometryTooLarge { member: refused_member, over: GeometryOverLimit::Positions { limit } }
+                        if refused_member == member && limit.get() == 2
+                ),
+                "{refused:?}"
+            );
+            let within = read_within_bounds::<RegistrationBody>(text.as_bytes(), ContextReading::keyword_spellings(), bounds(3)).expect("the body reads");
+            let whole = RegistrationBody::from_request_text(text.as_bytes(), ContextReading::keyword_spellings()).expect("the body reads");
+            pretty_assertions::assert_eq!(within.geometries().collect::<Vec<_>>(), whole.geometries().collect::<Vec<_>>());
+            assert!(admit_registration_geometries(within.geometries(), admitted).is_ok());
         }
     }
 }
