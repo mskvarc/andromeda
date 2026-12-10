@@ -1,0 +1,55 @@
+---
+source: crates/andromeda-postgresql-context-store/src/entity/write/location_row.rs
+---
+UPDATE
+  "entity_location"
+SET
+  "entity_type_name_keys" = "proj"."entity_type_name_keys",
+  "location_expires_at" = "proj"."location_expires_at",
+  "location" = (
+    CASE
+      WHEN ("proj"."loc_kept") THEN "entity_location"."location"
+      ELSE "proj"."location"
+    END
+  ),
+  "location_reach" = (
+    CASE
+      WHEN ("proj"."loc_kept") THEN "entity_location"."location_reach"
+      ELSE "proj"."location_reach"
+    END
+  ),
+  "location_written" = (
+    CASE
+      WHEN ("proj"."loc_kept") THEN "entity_location"."location_written"
+      ELSE "proj"."location_written"
+    END
+  ),
+  "written_xid" = pg_current_xact_id()
+FROM
+  "ents",
+  "proj"
+WHERE
+  "proj"."id" = "ents"."id"
+  AND "entity_location"."entity_key" = "ents"."entity_key"
+  AND (
+    (
+      "entity_location"."entity_type_name_keys" IS DISTINCT FROM "proj"."entity_type_name_keys"
+    )
+    OR (
+      "entity_location"."location_expires_at" IS DISTINCT FROM "proj"."location_expires_at"
+    )
+    OR (
+      (NOT "proj"."loc_kept")
+      AND (
+        (
+          "entity_location"."location" IS DISTINCT FROM "proj"."location"
+        )
+        OR (
+          "entity_location"."location_reach" IS DISTINCT FROM "proj"."location_reach"
+        )
+        OR (
+          "entity_location"."location_written" IS DISTINCT FROM "proj"."location_written"
+        )
+      )
+    )
+  )

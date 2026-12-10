@@ -11,15 +11,15 @@
 //! semi-join a statement filters by keeps the exact relation, run on those box
 //! hits alone.
 //!
-//! The type is tested on the box hits behind `OFFSET 0`. In the same scan the
-//! planner adds the type's GIN to the spatial index read in a `BitmapAnd`:
-//! among 200 000 located Entities of three types, stations within 500 m of a
-//! point have 471 box hits of their type among 1 212 of every type, read in
-//! 3.05 ms with the GIN of the 80 000 stations added and in 0.92 ms fenced. A
-//! relation no box bounds, and an arm another index drives, read no spatial
-//! index to fence, so their type is tested in the same scan. An arm
-//! over `current_attributes` has no type column, so it tests the types of the
-//! search row of each instance's Entity, joined on its key.
+//! The type is tested on the box hits behind `OFFSET 0`, so no type test
+//! steers how the spatial index is read. The location row carries a copy of
+//! its Entity's types that no index covers, so the arm of the hoisted default
+//! instance tests the type on the row it read: joining the search row of each
+//! box hit for its types reads 1.5 to 2.4 times the buffers. A relation no box
+//! bounds, and an arm another index drives, read no spatial index to fence, so
+//! their type is tested in the same scan. An arm over `current_attributes` has
+//! no type column, so it tests the types of the search row of each instance's
+//! Entity, joined on its key.
 //!
 //! The spatial index of the hoisted default instance covers located rows
 //! alone, and its box is a `COALESCE`, which proves nothing located. The
@@ -66,7 +66,7 @@ use andromeda_ngsi_ld_query::{
     geo::{compiled_geo_query::CompiledGeoQuery, geo_query_error::GeoQueryError},
     query_error::QueryError,
 };
-use andromeda_postgresql_schema::current::{CurrentAttributes, EntitySearch};
+use andromeda_postgresql_schema::current::{CurrentAttributes, EntityLocation, EntitySearch};
 use sea_query::{Alias, DynIden, Expr as SeaExpr, ExprTrait, IntoIden, JoinType, Query, SelectStatement, SimpleExpr};
 
 /// Alias an arm over `current_attributes` reads the search row of each
@@ -95,9 +95,9 @@ pub(crate) struct ArmRead<'q> {
 /// The relation an arm reads its instances from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ArmRelation {
-    /// `entity_search`, whose dedicated columns hold the hoisted default
-    /// `location` instance beside the Entity's types.
-    SearchRow,
+    /// `entity_location`, whose columns hold the hoisted default `location`
+    /// instance beside a copy of the Entity's types.
+    LocationRow,
     /// `current_attributes`, one row per attribute instance, holding no type.
     InstanceRows,
 }
@@ -107,9 +107,9 @@ impl ArmRelation {
     pub(crate) fn stored(self, alias: &str) -> StoredGeometry {
         match self {
             // The hoisted instance is stored already repaired.
-            ArmRelation::SearchRow => StoredGeometry::valid(
-                SeaExpr::col((Alias::new(alias), EntitySearch::LocationReach)),
-                SeaExpr::col((Alias::new(alias), EntitySearch::Location)),
+            ArmRelation::LocationRow => StoredGeometry::valid(
+                SeaExpr::col((Alias::new(alias), EntityLocation::LocationReach)),
+                SeaExpr::col((Alias::new(alias), EntityLocation::Location)),
             ),
             ArmRelation::InstanceRows => instance_stored_geometry(alias),
         }
@@ -118,24 +118,24 @@ impl ArmRelation {
     /// The column holding the instance's Entity key.
     fn key(self) -> DynIden {
         match self {
-            ArmRelation::SearchRow => EntitySearch::EntityKey.into_iden(),
+            ArmRelation::LocationRow => EntityLocation::EntityKey.into_iden(),
             ArmRelation::InstanceRows => CurrentAttributes::EntityKey.into_iden(),
         }
     }
 
     /// The columns a fence projects for what is read past it: the key, the
-    /// types a search row carries, and the geometry [`ArmRelation::stored`]
+    /// types a location row carries, and the geometry [`ArmRelation::stored`]
     /// judges when `judgement` runs the relation.
     fn fenced(self, judgement: Judgement) -> Vec<DynIden> {
         let judged = match (self, judgement) {
-            (ArmRelation::SearchRow | ArmRelation::InstanceRows, Judgement::BoxHits) => Vec::new(),
-            (ArmRelation::SearchRow, Judgement::Relation) => vec![EntitySearch::Location.into_iden()],
+            (ArmRelation::LocationRow | ArmRelation::InstanceRows, Judgement::BoxHits) => Vec::new(),
+            (ArmRelation::LocationRow, Judgement::Relation) => vec![EntityLocation::Location.into_iden()],
             (ArmRelation::InstanceRows, Judgement::Relation) => {
                 vec![CurrentAttributes::ValueGeometryValid.into_iden(), CurrentAttributes::ValueGeometry.into_iden()]
             }
         };
         let carried = match self {
-            ArmRelation::SearchRow => vec![self.key(), EntitySearch::EntityTypeNameKeys.into_iden()],
+            ArmRelation::LocationRow => vec![self.key(), EntityLocation::EntityTypeNameKeys.into_iden()],
             ArmRelation::InstanceRows => vec![self.key()],
         };
         carried.into_iter().chain(judged).collect()
@@ -146,18 +146,18 @@ impl ArmRelation {
     /// the relation states it already.
     fn located(self, alias: &str) -> Option<SimpleExpr> {
         match self {
-            ArmRelation::SearchRow => Some(SeaExpr::col((Alias::new(alias), EntitySearch::Location)).is_not_null()),
+            ArmRelation::LocationRow => Some(SeaExpr::col((Alias::new(alias), EntityLocation::Location)).is_not_null()),
             ArmRelation::InstanceRows => None,
         }
     }
 
     /// The `entity_type_name_keys` of the Entity of each row `arm` reads
-    /// under `alias`: the search row's own, or those of the instance's
-    /// Entity, whose search row in the branch of `rows` is joined to `arm` on
-    /// its key.
+    /// under `alias`: the copy the location row carries, or those of the
+    /// instance's Entity, whose search row in the branch of `rows` is joined
+    /// to `arm` on its key.
     fn type_keys(self, arm: &mut SelectStatement, alias: &str, rows: &EntityRowRefs) -> SimpleExpr {
         match self {
-            ArmRelation::SearchRow => SeaExpr::col((Alias::new(alias), EntitySearch::EntityTypeNameKeys)),
+            ArmRelation::LocationRow => SeaExpr::col((Alias::new(alias), EntityLocation::EntityTypeNameKeys)),
             ArmRelation::InstanceRows => {
                 let search = Alias::new(ENTITY_SEARCH_ALIAS);
                 arm.join_as(
@@ -223,11 +223,11 @@ impl GeoArm {
             Judgement::Relation => Some(relation_expression(&geo.georel, &stored, &reference)?),
         };
         let horizon = match (relation, indexing) {
-            (ArmRelation::SearchRow, BoxIndexing::Indexed) => within,
+            (ArmRelation::LocationRow, BoxIndexing::Indexed) => within,
             // The page tests the envelope on the hoisted default instance
             // alone, and the candidates of another index drive an unindexed
             // arm, whose box tests keep off the spatial index.
-            (ArmRelation::InstanceRows, BoxIndexing::Indexed | BoxIndexing::Unindexed) | (ArmRelation::SearchRow, BoxIndexing::Unindexed) => None,
+            (ArmRelation::InstanceRows, BoxIndexing::Indexed | BoxIndexing::Unindexed) | (ArmRelation::LocationRow, BoxIndexing::Unindexed) => None,
         };
         let boxed = box_tests(&geo.georel, &reference, &stored.indexed_box(), indexing, horizon);
         let measured = horizon.map(|envelope| envelope.distance_test(stored.planar())).transpose()?;

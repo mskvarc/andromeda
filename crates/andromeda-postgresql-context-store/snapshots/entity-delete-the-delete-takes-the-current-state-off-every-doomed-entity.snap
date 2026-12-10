@@ -1,0 +1,293 @@
+---
+source: crates/andromeda-postgresql-context-store/src/entity/write/delete.rs
+---
+WITH
+"doomed" AS (
+  SELECT
+    "e"."entity_key",
+    "e"."id",
+    "e"."created_at",
+    "e"."modified_at",
+    "e"."expires_at",
+    "e"."evolution_created_at" IS NOT NULL
+    OR "e"."deleted_or_queued_at" IS NOT NULL AS "kept",
+    GREATEST(
+      "e"."modified_at",
+      "e"."evolution_modified_at",
+      "e"."deleted_or_queued_at"
+    ) AS "latest"
+  FROM
+    UNNEST($1::text[], $2::bigint[], $3::bigint[]) AS d(id, expected_entity_key, expected_write_count)
+    JOIN "entities" AS "e" ON "e"."id" = "d"."id"
+  WHERE
+    "e"."created_at" IS NOT NULL
+    AND (
+      "d"."expected_entity_key" IS NULL
+      OR (
+        "e"."entity_key" = "d"."expected_entity_key"
+        AND "e"."write_count" = "d"."expected_write_count"
+      )
+    )
+  FOR UPDATE
+    OF "e"
+),
+"srch" (
+  "entity_key",
+  "old_types",
+  "old_instance_names",
+  "old_instance_kinds"
+) AS (
+  DELETE FROM
+    "entity_search"
+  WHERE
+    "entity_key" IN (
+      SELECT
+        "entity_key"
+      FROM
+        "doomed"
+      WHERE
+        NOT "latest" > $4
+    )
+  RETURNING
+    "entity_key",
+    "entity_type_name_keys",
+    "attribute_instance_name_keys",
+    "attribute_instance_kinds"
+),
+"gone" AS (
+  DELETE FROM
+    "entities"
+  WHERE
+    "entity_key" IN (
+      SELECT
+        "entity_key"
+      FROM
+        "doomed"
+      WHERE
+        (NOT "latest" > $5)
+        AND (NOT "kept")
+    )
+),
+"retired" AS (
+  UPDATE
+    "entities"
+  SET
+    "write_count" = "entities"."write_count" + 1,
+    "created_at" = NULL,
+    "modified_at" = NULL,
+    "expires_at" = NULL,
+    "min_attribute_expires_at" = NULL,
+    "deleted_or_queued_at" = GREATEST("entities"."deleted_or_queued_at", $6)
+  WHERE
+    "entity_key" IN (
+      SELECT
+        "entity_key"
+      FROM
+        "doomed"
+      WHERE
+        (NOT "latest" > $7)
+        AND "kept"
+    )
+),
+"retired_attributes" AS (
+  DELETE FROM
+    "current_attributes"
+  WHERE
+    "entity_key" IN (
+      SELECT
+        "entity_key"
+      FROM
+        "doomed"
+      WHERE
+        (NOT "latest" > $8)
+        AND "kept"
+    )
+),
+"unlocated" AS (
+  DELETE FROM
+    "entity_location"
+  WHERE
+    "entity_key" IN (
+      SELECT
+        "entity_key"
+      FROM
+        "doomed"
+      WHERE
+        (NOT "latest" > $9)
+        AND "kept"
+    )
+),
+"unflagged" AS (
+  UPDATE
+    "entity_type_members"
+  SET
+    "is_current_member" = FALSE
+  WHERE
+    "entity_key" IN (
+      SELECT
+        "entity_key"
+      FROM
+        "doomed"
+      WHERE
+        (NOT "latest" > $10)
+        AND "kept"
+    )
+    AND "is_evolution_member"
+),
+"strays" AS (
+  DELETE FROM
+    "entity_type_members"
+  WHERE
+    "entity_key" IN (
+      SELECT
+        "entity_key"
+      FROM
+        "doomed"
+      WHERE
+        (NOT "latest" > $11)
+        AND "kept"
+    )
+    AND (NOT "is_evolution_member")
+),
+"census_shapes" AS (
+  SELECT
+    "signed"."types",
+    "signed"."names",
+    "signed"."kinds",
+    SUM("signed"."sign") AS "rows"
+  FROM
+    (
+      SELECT
+        "srch"."old_types" AS "types",
+        "srch"."old_instance_names" AS "names",
+        "srch"."old_instance_kinds" AS "kinds",
+        -1 AS "sign"
+      FROM
+        "srch"
+    ) AS "signed"
+  GROUP BY
+    "signed"."types",
+    "signed"."names",
+    "signed"."kinds"
+  HAVING
+    SUM("signed"."sign") <> (0)
+),
+"census_types" AS (
+  INSERT INTO
+    "entity_type_census" ("entity_type_name_key", "entity_delta")
+  SELECT
+    "t"."type_key",
+    SUM("census_shapes"."rows")
+  FROM
+    "census_shapes"
+    INNER JOIN LATERAL (
+      SELECT
+        UNNEST("census_shapes"."types") AS "type_key"
+    ) AS "t" ON TRUE
+  GROUP BY
+    "t"."type_key"
+  HAVING
+    SUM("census_shapes"."rows") <> (0)
+),
+"census_type_attributes" AS (
+  INSERT INTO
+    "entity_type_attribute_census" (
+      "entity_type_name_key",
+      "attribute_name_key",
+      "attribute_kind",
+      "instance_delta"
+    )
+  SELECT
+    "t"."type_key",
+    "i"."name_key",
+    "i"."kind",
+    SUM("census_shapes"."rows")
+  FROM
+    "census_shapes"
+    INNER JOIN LATERAL (
+      SELECT
+        UNNEST("census_shapes"."types") AS "type_key"
+    ) AS "t" ON TRUE
+    INNER JOIN LATERAL (
+      SELECT
+        UNNEST("census_shapes"."names") AS "name_key",
+        UNNEST("census_shapes"."kinds") AS "kind"
+    ) AS "i" ON TRUE
+  GROUP BY
+    "t"."type_key",
+    "i"."name_key",
+    "i"."kind"
+  HAVING
+    SUM("census_shapes"."rows") <> (0)
+),
+"census_attributes" AS (
+  INSERT INTO
+    "attribute_census" ("attribute_name_key", "instance_delta")
+  SELECT
+    "i"."name_key",
+    SUM("census_shapes"."rows")
+  FROM
+    "census_shapes"
+    INNER JOIN LATERAL (
+      SELECT
+        UNNEST("census_shapes"."names") AS "name_key",
+        UNNEST("census_shapes"."kinds") AS "kind"
+    ) AS "i" ON TRUE
+  GROUP BY
+    "i"."name_key"
+  HAVING
+    SUM("census_shapes"."rows") <> (0)
+),
+"census_carriers" AS (
+  INSERT INTO
+    "entity_type_carrier_census" (
+      "entity_type_name_key",
+      "attribute_name_key",
+      "carrier_delta"
+    )
+  SELECT
+    "t"."type_key",
+    "n"."name_key",
+    SUM("census_shapes"."rows")
+  FROM
+    "census_shapes"
+    INNER JOIN LATERAL (
+      SELECT
+        UNNEST("census_shapes"."types") AS "type_key"
+    ) AS "t" ON TRUE
+    INNER JOIN LATERAL (
+      SELECT DISTINCT
+        UNNEST("census_shapes"."names") AS "name_key"
+    ) AS "n" ON TRUE
+  GROUP BY
+    "t"."type_key",
+    "n"."name_key"
+  HAVING
+    SUM("census_shapes"."rows") <> (0)
+)
+SELECT
+  "id",
+  "created_at",
+  "modified_at",
+  "expires_at",
+  NOW() AS "committed_at",
+  (
+    CASE
+      WHEN ("latest" > $12) THEN "latest"
+      ELSE NULL
+    END
+  ) AS "latest_instant"
+FROM
+  "doomed"
+1: Array '{}'
+2: Array '{}'
+3: Array '{}'
+4: ChronoDateTimeUtc '2026-01-01 00:00:00.000000 +00:00'
+5: ChronoDateTimeUtc '2026-01-01 00:00:00.000000 +00:00'
+6: ChronoDateTimeUtc '2026-01-01 00:00:00.000000 +00:00'
+7: ChronoDateTimeUtc '2026-01-01 00:00:00.000000 +00:00'
+8: ChronoDateTimeUtc '2026-01-01 00:00:00.000000 +00:00'
+9: ChronoDateTimeUtc '2026-01-01 00:00:00.000000 +00:00'
+10: ChronoDateTimeUtc '2026-01-01 00:00:00.000000 +00:00'
+11: ChronoDateTimeUtc '2026-01-01 00:00:00.000000 +00:00'
+12: ChronoDateTimeUtc '2026-01-01 00:00:00.000000 +00:00'

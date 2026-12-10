@@ -8,11 +8,12 @@ use sea_query::Iden;
 
 /// The `entities` table - the identity and lifecycle of one current Entity.
 ///
-/// The three relations `entities`, `current_attributes` and `entity_search`
-/// together hold one Entity's current state, split by write pattern: identity,
-/// expiry and the write count here, one row per attribute instance in
-/// `current_attributes`, the indexed query axes in `entity_search`. All three
-/// share `entity_key`.
+/// The relations `entities`, `current_attributes`, `entity_search` and
+/// `entity_location` together hold one Entity's current state, split by write
+/// pattern: identity, expiry and the write count here, one row per attribute
+/// instance in `current_attributes`, the indexed query axes in
+/// `entity_search`, and the hoisted default `location` in `entity_location`.
+/// All four share `entity_key`.
 #[derive(Iden, Clone, Copy)]
 pub enum Entities {
     /// Table name: `entities`
@@ -64,21 +65,19 @@ pub enum Entities {
     DeletedOrQueuedAt,
 }
 
-/// The `entity_search` table - the indexed query axes of one current Entity.
+/// The `entity_search` table - the indexed query axes of one current Entity
+/// that a move leaves alone.
 ///
-/// Every index the planner uses to find entities is on this relation; the
-/// write path rewrites its row only when one of these columns changed.
+/// Every index the planner uses to find entities by type, attribute or scope
+/// is on this relation; the write path rewrites its row only when one of
+/// these columns changed. The hoisted default `location` lives in
+/// [`EntityLocation`].
 #[derive(Iden, Clone, Copy)]
 pub enum EntitySearch {
     /// Table name: `entity_search`
     Table,
     /// Foreign key to `entities`, cascading on entity deletion; also the primary key
     EntityKey,
-    /// The `xid8` of the transaction that last wrote the row
-    WrittenXid,
-    /// The clause 4.22 `expiresAt` of the hoisted default `location` instance,
-    /// NULL when it carries none
-    LocationExpiresAt,
     /// Array of `entity_type_names` keys, one per type the entity carries
     EntityTypeNameKeys,
     /// Array of `attribute_names` keys, one per attribute the Entity carries
@@ -95,12 +94,44 @@ pub enum EntitySearch {
     /// The written spelling of each Scope (clause 4.18), aligned by position
     /// with `scope_paths`, which is what a read renders
     VerbatimScopePaths,
-    /// The default `GeoProperty` geometry (clause 4.10).
+}
+
+/// The `entity_location` table - the hoisted default `location` instance of
+/// one Entity (clauses 4.7.1 and 4.10), beside a copy of its types.
+///
+/// A row exists for every Entity that holds or has held a hoisted `location`
+/// in its current state, and keeps NULL location columns once the location
+/// goes; it goes with the Entity's current state. A move writes this row
+/// alone, so it reaches the location's spatial index and the B-tree on
+/// `written_xid` and none of the search row's indexes.
+#[derive(Iden, Clone, Copy)]
+pub enum EntityLocation {
+    /// Table name: `entity_location`
+    Table,
+    /// Foreign key to `entities`, cascading on entity deletion; also the primary key
+    EntityKey,
+    /// The `entity_type_names` keys the Entity carries, as `entity_search`
+    /// holds them; no index covers them, so a typed geo-query tests the type
+    /// of each box hit on the row it already read
+    EntityTypeNameKeys,
+    /// The clause 4.22 `expiresAt` of the hoisted default `location` instance,
+    /// NULL when it carries none
+    LocationExpiresAt,
+    /// The default `GeoProperty` geometry (clause 4.10), repaired when the
+    /// written one is invalid; NULL once the Entity lost its `location`
     Location,
     /// The rectangle the default `location` covers read with great-circle
     /// edges, NULL where it stays within the tolerance of the planar bounding
     /// box; the spatial index keys this box when present.
     LocationReach,
+    /// The default `location` as written where it is invalid and `location`
+    /// holds its repaired form; NULL where the written one is valid, which
+    /// `location` then holds as written. The hoisted `current_attributes` row
+    /// holds no geometry, so this and `location` are what a read renders.
+    LocationWritten,
+    /// The `xid8` of the transaction that last wrote the row, which the
+    /// spatial index catch-up reads the changed rows by
+    WrittenXid,
 }
 
 /// The `entity_type_members` table - one row per type one Entity carries in
@@ -220,8 +251,11 @@ pub enum CurrentAttributes {
     /// when the tree holds no keyed value, never empty
     SubEqKeys,
     /// Whether the row holds the default `location` instance, the one carrying
-    /// no `datasetId`, which `entity_search` also holds hoisted (clause
-    /// 4.5.16.1); a function of the grain, so a row keeps it for life
+    /// no `datasetId`, which `entity_location` holds hoisted (clause
+    /// 4.5.16.1); a function of the grain, so a row keeps it for life. A
+    /// hoisted row holds no geometry of its own: `value_geometry`,
+    /// `value_geometry_valid` and `value_geometry_reach` are NULL, and the
+    /// location row holds them.
     IsHoisted,
 }
 
@@ -315,7 +349,7 @@ pub struct E;
 
 #[cfg(test)]
 mod tests {
-    use crate::current::{CurrentAttributes, E, Entities, EntitySearch, EntityTypeMembers, SubAttribute};
+    use crate::current::{CurrentAttributes, E, Entities, EntityLocation, EntitySearch, EntityTypeMembers, SubAttribute};
     use pretty_assertions::assert_eq;
     use sea_query::Iden;
 
@@ -343,15 +377,39 @@ mod tests {
     fn entity_search_names() {
         assert_eq!(EntitySearch::Table.to_string(), "entity_search");
         assert_eq!(EntitySearch::EntityKey.to_string(), "entity_key");
-        assert_eq!(EntitySearch::WrittenXid.to_string(), "written_xid");
-        assert_eq!(EntitySearch::LocationExpiresAt.to_string(), "location_expires_at");
         assert_eq!(EntitySearch::EntityTypeNameKeys.to_string(), "entity_type_name_keys");
         assert_eq!(EntitySearch::AttributeNameKeys.to_string(), "attribute_name_keys");
         assert_eq!(EntitySearch::AttributeInstanceNameKeys.to_string(), "attribute_instance_name_keys");
         assert_eq!(EntitySearch::AttributeInstanceKinds.to_string(), "attribute_instance_kinds");
         assert_eq!(EntitySearch::ScopePaths.to_string(), "scope_paths");
-        assert_eq!(EntitySearch::Location.to_string(), "location");
-        assert_eq!(EntitySearch::LocationReach.to_string(), "location_reach");
+    }
+
+    #[test]
+    fn entity_location_names() {
+        let names = [
+            EntityLocation::Table,
+            EntityLocation::EntityKey,
+            EntityLocation::EntityTypeNameKeys,
+            EntityLocation::LocationExpiresAt,
+            EntityLocation::Location,
+            EntityLocation::LocationReach,
+            EntityLocation::LocationWritten,
+            EntityLocation::WrittenXid,
+        ]
+        .map(|name| name.to_string());
+        assert_eq!(
+            names,
+            [
+                "entity_location",
+                "entity_key",
+                "entity_type_name_keys",
+                "location_expires_at",
+                "location",
+                "location_reach",
+                "location_written",
+                "written_xid",
+            ]
+        );
     }
 
     #[test]

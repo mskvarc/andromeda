@@ -8,7 +8,7 @@ The tests never reach a broker over the network, and they don't need one. They n
 
 ## What is covered
 
-The crate's one test target, `upgrade`, has sixteen groups of tests.
+The crate's one test target, `upgrade`, has seventeen groups of tests.
 
 `seal` covers the conversion of data-integrity seals (see [Data-integrity seals](../data-integrity-seals.md)), which migrations 0032, 0033 and 0034 perform.
 
@@ -131,10 +131,15 @@ The crate's one test target, `upgrade`, has sixteen groups of tests.
 - A row without `observedAt`, an empty geometry, a deletion and a stream of numbers fill no bucket.
 - The bucket index is defined in `public` and in the Snapshot's schema, keyed by attribute, box and bucket.
 
-`hoisted_instance` covers the mark migrations 0051 to 0054 give the default `location` instance, the one held twice, in its `current_attributes` row and hoisted onto `entity_search` (see [Schema](../database/schema.md#spatial)). The tenant a test upgrades holds, in the live branch and in a published Snapshot's branch, an Entity with a default `location`, a `location` with a `datasetId` and a default `observationSpace`, and an Entity with a `location` with a `datasetId` alone.
+`hoisted_instance` covers the mark migrations 0051 to 0054 give the default `location` instance, the one held twice, in its `current_attributes` row and hoisted onto `entity_location` (see [Schema](../database/schema.md#spatial)). The tenant a test upgrades holds, in the live branch and in a published Snapshot's branch, an Entity with a default `location`, hoisted onto its search row as the release wrote it, a `location` with a `datasetId` and a default `observationSpace`, and an Entity with a `location` with a `datasetId` alone.
 
 - Only the default `location` instances carry the mark, in both branches: not a `location` instance with a `datasetId`, not the default instance of another GeoProperty.
 - Both instance geometry indexes, `idx_ca_value_geometry` and `idx_ca_entity_geometry`, leave the marked rows out, in `public` and in the Snapshot's schema.
+
+`entity_location` covers the location rows migration 0061 moves the hoisted default `location` into, and the geometry it takes off the hoisted `current_attributes` row (see [Schema](../database/schema.md#spatial)). The tenant a test upgrades holds, in the live branch and in a published Snapshot's branch, an Entity whose `location` is a valid Point, one whose `location` is an invalid bow-tie Polygon, held as written in its instance row and repaired on its search row, and one whose `location` is written as a JSON string (clause 4.7.2), each with the search row the release wrote.
+
+- Each Entity has a location row in both branches, holding its type keys and its `location` as written: the valid one as the search row held it, the invalid one in `location_written` beside the repaired form.
+- The hoisted instance row of the geometry kind holds no geometry column, and the hoisted row of the string kind keeps its string.
 
 `carrier_census` covers the carrier census migration 0055 creates and fills from the search rows each branch holds (see [Schema](../database/schema.md#reading-a-page-of-entities)). The tenant a test upgrades holds, in the live branch, an Entity with two instances of one name and one of another, an Entity with the other name alone and an Entity of two types, and in a published Snapshot's branch an Entity of its own.
 

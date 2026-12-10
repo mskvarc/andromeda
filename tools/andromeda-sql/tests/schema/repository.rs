@@ -74,11 +74,13 @@ pub(crate) fn written(schema: &DeclaredSchema, origin: Origin, bytes: Range<usiz
     normalized(schema.text(origin, bytes))
 }
 
-/// The constraint `name`.
+/// The constraint `name`, as the last migration declaring it declares it: a
+/// check dropped and added again under its name stands as added last.
 pub(crate) fn constraint<'schema>(schema: &'schema DeclaredSchema, name: &str) -> Result<&'schema DeclaredConstraint, PinError> {
     schema
         .constraints()
         .iter()
+        .rev()
         .find(|constraint| constraint.name() == Some(name))
         .ok_or_else(|| PinError::Missing(name.to_owned()))
 }
@@ -104,11 +106,13 @@ pub(crate) fn index_definition(schema: &DeclaredSchema, name: &str) -> Result<St
     Ok(written(schema, index.origin(), index.definition()))
 }
 
-/// The trigger `name`.
+/// The trigger `name`, as the last migration creating it creates it: a
+/// trigger dropped and created again under its name stands as created last.
 pub(crate) fn trigger<'schema>(schema: &'schema DeclaredSchema, name: &str) -> Result<&'schema DeclaredTrigger, PinError> {
     schema
         .triggers()
         .iter()
+        .rev()
         .find(|trigger| trigger.name() == name)
         .ok_or_else(|| PinError::Missing(name.to_owned()))
 }

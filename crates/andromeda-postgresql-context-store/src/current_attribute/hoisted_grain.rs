@@ -1,14 +1,16 @@
-//! Which `current_attributes` row holds the instance `entity_search` hoists.
+//! Which `current_attributes` row holds the instance `entity_location` hoists.
 //!
 //! The default `location` instance, the one carrying no `datasetId`, is held
-//! in its row and hoisted into the `location` columns of the search row, where
-//! every `location` geo-query and distance ordering reads it (clause
-//! 4.5.16.1). Its row is marked `is_hoisted`, which keeps it out of the two
-//! instance geometry indexes no `location` reader probes. The mark follows
+//! in its row and hoisted into the location row, where every `location`
+//! geo-query and distance ordering reads it (clause 4.5.16.1). Its row is
+//! marked `is_hoisted`, which keeps it out of the instance geometry indexes no
+//! `location` reader probes, and holds no geometry of its own: the location
+//! row holds it, so a move rewrites the marked row heap-only. The mark follows
 //! from the grain alone, so a row is written with it and keeps it for life.
 //! The instance hoisted when every instance carries a `datasetId` is not
-//! marked: which one that is depends on the others, so its row stays in the
-//! instance indexes, where the `datasetId` arm reads it.
+//! marked: which one that is depends on the others, so its row keeps its
+//! geometry and stays in the instance indexes, where the `datasetId` arm reads
+//! it.
 
 use andromeda_ngsi_ld_lexicon::{attribute_iri::AttributeIri, attribute_name::AttributeName, identifier::Identifier};
 use andromeda_ngsi_ld_vocabulary::expanded::properties::LOCATION;
@@ -19,7 +21,7 @@ use std::sync::LazyLock;
 /// The core `location` attribute name, as the dictionary interns it.
 static LOCATION_NAME: LazyLock<AttributeName> = LazyLock::new(|| AttributeName::from(AttributeIri::from_static(LOCATION)));
 
-/// Whether a row holds the instance the search row hoists.
+/// Whether a row holds the instance the location row hoists.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Hoisting {
     /// The default `location` instance.
@@ -34,6 +36,15 @@ impl Hoisting {
         match self {
             Hoisting::Hoisted => true,
             Hoisting::RowOnly => false,
+        }
+    }
+
+    /// The geometry column `geometry` as the row stores it: none on the
+    /// hoisted row, whose location row holds its geometry.
+    pub(crate) fn held<T>(self, geometry: Option<T>) -> Option<T> {
+        match self {
+            Hoisting::Hoisted => None,
+            Hoisting::RowOnly => geometry,
         }
     }
 }
@@ -111,5 +122,13 @@ mod tests {
     #[test]
     fn a_hoisted_row_stores_true_and_any_other_false() {
         assert_eq!((Hoisting::Hoisted.stored(), Hoisting::RowOnly.stored()), (true, false));
+    }
+
+    /// The hoisted row's geometry lives on its location row, so the row holds
+    /// none; every other row holds its own.
+    #[test]
+    fn only_a_row_that_is_not_hoisted_holds_its_geometry() {
+        assert_eq!(Hoisting::Hoisted.held(Some([1_u8])), None);
+        assert_eq!(Hoisting::RowOnly.held(Some([1_u8])), Some([1_u8]));
     }
 }

@@ -1,7 +1,7 @@
 //! The index-driven arms a read of every Entity's default `location`
 //! instances is the union of (clause 5.7.2.4):
 //!
-//! - the hoisted default instance, through `idx_entity_search_location`, or,
+//! - the hoisted default instance, through `idx_entity_location_location`, or,
 //!   when an in-memory spatial index already named every candidate default
 //!   instance, through those candidates, looked up by identifier;
 //! - every instance carrying a `datasetId`, through
@@ -25,7 +25,7 @@ use crate::{
 };
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_query::geo::default_location_narrowing::DefaultLocationNarrowing;
-use andromeda_postgresql_schema::current::{CurrentAttributes, Entities, EntitySearch};
+use andromeda_postgresql_schema::current::{CurrentAttributes, Entities, EntityLocation};
 use andromeda_postgresql_seaquery::pg_array::is_any_of;
 use andromeda_postgresql_stored_values::attribute_name_key::AttributeNameKey;
 use sea_query::{Alias, Expr as SeaExpr, ExprTrait, JoinType, Query, SelectStatement, UnionType};
@@ -60,7 +60,7 @@ pub(crate) fn location_arms(
 /// ([`OrderedCandidates::looked_up`](andromeda_ngsi_ld_query::geo::default_location_narrowing::OrderedCandidates::looked_up)),
 /// and reads its spatial index otherwise.
 pub(crate) fn default_instance_arm(rows: &EntityRowRefs, default_location: &DefaultLocationNarrowing) -> Option<GeoArm> {
-    let search = Alias::new(DEFAULT_ALIAS);
+    let located = Alias::new(DEFAULT_ALIAS);
     let mut scan = Query::select();
     let looked_up = match default_location {
         DefaultLocationNarrowing::Candidates(candidates) => candidates.looked_up(),
@@ -73,9 +73,9 @@ pub(crate) fn default_instance_arm(rows: &EntityRowRefs, default_location: &Defa
             scan.from_as(rows.table(Entities::Table), candidate.clone())
                 .join_as(
                     JoinType::Join,
-                    rows.table(EntitySearch::Table),
-                    search.clone(),
-                    SeaExpr::col((search, EntitySearch::EntityKey)).equals((candidate.clone(), Entities::EntityKey)),
+                    rows.table(EntityLocation::Table),
+                    located.clone(),
+                    SeaExpr::col((located, EntityLocation::EntityKey)).equals((candidate.clone(), Entities::EntityKey)),
                 )
                 .and_where(is_any_of(SeaExpr::col((candidate, Entities::Id)), candidates.iter().map(Identifier::to_string)));
             // The candidates drive the arm: an indexable box test would let the
@@ -83,13 +83,13 @@ pub(crate) fn default_instance_arm(rows: &EntityRowRefs, default_location: &Defa
             BoxIndexing::Unindexed
         }
         None => {
-            scan.from_as(rows.table(EntitySearch::Table), search);
+            scan.from_as(rows.table(EntityLocation::Table), located);
             BoxIndexing::Indexed
         }
     };
     restrict_to_standing_default_instances(&mut scan, rows.standing());
     Some(GeoArm {
-        relation: ArmRelation::SearchRow,
+        relation: ArmRelation::LocationRow,
         alias: DEFAULT_ALIAS,
         scan: scan.take(),
         indexing,

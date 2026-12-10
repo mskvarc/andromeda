@@ -19,14 +19,14 @@ use crate::entity::{
     },
 };
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
-use andromeda_postgresql_schema::current::{Entities, EntitySearch};
+use andromeda_postgresql_schema::current::{Entities, EntityLocation, EntitySearch};
 use andromeda_postgresql_seaquery::{
     cast::cast,
     external_arguments::ExternalArguments,
     jsonb::jsonb_array_elements_text,
     pg_array::{array_of_subquery, nullable_array, text_array},
     pg_type::PostgresType,
-    postgis::{st_geom_from_ewkb, validated_geom_from_ewkb},
+    postgis::{st_geom_from_ewkb, validated_geom_from_ewkb, written_when_invalid},
     unnest::{UnnestAliased, UnnestColumn, unnest_call},
 };
 use sea_query::{CaseStatement, CommonTableExpression, Expr, ExprTrait, FunctionCall, Iden, IntoIden, JoinType, Keyword, Query, SelectStatement, SimpleExpr};
@@ -96,30 +96,34 @@ pub(super) enum StagedColumn {
     EstablishesEvolution,
 }
 
-/// The hoisted geometry column of the search row, with the staging columns
+/// The hoisted geometry column of the location row, with the staging columns
 /// that carry it.
 #[derive(Clone, Copy)]
 pub(super) struct HoistedColumn {
-    /// The `entity_search` column the geometry lands in.
-    pub(super) stored: EntitySearch,
+    /// The `entity_location` column the geometry lands in.
+    pub(super) stored: EntityLocation,
     /// The staging column carrying its EWKB.
     pub(super) ewkb: StagedColumn,
-    /// The `entity_search` column its great-circle reach lands in.
-    pub(super) reach_stored: EntitySearch,
+    /// The `entity_location` column its great-circle reach lands in.
+    pub(super) reach_stored: EntityLocation,
     /// The staging column carrying the EWKB of its great-circle reach.
     pub(super) reach_ewkb: StagedColumn,
+    /// The `entity_location` column the geometry as written lands in where
+    /// it is invalid and the stored one is its repaired form.
+    pub(super) written_stored: EntityLocation,
     /// The staging column saying whether an update keeps the stored geometry.
     pub(super) kept: StagedColumn,
 }
 
-/// The default `location` instance's geometry, the one geometry the search row
-/// hoists: every other `GeoProperty` is matched through its attribute instance
-/// rows, whose index is keyed by attribute name.
+/// The default `location` instance's geometry, the one geometry the location
+/// row hoists: every other `GeoProperty` is matched through its attribute
+/// instance rows, whose index is keyed by attribute name.
 pub(super) const HOISTED_LOCATION: HoistedColumn = HoistedColumn {
-    stored: EntitySearch::Location,
+    stored: EntityLocation::Location,
     ewkb: StagedColumn::Loc,
-    reach_stored: EntitySearch::LocationReach,
+    reach_stored: EntityLocation::LocationReach,
     reach_ewkb: StagedColumn::LocReach,
+    written_stored: EntityLocation::LocationWritten,
     kept: StagedColumn::LocKept,
 };
 
@@ -297,7 +301,11 @@ pub(super) fn projection_cte(columns: &[UnnestColumn], arrays: Vec<SimpleExpr>, 
         )
         .expr_as(geometry(HOISTED_LOCATION.ewkb), HOISTED_LOCATION.stored)
         .expr_as(st_geom_from_ewkb(staged(HOISTED_LOCATION.reach_ewkb)), HOISTED_LOCATION.reach_stored)
-        .expr_as(staged(StagedColumn::LocExpiresAt), EntitySearch::LocationExpiresAt)
+        .expr_as(
+            written_when_invalid(st_geom_from_ewkb(staged(HOISTED_LOCATION.ewkb))),
+            HOISTED_LOCATION.written_stored,
+        )
+        .expr_as(staged(StagedColumn::LocExpiresAt), EntityLocation::LocationExpiresAt)
         .expr_as(staged(StagedColumn::ExpiresAt), Entities::ExpiresAt)
         .expr_as(staged(StagedColumn::MinAttributeExpiresAt), Entities::MinAttributeExpiresAt)
         .expr(staged(StagedColumn::EstablishesEvolution));

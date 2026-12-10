@@ -50,7 +50,7 @@ impl SpatialCatchUpCommitter {
 
 /// Whether a write that ended with `outcome` wrote an entity's current state.
 ///
-/// A deletion removes the search row a catch-up reads, so the index keeps the
+/// A deletion removes the location row a catch-up reads, so the index keeps the
 /// entity as a stale candidate until the next rebuild whether or not it is
 /// counted.
 const fn restates_an_entity(outcome: &WriteOutcome) -> bool {

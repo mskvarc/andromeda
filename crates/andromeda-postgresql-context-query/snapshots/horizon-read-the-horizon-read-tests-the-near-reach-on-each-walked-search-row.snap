@@ -26,7 +26,7 @@ WITH
         "nearest"."location",
         "nearest"."location_expires_at"
       FROM
-        "entity_search" AS "nearest"
+        "entity_location" AS "nearest"
       WHERE
         "nearest"."location" IS NOT NULL
         AND (
@@ -119,7 +119,7 @@ FROM
               SELECT
                 1
               FROM
-                "entity_search" AS "geo_default"
+                "entity_location" AS "geo_default"
               WHERE
                 "geo_default"."entity_key" = "entities"."entity_key"
                 AND (

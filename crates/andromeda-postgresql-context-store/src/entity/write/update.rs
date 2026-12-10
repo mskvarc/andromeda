@@ -6,7 +6,7 @@ use crate::{
         staged_grains::{GrainArrays, StagedGrains, grains_cte, with_grains_alias},
         staged_rows::StagedRows,
         staging::{instances_cte, with_instances_alias},
-        write::{dropped_rows, moved_rows, vanished_rows, written_rows},
+        write::{added_rows, dropped_rows, moved_rows, rewritten_rows, vanished_rows},
     },
     entity::{
         census::delta::{CensusChange, CensusStatements},
@@ -16,9 +16,10 @@ use crate::{
         types_present::{entity_write_failure, types_present},
         write::{
             latest_instant::LatestInstant,
+            location_row::{first_location, relocated},
             search_image::SearchImage,
-            staging::{HOISTED_LOCATION, ProjectedWrite, entity_arrays, projected, projection_cte, update_staging_columns, with_staged_alias},
-            statement_ctes::{Attrs, Dropped, Ents, Gone, Moved, Proj, Srch, Stamped},
+            staging::{ProjectedWrite, entity_arrays, projected, projection_cte, update_staging_columns, with_staged_alias},
+            statement_ctes::{Added, Attrs, Dropped, Ents, Gone, Located, Moved, Proj, Relocated, Srch, Stamped},
             type_membership::{Mbrs, Strays, Unflagged, added_memberships, dropped_memberships},
             update_anchor::{UpdatedRow, anchor_columns, answered_columns, update_anchor, written_states},
             version_guard::expectation_arrays,
@@ -40,12 +41,11 @@ use andromeda_postgresql_seaquery::{
     pg_operator::PgBinaryOperator,
     pg_type::PostgresType,
     returning_image::{New, Old},
-    transaction_id::current_transaction_id,
     unnest::UnnestAliased,
 };
 use andromeda_telemetry::statement::{ObservedStatement, observe_statement};
 use chrono::{DateTime, Utc};
-use sea_query::{CaseStatement, CommonTableExpression, Cond, Expr, ExprTrait, IntoIden, Query, SimpleExpr, UpdateStatement, WithClause, WithQuery};
+use sea_query::{CommonTableExpression, Cond, Expr, ExprTrait, IntoIden, Query, SimpleExpr, UpdateStatement, WithClause, WithQuery};
 use sqlx::{Postgres, Transaction};
 
 /// Build the batch update of `entities`, each held to its entry of
@@ -70,16 +70,18 @@ use sqlx::{Postgres, Transaction};
 ///                         proj.establishes_evolution, old.evolution_modified_at, old.evolution_type_name_keys),
 ///      ents AS (SELECT entity_key, id FROM stamped WHERE latest_instant IS NULL),
 ///      srch(entity_key, id, old_types, new_types, old_instance_names, …) AS
-///              (UPDATE entity_search SET entity_type_name_keys = proj.entity_type_name_keys, …,
-///                      location = CASE WHEN proj.loc_kept THEN entity_search.location ELSE proj.location END, …,
-///                      written_xid = pg_current_xact_id() FROM ents, proj
+///              (UPDATE entity_search SET entity_type_name_keys = proj.entity_type_name_keys, … FROM ents, proj
 ///               WHERE proj.id = ents.id AND entity_search.entity_key = ents.entity_key
-///                 AND (entity_search.entity_type_name_keys IS DISTINCT FROM proj.entity_type_name_keys OR …
-///                      OR (NOT proj.loc_kept AND entity_search.location IS DISTINCT FROM proj.location) OR … )
+///                 AND (entity_search.entity_type_name_keys IS DISTINCT FROM proj.entity_type_name_keys OR … )
 ///               RETURNING entity_search.entity_key, ents.id, old.entity_type_name_keys, new.entity_type_name_keys, …),
 ///      strays AS (DELETE FROM entity_type_members WHERE (entity_type_name_key, id) IN
 ///                 (SELECT <old type the new row lacks>, srch.id FROM srch …)),
 ///      mbrs AS (INSERT INTO entity_type_members (…) SELECT srch.entity_key, <new type the old row lacked>, srch.id FROM srch …),
+///      relocated AS (UPDATE entity_location SET …, location = CASE WHEN proj.loc_kept THEN entity_location.location ELSE proj.location END, …,
+///                           written_xid = pg_current_xact_id() FROM ents, proj
+///                    WHERE proj.id = ents.id AND entity_location.entity_key = ents.entity_key AND (<a projected column differs>)),
+///      located AS (INSERT INTO entity_location (…) SELECT ents.entity_key, proj.… FROM ents JOIN proj ON proj.id = ents.id
+///                  WHERE proj.location IS NOT NULL AND NOT proj.loc_kept AND NOT EXISTS (<the Entity's location row>)),
 ///      instances AS (SELECT r.id, r.attribute_name_key, … FROM UNNEST($15::text[], …) AS r(…)),
 ///      grains AS (SELECT g.id, g.attribute_name_key, g.dataset_key, g.ordinal FROM UNNEST($42::text[], …) AS g(…)),
 ///      gone AS (DELETE FROM current_attributes WHERE entity_key IN (SELECT entity_key FROM ents WHERE id = ANY($46::text[]))
@@ -87,9 +89,11 @@ use sqlx::{Postgres, Transaction};
 ///      dropped AS (DELETE FROM current_attributes WHERE entity_key IN (<ents removing a grain>) AND ((<the row's grain>) IN (<the removed grains>)) IS TRUE),
 ///      moved AS (UPDATE current_attributes SET ordinal = ((<the moved grains' ordinals by grain>) ->> (<the row's grain>)::text)::integer
 ///                WHERE entity_key IN (<ents moving a grain>) AND ((<the row's grain>) IN (<the moved grains>)) IS TRUE),
-///      attrs AS (INSERT INTO current_attributes (entity_key, …) SELECT ents.entity_key, instances.… FROM ents JOIN instances ON instances.id = ents.id
-///                ON CONFLICT (entity_key, attribute_name_key, dataset_key) DO UPDATE SET ordinal = excluded.ordinal, …
-///                WHERE (current_attributes.ordinal, …) IS DISTINCT FROM (excluded.ordinal, …)),
+///      attrs AS (UPDATE current_attributes SET ordinal = restated.ordinal, …
+///                FROM (SELECT ents.entity_key, instances.… FROM ents JOIN instances ON instances.id = ents.id OFFSET 0) AS restated
+///                WHERE <the row's grain> = <the staged grain> AND (current_attributes.ordinal, …) IS DISTINCT FROM (restated.ordinal, …)),
+///      added AS (INSERT INTO current_attributes (entity_key, …) SELECT ents.entity_key, instances.… FROM ents JOIN instances ON instances.id = ents.id
+///                WHERE NOT EXISTS (<the stored row of the staged grain>)),
 ///      census_shapes AS (SELECT <image arrays>, SUM(±1) FROM srch … GROUP BY <image arrays>),
 ///      census_types AS (INSERT INTO entity_type_census …), census_type_attributes AS (…), census_attributes AS (…),
 ///      census_carriers AS (INSERT INTO entity_type_carrier_census …)
@@ -135,13 +139,18 @@ use sqlx::{Postgres, Transaction};
 /// its row there and a staged grain without one deletes its row; and an entity
 /// whose staged rows are every row it keeps, named in the overwritten list,
 /// loses every stored grain none of them has. A row the edit does not name is
-/// not touched. The search row is rewritten only where a projected column
-/// actually differs from what is stored: `IS DISTINCT FROM` on every column,
-/// so a value-only write leaves it and every search index untouched. A geometry
-/// the write leaves as the stored row holds it is staged as kept, with no EWKB:
-/// the statement neither parses nor validates nor compares its positions, and a
-/// row rewritten for another column keeps the stored geometry. The type
-/// memberships and the discovery census move with the search row: both are
+/// not touched. A stored grain is reached by a probe of its primary key and a
+/// new one inserted plainly, so no row is locked before it is written
+/// ([`rewritten_rows`], [`added_rows`]). The search row is rewritten only where
+/// a projected column actually differs from what is stored: `IS DISTINCT FROM`
+/// on every column, so a value-only write and a move leave it and every search
+/// index untouched. The location row ([`relocated`], [`first_location`]) is
+/// written the same way, where the hoisted `location`, its reach, its expiry
+/// or the types differ. A geometry the write leaves as the stored row holds it
+/// is staged as kept, with no EWKB: the statement neither parses nor validates
+/// nor compares its positions, and a row rewritten for another column keeps
+/// the stored geometry. The type memberships and the discovery census move
+/// with the search row: both are
 /// derived from the pre- and post-image its write returns (PostgreSQL 18
 /// `RETURNING old.*, new.*`), which is the row the write actually replaced,
 /// found after any concurrent writer it waited on. A value-only write rewrites
@@ -213,6 +222,8 @@ pub(super) fn entity_update_statement<'entities>(
         .cte(CommonTableExpression::new().table_name(Unflagged).query(dropped.cleared).to_owned())
         .cte(CommonTableExpression::new().table_name(Strays).query(dropped.deleted).to_owned())
         .cte(CommonTableExpression::new().table_name(Mbrs).query(added_memberships(target)?).to_owned())
+        .cte(CommonTableExpression::new().table_name(Relocated).query(relocated(target)).to_owned())
+        .cte(CommonTableExpression::new().table_name(Located).query(first_location(target)?).to_owned())
         .cte(instances_cte(instance_arrays))
         .cte(grains_cte(grain_arrays))
         .cte(
@@ -223,7 +234,8 @@ pub(super) fn entity_update_statement<'entities>(
         )
         .cte(CommonTableExpression::new().table_name(Dropped).query(dropped_rows(target, Ents)).to_owned())
         .cte(CommonTableExpression::new().table_name(Moved).query(moved_rows(target, Ents)).to_owned())
-        .cte(CommonTableExpression::new().table_name(Attrs).query(written_rows(target, Ents)?).to_owned());
+        .cte(CommonTableExpression::new().table_name(Attrs).query(rewritten_rows(target, Ents)).to_owned())
+        .cte(CommonTableExpression::new().table_name(Added).query(added_rows(target, Ents)?).to_owned());
     for census in CensusStatements::of(target, Srch, CensusChange::Replaced)?.ctes() {
         with.cte(census);
     }
@@ -246,18 +258,12 @@ pub(super) fn entity_update_statement<'entities>(
 fn search_rewrite(target: &ContextTarget) -> UpdateStatement {
     let mut search = Query::update();
     search.table(table_of(target, EntitySearch::Table));
-    for column in SCALAR_SEARCH_COLUMNS {
+    for column in SEARCH_COLUMNS {
         search.value(column, projected(column));
     }
-    search.value(HOISTED_LOCATION.stored, hoisted_value(HOISTED_LOCATION.stored));
-    search.value(HOISTED_LOCATION.reach_stored, hoisted_value(HOISTED_LOCATION.reach_stored));
-    // A rewritten search row is a changed type, attribute name, scope or
-    // geometry, which a spatial index catching up from the store must find.
-    search.value(EntitySearch::WrittenXid, current_transaction_id());
-    let scalar_changed = SCALAR_SEARCH_COLUMNS.into_iter().fold(Cond::any(), |changed, column| {
+    let changed = SEARCH_COLUMNS.into_iter().fold(Cond::any(), |changed, column| {
         changed.add(SimpleExpr::from(Expr::col((EntitySearch::Table, column))).distinct_from(projected(column)))
     });
-    let changed = scalar_changed.add(hoisted_changed());
     search.from(Ents).from(Proj).cond_where(
         Cond::all()
             .add(Expr::col((Proj, Entities::Id)).equals((Ents, Entities::Id)))
@@ -277,47 +283,17 @@ fn search_rewrite(target: &ContextTarget) -> UpdateStatement {
     search
 }
 
-/// The seven scalar `entity_search` columns the update projects, each written
-/// and guarded by the same list so no column can be rewritten without being
-/// compared, or compared without being written. The hoisted geometry
-/// ([`HOISTED_LOCATION`]) is written and guarded the same way, unless the row
-/// keeps it.
-const SCALAR_SEARCH_COLUMNS: [EntitySearch; 7] = [
+/// The six `entity_search` columns the update projects, each written and
+/// guarded by the same list so no column can be rewritten without being
+/// compared, or compared without being written.
+const SEARCH_COLUMNS: [EntitySearch; 6] = [
     EntitySearch::EntityTypeNameKeys,
     EntitySearch::AttributeNameKeys,
     EntitySearch::AttributeInstanceNameKeys,
     EntitySearch::AttributeInstanceKinds,
     EntitySearch::ScopePaths,
     EntitySearch::VerbatimScopePaths,
-    EntitySearch::LocationExpiresAt,
 ];
-
-/// The value a rewritten search row takes for one column of the hoisted
-/// geometry, the geometry or its reach:
-/// `CASE WHEN proj.loc_kept THEN entity_search.<column> ELSE proj.<column> END`.
-///
-/// A kept geometry is the stored column itself, so a row rewritten for another
-/// column keeps the geometry's stored value rather than a re-projection of it.
-fn hoisted_value(column: EntitySearch) -> SimpleExpr {
-    CaseStatement::new()
-        .case(projected(HOISTED_LOCATION.kept), Expr::col((EntitySearch::Table, column)))
-        .finally(projected(column))
-        .into()
-}
-
-/// Whether the hoisted geometry changes the search row:
-/// `NOT proj.loc_kept AND (entity_search.location IS DISTINCT FROM
-/// proj.location OR entity_search.location_reach IS DISTINCT FROM
-/// proj.location_reach)`.
-///
-/// Two written geometries can repair to the same stored one and still bow
-/// differently, so the reach is compared on its own.
-fn hoisted_changed() -> Cond {
-    let differs = |column: EntitySearch| SimpleExpr::from(Expr::col((EntitySearch::Table, column))).distinct_from(projected(column));
-    Cond::all()
-        .add(projected(HOISTED_LOCATION.kept).not())
-        .add(Cond::any().add(differs(HOISTED_LOCATION.stored)).add(differs(HOISTED_LOCATION.reach_stored)))
-}
 
 impl EntityRepository {
     /// Write every entity in `entities` whose expectation still holds and that
@@ -329,8 +305,14 @@ impl EntityRepository {
     /// beside its current state ([`entity_update_statement`]), and comes back
     /// with the evolution its row held.
     ///
-    /// `expected` is positionally aligned with `entities`; a `None`
-    /// entry overwrites unconditionally.
+    /// `expected` is positionally aligned with `entities`. A `None` entry
+    /// writes its Entity whatever version it stands at, and is sound only
+    /// where the caller holds the Entity's identity row lock from a statement
+    /// before this one: the statement probes and inserts the attribute and
+    /// location rows without locking them, so without an expected version for
+    /// the anchor to compare, only that lock makes the statement's snapshot
+    /// hold every write of the Entity committed before it and keeps every
+    /// other writer off its rows until the transaction ends.
     ///
     /// # Errors
     ///
@@ -377,13 +359,17 @@ mod tests {
         current_attribute::{staged_grains::StagedGrains, staged_rows::StagedRows, staging::ROW_COLUMNS},
         entity::{
             params::PreparedEntityColumns,
-            write::{placeholders, staging::update_staging_columns, update::entity_update_statement},
+            write::{
+                placeholders,
+                staging::update_staging_columns,
+                update::{entity_update_statement, search_rewrite},
+            },
         },
         statement_text::text_of_query,
     };
     use andromeda_architecture_checks::assert_named_snapshot;
     use andromeda_context_space::{context_target::ContextTarget, snapshot_key::SnapshotKey, snapshot_target::SnapshotTarget};
-    use andromeda_postgresql_seaquery::statement_snapshot::laid_out;
+    use andromeda_postgresql_seaquery::{assert_statement_snapshot, statement_snapshot::laid_out};
     use chrono::{DateTime, Utc};
     use std::collections::BTreeSet;
 
@@ -406,15 +392,13 @@ mod tests {
         update_on(&ContextTarget::Live)
     }
 
-    /// A Snapshot branch's update lands in the Snapshot's own schema.
+    /// A Snapshot branch's update lands in the Snapshot's own schema, every
+    /// relation it reads and writes, the location row among them.
     #[test]
     fn a_snapshot_update_names_the_branch_schema() {
         let key = SnapshotKey::try_from(5).expect("positive key");
         let snapshot = ContextTarget::Snapshot(SnapshotTarget::staging(key, "urn:ngsi-ld:Snapshot:s".parse().expect("valid snapshot uri")));
-        let text = update_on(&snapshot);
-        for relation in ["entities", "entity_search", "current_attributes"] {
-            assert!(text.contains(&format!(r#""snap_5_stg"."{relation}""#)), "{relation}: {text}");
-        }
+        assert_named_snapshot!("entity-update-a-snapshot-update-names-the-branch-schema", laid_out(&update_on(&snapshot)));
     }
 
     #[test]
@@ -468,26 +452,6 @@ mod tests {
         assert!(sql.contains(r#""instances"."id" = "ents"."id""#), "{sql}");
     }
 
-    /// A geometry the row keeps is the stored column itself and changes
-    /// nothing: the row is neither rewritten for it nor, when rewritten for
-    /// another column, given a re-projection of it.
-    #[test]
-    fn a_kept_geometry_keeps_the_stored_column_and_is_not_compared() {
-        let sql = update();
-        assert!(
-            sql.contains(r#""location" = (CASE WHEN ("proj"."loc_kept") THEN "entity_search"."location" ELSE "proj"."location" END)"#),
-            "{sql}"
-        );
-        assert!(
-            sql.contains(r#""location_reach" = (CASE WHEN ("proj"."loc_kept") THEN "entity_search"."location_reach" ELSE "proj"."location_reach" END)"#),
-            "{sql}"
-        );
-        assert!(
-            sql.contains(r#"((NOT "proj"."loc_kept") AND (("entity_search"."location" IS DISTINCT FROM "proj"."location") OR ("entity_search"."location_reach" IS DISTINCT FROM "proj"."location_reach")))"#),
-            "{sql}"
-        );
-    }
-
     /// Only the default `location` is hoisted; every other `GeoProperty` is
     /// matched through its attribute instance rows.
     #[test]
@@ -497,43 +461,14 @@ mod tests {
         assert!(!sql.contains("operation_space"), "{sql}");
     }
 
+    /// Each of the six search columns is written and guarded, and nothing a
+    /// move changes is among them, so a move leaves the search row alone.
     #[test]
     fn the_search_row_is_rewritten_only_where_a_projected_column_differs() {
-        let sql = update();
-        assert!(
-            sql.contains(r#""srch" ("entity_key", "id", "old_types", "new_types", "old_instance_names", "new_instance_names", "old_instance_kinds", "new_instance_kinds") AS (UPDATE "entity_search" SET "entity_type_name_keys" = "proj"."entity_type_name_keys""#),
-            "{sql}"
+        assert_statement_snapshot!(
+            "entity-update-the-search-row-is-rewritten-only-where-a-projected-column-differs",
+            search_rewrite(&ContextTarget::Live)
         );
-        let (search, _) = sql.split_once(r#""strays" AS"#).expect("the search write precedes the memberships");
-        pretty_assertions::assert_eq!(search.matches("IS DISTINCT FROM").count(), 9, "nine search columns are guarded: {sql}");
-        for column in [
-            "entity_type_name_keys",
-            "attribute_name_keys",
-            "attribute_instance_name_keys",
-            "attribute_instance_kinds",
-            "scope_paths",
-            "verbatim_scope_paths",
-            "location",
-            "location_reach",
-            "location_expires_at",
-        ] {
-            assert!(
-                sql.contains(&format!(r#""entity_search"."{column}" IS DISTINCT FROM "proj"."{column}""#)),
-                "{column} must be guarded: {sql}"
-            );
-        }
-        assert!(sql.contains(r#""entity_search"."entity_key" = "ents"."entity_key""#), "{sql}");
-    }
-
-    /// A spatial index catching up from the store reads the search rows written
-    /// since its last read, so every rewrite of one must stamp the writing
-    /// transaction; the stamp itself is not guarded, or it would rewrite rows
-    /// no projected column changed.
-    #[test]
-    fn a_rewritten_search_row_is_stamped_with_the_writing_transaction() {
-        let sql = update();
-        assert!(sql.contains(r#""written_xid" = pg_current_xact_id() FROM "ents", "proj""#), "{sql}");
-        assert!(!sql.contains(r#""written_xid" IS DISTINCT FROM"#), "{sql}");
     }
 
     /// Both expiries follow the state just written (clause 4.22): an update

@@ -214,7 +214,8 @@ impl<'a> StagedRows<'a> {
             self.entity_ids.push(entity.as_str());
             self.attribute_name_keys.push(attribute_name_key.get());
             self.dataset_keys.push(DatasetKey::of(dataset_id.as_ref()).as_str().to_owned());
-            self.hoisted.push(hoisted.hoisting(attribute_name_key, dataset_id.as_ref()).stored());
+            let hoisting = hoisted.hoisting(attribute_name_key, dataset_id.as_ref());
+            self.hoisted.push(hoisting.stored());
             self.ordinals.push(ordinal);
             self.attribute_kinds.push(AttributeKind::code(attribute_kind));
             self.value_kinds.push(kind);
@@ -223,8 +224,8 @@ impl<'a> StagedRows<'a> {
             self.value_long_texts.push(values.string.overflow);
             self.value_booleans.push(values.boolean);
             self.value_date_times.push(values.date_time);
-            self.value_geometries.push(values.geometry);
-            self.value_geometry_reaches.push(values.geometry_reach);
+            self.value_geometries.push(hoisting.held(values.geometry));
+            self.value_geometry_reaches.push(hoisting.held(values.geometry_reach));
             self.value_geometry_members.push(values.geometry_members);
             self.value_objects.push(values.object);
             self.value_uris.push(values.uri.indexed);
@@ -461,5 +462,25 @@ mod tests {
         ];
         expected.sort_unstable();
         pretty_assertions::assert_eq!(staged, expected);
+    }
+
+    /// A default `location` written as a JSON string (clause 4.7.2) is staged
+    /// hoisted under the String kind (code 2), its text in its own row and no
+    /// geometry beside it: the geometry the text parses into is the location
+    /// row's alone.
+    #[test]
+    fn a_default_location_written_as_a_string_is_staged_hoisted_with_its_text_alone() {
+        let text = r#"{"type": "Point", "coordinates": [1.5, 2.5]}"#;
+        let state = committed(&document(&json!({
+            ngsi("location"): [{"@type": family("GeoProperty"), ngsi("hasValue"): [{"@value": text}]}]
+        })));
+        let id = entity_id();
+        let rows = staged(&id, &state);
+        pretty_assertions::assert_eq!(rows.hoisted, vec![true]);
+        pretty_assertions::assert_eq!(rows.value_kinds, vec![2]);
+        pretty_assertions::assert_eq!(rows.value_strings, vec![Some(text.to_owned())]);
+        pretty_assertions::assert_eq!(rows.value_geometries, vec![None]);
+        pretty_assertions::assert_eq!(rows.value_geometry_reaches, vec![None]);
+        assert!(rows.value_geometry_members[0].is_none());
     }
 }

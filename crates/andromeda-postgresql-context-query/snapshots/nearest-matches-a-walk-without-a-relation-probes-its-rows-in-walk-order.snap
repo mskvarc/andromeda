@@ -1,0 +1,26 @@
+---
+source: crates/andromeda-postgresql-context-query/src/nearest_matches.rs
+---
+SELECT
+  COUNT("nearest_matches"."measured") AS "matched",
+  MAX("nearest_matches"."measured") AS "farthest"
+FROM
+  (
+    SELECT
+      "nearest"."distance" AS "measured"
+    FROM
+      (
+        SELECT
+          "entity_key"
+        FROM
+          "entity_location" AS "nearest"
+        LIMIT
+          50
+      ) AS "nearest"
+      INNER JOIN LATERAL (
+        SELECT
+          $1) AS "kept" ON TRUE
+    LIMIT
+      10
+  ) AS "nearest_matches"
+1: Int 1

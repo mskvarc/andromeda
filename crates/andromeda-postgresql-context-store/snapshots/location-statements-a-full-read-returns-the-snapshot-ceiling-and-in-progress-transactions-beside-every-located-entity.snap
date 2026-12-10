@@ -22,17 +22,17 @@ UNION ALL
       FROM
         "entity_type_names"
       WHERE
-        "entity_type_names"."entity_type_name_key" = ANY("entity_search"."entity_type_name_keys")
+        "entity_type_names"."entity_type_name_key" = ANY("entity_location"."entity_type_name_keys")
       ORDER BY
         array_position(
-          "entity_search"."entity_type_name_keys",
+          "entity_location"."entity_type_name_keys",
           "entity_type_names"."entity_type_name_key"
         ) ASC
     ),
-    "entity_search"."location"::bytea
+    "entity_location"."location"::bytea
   FROM
     "entities"
-    JOIN "entity_search" ON "entity_search"."entity_key" = "entities"."entity_key"
+    JOIN "entity_location" ON "entity_location"."entity_key" = "entities"."entity_key"
   WHERE
-    "entity_search"."location" IS NOT NULL
+    "entity_location"."location" IS NOT NULL
 )

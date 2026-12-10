@@ -5,7 +5,7 @@
 //! geospatial restrictions". `location` is held in two places. Its default
 //! instance (the one carrying no `datasetId`, or the first when every one
 //! carries one, clause 4.5.16.1) is hoisted into the dedicated
-//! `entity_search.location` columns, whose `GiST` indexes serve the common
+//! `entity_location.location` columns, whose `GiST` index serves the common
 //! single-instance entity. Every instance, the default one included, is also a
 //! `current_attributes` row. The relation is therefore evaluated as the union
 //! of two index-driven arms, one over the hoisted default instances and one
@@ -658,9 +658,9 @@ mod tests {
 
     /// An index's candidates drive the hoisted arm and its box test reads no
     /// spatial index, so the arm has no read to fence and tests the type on
-    /// the search row it joins, the candidates read and the semi-join alike.
+    /// the location row it joins, the candidates read and the semi-join alike.
     #[test]
-    fn the_identifier_narrowed_hoisted_arm_tests_the_types_on_its_joined_search_row() {
+    fn the_identifier_narrowed_hoisted_arm_tests_the_types_on_its_joined_location_row() {
         let selection = vehicles();
         let names = vehicle_key();
         let types = SelectedTypes::of(&selection, &names).expect("a typed selection");
@@ -669,7 +669,7 @@ mod tests {
             .expect("renders")
             .expect("the hoisted arm can hold a box hit");
         assert_statement_snapshot!(
-            "location-instances-the-identifier-narrowed-hoisted-arm-tests-the-types-on-its-joined-search-row-1",
+            "location-instances-the-identifier-narrowed-hoisted-arm-tests-the-types-on-its-joined-location-row-1",
             read
         );
         let semi_join = render(
@@ -685,7 +685,7 @@ mod tests {
             .expect("renders"),
         );
         assert_statement_snapshot!(
-            "location-instances-the-identifier-narrowed-hoisted-arm-tests-the-types-on-its-joined-search-row-2",
+            "location-instances-the-identifier-narrowed-hoisted-arm-tests-the-types-on-its-joined-location-row-2",
             semi_join
         );
     }

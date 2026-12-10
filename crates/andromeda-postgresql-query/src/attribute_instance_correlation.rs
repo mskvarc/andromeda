@@ -67,7 +67,7 @@ pub fn geometry_instances(rows: &EntityRowRefs, subquery_alias: &str, attribute_
 /// of one attribute that hold a geometry and stand at `standing`.
 ///
 /// The attribute is never the default `location`, whose hoisted instance its
-/// readers take from the search row, so no row this reads is hoisted, and
+/// readers take from the location row, so no row this reads is hoisted, and
 /// stating so is what lets both instance geometry indexes serve the scan.
 fn restrict_to_geometry_instances(scan: &mut SelectStatement, alias: Alias, attribute_name_key: AttributeNameKey, standing: StandingInstant) {
     scan.and_where(SeaExpr::col((alias.clone(), CurrentAttributes::AttributeNameKey)).eq(attribute_name_key.get())) // clone: the alias qualifies every column

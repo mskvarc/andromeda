@@ -20,7 +20,7 @@ The coupling to the extension's internals is kept small. The image pins the exte
 
 ## Targets and copy order
 
-Every allowlisted heap is a repack target. They are `current_attributes`, `entities`, `subscription_delivery_state`, `entity_search`, `temporal_attribute_streams` and the five work queues. All of them have a primary key, which the log needs to identify a row. The history hypertables and the census tables are never targets. History chunks are append-only and columnstore conversion rewrites them anyway, and a repack of a hypertable's parent doesn't touch its chunks. A branch heap is a target in the live branch and in every published Snapshot branch.
+Every allowlisted heap is a repack target. They are `current_attributes`, `entities`, `subscription_delivery_state`, `entity_search`, `entity_location`, `temporal_attribute_streams` and the five work queues. All of them have a primary key, which the log needs to identify a row. The history hypertables and the census tables are never targets. History chunks are append-only and columnstore conversion rewrites them anyway, and a repack of a hypertable's parent doesn't touch its chunks. A branch heap is a target in the live branch and in every published Snapshot branch.
 
 `current_attributes` is copied in the order of its grain key, so the attributes of one entity, which every entity read fetches together, share pages, as `CLUSTER` would leave them. Every other heap is copied in the order its rows are read. Each of them is a queue, a catalogue with one row per key, or a projection read one key at a time, where order buys nothing.
 

@@ -10,9 +10,10 @@ use crate::{
         repo::EntityRepository,
         write::{
             latest_instant::{LatestInstant, latest_instant, latest_where_refused, predates},
+            location_row::removed_locations,
             search_image::SearchImage,
             staging::{Staged, StagedColumn, delete_staging_columns, staging_source, with_staged_alias},
-            statement_ctes::{Doomed, Srch},
+            statement_ctes::{Doomed, Srch, Unlocated},
             version_guard::{expectation, expectation_arrays, next_write_count},
         },
         written_entities::WrittenEntities,
@@ -121,6 +122,7 @@ struct Strays;
 ///                  deleted_or_queued_at = GREATEST(entities.deleted_or_queued_at, $accepted_at)
 ///                  WHERE entity_key IN (… WHERE NOT latest > $accepted_at AND kept)),
 ///      retired_attributes AS (DELETE FROM current_attributes WHERE entity_key IN (… AND kept)),
+///      unlocated AS (DELETE FROM entity_location WHERE entity_key IN (… AND kept)),
 ///      unflagged AS (UPDATE entity_type_members SET is_current_member = FALSE WHERE entity_key IN (… AND kept) AND is_evolution_member),
 ///      strays AS (DELETE FROM entity_type_members WHERE entity_key IN (… AND kept) AND NOT is_evolution_member),
 ///      census_types AS (INSERT INTO entity_type_census … FROM srch …), census_type_attributes AS (…), census_attributes AS (…),
@@ -155,10 +157,11 @@ struct Strays;
 /// out, from the row the delete removed rather than from the statement's
 /// snapshot of it. Clause 5.6.6 leaves the Temporal Evolution standing, so no
 /// history relation is touched, and an Entity holding one keeps its identity
-/// row with its current state taken off: its attribute instances go, and its
-/// type memberships keep the Evolution's flag alone, none for a row without
-/// one. Everything of an Entity whose row goes goes with it: the type memberships through
-/// their cascading foreign key, the attribute instances through the
+/// row with its current state taken off: its attribute instances and its
+/// location row go, and its type memberships keep the Evolution's flag alone,
+/// none for a row without one. Everything of an Entity whose row goes goes
+/// with it: the type memberships and the location row through their cascading
+/// foreign keys, the attribute instances through the
 /// statement-level trigger on `entities`, which removes the instances of
 /// every deleted entity in one pass. An Entity without a current state is not
 /// a candidate at all, so a core delete of it finds nothing. The system
@@ -262,6 +265,12 @@ pub(super) fn entity_delete_statement(
         .cte(CommonTableExpression::new().table_name(Gone).query(gone).to_owned())
         .cte(CommonTableExpression::new().table_name(Retired).query(retired).to_owned())
         .cte(CommonTableExpression::new().table_name(RetiredAttributes).query(retired_attributes).to_owned())
+        .cte(
+            CommonTableExpression::new()
+                .table_name(Unlocated)
+                .query(removed_locations(target, kept_keys()))
+                .to_owned(),
+        )
         .cte(CommonTableExpression::new().table_name(Unflagged).query(memberships.cleared).to_owned())
         .cte(CommonTableExpression::new().table_name(Strays).query(memberships.deleted).to_owned());
     for census in CensusStatements::of(target, Srch, CensusChange::Removed)?.ctes() {
@@ -392,6 +401,7 @@ impl EntityRepository {
 mod tests {
     use crate::{entity::write::delete::entity_delete_statement, statement_text::text_of};
     use andromeda_context_space::context_target::ContextTarget;
+    use andromeda_postgresql_seaquery::assert_statement_snapshot;
     use chrono::{DateTime, Utc};
 
     /// The instant every rendered delete is stamped at.
@@ -404,145 +414,37 @@ mod tests {
         text_of(&entity_delete_statement(target, &[], &[], accepted_at()).expect("the fixed delete builds"))
     }
 
-    #[test]
-    fn the_delete_locks_its_candidates_and_honours_the_expectation() {
-        let sql = entity_delete_sql(&ContextTarget::Live);
-        assert!(sql.contains("UNNEST($1::text[], $2::bigint[], $3::bigint[])"), "{sql}");
-        assert!(
-            sql.starts_with(r#"WITH "doomed" AS (SELECT "e"."entity_key", "e"."id", "e"."created_at", "e"."modified_at", "e"."expires_at", "#),
-            "{sql}"
-        );
-        assert!(sql.contains("AS d(id, expected_entity_key, expected_write_count)"), "{sql}");
-        assert!(
-            sql.contains(r#"JOIN "entities" AS "e" ON "e"."id" = "d"."id" WHERE "e"."created_at" IS NOT NULL AND"#),
-            "an Entity without a current state is no candidate: {sql}"
-        );
-        assert!(
-            sql.contains(
-                r#""d"."expected_entity_key" IS NULL OR ("e"."entity_key" = "d"."expected_entity_key" AND "e"."write_count" = "d"."expected_write_count")"#
-            ),
-            "{sql}"
-        );
-        assert!(sql.contains(r#"FOR UPDATE OF "e")"#), "{sql}");
-    }
-
-    #[test]
-    fn the_delete_removes_identity_rows_by_key_and_returns_what_the_notification_needs() {
-        let sql = entity_delete_sql(&ContextTarget::Live);
-        assert!(
-            sql.contains(
-                r#""gone" AS (DELETE FROM "entities" WHERE "entity_key" IN (SELECT "entity_key" FROM "doomed" WHERE (NOT "latest" > $5) AND (NOT "kept")))"#
-            ),
-            "{sql}"
-        );
-        assert!(
-            sql.ends_with(r#"SELECT "id", "created_at", "modified_at", "expires_at", NOW() AS "committed_at", (CASE WHEN ("latest" > $11) THEN "latest" ELSE NULL END) AS "latest_instant" FROM "doomed""#),
-            "{sql}"
-        );
-    }
-
-    /// Clause 4.8: the tombstones are recorded at the deletion's instant, so
-    /// a candidate holding a later instant, its current state's, its Temporal
+    /// The delete locks its candidates, each an identity row holding a current
+    /// state and standing as its expectation states, and takes their current
+    /// state off in one statement. Clause 4.8: a candidate holding an instant
+    /// later than the deletion's, its current state's, its Temporal
     /// Evolution's, or an earlier deletion's or queued write's, is locked and
-    /// left standing, and its row answers that instant.
+    /// left standing, and its row answers that instant. Clause 5.6.6 leaves
+    /// the Temporal Evolution standing: an Entity holding one, or whose
+    /// history may still wait in the queue, keeps its identity row with the
+    /// current state taken off, its attribute instances and its location row
+    /// removed and its memberships kept for the Evolution alone, and the
+    /// deletion moves the row's write count. Every other Entity's row goes,
+    /// with its location row through the cascade. The census counts out the
+    /// search rows the delete removed, read from its own `RETURNING`, and the
+    /// answer holds what the deletion notification needs.
     #[test]
-    fn the_delete_leaves_a_candidate_holding_a_later_instant_standing() {
-        let sql = entity_delete_sql(&ContextTarget::Live);
-        assert!(
-            sql.contains(r#"GREATEST("e"."modified_at", "e"."evolution_modified_at", "e"."deleted_or_queued_at") AS "latest" FROM UNNEST("#),
-            "{sql}"
+    fn the_delete_takes_the_current_state_off_every_doomed_entity() {
+        assert_statement_snapshot!(
+            "entity-delete-the-delete-takes-the-current-state-off-every-doomed-entity",
+            entity_delete_statement(&ContextTarget::Live, &[], &[], accepted_at()).expect("the fixed delete builds")
         );
-        assert!(
-            sql.contains(r#""srch" ("entity_key", "old_types", "old_instance_names", "old_instance_kinds") AS (DELETE FROM "entity_search" WHERE "entity_key" IN (SELECT "entity_key" FROM "doomed" WHERE NOT "latest" > $4)"#),
-            "{sql}"
-        );
-        pretty_assertions::assert_eq!(sql.matches(r#"NOT "latest" > $"#).count(), 6, "every removal leaves it: {sql}");
     }
 
     /// The queue is read under the statement's snapshot, which a deletion
     /// committed while the statement waited on its row is not in, so the
-    /// latest instant comes from the locked row alone.
+    /// latest instant comes from the locked row alone, and no history relation
+    /// is touched.
     #[test]
-    fn the_delete_reads_no_queue() {
+    fn the_delete_reads_no_queue_and_no_history() {
         let sql = entity_delete_sql(&ContextTarget::Live);
-        assert!(!sql.contains("temporal_append_intents"), "{sql}");
-    }
-
-    /// Clause 5.6.6 leaves the Temporal Evolution standing: an Entity holding
-    /// one keeps its identity row with the current state taken off, its
-    /// attribute instances removed and its memberships kept for the
-    /// Evolution alone. No history relation is touched. The deletion moves the
-    /// row's write count, so a version read before it never matches the Entity
-    /// clause 5.6.1 creates anew on the same row, and leaves its instant on the
-    /// row, which no later write of the current state may precede (clause 4.8).
-    #[test]
-    fn an_entity_with_a_temporal_evolution_keeps_its_identity_row() {
-        let sql = entity_delete_sql(&ContextTarget::Live);
-        let kept = |placeholder: u8| format!(r#"(SELECT "entity_key" FROM "doomed" WHERE (NOT "latest" > ${placeholder}) AND "kept")"#);
-        assert!(
-            sql.contains(&format!(
-                r#""retired" AS (UPDATE "entities" SET "write_count" = "entities"."write_count" + 1, "created_at" = NULL, "modified_at" = NULL, "expires_at" = NULL, "min_attribute_expires_at" = NULL, "deleted_or_queued_at" = GREATEST("entities"."deleted_or_queued_at", $6) WHERE "entity_key" IN {})"#,
-                kept(7)
-            )),
-            "{sql}"
-        );
-        assert!(
-            sql.contains(&format!(
-                r#""retired_attributes" AS (DELETE FROM "current_attributes" WHERE "entity_key" IN {})"#,
-                kept(8)
-            )),
-            "{sql}"
-        );
-        assert!(
-            sql.contains(&format!(
-                r#""unflagged" AS (UPDATE "entity_type_members" SET "is_current_member" = FALSE WHERE "entity_key" IN {} AND "is_evolution_member")"#,
-                kept(9)
-            )),
-            "{sql}"
-        );
-        assert!(
-            sql.contains(&format!(
-                r#""strays" AS (DELETE FROM "entity_type_members" WHERE "entity_key" IN {} AND (NOT "is_evolution_member"))"#,
-                kept(10)
-            )),
-            "{sql}"
-        );
-        for relation in ["attribute_history", "temporal_attribute_streams", "scope_history"] {
+        for relation in ["temporal_append_intents", "attribute_history", "temporal_attribute_streams", "scope_history"] {
             assert!(!sql.contains(relation), "entity deletion must not name {relation}: {sql}");
         }
-    }
-
-    /// An Entity whose history may still wait in the queue keeps its identity
-    /// row without a Temporal Evolution, so the Evolution the drain brings
-    /// into being and a later create land on it, the create held after the
-    /// deletion (clause 4.8). The flag is read from the locked row, which an
-    /// enqueue committed while the statement waited has raised.
-    #[test]
-    fn an_entity_with_queued_history_keeps_its_identity_row() {
-        let sql = entity_delete_sql(&ContextTarget::Live);
-        assert!(
-            sql.contains(r#""e"."expires_at", "e"."evolution_created_at" IS NOT NULL OR "e"."deleted_or_queued_at" IS NOT NULL AS "kept", GREATEST("#),
-            "{sql}"
-        );
-    }
-
-    /// The census counts out the search rows the delete removed, read from its
-    /// own `RETURNING`.
-    #[test]
-    fn the_delete_counts_the_removed_search_rows_out_of_the_census() {
-        let sql = entity_delete_sql(&ContextTarget::Live);
-        assert!(
-            sql.contains(r#""srch" ("entity_key", "old_types", "old_instance_names", "old_instance_kinds") AS (DELETE FROM "entity_search" WHERE "entity_key" IN (SELECT "entity_key" FROM "doomed" WHERE NOT "latest" > $4) RETURNING "entity_key", "entity_type_name_keys", "attribute_instance_name_keys", "attribute_instance_kinds")"#),
-            "{sql}"
-        );
-        for ledger in [
-            "entity_type_census",
-            "entity_type_attribute_census",
-            "attribute_census",
-            "entity_type_carrier_census",
-        ] {
-            assert!(sql.contains(&format!(r#"INSERT INTO "{ledger}""#)), "{ledger}: {sql}");
-        }
-        assert!(sql.contains("-1 AS \"sign\""), "{sql}");
     }
 }

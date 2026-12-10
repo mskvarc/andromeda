@@ -1,0 +1,35 @@
+---
+source: crates/andromeda-postgresql-context-store/src/entity/write/location_row.rs
+---
+INSERT INTO
+  "entity_location" (
+    "entity_key",
+    "entity_type_name_keys",
+    "location_expires_at",
+    "location",
+    "location_reach",
+    "location_written"
+  )
+SELECT
+  "ents"."entity_key",
+  "proj"."entity_type_name_keys",
+  "proj"."location_expires_at",
+  "proj"."location",
+  "proj"."location_reach",
+  "proj"."location_written"
+FROM
+  "ents"
+  JOIN "proj" ON "proj"."id" = "ents"."id"
+WHERE
+  "proj"."location" IS NOT NULL
+  AND (NOT "proj"."loc_kept")
+  AND (
+    NOT EXISTS (
+      SELECT
+        1
+      FROM
+        "entity_location" AS "held"
+      WHERE
+        "held"."entity_key" = "ents"."entity_key"
+    )
+  )

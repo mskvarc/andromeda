@@ -4,7 +4,7 @@ source: crates/andromeda-postgresql-query/src/geo_predicate.rs
 SELECT
   "geo_default"."entity_key"
 FROM
-  "entity_search" AS "geo_default"
+  "entity_location" AS "geo_default"
 WHERE
   (
     "geo_default"."location_expires_at" IS NULL

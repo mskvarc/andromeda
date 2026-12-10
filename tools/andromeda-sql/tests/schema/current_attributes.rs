@@ -90,18 +90,51 @@ fn an_instance_record_declares_the_current_attributes_columns_in_order() -> Resu
     Ok(())
 }
 
+/// Every row holds one value column, the one its kind pins, but the hoisted
+/// row of the geometry kind, whose location row holds its geometry and which
+/// holds none of its own.
 #[test]
 fn every_value_kind_pins_exactly_one_column() -> Result<(), PinError> {
     let schema = schema()?;
     let presence = constraint_definition(&schema, "chk_ca_value_presence")?;
-    assert_eq!(presence, format!("check (num_nonnulls({}) = 1)", VALUE_COLUMNS.join(", ")));
+    let values = VALUE_COLUMNS.join(", ");
+    assert_eq!(
+        presence,
+        format!("check (num_nonnulls({values}) = 1 or (is_hoisted and value_kind = 4 and num_nonnulls({values}) = 0)) not valid")
+    );
     let placement = constraint_definition(&schema, "chk_ca_value_kind_column")?;
     for (code, columns) in VALUE_KIND_COLUMNS {
         let arm = match columns {
+            ["value_geometry"] => format!("(value_kind = {code} and (value_geometry is not null or (is_hoisted and num_nonnulls({values}) = 0)))"),
             [column] => format!("(value_kind = {code} and {column} is not null)"),
             many => format!("(value_kind = {code} and num_nonnulls({}) = 1)", many.join(", ")),
         };
         assert!(placement.contains(&arm), "value kind {code} pins no column: {placement}");
+    }
+    assert_eq!(
+        constraint_definition(&schema, "chk_ca_hoisted_geometry")?,
+        "check (not is_hoisted or num_nonnulls(value_geometry, value_geometry_valid, value_geometry_reach) = 0) not valid"
+    );
+    // A hoisted row of the string kind holds a clause 4.7.2 geometry string
+    // and no members; only the hoisted geometry row keeps its members beside
+    // the geometry its location row holds.
+    assert_eq!(
+        constraint_definition(&schema, "chk_ca_value_geometry_members")?,
+        "check (value_geometry_members is null or ((value_geometry is not null or (is_hoisted and value_kind = 4)) and jsonb_typeof(value_geometry_members) = 'object')) not valid"
+    );
+    for checked in [
+        "chk_ca_value_presence",
+        "chk_ca_value_kind_column",
+        "chk_ca_value_geometry_members",
+        "chk_ca_hoisted_geometry",
+    ] {
+        assert!(
+            schema
+                .validations()
+                .iter()
+                .any(|validation| validation.table() == TABLE && validation.name() == checked),
+            "no migration validates {checked}"
+        );
     }
     assert!(!placement.contains("value_kind = 0"), "the tombstone never appears: {placement}");
     for (code, column) in [(10, "value_number"), (11, "value_boolean")] {
@@ -190,9 +223,9 @@ fn the_typed_value_indexes_hold_the_entity_key_and_expiry() -> Result<(), PinErr
     Ok(())
 }
 
-/// The default `location` instance is read hoisted on the search row, so
-/// neither instance geometry index holds it, and a move of a located Entity
-/// adds an entry to the primary key alone.
+/// The default `location` instance is read hoisted from its location row, so
+/// neither instance geometry index holds it, and its row holds no geometry
+/// for a move to change.
 #[test]
 fn the_instance_geometry_indexes_leave_the_hoisted_instance_out() -> Result<(), PinError> {
     let schema = schema()?;
@@ -334,18 +367,25 @@ fn instance_references_are_checked_per_statement() -> Result<(), PinError> {
             .any(|constraint| constraint.table() == TABLE && constraint.kind() == ConstraintKind::ForeignKey),
         "current_attributes declares a foreign key"
     );
-    for (what, checking) in [
-        ("entities", "check_current_attribute_entities"),
-        ("name_keys", "check_current_attribute_name_keys"),
+    // An update keeps its grain, so its check reads both transition tables and
+    // locks only the keys the rows reference anew.
+    for (what, inserting, updating) in [
+        ("entities", "check_current_attribute_entities", "check_current_attribute_new_entities"),
+        ("name_keys", "check_current_attribute_name_keys", "check_current_attribute_new_name_keys"),
     ] {
-        for event in ["insert", "update"] {
+        for (event, tables, checking) in [
+            ("insert", "new table as new_rows", inserting),
+            ("update", "old table as old_rows new table as new_rows", updating),
+        ] {
             let declared = trigger(&schema, &format!("trg_ca_{what}_{event}"))?;
             assert_eq!(declared.table(), TABLE);
             assert_eq!(
                 written(&schema, declared.origin(), declared.definition()),
-                format!("after {event} on {TABLE} referencing new table as new_rows for each statement execute function {checking} ()")
+                format!("after {event} on {TABLE} referencing {tables} for each statement execute function {checking} ()")
             );
         }
+        let anew = function_definition(&schema, updating)?;
+        assert!(anew.contains("except"), "{updating} locks every key it reads: {anew}");
     }
     let entities = function_definition(&schema, "check_current_attribute_entities")?;
     assert!(entities.contains("%I.entities where entity_key = any ($1) for key share"), "{entities}");

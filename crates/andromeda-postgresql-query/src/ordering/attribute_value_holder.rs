@@ -79,6 +79,16 @@ impl Holder {
         }
     }
 
+    /// Whether the holder holds a geometry: a row of the geometry kind, the
+    /// hoisted row among them, whose geometry its location row holds, or an
+    /// element holding one.
+    fn holds_geometry(&self) -> SimpleExpr {
+        match self {
+            Holder::Row(alias) => SeaExpr::col((alias.clone(), CurrentAttributes::ValueKind)).eq(int_literal(i64::from(ValueKind::Geometry.code()))),
+            Holder::Element(value) => composite_field(value.clone(), &SubAttribute::ValueGeometry).is_not_null(),
+        }
+    }
+
     /// The holder's `datasetId` (clause 4.5.5), NULL for the default
     /// instance, which a row keys by the empty string and an element records
     /// as NULL.
@@ -125,10 +135,7 @@ impl Holder {
                 json_text(object.clone()),
             ],
         };
-        let geometry = CaseStatement::new().case(
-            self.field(CurrentAttributes::ValueGeometry, SubAttribute::ValueGeometry).is_not_null(),
-            jsonb_build_object([]),
-        );
+        let geometry = CaseStatement::new().case(self.holds_geometry(), jsonb_build_object([]));
         OrderedValue {
             number: Func::coalesce([
                 self.field(CurrentAttributes::ValueNumber, SubAttribute::ValueNumber),

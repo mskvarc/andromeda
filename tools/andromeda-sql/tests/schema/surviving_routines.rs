@@ -39,6 +39,8 @@ fn only_the_dictionary_triggers_the_attribute_checks_and_the_structured_value_re
             "cascade_entity_current_attributes",
             "check_current_attribute_name_keys",
             "sub_attribute_value_object",
+            "check_current_attribute_new_entities",
+            "check_current_attribute_new_name_keys",
         ]
     );
     Ok(())

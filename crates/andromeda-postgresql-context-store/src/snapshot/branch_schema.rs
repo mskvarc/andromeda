@@ -25,7 +25,7 @@ use andromeda_context_space::{snapshot_branch::SnapshotBranch, snapshot_key::Sna
 use andromeda_postgresql_branch::{snapshot_schema, snapshot_search_path};
 use andromeda_postgresql_schema::{
     census::{AttributeCensus, EntityTypeAttributeCensus, EntityTypeCarrierCensus, EntityTypeCensus},
-    current::{CurrentAttributes, Entities, EntitySearch, EntityTypeMembers},
+    current::{CurrentAttributes, Entities, EntityLocation, EntitySearch, EntityTypeMembers},
     notification::{NotificationDeliveries, NotificationDeliveryHolds, NotificationEvents},
     sub_attribute_rekeys::SubAttributeRekeys,
     subscriptions::{SubscriptionDeliveryState, Subscriptions},
@@ -46,12 +46,13 @@ use sqlx::PgConnection;
 /// (parents before children), which the relations a clone copies keep. The
 /// branch migrations create them; this list only orders the truncation and
 /// the copies.
-pub(crate) fn branch_tables() -> [DynIden; 20] {
+pub(crate) fn branch_tables() -> [DynIden; 21] {
     [
         Entities::Table.into_iden(),
         Subscriptions::Table.into_iden(),
         NotificationEvents::Table.into_iden(),
         EntitySearch::Table.into_iden(),
+        EntityLocation::Table.into_iden(),
         EntityTypeCensus::Table.into_iden(),
         EntityTypeAttributeCensus::Table.into_iden(),
         AttributeCensus::Table.into_iden(),

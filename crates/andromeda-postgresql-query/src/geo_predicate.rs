@@ -20,7 +20,7 @@
 //! instance keyed by the `attribute_names` dictionary, so the
 //! multi-instance rule is an existential over those rows. The default
 //! `location` additionally has its default instance hoisted into dedicated
-//! `PostGIS` columns on `entity_search`; [`crate::location_instances`] reads
+//! `PostGIS` columns on `entity_location`; [`crate::location_instances`] reads
 //! both.
 //!
 //! A geo-query is read three ways over the same instances. [`condition`] keeps
@@ -71,7 +71,7 @@ use sea_query::{Condition, Expr as SeaExpr, ExprTrait, SelectStatement, SimpleEx
 ///
 /// A `GeoProperty` is reached through its `current_attributes` instance rows,
 /// correlated back to the identity row's surrogate key. The default `location`
-/// is a semi-join over the hoisted default instance on the search row,
+/// is a semi-join over the hoisted default instance on the location row,
 /// narrowed by what `default_location` records an in-memory index established
 /// about it, and over its `datasetId` instance rows, each instance's box
 /// tested and its Entity's types tested before the relation runs. Every

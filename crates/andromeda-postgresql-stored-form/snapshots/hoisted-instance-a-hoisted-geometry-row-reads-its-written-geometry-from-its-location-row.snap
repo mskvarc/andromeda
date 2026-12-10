@@ -1,0 +1,23 @@
+---
+source: crates/andromeda-postgresql-stored-form/src/hoisted_instance.rs
+---
+SELECT
+  (
+    CASE
+      WHEN (
+        "ca"."is_hoisted"
+        AND "ca"."value_kind" = (4)
+      ) THEN (
+        SELECT
+          COALESCE(
+            "hoisted_location"."location_written",
+            "hoisted_location"."location"
+          )
+        FROM
+          "snap_5"."entity_location" AS "hoisted_location"
+        WHERE
+          "hoisted_location"."entity_key" = "ca"."entity_key"
+      )
+      ELSE "ca"."value_geometry"
+    END
+  )

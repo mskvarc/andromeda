@@ -27,7 +27,7 @@
 
 use crate::horizon_read::{FARTHEST_COLUMN, MATCHED_COLUMN, Nearest};
 use andromeda_postgresql_query::one_time_gate::{materialized, wrapped};
-use andromeda_postgresql_schema::current::EntitySearch;
+use andromeda_postgresql_schema::current::EntityLocation;
 use sea_query::{Alias, Asterisk, Condition, Expr, Func, Iden, JoinType, Order, Query, SelectStatement, SimpleExpr, UnionType, WithClause};
 
 /// The rows passing the relation the read measures and probes nearest first,
@@ -66,7 +66,7 @@ struct FirstPassing;
 /// What the read is assembled from, each spelled on the walked row under
 /// [`Nearest`].
 pub(crate) struct NearestWalk {
-    /// The search rows in the order of the spatial index, bounded.
+    /// The location rows in the order of the spatial index, bounded.
     pub(crate) walk: SelectStatement,
     /// The distance the page's key measures for a walked row.
     pub(crate) measure: SimpleExpr,
@@ -95,7 +95,7 @@ pub(crate) fn nearest_matches(walk: NearestWalk, need: u64) -> SelectStatement {
         Some(relation) => {
             let mut passing = Query::select();
             passing
-                .column((Nearest, EntitySearch::EntityKey))
+                .column((Nearest, EntityLocation::EntityKey))
                 .expr_as(measure, Measured)
                 .from_subquery(walk, Nearest)
                 .and_where(relation);
@@ -140,16 +140,17 @@ mod tests {
         horizon_read::Nearest,
         nearest_matches::{MEASURED_FIRST_PER_NEED, NearestWalk, nearest_matches},
     };
-    use andromeda_postgresql_schema::current::EntitySearch;
+    use andromeda_postgresql_schema::current::EntityLocation;
+    use andromeda_postgresql_seaquery::assert_statement_snapshot;
     use sea_query::{Alias, Expr, ExprTrait, PostgresQueryBuilder, Query, SimpleExpr};
 
-    /// A walk of `entity_search` judged by `relation`, with a stand-in measure
-    /// and probe.
+    /// A walk of `entity_location` judged by `relation`, with a stand-in
+    /// measure and probe.
     fn walk(relation: Option<SimpleExpr>) -> NearestWalk {
         NearestWalk {
             walk: Query::select()
-                .column(EntitySearch::EntityKey)
-                .from_as(EntitySearch::Table, Nearest)
+                .column(EntityLocation::EntityKey)
+                .from_as(EntityLocation::Table, Nearest)
                 .limit(50)
                 .take(),
             measure: Expr::col((Nearest, Alias::new("distance"))),
@@ -175,16 +176,13 @@ mod tests {
         }
     }
 
-    /// With no relation the rows are probed in the walk's order, and no
-    /// common table expression is read.
+    /// With no relation the location rows are probed in the walk's order, and
+    /// no common table expression is read.
     #[test]
     fn a_walk_without_a_relation_probes_its_rows_in_walk_order() {
-        let rendered = nearest_matches(walk(None), 10).to_string(PostgresQueryBuilder);
-        assert!(!rendered.contains("WITH"), "{rendered}");
-        assert!(
-            rendered.contains("FROM (SELECT \"entity_key\" FROM \"entity_search\" AS \"nearest\" LIMIT 50) AS \"nearest\""),
-            "{rendered}"
+        assert_statement_snapshot!(
+            "nearest-matches-a-walk-without-a-relation-probes-its-rows-in-walk-order",
+            nearest_matches(walk(None), 10)
         );
-        assert!(rendered.contains("ON TRUE LIMIT 10) AS \"nearest_matches\""), "{rendered}");
     }
 }

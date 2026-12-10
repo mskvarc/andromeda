@@ -270,7 +270,8 @@ pub(crate) const fn target_action(target: MaintenanceTarget) -> MaintenanceActio
             | HeapTarget::TemporalAppendIntents
             | HeapTarget::SnapshotNotificationOutbox
             | HeapTarget::EntitySearch
-            | HeapTarget::TemporalAttributeStreams,
+            | HeapTarget::TemporalAttributeStreams
+            | HeapTarget::EntityLocation,
         ) => MaintenanceAction::Vacuum,
         MaintenanceTarget::Statistics(
             HeapTarget::CurrentAttributes
@@ -282,7 +283,8 @@ pub(crate) const fn target_action(target: MaintenanceTarget) -> MaintenanceActio
             | HeapTarget::TemporalAppendIntents
             | HeapTarget::SnapshotNotificationOutbox
             | HeapTarget::EntitySearch
-            | HeapTarget::TemporalAttributeStreams,
+            | HeapTarget::TemporalAttributeStreams
+            | HeapTarget::EntityLocation,
         ) => MaintenanceAction::Analyze,
         MaintenanceTarget::Columnstore(HistoryTable::AttributeHistory) => MaintenanceAction::Recompress,
         MaintenanceTarget::Repack(
@@ -295,7 +297,8 @@ pub(crate) const fn target_action(target: MaintenanceTarget) -> MaintenanceActio
             | HeapTarget::TemporalAppendIntents
             | HeapTarget::SnapshotNotificationOutbox
             | HeapTarget::EntitySearch
-            | HeapTarget::TemporalAttributeStreams,
+            | HeapTarget::TemporalAttributeStreams
+            | HeapTarget::EntityLocation,
         ) => MaintenanceAction::Repack,
     }
 }
