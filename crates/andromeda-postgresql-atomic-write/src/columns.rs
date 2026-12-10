@@ -11,11 +11,13 @@ use andromeda_context_commit::{
     precondition::Precondition,
     projected_attributes::ProjectedAttributes,
 };
+use andromeda_ngsi_ld_entity::{entity_state::EntityState, geo_value::GeoValue};
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_persistence_failure::persistence_failure::PersistenceFailure;
 use andromeda_postgresql_attribute_instance::{flatten::FlattenError, name_keys::NameKeys};
 use andromeda_postgresql_context_store::{
     current_attribute::{
+        hoisted_grain::HoistedGeometry,
         row_edit::{Ordinals, RowEdit},
         staged_grains::StagedGrains,
         staged_rows::StagedRows,
@@ -80,8 +82,14 @@ pub(crate) fn columns_for<'a>(
         columns
             .latest_observed_ats
             .push(edit_rows.iter().filter_map(|row| row.members.observed_at).max());
-        rows.push(write.entity_id.as_ref(), edit_rows, keys)
-            .map_err(|error| CommitError::Persistence(PersistenceFailure::Unencodable.record(&error)))?;
+        let replaced_location = record.replaces.as_deref().and_then(EntityState::location_without_dataset_id);
+        rows.push(
+            write.entity_id.as_ref(),
+            edit_rows,
+            keys,
+            row.hoisted(record.location_change, replaced_location),
+        )
+        .map_err(|error| CommitError::Persistence(PersistenceFailure::Unencodable.record(&error)))?;
         grains.push(write.entity_id.as_ref(), &edit, keys).map_err(|error| flatten_failure(&error))?;
         columns
             .push_location(row.staged(record.location_change, state.location_geometry()))
@@ -146,6 +154,22 @@ impl StoredRow {
             (StoredRow::AsRead, GeometryChange::Changed) | (StoredRow::Unknown, GeometryChange::Changed | GeometryChange::Unchanged) => {
                 StagedGeometry::Written(geometry)
             }
+        }
+    }
+
+    /// What the write does to the written geometry of the hoisted row it
+    /// stages, the replaced state having held its `location` instance without
+    /// a `datasetId` as `replaced`: kept when the stored row is the one the
+    /// write read, the write leaves the geometry unchanged, and the replaced
+    /// instance held a `GeoJSON` geometry object (clause 4.7.1), which the
+    /// stored row holds as written. One written as a JSON string (clause
+    /// 4.7.2) left the row no geometry to keep.
+    const fn hoisted(self, change: GeometryChange, replaced: Option<&GeoValue>) -> HoistedGeometry {
+        match (self, change, replaced) {
+            (StoredRow::AsRead, GeometryChange::Unchanged, Some(GeoValue::Geometry(_))) => HoistedGeometry::Kept,
+            (StoredRow::AsRead, GeometryChange::Unchanged, Some(GeoValue::Encoded(_)) | None)
+            | (StoredRow::AsRead | StoredRow::Unknown, GeometryChange::Changed, Some(GeoValue::Geometry(_) | GeoValue::Encoded(_)) | None)
+            | (StoredRow::Unknown, GeometryChange::Unchanged, Some(GeoValue::Geometry(_) | GeoValue::Encoded(_)) | None) => HoistedGeometry::Written,
         }
     }
 }
@@ -538,6 +562,101 @@ mod tests {
         let indexed: Vec<_> = writes.iter().enumerate().collect();
         let columns = columns_for(&indexed, &located_names(), &HashSet::new(), Ordinals::Relative).expect("valid columns");
         assert!(columns.entities.locations[0].ewkb().is_some(), "{:?}", columns.entities.locations);
+    }
+
+    /// A Point at 13.4, 52.5 as the `GeoJSON` vocabulary node expansion keeps
+    /// (clause 4.7.1).
+    fn point_node() -> Value {
+        json!({
+            "@type": ["https://purl.org/geojson/vocab#Point"],
+            "https://purl.org/geojson/vocab#coordinates": [{"@list": [{"@value": 13.4}, {"@value": 52.5}]}]
+        })
+    }
+
+    /// The same Point written as a JSON string (clause 4.7.2).
+    fn point_text() -> Value {
+        json!({"@value": r#"{"type":"Point","coordinates":[13.4,52.5]}"#})
+    }
+
+    /// A Vehicle whose default `location` holds `value`, observed at
+    /// `observed_at` where one is given, its instances stamped as a write
+    /// settles them.
+    fn located_vehicle(value: &Value, observed_at: Option<&str>) -> Arc<EntityState> {
+        let mut location = json!({
+            "@type": ["https://uri.etsi.org/ngsi-ld/GeoProperty"],
+            "https://uri.etsi.org/ngsi-ld/hasValue": [value]
+        });
+        if let Some(instant) = observed_at {
+            location["https://uri.etsi.org/ngsi-ld/observedAt"] = json!([{"@type": "https://uri.etsi.org/ngsi-ld/DateTime", "@value": instant}]);
+        }
+        let document = json!([{"@id": "urn:ngsi-ld:A", "@type": [VEHICLE], LOCATION: [location]}]);
+        let mut state = EntityState::from_slice(&serde_json::to_vec(&document).expect("JSON")).expect("a stored entity decodes");
+        state.stamp_attribute_instants(None, SystemInstant::new(Utc::now()));
+        Arc::new(state)
+    }
+
+    /// The hoisted geometry each row of the update of `previous` into
+    /// `current`, holding under `precondition`, stages, beside whether the
+    /// location row keeps its geometry.
+    fn staged_hoisted_geometries(
+        previous: &Arc<EntityState>,
+        current: Arc<EntityState>,
+        precondition: Precondition,
+    ) -> (Vec<StagedGeometry<Vec<u8>>>, Vec<bool>) {
+        let writes = [AtomicWrite::builder()
+            .entity_id(Arc::new("urn:ngsi-ld:A".parse::<Identifier>().expect("valid entity URI")))
+            .entity(EntityMutation::Update(EntityRecord::replacing(previous, current).expect("a projection")))
+            .precondition(precondition)
+            .build()];
+        let indexed: Vec<_> = writes.iter().enumerate().collect();
+        let columns = columns_for(&indexed, &located_names(), &HashSet::new(), Ordinals::Relative).expect("valid columns");
+        (
+            columns.rows.hoisted_geometries().to_vec(),
+            columns.entities.locations.iter().map(StagedGeometry::is_kept).collect(),
+        )
+    }
+
+    /// Restating the default `location` (clause 4.5.5) with a new
+    /// `observedAt` rewrites its row, but an update holding against its read
+    /// whose replaced instance held the same geometry as a `GeoJSON` object
+    /// keeps the geometry the hoisted row holds and encodes none.
+    #[test]
+    fn a_location_unchanged_since_the_read_is_kept_on_its_hoisted_row() {
+        let previous = located_vehicle(&point_node(), None);
+        let current = located_vehicle(&point_node(), Some("2026-01-01T00:00:00Z"));
+        pretty_assertions::assert_eq!(
+            staged_hoisted_geometries(&previous, current, Precondition::UnchangedSince(EntityVersion::new(1, 1))),
+            (vec![StagedGeometry::Kept], vec![true])
+        );
+    }
+
+    /// Clause 4.7.2: the hoisted row of a `location` written as a JSON string
+    /// holds no geometry, so the same geometry written as an object next is
+    /// encoded onto the row, though the location row keeps its own.
+    #[test]
+    fn a_location_turned_from_a_string_into_a_geometry_is_written_on_its_hoisted_row() {
+        let previous = located_vehicle(&point_text(), None);
+        let current = located_vehicle(&point_node(), None);
+        let (staged, location_kept) = staged_hoisted_geometries(&previous, current, Precondition::UnchangedSince(EntityVersion::new(1, 1)));
+        assert!(
+            matches!(staged.as_slice(), [StagedGeometry::Written(Some(ewkb))] if !ewkb.is_empty()),
+            "{staged:?}"
+        );
+        pretty_assertions::assert_eq!(location_kept, vec![true]);
+    }
+
+    /// An overwrite cannot know the stored row holds the geometry it read,
+    /// so it writes the geometry onto the hoisted row.
+    #[test]
+    fn an_overwrite_writes_the_location_on_its_hoisted_row() {
+        let previous = located_vehicle(&point_node(), None);
+        let current = located_vehicle(&point_node(), Some("2026-01-01T00:00:00Z"));
+        let (staged, location_kept) = staged_hoisted_geometries(&previous, current, Precondition::None);
+        assert!(
+            matches!(staged.as_slice(), [StagedGeometry::Written(Some(ewkb))] if !ewkb.is_empty()),
+            "{staged:?}"
+        );
+        pretty_assertions::assert_eq!(location_kept, vec![false]);
     }
 
     /// An update that states the state it read stages only what differs from

@@ -18,18 +18,17 @@ use crate::q_predicate::{
 };
 use andromeda_ngsi_ld_query::standing_instant::StandingInstant;
 use andromeda_postgresql_schema::{
-    current::{CurrentAttributes, EntityLocation, SubAttribute},
+    current::{CurrentAttributes, SubAttribute},
     temporal::AttributeHistory,
 };
 use andromeda_postgresql_seaquery::{
-    branch::qualified,
     literal::{false_literal, int_literal, text_literal},
     operator::null_if,
     structured_value::sub_attribute_value_object,
 };
 use andromeda_postgresql_stored_form::{history_grain::HistoryGrain, hoisted_instance::written_geometry};
 use andromeda_postgresql_stored_values::{value_kind::ValueKind, value_placement::ValueField};
-use sea_query::{Alias, DynIden, Expr as SeaExpr, ExprTrait, IntoIden, SimpleExpr};
+use sea_query::{Alias, Expr as SeaExpr, ExprTrait, IntoIden, SimpleExpr};
 use std::iter;
 
 /// The top-level row a probe reads, whose `sub_attributes` a sub-attribute
@@ -135,14 +134,14 @@ impl InstanceRow {
         }
     }
 
-    /// The geometry the instance holds as written. A current row reads the
-    /// hoisted instance's from its location row in the branch `schema`, since
-    /// the hoisted row holds none of its own; a history row and an element
-    /// hold their own.
+    /// The geometry the instance holds as written. A current row holds it in
+    /// `value_geometry`, or the hoisted row in its unindexed
+    /// `hoisted_geometry`; a history row and an element hold it in their
+    /// geometry field.
     #[must_use]
-    pub fn written_geometry(self, schema: Option<&DynIden>) -> SimpleExpr {
+    pub fn written_geometry(self) -> SimpleExpr {
         match self {
-            InstanceRow::Current => written_geometry(&Ca.into_iden(), qualified(schema, EntityLocation::Table)),
+            InstanceRow::Current => written_geometry(&Ca.into_iden()),
             InstanceRow::History | InstanceRow::Element(_) => self.value(ValueColumn::Field(ValueField::Geometry)),
         }
     }

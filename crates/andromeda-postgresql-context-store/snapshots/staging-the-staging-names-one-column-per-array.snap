@@ -33,6 +33,7 @@ WITH
     "r"."expires_at" AS "expires_at",
     "r"."sub_attributes" AS "sub_attributes",
     "r"."sub_eq_keys"::bigint[] AS "sub_eq_keys",
+    ST_GeomFromEWKB("r"."hoisted_geometry") AS "hoisted_geometry",
     (
       CASE
         WHEN (
@@ -41,6 +42,7 @@ WITH
         ELSE ST_MakeValid(ST_GeomFromEWKB("r"."value_geometry"))
       END
     ) AS "value_geometry_valid",
+    "r"."hoisted_kept" AS "hoisted_kept",
     "r"."shift" AS "shift",
     "r"."after_attribute_name_key" AS "after_attribute_name_key",
     "r"."after_dataset_key" AS "after_dataset_key",
@@ -76,10 +78,12 @@ WITH
       $27::timestamptz[],
       $28::sub_attribute_tree[],
       $29::text[],
-      $30::integer[],
-      $31::integer[],
-      $32::text[],
-      $33::integer[]
+      $30::bytea[],
+      $31::boolean[],
+      $32::integer[],
+      $33::integer[],
+      $34::text[],
+      $35::integer[]
     ) AS r(
       id,
       attribute_name_key,
@@ -110,6 +114,8 @@ WITH
       expires_at,
       sub_attributes,
       sub_eq_keys,
+      hoisted_geometry,
+      hoisted_kept,
       shift,
       after_attribute_name_key,
       after_dataset_key,
@@ -150,3 +156,5 @@ SELECT
 31: Array ARRAY [30]
 32: Array ARRAY [31]
 33: Array ARRAY [32]
+34: Array ARRAY [33]
+35: Array ARRAY [34]

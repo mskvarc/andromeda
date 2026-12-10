@@ -19,7 +19,7 @@ use crate::{
     },
 };
 use andromeda_postgresql_stored_values::attribute_name_key::AttributeNameKey;
-use sea_query::{Condition, DynIden};
+use sea_query::Condition;
 
 /// The stored instances a compiled `q` reads.
 #[derive(Debug, Clone, Copy)]
@@ -37,15 +37,6 @@ pub enum InstanceScan<'a> {
 }
 
 impl InstanceScan<'_> {
-    /// The branch schema every relation the scan reads is qualified with.
-    #[must_use]
-    pub const fn schema(&self) -> Option<&DynIden> {
-        match self {
-            InstanceScan::Current(rows) | InstanceScan::Walked(rows) => rows.schema(),
-            InstanceScan::History(window) => window.schema(),
-        }
-    }
-
     /// The row each instance the scan reads is held in.
     #[must_use]
     pub const fn row(&self) -> ProbedRow {

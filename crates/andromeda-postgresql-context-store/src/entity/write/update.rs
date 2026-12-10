@@ -384,11 +384,7 @@ impl EntityRepository {
 #[cfg(test)]
 mod tests {
     use crate::{
-        current_attribute::{
-            staged_grains::StagedGrains,
-            staged_rows::StagedRows,
-            staging::{PLACEMENT_COLUMNS, ROW_COLUMNS},
-        },
+        current_attribute::{staged_grains::StagedGrains, staged_rows::StagedRows, staging::staged_columns},
         entity::{
             params::PreparedEntityColumns,
             write::{
@@ -443,7 +439,7 @@ mod tests {
         // their five columns and the overwritten Entities one array, and the
         // removal groups bind their four columns and the dataset keys they
         // bound.
-        let binds = update_staging_columns().len() + 1 + ROW_COLUMNS.len() + PLACEMENT_COLUMNS.len() + 5 + 5 + 5 + 1 + 4 + 1;
+        let binds = update_staging_columns().len() + staged_columns().len() + 5 + 5 + 5 + 1 + 4 + 1;
         pretty_assertions::assert_eq!(
             placeholders(&sql),
             (1..=u32::try_from(binds).expect("a small count")).collect::<BTreeSet<u32>>()

@@ -28,12 +28,16 @@ const VALUE_COLUMNS: [&str; 9] = [
     "value_long_uri",
 ];
 
+/// The column the hoisted row holds its written geometry in, which no index
+/// names.
+const HOISTED_GEOMETRY: &str = "hoisted_geometry";
+
 /// The value kind codes and the columns each may populate.
 const VALUE_KIND_COLUMNS: [(u8, &[&str]); 9] = [
     (1, &["value_number"]),
     (2, &["value_string", "value_long_text"]),
     (3, &["value_boolean"]),
-    (4, &["value_geometry"]),
+    (4, &["value_geometry", HOISTED_GEOMETRY]),
     (5, &["value_object"]),
     (6, &["value_date_time"]),
     (7, &["value_uri", "value_long_uri"]),
@@ -78,34 +82,39 @@ fn an_element_names_its_parent_by_an_integer_position() -> Result<(), PinError> 
 /// A queue holds an Entity's state as `attribute_instance_record`s, which
 /// decode as `current_attributes` rows do: the record is the table's columns
 /// but `entity_key` and the `sub_eq_keys`, `value_geometry_valid`,
-/// `value_geometry_reach` and `is_hoisted` a write derives from the instance
-/// and its grain, in order and with the same types.
+/// `value_geometry_reach`, `is_hoisted` and `hoisted_geometry` a write
+/// derives from the instance and its grain, in order and with the same types.
+/// The record holds every geometry in `value_geometry`.
 #[test]
 fn an_instance_record_declares_the_current_attributes_columns_in_order() -> Result<(), PinError> {
     let schema = schema()?;
-    let derived = ["entity_key", "sub_eq_keys", "value_geometry_valid", "value_geometry_reach", "is_hoisted"];
+    let derived = [
+        "entity_key",
+        "sub_eq_keys",
+        "value_geometry_valid",
+        "value_geometry_reach",
+        "is_hoisted",
+        "hoisted_geometry",
+    ];
     let record = fields(&schema, "attribute_instance_record", &derived);
     assert!(!record.is_empty(), "no migration declares attribute_instance_record");
     assert_eq!(record, fields(&schema, TABLE, &derived));
     Ok(())
 }
 
-/// Every row holds one value column, the one its kind pins, but the hoisted
-/// row of the geometry kind, whose location row holds its geometry and which
-/// holds none of its own.
+/// Every row holds one value column, the one its kind pins; the hoisted row
+/// of the geometry kind holds its geometry in `hoisted_geometry` and nothing
+/// in the columns the instance geometry indexes name, and every other row of
+/// that kind holds it in `value_geometry`.
 #[test]
 fn every_value_kind_pins_exactly_one_column() -> Result<(), PinError> {
     let schema = schema()?;
     let presence = constraint_definition(&schema, "chk_ca_value_presence")?;
     let values = VALUE_COLUMNS.join(", ");
-    assert_eq!(
-        presence,
-        format!("check (num_nonnulls({values}) = 1 or (is_hoisted and value_kind = 4 and num_nonnulls({values}) = 0)) not valid")
-    );
+    assert_eq!(presence, format!("check (num_nonnulls({values}, {HOISTED_GEOMETRY}) = 1) not valid"));
     let placement = constraint_definition(&schema, "chk_ca_value_kind_column")?;
     for (code, columns) in VALUE_KIND_COLUMNS {
         let arm = match columns {
-            ["value_geometry"] => format!("(value_kind = {code} and (value_geometry is not null or (is_hoisted and num_nonnulls({values}) = 0)))"),
             [column] => format!("(value_kind = {code} and {column} is not null)"),
             many => format!("(value_kind = {code} and num_nonnulls({}) = 1)", many.join(", ")),
         };
@@ -113,20 +122,25 @@ fn every_value_kind_pins_exactly_one_column() -> Result<(), PinError> {
     }
     assert_eq!(
         constraint_definition(&schema, "chk_ca_hoisted_geometry")?,
-        "check (not is_hoisted or num_nonnulls(value_geometry, value_geometry_valid, value_geometry_reach) = 0) not valid"
+        "check ((hoisted_geometry is null or (is_hoisted and value_kind = 4)) and (not is_hoisted or num_nonnulls(value_geometry, value_geometry_valid, value_geometry_reach) = 0)) not valid"
+    );
+    assert_eq!(
+        constraint_definition(&schema, "chk_ca_hoisted_geometry_form")?,
+        "check (hoisted_geometry is null or (st_srid(hoisted_geometry) = 4326 and st_zmflag(hoisted_geometry) in (0, 2))) not valid"
     );
     // A hoisted row of the string kind holds a clause 4.7.2 geometry string
-    // and no members; only the hoisted geometry row keeps its members beside
-    // the geometry its location row holds.
+    // and no members; a row of the geometry kind keeps its members beside the
+    // geometry, in whichever column it holds it.
     assert_eq!(
         constraint_definition(&schema, "chk_ca_value_geometry_members")?,
-        "check (value_geometry_members is null or ((value_geometry is not null or (is_hoisted and value_kind = 4)) and jsonb_typeof(value_geometry_members) = 'object')) not valid"
+        "check (value_geometry_members is null or (num_nonnulls(value_geometry, hoisted_geometry) = 1 and jsonb_typeof(value_geometry_members) = 'object')) not valid"
     );
     for checked in [
         "chk_ca_value_presence",
         "chk_ca_value_kind_column",
         "chk_ca_value_geometry_members",
         "chk_ca_hoisted_geometry",
+        "chk_ca_hoisted_geometry_form",
     ] {
         assert!(
             schema
@@ -223,9 +237,9 @@ fn the_typed_value_indexes_hold_the_entity_key_and_expiry() -> Result<(), PinErr
     Ok(())
 }
 
-/// The default `location` instance is read hoisted from its location row, so
-/// neither instance geometry index holds it, and its row holds no geometry
-/// for a move to change.
+/// Every geo-query reads the default `location` instance hoisted from its
+/// location row, so neither instance geometry index holds it, and its row
+/// holds nothing in the columns they name for a move to change.
 #[test]
 fn the_instance_geometry_indexes_leave_the_hoisted_instance_out() -> Result<(), PinError> {
     let schema = schema()?;
@@ -239,6 +253,43 @@ fn the_instance_geometry_indexes_leave_the_hoisted_instance_out() -> Result<(), 
         index_definition(&schema, "idx_ca_entity_geometry")?,
         format!("on {TABLE} (attribute_name_key, entity_key) where value_geometry is not null and not is_hoisted")
     );
+    Ok(())
+}
+
+/// PostgreSQL rewrites a row heap-only only when no column an index names
+/// changes, in its keys, its expressions, its included columns or its
+/// predicate, so no index and no key constraint of the relation may name the
+/// column a move of the hoisted row rewrites.
+#[test]
+fn no_index_names_the_hoisted_geometry() -> Result<(), PinError> {
+    let schema = schema()?;
+    let column = schema
+        .columns()
+        .iter()
+        .find(|column| column.relation() == TABLE && column.name() == HOISTED_GEOMETRY)
+        .ok_or_else(|| PinError::Missing(format!("{TABLE}.{HOISTED_GEOMETRY}")))?;
+    assert_eq!(written(&schema, column.origin(), column.definition()), "geometry compression lz4");
+    let indexes: Vec<_> = schema.indexes().iter().filter(|index| index.table() == TABLE).collect();
+    assert!(!indexes.is_empty(), "no migration indexes {TABLE}");
+    for index in indexes {
+        assert!(
+            !index.referenced_columns().iter().chain(index.included()).any(|named| named == HOISTED_GEOMETRY),
+            "{} names {HOISTED_GEOMETRY}",
+            index.name()
+        );
+    }
+    for keyed in schema.constraints().iter().filter(|constraint| {
+        constraint.table() == TABLE
+            && matches!(
+                constraint.kind(),
+                ConstraintKind::PrimaryKey | ConstraintKind::Unique | ConstraintKind::Exclusion
+            )
+    }) {
+        assert!(
+            !keyed.columns().iter().any(|named| named == HOISTED_GEOMETRY),
+            "{keyed:?} names {HOISTED_GEOMETRY}"
+        );
+    }
     Ok(())
 }
 

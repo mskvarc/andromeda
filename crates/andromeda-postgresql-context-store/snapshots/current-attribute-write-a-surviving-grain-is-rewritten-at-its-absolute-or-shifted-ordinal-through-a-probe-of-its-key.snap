@@ -32,6 +32,12 @@ SET
   "expires_at" = "restated"."expires_at",
   "sub_attributes" = "restated"."sub_attributes",
   "sub_eq_keys" = "restated"."sub_eq_keys",
+  "hoisted_geometry" = (
+    CASE
+      WHEN ("restated"."hoisted_kept") THEN "current_attributes"."hoisted_geometry"
+      ELSE "restated"."hoisted_geometry"
+    END
+  ),
   "value_geometry_valid" = "restated"."value_geometry_valid"
 FROM
   (
@@ -65,8 +71,10 @@ FROM
       "instances"."expires_at",
       "instances"."sub_attributes",
       "instances"."sub_eq_keys",
+      "instances"."hoisted_geometry",
       "instances"."value_geometry_valid",
-      "instances"."shift"
+      "instances"."shift",
+      "instances"."hoisted_kept"
     FROM
       "ins"
       JOIN "instances" ON "instances"."id" = "ins"."id" OFFSET 0
@@ -102,6 +110,7 @@ WHERE
       "current_attributes"."expires_at",
       "current_attributes"."sub_attributes",
       "current_attributes"."sub_eq_keys",
+      "current_attributes"."hoisted_geometry",
       "current_attributes"."value_geometry_valid"
     ) IS DISTINCT FROM (
       "restated"."is_hoisted",
@@ -132,6 +141,12 @@ WHERE
       "restated"."expires_at",
       "restated"."sub_attributes",
       "restated"."sub_eq_keys",
+      (
+        CASE
+          WHEN ("restated"."hoisted_kept") THEN "current_attributes"."hoisted_geometry"
+          ELSE "restated"."hoisted_geometry"
+        END
+      ),
       "restated"."value_geometry_valid"
     )
   )

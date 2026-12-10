@@ -14,25 +14,7 @@ SELECT
   "ca"."value_number",
   "ca"."value_boolean",
   "ca"."value_date_time",
-  (
-    CASE
-      WHEN (
-        "ca"."is_hoisted"
-        AND "ca"."value_kind" = (4)
-      ) THEN (
-        SELECT
-          COALESCE(
-            "hoisted_location"."location_written",
-            "hoisted_location"."location"
-          )
-        FROM
-          "snap_5_stg"."entity_location" AS "hoisted_location"
-        WHERE
-          "hoisted_location"."entity_key" = "ca"."entity_key"
-      )
-      ELSE "ca"."value_geometry"
-    END
-  ) AS "value_geometry",
+  COALESCE("ca"."value_geometry", "ca"."hoisted_geometry") AS "value_geometry",
   "ca"."value_geometry_members",
   "ca"."value_object",
   "ca"."value_datatype_key",

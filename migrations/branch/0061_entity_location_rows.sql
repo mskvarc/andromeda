@@ -29,45 +29,45 @@
 -- share: the key leads, and the type keys, which a move leaves alone, close
 -- the row. The fillfactor keeps that room on every page.
 --
--- The hoisted `current_attributes` row, the one marked `is_hoisted`, holds no
--- geometry of its own from here on: its `value_geometry`,
--- `value_geometry_valid` and `value_geometry_reach` are NULL, and where it is
--- of the geometry kind its location row holds them, the written geometry in
--- `location_written` where it differs from the repaired one in `location`. A
--- hoisted row of the string kind holds a geometry written as a JSON string
--- (clause 4.7.2) in its own `value_string`; its location row holds the
--- geometry the string parses into, which no reader of the instance reads. The
--- instance geometry indexes name those three columns, and PostgreSQL rewrites
--- a row heap-only only when no column an index names changes, whatever the
--- index's predicate makes of the row; a hoisted row holding none changes none
--- on a move. A reader of the geometry of a hoisted row of the geometry kind
--- reads it from the location row by its primary key.
+-- The hoisted `current_attributes` row, the one marked `is_hoisted`, holds
+-- its written geometry from here on in `hoisted_geometry`, a column no index
+-- names, and nothing in `value_geometry`, `value_geometry_valid` and
+-- `value_geometry_reach`, which the instance geometry indexes name.
+-- PostgreSQL rewrites a row heap-only only when no column an index names in
+-- its key, its expression or its predicate changes, so a move rewrites the
+-- hoisted row heap-only while its page has room, and no index may ever name
+-- `hoisted_geometry`. Every reader of the instance reads the written geometry
+-- from the row it already reads, as `coalesce(value_geometry,
+-- hoisted_geometry)`; the location row holds the repaired form the
+-- geo-queries, the distance orderings and the spatial index read. A hoisted
+-- row of the string kind holds a geometry written as a JSON string (clause
+-- 4.7.2) in its own `value_string` and nothing in `hoisted_geometry`; its
+-- location row holds the geometry the string parses into, which no reader of
+-- the instance reads.
 --
 -- Codes:
 --
---   current_attributes.value_kind: 2 string, 4 geometry
+--   current_attributes.value_kind: 4 geometry
 --
--- The checks of `current_attributes` that require a geometry of a row of the
--- geometry kind admit the hoisted row of that kind without one, and its
--- `bbox` and foreign members beside none. They are added
--- `not valid`, so they test the rows written from now on, and are validated
--- on their own later.
+-- The checks of `current_attributes` that place the geometry of a row of the
+-- geometry kind admit it in `hoisted_geometry` on the hoisted row alone, and
+-- in `value_geometry` on every other row. They are added `not valid`, so they
+-- test the rows written from now on, and are validated on their own later.
 --
 -- The rows are backfilled from the search rows inside the migrator's
 -- transaction, before the broker serves the schema, in one pass over
--- `entity_search` and a probe of the hoisted row of each; each keeps the
--- `written_xid` of its search row, so the spatial index catch-up reads none
--- of them again. The indexes are built after the backfill, each in one pass
--- over the new table. Dropping the moved columns of `entity_search` rewrites
--- no row: PostgreSQL marks them dropped, and the next write of each row
--- leaves their values out. The hoisted rows whose location row holds their
--- written geometry are then rewritten without it in one pass, firing the
--- statement-level reference checks of `current_attributes` once over every
--- rewritten row; those checks run after the earlier migrations narrowed them
--- to the keys an update adds, so the pass locks no `entities` row. A hoisted
--- row of the geometry kind whose location row holds another geometry, or none,
--- keeps its own, and the validation of `chk_ca_hoisted_geometry` refuses it
--- rather than lose it.
+-- `entity_search`; each keeps the `written_xid` of its search row, so the
+-- spatial index catch-up reads none of them again. The indexes are built after
+-- the backfill, each in one pass over the new table. Dropping the moved
+-- columns of `entity_search` rewrites no row: PostgreSQL marks them dropped,
+-- and the next write of each row leaves their values out. Adding
+-- `hoisted_geometry` without a default rewrites no row either. The hoisted
+-- rows of the geometry kind then move their geometry into it in one pass,
+-- firing the statement-level reference checks of `current_attributes` once
+-- over every rewritten row; those checks run after the earlier migrations
+-- narrowed them to the keys an update adds, so the pass locks no `entities`
+-- row. A moved row keeps its size, the geometry taking the room the indexed
+-- column gives up.
 -- ============================================================================
 create table entity_location (
     entity_key bigint not null,
@@ -99,11 +99,6 @@ create table entity_location (
     -- 2 km. The spatial index keys `coalesce(location_reach, location)`, so a
     -- long edge bowing past its vertices is not dropped by a box test.
     location_reach geometry compression lz4,
-    -- The `location` as written where it is invalid and `location` holds its
-    -- repaired form, NULL where the written one is valid: the hoisted
-    -- `current_attributes` row holds no geometry, and a read renders the
-    -- instance from these two.
-    location_written geometry compression lz4,
     -- `entity_type_names` keys, as the Entity's search row holds them.
     entity_type_name_keys integer[] compression lz4 not null,
     constraint pk_entity_location primary key (entity_key),
@@ -111,8 +106,7 @@ create table entity_location (
     constraint chk_entity_location_entity_type_name_keys_present check (cardinality(entity_type_name_keys) > 0),
     constraint chk_entity_location_srid check (location is null or st_srid(location) = 4326),
     constraint chk_entity_location_zm check (location is null or st_zmflag(location) in (0, 2)),
-    constraint chk_entity_location_reach check (location_reach is null or (location is not null and st_srid(location_reach) = 4326 and location_reach ~ location)),
-    constraint chk_entity_location_written check (location_written is null or (location is not null and st_srid(location_written) = 4326 and st_zmflag(location_written) in (0, 2)))
+    constraint chk_entity_location_reach check (location_reach is null or (location is not null and st_srid(location_reach) = 4326 and location_reach ~ location))
 )
 with (
     vacuum_truncate = false,
@@ -124,16 +118,12 @@ with (
     autovacuum_vacuum_cost_delay = 0
 );
 
--- The hoisted row of the geometry kind holds the written geometry, and its
--- repaired form only where the written one is invalid, so the written one is
--- carried over where the two differ.
 insert into entity_location (
     entity_key,
     location_expires_at,
     written_xid,
     location,
     location_reach,
-    location_written,
     entity_type_name_keys)
 select
     s.entity_key,
@@ -141,14 +131,9 @@ select
     s.written_xid,
     s.location,
     s.location_reach,
-    hoisted.value_geometry,
     s.entity_type_name_keys
 from
     entity_search as s
-    left join current_attributes as hoisted on hoisted.entity_key = s.entity_key
-        and hoisted.is_hoisted
-        and hoisted.value_kind = 4
-        and hoisted.value_geometry_valid is not null
 where
     s.location is not null;
 
@@ -185,32 +170,30 @@ alter table entity_search
     drop column location_expires_at,
     drop column written_xid;
 
--- A row of the geometry kind holds its geometry, unless it is the hoisted row,
--- which holds none, its location row holding it instead. A row of any other
--- kind holds no geometry, hoisted or not.
+-- The hoisted row of the geometry kind holds its written geometry in
+-- `hoisted_geometry` and nothing in the three indexed geometry columns; every
+-- other row of that kind holds it in `value_geometry`, and a row of any other
+-- kind holds no geometry, hoisted or not. Every row still holds exactly one
+-- value column.
 alter table current_attributes
+    add column hoisted_geometry geometry compression lz4,
     drop constraint chk_ca_value_presence,
     drop constraint chk_ca_value_kind_column,
     drop constraint chk_ca_value_geometry_members,
-    add constraint chk_ca_value_presence check (num_nonnulls(value_number, value_string, value_boolean, value_geometry, value_object, value_date_time, value_uri, value_long_text, value_long_uri) = 1 or (is_hoisted and value_kind = 4 and num_nonnulls(value_number, value_string, value_boolean, value_geometry, value_object, value_date_time, value_uri, value_long_text, value_long_uri) = 0)) not valid,
-    add constraint chk_ca_value_kind_column check ((value_kind = 1 and value_number is not null) or (value_kind = 2 and num_nonnulls(value_string, value_long_text) = 1) or (value_kind = 3 and value_boolean is not null) or (value_kind = 4 and (value_geometry is not null or (is_hoisted and num_nonnulls(value_number, value_string, value_boolean, value_geometry, value_object, value_date_time, value_uri, value_long_text, value_long_uri) = 0))) or (value_kind = 5 and value_object is not null) or (value_kind = 6 and value_date_time is not null) or (value_kind = 7 and num_nonnulls(value_uri, value_long_uri) = 1) or (value_kind = 8 and value_string is not null) or (value_kind = 9 and value_string is not null) or (value_kind = 10 and value_number is not null and num_nonnulls(value_datatype_key, value_type_key) > 0) or (value_kind = 11 and value_boolean is not null and num_nonnulls(value_datatype_key, value_type_key) > 0)) not valid,
-    add constraint chk_ca_value_geometry_members check (value_geometry_members is null or ((value_geometry is not null or (is_hoisted and value_kind = 4)) and jsonb_typeof(value_geometry_members) = 'object')) not valid,
-    add constraint chk_ca_hoisted_geometry check (not is_hoisted or num_nonnulls(value_geometry, value_geometry_valid, value_geometry_reach) = 0) not valid;
+    add constraint chk_ca_value_presence check (num_nonnulls(value_number, value_string, value_boolean, value_geometry, value_object, value_date_time, value_uri, value_long_text, value_long_uri, hoisted_geometry) = 1) not valid,
+    add constraint chk_ca_value_kind_column check ((value_kind = 1 and value_number is not null) or (value_kind = 2 and num_nonnulls(value_string, value_long_text) = 1) or (value_kind = 3 and value_boolean is not null) or (value_kind = 4 and num_nonnulls(value_geometry, hoisted_geometry) = 1) or (value_kind = 5 and value_object is not null) or (value_kind = 6 and value_date_time is not null) or (value_kind = 7 and num_nonnulls(value_uri, value_long_uri) = 1) or (value_kind = 8 and value_string is not null) or (value_kind = 9 and value_string is not null) or (value_kind = 10 and value_number is not null and num_nonnulls(value_datatype_key, value_type_key) > 0) or (value_kind = 11 and value_boolean is not null and num_nonnulls(value_datatype_key, value_type_key) > 0)) not valid,
+    add constraint chk_ca_value_geometry_members check (value_geometry_members is null or (num_nonnulls(value_geometry, hoisted_geometry) = 1 and jsonb_typeof(value_geometry_members) = 'object')) not valid,
+    add constraint chk_ca_hoisted_geometry check ((hoisted_geometry is null or (is_hoisted and value_kind = 4)) and (not is_hoisted or num_nonnulls(value_geometry, value_geometry_valid, value_geometry_reach) = 0)) not valid,
+    add constraint chk_ca_hoisted_geometry_form check (hoisted_geometry is null or (st_srid(hoisted_geometry) = 4326 and st_zmflag(hoisted_geometry) in (0, 2))) not valid;
 
 update
     current_attributes
 set
+    hoisted_geometry = value_geometry,
     value_geometry = null,
     value_geometry_valid = null,
     value_geometry_reach = null
 where
     is_hoisted
     and value_kind = 4
-    and value_geometry is not null
-    and exists (
-        select
-        from
-            entity_location as l
-        where
-            l.entity_key = current_attributes.entity_key
-            and coalesce(l.location_written, l.location) = current_attributes.value_geometry);
+    and value_geometry is not null;

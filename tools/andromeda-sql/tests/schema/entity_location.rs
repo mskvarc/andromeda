@@ -30,7 +30,6 @@ fn the_unchanging_columns_lead_and_close_the_row() -> Result<(), PinError> {
             "written_xid",
             "location",
             "location_reach",
-            "location_written",
             "entity_type_name_keys",
         ]
     );

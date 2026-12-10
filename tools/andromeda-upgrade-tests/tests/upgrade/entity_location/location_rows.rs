@@ -1,9 +1,10 @@
 //! Each located Entity has a location row after the upgrade, in the live
-//! branch and in a Snapshot's, holding its type keys and its `location` as
-//! written: a valid geometry as the search row held it, an invalid one beside
-//! the repaired form the search row held. The hoisted instance row of the
-//! geometry kind then holds no geometry, and the hoisted row of a `location`
-//! written as a JSON string (clause 4.7.2) keeps its string.
+//! branch and in a Snapshot's, holding its type keys and the `location` its
+//! search row held, repaired where the written one is invalid. The hoisted
+//! instance row of the geometry kind then holds the geometry it held as
+//! written in `hoisted_geometry` and nothing in the columns the instance
+//! geometry indexes name, and the hoisted row of a `location` written as a
+//! JSON string (clause 4.7.2) keeps its string and holds no geometry.
 
 use crate::fixtures::{
     current_state::{insert_encoded_geometry_attribute, insert_entity, insert_geometry_attribute, insert_located_entity_search, intern_attribute},
@@ -14,10 +15,10 @@ use crate::fixtures::{
 };
 use andromeda_context_space::snapshot_branch::SnapshotBranch;
 use andromeda_ngsi_ld_vocabulary::expanded::properties::LOCATION;
-use andromeda_postgresql_seaquery::{postgis::st_as_text, statement::Statement};
+use andromeda_postgresql_seaquery::{postgis::st_as_ewkb, statement::Statement};
 use andromeda_upgrade_tests::release_schema::SealedRelease;
 use pretty_assertions::assert_eq;
-use sea_query::{Expr, ExprTrait, Func, Order, Query};
+use sea_query::{Expr, ExprTrait, Order, Query};
 use sqlx::PgPool;
 
 /// The Snapshot whose branch holds located Entities of its own.
@@ -32,7 +33,7 @@ const INVALID: &str = "urn:ngsi-ld:Vehicle:invalid";
 /// The Entity whose `location` is written as a JSON string.
 const ENCODED: &str = "urn:ngsi-ld:Vehicle:encoded";
 
-/// A valid `location`, as `ST_AsText` spells it.
+/// A valid `location`, as `ST_GeomFromText` reads it.
 const VALID_WKT: &str = "POINT(10 45)";
 
 /// A bow-tie whose two edges cross, so the release held its `ST_MakeValid`
@@ -43,7 +44,7 @@ const INVALID_WKT: &str = "POLYGON((0 0,0.001 0.001,0.001 0,0 0.001,0 0))";
 /// A `location` written as a JSON string.
 const ENCODED_TEXT: &str = r#"{"type": "Point", "coordinates": [1.5, 2.5]}"#;
 
-/// The geometry [`ENCODED_TEXT`] parses into, as `ST_AsText` spells it.
+/// The geometry [`ENCODED_TEXT`] parses into, as `ST_GeomFromText` reads it.
 const ENCODED_WKT: &str = "POINT(1.5 2.5)";
 
 /// The three Entities of a branch.
@@ -56,13 +57,33 @@ struct Seeded {
     encoded: i64,
 }
 
-/// What a location row holds: its Entity, its `location` as written, whether
-/// it holds the written one beside a repaired one, and its type keys.
-type LocationRow = (i64, String, bool, Vec<i32>);
+/// What a branch held before the upgrade.
+struct Released {
+    /// Each search row's `location` as EWKB, by Entity.
+    search_locations: Vec<(i64, Vec<u8>)>,
+    /// Each default `location` instance row's `value_geometry` as EWKB, by
+    /// Entity, `None` for the one of the string kind.
+    instance_geometries: Vec<(i64, Option<Vec<u8>>)>,
+}
+
+impl Released {
+    /// The `value_geometry` the instance row of `entity` held, as EWKB.
+    fn geometry_of(&self, entity: i64) -> Option<Vec<u8>> {
+        self.instance_geometries
+            .iter()
+            .find(|(held_by, _)| *held_by == entity)
+            .and_then(|(_, geometry)| geometry.clone())
+    }
+}
+
+/// What a location row holds: its Entity, its `location` as EWKB and its type
+/// keys.
+type LocationRow = (i64, Vec<u8>, Vec<i32>);
 
 /// What a hoisted instance row holds: its Entity, its value kind, its string,
-/// and whether it holds a geometry column.
-type HoistedRow = (i64, i16, Option<String>, bool);
+/// its `hoisted_geometry` as EWKB, and whether it holds any column the
+/// instance geometry indexes name.
+type HoistedRow = (i64, i16, Option<String>, Option<Vec<u8>>, bool);
 
 /// Writes the three Entities of `type_key`, their search rows and their
 /// default `location` instances into the branch `pool` resolves to.
@@ -79,13 +100,38 @@ async fn seed(pool: &PgPool, type_key: i32, location: i32) -> Result<Seeded, Upg
     Ok(Seeded { valid, invalid, encoded })
 }
 
+/// What the branch `pool` resolves to holds before the upgrade.
+async fn released(pool: &PgPool) -> Result<Released, UpgradeTestError> {
+    let search_locations = Query::select()
+        .column(name("entity_key"))
+        .expr(st_as_ewkb(Expr::col(name("location"))))
+        .from(name("entity_search"))
+        .order_by(name("entity_key"), Order::Asc)
+        .to_owned()
+        .to_query_as::<(i64, Vec<u8>)>()
+        .fetch_all(pool)
+        .await?;
+    let instance_geometries = Query::select()
+        .column(name("entity_key"))
+        .expr(st_as_ewkb(Expr::col(name("value_geometry"))))
+        .from(name("current_attributes"))
+        .and_where(Expr::col(name("dataset_key")).eq(""))
+        .order_by(name("entity_key"), Order::Asc)
+        .to_owned()
+        .to_query_as::<(i64, Option<Vec<u8>>)>()
+        .fetch_all(pool)
+        .await?;
+    Ok(Released {
+        search_locations,
+        instance_geometries,
+    })
+}
+
 /// The location rows of the branch `pool` resolves to, by Entity.
 async fn location_rows(pool: &PgPool) -> Result<Vec<LocationRow>, UpgradeTestError> {
-    let written = Func::coalesce([Expr::col(name("location_written")), Expr::col(name("location"))]);
     let select = Query::select()
         .column(name("entity_key"))
-        .expr(st_as_text(written.into()))
-        .expr(Expr::col(name("location_written")).is_not_null())
+        .expr(st_as_ewkb(Expr::col(name("location"))))
         .column(name("entity_type_name_keys"))
         .from(name("entity_location"))
         .order_by(name("entity_key"), Order::Asc)
@@ -95,13 +141,14 @@ async fn location_rows(pool: &PgPool) -> Result<Vec<LocationRow>, UpgradeTestErr
 
 /// The hoisted instance rows of the branch `pool` resolves to, by Entity.
 async fn hoisted_rows(pool: &PgPool) -> Result<Vec<HoistedRow>, UpgradeTestError> {
-    let holds_geometry = Expr::col(name("value_geometry"))
+    let holds_indexed_geometry = Expr::col(name("value_geometry"))
         .is_not_null()
         .or(Expr::col(name("value_geometry_valid")).is_not_null())
         .or(Expr::col(name("value_geometry_reach")).is_not_null());
     let select = Query::select()
         .columns([name("entity_key"), name("value_kind"), name("value_string")])
-        .expr(holds_geometry)
+        .expr(st_as_ewkb(Expr::col(name("hoisted_geometry"))))
+        .expr(holds_indexed_geometry)
         .from(name("current_attributes"))
         .and_where(Expr::col(name("is_hoisted")))
         .order_by(name("entity_key"), Order::Asc)
@@ -109,47 +156,60 @@ async fn hoisted_rows(pool: &PgPool) -> Result<Vec<HoistedRow>, UpgradeTestError
     Ok(select.to_query_as::<HoistedRow>().fetch_all(pool).await?)
 }
 
-/// The location rows `seeded` holds after the upgrade: each `location` as
-/// written, the invalid one beside its repaired form.
-fn located(seeded: &Seeded, type_key: i32) -> Vec<LocationRow> {
-    vec![
-        (seeded.valid, VALID_WKT.to_owned(), false, vec![type_key]),
-        (seeded.invalid, INVALID_WKT.to_owned(), true, vec![type_key]),
-        (seeded.encoded, ENCODED_WKT.to_owned(), false, vec![type_key]),
-    ]
+/// The location rows `released` gives after the upgrade: each search row's
+/// `location`, byte for byte, beside the type keys.
+fn located(released: &Released, type_key: i32) -> Vec<LocationRow> {
+    released
+        .search_locations
+        .iter()
+        .map(|(entity, location)| (*entity, location.clone(), vec![type_key]))
+        .collect()
 }
 
 /// The hoisted instance rows `seeded` holds after the upgrade: the geometry
-/// kind (code 4) without a geometry, the string kind (code 2) as written.
-fn hoisted(seeded: &Seeded) -> Vec<HoistedRow> {
+/// kind (code 4) with the geometry its row held, byte for byte, and nothing
+/// in the indexed columns; the string kind (code 2) as written and with no
+/// geometry.
+fn hoisted(seeded: &Seeded, released: &Released) -> Vec<HoistedRow> {
     vec![
-        (seeded.valid, 4, None, false),
-        (seeded.invalid, 4, None, false),
-        (seeded.encoded, 2, Some(ENCODED_TEXT.to_owned()), false),
+        (seeded.valid, 4, None, released.geometry_of(seeded.valid), false),
+        (seeded.invalid, 4, None, released.geometry_of(seeded.invalid), false),
+        (seeded.encoded, 2, Some(ENCODED_TEXT.to_owned()), None, false),
     ]
 }
 
-async fn every_located_entity_of_the_live_branch_and_a_snapshot_reads_its_written_location_from_its_location_row(
-    release: SealedRelease,
-) -> Result<(), UpgradeTestError> {
+/// Checks the branch `pool` resolves to against what it held before the
+/// upgrade.
+async fn assert_moved(pool: &PgPool, seeded: &Seeded, released: &Released, type_key: i32) -> Result<(), UpgradeTestError> {
+    assert_eq!(released.search_locations.len(), 3, "every seeded search row holds a location");
+    assert!(
+        released.geometry_of(seeded.valid).is_some() && released.geometry_of(seeded.invalid).is_some(),
+        "every seeded instance of the geometry kind holds its geometry"
+    );
+    assert_eq!(location_rows(pool).await?, located(released, type_key));
+    assert_eq!(hoisted_rows(pool).await?, hoisted(seeded, released));
+    Ok(())
+}
+
+async fn every_located_entity_keeps_its_search_location_and_its_written_geometry_in_both_branches(release: SealedRelease) -> Result<(), UpgradeTestError> {
     let (mut database, keys) = at(release).await?;
     let location = intern_attribute(database.pool(), LOCATION.as_str()).await?;
     let live = seed(database.pool(), keys.store, location).await?;
+    let live_released = released(database.pool()).await?;
     let snapshot = insert_snapshot(&database, SNAPSHOT, SnapshotBranch::Published, release).await?;
     let branch = database.branch_pool(snapshot, SnapshotBranch::Published).await?;
     let captured = seed(&branch, keys.store, location).await?;
+    let captured_released = released(&branch).await?;
     branch.close().await;
 
     database.migrate_to_current().await?;
 
-    assert_eq!(location_rows(database.pool()).await?, located(&live, keys.store));
-    assert_eq!(hoisted_rows(database.pool()).await?, hoisted(&live));
+    assert_moved(database.pool(), &live, &live_released, keys.store).await?;
     let branch = database.branch_pool(snapshot, SnapshotBranch::Published).await?;
-    assert_eq!(location_rows(&branch).await?, located(&captured, keys.store));
-    assert_eq!(hoisted_rows(&branch).await?, hoisted(&captured));
+    assert_moved(&branch, &captured, &captured_released, keys.store).await?;
     branch.close().await;
     database.drop_database().await?;
     Ok(())
 }
 
-crate::from_each_release!(every_located_entity_of_the_live_branch_and_a_snapshot_reads_its_written_location_from_its_location_row);
+crate::from_each_release!(every_located_entity_keeps_its_search_location_and_its_written_geometry_in_both_branches);

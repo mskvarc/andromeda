@@ -32,6 +32,7 @@ INSERT INTO
     "expires_at",
     "sub_attributes",
     "sub_eq_keys",
+    "hoisted_geometry",
     "value_geometry_valid"
   )
 SELECT
@@ -81,6 +82,7 @@ SELECT
   "instances"."expires_at",
   "instances"."sub_attributes",
   "instances"."sub_eq_keys",
+  "instances"."hoisted_geometry",
   "instances"."value_geometry_valid"
 FROM
   "ins"

@@ -124,11 +124,6 @@ pub enum EntityLocation {
     /// edges, NULL where it stays within the tolerance of the planar bounding
     /// box; the spatial index keys this box when present.
     LocationReach,
-    /// The default `location` as written where it is invalid and `location`
-    /// holds its repaired form; NULL where the written one is valid, which
-    /// `location` then holds as written. The hoisted `current_attributes` row
-    /// holds no geometry, so this and `location` are what a read renders.
-    LocationWritten,
     /// The `xid8` of the transaction that last wrote the row, which the
     /// spatial index catch-up reads the changed rows by
     WrittenXid,
@@ -254,10 +249,14 @@ pub enum CurrentAttributes {
     /// Whether the row holds the default `location` instance, the one carrying
     /// no `datasetId`, which `entity_location` holds hoisted (clause
     /// 4.5.16.1); a function of the grain, so a row keeps it for life. A
-    /// hoisted row holds no geometry of its own: `value_geometry`,
-    /// `value_geometry_valid` and `value_geometry_reach` are NULL, and the
-    /// location row holds them.
+    /// hoisted row holds nothing in `value_geometry`, `value_geometry_valid`
+    /// and `value_geometry_reach`, which the instance geometry indexes name.
     IsHoisted,
+    /// The geometry as written of the hoisted row of the geometry kind, NULL
+    /// on every other row, which holds its geometry in `value_geometry`. No
+    /// index names it, so a move rewrites the hoisted row heap-only; its
+    /// location row holds the repaired form the geo-queries read.
+    HoistedGeometry,
 }
 
 /// The fields of the `sub_attribute` composite type - one
@@ -394,7 +393,6 @@ mod tests {
             EntityLocation::LocationExpiresAt,
             EntityLocation::Location,
             EntityLocation::LocationReach,
-            EntityLocation::LocationWritten,
             EntityLocation::WrittenXid,
         ]
         .map(|name| name.to_string());
@@ -407,7 +405,6 @@ mod tests {
                 "location_expires_at",
                 "location",
                 "location_reach",
-                "location_written",
                 "written_xid",
             ]
         );
@@ -467,6 +464,7 @@ mod tests {
             CurrentAttributes::SubAttributes,
             CurrentAttributes::SubEqKeys,
             CurrentAttributes::IsHoisted,
+            CurrentAttributes::HoistedGeometry,
         ]
         .map(|name| name.to_string());
         assert_eq!(
@@ -503,6 +501,7 @@ mod tests {
                 "sub_attributes",
                 "sub_eq_keys",
                 "is_hoisted",
+                "hoisted_geometry",
             ]
         );
     }

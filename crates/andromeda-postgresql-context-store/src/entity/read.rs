@@ -233,7 +233,7 @@ fn entities_query<'id>(
         )
         .join_as(JoinType::LeftJoin, table_of(target, CurrentAttributes::Table), Rows, join)
         .and_where(identified(ids));
-    RowStatement::new(statement, target, instance_times)
+    RowStatement::new(statement, instance_times)
 }
 
 /// The identifier and system attributes of the Entities whose identifier

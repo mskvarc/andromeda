@@ -102,12 +102,6 @@ impl ReducedAttribute {
 }
 
 impl HistoryWindow {
-    /// The branch schema the probe's relations are qualified with.
-    #[must_use]
-    pub const fn schema(&self) -> Option<&DynIden> {
-        self.branch.schema()
-    }
-
     /// The same window over the Temporal Evolution `of` names, which a hop
     /// reads its linked entity through.
     pub(crate) fn over(&self, of: HistoryOf) -> HistoryWindow {
