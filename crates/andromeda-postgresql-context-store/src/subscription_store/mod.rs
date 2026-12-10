@@ -7,6 +7,7 @@
 //! - [`stored_kind`]: which family a statement addresses.
 //! - [`status_code`]: the number a lifecycle state is stored as.
 //! - [`interned_attributes`]: the dictionary keys of the attribute lists.
+//! - [`written_columns`]: the columns every subscription create and replacement write.
 //! - [`entity_statements`]: the entity create and replace statements and binders.
 //! - [`csource_statements`]: the context-source create and replace statements and binders.
 //! - [`conformance_text`]: the text `ngsildConformance` is stored as.
@@ -71,3 +72,5 @@ pub(crate) mod surrogate_key;
 pub(crate) mod trigger_code;
 /// How a client write of a subscription ends its transaction.
 mod write_commit;
+/// The columns the create and the replacement of every subscription row write.
+mod written_columns;
