@@ -219,10 +219,13 @@ mod tests {
         Ok(parts)
     }
 
-    /// The origin the extractor reconstructs from `parts`, as wire text.
+    /// The origin the extractor reconstructs from `parts`, as wire text, which
+    /// the `apiRoot` reads and gives up alike.
     async fn origin_from(mut parts: Parts) -> Result<Option<String>, Box<dyn Error>> {
         let api_root = ApiRoot::from_request_parts(&mut parts, &()).await.map_err(|_| "origin rejected")?;
-        Ok(api_root.url().map(Url::to_string))
+        let read = api_root.url().map(Url::to_string);
+        pretty_assertions::assert_eq!(api_root.into_url().map(String::from), read);
+        Ok(read)
     }
 
     /// The origin the extractor reconstructs, as wire text.

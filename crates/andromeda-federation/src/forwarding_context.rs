@@ -250,10 +250,10 @@ fn holds_only_absolute_references(context: JsonPiece<'_>) -> bool {
     match context.kind() {
         JsonKind::String => context.as_str().is_some_and(|reference| Iri::parse(reference.as_ref()).is_ok()),
         JsonKind::Array => context.elements().unwrap_or_default().into_iter().all(holds_only_absolute_references),
-        JsonKind::Object => match context.member(keyword::IMPORT) {
-            Some(imported) if imported.kind() == JsonKind::String => imported.as_str().is_some_and(|imported| Iri::parse(imported.as_ref()).is_ok()),
-            Some(_) | None => true,
-        },
+        JsonKind::Object => context
+            .member(keyword::IMPORT)
+            .and_then(JsonPiece::as_str)
+            .is_none_or(|imported| Iri::parse(imported.as_ref()).is_ok()),
         JsonKind::Null | JsonKind::Boolean | JsonKind::Number => true,
     }
 }
@@ -332,8 +332,8 @@ fn single_url(context: JsonPiece<'_>) -> Option<IriBuf> {
     let reference = match context.kind() {
         JsonKind::String => context,
         JsonKind::Array => match context.elements()?.as_slice() {
-            [only] if only.kind() == JsonKind::String => *only,
-            [] | [_] | [_, _, ..] => return None,
+            [only] => *only,
+            [] | [_, _, ..] => return None,
         },
         JsonKind::Null | JsonKind::Boolean | JsonKind::Number | JsonKind::Object => return None,
     };
