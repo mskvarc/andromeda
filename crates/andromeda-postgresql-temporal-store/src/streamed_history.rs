@@ -30,7 +30,7 @@ use andromeda_ngsi_ld_query::temporal::compiled::CompiledTemporalQuery;
 use andromeda_postgresql_name_dictionary::name_lookup::NameLookup;
 use andromeda_postgresql_pool::{pool_share::PoolLane, row_stream::RowStream};
 use andromeda_postgresql_query::history_source::HistoryBranch;
-use andromeda_postgresql_temporal_query::{entity_reads::entity_read_planning, history::build_temporal_history_query};
+use andromeda_postgresql_temporal_query::{entity_reads::ENTITY_READ_PLANNING, history::build_temporal_history_query};
 use andromeda_telemetry::{
     operation::Outcome,
     statement::{ObservedStatement, record_statement},
@@ -211,7 +211,7 @@ impl TemporalRepository {
         let scope = self.read_entities_scope_history(branch, entity_ids, compiled).await?;
         let rows = self
             .reads
-            .acquire_planned(PoolLane::Reads, entity_read_planning(entity_ids))
+            .acquire_planned(PoolLane::Reads, ENTITY_READ_PLANNING)
             .await
             .map_err(TemporalStoreError::from)?
             .stream(statement);

@@ -10,17 +10,19 @@
 //! per Entity, in the page's order, and decodes each run on its own.
 //!
 //! The array is costed by a custom plan from the identifiers it holds and by
-//! a generic plan as ten, so under `plan_cache_mode = auto` the generic plan
-//! of a bound array never looks as cheap as the custom plans and the
-//! statement is planned on every execution. A page of one identifier, which
-//! every single-Entity retrieve reads, unnests `ARRAY[$n]` instead: both plans
-//! count its one element, and the plan cache keeps the generic plan with no
-//! setting of its own. A page of several stays one bound array, so the number
-//! of statement texts does not grow with the page size, and is planned
-//! generically and serially on purpose. It then runs on an idle session opened
-//! with those settings, with no transaction of its own to set them. Serial
-//! planning changes no plan: the LATERAL is driven by a function scan, which
-//! is never a partial path, so the generic plan holds no `Gather`.
+//! a generic plan as ten. A page of one identifier, which every single-Entity
+//! retrieve reads, unnests `ARRAY[$n]` instead: both plans count its one
+//! element, and the plan cache keeps the generic plan with no setting of its
+//! own. A page of several stays one bound array, so the number of statement
+//! texts does not grow with the page size. Under `plan_cache_mode = auto`
+//! PostgreSQL plans it with its values for its first five executions on a
+//! connection, then keeps the generic plan when it costs no more than the
+//! custom ones. The generic plan's `UNNEST` of ten identifiers costs less than
+//! the custom plans of a page of tens or hundreds, so the plan cache settles on
+//! the generic plan, and a page of any size reads on the pool as it comes,
+//! with no transaction of its own to set its planning. The LATERAL is driven
+//! by a function scan, which is never a partial path, so no plan of it holds a
+//! `Gather`.
 
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_postgresql_query::history_source::HistoryOf;
@@ -95,21 +97,14 @@ pub(crate) fn read_entity_of() -> HistoryOf {
     HistoryOf::Entity(read_entity())
 }
 
-/// How PostgreSQL may plan a statement [`each_entity`] builds over
-/// `entity_ids`: the plan cache's own choice for one identifier, whose
-/// generic plan it adopts, and the generic plan without parallel workers for
-/// any other number, which the planned sessions run.
-#[must_use]
-pub const fn entity_read_planning(entity_ids: &[Identifier]) -> StatementPlanning {
-    match entity_ids {
-        [_] => StatementPlanning::Cached,
-        [] | [_, _, ..] => StatementPlanning::GenericSerial,
-    }
-}
+/// How PostgreSQL may plan a statement [`each_entity`] builds, whatever the
+/// number of identifiers: the plan cache's own choice, which settles on the
+/// generic plan for one identifier and for a page of tens or hundreds alike.
+pub const ENTITY_READ_PLANNING: StatementPlanning = StatementPlanning::Cached;
 
 #[cfg(test)]
 mod tests {
-    use crate::entity_reads::{each_entity, entity_read_planning, in_page_order};
+    use crate::entity_reads::{ENTITY_READ_PLANNING, each_entity, in_page_order};
     use andromeda_ngsi_ld_lexicon::identifier::Identifier;
     use andromeda_postgresql_query::history_source::HistoryOf;
     use andromeda_postgresql_seaquery::{assert_statement_snapshot, statement_planning::StatementPlanning, unnest::UnnestAliased};
@@ -158,17 +153,7 @@ mod tests {
     }
 
     #[test]
-    fn several_identifiers_read_under_the_serial_generic_plan() {
-        pretty_assertions::assert_eq!(entity_read_planning(&ids()), StatementPlanning::GenericSerial);
-    }
-
-    #[test]
-    fn no_identifier_reads_under_the_serial_generic_plan() {
-        pretty_assertions::assert_eq!(entity_read_planning(&[]), StatementPlanning::GenericSerial);
-    }
-
-    #[test]
-    fn one_identifier_reads_under_the_plan_cache() {
-        pretty_assertions::assert_eq!(entity_read_planning(&ids()[..1]), StatementPlanning::Cached);
+    fn a_page_of_any_size_reads_under_the_plan_cache() {
+        pretty_assertions::assert_eq!(ENTITY_READ_PLANNING, StatementPlanning::Cached);
     }
 }
