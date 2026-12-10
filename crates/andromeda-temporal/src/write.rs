@@ -53,7 +53,7 @@ impl TemporalService {
         let expansion = EntityExpansion::prepare(&self.engine, context)
             .await?
             .bounded_by(self.limits.payload_budget.json_values);
-        let evolution = WrittenEvolution::expand(&expansion, payload).await?;
+        let evolution = WrittenEvolution::expand(&expansion, payload, self.limits.payload_budget.geometry_positions).await?;
         self.record_evolution(target, evolution).await
     }
 
@@ -151,7 +151,7 @@ impl TemporalService {
         let expansion = EntityExpansion::prepare(&self.engine, context)
             .await?
             .bounded_by(self.limits.payload_budget.json_values);
-        let evolution = WrittenEvolution::expand(&expansion, payload).await?;
+        let evolution = WrittenEvolution::expand(&expansion, payload, self.limits.payload_budget.geometry_positions).await?;
         evolution.admit_budget(self.limits.payload_budget)?;
         let evolution = evolution.addressed_to(entity_id, recorded_types);
         self.commit_evolution(target, entity_id, &evolution).await?;

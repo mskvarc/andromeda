@@ -94,7 +94,7 @@ async fn member_refusal<T: RequestBody + Send + 'static>(context: Option<&Value>
     let Err(source) = read_within::<T>(None, &text, reading) else {
         panic!("{body} was decoded");
     };
-    let refusal = UndecodableBody::of_text::<T>(&text, reading, source);
+    let refusal = UndecodableBody::of_text::<T>(&text, reading, None, source);
     let detail = match held.admitted(&admitted).await {
         Err(response) => {
             pretty_assertions::assert_eq!(response.problem().error_type(), NgsiLdErrorType::BadRequestData, "{body}");

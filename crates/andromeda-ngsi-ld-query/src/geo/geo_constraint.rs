@@ -3,10 +3,18 @@
 use crate::{
     geo::{geo_query_error::GeoQueryError, reference_geometry::ReferenceGeometry, required_member::RequiredMember},
     name_stage::{Expanded, NameStage, Written},
+    request_coordinates,
 };
 use andromeda_ngsi_ld_geometry::{geo_rel::GeoRel, geometry::Geometry, geometry_type::GeometryType, query_coordinates::QueryCoordinates};
 use andromeda_ngsi_ld_lexicon::attribute_name::AttributeName;
-use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error as DeserializeError, ser::SerializeStruct};
+use serde::{
+    Deserialize,
+    Deserializer,
+    Serialize,
+    Serializer,
+    de::Error as DeserializeError,
+    ser::{Error as SerializeError, SerializeStruct},
+};
 
 /// A complete clause-4.10 geo-query whose reference geometry is read, or
 /// held encoded until the query is compiled.
@@ -31,7 +39,9 @@ struct GeoQueryMembers<A> {
     georel: Option<GeoRel>,
     /// `GeoJSON` geometry type.
     geometry: Option<String>,
-    /// `GeoJSON` coordinates.
+    /// `GeoJSON` coordinates, recorded within the position limit the body
+    /// is read within.
+    #[serde(default, deserialize_with = "request_coordinates::deserialize")]
     coordinates: Option<QueryCoordinates>,
     /// Optional `GeoProperty` reference.
     geoproperty: Option<A>,
@@ -69,13 +79,9 @@ impl GeoConstraint<Written> {
     ) -> Result<GeoConstraint<Written>, GeoQueryError> {
         let georel = georel.parse().map_err(GeoQueryError::InvalidGeorel)?;
         let geometry_type = geometry_type.parse::<GeometryType>().map_err(GeoQueryError::InvalidGeometryType)?;
-        let reference = match coordinates {
-            QueryCoordinates::Text(coordinates) => ReferenceGeometry::Encoded { geometry_type, coordinates },
-            QueryCoordinates::Written(written) => ReferenceGeometry::Read(written.read_as(geometry_type).map_err(GeoQueryError::InvalidReferenceGeometry)?),
-        };
         Ok(GeoConstraint {
             georel,
-            reference,
+            reference: ReferenceGeometry::of_coordinates(coordinates, geometry_type)?,
             geoproperty,
         })
     }
@@ -134,13 +140,9 @@ impl<A> GeoQueryMembers<A> {
         let geometry = self.geometry.ok_or(GeoQueryError::MissingMember(RequiredMember::Geometry))?;
         let coordinates = self.coordinates.ok_or(GeoQueryError::MissingMember(RequiredMember::Coordinates))?;
         let geometry_type = geometry.parse::<GeometryType>().map_err(GeoQueryError::InvalidGeometryType)?;
-        let reference = match coordinates {
-            QueryCoordinates::Text(coordinates) => ReferenceGeometry::Encoded { geometry_type, coordinates },
-            QueryCoordinates::Written(written) => ReferenceGeometry::Read(written.read_as(geometry_type).map_err(GeoQueryError::InvalidReferenceGeometry)?),
-        };
         Ok(GeoConstraint {
             georel,
-            reference,
+            reference: ReferenceGeometry::of_coordinates(coordinates, geometry_type)?,
             geoproperty: self.geoproperty,
         })
     }
@@ -159,7 +161,7 @@ where
         let mut state = serializer.serialize_struct("GeoQuery", if self.geoproperty.is_some() { 4 } else { 3 })?;
         state.serialize_field("georel", &self.georel)?;
         state.serialize_field("geometry", &self.reference.geometry_type())?;
-        state.serialize_field("coordinates", &self.reference.coordinates_member())?;
+        state.serialize_field("coordinates", &self.reference.coordinates_member().map_err(SerializeError::custom)?)?;
         if let Some(geoproperty) = &self.geoproperty {
             state.serialize_field("geoproperty", geoproperty)?;
         }
@@ -173,8 +175,17 @@ mod tests {
         geo::{geo_constraint::GeoConstraint, reference_geometry::ReferenceGeometry},
         name_stage::{Expanded, Written},
     };
-    use andromeda_ngsi_ld_geometry::{geo_rel::GeoRel, geometry::Geometry, geometry_type::GeometryType, query_coordinates::QueryCoordinates};
+    use andromeda_ngsi_ld_geometry::{
+        geo_rel::GeoRel,
+        geometry::Geometry,
+        geometry_census::GeometryPositionLimit,
+        geometry_type::GeometryType,
+        query_coordinates::QueryCoordinates,
+    };
+    use andromeda_ngsi_ld_representation::{aliased_deserializer::AliasedDeserializer, compact_node::context_reading::ContextReading};
+    use serde::Deserialize;
     use sonic_rs::{Value, json};
+    use std::num::NonZeroUsize;
 
     /// The coordinates a request spells as `value`.
     fn coordinates(value: &Value) -> QueryCoordinates {
@@ -254,5 +265,39 @@ mod tests {
             sonic_rs::to_value(&expanded.into_written()).expect("serializes")["geoproperty"],
             json!("https://example.com/place")
         );
+    }
+
+    /// The geo-query `value` writes, read as a request body's member within a
+    /// limit of `positions` positions.
+    fn within(positions: usize, value: &Value) -> GeoConstraint<Written> {
+        let text = value.to_string();
+        let mut reader = sonic_rs::Deserializer::from_str(&text);
+        let limit = GeometryPositionLimit::new(NonZeroUsize::new(positions).expect("a positive limit"));
+        GeoConstraint::<Written>::deserialize(AliasedDeserializer::within(&mut reader, ContextReading::keyword_spellings(), limit))
+            .expect("the geo-query reads")
+    }
+
+    /// Clause 6.3.2: read within a position limit, coordinates past it, as
+    /// JSON or encoded as a string, are recorded no further than the limit and
+    /// read into no geometry; at the limit they read as without one.
+    #[test]
+    fn a_geo_query_past_the_limit_its_body_is_read_within_holds_no_geometry() {
+        let line = json!([[0, 0], [1, 1], [2, 2]]);
+        for coordinates in [line.clone(), Value::from(line.to_string().as_str())] {
+            let geo_query = json!({"georel": "intersects", "geometry": "LineString", "coordinates": coordinates});
+            assert!(
+                matches!(within(2, &geo_query).reference, ReferenceGeometry::PastLimit { geometry_type: GeometryType::LineString, limit } if limit.get() == 2),
+                "{geo_query}"
+            );
+            let whole: GeoConstraint<Written> = sonic_rs::from_value(&geo_query).expect("the geo-query reads");
+            pretty_assertions::assert_eq!(within(3, &geo_query), whole, "{geo_query}");
+        }
+    }
+
+    /// A geo-query past the limit holds no coordinates to write.
+    #[test]
+    fn a_geo_query_past_the_limit_does_not_serialize() {
+        let geo_query = within(1, &json!({"georel": "intersects", "geometry": "LineString", "coordinates": [[0, 0], [1, 1]]}));
+        assert!(sonic_rs::to_string(&geo_query).is_err());
     }
 }

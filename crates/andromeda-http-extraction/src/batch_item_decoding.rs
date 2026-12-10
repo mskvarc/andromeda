@@ -227,7 +227,7 @@ pub(crate) fn entity_of<M: MemberReading>(
     decode_bounds: Option<RequestDecodeBounds>,
 ) -> Result<Entity<M>, BatchItemRefusal> {
     read_within::<Entity<M>>(decode_bounds, text, reading)
-        .map_err(|source| BatchItemRefusal::from(UndecodableBody::of_text::<Entity<M>>(text, reading, source)))
+        .map_err(|source| BatchItemRefusal::from(UndecodableBody::of_text::<Entity<M>>(text, reading, decode_bounds, source)))
 }
 
 /// One batch item decoded under the context it names.

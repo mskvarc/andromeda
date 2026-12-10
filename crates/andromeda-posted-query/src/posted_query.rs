@@ -59,9 +59,14 @@ impl PostedQuery {
     ///
     /// # Errors
     ///
+    /// [`PostedQueryError::Unresolvable`] when the query holds a reference
+    /// geometry read past the position limit of the request, and
     /// [`PostedQueryError::Unencodable`] when the query cannot be written as
     /// JSON.
     pub fn new(kind: PostedQueryKind, query: Query, context: RequestContext) -> Result<PostedQuery, PostedQueryError> {
+        if let Some(refused) = query.unrecorded_reference() {
+            return Err(PostedQueryError::Unresolvable(refused));
+        }
         let context = ContextSpec::from_request(context);
         let document = sonic_rs::to_vec(&query).map_err(PostedQueryError::Unencodable)?;
         let api: &'static str = kind.into();
@@ -128,10 +133,16 @@ mod tests {
     };
     use andromeda_json_literal::JsonLiteral;
     use andromeda_jsonld::{context_spec::ContextSpec, request_context::RequestContext};
+    use andromeda_ngsi_ld_geometry::{geometry_census::GeometryPositionLimit, geometry_type::GeometryType};
     use andromeda_ngsi_ld_model::query::body::Query;
+    use andromeda_ngsi_ld_query::{
+        geo::{geo_query_error::GeoQueryError, reference_geometry::ReferenceGeometry},
+        query_error::QueryError,
+    };
     use andromeda_ngsi_ld_request::pagination::query_digest::QueryDigest;
     use iri_rs::IriBuf;
     use pretty_assertions::{assert_eq, assert_ne};
+    use std::num::NonZeroUsize;
 
     /// Two selectors with different `idPattern`s: a query no query string can
     /// spell.
@@ -246,5 +257,27 @@ mod tests {
     fn the_api_is_spelled_in_kebab_case() {
         assert_eq!(PostedQueryKind::Entities.to_string(), "entities");
         assert_eq!(PostedQueryKind::Temporal.to_string(), "temporal");
+    }
+
+    /// Clause 6.3.2 and clause 5.5.6: a query holding a reference geometry
+    /// read past the position limit of the request is refused as too complex
+    /// before it is held, since nothing of the geometry was recorded.
+    #[test]
+    fn a_query_holding_a_reference_read_past_the_limit_is_refused_before_it_is_held() {
+        let mut query = query(r#"{"type":"Query","geoQ":{"georel":"intersects","geometry":"Point","coordinates":[1,2]}}"#);
+        if let Some(geo_q) = query.geo_q.as_mut() {
+            geo_q.reference = ReferenceGeometry::PastLimit {
+                geometry_type: GeometryType::Point,
+                limit: GeometryPositionLimit::new(NonZeroUsize::MIN),
+            };
+        }
+        let refused = PostedQuery::new(PostedQueryKind::Entities, query, RequestContext::Default);
+        assert!(
+            matches!(
+                refused,
+                Err(PostedQueryError::Unresolvable(QueryError::GeoQuery(GeoQueryError::ReferenceBudget(_))))
+            ),
+            "{refused:?}"
+        );
     }
 }

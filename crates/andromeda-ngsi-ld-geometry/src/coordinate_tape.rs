@@ -53,17 +53,25 @@ enum TextCheck {
 /// A `coordinates` member, recorded in document order.
 ///
 /// A tape made [`within`](CoordinateTape::within) a position limit stops
-/// recording at the first ordinate no geometry within that limit can hold, so
-/// what an oversized member costs does not follow its size.
+/// recording at the first position past that limit, or at the first ordinate
+/// no geometry within it can hold, so what an oversized member costs does not
+/// follow its size.
 #[derive(Debug, Default)]
 pub struct CoordinateTape {
     /// Every array boundary and member, in document order.
     steps: Vec<CoordinateStep>,
     /// The double of every [`CoordinateStep::Ordinate`], in the same order.
     ordinates: Vec<f64>,
-    /// The most ordinates the tape records, when it is bounded.
-    ordinate_cap: Option<usize>,
-    /// Whether an ordinate past the cap was met, after which nothing is
+    /// The positions the tape records at most, when it is bounded.
+    limit: Option<GeometryPositionLimit>,
+    /// The positions begun so far on a bounded tape.
+    positions: usize,
+    /// The arrays open at the current member.
+    depth: usize,
+    /// The depth of the position the current member lies in, when it lies in
+    /// one: an array opening inside a position is a member of it, no position.
+    position_depth: Option<usize>,
+    /// Whether a member past the bound was met, after which nothing is
     /// recorded.
     overflowed: bool,
 }
@@ -81,45 +89,42 @@ impl CoordinateTape {
         Ok(tape)
     }
 
-    /// Record a `coordinates` member as written, its text one JSON value the
-    /// reader validated.
-    ///
-    /// # Errors
-    ///
-    /// Returns the reader's failure for text that nests more containers than
-    /// the broker reads.
-    pub(crate) fn of_written(text: &str) -> Result<CoordinateTape, sonic_rs::Error> {
-        let mut tape = CoordinateTape::default();
-        tape.record_text(text, TextCheck::Validated)?;
-        Ok(tape)
-    }
-
     /// An empty tape for the coordinates of a geometry of at most `limit`
     /// positions.
     ///
-    /// A position holds at most three ordinates (IETF RFC 7946 section 3.1.1),
-    /// so a member with more than three per permitted position holds more
-    /// positions than `limit` admits whatever its nesting.
+    /// A position is an array whose first member is no array, and an array
+    /// inside a position is a member of that position, as the census of a
+    /// geometry counts them, so the tape overflows when a position begins past
+    /// `limit` positions. A position holds at most three ordinates (IETF RFC
+    /// 7946 section 3.1.1), so a member with more than three per permitted
+    /// position overflows it too, whatever its nesting.
     #[must_use]
     pub fn within(limit: GeometryPositionLimit) -> CoordinateTape {
         CoordinateTape {
-            ordinate_cap: Some(limit.get().saturating_mul(MOST_ORDINATES_PER_POSITION)),
+            limit: Some(limit),
             ..CoordinateTape::default()
         }
     }
 
-    /// Whether the member held more ordinates than the tape was bounded to;
-    /// the tape then holds the ordinates before the first one past the bound,
-    /// and nothing after it.
+    /// Whether the member held more than the tape was bounded to; the tape
+    /// then holds the members before the first one past the bound, and
+    /// nothing after it.
     #[must_use]
     pub const fn overflowed(&self) -> bool {
         self.overflowed
+    }
+
+    /// The limit the member held more positions than, when it did.
+    #[must_use]
+    pub const fn exceeded(&self) -> Option<GeometryPositionLimit> {
+        if self.overflowed { self.limit } else { None }
     }
 
     /// Record an array opening.
     pub fn open(&mut self) {
         if !self.overflowed {
             self.steps.push(CoordinateStep::Open);
+            self.depth += 1;
         }
     }
 
@@ -127,6 +132,10 @@ impl CoordinateTape {
     pub fn close(&mut self) {
         if !self.overflowed {
             self.steps.push(CoordinateStep::Close);
+            if self.position_depth == Some(self.depth) {
+                self.position_depth = None;
+            }
+            self.depth = self.depth.saturating_sub(1);
         }
     }
 
@@ -136,22 +145,42 @@ impl CoordinateTape {
         let Some(ordinate) = ordinate.filter(|ordinate| ordinate.is_finite()) else {
             return self.other();
         };
-        if self.overflowed {
-            return;
+        if self.admits(CoordinateStep::Ordinate) {
+            self.steps.push(CoordinateStep::Ordinate);
+            self.ordinates.push(ordinate);
         }
-        if self.ordinate_cap.is_some_and(|cap| self.ordinates.len() >= cap) {
-            self.overflowed = true;
-            return;
-        }
-        self.steps.push(CoordinateStep::Ordinate);
-        self.ordinates.push(ordinate);
     }
 
     /// Record a member that is neither an array nor a number.
     pub fn other(&mut self) {
-        if !self.overflowed {
+        if self.admits(CoordinateStep::Other) {
             self.steps.push(CoordinateStep::Other);
         }
+    }
+
+    /// Whether the member `step`, which is no array, is recorded: never once
+    /// the tape overflowed, and on a bounded tape only while it begins no
+    /// position past the limit and adds no ordinate past what the limit's
+    /// positions can hold. A member past the bound overflows the tape.
+    fn admits(&mut self, step: CoordinateStep) -> bool {
+        if self.overflowed {
+            return false;
+        }
+        let Some(limit) = self.limit else {
+            return true;
+        };
+        let begins_position = self.position_depth.is_none() && self.steps.last() == Some(&CoordinateStep::Open);
+        let past_positions = begins_position && self.positions >= limit.get();
+        let past_ordinates = step == CoordinateStep::Ordinate && self.ordinates.len() >= limit.get().saturating_mul(MOST_ORDINATES_PER_POSITION);
+        if past_positions || past_ordinates {
+            self.overflowed = true;
+            return false;
+        }
+        if begins_position {
+            self.positions += 1;
+            self.position_depth = Some(self.depth);
+        }
+        true
     }
 
     /// Read the tape back from its first step.
@@ -201,7 +230,13 @@ impl CoordinateTape {
 
 #[cfg(test)]
 mod tests {
-    use crate::{coordinate_tape::CoordinateTape, coordinate_tape_seed::CoordinateTapeSeed, geometry_census::GeometryPositionLimit, tape_reader::TapeItem};
+    use crate::{
+        coordinate_tape::CoordinateTape,
+        coordinate_tape_seed::CoordinateTapeSeed,
+        geometry_census::{GeometryCensusLimits, GeometryPositionLimit, text_coordinates_census},
+        tape_reader::TapeItem,
+    };
+    use andromeda_ngsi_ld_number::json_value::value_census::JsonValueLimit;
     use serde::de::DeserializeSeed;
     use sonic_rs::Value;
     use std::{iter::from_fn, num::NonZeroUsize};
@@ -339,24 +374,85 @@ mod tests {
         pretty_assertions::assert_eq!(items(&of_tree(&tree)), expected);
     }
 
-    /// A tape bounded to a geometry of two positions holds at most six
-    /// ordinates; the first one past them ends the recording.
-    #[test]
-    fn a_bounded_tape_stops_recording_at_the_first_ordinate_past_the_bound() {
-        let limit = GeometryPositionLimit::new(NonZeroUsize::new(2).expect("a positive limit"));
-        let mut within = CoordinateTape::within(limit);
-        CoordinateTapeSeed::new(&mut within)
-            .deserialize(&mut sonic_rs::Deserializer::from_str("[[1, 2, 3], [4, 5, 6]]"))
-            .expect("read");
-        assert!(!within.overflowed());
-        pretty_assertions::assert_eq!(within.ordinates.len(), 6);
-
-        let mut past = CoordinateTape::within(limit);
-        CoordinateTapeSeed::new(&mut past)
-            .deserialize(&mut sonic_rs::Deserializer::from_str("[[1, 2, 3], [4, 5, 6], [7, 8, 9], [10, 11]]"))
+    /// The tape `coordinates`, JSON text, records within a limit of
+    /// `positions` when the JSON reader hands it to the seed.
+    fn bounded(positions: usize, coordinates: &str) -> CoordinateTape {
+        let mut tape = CoordinateTape::within(GeometryPositionLimit::new(NonZeroUsize::new(positions).expect("a positive limit")));
+        CoordinateTapeSeed::new(&mut tape)
+            .deserialize(&mut sonic_rs::Deserializer::from_str(coordinates))
             .expect("read to its end");
+        tape
+    }
+
+    /// A tape bounded to a geometry of two positions records two positions of
+    /// any dimension; the third position ends the recording before its first
+    /// ordinate.
+    #[test]
+    fn a_bounded_tape_stops_recording_at_the_first_position_past_the_bound() {
+        let flat = bounded(2, "[[1, 2], [3, 4]]");
+        assert!(!flat.overflowed());
+        pretty_assertions::assert_eq!(flat.exceeded(), None);
+        let elevated = bounded(2, "[[1, 2, 3], [4, 5, 6]]");
+        assert!(!elevated.overflowed());
+        pretty_assertions::assert_eq!(elevated.ordinates.len(), 6);
+
+        let past = bounded(2, "[[[1, 2], [3, 4], [5, 6], [1, 2]]]");
+        assert!(past.overflowed());
+        pretty_assertions::assert_eq!(past.ordinates.len(), 4);
+        pretty_assertions::assert_eq!(past.exceeded().map(GeometryPositionLimit::get), Some(2));
+    }
+
+    /// Clause 6.3.2: whatever its nesting, a member holding more ordinates
+    /// than the limit's positions can hold is past the bound, so one array of
+    /// many numbers costs no more than the bound.
+    #[test]
+    fn a_bounded_tape_stops_at_the_first_ordinate_no_position_within_the_bound_holds() {
+        let past = bounded(2, "[1, 2, 3, 4, 5, 6, 7, 8]");
         assert!(past.overflowed());
         pretty_assertions::assert_eq!(past.ordinates.len(), 6);
+    }
+
+    /// A position is an array whose first member is no array, as the census
+    /// counts it, so a position of strings begins a position too.
+    #[test]
+    fn a_position_whose_first_member_is_no_number_counts_as_a_position() {
+        assert!(bounded(1, r#"[["a", "b"], [1, 2]]"#).overflowed());
+        assert!(!bounded(2, r#"[["a", "b"], [1, 2]]"#).overflowed());
+    }
+
+    /// A tape bounded to the positions the census counts in a member records
+    /// it whole, and one bounded to a position fewer overflows, whatever the
+    /// shape of the member.
+    #[test]
+    fn a_bounded_tape_overflows_exactly_past_the_positions_the_census_counts() {
+        let limits = |positions: usize| GeometryCensusLimits {
+            positions: GeometryPositionLimit::new(NonZeroUsize::new(positions).expect("a positive limit")),
+            values: JsonValueLimit::new(NonZeroUsize::MAX),
+        };
+        for coordinates in [
+            "[1, 2]",
+            "[[1, 2], [3, 4, 5]]",
+            "[[[0, 0], [1, 0], [1, 1], [0, 0]], [[0.2, 0.2], [0.4, 0.2], [0.2, 0.4], [0.2, 0.2]]]",
+            "[[[[0, 0], [1, 0], [1, 1], [0, 0]]], [[[5, 5], [6, 5], [6, 6], [5, 5]]]]",
+            r#"[[0, 0, [1, [2]]], ["a", "b"], [3, 4]]"#,
+        ] {
+            let counted = text_coordinates_census(coordinates, limits(usize::MAX))
+                .expect("the census counts the member")
+                .get();
+            assert!(!bounded(counted, coordinates).overflowed(), "{coordinates}");
+            if counted > 1 {
+                assert!(bounded(counted - 1, coordinates).overflowed(), "{coordinates}");
+            }
+        }
+    }
+
+    /// An array inside a position is a member of it, as the census counts it,
+    /// so the position after it is the second.
+    #[test]
+    fn an_array_inside_a_position_is_no_position() {
+        assert!(!bounded(1, "[0, 0, [1]]").overflowed());
+        assert!(!bounded(2, "[[0, 0, [1, [2]]], [3, 4]]").overflowed());
+        assert!(bounded(1, "[[0, 0, [1]], [3, 4]]").overflowed());
     }
 
     /// Nothing is recorded after the bound, whatever follows it.

@@ -107,6 +107,22 @@ impl GeometryCensusLimits {
             Err(GeometryOverLimit::Positions { limit: self.positions })
         }
     }
+
+    /// The refusal of a geometry recorded no further than `read_within`
+    /// positions, which it holds more than (clause 6.3.2). It holds more than
+    /// these limits admit wherever they admit no more, so the refusal names
+    /// the smaller limit, which the geometry is known to pass.
+    ///
+    /// A request is read within the position limit its geometries are
+    /// admitted under (both are the configured `max_geometry_positions`), so
+    /// `read_within` is these limits' positions; were it smaller, a geometry
+    /// between the two would be refused that these limits admit.
+    #[must_use]
+    pub fn refusal_past(self, read_within: GeometryPositionLimit) -> GeometryOverLimit {
+        GeometryOverLimit::Positions {
+            limit: read_within.min(self.positions),
+        }
+    }
 }
 
 /// Which limit a geometry holds more than.

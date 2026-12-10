@@ -9,7 +9,7 @@
 
 use andromeda_ngsi_ld_geometry::{
     geometry::Geometry,
-    geometry_census::{GeometryCensusLimits, GeometryOverLimit},
+    geometry_census::{GeometryCensusLimits, GeometryOverLimit, GeometryPositionLimit},
 };
 use thiserror::Error;
 
@@ -21,6 +21,19 @@ use thiserror::Error;
 pub struct ReferenceBudgetError {
     /// The limit the reference geometry holds more than.
     pub over: GeometryOverLimit,
+}
+
+impl ReferenceBudgetError {
+    /// The refusal of a reference geometry read past the position limit
+    /// `read_within` of the request (clause 6.3.2), which it is known to hold
+    /// more positions than: none of them were recorded, so no query resolves
+    /// against it.
+    #[must_use]
+    pub const fn unrecorded(read_within: GeometryPositionLimit) -> ReferenceBudgetError {
+        ReferenceBudgetError {
+            over: GeometryOverLimit::Positions { limit: read_within },
+        }
+    }
 }
 
 /// Admit a query's reference geometry holding no more positions than `limits`

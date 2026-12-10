@@ -18,16 +18,18 @@ use crate::{
     unit_code_admission::admit_document_unit_codes,
 };
 use andromeda_context_commit::history_record::HistoryRecord;
-use andromeda_entity::document_census::admit_entity_document;
+use andromeda_entity::{compact_geometry_admission::admit_compact_geometries, document_census::admit_entity_document};
 use andromeda_ngsi_ld_entity::{
     admission::{attribute_nesting_admission::admit_document_nesting, null_sentinel_admission::NullSentinelAdmission},
     document::{EntityDocument, EntityDocumentParts, attribute_member::AttributeMember},
     refusal::EntityRefusal,
 };
 use andromeda_ngsi_ld_expansion::{entity_expansion::EntityExpansion, normalization::Normalization};
+use andromeda_ngsi_ld_geometry::geometry_census::GeometryPositionLimit;
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, entity_type_name::EntityTypeName, identifier::Identifier};
 use andromeda_ngsi_ld_model::{
     attribute::instance::{Attribute, AttributeValue},
+    entity::EntityPatch,
     temporal::{temporal_document::TemporalDocument, written_temporal_entity::WrittenTemporalEntity},
 };
 use andromeda_ngsi_ld_representation::payload_budget::EntityPayloadBudget;
@@ -53,7 +55,10 @@ impl WrittenEvolution {
         WrittenEvolution { document, reified_scope }
     }
 
-    /// Expand the Temporal Evolution `written` under `expansion`.
+    /// Expand the Temporal Evolution `written` under `expansion`, once each
+    /// `GeoProperty` geometry it holds is admitted within `geometry_positions`
+    /// (clause 6.3.2): a geometry the decoding read past the limit holds no
+    /// positions to expand.
     ///
     /// Clause 5.5.4 excepts the temporal evolution from its second NGSI-LD
     /// Null prohibition, so a deleted instance is written as one, but not from
@@ -61,15 +66,21 @@ impl WrittenEvolution {
     ///
     /// # Errors
     ///
-    /// Returns [`TemporalError::JsonLd`] when the context does not resolve or
-    /// the processor refuses the payload, and [`TemporalError::Validation`]
-    /// when the payload is no Temporal Evolution the model admits, puts a
+    /// Returns [`TemporalError::PayloadBudget`] when a geometry holds more
+    /// positions than `geometry_positions`, [`TemporalError::JsonLd`] when the
+    /// context does not resolve or the processor refuses the payload, and
+    /// [`TemporalError::Validation`] when the payload is no Temporal Evolution
+    /// the model admits, puts a
     /// `unitCode` on a family defined without one, writes a geospatial member
     /// as another family than `GeoProperty`, or holds the NGSI-LD Null under a
     /// key of a Property value.
-    pub(crate) async fn expand(expansion: &EntityExpansion<'_>, written: WrittenTemporalEntity) -> Result<WrittenEvolution, TemporalError> {
+    pub(crate) async fn expand(
+        expansion: &EntityExpansion<'_>,
+        written: WrittenTemporalEntity,
+        geometry_positions: GeometryPositionLimit,
+    ) -> Result<WrittenEvolution, TemporalError> {
         let (fragment, reified) = written.into_fragment();
-        let document = expansion.entity_patch(&fragment, Normalization::Entity).await?;
+        let document = expand_fragment(expansion, &fragment, geometry_positions).await?;
         let reified_scope = match reified {
             Some(instances) => Some(expand_reified_scope(expansion, instances).await?),
             None => None,
@@ -164,6 +175,26 @@ impl WrittenEvolution {
     }
 }
 
+/// Expand the compact fragment of a written Temporal Evolution under
+/// `expansion`, once each `GeoProperty` geometry it holds is admitted within
+/// `geometry_positions` (clause 6.3.2, "Request Entity too large"): a geometry
+/// the request decoding read past the limit holds no positions to expand, and
+/// one within it is counted before the expansion copies it.
+///
+/// # Errors
+///
+/// Returns [`TemporalError::PayloadBudget`] naming the first attribute, as
+/// written, whose geometry holds more positions than `geometry_positions`,
+/// and [`TemporalError::JsonLd`] when the processor refuses the fragment.
+pub(crate) async fn expand_fragment(
+    expansion: &EntityExpansion<'_>,
+    fragment: &EntityPatch<AttributeValue>,
+    geometry_positions: GeometryPositionLimit,
+) -> Result<EntityDocument, TemporalError> {
+    admit_compact_geometries(geometry_positions, fragment.attribute_members())?;
+    Ok(expansion.entity_patch(fragment, Normalization::Entity).await?)
+}
+
 /// Expand each reified Scope instance as the attribute instance it is, into a
 /// document holding them under the scope IRI alone, refusing an instance that
 /// states no Scope or carries a member clause 4.5.6 does not give it.
@@ -205,13 +236,21 @@ mod tests {
     use andromeda_jsonld::{context_spec::ContextSpec, engine::processor::JsonLdEngine};
     use andromeda_ngsi_ld_entity::{document::EntityDocument, history::current_state_fold::fold_into_current_state, refusal::EntityRefusal};
     use andromeda_ngsi_ld_expansion::entity_expansion::EntityExpansion;
+    use andromeda_ngsi_ld_geometry::geometry_census::GeometryPositionLimit;
     use andromeda_ngsi_ld_lexicon::{entity_type_name::EntityTypeName, identifier::Identifier};
-    use andromeda_ngsi_ld_model::{request_body::RequestBody, temporal::written_temporal_entity::WrittenTemporalEntity};
-    use andromeda_ngsi_ld_representation::compact_node::context_reading::ContextReading;
+    use andromeda_ngsi_ld_model::{
+        request_body::{DecodeBounds, RequestBody, read_within_bounds},
+        temporal::written_temporal_entity::WrittenTemporalEntity,
+    };
+    use andromeda_ngsi_ld_number::json_value::value_census::JsonValueLimit;
+    use andromeda_ngsi_ld_representation::{
+        compact_node::context_reading::ContextReading,
+        payload_budget::{GeometryOwner, PayloadBudgetExceeded},
+    };
     use andromeda_ngsi_ld_vocabulary::expanded::properties as expanded_properties;
     use indexmap::IndexMap;
     use sonic_rs::{JsonValueMutTrait, Value, json};
-    use std::sync::Arc;
+    use std::{num::NonZeroUsize, sync::Arc};
 
     fn identifier(raw: &str) -> Identifier {
         raw.parse().expect("valid identifier")
@@ -308,17 +347,25 @@ mod tests {
         pretty_assertions::assert_eq!(exceeded.attribute.as_str(), NESTED_ATTRIBUTE);
     }
 
-    /// Expand `payload` as a client's Temporal Evolution, against the core
-    /// context and a `settings` term coerced to `@json`.
-    async fn expanded(payload: Value) -> Result<WrittenEvolution, TemporalError> {
+    /// Expand `written` as a client's Temporal Evolution under the default
+    /// payload budget, against the core context and a `settings` term coerced
+    /// to `@json`.
+    async fn expanded_from(written: WrittenTemporalEntity) -> Result<WrittenEvolution, TemporalError> {
         let engine = JsonLdEngine::builder().allow_remote(false).build().expect("build engine");
         let context = ContextSpec::from_body(
             JsonLiteral::admit(&json!({"settings": {"@id": "https://example.org/settings", "@type": "@json"}}).to_string()).expect("an admissible literal"),
         );
         let expansion = EntityExpansion::prepare(&engine, &context).await.expect("the context resolves");
+        let budget = payload_budget(&RequestLimitsConfig::default());
+        WrittenEvolution::expand(&expansion, written, budget.geometry_positions).await
+    }
+
+    /// Expand `payload` as a client's Temporal Evolution, read without a
+    /// position limit.
+    async fn expanded(payload: Value) -> Result<WrittenEvolution, TemporalError> {
         let written = WrittenTemporalEntity::from_request_text(payload.to_string().as_bytes(), ContextReading::keyword_spellings())
             .expect("a written Temporal Evolution");
-        WrittenEvolution::expand(&expansion, written).await
+        expanded_from(written).await
     }
 
     /// One observation of `config` written as `instance`, observed once.
@@ -410,5 +457,35 @@ mod tests {
         let deleted = json!({"type": "GeoProperty", "value": "urn:ngsi-ld:null", "observedAt": "2024-01-02T00:00:00Z", "deletedAt": "2024-01-02T00:00:00Z"});
         let payload = json!({"id": "urn:ngsi-ld:Vehicle:1", "type": "Vehicle", "location": [observed, deleted]});
         expanded(payload).await.expect("GeoProperty observations and a dated deletion");
+    }
+
+    /// Clause 6.3.2: a geometry the request decoding read past the position
+    /// limit is refused for its size, naming the attribute as written, before
+    /// the evolution is expanded.
+    #[tokio::test]
+    async fn a_geometry_read_past_the_position_limit_is_refused_for_its_size_before_expansion() {
+        let square = json!({"type": "Polygon", "coordinates": [[[0, 0], [1, 0], [1, 1], [0, 1], [0, 0]]]});
+        let payload = json!({
+            "id": "urn:ngsi-ld:Vehicle:1",
+            "type": "Vehicle",
+            "location": [{"type": "GeoProperty", "value": square, "observedAt": "2024-01-01T00:00:00Z"}],
+        });
+        let bounds = DecodeBounds::new(
+            GeometryPositionLimit::new(NonZeroUsize::new(4).expect("a positive limit")),
+            JsonValueLimit::new(NonZeroUsize::new(1_000).expect("a positive limit")),
+        );
+        let written =
+            read_within_bounds::<WrittenTemporalEntity>(payload.to_string().as_bytes(), ContextReading::keyword_spellings(), bounds).expect("the body decodes");
+        let refused = expanded_from(written).await.expect_err("five positions are past four");
+        assert!(
+            matches!(
+                &refused,
+                TemporalError::PayloadBudget(PayloadBudgetExceeded::GeometryPositions {
+                    owner: GeometryOwner::Attribute(name),
+                    ..
+                }) if name.as_str() == "location"
+            ),
+            "{refused}"
+        );
     }
 }

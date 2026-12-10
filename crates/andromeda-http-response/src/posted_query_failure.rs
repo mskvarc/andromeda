@@ -1,7 +1,11 @@
 //! Exhaustive HTTP classification of failures owned by the posted-query
 //! policy, shared by every binding that answers one.
 
-use andromeda_failure_classification::{classified_report::ClassifiedReport, internal_failure_summary::InternalFailureSummary};
+use andromeda_failure_classification::{
+    classified_report::ClassifiedReport,
+    internal_failure_summary::InternalFailureSummary,
+    query_failure::classify_query_error,
+};
 use andromeda_ngsi_ld_problem_details::error_type::NgsiLdErrorType;
 use andromeda_posted_query::error::PostedQueryError;
 
@@ -14,6 +18,9 @@ pub fn classify_posted_query_error(error: &PostedQueryError) -> ClassifiedReport
         // or followed under another context, is data that does not meet the
         // requirements of the operation (clause 6.3.20).
         PostedQueryError::NotFound { .. } | PostedQueryError::ContextChanged => ClassifiedReport::public(NgsiLdErrorType::BadRequestData, error.to_string()),
+        // Clause 5.5.6: a query whose reference geometry was read past the
+        // position limit is refused as the query it is, `TooComplexQuery`.
+        PostedQueryError::Unresolvable(refused) => classify_query_error(refused),
         PostedQueryError::StoreSaturated => ClassifiedReport::store_saturated(error.to_string()),
         PostedQueryError::StoreUnavailable => ClassifiedReport::store_unavailable(error.to_string()),
         PostedQueryError::Persistence(_) | PostedQueryError::Unencodable(_) | PostedQueryError::LifetimeOutOfRange => {

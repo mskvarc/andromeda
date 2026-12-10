@@ -13,6 +13,7 @@ use crate::{
     temporal_not_found_reason::TemporalNotFoundReason,
     temporal_validation_reason::TemporalValidationReason,
     unit_code_admission::admit_instance_unit_code,
+    written_evolution::expand_fragment,
 };
 use andromeda_context_space::context_target::ContextTarget;
 use andromeda_entity::document_census::admit_instance_document;
@@ -21,7 +22,7 @@ use andromeda_ngsi_ld_entity::{
     admission::{attribute_nesting_admission::admit_instance_nesting, null_sentinel_admission::NullSentinelAdmission},
     document::{EntityDocument, attribute_member::AttributeMember, instance_document::InstanceDocument},
 };
-use andromeda_ngsi_ld_expansion::{entity_expansion::EntityExpansion, normalization::Normalization};
+use andromeda_ngsi_ld_expansion::entity_expansion::EntityExpansion;
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Identifier, instance_identity::InstanceIdentity};
 use andromeda_ngsi_ld_model::temporal::written_temporal_entity::WrittenTemporalEntity;
 use andromeda_telemetry::temporal::{self, TemporalOperation};
@@ -33,7 +34,9 @@ impl TemporalService {
     /// # Errors
     ///
     /// Returns [`TemporalError::NotFound`] when the entity, the attribute or
-    /// the named instance does not exist; [`TemporalError::Validation`] when
+    /// the named instance does not exist; [`TemporalError::PayloadBudget`]
+    /// when the replacement or a geometry it holds exceeds the budget an
+    /// entity is admitted under; [`TemporalError::Validation`] when
     /// the attribute name does not expand to a valid one, the Fragment does not
     /// carry exactly one instance of the target attribute, or the replacement
     /// puts a `unitCode` on an attribute family clause 4.5.2 defines without
@@ -97,7 +100,7 @@ impl TemporalService {
             .await?
             .bounded_by(self.limits.payload_budget.json_values);
         let (patch, _reified_scope) = fragment.into_fragment();
-        let document = expansion.entity_patch(&patch, Normalization::Entity).await?;
+        let document = expand_fragment(&expansion, &patch, self.limits.payload_budget.geometry_positions).await?;
         let replacement = fragment_instance(document, &attr_iri)?;
         admit_instance_document(self.limits.payload_budget, &attr_iri, &replacement)?;
         admit_instance_nesting(self.limits.payload_budget.attribute_nesting, &attr_iri, &replacement)?;

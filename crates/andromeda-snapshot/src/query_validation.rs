@@ -4,6 +4,7 @@
 //! enforces which query family may occur in each snapshot collection.
 
 use crate::{error::SnapshotError, snapshot_validation_reason::SnapshotValidationReason};
+use andromeda_entity::error::EntityError;
 use andromeda_ngsi_ld_model::query::body::Query;
 use andromeda_ngsi_ld_query::temporal::window::TimeInterval;
 
@@ -43,11 +44,42 @@ pub fn validate_snapshot_query_shapes(snapshot_queries: Option<&[Query]>, snapsh
     Ok(())
 }
 
+/// Refuse a Snapshot whose queries hold a reference geometry read past the
+/// position limit of the request (clause 6.3.2): it holds no geometry to
+/// store, and a capture could resolve no query against it (clause 5.5.6).
+///
+/// # Errors
+///
+/// Returns the `TooComplexQuery` refusal of the first query, entity queries
+/// before temporal ones, whose `geoQ` or `ordering` reference geometry was
+/// read past the limit.
+pub fn refuse_unrecorded_references(snapshot_queries: Option<&[Query]>, snapshot_temporal_queries: Option<&[Query]>) -> Result<(), SnapshotError> {
+    match snapshot_queries
+        .into_iter()
+        .chain(snapshot_temporal_queries)
+        .flatten()
+        .find_map(Query::unrecorded_reference)
+    {
+        Some(refused) => Err(EntityError::from(refused).into()),
+        None => Ok(()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use crate::query_validation::validate_snapshot_query_shapes;
+    use crate::{
+        error::SnapshotError,
+        query_validation::{refuse_unrecorded_references, validate_snapshot_query_shapes},
+    };
+    use andromeda_entity::error::EntityError;
+    use andromeda_ngsi_ld_geometry::{geometry_census::GeometryPositionLimit, geometry_type::GeometryType};
     use andromeda_ngsi_ld_model::query::body::Query;
+    use andromeda_ngsi_ld_query::{
+        geo::{geo_query_error::GeoQueryError, reference_geometry::ReferenceGeometry},
+        query_error::QueryError,
+    };
     use sonic_rs::json;
+    use std::{num::NonZeroUsize, slice};
 
     #[test]
     fn a_malformed_q_filter_is_rejected_at_ingest() {
@@ -115,5 +147,28 @@ mod tests {
         let query = sonic_rs::from_value::<Query>(&json!({"type": "Query", "temporalQ": {"timerel": "after", "timeAt": "2024-01-01T00:00:00Z"}}))
             .expect("valid temporal query");
         assert!(validate_snapshot_query_shapes(Some(&[query]), None).is_err());
+    }
+
+    /// Clause 6.3.2 and clause 5.5.6: a Snapshot whose query holds a reference
+    /// geometry read past the position limit of the request is refused as too
+    /// complex before it is stored; one whose queries hold none is not.
+    #[test]
+    fn a_query_holding_a_reference_read_past_the_limit_is_refused_before_storage() {
+        let mut query = sonic_rs::from_value::<Query>(
+            &json!({"type": "Query", "entities": [{"type": "Vehicle"}], "geoQ": {"georel": "intersects", "geometry": "Point", "coordinates": [1, 2]}}),
+        )
+        .expect("a valid query");
+        assert!(refuse_unrecorded_references(Some(slice::from_ref(&query)), None).is_ok());
+        if let Some(geo_q) = query.geo_q.as_mut() {
+            geo_q.reference = ReferenceGeometry::PastLimit {
+                geometry_type: GeometryType::Point,
+                limit: GeometryPositionLimit::new(NonZeroUsize::MIN),
+            };
+        }
+        let refused = refuse_unrecorded_references(None, Some(&[query])).expect_err("the reference was not recorded");
+        assert!(
+            matches!(&refused, SnapshotError::Entity(error) if matches!(**error, EntityError::Query(QueryError::GeoQuery(GeoQueryError::ReferenceBudget(_))))),
+            "{refused:?}"
+        );
     }
 }

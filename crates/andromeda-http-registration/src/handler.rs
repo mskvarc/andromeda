@@ -228,14 +228,21 @@ pub(crate) async fn delete(
 
 #[cfg(test)]
 mod tests {
-    use andromeda_http_extraction::{jsonld::JsonLd, request_decode_bounds::read_within, undecodable_body::UndecodableBody};
+    use andromeda_http_extraction::{
+        jsonld::JsonLd,
+        request_decode_bounds::{RequestDecodeBounds, read_within},
+        undecodable_body::UndecodableBody,
+    };
     use andromeda_http_response::extraction_rejection::ExtractorRejection;
     use andromeda_jsonld::{
         engine::processor::JsonLdEngine,
         user_context_admission::{AdmittedContext, admit_user_context},
     };
+    use andromeda_ngsi_ld_geometry::geometry_census::GeometryPositionLimit;
     use andromeda_ngsi_ld_lexicon::uri::UriParseError;
+    use andromeda_ngsi_ld_number::json_value::value_census::JsonValueLimit;
     use andromeda_ngsi_ld_problem_details::error_type::NgsiLdErrorType;
+    use andromeda_ngsi_ld_representation::compact_node::context_reading::ContextReading;
     use andromeda_registration::registration_body::RegistrationBody;
     use axum::{
         body::Body,
@@ -245,6 +252,7 @@ mod tests {
             header::{CONTENT_LENGTH, CONTENT_TYPE},
         },
     };
+    use std::num::NonZeroUsize;
 
     /// The result of reading `body` as the body of a Create Context Source
     /// Registration request, once the request context was admitted.
@@ -284,12 +292,36 @@ mod tests {
         let Err(source) = read_within::<RegistrationBody>(None, body.as_bytes(), reading) else {
             panic!("the registration was decoded");
         };
-        let refusal = UndecodableBody::of_text::<RegistrationBody>(body.as_bytes(), reading, source);
+        let refusal = UndecodableBody::of_text::<RegistrationBody>(body.as_bytes(), reading, None, source);
         let Err(problem) = held.admitted(&admitted).await else {
             panic!("the registration was read");
         };
         pretty_assertions::assert_eq!(problem.problem().error_type(), NgsiLdErrorType::BadRequestData);
         (refusal, problem.problem().detail().to_owned())
+    }
+
+    /// A registration geometry refused while the body is read within the
+    /// position limit is named by its member, as it is read without the limit:
+    /// the reading's answer to the geometry asking for the limit is no member
+    /// of the body.
+    #[test]
+    fn a_refused_geometry_read_within_the_position_limit_is_named_by_its_member() {
+        let body = r#"{"type": "ContextSourceRegistration", "endpoint": "https://source.example.org", "information": [{"entities": [{"type": "Vehicle"}]}], "location": {"type": "Pointy", "coordinates": [1, 2]}}"#;
+        let bounds = RequestDecodeBounds::new(
+            GeometryPositionLimit::new(NonZeroUsize::new(10).expect("a positive limit")),
+            JsonValueLimit::new(NonZeroUsize::new(1_000).expect("a positive limit")),
+        );
+        for decode_bounds in [None, Some(bounds)] {
+            let reading = ContextReading::keyword_spellings();
+            let Err(source) = read_within::<RegistrationBody>(decode_bounds, body.as_bytes(), reading) else {
+                panic!("the registration was decoded");
+            };
+            let refusal = UndecodableBody::of_text::<RegistrationBody>(body.as_bytes(), reading, decode_bounds, source);
+            assert!(
+                matches!(&refusal, UndecodableBody::Member { member, .. } if member.to_string() == "location"),
+                "{decode_bounds:?}: {refusal}"
+            );
+        }
     }
 
     /// Table 5.2.8-1: the `id` of an `EntityInfo` is a URI, so a registration whose

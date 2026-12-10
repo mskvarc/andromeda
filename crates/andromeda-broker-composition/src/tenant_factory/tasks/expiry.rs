@@ -349,7 +349,7 @@ const fn classify_posted_query_failure(error: PostedQueryError) -> TaskFailure<P
     let class = match &error {
         PostedQueryError::Persistence(_) | PostedQueryError::StoreSaturated | PostedQueryError::StoreUnavailable => FailureClass::Transient,
         PostedQueryError::LifetimeOutOfRange | PostedQueryError::Unencodable(_) => FailureClass::InvariantViolation,
-        PostedQueryError::NotFound { .. } | PostedQueryError::ContextChanged => FailureClass::Permanent,
+        PostedQueryError::NotFound { .. } | PostedQueryError::ContextChanged | PostedQueryError::Unresolvable(_) => FailureClass::Permanent,
     };
     TaskFailure::new(class, error)
 }

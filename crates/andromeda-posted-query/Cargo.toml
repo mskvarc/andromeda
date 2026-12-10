@@ -17,6 +17,7 @@ andromeda-configuration.workspace = true
 andromeda-jsonld.workspace = true
 andromeda-ngsi-ld-model.workspace = true
 andromeda-ngsi-ld-number.workspace = true
+andromeda-ngsi-ld-query.workspace = true
 andromeda-ngsi-ld-request.workspace = true
 andromeda-persistence-failure.workspace = true
 chrono = "0.4.45"
@@ -27,6 +28,7 @@ thiserror = "2.0.21"
 [dev-dependencies]
 andromeda-architecture-checks.workspace = true
 andromeda-json-literal.workspace = true
+andromeda-ngsi-ld-geometry.workspace = true
 iri-rs = { version = "4.1.1", features = ["serde", "static"] }
 pretty_assertions = "1.4.1"
 sonic-rs = { version = "0.5.12", features = ["sort_keys"] }
