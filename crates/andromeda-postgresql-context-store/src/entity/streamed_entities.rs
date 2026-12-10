@@ -13,7 +13,7 @@
 //! [`StoredEntry::Unreadable`]; a failure of the read itself ends the stream.
 
 use crate::{
-    current_attribute::read::{RowSelection, RowStatement, Rows},
+    current_attribute::read::{RowSelection, RowStatement, Rows, row_columns::RowColumn},
     entity::{entity_types::Search, mapper::stored_entity_key, repo::EntityRepository, stored_entities::GatheredEntities, unreadable_entity::stored_entry},
     error::ContextStoreError,
     result_columns::ContractReader,
@@ -75,11 +75,12 @@ enum PageKey {
 /// JOIN entities e ON e.entity_key = k.key
 /// JOIN entity_search s ON s.entity_key = e.entity_key
 /// LEFT JOIN current_attributes ca ON ca.entity_key = e.entity_key [AND <selection>]
-/// ORDER BY k.position, ca.ordinal
+/// ORDER BY k.position
 /// ```
 ///
-/// The unnest is scanned in its positions' order, so the order costs a sort
-/// of each Entity's few rows, never one of the page.
+/// The order keeps the rows of one Entity together and the Entities in page
+/// order; an Entity's own rows come in no order, which assembly puts in
+/// written order itself.
 fn page_entities_statement(
     target: &ContextTarget,
     keys: &[EntityKey],
@@ -112,8 +113,7 @@ fn page_entities_statement(
             Expr::col((Search, EntitySearch::EntityKey)).equals((E, Entities::EntityKey)),
         )
         .join_as(JoinType::LeftJoin, table_of(target, CurrentAttributes::Table), Rows, join)
-        .order_by((PageKeys, PageKey::Position), Order::Asc)
-        .order_by((Rows, CurrentAttributes::Ordinal), Order::Asc);
+        .order_by((PageKeys, PageKey::Position), Order::Asc);
     let statement = RowStatement::new(select, instance_times);
     // clone: the aliased statement is what runs, while the row statement stays to read its result by.
     let aliased = UnnestAliased::new(statement.select().clone()).with_ordinality(PageKeys, &[key_column], PageKey::Position);
@@ -132,15 +132,15 @@ struct EntityAssembly {
 
 impl EntityAssembly {
     /// The Entity `group`, the rows of one head, reads back as, or the
-    /// Entity named unreadable.
+    /// Entity named unreadable, its rows read through the stream's `readers`.
     ///
     /// # Errors
     ///
     /// Returns [`ContextStoreError`] when the rows' columns are not those of
     /// the statement, a head's key or identifier does not read back, or a
     /// dictionary lookup fails.
-    async fn entity(&self, group: &[PgRow]) -> Result<StoredEntry<RetrievedEntity>, ContextStoreError> {
-        let gathered = GatheredEntities::of_joined(group, &self.statement)?;
+    async fn entity(&self, group: &[PgRow], readers: &mut StreamReaders) -> Result<StoredEntry<RetrievedEntity>, ContextStoreError> {
+        let gathered = GatheredEntities::of_joined(group, &self.statement, &mut readers.heads, &mut readers.attribute_rows)?;
         let assembled = gathered
             .versioned_through(self.attribute_names.as_ref(), self.entity_type_names.as_ref())
             .await?;
@@ -149,10 +149,22 @@ impl EntityAssembly {
     }
 }
 
+/// The readers of a page statement's result, its columns checked at its first
+/// row and every later row read by position, whichever group the row is in.
+#[derive(Default)]
+struct StreamReaders {
+    /// The head columns, which the grouping reads each row's key from.
+    heads: ContractReader<EntityHead>,
+    /// The `current_attributes` columns.
+    attribute_rows: ContractReader<RowColumn>,
+}
+
 /// The rows of a page statement being grouped by the Entity they belong to.
 struct Grouping {
     /// The rows not yet read.
     rows: RowStream,
+    /// The readers of every row of the result.
+    readers: StreamReaders,
     /// How each group is assembled.
     assembly: EntityAssembly,
     /// The rows of the Entity being read.
@@ -171,16 +183,11 @@ impl Grouping {
     /// cannot be assembled.
     async fn next(mut self) -> Result<Option<(StoredEntry<RetrievedEntity>, Grouping)>, ContextStoreError> {
         while let Some(row) = self.rows.try_next().await? {
-            let key = stored_entity_key(
-                ContractReader::<EntityHead>::default()
-                    .cells(&row)
-                    .map_err(StoreInvariant::from)?
-                    .entity_key()?,
-            )?;
+            let key = stored_entity_key(self.readers.heads.cells(&row).map_err(StoreInvariant::from)?.entity_key()?)?;
             if self.key.is_some_and(|current| current != key) {
                 let group = replace(&mut self.group, vec![row]);
                 self.key = Some(key);
-                let entity = self.assembly.entity(&group).await?;
+                let entity = self.assembly.entity(&group, &mut self.readers).await?;
                 return Ok(Some((entity, self)));
             }
             self.key = Some(key);
@@ -190,7 +197,7 @@ impl Grouping {
             return Ok(None);
         }
         let group = take(&mut self.group);
-        let entity = self.assembly.entity(&group).await?;
+        let entity = self.assembly.entity(&group, &mut self.readers).await?;
         Ok(Some((entity, self)))
     }
 }
@@ -233,6 +240,7 @@ impl EntityRepository {
         };
         let grouping = Grouping {
             rows,
+            readers: StreamReaders::default(),
             assembly: EntityAssembly {
                 statement,
                 attribute_names: Arc::clone(&self.attribute_names),

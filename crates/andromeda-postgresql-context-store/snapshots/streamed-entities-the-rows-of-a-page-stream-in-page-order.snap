@@ -41,6 +41,5 @@ INNER JOIN "entities" AS "e" ON "e"."entity_key" = "k"."key"
 INNER JOIN "entity_search" AS "s" ON "s"."entity_key" = "e"."entity_key"
 LEFT JOIN "current_attributes" AS "ca" ON "ca"."entity_key" = "e"."entity_key"
 ORDER BY
-  "k"."position" ASC,
-  "ca"."ordinal" ASC
+  "k"."position" ASC
 1: Array ARRAY [30,10,20]
