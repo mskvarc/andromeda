@@ -73,7 +73,8 @@ impl<'e> EntityExpansion<'e> {
     /// it is expanded (clause 6.3.2). The JSON-LD processor, which expands
     /// what the typed walk declines, counts nothing, so a request the walk
     /// declines is counted from the typed model before the processor is handed
-    /// it ([`crate::model_census`]); the payload budget of the written document
+    /// it, each attribute the walk reads as the walk counts it
+    /// ([`crate::model_census`]); the payload budget of the written document
     /// still decides what it expanded.
     #[must_use]
     pub fn bounded_by(self, limit: JsonValueLimit) -> EntityExpansion<'e> {
@@ -188,8 +189,10 @@ impl<'e> EntityExpansion<'e> {
 
     /// Count a request the typed walk declined with `count`, when the
     /// expansion is bounded, before the processor expands it.
-    fn admit_declined(&self, count: impl FnOnce(&ModelCensus) -> Result<(), ExpansionError>) -> Result<(), ExpansionError> {
-        self.value_limit.map(ModelCensus::new).map_or(Ok(()), |census| count(&census))
+    fn admit_declined(&self, count: impl FnOnce(&ModelCensus<'_>) -> Result<(), ExpansionError>) -> Result<(), ExpansionError> {
+        self.value_limit
+            .map(|limit| ModelCensus::new(limit, &self.context))
+            .map_or(Ok(()), |census| count(&census))
     }
 
     /// Expand an entity document with the processor and read it.

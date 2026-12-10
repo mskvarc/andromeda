@@ -18,7 +18,10 @@ use crate::{
     decline::Decline,
     normalization::Normalization,
     term_scope::TermScope,
-    typed_walk::instance::{add_counted, add_field, add_member, add_optional},
+    typed_walk::{
+        instance::{add_counted, add_field, add_member, add_optional},
+        written_field::WrittenField,
+    },
     written_member::WrittenMember,
 };
 use andromeda_ngsi_ld_lexicon::attribute_name::AttributeName;
@@ -75,6 +78,16 @@ pub(crate) fn patch_node<M: WrittenMember>(scope: &TermScope<'_>, patch: &Entity
     ];
     attributes(&mut node, scope, geo_members, &patch.attrs, normalization)?;
     Ok(node.finish(None))
+}
+
+/// The scope the walk reads the attributes of an entity written with `types`
+/// in: `scope` itself, or `None` where the walk declines the types, a type
+/// declaring a type-scoped context among them, which JSON-LD 1.1 expansion
+/// applies to every member of the entity.
+pub(crate) fn attribute_scope<'s, T: WrittenField + ?Sized>(scope: TermScope<'s>, types: Option<&T>) -> Option<TermScope<'s>> {
+    add_optional(&mut NodeBuilder::default(), &scope, keyword::TYPE_ALIAS, types)
+        .ok()
+        .map(|()| scope)
 }
 
 /// The entity `scope`, counted by the census rule before it is expanded.

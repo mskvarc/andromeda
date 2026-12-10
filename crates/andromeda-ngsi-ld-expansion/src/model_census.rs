@@ -6,21 +6,34 @@
 //! processor, which counts nothing and builds its whole expanded document
 //! first. A decline is not one the client can be denied: any body can carry a
 //! context feature the walk declines. So a declined request is counted here,
-//! from the model the transport already decoded and under no context, before
-//! the processor is handed it (clause 6.3.2).
+//! from the model the transport already decoded, before the processor is
+//! handed it (clause 6.3.2).
 //!
-//! The count never exceeds what the document census counts for the same write
-//! under any context: a Property `value` or `valueList` by
-//! [`crate::literal_values`], the members whose expansion does not map one to
-//! one onto the census by [`crate::typed_walk::member_census`], and nothing for
-//! the rest. A request this count refuses is a request the census refuses.
+//! The walk declines a whole request at the first member it does not model,
+//! and the other attributes are usually ones it does. So each attribute is
+//! walked again on its own under the request context: one the walk reads is
+//! counted as the typed path counts it, so a member the context drops counts
+//! nothing and a value it keeps as one JSON literal counts once, never more
+//! than the document census counts for it.
+//!
+//! An attribute the walk declines, and every attribute of an entity whose
+//! context does not propagate or whose type declares a type-scoped context,
+//! is counted from its written form under no context: a Property `value` or
+//! `valueList` by [`crate::literal_values`], the members whose expansion does
+//! not map one to one onto the census by [`crate::typed_walk::member_census`],
+//! and nothing for the rest, a member held as written for the processor among
+//! them. Without the context that count cannot tell which members expansion
+//! drops or folds, so it can count values the census does not.
 
 use crate::{
+    decline::Decline,
     error::ExpansionError,
     literal_values::count_literal,
-    typed_walk::member_census,
+    term_scope::TermScope,
+    typed_walk::{attribute_scope, instance::expanded, member_census},
     written_member::{WrittenMember, WrittenMemberRef},
 };
+use andromeda_jsonld::engine::expansion_context::ExpansionContext;
 use andromeda_ngsi_ld_model::{
     attribute::{
         common_fields::CommonAttributeFields,
@@ -38,16 +51,22 @@ use andromeda_ngsi_ld_number::json_value::value_census::{JsonValueLimit, ValueTa
 use andromeda_ngsi_ld_representation::payload_budget::PayloadBudgetExceeded;
 
 /// The count of one write's values against the entity value limit.
-#[derive(Debug)]
-pub(crate) struct ModelCensus {
+pub(crate) struct ModelCensus<'c> {
     /// The values counted so far.
     tally: ValueTally,
+    /// The root scope the walk reads the write's attributes in; `None` for a
+    /// context that does not propagate, which the walk does not model.
+    root: Option<TermScope<'c>>,
 }
 
-impl ModelCensus {
-    /// A census of nothing yet, under `limit`.
-    pub(crate) const fn new(limit: JsonValueLimit) -> ModelCensus {
-        ModelCensus { tally: ValueTally::new(limit) }
+impl<'c> ModelCensus<'c> {
+    /// A census of nothing yet, under `limit`, of a write read under
+    /// `context`.
+    pub(crate) fn new(limit: JsonValueLimit, context: &'c ExpansionContext) -> ModelCensus<'c> {
+        ModelCensus {
+            tally: ValueTally::new(limit),
+            root: TermScope::root(context).ok(),
+        }
     }
 
     /// Count an entity.
@@ -58,7 +77,10 @@ impl ModelCensus {
     /// passes the limit.
     pub(crate) fn entity<M: WrittenMember>(&self, entity: &Entity<M>) -> Result<(), ExpansionError> {
         self.scope(entity.scope.as_ref())?;
-        entity.attribute_members().try_for_each(|(_name, member)| self.member(member))
+        let scope = self.root.and_then(|root| attribute_scope(root, Some(&entity.type_)));
+        entity
+            .attribute_members()
+            .try_for_each(|(name, member)| self.named_member(scope.as_ref(), name, member))
     }
 
     /// Count an entity fragment.
@@ -68,10 +90,14 @@ impl ModelCensus {
     /// As [`ModelCensus::entity`].
     pub(crate) fn entity_patch<M: WrittenMember>(&self, patch: &EntityPatch<M>) -> Result<(), ExpansionError> {
         self.scope(patch.scope.as_ref())?;
-        patch.attribute_members().try_for_each(|(_name, member)| self.member(member))
+        let scope = self.root.and_then(|root| attribute_scope(root, patch.type_.as_ref()));
+        patch
+            .attribute_members()
+            .try_for_each(|(name, member)| self.named_member(scope.as_ref(), name, member))
     }
 
-    /// Count the one attribute member of an attribute fragment.
+    /// Count the one attribute member of an attribute fragment, from its
+    /// written form: the walk declined this very member.
     ///
     /// # Errors
     ///
@@ -80,11 +106,28 @@ impl ModelCensus {
         self.member(member)
     }
 
+    /// Count the attribute member written under `name`: as the walk counts it
+    /// where the walk reads it in `scope`, from its written form where it
+    /// does not.
+    fn named_member<M: WrittenMember>(&self, scope: Option<&TermScope<'_>>, name: &str, member: &M) -> Result<(), ExpansionError> {
+        let Some(scope) = scope else {
+            return self.member(member);
+        };
+        // The walk counts into a tally of its own, so what it counted before
+        // declining the member is not counted again from the written form.
+        let counted = self.tally.counted().get();
+        let walked = ValueTally::new(self.tally.limit());
+        walked.admit(counted).map_err(|exceeded| refusal(exceeded.limit))?;
+        match expanded(member, &scope.counting_into(Some(&walked)), name) {
+            Ok(_expanded) => self.admit(walked.counted().get().saturating_sub(counted)),
+            Err(Decline::ValueLimit) => Err(refusal(self.tally.limit())),
+            Err(_declined) => self.member(member),
+        }
+    }
+
     /// Count `values` values a member holds by the census rule for it.
     fn admit(&self, values: usize) -> Result<(), ExpansionError> {
-        self.tally
-            .admit(values)
-            .map_err(|exceeded| ExpansionError::PayloadBudget(PayloadBudgetExceeded::EntityJsonValues { limit: exceeded.limit }))
+        self.tally.admit(values).map_err(|exceeded| refusal(exceeded.limit))
     }
 
     /// Count the entity `scope`.
@@ -169,4 +212,9 @@ impl ModelCensus {
             MergeValue::GeoProperty(_) | MergeValue::JsonProperty(_) => Ok(()),
         }
     }
+}
+
+/// The clause 6.3.2 refusal of a write whose count passed `limit`.
+const fn refusal(limit: JsonValueLimit) -> ExpansionError {
+    ExpansionError::PayloadBudget(PayloadBudgetExceeded::EntityJsonValues { limit })
 }

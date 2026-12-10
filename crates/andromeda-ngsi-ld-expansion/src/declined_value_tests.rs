@@ -3,7 +3,9 @@
 //! gives an attribute term a property-scoped context which does not propagate
 //! makes the walk decline the attribute before it counts any of its members, so
 //! only the count taken from the typed model stands between the processor and
-//! the whole write.
+//! the whole write. An alias of `@nest` makes the walk decline the one
+//! attribute written with it, and the other attributes count as the walk
+//! counts them, under the context.
 
 use crate::{
     decline::Decline,
@@ -16,6 +18,7 @@ use crate::{
     typed_expansion::TypedExpansion,
 };
 use andromeda_json_literal::raw_json::RawJson;
+use andromeda_jsonld::context_spec::ContextSpec;
 use andromeda_ngsi_ld_lexicon::attribute_name::AttributeName;
 use andromeda_ngsi_ld_model::{
     attribute::{member_reading::MemberReading, merge_member::MergeMember},
@@ -53,6 +56,34 @@ fn entity(members: &Value) -> Value {
     let terms: Vec<&str> = members.iter().map(|(key, _)| key).collect();
     let mut body = json!({"id": "urn:ngsi-ld:Car:1", "type": "Car", "@context": declining_context(&terms)});
     body.as_object_mut().expect("an object").extend(members);
+    body
+}
+
+/// The values the attribute `nested` of [`nesting_entity`] counts from its
+/// written form: its value object, the object under the alias and the number.
+const NESTED_VALUES: usize = 3;
+
+/// The numbers `0..count`.
+fn numbers(count: u32) -> Vec<u32> {
+    (0..count).collect()
+}
+
+/// An entity carrying `members` under a body context aliasing `@nest` beside
+/// `definitions`, with an attribute `nested` nesting a member under the alias:
+/// the walk declines the request at that attribute and reads every other.
+fn nesting_entity(definitions: &Value, members: &Value) -> Value {
+    let mut context = json!({"nesting": "@nest"});
+    context
+        .as_object_mut()
+        .expect("an object")
+        .extend(definitions.as_object().expect("definitions"));
+    let mut body = json!({
+        "id": "urn:ngsi-ld:Car:1",
+        "type": "Car",
+        "@context": [context],
+        "nested": {"type": "Property", "value": {"nesting": {"level": 1}}}
+    });
+    body.as_object_mut().expect("an object").extend(members.as_object().expect("members"));
     body
 }
 
@@ -201,11 +232,101 @@ async fn a_declined_attribute_fragment_counts_its_values() {
     assert_refused(expansion.bounded_by(limit(2)).attribute(&attribute, &member).await, 2);
 }
 
-#[test]
-fn the_scope_of_a_fragment_counts_each_path_and_its_deletion_once() {
+#[tokio::test]
+async fn the_scope_of_a_fragment_counts_each_path_and_its_deletion_once() {
+    let context = engine().expansion_context(&ContextSpec::core_only()).await.expect("the core context processes");
     let scopes: EntityPatch<MergeMember> = sonic_rs::from_value(&json!({"scope": ["/a", "/b", "/c"]})).expect("a typed fragment");
-    ModelCensus::new(limit(3)).entity_patch(&scopes).expect("three scopes within three");
-    assert_refused(ModelCensus::new(limit(2)).entity_patch(&scopes), 2);
+    ModelCensus::new(limit(3), &context).entity_patch(&scopes).expect("three scopes within three");
+    assert_refused(ModelCensus::new(limit(2), &context).entity_patch(&scopes), 2);
     let deleted: EntityPatch<MergeMember> = sonic_rs::from_value(&json!({"scope": "urn:ngsi-ld:null"})).expect("a typed fragment");
-    ModelCensus::new(limit(1)).entity_patch(&deleted).expect("a deletion counts once");
+    ModelCensus::new(limit(1), &context).entity_patch(&deleted).expect("a deletion counts once");
+}
+
+/// The walk counts the value object and the one JSON literal a term typed
+/// `@json` keeps its value as, as the document census does.
+#[tokio::test]
+async fn a_value_kept_as_one_json_literal_counts_once_beside_an_attribute_the_walk_declines() {
+    let body = nesting_entity(
+        &json!({"blob": {"@id": "https://example.org/blob", "@type": "@json"}}),
+        &json!({"speed": {"type": "Property", "value": {"blob": numbers(20)}}}),
+    );
+    assert_counts(&body, NESTED_VALUES + 2).await;
+}
+
+/// The walk counts the value object and the one number kept: expansion drops
+/// the member written under a term the context maps to null.
+#[tokio::test]
+async fn a_member_the_context_drops_counts_nothing_beside_an_attribute_the_walk_declines() {
+    let body = nesting_entity(
+        &json!({"dropped": null}),
+        &json!({"speed": {"type": "Property", "value": {"dropped": numbers(20), "kept": 1}}}),
+    );
+    assert_counts(&body, NESTED_VALUES + 2).await;
+}
+
+/// The walk counts the list object and its three items.
+#[tokio::test]
+async fn the_items_of_a_list_object_count_beside_an_attribute_the_walk_declines() {
+    let body = nesting_entity(&json!({}), &json!({"speed": {"type": "Property", "value": {"@list": [1, 2, 3]}}}));
+    assert_counts(&body, NESTED_VALUES + 4).await;
+}
+
+/// The walk counts the three numbers under `a` before it declines the alias
+/// beside them; the attribute is then counted from its written form alone:
+/// its value object, the three numbers, the object under the alias and its
+/// number.
+#[tokio::test]
+async fn what_the_walk_counted_before_declining_an_attribute_is_not_counted_twice() {
+    let body = nesting_entity(
+        &json!({}),
+        &json!({"speed": {"type": "Property", "value": {"a": [1, 2, 3], "nesting": {"b": 1}}}}),
+    );
+    assert_counts(&body, NESTED_VALUES + 6).await;
+}
+
+/// JSON-LD 1.1 expansion reads the members of the entity under the
+/// type-scoped context of its type, which gives `speed` a property-scoped
+/// context where `blob` is not typed `@json`: the twenty numbers are expanded,
+/// so the attribute counts from its written form, its value object and the
+/// twenty numbers.
+#[tokio::test]
+async fn an_entity_whose_type_declares_a_scoped_context_is_counted_from_its_written_form() {
+    let body = nesting_entity(
+        &json!({
+            "blob": {"@id": "https://example.org/blob", "@type": "@json"},
+            "Car": {
+                "@id": "https://example.org/Car",
+                "@context": {"speed": {"@id": "https://example.org/speed", "@context": {"blob": {"@id": "https://example.org/blob"}}}}
+            }
+        }),
+        &json!({"speed": {"type": "Property", "value": {"blob": numbers(20)}}}),
+    );
+    assert_counts(&body, NESTED_VALUES + 21).await;
+}
+
+/// The walk counts the value object and the one JSON literal of `speed`.
+#[tokio::test]
+async fn a_merge_fragment_counts_an_attribute_the_walk_reads_as_the_walk_counts_it() {
+    let (body, spec) = admitted(nesting_entity(
+        &json!({"blob": {"@id": "https://example.org/blob", "@type": "@json"}}),
+        &json!({"speed": {"type": "Property", "value": {"blob": numbers(20)}}}),
+    ));
+    let engine = engine();
+    let context = engine.expansion_context(&spec).await.expect("the context processes");
+    let patch: EntityPatch<MergeMember> = sonic_rs::from_value(&body).expect("a typed fragment");
+    let expansion = EntityExpansion::from_context(&engine, context);
+    let values = NESTED_VALUES + 2;
+    expansion
+        .clone()
+        .bounded_by(limit(values))
+        .entity_patch(&patch, Normalization::MemberDeletions)
+        .await
+        .expect("the fragment is within the limit");
+    assert_refused(
+        expansion
+            .bounded_by(limit(values - 1))
+            .entity_patch(&patch, Normalization::MemberDeletions)
+            .await,
+        values - 1,
+    );
 }

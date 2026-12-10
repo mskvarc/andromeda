@@ -68,14 +68,14 @@ impl ManyEntries {
     /// member, so the typed expansion declines the request before it counts the entries.
     #[must_use]
     pub fn declined_entity(self, id: &str, entity_type: &str, member: &str, count: usize) -> String {
-        declined(&self.entity(id, entity_type, member, count))
+        declined(DECLINING_CONTEXT, &self.entity(id, entity_type, member, count))
     }
 
     /// [`ManyEntries::fragment`] under [`DECLINING_CONTEXT`], with [`DECLINING_ATTRIBUTE`] written before the member
     /// that holds the entries.
     #[must_use]
     pub fn declined_fragment(self, member: &str, count: usize) -> String {
-        declined(&self.fragment(member, count))
+        declined(DECLINING_CONTEXT, &self.fragment(member, count))
     }
 }
 
@@ -92,9 +92,25 @@ pub const DECLINING_ATTRIBUTE: &str = r#""nestedProbe":{"type":"Property","value
 /// structured value and its one number.
 pub const DECLINING_ATTRIBUTE_VALUES: u64 = 5;
 
-/// `text`, a JSON object, under [`DECLINING_CONTEXT`] with [`DECLINING_ATTRIBUTE`] written before its members.
-fn declined(text: &str) -> String {
-    format!(r#"{{"@context":{DECLINING_CONTEXT},{DECLINING_ATTRIBUTE},{}"#, text.trim_start_matches('{'))
+/// [`DECLINING_CONTEXT`] with the term `literal` typed `@json`, whose value the JSON-LD 1.1 expansion algorithm keeps as
+/// one JSON literal.
+pub const LITERAL_DECLINING_CONTEXT: &str = r#"[{"nesting":"@nest","literal":{"@id":"https://example.org/ngsi-ld/literal","@type":"@json"}}]"#;
+
+/// The text of an entity of `id` and `entity_type` under [`LITERAL_DECLINING_CONTEXT`], with [`DECLINING_ATTRIBUTE`]
+/// written before an attribute `member` whose structured Property value holds `count` numbers under the term `literal`,
+/// as one JSON literal.
+#[must_use]
+pub fn declined_literal_entity(id: &str, entity_type: &str, member: &str, count: usize) -> String {
+    let numbers = entries(count, |number| number.to_string());
+    declined(
+        LITERAL_DECLINING_CONTEXT,
+        &format!(r#"{{"id":"{id}","type":"{entity_type}","{member}":{{"type":"Property","value":{{"literal":[{numbers}]}}}}}}"#),
+    )
+}
+
+/// `text`, a JSON object, under the body `@context` `context` with [`DECLINING_ATTRIBUTE`] written before its members.
+fn declined(context: &str, text: &str) -> String {
+    format!(r#"{{"@context":{context},{DECLINING_ATTRIBUTE},{}"#, text.trim_start_matches('{'))
 }
 
 /// `count` URNs written as the entries of a JSON array.
@@ -114,7 +130,7 @@ fn entries(count: usize, entry: impl Fn(usize) -> String) -> String {
 
 #[cfg(test)]
 mod tests {
-    use crate::many_entries::{DECLINING_CONTEXT, ManyEntries};
+    use crate::many_entries::{DECLINING_CONTEXT, LITERAL_DECLINING_CONTEXT, ManyEntries, declined_literal_entity};
     use googletest::prelude::*;
     use sonic_rs::{Array, JsonContainerTrait, JsonValueTrait, Object, Value};
     use strum::IntoEnumIterator;
@@ -161,16 +177,41 @@ mod tests {
     }
 
     #[gtest]
-    fn the_declining_context_declares_no_scoped_context() -> Result<()> {
-        let context: Value = sonic_rs::from_str(DECLINING_CONTEXT)?;
-        let definitions = context.pointer(&sonic_rs::pointer![0]).and_then(Value::as_object).or_fail()?;
+    fn a_declined_literal_entity_holds_the_numbers_under_the_json_term_after_the_nest_alias() -> Result<()> {
+        let text = declined_literal_entity("urn:ngsi-ld:Probe:1", "Probe", "m", 3);
+        let entity: Value = sonic_rs::from_str(&text)?;
         verify_that!(
-            definitions
-                .iter()
-                .filter_map(|(_, definition)| definition.as_object())
-                .any(|definition| definition.contains_key(&"@context")),
-            eq(false)
-        )
+            entity.pointer(&sonic_rs::pointer!["@context", 0, "nesting"]).and_then(Value::as_str),
+            some(eq("@nest"))
+        )?;
+        verify_that!(
+            entity.pointer(&sonic_rs::pointer!["@context", 0, "literal", "@type"]).and_then(Value::as_str),
+            some(eq("@json"))
+        )?;
+        verify_that!(
+            entity
+                .pointer(&sonic_rs::pointer!["m", "value", "literal"])
+                .and_then(Value::as_array)
+                .map(Array::len),
+            some(eq(3))
+        )?;
+        verify_that!(text.find(r#""nestedProbe""#) < text.find(r#""m""#), eq(true))
+    }
+
+    #[gtest]
+    fn the_declining_contexts_declare_no_scoped_context() -> Result<()> {
+        for text in [DECLINING_CONTEXT, LITERAL_DECLINING_CONTEXT] {
+            let context: Value = sonic_rs::from_str(text)?;
+            let definitions = context.pointer(&sonic_rs::pointer![0]).and_then(Value::as_object).or_fail()?;
+            verify_that!(
+                definitions
+                    .iter()
+                    .filter_map(|(_, definition)| definition.as_object())
+                    .any(|definition| definition.contains_key(&"@context")),
+                eq(false)
+            )?;
+        }
+        Ok(())
     }
 
     #[gtest]
