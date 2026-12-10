@@ -3,9 +3,11 @@
 //! Every identifier-ordered collection the stores page (entities, temporal
 //! entities, registrations, subscriptions) is cut by the same
 //! [`PageWindow`]: an offset is `LIMIT`/`OFFSET`, a cursor is a keyset
-//! predicate on the identifier with `LIMIT` and no `OFFSET`. Written once
-//! here, so a collection cannot page by a different reading of the window than
-//! the in-memory [`PageWindow::cut`] the merged collections are cut by.
+//! predicate on the identifier with `LIMIT` and no `OFFSET`. A reader that
+//! visits the collection from where a page starts and stops on its own takes
+//! the same keyset predicate with neither. Written once here, so a collection
+//! cannot page by a different reading of the window than the in-memory
+//! [`PageWindow::cut`] the merged collections are cut by.
 
 use crate::entity_ordering::sql_order;
 use andromeda_ngsi_ld_query::{
@@ -29,18 +31,44 @@ pub fn bound_to_window(select: &mut SelectStatement, identifier: &SimpleExpr, wi
         PageStart::Offset(offset) => {
             select.offset(u64::from(*offset));
         }
-        PageStart::Cursor(None | Some(PageCursor::End)) => {}
-        // clone: the predicate owns its copy of the key expression.
-        PageStart::Cursor(Some(PageCursor::After(boundary))) => {
-            select.and_where(identifier.clone().gt(Expr::val(boundary.as_str())));
-        }
-        // clone: the predicate owns its copy of the key expression.
-        PageStart::Cursor(Some(PageCursor::Before(boundary))) => {
-            select.and_where(identifier.clone().lt(Expr::val(boundary.as_str())));
-        }
+        PageStart::Cursor(cursor) => past_cursor(select, identifier, cursor.as_ref()),
     }
     select.limit(u64::from(window.limit));
     window.start.read_order()
+}
+
+/// Keep `select` to the rows of a collection ordered by `identifier` from
+/// where `start` begins, unbounded, order it by the identifier in the
+/// direction they are read in, and return that direction.
+///
+/// For a reader that visits the rows in page order and stops once it holds
+/// what it needs: an offset start keeps every row, since the rows the offset
+/// skips count among those the reader needs, and a cursor keeps the rows
+/// past its boundary.
+pub fn ordered_from_start(select: &mut SelectStatement, identifier: SimpleExpr, start: &PageStart) -> ReadOrder {
+    match start {
+        PageStart::Offset(_) => {}
+        PageStart::Cursor(cursor) => past_cursor(select, &identifier, cursor.as_ref()),
+    }
+    let order = start.read_order();
+    select.order_by_expr(identifier, sql_order(order.into()));
+    order
+}
+
+/// Keep `select` to the rows past the boundary of `cursor` in the direction
+/// it reads them: every row for a fresh walk or the from-end page.
+fn past_cursor(select: &mut SelectStatement, identifier: &SimpleExpr, cursor: Option<&PageCursor>) {
+    match cursor {
+        None | Some(PageCursor::End) => {}
+        // clone: the predicate owns its copy of the key expression.
+        Some(PageCursor::After(boundary)) => {
+            select.and_where(identifier.clone().gt(Expr::val(boundary.as_str())));
+        }
+        // clone: the predicate owns its copy of the key expression.
+        Some(PageCursor::Before(boundary)) => {
+            select.and_where(identifier.clone().lt(Expr::val(boundary.as_str())));
+        }
+    }
 }
 
 /// Bound `select` to the rows `window` selects of a collection ordered by
@@ -58,7 +86,7 @@ pub fn apply_identifier_window(select: &mut SelectStatement, identifier: SimpleE
 
 #[cfg(test)]
 mod tests {
-    use crate::page_window::apply_identifier_window;
+    use crate::page_window::{apply_identifier_window, ordered_from_start};
     use andromeda_ngsi_ld_lexicon::identifier::Identifier;
     use andromeda_ngsi_ld_query::{
         cursor::PageCursor,
@@ -127,6 +155,32 @@ mod tests {
             start: PageStart::Cursor(Some(PageCursor::End)),
         });
         assert_statement_snapshot!("page-window-end-window-reads-descending", statement);
+        assert_eq!(order, ReadOrder::Descending);
+    }
+
+    /// A select over `items` ordered from `start`, and its read order.
+    fn ordered(start: &PageStart) -> (SelectStatement, ReadOrder) {
+        let mut select = Query::select();
+        select.column(Alias::new("id")).from(Alias::new("items"));
+        let order = ordered_from_start(&mut select, Expr::col(Alias::new("id")), start);
+        (select, order)
+    }
+
+    /// The rows an offset skips count among those a reader from its start
+    /// needs, so it skips none of them and bounds none.
+    #[test]
+    fn an_offset_start_orders_every_row_by_id_unbounded() {
+        let (statement, order) = ordered(&PageStart::Offset(30));
+        assert_statement_snapshot!("page-window-an-offset-start-orders-every-row-by-id-unbounded", statement);
+        assert_eq!(order, ReadOrder::Ascending);
+    }
+
+    /// Clause 5.5.9.1: a backward cursor keeps the rows before its boundary,
+    /// read descending from it.
+    #[test]
+    fn a_backward_cursor_start_keeps_the_rows_before_it_descending_unbounded() {
+        let (statement, order) = ordered(&PageStart::Cursor(Some(PageCursor::Before(boundary("urn:e:5")))));
+        assert_statement_snapshot!("page-window-a-backward-cursor-start-keeps-the-rows-before-it-descending-unbounded", statement);
         assert_eq!(order, ReadOrder::Descending);
     }
 }

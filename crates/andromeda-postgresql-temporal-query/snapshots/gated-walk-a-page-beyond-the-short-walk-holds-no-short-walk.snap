@@ -2,6 +2,75 @@
 source: crates/andromeda-postgresql-temporal-query/src/stage1/gated_walk.rs
 ---
 WITH
+"dense_walk" AS MATERIALIZED (
+  SELECT
+    "e"."id" AS "entity_id",
+    ((("e"."id") COLLATE "default") ~ $1)
+    AND (
+      SELECT
+        1
+      FROM
+        (
+          SELECT
+            "re"."id" AS "entity_id",
+            "rs"."attribute_name_key" AS "attribute_name_key",
+            "rs"."dataset_key" AS "dataset_key",
+            "rh"."recorded_at",
+            "rh"."write_id",
+            "rh"."write_ordinal",
+            "rh"."attribute_kind",
+            "rh"."value_kind",
+            "rh"."observed_at",
+            "rh"."created_at",
+            "rh"."modified_at",
+            "rh"."deleted_at",
+            "rh"."value_date_time",
+            "rh"."expires_at",
+            "rh"."generated_instance_id",
+            "rh"."value_type_key",
+            "rh"."value_datatype_key",
+            "rh"."unit_code_id",
+            "rh"."value_boolean",
+            "rh"."verbatim_instance_id",
+            "rh"."value_number",
+            "rh"."value_string",
+            "rh"."value_language",
+            "rh"."value_geometry",
+            "rh"."value_geometry_valid",
+            "rh"."value_geometry_reach",
+            "rh"."value_geometry_members",
+            "rh"."value_object",
+            "rh"."value_uri",
+            "rh"."object_type_keys",
+            "rh"."sub_attributes"
+          FROM
+            "attribute_history" AS "rh"
+            JOIN "temporal_attribute_streams" AS "rs" ON "rs"."stream_key" = "rh"."stream_key"
+            JOIN "entities" AS "re" ON "re"."entity_key" = "rs"."entity_key"
+        ) AS "ah"
+      WHERE
+        "ah"."observed_at" < $2
+        AND "ah"."entity_id" = "e"."id"
+      LIMIT
+        1
+    ) IS NOT NULL AS "matched"
+  FROM
+    (
+      SELECT
+        *
+      FROM
+        (
+          SELECT
+            *
+          FROM
+            "entities"
+          WHERE
+            "entities"."evolution_created_at" IS NOT NULL
+        ) AS "e"
+      ORDER BY
+        "e"."id" ASC OFFSET 0
+    ) AS "e"
+),
 "candidates" AS MATERIALIZED (
   SELECT
     "entities"."entity_key"
@@ -24,88 +93,29 @@ SELECT
 FROM
   (
     SELECT
-      "e"."id" AS "entity_id"
+      *
     FROM
       (
         SELECT
-          *
+          "entity_id"
         FROM
-          (
-            SELECT
-              *
-            FROM
-              "entities"
-            WHERE
-              "entities"."evolution_created_at" IS NOT NULL
-          ) AS "e"
+          "dense_walk"
         WHERE
-          "e"."entity_key" IN (
+          "dense_walk"."matched"
+          AND (
             SELECT
-              "entity_key"
+              "counted"
             FROM
-              "candidates"
-          )
-        ORDER BY
-          "id" ASC OFFSET 0
-      ) AS "e"
-    WHERE
-      (
-        SELECT
-          "counted"
-        FROM
-          "candidates_count"
-      ) <= $2
-      AND EXISTS (
-        SELECT
-          1
-        FROM
-          (
-            SELECT
-              "re"."id" AS "entity_id",
-              "rs"."attribute_name_key" AS "attribute_name_key",
-              "rs"."dataset_key" AS "dataset_key",
-              "rh"."recorded_at",
-              "rh"."write_id",
-              "rh"."write_ordinal",
-              "rh"."attribute_kind",
-              "rh"."value_kind",
-              "rh"."observed_at",
-              "rh"."created_at",
-              "rh"."modified_at",
-              "rh"."deleted_at",
-              "rh"."value_date_time",
-              "rh"."expires_at",
-              "rh"."generated_instance_id",
-              "rh"."value_type_key",
-              "rh"."value_datatype_key",
-              "rh"."unit_code_id",
-              "rh"."value_boolean",
-              "rh"."verbatim_instance_id",
-              "rh"."value_number",
-              "rh"."value_string",
-              "rh"."value_language",
-              "rh"."value_geometry",
-              "rh"."value_geometry_valid",
-              "rh"."value_geometry_reach",
-              "rh"."value_geometry_members",
-              "rh"."value_object",
-              "rh"."value_uri",
-              "rh"."object_type_keys",
-              "rh"."sub_attributes"
-            FROM
-              "attribute_history" AS "rh"
-              JOIN "temporal_attribute_streams" AS "rs" ON "rs"."stream_key" = "rh"."stream_key"
-              JOIN "entities" AS "re" ON "re"."entity_key" = "rs"."entity_key"
-          ) AS "ah"
-        WHERE
-          "ah"."observed_at" < $3
-          AND "ah"."entity_id" = "e"."id"
-      )
+              "candidates_count"
+          ) > $3
+        LIMIT
+          5010
+      ) AS "first_matches"
     ORDER BY
-      "e"."id" ASC
+      "entity_id" ASC
     LIMIT
       4990 OFFSET 20
-  ) AS "indexed"
+  ) AS "answered"
 UNION ALL
 (
   SELECT
@@ -119,18 +129,31 @@ UNION ALL
           SELECT
             *
           FROM
-            "entities"
+            (
+              SELECT
+                *
+              FROM
+                "entities"
+              WHERE
+                "entities"."evolution_created_at" IS NOT NULL
+            ) AS "e"
           WHERE
-            "entities"."evolution_created_at" IS NOT NULL
+            "e"."entity_key" IN (
+              SELECT
+                "entity_key"
+              FROM
+                "candidates"
+            )
+          ORDER BY
+            "id" ASC OFFSET 0
         ) AS "e"
       WHERE
-        ((("e"."id") COLLATE "default") ~ $1)
-        AND (
+        (
           SELECT
             "counted"
           FROM
             "candidates_count"
-        ) > $2
+        ) <= $3
         AND EXISTS (
           SELECT
             1
@@ -174,15 +197,15 @@ UNION ALL
                 JOIN "entities" AS "re" ON "re"."entity_key" = "rs"."entity_key"
             ) AS "ah"
           WHERE
-            "ah"."observed_at" < $3
+            "ah"."observed_at" < $2
             AND "ah"."entity_id" = "e"."id"
         )
       ORDER BY
         "e"."id" ASC
       LIMIT
         4990 OFFSET 20
-    ) AS "walk"
+    ) AS "indexed"
 )
 1: String '.*:0123.*'
-2: BigUnsigned 1000
-3: ChronoDateTimeUtc '2030-01-01 00:00:00.000000 +00:00'
+2: ChronoDateTimeUtc '2030-01-01 00:00:00.000000 +00:00'
+3: BigUnsigned 1000

@@ -301,8 +301,20 @@ pub(super) fn candidates_of(sql: &str) -> &str {
     &sql[start..end]
 }
 
-/// The branch of the gated page `sql` cut from the full walk.
-pub(super) fn walk_of(sql: &str) -> &str {
-    let start = sql.find(r#"AS "indexed""#).unwrap_or_else(|| panic!("the candidate branch: {sql}"));
-    &sql[start..]
+/// The matches the branch of the gated page `sql` answers from the stored
+/// walk take, behind their gate: the walk's first matches once the walks
+/// fill the page, its full walk past the bound.
+pub(super) fn answered_of(sql: &str) -> &str {
+    let marker = r#"FROM "dense_walk" WHERE "dense_walk"."matched""#;
+    let start = sql.find(marker).unwrap_or_else(|| panic!("{marker} in {sql}"));
+    let end = start + sql[start..].find(r#"AS "first_matches""#).unwrap_or_else(|| panic!("the first matches: {sql}"));
+    &sql[start..end]
+}
+
+/// The Evolutions the gated page `sql` stores its walk over, under `e`.
+pub(super) fn walked_of(sql: &str) -> &str {
+    let marker = r#"AS "matched" FROM (SELECT * FROM "#;
+    let start = sql.find(marker).map_or_else(|| panic!("{marker} in {sql}"), |at| at + marker.len());
+    let end = start + sql[start..].find(r#" ORDER BY "e"."id""#).unwrap_or_else(|| panic!("the ordered walk: {sql}"));
+    &sql[start..end]
 }

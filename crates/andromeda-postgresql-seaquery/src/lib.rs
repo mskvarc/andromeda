@@ -20,6 +20,7 @@ pub mod advisory_lock;
 pub mod aggregate;
 mod binding_identity;
 pub mod bit_string;
+pub mod boolean_projection;
 pub mod boolean_test;
 #[cfg(any(test, feature = "test-support"))]
 pub mod bound_value_type;

@@ -1,0 +1,18 @@
+---
+source: crates/andromeda-postgresql-temporal-query/src/stage1/walk_visits.rs
+---
+SELECT
+  1
+FROM
+  (
+    SELECT
+      "matched"
+    FROM
+      "dense_walk"
+    LIMIT
+      200
+  ) AS "visit"
+WHERE
+  "visit"."matched"
+LIMIT
+  21

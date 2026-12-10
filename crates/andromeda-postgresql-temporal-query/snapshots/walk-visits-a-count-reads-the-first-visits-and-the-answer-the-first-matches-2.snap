@@ -1,0 +1,12 @@
+---
+source: crates/andromeda-postgresql-temporal-query/src/stage1/walk_visits.rs
+---
+SELECT
+  "entity_id"
+FROM
+  "dense_walk"
+WHERE
+  "dense_walk"."matched"
+  AND "open" > (0)
+LIMIT
+  21

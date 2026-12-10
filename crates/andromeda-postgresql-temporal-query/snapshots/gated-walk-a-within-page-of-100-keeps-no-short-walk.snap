@@ -2,20 +2,98 @@
 source: crates/andromeda-postgresql-temporal-query/src/stage1/gated_walk.rs
 ---
 WITH
+"dense_walk" AS MATERIALIZED (
+  SELECT
+    "e"."id" AS "entity_id",
+    (
+      SELECT
+        1
+      FROM
+        "temporal_attribute_streams" AS "qs"
+        JOIN LATERAL (
+          SELECT
+            "qb"."bucket_start",
+            "qb"."value_extent"
+          FROM
+            "temporal_stream_buckets" AS "qb"
+          WHERE
+            "qb"."stream_key" = "qs"."stream_key"
+            AND "qb"."bucket_start" > $1 - (interval '15 minutes')
+            AND "qb"."bucket_start" < $2
+          ORDER BY
+            "qb"."bucket_start" DESC OFFSET 0
+        ) AS "qb" ON TRUE
+        JOIN "attribute_history" AS "qh" ON "qh"."stream_key" = "qs"."stream_key"
+      WHERE
+        "qs"."entity_key" = "e"."entity_key"
+        AND "qs"."attribute_name_key" = $3
+        AND (
+          "qb"."value_extent"::box2d && (
+            SELECT
+              ST_MakeEnvelope($4, $5, $6, $7, $8))::box2d
+        )
+        AND "qh"."observed_at" >= "qb"."bucket_start"
+        AND "qh"."observed_at" < "qb"."bucket_start" + (interval '15 minutes')
+        AND (
+          (
+            COALESCE(
+              "qh"."value_geometry_reach",
+              "qh"."value_geometry_valid",
+              "qh"."value_geometry"
+            )::box2d && (
+              SELECT
+                ST_MakeEnvelope($4, $5, $6, $7, $8))::box2d
+          )
+          AND _ST_Within(
+            COALESCE(
+              "qh"."value_geometry_valid",
+              "qh"."value_geometry"
+            ),
+            (
+              SELECT
+                ST_MakeValid(ST_GeomFromEWKB($9)))
+          )
+        )
+        AND "qh"."value_kind" <> (0)
+        AND "qh"."observed_at" IS NOT NULL
+        AND "qh"."observed_at" >= $1
+        AND "qh"."observed_at" < $2
+      LIMIT
+        1
+    ) IS NOT NULL AS "matched"
+  FROM
+    (
+      SELECT
+        *
+      FROM
+        (
+          SELECT
+            "entity_key",
+            "id"
+          FROM
+            "entity_type_members"
+          WHERE
+            "entity_type_name_key" = (1)
+            AND "is_evolution_member"
+        ) AS "e"
+      ORDER BY
+        "e"."id" ASC OFFSET 0
+    ) AS "e"
+),
 "candidates_rows" AS MATERIALIZED (
   SELECT
     "rb"."stream_key"
   FROM
     "temporal_stream_buckets" AS "rb"
   WHERE
-    "rb"."attribute_name_key" = $1
+    "rb"."attribute_name_key" = $3
     AND (
       "rb"."value_extent" && (
         SELECT
-          ST_MakeEnvelope($2, $3, $4, $5, $6))
+          ST_MakeEnvelope($4, $5, $6, $7, $8))
     )
-    AND "rb"."bucket_start" > $7 - (interval '15 minutes')
-    AND "rb"."bucket_start" < $8
+    AND "rb"."bucket_start" > $1 - (interval '15 minutes')
+    AND "rb"."bucket_start" < $2
   LIMIT
     50001
 ),
@@ -58,104 +136,41 @@ SELECT
 FROM
   (
     SELECT
-      "e"."id" AS "entity_id"
+      *
     FROM
       (
         SELECT
-          "entity_key",
-          "id"
+          "entity_id"
         FROM
-          "entity_type_members"
+          "dense_walk"
         WHERE
-          "entity_type_name_key" = (1)
-          AND "is_evolution_member"
-          AND "entity_key" IN (
-            SELECT
-              "entity_key"
-            FROM
-              "candidates"
-          )
-        ORDER BY
-          "id" ASC OFFSET 0
-      ) AS "e"
-    WHERE
-      EXISTS (
-        SELECT
-          1
-        FROM
-          "temporal_attribute_streams" AS "qs"
-          JOIN LATERAL (
-            SELECT
-              "qb"."bucket_start",
-              "qb"."value_extent"
-            FROM
-              "temporal_stream_buckets" AS "qb"
-            WHERE
-              "qb"."stream_key" = "qs"."stream_key"
-              AND "qb"."bucket_start" > $7 - (interval '15 minutes')
-              AND "qb"."bucket_start" < $8
-            ORDER BY
-              "qb"."bucket_start" DESC OFFSET 0
-          ) AS "qb" ON TRUE
-          JOIN "attribute_history" AS "qh" ON "qh"."stream_key" = "qs"."stream_key"
-        WHERE
-          "qs"."entity_key" = "e"."entity_key"
-          AND "qs"."attribute_name_key" = $1
+          "dense_walk"."matched"
           AND (
-            "qb"."value_extent"::box2d && (
-              SELECT
-                ST_MakeEnvelope($2, $3, $4, $5, $6))::box2d
-          )
-          AND "qh"."observed_at" >= "qb"."bucket_start"
-          AND "qh"."observed_at" < "qb"."bucket_start" + (interval '15 minutes')
-          AND (
-            (
-              COALESCE(
-                "qh"."value_geometry_reach",
-                "qh"."value_geometry_valid",
-                "qh"."value_geometry"
-              )::box2d && (
+            CASE
+              WHEN (
+                (
+                  SELECT
+                    "counted"
+                  FROM
+                    "candidates_rows_count"
+                ) > $10
+              ) THEN TRUE
+              ELSE (
                 SELECT
-                  ST_MakeEnvelope($2, $3, $4, $5, $6))::box2d
-            )
-            AND _ST_Within(
-              COALESCE(
-                "qh"."value_geometry_valid",
-                "qh"."value_geometry"
-              ),
-              (
-                SELECT
-                  ST_MakeValid(ST_GeomFromEWKB($9)))
-            )
+                  "counted"
+                FROM
+                  "candidates_count"
+              ) > $11
+            END
           )
-          AND "qh"."value_kind" <> (0)
-          AND "qh"."observed_at" IS NOT NULL
-          AND "qh"."observed_at" >= $7
-          AND "qh"."observed_at" < $8
-      )
-      AND (
-        CASE
-          WHEN (
-            (
-              SELECT
-                "counted"
-              FROM
-                "candidates_rows_count"
-            ) > $10
-          ) THEN FALSE
-          ELSE (
-            SELECT
-              "counted"
-            FROM
-              "candidates_count"
-          ) <= $11
-        END
-      )
+        LIMIT
+          101
+      ) AS "first_matches"
     ORDER BY
-      "e"."id" ASC
+      "entity_id" ASC
     LIMIT
       101 OFFSET 0
-  ) AS "indexed"
+  ) AS "answered"
 UNION ALL
 (
   SELECT
@@ -174,6 +189,14 @@ UNION ALL
           WHERE
             "entity_type_name_key" = (1)
             AND "is_evolution_member"
+            AND "entity_key" IN (
+              SELECT
+                "entity_key"
+              FROM
+                "candidates"
+            )
+          ORDER BY
+            "id" ASC OFFSET 0
         ) AS "e"
       WHERE
         EXISTS (
@@ -189,19 +212,19 @@ UNION ALL
                 "temporal_stream_buckets" AS "qb"
               WHERE
                 "qb"."stream_key" = "qs"."stream_key"
-                AND "qb"."bucket_start" > $7 - (interval '15 minutes')
-                AND "qb"."bucket_start" < $8
+                AND "qb"."bucket_start" > $1 - (interval '15 minutes')
+                AND "qb"."bucket_start" < $2
               ORDER BY
                 "qb"."bucket_start" DESC OFFSET 0
             ) AS "qb" ON TRUE
             JOIN "attribute_history" AS "qh" ON "qh"."stream_key" = "qs"."stream_key"
           WHERE
             "qs"."entity_key" = "e"."entity_key"
-            AND "qs"."attribute_name_key" = $1
+            AND "qs"."attribute_name_key" = $3
             AND (
               "qb"."value_extent"::box2d && (
                 SELECT
-                  ST_MakeEnvelope($2, $3, $4, $5, $6))::box2d
+                  ST_MakeEnvelope($4, $5, $6, $7, $8))::box2d
             )
             AND "qh"."observed_at" >= "qb"."bucket_start"
             AND "qh"."observed_at" < "qb"."bucket_start" + (interval '15 minutes')
@@ -213,7 +236,7 @@ UNION ALL
                   "qh"."value_geometry"
                 )::box2d && (
                   SELECT
-                    ST_MakeEnvelope($2, $3, $4, $5, $6))::box2d
+                    ST_MakeEnvelope($4, $5, $6, $7, $8))::box2d
               )
               AND _ST_Within(
                 COALESCE(
@@ -227,8 +250,8 @@ UNION ALL
             )
             AND "qh"."value_kind" <> (0)
             AND "qh"."observed_at" IS NOT NULL
-            AND "qh"."observed_at" >= $7
-            AND "qh"."observed_at" < $8
+            AND "qh"."observed_at" >= $1
+            AND "qh"."observed_at" < $2
         )
         AND (
           CASE
@@ -239,29 +262,29 @@ UNION ALL
                 FROM
                   "candidates_rows_count"
               ) > $10
-            ) THEN TRUE
+            ) THEN FALSE
             ELSE (
               SELECT
                 "counted"
               FROM
                 "candidates_count"
-            ) > $11
+            ) <= $11
           END
         )
       ORDER BY
         "e"."id" ASC
       LIMIT
         101 OFFSET 0
-    ) AS "walk"
+    ) AS "indexed"
 )
-1: Int 2
-2: Double 4.489999
-3: Double 52.489999000000005
-4: Double 4.510001
-5: Double 52.510000999999995
-6: Int 4326
-7: ChronoDateTimeUtc '2026-11-30 10:00:00.000000 +00:00'
-8: ChronoDateTimeUtc '2026-11-30 11:00:00.000000 +00:00'
+1: ChronoDateTimeUtc '2026-11-30 10:00:00.000000 +00:00'
+2: ChronoDateTimeUtc '2026-11-30 11:00:00.000000 +00:00'
+3: Int 2
+4: Double 4.489999
+5: Double 52.489999000000005
+6: Double 4.510001
+7: Double 52.510000999999995
+8: Int 4326
 9: Bytes '\x0103000020E61000000100000005000000F6285C8FC2F511401F85EB51B83E4A400AD7A3703D0A12401F85EB51B83E4A400AD7A3703D0A1240E17A14AE47414A40F6285C8FC2F51140E17A14AE47414A40F6285C8FC2F511401F85EB51B83E4A40'
 10: BigUnsigned 50000
 11: BigUnsigned 10000

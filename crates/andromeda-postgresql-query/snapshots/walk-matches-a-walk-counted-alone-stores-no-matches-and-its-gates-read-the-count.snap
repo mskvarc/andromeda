@@ -1,0 +1,44 @@
+---
+source: crates/andromeda-postgresql-query/src/one_time_gate/walk_matches.rs
+---
+WITH
+"short_walk_count" AS MATERIALIZED (
+  SELECT
+    COUNT(*) AS "counted"
+  FROM
+    (
+      SELECT
+        *
+      FROM
+        "entities"
+      LIMIT
+        20
+    ) AS "short_matches"
+),
+"continued_walk_count" AS MATERIALIZED (
+  SELECT
+    COUNT(*) AS "counted"
+  FROM
+    (
+      SELECT
+        *
+      FROM
+        "entities"
+      LIMIT
+        20
+    ) AS "continued_matches"
+)
+SELECT
+  (
+    SELECT
+      "counted"
+    FROM
+      "short_walk_count"
+  ) >= $1,
+  (
+    SELECT
+      "counted"
+    FROM
+      "continued_walk_count"
+  ) < $1
+1: BigUnsigned 20

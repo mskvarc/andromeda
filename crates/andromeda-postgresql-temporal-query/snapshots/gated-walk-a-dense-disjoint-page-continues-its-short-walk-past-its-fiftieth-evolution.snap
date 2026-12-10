@@ -2,31 +2,10 @@
 source: crates/andromeda-postgresql-temporal-query/src/stage1/gated_walk.rs
 ---
 WITH
-"short_walk" AS MATERIALIZED (
+"dense_walk" AS MATERIALIZED (
   SELECT
-    "e"."id" AS "entity_id"
-  FROM
+    "e"."id" AS "entity_id",
     (
-      SELECT
-        *
-      FROM
-        (
-          SELECT
-            "entity_key",
-            "id"
-          FROM
-            "entity_type_members"
-          WHERE
-            "entity_type_name_key" = (1)
-            AND "is_evolution_member"
-        ) AS "e"
-      ORDER BY
-        "e"."id" ASC
-      LIMIT
-        50 OFFSET 0
-    ) AS "e"
-  WHERE
-    EXISTS (
       SELECT
         1
       FROM
@@ -123,178 +102,71 @@ WITH
         AND "qh"."value_kind" <> (0)
         AND "qh"."observed_at" IS NOT NULL
         AND "qh"."observed_at" < $1
-    )
-  ORDER BY
-    "e"."id" ASC
-  LIMIT
-    101
-),
-"short_walk_count" AS MATERIALIZED (
-  SELECT
-    COUNT(*) AS "counted"
-  FROM
-    "short_walk"
-),
-"continued_walk" AS MATERIALIZED (
-  SELECT
-    *
+      LIMIT
+        1
+    ) IS NOT NULL AS "matched"
   FROM
     (
       SELECT
         *
       FROM
-        "short_walk"
-      UNION ALL
-      (
-        SELECT
-          *
-        FROM
-          (
-            SELECT
-              "e"."id" AS "entity_id"
-            FROM
-              (
-                SELECT
-                  *
-                FROM
-                  (
-                    SELECT
-                      "entity_key",
-                      "id"
-                    FROM
-                      "entity_type_members"
-                    WHERE
-                      "entity_type_name_key" = (1)
-                      AND "is_evolution_member"
-                  ) AS "e"
-                ORDER BY
-                  "e"."id" ASC
-                LIMIT
-                  350 OFFSET 50
-              ) AS "e"
-            WHERE
-              EXISTS (
-                SELECT
-                  1
-                FROM
-                  "temporal_attribute_streams" AS "qs"
-                  JOIN LATERAL (
-                    SELECT
-                      "qb"."bucket_start",
-                      "qb"."value_extent"
-                    FROM
-                      "temporal_stream_buckets" AS "qb"
-                    WHERE
-                      "qb"."stream_key" = "qs"."stream_key"
-                      AND "qb"."bucket_start" < $1
-                    ORDER BY
-                      "qb"."bucket_start" DESC OFFSET 0
-                  ) AS "qb" ON TRUE
-                  JOIN "attribute_history" AS "qh" ON "qh"."stream_key" = "qs"."stream_key"
-                WHERE
-                  "qs"."entity_key" = "e"."entity_key"
-                  AND "qs"."attribute_name_key" = $2
-                  AND (
-                    (
-                      "qb"."value_extent"::box2d && (
-                        SELECT
-                          ST_MakeEnvelope($3, $4, $5, $6, $7))::box2d
-                    )
-                    OR (
-                      "qb"."value_extent"::box2d && (
-                        SELECT
-                          ST_MakeEnvelope($8, $4, $9, $6, $7))::box2d
-                    )
-                    OR (
-                      "qb"."value_extent"::box2d && (
-                        SELECT
-                          ST_MakeEnvelope($5, $4, $8, $10, $7))::box2d
-                    )
-                    OR (
-                      "qb"."value_extent"::box2d && (
-                        SELECT
-                          ST_MakeEnvelope($5, $11, $8, $6, $7))::box2d
-                    )
-                  )
-                  AND "qh"."observed_at" >= "qb"."bucket_start"
-                  AND "qh"."observed_at" < "qb"."bucket_start" + (interval '15 minutes')
-                  AND (
-                    (
-                      (
-                        COALESCE(
-                          "qh"."value_geometry_reach",
-                          "qh"."value_geometry_valid",
-                          "qh"."value_geometry"
-                        )::box2d && (
-                          SELECT
-                            ST_MakeEnvelope($3, $4, $5, $6, $7))::box2d
-                      )
-                      OR (
-                        COALESCE(
-                          "qh"."value_geometry_reach",
-                          "qh"."value_geometry_valid",
-                          "qh"."value_geometry"
-                        )::box2d && (
-                          SELECT
-                            ST_MakeEnvelope($8, $4, $9, $6, $7))::box2d
-                      )
-                      OR (
-                        COALESCE(
-                          "qh"."value_geometry_reach",
-                          "qh"."value_geometry_valid",
-                          "qh"."value_geometry"
-                        )::box2d && (
-                          SELECT
-                            ST_MakeEnvelope($5, $4, $8, $10, $7))::box2d
-                      )
-                      OR (
-                        COALESCE(
-                          "qh"."value_geometry_reach",
-                          "qh"."value_geometry_valid",
-                          "qh"."value_geometry"
-                        )::box2d && (
-                          SELECT
-                            ST_MakeEnvelope($5, $11, $8, $6, $7))::box2d
-                      )
-                    )
-                    AND ST_Disjoint(
-                      COALESCE(
-                        "qh"."value_geometry_valid",
-                        "qh"."value_geometry"
-                      ),
-                      (
-                        SELECT
-                          ST_MakeValid(ST_GeomFromEWKB($12)))
-                    )
-                  )
-                  AND "qh"."value_kind" <> (0)
-                  AND "qh"."observed_at" IS NOT NULL
-                  AND "qh"."observed_at" < $1
-              )
-              AND (
-                SELECT
-                  "counted" < $13
-                  AND "counted" >= $14
-                FROM
-                  "short_walk_count"
-              )
-            ORDER BY
-              "e"."id" ASC
-            LIMIT
-              88
-          ) AS "walked_on"
-      )
-    ) AS "walks"
-  ORDER BY
-    "entity_id" ASC
-  LIMIT
-    101
+        (
+          SELECT
+            "entity_key",
+            "id"
+          FROM
+            "entity_type_members"
+          WHERE
+            "entity_type_name_key" = (1)
+            AND "is_evolution_member"
+        ) AS "e"
+      ORDER BY
+        "e"."id" ASC OFFSET 0
+    ) AS "e"
+),
+"short_walk_count" AS MATERIALIZED (
+  SELECT
+    COUNT(*) AS "counted"
+  FROM
+    (
+      SELECT
+        1
+      FROM
+        (
+          SELECT
+            "matched"
+          FROM
+            "dense_walk"
+          LIMIT
+            50
+        ) AS "visit"
+      WHERE
+        "visit"."matched"
+      LIMIT
+        101
+    ) AS "short_matches"
 ),
 "continued_walk_count" AS MATERIALIZED (
   SELECT
     COUNT(*) AS "counted"
   FROM
-    "continued_walk"
+    (
+      SELECT
+        1
+      FROM
+        (
+          SELECT
+            "matched"
+          FROM
+            "dense_walk"
+          LIMIT
+            400
+        ) AS "visit"
+      WHERE
+        "visit"."matched"
+      LIMIT
+        101
+    ) AS "continued_matches"
 ),
 "candidates_rows" AS MATERIALIZED (
   SELECT
@@ -370,14 +242,79 @@ FROM
     SELECT
       *
     FROM
-      "continued_walk"
-    WHERE
       (
         SELECT
-          "counted"
+          "entity_id"
         FROM
-          "continued_walk_count"
-      ) >= $13
+          "dense_walk"
+        WHERE
+          "dense_walk"."matched"
+          AND (
+            CASE
+              WHEN (
+                (
+                  SELECT
+                    "counted"
+                  FROM
+                    "short_walk_count"
+                ) >= $13
+              ) THEN TRUE
+              WHEN (
+                (
+                  SELECT
+                    "counted"
+                  FROM
+                    "short_walk_count"
+                ) < $14
+              ) THEN (
+                CASE
+                  WHEN (
+                    (
+                      SELECT
+                        "counted"
+                      FROM
+                        "candidates_rows_count"
+                    ) > $15
+                  ) THEN TRUE
+                  ELSE (
+                    SELECT
+                      "counted"
+                    FROM
+                      "candidates_count"
+                  ) > $16
+                END
+              )
+              WHEN (
+                (
+                  SELECT
+                    "counted"
+                  FROM
+                    "continued_walk_count"
+                ) >= $13
+              ) THEN TRUE
+              ELSE (
+                CASE
+                  WHEN (
+                    (
+                      SELECT
+                        "counted"
+                      FROM
+                        "candidates_rows_count"
+                    ) > $15
+                  ) THEN TRUE
+                  ELSE (
+                    SELECT
+                      "counted"
+                    FROM
+                      "candidates_count"
+                  ) > $16
+                END
+              )
+            END
+          )
+        LIMIT
+          101
+      ) AS "first_matches"
     ORDER BY
       "entity_id" ASC
     LIMIT
@@ -516,6 +453,39 @@ UNION ALL
                 SELECT
                   "counted"
                 FROM
+                  "short_walk_count"
+              ) >= $13
+            ) THEN FALSE
+            WHEN (
+              (
+                SELECT
+                  "counted"
+                FROM
+                  "short_walk_count"
+              ) < $14
+            ) THEN (
+              CASE
+                WHEN (
+                  (
+                    SELECT
+                      "counted"
+                    FROM
+                      "candidates_rows_count"
+                  ) > $15
+                ) THEN FALSE
+                ELSE (
+                  SELECT
+                    "counted"
+                  FROM
+                    "candidates_count"
+                ) <= $16
+              END
+            )
+            WHEN (
+              (
+                SELECT
+                  "counted"
+                FROM
                   "continued_walk_count"
               ) >= $13
             ) THEN FALSE
@@ -544,160 +514,6 @@ UNION ALL
       LIMIT
         101 OFFSET 0
     ) AS "indexed"
-)
-UNION ALL
-(
-  SELECT
-    *
-  FROM
-    (
-      SELECT
-        "e"."id" AS "entity_id"
-      FROM
-        (
-          SELECT
-            "entity_key",
-            "id"
-          FROM
-            "entity_type_members"
-          WHERE
-            "entity_type_name_key" = (1)
-            AND "is_evolution_member"
-        ) AS "e"
-      WHERE
-        EXISTS (
-          SELECT
-            1
-          FROM
-            "temporal_attribute_streams" AS "qs"
-            JOIN LATERAL (
-              SELECT
-                "qb"."bucket_start",
-                "qb"."value_extent"
-              FROM
-                "temporal_stream_buckets" AS "qb"
-              WHERE
-                "qb"."stream_key" = "qs"."stream_key"
-                AND "qb"."bucket_start" < $1
-              ORDER BY
-                "qb"."bucket_start" DESC OFFSET 0
-            ) AS "qb" ON TRUE
-            JOIN "attribute_history" AS "qh" ON "qh"."stream_key" = "qs"."stream_key"
-          WHERE
-            "qs"."entity_key" = "e"."entity_key"
-            AND "qs"."attribute_name_key" = $2
-            AND (
-              (
-                "qb"."value_extent"::box2d && (
-                  SELECT
-                    ST_MakeEnvelope($3, $4, $5, $6, $7))::box2d
-              )
-              OR (
-                "qb"."value_extent"::box2d && (
-                  SELECT
-                    ST_MakeEnvelope($8, $4, $9, $6, $7))::box2d
-              )
-              OR (
-                "qb"."value_extent"::box2d && (
-                  SELECT
-                    ST_MakeEnvelope($5, $4, $8, $10, $7))::box2d
-              )
-              OR (
-                "qb"."value_extent"::box2d && (
-                  SELECT
-                    ST_MakeEnvelope($5, $11, $8, $6, $7))::box2d
-              )
-            )
-            AND "qh"."observed_at" >= "qb"."bucket_start"
-            AND "qh"."observed_at" < "qb"."bucket_start" + (interval '15 minutes')
-            AND (
-              (
-                (
-                  COALESCE(
-                    "qh"."value_geometry_reach",
-                    "qh"."value_geometry_valid",
-                    "qh"."value_geometry"
-                  )::box2d && (
-                    SELECT
-                      ST_MakeEnvelope($3, $4, $5, $6, $7))::box2d
-                )
-                OR (
-                  COALESCE(
-                    "qh"."value_geometry_reach",
-                    "qh"."value_geometry_valid",
-                    "qh"."value_geometry"
-                  )::box2d && (
-                    SELECT
-                      ST_MakeEnvelope($8, $4, $9, $6, $7))::box2d
-                )
-                OR (
-                  COALESCE(
-                    "qh"."value_geometry_reach",
-                    "qh"."value_geometry_valid",
-                    "qh"."value_geometry"
-                  )::box2d && (
-                    SELECT
-                      ST_MakeEnvelope($5, $4, $8, $10, $7))::box2d
-                )
-                OR (
-                  COALESCE(
-                    "qh"."value_geometry_reach",
-                    "qh"."value_geometry_valid",
-                    "qh"."value_geometry"
-                  )::box2d && (
-                    SELECT
-                      ST_MakeEnvelope($5, $11, $8, $6, $7))::box2d
-                )
-              )
-              AND ST_Disjoint(
-                COALESCE(
-                  "qh"."value_geometry_valid",
-                  "qh"."value_geometry"
-                ),
-                (
-                  SELECT
-                    ST_MakeValid(ST_GeomFromEWKB($12)))
-              )
-            )
-            AND "qh"."value_kind" <> (0)
-            AND "qh"."observed_at" IS NOT NULL
-            AND "qh"."observed_at" < $1
-        )
-        AND (
-          CASE
-            WHEN (
-              (
-                SELECT
-                  "counted"
-                FROM
-                  "continued_walk_count"
-              ) >= $13
-            ) THEN FALSE
-            ELSE (
-              CASE
-                WHEN (
-                  (
-                    SELECT
-                      "counted"
-                    FROM
-                      "candidates_rows_count"
-                  ) > $15
-                ) THEN TRUE
-                ELSE (
-                  SELECT
-                    "counted"
-                  FROM
-                    "candidates_count"
-                ) > $16
-              END
-            )
-          END
-        )
-      ORDER BY
-        "e"."id" ASC
-      LIMIT
-        101 OFFSET 0
-    ) AS "walk"
 )
 1: ChronoDateTimeUtc '2030-01-01 00:00:00.000000 +00:00'
 2: Int 2
