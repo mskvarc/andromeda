@@ -478,7 +478,7 @@ mod tests {
 
         connection.close().await;
 
-        // `fail_all` resolved the waiter to a cancellation the delivery path retries.
+        // Closing the tracker resolved the waiter to a cancellation the delivery path retries.
         assert!(ack.try_recv().is_err(), "the pending publish is failed when the connection closes");
 
         // The spawned event loop was aborted rather than left polling an orphaned session.

@@ -249,7 +249,7 @@ async fn dial_v5(
                     loop_state.mark_unhealthy();
                     // The connection is gone; every publish awaiting an
                     // acknowledgement on it is now unconfirmed and retryable.
-                    loop_state.acks().fail_all();
+                    loop_state.acks().close();
                     return;
                 }
             }
@@ -326,7 +326,7 @@ async fn dial_v311(
                     loop_state.mark_unhealthy();
                     // The connection is gone; every publish awaiting an
                     // acknowledgement on it is now unconfirmed and retryable.
-                    loop_state.acks().fail_all();
+                    loop_state.acks().close();
                     return;
                 }
             }
