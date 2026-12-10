@@ -10,6 +10,11 @@
 //! order matches the wire order). A `QoS` 0 publish is resolved when it is
 //! written, since nothing acknowledges it; a `QoS` 1 or 2 publish is assigned
 //! its id then, and resolved when the matching acknowledgement arrives.
+//!
+//! Once its connection is down or abandoned the tracker is closed for good:
+//! the event loop may still report a packet it took before it stopped, and a
+//! closed tracker resolves nothing on it, so no publish is reported complete
+//! on another one's acknowledgement.
 
 use std::collections::{HashMap, VecDeque};
 use tokio::sync::oneshot;
@@ -36,9 +41,9 @@ struct PendingPublish {
     sender: oneshot::Sender<()>,
 }
 
-/// Correlates outgoing publishes with their acknowledgements for one connection.
+/// The publishes of a connection that is up, from registration to completion.
 #[derive(Debug, Default)]
-pub struct AckTracker {
+pub struct PendingPublishes {
     /// Publishes registered but not yet seen on the wire, in send order.
     unassigned: VecDeque<PendingPublish>,
     /// `QoS` 1 and 2 publishes on the wire, keyed by the packet id the event
@@ -46,12 +51,40 @@ pub struct AckTracker {
     in_flight: HashMap<u16, PendingPublish>,
 }
 
+/// Correlates outgoing publishes with their acknowledgements for one connection.
+#[derive(Debug)]
+pub enum AckTracker {
+    /// The connection carries publishes, and each is resolved as its packet
+    /// is written or acknowledged.
+    Open(PendingPublishes),
+    /// The connection is down or abandoned: every publish on it has failed,
+    /// one registered later fails at once, and nothing the event loop still
+    /// reports resolves a publish.
+    Closed,
+}
+
 impl AckTracker {
+    /// A tracker for a connection that has just come up.
+    #[must_use]
+    pub fn open() -> AckTracker {
+        AckTracker::Open(PendingPublishes::default())
+    }
+
+    /// The publishes being tracked, while the connection is up.
+    const fn pending(&mut self) -> Option<&mut PendingPublishes> {
+        match self {
+            AckTracker::Open(pending) => Some(pending),
+            AckTracker::Closed => None,
+        }
+    }
+
     /// Register a publish about to be sent, returning the receiver that resolves
-    /// when it completes.
+    /// when it completes. On a closed tracker the receiver is already failed.
     pub fn register(&mut self, completes_on: AckKind) -> oneshot::Receiver<()> {
         let (sender, receiver) = oneshot::channel();
-        self.unassigned.push_back(PendingPublish { completes_on, sender });
+        if let Some(pending) = self.pending() {
+            pending.unassigned.push_back(PendingPublish { completes_on, sender });
+        }
         receiver
     }
 
@@ -61,7 +94,9 @@ impl AckTracker {
     /// Sound only under the delivery path's publish lock, which is what makes
     /// "most recent" the publish that just failed rather than a concurrent one.
     pub fn cancel_last_registered(&mut self) {
-        self.unassigned.pop_back();
+        if let Some(pending) = self.pending() {
+            pending.unassigned.pop_back();
+        }
     }
 
     /// Take the next unsent publish off the queue once the event loop reports
@@ -71,16 +106,19 @@ impl AckTracker {
     /// A `QoS` 0 publish carries no packet identifier, and the client reports
     /// it as 0 (MQTT 3.1.1 section 2.3.1, MQTT 5.0 section 2.2.1).
     pub fn on_outgoing_publish(&mut self, pkid: u16) {
-        let Some(pending) = self.unassigned.pop_front() else {
+        let Some(pending) = self.pending() else {
             return;
         };
-        match pending.completes_on {
+        let Some(publish) = pending.unassigned.pop_front() else {
+            return;
+        };
+        match publish.completes_on {
             // A dropped receiver means the delivery path already timed out.
             AckKind::Written => {
-                let _ = pending.sender.send(());
+                let _ = publish.sender.send(());
             }
             AckKind::PubAck | AckKind::PubComp => {
-                self.in_flight.insert(pkid, pending);
+                pending.in_flight.insert(pkid, publish);
             }
         }
     }
@@ -99,21 +137,24 @@ impl AckTracker {
     /// acknowledgement it waits on: a `PUBACK` for a `QoS` 2 publish still
     /// mid-handshake leaves it in flight for its real `PUBCOMP`.
     fn complete(&mut self, pkid: u16, kind: AckKind) {
-        let awaits_this = self.in_flight.get(&pkid).is_some_and(|pending| pending.completes_on == kind);
-        if awaits_this && let Some(pending) = self.in_flight.remove(&pkid) {
+        let Some(pending) = self.pending() else {
+            return;
+        };
+        let awaits_this = pending.in_flight.get(&pkid).is_some_and(|publish| publish.completes_on == kind);
+        if awaits_this && let Some(publish) = pending.in_flight.remove(&pkid) {
             // A dropped receiver means the delivery path already timed out; the
             // acknowledgement is simply late, and there is nothing to resolve.
-            let _ = pending.sender.send(());
+            let _ = publish.sender.send(());
         }
     }
 
-    /// Fail every waiting publish, for a connection that has gone down.
+    /// Fail every waiting publish and every one registered later, for a
+    /// connection that has gone down or been abandoned.
     ///
     /// Dropping the senders resolves each receiver to a cancellation, which the
     /// delivery path turns into a retryable failure so the delivery queue retransmits.
-    pub fn fail_all(&mut self) {
-        self.unassigned.clear();
-        self.in_flight.clear();
+    pub fn close(&mut self) {
+        *self = AckTracker::Closed;
     }
 }
 
@@ -121,10 +162,11 @@ impl AckTracker {
 mod tests {
     use crate::mqtt::ack::{AckKind, AckTracker};
     use pretty_assertions::assert_eq;
+    use tokio::sync::oneshot::error::TryRecvError;
 
     #[test]
     fn a_qos1_publish_resolves_on_its_puback() {
-        let mut tracker = AckTracker::default();
+        let mut tracker = AckTracker::open();
         let mut receiver = tracker.register(AckKind::PubAck);
         tracker.on_outgoing_publish(7);
         tracker.on_puback(7);
@@ -133,7 +175,7 @@ mod tests {
 
     #[test]
     fn a_qos2_publish_resolves_on_pubcomp_not_puback() {
-        let mut tracker = AckTracker::default();
+        let mut tracker = AckTracker::open();
         let mut receiver = tracker.register(AckKind::PubComp);
         tracker.on_outgoing_publish(3);
         // A stray PUBACK for the same id must not complete a QoS 2 publish.
@@ -145,7 +187,7 @@ mod tests {
 
     #[test]
     fn publishes_are_assigned_ids_in_send_order() {
-        let mut tracker = AckTracker::default();
+        let mut tracker = AckTracker::open();
         let mut first = tracker.register(AckKind::PubAck);
         let mut second = tracker.register(AckKind::PubAck);
         // The event loop reports the outgoing packets in the order they were sent.
@@ -159,7 +201,7 @@ mod tests {
 
     #[test]
     fn a_qos0_publish_resolves_once_it_is_written() {
-        let mut tracker = AckTracker::default();
+        let mut tracker = AckTracker::open();
         let mut receiver = tracker.register(AckKind::Written);
         assert!(receiver.try_recv().is_err(), "a queued publish is not yet delivered");
         tracker.on_outgoing_publish(0);
@@ -168,7 +210,7 @@ mod tests {
 
     #[test]
     fn qos0_publishes_beside_a_qos1_publish_resolve_in_send_order() {
-        let mut tracker = AckTracker::default();
+        let mut tracker = AckTracker::open();
         let mut first = tracker.register(AckKind::Written);
         let mut acknowledged = tracker.register(AckKind::PubAck);
         let mut last = tracker.register(AckKind::Written);
@@ -185,29 +227,49 @@ mod tests {
 
     #[test]
     fn a_qos0_publish_the_connection_lost_before_writing_it_fails() {
-        let mut tracker = AckTracker::default();
+        let mut tracker = AckTracker::open();
         let mut receiver = tracker.register(AckKind::Written);
-        tracker.fail_all();
+        tracker.close();
         assert!(receiver.try_recv().is_err(), "an unwritten QoS 0 publish is not delivered");
     }
 
     #[test]
     fn a_failed_connection_cancels_every_waiter() {
-        let mut tracker = AckTracker::default();
+        let mut tracker = AckTracker::open();
         let mut still_unsent = tracker.register(AckKind::PubAck);
         let mut on_the_wire = tracker.register(AckKind::PubComp);
         // The first registered publish reaches the wire; the second has not yet.
         tracker.on_outgoing_publish(1);
-        tracker.fail_all();
+        tracker.close();
         assert!(still_unsent.try_recv().is_err(), "a waiter cancels whether or not it reached the wire");
         assert!(on_the_wire.try_recv().is_err(), "the in-flight waiter cancels too");
     }
 
     #[test]
     fn a_publish_that_never_reached_the_wire_is_cancelled() {
-        let mut tracker = AckTracker::default();
+        let mut tracker = AckTracker::open();
         let mut receiver = tracker.register(AckKind::PubAck);
         tracker.cancel_last_registered();
         assert!(receiver.try_recv().is_err(), "the cancelled waiter never resolves");
+    }
+
+    /// The event loop of an abandoned connection may still report a packet it
+    /// took before it stopped, which is not the packet of a publish
+    /// registered since.
+    #[test]
+    fn a_closed_tracker_fails_a_later_publish_at_once_and_resolves_nothing_the_event_loop_still_reports() {
+        let mut tracker = AckTracker::open();
+        tracker.close();
+        let mut written = tracker.register(AckKind::Written);
+        let mut acknowledged = tracker.register(AckKind::PubAck);
+        tracker.on_outgoing_publish(0);
+        tracker.on_outgoing_publish(5);
+        tracker.on_puback(5);
+        assert_eq!(written.try_recv(), Err(TryRecvError::Closed), "a QoS 0 publish on a closed connection fails");
+        assert_eq!(
+            acknowledged.try_recv(),
+            Err(TryRecvError::Closed),
+            "a QoS 1 publish on a closed connection fails"
+        );
     }
 }

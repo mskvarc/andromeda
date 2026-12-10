@@ -95,7 +95,7 @@ impl ConnectionState {
             health: HealthCell::new(ConnectionHealth::Healthy),
             last_healthy: RwLock::new(Instant::now()),
             sys_data: RwLock::new(SysTopicData::default()),
-            ack_tracker: StdMutex::new(AckTracker::default()),
+            ack_tracker: StdMutex::new(AckTracker::open()),
             publish_lock: Mutex::new(()),
         }
     }
@@ -138,10 +138,13 @@ impl ConnectionState {
 /// A pooled connection to one broker.
 ///
 /// [`close`](MqttConnection::close) performs the graceful teardown (a broker
-/// DISCONNECT, aborting the event loop, and failing every unacknowledged publish)
-/// and the pool calls it wherever a connection is removed or replaced.
-/// [`Drop`] aborts the event loop as a backstop, so a connection dropped without
-/// `close` still cannot leave its spawned task polling an orphaned session.
+/// DISCONNECT, then [`abandon`](MqttConnection::abandon)) and the pool calls it
+/// wherever a connection is removed or replaced. A delivery that finds the
+/// connection's request queue full past its deadline abandons it without the
+/// DISCONNECT, which that queue has no room for, and the pool replaces it on
+/// the next delivery. [`Drop`] aborts the event loop as a backstop, so a connection
+/// dropped without either still cannot leave its spawned task polling an
+/// orphaned session.
 pub struct MqttConnection {
     /// The client publishes go out on.
     pub client: MqttClientVariant,
@@ -164,8 +167,20 @@ impl MqttConnection {
     /// their waiters to a retryable outcome so the delivery queue retransmits.
     pub async fn close(&self) {
         self.client.disconnect().await;
+        self.abandon();
+    }
+
+    /// End the connection at once: mark it unhealthy so the pool replaces it,
+    /// stop the event loop, and fail every publish on it, those still to be
+    /// registered included.
+    ///
+    /// Stopping the event loop drops its end of the client's request queue, so
+    /// a publish still waiting for room in that queue is refused instead of
+    /// waiting on a session that takes nothing.
+    pub fn abandon(&self) {
+        self.state.mark_unhealthy();
         self.event_loop.abort();
-        self.state.acks().fail_all();
+        self.state.acks().close();
     }
 }
 

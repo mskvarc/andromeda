@@ -2,9 +2,10 @@
 //! their connections to it.
 //!
 //! It speaks MQTT 5, the protocol a broker dials when a Subscription names no `MQTT-Version`. It accepts every client,
-//! grants every subscription, acknowledges each publish at its quality of service and keeps every publish in arrival
-//! order. It forwards nothing. The stack's Mosquitto brokers carry the other MQTT tests, so stopping one of them would
-//! cut those tests' connections too, and a test that needs its server to go away serves its own.
+//! grants every subscription, answers every ping and keeps every publish in arrival order. It acknowledges each publish
+//! at its quality of service, or, when started to withhold them, none. It forwards nothing. The stack's Mosquitto
+//! brokers carry the other MQTT tests, so stopping one of them would cut those tests' connections too, and a test that
+//! needs its server to go away or to stop acknowledging serves its own.
 
 use crate::{
     config::SuiteConfig,
@@ -15,7 +16,22 @@ use crate::{
 use futures::{SinkExt, StreamExt};
 use rumqttc::v5::mqttbytes::{
     QoS,
-    v5::{Codec, ConnAck, ConnectReturnCode, Packet, PingResp, PubAck, PubComp, PubRec, Publish, SubAck, SubscribeReasonCode, UnsubAck, UnsubAckReason},
+    v5::{
+        Codec,
+        ConnAck,
+        ConnAckProperties,
+        ConnectReturnCode,
+        Packet,
+        PingResp,
+        PubAck,
+        PubComp,
+        PubRec,
+        Publish,
+        SubAck,
+        SubscribeReasonCode,
+        UnsubAck,
+        UnsubAckReason,
+    },
 };
 use std::{
     io,
@@ -53,6 +69,16 @@ pub enum MqttServerError {
     },
 }
 
+/// Which publishes the server acknowledges.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Acknowledgement {
+    /// Each publish, at its quality of service.
+    Every,
+    /// None. The server announces a Receive Maximum of one (MQTT 5.0 section 3.2.2.3.3), so a client keeps one
+    /// `QoS` 1 or 2 publish unacknowledged and holds every later one back.
+    Withheld,
+}
+
 /// An MQTT server the brokers publish to.
 #[derive(Debug)]
 pub struct MqttServer {
@@ -67,12 +93,29 @@ pub struct MqttServer {
 }
 
 impl MqttServer {
-    /// A server listening on every interface of the runner container, on a port of its own.
+    /// A server listening on every interface of the runner container, on a port of its own, acknowledging each
+    /// publish.
     ///
     /// # Errors
     ///
     /// Returns [`MqttServerError`] when no port can be opened or no callback host is known.
     pub async fn start() -> Result<MqttServer, MqttServerError> {
+        MqttServer::listen(Acknowledgement::Every).await
+    }
+
+    /// A server listening as [`MqttServer::start`] does that acknowledges no publish and takes one `QoS` 1 or 2
+    /// publish at a time, as a server that has stopped taking a client's publishes does while it still answers its
+    /// pings.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`MqttServerError`] when no port can be opened or no callback host is known.
+    pub async fn withholding_acknowledgements() -> Result<MqttServer, MqttServerError> {
+        MqttServer::listen(Acknowledgement::Withheld).await
+    }
+
+    /// A server answering publishes as `acknowledgement` says.
+    async fn listen(acknowledgement: Acknowledgement) -> Result<MqttServer, MqttServerError> {
         let listener = TcpListener::bind(SocketAddr::from((Ipv4Addr::UNSPECIFIED, 0)))
             .await
             .map_err(MqttServerError::Listen)?;
@@ -84,7 +127,7 @@ impl MqttServer {
             // Dropped with this task, the set aborts every session, and each session drops its connection.
             let mut sessions = JoinSet::new();
             while let Ok((connection, _)) = listener.accept().await {
-                sessions.spawn(serve(connection, Arc::clone(&recorded)));
+                sessions.spawn(serve(connection, Arc::clone(&recorded), acknowledgement));
             }
         });
         Ok(MqttServer {
@@ -155,7 +198,7 @@ impl Drop for MqttServer {
 }
 
 /// Serves one client until it disconnects, sends what the server cannot read, or the server stops.
-async fn serve(connection: TcpStream, publishes: Arc<RwLock<Vec<Publish>>>) {
+async fn serve(connection: TcpStream, publishes: Arc<RwLock<Vec<Publish>>>, acknowledgement: Acknowledgement) {
     let mut session = Framed::new(
         connection,
         Codec {
@@ -167,7 +210,7 @@ async fn serve(connection: TcpStream, publishes: Arc<RwLock<Vec<Publish>>>) {
         if let Packet::Publish(publish) = &packet {
             publishes.write().await.push(publish.clone());
         }
-        if let Some(answer) = answer(&packet)
+        if let Some(answer) = answer(&packet, acknowledgement)
             && session.send(answer).await.is_err()
         {
             return;
@@ -175,14 +218,43 @@ async fn serve(connection: TcpStream, publishes: Arc<RwLock<Vec<Publish>>>) {
     }
 }
 
-/// The packet the server answers `packet` with, when the protocol has it answer one.
-fn answer(packet: &Packet) -> Option<Packet> {
+/// The CONNACK accepting a session: a server withholding acknowledgements announces a Receive Maximum of one, and
+/// any other announces nothing.
+const fn accepted(acknowledgement: Acknowledgement) -> ConnAck {
+    let properties = match acknowledgement {
+        Acknowledgement::Every => None,
+        Acknowledgement::Withheld => Some(ConnAckProperties {
+            session_expiry_interval: None,
+            receive_max: Some(1),
+            max_qos: None,
+            retain_available: None,
+            max_packet_size: None,
+            assigned_client_identifier: None,
+            topic_alias_max: None,
+            reason_string: None,
+            user_properties: Vec::new(),
+            wildcard_subscription_available: None,
+            subscription_identifiers_available: None,
+            shared_subscription_available: None,
+            server_keep_alive: None,
+            response_information: None,
+            server_reference: None,
+            authentication_method: None,
+            authentication_data: None,
+        }),
+    };
+    ConnAck {
+        session_present: false,
+        code: ConnectReturnCode::Success,
+        properties,
+    }
+}
+
+/// The packet the server answers `packet` with, when the protocol has it answer one and `acknowledgement` lets it.
+fn answer(packet: &Packet, acknowledgement: Acknowledgement) -> Option<Packet> {
     match packet {
-        Packet::Connect(..) => Some(Packet::ConnAck(ConnAck {
-            session_present: false,
-            code: ConnectReturnCode::Success,
-            properties: None,
-        })),
+        Packet::Connect(..) => Some(Packet::ConnAck(accepted(acknowledgement))),
+        Packet::Publish(_) if acknowledgement == Acknowledgement::Withheld => None,
         Packet::Subscribe(subscribe) => Some(Packet::SubAck(SubAck {
             pkid: subscribe.pkid,
             return_codes: subscribe.filters.iter().map(|filter| SubscribeReasonCode::Success(filter.qos)).collect(),
@@ -214,7 +286,7 @@ fn answer(packet: &Packet) -> Option<Packet> {
 
 #[cfg(test)]
 mod tests {
-    use crate::mqtt_server::answer;
+    use crate::mqtt_server::{Acknowledgement, answer};
     use googletest::prelude::*;
     use rumqttc::v5::mqttbytes::{
         QoS,
@@ -236,7 +308,7 @@ mod tests {
             clean_start: true,
             properties: None,
         };
-        let answered = answer(&Packet::Connect(connect, None, None));
+        let answered = answer(&Packet::Connect(connect, None, None), Acknowledgement::Every);
         expect_that!(
             matches!(
                 answered,
@@ -252,7 +324,7 @@ mod tests {
     #[gtest]
     fn a_subscription_is_granted_at_the_quality_each_filter_asks() {
         let subscribe = Subscribe::new_many([Filter::new("$SYS/a", QoS::AtMostOnce), Filter::new("t", QoS::ExactlyOnce)], None);
-        let answered = answer(&Packet::Subscribe(subscribe));
+        let answered = answer(&Packet::Subscribe(subscribe), Acknowledgement::Every);
         let granted = match answered {
             Some(Packet::SubAck(SubAck { return_codes, .. })) => return_codes,
             other => panic!("a subscription is answered with a SUBACK, not {other:?}"),
@@ -268,23 +340,58 @@ mod tests {
 
     #[gtest]
     fn a_publish_is_acknowledged_at_its_quality_of_service() {
-        expect_that!(answer(&publish(QoS::AtMostOnce)).is_none(), eq(true));
+        expect_that!(answer(&publish(QoS::AtMostOnce), Acknowledgement::Every).is_none(), eq(true));
         expect_that!(
-            matches!(answer(&publish(QoS::AtLeastOnce)), Some(Packet::PubAck(PubAck { pkid: 7, .. }))),
+            matches!(
+                answer(&publish(QoS::AtLeastOnce), Acknowledgement::Every),
+                Some(Packet::PubAck(PubAck { pkid: 7, .. }))
+            ),
             eq(true)
         );
         expect_that!(
-            matches!(answer(&publish(QoS::ExactlyOnce)), Some(Packet::PubRec(PubRec { pkid: 7, .. }))),
+            matches!(
+                answer(&publish(QoS::ExactlyOnce), Acknowledgement::Every),
+                Some(Packet::PubRec(PubRec { pkid: 7, .. }))
+            ),
             eq(true)
         );
         expect_that!(
-            matches!(answer(&Packet::PubRel(PubRel::new(7, None))), Some(Packet::PubComp(PubComp { pkid: 7, .. }))),
+            matches!(
+                answer(&Packet::PubRel(PubRel::new(7, None)), Acknowledgement::Every),
+                Some(Packet::PubComp(PubComp { pkid: 7, .. }))
+            ),
             eq(true)
         );
     }
 
     #[gtest]
     fn a_ping_is_answered() {
-        expect_that!(matches!(answer(&Packet::PingReq(PingReq)), Some(Packet::PingResp(_))), eq(true));
+        expect_that!(
+            matches!(answer(&Packet::PingReq(PingReq), Acknowledgement::Every), Some(Packet::PingResp(_))),
+            eq(true)
+        );
+    }
+
+    #[gtest]
+    fn a_server_withholding_acknowledgements_takes_one_publish_at_a_time_and_acknowledges_none() {
+        let connect = Connect {
+            keep_alive: 30,
+            client_id: "c".to_owned(),
+            clean_start: true,
+            properties: None,
+        };
+        let accepted = match answer(&Packet::Connect(connect, None, None), Acknowledgement::Withheld) {
+            Some(Packet::ConnAck(accepted)) => accepted,
+            other => panic!("a client is answered with a CONNACK, not {other:?}"),
+        };
+        expect_that!(accepted.code, eq(ConnectReturnCode::Success));
+        expect_that!(accepted.properties.and_then(|properties| properties.receive_max), some(eq(1)));
+        for qos in [QoS::AtMostOnce, QoS::AtLeastOnce, QoS::ExactlyOnce] {
+            expect_that!(answer(&publish(qos), Acknowledgement::Withheld).is_none(), eq(true), "{qos:?}");
+        }
+        expect_that!(
+            matches!(answer(&Packet::PingReq(PingReq), Acknowledgement::Withheld), Some(Packet::PingResp(_))),
+            eq(true)
+        );
     }
 }
