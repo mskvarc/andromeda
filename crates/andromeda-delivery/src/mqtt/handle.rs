@@ -5,14 +5,21 @@ use crate::{
     delivery_deadline::delivery_deadline,
     endpoint::mqtt::{MqttEndpointConfig, MqttQoS},
     error::TransportError,
-    mqtt::{ack::AckKind, connection::MqttConnection, envelope::build_envelope, outgoing_publish::OutgoingPublish, pool::MqttTransportPool},
+    mqtt::{
+        ack::AckKind,
+        attempt_deadline::AttemptDeadline,
+        connection::MqttConnection,
+        envelope::build_envelope,
+        outgoing_publish::OutgoingPublish,
+        pool::MqttTransportPool,
+    },
     outcome::{DeliveryOutcome, delivery_metric_outcome},
     request::DeliveryRequest,
     transport::NotificationTransport,
 };
 use andromeda_telemetry::delivery_ops::DeliveryTimer;
 use async_trait::async_trait;
-use std::{sync::Arc, time::Duration};
+use std::sync::Arc;
 use tokio::{
     sync::oneshot,
     time::{Instant, timeout_at},
@@ -76,40 +83,41 @@ impl NotificationTransport for MqttTransportHandle {
 impl MqttTransportHandle {
     /// The delivery body itself, wrapped by [`MqttTransportHandle::deliver`] for timing.
     ///
-    /// One deadline covers waiting for the connection's publish lock, handing
-    /// the packet to the client and its completion, so an attempt ends by it
-    /// whatever the MQTT server does.
+    /// One deadline covers checking the broker's address, opening or replacing
+    /// the connection, waiting for its publish lock, handing the packet to the
+    /// client and its completion, so an attempt ends by it whatever the MQTT
+    /// server does.
     async fn deliver_inner(&self, request: &DeliveryRequest) -> Result<DeliveryOutcome, TransportError> {
-        self.pool.check_broker(&self.config).await?;
-        let connection = self.pool.get_or_create_connection(&self.config).await?;
-        let start = Instant::now();
-        let envelope = build_envelope(request)?;
-        let outgoing = OutgoingPublish::admitted(&connection.client, &self.config.topic, self.config.qos, request, envelope)?;
         let completes_on = self.completing_ack();
 
         // QoS 0 is never acknowledged, so it is delivered once the client has
         // written it; a packet the client refuses to write ends the
         // connection, which fails the waiter instead. Table 5.2.15-1 confines
         // the endpoint's `timeout` to a binding whose "protocol always returns
-        // a response", which QoS 0 is not, so only the broker-wide window
-        // bounds the wait.
+        // a response", which QoS 0 is not, so only the pool's request timeout
+        // bounds the attempt.
         //
         // QoS 1/2 is delivered only once the broker acknowledges it (PUBACK /
         // PUBCOMP). Until then it must not be reported delivered, or an unacked
         // packet the event loop later drops would never retransmit. Here MQTT
         // does always respond, so the endpoint's deadline is honoured under the
         // rule the HTTP binding follows: "the NGSI-LD system can override this
-        // value", and the pool's acknowledgement window is that system value.
-        let (deadline, lost) = match completes_on {
-            AckKind::Written => (self.pool.publish_ack_timeout(), ConnectionFailure::PublishNotWritten),
+        // value", and the pool's request timeout is that system value.
+        let (allowed, lost) = match completes_on {
+            AckKind::Written => (self.pool.request_timeout(), ConnectionFailure::PublishNotWritten),
             AckKind::PubAck | AckKind::PubComp => (
-                delivery_deadline(request.timeout, self.pool.publish_ack_timeout()),
+                delivery_deadline(request.timeout, self.pool.request_timeout()),
                 ConnectionFailure::AcknowledgementLost,
             ),
         };
-        let expires = start + deadline;
-        let completion = self.enqueue(&connection, outgoing, completes_on, expires, deadline).await?;
-        match timeout_at(expires, completion).await {
+        let deadline = AttemptDeadline::starting_now(allowed);
+        deadline.bound(&self.config.endpoint_uri, self.pool.check_broker(&self.config)).await?;
+        let connection = self.pool.get_or_create_connection(&self.config, deadline).await?;
+        let start = Instant::now();
+        let envelope = build_envelope(request)?;
+        let outgoing = OutgoingPublish::admitted(&connection.client, &self.config.topic, self.config.qos, request, envelope)?;
+        let completion = self.enqueue(&connection, outgoing, completes_on, deadline).await?;
+        match timeout_at(deadline.expires(), completion).await {
             Ok(Ok(())) => Ok(self.succeeded(start)),
             Ok(Err(_cancelled)) => Err(TransportError::ConnectionFailed {
                 endpoint: self.config.endpoint_uri.clone(), // clone: the error owns the endpoint it names
@@ -117,12 +125,12 @@ impl MqttTransportHandle {
             }),
             // The publish did not complete within the allowed time; the
             // delivery queue retransmits rather than assuming it arrived.
-            Err(_elapsed) => Err(self.timed_out(deadline)),
+            Err(_elapsed) => Err(deadline.timed_out(&self.config.endpoint_uri)),
         }
     }
 
     /// Register the publish's waiter and hand its packet to the client, both
-    /// by `expires`, returning the receiver its completion resolves.
+    /// by `deadline`, returning the receiver its completion resolves.
     ///
     /// Both happen under one lock, so the event loop meets waiters in the
     /// order it writes their packets.
@@ -131,14 +139,13 @@ impl MqttTransportHandle {
         connection: &MqttConnection,
         outgoing: OutgoingPublish<'_>,
         completes_on: AckKind,
-        expires: Instant,
-        deadline: Duration,
+        deadline: AttemptDeadline,
     ) -> Result<oneshot::Receiver<()>, TransportError> {
-        let Ok(_publish_guard) = timeout_at(expires, connection.state.publish_lock.lock()).await else {
-            return Err(self.timed_out(deadline));
+        let Ok(_publish_guard) = timeout_at(deadline.expires(), connection.state.publish_lock.lock()).await else {
+            return Err(deadline.timed_out(&self.config.endpoint_uri));
         };
         let completion = connection.state.acks().register(completes_on);
-        match timeout_at(expires, outgoing.publish(&self.config.topic)).await {
+        match timeout_at(deadline.expires(), outgoing.publish(&self.config.topic)).await {
             Ok(Ok(())) => Ok(completion),
             Ok(Err(cause)) => {
                 // The packet never reached the event loop, so its waiter never
@@ -158,16 +165,8 @@ impl MqttTransportHandle {
             // registers on it meanwhile.
             Err(_elapsed) => {
                 connection.abandon();
-                Err(self.timed_out(deadline))
+                Err(deadline.timed_out(&self.config.endpoint_uri))
             }
-        }
-    }
-
-    /// The failure of an attempt that did not complete within `deadline`.
-    fn timed_out(&self, deadline: Duration) -> TransportError {
-        TransportError::Timeout {
-            endpoint: self.config.endpoint_uri.clone(), // clone: the error owns the endpoint it names
-            duration: deadline,
         }
     }
 }
@@ -175,7 +174,9 @@ impl MqttTransportHandle {
 #[cfg(test)]
 mod tests {
     use crate::{
-        endpoint::mqtt::MqttQoS,
+        connection_failure::ConnectionFailure,
+        dispatch::TransportDispatcher,
+        endpoint::mqtt::{MqttQoS, MqttVersion},
         error::TransportError,
         failure_class::FailureClass,
         mqtt::{
@@ -193,12 +194,17 @@ mod tests {
     use andromeda_configuration::{
         address_rule::AddressRule,
         human_byte_size::HumanByteSize,
+        human_duration::HumanDuration,
         mqtt_packet_limit::MqttPacketLimit,
-        schema::private_addresses::PrivateAddresses,
+        schema::{link_field_layout::LinkFieldLayout, notifications::delivery::DeliveryConfig, private_addresses::PrivateAddresses},
     };
+    use andromeda_ngsi_ld_lexicon::positive_milliseconds::PositiveMilliseconds;
     use andromeda_outbound_http::address_policy::AddressPolicy;
     use std::{sync::Arc, time::Duration};
-    use tokio::{task::JoinSet, time::timeout};
+    use tokio::{
+        task::JoinSet,
+        time::{Instant, timeout},
+    };
 
     const MIB: usize = 1024 * 1024;
 
@@ -383,8 +389,8 @@ mod tests {
         pretty_assertions::assert_eq!(server.publishes(), 0, "nothing was published to the denied broker");
     }
 
-    /// The pool's acknowledgement window, which every attempt below runs
-    /// under: no endpoint here names a `timeout`.
+    /// The pool's request timeout, which every attempt below runs under: no
+    /// endpoint here names a `timeout`.
     const WINDOW: Duration = Duration::from_millis(300);
 
     /// How long an attempt may run before the test reads it as stuck: far
@@ -407,7 +413,7 @@ mod tests {
 
     fn pool_with_window(window: Duration) -> Arc<MqttTransportPool> {
         pool(MqttPoolConfig {
-            publish_ack_timeout: window,
+            request_timeout: window,
             ..MqttPoolConfig::default()
         })
     }
@@ -476,6 +482,132 @@ mod tests {
                 Err(failure) => pretty_assertions::assert_eq!(failure.class(), FailureClass::Unavailable, "{failure:?}"),
             }
             sent += 1;
+        }
+    }
+
+    /// The `notifications.delivery.request_timeout` the pool below is built
+    /// with.
+    const REQUEST_TIMEOUT: Duration = Duration::from_secs(2);
+
+    /// How long past its deadline an attempt may end before the test reads it
+    /// as ended by some other bound: short of the gap between any two bounds
+    /// these tests tell apart.
+    const LATE: Duration = Duration::from_secs(1);
+
+    /// The MQTT pool of a dispatcher built from `notifications.delivery` as
+    /// the broker builds it, with [`REQUEST_TIMEOUT`] and every other key at
+    /// its default.
+    fn configured_pool() -> Arc<MqttTransportPool> {
+        let delivery = DeliveryConfig {
+            request_timeout: HumanDuration::from_secs(REQUEST_TIMEOUT.as_secs()),
+            ..DeliveryConfig::default()
+        };
+        let dispatcher = TransportDispatcher::configured(&delivery, LinkFieldLayout::Combined).expect("the transports build");
+        Arc::clone(dispatcher.mqtt_pool())
+    }
+
+    /// `request` as an endpoint whose `timeout` is `milliseconds` sends it.
+    fn with_endpoint_timeout(mut request: DeliveryRequest, milliseconds: i64) -> DeliveryRequest {
+        request.timeout = Some(PositiveMilliseconds::try_from(milliseconds).expect("a positive millisecond count"));
+        request
+    }
+
+    /// The failure of delivering `request` through `handle`, and how long the
+    /// attempt took.
+    async fn failed_attempt(handle: &MqttTransportHandle, request: &DeliveryRequest) -> (TransportError, Duration) {
+        let started = Instant::now();
+        let failure = attempt(handle, request).await.map(drop).expect_err("the attempt fails");
+        (failure, started.elapsed())
+    }
+
+    /// That `failure` is the timeout of an attempt given `allowed`, which
+    /// ended within [`LATE`] of running out of time.
+    fn assert_timed_out_after(failure: &TransportError, took: Duration, allowed: Duration, case: &str) {
+        assert!(
+            matches!(failure, TransportError::Timeout { duration, .. } if *duration == allowed),
+            "{case}: {failure:?}"
+        );
+        assert!(took < allowed + LATE, "{case}: the attempt took {took:?}");
+        pretty_assertions::assert_eq!(failure.class(), FailureClass::Unavailable, "{case}: the delivery is retried");
+    }
+
+    #[tokio::test]
+    async fn a_qos_1_or_2_notification_a_server_never_acknowledges_fails_after_the_request_timeout() {
+        for qos in [MqttQoS::AtLeast, MqttQoS::Exactly] {
+            let server = LoopbackServer::mqtt_311(Publishes::Withheld).await;
+            let endpoint = server.endpoint(qos);
+
+            let (failure, took) = failed_attempt(&configured_pool().transport_for(&endpoint), &notification(&endpoint, 64)).await;
+
+            assert_timed_out_after(&failure, took, REQUEST_TIMEOUT, &format!("{qos:?}"));
+            assert!(took >= REQUEST_TIMEOUT, "{qos:?}: the attempt ended after {took:?}");
+        }
+    }
+
+    /// The MQTT 5 client writes until the connection takes no more, so the
+    /// notifications before that one are written at once.
+    #[tokio::test]
+    async fn a_qos_0_notification_to_a_server_that_stops_reading_fails_within_the_request_timeout() {
+        let server = LoopbackServer::mqtt_5(MqttPacketLimit::DEFAULT.octets(), Publishes::Unread).await;
+        let endpoint = server.endpoint(MqttQoS::AtMost);
+        let handle = configured_pool().transport_for(&endpoint);
+        let request = notification(&endpoint, STREAMED_BYTES);
+
+        for _ in 0..STREAM_CEILING {
+            let started = Instant::now();
+            match attempt(&handle, &request).await {
+                Ok(outcome) => assert!(matches!(outcome, DeliveryOutcome::Success { .. }), "{outcome:?}"),
+                Err(failure) => {
+                    assert_timed_out_after(&failure, started.elapsed(), REQUEST_TIMEOUT, "QoS 0");
+                    return;
+                }
+            }
+        }
+        panic!("every one of {STREAM_CEILING} notifications was written");
+    }
+
+    /// Table 5.2.15-1: the endpoint's `timeout` may shorten the broker's bound
+    /// and never lengthen it.
+    #[tokio::test]
+    async fn an_endpoint_timeout_shortens_the_request_timeout_of_a_qos_1_notification_and_cannot_lengthen_it() {
+        let server = LoopbackServer::mqtt_311(Publishes::Withheld).await;
+        let endpoint = server.endpoint(MqttQoS::AtLeast);
+        let pool = configured_pool();
+
+        for (endpoint_timeout, allowed) in [(500, Duration::from_millis(500)), (5_000, REQUEST_TIMEOUT)] {
+            let request = with_endpoint_timeout(notification(&endpoint, 64), endpoint_timeout);
+
+            let (failure, took) = failed_attempt(&pool.transport_for(&endpoint), &request).await;
+
+            assert_timed_out_after(&failure, took, allowed, &format!("timeout {endpoint_timeout}"));
+        }
+    }
+
+    /// The dial the request timeout cut short arms the broker's reconnect
+    /// backoff, so the next delivery does not wait on the broker again.
+    #[tokio::test]
+    async fn a_first_notification_to_a_server_that_never_completes_the_connect_handshake_fails_within_the_request_timeout() {
+        for version in [MqttVersion::V311, MqttVersion::V5] {
+            let server = LoopbackServer::unanswering(version).await;
+            let endpoint = server.endpoint(MqttQoS::AtLeast);
+            let handle = configured_pool().transport_for(&endpoint);
+
+            let (failure, took) = failed_attempt(&handle, &notification(&endpoint, 64)).await;
+            assert_timed_out_after(&failure, took, REQUEST_TIMEOUT, &version.to_string());
+
+            let (next, took) = failed_attempt(&handle, &notification(&endpoint, 64)).await;
+            assert!(
+                matches!(
+                    next,
+                    TransportError::ConnectionFailed {
+                        cause: ConnectionFailure::BackoffActive,
+                        ..
+                    }
+                ),
+                "{version}: {next:?}"
+            );
+            assert!(took < LATE, "{version}: the refused delivery took {took:?}");
+            pretty_assertions::assert_eq!(server.sessions(), 1, "{version}");
         }
     }
 }

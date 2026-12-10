@@ -16,12 +16,12 @@ use std::{
 };
 use tokio::{
     sync::{Mutex, RwLock},
-    time::{Instant, timeout},
+    time::{Instant, timeout_at},
 };
 
-/// How long closing a connection waits for its event loop to write a queued
-/// DISCONNECT. An event loop with every unacknowledged publish it may keep
-/// already out takes no request at all, so this, not the broker, bounds a
+/// The longest closing a connection waits for its event loop to write a
+/// queued DISCONNECT. An event loop with every unacknowledged publish it may
+/// keep already out takes no request at all, so this, not the broker, bounds a
 /// close.
 pub const DISCONNECT_GRACE: Duration = Duration::from_secs(1);
 
@@ -191,24 +191,26 @@ pub struct MqttConnection {
 }
 
 impl MqttConnection {
-    /// Tear the connection down: ask the broker to end the session, stop the
-    /// event loop, and fail every publish still awaiting acknowledgement.
+    /// Tear the connection down by `by` at the latest: ask the broker to end
+    /// the session, stop the event loop, and fail every publish still awaiting
+    /// acknowledgement.
     ///
     /// The disconnect is best-effort. It is dropped when the client's request
     /// queue is full, and the event loop, which ends once it has written it,
-    /// has [`DISCONNECT_GRACE`] to do so, so a close returns within that
-    /// whatever the broker does. The abort is what guarantees the spawned event
-    /// loop does not outlive the connection. Failing the pending
-    /// acknowledgements resolves their waiters to a retryable outcome so the
-    /// delivery queue retransmits.
-    pub async fn close(&self) {
+    /// has until `by` or for [`DISCONNECT_GRACE`], whichever ends first, to do
+    /// so, so a close returns by then whatever the broker does. A delivery that
+    /// replaces or evicts a connection passes its own deadline as `by`. The
+    /// abort is what guarantees the spawned event loop does not outlive the
+    /// connection. Failing the pending acknowledgements resolves their waiters
+    /// to a retryable outcome so the delivery queue retransmits.
+    pub async fn close(&self, by: Instant) {
         match self.client.request_disconnect() {
             DisconnectRequest::Queued => {
-                if timeout(DISCONNECT_GRACE, self.event_loop.ended()).await.is_err() {
+                if timeout_at(by.min(Instant::now() + DISCONNECT_GRACE), self.event_loop.ended()).await.is_err() {
                     tracing::debug!(
                         host = %self.key.authority.host(),
                         port = self.key.authority.port(),
-                        "MQTT event loop wrote no DISCONNECT within its grace; abandoning the connection"
+                        "MQTT event loop wrote no DISCONNECT in the time the close had; abandoning the connection"
                     );
                 }
             }
