@@ -126,11 +126,14 @@ pub fn contract_start<C: ColumnContract, R: ResultColumn>(columns: &[R]) -> Resu
 
 /// Reads the rows of a result by the contract `C`, its columns checked once.
 ///
-/// A reader knows a result's description of its columns by their address,
-/// which no other description takes while a row of the result, or the stream
-/// reading it, still holds it. A reader is therefore kept only as long as the
-/// results it reads: one reader serves every row of one streamed result,
-/// however the rows are grouped and dropped along the way.
+/// A reader serves the rows of one result: one reader reads every row of one
+/// streamed result, however the rows are grouped and dropped along the way,
+/// and is made only where that result is owned. It knows the result's
+/// description of its columns by their address, beside their count and the
+/// names at the contract's first and last positions. A description that
+/// reuses the address with another layout, the contract elsewhere among its
+/// columns or another number of them, differs in one of those and is checked
+/// again rather than read at the positions of the last.
 #[derive(Debug)]
 pub struct ContractReader<C> {
     /// The description last checked, which every row of one result shares.
@@ -144,14 +147,31 @@ pub struct ContractReader<C> {
 struct CheckedColumns {
     /// The address of the description's columns.
     address: usize,
+    /// How many columns the description holds.
+    count: usize,
     /// The position the contract starts at among them.
     start: usize,
 }
 
-// Hand-written: a derive would bound the contract by `Default`, which a
-// contract enum does not implement and a reader of it does not need.
-impl<C> Default for ContractReader<C> {
-    fn default() -> Self {
+impl CheckedColumns {
+    /// Whether `columns`, found at `address`, are laid out as the description
+    /// this check read: at its address, as many columns, and the contract
+    /// `C`'s first and last columns at the positions the check found them.
+    fn lays_out<C: ColumnContract, R: ResultColumn>(self, address: usize, columns: &[R]) -> bool {
+        self.address == address
+            && self.count == columns.len()
+            && [C::ORDER.first(), C::ORDER.last()].into_iter().flatten().all(|&column| {
+                columns
+                    .get(self.start + column.position())
+                    .is_some_and(|found| found.result_name() == column.name().unquoted())
+            })
+    }
+}
+
+impl<C> ContractReader<C> {
+    /// A reader of the rows of one result, which has checked no description
+    /// yet. Made where the result is owned and dropped with it.
+    pub(crate) const fn for_one_result() -> ContractReader<C> {
         ContractReader {
             checked: None,
             contract: PhantomData,
@@ -161,28 +181,42 @@ impl<C> Default for ContractReader<C> {
 
 impl<C: ColumnContract> ContractReader<C> {
     /// The cells of `row`. Its columns are checked against `C` unless they are
-    /// the columns this reader checked last, which every row of one result
-    /// shares.
+    /// laid out as the columns this reader checked last, which every row of
+    /// one result shares.
     ///
     /// # Errors
     ///
     /// Returns the [`ColumnDrift`] the check of `row`'s columns finds.
     pub fn cells<'r>(&mut self, row: &'r PgRow) -> Result<ContractCells<'r, C>, ColumnDrift<C>> {
-        let columns = row.columns();
-        let address = columns.as_ptr().addr();
-        let start = match self.checked {
-            Some(checked) if checked.address == address => checked.start,
-            Some(_) | None => {
-                let start = contract_start::<C, PgColumn>(columns)?;
-                self.checked = Some(CheckedColumns { address, start });
-                start
-            }
-        };
+        let start = self.start_among::<PgColumn>(row.columns())?;
         Ok(ContractCells {
             row,
             start,
             contract: PhantomData,
         })
+    }
+
+    /// Where `C` starts among `columns`: the position checked last when
+    /// `columns` are laid out as the description checked last, and found by
+    /// a check of `columns` otherwise.
+    ///
+    /// # Errors
+    ///
+    /// Returns the [`ColumnDrift`] the check of `columns` finds.
+    fn start_among<R: ResultColumn>(&mut self, columns: &[R]) -> Result<usize, ColumnDrift<C>> {
+        let address = columns.as_ptr().addr();
+        match self.checked {
+            Some(checked) if checked.lays_out::<C, R>(address, columns) => Ok(checked.start),
+            Some(_) | None => {
+                let start = contract_start::<C, R>(columns)?;
+                self.checked = Some(CheckedColumns {
+                    address,
+                    count: columns.len(),
+                    start,
+                });
+                Ok(start)
+            }
+        }
     }
 }
 
@@ -409,6 +443,7 @@ mod tests {
         result_columns::{
             ColumnContract,
             ColumnDrift,
+            ContractReader,
             contract_start,
             fixtures::{Described, contract_names, described},
         },
@@ -490,6 +525,46 @@ mod tests {
             Err(ColumnDrift::Mistyped {
                 expected: EntityHead::WriteCount,
                 found: PgTypeInfo::with_oid(Oid(23))
+            })
+        );
+    }
+
+    #[test]
+    fn a_reader_reads_the_rows_of_one_description_at_the_start_it_checked() {
+        let columns = page_rows();
+        let mut reader = ContractReader::<RowColumn>::for_one_result();
+        assert_eq!(reader.start_among(&columns), Ok(1));
+        assert_eq!(reader.start_among(&columns), Ok(1));
+    }
+
+    #[test]
+    fn a_reused_address_with_the_contract_at_other_positions_is_checked_again() {
+        let mut columns = page_rows();
+        let mut reader = ContractReader::<RowColumn>::for_one_result();
+        assert_eq!(reader.start_among(&columns), Ok(1));
+        let address = columns.as_ptr();
+        columns.rotate_left(1);
+        assert_eq!(columns.as_ptr(), address);
+        assert_eq!(reader.start_among(&columns), Ok(0));
+    }
+
+    /// The contract's ends keep their names and positions, so only the count
+    /// tells the descriptions apart, and the check then finds the swap.
+    #[test]
+    fn a_reused_address_with_another_column_count_is_checked_again() {
+        let mut columns = page_rows();
+        columns.reserve(1);
+        let mut reader = ContractReader::<RowColumn>::for_one_result();
+        assert_eq!(reader.start_among(&columns), Ok(1));
+        let address = columns.as_ptr();
+        columns.swap(2, 3);
+        columns.push(Described("extra".to_owned(), PgTypeInfo::with_oid(Oid(25))));
+        assert_eq!(columns.as_ptr(), address);
+        assert_eq!(
+            reader.start_among(&columns),
+            Err(ColumnDrift::Misplaced {
+                position: 2,
+                expected: RowColumn::CreatedAt
             })
         );
     }

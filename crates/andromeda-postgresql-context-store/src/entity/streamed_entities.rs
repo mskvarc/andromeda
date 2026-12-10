@@ -162,7 +162,6 @@ impl EntityAssembly {
 
 /// The readers of a page statement's result, its columns checked at its first
 /// row and every later row read by position, whichever group the row is in.
-#[derive(Default)]
 struct StreamReaders {
     /// The head columns, which the grouping reads each row's key from.
     heads: ContractReader<EntityHead>,
@@ -171,6 +170,18 @@ struct StreamReaders {
     /// The positions a statement that reads the heads past the page too
     /// numbers its heads by.
     positions: ContractReader<ReadPositions>,
+}
+
+impl StreamReaders {
+    /// The readers of one page statement's result, which the grouping that
+    /// owns the result holds.
+    const fn for_one_result() -> StreamReaders {
+        StreamReaders {
+            heads: ContractReader::for_one_result(),
+            attribute_rows: ContractReader::for_one_result(),
+            positions: ContractReader::for_one_result(),
+        }
+    }
 }
 
 /// Which rows of a page statement's result hold the Entities the page keeps.
@@ -312,7 +323,7 @@ impl EntityRepository {
         let grouping = Grouping {
             rows,
             kept,
-            readers: StreamReaders::default(),
+            readers: StreamReaders::for_one_result(),
             assembly: EntityAssembly {
                 statement,
                 attribute_names: Arc::clone(&self.attribute_names),

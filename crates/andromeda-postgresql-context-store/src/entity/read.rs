@@ -177,7 +177,7 @@ impl EntityRepository {
     /// caller asked for each of them by identifier.
     async fn read_joined(&self, lane: PoolLane, statement: RowStatement) -> Result<Vec<RetrievedEntity>, ContextStoreError> {
         let rows = self.fetch_on(lane, statement.select()).await?;
-        let gathered = GatheredEntities::of_joined(&rows, &statement, &mut ContractReader::default(), &mut ContractReader::default())?;
+        let gathered = GatheredEntities::of_joined(&rows, &statement, &mut ContractReader::for_one_result(), &mut ContractReader::for_one_result())?;
         every_entity(self.assembled(gathered).await?)
     }
 
@@ -185,7 +185,7 @@ impl EntityRepository {
     /// version its row stood at.
     async fn read_versioned(&self, lane: PoolLane, statement: RowStatement) -> Result<Vec<VersionedEntity>, ContextStoreError> {
         let rows = self.fetch_on(lane, statement.select()).await?;
-        let gathered = GatheredEntities::of_joined(&rows, &statement, &mut ContractReader::default(), &mut ContractReader::default())?;
+        let gathered = GatheredEntities::of_joined(&rows, &statement, &mut ContractReader::for_one_result(), &mut ContractReader::for_one_result())?;
         every_entity(self.versioned(gathered).await?)
     }
 }
