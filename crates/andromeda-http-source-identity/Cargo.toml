@@ -36,6 +36,7 @@ url = { version = "2.5.9", features = ["serde"] }
 andromeda-architecture-checks.workspace = true
 andromeda-context-registry.workspace = true
 andromeda-ngsi-ld-query.workspace = true
+andromeda-ngsi-ld-vocabulary.workspace = true
 andromeda-tenancy = { workspace = true, features = ["resident-tenancy"] }
 pretty_assertions = "1.4.1"
 sonic-rs = { version = "0.5.12", features = ["sort_keys"] }

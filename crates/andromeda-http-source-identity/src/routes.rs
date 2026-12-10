@@ -54,6 +54,7 @@ mod tests {
     use andromeda_jsonld::{context_cache::DownloadedContext, engine::processor::JsonLdEngine};
     use andromeda_ngsi_ld_lexicon::{context_source_alias::ContextSourceAlias, identifier::Identifier, ngsi_ld_urn::JsonLdContextId};
     use andromeda_ngsi_ld_query::page_reach::PageReach;
+    use andromeda_ngsi_ld_vocabulary::NGSI_LD_CORE_CONTEXT_URL;
     use andromeda_tenancy::{
         context_source_alias::ContextSourceAliases,
         creation_policy::TenantCreationPolicy,
@@ -257,6 +258,45 @@ mod tests {
         let body = to_bytes(response.into_body(), usize::MAX).await?;
         let problem: Value = sonic_rs::from_slice(&body)?;
         assert!(problem["type"].as_str().is_some_and(|uri| uri.ends_with("/InvalidRequest")), "{problem}");
+        Ok(())
+    }
+
+    /// Clause 5.5.5: a request naming no `@context` is answered under the core
+    /// context alone. Clause 6.3.6: an `application/json` response links it as
+    /// itself, so no wrapper is hosted, and an `application/ld+json` response
+    /// carries it as its body `@context`.
+    #[tokio::test]
+    async fn a_request_naming_no_context_is_answered_under_the_core_context_alone() -> Result<(), Box<dyn Error + Send + Sync>> {
+        let store = Arc::new(RecordingStore::default());
+        let json = routes(Arc::clone(&store))?
+            .into_router()
+            .oneshot(
+                Request::get("/info/sourceIdentity")
+                    .header("host", "broker.example")
+                    .header("accept", "application/json")
+                    .body(Body::empty())?,
+            )
+            .await?;
+        pretty_assertions::assert_eq!(json.status(), StatusCode::OK);
+        let link = json.headers().get("link").and_then(|value| value.to_str().ok()).unwrap_or_default();
+        assert!(
+            link.starts_with(&format!("<{}>", NGSI_LD_CORE_CONTEXT_URL.as_str())),
+            "the Link names the core context: {link}"
+        );
+        pretty_assertions::assert_eq!(store.inserted(), Vec::new(), "nothing is hosted");
+
+        let json_ld = routes(Arc::clone(&store))?
+            .into_router()
+            .oneshot(
+                Request::get("/info/sourceIdentity")
+                    .header("host", "broker.example")
+                    .header("accept", "application/ld+json")
+                    .body(Body::empty())?,
+            )
+            .await?;
+        pretty_assertions::assert_eq!(json_ld.status(), StatusCode::OK);
+        let body: Value = sonic_rs::from_slice(&to_bytes(json_ld.into_body(), usize::MAX).await?)?;
+        pretty_assertions::assert_eq!(body["@context"], Value::from(NGSI_LD_CORE_CONTEXT_URL.as_str()));
         Ok(())
     }
 

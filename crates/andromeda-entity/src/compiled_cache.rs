@@ -389,6 +389,37 @@ mod tests {
         assert_ne!(key("q=speed>50").await, key("q=speed>10").await);
     }
 
+    /// Every parameter that shapes the compiled query is part of the key, so
+    /// two queries differing in one of them never share a compilation.
+    #[tokio::test]
+    async fn each_parameter_that_shapes_compilation_is_part_of_the_key() {
+        for (one, other) in [
+            ("type=A", "type=B"),
+            ("idPattern=a.*", "idPattern=b.*"),
+            ("attrs=a", "attrs=b"),
+            ("pick=a", "pick=b"),
+            ("omit=a", "omit=b"),
+            ("expandValues=a", "expandValues=b"),
+            ("jsonKeys=a", "jsonKeys=b"),
+            ("scopeQ=/a", "scopeQ=/b"),
+            ("options=keyValues", "options=concise"),
+            ("options=sysAttrs", "options=normalized"),
+            (
+                "georel=near%3BmaxDistance%3D%3D10&geometry=Point&coordinates=%5B1%2C2%5D",
+                "georel=near%3BmaxDistance%3D%3D10&geometry=Point&coordinates=%5B1%2C3%5D",
+            ),
+            (
+                "georel=near%3BmaxDistance%3D%3D10&geometry=Point&coordinates=%5B1%2C2%5D&geoproperty=a",
+                "georel=near%3BmaxDistance%3D%3D10&geometry=Point&coordinates=%5B1%2C2%5D&geoproperty=b",
+            ),
+            ("orderBy=a", "orderBy=b"),
+            ("orderBy=a", "orderBy=a%3Bdesc"),
+            ("orderBy=a%3Bdist-asc&orderFrom=%5B8%2C40%5D", "orderBy=a%3Bdist-asc&orderFrom=%5B8%2C41%5D"),
+        ] {
+            assert_ne!(key(one).await, key(other).await, "{one} and {other}");
+        }
+    }
+
     #[tokio::test]
     async fn typed_identifier_and_dataset_values_are_part_of_the_key() {
         assert_ne!(key("id=urn%3Angsi-ld%3AEntity%3Aa").await, key("id=urn%3Angsi-ld%3AEntity%3Ab").await);

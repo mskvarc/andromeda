@@ -180,14 +180,63 @@ pub(crate) async fn admit_written_attribute<'a, W: AttributeWriteKind>(
 
 #[cfg(test)]
 mod tests {
-    use crate::compact_screening::screen_compact_entity;
-    use andromeda_ngsi_ld_model::entity::Entity;
-    use andromeda_ngsi_ld_representation::expansion_key_terms::ExpansionKeyTerms;
+    use crate::{
+        compact_screening::screen_compact_entity,
+        error::EntityHttpClassify,
+        written_payload_admission::{WrittenEntityPayload, WrittenPayloadRefusal},
+    };
+    use andromeda_ngsi_ld_model::{
+        entity::{Entity, EntityPatch},
+        request_body::RequestBody,
+    };
+    use andromeda_ngsi_ld_number::json_value::json_pointer::{JsonPointer, PathSegment};
+    use andromeda_ngsi_ld_problem_details::error_type::NgsiLdErrorType;
+    use andromeda_ngsi_ld_representation::{
+        compact_key_admission::compact_key_error::CompactKeyError,
+        compact_node::context_reading::ContextReading,
+        expansion_key_terms::ExpansionKeyTerms,
+    };
     use sonic_rs::{Value, json};
 
     /// The entity a written payload decodes into, as the extractor produces it.
     fn entity(payload: &Value) -> Entity {
         sonic_rs::from_value(payload).expect("the payload decodes into an entity")
+    }
+
+    /// The entity Fragment a written payload decodes into, as the extractor
+    /// produces it.
+    fn fragment(payload: &Value) -> EntityPatch {
+        EntityPatch::from_request_text(payload.to_string().as_bytes(), ContextReading::keyword_spellings()).expect("the payload decodes into a fragment")
+    }
+
+    /// The refusal of the keyword-form key `@foo` inside the value of `p`.
+    fn keyword_form_key_in_p() -> CompactKeyError {
+        CompactKeyError::KeywordFormKey {
+            path: JsonPointer::from_walk(&[PathSegment::Member("p"), PathSegment::Member("value"), PathSegment::Member("@foo")]),
+        }
+    }
+
+    /// Clause 4.6.4: a keyword-form key JSON-LD expansion would drop is
+    /// refused on the compact payload, whether the write carries a whole
+    /// Entity or an entity Fragment, read under the core context's terms.
+    #[test]
+    fn an_entity_and_a_fragment_carrying_a_dropped_key_are_screened_alike() {
+        let value = json!({"type": "Property", "value": {"@foo": "x"}});
+        let whole = entity(&json!({"id": "urn:ngsi-ld:Building:1", "type": "Building", "p": value}));
+        let patch = fragment(&json!({"p": value}));
+
+        pretty_assertions::assert_eq!(WrittenEntityPayload::screen(&whole, ExpansionKeyTerms::core()), Err(keyword_form_key_in_p()));
+        pretty_assertions::assert_eq!(WrittenEntityPayload::screen(&patch, ExpansionKeyTerms::core()), Err(keyword_form_key_in_p()));
+    }
+
+    /// Clause 5.5.4: data that is not syntactically correct according to the
+    /// API data type definitions is `BadRequestData`.
+    #[test]
+    fn a_refused_key_is_bad_request_data() {
+        let report = WrittenPayloadRefusal::Key(keyword_form_key_in_p()).classify_for_entity_http();
+
+        pretty_assertions::assert_eq!(report.error_type(), NgsiLdErrorType::BadRequestData);
+        pretty_assertions::assert_eq!(report.detail(), keyword_form_key_in_p().to_string());
     }
 
     #[test]

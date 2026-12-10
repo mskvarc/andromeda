@@ -1,6 +1,5 @@
 //! Focused HTTP binding for the NGSI-LD context source identity resource.
 
-/// Context Source identity configuration.
 /// The default tenant's context resolution and hosting.
 pub mod default_tenant_contexts;
 pub mod error;
@@ -26,7 +25,12 @@ andromeda_architecture_checks::dependency_boundary! {
         "andromeda-ngsi-ld-request",
         "andromeda-tenancy",
     ],
-    allow_workspace_dev_dependencies: ["andromeda-context-registry", "andromeda-ngsi-ld-query", "andromeda-tenancy"],
+    allow_workspace_dev_dependencies: [
+        "andromeda-context-registry",
+        "andromeda-ngsi-ld-query",
+        "andromeda-ngsi-ld-vocabulary",
+        "andromeda-tenancy",
+    ],
     allow_production_dependencies: ["axum"],
 }
 

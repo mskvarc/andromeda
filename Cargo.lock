@@ -1027,6 +1027,7 @@ dependencies = [
  "andromeda-ngsi-ld-query",
  "andromeda-ngsi-ld-render",
  "andromeda-ngsi-ld-request",
+ "andromeda-ngsi-ld-vocabulary",
  "andromeda-tenancy",
  "axum",
  "chrono",
