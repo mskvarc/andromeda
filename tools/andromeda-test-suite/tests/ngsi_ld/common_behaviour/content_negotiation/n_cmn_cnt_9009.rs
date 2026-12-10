@@ -1,6 +1,6 @@
 //! Every batch operation without a length is 411 without a body.
 
-use andromeda_test_suite::{config::BrokerRole, raw_http::send_bytes};
+use andromeda_test_suite::{broker_role::BrokerRole, raw_http::send_bytes};
 use googletest::prelude::*;
 use http::{Method, StatusCode};
 

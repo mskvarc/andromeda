@@ -2,11 +2,7 @@
 //! direct connection to the PostgreSQL server of the broker holding the tenant, with the server's administrative
 //! login: the instants the queue records for each delivery, which no NGSI-LD resource reports.
 
-use crate::{
-    config::{BrokerRole, SuiteConfig},
-    config_error::ConfigError,
-    database_name::DatabaseName,
-};
+use crate::{broker_role::BrokerRole, config::SuiteConfig, config_error::ConfigError, database_name::DatabaseName};
 use andromeda_postgresql_schema::{notification::NotificationDeliveries, subscriptions::Subscriptions};
 use andromeda_postgresql_seaquery::statement::Statement;
 use chrono::{DateTime, Utc};

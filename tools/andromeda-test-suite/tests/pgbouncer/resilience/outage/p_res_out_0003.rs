@@ -2,7 +2,7 @@
 
 use andromeda_test_suite::{
     broker,
-    config::BrokerRole,
+    broker_role::BrokerRole,
     load_outcome::{LoadOutcome, RetryAfter},
     namespace::Namespace,
     pool_outage::{MAX_OUTAGE_REQUESTS, kill_then_resume, landed_or_paced, through_outage},

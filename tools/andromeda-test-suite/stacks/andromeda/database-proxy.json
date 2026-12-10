@@ -10,5 +10,11 @@
     "listen": "0.0.0.0:5433",
     "upstream": "postgres-backlog:5432",
     "enabled": true
+  },
+  {
+    "name": "deadline",
+    "listen": "0.0.0.0:5434",
+    "upstream": "postgres-deadline:5432",
+    "enabled": true
   }
 ]

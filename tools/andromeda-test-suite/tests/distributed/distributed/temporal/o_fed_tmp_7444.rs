@@ -1,6 +1,6 @@
 //! A newer local location before the window matches in no broker.
 
-use andromeda_test_suite::{broker, cleanup::Cleanup, config::BrokerRole, namespace::Namespace, outcome::Upserted, peer_role::PeerRole};
+use andromeda_test_suite::{broker, broker_role::BrokerRole, cleanup::Cleanup, namespace::Namespace, outcome::Upserted, peer_role::PeerRole};
 use googletest::prelude::*;
 use ngsi_ld::{
     http::headers::Accept,

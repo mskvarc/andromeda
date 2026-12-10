@@ -1,6 +1,6 @@
 //! A tenant over its posted-query quota evicts the oldest held query.
 
-use andromeda_test_suite::{broker, config::BrokerRole, namespace::Namespace, paged_buildings::PagedBuildings, problem::problem};
+use andromeda_test_suite::{broker, broker_role::BrokerRole, namespace::Namespace, paged_buildings::PagedBuildings, problem::problem};
 use googletest::prelude::*;
 use http::StatusCode;
 use ngsi_ld::{

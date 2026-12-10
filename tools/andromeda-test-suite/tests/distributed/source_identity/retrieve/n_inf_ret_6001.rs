@@ -1,6 +1,6 @@
 //! Each broker answers an identity of its own.
 
-use andromeda_test_suite::{broker, config::BrokerRole};
+use andromeda_test_suite::{broker, broker_role::BrokerRole};
 use googletest::prelude::*;
 use ngsi_ld::{http::headers::Accept, model::NgsiLdMediaType};
 

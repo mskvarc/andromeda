@@ -1,7 +1,7 @@
 //! A client offering only h2 fails the QUIC handshake.
 
 use andromeda_test_suite::{
-    config::BrokerRole,
+    broker_role::BrokerRole,
     connection_outcome::ConnectionOutcome,
     quic_handshake::{ApplicationProtocol, quic_handshake},
 };

@@ -5,11 +5,7 @@
 //! The session reaches the server directly, not through a pooler, so it takes none of the server connections a pooler
 //! keeps for the tenant's database.
 
-use crate::{
-    config::{BrokerRole, SuiteConfig},
-    config_error::ConfigError,
-    database_name::DatabaseName,
-};
+use crate::{broker_role::BrokerRole, config::SuiteConfig, config_error::ConfigError, database_name::DatabaseName};
 use andromeda_postgresql_seaquery::{catalog_function::pg_sleep, statement::Statement};
 use sea_query::{Expr, Query, SelectStatement};
 use sqlx::{Connection, PgConnection};

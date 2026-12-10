@@ -2,7 +2,7 @@
 
 use andromeda_test_suite::{
     broker,
-    config::BrokerRole,
+    broker_role::BrokerRole,
     core_context::under_inline_context,
     data_integrity_proof::{proof_json, proof_value, shadowing_terms},
     namespace::Namespace,

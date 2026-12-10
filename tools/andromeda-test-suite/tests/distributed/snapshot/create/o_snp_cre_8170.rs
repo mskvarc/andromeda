@@ -3,8 +3,8 @@
 use andromeda_test_suite::{
     bounded_federation::{hold_vehicle_histories, register_temporal_peer},
     broker,
+    broker_role::BrokerRole,
     cleanup::Cleanup,
-    config::BrokerRole,
     namespace::Namespace,
     peer_role::PeerRole,
     snapshot_capture::{SnapshotQuery, await_query_problem},

@@ -2,7 +2,7 @@
 
 use andromeda_test_suite::{
     broker,
-    config::BrokerRole,
+    broker_role::BrokerRole,
     eventually::{Poll, delivery_deadline, eventually},
     health_check::{AggregateStatus, HealthDocument, IndicatorName, MqttConnection, MqttConnectionHealth},
     mqtt_server::MqttServer,

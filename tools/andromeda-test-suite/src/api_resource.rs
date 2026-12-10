@@ -12,42 +12,47 @@ use wiremock::Request;
 /// The apiName and apiVersion every resource path names after the apiRoot and its optional prefix (clause 6.2).
 pub const API_ROOT: &str = "/ngsi-ld/v1/";
 
-/// Whether Table 6.2-1 defines `verb` on the resource `path` names, `path` starting with the API root. A trailing `/`
-/// is the table's own spelling of a collection, and an empty segment names no resource.
+/// Whether Table 6.2-1 defines `verb` on the resource `path` names, `path` starting with the API root.
 #[must_use]
 pub fn is_operation(verb: &Method, path: &str) -> bool {
-    let Some(resource) = path.strip_prefix(API_ROOT) else {
-        return false;
-    };
-    let segments: Vec<&str> = resource.strip_suffix('/').unwrap_or(resource).split('/').collect();
+    path.strip_prefix(API_ROOT).is_some_and(|resource| defined_methods(resource).contains(verb))
+}
+
+/// The methods Table 6.2-1 defines on the resource `resource` names, relative to the API root
+/// (`entities/urn:ngsi-ld:Vehicle:1/attrs`); none for a path that names no resource of the table. A query after `?`
+/// names no part of the resource, a trailing `/` is the table's own spelling of a collection, and an empty segment
+/// names no resource.
+#[must_use]
+pub fn defined_methods(resource: &str) -> Vec<Method> {
+    let path = resource.split_once('?').map_or(resource, |(path, _query)| path);
+    let segments: Vec<&str> = path.strip_suffix('/').unwrap_or(path).split('/').collect();
     if segments.contains(&"") {
-        return false;
+        return Vec::new();
     }
-    match segments.as_slice() {
-        ["entities"] => matches!(*verb, Method::GET | Method::POST | Method::DELETE),
-        ["entities", _] => matches!(*verb, Method::GET | Method::DELETE | Method::PATCH | Method::PUT),
-        ["entities", _, "attrs"] => matches!(*verb, Method::POST | Method::PATCH),
-        ["entities", _, "attrs", _] => matches!(*verb, Method::PATCH | Method::DELETE | Method::PUT),
+    let methods: &[Method] = match segments.as_slice() {
+        ["entities"] => &[Method::GET, Method::POST, Method::DELETE],
+        ["entities", _] => &[Method::GET, Method::DELETE, Method::PATCH, Method::PUT],
+        ["entities", _, "attrs"] => &[Method::POST, Method::PATCH],
+        ["entities", _, "attrs", _] => &[Method::PATCH, Method::DELETE, Method::PUT],
         ["subscriptions" | "csourceSubscriptions" | "csourceRegistrations" | "jsonldContexts" | "entityMaps"] | ["temporal", "entities" | "entityMaps"] => {
-            matches!(*verb, Method::GET | Method::POST)
+            &[Method::GET, Method::POST]
         }
         [
             "subscriptions" | "csourceSubscriptions" | "csourceRegistrations" | "entityMaps" | "snapshots",
             _,
-        ] => {
-            matches!(*verb, Method::GET | Method::PATCH | Method::DELETE)
-        }
-        ["types" | "attributes"] | ["types" | "attributes", _] | ["info", "sourceIdentity"] => *verb == Method::GET,
+        ] => &[Method::GET, Method::PATCH, Method::DELETE],
+        ["types" | "attributes"] | ["types" | "attributes", _] | ["info", "sourceIdentity"] => &[Method::GET],
         ["entityOperations", "create" | "upsert" | "update" | "delete" | "query" | "merge"]
         | ["temporal", "entityOperations", "query"]
         | ["temporal", "entities", _, "attrs"]
-        | ["snapshots", _, "clone"] => *verb == Method::POST,
-        ["temporal", "entities", _] | ["jsonldContexts", _] => matches!(*verb, Method::GET | Method::DELETE),
-        ["temporal", "entities", _, "attrs", _] => *verb == Method::DELETE,
-        ["temporal", "entities", _, "attrs", _, _] => matches!(*verb, Method::PATCH | Method::DELETE),
-        ["snapshots"] => matches!(*verb, Method::POST | Method::DELETE),
-        _ => false,
-    }
+        | ["snapshots", _, "clone"] => &[Method::POST],
+        ["temporal", "entities", _] | ["jsonldContexts", _] => &[Method::GET, Method::DELETE],
+        ["temporal", "entities", _, "attrs", _] => &[Method::DELETE],
+        ["temporal", "entities", _, "attrs", _, _] => &[Method::PATCH, Method::DELETE],
+        ["snapshots"] => &[Method::POST, Method::DELETE],
+        _ => &[],
+    };
+    methods.to_vec()
 }
 
 /// A received request that is an operation of the NGSI-LD API: a method Table 6.2-1 defines on a resource below the
@@ -81,7 +86,7 @@ impl Matcher<&Request> for ApiOperationMatcher {
 
 #[cfg(test)]
 mod tests {
-    use crate::api_resource::{an_api_operation, is_operation};
+    use crate::api_resource::{an_api_operation, defined_methods, is_operation};
     use googletest::prelude::*;
     use http::Method;
     use url::Url;
@@ -152,6 +157,29 @@ mod tests {
     fn a_path_outside_the_api_root_is_no_operation() {
         for path in ["/entities", "/ngsi-ld/v2/entities", "/prefix/ngsi-ld/v1/entities", "/ngsi-ld/v1"] {
             assert!(!is_operation(&Method::GET, path), "{path}");
+        }
+    }
+
+    #[gtest]
+    fn the_methods_of_a_resource_are_read_from_its_path_without_its_query() {
+        expect_that!(
+            defined_methods("entities/urn:ngsi-ld:Vehicle:1/attrs/?deleteAll=false"),
+            unordered_elements_are![eq(&Method::POST), eq(&Method::PATCH)]
+        );
+        expect_that!(
+            defined_methods("snapshots/urn:ngsi-ld:Snapshot:1"),
+            unordered_elements_are![eq(&Method::GET), eq(&Method::PATCH), eq(&Method::DELETE)]
+        );
+        expect_that!(
+            defined_methods("temporal/entities/urn:ngsi-ld:Vehicle:1/attrs/speed/"),
+            elements_are![eq(&Method::DELETE)]
+        );
+    }
+
+    #[gtest]
+    fn a_path_naming_no_resource_has_no_methods() {
+        for resource in ["entities//attrs", "federation/query", "", "entities/urn:ngsi-ld:Vehicle:1/attrs/speed/value"] {
+            expect_that!(defined_methods(resource), is_empty(), "{resource}");
         }
     }
 

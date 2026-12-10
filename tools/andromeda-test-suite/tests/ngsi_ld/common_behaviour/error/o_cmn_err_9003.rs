@@ -2,26 +2,22 @@
 
 use andromeda_test_suite::{
     answered_status::AnsweredStatus,
+    api_resource::defined_methods,
     broker,
-    config::BrokerRole,
+    broker_role::BrokerRole,
     problem::{answered, instance_of, problem},
     raw_http::send_bytes,
-    wire::{header_values, request_to},
+    wire::request_to,
 };
 use bytes::Bytes;
 use googletest::prelude::*;
-use http::{
-    HeaderValue,
-    Method,
-    StatusCode,
-    header::{ALLOW, CONTENT_TYPE},
-};
+use http::{HeaderValue, Method, StatusCode, header::CONTENT_TYPE};
 use ngsi_ld::model::ErrorType;
 
 /// Pins: a method a resource does not serve is answered 405 with a `MethodNotAllowed` problem document naming the
-/// refused method and the request target, with an Allow header naming what the resource serves; a HEAD on a
-/// POST-only resource gets the document with no body; the length and media refusals keep their bare body-less
-/// answers
+/// refused method and the request target, with an Allow header naming every method the resource serves and not the
+/// refused one; a HEAD on a POST-only resource gets the document with no body and an Allow header naming POST and not
+/// HEAD; the length and media refusals keep their bare body-less answers
 /// Clause: 5.5.3, 6.3.2, 6.3.4, 6.3.5
 /// Recorded: Table 6.3.2-1 lists 405 among the HTTP binding errors but names no error type for it, so
 /// `MethodNotAllowed` is Andromeda's own, the same move `RequestEntityTooLarge` is for 413; the Allow header is IETF
@@ -31,20 +27,16 @@ use ngsi_ld::model::ErrorType;
 async fn o_cmn_err_9003_a_method_a_resource_does_not_serve_gets_a_405_problem_document() -> Result<()> {
     let broker = broker::front()?;
     let method_not_allowed = "https://uri.etsi.org/ngsi-ld/errors/MethodNotAllowed".parse::<ErrorType>()?;
+    let subscription = "subscriptions/urn:ngsi-ld:Subscription:o-cmn-err-9003";
     // No typed operation posts to a Subscription, which serves other methods (Table 6.2-1).
-    let answer = broker
-        .send_unchecked(request_to(&broker, Method::POST, "subscriptions/urn:ngsi-ld:Subscription:o-cmn-err-9003")?)
-        .await;
+    let answer = broker.send_unchecked(request_to(&broker, Method::POST, subscription)?).await;
     expect_that!(
         &answer,
         problem(StatusCode::METHOD_NOT_ALLOWED, method_not_allowed)
             .with_title()
             .with_detail_containing("POST")
-            .with_header_containing(ALLOW, "GET")
-            .with_header_containing(ALLOW, "PATCH")
+            .allowing(defined_methods(subscription), Method::POST)
     );
-    let allow = answer.answered_headers().map_or_default(|headers| header_values(headers, &ALLOW));
-    expect_that!(allow, each(not(contains_substring("POST"))));
     let details = answer.answered_problem();
     expect_that!(details.and_then(|details| details.title.as_deref()), some(eq("Method not allowed")));
     expect_that!(details.and_then(|details| details.status), some(eq(405)));
@@ -56,7 +48,9 @@ async fn o_cmn_err_9003_a_method_a_resource_does_not_serve_gets_a_405_problem_do
     let answer_2 = broker.send_unchecked(request_to(&broker, Method::HEAD, "entityOperations/create")?).await;
     expect_that!(
         &answer_2,
-        answered(StatusCode::METHOD_NOT_ALLOWED).with_header_containing(ALLOW, "POST").without_body()
+        answered(StatusCode::METHOD_NOT_ALLOWED)
+            .allowing(defined_methods("entityOperations/create"), Method::HEAD)
+            .without_body()
     );
     // The HTTP client completes a POST without a body with `Content-Length: 0`, so the message is written to the socket.
     let answer_3 = send_bytes(BrokerRole::Front, &Method::POST, "entities", &[("Content-Type", "application/json")], b"").await?;

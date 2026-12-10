@@ -4,7 +4,7 @@ use andromeda_test_suite::{
     attribute_matcher::property,
     body_pattern::BodyPattern,
     broker,
-    config::BrokerRole,
+    broker_role::BrokerRole,
     entity_matcher::has_attribute,
     identity_matcher::has_id,
     namespace::Namespace,

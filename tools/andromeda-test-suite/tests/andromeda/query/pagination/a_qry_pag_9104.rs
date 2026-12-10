@@ -3,8 +3,8 @@
 
 use andromeda_test_suite::{
     broker,
+    broker_role::BrokerRole,
     common_terms_fleet::{CommonTermsFleet, INSTANCES},
-    config::BrokerRole,
     eventually::{Poll, eventually},
     namespace::Namespace,
     table_statistics::{TableStatistics, TenantTable},

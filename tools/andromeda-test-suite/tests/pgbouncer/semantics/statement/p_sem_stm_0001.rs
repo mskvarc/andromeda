@@ -1,6 +1,6 @@
 //! Statements evicted from the pooler's cache are prepared again unnoticed.
 
-use andromeda_test_suite::{broker, config::BrokerRole, load_outcome::LoadOutcome, namespace::Namespace, tenant_set::TenantSet};
+use andromeda_test_suite::{broker, broker_role::BrokerRole, load_outcome::LoadOutcome, namespace::Namespace, tenant_set::TenantSet};
 use googletest::prelude::*;
 use ngsi_ld::query::q;
 

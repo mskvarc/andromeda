@@ -3,7 +3,7 @@
 use andromeda_test_suite::{
     attribute_matcher::any_attribute,
     broker,
-    config::BrokerRole,
+    broker_role::BrokerRole,
     context_source::ContextSource,
     entity_matcher::has_attribute,
     forwarded_query::query_values,

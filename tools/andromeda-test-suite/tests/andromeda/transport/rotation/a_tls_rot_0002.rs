@@ -1,7 +1,7 @@
 //! A broken certificate file leaves the previous certificate in service.
 
 use andromeda_test_suite::{
-    config::BrokerRole,
+    broker_role::BrokerRole,
     identity_rotation::{IdentityFiles, RELOAD_WINDOW, await_presented, presented_to_a_new_connection},
     tls_connection::Connection,
 };

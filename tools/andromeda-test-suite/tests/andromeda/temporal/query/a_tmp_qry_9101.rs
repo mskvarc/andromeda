@@ -3,7 +3,7 @@
 
 use andromeda_test_suite::{
     broker,
-    config::BrokerRole,
+    broker_role::BrokerRole,
     eventually::{Poll, delivery_deadline, eventually},
     namespace::Namespace,
     outcome::Done,

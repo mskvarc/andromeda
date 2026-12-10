@@ -3,7 +3,7 @@
 use andromeda_test_suite::{
     attribute_matcher::any_attribute,
     broker,
-    config::BrokerRole,
+    broker_role::BrokerRole,
     entity_matcher::has_attribute,
     load_outcome::LoadOutcome,
     namespace::Namespace,

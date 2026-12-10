@@ -2,9 +2,9 @@
 
 use andromeda_test_suite::{
     broker::{self, BrokerClient},
+    broker_role::BrokerRole,
     change_clock_lock::change_clock_lock,
     cleanup::Cleanup,
-    config::BrokerRole,
     context_source::ContextSource,
     database_name::DatabaseName,
     entity_registration::entity_registration,

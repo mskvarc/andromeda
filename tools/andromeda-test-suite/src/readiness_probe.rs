@@ -3,7 +3,8 @@
 
 use crate::{
     broker::{self, BrokerClient, BrokerError},
-    config::{BrokerRole, SuiteConfig},
+    broker_role::BrokerRole,
+    config::SuiteConfig,
     config_error::ConfigError,
     health_check::HealthDocument,
     wire::{WireError, request_to},

@@ -2,8 +2,8 @@
 
 use andromeda_test_suite::{
     broker,
+    broker_role::BrokerRole,
     cleanup::Cleanup,
-    config::BrokerRole,
     namespace::Namespace,
     nth::nth,
     outcome::Done,

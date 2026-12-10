@@ -2,7 +2,7 @@
 
 use andromeda_test_suite::{
     broker,
-    config::BrokerRole,
+    broker_role::BrokerRole,
     context_source::ContextSource,
     held_retrieval::{SOURCES, SourceAnswers, expect_aggregate, hold_vehicles, release, retrieval_path},
     namespace::Namespace,

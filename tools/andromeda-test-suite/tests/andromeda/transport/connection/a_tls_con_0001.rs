@@ -1,6 +1,6 @@
 //! A half-sent request head is answered 408 and closed after the head bound.
 
-use andromeda_test_suite::{config::BrokerRole, held_connection::HeldConnection, raw_http::parse};
+use andromeda_test_suite::{broker_role::BrokerRole, held_connection::HeldConnection, raw_http::parse};
 use googletest::prelude::*;
 use http::{HeaderValue, StatusCode, header::CONNECTION};
 use std::time::Duration;

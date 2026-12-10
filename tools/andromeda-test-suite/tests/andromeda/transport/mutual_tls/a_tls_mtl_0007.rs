@@ -1,6 +1,6 @@
 //! Required client authentication serves a certificate from the trusted authority.
 
-use andromeda_test_suite::{config::BrokerRole, tls_connection::Connection};
+use andromeda_test_suite::{broker_role::BrokerRole, tls_connection::Connection};
 use googletest::prelude::*;
 use http::StatusCode;
 use ngsi_ld::{http::headers::Accept, model::ContextSourceAlias};

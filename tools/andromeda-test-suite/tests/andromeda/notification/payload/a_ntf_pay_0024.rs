@@ -3,7 +3,7 @@
 use andromeda_test_suite::{
     attribute_matcher::property,
     broker::{self, BrokerClient},
-    config::BrokerRole,
+    broker_role::BrokerRole,
     entity_matcher::has_attribute,
     namespace::Namespace,
     notification_sink::NotificationSink,

@@ -2,9 +2,10 @@
 
 use andromeda_test_suite::{
     broker::{self, BrokerClient},
+    broker_role::BrokerRole,
     change_clock_revision::change_clock_revision,
     cleanup::Cleanup,
-    config::{BrokerRole, SuiteConfig},
+    config::SuiteConfig,
     eventually::retried,
     namespace::Namespace,
     tenant_management::database_of,

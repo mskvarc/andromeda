@@ -1,6 +1,6 @@
 //! A registration held only by the peer is resource not found.
 
-use andromeda_test_suite::{broker, cleanup::Cleanup, config::BrokerRole, namespace::Namespace, peer_role::PeerRole, problem::problem};
+use andromeda_test_suite::{broker, broker_role::BrokerRole, cleanup::Cleanup, namespace::Namespace, peer_role::PeerRole, problem::problem};
 use googletest::prelude::*;
 use http::StatusCode;
 use ngsi_ld::{

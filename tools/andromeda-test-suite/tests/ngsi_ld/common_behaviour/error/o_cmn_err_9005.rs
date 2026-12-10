@@ -1,6 +1,6 @@
 //! A request body that stops arriving gets a 408 problem document once the request deadline passes.
 
-use andromeda_test_suite::{config::BrokerRole, raw_http::send_bytes};
+use andromeda_test_suite::{broker_role::BrokerRole, raw_http::send_bytes};
 use googletest::prelude::*;
 use http::{Method, StatusCode, header::CONNECTION};
 use iri_rs::IriRefBuf;

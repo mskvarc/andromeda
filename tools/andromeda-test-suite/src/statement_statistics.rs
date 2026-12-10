@@ -3,11 +3,7 @@
 //! preloaded by the server image and creates its view in a database once asked to, which a test does for the private
 //! tenant it reads.
 
-use crate::{
-    config::{BrokerRole, SuiteConfig},
-    config_error::ConfigError,
-    database_name::DatabaseName,
-};
+use crate::{broker_role::BrokerRole, config::SuiteConfig, config_error::ConfigError, database_name::DatabaseName};
 use andromeda_postgresql_seaquery::{command::Command, extension_creation::ExtensionCreation, introspection::current_database_oid, statement::Statement};
 use sea_query::{Alias, Expr, ExprTrait, Iden, Query};
 use sqlx::{PgPool, Row, postgres::PgPoolOptions};

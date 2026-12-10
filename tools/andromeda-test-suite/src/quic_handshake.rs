@@ -3,7 +3,8 @@
 //! 8.1). An HTTP/3 client always offers `h3`, so a handshake offering anything else needs a QUIC client of its own.
 
 use crate::{
-    config::{BrokerRole, SuiteConfig},
+    broker_role::BrokerRole,
+    config::SuiteConfig,
     config_error::ConfigError,
     connection_outcome::ConnectionOutcome,
     tls_connection::{TlsError, read, socket_address},

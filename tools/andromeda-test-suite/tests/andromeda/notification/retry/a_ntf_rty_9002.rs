@@ -1,6 +1,6 @@
 //! A durable notification the endpoint accepted but did not answer in time reaches it again under the same id.
 
-use andromeda_test_suite::{broker, config::BrokerRole, namespace::Namespace, notification_sink::NotificationSink, outcome::Done};
+use andromeda_test_suite::{broker, broker_role::BrokerRole, namespace::Namespace, notification_sink::NotificationSink, outcome::Done};
 use googletest::prelude::*;
 use ngsi_ld::{
     model::{Entity, Lossless, NgsiLdMediaType},

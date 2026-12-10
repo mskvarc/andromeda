@@ -1,6 +1,6 @@
 //! A discovered registration names the peer endpoint that holds the entity.
 
-use andromeda_test_suite::{broker, config::BrokerRole, identity_matcher::has_id, namespace::Namespace, outcome::Done, peer_role::PeerRole};
+use andromeda_test_suite::{broker, broker_role::BrokerRole, identity_matcher::has_id, namespace::Namespace, outcome::Done, peer_role::PeerRole};
 use googletest::prelude::*;
 use ngsi_ld::{
     http::headers::Accept,

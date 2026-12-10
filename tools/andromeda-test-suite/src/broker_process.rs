@@ -6,7 +6,8 @@
 //! database. Only the brokers whose tests stop or upgrade them are named, and nothing else uses them.
 
 use crate::{
-    config::{BrokerRole, SuiteConfig},
+    broker_role::BrokerRole,
+    config::SuiteConfig,
     config_error::ConfigError,
     eventually::{Poll, TimedOut, eventually},
 };

@@ -5,7 +5,7 @@ use andromeda_test_suite::{
     attribute_member::Member,
     body_pattern::BodyPattern,
     broker,
-    config::BrokerRole,
+    broker_role::BrokerRole,
     evolution_matcher::has_evolution,
     namespace::Namespace,
     notification_sink::NotificationSink,

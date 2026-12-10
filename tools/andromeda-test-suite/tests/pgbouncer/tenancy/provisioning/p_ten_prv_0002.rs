@@ -4,7 +4,7 @@
 use andromeda_postgresql_seaquery::setting::Setting;
 use andromeda_test_suite::{
     broker,
-    config::BrokerRole,
+    broker_role::BrokerRole,
     fresh_tenant_writes::expect_first_writes_create_their_tenants,
     namespace::Namespace,
     pooled_setting::pooled_flag,

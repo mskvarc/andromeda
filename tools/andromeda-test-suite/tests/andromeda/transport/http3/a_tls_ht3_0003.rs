@@ -1,7 +1,7 @@
 //! A JSON body is returned over HTTP/3.
 
 use andromeda_test_suite::{
-    config::BrokerRole,
+    broker_role::BrokerRole,
     tls_connection::{Connection, HttpVersion},
 };
 use googletest::prelude::*;

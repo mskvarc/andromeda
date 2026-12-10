@@ -1,6 +1,13 @@
 //! The available entity types are listed after the server ended every idle session of the tenant's database.
 
-use andromeda_test_suite::{broker, config::BrokerRole, namespace::Namespace, outcome::Done, server_backends::ServerBackends, tenant_management::databases_of};
+use andromeda_test_suite::{
+    broker,
+    broker_role::BrokerRole,
+    namespace::Namespace,
+    outcome::Done,
+    server_backends::ServerBackends,
+    tenant_management::databases_of,
+};
 use googletest::prelude::*;
 use ngsi_ld::{http::headers::Accept, model::Entity};
 

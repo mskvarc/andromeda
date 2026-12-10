@@ -2,7 +2,8 @@
 
 use andromeda_test_suite::{
     broker,
-    config::{BrokerRole, SuiteConfig},
+    broker_role::BrokerRole,
+    config::SuiteConfig,
     health_check::{AggregateStatus, HealthDocument, HealthType, IndicatorName},
     wire::request_to,
 };

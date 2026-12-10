@@ -554,11 +554,15 @@ services:
   postgres-outage:
     <<: *postgres
 
-  # Carries broker-outage's connections to postgres-outage on port 5432 and broker-backlog's to postgres-backlog on
-  # port 5433, one proxy each, driven through the control API on port 8474. The test of a database that stops answering
-  # cuts the outage proxy: it closes every connection and refuses new ones until restored. The test of overdue wakes
-  # delays every answer of the backlog proxy's server. The image has no shell, so no healthcheck; each broker restarts
-  # until the proxy carries its first connection.
+  postgres-deadline:
+    <<: *postgres
+
+  # Carries broker-outage's connections to postgres-outage on port 5432, broker-backlog's to postgres-backlog on port
+  # 5433 and broker-deadline's to postgres-deadline on port 5434, one proxy each, driven through the control API on port
+  # 8474. The test of a database that stops answering cuts the outage proxy: it closes every connection and refuses new
+  # ones until restored. The test of overdue wakes delays every answer of the backlog proxy's server, and the test of a
+  # request past its deadline every answer of the deadline proxy's server. The image has no shell, so no healthcheck;
+  # each broker restarts until the proxy carries its first connection.
   database-proxy:
     image: ghcr.io/shopify/toxiproxy:2.13.0
     command: ["-host=0.0.0.0", "-config=/etc/toxiproxy/database-proxy.json"]
@@ -568,6 +572,8 @@ services:
       postgres-outage:
         condition: service_healthy
       postgres-backlog:
+        condition: service_healthy
+      postgres-deadline:
         condition: service_healthy
 
   # Reaches its server through database-proxy, which the test of a database that stops answering cuts; every other
@@ -585,6 +591,32 @@ services:
       ANDROMEDA__FEDERATION__IDENTITY__SOURCE_ID: "urn:ngsi-ld:ContextSourceIdentity:broker-outage"
       ANDROMEDA__FEDERATION__IDENTITY__SOURCE_ALIAS: "broker-outage"
       ANDROMEDA__SERVER__PUBLIC_URL: "http://broker-outage:1091"
+
+  # Answers a request still running two seconds after it arrived with 500 InternalError, and reaches its server through
+  # database-proxy, which the test of a request past its deadline delays; every other test on this broker would run past
+  # the deadline with it. Each wait the configuration bounds below the request deadline is held under two seconds. The
+  # connection wait stays above the delay the test sets, so the check of an idle connection before its first statement
+  # completes, and that check and the statement after it together outlast the deadline.
+  broker-deadline:
+    extends:
+      <<: *template
+      service: broker
+    depends_on:
+      database-proxy:
+        condition: service_started
+    environment:
+      ANDROMEDA__SERVER__PORT: "1094"
+      ANDROMEDA__DATABASE__CONNECTION: "postgres://andromeda:andromeda@database-proxy:5434/andromeda"
+      ANDROMEDA__FEDERATION__IDENTITY__SOURCE_ID: "urn:ngsi-ld:ContextSourceIdentity:broker-deadline"
+      ANDROMEDA__FEDERATION__IDENTITY__SOURCE_ALIAS: "broker-deadline"
+      ANDROMEDA__SERVER__PUBLIC_URL: "http://broker-deadline:1094"
+      ANDROMEDA__REQUEST_LIMITS__TIMEOUT: "2s"
+      ANDROMEDA__DATABASE__ACQUIRE_TIMEOUT: "1900ms"
+      ANDROMEDA__TENANCY__BUILD__ADMISSION_TIMEOUT: "1900ms"
+      ANDROMEDA__JSONLD__FETCH__TIMEOUT: "1s"
+      ANDROMEDA__FEDERATION__FORWARDING__CONNECT_TIMEOUT: "1s"
+      ANDROMEDA__FEDERATION__FORWARDING__REQUEST_TIMEOUT: "1s"
+      ANDROMEDA__SNAPSHOT__PREPARATION__SCOPED_OPERATION_TIMEOUT: "1s"
 
   postgres-restarted:
     <<: *postgres
@@ -685,6 +717,8 @@ services:
       broker-platform-pool:
         condition: service_healthy
       broker-outage:
+        condition: service_healthy
+      broker-deadline:
         condition: service_healthy
       broker-restarted:
         condition: service_healthy

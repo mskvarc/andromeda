@@ -2,7 +2,7 @@
 
 use andromeda_test_suite::{
     broker,
-    config::BrokerRole,
+    broker_role::BrokerRole,
     eviction::evict_by_reading,
     namespace::Namespace,
     notification_sink::NotificationSink,

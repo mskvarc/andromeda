@@ -3,8 +3,8 @@
 use andromeda_test_suite::{
     aggregation_matcher::{has_aggregate, period},
     broker,
+    broker_role::BrokerRole,
     cleanup::Cleanup,
-    config::BrokerRole,
     namespace::Namespace,
     nth::nth,
     outcome::Upserted,

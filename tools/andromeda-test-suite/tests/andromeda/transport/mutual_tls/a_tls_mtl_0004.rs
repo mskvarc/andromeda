@@ -1,6 +1,6 @@
 //! A TLS 1.3 floor refuses an authorized TLS 1.2 client.
 
-use andromeda_test_suite::{config::BrokerRole, connection_outcome::ConnectionOutcome, tls_connection::Connection};
+use andromeda_test_suite::{broker_role::BrokerRole, connection_outcome::ConnectionOutcome, tls_connection::Connection};
 use googletest::prelude::*;
 use ngsi_ld::http::headers::Accept;
 use reqwest::tls;

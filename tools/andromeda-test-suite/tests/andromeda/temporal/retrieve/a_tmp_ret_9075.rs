@@ -2,7 +2,7 @@
 
 use andromeda_test_suite::{
     broker::{self, BrokerClient},
-    config::BrokerRole,
+    broker_role::BrokerRole,
     evolution_matcher::has_evolution,
     namespace::Namespace,
     outcome::Upserted,

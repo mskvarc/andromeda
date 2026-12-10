@@ -2,8 +2,8 @@
 
 use andromeda_test_suite::{
     broker,
+    broker_role::BrokerRole,
     cleanup::Cleanup,
-    config::BrokerRole,
     context_source::ContextSource,
     namespace::Namespace,
     pool_outage::{MAX_OUTAGE_REQUESTS, kill_then_resume, through_outage},

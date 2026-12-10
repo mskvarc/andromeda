@@ -1,6 +1,6 @@
 //! An endpoint that answers slowly leaves the other Subscriptions of its tenant their delivery slots.
 
-use andromeda_test_suite::{broker, config::BrokerRole, namespace::Namespace, notification_sink::NotificationSink, outcome::Done};
+use andromeda_test_suite::{broker, broker_role::BrokerRole, namespace::Namespace, notification_sink::NotificationSink, outcome::Done};
 use googletest::prelude::*;
 use ngsi_ld::{
     model::{Entity, Lossless, NgsiLdMediaType},

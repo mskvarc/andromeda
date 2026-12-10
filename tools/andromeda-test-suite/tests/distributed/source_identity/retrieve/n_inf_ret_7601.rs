@@ -1,6 +1,6 @@
 //! As json ld every broker embeds the context.
 
-use andromeda_test_suite::{broker, config::BrokerRole};
+use andromeda_test_suite::{broker, broker_role::BrokerRole};
 use googletest::prelude::*;
 use ngsi_ld::{
     http::headers::{Accept, ContentType},

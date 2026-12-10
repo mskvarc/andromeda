@@ -1,6 +1,6 @@
 //! A source history past the instance limit is too many results naming it.
 
-use andromeda_test_suite::{broker, cleanup::Cleanup, config::BrokerRole, context_source::ContextSource, namespace::Namespace, problem::problem};
+use andromeda_test_suite::{broker, broker_role::BrokerRole, cleanup::Cleanup, context_source::ContextSource, namespace::Namespace, problem::problem};
 use googletest::prelude::*;
 use http::{Method, StatusCode};
 use ngsi_ld::{

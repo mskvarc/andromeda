@@ -1,6 +1,6 @@
 //! A promised attribute is described with its attribute name.
 
-use andromeda_test_suite::{broker, config::BrokerRole, namespace::Namespace, outcome::Done, peer_role::PeerRole};
+use andromeda_test_suite::{broker, broker_role::BrokerRole, namespace::Namespace, outcome::Done, peer_role::PeerRole};
 use googletest::prelude::*;
 use ngsi_ld::{
     http::headers::Accept,

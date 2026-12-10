@@ -1,7 +1,7 @@
 //! A durable notification its endpoint answers 503 with `Retry-After` is attempted again only once the wait it asked
 //! for has passed.
 
-use andromeda_test_suite::{broker, config::BrokerRole, namespace::Namespace, notification_sink::NotificationSink, outcome::Done};
+use andromeda_test_suite::{broker, broker_role::BrokerRole, namespace::Namespace, notification_sink::NotificationSink, outcome::Done};
 use googletest::prelude::*;
 use http::{HeaderValue, header::RETRY_AFTER};
 use ngsi_ld::{

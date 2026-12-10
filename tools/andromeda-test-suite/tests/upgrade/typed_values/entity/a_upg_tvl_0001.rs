@@ -4,8 +4,8 @@
 use andromeda_test_suite::{
     broker::{self, BrokerClient},
     broker_process::BrokerProcess,
+    broker_role::BrokerRole,
     clock_wait::wait_past,
-    config::BrokerRole,
     cursor_walk::{PagedIds, paged_ids},
     namespace::Namespace,
     outcome::Done,

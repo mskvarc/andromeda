@@ -4,10 +4,7 @@
 //!
 //! The request goes over HTTP/1.1 with `Connection: close`, and the response is read to the end of the stream.
 
-use crate::{
-    config::{BrokerRole, SuiteConfig},
-    config_error::ConfigError,
-};
+use crate::{broker_role::BrokerRole, config::SuiteConfig, config_error::ConfigError};
 use bytes::Bytes;
 use http::{
     HeaderMap,

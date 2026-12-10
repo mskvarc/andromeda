@@ -1,6 +1,6 @@
 //! A durable notification keeps its id when its Subscription is updated between attempts.
 
-use andromeda_test_suite::{broker, config::BrokerRole, namespace::Namespace, notification_sink::NotificationSink, outcome::Done};
+use andromeda_test_suite::{broker, broker_role::BrokerRole, namespace::Namespace, notification_sink::NotificationSink, outcome::Done};
 use googletest::prelude::*;
 use ngsi_ld::{
     model::{Entity, Lossless, NgsiLdMediaType},

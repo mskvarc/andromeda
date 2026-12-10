@@ -1,6 +1,6 @@
 //! A map minted on one broker is resource not found on a peer.
 
-use andromeda_test_suite::{broker, config::BrokerRole, namespace::Namespace, outcome::Done, problem::problem, received_status::ExpectedStatus};
+use andromeda_test_suite::{broker, broker_role::BrokerRole, namespace::Namespace, outcome::Done, problem::problem, received_status::ExpectedStatus};
 use googletest::prelude::*;
 use http::StatusCode;
 use ngsi_ld::{

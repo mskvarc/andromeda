@@ -1,7 +1,8 @@
 //! A context hosted through the terminator is stored under its https origin.
 
 use andromeda_test_suite::{
-    config::{BrokerRole, SuiteConfig},
+    broker_role::BrokerRole,
+    config::SuiteConfig,
     namespace::Namespace,
     tls_connection::Connection,
     tls_hosted_context::expect_https_url,

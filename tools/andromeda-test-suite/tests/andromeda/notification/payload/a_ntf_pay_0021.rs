@@ -2,7 +2,7 @@
 
 use andromeda_test_suite::{
     broker,
-    config::BrokerRole,
+    broker_role::BrokerRole,
     entity_matcher::lacks_attribute,
     identity_matcher::has_id,
     namespace::Namespace,

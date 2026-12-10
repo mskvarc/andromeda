@@ -1,6 +1,6 @@
 //! Ordering by a range is bad request data and ordering by a tag is accepted.
 
-use andromeda_test_suite::{broker, config::BrokerRole, namespace::Namespace, outcome::Done, problem::problem, wire::request_to};
+use andromeda_test_suite::{broker, broker_role::BrokerRole, namespace::Namespace, outcome::Done, problem::problem, wire::request_to};
 use googletest::prelude::*;
 use http::{HeaderValue, Method, StatusCode, header::ACCEPT};
 use ngsi_ld::{

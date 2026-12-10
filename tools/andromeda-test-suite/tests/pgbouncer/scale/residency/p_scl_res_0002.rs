@@ -3,7 +3,8 @@
 use andromeda_test_suite::{
     broker,
     broker_metrics::{BrokerMetric, MetricsReading},
-    config::{BrokerRole, SuiteConfig},
+    broker_role::BrokerRole,
+    config::SuiteConfig,
     load_run::run_load,
     namespace::Namespace,
     tenant_picker::ZipfPicker,

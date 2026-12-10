@@ -1,7 +1,8 @@
 //! The management listener answers readiness over tls.
 
 use andromeda_test_suite::{
-    config::{BrokerRole, SuiteConfig},
+    broker_role::BrokerRole,
+    config::SuiteConfig,
     presented_certificate::PresentedCertificate,
     problem::answered,
     tls_connection::Connection,

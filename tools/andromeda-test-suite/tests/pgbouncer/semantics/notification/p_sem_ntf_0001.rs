@@ -2,7 +2,7 @@
 
 use andromeda_test_suite::{
     broker,
-    config::BrokerRole,
+    broker_role::BrokerRole,
     load_outcome::LoadOutcome,
     namespace::Namespace,
     notification_sink::NotificationSink,

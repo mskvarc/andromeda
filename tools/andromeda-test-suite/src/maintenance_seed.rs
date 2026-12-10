@@ -6,10 +6,7 @@
 //! the broker's next free-space probe of the heap queues the repack if the heap still qualifies, and judges it again
 //! before it runs, so nothing the broker would refuse is forced.
 
-use crate::{
-    config::{BrokerRole, SuiteConfig},
-    config_error::ConfigError,
-};
+use crate::{broker_role::BrokerRole, config::SuiteConfig, config_error::ConfigError};
 use andromeda_postgresql_seaquery::{interval::make_interval_secs, statement::Statement};
 use ngsi_ld::model::Tenant;
 use sea_query::{Alias, Expr, ExprTrait, OnConflict, Query, SimpleExpr, error::Error as SeaQueryError};

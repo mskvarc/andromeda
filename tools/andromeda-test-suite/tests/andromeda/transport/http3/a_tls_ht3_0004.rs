@@ -1,7 +1,7 @@
 //! A trailing slash is normalised over HTTP/3.
 
 use andromeda_test_suite::{
-    config::BrokerRole,
+    broker_role::BrokerRole,
     tls_connection::{Connection, HttpVersion},
     wire::andromeda_request_to,
 };

@@ -2,11 +2,7 @@
 //! to the broker's server with its administrative login. Every registration write and every context source
 //! subscription write the tenant commits advances it once, so the revision tells a test how many such writes committed.
 
-use crate::{
-    config::{BrokerRole, SuiteConfig},
-    config_error::ConfigError,
-    database_name::DatabaseName,
-};
+use crate::{broker_role::BrokerRole, config::SuiteConfig, config_error::ConfigError, database_name::DatabaseName};
 use andromeda_postgresql_schema::context_source_change_clock::ContextSourceChangeClock;
 use andromeda_postgresql_seaquery::statement::Statement;
 use sea_query::{Query, SelectStatement};

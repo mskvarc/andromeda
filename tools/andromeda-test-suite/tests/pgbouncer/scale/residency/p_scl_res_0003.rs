@@ -2,7 +2,8 @@
 
 use andromeda_test_suite::{
     broker,
-    config::{BrokerRole, SuiteConfig},
+    broker_role::BrokerRole,
+    config::SuiteConfig,
     load_outcome::LoadOutcome,
     load_run::run_load,
     namespace::Namespace,

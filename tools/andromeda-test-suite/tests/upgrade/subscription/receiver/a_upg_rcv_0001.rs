@@ -4,7 +4,7 @@ use andromeda_test_suite::{
     body_pattern::BodyPattern,
     broker::{self, BrokerClient},
     broker_process::BrokerProcess,
-    config::BrokerRole,
+    broker_role::BrokerRole,
     context_source::ContextSource,
     core_context::core_context,
     forwarded_body,
