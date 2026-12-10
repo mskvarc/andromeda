@@ -43,7 +43,8 @@ WITH
     "d"."loc_expires_at" AS "location_expires_at",
     "d"."expires_at" AS "expires_at",
     "d"."min_attribute_expires_at" AS "min_attribute_expires_at",
-    "d"."establishes_evolution"
+    "d"."establishes_evolution",
+    "d"."latest_observed_at"
   FROM
     UNNEST(
       $1::text[],
@@ -51,14 +52,15 @@ WITH
       $3::text[],
       $4::text[],
       $5::text[],
-      $48::jsonb[],
       $49::jsonb[],
+      $50::jsonb[],
       $6::bytea[],
       $7::bytea[],
       $8::timestamptz[],
       $9::timestamptz[],
       $10::timestamptz[],
-      $11::boolean[]
+      $11::boolean[],
+      $12::timestamptz[]
     ) AS d(
       id,
       entity_type_name_keys_literal,
@@ -72,7 +74,8 @@ WITH
       loc_expires_at,
       expires_at,
       min_attribute_expires_at,
-      establishes_evolution
+      establishes_evolution,
+      latest_observed_at
     )
 ),
 "stamped" (
@@ -95,19 +98,19 @@ WITH
     )
   SELECT
     "proj"."id",
-    $12,
     $13,
+    $14,
     "proj"."expires_at",
     "proj"."min_attribute_expires_at",
     (
       CASE
-        WHEN ("proj"."establishes_evolution") THEN $14
+        WHEN ("proj"."establishes_evolution") THEN $15
         ELSE NULL
       END
     ),
     (
       CASE
-        WHEN ("proj"."establishes_evolution") THEN $15
+        WHEN ("proj"."establishes_evolution") THEN $16
         ELSE NULL
       END
     ),
@@ -122,7 +125,11 @@ WITH
         WHEN (
           "proj"."establishes_evolution"
           AND cardinality("proj"."attribute_instance_name_keys") > 0
-        ) THEN date_trunc('hour', $16, 'UTC') + (make_interval(secs => $17))
+        ) THEN date_trunc(
+          'hour',
+          GREATEST($17, "proj"."latest_observed_at"),
+          'UTC'
+        ) + (make_interval(secs => $18))
         ELSE NULL
       END
     )
@@ -138,7 +145,7 @@ WITH
             "entities"."modified_at",
             "entities"."evolution_modified_at",
             "entities"."deleted_or_queued_at"
-          ) > $18
+          ) > $19
         ) THEN "entities"."created_at"
         ELSE "excluded"."created_at"
       END
@@ -150,7 +157,7 @@ WITH
             "entities"."modified_at",
             "entities"."evolution_modified_at",
             "entities"."deleted_or_queued_at"
-          ) > $19
+          ) > $20
         ) THEN "entities"."modified_at"
         ELSE "excluded"."modified_at"
       END
@@ -162,7 +169,7 @@ WITH
             "entities"."modified_at",
             "entities"."evolution_modified_at",
             "entities"."deleted_or_queued_at"
-          ) > $20
+          ) > $21
         ) THEN "entities"."expires_at"
         ELSE "excluded"."expires_at"
       END
@@ -174,7 +181,7 @@ WITH
             "entities"."modified_at",
             "entities"."evolution_modified_at",
             "entities"."deleted_or_queued_at"
-          ) > $21
+          ) > $22
         ) THEN "entities"."min_attribute_expires_at"
         ELSE "excluded"."min_attribute_expires_at"
       END
@@ -186,7 +193,7 @@ WITH
             "entities"."modified_at",
             "entities"."evolution_modified_at",
             "entities"."deleted_or_queued_at"
-          ) > $22
+          ) > $23
         ) THEN "entities"."write_count"
         ELSE "entities"."write_count" + 1
       END
@@ -343,35 +350,35 @@ WITH
     ) AS "value_geometry_valid"
   FROM
     UNNEST(
-      $23::text[],
-      $24::integer[],
-      $25::text[],
-      $26::boolean[],
-      $27::integer[],
-      $28::smallint[],
+      $24::text[],
+      $25::integer[],
+      $26::text[],
+      $27::boolean[],
+      $28::integer[],
       $29::smallint[],
-      $50::numeric[],
-      $30::text[],
+      $30::smallint[],
+      $51::numeric[],
       $31::text[],
-      $32::boolean[],
-      $33::timestamptz[],
-      $34::bytea[],
+      $32::text[],
+      $33::boolean[],
+      $34::timestamptz[],
       $35::bytea[],
-      $51::jsonb[],
+      $36::bytea[],
       $52::jsonb[],
-      $36::text[],
+      $53::jsonb[],
       $37::text[],
-      $38::integer[],
-      $39::text[],
-      $40::integer[],
-      $41::text[],
-      $42::smallint[],
-      $43::timestamptz[],
+      $38::text[],
+      $39::integer[],
+      $40::text[],
+      $41::integer[],
+      $42::text[],
+      $43::smallint[],
       $44::timestamptz[],
       $45::timestamptz[],
       $46::timestamptz[],
-      $53::sub_attribute_tree[],
-      $47::text[]
+      $47::timestamptz[],
+      $54::sub_attribute_tree[],
+      $48::text[]
     ) AS r(
       id,
       attribute_name_key,

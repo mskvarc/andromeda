@@ -41,7 +41,11 @@ pub(crate) struct EntityBinds<'a> {
 /// does not hold is an invariant failure, because the keys were minted from
 /// these very writes in this transaction. An update that states the state it
 /// replaces stages only what differs from it ([`RowEdit`]); an insert, or an
-/// update that read nothing, stages every instance.
+/// update that read nothing, stages every instance. Beside each entity it
+/// stages the latest `observedAt` of the instances it stages: the rows of an
+/// insert are every instance of the state its history records, so a created
+/// Temporal Evolution is minted with the activity horizon that history
+/// reaches.
 pub(crate) fn columns_for<'a>(writes: &[IndexedWrite<'a>], keys: &NameKeys, establishing: &HashSet<Identifier>) -> Result<EntityBinds<'a>, CommitError> {
     let mut columns = PreparedEntityColumns::with_capacity(writes.len());
     let mut rows = StagedRows::default();
@@ -62,7 +66,11 @@ pub(crate) fn columns_for<'a>(writes: &[IndexedWrite<'a>], keys: &NameKeys, esta
         columns.push_attribute_name_keys(attribute_keys);
         columns.scopes.push(StagedScopes::of(&projection.scopes));
         let edit = RowEdit::between(record.replaces.as_deref(), state).map_err(|error| flatten_failure(&error))?;
-        rows.push(write.entity_id.as_ref(), edit.rows(keys).map_err(|error| flatten_failure(&error))?, keys)
+        let edit_rows = edit.rows(keys).map_err(|error| flatten_failure(&error))?;
+        columns
+            .latest_observed_ats
+            .push(edit_rows.iter().filter_map(|row| row.members.observed_at).max());
+        rows.push(write.entity_id.as_ref(), edit_rows, keys)
             .map_err(|error| CommitError::Persistence(PersistenceFailure::Unencodable.record(&error)))?;
         grains.push(write.entity_id.as_ref(), &edit, keys).map_err(|error| flatten_failure(&error))?;
         columns
@@ -178,13 +186,13 @@ mod tests {
         entity_type_name::EntityTypeName,
         identifier::Identifier,
         scope::path::ScopePath,
-        time::system_instant::SystemInstant,
+        time::{date_time::NgsiLdDateTime, system_instant::SystemInstant},
     };
     use andromeda_postgresql_attribute_instance::name_keys::NameKeys;
     use andromeda_postgresql_context_store::entity::staged_geometry::StagedGeometry;
     use andromeda_postgresql_stored_values::{attribute_name_key::AttributeNameKey, entity_type_name_key::EntityTypeNameKey, resolved_names::ResolvedNames};
     use chrono::Utc;
-    use serde_json::json;
+    use serde_json::{Value, json};
     use std::{collections::HashSet, sync::Arc};
 
     const VEHICLE: &str = "https://example.org/Vehicle";
@@ -296,6 +304,56 @@ mod tests {
         let establishing = HashSet::from(["urn:ngsi-ld:B".parse::<Identifier>().expect("valid entity URI")]);
         let columns = columns_for(&indexed, &resolved(), &establishing).expect("valid columns");
         pretty_assertions::assert_eq!(columns.entities.establishes_evolution, vec![false, true]);
+    }
+
+    /// A Property instance holding 1, observed at `observed_at` where one is
+    /// given.
+    fn property_observed_at(observed_at: Option<&str>) -> Value {
+        let mut property = json!({
+            "@type": ["https://uri.etsi.org/ngsi-ld/Property"],
+            "https://uri.etsi.org/ngsi-ld/hasValue": [{"@value": 1}]
+        });
+        if let Some(instant) = observed_at {
+            property["https://uri.etsi.org/ngsi-ld/observedAt"] = json!([{"@type": "https://uri.etsi.org/ngsi-ld/DateTime", "@value": instant}]);
+        }
+        property
+    }
+
+    /// The create of the expanded entity `document`, its instances stamped as
+    /// a write settles them.
+    fn inserted(id: &str, document: &Value) -> AtomicWrite {
+        let mut state = EntityState::from_slice(&serde_json::to_vec(document).expect("JSON")).expect("a stored entity decodes");
+        state.stamp_attribute_instants(None, SystemInstant::new(Utc::now()));
+        AtomicWrite::builder()
+            .entity_id(Arc::new(id.parse::<Identifier>().expect("valid entity URI")))
+            .entity(EntityMutation::Insert(EntityRecord::from_state(Arc::new(state)).expect("a projection")))
+            .build()
+    }
+
+    /// The history of a create records every instance it stages, so the
+    /// latest `observedAt` among them is the latest instant that history
+    /// observes, and an Entity none of whose instances declares one stages
+    /// none.
+    #[test]
+    fn the_latest_observed_instant_of_a_staged_entity_is_staged_beside_it() {
+        let heading: AttributeName = "https://example.org/heading".parse().expect("valid attribute name");
+        let observed = json!([{
+            "@id": "urn:ngsi-ld:A",
+            "@type": [VEHICLE],
+            "https://example.org/speed": [property_observed_at(Some("2026-01-01T10:00:00Z"))],
+            "https://example.org/heading": [property_observed_at(Some("2026-01-01T12:30:00Z"))]
+        }]);
+        let unobserved = json!([{
+            "@id": "urn:ngsi-ld:B",
+            "@type": [VEHICLE],
+            "https://example.org/speed": [property_observed_at(None)]
+        }]);
+        let writes = [inserted("urn:ngsi-ld:A", &observed), inserted("urn:ngsi-ld:B", &unobserved)];
+        let indexed: Vec<_> = writes.iter().enumerate().collect();
+        let names = keys(vec![(vehicle(), 7)], vec![(speed(), 11), (heading, 17)]);
+        let columns = columns_for(&indexed, &names, &HashSet::new()).expect("valid columns");
+        let latest = "2026-01-01T12:30:00Z".parse::<NgsiLdDateTime>().expect("a valid instant").get();
+        pretty_assertions::assert_eq!(columns.entities.latest_observed_ats, vec![Some(latest), None]);
     }
 
     /// The stored instance arrays are compared whole to decide whether a write
@@ -423,6 +481,7 @@ mod tests {
             columns.entities.location_expires_ats.len(),
             columns.entities.expires_ats.len(),
             columns.entities.min_attribute_expires_ats.len(),
+            columns.entities.latest_observed_ats.len(),
         ] {
             pretty_assertions::assert_eq!(length, 3);
         }

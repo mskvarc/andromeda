@@ -54,6 +54,10 @@ pub struct PreparedEntityColumns {
     /// current state, as the history its commit records in the same
     /// transaction establishes it.
     pub establishes_evolution: Vec<bool>,
+    /// The latest `observedAt` among the attribute instances the write stages
+    /// for the Entity, `None` when none declares one. Only the insert reads
+    /// it: an update stages only what differs from the state it replaces.
+    pub latest_observed_ats: Vec<Option<DateTime<Utc>>>,
 }
 
 impl PreparedEntityColumns {
@@ -72,6 +76,7 @@ impl PreparedEntityColumns {
             expires_ats: Vec::with_capacity(len),
             min_attribute_expires_ats: Vec::with_capacity(len),
             establishes_evolution: Vec::with_capacity(len),
+            latest_observed_ats: Vec::with_capacity(len),
         }
     }
 

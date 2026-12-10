@@ -52,8 +52,10 @@ pub(super) struct Staged;
 /// great-circle reach (`loc_reach`). Not every statement uses
 /// every column: the delete stages only `id` and the expectation, only the
 /// update stages the expectation and whether a row keeps its geometry
-/// (`loc_kept`), and only the insert and the update stage whether they write
-/// the Temporal Evolution (`establishes_evolution`).
+/// (`loc_kept`), only the insert and the update stage whether they write
+/// the Temporal Evolution (`establishes_evolution`), and only the insert
+/// stages the latest `observedAt` of the instances it lands
+/// (`latest_observed_at`).
 #[derive(Iden, Clone, Copy)]
 pub(super) enum StagedColumn {
     /// Entity identifier.
@@ -94,6 +96,9 @@ pub(super) enum StagedColumn {
     /// current state: a create where it mints the identity row, an update
     /// where it lands.
     EstablishesEvolution,
+    /// The latest `observedAt` among the attribute instances a create lands,
+    /// NULL where none declares one.
+    LatestObservedAt,
 }
 
 /// The hoisted geometry column of the location row, with the staging columns
@@ -203,12 +208,13 @@ fn value_columns() -> Vec<UnnestColumn> {
         .collect()
 }
 
-/// The thirteen projected staging columns of the insert, in bind order: the
-/// twelve value columns and whether the create establishes the Temporal
-/// Evolution.
+/// The fourteen projected staging columns of the insert, in bind order: the
+/// twelve value columns, whether the create establishes the Temporal
+/// Evolution, and the latest `observedAt` of its instances.
 pub(super) fn insert_staging_columns() -> Vec<UnnestColumn> {
     let mut columns = value_columns();
     columns.push(UnnestColumn::new(StagedColumn::EstablishesEvolution, PostgresType::BooleanArray));
+    columns.push(UnnestColumn::new(StagedColumn::LatestObservedAt, PostgresType::TimestamptzArray));
     columns
 }
 
@@ -271,9 +277,10 @@ pub(super) fn staging_source(columns: &[UnnestColumn], arrays: Vec<SimpleExpr>) 
 /// whose output columns carry the names of the relation columns they land in.
 ///
 /// What only an update stages (whether the geometry is kept, and the
-/// expectation) is projected for the update alone, so the two share this one
-/// builder. A kept geometry stages no EWKB, so its projection validates
-/// nothing.
+/// expectation) is projected for the update alone, and what only the insert
+/// stages (the latest `observedAt`) for the insert alone, so the two share
+/// this one builder. A kept geometry stages no EWKB, so its projection
+/// validates nothing.
 pub(super) fn projection_cte(columns: &[UnnestColumn], arrays: Vec<SimpleExpr>, write: ProjectedWrite) -> CommonTableExpression {
     let mut select = Query::select();
     select
@@ -316,7 +323,9 @@ pub(super) fn projection_cte(columns: &[UnnestColumn], arrays: Vec<SimpleExpr>, 
                 .expr(staged(StagedColumn::ExpectedEntityKey))
                 .expr(staged(StagedColumn::ExpectedWriteCount));
         }
-        ProjectedWrite::Insert => {}
+        ProjectedWrite::Insert => {
+            select.expr(staged(StagedColumn::LatestObservedAt));
+        }
     }
     select.from_function(staging_source(columns, arrays), Staged);
     let select: SelectStatement = select.take();
@@ -335,6 +344,7 @@ pub(super) enum ProjectedWrite {
     /// staged and projected.
     Update,
     /// The insert: nothing to compare against and no stored row to keep
-    /// from.
+    /// from, and the latest `observedAt` of its instances staged and
+    /// projected.
     Insert,
 }

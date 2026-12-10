@@ -1,6 +1,7 @@
-//! The live and dead rows of one table of a tenant database, read from `pg_stat_user_tables` over a direct connection
-//! to the PostgreSQL server of the broker holding the tenant, with the server's administrative login. An operator
-//! reads the same view to see whether a vacuum has caught up with a deletion.
+//! The live and dead rows of one table of a tenant database, and the rows written to it, read from
+//! `pg_stat_user_tables` over a direct connection to the PostgreSQL server of the broker holding the tenant, with the
+//! server's administrative login. An operator reads the same view to see whether a vacuum has caught up with a
+//! deletion, or how many rows a load rewrote.
 
 use crate::{
     config::{BrokerRole, SuiteConfig},
@@ -26,6 +27,10 @@ const LIVE_SCHEMA: &str = "public";
 pub enum TenantTable {
     /// `current_attributes`, one row per attribute instance.
     CurrentAttributes,
+    /// `entities`, the identity row of each Entity.
+    Entities,
+    /// `entity_type_members`, one row per type of each Entity.
+    EntityTypeMembers,
 }
 
 /// The rows of a table as the server's statistics estimate them.
@@ -44,6 +49,18 @@ impl TupleCounts {
     pub const fn dead_share_below(self, percent: u64) -> bool {
         self.dead == 0 || self.dead.saturating_mul(100) < self.live.saturating_add(self.dead).saturating_mul(percent)
     }
+}
+
+/// The rows written to a table as the server's statistics count them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Display)]
+#[display("{inserted} inserted, {updated} updated ({hot_updated} heap-only)")]
+pub struct TupleChanges {
+    /// `n_tup_ins`.
+    pub inserted: u64,
+    /// `n_tup_upd`, heap-only updates included.
+    pub updated: u64,
+    /// `n_tup_hot_upd`.
+    pub hot_updated: u64,
 }
 
 /// Why a table's statistics could not be read.
@@ -92,10 +109,32 @@ impl TableStatistics {
     ///
     /// Returns [`TableStatisticsError`] when the database cannot be read or holds no such table.
     pub async fn tuples(&self, table: TenantTable) -> Result<TupleCounts, TableStatisticsError> {
+        let [live, dead] = self.counts(table, [PgStatUserTables::NLiveTup, PgStatUserTables::NDeadTup]).await?;
+        Ok(TupleCounts { live, dead })
+    }
+
+    /// The rows inserted into and updated in `table` since the server's statistics were last reset, as the server
+    /// counts them now.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`TableStatisticsError`] when the database cannot be read or holds no such table.
+    pub async fn changes(&self, table: TenantTable) -> Result<TupleChanges, TableStatisticsError> {
+        let [inserted, updated, hot_updated] = self
+            .counts(table, [PgStatUserTables::NTupIns, PgStatUserTables::NTupUpd, PgStatUserTables::NTupHotUpd])
+            .await?;
+        Ok(TupleChanges {
+            inserted,
+            updated,
+            hot_updated,
+        })
+    }
+
+    /// The counts `columns` of `pg_stat_user_tables` hold for `table`, in the order given.
+    async fn counts<const N: usize>(&self, table: TenantTable, columns: [PgStatUserTables; N]) -> Result<[u64; N], TableStatisticsError> {
         let name: &'static str = table.into();
         let statement = Query::select()
-            .column(PgStatUserTables::NLiveTup)
-            .column(PgStatUserTables::NDeadTup)
+            .columns(columns)
             .from(PgStatUserTables::Table)
             .and_where(Expr::col(PgStatUserTables::Schemaname).eq(LIVE_SCHEMA))
             .and_where(Expr::col(PgStatUserTables::Relname).eq(name))
@@ -105,14 +144,12 @@ impl TableStatistics {
             .fetch_optional(&self.pool)
             .await?
             .ok_or(TableStatisticsError::NoTable(table))?;
-        let count = |column: PgStatUserTables| -> Result<u64, TableStatisticsError> {
+        let mut counts = [0; N];
+        for (count, column) in counts.iter_mut().zip(columns) {
             let value: i64 = row.try_get(column.unquoted())?;
-            u64::try_from(value).map_err(|_| TableStatisticsError::NegativeCount(value))
-        };
-        Ok(TupleCounts {
-            live: count(PgStatUserTables::NLiveTup)?,
-            dead: count(PgStatUserTables::NDeadTup)?,
-        })
+            *count = u64::try_from(value).map_err(|_| TableStatisticsError::NegativeCount(value))?;
+        }
+        Ok(counts)
     }
 
     /// Vacuums and analyses `table`, as autovacuum would once enough of it changed, which marks every page whose rows
@@ -130,7 +167,7 @@ impl TableStatistics {
 
 #[cfg(test)]
 mod tests {
-    use crate::table_statistics::{TenantTable, TupleCounts};
+    use crate::table_statistics::{TenantTable, TupleChanges, TupleCounts};
     use googletest::prelude::*;
 
     #[gtest]
@@ -152,5 +189,23 @@ mod tests {
     fn the_table_name_is_the_relation_name() {
         let name: &'static str = TenantTable::CurrentAttributes.into();
         expect_that!(name, eq("current_attributes"));
+    }
+
+    #[gtest]
+    fn the_identity_and_membership_tables_are_named_as_their_relations() {
+        let entities: &'static str = TenantTable::Entities.into();
+        let members: &'static str = TenantTable::EntityTypeMembers.into();
+        expect_that!(entities, eq("entities"));
+        expect_that!(members, eq("entity_type_members"));
+    }
+
+    #[gtest]
+    fn the_changes_read_as_inserted_updated_and_heap_only() {
+        let changes = TupleChanges {
+            inserted: 40,
+            updated: 3,
+            hot_updated: 1,
+        };
+        expect_that!(changes.to_string(), eq("40 inserted, 3 updated (1 heap-only)"));
     }
 }
