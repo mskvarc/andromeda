@@ -34,6 +34,12 @@ WITH
       END
     ) AS "location",
     ST_GeomFromEWKB("d"."loc_reach") AS "location_reach",
+    (
+      CASE
+        WHEN (ST_IsValid(ST_GeomFromEWKB("d"."loc"))) THEN NULL
+        ELSE ST_GeomFromEWKB("d"."loc")
+      END
+    ) AS "location_written",
     "d"."loc_expires_at" AS "location_expires_at",
     "d"."expires_at" AS "expires_at",
     "d"."min_attribute_expires_at" AS "min_attribute_expires_at",
@@ -222,27 +228,21 @@ WITH
   INSERT INTO
     "entity_search" (
       "entity_key",
-      "location_expires_at",
       "entity_type_name_keys",
       "attribute_name_keys",
       "attribute_instance_name_keys",
       "attribute_instance_kinds",
       "scope_paths",
-      "verbatim_scope_paths",
-      "location",
-      "location_reach"
+      "verbatim_scope_paths"
     )
   SELECT
     "ins"."entity_key",
-    "proj"."location_expires_at",
     "proj"."entity_type_name_keys",
     "proj"."attribute_name_keys",
     "proj"."attribute_instance_name_keys",
     "proj"."attribute_instance_kinds",
     "proj"."scope_paths",
-    "proj"."verbatim_scope_paths",
-    "proj"."location",
-    "proj"."location_reach"
+    "proj"."verbatim_scope_paths"
   FROM
     "ins"
     JOIN "proj" ON "proj"."id" = "ins"."id"
@@ -278,6 +278,29 @@ WITH
     ("entity_type_name_key", "id")
   DO UPDATE SET
     "is_current_member" = TRUE
+),
+"located" AS (
+  INSERT INTO
+    "entity_location" (
+      "entity_key",
+      "entity_type_name_keys",
+      "location_expires_at",
+      "location",
+      "location_reach",
+      "location_written"
+    )
+  SELECT
+    "ins"."entity_key",
+    "proj"."entity_type_name_keys",
+    "proj"."location_expires_at",
+    "proj"."location",
+    "proj"."location_reach",
+    "proj"."location_written"
+  FROM
+    "ins"
+    JOIN "proj" ON "proj"."id" = "ins"."id"
+  WHERE
+    "proj"."location" IS NOT NULL
 ),
 "instances" AS (
   SELECT

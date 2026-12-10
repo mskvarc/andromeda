@@ -17,7 +17,8 @@
 //! before its first row. A geo-query keeps `entities` driving a statement
 //! narrowed to its matches, as the plain page is. Its matches come from the
 //! spatial index as a set of keys, so the statement starts from them and tests
-//! the type on the search row the geo-query joins anyway. The walks of a geo
+//! the type on the copy the location row the geo-query reads anyway carries.
+//! The walks of a geo
 //! page, the walk of its box hits among them, probe each Entity they visit for
 //! the geo-query instead, so they take the membership walk when the selectors
 //! are types alone, and join the search row only for the other filters that
@@ -37,7 +38,6 @@ use andromeda_ngsi_ld_query::{
     ordering::{compiled_ordering_term::CompiledOrderingTerm, expanded_ordering_target::ExpandedOrderingTarget},
     standing_instant::StandingInstant,
 };
-use andromeda_ngsi_ld_vocabulary::expanded::properties::LOCATION;
 use andromeda_postgresql_query::{
     entity_row_refs::EntityRowRefs,
     standing_instant::instant_of,
@@ -119,8 +119,8 @@ impl EntityRelations {
     ///
     /// The search row is joined for a type selector the membership walk does
     /// not answer, an `attrs` term, a projection that can leave an entity no
-    /// member, a geo query, a scope query, an ordering on `type` or `scope`, or
-    /// a distance ordering measured to the default `location`.
+    /// member, a geo query, a scope query, or an ordering on `type` or
+    /// `scope`.
     #[must_use]
     pub fn for_query(query: &CompiledEntityQuery, types: &ResolvedNames<EntityTypeName>, schema: Option<&DynIden>) -> EntityRelations {
         EntityRelations::reading(query, types, schema, GeoRole::Narrows)
@@ -383,14 +383,13 @@ const fn reads_lifecycle(term: &CompiledOrderingTerm) -> bool {
 }
 
 /// Whether an ordering term reads a column of the search row.
-fn reads_search_row(term: &CompiledOrderingTerm) -> bool {
+const fn reads_search_row(term: &CompiledOrderingTerm) -> bool {
     match &term.target {
         ExpandedOrderingTarget::Type | ExpandedOrderingTarget::Scope => true,
-        // Only a term naming the attribute itself can read the dedicated
-        // geometry column; a path descending into it reads the attribute's rows.
-        ExpandedOrderingTarget::Attribute(path) => term.direction.is_distance() && path.is_simple() && path.attribute.as_str() == LOCATION.as_str(),
+        // An attribute is read from its instance rows, and a distance to the
+        // default `location` from the location row the ordering joins.
         // `createdAt` and `modifiedAt` read the identity row.
-        ExpandedOrderingTarget::Id | ExpandedOrderingTarget::CreatedAt | ExpandedOrderingTarget::ModifiedAt => false,
+        ExpandedOrderingTarget::Attribute(_) | ExpandedOrderingTarget::Id | ExpandedOrderingTarget::CreatedAt | ExpandedOrderingTarget::ModifiedAt => false,
     }
 }
 
@@ -509,13 +508,20 @@ mod tests {
         scope.selection.scope_q = Some("/a".parse::<ScopeQuery>().expect("valid scope query"));
         let mut by_type = empty_query();
         by_type.ordering.terms = vec![ordering_term(ExpandedOrderingTarget::Type, OrderingDirection::Asc)];
-        let mut by_distance = empty_query();
-        by_distance.ordering.terms = vec![ordering_term(own_value(LOCATION.as_str()), OrderingDirection::DistAsc)];
         let mut typed_by_identifier = typed_query();
         typed_by_identifier.selection.selectors[0].ids = vec!["urn:a".parse().expect("valid URI")];
-        for query in [attrs, geo, scope, by_type, by_distance, typed_by_identifier] {
+        for query in [attrs, geo, scope, by_type, typed_by_identifier] {
             assert_eq!(relations(&query).search, Demand::Joined, "{query:?}");
         }
+    }
+
+    /// A distance to the default `location` is measured on the location row
+    /// the ordering joins itself, so the relations join no search row.
+    #[test]
+    fn a_location_distance_ordering_joins_no_search_row() {
+        let mut by_distance = empty_query();
+        by_distance.ordering.terms = vec![ordering_term(own_value(LOCATION.as_str()), OrderingDirection::DistAsc)];
+        assert_eq!(relations(&by_distance), joined(Demand::NotJoined));
     }
 
     /// Clause 4.17: a selection by type alone is driven by the membership walk,

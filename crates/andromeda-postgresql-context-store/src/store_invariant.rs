@@ -38,9 +38,9 @@ pub enum StoreInvariant {
         /// How many rows it was asked to write.
         rows: usize,
     },
-    /// A statement that creates search rows was handed a row that keeps its
-    /// stored geometry, which a row being created does not have.
-    #[error("a created search row was staged to keep a geometry it does not hold")]
+    /// A statement that creates Entities was handed a row that keeps its
+    /// stored `location` geometry, which an Entity being created does not have.
+    #[error("a created entity was staged to keep a location geometry it does not hold")]
     KeptGeometryWithoutStoredRow,
     /// An update returned the `modifiedAt` of the Temporal Evolution its row
     /// held without the types it was recorded under, or the types without the

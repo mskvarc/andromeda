@@ -54,7 +54,7 @@ FROM
               SELECT
                 1
               FROM
-                "entity_search" AS "geo_default"
+                "entity_location" AS "geo_default"
               WHERE
                 "geo_default"."entity_key" = "walked"."entity_key"
                 AND (
@@ -177,7 +177,7 @@ FROM
                         SELECT
                           1
                         FROM
-                          "entity_search" AS "geo_default"
+                          "entity_location" AS "geo_default"
                         WHERE
                           "geo_default"."entity_key" = "walked"."entity_key"
                           AND (
@@ -269,7 +269,7 @@ FROM
             "geo_default"."entity_key",
             "geo_default"."entity_type_name_keys"
           FROM
-            "entity_search" AS "geo_default"
+            "entity_location" AS "geo_default"
           WHERE
             (
               "geo_default"."location_expires_at" IS NULL
@@ -430,7 +430,7 @@ FROM
                   SELECT
                     1
                   FROM
-                    "entity_search" AS "geo_default"
+                    "entity_location" AS "geo_default"
                   WHERE
                     "geo_default"."entity_key" = "walked"."entity_key"
                     AND (
@@ -550,7 +550,7 @@ FROM
                   SELECT
                     1
                   FROM
-                    "entity_search" AS "geo_default"
+                    "entity_location" AS "geo_default"
                   WHERE
                     "geo_default"."entity_key" = "walked"."entity_key"
                     AND (

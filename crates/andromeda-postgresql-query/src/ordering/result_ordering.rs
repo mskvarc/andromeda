@@ -39,7 +39,9 @@ use andromeda_postgresql_stored_values::resolved_names::ResolvedNames;
 use sea_query::{Expr as SeaExpr, JoinType, SelectStatement, SimpleExpr};
 
 /// The sort keys of the result order, in the order they decide; the
-/// value lookups they read are joined into `select` as laterals.
+/// value lookups they read are joined into `select` as laterals, and the
+/// location rows a distance to the default `location` measures are joined
+/// into it by key.
 ///
 /// Always ends with `id ASC`, even when no `orderBy` terms were supplied, so
 /// pagination is stable: clause 5.5.9 requires a consistent order across
@@ -106,7 +108,7 @@ pub fn sort_keys(
                 let distance = reference
                     .as_deref()
                     .filter(|_| path.is_simple())
-                    .and_then(|reference| geo_order_distance(&path.attribute, attribute_names, rows, reference, reading));
+                    .and_then(|reference| geo_order_distance(select, position, &path.attribute, attribute_names, rows, reference, reading));
                 let value = AttributeValue::at(position);
                 select.join_lateral(
                     JoinType::LeftJoin,

@@ -4,7 +4,7 @@
 //! `GeoProperty`. Both instance geometry indexes then leave the marked rows out.
 
 use crate::fixtures::{
-    current_state::{insert_entity, insert_geometry_attribute, intern_attribute},
+    current_state::{insert_entity, insert_geometry_attribute, insert_located_entity_search, intern_attribute},
     database_catalog::index_definition_in,
     rehearsal::at,
     snapshot_records::insert_snapshot,
@@ -50,10 +50,12 @@ struct Seeded {
 type Instance = (i64, i32, String, bool);
 
 /// Writes the two Entities and their instances into the branch `pool`
-/// resolves to.
-async fn seed(pool: &PgPool, location: i32, observation_space: i32) -> Result<Seeded, UpgradeTestError> {
+/// resolves to, the first of `type_key` with the search row its default
+/// `location` was hoisted onto.
+async fn seed(pool: &PgPool, type_key: i32, location: i32, observation_space: i32) -> Result<Seeded, UpgradeTestError> {
     let with_default = insert_entity(pool, WITH_DEFAULT).await?;
     let with_dataset_only = insert_entity(pool, WITH_DATASET_ONLY).await?;
+    insert_located_entity_search(pool, with_default, &[type_key], location, "POINT(10 45)").await?;
     insert_geometry_attribute(pool, with_default, location, "", "POINT(10 45)").await?;
     insert_geometry_attribute(pool, with_default, location, DATASET, "POINT(11 46)").await?;
     insert_geometry_attribute(pool, with_default, observation_space, "", "POINT(10 45)").await?;
@@ -120,13 +122,13 @@ async fn assert_indexes_leave_marked_rows_out(pool: &PgPool, schema: &str) -> Re
 async fn only_the_default_location_instances_of_the_live_branch_and_a_snapshot_are_marked_and_both_geometry_indexes_leave_them_out(
     release: SealedRelease,
 ) -> Result<(), UpgradeTestError> {
-    let (mut database, _) = at(release).await?;
+    let (mut database, keys) = at(release).await?;
     let location = intern_attribute(database.pool(), LOCATION.as_str()).await?;
     let observation_space = intern_attribute(database.pool(), OBSERVATION_SPACE.as_str()).await?;
-    let live = seed(database.pool(), location, observation_space).await?;
+    let live = seed(database.pool(), keys.store, location, observation_space).await?;
     let snapshot = insert_snapshot(&database, SNAPSHOT, SnapshotBranch::Published, release).await?;
     let branch = database.branch_pool(snapshot, SnapshotBranch::Published).await?;
-    let captured = seed(&branch, location, observation_space).await?;
+    let captured = seed(&branch, keys.store, location, observation_space).await?;
     branch.close().await;
 
     database.migrate_to_current().await?;

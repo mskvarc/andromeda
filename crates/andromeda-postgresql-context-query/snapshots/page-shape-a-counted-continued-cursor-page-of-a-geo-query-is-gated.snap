@@ -29,7 +29,7 @@ WHERE
               "geo_default"."entity_type_name_keys",
               "geo_default"."location"
             FROM
-              "entity_search" AS "geo_default"
+              "entity_location" AS "geo_default"
             WHERE
               (
                 "geo_default"."location_expires_at" IS NULL

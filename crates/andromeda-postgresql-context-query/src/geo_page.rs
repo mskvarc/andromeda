@@ -50,7 +50,7 @@
 //! 15.9 ms.
 //!
 //! The walks probe each Entity they visit by its key, the hoisted default
-//! `location` through the search row's primary key and every other instance
+//! `location` through the location row's primary key and every other instance
 //! through the Entity's attribute rows, each box tested without a spatial
 //! index. A probe costs about a microsecond beside the type-membership walk
 //! and 1.6 to 1.7 µs beside `entities`, so the walks take the membership walk

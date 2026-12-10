@@ -16,8 +16,9 @@ use andromeda_postgresql_attribute_instance::{
 };
 use andromeda_postgresql_schema::{current::CurrentAttributes, string_value_column::StringValueColumn, uri_value_column::UriValueColumn};
 use andromeda_postgresql_seaquery::{cast::typed_null, pg_type::PostgresType};
+use andromeda_postgresql_stored_form::hoisted_instance::written_geometry;
 use chrono::{DateTime, Utc};
-use sea_query::{Expr, Func, SelectStatement};
+use sea_query::{Expr, Func, IntoIden, SelectStatement, TableRef};
 use serde_json::value::RawValue;
 use sqlx::types::Json;
 use strum::EnumCount;
@@ -118,6 +119,7 @@ impl RowColumn {
                 indexed: UriValueColumn::Indexed.column(),
                 overflow: UriValueColumn::Overflow.column(),
             },
+            (RowColumn::ValueGeometry, InstanceSystemTimes::Needed | InstanceSystemTimes::Unneeded) => ColumnSelection::WrittenGeometry,
             (
                 RowColumn::Ordinal
                 | RowColumn::SubAttributes
@@ -128,7 +130,6 @@ impl RowColumn {
                 | RowColumn::ValueNumber
                 | RowColumn::ValueBoolean
                 | RowColumn::ValueDateTime
-                | RowColumn::ValueGeometry
                 | RowColumn::ValueGeometryMembers
                 | RowColumn::ValueObject
                 | RowColumn::ValueDatatypeKey
@@ -161,6 +162,9 @@ enum ColumnSelection {
     },
     /// A null of the column's type, the column left unread.
     TypedNull(PostgresType),
+    /// The geometry as written, which the hoisted row's location row holds
+    /// for it ([`written_geometry`]).
+    WrittenGeometry,
 }
 
 column_contract! {
@@ -246,8 +250,9 @@ column_contract! {
 /// Add the columns a row is decoded from to `select`, read from
 /// [`Rows`](crate::current_attribute::read::Rows) in the order of
 /// [`RowColumn`], the instance's own `created_at` and `modified_at` selected
-/// as typed nulls when `instance_times` lets the read leave them out.
-pub(super) fn select_row_columns(select: &mut SelectStatement, instance_times: InstanceSystemTimes) {
+/// as typed nulls when `instance_times` lets the read leave them out, and the
+/// geometry of the hoisted row read from its location row in `location`.
+pub(super) fn select_row_columns(select: &mut SelectStatement, location: &TableRef, instance_times: InstanceSystemTimes) {
     for column in RowColumn::ORDER.iter().copied() {
         match column.selection(instance_times) {
             ColumnSelection::Column => {
@@ -258,6 +263,9 @@ pub(super) fn select_row_columns(select: &mut SelectStatement, instance_times: I
             }
             ColumnSelection::TypedNull(ty) => {
                 select.expr_as(typed_null(ty), column.column());
+            }
+            ColumnSelection::WrittenGeometry => {
+                select.expr_as(written_geometry(&Rows.into_iden(), location.clone()), column.column());
             }
         }
     }

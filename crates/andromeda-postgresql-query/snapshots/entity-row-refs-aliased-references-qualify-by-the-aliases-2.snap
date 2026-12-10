@@ -2,4 +2,4 @@
 source: crates/andromeda-postgresql-query/src/entity_row_refs.rs
 ---
 SELECT
-  "cs"."location"
+  "cs"."scope_paths"

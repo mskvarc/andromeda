@@ -1,0 +1,7 @@
+---
+source: crates/andromeda-postgresql-query/src/entity_row_refs.rs
+---
+SELECT
+  "l"."location",
+  "l"."entity_type_name_keys",
+  "s"."attribute_name_keys"

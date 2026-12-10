@@ -14,7 +14,7 @@ WHERE
         SELECT
           "geo_default"."entity_key"
         FROM
-          "snap_7"."entity_search" AS "geo_default"
+          "snap_7"."entity_location" AS "geo_default"
         WHERE
           (
             "geo_default"."location_expires_at" IS NULL

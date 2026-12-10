@@ -10,6 +10,7 @@ mod compact_code_freeze;
 mod context_source_properties;
 mod current_attributes;
 mod dictionary_append_only;
+mod entity_location;
 mod entity_maps;
 mod entity_search_scope;
 mod evolution_horizon_index;

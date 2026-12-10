@@ -1,0 +1,12 @@
+---
+source: crates/andromeda-postgresql-context-store/src/entity/write/location_row.rs
+---
+DELETE FROM
+  "entity_location"
+WHERE
+  "entity_key" IN (
+    SELECT
+      "entity_key"
+    FROM
+      "doomed"
+  )

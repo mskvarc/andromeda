@@ -1,0 +1,47 @@
+---
+source: crates/andromeda-postgresql-context-store/src/entity/write/update.rs
+---
+UPDATE
+  "entity_search"
+SET
+  "entity_type_name_keys" = "proj"."entity_type_name_keys",
+  "attribute_name_keys" = "proj"."attribute_name_keys",
+  "attribute_instance_name_keys" = "proj"."attribute_instance_name_keys",
+  "attribute_instance_kinds" = "proj"."attribute_instance_kinds",
+  "scope_paths" = "proj"."scope_paths",
+  "verbatim_scope_paths" = "proj"."verbatim_scope_paths"
+FROM
+  "ents",
+  "proj"
+WHERE
+  "proj"."id" = "ents"."id"
+  AND "entity_search"."entity_key" = "ents"."entity_key"
+  AND (
+    (
+      "entity_search"."entity_type_name_keys" IS DISTINCT FROM "proj"."entity_type_name_keys"
+    )
+    OR (
+      "entity_search"."attribute_name_keys" IS DISTINCT FROM "proj"."attribute_name_keys"
+    )
+    OR (
+      "entity_search"."attribute_instance_name_keys" IS DISTINCT FROM "proj"."attribute_instance_name_keys"
+    )
+    OR (
+      "entity_search"."attribute_instance_kinds" IS DISTINCT FROM "proj"."attribute_instance_kinds"
+    )
+    OR (
+      "entity_search"."scope_paths" IS DISTINCT FROM "proj"."scope_paths"
+    )
+    OR (
+      "entity_search"."verbatim_scope_paths" IS DISTINCT FROM "proj"."verbatim_scope_paths"
+    )
+  )
+RETURNING
+  "entity_search"."entity_key",
+  "ents"."id",
+  "old"."entity_type_name_keys",
+  "new"."entity_type_name_keys",
+  "old"."attribute_instance_name_keys",
+  "new"."attribute_instance_name_keys",
+  "old"."attribute_instance_kinds",
+  "new"."attribute_instance_kinds"

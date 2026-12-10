@@ -129,6 +129,12 @@ compact_code_registry! {
             EntitySearchRepack = 54, "entity_search_repack";
             /// The temporal attribute stream catalogue's heap, repacked online to give its free space back.
             TemporalAttributeStreamsRepack = 55, "temporal_attribute_streams_repack";
+            /// The entity location rows' heap, repacked online to give its free space back.
+            EntityLocationRepack = 56, "entity_location_repack";
+            /// The entity location rows, one per located Entity, rewritten by every move.
+            EntityLocation = 57, "entity_location";
+            /// The entity location rows' planner statistics.
+            EntityLocationStatistics = 58, "entity_location_statistics";
         }
     }
 }
@@ -140,7 +146,7 @@ mod tests {
 
     #[test]
     fn the_members_are_numbered_as_the_migration_documents_them() {
-        assert_eq!(MaintenanceTargetCode::ALL.len(), 55);
+        assert_eq!(MaintenanceTargetCode::ALL.len(), 58);
         assert_eq!(MaintenanceTargetCode::PkCaGrain.code(), 1);
         assert_eq!(MaintenanceTargetCode::IdxCaSubEqKeys.code(), 10);
         assert_eq!(MaintenanceTargetCode::SubscriptionDeliveryState.code(), 13);
@@ -161,11 +167,14 @@ mod tests {
         assert_eq!(MaintenanceTargetCode::IdxNotificationDeliveriesSubscriptionClaim.code(), 45);
         assert_eq!(MaintenanceTargetCode::CurrentAttributesRepack.code(), 46);
         assert_eq!(MaintenanceTargetCode::TemporalAttributeStreamsRepack.code(), 55);
+        assert_eq!(MaintenanceTargetCode::EntityLocationRepack.code(), 56);
+        assert_eq!(MaintenanceTargetCode::EntityLocation.code(), 57);
+        assert_eq!(MaintenanceTargetCode::EntityLocationStatistics.code(), 58);
     }
 
     #[test]
     fn zero_and_the_number_after_the_last_member_fail_to_decode() {
         assert!(MaintenanceTargetCode::try_from(0).is_err());
-        assert!(MaintenanceTargetCode::try_from(56).is_err());
+        assert!(MaintenanceTargetCode::try_from(59).is_err());
     }
 }

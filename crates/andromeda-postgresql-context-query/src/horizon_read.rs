@@ -2,12 +2,13 @@
 //! distance within which the window of a page ordered by distance from it
 //! lies (clause 4.23.1).
 //!
-//! The read walks the search rows of located Entities in the order of the
+//! The read walks the location rows of located Entities in the order of the
 //! hoisted `location`'s spatial index, nearest the reference first. The walk
-//! keeps only the rows whose search row passes what the selection tests there:
-//! a standing `location`, the box test of the reach of a geo-query on
-//! `location`, the selectors' types, the carriers of `attrs` and the
-//! `scopeQ`. It probes each kept row for the page's whole filter, the Entity
+//! keeps only the rows that pass what the selection tests there: a standing
+//! `location`, the box test of the reach of a geo-query on `location`, the
+//! selectors' types on the location row's copy of them, and the carriers of
+//! `attrs` and the `scopeQ` on the search row, joined only for them. It probes
+//! each kept row for the page's whole filter, the Entity
 //! looked up by its key behind `OFFSET 0`, measures each match with the page's
 //! own distance key, and stops at the `need` matches the window has. Beside a
 //! geo-query on `location` it probes the first rows the relation passes
@@ -89,15 +90,15 @@ use andromeda_postgresql_query::{
     ordering::nearest_location::{location_in_reach, location_meets, nearest_location_distance, nearest_location_order, standing_location},
     query_names::QueryNames,
 };
-use andromeda_postgresql_schema::current::EntitySearch;
+use andromeda_postgresql_schema::current::{EntityLocation, EntitySearch};
 use andromeda_postgresql_seaquery::{literal::int_literal, scalar_subquery::scalar_subquery, statement_planning::StatementPlanning};
-use sea_query::{Condition, DynIden, ExprTrait, Iden, Order, Query, SelectStatement, SimpleExpr};
+use sea_query::{Condition, DynIden, Expr, ExprTrait, Iden, JoinType, Order, Query, SelectStatement, SimpleExpr};
 use std::iter::once;
 
-/// The most search rows the read walks nearest first, whatever the window.
+/// The most location rows the read walks nearest first, whatever the window.
 pub const NEAREST_SCAN_BOUND: u64 = 10_000;
 
-/// The most search rows the read walks per match the window needs.
+/// The most location rows the read walks per match the window needs.
 pub const WALK_PER_NEED: u64 = 50;
 
 /// The selection, in rows per match the window needs, that the page sorts
@@ -117,10 +118,16 @@ pub const FARTHEST_COLUMN: &str = "farthest";
 /// How the read is planned.
 const HORIZON_PLANNING: StatementPlanning = StatementPlanning::GenericSerial;
 
-/// The search rows the read walks nearest first.
+/// The location rows the read walks nearest first.
 #[derive(Iden, Clone, Copy)]
 #[iden = "nearest"]
 pub(crate) struct Nearest;
+
+/// The search row of each walked location row, joined for the carriers of
+/// `attrs` and the `scopeQ`.
+#[derive(Iden, Clone, Copy)]
+#[iden = "nearest_search"]
+struct NearestSearch;
 
 /// The read of a page's nearest matches, and how many the window needs.
 pub struct HorizonRead {
@@ -219,12 +226,22 @@ pub fn horizon_read(
         None => None,
     };
     let reading = ReferenceReading::under(HORIZON_PLANNING);
-    let nearest = EntityRowRefs::aliased(schema.clone(), Nearest, Nearest).standing_at(standing);
+    let nearest = EntityRowRefs::aliased(schema.clone(), Nearest, NearestSearch)
+        .located_by(Nearest)
+        .standing_at(standing);
     let reference = GeoReference::new(&origin.geometry, reading);
     let mut scan = Query::select();
-    scan.columns([EntitySearch::EntityKey, EntitySearch::Location, EntitySearch::LocationExpiresAt].map(|column| (Nearest, column)))
-        .from_as(nearest.table(EntitySearch::Table), Nearest)
-        .cond_where(walked(query, names, &nearest, reading))
+    scan.columns([EntityLocation::EntityKey, EntityLocation::Location, EntityLocation::LocationExpiresAt].map(|column| (Nearest, column)))
+        .from_as(nearest.table(EntityLocation::Table), Nearest);
+    if reads_search_row(&query.selection) {
+        scan.join_as(
+            JoinType::Join,
+            nearest.table(EntitySearch::Table),
+            NearestSearch,
+            Expr::col((NearestSearch, EntitySearch::EntityKey)).equals((Nearest, EntityLocation::EntityKey)),
+        );
+    }
+    scan.cond_where(walked(query, names, &nearest, reading))
         .order_by_expr(nearest_location_order(&nearest, &reference)?, Order::Asc)
         .limit(walk_bound(need));
     if let Some(gate) = gate {
@@ -243,10 +260,18 @@ pub fn horizon_read(
     }))
 }
 
-/// The search rows `nearest` names that the walk keeps: a standing
-/// `location` in the reach of a geo-query on it ([`geo_reach`]), and the
-/// selectors' types, the carriers of `attrs` and the `scopeQ` of `query` as
-/// the search row holds them. The probe decides each row it keeps.
+/// Whether the walk of `selection` joins the search row of each location
+/// row: for the carriers of `attrs` or a `scopeQ`, which the location row does
+/// not hold. The types are read from the location row's copy.
+const fn reads_search_row(selection: &EntitySelection) -> bool {
+    !selection.attrs.is_empty() || selection.scope_q.is_some()
+}
+
+/// The location rows `nearest` names that the walk keeps: a standing
+/// `location` in the reach of a geo-query on it ([`geo_reach`]), the
+/// selectors' types as the location row's copy holds them, and the carriers
+/// of `attrs` and the `scopeQ` of `query` as the joined search row holds them.
+/// The probe decides each row it keeps.
 fn walked(query: &CompiledEntityQuery, names: &QueryNames, nearest: &EntityRowRefs, reading: ReferenceReading) -> Condition {
     let selection = &query.selection;
     all_of(
@@ -254,14 +279,14 @@ fn walked(query: &CompiledEntityQuery, names: &QueryNames, nearest: &EntityRowRe
             .chain(geo_reach(selection, nearest, reading))
             .chain(search_row_types(selection, nearest, &names.types))
             .chain(attrs_carriers(selection, names, nearest))
-            .chain(selection.scope_q.as_ref().map(|scope_q| scope_paths_condition(scope_q, Nearest))),
+            .chain(selection.scope_q.as_ref().map(|scope_q| scope_paths_condition(scope_q, NearestSearch))),
     )
 }
 
 /// The box test of the reach of `selection`'s geo-query on the hoisted
-/// `location` of the search row `nearest` names, its reference read as
+/// `location` of the location row `nearest` names, its reference read as
 /// `reading` says, or `None` when the selection has no geo-query, the
-/// geo-query targets another `GeoProperty`, whose instances the search row
+/// geo-query targets another `GeoProperty`, whose instances the location row
 /// does not hold, or no box bounds what its relation matches.
 fn geo_reach(selection: &EntitySelection, nearest: &EntityRowRefs, reading: ReferenceReading) -> Option<Condition> {
     let geo = selection.location_geo()?;
@@ -303,7 +328,7 @@ fn probe(
     let relations = EntityRelations::for_probe();
     let rows = relations.rows(schema.cloned(), standing);
     let condition = build_entity_conditions(query, names, &rows, &relations.source, QFilter::Whole, GeoFilter::Probed, reading)?;
-    let walked = rows.entity_key_column().equals((Nearest, EntitySearch::EntityKey));
+    let walked = rows.entity_key_column().equals((Nearest, EntityLocation::EntityKey));
     let mut probe = Query::select();
     probe.expr(int_literal(1));
     relations.apply_from(&mut probe, schema, standing);
@@ -507,7 +532,7 @@ mod tests {
         assert_statement_snapshot!("horizon-read-the-horizon-read-walks-located-rows-in-index-distance-order", read.select);
     }
 
-    /// The walk keeps the search rows whose hoisted `location` box meets the
+    /// The walk keeps the location rows whose hoisted `location` box meets the
     /// envelope of the 5 km `near`, beside the distance order, judges the
     /// circle on each row it yields, and probes the geo-query on each Entity
     /// left by its key, its reference read once per execution as the read is
@@ -582,7 +607,7 @@ mod tests {
         assert!(!sql(&read).contains("&&"), "{}", sql(&read));
     }
 
-    /// The search row holds the default `location` alone, so a geo-query on
+    /// The location row holds the default `location` alone, so a geo-query on
     /// another `GeoProperty` is left to the probe, its box and its relation
     /// alike.
     #[test]

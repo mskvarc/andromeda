@@ -1,6 +1,6 @@
-//! The statements that write an entity's current state: its identity, search
-//! and type membership rows, and one `current_attributes` row per attribute
-//! instance.
+//! The statements that write an entity's current state: its identity, search,
+//! location and type membership rows, and one `current_attributes` row per
+//! attribute instance.
 //!
 //! There is one statement per kind of change, and it serves any number of
 //! entities: a single-entity write is a set of one, which is why no per-row
@@ -39,6 +39,8 @@ mod evolution_withdrawal;
 mod insert;
 /// The latest instant an Entity holds, which no write may precede.
 mod latest_instant;
+/// The writes of the location row beside the search row.
+mod location_row;
 /// Locking the identity rows a commit writes, before any of its writes run.
 mod row_lock;
 /// The images of an `entity_search` row a set-write hands on.

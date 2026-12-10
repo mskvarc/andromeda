@@ -6,8 +6,11 @@ use crate::fixtures::{
     statements::{composites, document, insert, insert_returning, instant, integers, numeric, smallint, smallints},
     test_error::UpgradeTestError,
 };
-use andromeda_postgresql_seaquery::{pg_type::PostgresType, postgis::st_geom_from_text_wgs84};
-use sea_query::{Expr, SimpleExpr};
+use andromeda_postgresql_seaquery::{
+    pg_type::PostgresType,
+    postgis::{repaired_when_invalid, st_geom_from_text_wgs84},
+};
+use sea_query::{Expr, Func, SimpleExpr};
 use serde_json::Value;
 use sqlx::PgPool;
 
@@ -65,6 +68,33 @@ pub(crate) async fn insert_entity_search(pool: &PgPool, entity_key: i64, type_ke
     .await
 }
 
+/// Inserts the search row of an Entity of `type_keys` holding one `GeoProperty`
+/// instance of `location_key`, its default `location` hoisted as the geometry
+/// `wkt` reads: as written, or its `ST_MakeValid` form where the written one is
+/// invalid.
+pub(crate) async fn insert_located_entity_search(
+    pool: &PgPool,
+    entity_key: i64,
+    type_keys: &[i32],
+    location_key: i32,
+    wkt: &str,
+) -> Result<(), UpgradeTestError> {
+    let written = || st_geom_from_text_wgs84(Expr::val(wkt));
+    insert(
+        pool,
+        "entity_search",
+        vec![
+            ("entity_key", Expr::val(entity_key)),
+            ("entity_type_name_keys", integers(type_keys)),
+            ("attribute_name_keys", integers(&[location_key])),
+            ("attribute_instance_name_keys", integers(&[location_key])),
+            ("attribute_instance_kinds", smallints(&[3])),
+            ("location", Func::coalesce([repaired_when_invalid(written()), written()]).into()),
+        ],
+    )
+    .await
+}
+
 /// Records that the Entity `id` carries `type_key` in its current state and
 /// its Temporal Evolution.
 pub(crate) async fn insert_type_member(pool: &PgPool, entity_key: i64, type_key: i32, id: &str) -> Result<(), UpgradeTestError> {
@@ -114,7 +144,8 @@ fn number_instance_row(entity_key: i64, attribute_key: i32, ordinal: i32) -> Vec
 }
 
 /// Inserts a `GeoProperty` instance holding the geometry `wkt` at the grain
-/// `dataset_key`, the empty one for a default instance.
+/// `dataset_key`, the empty one for a default instance, its `ST_MakeValid`
+/// form beside it where `wkt` is invalid.
 pub(crate) async fn insert_geometry_attribute(
     pool: &PgPool,
     entity_key: i64,
@@ -122,13 +153,30 @@ pub(crate) async fn insert_geometry_attribute(
     dataset_key: &str,
     wkt: &str,
 ) -> Result<(), UpgradeTestError> {
+    let written = || st_geom_from_text_wgs84(Expr::val(wkt));
+    let mut row = geo_property_row(entity_key, attribute_key, dataset_key);
+    row.push(("value_kind", smallint(4)));
+    row.push(("value_geometry", written()));
+    row.push(("value_geometry_valid", repaired_when_invalid(written())));
+    insert(pool, "current_attributes", row).await
+}
+
+/// Inserts the default instance of a `GeoProperty` whose geometry is written
+/// as the JSON string `text` (clause 4.7.2), held under the string kind.
+pub(crate) async fn insert_encoded_geometry_attribute(pool: &PgPool, entity_key: i64, attribute_key: i32, text: &str) -> Result<(), UpgradeTestError> {
+    let mut row = geo_property_row(entity_key, attribute_key, "");
+    row.push(("value_kind", smallint(2)));
+    row.push(("value_string", Expr::val(text)));
+    insert(pool, "current_attributes", row).await
+}
+
+/// The columns of a `GeoProperty` instance at the grain `dataset_key`.
+fn geo_property_row(entity_key: i64, attribute_key: i32, dataset_key: &str) -> Vec<(&'static str, SimpleExpr)> {
     let mut row = instance_row(entity_key, attribute_key, 0);
     row.retain(|(column, _)| !matches!(*column, "attribute_kind" | "dataset_key"));
     row.push(("attribute_kind", smallint(3)));
     row.push(("dataset_key", Expr::val(dataset_key)));
-    row.push(("value_kind", smallint(4)));
-    row.push(("value_geometry", st_geom_from_text_wgs84(Expr::val(wkt))));
-    insert(pool, "current_attributes", row).await
+    row
 }
 
 /// Inserts a Property instance whose value is the expanded object `object`,

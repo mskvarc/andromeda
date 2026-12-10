@@ -1,6 +1,6 @@
 //! A geo-query tested on one Entity's default `location` instances, looked up
 //! by its key (clause 5.7.2.4): the hoisted default instance through the
-//! search row's primary key, the `datasetId` instances through
+//! location row's primary key, the `datasetId` instances through
 //! `idx_ca_entity_geometry`.
 //!
 //! The probe reads the instances under the restrictions and aliases the
@@ -22,7 +22,7 @@ use crate::{
     stored_geometry::BoxIndexing,
 };
 use andromeda_ngsi_ld_query::geo::compiled_geo_query::CompiledGeoQuery;
-use andromeda_postgresql_schema::current::{CurrentAttributes, EntitySearch};
+use andromeda_postgresql_schema::current::{CurrentAttributes, EntityLocation};
 use andromeda_postgresql_stored_values::attribute_name_key::AttributeNameKey;
 use sea_query::{Alias, Condition, Expr as SeaExpr, ExprTrait, Query, SelectStatement};
 
@@ -48,14 +48,14 @@ pub(crate) fn location_probe(
 /// `SELECT 1` when the hoisted default instance of the entity `rows` names
 /// meets `geo` against `reference`, read by its key.
 fn default_instance_probe(geo: &CompiledGeoQuery, reference: &GeoReference<'_>, rows: &EntityRowRefs) -> Result<SelectStatement, RenderError> {
-    let search = Alias::new(DEFAULT_ALIAS);
+    let located = Alias::new(DEFAULT_ALIAS);
     let mut probe = Query::select();
     probe
         .expr(existence_marker())
-        .from_as(rows.table(EntitySearch::Table), search.clone()) // clone: the alias names the relation and qualifies the correlation
-        .and_where(SeaExpr::col((search, EntitySearch::EntityKey)).eq(rows.entity_key_column()));
+        .from_as(rows.table(EntityLocation::Table), located.clone()) // clone: the alias names the relation and qualifies the correlation
+        .and_where(SeaExpr::col((located, EntityLocation::EntityKey)).eq(rows.entity_key_column()));
     restrict_to_standing_default_instances(&mut probe, rows.standing());
-    let stored = ArmRelation::SearchRow.stored(DEFAULT_ALIAS);
+    let stored = ArmRelation::LocationRow.stored(DEFAULT_ALIAS);
     probe.cond_where(restriction(&geo.georel, reference, &stored, BoxIndexing::Unindexed)?);
     Ok(probe.take())
 }

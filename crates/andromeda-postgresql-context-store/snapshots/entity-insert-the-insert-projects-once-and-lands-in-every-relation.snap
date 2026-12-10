@@ -1,0 +1,598 @@
+---
+source: crates/andromeda-postgresql-context-store/src/entity/write/insert.rs
+---
+WITH
+"proj" AS (
+  SELECT
+    "d"."id" AS "id",
+    "d"."entity_type_name_keys_literal"::integer[] AS "entity_type_name_keys",
+    "d"."attribute_name_keys_literal"::integer[] AS "attribute_name_keys",
+    "d"."attribute_instance_name_keys_literal"::integer[] AS "attribute_instance_name_keys",
+    "d"."attribute_instance_kinds_literal"::smallint[] AS "attribute_instance_kinds",
+    (
+      CASE
+        WHEN ("d"."scope_paths_json" IS NOT NULL) THEN ARRAY (
+          SELECT
+            jsonb_array_elements_text("d"."scope_paths_json")::ltree
+        )
+        ELSE NULL
+      END
+    ) AS "scope_paths",
+    (
+      CASE
+        WHEN ("d"."verbatim_scope_paths_json" IS NOT NULL) THEN ARRAY (
+          SELECT
+            jsonb_array_elements_text("d"."verbatim_scope_paths_json")::text
+        )
+        ELSE NULL
+      END
+    ) AS "verbatim_scope_paths",
+    (
+      CASE
+        WHEN ("d"."loc" IS NOT NULL) THEN ST_MakeValid(ST_GeomFromEWKB("d"."loc"))
+        ELSE NULL
+      END
+    ) AS "location",
+    ST_GeomFromEWKB("d"."loc_reach") AS "location_reach",
+    (
+      CASE
+        WHEN (ST_IsValid(ST_GeomFromEWKB("d"."loc"))) THEN NULL
+        ELSE ST_GeomFromEWKB("d"."loc")
+      END
+    ) AS "location_written",
+    "d"."loc_expires_at" AS "location_expires_at",
+    "d"."expires_at" AS "expires_at",
+    "d"."min_attribute_expires_at" AS "min_attribute_expires_at",
+    "d"."establishes_evolution"
+  FROM
+    UNNEST(
+      $1::text[],
+      $2::text[],
+      $3::text[],
+      $4::text[],
+      $5::text[],
+      $48::jsonb[],
+      $49::jsonb[],
+      $6::bytea[],
+      $7::bytea[],
+      $8::timestamptz[],
+      $9::timestamptz[],
+      $10::timestamptz[],
+      $11::boolean[]
+    ) AS d(
+      id,
+      entity_type_name_keys_literal,
+      attribute_name_keys_literal,
+      attribute_instance_name_keys_literal,
+      attribute_instance_kinds_literal,
+      scope_paths_json,
+      verbatim_scope_paths_json,
+      loc,
+      loc_reach,
+      loc_expires_at,
+      expires_at,
+      min_attribute_expires_at,
+      establishes_evolution
+    )
+),
+"stamped" (
+  "entity_key",
+  "id",
+  "established",
+  "latest_instant"
+) AS (
+  INSERT INTO
+    "entities" (
+      "id",
+      "created_at",
+      "modified_at",
+      "expires_at",
+      "min_attribute_expires_at",
+      "evolution_created_at",
+      "evolution_modified_at",
+      "evolution_type_name_keys",
+      "evolution_active_until"
+    )
+  SELECT
+    "proj"."id",
+    $12,
+    $13,
+    "proj"."expires_at",
+    "proj"."min_attribute_expires_at",
+    (
+      CASE
+        WHEN ("proj"."establishes_evolution") THEN $14
+        ELSE NULL
+      END
+    ),
+    (
+      CASE
+        WHEN ("proj"."establishes_evolution") THEN $15
+        ELSE NULL
+      END
+    ),
+    (
+      CASE
+        WHEN ("proj"."establishes_evolution") THEN "proj"."entity_type_name_keys"
+        ELSE NULL
+      END
+    ),
+    (
+      CASE
+        WHEN (
+          "proj"."establishes_evolution"
+          AND cardinality("proj"."attribute_instance_name_keys") > 0
+        ) THEN date_trunc('hour', $16, 'UTC') + (make_interval(secs => $17))
+        ELSE NULL
+      END
+    )
+  FROM
+    "proj"
+  ON CONFLICT
+    ("id")
+  DO UPDATE SET
+    "created_at" = (
+      CASE
+        WHEN (
+          GREATEST(
+            "entities"."modified_at",
+            "entities"."evolution_modified_at",
+            "entities"."deleted_or_queued_at"
+          ) > $18
+        ) THEN "entities"."created_at"
+        ELSE "excluded"."created_at"
+      END
+    ),
+    "modified_at" = (
+      CASE
+        WHEN (
+          GREATEST(
+            "entities"."modified_at",
+            "entities"."evolution_modified_at",
+            "entities"."deleted_or_queued_at"
+          ) > $19
+        ) THEN "entities"."modified_at"
+        ELSE "excluded"."modified_at"
+      END
+    ),
+    "expires_at" = (
+      CASE
+        WHEN (
+          GREATEST(
+            "entities"."modified_at",
+            "entities"."evolution_modified_at",
+            "entities"."deleted_or_queued_at"
+          ) > $20
+        ) THEN "entities"."expires_at"
+        ELSE "excluded"."expires_at"
+      END
+    ),
+    "min_attribute_expires_at" = (
+      CASE
+        WHEN (
+          GREATEST(
+            "entities"."modified_at",
+            "entities"."evolution_modified_at",
+            "entities"."deleted_or_queued_at"
+          ) > $21
+        ) THEN "entities"."min_attribute_expires_at"
+        ELSE "excluded"."min_attribute_expires_at"
+      END
+    ),
+    "write_count" = (
+      CASE
+        WHEN (
+          GREATEST(
+            "entities"."modified_at",
+            "entities"."evolution_modified_at",
+            "entities"."deleted_or_queued_at"
+          ) > $22
+        ) THEN "entities"."write_count"
+        ELSE "entities"."write_count" + 1
+      END
+    )
+  WHERE
+    "entities"."created_at" IS NULL
+  RETURNING
+    "new"."entity_key",
+    "new"."id",
+    "old"."entity_key" IS NULL
+    AND "new"."evolution_created_at" IS NOT NULL,
+    (
+      CASE
+        WHEN ("new"."created_at" IS NULL) THEN GREATEST(
+          "old"."modified_at",
+          "old"."evolution_modified_at",
+          "old"."deleted_or_queued_at"
+        )
+        ELSE NULL
+      END
+    )
+),
+"ins" AS (
+  SELECT
+    "entity_key",
+    "id",
+    "established"
+  FROM
+    "stamped"
+  WHERE
+    "latest_instant" IS NULL
+),
+"srch" (
+  "entity_key",
+  "new_types",
+  "new_instance_names",
+  "new_instance_kinds"
+) AS (
+  INSERT INTO
+    "entity_search" (
+      "entity_key",
+      "entity_type_name_keys",
+      "attribute_name_keys",
+      "attribute_instance_name_keys",
+      "attribute_instance_kinds",
+      "scope_paths",
+      "verbatim_scope_paths"
+    )
+  SELECT
+    "ins"."entity_key",
+    "proj"."entity_type_name_keys",
+    "proj"."attribute_name_keys",
+    "proj"."attribute_instance_name_keys",
+    "proj"."attribute_instance_kinds",
+    "proj"."scope_paths",
+    "proj"."verbatim_scope_paths"
+  FROM
+    "ins"
+    JOIN "proj" ON "proj"."id" = "ins"."id"
+  RETURNING
+    "entity_key",
+    "entity_type_name_keys",
+    "attribute_instance_name_keys",
+    "attribute_instance_kinds"
+),
+"mbrs" AS (
+  INSERT INTO
+    "entity_type_members" (
+      "entity_key",
+      "entity_type_name_key",
+      "id",
+      "is_current_member",
+      "is_evolution_member"
+    )
+  SELECT
+    "ins"."entity_key",
+    "carried"."entity_type_name_key",
+    "ins"."id",
+    TRUE,
+    "ins"."established"
+  FROM
+    "ins"
+    JOIN "proj" ON "proj"."id" = "ins"."id"
+    INNER JOIN LATERAL (
+      SELECT
+        UNNEST("proj"."entity_type_name_keys") AS "entity_type_name_key"
+    ) AS "carried" ON TRUE
+  ON CONFLICT
+    ("entity_type_name_key", "id")
+  DO UPDATE SET
+    "is_current_member" = TRUE
+),
+"located" AS (
+  INSERT INTO
+    "entity_location" (
+      "entity_key",
+      "entity_type_name_keys",
+      "location_expires_at",
+      "location",
+      "location_reach",
+      "location_written"
+    )
+  SELECT
+    "ins"."entity_key",
+    "proj"."entity_type_name_keys",
+    "proj"."location_expires_at",
+    "proj"."location",
+    "proj"."location_reach",
+    "proj"."location_written"
+  FROM
+    "ins"
+    JOIN "proj" ON "proj"."id" = "ins"."id"
+  WHERE
+    "proj"."location" IS NOT NULL
+),
+"instances" AS (
+  SELECT
+    "r"."id" AS "id",
+    "r"."attribute_name_key" AS "attribute_name_key",
+    "r"."dataset_key" AS "dataset_key",
+    "r"."is_hoisted" AS "is_hoisted",
+    "r"."ordinal" AS "ordinal",
+    "r"."attribute_kind" AS "attribute_kind",
+    "r"."value_kind" AS "value_kind",
+    "r"."value_number" AS "value_number",
+    "r"."value_string" AS "value_string",
+    "r"."value_long_text" AS "value_long_text",
+    "r"."value_boolean" AS "value_boolean",
+    "r"."value_date_time" AS "value_date_time",
+    ST_GeomFromEWKB("r"."value_geometry") AS "value_geometry",
+    ST_GeomFromEWKB("r"."value_geometry_reach") AS "value_geometry_reach",
+    "r"."value_geometry_members" AS "value_geometry_members",
+    "r"."value_object" AS "value_object",
+    "r"."value_uri" AS "value_uri",
+    "r"."value_long_uri" AS "value_long_uri",
+    "r"."value_datatype_key" AS "value_datatype_key",
+    "r"."value_language" AS "value_language",
+    "r"."value_type_key" AS "value_type_key",
+    "r"."object_type_keys"::integer[] AS "object_type_keys",
+    "r"."unit_code_id" AS "unit_code_id",
+    "r"."observed_at" AS "observed_at",
+    "r"."created_at" AS "created_at",
+    "r"."modified_at" AS "modified_at",
+    "r"."expires_at" AS "expires_at",
+    "r"."sub_attributes" AS "sub_attributes",
+    "r"."sub_eq_keys"::bigint[] AS "sub_eq_keys",
+    (
+      CASE
+        WHEN (
+          ST_IsValid(ST_GeomFromEWKB("r"."value_geometry"))
+        ) THEN NULL
+        ELSE ST_MakeValid(ST_GeomFromEWKB("r"."value_geometry"))
+      END
+    ) AS "value_geometry_valid"
+  FROM
+    UNNEST(
+      $23::text[],
+      $24::integer[],
+      $25::text[],
+      $26::boolean[],
+      $27::integer[],
+      $28::smallint[],
+      $29::smallint[],
+      $50::numeric[],
+      $30::text[],
+      $31::text[],
+      $32::boolean[],
+      $33::timestamptz[],
+      $34::bytea[],
+      $35::bytea[],
+      $51::jsonb[],
+      $52::jsonb[],
+      $36::text[],
+      $37::text[],
+      $38::integer[],
+      $39::text[],
+      $40::integer[],
+      $41::text[],
+      $42::smallint[],
+      $43::timestamptz[],
+      $44::timestamptz[],
+      $45::timestamptz[],
+      $46::timestamptz[],
+      $53::sub_attribute_tree[],
+      $47::text[]
+    ) AS r(
+      id,
+      attribute_name_key,
+      dataset_key,
+      is_hoisted,
+      ordinal,
+      attribute_kind,
+      value_kind,
+      value_number,
+      value_string,
+      value_long_text,
+      value_boolean,
+      value_date_time,
+      value_geometry,
+      value_geometry_reach,
+      value_geometry_members,
+      value_object,
+      value_uri,
+      value_long_uri,
+      value_datatype_key,
+      value_language,
+      value_type_key,
+      object_type_keys,
+      unit_code_id,
+      observed_at,
+      created_at,
+      modified_at,
+      expires_at,
+      sub_attributes,
+      sub_eq_keys
+    )
+),
+"attrs" AS (
+  INSERT INTO
+    "current_attributes" (
+      "entity_key",
+      "attribute_name_key",
+      "dataset_key",
+      "is_hoisted",
+      "ordinal",
+      "attribute_kind",
+      "value_kind",
+      "value_number",
+      "value_string",
+      "value_long_text",
+      "value_boolean",
+      "value_date_time",
+      "value_geometry",
+      "value_geometry_reach",
+      "value_geometry_members",
+      "value_object",
+      "value_uri",
+      "value_long_uri",
+      "value_datatype_key",
+      "value_language",
+      "value_type_key",
+      "object_type_keys",
+      "unit_code_id",
+      "observed_at",
+      "created_at",
+      "modified_at",
+      "expires_at",
+      "sub_attributes",
+      "sub_eq_keys",
+      "value_geometry_valid"
+    )
+  SELECT
+    "ins"."entity_key",
+    "instances"."attribute_name_key",
+    "instances"."dataset_key",
+    "instances"."is_hoisted",
+    "instances"."ordinal",
+    "instances"."attribute_kind",
+    "instances"."value_kind",
+    "instances"."value_number",
+    "instances"."value_string",
+    "instances"."value_long_text",
+    "instances"."value_boolean",
+    "instances"."value_date_time",
+    "instances"."value_geometry",
+    "instances"."value_geometry_reach",
+    "instances"."value_geometry_members",
+    "instances"."value_object",
+    "instances"."value_uri",
+    "instances"."value_long_uri",
+    "instances"."value_datatype_key",
+    "instances"."value_language",
+    "instances"."value_type_key",
+    "instances"."object_type_keys",
+    "instances"."unit_code_id",
+    "instances"."observed_at",
+    "instances"."created_at",
+    "instances"."modified_at",
+    "instances"."expires_at",
+    "instances"."sub_attributes",
+    "instances"."sub_eq_keys",
+    "instances"."value_geometry_valid"
+  FROM
+    "ins"
+    JOIN "instances" ON "instances"."id" = "ins"."id"
+),
+"census_shapes" AS (
+  SELECT
+    "signed"."types",
+    "signed"."names",
+    "signed"."kinds",
+    SUM("signed"."sign") AS "rows"
+  FROM
+    (
+      SELECT
+        "srch"."new_types" AS "types",
+        "srch"."new_instance_names" AS "names",
+        "srch"."new_instance_kinds" AS "kinds",
+        1 AS "sign"
+      FROM
+        "srch"
+    ) AS "signed"
+  GROUP BY
+    "signed"."types",
+    "signed"."names",
+    "signed"."kinds"
+  HAVING
+    SUM("signed"."sign") <> (0)
+),
+"census_types" AS (
+  INSERT INTO
+    "entity_type_census" ("entity_type_name_key", "entity_delta")
+  SELECT
+    "t"."type_key",
+    SUM("census_shapes"."rows")
+  FROM
+    "census_shapes"
+    INNER JOIN LATERAL (
+      SELECT
+        UNNEST("census_shapes"."types") AS "type_key"
+    ) AS "t" ON TRUE
+  GROUP BY
+    "t"."type_key"
+  HAVING
+    SUM("census_shapes"."rows") <> (0)
+),
+"census_type_attributes" AS (
+  INSERT INTO
+    "entity_type_attribute_census" (
+      "entity_type_name_key",
+      "attribute_name_key",
+      "attribute_kind",
+      "instance_delta"
+    )
+  SELECT
+    "t"."type_key",
+    "i"."name_key",
+    "i"."kind",
+    SUM("census_shapes"."rows")
+  FROM
+    "census_shapes"
+    INNER JOIN LATERAL (
+      SELECT
+        UNNEST("census_shapes"."types") AS "type_key"
+    ) AS "t" ON TRUE
+    INNER JOIN LATERAL (
+      SELECT
+        UNNEST("census_shapes"."names") AS "name_key",
+        UNNEST("census_shapes"."kinds") AS "kind"
+    ) AS "i" ON TRUE
+  GROUP BY
+    "t"."type_key",
+    "i"."name_key",
+    "i"."kind"
+  HAVING
+    SUM("census_shapes"."rows") <> (0)
+),
+"census_attributes" AS (
+  INSERT INTO
+    "attribute_census" ("attribute_name_key", "instance_delta")
+  SELECT
+    "i"."name_key",
+    SUM("census_shapes"."rows")
+  FROM
+    "census_shapes"
+    INNER JOIN LATERAL (
+      SELECT
+        UNNEST("census_shapes"."names") AS "name_key",
+        UNNEST("census_shapes"."kinds") AS "kind"
+    ) AS "i" ON TRUE
+  GROUP BY
+    "i"."name_key"
+  HAVING
+    SUM("census_shapes"."rows") <> (0)
+),
+"census_carriers" AS (
+  INSERT INTO
+    "entity_type_carrier_census" (
+      "entity_type_name_key",
+      "attribute_name_key",
+      "carrier_delta"
+    )
+  SELECT
+    "t"."type_key",
+    "n"."name_key",
+    SUM("census_shapes"."rows")
+  FROM
+    "census_shapes"
+    INNER JOIN LATERAL (
+      SELECT
+        UNNEST("census_shapes"."types") AS "type_key"
+    ) AS "t" ON TRUE
+    INNER JOIN LATERAL (
+      SELECT DISTINCT
+        UNNEST("census_shapes"."names") AS "name_key"
+    ) AS "n" ON TRUE
+  GROUP BY
+    "t"."type_key",
+    "n"."name_key"
+  HAVING
+    SUM("census_shapes"."rows") <> (0)
+)
+SELECT
+  "id",
+  "established",
+  NOW(),
+  "latest_instant"
+FROM
+  "stamped"

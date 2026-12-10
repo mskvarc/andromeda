@@ -31,6 +31,9 @@ pub enum SizedTable {
     Entities,
     /// Indexed current-entity query axes.
     EntitySearch,
+    /// The hoisted default `location` of each located Entity, rewritten by
+    /// every move.
+    EntityLocation,
     /// Current attribute instances, one row per top-level instance.
     CurrentAttributes,
     /// Registered subscriptions.
@@ -41,9 +44,10 @@ pub enum SizedTable {
 
 impl SizedTable {
     /// Every base table sampled for size.
-    pub const ALL: [SizedTable; 5] = [
+    pub const ALL: [SizedTable; 6] = [
         SizedTable::Entities,
         SizedTable::EntitySearch,
+        SizedTable::EntityLocation,
         SizedTable::CurrentAttributes,
         SizedTable::Subscriptions,
         SizedTable::SubscriptionDeliveryState,

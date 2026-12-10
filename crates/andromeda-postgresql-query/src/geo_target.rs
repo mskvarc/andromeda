@@ -16,7 +16,7 @@ use andromeda_postgresql_stored_values::{attribute_name_key::AttributeNameKey, r
 /// Where the instances of a geo-query's `GeoProperty` are stored.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GeoTarget {
-    /// The default `location`, hoisted onto the search row, with the
+    /// The default `location`, hoisted onto the location row, with the
     /// dictionary key of its instance rows, or `None` when the dictionary has
     /// never recorded it and no instance row exists.
     Location(Option<AttributeNameKey>),

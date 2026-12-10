@@ -5,7 +5,7 @@ use crate::{
     candidate::{index_target::IndexTarget, repack_order::RepackOrder},
 };
 use andromeda_postgresql_schema::{
-    current::{CurrentAttributes, Entities, EntitySearch},
+    current::{CurrentAttributes, Entities, EntityLocation, EntitySearch},
     notification::{NotificationDeliveries, NotificationEvents},
     queue::{PendingSideEffects, TemporalAppendIntents},
     snapshot::SnapshotNotificationOutbox,
@@ -41,12 +41,14 @@ pub enum HeapTarget {
     /// The temporal stream catalogue, whose value extent and shape mask a
     /// history write grows.
     TemporalAttributeStreams,
+    /// The location rows, one per located Entity, rewritten by every move.
+    EntityLocation,
 }
 
 impl HeapTarget {
     /// Every heap relation eligible for cheap sampling, catch-up vacuum and
     /// `ANALYZE`.
-    pub const ALL: [HeapTarget; 10] = [
+    pub const ALL: [HeapTarget; 11] = [
         HeapTarget::CurrentAttributes,
         HeapTarget::Entities,
         HeapTarget::SubscriptionDeliveryState,
@@ -57,6 +59,7 @@ impl HeapTarget {
         HeapTarget::SnapshotNotificationOutbox,
         HeapTarget::EntitySearch,
         HeapTarget::TemporalAttributeStreams,
+        HeapTarget::EntityLocation,
     ];
 
     /// The exact database identifier created by tenant migrations.
@@ -73,6 +76,7 @@ impl HeapTarget {
             HeapTarget::SnapshotNotificationOutbox => "snapshot_notification_outbox",
             HeapTarget::EntitySearch => "entity_search",
             HeapTarget::TemporalAttributeStreams => "temporal_attribute_streams",
+            HeapTarget::EntityLocation => "entity_location",
         }
     }
 
@@ -100,6 +104,7 @@ impl HeapTarget {
             HeapTarget::SnapshotNotificationOutbox => SnapshotNotificationOutbox::Table.into_iden(),
             HeapTarget::EntitySearch => EntitySearch::Table.into_iden(),
             HeapTarget::TemporalAttributeStreams => TemporalAttributeStreams::Table.into_iden(),
+            HeapTarget::EntityLocation => EntityLocation::Table.into_iden(),
         }
     }
 
@@ -121,7 +126,8 @@ impl HeapTarget {
             | HeapTarget::TemporalAppendIntents
             | HeapTarget::SnapshotNotificationOutbox
             | HeapTarget::EntitySearch
-            | HeapTarget::TemporalAttributeStreams => RepackOrder::Physical,
+            | HeapTarget::TemporalAttributeStreams
+            | HeapTarget::EntityLocation => RepackOrder::Physical,
         }
     }
 
@@ -135,7 +141,8 @@ impl HeapTarget {
             | HeapTarget::NotificationEvents
             | HeapTarget::NotificationDeliveries
             | HeapTarget::EntitySearch
-            | HeapTarget::TemporalAttributeStreams => RelationPresence::EveryBranch,
+            | HeapTarget::TemporalAttributeStreams
+            | HeapTarget::EntityLocation => RelationPresence::EveryBranch,
             HeapTarget::PendingSideEffects | HeapTarget::TemporalAppendIntents | HeapTarget::SnapshotNotificationOutbox => RelationPresence::LiveOnly,
         }
     }
@@ -198,6 +205,7 @@ mod tests {
                 "snapshot_notification_outbox",
                 "entity_search",
                 "temporal_attribute_streams",
+                "entity_location",
             ]
         );
     }
@@ -232,7 +240,8 @@ mod tests {
                 | HeapTarget::TemporalAppendIntents
                 | HeapTarget::SnapshotNotificationOutbox
                 | HeapTarget::EntitySearch
-                | HeapTarget::TemporalAttributeStreams => RepackOrder::Physical,
+                | HeapTarget::TemporalAttributeStreams
+                | HeapTarget::EntityLocation => RepackOrder::Physical,
             };
             assert_eq!(heap.repack_order(), expected, "{heap}");
         }

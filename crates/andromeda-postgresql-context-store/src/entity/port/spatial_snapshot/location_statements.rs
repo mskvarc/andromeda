@@ -16,14 +16,21 @@
 //!
 //! A plan made without the horizon cannot estimate how many rows lie above
 //! it, and a join method chosen on that estimate can read `entities` whole.
-//! So each arm of the bounded read reads `entity_search` alone by its index on
-//! `written_xid`, behind its row limit, and looks the identifier of each row's
-//! Entity up by key. The lookup is per row, so the plan does not depend on how
-//! many rows the planner expects.
+//! So each arm of the bounded read reads `entity_location` alone by its index
+//! on `written_xid`, behind its row limit, and looks the identifier of each
+//! row's Entity up by key. The lookup is per row, so the plan does not depend
+//! on how many rows the planner expects. The location row carries the Entity's
+//! types beside its `location`, so no other relation is read.
+//!
+//! An Entity that lost its `location` keeps its location row, its location
+//! columns NULL and its `written_xid` restamped, so a change read returns it
+//! and the index drops it. A deletion removes the row, so no change read
+//! returns the deleted Entity, which stays a candidate the store drops until
+//! the next rebuild.
 
 use andromeda_entity::{error::EntityError, port::spatial_snapshot::ChangeHorizon};
 use andromeda_persistence_failure::persistence_failure::PersistenceFailure;
-use andromeda_postgresql_schema::current::{Entities, EntitySearch};
+use andromeda_postgresql_schema::current::{Entities, EntityLocation};
 use andromeda_postgresql_seaquery::{
     cast::{cast, typed_null},
     pg_array::any,
@@ -42,12 +49,12 @@ use std::num::NonZeroUsize;
 /// without parallel workers.
 pub(super) const BOUNDED_CHANGE_PLANNING: StatementPlanning = StatementPlanning::GenericSerial;
 
-/// The search rows written at or above the horizon's ceiling, `above`.
+/// The location rows written at or above the horizon's ceiling, `above`.
 #[derive(Iden, Clone, Copy)]
 #[iden = "above"]
 struct Above;
 
-/// The search rows the transactions in progress below the ceiling wrote,
+/// The location rows the transactions in progress below the ceiling wrote,
 /// `in_progress`.
 #[derive(Iden, Clone, Copy)]
 #[iden = "in_progress"]
@@ -75,13 +82,13 @@ impl TryFrom<&ChangeHorizon> for BoundHorizon {
 }
 
 impl BoundHorizon {
-    /// A search row written at or above the ceiling, which the index on
+    /// A location row written at or above the ceiling, which the index on
     /// `written_xid` reads as a range.
     fn at_or_above_ceiling(&self) -> SimpleExpr {
         written().gte(as_transaction_id(Expr::val(self.ceiling)))
     }
 
-    /// A search row written by one of the transactions in progress below the
+    /// A location row written by one of the transactions in progress below the
     /// ceiling, which the index on `written_xid` reads one probe each; `None`
     /// when none was in progress.
     fn by_unseen(&self) -> Option<SimpleExpr> {
@@ -95,7 +102,7 @@ impl BoundHorizon {
 pub(super) enum LocationFilter<'h> {
     /// Every entity that conveys a `location`.
     Located,
-    /// Every entity whose search row was written above this horizon and below
+    /// Every entity whose location row was written above this horizon and below
     /// the `xmax` of the read's snapshot, located or not, since an entity that
     /// lost its `location` has to leave the index.
     ChangedSince(&'h BoundHorizon),
@@ -114,15 +121,15 @@ pub(super) fn read_transaction() -> TransactionStart {
 /// The two are one `UNION ALL` so they share the statement's one snapshot, and
 /// the horizon row comes back even when no entity does.
 pub(super) fn locations_statement(filter: LocationFilter<'_>) -> SelectStatement {
-    let mut entities = entity_row(EntitySearch::Table, Expr::col((Entities::Table, Entities::Id)));
+    let mut entities = entity_row(EntityLocation::Table, Expr::col((Entities::Table, Entities::Id)));
     entities.from(Entities::Table).join(
         JoinType::Join,
-        EntitySearch::Table,
-        Expr::col((EntitySearch::Table, EntitySearch::EntityKey)).equals((Entities::Table, Entities::EntityKey)),
+        EntityLocation::Table,
+        Expr::col((EntityLocation::Table, EntityLocation::EntityKey)).equals((Entities::Table, Entities::EntityKey)),
     );
     match filter {
         LocationFilter::Located => {
-            entities.and_where(Expr::col((EntitySearch::Table, EntitySearch::Location)).is_not_null());
+            entities.and_where(Expr::col((EntityLocation::Table, EntityLocation::Location)).is_not_null());
         }
         LocationFilter::ChangedSince(horizon) => {
             entities
@@ -136,7 +143,7 @@ pub(super) fn locations_statement(filter: LocationFilter<'_>) -> SelectStatement
 }
 
 /// The horizon of the statement's snapshot, then one row per entity whose
-/// search row was written above `horizon` and below the `xmax` of the
+/// location row was written above `horizon` and below the `xmax` of the
 /// statement's snapshot, located or not, as [`locations_statement`] returns
 /// them.
 ///
@@ -150,7 +157,7 @@ pub(super) fn locations_statement(filter: LocationFilter<'_>) -> SelectStatement
 pub(super) fn bounded_changes_statement(horizon: &BoundHorizon, at_most: NonZeroUsize) -> SelectStatement {
     let limit = u64::try_from(at_most.get()).map_or(u64::MAX, |at_most| at_most.saturating_add(1));
     let mut above = changed_rows(horizon.at_or_above_ceiling(), limit);
-    above.order_by((EntitySearch::Table, EntitySearch::WrittenXid), Order::Asc);
+    above.order_by((EntityLocation::Table, EntityLocation::WrittenXid), Order::Asc);
     let mut statement = horizon_row();
     statement.union(UnionType::All, entity_rows_of(above, Above));
     if let Some(by_unseen) = horizon.by_unseen() {
@@ -171,7 +178,7 @@ fn horizon_row() -> SelectStatement {
         .take()
 }
 
-/// The columns of an entity row whose search columns `source` names: the
+/// The columns of an entity row whose location row `source` names: the
 /// horizon columns null, `identifier`, the type IRIs read back through the type
 /// dictionary and the `location` as EWKB.
 fn entity_row(source: impl Iden + Copy, identifier: SimpleExpr) -> SelectStatement {
@@ -179,18 +186,18 @@ fn entity_row(source: impl Iden + Copy, identifier: SimpleExpr) -> SelectStateme
         .expr(typed_null(PostgresType::Bigint))
         .expr(typed_null(PostgresType::BigintArray))
         .expr(identifier)
-        .expr(type_names_of(Expr::col((source, EntitySearch::EntityTypeNameKeys))))
-        .expr(cast(Expr::col((source, EntitySearch::Location)), PostgresType::Bytea))
+        .expr(type_names_of(Expr::col((source, EntityLocation::EntityTypeNameKeys))))
+        .expr(cast(Expr::col((source, EntityLocation::Location)), PostgresType::Bytea))
         .take()
 }
 
-/// An entity row per search row of `changed`, read behind its row limit as
+/// An entity row per location row of `changed`, read behind its row limit as
 /// `alias`, each with its Entity's identifier looked up by key.
 ///
 /// The lookup is a scalar subquery in the select list, so the planner has no
 /// join method to choose and the plan is the same whatever number of rows it
-/// expects. Every search row has its Entity in the same snapshot, since
-/// `entity_search` references `entities` with `ON DELETE CASCADE`.
+/// expects. Every location row has its Entity in the same snapshot, since
+/// `entity_location` references `entities` with `ON DELETE CASCADE`.
 fn entity_rows_of(changed: SelectStatement, alias: impl Iden + Copy) -> SelectStatement {
     let mut rows = entity_row(alias, identifier_by_key(alias));
     rows.from_subquery(changed, alias);
@@ -198,17 +205,17 @@ fn entity_rows_of(changed: SelectStatement, alias: impl Iden + Copy) -> SelectSt
 }
 
 /// `(SELECT entities.id FROM entities WHERE entities.entity_key = <source>.entity_key)`,
-/// the identifier of the Entity of the search row `source` names.
+/// the identifier of the Entity of the location row `source` names.
 fn identifier_by_key(source: impl Iden + Copy) -> SimpleExpr {
     let mut identifier = Query::select();
     identifier
         .column((Entities::Table, Entities::Id))
         .from(Entities::Table)
-        .and_where(Expr::col((Entities::Table, Entities::EntityKey)).equals((source, EntitySearch::EntityKey)));
+        .and_where(Expr::col((Entities::Table, Entities::EntityKey)).equals((source, EntityLocation::EntityKey)));
     SimpleExpr::SubQuery(None, Box::new(identifier.into_sub_query_statement()))
 }
 
-/// The key, type keys and `location` of the search rows `changed` selects
+/// The key, type keys and `location` of the location rows `changed` selects
 /// below the `xmax` of the statement's snapshot, at most `limit` of them.
 ///
 /// PostgreSQL neither merges a subquery under a `LIMIT` into the statement
@@ -216,20 +223,20 @@ fn identifier_by_key(source: impl Iden + Copy) -> SimpleExpr {
 /// planned on its own.
 fn changed_rows(changed: SimpleExpr, limit: u64) -> SelectStatement {
     Query::select()
-        .columns([EntitySearch::EntityKey, EntitySearch::EntityTypeNameKeys, EntitySearch::Location].map(|column| (EntitySearch::Table, column)))
-        .from(EntitySearch::Table)
+        .columns([EntityLocation::EntityKey, EntityLocation::EntityTypeNameKeys, EntityLocation::Location].map(|column| (EntityLocation::Table, column)))
+        .from(EntityLocation::Table)
         .and_where(changed)
         .and_where(below_snapshot_xmax())
         .limit(limit)
         .take()
 }
 
-/// The `written_xid` of a search row.
+/// The `written_xid` of a location row.
 fn written() -> SimpleExpr {
-    Expr::col((EntitySearch::Table, EntitySearch::WrittenXid))
+    Expr::col((EntityLocation::Table, EntityLocation::WrittenXid))
 }
 
-/// A search row written below the `xmax` of the statement's snapshot.
+/// A location row written below the `xmax` of the statement's snapshot.
 fn below_snapshot_xmax() -> SimpleExpr {
     written().lt(snapshot_xmax())
 }

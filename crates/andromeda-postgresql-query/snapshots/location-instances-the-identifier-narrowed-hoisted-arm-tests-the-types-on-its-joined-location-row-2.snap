@@ -15,7 +15,7 @@ WHERE
           "geo_default"."entity_key"
         FROM
           "entities" AS "geo_candidate"
-          JOIN "entity_search" AS "geo_default" ON "geo_default"."entity_key" = "geo_candidate"."entity_key"
+          JOIN "entity_location" AS "geo_default" ON "geo_default"."entity_key" = "geo_candidate"."entity_key"
         WHERE
           "geo_candidate"."id" = $1
           AND (

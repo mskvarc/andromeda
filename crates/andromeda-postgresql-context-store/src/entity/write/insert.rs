@@ -18,9 +18,10 @@ use crate::{
         types_present::{entity_write_failure, types_present},
         write::{
             latest_instant::{LatestInstant, latest_instant, latest_where_refused, predates, unless_refused},
+            location_row::inserted_location,
             search_image::SearchImage,
             staging::{ProjectedWrite, StagedColumn, entity_arrays, from_inserted, insert_staging_columns, projected, projection_cte, with_staged_alias},
-            statement_ctes::{Attrs, Established, Ins, Proj, Srch, Stamped},
+            statement_ctes::{Attrs, Established, Ins, Located, Proj, Srch, Stamped},
             type_membership::{Mbrs, created_memberships},
             version_guard::next_write_count,
         },
@@ -89,6 +90,8 @@ use sqlx::{Postgres, Transaction};
 ///               SELECT ins.entity_key, carried.entity_type_name_key, ins.id, TRUE, ins.established FROM ins JOIN proj ON proj.id = ins.id
 ///               INNER JOIN LATERAL (SELECT UNNEST(proj.entity_type_name_keys) …) AS carried ON TRUE
 ///               ON CONFLICT (entity_type_name_key, id) DO UPDATE SET is_current_member = TRUE),
+///      located AS (INSERT INTO entity_location (entity_key, entity_type_name_keys, location_expires_at, location, location_reach, location_written)
+///                  SELECT ins.entity_key, proj.… FROM ins JOIN proj ON proj.id = ins.id WHERE proj.location IS NOT NULL),
 ///      instances AS (SELECT r.id, r.attribute_name_key, … FROM UNNEST($12::text[], …) AS r(…)),
 ///      attrs AS (INSERT INTO current_attributes (entity_key, …)
 ///                SELECT ins.entity_key, instances.… FROM ins JOIN instances ON instances.id = ins.id),
@@ -171,28 +174,22 @@ pub(super) fn entity_insert_statement<'entities>(
         .into_table(table_of(target, EntitySearch::Table))
         .columns([
             EntitySearch::EntityKey,
-            EntitySearch::LocationExpiresAt,
             EntitySearch::EntityTypeNameKeys,
             EntitySearch::AttributeNameKeys,
             EntitySearch::AttributeInstanceNameKeys,
             EntitySearch::AttributeInstanceKinds,
             EntitySearch::ScopePaths,
             EntitySearch::VerbatimScopePaths,
-            EntitySearch::Location,
-            EntitySearch::LocationReach,
         ])
         .select_from(
             from_inserted()
                 .expr(Expr::col((Ins, Entities::EntityKey)))
-                .expr(projected(EntitySearch::LocationExpiresAt))
                 .expr(projected(EntitySearch::EntityTypeNameKeys))
                 .expr(projected(EntitySearch::AttributeNameKeys))
                 .expr(projected(EntitySearch::AttributeInstanceNameKeys))
                 .expr(projected(EntitySearch::AttributeInstanceKinds))
                 .expr(projected(EntitySearch::ScopePaths))
                 .expr(projected(EntitySearch::VerbatimScopePaths))
-                .expr(projected(EntitySearch::Location))
-                .expr(projected(EntitySearch::LocationReach))
                 .take(),
         )?;
     search.returning(Query::returning().columns([
@@ -230,6 +227,7 @@ pub(super) fn entity_insert_statement<'entities>(
                 .to_owned(),
         )
         .cte(CommonTableExpression::new().table_name(Mbrs).query(created_memberships(target)?).to_owned())
+        .cte(CommonTableExpression::new().table_name(Located).query(inserted_location(target)?).to_owned())
         .cte(instances_cte(instance_arrays))
         .cte(CommonTableExpression::new().table_name(Attrs).query(inserted_rows(target, Ins)?).to_owned());
     for census in CensusStatements::of(target, Srch, CensusChange::Added)?.ctes() {
@@ -450,29 +448,17 @@ mod tests {
         assert!(!sql.to_lowercase().contains("ordinality"), "{sql}");
     }
 
+    /// The insert projects its staging once and lands in every relation: the
+    /// identity row, the search row, the type memberships, the location row of
+    /// a located Entity and the attribute instances. Every child insert finds
+    /// its row by the identifier the identity insert returned: the search,
+    /// membership and location rows in the projection, the attribute instance
+    /// rows in the row staging. The hoisted geometry is validated once, in the
+    /// projection, and each instance geometry is repaired once, beside its
+    /// written form in the row staging.
     #[test]
     fn the_insert_projects_once_and_lands_in_every_relation() {
-        let sql = insert();
-        assert!(sql.starts_with(r#"WITH "proj" AS ("#), "{sql}");
-        assert!(
-            sql.contains(r#""stamped" ("entity_key", "id", "established", "latest_instant") AS (INSERT INTO "entities" ("id", "created_at", "modified_at", "expires_at", "min_attribute_expires_at", "evolution_created_at", "evolution_modified_at", "evolution_type_name_keys", "evolution_active_until")"#),
-            "{sql}"
-        );
-        assert!(sql.contains(r#""srch" ("entity_key", "new_types", "new_instance_names", "new_instance_kinds") AS (INSERT INTO "entity_search" ("entity_key", "location_expires_at", "entity_type_name_keys", "attribute_name_keys", "attribute_instance_name_keys", "attribute_instance_kinds", "scope_paths", "verbatim_scope_paths", "location", "location_reach")"#), "{sql}");
-        assert!(
-            sql.contains(r#"RETURNING "entity_key", "entity_type_name_keys", "attribute_instance_name_keys", "attribute_instance_kinds")"#),
-            "{sql}"
-        );
-        assert!(
-            sql.contains(r#""ins" AS (SELECT "entity_key", "id", "established" FROM "stamped" WHERE "latest_instant" IS NULL)"#),
-            "{sql}"
-        );
-        assert!(sql.ends_with(r#"SELECT "id", "established", NOW(), "latest_instant" FROM "stamped""#), "{sql}");
-        pretty_assertions::assert_eq!(
-            sql.matches("ST_MakeValid").count(),
-            2,
-            "the hoisted geometry is validated once, in the projection, and each instance geometry is repaired once, beside its written form in the row staging: {sql}"
-        );
+        assert_named_snapshot!("entity-insert-the-insert-projects-once-and-lands-in-every-relation", laid_out(&insert()));
     }
 
     /// The census counts the search rows the insert returned, so an entity the
@@ -612,16 +598,6 @@ mod tests {
             !sql.contains(r#""evolution_active_until" = "excluded""#),
             "a revived identity row keeps the horizon its evolution holds: {sql}"
         );
-    }
-
-    /// Every child insert finds its row by the identifier the identity insert
-    /// returned: the search and membership rows in the projection, the
-    /// attribute instance rows in the row staging.
-    #[test]
-    fn the_child_inserts_read_the_minted_key_beside_the_staged_row() {
-        let sql = insert();
-        pretty_assertions::assert_eq!(sql.matches(r#"FROM "ins" JOIN "proj" ON "proj"."id" = "ins"."id""#).count(), 2, "{sql}");
-        assert!(sql.contains(r#"SELECT "ins"."entity_key", "instances"."attribute_name_key""#), "{sql}");
     }
 
     /// Clause 4.17 selects on membership, so a create lands one membership row

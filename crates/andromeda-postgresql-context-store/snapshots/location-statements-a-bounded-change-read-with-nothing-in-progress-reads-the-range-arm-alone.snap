@@ -40,16 +40,16 @@ UNION ALL
   FROM
     (
       SELECT
-        "entity_search"."entity_key",
-        "entity_search"."entity_type_name_keys",
-        "entity_search"."location"
+        "entity_location"."entity_key",
+        "entity_location"."entity_type_name_keys",
+        "entity_location"."location"
       FROM
-        "entity_search"
+        "entity_location"
       WHERE
-        "entity_search"."written_xid" >= ($1::text::xid8)
-        AND "entity_search"."written_xid" < pg_snapshot_xmax(pg_current_snapshot())
+        "entity_location"."written_xid" >= ($1::text::xid8)
+        AND "entity_location"."written_xid" < pg_snapshot_xmax(pg_current_snapshot())
       ORDER BY
-        "entity_search"."written_xid" ASC
+        "entity_location"."written_xid" ASC
       LIMIT
         10001
     ) AS "above"

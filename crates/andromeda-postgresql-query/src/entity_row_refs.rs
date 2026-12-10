@@ -1,9 +1,10 @@
 //! How a statement reaches the two relations that hold one entity's identity
 //! and its indexed query axes.
 //!
-//! An entity is an `entities` row (identity and lifecycle) and an
-//! `entity_search` row (the indexed query axes), both keyed on the same
-//! `entity_key`; its attributes are `current_attributes` rows keyed on it too,
+//! An entity is an `entities` row (identity and lifecycle), an
+//! `entity_search` row (the indexed query axes) and, once located, an
+//! `entity_location` row (the hoisted default `location`), all keyed on the
+//! same `entity_key`; its attributes are `current_attributes` rows keyed on it too,
 //! which a fragment reaches by a probe correlated on that key. Every fragment
 //! this crate renders reads at least one of them, and which relation a column
 //! lives in is decided here once: a predicate asks the row references for "the
@@ -22,7 +23,7 @@
 //! at one instant.
 
 use andromeda_ngsi_ld_query::standing_instant::StandingInstant;
-use andromeda_postgresql_schema::current::{Entities, EntitySearch};
+use andromeda_postgresql_schema::current::{Entities, EntityLocation, EntitySearch};
 use andromeda_postgresql_seaquery::branch::qualified;
 use sea_query::{DynIden, Expr, IntoIden, SimpleExpr, TableRef};
 
@@ -46,13 +47,23 @@ pub struct EntityRowRefs {
     /// A statement that filters on no search axis need not join it; the
     /// fragments that read it are the ones a caller only renders when it did.
     search: DynIden,
+    /// The relation the statement reads the Entity's type keys from: the
+    /// search row, or the location row's copy of them where the statement
+    /// reads the location row and joins no search row for the types.
+    types: DynIden,
+    /// The `entity_location` relation, as the statement names it.
+    ///
+    /// Only a statement that reads the location rows themselves names it; a
+    /// fragment reaching the location row of an Entity the statement reads
+    /// otherwise joins it, or probes it by key for one Entity.
+    location: DynIden,
     /// The instant the statement judges an Entity or an attribute instance
     /// standing at (clause 4.22).
     standing: StandingInstant,
 }
 
 impl EntityRowRefs {
-    /// The two relations used unaliased, under their own table names, in the
+    /// The relations used unaliased, under their own table names, in the
     /// given branch schema, standing when the store reads them.
     #[must_use]
     pub fn unaliased(schema: Option<DynIden>) -> EntityRowRefs {
@@ -61,20 +72,37 @@ impl EntityRowRefs {
             identity: Entities::Table.into_iden(),
             keys: Entities::Table.into_iden(),
             search: EntitySearch::Table.into_iden(),
+            types: EntitySearch::Table.into_iden(),
+            location: EntityLocation::Table.into_iden(),
             standing: StandingInstant::WhenRead,
         }
     }
 
-    /// The two relations as the statement aliases them, in the given branch
-    /// schema, standing when the store reads them.
+    /// The identity and search relations as the statement aliases them, in
+    /// the given branch schema, standing when the store reads them.
     pub fn aliased(schema: Option<DynIden>, identity: impl IntoIden, search: impl IntoIden) -> EntityRowRefs {
         let identity = identity.into_iden();
+        let search = search.into_iden();
         EntityRowRefs {
             schema,
             keys: identity.clone(),
             identity,
-            search: search.into_iden(),
+            types: search.clone(),
+            search,
+            location: EntityLocation::Table.into_iden(),
             standing: StandingInstant::WhenRead,
+        }
+    }
+
+    /// The same relations, with the location row read under `location` and
+    /// the Entity's type keys read from the copy it carries.
+    #[must_use]
+    pub fn located_by(self, location: impl IntoIden) -> EntityRowRefs {
+        let location = location.into_iden();
+        EntityRowRefs {
+            types: location.clone(),
+            location,
+            ..self
         }
     }
 
@@ -152,17 +180,35 @@ impl EntityRowRefs {
         self.identity_column(Entities::EntityKey)
     }
 
-    /// A column of the `entity_search` row, qualified.
+    /// A column of the `entity_search` row, qualified; the type keys are read
+    /// from the relation the statement reads them from, which holds them
+    /// under the same name.
     #[must_use]
     pub fn search_column(&self, column: EntitySearch) -> SimpleExpr {
-        Expr::col((self.search.clone(), column.into_iden()))
+        let relation = match column {
+            EntitySearch::EntityTypeNameKeys => &self.types,
+            EntitySearch::Table
+            | EntitySearch::EntityKey
+            | EntitySearch::AttributeNameKeys
+            | EntitySearch::AttributeInstanceNameKeys
+            | EntitySearch::AttributeInstanceKinds
+            | EntitySearch::ScopePaths
+            | EntitySearch::VerbatimScopePaths => &self.search,
+        };
+        Expr::col((relation.clone(), column.into_iden()))
+    }
+
+    /// A column of the `entity_location` row the statement reads, qualified.
+    #[must_use]
+    pub fn location_column(&self, column: EntityLocation) -> SimpleExpr {
+        Expr::col((self.location.clone(), column.into_iden()))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use crate::entity_row_refs::EntityRowRefs;
-    use andromeda_postgresql_schema::current::{Entities, EntitySearch};
+    use andromeda_postgresql_schema::current::{Entities, EntityLocation, EntitySearch};
     use andromeda_postgresql_seaquery::assert_statement_snapshot;
     use sea_query::{Alias, IntoIden, Query, SelectStatement, SimpleExpr};
 
@@ -193,7 +239,23 @@ mod tests {
         assert_statement_snapshot!("entity-row-refs-aliased-references-qualify-by-the-aliases-1", render(rows.entity_key_column()));
         assert_statement_snapshot!(
             "entity-row-refs-aliased-references-qualify-by-the-aliases-2",
-            render(rows.search_column(EntitySearch::Location))
+            render(rows.search_column(EntitySearch::ScopePaths))
+        );
+    }
+
+    /// A statement reading the location rows themselves reads the location and
+    /// the type keys from them, and every other search column from the search
+    /// row.
+    #[test]
+    fn a_statement_reading_location_rows_reads_the_types_from_their_copy() {
+        let rows = EntityRowRefs::aliased(None, Alias::new("e"), Alias::new("s")).located_by(Alias::new("l"));
+        assert_statement_snapshot!(
+            "entity-row-refs-a-statement-reading-location-rows-reads-the-types-from-their-copy",
+            Query::select()
+                .expr(rows.location_column(EntityLocation::Location))
+                .expr(rows.search_column(EntitySearch::EntityTypeNameKeys))
+                .expr(rows.search_column(EntitySearch::AttributeNameKeys))
+                .to_owned()
         );
     }
 

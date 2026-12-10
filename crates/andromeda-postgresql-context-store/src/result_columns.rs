@@ -340,15 +340,16 @@ pub(crate) mod fixtures {
             .collect()
     }
 
-    /// The expressions a rendered `SELECT` selects, in order.
+    /// The expressions a rendered `SELECT` selects, in order, up to its own
+    /// `FROM`, past the `FROM` of any subquery it selects.
     fn selected_items(sql: &str) -> Vec<String> {
-        let list = sql
-            .strip_prefix("SELECT ")
-            .and_then(|rest| rest.split(" FROM ").next())
-            .expect("a SELECT with a FROM");
+        let list = sql.strip_prefix("SELECT ").expect("a SELECT");
         let mut items = Vec::new();
         let (mut depth, mut item) = (0_usize, String::new());
-        for character in list.chars() {
+        for (at, character) in list.char_indices() {
+            if depth == 0 && list[at..].starts_with(" FROM ") {
+                break;
+            }
             match character {
                 '(' => {
                     depth += 1;

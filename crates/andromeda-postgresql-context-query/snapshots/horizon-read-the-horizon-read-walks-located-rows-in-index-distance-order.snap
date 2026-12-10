@@ -28,7 +28,7 @@ FROM
           "nearest"."location",
           "nearest"."location_expires_at"
         FROM
-          "entity_search" AS "nearest"
+          "entity_location" AS "nearest"
         WHERE
           "nearest"."location" IS NOT NULL
           AND (

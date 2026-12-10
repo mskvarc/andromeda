@@ -9,6 +9,8 @@
 #[cfg(test)]
 mod carrier_census;
 #[cfg(test)]
+mod entity_location;
+#[cfg(test)]
 mod entity_map;
 #[cfg(test)]
 mod extension;

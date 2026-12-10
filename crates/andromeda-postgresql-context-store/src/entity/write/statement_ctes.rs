@@ -47,10 +47,35 @@ pub(super) struct Ents;
 pub(crate) struct Srch;
 
 /// The `current_attributes` CTE, `attrs`: the attribute instance rows a
-/// set-write lands.
+/// create lands, or the stored rows an update rewrites in place.
 #[derive(Iden, Clone, Copy)]
 #[iden = "attrs"]
 pub(super) struct Attrs;
+
+/// The update's `current_attributes` insert CTE, `added`: the staged rows
+/// whose grain no row stores.
+#[derive(Iden, Clone, Copy)]
+#[iden = "added"]
+pub(super) struct Added;
+
+/// The `entity_location` insert CTE, `located`: the location rows of the
+/// Entities a create lands located, or an update gives their first
+/// `location`.
+#[derive(Iden, Clone, Copy)]
+#[iden = "located"]
+pub(super) struct Located;
+
+/// The update's `entity_location` update CTE, `relocated`: the stored
+/// location rows an update rewrites.
+#[derive(Iden, Clone, Copy)]
+#[iden = "relocated"]
+pub(super) struct Relocated;
+
+/// The delete's `entity_location` delete CTE, `unlocated`: the location rows
+/// of the identity rows a Temporal Evolution keeps.
+#[derive(Iden, Clone, Copy)]
+#[iden = "unlocated"]
+pub(super) struct Unlocated;
 
 /// The update's `current_attributes` delete CTE, `gone`: the stored instance
 /// rows of an overwritten entity whose grain the written state no longer

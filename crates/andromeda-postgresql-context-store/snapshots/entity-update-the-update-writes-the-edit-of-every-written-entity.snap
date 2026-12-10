@@ -34,6 +34,12 @@ WITH
       END
     ) AS "location",
     ST_GeomFromEWKB("d"."loc_reach") AS "location_reach",
+    (
+      CASE
+        WHEN (ST_IsValid(ST_GeomFromEWKB("d"."loc"))) THEN NULL
+        ELSE ST_GeomFromEWKB("d"."loc")
+      END
+    ) AS "location_written",
     "d"."loc_expires_at" AS "location_expires_at",
     "d"."expires_at" AS "expires_at",
     "d"."min_attribute_expires_at" AS "min_attribute_expires_at",
@@ -271,21 +277,7 @@ WITH
     "attribute_instance_name_keys" = "proj"."attribute_instance_name_keys",
     "attribute_instance_kinds" = "proj"."attribute_instance_kinds",
     "scope_paths" = "proj"."scope_paths",
-    "verbatim_scope_paths" = "proj"."verbatim_scope_paths",
-    "location_expires_at" = "proj"."location_expires_at",
-    "location" = (
-      CASE
-        WHEN ("proj"."loc_kept") THEN "entity_search"."location"
-        ELSE "proj"."location"
-      END
-    ),
-    "location_reach" = (
-      CASE
-        WHEN ("proj"."loc_kept") THEN "entity_search"."location_reach"
-        ELSE "proj"."location_reach"
-      END
-    ),
-    "written_xid" = pg_current_xact_id()
+    "verbatim_scope_paths" = "proj"."verbatim_scope_paths"
   FROM
     "ents",
     "proj"
@@ -310,20 +302,6 @@ WITH
       )
       OR (
         "entity_search"."verbatim_scope_paths" IS DISTINCT FROM "proj"."verbatim_scope_paths"
-      )
-      OR (
-        "entity_search"."location_expires_at" IS DISTINCT FROM "proj"."location_expires_at"
-      )
-      OR (
-        (NOT "proj"."loc_kept")
-        AND (
-          (
-            "entity_search"."location" IS DISTINCT FROM "proj"."location"
-          )
-          OR (
-            "entity_search"."location_reach" IS DISTINCT FROM "proj"."location_reach"
-          )
-        )
       )
     )
   RETURNING
@@ -403,6 +381,94 @@ WITH
     ("entity_type_name_key", "id")
   DO UPDATE SET
     "is_current_member" = TRUE
+),
+"relocated" AS (
+  UPDATE
+    "entity_location"
+  SET
+    "entity_type_name_keys" = "proj"."entity_type_name_keys",
+    "location_expires_at" = "proj"."location_expires_at",
+    "location" = (
+      CASE
+        WHEN ("proj"."loc_kept") THEN "entity_location"."location"
+        ELSE "proj"."location"
+      END
+    ),
+    "location_reach" = (
+      CASE
+        WHEN ("proj"."loc_kept") THEN "entity_location"."location_reach"
+        ELSE "proj"."location_reach"
+      END
+    ),
+    "location_written" = (
+      CASE
+        WHEN ("proj"."loc_kept") THEN "entity_location"."location_written"
+        ELSE "proj"."location_written"
+      END
+    ),
+    "written_xid" = pg_current_xact_id()
+  FROM
+    "ents",
+    "proj"
+  WHERE
+    "proj"."id" = "ents"."id"
+    AND "entity_location"."entity_key" = "ents"."entity_key"
+    AND (
+      (
+        "entity_location"."entity_type_name_keys" IS DISTINCT FROM "proj"."entity_type_name_keys"
+      )
+      OR (
+        "entity_location"."location_expires_at" IS DISTINCT FROM "proj"."location_expires_at"
+      )
+      OR (
+        (NOT "proj"."loc_kept")
+        AND (
+          (
+            "entity_location"."location" IS DISTINCT FROM "proj"."location"
+          )
+          OR (
+            "entity_location"."location_reach" IS DISTINCT FROM "proj"."location_reach"
+          )
+          OR (
+            "entity_location"."location_written" IS DISTINCT FROM "proj"."location_written"
+          )
+        )
+      )
+    )
+),
+"located" AS (
+  INSERT INTO
+    "entity_location" (
+      "entity_key",
+      "entity_type_name_keys",
+      "location_expires_at",
+      "location",
+      "location_reach",
+      "location_written"
+    )
+  SELECT
+    "ents"."entity_key",
+    "proj"."entity_type_name_keys",
+    "proj"."location_expires_at",
+    "proj"."location",
+    "proj"."location_reach",
+    "proj"."location_written"
+  FROM
+    "ents"
+    JOIN "proj" ON "proj"."id" = "ents"."id"
+  WHERE
+    "proj"."location" IS NOT NULL
+    AND (NOT "proj"."loc_kept")
+    AND (
+      NOT EXISTS (
+        SELECT
+          1
+        FROM
+          "entity_location" AS "held"
+        WHERE
+          "held"."entity_key" = "ents"."entity_key"
+      )
+    )
 ),
 "instances" AS (
   SELECT
@@ -648,6 +714,135 @@ WITH
     )
 ),
 "attrs" AS (
+  UPDATE
+    "current_attributes"
+  SET
+    "is_hoisted" = "restated"."is_hoisted",
+    "ordinal" = "restated"."ordinal",
+    "attribute_kind" = "restated"."attribute_kind",
+    "value_kind" = "restated"."value_kind",
+    "value_number" = "restated"."value_number",
+    "value_string" = "restated"."value_string",
+    "value_long_text" = "restated"."value_long_text",
+    "value_boolean" = "restated"."value_boolean",
+    "value_date_time" = "restated"."value_date_time",
+    "value_geometry" = "restated"."value_geometry",
+    "value_geometry_reach" = "restated"."value_geometry_reach",
+    "value_geometry_members" = "restated"."value_geometry_members",
+    "value_object" = "restated"."value_object",
+    "value_uri" = "restated"."value_uri",
+    "value_long_uri" = "restated"."value_long_uri",
+    "value_datatype_key" = "restated"."value_datatype_key",
+    "value_language" = "restated"."value_language",
+    "value_type_key" = "restated"."value_type_key",
+    "object_type_keys" = "restated"."object_type_keys",
+    "unit_code_id" = "restated"."unit_code_id",
+    "observed_at" = "restated"."observed_at",
+    "modified_at" = "restated"."modified_at",
+    "expires_at" = "restated"."expires_at",
+    "sub_attributes" = "restated"."sub_attributes",
+    "sub_eq_keys" = "restated"."sub_eq_keys",
+    "value_geometry_valid" = "restated"."value_geometry_valid"
+  FROM
+    (
+      SELECT
+        "ents"."entity_key",
+        "instances"."attribute_name_key",
+        "instances"."dataset_key",
+        "instances"."is_hoisted",
+        "instances"."ordinal",
+        "instances"."attribute_kind",
+        "instances"."value_kind",
+        "instances"."value_number",
+        "instances"."value_string",
+        "instances"."value_long_text",
+        "instances"."value_boolean",
+        "instances"."value_date_time",
+        "instances"."value_geometry",
+        "instances"."value_geometry_reach",
+        "instances"."value_geometry_members",
+        "instances"."value_object",
+        "instances"."value_uri",
+        "instances"."value_long_uri",
+        "instances"."value_datatype_key",
+        "instances"."value_language",
+        "instances"."value_type_key",
+        "instances"."object_type_keys",
+        "instances"."unit_code_id",
+        "instances"."observed_at",
+        "instances"."created_at",
+        "instances"."modified_at",
+        "instances"."expires_at",
+        "instances"."sub_attributes",
+        "instances"."sub_eq_keys",
+        "instances"."value_geometry_valid"
+      FROM
+        "ents"
+        JOIN "instances" ON "instances"."id" = "ents"."id" OFFSET 0
+    ) AS "restated"
+  WHERE
+    "current_attributes"."entity_key" = "restated"."entity_key"
+    AND "current_attributes"."attribute_name_key" = "restated"."attribute_name_key"
+    AND "current_attributes"."dataset_key" = "restated"."dataset_key"
+    AND (
+      (
+        "current_attributes"."is_hoisted",
+        "current_attributes"."ordinal",
+        "current_attributes"."attribute_kind",
+        "current_attributes"."value_kind",
+        "current_attributes"."value_number",
+        "current_attributes"."value_string",
+        "current_attributes"."value_long_text",
+        "current_attributes"."value_boolean",
+        "current_attributes"."value_date_time",
+        "current_attributes"."value_geometry",
+        "current_attributes"."value_geometry_reach",
+        "current_attributes"."value_geometry_members",
+        "current_attributes"."value_object",
+        "current_attributes"."value_uri",
+        "current_attributes"."value_long_uri",
+        "current_attributes"."value_datatype_key",
+        "current_attributes"."value_language",
+        "current_attributes"."value_type_key",
+        "current_attributes"."object_type_keys",
+        "current_attributes"."unit_code_id",
+        "current_attributes"."observed_at",
+        "current_attributes"."modified_at",
+        "current_attributes"."expires_at",
+        "current_attributes"."sub_attributes",
+        "current_attributes"."sub_eq_keys",
+        "current_attributes"."value_geometry_valid"
+      ) IS DISTINCT FROM (
+        "restated"."is_hoisted",
+        "restated"."ordinal",
+        "restated"."attribute_kind",
+        "restated"."value_kind",
+        "restated"."value_number",
+        "restated"."value_string",
+        "restated"."value_long_text",
+        "restated"."value_boolean",
+        "restated"."value_date_time",
+        "restated"."value_geometry",
+        "restated"."value_geometry_reach",
+        "restated"."value_geometry_members",
+        "restated"."value_object",
+        "restated"."value_uri",
+        "restated"."value_long_uri",
+        "restated"."value_datatype_key",
+        "restated"."value_language",
+        "restated"."value_type_key",
+        "restated"."object_type_keys",
+        "restated"."unit_code_id",
+        "restated"."observed_at",
+        "restated"."modified_at",
+        "restated"."expires_at",
+        "restated"."sub_attributes",
+        "restated"."sub_eq_keys",
+        "restated"."value_geometry_valid"
+      )
+    )
+),
+"added" AS (
   INSERT INTO
     "current_attributes" (
       "entity_key",
@@ -715,94 +910,16 @@ WITH
   FROM
     "ents"
     JOIN "instances" ON "instances"."id" = "ents"."id"
-  ON CONFLICT
-    (
-      "entity_key",
-      "attribute_name_key",
-      "dataset_key"
-    )
-  DO UPDATE SET
-    "is_hoisted" = "excluded"."is_hoisted",
-    "ordinal" = "excluded"."ordinal",
-    "attribute_kind" = "excluded"."attribute_kind",
-    "value_kind" = "excluded"."value_kind",
-    "value_number" = "excluded"."value_number",
-    "value_string" = "excluded"."value_string",
-    "value_long_text" = "excluded"."value_long_text",
-    "value_boolean" = "excluded"."value_boolean",
-    "value_date_time" = "excluded"."value_date_time",
-    "value_geometry" = "excluded"."value_geometry",
-    "value_geometry_reach" = "excluded"."value_geometry_reach",
-    "value_geometry_members" = "excluded"."value_geometry_members",
-    "value_object" = "excluded"."value_object",
-    "value_uri" = "excluded"."value_uri",
-    "value_long_uri" = "excluded"."value_long_uri",
-    "value_datatype_key" = "excluded"."value_datatype_key",
-    "value_language" = "excluded"."value_language",
-    "value_type_key" = "excluded"."value_type_key",
-    "object_type_keys" = "excluded"."object_type_keys",
-    "unit_code_id" = "excluded"."unit_code_id",
-    "observed_at" = "excluded"."observed_at",
-    "modified_at" = "excluded"."modified_at",
-    "expires_at" = "excluded"."expires_at",
-    "sub_attributes" = "excluded"."sub_attributes",
-    "sub_eq_keys" = "excluded"."sub_eq_keys",
-    "value_geometry_valid" = "excluded"."value_geometry_valid"
   WHERE
-    (
-      "current_attributes"."is_hoisted",
-      "current_attributes"."ordinal",
-      "current_attributes"."attribute_kind",
-      "current_attributes"."value_kind",
-      "current_attributes"."value_number",
-      "current_attributes"."value_string",
-      "current_attributes"."value_long_text",
-      "current_attributes"."value_boolean",
-      "current_attributes"."value_date_time",
-      "current_attributes"."value_geometry",
-      "current_attributes"."value_geometry_reach",
-      "current_attributes"."value_geometry_members",
-      "current_attributes"."value_object",
-      "current_attributes"."value_uri",
-      "current_attributes"."value_long_uri",
-      "current_attributes"."value_datatype_key",
-      "current_attributes"."value_language",
-      "current_attributes"."value_type_key",
-      "current_attributes"."object_type_keys",
-      "current_attributes"."unit_code_id",
-      "current_attributes"."observed_at",
-      "current_attributes"."modified_at",
-      "current_attributes"."expires_at",
-      "current_attributes"."sub_attributes",
-      "current_attributes"."sub_eq_keys",
-      "current_attributes"."value_geometry_valid"
-    ) IS DISTINCT FROM (
-      "excluded"."is_hoisted",
-      "excluded"."ordinal",
-      "excluded"."attribute_kind",
-      "excluded"."value_kind",
-      "excluded"."value_number",
-      "excluded"."value_string",
-      "excluded"."value_long_text",
-      "excluded"."value_boolean",
-      "excluded"."value_date_time",
-      "excluded"."value_geometry",
-      "excluded"."value_geometry_reach",
-      "excluded"."value_geometry_members",
-      "excluded"."value_object",
-      "excluded"."value_uri",
-      "excluded"."value_long_uri",
-      "excluded"."value_datatype_key",
-      "excluded"."value_language",
-      "excluded"."value_type_key",
-      "excluded"."object_type_keys",
-      "excluded"."unit_code_id",
-      "excluded"."observed_at",
-      "excluded"."modified_at",
-      "excluded"."expires_at",
-      "excluded"."sub_attributes",
-      "excluded"."sub_eq_keys",
-      "excluded"."value_geometry_valid"
+    NOT EXISTS (
+      SELECT
+        1
+      FROM
+        "current_attributes" AS "stored"
+      WHERE
+        "stored"."entity_key" = "ents"."entity_key"
+        AND "stored"."attribute_name_key" = "instances"."attribute_name_key"
+        AND "stored"."dataset_key" = "instances"."dataset_key"
     )
 ),
 "census_shapes" AS (

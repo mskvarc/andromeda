@@ -1,10 +1,10 @@
 //! How a set-write stages one hoisted geometry of one entity row.
 //!
-//! The search row holds the projection of the default `location`,
-//! `observationSpace` and `operationSpace` geometries (clause 4.7). Projecting
-//! one parses its EWKB, validates it and compares it with the stored column, in
-//! proportion to its positions, so an update that leaves a geometry as the row
-//! already holds it stages no geometry at all and the row keeps its column.
+//! The location row holds the projection of the default `location` geometry
+//! (clause 4.7). Projecting it parses its EWKB, validates it and compares it
+//! with the stored column, in proportion to its positions, so an update that
+//! leaves the geometry as the row already holds it stages no geometry at all
+//! and the row keeps its column.
 
 use crate::{error::ContextStoreError, store_invariant::StoreInvariant};
 use andromeda_ngsi_ld_geometry::form::GeometryForm;
@@ -13,10 +13,10 @@ use andromeda_postgresql_encoding::ewkb_binding::{geometry_bytes, reach_bytes};
 /// What one set-write row says of one hoisted geometry column.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StagedGeometry<G> {
-    /// The row keeps the geometry its stored search row holds.
+    /// The row keeps the geometry its stored location row holds.
     ///
     /// Only an update that holds against the version it read may stage this:
-    /// the search row is then still the projection of the state the update
+    /// the location row is then still the projection of the state the update
     /// was computed from, whose geometry the update did not change.
     Kept,
     /// The row takes this geometry, `None` being no geometry.
@@ -82,7 +82,7 @@ impl StagedGeometry<HoistedEwkb> {
         matches!(self, StagedGeometry::Kept)
     }
 
-    /// The EWKB a row that creates its search row binds.
+    /// The EWKB a row that creates its Entity binds.
     ///
     /// # Errors
     ///
@@ -161,7 +161,7 @@ mod tests {
         assert!(staged.ewkb().and_then(HoistedEwkb::reach).is_some(), "{staged:?}");
     }
 
-    /// A row that creates its search row has no stored geometry to keep.
+    /// A row that creates its Entity has no stored geometry to keep.
     #[test]
     fn an_inserting_statement_refuses_a_kept_geometry() {
         let column = vec![StagedGeometry::Written(None), StagedGeometry::Kept];

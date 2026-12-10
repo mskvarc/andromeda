@@ -1,0 +1,130 @@
+---
+source: crates/andromeda-postgresql-context-store/src/current_attribute/write.rs
+---
+UPDATE
+  "current_attributes"
+SET
+  "is_hoisted" = "restated"."is_hoisted",
+  "ordinal" = "restated"."ordinal",
+  "attribute_kind" = "restated"."attribute_kind",
+  "value_kind" = "restated"."value_kind",
+  "value_number" = "restated"."value_number",
+  "value_string" = "restated"."value_string",
+  "value_long_text" = "restated"."value_long_text",
+  "value_boolean" = "restated"."value_boolean",
+  "value_date_time" = "restated"."value_date_time",
+  "value_geometry" = "restated"."value_geometry",
+  "value_geometry_reach" = "restated"."value_geometry_reach",
+  "value_geometry_members" = "restated"."value_geometry_members",
+  "value_object" = "restated"."value_object",
+  "value_uri" = "restated"."value_uri",
+  "value_long_uri" = "restated"."value_long_uri",
+  "value_datatype_key" = "restated"."value_datatype_key",
+  "value_language" = "restated"."value_language",
+  "value_type_key" = "restated"."value_type_key",
+  "object_type_keys" = "restated"."object_type_keys",
+  "unit_code_id" = "restated"."unit_code_id",
+  "observed_at" = "restated"."observed_at",
+  "modified_at" = "restated"."modified_at",
+  "expires_at" = "restated"."expires_at",
+  "sub_attributes" = "restated"."sub_attributes",
+  "sub_eq_keys" = "restated"."sub_eq_keys",
+  "value_geometry_valid" = "restated"."value_geometry_valid"
+FROM
+  (
+    SELECT
+      "ins"."entity_key",
+      "instances"."attribute_name_key",
+      "instances"."dataset_key",
+      "instances"."is_hoisted",
+      "instances"."ordinal",
+      "instances"."attribute_kind",
+      "instances"."value_kind",
+      "instances"."value_number",
+      "instances"."value_string",
+      "instances"."value_long_text",
+      "instances"."value_boolean",
+      "instances"."value_date_time",
+      "instances"."value_geometry",
+      "instances"."value_geometry_reach",
+      "instances"."value_geometry_members",
+      "instances"."value_object",
+      "instances"."value_uri",
+      "instances"."value_long_uri",
+      "instances"."value_datatype_key",
+      "instances"."value_language",
+      "instances"."value_type_key",
+      "instances"."object_type_keys",
+      "instances"."unit_code_id",
+      "instances"."observed_at",
+      "instances"."created_at",
+      "instances"."modified_at",
+      "instances"."expires_at",
+      "instances"."sub_attributes",
+      "instances"."sub_eq_keys",
+      "instances"."value_geometry_valid"
+    FROM
+      "ins"
+      JOIN "instances" ON "instances"."id" = "ins"."id" OFFSET 0
+  ) AS "restated"
+WHERE
+  "current_attributes"."entity_key" = "restated"."entity_key"
+  AND "current_attributes"."attribute_name_key" = "restated"."attribute_name_key"
+  AND "current_attributes"."dataset_key" = "restated"."dataset_key"
+  AND (
+    (
+      "current_attributes"."is_hoisted",
+      "current_attributes"."ordinal",
+      "current_attributes"."attribute_kind",
+      "current_attributes"."value_kind",
+      "current_attributes"."value_number",
+      "current_attributes"."value_string",
+      "current_attributes"."value_long_text",
+      "current_attributes"."value_boolean",
+      "current_attributes"."value_date_time",
+      "current_attributes"."value_geometry",
+      "current_attributes"."value_geometry_reach",
+      "current_attributes"."value_geometry_members",
+      "current_attributes"."value_object",
+      "current_attributes"."value_uri",
+      "current_attributes"."value_long_uri",
+      "current_attributes"."value_datatype_key",
+      "current_attributes"."value_language",
+      "current_attributes"."value_type_key",
+      "current_attributes"."object_type_keys",
+      "current_attributes"."unit_code_id",
+      "current_attributes"."observed_at",
+      "current_attributes"."modified_at",
+      "current_attributes"."expires_at",
+      "current_attributes"."sub_attributes",
+      "current_attributes"."sub_eq_keys",
+      "current_attributes"."value_geometry_valid"
+    ) IS DISTINCT FROM (
+      "restated"."is_hoisted",
+      "restated"."ordinal",
+      "restated"."attribute_kind",
+      "restated"."value_kind",
+      "restated"."value_number",
+      "restated"."value_string",
+      "restated"."value_long_text",
+      "restated"."value_boolean",
+      "restated"."value_date_time",
+      "restated"."value_geometry",
+      "restated"."value_geometry_reach",
+      "restated"."value_geometry_members",
+      "restated"."value_object",
+      "restated"."value_uri",
+      "restated"."value_long_uri",
+      "restated"."value_datatype_key",
+      "restated"."value_language",
+      "restated"."value_type_key",
+      "restated"."object_type_keys",
+      "restated"."unit_code_id",
+      "restated"."observed_at",
+      "restated"."modified_at",
+      "restated"."expires_at",
+      "restated"."sub_attributes",
+      "restated"."sub_eq_keys",
+      "restated"."value_geometry_valid"
+    )
+  )

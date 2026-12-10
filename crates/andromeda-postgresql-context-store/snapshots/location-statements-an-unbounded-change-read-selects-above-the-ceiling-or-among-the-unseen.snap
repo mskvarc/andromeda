@@ -22,23 +22,23 @@ UNION ALL
       FROM
         "entity_type_names"
       WHERE
-        "entity_type_names"."entity_type_name_key" = ANY("entity_search"."entity_type_name_keys")
+        "entity_type_names"."entity_type_name_key" = ANY("entity_location"."entity_type_name_keys")
       ORDER BY
         array_position(
-          "entity_search"."entity_type_name_keys",
+          "entity_location"."entity_type_name_keys",
           "entity_type_names"."entity_type_name_key"
         ) ASC
     ),
-    "entity_search"."location"::bytea
+    "entity_location"."location"::bytea
   FROM
     "entities"
-    JOIN "entity_search" ON "entity_search"."entity_key" = "entities"."entity_key"
+    JOIN "entity_location" ON "entity_location"."entity_key" = "entities"."entity_key"
   WHERE
     (
-      "entity_search"."written_xid" >= ($1::text::xid8)
-      OR "entity_search"."written_xid" = ANY($2::text[]::xid8[])
+      "entity_location"."written_xid" >= ($1::text::xid8)
+      OR "entity_location"."written_xid" = ANY($2::text[]::xid8[])
     )
-    AND "entity_search"."written_xid" < pg_snapshot_xmax(pg_current_snapshot())
+    AND "entity_location"."written_xid" < pg_snapshot_xmax(pg_current_snapshot())
 )
 1: BigInt 42
 2: Array ARRAY [17,40]

@@ -202,6 +202,7 @@ mod tests {
                 HeapTarget::NotificationDeliveries,
                 HeapTarget::EntitySearch,
                 HeapTarget::TemporalAttributeStreams,
+                HeapTarget::EntityLocation,
             ]
         );
         assert_eq!(Branch::Snapshot(key(7)).qualified("entities"), "snap_7.entities");

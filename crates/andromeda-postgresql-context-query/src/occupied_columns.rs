@@ -16,7 +16,7 @@
 //!   scalar subquery, and only the index yields the order, so the probe reads
 //!   the index whatever the estimate. A geometry is read in entity order, which
 //!   its attribute-led B-tree on the entity key yields over every row but the
-//!   default `location` instance's, held hoisted on the search row. The probe
+//!   default `location` instance's, held hoisted on the location row. The probe
 //!   states that bound too, which changes no gate: no `location` instance
 //!   occupies a number or date-time column, so no value walk of `location` opens;
 //! - the three columns no B-tree orders (an object, a long text, a long URI)
