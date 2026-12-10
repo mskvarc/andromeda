@@ -1,0 +1,145 @@
+---
+source: crates/andromeda-postgresql-context-store/src/entity/write/insert.rs
+---
+INSERT INTO
+  "entities" (
+    "id",
+    "created_at",
+    "modified_at",
+    "expires_at",
+    "min_attribute_expires_at",
+    "evolution_created_at",
+    "evolution_modified_at",
+    "evolution_type_name_keys",
+    "evolution_active_until"
+  )
+SELECT
+  "proj"."id",
+  $1,
+  $2,
+  "proj"."expires_at",
+  "proj"."min_attribute_expires_at",
+  (
+    CASE
+      WHEN ("proj"."establishes_evolution") THEN $3
+      ELSE NULL
+    END
+  ),
+  (
+    CASE
+      WHEN ("proj"."establishes_evolution") THEN $4
+      ELSE NULL
+    END
+  ),
+  (
+    CASE
+      WHEN ("proj"."establishes_evolution") THEN "proj"."entity_type_name_keys"
+      ELSE NULL
+    END
+  ),
+  (
+    CASE
+      WHEN (
+        "proj"."establishes_evolution"
+        AND cardinality("proj"."attribute_instance_name_keys") > 0
+      ) THEN date_trunc(
+        'hour',
+        GREATEST($5, "proj"."latest_observed_at"),
+        'UTC'
+      ) + (make_interval(secs => $6))
+      ELSE NULL
+    END
+  )
+FROM
+  "proj"
+ON CONFLICT
+  ("id")
+DO UPDATE SET
+  "created_at" = (
+    CASE
+      WHEN (
+        GREATEST(
+          "entities"."modified_at",
+          "entities"."evolution_modified_at",
+          "entities"."deleted_or_queued_at"
+        ) > $7
+      ) THEN "entities"."created_at"
+      ELSE "excluded"."created_at"
+    END
+  ),
+  "modified_at" = (
+    CASE
+      WHEN (
+        GREATEST(
+          "entities"."modified_at",
+          "entities"."evolution_modified_at",
+          "entities"."deleted_or_queued_at"
+        ) > $8
+      ) THEN "entities"."modified_at"
+      ELSE "excluded"."modified_at"
+    END
+  ),
+  "expires_at" = (
+    CASE
+      WHEN (
+        GREATEST(
+          "entities"."modified_at",
+          "entities"."evolution_modified_at",
+          "entities"."deleted_or_queued_at"
+        ) > $9
+      ) THEN "entities"."expires_at"
+      ELSE "excluded"."expires_at"
+    END
+  ),
+  "min_attribute_expires_at" = (
+    CASE
+      WHEN (
+        GREATEST(
+          "entities"."modified_at",
+          "entities"."evolution_modified_at",
+          "entities"."deleted_or_queued_at"
+        ) > $10
+      ) THEN "entities"."min_attribute_expires_at"
+      ELSE "excluded"."min_attribute_expires_at"
+    END
+  ),
+  "write_count" = (
+    CASE
+      WHEN (
+        GREATEST(
+          "entities"."modified_at",
+          "entities"."evolution_modified_at",
+          "entities"."deleted_or_queued_at"
+        ) > $11
+      ) THEN "entities"."write_count"
+      ELSE "entities"."write_count" + 1
+    END
+  )
+WHERE
+  "entities"."created_at" IS NULL
+RETURNING
+  "new"."entity_key",
+  "new"."id",
+  "old"."entity_key" IS NULL
+  AND "new"."evolution_created_at" IS NOT NULL,
+  (
+    CASE
+      WHEN ("new"."created_at" IS NULL) THEN GREATEST(
+        "old"."modified_at",
+        "old"."evolution_modified_at",
+        "old"."deleted_or_queued_at"
+      )
+      ELSE NULL
+    END
+  )
+1: ChronoDateTimeUtc '2026-01-01 00:00:00.000000 +00:00'
+2: ChronoDateTimeUtc '2026-01-01 00:00:00.000000 +00:00'
+3: ChronoDateTimeUtc '2026-01-01 00:00:00.000000 +00:00'
+4: ChronoDateTimeUtc '2026-01-01 00:00:00.000000 +00:00'
+5: ChronoDateTimeUtc '2026-01-01 00:00:00.000000 +00:00'
+6: Double 3600
+7: ChronoDateTimeUtc '2026-01-01 00:00:00.000000 +00:00'
+8: ChronoDateTimeUtc '2026-01-01 00:00:00.000000 +00:00'
+9: ChronoDateTimeUtc '2026-01-01 00:00:00.000000 +00:00'
+10: ChronoDateTimeUtc '2026-01-01 00:00:00.000000 +00:00'
+11: ChronoDateTimeUtc '2026-01-01 00:00:00.000000 +00:00'

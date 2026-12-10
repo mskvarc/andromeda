@@ -154,4 +154,12 @@ pub enum PgStatUserTables {
     NLiveTup,
     /// The estimated dead rows, those no vacuum has removed yet.
     NDeadTup,
+    /// The rows inserted since the statistics were last reset.
+    NTupIns,
+    /// The rows updated since the statistics were last reset, heap-only
+    /// updates included.
+    NTupUpd,
+    /// The heap-only updates among `n_tup_upd`: those that wrote no index
+    /// entry.
+    NTupHotUpd,
 }

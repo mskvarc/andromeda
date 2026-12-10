@@ -1,0 +1,44 @@
+---
+source: crates/andromeda-postgresql-context-store/src/entity/write/insert.rs
+---
+SELECT
+  "proj"."id",
+  $1,
+  $1,
+  "proj"."expires_at",
+  "proj"."min_attribute_expires_at",
+  (
+    CASE
+      WHEN ("proj"."establishes_evolution") THEN $1
+      ELSE NULL
+    END
+  ),
+  (
+    CASE
+      WHEN ("proj"."establishes_evolution") THEN $1
+      ELSE NULL
+    END
+  ),
+  (
+    CASE
+      WHEN ("proj"."establishes_evolution") THEN "proj"."entity_type_name_keys"
+      ELSE NULL
+    END
+  ),
+  (
+    CASE
+      WHEN (
+        "proj"."establishes_evolution"
+        AND cardinality("proj"."attribute_instance_name_keys") > 0
+      ) THEN date_trunc(
+        'hour',
+        GREATEST($1, "proj"."latest_observed_at"),
+        'UTC'
+      ) + (make_interval(secs => $2))
+      ELSE NULL
+    END
+  )
+FROM
+  "proj"
+1: ChronoDateTimeUtc '2026-01-01 00:00:00.000000 +00:00'
+2: Double 3600

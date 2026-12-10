@@ -39,7 +39,7 @@ use andromeda_postgresql_seaquery::{
     clock::now,
     conflict_image::Excluded,
     external_arguments::{ExternalArguments, ExternallyBound},
-    pg_array::has_elements,
+    pg_array::{has_elements, nullable_array},
     returning_image::{New, Old},
     unnest::UnnestAliased,
 };
@@ -51,11 +51,13 @@ use sea_query::{
     CommonTableExpression,
     Expr,
     ExprTrait,
+    Func,
     InsertStatement,
     IntoIden,
     Keyword,
     OnConflict,
     Query,
+    SelectStatement,
     SimpleExpr,
     WithClause,
     WithQuery,
@@ -67,14 +69,15 @@ use sqlx::{Postgres, Transaction};
 /// establishing the Temporal Evolution of those staged as establishing it.
 ///
 /// ```sql
-/// WITH proj AS (SELECT … FROM UNNEST($1::text[], …, $12::boolean[]) AS d(…)),
+/// WITH proj AS (SELECT … FROM UNNEST($1::text[], …, $n::boolean[], $m::timestamptz[]) AS d(…)),
 ///      stamped(entity_key, id, established, latest_instant) AS
 ///              (INSERT INTO entities (id, created_at, modified_at, expires_at, min_attribute_expires_at,
 ///                                     evolution_created_at, evolution_modified_at, evolution_type_name_keys,
 ///                                     evolution_active_until)
 ///              SELECT proj.id, $accepted_at, $accepted_at, …, CASE WHEN proj.establishes_evolution THEN $accepted_at END, …,
 ///                     CASE WHEN proj.establishes_evolution AND cardinality(proj.attribute_instance_name_keys) > 0
-///                          THEN date_trunc('hour', $accepted_at, 'UTC') + make_interval(secs => 3600) END FROM proj
+///                          THEN date_trunc('hour', GREATEST($accepted_at, proj.latest_observed_at), 'UTC')
+///                               + make_interval(secs => 3600) END FROM proj
 ///              ON CONFLICT (id) DO UPDATE SET created_at = CASE WHEN <latest of entities> > $accepted_at
 ///                                                               THEN entities.created_at ELSE excluded.created_at END, …,
 ///              write_count = CASE WHEN … THEN entities.write_count ELSE entities.write_count + 1 END
@@ -140,9 +143,12 @@ use sqlx::{Postgres, Transaction};
 /// identity row is minted with that evolution and with its memberships on
 /// both sides, which the history application then leaves as they are, so
 /// each row is written once. The row of an entity with attribute instances
-/// is minted with the activity horizon of `accepted_at` too: every entry the
-/// create records is created and modified then, so the history raises it
-/// only for an `observedAt` in a later hour. The conflict action does not
+/// is minted with the activity horizon its history reaches too: every entry
+/// the create records is created and modified at `accepted_at` and observed
+/// at its instance's `observedAt`, so the horizon covers the later of
+/// `accepted_at` and the latest `observedAt` staged for the entity, and the
+/// history raises it only for an instant the staging did not see. The
+/// conflict action does not
 /// touch the evolution columns, so an identity row that existed keeps the
 /// evolution it held, and `established` says which rows were minted with one.
 ///
@@ -160,6 +166,7 @@ pub(super) fn entity_insert_statement<'entities>(
     let mut external = ExternalArguments::default();
     let mut staged_entities = entity_arrays(entities, &written_column(&entities.locations)?, &mut external);
     staged_entities.push(Expr::val(entities.establishes_evolution.clone())); // clone: the bound value owns its array.
+    staged_entities.push(nullable_array(entities.latest_observed_ats.iter().copied()));
     let instance_arrays = rows.into_arrays(&mut external);
 
     let identity = identity_insert(target, accepted_at)?;
@@ -266,27 +273,10 @@ fn identity_insert(target: &ContextTarget, accepted_at: DateTime<Utc>) -> Result
         Entities::EvolutionTypeNameKeys,
         Entities::EvolutionActiveUntil,
     ];
-    let established_when =
-        |condition: SimpleExpr, value: SimpleExpr| -> SimpleExpr { CaseStatement::new().case(condition, value).finally(Keyword::Null).into() };
-    let established = |value: SimpleExpr| established_when(projected(StagedColumn::EstablishesEvolution), value);
-    let recorded_instances = projected(StagedColumn::EstablishesEvolution).and(has_elements(projected(EntitySearch::AttributeInstanceNameKeys)));
     identity
         .into_table(table_of(target, Entities::Table))
         .columns([Entities::Id].into_iter().chain(current_state).chain(evolution))
-        .select_from(
-            Query::select()
-                .expr(projected(Entities::Id))
-                .expr(Expr::val(accepted_at))
-                .expr(Expr::val(accepted_at))
-                .expr(projected(Entities::ExpiresAt))
-                .expr(projected(Entities::MinAttributeExpiresAt))
-                .expr(established(Expr::val(accepted_at)))
-                .expr(established(Expr::val(accepted_at)))
-                .expr(established(projected(EntitySearch::EntityTypeNameKeys)))
-                .expr(established_when(recorded_instances, horizon_of(Expr::val(accepted_at))))
-                .from(Proj)
-                .take(),
-        )?;
+        .select_from(minted_identities(accepted_at))?;
     let refused = predates(latest_instant(Entities::Table), accepted_at);
     let mut revival = OnConflict::column(Entities::Id);
     for column in current_state {
@@ -314,6 +304,32 @@ fn identity_insert(target: &ContextTarget, accepted_at: DateTime<Utc>) -> Result
             ]),
         );
     Ok(identity)
+}
+
+/// The identity rows a create mints from `proj`, in the insert's column
+/// order: created and modified at `accepted_at`, and minted with the Temporal
+/// Evolution of an entity staged as establishing one. The activity horizon of
+/// an Evolution with attribute instances covers the later of `accepted_at`
+/// and the latest `observedAt` staged for it (`GREATEST` skips a NULL one),
+/// the latest instant its history records.
+fn minted_identities(accepted_at: DateTime<Utc>) -> SelectStatement {
+    let established_when =
+        |condition: SimpleExpr, value: SimpleExpr| -> SimpleExpr { CaseStatement::new().case(condition, value).finally(Keyword::Null).into() };
+    let established = |value: SimpleExpr| established_when(projected(StagedColumn::EstablishesEvolution), value);
+    let recorded_instances = projected(StagedColumn::EstablishesEvolution).and(has_elements(projected(EntitySearch::AttributeInstanceNameKeys)));
+    let reached = Func::greatest([Expr::val(accepted_at), projected(StagedColumn::LatestObservedAt)]).into();
+    Query::select()
+        .expr(projected(Entities::Id))
+        .expr(Expr::val(accepted_at))
+        .expr(Expr::val(accepted_at))
+        .expr(projected(Entities::ExpiresAt))
+        .expr(projected(Entities::MinAttributeExpiresAt))
+        .expr(established(Expr::val(accepted_at)))
+        .expr(established(Expr::val(accepted_at)))
+        .expr(established(projected(EntitySearch::EntityTypeNameKeys)))
+        .expr(established_when(recorded_instances, horizon_of(reached)))
+        .from(Proj)
+        .take()
 }
 
 impl EntityRepository {
@@ -379,13 +395,17 @@ mod tests {
         current_attribute::{staged_rows::StagedRows, staging::ROW_COLUMNS},
         entity::{
             params::PreparedEntityColumns,
-            write::{insert::entity_insert_statement, placeholders, staging::insert_staging_columns},
+            write::{
+                insert::{entity_insert_statement, identity_insert, minted_identities},
+                placeholders,
+                staging::insert_staging_columns,
+            },
         },
         statement_text::text_of_query,
     };
     use andromeda_architecture_checks::assert_named_snapshot;
     use andromeda_context_space::context_target::ContextTarget;
-    use andromeda_postgresql_seaquery::statement_snapshot::laid_out;
+    use andromeda_postgresql_seaquery::{assert_statement_snapshot, statement_snapshot::laid_out};
     use chrono::{DateTime, Utc};
     use std::collections::BTreeSet;
 
@@ -410,7 +430,7 @@ mod tests {
     }
 
     #[test]
-    fn the_insert_binds_contiguous_placeholders_and_names_its_staging_columns() {
+    fn the_insert_binds_contiguous_placeholders() {
         let sql = insert();
         // The conflict action binds the write instant once more in the
         // refusal each of the five columns it sets tests.
@@ -418,12 +438,6 @@ mod tests {
         pretty_assertions::assert_eq!(
             placeholders(&sql),
             (1..=u32::try_from(binds).expect("a small count")).collect::<BTreeSet<u32>>()
-        );
-        assert!(
-            sql.contains(
-                " AS d(id, entity_type_name_keys_literal, attribute_name_keys_literal, attribute_instance_name_keys_literal, attribute_instance_kinds_literal, scope_paths_json, verbatim_scope_paths_json, loc, loc_reach, loc_expires_at, expires_at, min_attribute_expires_at, establishes_evolution)"
-            ),
-            "{sql}"
         );
     }
 
@@ -528,34 +542,11 @@ mod tests {
     /// insert minted carries the evolution it was asked to establish.
     #[test]
     fn the_insert_keeps_its_conflict_clause_and_revives_an_evolution_alone() {
+        assert_statement_snapshot!(
+            "entity-insert-the-insert-keeps-its-conflict-clause-and-revives-an-evolution-alone",
+            identity_insert(&ContextTarget::Live, accepted_at()).expect("the fixed identity insert builds")
+        );
         let sql = insert();
-        assert!(
-            sql.contains(concat!(
-                r#"SELECT "proj"."id", $12, $13, "proj"."expires_at", "proj"."min_attribute_expires_at", "#,
-                r#"(CASE WHEN ("proj"."establishes_evolution") THEN $14 ELSE NULL END), (CASE WHEN ("proj"."establishes_evolution") THEN $15 ELSE NULL END), "#,
-                r#"(CASE WHEN ("proj"."establishes_evolution") THEN "proj"."entity_type_name_keys" ELSE NULL END), "#,
-                r#"(CASE WHEN ("proj"."establishes_evolution" AND cardinality("proj"."attribute_instance_name_keys") > 0) "#,
-                r#"THEN date_trunc('hour', $16, 'UTC') + (make_interval(secs => $17)) ELSE NULL END) FROM "proj" "#,
-                r#"ON CONFLICT ("id") DO UPDATE SET "created_at" = (CASE WHEN"#
-            )),
-            "{sql}"
-        );
-        for (column, written) in [
-            ("created_at", r#""excluded"."created_at""#),
-            ("modified_at", r#""excluded"."modified_at""#),
-            ("expires_at", r#""excluded"."expires_at""#),
-            ("min_attribute_expires_at", r#""excluded"."min_attribute_expires_at""#),
-            ("write_count", r#""entities"."write_count" + 1"#),
-        ] {
-            assert!(
-                sql.contains(&format!(r#"THEN "entities"."{column}" ELSE {written} END)"#)),
-                "{column} is revived unless refused: {sql}"
-            );
-        }
-        assert!(
-            sql.contains(r#"END) WHERE "entities"."created_at" IS NULL RETURNING "new"."entity_key", "new"."id", "old"."entity_key" IS NULL AND "new"."evolution_created_at" IS NOT NULL, "#),
-            "{sql}"
-        );
         assert!(!sql.contains("geography"), "the geography is an index expression, never stored: {sql}");
     }
 
@@ -581,19 +572,19 @@ mod tests {
     }
 
     /// Every entry a create records is created and modified at `accepted_at`
-    /// (clause 4.8), so an evolution the insert mints is minted with the
-    /// horizon the history then reaches and the history raise leaves the row as
+    /// and observed at its instance's `observedAt` (clause 4.8), so an
+    /// evolution the insert mints is minted with the horizon of
+    /// the later of `accepted_at` and the latest `observedAt` staged for it:
+    /// the horizon the history then reaches, which the history raise leaves as
     /// it is. An Entity without an attribute instance records no attribute
     /// entry, and its evolution has no horizon.
     #[test]
-    fn an_established_evolution_with_instances_is_minted_with_the_horizon_of_its_creation() {
-        let entities = PreparedEntityColumns::with_capacity(0);
-        let statement = entity_insert_statement(&ContextTarget::Live, &entities, StagedRows::default(), accepted_at()).expect("the fixed insert builds");
-        let sql = text_of_query(statement.into_query());
-        assert!(
-            sql.contains(r#"(CASE WHEN ("proj"."establishes_evolution" AND cardinality("proj"."attribute_instance_name_keys") > 0) THEN date_trunc('hour', $16, 'UTC') + (make_interval(secs => $17)) ELSE NULL END)"#),
-            "{sql}"
+    fn an_established_evolution_with_instances_is_minted_with_the_horizon_its_instances_reach() {
+        assert_statement_snapshot!(
+            "entity-insert-an-established-evolution-with-instances-is-minted-with-the-horizon-its-instances-reach",
+            minted_identities(accepted_at())
         );
+        let sql = insert();
         assert!(
             !sql.contains(r#""evolution_active_until" = "excluded""#),
             "a revived identity row keeps the horizon its evolution holds: {sql}"
