@@ -34,11 +34,7 @@ pub(crate) fn geo_target_planning(planning: StatementPlanning, query: &CompiledE
         (StatementPlanning::Cached, Some(GeoTarget::Instances(_))) => StatementPlanning::BoundValues,
         (StatementPlanning::Cached, Some(GeoTarget::Location(_) | GeoTarget::Unrecorded) | None)
         | (
-            StatementPlanning::BoundValues
-            | StatementPlanning::GatedBranches
-            | StatementPlanning::GenericSerial
-            | StatementPlanning::BoundedStreams
-            | StatementPlanning::Generic,
+            StatementPlanning::BoundValues | StatementPlanning::GatedBranches | StatementPlanning::GenericSerial | StatementPlanning::BoundedStreams,
             Some(GeoTarget::Location(_) | GeoTarget::Instances(_) | GeoTarget::Unrecorded) | None,
         ) => planning,
     }

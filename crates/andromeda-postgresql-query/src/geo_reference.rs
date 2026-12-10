@@ -52,7 +52,7 @@ impl ReferenceReading {
     #[must_use]
     pub const fn under(planning: StatementPlanning) -> ReferenceReading {
         match planning {
-            StatementPlanning::Generic | StatementPlanning::GenericSerial => ReferenceReading::Once,
+            StatementPlanning::GenericSerial => ReferenceReading::Once,
             StatementPlanning::Cached | StatementPlanning::BoundValues | StatementPlanning::GatedBranches | StatementPlanning::BoundedStreams => {
                 ReferenceReading::Inline
             }
@@ -187,7 +187,6 @@ mod tests {
             StatementPlanning::GatedBranches,
             StatementPlanning::GenericSerial,
             StatementPlanning::BoundedStreams,
-            StatementPlanning::Generic,
         ]
         .map(|planning| (planning, ReferenceReading::under(planning)));
         assert_eq!(
@@ -198,7 +197,6 @@ mod tests {
                 (StatementPlanning::GatedBranches, ReferenceReading::Inline),
                 (StatementPlanning::GenericSerial, ReferenceReading::Once),
                 (StatementPlanning::BoundedStreams, ReferenceReading::Inline),
-                (StatementPlanning::Generic, ReferenceReading::Once),
             ]
         );
     }

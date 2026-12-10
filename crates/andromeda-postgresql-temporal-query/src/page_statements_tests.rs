@@ -59,7 +59,7 @@ fn a_page_of_three_entities_reads_its_history_in_one_statement_over_one_array() 
         "page-statements-a-page-of-three-entities-reads-its-history-in-one-statement-over-one-array",
         statement
     );
-    pretty_assertions::assert_eq!(entity_read_planning(&entity_ids), StatementPlanning::Generic);
+    pretty_assertions::assert_eq!(entity_read_planning(&entity_ids), StatementPlanning::GenericSerial);
 }
 
 /// Clause 4.18: the reified Scope of the three Entities is one statement over
@@ -88,5 +88,5 @@ fn a_page_of_three_entities_reads_its_aggregates_in_one_statement_over_one_array
         "page-statements-a-page-of-three-entities-reads-its-aggregates-in-one-statement-over-one-array",
         statement
     );
-    pretty_assertions::assert_eq!(entity_read_planning(&entity_ids), StatementPlanning::Generic);
+    pretty_assertions::assert_eq!(entity_read_planning(&entity_ids), StatementPlanning::GenericSerial);
 }

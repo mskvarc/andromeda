@@ -41,9 +41,12 @@ pub enum StatementPlanning {
     /// parallel workers: a statement each of whose reads takes one access path
     /// whatever values are bound, so a plan made with them would cost its
     /// planning on every execution and buy nothing, and which a worker would
-    /// only slow. That is a `UNION ALL` of gated branches, a walk of the
-    /// identifiers an in-memory index named, or a lookup of the few rows an
-    /// index finds.
+    /// only slow or never gets. That is a `UNION ALL` of gated branches, a walk
+    /// of the identifiers an in-memory index named, a lookup of the few rows an
+    /// index finds, or a read of each Entity of a bound array of identifiers.
+    /// The custom plans' exact count of such an array makes the generic plan,
+    /// which counts ten elements, look dearer than it is, so the plan cache
+    /// would not adopt it unforced.
     GenericSerial,
     /// Any plan the plan cache chooses serves it, run without parallel
     /// workers: a merge of streams each read in order up to a bound. The
@@ -53,11 +56,6 @@ pub enum StatementPlanning {
     /// of 100 past 1 000 is answered in 17.7 ms that way and in 4.5 ms
     /// serially.
     BoundedStreams,
-    /// Planned once per connection without its values: its one access path
-    /// serves every value it is given, while the custom plans' exact count of
-    /// a bound array makes the generic plan, which counts ten elements, look
-    /// dearer than it is and keeps the plan cache from adopting it.
-    Generic,
 }
 
 /// One setting a statement's planning puts in force, at the value it takes.
@@ -99,7 +97,6 @@ impl StatementPlanning {
             StatementPlanning::BoundValues => &[CUSTOM_PLANS],
             StatementPlanning::GatedBranches => &[CUSTOM_PLANS, SERIAL],
             StatementPlanning::GenericSerial => &[GENERIC_PLANS, SERIAL],
-            StatementPlanning::Generic => &[GENERIC_PLANS],
         }
     }
 
@@ -153,14 +150,6 @@ mod tests {
         assert_eq!(
             StatementPlanning::BoundValues.transaction().map(|start| start.rendered()).as_deref(),
             Some("BEGIN; SET LOCAL plan_cache_mode = 'force_custom_plan'")
-        );
-    }
-
-    #[test]
-    fn generic_planning_forces_the_generic_plan_for_its_transaction_alone() {
-        assert_eq!(
-            StatementPlanning::Generic.transaction().map(|start| start.rendered()).as_deref(),
-            Some("BEGIN; SET LOCAL plan_cache_mode = 'force_generic_plan'")
         );
     }
 

@@ -58,10 +58,11 @@ impl PlannedSessions {
     /// of them, each acquired within `acquire_timeout`.
     ///
     /// Those are the Entity pages and temporal candidate reads that keep one
-    /// generic plan per connection, and the lookups of the registrations a
-    /// request may reach. Such a page binds and executes in a fraction of a
-    /// millisecond, so opening a transaction to set its planning costs about
-    /// as much as the page.
+    /// generic plan per connection, the reads of the history, Scope and
+    /// aggregates of a temporal page of several Entities, and the lookups of
+    /// the registrations a request may reach. Such a statement binds and
+    /// executes in a fraction of a millisecond, so opening a transaction to
+    /// set its planning costs about as much as the statement.
     ///
     /// # Errors
     ///
@@ -177,9 +178,17 @@ mod tests {
             Duration::from_millis(50),
         )
         .expect("a lazily opened pool");
-        assert!(sessions.serves(StatementPlanning::GenericSerial));
-        assert!(!sessions.serves(StatementPlanning::GatedBranches));
-        assert!(!sessions.serves(StatementPlanning::Generic));
+        let served = [
+            StatementPlanning::Cached,
+            StatementPlanning::BoundValues,
+            StatementPlanning::GatedBranches,
+            StatementPlanning::GenericSerial,
+            StatementPlanning::BoundedStreams,
+        ]
+        .into_iter()
+        .filter(|planning| sessions.serves(*planning))
+        .collect::<Vec<_>>();
+        assert_eq!(served, vec![StatementPlanning::GenericSerial]);
         assert_eq!(sessions.pool().size(), 0);
         assert_eq!(sessions.pool().options().get_max_connections(), 3);
     }
