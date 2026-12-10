@@ -173,7 +173,7 @@ mod tests {
         error::EntityError,
         port::{
             page_heads::{EntryStream, PageHead, PageHeads},
-            query::EntityQueryStore,
+            query::{EntityQueryStore, PageRead},
         },
     };
     use andromeda_jsonld::engine::processor::JsonLdEngine;
@@ -235,6 +235,27 @@ mod tests {
             Self: 'async_trait,
         {
             panic!("an admission check reads no entity payload")
+        }
+
+        fn query_page<'life0, 'life1, 'life2, 'life3, 'async_trait>(
+            &'life0 self,
+            target: &'life1 ContextTarget,
+            compiled: &'life2 CompiledEntityQuery,
+            window: &'life3 PageWindow,
+            count: CountPolicy,
+            instance_times: InstanceSystemTimes,
+        ) -> BoxFuture<'async_trait, Result<PageRead, EntityError>>
+        where
+            'life0: 'async_trait,
+            'life1: 'async_trait,
+            'life2: 'async_trait,
+            'life3: 'async_trait,
+            Self: 'async_trait,
+        {
+            Box::pin(async move {
+                let heads = self.query_heads(target, compiled, &window.with_lookahead(), count).await?;
+                PageRead::of_heads(self, target, compiled, window, heads, instance_times).await
+            })
         }
 
         fn query_ids<'life0, 'life1, 'life2, 'life3, 'async_trait>(

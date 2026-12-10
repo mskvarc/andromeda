@@ -26,7 +26,7 @@ use andromeda_postgresql_query::{
 use andromeda_postgresql_schema::current::{Entities, EntitySearch};
 use andromeda_postgresql_seaquery::{aggregate::count_over_all, branch::qualified, scalar_subquery::scalar_subquery};
 use derive_more::TryFrom;
-use sea_query::{Alias, Condition, Expr, ExprTrait, JoinType, Query, SelectStatement, SimpleExpr};
+use sea_query::{Alias, Condition, DynIden, Expr, ExprTrait, IntoIden, JoinType, OrderedStatement, Query, SelectStatement, SimpleExpr};
 
 /// Column name the total of a counted query is read back under.
 ///
@@ -160,11 +160,39 @@ pub(crate) fn page_column(column: Alias) -> SimpleExpr {
     Expr::col((Alias::new(PAGE), column))
 }
 
+/// The order a page's heads are read in: each sort key by the column the page
+/// projects it under, beside the order the key runs in, in the order the keys
+/// decide.
+#[derive(Debug, Clone)]
+pub struct PageOrder(Vec<(Alias, KeyOrder)>);
+
+impl PageOrder {
+    /// Select each key beside the head on `heads`, a statement
+    /// [`heads_over`] built, under the column the page projects it under, so
+    /// a statement reading `heads` restates the page's order on those
+    /// columns.
+    pub fn project_onto(&self, heads: &mut SelectStatement) {
+        for (column, _) in &self.0 {
+            // clone: the order keeps its columns for each statement it orders
+            heads.expr_as(page_column(column.clone()), column.clone());
+        }
+    }
+
+    /// Order `statement`, a select or a window, by each key in its order, the
+    /// key read as the column of `relation` the page projects it under.
+    pub fn order_by<S: OrderedStatement>(&self, statement: &mut S, relation: &DynIden) {
+        for (column, key_order) in &self.0 {
+            // clone: the order keeps its columns for each statement it orders, all reading one relation
+            key_order.order_by(statement, Expr::col((relation.clone(), column.clone())));
+        }
+    }
+}
+
 /// Read the head of every Entity a projected `page` keeps, in its order,
 /// with the total `count` says the page carries and the gated step `step`
-/// says it names.
+/// says it names, beside that order.
 #[must_use]
-pub fn heads_over(page: ProjectedPage, rows: &EntityRowRefs, count: CountPolicy, step: StepColumn) -> SelectStatement {
+pub fn heads_over(page: ProjectedPage, rows: &EntityRowRefs, count: CountPolicy, step: StepColumn) -> (SelectStatement, PageOrder) {
     let ProjectedPage { select: page, order } = page;
     let mut heads = Query::select();
     // The page carries no search row of its own beyond what its filters
@@ -187,10 +215,9 @@ pub fn heads_over(page: ProjectedPage, rows: &EntityRowRefs, count: CountPolicy,
     heads
         .from_subquery(page, Alias::new(PAGE))
         .join_lateral(JoinType::InnerJoin, stored_head_lookup(rows), Alias::new(LOOKUP), Condition::all());
-    for (column, key_order) in order {
-        key_order.order_by(&mut heads, Expr::col((Alias::new(PAGE), column)));
-    }
-    heads.take()
+    let order = PageOrder(order);
+    order.order_by(&mut heads, &Alias::new(PAGE).into_iden());
+    (heads.take(), order)
 }
 
 /// The identity and search rows of the page row the lookup is lateral to,
@@ -237,7 +264,7 @@ mod tests {
     /// them, carrying `total`.
     fn heads_of(page: SelectStatement, rows: &EntityRowRefs, keys: Vec<SortKey>, total: PageTotal) -> SelectStatement {
         let carried = total.carried();
-        heads_over(projected_page(page, rows, keys, total), rows, carried, StepColumn::Unnamed)
+        heads_over(projected_page(page, rows, keys, total), rows, carried, StepColumn::Unnamed).0
     }
 
     fn by_id(rows: &EntityRowRefs) -> Vec<SortKey> {

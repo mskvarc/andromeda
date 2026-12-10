@@ -8,12 +8,16 @@
 //! Vehicle far away after each of them in identifier order, so one in two of
 //! the entries it walks is a candidate and it narrows the page rather than
 //! leave dense candidates to the store.
+//!
+//! A page read whole goes to the store in one call unless its candidates are
+//! a prefix, whose heads must say whether the page continues before any row
+//! is read.
 
 use crate::{
     error::EntityError,
     port::{
         page_heads::{EntryStream, PageHead, PageHeads, StoredRow},
-        query::EntityQueryStore,
+        query::{EntityQueryStore, PageRead},
         retrieved_entity::RetrievedEntity,
         stored_entry::StoredEntry,
     },
@@ -92,6 +96,8 @@ struct EveryHundredth {
     asked: Mutex<Vec<Asked>>,
     /// The row reads asked for, in order.
     rows_asked: Mutex<Vec<RowsAsked>>,
+    /// The pages read whole, heads and rows together, in order.
+    pages_asked: Mutex<Vec<Asked>>,
 }
 
 fn vehicle(number: u32) -> Identifier {
@@ -142,26 +148,10 @@ impl EveryHundredth {
             }
         }
     }
-}
 
-#[async_trait]
-impl EntityQueryStore for EveryHundredth {
-    async fn query_heads(
-        &self,
-        _target: &ContextTarget,
-        compiled: &CompiledEntityQuery,
-        window: &PageWindow,
-        count: CountPolicy,
-    ) -> Result<PageHeads, EntityError> {
-        let candidates = match &compiled.selection.default_location {
-            DefaultLocationNarrowing::Candidates(candidates) => Some((candidates.ids().len(), candidates.extent())),
-            DefaultLocationNarrowing::Unnarrowed => None,
-        };
-        self.asked.lock().expect("an unpoisoned record").push(Asked {
-            window: window.clone(),
-            candidates,
-            count,
-        });
+    /// The heads a read of `compiled` over `window` counted as `count` asks
+    /// takes.
+    fn heads(&self, compiled: &CompiledEntityQuery, window: &PageWindow, count: CountPolicy) -> PageHeads {
         let (visited, read_through) = self.visited(compiled, &window.start);
         let skipped = match window.start {
             PageStart::Offset(offset) => usize::try_from(offset).expect("a test offset"),
@@ -180,14 +170,48 @@ impl EntityQueryStore for EveryHundredth {
         if window.start.read_order() == ReadOrder::Descending {
             heads.reverse();
         }
-        Ok(PageHeads {
+        PageHeads {
             heads,
             total_count: match count {
                 CountPolicy::Emit => Some(MATCHES),
                 CountPolicy::Omit => None,
             },
             read_through,
-        })
+        }
+    }
+}
+
+/// What a read of `compiled` over `window` counted as `count` asks was asked
+/// for.
+fn asked(compiled: &CompiledEntityQuery, window: &PageWindow, count: CountPolicy) -> Asked {
+    let candidates = match &compiled.selection.default_location {
+        DefaultLocationNarrowing::Candidates(candidates) => Some((candidates.ids().len(), candidates.extent())),
+        DefaultLocationNarrowing::Unnarrowed => None,
+    };
+    Asked {
+        window: window.clone(),
+        candidates,
+        count,
+    }
+}
+
+/// The Entities of `heads`, in order.
+fn entries_of(heads: &[PageHead]) -> EntryStream {
+    let entries: Vec<_> = heads.iter().map(|head| Ok(row(&head.id))).collect();
+    stream::iter(entries).boxed()
+}
+
+#[async_trait]
+impl EntityQueryStore for EveryHundredth {
+    async fn query_heads(
+        &self,
+        _target: &ContextTarget,
+        compiled: &CompiledEntityQuery,
+        window: &PageWindow,
+        count: CountPolicy,
+    ) -> Result<PageHeads, EntityError> {
+        self.asked.lock().expect("an unpoisoned record").push(asked(compiled, window, count));
+        Ok(self.heads(compiled, window, count))
     }
 
     async fn entities_of_heads(
@@ -201,8 +225,26 @@ impl EntityQueryStore for EveryHundredth {
             heads: heads.iter().map(|head| head.id.clone()).collect(),
             instance_times,
         });
-        let entries: Vec<_> = heads.iter().map(|head| Ok(row(&head.id))).collect();
-        Ok(stream::iter(entries).boxed())
+        Ok(entries_of(heads))
+    }
+
+    async fn query_page(
+        &self,
+        _target: &ContextTarget,
+        compiled: &CompiledEntityQuery,
+        window: &PageWindow,
+        count: CountPolicy,
+        _instance_times: InstanceSystemTimes,
+    ) -> Result<PageRead, EntityError> {
+        self.pages_asked.lock().expect("an unpoisoned record").push(asked(compiled, window, count));
+        let PageHeads { heads, total_count, .. } = self.heads(compiled, &window.with_lookahead(), count);
+        let heads_read = u32::try_from(heads.len()).expect("a test page");
+        let (kept, _) = window.settle(heads);
+        Ok(PageRead {
+            heads_read,
+            total_count,
+            entries: entries_of(&kept),
+        })
     }
 
     async fn query_ids(&self, _target: &ContextTarget, _compiled: &CompiledEntityQuery, _window: &PageWindow) -> Result<Vec<Identifier>, EntityError> {
@@ -295,6 +337,7 @@ async fn page(vehicles: u32, window: &PageWindow, count: CountPolicy, instance_t
         vehicles,
         asked: Mutex::new(Vec::new()),
         rows_asked: Mutex::new(Vec::new()),
+        pages_asked: Mutex::new(Vec::new()),
     });
     let service = service_querying_through(
         Arc::clone(&store) as Arc<dyn EntityQueryStore>,
@@ -320,6 +363,101 @@ async fn page(vehicles: u32, window: &PageWindow, count: CountPolicy, instance_t
         asked,
         rows_asked,
     }
+}
+
+/// A page of a query read whole: how many heads it read, the identifiers of
+/// the Entities it kept, and what the store was asked for.
+struct WholePage {
+    /// How many heads the read took.
+    heads_read: u32,
+    /// The identifiers of the Entities read, in order.
+    ids: Vec<Identifier>,
+    /// The head reads the store was asked for.
+    asked: Vec<Asked>,
+    /// The row reads the store was asked for.
+    rows_asked: Vec<RowsAsked>,
+    /// The pages the store was asked to read whole.
+    pages_asked: Vec<Asked>,
+}
+
+/// The page `window` selects among `vehicles` Vehicles, read whole and
+/// uncounted, with what the store was asked for.
+async fn whole_page(vehicles: u32, window: &PageWindow) -> WholePage {
+    let store = Arc::new(EveryHundredth {
+        vehicles,
+        asked: Mutex::new(Vec::new()),
+        rows_asked: Mutex::new(Vec::new()),
+        pages_asked: Mutex::new(Vec::new()),
+    });
+    let service = service_querying_through(
+        Arc::clone(&store) as Arc<dyn EntityQueryStore>,
+        SpatialAcceleration::CommitSynchronous(seeded(vehicles)),
+    );
+    let read = service
+        .page_read(&ContextTarget::Live, &near_origin(), window, CountPolicy::Omit, InstanceSystemTimes::Needed)
+        .await
+        .expect("the double answers");
+    let entries: Vec<StoredEntry<RetrievedEntity>> = read.entries.try_collect().await.expect("the double answers");
+    WholePage {
+        heads_read: read.heads_read,
+        ids: entries
+            .iter()
+            .map(|entry| match entry {
+                StoredEntry::Read(row) => row.state.id().clone(),
+                StoredEntry::Unreadable(id) => id.clone(),
+            })
+            .collect(),
+        asked: store.asked.lock().expect("an unpoisoned record").clone(),
+        rows_asked: store.rows_asked.lock().expect("an unpoisoned record").clone(),
+        pages_asked: store.pages_asked.lock().expect("an unpoisoned record").clone(),
+    }
+}
+
+/// 150 Vehicles fit the 404 candidates a page of 100 and its lookahead name,
+/// so the chunk is every candidate, nothing can follow it, and the store
+/// reads the page whole in one call: its two matches, both kept.
+#[tokio::test]
+async fn a_settled_page_is_read_with_one_query_page_call() {
+    let read = whole_page(150, &PageWindow::offset(100, 0)).await;
+    assert_eq!(read.ids, hundredths(&[0, 100]));
+    assert_eq!(read.heads_read, 2);
+    assert_eq!(
+        read.pages_asked,
+        vec![Asked {
+            window: PageWindow::offset(100, 0),
+            candidates: Some((150, CandidateExtent::Complete)),
+            count: CountPolicy::Omit,
+        }]
+    );
+    assert_eq!(read.asked, Vec::<Asked>::new());
+    assert_eq!(read.rows_asked, Vec::<RowsAsked>::new());
+}
+
+/// A page of 5 reads 6 heads, which the first 64 candidates hold one of, so
+/// its heads are continued past the prefix over three reads, `v0000` to
+/// `v0500`; the rows are read once, for the 5 heads the page keeps, and the
+/// sixth says the collection goes on.
+#[tokio::test]
+async fn a_page_continued_through_the_spatial_prefix_reads_heads_then_rows() {
+    let read = whole_page(1000, &PageWindow::offset(5, 0)).await;
+    assert_eq!(read.ids, hundredths(&[0, 100, 200, 300, 400]));
+    assert_eq!(read.heads_read, 6);
+    assert_eq!(read.pages_asked, Vec::<Asked>::new());
+    assert_eq!(
+        read.asked.iter().map(|asked| (asked.window.clone(), asked.candidates)).collect::<Vec<_>>(),
+        vec![
+            (PageWindow::offset(6, 0), Some((64, CandidateExtent::Prefix))),
+            (PageWindow::after(5, vehicle(63)), Some((256, CandidateExtent::Prefix))),
+            (PageWindow::after(2, vehicle(319)), Some((680, CandidateExtent::Complete))),
+        ]
+    );
+    assert_eq!(
+        read.rows_asked,
+        vec![RowsAsked {
+            heads: hundredths(&[0, 100, 200, 300, 400]),
+            instance_times: InstanceSystemTimes::Needed,
+        }]
+    );
 }
 
 fn ids(page: &ReadPage) -> Vec<Identifier> {

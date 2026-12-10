@@ -51,6 +51,37 @@ pub(crate) enum LocalReach {
     AfterMerge,
 }
 
+/// A page the local store cuts itself, read with the element past it, whose
+/// presence says whether the collection continues.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct StoreCutPage<'p> {
+    /// The window the request asked for.
+    window: &'p PageWindow,
+    /// Whether the total is reported (Table 6.4.3.2-1 `count`).
+    count: CountPolicy,
+}
+
+impl StoreCutPage<'_> {
+    /// The window the request asked for, which the store reads with the
+    /// element past it.
+    pub(crate) const fn window(&self) -> &PageWindow {
+        self.window
+    }
+
+    /// Whether the total is reported.
+    pub(crate) const fn count(&self) -> CountPolicy {
+        self.count
+    }
+
+    /// How many of the `heads_read` heads the store read through the window
+    /// and the element past it the page keeps, and whether the collection
+    /// continues past the page: `heads_read` past the limit holds the element
+    /// past the page (clause 5.5.9.1).
+    pub(crate) const fn settle(&self, heads_read: u32) -> (usize, PageReach) {
+        self.window.settle_count(heads_read)
+    }
+}
+
 /// The window an entity query asked for, and where it is cut.
 pub(crate) struct QueryPage {
     /// The page size and where the page starts, as the policy decided them.
@@ -106,6 +137,18 @@ impl QueryPage {
             count,
             cut_at,
             pointing,
+        }
+    }
+
+    /// The page as the local store cuts it, when no source contributed
+    /// entities to cut it from after a merge.
+    pub(crate) const fn store_cut(&self) -> Option<StoreCutPage<'_>> {
+        match self.cut_at {
+            PageCut::Local => Some(StoreCutPage {
+                window: &self.window,
+                count: self.count,
+            }),
+            PageCut::AfterMerge { .. } => None,
         }
     }
 
@@ -315,6 +358,23 @@ mod tests {
         let (entities, reach, _) = page.cut(read, |entity| entity.id.as_str(), None, local);
         pretty_assertions::assert_eq!(ids(&entities), vec!["urn:a"]);
         pretty_assertions::assert_eq!(reach, PageReach::Exhausted);
+    }
+
+    /// A page the store cuts itself is read whole through the requested
+    /// window and settled from the heads the store read; a page cut after a
+    /// merge is not the store's to cut.
+    #[test]
+    fn only_a_locally_cut_page_is_settled_from_the_heads_the_store_read() {
+        let local = QueryPage {
+            cut_at: PageCut::Local,
+            ..merged_page(2, PageStart::Offset(0), CountPolicy::Emit)
+        };
+        let cut = local.store_cut().expect("the store cuts a local page");
+        pretty_assertions::assert_eq!(cut.window(), &PageWindow::offset(2, 0));
+        pretty_assertions::assert_eq!(cut.count(), CountPolicy::Emit);
+        pretty_assertions::assert_eq!(cut.settle(3), (2, PageReach::Continues));
+        pretty_assertions::assert_eq!(cut.settle(1), (1, PageReach::Exhausted));
+        assert!(merged_page(2, PageStart::Offset(0), CountPolicy::Emit).store_cut().is_none());
     }
 
     /// Rows a merge reads are left whole for the cut after the merge.

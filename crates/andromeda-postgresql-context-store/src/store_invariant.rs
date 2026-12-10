@@ -7,6 +7,7 @@
 
 use crate::{
     current_attribute::read::row_columns::{RowColumn, RowKey},
+    entity::fused_page::ReadPositions,
     result_columns::ColumnDrift,
 };
 use andromeda_ngsi_ld_lexicon::attribute_name::AttributeName;
@@ -90,10 +91,21 @@ pub enum StoreInvariant {
     /// reads it.
     #[error("attribute rows do not carry their entity key as it is read: {0}")]
     RowKeyColumn(#[from] ColumnDrift<RowKey>),
+    /// A statement's rows do not carry their head's position and the number
+    /// of heads where their reader reads them.
+    #[error("page rows do not carry their head positions as they are read: {0}")]
+    PositionColumns(#[from] ColumnDrift<ReadPositions>),
     /// The rows of one head of a page assembled into no Entity, which a group
     /// that holds a row always does.
     #[error("the rows of one page head assembled into no entity")]
     GroupWithoutHead,
+    /// A page read more heads than a page window holds, which its statement's
+    /// window never lets it.
+    #[error("a page read more heads than a page window holds")]
+    HeadCount,
+    /// A row of a page whose every row carries its total carried none.
+    #[error("a page whose rows carry its total carried none on a row")]
+    UncarriedTotal,
     /// The ordinal bound refused a write that restated every row at its
     /// written position, which lies below the Entity's number of instances
     /// and so far below the bound.

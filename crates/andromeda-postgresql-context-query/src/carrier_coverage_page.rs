@@ -23,6 +23,7 @@ use crate::{
     entity_conditions::{GeoFilter, QFilter, all_of, selection_conditions},
     entity_page::{PageTotal, ProjectedPage, StepColumn, heads_over},
     entity_relations::{Demand, EntityRelations},
+    entity_total::CarryingRows,
     gated_page::PageSource,
     page_shape::CutPage,
     walk_streams::streamed_page,
@@ -61,11 +62,14 @@ pub(crate) fn carrier_coverage_page<'q>(source: &PageSource<'_>, coverage: &Carr
         select: branches.take(),
         order,
     };
+    let (select, order) = heads_over(page, source.rows, CountPolicy::Omit, StepColumn::Unnamed);
     Ok(CutPage {
-        select: heads_over(page, source.rows, CountPolicy::Omit, StepColumn::Unnamed),
+        select,
+        order,
         read_order,
         planning,
         counted_on_page: CountPolicy::Omit,
+        carrying: CarryingRows::Every,
         total_planning: StatementPlanning::Cached,
         total_candidates: None,
         whole: Some(whole),

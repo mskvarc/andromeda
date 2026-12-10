@@ -1,5 +1,7 @@
 //! Persistence layer for NGSI-LD entities.
 
+/// A page of a compiled entity query built for its read.
+mod built_page;
 /// The discovery census the entity statements keep beside the search rows.
 pub mod census;
 /// Executing a compiled entity query: its page, its total and its identifiers.
@@ -14,6 +16,8 @@ pub(crate) mod dictionary_join;
 pub mod entity_types;
 /// Removing entities and attribute instances whose `expiresAt` has passed.
 pub mod expiry;
+/// A settled page's heads and the rows of the heads it keeps in one statement.
+pub mod fused_page;
 /// How strongly a transaction locks the identity rows it writes.
 pub mod identity_row_lock;
 /// One Entity a create or update statement wrote, and when it committed.
@@ -23,6 +27,8 @@ pub mod landed_entity;
 pub mod locked_entity;
 /// Row-to-domain conversions for the `entities` table.
 pub mod mapper;
+/// Reading one page of a compiled entity query with the rows of its heads.
+pub mod page_read;
 /// The parallel bind vectors every entity statement is driven from.
 pub mod params;
 /// Direct implementations of entity policy ports.

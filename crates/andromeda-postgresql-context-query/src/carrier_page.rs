@@ -229,7 +229,7 @@ mod tests {
             OrderingReach::Whole,
         )
         .expect("valid entity query");
-        let EntityTotal::OnPageRows { uncounted } = built.total else {
+        let EntityTotal::OnPageRows { uncounted, .. } = built.total else {
             panic!("a first carrier page carries its total when the carriers answer");
         };
         assert_statement_snapshot!(

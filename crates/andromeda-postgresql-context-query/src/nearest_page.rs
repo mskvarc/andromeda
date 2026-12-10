@@ -105,6 +105,7 @@ use crate::{
     entity::PageAnswer,
     entity_conditions::{GeoFilter, QFilter},
     entity_page::{PageTotal, StepColumn, WITHIN_HORIZON_COLUMN, heads_over, page_column, sort_column},
+    entity_total::CarryingRows,
     gated_page::PageSource,
     horizon_read::nearest_need,
     page_shape::CutPage,
@@ -222,13 +223,15 @@ pub(crate) fn nearest_page<'q>(source: &PageSource<'_>, nearest: NearestCut<'_>,
     let NearestCut { within, envelope, reached, .. } = nearest;
     let condition = source.condition(QFilter::Whole, GeoFilter::MatchedWithin(envelope))?.add(within);
     let (page, read_order) = streamed_page(source, source.relations.clone(), condition, source.window, 0, PageTotal::Omitted)?;
-    let mut select = heads_over(page, source.rows, CountPolicy::Omit, StepColumn::Unnamed);
+    let (mut select, order) = heads_over(page, source.rows, CountPolicy::Omit, StepColumn::Unnamed);
     select.expr_as(reached, Alias::new(WITHIN_HORIZON_COLUMN));
     Ok(CutPage {
         select,
+        order,
         read_order,
         planning,
         counted_on_page: CountPolicy::Omit,
+        carrying: CarryingRows::Every,
         total_planning: StatementPlanning::Cached,
         total_candidates: None,
         whole: None,

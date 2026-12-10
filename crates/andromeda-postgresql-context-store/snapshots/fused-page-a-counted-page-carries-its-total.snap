@@ -1,0 +1,146 @@
+---
+source: crates/andromeda-postgresql-context-store/src/entity/fused_page.rs
+---
+SELECT
+  "p"."entity_key",
+  "p"."id",
+  "p"."entity_created_at",
+  "p"."entity_modified_at",
+  "p"."entity_write_count",
+  "p"."entity_expires_at",
+  "p"."entity_type_name_keys",
+  "p"."verbatim_scope_paths",
+  "p"."total_count",
+  "p"."read_position",
+  "p"."read_heads",
+  "ca".*
+FROM
+  (
+    SELECT
+      "w".*,
+      ROW_NUMBER() OVER (
+        ORDER BY
+          "w"."sort_0" ASC) AS "read_position",
+      COUNT(*) OVER () AS "read_heads"
+    FROM
+      (
+        SELECT
+          "stored"."entity_key",
+          "stored"."id",
+          "stored"."entity_created_at",
+          "stored"."entity_modified_at",
+          "stored"."entity_write_count",
+          "stored"."entity_expires_at",
+          "stored"."entity_type_name_keys",
+          "stored"."verbatim_scope_paths",
+          "page"."total_count" AS "total_count",
+          "page"."sort_0" AS "sort_0"
+        FROM
+          (
+            SELECT
+              "selected"."entity_key",
+              (
+                SELECT
+                  (
+                    SELECT
+                      COALESCE(SUM("entity_delta")::bigint, $1)
+                    FROM
+                      "entity_type_census"
+                    WHERE
+                      "entity_type_name_key" = (1)
+                  ) - (
+                    SELECT
+                      COUNT(*)
+                    FROM
+                      "entities"
+                      INNER JOIN "entity_search" ON "entity_search"."entity_key" = "entities"."entity_key"
+                    WHERE
+                      "entities"."expires_at" <= NOW()
+                      AND (
+                        "entity_search"."entity_type_name_keys" @> (ARRAY[1])
+                      )
+                  )
+              ) AS "total_count",
+              "selected"."id" AS "sort_0"
+            FROM
+              (
+                SELECT
+                  "entity_key",
+                  "id"
+                FROM
+                  "entity_type_members"
+                WHERE
+                  "entity_type_name_key" = (1)
+                  AND "is_current_member"
+              ) AS "selected"
+            WHERE
+              "selected"."entity_key" NOT IN (
+                SELECT
+                  "entity_key"
+                FROM
+                  "entities"
+                WHERE
+                  "expires_at" <= NOW()
+              )
+            ORDER BY
+              "sort_0" ASC
+            LIMIT
+              101 OFFSET 0
+          ) AS "page"
+          INNER JOIN LATERAL (
+            SELECT
+              "e"."entity_key" AS "entity_key",
+              "e"."id" AS "id",
+              "e"."created_at" AS "entity_created_at",
+              "e"."modified_at" AS "entity_modified_at",
+              "e"."write_count" AS "entity_write_count",
+              "e"."expires_at" AS "entity_expires_at",
+              "s"."entity_type_name_keys" AS "entity_type_name_keys",
+              "s"."verbatim_scope_paths" AS "verbatim_scope_paths"
+            FROM
+              "entities" AS "e"
+              INNER JOIN "entity_search" AS "s" ON "s"."entity_key" = "e"."entity_key"
+            WHERE
+              "e"."entity_key" = "page"."entity_key"
+            LIMIT
+              1
+          ) AS "stored" ON TRUE
+        ORDER BY
+          "page"."sort_0" ASC
+      ) AS "w"
+  ) AS "p"
+  LEFT JOIN LATERAL (
+    SELECT
+      "ca"."ordinal",
+      "ca"."created_at",
+      "ca"."modified_at",
+      "ca"."sub_attributes",
+      "ca"."attribute_name_key",
+      "ca"."dataset_key",
+      "ca"."attribute_kind",
+      "ca"."value_kind",
+      "ca"."value_number",
+      "ca"."value_boolean",
+      "ca"."value_date_time",
+      COALESCE("ca"."value_geometry", "ca"."hoisted_geometry") AS "value_geometry",
+      "ca"."value_geometry_members",
+      "ca"."value_object",
+      "ca"."value_datatype_key",
+      "ca"."value_language",
+      "ca"."value_type_key",
+      "ca"."object_type_keys",
+      "ca"."unit_code_id",
+      "ca"."observed_at",
+      "ca"."expires_at",
+      COALESCE("ca"."value_string", "ca"."value_long_text") AS "value_string",
+      COALESCE("ca"."value_uri", "ca"."value_long_uri") AS "value_uri"
+    FROM
+      "current_attributes" AS "ca"
+    WHERE
+      "ca"."entity_key" = "p"."entity_key"
+      AND "p"."read_position" <= $2 OFFSET 0
+  ) AS "ca" ON TRUE
+ORDER BY
+  "p"."sort_0" ASC
+1: BigInt 0
+2: BigInt 100

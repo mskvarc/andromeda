@@ -9,12 +9,23 @@
 //! Entity at a time; the dictionaries are asked for the names of each group's
 //! keys, which they mostly hold already.
 //!
+//! The rows of a settled page read in one statement with its heads are
+//! grouped the same way, the head past the page passed over by the position
+//! the statement numbers it with ([`KeptRows::Through`]).
+//!
 //! An Entity whose rows do not read back is handed over in its place as
 //! [`StoredEntry::Unreadable`]; a failure of the read itself ends the stream.
 
 use crate::{
     current_attribute::read::{RowSelection, RowStatement, Rows, row_columns::RowColumn},
-    entity::{entity_types::Search, mapper::stored_entity_key, repo::EntityRepository, stored_entities::GatheredEntities, unreadable_entity::stored_entry},
+    entity::{
+        entity_types::Search,
+        fused_page::ReadPositions,
+        mapper::stored_entity_key,
+        repo::EntityRepository,
+        stored_entities::GatheredEntities,
+        unreadable_entity::stored_entry,
+    },
     error::ContextStoreError,
     result_columns::ContractReader,
     store_invariant::StoreInvariant,
@@ -157,12 +168,38 @@ struct StreamReaders {
     heads: ContractReader<EntityHead>,
     /// The `current_attributes` columns.
     attribute_rows: ContractReader<RowColumn>,
+    /// The positions a statement that reads the heads past the page too
+    /// numbers its heads by.
+    positions: ContractReader<ReadPositions>,
+}
+
+/// Which rows of a page statement's result hold the Entities the page keeps.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeptRows {
+    /// Every row: the statement read the heads the page keeps alone.
+    Every,
+    /// The rows of the heads numbered at most this, from 1
+    /// ([`ReadPositions::Position`]); the statement also read the head past
+    /// the page, which arrives as one row without the Entity's rows.
+    Through(i64),
+}
+
+impl KeptRows {
+    /// Whether the page keeps the head numbered `position`.
+    const fn keeps(self, position: i64) -> bool {
+        match self {
+            KeptRows::Every => true,
+            KeptRows::Through(last) => position <= last,
+        }
+    }
 }
 
 /// The rows of a page statement being grouped by the Entity they belong to.
 struct Grouping {
     /// The rows not yet read.
     rows: RowStream,
+    /// Which of the rows the page keeps.
+    kept: KeptRows,
     /// The readers of every row of the result.
     readers: StreamReaders,
     /// How each group is assembled.
@@ -174,6 +211,21 @@ struct Grouping {
 }
 
 impl Grouping {
+    /// Whether the page keeps the Entity `row` belongs to.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ContextStoreError`] when the row does not carry its head's
+    /// position where its reader reads it.
+    fn keeps(&mut self, row: &PgRow) -> Result<bool, ContextStoreError> {
+        Ok(match self.kept {
+            KeptRows::Every => true,
+            KeptRows::Through(_) => self
+                .kept
+                .keeps(self.readers.positions.cells(row).map_err(StoreInvariant::from)?.read_position()?),
+        })
+    }
+
     /// The next Entity of the page, with what is left of the grouping, or
     /// `None` once every row has been read.
     ///
@@ -183,6 +235,9 @@ impl Grouping {
     /// cannot be assembled.
     async fn next(mut self) -> Result<Option<(StoredEntry<RetrievedEntity>, Grouping)>, ContextStoreError> {
         while let Some(row) = self.rows.try_next().await? {
+            if !self.keeps(&row)? {
+                continue;
+            }
             let key = stored_entity_key(self.readers.heads.cells(&row).map_err(StoreInvariant::from)?.entity_key()?)?;
             if self.key.is_some_and(|current| current != key) {
                 let group = replace(&mut self.group, vec![row]);
@@ -238,8 +293,25 @@ impl EntityRepository {
                 .await?
                 .stream(aliased)
         };
+        Ok(self.entities_of_rows(rows, statement, KeptRows::Every))
+    }
+
+    /// The Entities `rows`, a result of `statement` that reads each head
+    /// beside its rows, the rows of one head after another, holds, one at a
+    /// time in the order of the heads, each head the page does not keep as
+    /// `kept` says passed over. An Entity whose rows do not read back is
+    /// named unreadable in its place.
+    ///
+    /// The stream ends with the failure of the read or of an assembly.
+    pub(crate) fn entities_of_rows(
+        &self,
+        rows: RowStream,
+        statement: RowStatement,
+        kept: KeptRows,
+    ) -> impl Stream<Item = Result<StoredEntry<RetrievedEntity>, ContextStoreError>> + Send + 'static {
         let grouping = Grouping {
             rows,
+            kept,
             readers: StreamReaders::default(),
             assembly: EntityAssembly {
                 statement,
@@ -249,17 +321,33 @@ impl EntityRepository {
             group: Vec::new(),
             key: None,
         };
-        Ok(try_unfold(grouping, Grouping::next))
+        try_unfold(grouping, Grouping::next)
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::{current_attribute::read::RowSelection, entity::streamed_entities::page_entities_statement};
+    use crate::{
+        current_attribute::read::RowSelection,
+        entity::streamed_entities::{KeptRows, page_entities_statement},
+    };
     use andromeda_context_space::context_target::ContextTarget;
     use andromeda_ngsi_ld_query::projection::instance_system_times::InstanceSystemTimes;
     use andromeda_postgresql_seaquery::assert_statement_snapshot;
     use andromeda_postgresql_stored_values::entity_key::EntityKey;
+
+    /// A page of two read in one statement read a third head, which arrives
+    /// as one row without the Entity's rows: the stream passes it over
+    /// wherever it arrives, as the last head of a page read ascending or the
+    /// first of one read descending and presented ascending.
+    #[test]
+    fn a_fused_stream_passes_over_the_lookahead_head_it_reads_without_rows() {
+        let kept = KeptRows::Through(2);
+        assert!(kept.keeps(1));
+        assert!(kept.keeps(2));
+        assert!(!kept.keeps(3));
+        assert!([1, 2, 3, i64::MAX].into_iter().all(|position| KeptRows::Every.keeps(position)));
+    }
 
     #[test]
     fn the_rows_of_a_page_stream_in_page_order() {

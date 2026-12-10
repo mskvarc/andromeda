@@ -266,7 +266,7 @@ mod tests {
     #[test]
     fn a_counted_id_pattern_page_counts_the_members_among_the_matches_under_the_count_bound() {
         let built = built(&by_pattern(".*_1196287$"), CountPolicy::Emit);
-        let EntityTotal::OnPageRows { uncounted } = built.total else {
+        let EntityTotal::OnPageRows { uncounted, .. } = built.total else {
             panic!("a first gated page carries its total when the matches answer");
         };
         assert_statement_snapshot!(

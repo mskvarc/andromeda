@@ -22,7 +22,7 @@ use crate::{
         query_answering::PageAnswering,
         query_assembled_page::{AssembledRead, answer_assembled_page},
         query_binding::QueryBinding,
-        query_forwarding::{ForwardedQueryResults, QueryForwarding},
+        query_forwarding::QueryForwarding,
         query_page::{QueryPage, requested_window},
         query_streamed_page::{StreamedRead, answer_streamed_page},
         split_reading::SplitReading,
@@ -227,8 +227,9 @@ pub(crate) async fn run(request: EntityQueryRequest) -> Result<Response, Problem
         // Entity of it first: an Entity a context source returned, the
         // `splitEntities` filters decided over the merge, or a clause 4.5.23
         // join walked from the whole page.
-        let contributed = forwarded.as_ref().is_some_and(ForwardedQueryResults::holds_remote_entities);
-        let streamed = !contributed && !reading.is_split() && RetrievingJoin::from_mode(query.join).is_none();
+        let streamed = page
+            .store_cut()
+            .filter(|_| !reading.is_split() && RetrievingJoin::from_mode(query.join).is_none());
         let answering = PageAnswering {
             state: &state,
             target: &target,
@@ -244,12 +245,13 @@ pub(crate) async fn run(request: EntityQueryRequest) -> Result<Response, Problem
             uri: &uri,
             ceiling,
         };
-        if streamed {
+        if let Some(cut) = streamed {
             let read = StreamedRead {
                 local,
                 map_listing: reading.map_listing(local),
                 projection: request_projection.projection(),
                 forwarded,
+                cut,
             };
             return answer_streamed_page(&answering, read, map_use, language.warning).await;
         }

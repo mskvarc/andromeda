@@ -11,7 +11,7 @@ use crate::{
     error::EntityError,
     port::{
         page_heads::{EntryStream, PageHead, PageHeads, StoredRow},
-        query::EntityQueryStore,
+        query::{EntityQueryStore, PageRead},
         reader::EntityReader,
         retrieved_entity::RetrievedEntity,
         stored_entry::StoredEntry,
@@ -145,6 +145,18 @@ impl EntityQueryStore for RetrievalStore {
         self.note(instance_times);
         let entries: Vec<_> = heads.iter().map(|_| Ok(StoredEntry::Read(self.retrieved.clone()))).collect();
         Ok(stream::iter(entries).boxed())
+    }
+
+    async fn query_page(
+        &self,
+        target: &ContextTarget,
+        compiled: &CompiledEntityQuery,
+        window: &PageWindow,
+        count: CountPolicy,
+        instance_times: InstanceSystemTimes,
+    ) -> Result<PageRead, EntityError> {
+        let heads = self.query_heads(target, compiled, &window.with_lookahead(), count).await?;
+        PageRead::of_heads(self, target, compiled, window, heads, instance_times).await
     }
 
     async fn query_ids(&self, _target: &ContextTarget, _compiled: &CompiledEntityQuery, _window: &PageWindow) -> Result<Vec<Identifier>, EntityError> {
