@@ -6,7 +6,7 @@ use googletest::prelude::*;
 use http::StatusCode;
 use ngsi_ld::{
     http::{headers::Accept, operation::EntityMapRequest},
-    model::{DateTime, NgsiLdMediaType, Property, evolution::TemporalEntity},
+    model::{NgsiLdMediaType, Property, evolution::TemporalEntity},
     query::temporal_query,
 };
 
@@ -27,8 +27,7 @@ async fn o_map_qte_0007_a_temporal_entity_map_lifetime_sets_the_expiry_that_far_
         .property("speed", Property::builder(50).observed_at("2024-01-01T12:00:00Z".parse()?))
         .build()?;
     broker.temporal().create_or_update(&vehicle_evolution).send().await?.created()?;
-    let plus_240: DateTime = (Utc::now() + TimeDelta::seconds(240)).format("%Y-%m-%dT%H:%M:%SZ").to_string().parse()?;
-    let plus_301: DateTime = (Utc::now() + TimeDelta::seconds(301)).format("%Y-%m-%dT%H:%M:%SZ").to_string().parse()?;
+    let requested_at = Utc::now();
     let entity_map_request = EntityMapRequest::returned_for("PT5M".parse()?);
     let page = broker
         .with_heads()
@@ -40,6 +39,8 @@ async fn o_map_qte_0007_a_temporal_entity_map_lifetime_sets_the_expiry_that_far_
         .send()
         .await?
         .expecting(StatusCode::CREATED)?;
+    // Read once the query is answered, since the broker stamps the map's creation up to then.
+    let answered_at = Utc::now();
     expect_that!(page.entity_map(), present());
     let map = page.entity_map().valid().or_fail()?;
     let map_id = map.id().or_fail()?;
@@ -49,7 +50,8 @@ async fn o_map_qte_0007_a_temporal_entity_map_lifetime_sets_the_expiry_that_far_
         .retrieve(&map_id)
         .send()
         .await?;
-    expect_that!(map_2.expires_at.timestamp(), gt(plus_240.timestamp()));
-    expect_that!(map_2.expires_at.timestamp(), lt(plus_301.timestamp()));
+    let expires_at = chrono::DateTime::<Utc>::from(map_2.expires_at);
+    expect_that!(expires_at, gt(requested_at + TimeDelta::seconds(240)));
+    expect_that!(expires_at, lt(answered_at + TimeDelta::seconds(301)));
     Ok(())
 }
