@@ -59,7 +59,7 @@ const SPAWN_OWNERS: &[SpawnOwner] = &[
         reason: "the HTTP/3 server, whose connection and request tasks live and die with their connection",
     },
     SpawnOwner {
-        location: "crates/andromeda-delivery/src/mqtt/dial.rs",
+        location: "crates/andromeda-delivery/src/mqtt/event_loop_task.rs",
         reason: "the MQTT connection event loops, each living and dying with one connection",
     },
     SpawnOwner {

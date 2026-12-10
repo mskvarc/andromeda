@@ -3,18 +3,27 @@
 use crate::mqtt::{
     ack::AckTracker,
     connection_key::MqttConnectionKey,
+    event_loop_task::EventLoopTask,
     health::{ConnectionHealth, HealthCell},
     packet_ceiling::MqttPacketCeiling,
     sys_topics::SysTopicData,
 };
 use andromeda_retry::cursor::BackoffCursor;
 use rumqttc::v5::AsyncClient;
-use std::sync::{Arc, Mutex as StdMutex, MutexGuard as StdMutexGuard, PoisonError as StdPoisonError};
+use std::{
+    sync::{Arc, Mutex as StdMutex, MutexGuard as StdMutexGuard, PoisonError as StdPoisonError},
+    time::Duration,
+};
 use tokio::{
     sync::{Mutex, RwLock},
-    task::JoinHandle,
-    time::Instant,
+    time::{Instant, timeout},
 };
+
+/// How long closing a connection waits for its event loop to write a queued
+/// DISCONNECT. An event loop with every unacknowledged publish it may keep
+/// already out takes no request at all, so this, not the broker, bounds a
+/// close.
+pub const DISCONNECT_GRACE: Duration = Duration::from_secs(1);
 
 /// The two client types `rumqttc` exposes, chosen by protocol version.
 ///
@@ -38,16 +47,31 @@ pub enum MqttClientVariant {
     },
 }
 
+/// What became of a DISCONNECT handed to the client.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DisconnectRequest {
+    /// It waits in the client's request queue, behind every request before it,
+    /// for the event loop to write it.
+    Queued,
+    /// The queue had no room for it, or its event loop has stopped, and it
+    /// was dropped.
+    Dropped,
+}
+
 impl MqttClientVariant {
-    /// Ask the broker to close the session, ignoring a broker that has already
-    /// gone.
-    pub async fn disconnect(&self) {
-        let sent = match self {
-            MqttClientVariant::V5 { client, .. } => client.disconnect().await.is_ok(),
-            MqttClientVariant::V311 { client, .. } => client.disconnect().await.is_ok(),
+    /// Ask the broker to close the session, without waiting for room in the
+    /// client's request queue: a full queue drops the DISCONNECT, since on a
+    /// session that takes no requests that room never comes.
+    pub fn request_disconnect(&self) -> DisconnectRequest {
+        let queued = match self {
+            MqttClientVariant::V5 { client, .. } => client.try_disconnect().is_ok(),
+            MqttClientVariant::V311 { client, .. } => client.try_disconnect().is_ok(),
         };
-        if !sent {
-            tracing::debug!("MQTT disconnect not delivered; the connection was already gone");
+        if queued {
+            DisconnectRequest::Queued
+        } else {
+            tracing::debug!("MQTT disconnect dropped; the request queue is full or the connection is already gone");
+            DisconnectRequest::Dropped
         }
     }
 }
@@ -129,6 +153,14 @@ impl ConnectionState {
         self.health.store(ConnectionHealth::Unhealthy);
     }
 
+    /// Record that the connection carries nothing more: it is unhealthy, so the
+    /// pool replaces it, and every publish on it fails, those registered later
+    /// included.
+    pub fn mark_down(&self) {
+        self.mark_unhealthy();
+        self.acks().close();
+    }
+
     /// Whether the connection is answering.
     pub fn is_healthy(&self) -> bool {
         self.health.load() == ConnectionHealth::Healthy
@@ -142,9 +174,9 @@ impl ConnectionState {
 /// wherever a connection is removed or replaced. A delivery that finds the
 /// connection's request queue full past its deadline abandons it without the
 /// DISCONNECT, which that queue has no room for, and the pool replaces it on
-/// the next delivery. [`Drop`] aborts the event loop as a backstop, so a connection
-/// dropped without either still cannot leave its spawned task polling an
-/// orphaned session.
+/// the next delivery. Dropping the connection aborts the event loop as a
+/// backstop, so a connection dropped without either still cannot leave its
+/// spawned task polling an orphaned session.
 pub struct MqttConnection {
     /// The client publishes go out on.
     pub client: MqttClientVariant,
@@ -152,21 +184,36 @@ pub struct MqttConnection {
     pub state: Arc<ConnectionState>,
     /// The identity this connection is pooled under.
     pub key: MqttConnectionKey,
-    /// The event loop driving the client, aborted by [`close`](MqttConnection::close)
-    /// and by [`Drop`] so it never outlives the connection.
-    pub event_loop: JoinHandle<()>,
+    /// The event loop driving the client, aborted by
+    /// [`abandon`](MqttConnection::abandon) and when dropped, so it never
+    /// outlives the connection.
+    pub event_loop: EventLoopTask,
 }
 
 impl MqttConnection {
     /// Tear the connection down: ask the broker to end the session, stop the
     /// event loop, and fail every publish still awaiting acknowledgement.
     ///
-    /// The disconnect is best-effort (a broker that has already gone answers
-    /// nothing) and the abort is what guarantees the spawned event loop does
-    /// not outlive the connection. Failing the pending acknowledgements resolves
-    /// their waiters to a retryable outcome so the delivery queue retransmits.
+    /// The disconnect is best-effort. It is dropped when the client's request
+    /// queue is full, and the event loop, which ends once it has written it,
+    /// has [`DISCONNECT_GRACE`] to do so, so a close returns within that
+    /// whatever the broker does. The abort is what guarantees the spawned event
+    /// loop does not outlive the connection. Failing the pending
+    /// acknowledgements resolves their waiters to a retryable outcome so the
+    /// delivery queue retransmits.
     pub async fn close(&self) {
-        self.client.disconnect().await;
+        match self.client.request_disconnect() {
+            DisconnectRequest::Queued => {
+                if timeout(DISCONNECT_GRACE, self.event_loop.ended()).await.is_err() {
+                    tracing::debug!(
+                        host = %self.key.authority.host(),
+                        port = self.key.authority.port(),
+                        "MQTT event loop wrote no DISCONNECT within its grace; abandoning the connection"
+                    );
+                }
+            }
+            DisconnectRequest::Dropped => {}
+        }
         self.abandon();
     }
 
@@ -178,18 +225,7 @@ impl MqttConnection {
     /// a publish still waiting for room in that queue is refused instead of
     /// waiting on a session that takes nothing.
     pub fn abandon(&self) {
-        self.state.mark_unhealthy();
         self.event_loop.abort();
-        self.state.acks().close();
-    }
-}
-
-impl Drop for MqttConnection {
-    /// Stop the event loop if a connection is dropped without an explicit
-    /// [`close`](MqttConnection::close). Aborting is synchronous and safe here;
-    /// the graceful DISCONNECT and the ack failing that `close` performs are
-    /// async and are not attempted from `Drop`.
-    fn drop(&mut self) {
-        self.event_loop.abort();
+        self.state.mark_down();
     }
 }

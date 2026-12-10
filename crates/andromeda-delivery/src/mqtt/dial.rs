@@ -15,6 +15,7 @@ use crate::{
         config::MqttPoolConfig,
         connection::{ConnectionState, MqttClientVariant},
         connection_key::MqttConnectionKey,
+        event_loop_task::EventLoopTask,
         packet_ceiling::MqttPacketCeiling,
         sys_topics::SysTopic,
     },
@@ -39,7 +40,7 @@ use rustls::ClientConfig;
 use secrecy::ExposeSecret;
 use std::{future::Future, pin::Pin, str, sync::Arc};
 use strum::IntoEnumIterator;
-use tokio::{task::JoinHandle, time::timeout};
+use tokio::time::timeout;
 use tracing::{debug, info, warn};
 use url::Url;
 use uuid::Uuid;
@@ -48,7 +49,7 @@ use uuid::Uuid;
 const EVENT_LOOP_CAPACITY: usize = 64;
 
 /// The asynchronous result of opening one MQTT session.
-pub(crate) type DialFuture<'a> = Pin<Box<dyn Future<Output = Result<(MqttClientVariant, JoinHandle<()>), TransportError>> + Send + 'a>>;
+pub(crate) type DialFuture<'a> = Pin<Box<dyn Future<Output = Result<(MqttClientVariant, EventLoopTask), TransportError>> + Send + 'a>>;
 
 /// Capability for opening one MQTT transport connection.
 ///
@@ -122,7 +123,7 @@ pub async fn dial(
     pool: &MqttPoolConfig,
     state: &Arc<ConnectionState>,
     tls: &Arc<ClientConfig>,
-) -> Result<(MqttClientVariant, JoinHandle<()>), TransportError> {
+) -> Result<(MqttClientVariant, EventLoopTask), TransportError> {
     let client_id = format!("andromeda-{}", Uuid::new_v4());
     let label = BrokerLabel {
         endpoint_uri: endpoint.endpoint_uri.clone(), // clone: the label outlives this borrow of the endpoint
@@ -180,7 +181,7 @@ async fn dial_v5(
     state: &Arc<ConnectionState>,
     transport: Transport,
     label: BrokerLabel,
-) -> Result<(MqttClientVariant, JoinHandle<()>), TransportError> {
+) -> Result<(MqttClientVariant, EventLoopTask), TransportError> {
     let mut options = MqttOptionsV5::new(client_id, key.authority.host_str(), key.authority.port());
     options.set_keep_alive(pool.keepalive);
     options.set_max_packet_size(Some(pool.max_packet_size.octets()));
@@ -217,9 +218,16 @@ async fn dial_v5(
     }
 
     let loop_state = Arc::clone(state);
-    let task = tokio::spawn(async move {
+    let task = EventLoopTask::start(async move {
         loop {
             match eventloop.poll().await {
+                // The client closes the network connection once it has sent a
+                // DISCONNECT (MQTT 5.0 section 3.14.4), which ends the session.
+                Ok(EventV5::Outgoing(Outgoing::Disconnect)) => {
+                    debug!(version = %label.version, endpoint = %label.endpoint_uri, "MQTT session ended with a DISCONNECT");
+                    loop_state.mark_down();
+                    return;
+                }
                 Ok(event) => {
                     loop_state.mark_healthy();
                     // Correlate publishes with their acknowledgements, and read
@@ -246,10 +254,9 @@ async fn dial_v5(
                         error = %error,
                         "MQTT event loop error — marking unhealthy"
                     );
-                    loop_state.mark_unhealthy();
                     // The connection is gone; every publish awaiting an
                     // acknowledgement on it is now unconfirmed and retryable.
-                    loop_state.acks().close();
+                    loop_state.mark_down();
                     return;
                 }
             }
@@ -268,7 +275,7 @@ async fn dial_v311(
     state: &Arc<ConnectionState>,
     transport: Transport,
     label: BrokerLabel,
-) -> Result<(MqttClientVariant, JoinHandle<()>), TransportError> {
+) -> Result<(MqttClientVariant, EventLoopTask), TransportError> {
     let mut options = MqttOptions::new(client_id, key.authority.host_str(), key.authority.port());
     options.set_keep_alive(pool.keepalive);
     let packet_ceiling = MqttPacketCeiling::Configured(pool.max_packet_size);
@@ -295,9 +302,16 @@ async fn dial_v311(
     }
 
     let loop_state = Arc::clone(state);
-    let task = tokio::spawn(async move {
+    let task = EventLoopTask::start(async move {
         loop {
             match eventloop.poll().await {
+                // The client closes the network connection once it has sent a
+                // DISCONNECT (MQTT 3.1.1 section 3.14.4), which ends the session.
+                Ok(Event::Outgoing(Outgoing::Disconnect)) => {
+                    debug!(version = %label.version, endpoint = %label.endpoint_uri, "MQTT session ended with a DISCONNECT");
+                    loop_state.mark_down();
+                    return;
+                }
                 Ok(event) => {
                     loop_state.mark_healthy();
                     // Correlate publishes with their acknowledgements, and read
@@ -323,10 +337,9 @@ async fn dial_v311(
                         error = %error,
                         "MQTT event loop error — marking unhealthy"
                     );
-                    loop_state.mark_unhealthy();
                     // The connection is gone; every publish awaiting an
                     // acknowledgement on it is now unconfirmed and retryable.
-                    loop_state.acks().close();
+                    loop_state.mark_down();
                     return;
                 }
             }
