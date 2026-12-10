@@ -1,0 +1,148 @@
+//! A history reader answering from a stubbed broker that records the
+//! identifiers each page history read was asked for.
+
+use crate::{
+    error::TemporalError,
+    merged_parts::LocalPart,
+    outcome::TemporalEntityIdOutcome,
+    port::{
+        history_reader::{HistoryStream, RecordedAttributeShape, ShapeHolders, TemporalAggregationOutcome, TemporalHistoryReader},
+        read_scope::{ScopeReach, TemporalReadScope},
+    },
+    stub_broker::StubBroker,
+};
+use andromeda_context_space::context_target::ContextTarget;
+use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, entity_type_name::EntityTypeName, identifier::Identifier};
+use andromeda_ngsi_ld_model::temporal::{TemporalAggregationRow, TemporalHistoryRow};
+use andromeda_ngsi_ld_query::{count_policy::CountPolicy, page_window::PageWindow, split_filter::LeafTruths, temporal::compiled::CompiledTemporalQuery};
+use async_trait::async_trait;
+use std::{
+    collections::{HashMap, HashSet},
+    sync::{Arc, Mutex},
+};
+
+/// The reader of `broker` that notes each page history read it serves.
+pub(super) struct RecordingReader {
+    /// The broker every read is answered by.
+    broker: Arc<StubBroker>,
+    /// The identifiers each page history read was asked for, in order.
+    reads: Mutex<Vec<Vec<Identifier>>>,
+}
+
+impl RecordingReader {
+    pub(super) fn over(broker: StubBroker) -> RecordingReader {
+        RecordingReader {
+            broker: Arc::new(broker),
+            reads: Mutex::new(Vec::new()),
+        }
+    }
+
+    /// The identifiers each page history read was asked for, in the order the
+    /// reads ran.
+    pub(super) fn history_reads(&self) -> Vec<Vec<Identifier>> {
+        self.reads.lock().expect("the recording lock is never poisoned").clone()
+    }
+}
+
+#[async_trait]
+impl TemporalHistoryReader for RecordingReader {
+    async fn read_scope<'a>(&self, target: &'a ContextTarget, reach: ScopeReach<'_>) -> Result<TemporalReadScope<'a>, TemporalError> {
+        self.broker.read_scope(target, reach).await
+    }
+
+    async fn entity_exists(&self, scope: &TemporalReadScope<'_>, entity_id: &Identifier) -> Result<bool, TemporalError> {
+        TemporalHistoryReader::entity_exists(self.broker.as_ref(), scope, entity_id).await
+    }
+
+    async fn entity_types(&self, scope: &TemporalReadScope<'_>, entity_ids: &[Identifier]) -> Result<HashMap<Identifier, Vec<EntityTypeName>>, TemporalError> {
+        self.broker.entity_types(scope, entity_ids).await
+    }
+
+    async fn query_entity_ids(
+        &self,
+        scope: &TemporalReadScope<'_>,
+        compiled: &CompiledTemporalQuery,
+        window: &PageWindow,
+        count: CountPolicy,
+    ) -> Result<TemporalEntityIdOutcome, TemporalError> {
+        self.broker.query_entity_ids(scope, compiled, window, count).await
+    }
+
+    async fn filter_leaf_truths(
+        &self,
+        scope: &TemporalReadScope<'_>,
+        compiled: &CompiledTemporalQuery,
+        entity_ids: &[Identifier],
+    ) -> Result<HashMap<Identifier, LeafTruths>, TemporalError> {
+        self.broker.filter_leaf_truths(scope, compiled, entity_ids).await
+    }
+
+    async fn in_effect_scope(
+        &self,
+        scope: &TemporalReadScope<'_>,
+        compiled: &CompiledTemporalQuery,
+        entity_ids: &[Identifier],
+    ) -> Result<HashMap<Identifier, Vec<TemporalHistoryRow>>, TemporalError> {
+        self.broker.in_effect_scope(scope, compiled, entity_ids).await
+    }
+
+    async fn window_relationship_instances(
+        &self,
+        scope: &TemporalReadScope<'_>,
+        compiled: &CompiledTemporalQuery,
+        entity_ids: &[Identifier],
+    ) -> Result<HashMap<Identifier, Vec<TemporalHistoryRow>>, TemporalError> {
+        self.broker.window_relationship_instances(scope, compiled, entity_ids).await
+    }
+
+    async fn read_page_history(
+        &self,
+        scope: &TemporalReadScope<'_>,
+        entity_ids: &[Identifier],
+        compiled: &CompiledTemporalQuery,
+    ) -> Result<HistoryStream, TemporalError> {
+        self.reads.lock().expect("the recording lock is never poisoned").push(entity_ids.to_vec());
+        self.broker.read_page_history(scope, entity_ids, compiled).await
+    }
+
+    async fn query_entities_aggregation(
+        &self,
+        scope: &TemporalReadScope<'_>,
+        entity_ids: &[Identifier],
+        compiled: &CompiledTemporalQuery,
+    ) -> Result<HashMap<Identifier, Result<TemporalAggregationOutcome, TemporalError>>, TemporalError> {
+        self.broker.query_entities_aggregation(scope, entity_ids, compiled).await
+    }
+
+    async fn query_merged_entity_aggregation(
+        &self,
+        scope: &TemporalReadScope<'_>,
+        entity_id: &Identifier,
+        local: LocalPart,
+        entity_types: &[EntityTypeName],
+        compiled: &CompiledTemporalQuery,
+        answered: &[TemporalHistoryRow],
+    ) -> Result<Vec<TemporalAggregationRow>, TemporalError> {
+        self.broker
+            .query_merged_entity_aggregation(scope, entity_id, local, entity_types, compiled, answered)
+            .await
+    }
+
+    async fn recorded_attribute_shapes(
+        &self,
+        scope: &TemporalReadScope<'_>,
+        attributes: &[AttributeName],
+    ) -> Result<HashMap<AttributeName, HashSet<RecordedAttributeShape>>, TemporalError> {
+        self.broker.recorded_attribute_shapes(scope, attributes).await
+    }
+
+    async fn held_attribute_shapes(
+        &self,
+        scope: &TemporalReadScope<'_>,
+        holders: ShapeHolders<'_>,
+        compiled: &CompiledTemporalQuery,
+        shapes: &HashMap<AttributeName, HashSet<RecordedAttributeShape>>,
+    ) -> Result<HashMap<AttributeName, HashSet<RecordedAttributeShape>>, TemporalError> {
+        self.broker.held_attribute_shapes(scope, holders, compiled, shapes).await
+    }
+}

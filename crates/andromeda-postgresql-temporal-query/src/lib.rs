@@ -37,6 +37,10 @@ pub mod structured_json;
 mod value_filters;
 mod value_text;
 
+/// The statements that read the history of a page of Entities.
+#[cfg(test)]
+mod page_statements_tests;
+
 #[cfg(test)]
 andromeda_architecture_checks::dependency_boundary! {
     allow_workspace_dependencies: [

@@ -14,6 +14,11 @@ use andromeda_ngsi_ld_request::query::temporal::{TemporalQueryParameters, admitt
 use chrono::{DateTime, Duration, Utc};
 use std::{num::NonZeroU32, sync::Arc};
 
+/// The reads a page makes of its history, and how it settles an Entity that fails.
+mod page_reads;
+/// A history reader recording the identifiers of each page history read.
+mod recording_reader;
+
 fn minute(offset: i64) -> DateTime<Utc> {
     "2020-01-01T01:00:00Z".parse::<NgsiLdDateTime>().expect("a valid instant").get() + Duration::minutes(offset)
 }

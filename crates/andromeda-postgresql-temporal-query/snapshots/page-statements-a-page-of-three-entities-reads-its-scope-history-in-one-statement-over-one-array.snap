@@ -1,0 +1,83 @@
+---
+source: crates/andromeda-postgresql-temporal-query/src/page_statements_tests.rs
+---
+SELECT
+  "read_entity"."read_entity" AS "read_entity_id",
+  "sh"."recorded_at",
+  "sh"."write_id",
+  "sh"."write_ordinal",
+  "sh"."value_kind",
+  "sh"."observed_at",
+  "sh"."created_at",
+  "sh"."modified_at",
+  "sh"."deleted_at",
+  "sh"."verbatim_scope_path",
+  "sh"."created_at" AS "scope_event_at"
+FROM
+  UNNEST($1)
+WITH
+ORDINALITY AS "read_entity"
+JOIN LATERAL (
+  SELECT
+    "sh".*
+  FROM
+    (
+      SELECT
+        "re"."id" AS "entity_id",
+        "rsh"."recorded_at",
+        "rsh"."write_id",
+        "rsh"."write_ordinal",
+        "rsh"."value_kind",
+        "rsh"."observed_at",
+        "rsh"."created_at",
+        "rsh"."modified_at",
+        "rsh"."deleted_at",
+        "rsh"."scope_path",
+        "rsh"."verbatim_scope_path"
+      FROM
+        "scope_history" AS "rsh"
+        JOIN "entities" AS "re" ON "re"."entity_key" = "rsh"."entity_key"
+      WHERE
+        "re"."id" = "read_entity"."read_entity"
+    ) AS "sh"
+  WHERE
+    "sh"."created_at" IS NOT NULL
+    AND (
+      NOT EXISTS (
+        SELECT
+          $2
+        FROM
+          (
+            SELECT
+              "re"."id" AS "entity_id",
+              "rsh"."recorded_at",
+              "rsh"."write_id",
+              "rsh"."write_ordinal",
+              "rsh"."value_kind",
+              "rsh"."observed_at",
+              "rsh"."created_at",
+              "rsh"."modified_at",
+              "rsh"."deleted_at",
+              "rsh"."scope_path",
+              "rsh"."verbatim_scope_path"
+            FROM
+              "scope_history" AS "rsh"
+              JOIN "entities" AS "re" ON "re"."entity_key" = "rsh"."entity_key"
+            WHERE
+              "re"."id" = "sh"."entity_id"
+          ) AS "sh_next"
+        WHERE
+          "sh_next"."created_at" > "sh"."created_at"
+          AND "sh_next"."created_at" <= $3
+      )
+    ) OFFSET 0
+) AS "sh" ON TRUE
+ORDER BY
+  "read_entity"."ordinality" ASC,
+  "sh"."created_at" ASC,
+  "sh"."recorded_at" ASC,
+  "sh"."write_id" ASC,
+  "sh"."write_ordinal" ASC
+1: Array ARRAY ['urn:ngsi-ld:Bin:1','urn:ngsi-ld:Bin:2','urn:ngsi-ld:Bin:3']
+2: Int 1
+3: ChronoDateTimeUtc '2026-01-01 00:00:00.000000 +00:00'
