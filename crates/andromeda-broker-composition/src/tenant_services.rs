@@ -1,5 +1,5 @@
-//! The request-facing state one tenant's routes share: its live context-space
-//! target and every service a handler reaches.
+//! The request-facing services one tenant's routes share: its live
+//! context-space target and every service a handler reaches.
 
 use andromeda_context_space::context_target::ContextTarget;
 use andromeda_entity::{EntityService, discovery::EntityDiscoveryService, query::EntityQueryService};
@@ -17,7 +17,7 @@ use std::sync::Arc;
 /// One tenant's request-facing services, built once per tenant and cloned into
 /// each router; every service is behind an `Arc`, so a clone shares them.
 #[derive(Clone)]
-pub(crate) struct AndromedaState {
+pub(crate) struct TenantServices {
     /// The tenant's durable live context-space target.
     pub live_target: ContextTarget,
     /// Entity create, update, merge, replace and delete, single and batch.

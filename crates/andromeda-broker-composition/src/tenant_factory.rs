@@ -11,9 +11,9 @@ use crate::{
         open_record::TenantOpenRecord,
         runtime::BrokerTenantRuntime,
         subscription_services::advertised_receiver,
-        tenant_build::build_tenant_state,
+        tenant_build::build_tenant_services,
     },
-    tenant_state::AndromedaState,
+    tenant_services::TenantServices,
 };
 use andromeda_configuration::{
     broker_config::BrokerConfig,
@@ -207,10 +207,10 @@ impl BrokerTenantFactory {
 
 #[async_trait]
 impl TenantStateFactory for BrokerTenantFactory {
-    type State = AndromedaState;
+    type State = TenantServices;
     type Runtime = BrokerTenantRuntime;
 
-    async fn build(&self, tenant: &TenantRef, database: &TenantDatabaseName) -> Result<(Arc<AndromedaState>, BrokerTenantRuntime), TenancyError> {
+    async fn build(&self, tenant: &TenantRef, database: &TenantDatabaseName) -> Result<(Arc<TenantServices>, BrokerTenantRuntime), TenancyError> {
         let serving_url = self.request_url.with_database_name(database);
         let migration_url = self.direct_url.with_database_name(database);
         let reading = self.open_record.take_reading(database, self.config.expiry.sweep_interval.duration()).await;
@@ -221,7 +221,7 @@ impl TenantStateFactory for BrokerTenantFactory {
             open_record: &self.open_record,
             reading: reading.as_ref(),
         };
-        let (state, runtime) = build_tenant_state(
+        let (services, runtime) = build_tenant_services(
             &self.config,
             &access,
             tenant,
@@ -235,7 +235,7 @@ impl TenantStateFactory for BrokerTenantFactory {
             debug!("the default tenant's MQTT pool was already recorded; /readyz keeps reporting on the first");
         }
 
-        Ok((Arc::new(state), runtime))
+        Ok((Arc::new(services), runtime))
     }
 }
 

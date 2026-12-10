@@ -75,12 +75,12 @@ pub(super) fn register_expiry_workers(
 ) -> Result<(), TenantAssemblyError> {
     let interval = config.expiry.sweep_interval.duration();
     let shared_pacer = || Arc::clone(pacer);
-    let state = &services.state;
+    let tenant_services = &services.tenant_services;
     register_subscription_expiry(
         supervisor,
         shared_pacer(),
         "subscription-expiry",
-        state.live_target.clone(),
+        tenant_services.live_target.clone(),
         Arc::clone(&services.expiring_subscriptions.entity),
         interval,
     )?;
@@ -88,7 +88,7 @@ pub(super) fn register_expiry_workers(
         supervisor,
         shared_pacer(),
         "csource-subscription-expiry",
-        state.live_target.clone(),
+        tenant_services.live_target.clone(),
         Arc::clone(&services.expiring_subscriptions.csource),
         interval,
     )?;
@@ -98,7 +98,7 @@ pub(super) fn register_expiry_workers(
         Arc::clone(&storage.background.registrations) as Arc<dyn RegistrationStore>,
         storage.registration_census.clone(),
         Arc::new(registration_changes.clone()),
-        state
+        tenant_services
             .subscription_forwarding
             .as_ref()
             .map(|forwarding| Arc::clone(forwarding) as Arc<dyn RegistrationRemovalHook>),
@@ -107,8 +107,8 @@ pub(super) fn register_expiry_workers(
     register_entity_expiry(
         supervisor,
         shared_pacer(),
-        state.live_target.clone(),
-        Arc::clone(&state.entities),
+        tenant_services.live_target.clone(),
+        Arc::clone(&tenant_services.entities),
         Arc::clone(&storage.background.entity_ports.expiry),
         interval,
         EntityExpiryBatchSize::from(config.expiry.batch_size),
