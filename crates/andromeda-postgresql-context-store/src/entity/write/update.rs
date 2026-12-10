@@ -14,7 +14,7 @@ use crate::{
         params::PreparedEntityColumns,
         repo::EntityRepository,
         staged_geometry::{kept_column, staged_column},
-        types_present::{entity_write_failure, types_present},
+        types_present::types_present,
         write::{
             latest_instant::LatestInstant,
             location_row::{first_location, relocated},
@@ -24,6 +24,7 @@ use crate::{
             type_membership::{Mbrs, Strays, Unflagged, added_memberships, dropped_memberships},
             update_anchor::{UpdatedRow, anchor_columns, answered_columns, update_anchor, written_states},
             version_guard::expectation_arrays,
+            write_failure::entity_write_failure,
         },
         written_states::WrittenStates,
     },
@@ -84,25 +85,27 @@ use sqlx::{Postgres, Transaction};
 ///                    WHERE proj.id = ents.id AND entity_location.entity_key = ents.entity_key AND (<a projected column differs>)),
 ///      located AS (INSERT INTO entity_location (…) SELECT ents.entity_key, proj.… FROM ents JOIN proj ON proj.id = ents.id
 ///                  WHERE proj.location IS NOT NULL AND NOT proj.loc_kept AND NOT EXISTS (<the Entity's location row>)),
-///      instances AS (SELECT r.id, r.attribute_name_key, … FROM UNNEST($15::text[], …) AS r(…)),
-///      grains AS (SELECT g.id, g.attribute_name_key, g.dataset_key, g.ordinal FROM UNNEST($42::text[], …) AS g(…)),
-///      gone AS (DELETE FROM current_attributes WHERE entity_key IN (SELECT entity_key FROM ents WHERE id = ANY($46::text[]))
+///      instances AS (SELECT r.id, r.attribute_name_key, …, r.shift, r.after_attribute_name_key, r.after_dataset_key, r.rank
+///                    FROM UNNEST($25::text[], …) AS r(…)),
+///      grains AS (SELECT g.id, g.attribute_name_key, g.dataset_key, g.ordinal, g.shift FROM UNNEST($54::text[], …) AS g(…)),
+///      gone AS (DELETE FROM current_attributes WHERE entity_key IN (SELECT entity_key FROM ents WHERE id = ANY($59::text[]))
 ///               AND (<the row's grain>) NOT IN (<every staged grain>)),
 ///      removed AS NOT MATERIALIZED (SELECT ents.entity_key, k.attribute_name_key, k.first_key, k.last_key
-///                                   FROM ents JOIN UNNEST($47::text[], …) AS k(id, attribute_name_key, first_key, last_key) ON k.id = ents.id
+///                                   FROM ents JOIN UNNEST($60::text[], …) AS k(id, attribute_name_key, first_key, last_key) ON k.id = ents.id
 ///                                   OFFSET 0),
 ///      dropped AS (DELETE FROM current_attributes AS doomed USING removed
 ///                  WHERE doomed.entity_key = removed.entity_key AND doomed.attribute_name_key = removed.attribute_name_key
-///                    AND doomed.dataset_key = ANY(($51::text[])[removed.first_key:removed.last_key])),
-///      moved AS (UPDATE current_attributes SET ordinal = reordered.ordinal
-///                FROM (SELECT ents.entity_key, grains.attribute_name_key, grains.dataset_key, grains.ordinal FROM ents JOIN grains ON grains.id = ents.id
-///                      OFFSET 0) AS reordered
-///                WHERE <the row's grain> = <the moved grain> AND (current_attributes.ordinal) IS DISTINCT FROM (reordered.ordinal)),
-///      attrs AS (UPDATE current_attributes SET ordinal = restated.ordinal, …
-///                FROM (SELECT ents.entity_key, instances.… FROM ents JOIN instances ON instances.id = ents.id OFFSET 0) AS restated
-///                WHERE <the row's grain> = <the staged grain> AND (current_attributes.ordinal, …) IS DISTINCT FROM (restated.ordinal, …)),
-///      added AS (INSERT INTO current_attributes (entity_key, …) SELECT ents.entity_key, instances.… FROM ents JOIN instances ON instances.id = ents.id
-///                WHERE NOT EXISTS (<the stored row of the staged grain>)),
+///                    AND doomed.dataset_key = ANY(($64::text[])[removed.first_key:removed.last_key])),
+///      moved AS (UPDATE current_attributes SET ordinal = COALESCE(reordered.ordinal, current_attributes.ordinal + reordered.shift)
+///                FROM (SELECT ents.entity_key, grains.attribute_name_key, grains.dataset_key, grains.ordinal, grains.shift
+///                      FROM ents JOIN grains ON grains.id = ents.id OFFSET 0) AS reordered
+///                WHERE <the row's grain> = <the moved grain> AND (current_attributes.ordinal) IS DISTINCT FROM (<its new ordinal>)),
+///      attrs AS (UPDATE current_attributes SET ordinal = COALESCE(restated.ordinal, current_attributes.ordinal + restated.shift), …
+///                FROM (SELECT ents.entity_key, instances.…, instances.shift FROM ents JOIN instances ON instances.id = ents.id OFFSET 0) AS restated
+///                WHERE <the row's grain> = <the staged grain> AND (current_attributes.ordinal, …) IS DISTINCT FROM (<its new ordinal>, …)),
+///      added AS (INSERT INTO current_attributes (entity_key, …)
+///                SELECT ents.entity_key, …, COALESCE(instances.ordinal, <the stored ordinal of the kept row before it, or -1> + instances.rank), …
+///                FROM ents JOIN instances ON instances.id = ents.id WHERE NOT EXISTS (<the stored row of the staged grain>)),
 ///      census_shapes AS (SELECT <image arrays>, SUM(±1) FROM srch … GROUP BY <image arrays>),
 ///      census_instances AS (SELECT <shape>, name_key, kind, COUNT(*) … FROM census_shapes … GROUP BY name_key, kind),
 ///      census_types AS (INSERT INTO entity_type_census …), census_type_attributes AS (…), census_attributes AS (…),
@@ -150,7 +153,13 @@ use sqlx::{Postgres, Transaction};
 /// rows of its dataset keys; and an entity
 /// whose staged rows are every row it keeps, named in the overwritten list,
 /// loses every stored grain none of them has. A row the edit does not name is
-/// not touched. A stored grain is reached by a probe of its primary key and a
+/// not touched. The ordinals strictly increase along each Entity's written
+/// order, gaps allowed: a row takes an absolute ordinal or its stored one
+/// shifted past the new instances before it, and a new instance follows the
+/// stored ordinal of the kept row before it. Each sub-statement reads the
+/// statement's snapshot, so that stored ordinal is the one the row held before
+/// the statement, and a deletion moves no row. `chk_ca_ordinal_ceiling` refuses
+/// an ordinal of 2^30 or more ([`entity_write_failure`]). A stored grain is reached by a probe of its primary key and a
 /// new one inserted plainly, so no row is locked before it is written
 /// ([`rewritten_rows`], [`added_rows`]); a moved grain reaches its row by the
 /// same probe ([`moved_rows`]), and a removal group its rows by one index scan
@@ -375,7 +384,11 @@ impl EntityRepository {
 #[cfg(test)]
 mod tests {
     use crate::{
-        current_attribute::{staged_grains::StagedGrains, staged_rows::StagedRows, staging::ROW_COLUMNS},
+        current_attribute::{
+            staged_grains::StagedGrains,
+            staged_rows::StagedRows,
+            staging::{PLACEMENT_COLUMNS, ROW_COLUMNS},
+        },
         entity::{
             params::PreparedEntityColumns,
             write::{
@@ -426,9 +439,11 @@ mod tests {
         // The write instant binds once as the stamp and once in the refusal
         // each of the four columns of the current state tests, and once in
         // the refusal each of the three evolution columns tests and once as
-        // each of the two proposed evolution instants. The removal groups bind
-        // their four columns and the dataset keys they bound.
-        let binds = update_staging_columns().len() + ROW_COLUMNS.len() + 1 + 5 + 5 + 5 + 4 + 1;
+        // each of the two proposed evolution instants. The moved grains bind
+        // their five columns and the overwritten Entities one array, and the
+        // removal groups bind their four columns and the dataset keys they
+        // bound.
+        let binds = update_staging_columns().len() + 1 + ROW_COLUMNS.len() + PLACEMENT_COLUMNS.len() + 5 + 5 + 5 + 1 + 4 + 1;
         pretty_assertions::assert_eq!(
             placeholders(&sql),
             (1..=u32::try_from(binds).expect("a small count")).collect::<BTreeSet<u32>>()

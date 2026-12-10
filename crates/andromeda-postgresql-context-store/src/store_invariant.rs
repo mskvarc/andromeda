@@ -94,6 +94,11 @@ pub enum StoreInvariant {
     /// that holds a row always does.
     #[error("the rows of one page head assembled into no entity")]
     GroupWithoutHead,
+    /// The ordinal bound refused a write that restated every row at its
+    /// written position, which lies below the Entity's number of instances
+    /// and so far below the bound.
+    #[error("the ordinal bound refused rows written at their positions")]
+    OrdinalsExhaustedAtPositions,
 }
 
 #[cfg(test)]

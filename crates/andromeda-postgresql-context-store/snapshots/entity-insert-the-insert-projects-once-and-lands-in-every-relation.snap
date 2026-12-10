@@ -52,8 +52,8 @@ WITH
       $3::text[],
       $4::text[],
       $5::text[],
-      $49::jsonb[],
-      $50::jsonb[],
+      $53::jsonb[],
+      $54::jsonb[],
       $6::bytea[],
       $7::bytea[],
       $8::timestamptz[],
@@ -347,7 +347,11 @@ WITH
         ) THEN NULL
         ELSE ST_MakeValid(ST_GeomFromEWKB("r"."value_geometry"))
       END
-    ) AS "value_geometry_valid"
+    ) AS "value_geometry_valid",
+    "r"."shift" AS "shift",
+    "r"."after_attribute_name_key" AS "after_attribute_name_key",
+    "r"."after_dataset_key" AS "after_dataset_key",
+    "r"."rank" AS "rank"
   FROM
     UNNEST(
       $24::text[],
@@ -357,15 +361,15 @@ WITH
       $28::integer[],
       $29::smallint[],
       $30::smallint[],
-      $51::numeric[],
+      $55::numeric[],
       $31::text[],
       $32::text[],
       $33::boolean[],
       $34::timestamptz[],
       $35::bytea[],
       $36::bytea[],
-      $52::jsonb[],
-      $53::jsonb[],
+      $56::jsonb[],
+      $57::jsonb[],
       $37::text[],
       $38::text[],
       $39::integer[],
@@ -377,8 +381,12 @@ WITH
       $45::timestamptz[],
       $46::timestamptz[],
       $47::timestamptz[],
-      $54::sub_attribute_tree[],
-      $48::text[]
+      $58::sub_attribute_tree[],
+      $48::text[],
+      $49::integer[],
+      $50::integer[],
+      $51::text[],
+      $52::integer[]
     ) AS r(
       id,
       attribute_name_key,
@@ -408,7 +416,11 @@ WITH
       modified_at,
       expires_at,
       sub_attributes,
-      sub_eq_keys
+      sub_eq_keys,
+      shift,
+      after_attribute_name_key,
+      after_dataset_key,
+      rank
     )
 ),
 "attrs" AS (

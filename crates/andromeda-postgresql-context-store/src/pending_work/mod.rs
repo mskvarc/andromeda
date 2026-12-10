@@ -87,6 +87,7 @@ pub fn pending_work_error(error: ContextStoreError, database: &TenantDatabaseNam
         | ContextStoreError::Render(_)
         | ContextStoreError::NameLookup(_)
         | ContextStoreError::EntityTypes(_)
+        | ContextStoreError::OrdinalsExhausted
         | ContextStoreError::ContextMapper(_)
         | ContextStoreError::Migration(_)
         | ContextStoreError::SnapshotMigration(_)

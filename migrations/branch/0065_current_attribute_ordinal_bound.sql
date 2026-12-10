@@ -1,0 +1,22 @@
+-- ============================================================================
+-- 0065: Current attribute ordinal bound
+-- ============================================================================
+-- An Entity's `current_attributes.ordinal`s strictly increase along its
+-- written order, the attributes in order and then each attribute's instances,
+-- and may leave gaps. A deletion moves no row. A write that inserts instances
+-- shifts each row after them by the number inserted before it, and a new
+-- instance takes the stored ordinal of the kept row before it plus its rank
+-- among the new ones. An Entity that takes an append after each removal
+-- climbs by one ordinal per write.
+--
+-- The check bounds every ordinal below 2^30, which leaves `integer` room for
+-- a stored ordinal plus a shift or a rank. A write the check refuses runs
+-- again with every row at its written position, which brings the Entity's
+-- ordinals back to 0 to n - 1.
+--
+-- The check is added `not valid`, so it tests the rows written from now on,
+-- and is validated on its own later. Every stored ordinal is a written
+-- position, far below the bound.
+-- ============================================================================
+alter table current_attributes
+    add constraint chk_ca_ordinal_ceiling check (ordinal < 1073741824) not valid;

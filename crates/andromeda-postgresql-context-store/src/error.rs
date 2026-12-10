@@ -74,6 +74,11 @@ pub enum ContextStoreError {
     /// `entities` table refuses.
     #[error("context store entity types: {0}")]
     EntityTypes(#[from] EntityTypesMissing),
+    /// The ordinal bound refused an attribute instance row: the ordinals an
+    /// Entity's relative writes left reached 2^30, and only a write restating
+    /// every row at its written position brings them back down.
+    #[error("context store ordinals exhausted: an entity's attribute instance ordinals reached their bound")]
+    OrdinalsExhausted,
     /// A JSON-LD context row contained an invalid domain value.
     #[error("context store JSON-LD context row: {0}")]
     ContextMapper(#[from] ContextMapperError),
@@ -221,6 +226,7 @@ impl ContextStoreError {
             | ContextStoreError::StoredTenantStatus(_)
             | ContextStoreError::CatalogueIdentityGeneration(_) => PersistenceFailure::Undecodable,
             ContextStoreError::EntityTypes(EntityTypesMissing::ConstraintViolated)
+            | ContextStoreError::OrdinalsExhausted
             | ContextStoreError::Invariant(_)
             | ContextStoreError::DatabaseUrlUnnamed => PersistenceFailure::ContractBroken,
         }
@@ -248,6 +254,7 @@ impl ContextStoreError {
             | ContextStoreError::Render(_)
             | ContextStoreError::NameLookup(_)
             | ContextStoreError::EntityTypes(_)
+            | ContextStoreError::OrdinalsExhausted
             | ContextStoreError::ContextMapper(_)
             | ContextStoreError::Migration(_)
             | ContextStoreError::SnapshotMigration(_)
@@ -290,6 +297,7 @@ impl ContextStoreError {
             | ContextStoreError::Render(_)
             | ContextStoreError::NameLookup(_)
             | ContextStoreError::EntityTypes(_)
+            | ContextStoreError::OrdinalsExhausted
             | ContextStoreError::ContextMapper(_)
             | ContextStoreError::Migration(_)
             | ContextStoreError::SnapshotMigration(_)

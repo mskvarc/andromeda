@@ -184,8 +184,9 @@ pub enum CurrentAttributes {
     ModifiedAt,
     /// `attribute_names` key of the attribute
     AttributeNameKey,
-    /// Written position of the instance among the Entity's attribute instances,
-    /// contiguous from 0, which assembly restores the Entity's member order from
+    /// Place of the instance among the Entity's attribute instances, strictly
+    /// increasing along the written order with gaps allowed and below 2^30,
+    /// which assembly restores the Entity's member order from
     Ordinal,
     /// Attribute family code of the instance
     AttributeKind,

@@ -5,7 +5,10 @@ UPDATE
   "current_attributes"
 SET
   "is_hoisted" = "restated"."is_hoisted",
-  "ordinal" = "restated"."ordinal",
+  "ordinal" = COALESCE(
+    "restated"."ordinal",
+    "current_attributes"."ordinal" + "restated"."shift"
+  ),
   "attribute_kind" = "restated"."attribute_kind",
   "value_kind" = "restated"."value_kind",
   "value_number" = "restated"."value_number",
@@ -62,7 +65,8 @@ FROM
       "instances"."expires_at",
       "instances"."sub_attributes",
       "instances"."sub_eq_keys",
-      "instances"."value_geometry_valid"
+      "instances"."value_geometry_valid",
+      "instances"."shift"
     FROM
       "ins"
       JOIN "instances" ON "instances"."id" = "ins"."id" OFFSET 0
@@ -101,7 +105,10 @@ WHERE
       "current_attributes"."value_geometry_valid"
     ) IS DISTINCT FROM (
       "restated"."is_hoisted",
-      "restated"."ordinal",
+      COALESCE(
+        "restated"."ordinal",
+        "current_attributes"."ordinal" + "restated"."shift"
+      ),
       "restated"."attribute_kind",
       "restated"."value_kind",
       "restated"."value_number",

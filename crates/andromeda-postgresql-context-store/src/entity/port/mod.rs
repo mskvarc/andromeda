@@ -46,6 +46,7 @@ fn classify(error: &ContextStoreError) -> EntityError {
         | ContextStoreError::Render(_)
         | ContextStoreError::NameLookup(_)
         | ContextStoreError::EntityTypes(_)
+        | ContextStoreError::OrdinalsExhausted
         | ContextStoreError::ContextMapper(_)
         | ContextStoreError::Migration(_)
         | ContextStoreError::SchemaContract(_)

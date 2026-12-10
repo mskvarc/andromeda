@@ -15,7 +15,7 @@ use crate::{
         predated_entity::PredatedEntity,
         repo::EntityRepository,
         staged_geometry::written_column,
-        types_present::{entity_write_failure, types_present},
+        types_present::types_present,
         write::{
             latest_instant::{LatestInstant, latest_instant, latest_where_refused, predates, unless_refused},
             location_row::inserted_location,
@@ -24,6 +24,7 @@ use crate::{
             statement_ctes::{Attrs, Established, Ins, Located, Proj, Srch, Stamped},
             type_membership::{Mbrs, created_memberships},
             version_guard::next_write_count,
+            write_failure::entity_write_failure,
         },
         written_evolution::WrittenEvolution,
         written_states::WrittenStates,
@@ -394,7 +395,10 @@ impl EntityRepository {
 #[cfg(test)]
 mod tests {
     use crate::{
-        current_attribute::{staged_rows::StagedRows, staging::ROW_COLUMNS},
+        current_attribute::{
+            staged_rows::StagedRows,
+            staging::{PLACEMENT_COLUMNS, ROW_COLUMNS},
+        },
         entity::{
             params::PreparedEntityColumns,
             write::{
@@ -436,7 +440,7 @@ mod tests {
         let sql = insert();
         // The conflict action binds the write instant once more in the
         // refusal each of the five columns it sets tests.
-        let binds = insert_staging_columns().len() + ROW_COLUMNS.len() + 1 + 6 + 5;
+        let binds = insert_staging_columns().len() + 1 + ROW_COLUMNS.len() + PLACEMENT_COLUMNS.len() + 6 + 5;
         pretty_assertions::assert_eq!(
             placeholders(&sql),
             (1..=u32::try_from(binds).expect("a small count")).collect::<BTreeSet<u32>>()

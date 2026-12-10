@@ -50,6 +50,7 @@ pub(crate) fn context_store(error: ContextStoreError) -> CommitError {
     match error {
         ContextStoreError::EntityTypes(EntityTypesMissing::Rejected(entity)) => CommitError::Submission(SubmissionRefusal::UntypedEntity(entity)),
         other @ (ContextStoreError::EntityTypes(EntityTypesMissing::ConstraintViolated)
+        | ContextStoreError::OrdinalsExhausted
         | ContextStoreError::Database(_)
         | ContextStoreError::Saturated
         | ContextStoreError::Encoding(_)
@@ -85,7 +86,9 @@ pub(crate) fn context_store(error: ContextStoreError) -> CommitError {
 ///
 /// The statements write every entity of the commit at once, but the store names
 /// the entity it refused for carrying no type (clause 4.5.1), so that refusal is
-/// attributed to the one write it came from.
+/// attributed to the one write it came from. Ordinals that reached their bound
+/// fail the attempt in a way of its own, which the committer clears by running
+/// it again with absolute ordinals.
 #[track_caller]
 pub(crate) fn entity_statement(error: ContextStoreError) -> AttemptFailure {
     match error {
@@ -93,6 +96,7 @@ pub(crate) fn entity_statement(error: ContextStoreError) -> AttemptFailure {
             refusal: SubmissionRefusal::UntypedEntity(entity.clone()), // clone: the refusal and its attribution each own the entity.
             entity_id: entity,
         })),
+        ContextStoreError::OrdinalsExhausted => AttemptFailure::OrdinalsExhausted,
         other @ (ContextStoreError::EntityTypes(EntityTypesMissing::ConstraintViolated)
         | ContextStoreError::Database(_)
         | ContextStoreError::Saturated
@@ -345,6 +349,17 @@ mod tests {
     fn a_failed_entity_statement_fails_the_attempt_as_a_whole() {
         let failure = entity_statement(ContextStoreError::Database(sqlx::Error::RowNotFound));
         assert!(matches!(failure, AttemptFailure::Failed(CommitError::Persistence(_))), "{failure:?}");
+    }
+
+    /// Exhausted ordinals are the committer's to clear by running the attempt
+    /// again; reported on their own, outside that rerun, they are a broken
+    /// store contract.
+    #[test]
+    fn exhausted_ordinals_fail_the_attempt_for_a_rerun_with_absolute_ordinals() {
+        let failure = entity_statement(ContextStoreError::OrdinalsExhausted);
+        assert!(matches!(failure, AttemptFailure::OrdinalsExhausted), "{failure:?}");
+        let reported = context_store(ContextStoreError::OrdinalsExhausted);
+        assert!(matches!(reported, CommitError::Persistence(PersistenceFailure::ContractBroken)), "{reported}");
     }
 
     /// A refusal raised while recording one entity's intent is that entity's;

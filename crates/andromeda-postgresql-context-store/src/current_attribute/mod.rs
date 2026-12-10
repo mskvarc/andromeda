@@ -15,6 +15,12 @@ pub mod flatten;
 pub(crate) mod hoisted_grain;
 #[cfg(test)]
 mod kind_agreement_tests;
+/// The ordinal a statement stores for a staged placement.
+pub(crate) mod placed_ordinal;
+/// Where an update puts the rows it writes or moves.
+pub mod placement;
+#[cfg(test)]
+mod placement_model_tests;
 /// Reading an Entity's rows back.
 pub mod read;
 #[cfg(test)]

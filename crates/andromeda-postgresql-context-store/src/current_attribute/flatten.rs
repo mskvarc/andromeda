@@ -31,20 +31,20 @@ pub fn flatten(attributes: &Attributes, keys: &NameKeys) -> Result<Vec<CurrentAt
     Ok(rows)
 }
 
-/// The row of the top-level instance of `name` with `dataset_id`, at the
-/// written position `ordinal`.
+/// The row of the top-level instance of `name` with `dataset_id`, placed at
+/// `ordinal`.
 ///
 /// # Errors
 ///
 /// Returns [`FlattenError`] when a name has no key in `keys`, or when the
 /// instance is not one a write commits.
-pub(crate) fn flatten_instance(
+pub(crate) fn flatten_instance<O>(
     name: &AttributeName,
     dataset_id: Option<&Identifier>,
     instance: &Instance,
-    ordinal: i32,
+    ordinal: O,
     keys: &NameKeys,
-) -> Result<CurrentAttributeRow<RowSystemTimes>, FlattenError> {
+) -> Result<CurrentAttributeRow<RowSystemTimes, O>, FlattenError> {
     let (Some(created_at), Some(modified_at)) = (instance.created_at(), instance.modified_at()) else {
         return Err(FlattenError::Unstamped(name.clone()));
     };

@@ -54,8 +54,8 @@ WITH
       $3::text[],
       $4::text[],
       $5::text[],
-      $60::jsonb[],
-      $61::jsonb[],
+      $65::jsonb[],
+      $66::jsonb[],
       $6::bytea[],
       $7::bytea[],
       $8::timestamptz[],
@@ -508,7 +508,11 @@ WITH
         ) THEN NULL
         ELSE ST_MakeValid(ST_GeomFromEWKB("r"."value_geometry"))
       END
-    ) AS "value_geometry_valid"
+    ) AS "value_geometry_valid",
+    "r"."shift" AS "shift",
+    "r"."after_attribute_name_key" AS "after_attribute_name_key",
+    "r"."after_dataset_key" AS "after_dataset_key",
+    "r"."rank" AS "rank"
   FROM
     UNNEST(
       $25::text[],
@@ -518,15 +522,15 @@ WITH
       $29::integer[],
       $30::smallint[],
       $31::smallint[],
-      $62::numeric[],
+      $67::numeric[],
       $32::text[],
       $33::text[],
       $34::boolean[],
       $35::timestamptz[],
       $36::bytea[],
       $37::bytea[],
-      $63::jsonb[],
-      $64::jsonb[],
+      $68::jsonb[],
+      $69::jsonb[],
       $38::text[],
       $39::text[],
       $40::integer[],
@@ -538,8 +542,12 @@ WITH
       $46::timestamptz[],
       $47::timestamptz[],
       $48::timestamptz[],
-      $65::sub_attribute_tree[],
-      $49::text[]
+      $70::sub_attribute_tree[],
+      $49::text[],
+      $50::integer[],
+      $51::integer[],
+      $52::text[],
+      $53::integer[]
     ) AS r(
       id,
       attribute_name_key,
@@ -569,7 +577,11 @@ WITH
       modified_at,
       expires_at,
       sub_attributes,
-      sub_eq_keys
+      sub_eq_keys,
+      shift,
+      after_attribute_name_key,
+      after_dataset_key,
+      rank
     )
 ),
 "grains" AS (
@@ -577,14 +589,22 @@ WITH
     "g"."id" AS "id",
     "g"."attribute_name_key" AS "attribute_name_key",
     "g"."dataset_key" AS "dataset_key",
-    "g"."ordinal" AS "ordinal"
+    "g"."ordinal" AS "ordinal",
+    "g"."shift" AS "shift"
   FROM
     UNNEST(
-      $50::text[],
-      $51::integer[],
-      $52::text[],
-      $53::integer[]
-    ) AS g(id, attribute_name_key, dataset_key, ordinal)
+      $54::text[],
+      $55::integer[],
+      $56::text[],
+      $57::integer[],
+      $58::integer[]
+    ) AS g(
+      id,
+      attribute_name_key,
+      dataset_key,
+      ordinal,
+      shift
+    )
 ),
 "gone" AS (
   DELETE FROM
@@ -596,7 +616,7 @@ WITH
       FROM
         "ents"
       WHERE
-        "id" = ANY($54::text[])
+        "id" = ANY($59::text[])
     )
     AND (
       "current_attributes"."entity_key",
@@ -621,10 +641,10 @@ WITH
   FROM
     "ents"
     JOIN UNNEST(
-      $55::text[],
-      $56::integer[],
-      $57::integer[],
-      $58::integer[]
+      $60::text[],
+      $61::integer[],
+      $62::integer[],
+      $63::integer[]
     ) AS k(id, attribute_name_key, first_key, last_key) ON "k"."id" = "ents"."id" OFFSET 0
 ),
 "dropped" AS (
@@ -636,21 +656,25 @@ WITH
     "doomed"."entity_key" = "removed"."entity_key"
     AND "doomed"."attribute_name_key" = "removed"."attribute_name_key"
     AND "doomed"."dataset_key" = ANY(
-      ($59::text[])["removed"."first_key" :"removed"."last_key"]
+      ($64::text[])["removed"."first_key" :"removed"."last_key"]
     )
 ),
 "moved" AS (
   UPDATE
     "snap_5_stg"."current_attributes"
   SET
-    "ordinal" = "reordered"."ordinal"
+    "ordinal" = COALESCE(
+      "reordered"."ordinal",
+      "current_attributes"."ordinal" + "reordered"."shift"
+    )
   FROM
     (
       SELECT
         "ents"."entity_key",
         "grains"."attribute_name_key",
         "grains"."dataset_key",
-        "grains"."ordinal"
+        "grains"."ordinal",
+        "grains"."shift"
       FROM
         "ents"
         JOIN "grains" ON "grains"."id" = "ents"."id" OFFSET 0
@@ -660,7 +684,12 @@ WITH
     AND "current_attributes"."attribute_name_key" = "reordered"."attribute_name_key"
     AND "current_attributes"."dataset_key" = "reordered"."dataset_key"
     AND (
-      ("current_attributes"."ordinal") IS DISTINCT FROM ("reordered"."ordinal")
+      ("current_attributes"."ordinal") IS DISTINCT FROM (
+        COALESCE(
+          "reordered"."ordinal",
+          "current_attributes"."ordinal" + "reordered"."shift"
+        )
+      )
     )
 ),
 "attrs" AS (
@@ -668,7 +697,10 @@ WITH
     "snap_5_stg"."current_attributes"
   SET
     "is_hoisted" = "restated"."is_hoisted",
-    "ordinal" = "restated"."ordinal",
+    "ordinal" = COALESCE(
+      "restated"."ordinal",
+      "current_attributes"."ordinal" + "restated"."shift"
+    ),
     "attribute_kind" = "restated"."attribute_kind",
     "value_kind" = "restated"."value_kind",
     "value_number" = "restated"."value_number",
@@ -725,7 +757,8 @@ WITH
         "instances"."expires_at",
         "instances"."sub_attributes",
         "instances"."sub_eq_keys",
-        "instances"."value_geometry_valid"
+        "instances"."value_geometry_valid",
+        "instances"."shift"
       FROM
         "ents"
         JOIN "instances" ON "instances"."id" = "ents"."id" OFFSET 0
@@ -764,7 +797,10 @@ WITH
         "current_attributes"."value_geometry_valid"
       ) IS DISTINCT FROM (
         "restated"."is_hoisted",
-        "restated"."ordinal",
+        COALESCE(
+          "restated"."ordinal",
+          "current_attributes"."ordinal" + "restated"."shift"
+        ),
         "restated"."attribute_kind",
         "restated"."value_kind",
         "restated"."value_number",
@@ -831,7 +867,24 @@ WITH
     "instances"."attribute_name_key",
     "instances"."dataset_key",
     "instances"."is_hoisted",
-    "instances"."ordinal",
+    COALESCE(
+      "instances"."ordinal",
+      (
+        CASE
+          WHEN ("instances"."after_attribute_name_key" IS NULL) THEN "instances"."rank" - (1)
+          ELSE (
+            SELECT
+              "before"."ordinal"
+            FROM
+              "snap_5_stg"."current_attributes" AS "before"
+            WHERE
+              "before"."entity_key" = "ents"."entity_key"
+              AND "before"."attribute_name_key" = "instances"."after_attribute_name_key"
+              AND "before"."dataset_key" = "instances"."after_dataset_key"
+          ) + "instances"."rank"
+        END
+      )
+    ),
     "instances"."attribute_kind",
     "instances"."value_kind",
     "instances"."value_number",

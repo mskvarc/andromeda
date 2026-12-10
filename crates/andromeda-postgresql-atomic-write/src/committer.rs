@@ -21,6 +21,7 @@ use crate::{
     history_mode::{CommitResponse, HistoryPlacement, TemporalHistoryCommitMode},
     job_settlement::settle,
     name_resolution::resolve_write_names,
+    ordinal_rerun::rerun_with_absolute_ordinals,
     untouched_writes,
     write_isolation::IsolatedSubmission,
 };
@@ -37,11 +38,9 @@ use andromeda_context_commit::{
 };
 use andromeda_context_space::context_target::ContextTarget;
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, entity_type_name::EntityTypeName, identifier::Identifier, time::system_instant::SystemInstant};
-use andromeda_postgresql_context_store::entity::{
-    removed_entity::RemovedEntity,
-    repo::EntityRepository,
-    written_evolution::WrittenEvolution,
-    written_states::WrittenStates,
+use andromeda_postgresql_context_store::{
+    current_attribute::row_edit::Ordinals,
+    entity::{removed_entity::RemovedEntity, repo::EntityRepository, written_evolution::WrittenEvolution, written_states::WrittenStates},
 };
 use andromeda_postgresql_name_dictionary::name_lookup::NameLookup;
 use andromeda_postgresql_pool::idle_checkout::begin_idle;
@@ -99,7 +98,8 @@ impl PostgresAtomicCommitter {
     /// Apply every current-state mutation and preserve submission-order
     /// outcomes. Every entity inserted or updated is stamped `accepted_at`,
     /// the instant its attributes carry (clause 4.8), and an entity in
-    /// `establishing` has its Temporal Evolution established beside it. A
+    /// `establishing` has its Temporal Evolution established beside it. An
+    /// update states the ordinals of the rows it keeps as `ordinals` asks. A
     /// write to an Entity holding a later instant lands nothing, and its
     /// outcome carries that instant. The rows the commit writes are locked
     /// first, in identifier order, and a write that changes no current state
@@ -111,6 +111,7 @@ impl PostgresAtomicCommitter {
         writes: &[AtomicWrite],
         accepted_at: DateTime<Utc>,
         establishing: &HashSet<Identifier>,
+        ordinals: Ordinals,
     ) -> Result<EntityMutations, AttemptFailure> {
         let EntityGroups {
             inserts,
@@ -123,8 +124,8 @@ impl PostgresAtomicCommitter {
         untouched_writes::settle(&untouched, locked, &mut outcomes);
         // Minted before the fused statements run: both bind the key arrays.
         let names = resolve_write_names(tx, writes, self.entity_type_names.as_ref(), self.attribute_names.as_ref()).await?;
-        let insert_binds = columns_for(&inserts, &names, establishing)?;
-        let update_binds = columns_for(&updates, &names, establishing)?;
+        let insert_binds = columns_for(&inserts, &names, establishing, ordinals)?;
+        let update_binds = columns_for(&updates, &names, establishing, ordinals)?;
         let WrittenStates { written, mut evolutions } = Self::apply_inserts(tx, target, insert_binds, accepted_at).await?;
         let mut returned = returned_rows(written, |entity| (entity.id, entity.committed_at));
         for (index, write) in &inserts {
@@ -233,7 +234,9 @@ impl PostgresAtomicCommitter {
     /// under the same record and base. A write whose own content was refused
     /// ends the attempt in [`AttemptFailure::Refused`], having left nothing
     /// behind either, which is what lets `commit` set that write aside and run
-    /// the rest under the same record and base.
+    /// the rest under the same record and base. One the ordinal bound refused
+    /// ends in [`AttemptFailure::OrdinalsExhausted`], and
+    /// [`rerun_with_absolute_ordinals`] runs it again with `ordinals` absolute.
     ///
     /// A replay also removes the job it settles in that one transaction, as
     /// the transaction's first statement and under the job's lease (see
@@ -250,6 +253,7 @@ impl PostgresAtomicCommitter {
         continuation: CommitContinuation,
         writes: &[AtomicWrite],
         response: CommitResponse,
+        ordinals: Ordinals,
     ) -> Result<Vec<WriteOutcome>, AttemptFailure> {
         let record = continuation.record();
         let base = continuation.base();
@@ -272,7 +276,9 @@ impl PostgresAtomicCommitter {
         }
         let placement = self.history_mode.placement(target, response);
         let establishing = evolution_establishment::establishing(placement.inline_recording(), writes, self.core_write_history);
-        let EntityMutations { outcomes, established } = self.apply_entities(&mut tx, target, writes, record.recorded_at(), &establishing).await?;
+        let EntityMutations { outcomes, established } = self
+            .apply_entities(&mut tx, target, writes, record.recorded_at(), &establishing, ordinals)
+            .await?;
         let landed: Vec<&AtomicWrite> = writes
             .iter()
             .zip(&outcomes)
@@ -352,10 +358,14 @@ impl PostgresAtomicCommitter {
         let record = WriteRecord::mint(accepted_at.get());
         let mut submission = IsolatedSubmission::new(writes);
         loop {
-            match rerun_while_contended(|| self.commit_under(target, CommitContinuation::Fresh(record), submission.writes(), response)).await {
+            let attempt = rerun_with_absolute_ordinals(|ordinals| {
+                let writes = submission.writes();
+                rerun_while_contended(move || self.commit_under(target, CommitContinuation::Fresh(record), writes, response, ordinals))
+            });
+            match attempt.await {
                 Ok(landed) => return submission.outcomes(landed),
                 Err(AttemptFailure::Refused(refused)) => submission.set_aside(&refused.entity_id, refused.refusal)?,
-                Err(AttemptFailure::Failed(error)) => return Err(error),
+                Err(failed @ (AttemptFailure::OrdinalsExhausted | AttemptFailure::Failed(_))) => return Err(failed.into_commit_error()),
             }
         }
     }
@@ -374,9 +384,12 @@ impl ContextCommitter for PostgresAtomicCommitter {
     fn commit_replayed(&self, target: &ContextTarget, replay: CommitReplay, writes: Vec<AtomicWrite>) -> CommitFuture<'_> {
         let target = target.clone();
         Box::pin(async move {
-            rerun_while_contended(|| self.commit_under(&target, CommitContinuation::Replay(replay), &writes, CommitResponse::Synchronous))
-                .await
-                .map_err(AttemptFailure::into_commit_error)
+            let (target, writes) = (&target, writes.as_slice());
+            rerun_with_absolute_ordinals(|ordinals| {
+                rerun_while_contended(move || self.commit_under(target, CommitContinuation::Replay(replay), writes, CommitResponse::Synchronous, ordinals))
+            })
+            .await
+            .map_err(AttemptFailure::into_commit_error)
         })
     }
 }
