@@ -13,19 +13,15 @@ use crate::{
     geo_predicate::relation_expression,
     geo_reference::GeoReference,
     ordering::{horizon_envelope::HorizonEnvelope, order_geography::hoisted_location_distance},
+    selected_types::SelectedTypes,
     standing_instant::instant_of,
     stored_geometry::{BoxIndexing, StoredGeometry, box_test},
 };
 use andromeda_ngsi_ld_geometry::{distance_horizon::DistanceHorizon, geo_rel::GeoRel};
 use andromeda_postgresql_encoding::ewkb::encode;
 use andromeda_postgresql_schema::current::EntityLocation;
-use andromeda_postgresql_seaquery::literal::int_literal;
 use andromeda_postgresql_stored_form::expiry::unexpired;
-use sea_query::{Alias, Condition, Expr, ExprTrait, Query, SimpleExpr};
-
-/// Alias the probe of the location row of an Entity a page reads reads
-/// `entity_location` under.
-const WITHIN_HORIZON_ALIAS: &str = "located_within_horizon";
+use sea_query::{Condition, ExprTrait, SimpleExpr};
 
 /// The hoisted `location` of the location row `rows` names, stored already
 /// repaired beside its great-circle reach.
@@ -77,26 +73,28 @@ pub fn nearest_location_distance(rows: &EntityRowRefs, reference: &GeoReference<
     Ok(hoisted_location_distance(rows, &ewkb, reference.reading()))
 }
 
-/// The Entities `rows` names whose hoisted location may lie within the
-/// horizon of `envelope`: their location row, probed by key, is located with
-/// a box meeting the envelope. Every Entity whose `location` ordering measures
-/// at most the horizon passes. `None` for a reference with no coordinates.
+/// The Entities whose location row, the one `joined` names, is located with a
+/// box meeting the envelope of `envelope` and, when `types` is given, carries
+/// in its copy of the Entity's types the types one selector admits. Every
+/// Entity of those types whose `location` ordering measures at most the
+/// horizon passes. `None` for a reference with no coordinates.
 ///
-/// The test is an `EXISTS` the planner may turn into a semi-join, so the
-/// spatial index can drive the read of the page.
+/// `joined` names the location row the statement already joins for the
+/// distance its `location` ordering measures, so each candidate's row is
+/// read once. That join is left, and every test
+/// here is strict on its nullable side: an Entity without a location row
+/// fails it, so the planner reduces the join to an inner one, and the
+/// located test implies the restriction of the partial spatial index, which
+/// can then drive the read of the page. The type test drops the box hits of
+/// other types before any of them is looked up by its Entity.
 #[must_use]
-pub fn location_within_horizon(rows: &EntityRowRefs, envelope: &HorizonEnvelope<'_>) -> Option<Condition> {
-    let alias = Alias::new(WITHIN_HORIZON_ALIAS);
-    let probed = rows.clone().located_by(alias.clone()); // clone: the probe reads the same branch and standing beside the page's own rows
-    let boxed = envelope.box_test(&hoisted(&probed).indexed_box())?;
-    let probe = Query::select()
-        .expr(int_literal(1))
-        .from_as(rows.table(EntityLocation::Table), alias)
-        .and_where(probed.location_column(EntityLocation::EntityKey).eq(rows.entity_key_column()))
-        .and_where(located(&probed))
-        .and_where(boxed)
-        .take();
-    Some(Condition::all().add(Expr::exists(probe)))
+pub fn location_within_horizon(joined: &EntityRowRefs, envelope: &HorizonEnvelope<'_>, types: Option<&SelectedTypes<'_>>) -> Option<Condition> {
+    let boxed = envelope.box_test(&hoisted(joined).indexed_box())?;
+    let within = Condition::all().add(located(joined)).add(boxed);
+    Some(match types {
+        Some(types) => within.add(types.condition(&joined.location_column(EntityLocation::EntityTypeNameKeys))),
+        None => within,
+    })
 }
 
 /// The box test of `georel` against `reference` on the hoisted location of
@@ -141,11 +139,16 @@ mod tests {
         ordering::{
             horizon_envelope::HorizonEnvelope,
             nearest_location::{distance_within_horizon, location_in_reach, location_within_horizon, nearest_location_order, standing_location},
+            order_geography::joined_location_row,
         },
+        selected_types::SelectedTypes,
     };
     use andromeda_ngsi_ld_geometry::{distance_horizon::DistanceHorizon, geo_rel::GeoRel, geometry::Geometry, positive_distance::PositiveDistance};
+    use andromeda_ngsi_ld_lexicon::{entity_type_iri::EntityTypeIri, entity_type_name::EntityTypeName};
+    use andromeda_ngsi_ld_query::{entity_constraint::EntityConstraint, entity_selection::EntitySelection, type_selection::TypeSelection};
     use andromeda_postgresql_seaquery::assert_statement_snapshot;
-    use sea_query::{Alias, Expr, Query};
+    use andromeda_postgresql_stored_values::{entity_type_name_key::EntityTypeNameKey, resolved_names::ResolvedNames};
+    use sea_query::{Alias, Expr, PostgresQueryBuilder, Query, SelectStatement};
     use std::str::FromStr;
 
     fn point(longitude: f64, latitude: f64) -> Geometry {
@@ -174,19 +177,62 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_location_within_a_horizon_is_located_and_meets_its_envelope() {
+    /// The statement testing the horizon of 812 m around a point on the
+    /// location row the first `location` term joins, of the types `types`
+    /// admits.
+    fn within_horizon(types: Option<&SelectedTypes<'_>>) -> SelectStatement {
         let reference = point(14.5, 46.05);
         let horizon = DistanceHorizon::try_from(812.0).expect("a horizon");
         let within = location_within_horizon(
-            &EntityRowRefs::unaliased(None),
+            &joined_location_row(&EntityRowRefs::unaliased(None), 0),
             &HorizonEnvelope::new(GeoReference::new(&reference, ReferenceReading::Inline), horizon),
+            types,
         )
         .expect("a point has coordinates");
+        Query::select().cond_where(within).to_owned()
+    }
+
+    /// The selection of `Vehicle` or `Bus`, keyed 3 and 7.
+    fn vehicles_or_buses() -> (EntitySelection, ResolvedNames<EntityTypeName>) {
+        let iri = |name: &str| format!("https://example.com/{name}").parse::<EntityTypeIri>().expect("valid IRI");
+        let selection = EntitySelection::builder()
+            .selectors(vec![
+                EntityConstraint::builder()
+                    .type_selection(Some(
+                        TypeSelection::of_alternatives(vec![vec![iri("Vehicle")], vec![iri("Bus")]]).expect("two alternatives"),
+                    ))
+                    .build(),
+            ])
+            .build();
+        let names = ResolvedNames::from_pairs([("Vehicle", 3), ("Bus", 7)].map(|(name, key)| {
+            (
+                format!("https://example.com/{name}").parse::<EntityTypeName>().expect("valid type name"),
+                EntityTypeNameKey::from(key),
+            )
+        }));
+        (selection, names)
+    }
+
+    #[test]
+    fn a_location_within_a_horizon_is_tested_on_the_row_it_is_given() {
+        let within = within_horizon(None);
+        assert!(!within.to_string(PostgresQueryBuilder).contains("EXISTS"));
+        assert_statement_snapshot!("nearest-location-a-location-within-a-horizon-is-tested-on-the-row-it-is-given", within);
+    }
+
+    #[test]
+    fn a_typed_horizon_also_tests_the_type_copy_of_the_joined_row() {
+        let (selection, names) = vehicles_or_buses();
+        let types = SelectedTypes::of(&selection, &names).expect("a typed selection");
         assert_statement_snapshot!(
-            "nearest-location-a-location-within-a-horizon-is-located-and-meets-its-envelope",
-            Query::select().cond_where(within).to_owned()
+            "nearest-location-a-typed-horizon-also-tests-the-type-copy-of-the-joined-row",
+            within_horizon(Some(&types))
         );
+    }
+
+    #[test]
+    fn an_untyped_horizon_tests_no_type() {
+        assert!(!within_horizon(None).to_string(PostgresQueryBuilder).contains("entity_type_name_keys"));
     }
 
     #[test]

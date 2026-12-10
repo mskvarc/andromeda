@@ -6,7 +6,9 @@
 //! ([`horizon_read`](crate::horizon_read::horizon_read)) bounds the distance
 //! within which the page's window lies, and this page is the plain page with
 //! one more condition: the Entity's `location` box meets the envelope of that
-//! horizon around the reference. Its sort keys are the plain page's, ties by
+//! horizon around the reference, tested on the location row the page joins
+//! for its first sort key, beside the selection's types on that row's copy of
+//! them. Its sort keys are the plain page's, ties by
 //! the clause 4.23.2 value keys and then by `id`.
 //!
 //! # Invariant: the page is the plain page's
@@ -35,7 +37,9 @@
 //!    The Entity's point, on a great-circle edge, inside a polygon or a
 //!    vertex, lies in its stored box, the geometry's great-circle reach
 //!    widened by no less than the tolerance the envelope is padded by. The
-//!    box and that envelope share the point.
+//!    box and that envelope share the point. As a match, the Entity carries
+//!    the types one selector admits (clause 4.17 has no negation), so the
+//!    copy of its types on the same location row passes the type test.
 //! 4. The narrowed set is a subset of the matches that holds the first `need`
 //!    of them, sorted by the same keys, so its first `need` rows are those,
 //!    and the window cut from it is the plain page's, ties at `H` included.
@@ -114,8 +118,11 @@ use andromeda_postgresql_query::{
     ordering::{
         horizon_envelope::{HorizonBoxes, HorizonEnvelope},
         nearest_location::{distance_within_horizon, location_within_horizon},
+        order_geography::joined_location_row,
         ordering_reach::OrderingReach,
     },
+    query_names::QueryNames,
+    selected_types::SelectedTypes,
 };
 use andromeda_postgresql_seaquery::statement_planning::StatementPlanning;
 use sea_query::{Alias, Condition, SimpleExpr};
@@ -123,7 +130,8 @@ use sea_query::{Alias, Condition, SimpleExpr};
 /// A page narrowed to a horizon: the condition the selection is narrowed by,
 /// the envelope it tests, and whether a row the page holds lies within it.
 pub(crate) struct NearestCut<'q> {
-    /// The Entities whose `location` may lie within the horizon.
+    /// The Entities of the selection's types whose `location` may lie within
+    /// the horizon, tested on the location row the first sort key joins.
     within: Condition,
     /// The envelope of the horizon around the `orderFrom` reference, which
     /// `within` tests on the hoisted `location` box.
@@ -170,13 +178,16 @@ impl NearestCut<'_> {
 /// The narrowing of the page of `query` over `window` whose total `count`
 /// asks for, when `reach` bounds it to a horizon and the page is one a read
 /// of the nearest matches serves ([`nearest_need`]), its reference read as
-/// `reading` says over the rows `rows` names; `None` otherwise, or for a
-/// reference with no coordinates.
+/// `reading` says over the rows `rows` names, its types resolved by `names`;
+/// `None` otherwise, or for a reference with no coordinates.
 ///
 /// The first term measures the hoisted `location` before any other key, so
-/// the page projects that distance as its first sort column.
+/// the page projects that distance as its first sort column, and joins the
+/// location row the narrowing tests. The narrowing also tests the types the
+/// selection admits on that row's copy of them ([`SelectedTypes`]).
 pub(crate) fn nearest_cut<'q>(
     query: &'q CompiledEntityQuery,
+    names: &QueryNames,
     window: &PageWindow,
     count: CountPolicy,
     reach: OrderingReach,
@@ -190,7 +201,11 @@ pub(crate) fn nearest_cut<'q>(
     nearest_need(query, window, count)?;
     let origin = query.ordering.geometry.as_ref()?;
     let envelope = HorizonEnvelope::new(GeoReference::new(&origin.geometry, reading), horizon);
-    let within = location_within_horizon(rows, &envelope)?;
+    let within = location_within_horizon(
+        &joined_location_row(rows, 0),
+        &envelope,
+        SelectedTypes::of(&query.selection, &names.types).as_ref(),
+    )?;
     let boxes = query.selection.location_geo().map(|geo| envelope.boxes(&geo.georel, geo.geometry()));
     Some(NearestCut {
         within,
@@ -355,6 +370,24 @@ mod tests {
         query.selection.geo = sensors_near_the_reference().selection.geo;
         let page = built(&query, CountPolicy::Omit, within(5_400.0));
         assert_eq!(page.planning, StatementPlanning::BoundValues);
+        assert_statement_snapshot!(
+            "nearest-page-a-page-of-two-types-whose-circle-meets-the-horizon-is-planned-with-its-values",
+            page.select
+        );
+    }
+
+    /// The horizon and the types are tested on the location row the distance
+    /// term joins, so each stream reads a candidate's location row once.
+    #[test]
+    fn a_page_within_a_horizon_reads_each_candidates_location_row_once() {
+        let reads = |query: CompiledEntityQuery| {
+            built(&by_distance(query, OrderingDirection::DistAsc), CountPolicy::Omit, within(812.0))
+                .select
+                .to_string(PostgresQueryBuilder)
+                .matches("\"entity_location\"")
+                .count()
+        };
+        assert_eq!((reads(sensors()), reads(sensors_and_gateways())), (1, 2));
     }
 
     /// A horizon handed to a page no nearest read serves, farthest first,

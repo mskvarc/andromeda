@@ -96,17 +96,35 @@ pub fn hoisted_location_distance(outer: &EntityRowRefs, reference: &[u8], readin
 /// Entity, each would cost an index probe of its own. The join is left, so an
 /// Entity without a location row keeps its place with no distance.
 fn joined_location_distance(select: &mut SelectStatement, position: usize, outer: &EntityRowRefs, reference: &[u8], reading: ReferenceReading) -> SimpleExpr {
-    let mut alias = String::from(LOCATION_ORDER_ALIAS_PREFIX);
-    alias.push_str(&position.to_string());
-    let alias = Alias::new(alias);
-    let located = outer.clone().located_by(alias.clone()); // clone: the joined row is read under the branch and standing of the rows it measures
+    let located = joined_location_row(outer, position);
     select.join_as(
         JoinType::LeftJoin,
         outer.table(EntityLocation::Table),
-        alias,
+        joined_location_alias(position),
         located.location_column(EntityLocation::EntityKey).eq(outer.entity_key_column()),
     );
     hoisted_location_distance(&located, reference, reading)
+}
+
+/// The rows `outer` names, with the location row read where a `location`
+/// ordering of the term at `position` joins it into the statement that sorts
+/// them: under `geo_order_location_<position>`, in the branch and at the
+/// standing instant of `outer`.
+///
+/// A condition on these rows reads the joined row itself, so it adds no
+/// second read of the location row, and is valid only in a statement whose
+/// ordering measures `location` at `position`.
+#[must_use]
+pub fn joined_location_row(outer: &EntityRowRefs, position: usize) -> EntityRowRefs {
+    outer.clone().located_by(joined_location_alias(position)) // clone: the joined row is read under the branch and standing of the rows it measures
+}
+
+/// The alias a distance ordering joins an Entity's location row under for
+/// the term at `position`.
+fn joined_location_alias(position: usize) -> Alias {
+    let mut alias = String::from(LOCATION_ORDER_ALIAS_PREFIX);
+    alias.push_str(&position.to_string());
+    Alias::new(alias)
 }
 
 /// Prefix of the alias a distance ordering joins an Entity's location row
@@ -165,9 +183,14 @@ fn order_subject(geoproperty: &AttributeIri, attribute_names: &ResolvedNames<Att
 
 #[cfg(test)]
 mod tests {
-    use crate::{entity_row_refs::EntityRowRefs, geo_reference::ReferenceReading, ordering::order_geography::geo_order_distance};
+    use crate::{
+        entity_row_refs::EntityRowRefs,
+        geo_reference::ReferenceReading,
+        ordering::order_geography::{geo_order_distance, joined_location_row},
+    };
     use andromeda_ngsi_ld_lexicon::{attribute_iri::AttributeIri, attribute_name::AttributeName};
     use andromeda_ngsi_ld_vocabulary::expanded::properties::LOCATION;
+    use andromeda_postgresql_schema::current::EntityLocation;
     use andromeda_postgresql_seaquery::assert_statement_snapshot;
     use andromeda_postgresql_stored_values::{attribute_name_key::AttributeNameKey, resolved_names::ResolvedNames};
     use sea_query::{Alias, PostgresQueryBuilder, Query, SelectStatement};
@@ -267,6 +290,19 @@ mod tests {
             select.expr(distance);
         }
         assert_statement_snapshot!("order-geography-each-location-term-joins-the-location-row-under-its-own-position", select);
+    }
+
+    /// A condition on the location row of the term at a position reads the
+    /// alias that term joins the row under.
+    #[test]
+    fn the_location_term_at_a_position_names_its_joined_row() {
+        let joined = joined_location_row(&outer(), 2);
+        assert_eq!(
+            Query::select()
+                .expr(joined.location_column(EntityLocation::Location))
+                .to_string(PostgresQueryBuilder),
+            r#"SELECT "geo_order_location_2"."location""#
+        );
     }
 
     /// Clause 4.23 read together with clause 4.10: an ordering reads the same
