@@ -30,7 +30,7 @@ use andromeda_postgresql_attribute_instance::{
     sub_attribute::{SubAttributeElement, SubAttributeRecord},
 };
 use andromeda_postgresql_branch::table_of;
-use andromeda_postgresql_schema::current::{CurrentAttributes, EntityLocation};
+use andromeda_postgresql_schema::current::CurrentAttributes;
 use andromeda_postgresql_seaquery::pg_array::{is_any_of, is_none_of};
 use andromeda_postgresql_stored_values::{attribute_name_key::AttributeNameKey, dataset_key::DatasetKey, entity_key::EntityKey, resolved_names::ResolvedNames};
 use iri_rs::IriBuf;
@@ -105,13 +105,12 @@ pub struct RowStatement {
 }
 
 impl RowStatement {
-    /// `select` with a row's columns, read from [`Rows`] in the branch
-    /// `target` names, after the columns it selects already, the instance's
-    /// own system times selected as `instance_times` asks. The geometry of
-    /// the hoisted row is read from its location row in the same branch.
+    /// `select` with a row's columns, read from [`Rows`], after the columns it
+    /// selects already, the instance's own system times selected as
+    /// `instance_times` asks.
     #[must_use]
-    pub fn new(mut select: SelectStatement, target: &ContextTarget, instance_times: InstanceSystemTimes) -> RowStatement {
-        select_row_columns(&mut select, &table_of(target, EntityLocation::Table), instance_times);
+    pub fn new(mut select: SelectStatement, instance_times: InstanceSystemTimes) -> RowStatement {
+        select_row_columns(&mut select, instance_times);
         RowStatement { select, instance_times }
     }
 
@@ -146,7 +145,7 @@ pub fn rows_of(target: &ContextTarget, keys: &[EntityKey], selection: &RowSelect
     if let Some(condition) = selection.condition() {
         select.and_where(condition);
     }
-    RowStatement::new(select, target, instance_times)
+    RowStatement::new(select, instance_times)
 }
 
 /// One row's columns, as [`select_row_columns`] selects them.
@@ -432,8 +431,8 @@ mod tests {
     }
 
     /// The geometry the string parses into, read beside the string, is
-    /// refused: the hoisted row of the String kind reads its own NULL
-    /// geometry, never its location row's.
+    /// refused: the hoisted row of the String kind holds no geometry, the
+    /// parsed one being its location row's alone.
     #[test]
     fn a_hoisted_location_string_read_beside_its_parsed_geometry_is_refused() {
         let state = located_by_text();

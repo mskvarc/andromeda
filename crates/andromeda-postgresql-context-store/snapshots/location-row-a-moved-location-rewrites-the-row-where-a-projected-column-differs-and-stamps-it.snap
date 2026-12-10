@@ -18,12 +18,6 @@ SET
       ELSE "proj"."location_reach"
     END
   ),
-  "location_written" = (
-    CASE
-      WHEN ("proj"."loc_kept") THEN "entity_location"."location_written"
-      ELSE "proj"."location_written"
-    END
-  ),
   "written_xid" = pg_current_xact_id()
 FROM
   "ents",
@@ -46,9 +40,6 @@ WHERE
         )
         OR (
           "entity_location"."location_reach" IS DISTINCT FROM "proj"."location_reach"
-        )
-        OR (
-          "entity_location"."location_written" IS DISTINCT FROM "proj"."location_written"
         )
       )
     )

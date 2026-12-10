@@ -2,8 +2,8 @@
 //! set-writes make beside the search row.
 //!
 //! A create of a located Entity inserts its row. An update writes the row only
-//! where the hoisted `location`, its reach, its written form, its expiry or
-//! the Entity's types differ from what the row holds: a stored row is updated
+//! where the hoisted `location`, its reach, its expiry or the Entity's types
+//! differ from what the row holds: a stored row is updated
 //! in place, and an Entity given its first `location` gets a row inserted,
 //! both in the update statement, neither through `ON CONFLICT`. An Entity
 //! losing its `location` keeps its row with NULL location columns, so the
@@ -37,15 +37,14 @@ struct Held;
 
 /// The columns a write of the location row sets from the projection, in the
 /// order an insert lists them after the key.
-const PROJECTED_COLUMNS: [EntityLocation; 5] = [
+const PROJECTED_COLUMNS: [EntityLocation; 4] = [
     EntityLocation::EntityTypeNameKeys,
     EntityLocation::LocationExpiresAt,
     EntityLocation::Location,
     EntityLocation::LocationReach,
-    EntityLocation::LocationWritten,
 ];
 
-/// `INSERT INTO entity_location (entity_key, entity_type_name_keys, location_expires_at, location, location_reach, location_written) <rows>`.
+/// `INSERT INTO entity_location (entity_key, entity_type_name_keys, location_expires_at, location, location_reach) <rows>`.
 fn insert_of(target: &ContextTarget, rows: SelectStatement) -> Result<InsertStatement, ContextStoreError> {
     let mut insert = Query::insert();
     insert
@@ -110,8 +109,8 @@ pub(super) fn first_location(target: &ContextTarget) -> Result<InsertStatement, 
 
 /// The rewrite of the location row of each Entity the update anchor landed:
 /// every projected column written where any of them differs from what is
-/// stored, the geometry and its reach kept where the write keeps them, and the
-/// row stamped with the writing transaction:
+/// stored, the repaired geometry and its reach kept where the write keeps
+/// them, and the row stamped with the writing transaction:
 /// `UPDATE entity_location SET entity_type_name_keys = proj.entity_type_name_keys, location_expires_at = proj.location_expires_at,
 /// location = CASE WHEN proj.loc_kept THEN entity_location.location ELSE proj.location END, …, written_xid = pg_current_xact_id()
 /// FROM ents, proj WHERE proj.id = ents.id AND entity_location.entity_key = ents.entity_key
@@ -130,14 +129,10 @@ pub(super) fn relocated(target: &ContextTarget) -> UpdateStatement {
             .into()
     };
     // Two written geometries can repair to the same stored one and still bow
-    // differently or read back differently, so the reach and the written form
-    // are compared on their own.
-    let geometry_changed = Cond::all().add(projected(HOISTED_LOCATION.kept).not()).add(
-        Cond::any()
-            .add(differs(HOISTED_LOCATION.stored))
-            .add(differs(HOISTED_LOCATION.reach_stored))
-            .add(differs(HOISTED_LOCATION.written_stored)),
-    );
+    // differently, so the reach is compared on its own.
+    let geometry_changed = Cond::all()
+        .add(projected(HOISTED_LOCATION.kept).not())
+        .add(Cond::any().add(differs(HOISTED_LOCATION.stored)).add(differs(HOISTED_LOCATION.reach_stored)));
     let mut update = Query::update();
     update
         .table(table_of(target, EntityLocation::Table))
@@ -145,7 +140,6 @@ pub(super) fn relocated(target: &ContextTarget) -> UpdateStatement {
         .value(EntityLocation::LocationExpiresAt, projected(EntityLocation::LocationExpiresAt))
         .value(HOISTED_LOCATION.stored, kept_or_projected(HOISTED_LOCATION.stored))
         .value(HOISTED_LOCATION.reach_stored, kept_or_projected(HOISTED_LOCATION.reach_stored))
-        .value(HOISTED_LOCATION.written_stored, kept_or_projected(HOISTED_LOCATION.written_stored))
         .value(EntityLocation::WrittenXid, current_transaction_id())
         .from(Ents)
         .from(Proj)

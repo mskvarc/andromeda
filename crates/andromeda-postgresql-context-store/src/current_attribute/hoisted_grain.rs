@@ -1,21 +1,27 @@
-//! Which `current_attributes` row holds the instance `entity_location` hoists.
+//! Which `current_attributes` row holds the instance `entity_location` hoists,
+//! and where that row holds its written geometry.
 //!
 //! The default `location` instance, the one carrying no `datasetId`, is held
 //! in its row and hoisted into the location row, where every `location`
 //! geo-query and distance ordering reads it (clause 4.5.16.1). Its row is
 //! marked `is_hoisted`, which keeps it out of the instance geometry indexes no
-//! `location` reader probes, and holds no geometry of its own: the location
-//! row holds it, so a move rewrites the marked row heap-only. The mark follows
-//! from the grain alone, so a row is written with it and keeps it for life.
-//! The instance hoisted when every instance carries a `datasetId` is not
+//! `location` reader probes, and holds its written geometry in
+//! `hoisted_geometry`, which no index names, and nothing in the indexed
+//! geometry columns, so a move rewrites the marked row heap-only. The mark
+//! follows from the grain alone, so a row is written with it and keeps it for
+//! life. The instance hoisted when every instance carries a `datasetId` is not
 //! marked: which one that is depends on the others, so its row keeps its
-//! geometry and stays in the instance indexes, where the `datasetId` arm reads
-//! it.
+//! geometry in `value_geometry` and stays in the instance indexes, where the
+//! `datasetId` arm reads it.
 
+use crate::current_attribute::staging::HoistedKept;
 use andromeda_ngsi_ld_lexicon::{attribute_iri::AttributeIri, attribute_name::AttributeName, identifier::Identifier};
 use andromeda_ngsi_ld_vocabulary::expanded::properties::LOCATION;
 use andromeda_postgresql_attribute_instance::name_keys::NameKeys;
+use andromeda_postgresql_schema::current::CurrentAttributes;
+use andromeda_postgresql_seaquery::fenced_relation::FencedRelation;
 use andromeda_postgresql_stored_values::attribute_name_key::AttributeNameKey;
+use sea_query::{CaseStatement, Expr, SimpleExpr};
 use std::sync::LazyLock;
 
 /// The core `location` attribute name, as the dictionary interns it.
@@ -30,6 +36,16 @@ pub(crate) enum Hoisting {
     RowOnly,
 }
 
+/// The two columns a row may hold its written geometry in, at most one of
+/// them set.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct HeldGeometry<T> {
+    /// `value_geometry`, which the instance geometry indexes name.
+    pub(crate) indexed: Option<T>,
+    /// `hoisted_geometry`, which no index names.
+    pub(crate) hoisted: Option<T>,
+}
+
 impl Hoisting {
     /// The value `is_hoisted` stores.
     pub(crate) const fn stored(self) -> bool {
@@ -39,14 +55,46 @@ impl Hoisting {
         }
     }
 
-    /// The geometry column `geometry` as the row stores it: none on the
-    /// hoisted row, whose location row holds its geometry.
-    pub(crate) fn held<T>(self, geometry: Option<T>) -> Option<T> {
+    /// Where the row holds the written geometry `geometry`: the hoisted row in
+    /// its unindexed column and nothing in the indexed one, every other row
+    /// the reverse.
+    pub(crate) const fn held<T>(self, geometry: Option<T>) -> HeldGeometry<T> {
         match self {
-            Hoisting::Hoisted => None,
-            Hoisting::RowOnly => geometry,
+            Hoisting::Hoisted => HeldGeometry {
+                indexed: None,
+                hoisted: geometry,
+            },
+            Hoisting::RowOnly => HeldGeometry {
+                indexed: geometry,
+                hoisted: None,
+            },
         }
     }
+}
+
+/// What one write does to the written geometry of the hoisted row it stages.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HoistedGeometry {
+    /// The stored hoisted row keeps the geometry it holds: the write replaces
+    /// the state that row was written from, leaves the geometry as it was,
+    /// and that state held it as a `GeoJSON` geometry object (clause 4.7.1),
+    /// which the row holds as written. No EWKB is staged for it.
+    Kept,
+    /// The hoisted row takes the geometry the write stages.
+    Written,
+}
+
+/// The `hoisted_geometry` the stored row a fenced staged row reaches takes:
+/// its own where the staged row keeps it, the staged one otherwise:
+/// `CASE WHEN <staged>.hoisted_kept THEN current_attributes.hoisted_geometry ELSE <staged>.hoisted_geometry END`.
+pub(crate) fn rewritten_hoisted_geometry(staged: &FencedRelation) -> SimpleExpr {
+    CaseStatement::new()
+        .case(
+            staged.column(HoistedKept),
+            Expr::col((CurrentAttributes::Table, CurrentAttributes::HoistedGeometry)),
+        )
+        .finally(staged.column(CurrentAttributes::HoistedGeometry))
+        .into()
 }
 
 /// The grain of the hoisted row among the rows of one write: the default
@@ -76,7 +124,7 @@ impl HoistedGrain {
 
 #[cfg(test)]
 mod tests {
-    use crate::current_attribute::hoisted_grain::{HoistedGrain, Hoisting};
+    use crate::current_attribute::hoisted_grain::{HeldGeometry, HoistedGrain, Hoisting};
     use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Identifier};
     use andromeda_ngsi_ld_vocabulary::expanded::properties::{LOCATION, OBSERVATION_SPACE};
     use andromeda_postgresql_attribute_instance::name_keys::NameKeys;
@@ -124,11 +172,24 @@ mod tests {
         assert_eq!((Hoisting::Hoisted.stored(), Hoisting::RowOnly.stored()), (true, false));
     }
 
-    /// The hoisted row's geometry lives on its location row, so the row holds
-    /// none; every other row holds its own.
+    /// The hoisted row keeps its geometry out of every index, so a move
+    /// rewrites it heap-only; every other row holds its own where the
+    /// instance geometry indexes read it.
     #[test]
-    fn only_a_row_that_is_not_hoisted_holds_its_geometry() {
-        assert_eq!(Hoisting::Hoisted.held(Some([1_u8])), None);
-        assert_eq!(Hoisting::RowOnly.held(Some([1_u8])), Some([1_u8]));
+    fn the_hoisted_row_holds_its_written_geometry_in_the_unindexed_column() {
+        assert_eq!(
+            Hoisting::Hoisted.held(Some([1_u8])),
+            HeldGeometry {
+                indexed: None,
+                hoisted: Some([1_u8])
+            }
+        );
+        assert_eq!(
+            Hoisting::RowOnly.held(Some([1_u8])),
+            HeldGeometry {
+                indexed: Some([1_u8]),
+                hoisted: None
+            }
+        );
     }
 }

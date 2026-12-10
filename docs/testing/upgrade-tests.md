@@ -136,10 +136,11 @@ The crate's one test target, `upgrade`, has seventeen groups of tests.
 - Only the default `location` instances carry the mark, in both branches: not a `location` instance with a `datasetId`, not the default instance of another GeoProperty.
 - Both instance geometry indexes, `idx_ca_value_geometry` and `idx_ca_entity_geometry`, leave the marked rows out, in `public` and in the Snapshot's schema.
 
-`entity_location` covers the location rows migration 0061 moves the hoisted default `location` into, and the geometry it takes off the hoisted `current_attributes` row (see [Schema](../database/schema.md#spatial)). The tenant a test upgrades holds, in the live branch and in a published Snapshot's branch, an Entity whose `location` is a valid Point, one whose `location` is an invalid bow-tie Polygon, held as written in its instance row and repaired on its search row, and one whose `location` is written as a JSON string (clause 4.7.2), each with the search row the release wrote.
+`entity_location` covers the location rows migration 0061 moves the hoisted default `location` into, and the column of the hoisted `current_attributes` row it moves the written geometry into, `hoisted_geometry`, which no index names (see [Schema](../database/schema.md#spatial)). The tenant a test upgrades holds, in the live branch and in a published Snapshot's branch, an Entity whose `location` is a valid Point, one whose `location` is an invalid bow-tie Polygon, held as written in its instance row and repaired on its search row, and one whose `location` is written as a JSON string (clause 4.7.2), each with the search row the release wrote. The test reads each branch's search locations and instance geometries before the upgrade and compares them byte for byte as EWKB.
 
-- Each Entity has a location row in both branches, holding its type keys and its `location` as written: the valid one as the search row held it, the invalid one in `location_written` beside the repaired form.
-- The hoisted instance row of the geometry kind holds no geometry column, and the hoisted row of the string kind keeps its string.
+- Each Entity has a location row in both branches, holding its type keys and the `location` its search row held, the invalid one in its repaired form.
+- The hoisted instance row of the geometry kind holds in `hoisted_geometry` the geometry its `value_geometry` held, and nothing in `value_geometry`, `value_geometry_valid` and `value_geometry_reach`.
+- The hoisted row of the string kind keeps its string and holds no geometry.
 
 `carrier_census` covers the carrier census migration 0055 creates and fills from the search rows each branch holds (see [Schema](../database/schema.md#reading-a-page-of-entities)). The tenant a test upgrades holds, in the live branch, an Entity with two instances of one name and one of another, an Entity with the other name alone and an Entity of two types, and in a published Snapshot's branch an Entity of its own.
 

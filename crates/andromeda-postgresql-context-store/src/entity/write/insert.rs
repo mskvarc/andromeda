@@ -94,7 +94,7 @@ use sqlx::{Postgres, Transaction};
 ///               SELECT ins.entity_key, carried.entity_type_name_key, ins.id, TRUE, ins.established FROM ins JOIN proj ON proj.id = ins.id
 ///               INNER JOIN LATERAL (SELECT UNNEST(proj.entity_type_name_keys) …) AS carried ON TRUE
 ///               ON CONFLICT (entity_type_name_key, id) DO UPDATE SET is_current_member = TRUE),
-///      located AS (INSERT INTO entity_location (entity_key, entity_type_name_keys, location_expires_at, location, location_reach, location_written)
+///      located AS (INSERT INTO entity_location (entity_key, entity_type_name_keys, location_expires_at, location, location_reach)
 ///                  SELECT ins.entity_key, proj.… FROM ins JOIN proj ON proj.id = ins.id WHERE proj.location IS NOT NULL),
 ///      instances AS (SELECT r.id, r.attribute_name_key, … FROM UNNEST($12::text[], …) AS r(…)),
 ///      attrs AS (INSERT INTO current_attributes (entity_key, …)
@@ -395,10 +395,7 @@ impl EntityRepository {
 #[cfg(test)]
 mod tests {
     use crate::{
-        current_attribute::{
-            staged_rows::StagedRows,
-            staging::{PLACEMENT_COLUMNS, ROW_COLUMNS},
-        },
+        current_attribute::{staged_rows::StagedRows, staging::staged_columns},
         entity::{
             params::PreparedEntityColumns,
             write::{
@@ -440,7 +437,7 @@ mod tests {
         let sql = insert();
         // The conflict action binds the write instant once more in the
         // refusal each of the five columns it sets tests.
-        let binds = insert_staging_columns().len() + 1 + ROW_COLUMNS.len() + PLACEMENT_COLUMNS.len() + 6 + 5;
+        let binds = insert_staging_columns().len() + staged_columns().len() + 6 + 5;
         pretty_assertions::assert_eq!(
             placeholders(&sql),
             (1..=u32::try_from(binds).expect("a small count")).collect::<BTreeSet<u32>>()

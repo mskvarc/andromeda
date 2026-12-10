@@ -3,17 +3,22 @@
 //! ([`instances_cte`](crate::current_attribute::staging::instances_cte)).
 //!
 //! Everything that turns a row into a column happens on the way in here: the
-//! length split a String or a URI makes, the EWKB of a geometry, the array
-//! literals of the `objectType` keys and of the sub-attribute equality keys,
-//! the `sub_attribute_tree` each row's elements travel in, and the placement
-//! columns a row's placement sets.
+//! length split a String or a URI makes, the EWKB of a geometry in the column
+//! its row holds it in, the array literals of the `objectType` keys and of the
+//! sub-attribute equality keys, the `sub_attribute_tree` each row's elements
+//! travel in, and the placement columns a row's placement sets. The geometry
+//! a hoisted row keeps is not encoded at all.
 
-use crate::current_attribute::{
-    hoisted_grain::HoistedGrain,
-    placement::{KeyedGrain, Placement, StagedOrdinal},
-    row::{CurrentAttributeRow, RowSystemTimes},
-    text_columns::TextColumns,
+use crate::{
+    current_attribute::{
+        hoisted_grain::{HeldGeometry, HoistedGeometry, HoistedGrain},
+        placement::{KeyedGrain, Placement, StagedOrdinal},
+        row::{CurrentAttributeRow, RowSystemTimes},
+        text_columns::TextColumns,
+    },
+    entity::staged_geometry::StagedGeometry,
 };
+use andromeda_ngsi_ld_geometry::form::GeometryForm;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_postgresql_attribute_instance::{
     name_keys::NameKeys,
@@ -27,8 +32,8 @@ use andromeda_postgresql_attribute_instance::{
 };
 use andromeda_postgresql_encoding::{
     array_literal::IntegerArrayLiteral,
-    ewkb::{EwkbError, encode},
-    ewkb_binding::reach_bytes,
+    ewkb::EwkbError,
+    ewkb_binding::{geometry_bytes, reach_bytes},
 };
 use andromeda_postgresql_seaquery::{
     external_arguments::ExternalArguments,
@@ -73,10 +78,9 @@ struct ValueColumns {
     boolean: Option<bool>,
     /// `value_date_time`.
     date_time: Option<DateTime<Utc>>,
-    /// `value_geometry`, as EWKB.
-    geometry: Option<Vec<u8>>,
-    /// `value_geometry_reach`, as EWKB.
-    geometry_reach: Option<Vec<u8>>,
+    /// The geometry as written, which the row holds in `value_geometry` or,
+    /// hoisted, in `hoisted_geometry`.
+    geometry: Option<GeometryForm>,
     /// `value_geometry_members`.
     geometry_members: Option<Json<Box<RawValue>>>,
     /// `value_object`.
@@ -99,8 +103,7 @@ impl ValueColumns {
             FieldValue::String(text) => columns.string = TextColumns::of_string(text),
             FieldValue::Boolean(flag) => columns.boolean = Some(flag),
             FieldValue::Geometry { form, members } => {
-                columns.geometry = Some(encode(&form)?.to_vec());
-                columns.geometry_reach = reach_bytes(Some(&form));
+                columns.geometry = Some(form);
                 columns.geometry_members = members.map(StoredJson::into_json);
             }
             FieldValue::Object(object) => columns.object = Some(object.into_json()),
@@ -173,6 +176,10 @@ pub struct StagedRows<'a> {
     /// `sub_eq_keys`, as array literals, NULL when the tree holds no keyed
     /// value.
     sub_eq_keys: Vec<Option<IntegerArrayLiteral>>,
+    /// `hoisted_geometry`, as EWKB, or kept as the stored hoisted row holds
+    /// it, which `hoisted_kept` stages; none on a row holding no geometry
+    /// there.
+    hoisted_geometries: Vec<StagedGeometry<Vec<u8>>>,
     /// `shift`, set on a row placed at its stored ordinal shifted.
     shifts: Vec<Option<i32>>,
     /// `after_attribute_name_key`, set on a new instance a kept row precedes.
@@ -185,7 +192,8 @@ pub struct StagedRows<'a> {
 
 impl<'a> StagedRows<'a> {
     /// Stage the rows of the Entity `entity`, whose names the write resolved
-    /// as `names`, each at its placement.
+    /// as `names`, each at its placement, the written geometry of its hoisted
+    /// row kept or written as `hoisted` says.
     ///
     /// # Errors
     ///
@@ -197,8 +205,9 @@ impl<'a> StagedRows<'a> {
         entity: &'a Identifier,
         rows: Vec<CurrentAttributeRow<RowSystemTimes, Placement<KeyedGrain<'a>>>>,
         names: &NameKeys,
+        hoisted: HoistedGeometry,
     ) -> Result<(), StagedRowError> {
-        let hoisted = HoistedGrain::of(names);
+        let grain = HoistedGrain::of(names);
         for row in rows {
             let CurrentAttributeRow {
                 ordinal: placement,
@@ -229,7 +238,8 @@ impl<'a> StagedRows<'a> {
             self.entity_ids.push(entity.as_str());
             self.attribute_name_keys.push(attribute_name_key.get());
             self.dataset_keys.push(DatasetKey::of(dataset_id.as_ref()).as_str().to_owned());
-            let hoisting = hoisted.hoisting(attribute_name_key, dataset_id.as_ref());
+            let hoisting = grain.hoisting(attribute_name_key, dataset_id.as_ref());
+            let HeldGeometry { indexed, hoisted: held } = hoisting.held(values.geometry.as_ref());
             self.hoisted.push(hoisting.stored());
             self.push_placement(placement);
             self.attribute_kinds.push(AttributeKind::code(attribute_kind));
@@ -239,8 +249,8 @@ impl<'a> StagedRows<'a> {
             self.value_long_texts.push(values.string.overflow);
             self.value_booleans.push(values.boolean);
             self.value_date_times.push(values.date_time);
-            self.value_geometries.push(hoisting.held(values.geometry));
-            self.value_geometry_reaches.push(hoisting.held(values.geometry_reach));
+            self.value_geometries.push(geometry_bytes(indexed)?);
+            self.value_geometry_reaches.push(reach_bytes(indexed));
             self.value_geometry_members.push(values.geometry_members);
             self.value_objects.push(values.object);
             self.value_uris.push(values.uri.indexed);
@@ -257,6 +267,7 @@ impl<'a> StagedRows<'a> {
             self.expires_ats.push(expires_at);
             self.sub_attributes.push((!elements.is_empty()).then_some(SubAttributeTree { elements }));
             self.sub_eq_keys.push(sub_eq_keys);
+            self.hoisted_geometries.push(hoisted_column(held, hoisted)?);
         }
         Ok(())
     }
@@ -287,6 +298,12 @@ impl<'a> StagedRows<'a> {
         self.entity_ids.is_empty()
     }
 
+    /// What each staged row says of its `hoisted_geometry`, in staging order.
+    #[must_use]
+    pub fn hoisted_geometries(&self) -> &[StagedGeometry<Vec<u8>>] {
+        &self.hoisted_geometries
+    }
+
     /// Every staged column as the array expression standing for it in the
     /// statement, in the order
     /// [`instances_cte`](crate::current_attribute::staging::instances_cte)
@@ -298,6 +315,7 @@ impl<'a> StagedRows<'a> {
     pub(crate) fn into_arrays(self, external: &mut ExternalArguments<'_>) -> Vec<SimpleExpr> {
         let object_type_keys = literal_texts(&self.object_type_keys);
         let sub_eq_keys = literal_texts(&self.sub_eq_keys);
+        let hoisted_kept: Vec<bool> = self.hoisted_geometries.iter().map(StagedGeometry::is_kept).collect();
         vec![
             text_array(&self.entity_ids),
             Expr::val(self.attribute_name_keys),
@@ -328,6 +346,8 @@ impl<'a> StagedRows<'a> {
             nullable_array(self.expires_ats),
             external.push(self.sub_attributes),
             nullable_array(sub_eq_keys),
+            nullable_array(self.hoisted_geometries.into_iter().map(StagedGeometry::into_ewkb)),
+            Expr::val(hoisted_kept),
             nullable_array(self.shifts),
             nullable_array(self.after_attribute_name_keys),
             nullable_array(self.after_dataset_keys.into_iter().map(|key| key.map(str::to_owned))),
@@ -342,15 +362,31 @@ fn literal_texts(column: &[Option<IntegerArrayLiteral>]) -> Vec<Option<String>> 
     column.iter().map(|keys| keys.as_ref().map(|keys| keys.as_str().to_owned())).collect()
 }
 
+/// The `hoisted_geometry` a row stages for the written geometry `held` it
+/// holds there: none where it holds none, else kept unencoded or encoded as
+/// `hoisted` says.
+fn hoisted_column(held: Option<&GeometryForm>, hoisted: HoistedGeometry) -> Result<StagedGeometry<Vec<u8>>, EwkbError> {
+    Ok(match (held, hoisted) {
+        (None, HoistedGeometry::Kept | HoistedGeometry::Written) => StagedGeometry::Written(None),
+        (Some(_), HoistedGeometry::Kept) => StagedGeometry::Kept,
+        (Some(form), HoistedGeometry::Written) => StagedGeometry::Written(geometry_bytes(Some(form))?),
+    })
+}
+
 #[cfg(test)]
 mod tests {
-    use crate::current_attribute::{
-        round_trip_tests::{committed, dictionary, dictionary_of, document, ex, family, ngsi, property, with},
-        row_edit::{Ordinals, RowEdit},
-        staged_rows::StagedRows,
+    use crate::{
+        current_attribute::{
+            hoisted_grain::HoistedGeometry,
+            round_trip_tests::{committed, dictionary, dictionary_of, document, ex, family, ngsi, property, with},
+            row_edit::{Ordinals, RowEdit},
+            staged_rows::StagedRows,
+        },
+        entity::staged_geometry::StagedGeometry,
     };
     use andromeda_ngsi_ld_entity::entity_state::EntityState;
     use andromeda_ngsi_ld_lexicon::{identifier::Identifier, time::system_instant::SystemInstant};
+    use andromeda_postgresql_encoding::ewkb_binding::geometry_bytes;
     use chrono::{TimeZone, Utc};
     use serde_json::{Value, json};
 
@@ -358,15 +394,21 @@ mod tests {
         "urn:ngsi-ld:Building:1".parse().expect("a valid identifier")
     }
 
-    /// The rows of `state` as its create stages them, each at its written
-    /// position.
-    fn staged<'a>(id: &'a Identifier, state: &'a EntityState) -> StagedRows<'a> {
+    /// The rows of `state` as a write that does `hoisted` to the hoisted
+    /// row's geometry stages them, each at its written position.
+    fn staged_as<'a>(id: &'a Identifier, state: &'a EntityState, hoisted: HoistedGeometry) -> StagedRows<'a> {
         let (keys, _) = dictionary(state);
         let edit = RowEdit::between(None, state, Ordinals::Relative).expect("an edit");
         let mut rows = StagedRows::default();
-        rows.push(id, edit.rows(&keys).expect("a committed state flattens"), &keys)
+        rows.push(id, edit.rows(&keys).expect("a committed state flattens"), &keys, hoisted)
             .expect("every geometry encodes");
         rows
+    }
+
+    /// The rows of `state` as its create stages them, each at its written
+    /// position.
+    fn staged<'a>(id: &'a Identifier, state: &'a EntityState) -> StagedRows<'a> {
+        staged_as(id, state, HoistedGeometry::Written)
     }
 
     /// A Property holding the number `value`.
@@ -391,9 +433,9 @@ mod tests {
         let creation = RowEdit::between(None, &created, Ordinals::Relative).expect("an edit");
         let update = RowEdit::between(Some(&previous), &current, Ordinals::Relative).expect("an edit");
         let mut rows = StagedRows::default();
-        rows.push(&first, creation.rows(&keys).expect("the rows flatten"), &keys)
+        rows.push(&first, creation.rows(&keys).expect("the rows flatten"), &keys, HoistedGeometry::Written)
             .expect("every geometry encodes");
-        rows.push(&second, update.rows(&keys).expect("the rows flatten"), &keys)
+        rows.push(&second, update.rows(&keys).expect("the rows flatten"), &keys, HoistedGeometry::Written)
             .expect("every geometry encodes");
         let c = keys
             .attribute(&ex("c").parse().expect("a valid attribute name"))
@@ -502,9 +544,9 @@ mod tests {
         }
     }
 
-    /// Clause 4.5.16.1 hoists the default `location` instance onto the search
-    /// row, so its row alone is staged hoisted: not the `location` instance
-    /// carrying a `datasetId`, nor the default instance of another
+    /// Clause 4.5.16.1 hoists the default `location` instance onto the
+    /// location row, so its row alone is staged hoisted: not the `location`
+    /// instance carrying a `datasetId`, nor the default instance of another
     /// `GeoProperty`.
     #[test]
     fn the_default_location_instance_is_staged_hoisted() {
@@ -539,8 +581,8 @@ mod tests {
 
     /// A default `location` written as a JSON string (clause 4.7.2) is staged
     /// hoisted under the String kind (code 2), its text in its own row and no
-    /// geometry beside it: the geometry the text parses into is the location
-    /// row's alone.
+    /// geometry beside it, even where the write would keep a geometry: the
+    /// geometry the text parses into is the location row's alone.
     #[test]
     fn a_default_location_written_as_a_string_is_staged_hoisted_with_its_text_alone() {
         let text = r#"{"type": "Point", "coordinates": [1.5, 2.5]}"#;
@@ -548,12 +590,59 @@ mod tests {
             ngsi("location"): [{"@type": family("GeoProperty"), ngsi("hasValue"): [{"@value": text}]}]
         })));
         let id = entity_id();
-        let rows = staged(&id, &state);
+        let rows = staged_as(&id, &state, HoistedGeometry::Kept);
         pretty_assertions::assert_eq!(rows.hoisted, vec![true]);
         pretty_assertions::assert_eq!(rows.value_kinds, vec![2]);
         pretty_assertions::assert_eq!(rows.value_strings, vec![Some(text.to_owned())]);
         pretty_assertions::assert_eq!(rows.value_geometries, vec![None]);
         pretty_assertions::assert_eq!(rows.value_geometry_reaches, vec![None]);
+        pretty_assertions::assert_eq!(rows.hoisted_geometries, vec![StagedGeometry::Written(None)]);
         assert!(rows.value_geometry_members[0].is_none());
+    }
+
+    /// The default `location` holding a `GeoJSON` object is staged hoisted
+    /// with nothing in the columns the instance geometry indexes name (its
+    /// repaired form derives from `value_geometry`, so it is NULL too) and
+    /// its written EWKB in `hoisted_geometry`, not kept.
+    #[test]
+    fn a_default_location_is_staged_with_its_written_geometry_in_the_hoisted_column() {
+        let state = committed(&document(&json!({ngsi("location"): [located(None)]})));
+        let id = entity_id();
+        let rows = staged(&id, &state);
+        let written = geometry_bytes(state.location_geometry()).expect("the point encodes");
+        assert!(written.is_some());
+        pretty_assertions::assert_eq!(rows.hoisted, vec![true]);
+        pretty_assertions::assert_eq!(rows.value_kinds, vec![4]);
+        pretty_assertions::assert_eq!(rows.value_geometries, vec![None]);
+        pretty_assertions::assert_eq!(rows.value_geometry_reaches, vec![None]);
+        pretty_assertions::assert_eq!(rows.hoisted_geometries, vec![StagedGeometry::Written(written)]);
+    }
+
+    /// A kept geometry is neither encoded nor staged in any geometry column,
+    /// only marked kept, so the update keeps what the stored row holds.
+    #[test]
+    fn a_kept_default_location_stages_no_geometry_and_marks_it_kept() {
+        let state = committed(&document(&json!({ngsi("location"): [located(None)]})));
+        let id = entity_id();
+        let rows = staged_as(&id, &state, HoistedGeometry::Kept);
+        pretty_assertions::assert_eq!(rows.hoisted, vec![true]);
+        pretty_assertions::assert_eq!(rows.value_geometries, vec![None]);
+        pretty_assertions::assert_eq!(rows.value_geometry_reaches, vec![None]);
+        pretty_assertions::assert_eq!(rows.hoisted_geometries, vec![StagedGeometry::Kept]);
+    }
+
+    /// A `location` instance carrying a `datasetId` is not the hoisted one,
+    /// so it keeps its geometry where the instance geometry indexes read it,
+    /// whatever the write does to the hoisted row.
+    #[test]
+    fn a_location_instance_with_a_dataset_id_keeps_its_geometry_in_the_indexed_column() {
+        let state = committed(&document(&json!({ngsi("location"): [located(Some("urn:ds:1"))]})));
+        let id = entity_id();
+        let rows = staged_as(&id, &state, HoistedGeometry::Kept);
+        let written = geometry_bytes(state.location_geometry()).expect("the point encodes");
+        assert!(written.is_some());
+        pretty_assertions::assert_eq!(rows.hoisted, vec![false]);
+        pretty_assertions::assert_eq!(rows.value_geometries, vec![written]);
+        pretty_assertions::assert_eq!(rows.hoisted_geometries, vec![StagedGeometry::Written(None)]);
     }
 }

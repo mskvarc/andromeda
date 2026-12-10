@@ -114,7 +114,7 @@ fn page_entities_statement(
         .join_as(JoinType::LeftJoin, table_of(target, CurrentAttributes::Table), Rows, join)
         .order_by((PageKeys, PageKey::Position), Order::Asc)
         .order_by((Rows, CurrentAttributes::Ordinal), Order::Asc);
-    let statement = RowStatement::new(select, target, instance_times);
+    let statement = RowStatement::new(select, instance_times);
     // clone: the aliased statement is what runs, while the row statement stays to read its result by.
     let aliased = UnnestAliased::new(statement.select().clone()).with_ordinality(PageKeys, &[key_column], PageKey::Position);
     (aliased, statement)

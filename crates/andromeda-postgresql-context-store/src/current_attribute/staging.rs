@@ -13,11 +13,12 @@
 //! Entity's identifier, which is how a statement pairs it with the Entity row
 //! it writes: never by position.
 //!
-//! Beside the columns it lands in, a row carries its placement among its
-//! Entity's rows: an absolute `ordinal`, or a `shift` of its stored ordinal,
-//! or the grain of the kept row it follows and its `rank` after it. Exactly
-//! one of the three is set, and a statement derives the stored ordinal from
-//! it.
+//! Beside the columns it lands in, a row carries whether it keeps the
+//! `hoisted_geometry` its stored row holds, `hoisted_kept`, and its placement
+//! among its Entity's rows: an absolute `ordinal`, or a `shift` of its stored
+//! ordinal, or the grain of the kept row it follows and its `rank` after it.
+//! Exactly one of the three is set, and a statement derives the stored ordinal
+//! from it.
 
 use andromeda_postgresql_schema::current::{CurrentAttributes, Entities};
 use andromeda_postgresql_seaquery::{
@@ -41,6 +42,13 @@ struct Staged;
 #[derive(Iden, Clone, Copy)]
 #[iden = "instances"]
 pub(crate) struct Instances;
+
+/// The staged column saying whether a row keeps the `hoisted_geometry` its
+/// stored row holds, `hoisted_kept`; true only on a hoisted row whose geometry
+/// the update leaves as that row holds it, which stages no geometry.
+#[derive(Iden, Clone, Copy)]
+#[iden = "hoisted_kept"]
+pub(crate) struct HoistedKept;
 
 /// A staged column that places a row among its Entity's rows rather than
 /// landing in one of its columns.
@@ -80,8 +88,8 @@ const fn placement_type(column: PlacementColumn) -> PostgresType {
 
 /// Every `current_attributes` column a row is written with, the Entity's key
 /// aside, in bind order. The staging carries the same columns, after the
-/// Entity's identifier and before the placement columns.
-pub(crate) const ROW_COLUMNS: [CurrentAttributes; 28] = [
+/// Entity's identifier and before `hoisted_kept` and the placement columns.
+pub(crate) const ROW_COLUMNS: [CurrentAttributes; 29] = [
     CurrentAttributes::AttributeNameKey,
     CurrentAttributes::DatasetKey,
     CurrentAttributes::IsHoisted,
@@ -110,6 +118,7 @@ pub(crate) const ROW_COLUMNS: [CurrentAttributes; 28] = [
     CurrentAttributes::ExpiresAt,
     CurrentAttributes::SubAttributes,
     CurrentAttributes::SubEqKeys,
+    CurrentAttributes::HoistedGeometry,
 ];
 
 /// The `current_attributes` columns the staging derives from the staged ones
@@ -138,7 +147,7 @@ const fn staged_type(column: CurrentAttributes) -> PostgresType {
         | CurrentAttributes::CreatedAt
         | CurrentAttributes::ModifiedAt
         | CurrentAttributes::ExpiresAt => PostgresType::TimestamptzArray,
-        CurrentAttributes::ValueGeometry | CurrentAttributes::ValueGeometryReach => PostgresType::ByteaArray,
+        CurrentAttributes::ValueGeometry | CurrentAttributes::ValueGeometryReach | CurrentAttributes::HoistedGeometry => PostgresType::ByteaArray,
         CurrentAttributes::ValueGeometryMembers | CurrentAttributes::ValueObject => PostgresType::JsonbArray,
         CurrentAttributes::SubAttributes => PostgresType::SubAttributeTreeArray,
         CurrentAttributes::Table
@@ -155,11 +164,12 @@ const fn staged_type(column: CurrentAttributes) -> PostgresType {
     }
 }
 
-/// The staging columns, `AS r(id, …, shift, after_attribute_name_key,
-/// after_dataset_key, rank)`, in bind order.
-fn staged_columns() -> Vec<UnnestColumn> {
+/// The staging columns, `AS r(id, …, hoisted_kept, shift,
+/// after_attribute_name_key, after_dataset_key, rank)`, in bind order.
+pub(crate) fn staged_columns() -> Vec<UnnestColumn> {
     let mut columns = vec![UnnestColumn::new(Entities::Id, PostgresType::TextArray)];
     columns.extend(ROW_COLUMNS.map(|column| UnnestColumn::new(column, staged_type(column))));
+    columns.push(UnnestColumn::new(HoistedKept, PostgresType::BooleanArray));
     columns.extend(PLACEMENT_COLUMNS.map(|column| UnnestColumn::new(column, placement_type(column))));
     columns
 }
@@ -169,7 +179,7 @@ fn staged_columns() -> Vec<UnnestColumn> {
 fn projected(column: CurrentAttributes) -> SimpleExpr {
     let staged: SimpleExpr = Expr::col((Staged, column));
     match column {
-        CurrentAttributes::ValueGeometry | CurrentAttributes::ValueGeometryReach => st_geom_from_ewkb(staged),
+        CurrentAttributes::ValueGeometry | CurrentAttributes::ValueGeometryReach | CurrentAttributes::HoistedGeometry => st_geom_from_ewkb(staged),
         CurrentAttributes::ValueGeometryValid => repaired_when_invalid(st_geom_from_ewkb(Expr::col((Staged, CurrentAttributes::ValueGeometry)))),
         CurrentAttributes::ObjectTypeKeys => cast(staged, PostgresType::IntegerArray),
         CurrentAttributes::SubEqKeys => cast(staged, PostgresType::BigintArray),
@@ -205,12 +215,12 @@ fn projected(column: CurrentAttributes) -> SimpleExpr {
 /// The `instances` CTE over `arrays`, one expression per staged column in
 /// [`staged_columns`] order
 /// ([`StagedRows::into_arrays`](crate::current_attribute::staged_rows::StagedRows::into_arrays)):
-/// `instances AS (SELECT r.id, r.attribute_name_key, …, r.shift, … FROM UNNEST(…) AS r(id, …))`.
+/// `instances AS (SELECT r.id, r.attribute_name_key, …, r.hoisted_kept, r.shift, … FROM UNNEST(…) AS r(id, …))`.
 ///
 /// Its columns carry the names of the `current_attributes` columns they land
-/// in ([`written_columns`]), beside `id` and the placement columns. The
-/// statement it joins must be passed through [`with_instances_alias`] to name
-/// the source's columns.
+/// in ([`written_columns`]), beside `id`, `hoisted_kept` and the placement
+/// columns. The statement it joins must be passed through
+/// [`with_instances_alias`] to name the source's columns.
 pub(crate) fn instances_cte(arrays: Vec<SimpleExpr>) -> CommonTableExpression {
     let columns = staged_columns();
     let source = unnest_call(columns.iter().zip(arrays));
@@ -219,6 +229,7 @@ pub(crate) fn instances_cte(arrays: Vec<SimpleExpr>) -> CommonTableExpression {
     for column in written_columns() {
         select.expr_as(projected(column), column);
     }
+    select.expr_as(Expr::col((Staged, HoistedKept)), HoistedKept);
     for column in PLACEMENT_COLUMNS {
         select.expr_as(Expr::col((Staged, column)), column);
     }
@@ -241,15 +252,16 @@ mod tests {
     use sea_query::{Expr, Query, WithClause};
 
     /// One array per staged column: the identifier, then every row column,
-    /// the hoisted mark among them as a `boolean[]`, then the placement
-    /// columns.
+    /// the hoisted mark among them as a `boolean[]` and the hoisted row's
+    /// written geometry as EWKB, then whether that geometry is kept, then the
+    /// placement columns.
     #[test]
     fn the_staging_names_one_column_per_array() {
         let mut with_clause = WithClause::new();
-        let arrays = (0..33).map(|index| Expr::val(vec![index])).collect();
+        let arrays = (0..35).map(|index| Expr::val(vec![index])).collect();
         with_clause.cte(instances_cte(arrays));
-        pretty_assertions::assert_eq!(staged_columns().len(), 1 + ROW_COLUMNS.len() + PLACEMENT_COLUMNS.len());
-        pretty_assertions::assert_eq!(staged_columns().len(), 33);
+        pretty_assertions::assert_eq!(staged_columns().len(), 1 + ROW_COLUMNS.len() + 1 + PLACEMENT_COLUMNS.len());
+        pretty_assertions::assert_eq!(staged_columns().len(), 35);
         assert_statement_snapshot!(
             "staging-the-staging-names-one-column-per-array",
             UnnestAliased::new(with_clause.query(Query::select().take())).with_columns(Staged, &staged_columns())
@@ -261,7 +273,7 @@ mod tests {
     #[test]
     fn the_staging_holds_the_written_geometry_and_derives_its_repair() {
         let mut with_clause = WithClause::new();
-        let arrays = (0..33).map(|index| Expr::val(vec![index])).collect();
+        let arrays = (0..35).map(|index| Expr::val(vec![index])).collect();
         with_clause.cte(instances_cte(arrays));
         let sql = text_of(&UnnestAliased::new(with_clause.query(Query::select().take())).with_columns(Staged, &staged_columns()));
         assert!(

@@ -63,7 +63,7 @@ use andromeda_postgresql_seaquery::{
     postgis::st_as_geojson,
 };
 use andromeda_postgresql_stored_values::{attribute_kind::AttributeKind, attribute_kind_code::stored_attribute_kind, value_placement::ValueField};
-use sea_query::{Alias, Condition, DynIden, Expr as SeaExpr, ExprTrait, Query, SelectStatement, SimpleExpr};
+use sea_query::{Alias, Condition, Expr as SeaExpr, ExprTrait, Query, SelectStatement, SimpleExpr};
 
 /// The alias the member a path reaches is read under, which is also the name
 /// of its one column.
@@ -161,7 +161,7 @@ fn value_node_target(node: SimpleExpr) -> JsonTarget {
 /// client chose (`jsonKeys`)
 /// reaches a `JsonProperty`'s members by those keys, and an expanded member is
 /// always an array of value nodes, which no member of a JSON literal need be.
-pub(crate) fn member_term(test: &Test, members: &MemberPath, row: InstanceRow, schema: Option<&DynIden>) -> Condition {
+pub(crate) fn member_term(test: &Test, members: &MemberPath, row: InstanceRow) -> Condition {
     let object = row.value(ValueColumn::Field(ValueField::Object));
     let expanded = reading_term(test, MemberShape::ValueNodes.member_source(object.clone(), members), MemberShape::ValueNodes); // clone: every reading walks the one value
     let declared = reading_term(
@@ -170,7 +170,7 @@ pub(crate) fn member_term(test: &Test, members: &MemberPath, row: InstanceRow, s
         MemberShape::JsonLiteral,
     );
     let literal = reading_term(test, MemberShape::JsonLiteral.member_source(object, members), MemberShape::JsonLiteral);
-    let geometry = geometry_term(test, members, row, schema);
+    let geometry = geometry_term(test, members, row);
     Condition::any()
         .add(
             Condition::all()
@@ -193,14 +193,12 @@ pub(crate) fn member_term(test: &Test, members: &MemberPath, row: InstanceRow, s
 /// positions out as, the `bbox` from the list stored beside them, and a
 /// foreign member from the members stored beside them, which hold it as an
 /// expanded structured value holds a member. A `geometries` member belongs to
-/// a `GeometryCollection`, which no `GeoProperty` holds (clause 4.7.1). The
-/// hoisted row's geometry is read from its location row in the branch
-/// `schema`.
-fn geometry_term(test: &Test, members: &MemberPath, row: InstanceRow, schema: Option<&DynIden>) -> SimpleExpr {
+/// a `GeometryCollection`, which no `GeoProperty` holds (clause 4.7.1).
+fn geometry_term(test: &Test, members: &MemberPath, row: InstanceRow) -> SimpleExpr {
     match GeometryPath::of(members) {
         GeometryPath::Described(GeometryMember::Type | GeometryMember::Coordinates) => reading_term(
             test,
-            MemberShape::JsonLiteral.member_source(geometry_object(row, schema), members),
+            MemberShape::JsonLiteral.member_source(geometry_object(row), members),
             MemberShape::JsonLiteral,
         ),
         GeometryPath::Described(GeometryMember::Bbox) => reading_term(test, bbox_source(row), MemberShape::JsonLiteral),
@@ -233,8 +231,8 @@ fn bbox_source(row: InstanceRow) -> SelectStatement {
 /// The `GeoJSON` geometry object of the geometry `row` holds as written, as
 /// `jsonb`, its coordinates at the decimal places they are compared at; NULL
 /// for an instance holding none.
-fn geometry_object(row: InstanceRow, schema: Option<&DynIden>) -> SimpleExpr {
-    cast(st_as_geojson(row.written_geometry(schema), COORDINATE_DECIMALS), PostgresType::Jsonb)
+fn geometry_object(row: InstanceRow) -> SimpleExpr {
+    cast(st_as_geojson(row.written_geometry(), COORDINATE_DECIMALS), PostgresType::Jsonb)
 }
 
 /// Whether an instance of the attribute family `family` has its members read
@@ -379,7 +377,7 @@ mod tests {
         let (Terminal::Members(members) | Terminal::ByFamily { members, .. }) = term.terminal() else {
             panic!("a member path");
         };
-        Query::select().cond_where(member_term(term.test(), members, row, None)).to_owned()
+        Query::select().cond_where(member_term(term.test(), members, row)).to_owned()
     }
 
     /// Expansion turns the members of a structured value into IRI-keyed nodes,

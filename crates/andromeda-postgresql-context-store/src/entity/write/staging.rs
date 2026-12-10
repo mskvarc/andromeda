@@ -26,7 +26,7 @@ use andromeda_postgresql_seaquery::{
     jsonb::jsonb_array_elements_text,
     pg_array::{array_of_subquery, nullable_array, text_array},
     pg_type::PostgresType,
-    postgis::{st_geom_from_ewkb, validated_geom_from_ewkb, written_when_invalid},
+    postgis::{st_geom_from_ewkb, validated_geom_from_ewkb},
     unnest::{UnnestAliased, UnnestColumn, unnest_call},
 };
 use sea_query::{CaseStatement, CommonTableExpression, Expr, ExprTrait, FunctionCall, Iden, IntoIden, JoinType, Keyword, Query, SelectStatement, SimpleExpr};
@@ -113,9 +113,6 @@ pub(super) struct HoistedColumn {
     pub(super) reach_stored: EntityLocation,
     /// The staging column carrying the EWKB of its great-circle reach.
     pub(super) reach_ewkb: StagedColumn,
-    /// The `entity_location` column the geometry as written lands in where
-    /// it is invalid and the stored one is its repaired form.
-    pub(super) written_stored: EntityLocation,
     /// The staging column saying whether an update keeps the stored geometry.
     pub(super) kept: StagedColumn,
 }
@@ -128,7 +125,6 @@ pub(super) const HOISTED_LOCATION: HoistedColumn = HoistedColumn {
     ewkb: StagedColumn::Loc,
     reach_stored: EntityLocation::LocationReach,
     reach_ewkb: StagedColumn::LocReach,
-    written_stored: EntityLocation::LocationWritten,
     kept: StagedColumn::LocKept,
 };
 
@@ -308,10 +304,6 @@ pub(super) fn projection_cte(columns: &[UnnestColumn], arrays: Vec<SimpleExpr>, 
         )
         .expr_as(geometry(HOISTED_LOCATION.ewkb), HOISTED_LOCATION.stored)
         .expr_as(st_geom_from_ewkb(staged(HOISTED_LOCATION.reach_ewkb)), HOISTED_LOCATION.reach_stored)
-        .expr_as(
-            written_when_invalid(st_geom_from_ewkb(staged(HOISTED_LOCATION.ewkb))),
-            HOISTED_LOCATION.written_stored,
-        )
         .expr_as(staged(StagedColumn::LocExpiresAt), EntityLocation::LocationExpiresAt)
         .expr_as(staged(StagedColumn::ExpiresAt), Entities::ExpiresAt)
         .expr_as(staged(StagedColumn::MinAttributeExpiresAt), Entities::MinAttributeExpiresAt)

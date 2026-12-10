@@ -11,8 +11,9 @@
 pub mod assemble;
 /// Flattening an Entity's attributes into rows.
 pub mod flatten;
-/// Which row holds the instance the location row hoists.
-pub(crate) mod hoisted_grain;
+/// Which row holds the instance the location row hoists, and where it holds
+/// its written geometry.
+pub mod hoisted_grain;
 #[cfg(test)]
 mod kind_agreement_tests;
 /// The ordinal a statement stores for a staged placement.

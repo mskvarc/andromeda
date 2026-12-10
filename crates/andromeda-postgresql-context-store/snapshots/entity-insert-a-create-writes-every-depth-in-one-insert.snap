@@ -34,12 +34,6 @@ WITH
       END
     ) AS "location",
     ST_GeomFromEWKB("d"."loc_reach") AS "location_reach",
-    (
-      CASE
-        WHEN (ST_IsValid(ST_GeomFromEWKB("d"."loc"))) THEN NULL
-        ELSE ST_GeomFromEWKB("d"."loc")
-      END
-    ) AS "location_written",
     "d"."loc_expires_at" AS "location_expires_at",
     "d"."expires_at" AS "expires_at",
     "d"."min_attribute_expires_at" AS "min_attribute_expires_at",
@@ -52,8 +46,8 @@ WITH
       $3::text[],
       $4::text[],
       $5::text[],
-      $53::jsonb[],
-      $54::jsonb[],
+      $55::jsonb[],
+      $56::jsonb[],
       $6::bytea[],
       $7::bytea[],
       $8::timestamptz[],
@@ -293,16 +287,14 @@ WITH
       "entity_type_name_keys",
       "location_expires_at",
       "location",
-      "location_reach",
-      "location_written"
+      "location_reach"
     )
   SELECT
     "ins"."entity_key",
     "proj"."entity_type_name_keys",
     "proj"."location_expires_at",
     "proj"."location",
-    "proj"."location_reach",
-    "proj"."location_written"
+    "proj"."location_reach"
   FROM
     "ins"
     JOIN "proj" ON "proj"."id" = "ins"."id"
@@ -340,6 +332,7 @@ WITH
     "r"."expires_at" AS "expires_at",
     "r"."sub_attributes" AS "sub_attributes",
     "r"."sub_eq_keys"::bigint[] AS "sub_eq_keys",
+    ST_GeomFromEWKB("r"."hoisted_geometry") AS "hoisted_geometry",
     (
       CASE
         WHEN (
@@ -348,6 +341,7 @@ WITH
         ELSE ST_MakeValid(ST_GeomFromEWKB("r"."value_geometry"))
       END
     ) AS "value_geometry_valid",
+    "r"."hoisted_kept" AS "hoisted_kept",
     "r"."shift" AS "shift",
     "r"."after_attribute_name_key" AS "after_attribute_name_key",
     "r"."after_dataset_key" AS "after_dataset_key",
@@ -361,15 +355,15 @@ WITH
       $28::integer[],
       $29::smallint[],
       $30::smallint[],
-      $55::numeric[],
+      $57::numeric[],
       $31::text[],
       $32::text[],
       $33::boolean[],
       $34::timestamptz[],
       $35::bytea[],
       $36::bytea[],
-      $56::jsonb[],
-      $57::jsonb[],
+      $58::jsonb[],
+      $59::jsonb[],
       $37::text[],
       $38::text[],
       $39::integer[],
@@ -381,12 +375,14 @@ WITH
       $45::timestamptz[],
       $46::timestamptz[],
       $47::timestamptz[],
-      $58::sub_attribute_tree[],
+      $60::sub_attribute_tree[],
       $48::text[],
-      $49::integer[],
-      $50::integer[],
-      $51::text[],
-      $52::integer[]
+      $49::bytea[],
+      $50::boolean[],
+      $51::integer[],
+      $52::integer[],
+      $53::text[],
+      $54::integer[]
     ) AS r(
       id,
       attribute_name_key,
@@ -417,6 +413,8 @@ WITH
       expires_at,
       sub_attributes,
       sub_eq_keys,
+      hoisted_geometry,
+      hoisted_kept,
       shift,
       after_attribute_name_key,
       after_dataset_key,
@@ -455,6 +453,7 @@ WITH
       "expires_at",
       "sub_attributes",
       "sub_eq_keys",
+      "hoisted_geometry",
       "value_geometry_valid"
     )
   SELECT
@@ -487,6 +486,7 @@ WITH
     "instances"."expires_at",
     "instances"."sub_attributes",
     "instances"."sub_eq_keys",
+    "instances"."hoisted_geometry",
     "instances"."value_geometry_valid"
   FROM
     "ins"

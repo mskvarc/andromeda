@@ -18,7 +18,7 @@ use andromeda_postgresql_schema::{current::CurrentAttributes, string_value_colum
 use andromeda_postgresql_seaquery::{cast::typed_null, pg_type::PostgresType};
 use andromeda_postgresql_stored_form::hoisted_instance::written_geometry;
 use chrono::{DateTime, Utc};
-use sea_query::{Expr, Func, IntoIden, SelectStatement, TableRef};
+use sea_query::{Expr, Func, IntoIden, SelectStatement};
 use serde_json::value::RawValue;
 use sqlx::types::Json;
 use strum::EnumCount;
@@ -162,8 +162,8 @@ enum ColumnSelection {
     },
     /// A null of the column's type, the column left unread.
     TypedNull(PostgresType),
-    /// The geometry as written, which the hoisted row's location row holds
-    /// for it ([`written_geometry`]).
+    /// The geometry as written, which the hoisted row holds in its unindexed
+    /// column ([`written_geometry`]).
     WrittenGeometry,
 }
 
@@ -251,8 +251,8 @@ column_contract! {
 /// [`Rows`](crate::current_attribute::read::Rows) in the order of
 /// [`RowColumn`], the instance's own `created_at` and `modified_at` selected
 /// as typed nulls when `instance_times` lets the read leave them out, and the
-/// geometry of the hoisted row read from its location row in `location`.
-pub(super) fn select_row_columns(select: &mut SelectStatement, location: &TableRef, instance_times: InstanceSystemTimes) {
+/// geometry as written from whichever of its two columns the row holds it in.
+pub(super) fn select_row_columns(select: &mut SelectStatement, instance_times: InstanceSystemTimes) {
     for column in RowColumn::ORDER.iter().copied() {
         match column.selection(instance_times) {
             ColumnSelection::Column => {
@@ -265,7 +265,7 @@ pub(super) fn select_row_columns(select: &mut SelectStatement, location: &TableR
                 select.expr_as(typed_null(ty), column.column());
             }
             ColumnSelection::WrittenGeometry => {
-                select.expr_as(written_geometry(&Rows.into_iden(), location.clone()), column.column());
+                select.expr_as(written_geometry(&Rows.into_iden()), column.column());
             }
         }
     }

@@ -38,10 +38,11 @@
 
 use crate::{
     current_attribute::{
+        hoisted_grain::rewritten_hoisted_geometry,
         placed_ordinal::{added_ordinal, kept_ordinal},
         staged_grains::Grains,
         staged_removals::{KeyBound, RemovalArrays, removal_groups},
-        staging::{Instances, PlacementColumn, written_columns},
+        staging::{HoistedKept, Instances, PlacementColumn, written_columns},
     },
     error::ContextStoreError,
 };
@@ -171,9 +172,10 @@ fn insert_of(target: &ContextTarget, rows: SelectStatement) -> Result<InsertStat
 /// The stored grains (clause 4.5.5) an update rewrites, for every Entity
 /// `anchor` holds: each staged row's stored row updated in place with every
 /// staged column but its grain and `created_at`, its ordinal absolute or its
-/// stored one shifted, unless it already holds them:
+/// stored one shifted and its `hoisted_geometry` kept where staged so, unless
+/// it already holds them:
 /// `UPDATE current_attributes SET ordinal = COALESCE(restated.ordinal, current_attributes.ordinal + restated.shift), …
-/// FROM (SELECT anchor.entity_key, instances.…, instances.shift FROM anchor JOIN instances ON instances.id = anchor.id OFFSET 0) AS restated
+/// FROM (SELECT anchor.entity_key, instances.…, instances.shift, instances.hoisted_kept FROM anchor JOIN instances ON instances.id = anchor.id OFFSET 0) AS restated
 /// WHERE current_attributes.entity_key = restated.entity_key AND … AND (current_attributes.ordinal, …) IS DISTINCT FROM (COALESCE(…), …)`.
 ///
 /// The staged rows are fenced, so each reaches its stored row by one probe of
@@ -186,11 +188,14 @@ fn insert_of(target: &ContextTarget, rows: SelectStatement) -> Result<InsertStat
 pub(crate) fn rewritten_rows(target: &ContextTarget, anchor: impl IntoIden) -> UpdateStatement {
     let mut staged = staged_rows(&anchor.into_iden(), staged_ordinal);
     staged.expr(Expr::col((Instances, PlacementColumn::Shift)));
+    staged.expr(Expr::col((Instances, HoistedKept)));
     let restated = FencedRelation::new(staged, Restated);
     let rewritten = rewritten_columns()
         .map(|column| {
             let value = if matches!(column, CurrentAttributes::Ordinal) {
                 kept_ordinal(&restated)
+            } else if matches!(column, CurrentAttributes::HoistedGeometry) {
+                rewritten_hoisted_geometry(&restated)
             } else {
                 restated.column(column)
             };
@@ -416,7 +421,8 @@ mod tests {
     /// its primary key and keeps the `createdAt` it was stored with; every
     /// other staged column, its element array, its repaired geometry and its
     /// hoisted mark included, replaces the stored one, its ordinal the staged
-    /// absolute one or its stored one plus the staged shift, and a row
+    /// absolute one or its stored one plus the staged shift, its hoisted
+    /// geometry the stored one where the staged row keeps it, and a row
     /// restated equal is not rewritten.
     #[test]
     fn a_surviving_grain_is_rewritten_at_its_absolute_or_shifted_ordinal_through_a_probe_of_its_key() {

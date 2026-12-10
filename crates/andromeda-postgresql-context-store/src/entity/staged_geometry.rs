@@ -1,10 +1,11 @@
 //! How a set-write stages one hoisted geometry of one entity row.
 //!
 //! The location row holds the projection of the default `location` geometry
-//! (clause 4.7). Projecting it parses its EWKB, validates it and compares it
-//! with the stored column, in proportion to its positions, so an update that
-//! leaves the geometry as the row already holds it stages no geometry at all
-//! and the row keeps its column.
+//! (clause 4.7), and the hoisted `current_attributes` row the geometry as
+//! written. Writing either encodes the geometry and the statement parses it
+//! and compares it with the stored column, in proportion to its positions, so
+//! an update that leaves the geometry as the row already holds it stages no
+//! geometry at all and the row keeps its column.
 
 use crate::{error::ContextStoreError, store_invariant::StoreInvariant};
 use andromeda_ngsi_ld_geometry::form::GeometryForm;
@@ -13,14 +14,41 @@ use andromeda_postgresql_encoding::ewkb_binding::{geometry_bytes, reach_bytes};
 /// What one set-write row says of one hoisted geometry column.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StagedGeometry<G> {
-    /// The row keeps the geometry its stored location row holds.
+    /// The row keeps the geometry its stored row holds.
     ///
     /// Only an update that holds against the version it read may stage this:
-    /// the location row is then still the projection of the state the update
+    /// the stored row is then still the one written from the state the update
     /// was computed from, whose geometry the update did not change.
     Kept,
     /// The row takes this geometry, `None` being no geometry.
     Written(Option<G>),
+}
+
+impl<G> StagedGeometry<G> {
+    /// The geometry a statement binds for this row, none for a kept one.
+    #[must_use]
+    pub const fn ewkb(&self) -> Option<&G> {
+        match self {
+            StagedGeometry::Kept => None,
+            StagedGeometry::Written(ewkb) => ewkb.as_ref(),
+        }
+    }
+
+    /// The geometry a statement binds for this row, taken by value, none for
+    /// a kept one.
+    #[must_use]
+    pub fn into_ewkb(self) -> Option<G> {
+        match self {
+            StagedGeometry::Kept => None,
+            StagedGeometry::Written(ewkb) => ewkb,
+        }
+    }
+
+    /// Whether the row keeps its stored geometry, as the update binds it.
+    #[must_use]
+    pub const fn is_kept(&self) -> bool {
+        matches!(self, StagedGeometry::Kept)
+    }
 }
 
 /// One hoisted geometry as a statement binds it: its EWKB, and the EWKB of its
@@ -67,21 +95,6 @@ impl StagedGeometry<&GeometryForm> {
 }
 
 impl StagedGeometry<HoistedEwkb> {
-    /// The EWKB a statement binds for this row, none for a kept geometry.
-    #[must_use]
-    pub const fn ewkb(&self) -> Option<&HoistedEwkb> {
-        match self {
-            StagedGeometry::Kept => None,
-            StagedGeometry::Written(ewkb) => ewkb.as_ref(),
-        }
-    }
-
-    /// Whether the row keeps its stored geometry, as the update binds it.
-    #[must_use]
-    pub const fn is_kept(&self) -> bool {
-        matches!(self, StagedGeometry::Kept)
-    }
-
     /// The EWKB a row that creates its Entity binds.
     ///
     /// # Errors

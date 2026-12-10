@@ -7,16 +7,14 @@ INSERT INTO
     "entity_type_name_keys",
     "location_expires_at",
     "location",
-    "location_reach",
-    "location_written"
+    "location_reach"
   )
 SELECT
   "ents"."entity_key",
   "proj"."entity_type_name_keys",
   "proj"."location_expires_at",
   "proj"."location",
-  "proj"."location_reach",
-  "proj"."location_written"
+  "proj"."location_reach"
 FROM
   "ents"
   JOIN "proj" ON "proj"."id" = "ents"."id"

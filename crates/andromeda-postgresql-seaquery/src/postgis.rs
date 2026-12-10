@@ -308,16 +308,6 @@ pub fn repaired_when_invalid(geometry: SimpleExpr) -> SimpleExpr {
     Expr::case(validity, Expr::null()).finally(st_make_valid(geometry)).into()
 }
 
-/// `PostGIS`: `CASE WHEN ST_IsValid(geom) THEN NULL ELSE geom END` - the
-/// written geometry where it is invalid, held beside the repaired form a
-/// predicate judges, and NULL where the written one is valid, which the
-/// repaired form then equals.
-#[must_use]
-pub fn written_when_invalid(geometry: SimpleExpr) -> SimpleExpr {
-    let validity: SimpleExpr = Func::cust(PostgisFunction::IsValid).arg(geometry.clone()).into();
-    Expr::case(validity, Expr::null()).finally(geometry).into()
-}
-
 /// `PostGIS`: `COALESCE(repaired, written)`, the geometry a spatial predicate
 /// judges: the repaired form of an invalid written geometry, otherwise the
 /// written one.
@@ -419,7 +409,6 @@ mod tests {
             st_zmflag,
             unindexed_bounding_boxes_overlap,
             validated_geom_from_ewkb,
-            written_when_invalid,
         },
         postgis_envelope::st_make_envelope,
     };
@@ -531,14 +520,6 @@ mod tests {
         pretty_assertions::assert_eq!(
             render(repaired_when_invalid(Expr::col("x"))),
             r#"SELECT (CASE WHEN (ST_IsValid("x")) THEN NULL ELSE ST_MakeValid("x") END)"#
-        );
-    }
-
-    #[test]
-    fn written_when_invalid_is_null_for_a_valid_geometry_and_the_geometry_otherwise() {
-        pretty_assertions::assert_eq!(
-            render(written_when_invalid(Expr::col("x"))),
-            r#"SELECT (CASE WHEN (ST_IsValid("x")) THEN NULL ELSE "x" END)"#
         );
     }
 
