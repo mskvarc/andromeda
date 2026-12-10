@@ -259,6 +259,8 @@ const fn shapes_decide_eligibility(compiled: &CompiledTemporalQuery) -> bool {
 
 /// Reading the aggregated periods of a response and cutting them together.
 mod aggregated_page;
+/// Reading and rendering a temporal query's page whole, at its common cut.
+mod assembled_page;
 /// Compacting the histories one read gathered under its request context.
 pub(crate) mod compacted_history;
 /// Whether a temporal read carries the `datasetId` step.
@@ -268,13 +270,13 @@ mod entity_members;
 /// Rendering the contributed entities of a split query over their merged instances.
 pub(crate) mod merged_rendering;
 /// Query Temporal Evolution of Entities (clause 5.7.4).
-mod query;
+pub(crate) mod query;
 /// Rendering the temporal evolution of one entity over a compiled window.
 pub(crate) mod rendered_entity;
 /// The cut a partial response is made at, and the request that continues it.
 mod response_cut;
 /// An entity of a page whose stored history did not read back.
-mod unread_entity;
+pub(crate) mod unread_entity;
 
 /// What a listing of the identifiers a temporal query matches holds them to.
 #[cfg(test)]

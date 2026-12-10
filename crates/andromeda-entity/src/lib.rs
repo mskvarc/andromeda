@@ -110,8 +110,6 @@ pub mod port;
 pub mod purge;
 /// Entity query and retrieval operations.
 pub mod query;
-/// The page a store answered a compiled entity query with.
-pub mod query_outcome;
 /// Turning a read plus a computation into an optimistic write.
 pub mod read_modify_write;
 /// The ports a recording entity service is wired to.

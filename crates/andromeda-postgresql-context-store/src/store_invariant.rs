@@ -90,6 +90,10 @@ pub enum StoreInvariant {
     /// reads it.
     #[error("attribute rows do not carry their entity key as it is read: {0}")]
     RowKeyColumn(#[from] ColumnDrift<RowKey>),
+    /// The rows of one head of a page assembled into no Entity, which a group
+    /// that holds a row always does.
+    #[error("the rows of one page head assembled into no entity")]
+    GroupWithoutHead,
 }
 
 #[cfg(test)]

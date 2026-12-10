@@ -5,7 +5,7 @@ use crate::{
     merged_parts::LocalPart,
     outcome::TemporalEntityIdOutcome,
     port::{
-        history_reader::{RecordedAttributeShape, RecordedValueKind, ShapeHolders, TemporalAggregationOutcome, TemporalHistoryOutcome, TemporalHistoryReader},
+        history_reader::{HistoryStream, RecordedAttributeShape, RecordedValueKind, ShapeHolders, TemporalAggregationOutcome, TemporalHistoryReader},
         read_scope::{ScopeReach, TemporalReadScope, UnrecordedHistory},
     },
     query_reading::QueryReading,
@@ -145,12 +145,12 @@ impl TemporalHistoryReader for ShapedReader {
         panic!("no split query is read")
     }
 
-    async fn query_entities_history(
+    async fn read_page_history(
         &self,
         _scope: &TemporalReadScope<'_>,
         _entity_ids: &[Identifier],
         _compiled: &CompiledTemporalQuery,
-    ) -> Result<HashMap<Identifier, Result<TemporalHistoryOutcome, TemporalError>>, TemporalError> {
+    ) -> Result<HistoryStream, TemporalError> {
         panic!("no instance history is read")
     }
 

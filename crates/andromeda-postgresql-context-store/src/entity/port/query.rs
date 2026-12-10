@@ -1,6 +1,12 @@
 use crate::entity::{port::classify, repo::EntityRepository};
 use andromeda_context_space::context_target::ContextTarget;
-use andromeda_entity::{error::EntityError, port::query::EntityQueryStore, query_outcome::QueryOutcome};
+use andromeda_entity::{
+    error::EntityError,
+    port::{
+        page_heads::{EntryStream, PageHead, PageHeads},
+        query::EntityQueryStore,
+    },
+};
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_query::{
     count_policy::CountPolicy,
@@ -9,20 +15,34 @@ use andromeda_ngsi_ld_query::{
     projection::instance_system_times::InstanceSystemTimes,
 };
 use async_trait::async_trait;
+use futures::{StreamExt, TryStreamExt};
 
 #[async_trait]
 impl EntityQueryStore for EntityRepository {
-    async fn query_compiled(
+    async fn query_heads(
         &self,
         target: &ContextTarget,
         compiled: &CompiledEntityQuery,
         window: &PageWindow,
         count: CountPolicy,
-        instance_times: InstanceSystemTimes,
-    ) -> Result<QueryOutcome, EntityError> {
-        EntityRepository::query_compiled(self, target, compiled, window, count, instance_times)
+    ) -> Result<PageHeads, EntityError> {
+        EntityRepository::query_heads(self, target, compiled, window, count)
             .await
             .map_err(|error| classify(&error))
+    }
+
+    async fn entities_of_heads(
+        &self,
+        target: &ContextTarget,
+        compiled: &CompiledEntityQuery,
+        heads: &[PageHead],
+        instance_times: InstanceSystemTimes,
+    ) -> Result<EntryStream, EntityError> {
+        let entities = self
+            .stream_entities_of_heads(target, compiled, heads, instance_times)
+            .await
+            .map_err(|error| classify(&error))?;
+        Ok(entities.map_err(|error| classify(&error)).boxed())
     }
 
     async fn query_ids(&self, target: &ContextTarget, compiled: &CompiledEntityQuery, window: &PageWindow) -> Result<Vec<Identifier>, EntityError> {

@@ -24,16 +24,8 @@ use andromeda_entity::{
 };
 use andromeda_jsonld::engine::processor::JsonLdEngine;
 use andromeda_linked_retrieval::admission::TemporalJoin;
-use andromeda_ngsi_ld_lexicon::{
-    attribute_name::AttributeName,
-    attribute_type::AttributeType,
-    entity_type_name::EntityTypeName,
-    identifier::Identifier,
-    instance_identity::InstanceIdentity,
-    time::date_time::NgsiLdDateTime,
-};
-use andromeda_ngsi_ld_model::temporal::{StreamExtent, TemporalAggregationRow, TemporalHistoryRow, TemporalValue, evolution_instance::EvolutionInstance};
-use andromeda_ngsi_ld_number::JsonNumber;
+use andromeda_ngsi_ld_lexicon::{entity_type_name::EntityTypeName, identifier::Identifier};
+use andromeda_ngsi_ld_model::temporal::{TemporalAggregationRow, TemporalHistoryRow};
 use andromeda_ngsi_ld_query::{
     entity_selection::EntitySelection,
     filter::{compilation::FilterAdmission, language_targeting::LanguageTargeting},
@@ -46,8 +38,7 @@ use andromeda_ngsi_ld_vocabulary::expanded::properties as expanded_properties;
 use andromeda_retry::retry_delay::RetryDelay;
 use async_trait::async_trait;
 use std::{
-    collections::HashMap,
-    iter,
+    collections::{HashMap, HashSet},
     sync::{
         Arc,
         Mutex,
@@ -56,6 +47,8 @@ use std::{
     time::Duration,
 };
 
+/// The history the stubbed broker reads for one entity.
+mod linked_history;
 /// The ports the stubbed broker implements.
 mod ports;
 
@@ -99,6 +92,12 @@ pub(crate) struct StubBroker {
     in_effect: HashMap<Identifier, Vec<TemporalHistoryRow>>,
     /// Each entity's hop Relationship instances inside a split query's window.
     window_relationships: HashMap<Identifier, Vec<TemporalHistoryRow>>,
+    /// The identifiers every listing answers with, in the page's order.
+    listed: Vec<Identifier>,
+    /// The entities whose stored history does not read back.
+    unreadable: HashSet<Identifier>,
+    /// How many Entity histories the page reads have handed over.
+    history_pulls: Arc<AtomicUsize>,
 }
 
 /// Whether the stubbed entities have current state.
@@ -124,7 +123,29 @@ impl StubBroker {
             leaf_truths: HashMap::new(),
             in_effect: HashMap::new(),
             window_relationships: HashMap::new(),
+            listed: Vec::new(),
+            unreadable: HashSet::new(),
+            history_pulls: Arc::new(AtomicUsize::new(0)),
         }
+    }
+
+    /// How many Entity histories the page reads have handed over so far.
+    pub(crate) fn history_pulls(&self) -> usize {
+        self.history_pulls.load(Ordering::Relaxed)
+    }
+
+    /// The same broker listing `entity_ids`, in that order, for every query.
+    pub(crate) fn listing(mut self, entity_ids: impl IntoIterator<Item = Identifier>) -> StubBroker {
+        self.listed = entity_ids.into_iter().collect();
+        self
+    }
+
+    /// The same broker with the stored history of `entity_id` not reading
+    /// back.
+    pub(crate) fn unreadable(mut self, entity_id: Identifier) -> StubBroker {
+        self.links.entry(entity_id.clone()).or_default();
+        self.unreadable.insert(entity_id);
+        self
     }
 
     /// The same broker reading `truths` as a split query's leaves over
@@ -217,53 +238,6 @@ impl StubBroker {
     pub(crate) fn without_current_state(mut self) -> StubBroker {
         self.current_state = CurrentState::Deleted;
         self
-    }
-
-    /// The history rows one entity's links render into.
-    ///
-    /// Every known entity also carries one plain observation, so that a leaf
-    /// with no outgoing link still has history in the window: an entity with an
-    /// empty history is legitimately dropped from a join, and the traversal
-    /// tests are about which entities are *reached*, not about that rule.
-    pub(crate) fn rows(&self, entity_id: &Identifier) -> Vec<TemporalHistoryRow> {
-        if let Some(page) = self.pages.get(entity_id) {
-            return page.clone();
-        }
-        let instant = "2024-01-01T00:00:00Z".parse::<NgsiLdDateTime>().expect("valid instant").get();
-        let Some(targets) = self.links.get(entity_id) else {
-            return Vec::new();
-        };
-        let reading = TemporalHistoryRow {
-            attribute_name: "https://example.com/reading".parse::<AttributeName>().expect("valid attribute IRI"),
-            attribute_type: AttributeType::Property,
-            dataset_id: None,
-            value: TemporalValue::Number {
-                number: JsonNumber::try_from(1.0).expect("a finite number"),
-                datatype: None,
-            },
-            observed_at: Some(instant),
-            recorded_at: instant,
-            created_at: Some(instant),
-            modified_at: Some(instant),
-            instance: EvolutionInstance::Attribute(InstanceIdentity::Verbatim(uri(&format!("urn:ngsi-ld:Instance:{entity_id}:reading")))),
-            metadata: None,
-            stream_extent: StreamExtent::Whole,
-        };
-        iter::once(reading)
-            .chain(targets.iter().map(|target| TemporalHistoryRow {
-                attribute_name: "https://example.com/linksTo".parse::<AttributeName>().expect("valid attribute IRI"),
-                attribute_type: AttributeType::Relationship,
-                dataset_id: None,
-                value: TemporalValue::Uri(target.as_uri().clone()),
-                observed_at: Some(instant),
-                recorded_at: instant,
-                created_at: Some(instant),
-                modified_at: Some(instant),
-                instance: EvolutionInstance::Attribute(InstanceIdentity::Verbatim(uri(&format!("urn:ngsi-ld:Instance:{entity_id}:{target}")))),
-                metadata: None,
-                stream_extent: StreamExtent::Whole,
-            }))
-            .collect()
     }
 }
 

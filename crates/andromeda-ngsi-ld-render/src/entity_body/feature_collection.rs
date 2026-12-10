@@ -10,7 +10,7 @@ use serde::{Serialize, Serializer, ser::SerializeMap};
 
 /// The `type` a `FeatureCollection` names itself by (IETF RFC 7946 section
 /// 3.3).
-const FEATURE_COLLECTION: &str = "FeatureCollection";
+pub(crate) const FEATURE_COLLECTION: &str = "FeatureCollection";
 
 /// The clause 4.5.16.3 `FeatureCollection`, carrying the body's `@context`
 /// beside its features.

@@ -5,8 +5,12 @@ use andromeda_context_space::context_target::ContextTarget;
 use andromeda_entity::{
     entity_snapshot::EntitySnapshot,
     error::EntityError,
-    port::{query::EntityQueryStore, reader::EntityReader, retrieved_entity::RetrievedEntity},
-    query_outcome::QueryOutcome,
+    port::{
+        page_heads::{EntryStream, PageHead, PageHeads},
+        query::EntityQueryStore,
+        reader::EntityReader,
+        retrieved_entity::RetrievedEntity,
+    },
 };
 use andromeda_ngsi_ld_entity::entity_state::EntityState;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
@@ -102,14 +106,23 @@ impl EntityReader for HeldEntities {
 
 #[async_trait]
 impl EntityQueryStore for HeldEntities {
-    async fn query_compiled(
+    async fn query_heads(
         &self,
         _target: &ContextTarget,
         _compiled: &CompiledEntityQuery,
         _window: &PageWindow,
         _count: CountPolicy,
+    ) -> Result<PageHeads, EntityError> {
+        Err(EntityError::StoreUnavailable)
+    }
+
+    async fn entities_of_heads(
+        &self,
+        _target: &ContextTarget,
+        _compiled: &CompiledEntityQuery,
+        _heads: &[PageHead],
         _instance_times: InstanceSystemTimes,
-    ) -> Result<QueryOutcome, EntityError> {
+    ) -> Result<EntryStream, EntityError> {
         Err(EntityError::StoreUnavailable)
     }
 

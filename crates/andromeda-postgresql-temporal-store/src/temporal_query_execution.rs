@@ -3,9 +3,8 @@
 
 use crate::{error::TemporalStoreError, repo::TemporalRepository};
 use andromeda_postgresql_pool::pool_share::PoolLane;
-use andromeda_postgresql_seaquery::statement_planning::StatementPlanning;
+use andromeda_postgresql_seaquery::{statement::Statement, statement_planning::StatementPlanning};
 use andromeda_telemetry::statement::{ObservedStatement, observe_statement};
-use sea_query::SelectStatement;
 use sqlx::postgres::PgRow;
 
 impl TemporalRepository {
@@ -20,7 +19,7 @@ impl TemporalRepository {
     pub(crate) async fn execute_temporal_query(
         &self,
         family: ObservedStatement,
-        statement: &SelectStatement,
+        statement: &impl Statement,
         planning: StatementPlanning,
     ) -> Result<Vec<PgRow>, TemporalStoreError> {
         let connection = self.reads.acquire_planned(PoolLane::Reads, planning).await?;

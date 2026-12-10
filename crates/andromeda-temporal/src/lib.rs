@@ -85,6 +85,8 @@ pub mod split_narrowing;
 pub mod split_settlement;
 /// The physical storage policy an operator sets for temporal history.
 pub mod storage_policy;
+/// A page of a temporal query answered one Entity at a time.
+pub mod streamed_page;
 /// A temporal service over one stubbed broker.
 #[cfg(test)]
 mod stub_broker;
@@ -105,6 +107,9 @@ mod written_instance;
 
 #[cfg(test)]
 mod intent_drain_tests;
+/// Answering a temporal query's page one Entity at a time.
+#[cfg(test)]
+mod streamed_page_tests;
 
 #[cfg(test)]
 andromeda_architecture_checks::dependency_boundary! {

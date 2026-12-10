@@ -221,9 +221,12 @@ mod tests {
     use crate::{
         configured_policy::{filter_complexity_limits, geometry_census_limits},
         entity_snapshot::EntitySnapshot,
-        port::{query::EntityQueryStore, reader::EntityReader},
+        port::{
+            page_heads::{EntryStream, PageHead, PageHeads},
+            query::EntityQueryStore,
+            reader::EntityReader,
+        },
         query::{core_linked_source::*, remote_linked::RemoteLinkedEntitySource},
-        query_outcome::QueryOutcome,
         spatial_acceleration::SpatialAcceleration,
     };
     use andromeda_configuration::schema::request_limits::RequestLimitsConfig;
@@ -373,15 +376,24 @@ mod tests {
 
     #[async_trait]
     impl EntityQueryStore for StubStore {
-        async fn query_compiled(
+        async fn query_heads(
             &self,
             _target: &ContextTarget,
             _compiled: &CompiledEntityQuery,
             _window: &PageWindow,
             _count: CountPolicy,
+        ) -> Result<PageHeads, EntityError> {
+            Err(unsupported("query_heads"))
+        }
+
+        async fn entities_of_heads(
+            &self,
+            _target: &ContextTarget,
+            _compiled: &CompiledEntityQuery,
+            _heads: &[PageHead],
             _instance_times: InstanceSystemTimes,
-        ) -> Result<QueryOutcome, EntityError> {
-            Err(unsupported("query_compiled"))
+        ) -> Result<EntryStream, EntityError> {
+            Err(unsupported("entities_of_heads"))
         }
 
         async fn query_ids(&self, _target: &ContextTarget, _compiled: &CompiledEntityQuery, _window: &PageWindow) -> Result<Vec<Identifier>, EntityError> {

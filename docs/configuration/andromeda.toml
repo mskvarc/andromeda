@@ -276,9 +276,10 @@ max_q_comparisons = 1000
 max_q_nesting = 16
 
 # The largest body one page of a collection may render to, before any
-# compression. A page that renders to more is answered `403` `TooManyResults`
-# naming the size and the ceiling, and none of it is sent; the client asks for a
-# smaller `limit` and follows the next page pointer.
+# compression. The page is refused at the member that takes it past this size
+# and answered `403` `TooManyResults` naming the size reached, how many of its
+# members were written, and the ceiling; none of it is sent, and the client asks
+# for a smaller `limit` and follows the next page pointer.
 #
 # Must be above zero.
 #

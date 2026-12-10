@@ -14,7 +14,7 @@
 use crate::{
     aggregation::{build_aggregation_query, in_listing_order},
     alias::{Ah, An},
-    entity_reads::{each_entity, entity_read_planning, read_entity_of},
+    entity_reads::{each_entity, entity_read_planning, in_page_order, read_entity_of},
     represented_filters::met_restrictions,
     stream_page::{Walk, in_rendering_order, last_n_history, project_whole_streams, walked_history},
 };
@@ -36,7 +36,7 @@ use andromeda_postgresql_query::{
     query_names::QueryNames,
 };
 use andromeda_postgresql_schema::{name_dictionary::AttributeNames, temporal::AttributeHistory};
-use andromeda_postgresql_seaquery::{pg_array::is_any_of, postgis::st_as_ewkb};
+use andromeda_postgresql_seaquery::{pg_array::is_any_of, postgis::st_as_ewkb, unnest::UnnestAliased};
 use andromeda_postgresql_stored_form::history_grain::HistoryGrain;
 use andromeda_postgresql_stored_values::attribute_name_key::AttributeNameKey;
 use iri_rs::IriBuf;
@@ -64,7 +64,7 @@ pub fn build_temporal_history_query(
     entity_ids: &[Identifier],
     compiled: &CompiledTemporalQuery,
     names: &QueryNames,
-) -> Result<SelectStatement, RenderError> {
+) -> Result<UnnestAliased<SelectStatement>, RenderError> {
     // The ranked, unranked and aggregated shapes read the same entity's rows
     // among the same represented instances, so none can reach a row the others
     // cannot.
@@ -85,7 +85,7 @@ pub fn build_temporal_history_query(
         }
     };
     select.expr(Expr::col((EntityRows, Asterisk)));
-    Ok(select)
+    Ok(in_page_order(select))
 }
 
 /// The Attribute instances the temporal representation of an entity carries,
@@ -258,10 +258,10 @@ mod tests {
     };
     use andromeda_ngsi_ld_representation::sys_attrs::SysAttrsInclusion;
     use andromeda_postgresql_query::{history_source::HistoryBranch, query_names::QueryNames};
-    use andromeda_postgresql_seaquery::assert_statement_snapshot;
+    use andromeda_postgresql_seaquery::{assert_statement_snapshot, statement_snapshot::statement_snapshot, unnest::UnnestAliased};
     use andromeda_postgresql_stored_values::{attribute_name_key::AttributeNameKey, resolved_names::ResolvedNames};
     use iri_rs::IriBuf;
-    use sea_query::{Alias, IntoIden, PostgresQueryBuilder, SelectStatement};
+    use sea_query::{Alias, IntoIden, SelectStatement};
     use std::{num::NonZeroU32, slice, str::FromStr};
 
     /// The one entity these tests build a history statement for.
@@ -290,7 +290,7 @@ mod tests {
     }
 
     /// The stage-2 statement over the live branch for the one entity.
-    fn statement_of(compiled: &CompiledTemporalQuery) -> SelectStatement {
+    fn statement_of(compiled: &CompiledTemporalQuery) -> UnnestAliased<SelectStatement> {
         build_temporal_history_query(&HistoryBranch::live(), slice::from_ref(&vehicle_id()), compiled, &QueryNames::default())
             .expect("a renderable history read")
     }
@@ -474,10 +474,10 @@ mod tests {
             statement_of(&unscoped)
         };
         let observed = scoped_on(TimeProp::Observed);
-        assert_eq!(observed, unscoped_on(TimeProp::Observed));
+        assert_eq!(statement_snapshot(&observed), statement_snapshot(&unscoped_on(TimeProp::Observed)));
         assert_statement_snapshot!("history-a-temporal-scope-q-leaves-the-instances-of-a-selected-entity-whole-1", observed);
         let modified = scoped_on(TimeProp::Modified);
-        assert_eq!(modified, unscoped_on(TimeProp::Modified));
+        assert_eq!(statement_snapshot(&modified), statement_snapshot(&unscoped_on(TimeProp::Modified)));
         assert_statement_snapshot!("history-a-temporal-scope-q-leaves-the-instances-of-a-selected-entity-whole-2", modified);
     }
 
@@ -509,7 +509,7 @@ mod tests {
 
     /// The stage 2 statement of `page` over `interval` on the recorded rows
     /// alone.
-    fn recorded_statement_of(page: InstancePage, interval: TimeInterval) -> SelectStatement {
+    fn recorded_statement_of(page: InstancePage, interval: TimeInterval) -> UnnestAliased<SelectStatement> {
         let mut compiled = minimal_compiled();
         compiled.instances.page = page;
         compiled.window.interval = interval;
@@ -740,7 +740,7 @@ mod tests {
 
     /// The stage 2 statement of `page` over `interval` on the axis `axis`, on
     /// the recorded rows alone.
-    fn recorded_statement_on(axis: TimeProp, page: InstancePage, interval: TimeInterval) -> SelectStatement {
+    fn recorded_statement_on(axis: TimeProp, page: InstancePage, interval: TimeInterval) -> UnnestAliased<SelectStatement> {
         let mut compiled = minimal_compiled();
         compiled.window.timeproperty = axis;
         compiled.instances.page = page;
@@ -811,11 +811,11 @@ mod tests {
             ..QueryNames::default()
         };
         let reference = "ST_MakeValid(ST_GeomFromEWKB(";
-        let once = format!("(SELECT {reference}");
+        let once = format!("(SELECT{reference}");
         let sql_of = |entities: &[Identifier]| {
-            build_temporal_history_query(&HistoryBranch::live_recorded(), entities, &compiled, &names)
-                .expect("a renderable history read")
-                .to_string(PostgresQueryBuilder)
+            statement_snapshot(&build_temporal_history_query(&HistoryBranch::live_recorded(), entities, &compiled, &names).expect("a renderable history read"))
+                .split_whitespace()
+                .collect::<String>()
         };
         let several = sql_of(&[vehicle_id(), "urn:ngsi-ld:Vehicle:2".parse().expect("valid entity id")]);
         assert!(several.contains(reference), "{several}");

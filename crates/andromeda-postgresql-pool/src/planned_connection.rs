@@ -19,7 +19,6 @@
 
 use crate::{acquire_deadline::AcquireDeadline, connection_origin::ConnectionOrigin, rerun::Rerun};
 use andromeda_postgresql_seaquery::{statement::Statement, statement_planning::StatementPlanning, transaction::TransactionStart};
-use sea_query::SelectStatement;
 use sqlx::{PgConnection, PgPool, Postgres, pool::PoolConnection, postgres::PgRow};
 use tokio::sync::OwnedSemaphorePermit;
 
@@ -28,21 +27,21 @@ use tokio::sync::OwnedSemaphorePermit;
 #[derive(Debug)]
 pub struct PlannedConnection {
     /// The connection.
-    connection: PoolConnection<Postgres>,
+    pub(crate) connection: PoolConnection<Postgres>,
     /// Where the connection came from, which decides how the planning is put
     /// in force and whether the statement runs again when it fails.
-    origin: ConnectionOrigin,
+    pub(crate) origin: ConnectionOrigin,
     /// The read share's permit, released once the connection has been
     /// returned; `None` on the whole pool's lane, which no share admits.
-    permit: Option<OwnedSemaphorePermit>,
+    pub(crate) permit: Option<OwnedSemaphorePermit>,
     /// How PostgreSQL plans and runs the statement.
-    planning: StatementPlanning,
+    pub(crate) planning: StatementPlanning,
     /// The share's pool, where the statement runs again when its connection
     /// was lost.
-    pool: PgPool,
+    pub(crate) pool: PgPool,
     /// The statement's acquire deadline, counted from its admission, within
     /// what is left of which it waits for a connection of `pool`.
-    deadline: AcquireDeadline,
+    pub(crate) deadline: AcquireDeadline,
 }
 
 impl PlannedConnection {
@@ -76,7 +75,7 @@ impl PlannedConnection {
     /// was lost returns the error of its run on a probed connection, or the
     /// error of its lost connection when no probed one was handed out within
     /// the share's acquire deadline.
-    pub async fn fetch(self, statement: &SelectStatement) -> Result<Vec<PgRow>, sqlx::Error> {
+    pub async fn fetch<S: Statement>(self, statement: &S) -> Result<Vec<PgRow>, sqlx::Error> {
         let PlannedConnection {
             connection,
             origin,
@@ -102,7 +101,7 @@ impl PlannedConnection {
 ///
 /// Returns the driver's error when the statement fails or the transaction
 /// cannot begin.
-async fn fetch_on(connection: &mut PgConnection, start: Option<TransactionStart>, statement: &SelectStatement) -> Result<Vec<PgRow>, sqlx::Error> {
+async fn fetch_on<S: Statement>(connection: &mut PgConnection, start: Option<TransactionStart>, statement: &S) -> Result<Vec<PgRow>, sqlx::Error> {
     let query = statement.to_query();
     let Some(start) = start else {
         return query.fetch_all(connection).await;

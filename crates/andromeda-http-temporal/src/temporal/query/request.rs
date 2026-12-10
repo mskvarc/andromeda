@@ -35,6 +35,7 @@ use andromeda_http_extraction::{
     temporal_query_source::TemporalQuerySource,
 };
 use andromeda_jsonld::user_context_admission::{AdmittedContext, SubmittedContext};
+use andromeda_ngsi_ld_render::page_ceiling::PageByteCeiling;
 use andromeda_posted_query::posted_query::PostedQuery;
 use axum::http::{HeaderMap, Uri};
 use std::sync::Arc;
@@ -84,6 +85,8 @@ pub(crate) struct TemporalQueryRequest {
     /// pointer.
     #[builder(default = None)]
     pub(crate) posted: Option<Box<PostedQuery>>,
+    /// The most bytes the page may render to.
+    pub(crate) ceiling: PageByteCeiling,
 }
 
 /// GET /ngsi-ld/v1/temporal/entities: Query Temporal Evolution of Entities
@@ -98,7 +101,7 @@ pub(crate) async fn query(
     context_target::ExistingTargetedTenantState { services, target, snapshot: _ }: TenantState,
     accept: AcceptFormatNoGeo,
     NgsiLdRequestEnvelope { uri, incoming_via: _, headers }: NgsiLdRequestEnvelope,
-    ResponseContextRequest { context, api_root }: ResponseContextRequest,
+    ResponseContextRequest { context, api_root, ceiling }: ResponseContextRequest,
     protocol: NgsiLdProtocolHeaders,
     pagination: RequestPagination,
     source: TemporalQuerySource<TemporalExtensionGate>,
@@ -132,6 +135,7 @@ pub(crate) async fn query(
         .context(context)
         .params(params)
         .page(page)
+        .ceiling(ceiling)
         .build()))
     .await
 }

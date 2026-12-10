@@ -8,6 +8,7 @@ use crate::{
     outcome::TemporalEntityIdOutcome,
     port::{
         history_reader::{
+            HistoryStream,
             RecordedAttributeShape,
             ShapeHolders,
             TemporalAggregationOutcome,
@@ -51,8 +52,10 @@ use andromeda_ngsi_ld_query::{
     split_filter::LeafTruths,
     temporal::{compiled::CompiledTemporalQuery, history_delete::TemporalHistoryDeleteScope},
 };
+use andromeda_persistence_failure::persistence_failure::PersistenceFailure;
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
+use futures::{StreamExt, stream};
 use std::{
     collections::{HashMap, HashSet},
     sync::{Arc, atomic::Ordering},
@@ -98,7 +101,7 @@ impl TemporalHistoryReader for StubBroker {
             .expect("the recording lock is never poisoned")
             .push((compiled.entities.clone(), compiled.contributed.clone()));
         Ok(TemporalEntityIdOutcome {
-            entity_ids: Vec::new(),
+            entity_ids: self.listed.clone(),
             total: None,
         })
     }
@@ -130,23 +133,32 @@ impl TemporalHistoryReader for StubBroker {
         Ok(self.window_relationships_of(entity_ids))
     }
 
-    async fn query_entities_history(
+    async fn read_page_history(
         &self,
         _scope: &TemporalReadScope<'_>,
         entity_ids: &[Identifier],
         _compiled: &CompiledTemporalQuery,
-    ) -> Result<HashMap<Identifier, Result<TemporalHistoryOutcome, TemporalError>>, TemporalError> {
-        Ok(entity_ids
+    ) -> Result<HistoryStream, TemporalError> {
+        let answers: Vec<_> = entity_ids
             .iter()
             .filter_map(|entity_id| {
+                if self.unreadable.contains(entity_id) {
+                    return Some(Ok((entity_id.clone(), Err(TemporalError::Persistence(PersistenceFailure::Undecodable)))));
+                }
                 let observations: Vec<TemporalHistoryObservation> = self
                     .rows(entity_id)
                     .into_iter()
                     .map(|row| TemporalHistoryObservation { row, identity: None })
                     .collect();
-                (!observations.is_empty()).then(|| (entity_id.clone(), Ok(TemporalHistoryOutcome { observations })))
+                (!observations.is_empty()).then(|| Ok((entity_id.clone(), Ok(TemporalHistoryOutcome { observations }))))
             })
-            .collect())
+            .collect();
+        let pulls = Arc::clone(&self.history_pulls);
+        Ok(stream::iter(answers)
+            .inspect(move |_| {
+                pulls.fetch_add(1, Ordering::Relaxed);
+            })
+            .boxed())
     }
 
     async fn query_entities_aggregation(

@@ -36,7 +36,7 @@ pub(crate) async fn get(
     tenant_state::ExistingTenantState(state): EntityMapTenantState,
     OriginalUri(uri): OriginalUri,
     accept: AcceptFormatNoGeo,
-    ResponseContextRequest { context, api_root }: ResponseContextRequest,
+    ResponseContextRequest { context, api_root, ceiling: _ }: ResponseContextRequest,
     prefer: PreferHeader,
     TypedPath(EntityMapId(entity_map_id)): TypedPath<EntityMapId>,
 ) -> Result<Response, ProblemResponse> {

@@ -12,7 +12,9 @@
 use crate::{
     context::ResponseContext,
     entity_response::{EntityBody, EntityPayload},
+    error::RenderError,
     geometry_selection::GeometrySelection,
+    page_ceiling::PageByteCeiling,
     response::{ResponseHead, ResponseRenderer},
     structural_projection::StructuralProjection,
     version::adaptation::VersionAdaptation,
@@ -277,6 +279,36 @@ enum Shape {
     Collection,
 }
 
+/// The bytes and head `renderer` writes for `bodies`: the first alone, or all
+/// of them as one page no ceiling holds back.
+fn written<'a>(
+    renderer: ResponseRenderer<'a>,
+    bodies: &[EntityBody<'a>],
+    shape: Shape,
+    language_filter: Option<&'a LanguageFilter>,
+) -> (Vec<u8>, ResponseHead) {
+    match shape {
+        Shape::Single => {
+            let mut written = Vec::new();
+            let head = renderer
+                .with_entities(EntityPayload::Single(*bodies.first().expect("one entity")), language_filter)
+                .render_into(&mut written)
+                .expect("the entity is written");
+            (written, head)
+        }
+        Shape::Collection => {
+            let mut page = renderer
+                .start_entity_page(Vec::new(), language_filter, PageByteCeiling::new(usize::MAX), bodies.len())
+                .expect("an open page");
+            for body in bodies {
+                page.push(body).expect("the entity is written");
+            }
+            let (head, written) = page.finish().expect("a closed page");
+            (written, head)
+        }
+    }
+}
+
 /// One response configuration.
 struct Writing<'a> {
     /// The media type and context carrier.
@@ -306,18 +338,12 @@ impl<'a> Writing<'a> {
     /// The body and head written for `bodies`.
     fn write<'b>(&'b self, bodies: &[(&'b Entity, Option<StructuralProjection<'b>>)], shape: Shape) -> (Value, ResponseHead) {
         let body = |&(entity, projection): &(&'b Entity, Option<StructuralProjection<'b>>)| EntityBody::new(entity, projection);
-        let payload = match shape {
-            Shape::Single => EntityPayload::Single(bodies.first().map(body).expect("one entity")),
-            Shape::Collection => EntityPayload::Collection(bodies.iter().map(body).collect()),
-        };
-        let mut written = Vec::new();
-        let head = ResponseRenderer::new(self.carrier.0, self.carrier.1.clone())
+        let bodies: Vec<EntityBody<'_>> = bodies.iter().map(body).collect();
+        let renderer = ResponseRenderer::new(self.carrier.0, self.carrier.1.clone())
             .with_format(self.format)
             .with_requested_version(self.version)
-            .with_geometry_selection(self.selection)
-            .with_entities(payload, self.language_filter)
-            .render_into(&mut written)
-            .expect("the entities are written");
+            .with_geometry_selection(self.selection);
+        let (written, head) = written(renderer, &bodies, shape, self.language_filter);
         (serde_json::from_slice(&written).expect("the body is JSON"), head)
     }
 
@@ -419,15 +445,10 @@ fn an_embedded_context_is_a_member_of_the_entity_object() {
     pretty_assertions::assert_eq!(body["@context"][0], "https://example.org/ctx.jsonld");
 }
 
-/// The raw text one payload is written as under the embedded carrier of
+/// The raw text `bodies` are written as under the embedded carrier of
 /// `media_type`.
-fn embedded_text(media_type: ResponseMediaType, format: ResponseFormat, payload: EntityPayload<'_>) -> String {
-    let mut written = Vec::new();
-    ResponseRenderer::new(media_type, embedded())
-        .with_format(format)
-        .with_entities(payload, None)
-        .render_into(&mut written)
-        .expect("the entities are written");
+fn embedded_text(media_type: ResponseMediaType, format: ResponseFormat, bodies: &[EntityBody<'_>], shape: Shape) -> String {
+    let (written, _) = written(ResponseRenderer::new(media_type, embedded()).with_format(format), bodies, shape, None);
     String::from_utf8(written).expect("a JSON body is UTF-8")
 }
 
@@ -437,24 +458,38 @@ fn embedded_text(media_type: ResponseMediaType, format: ResponseFormat, payload:
 #[test]
 fn a_response_context_member_comes_first_in_every_entity_body() {
     let entity = entity("urn:ngsi-ld:Building:minimal");
+    let bodies = [EntityBody::new(&entity, None), EntityBody::new(&entity, None)];
     for format in FORMATS {
-        let single = embedded_text(ResponseMediaType::JsonLd, format, EntityPayload::Single(EntityBody::new(&entity, None)));
+        let single = embedded_text(ResponseMediaType::JsonLd, format, &bodies[..1], Shape::Single);
         assert!(single.starts_with(r#"{"@context":"#), "{format:?}: {single}");
-        let collection = embedded_text(
-            ResponseMediaType::JsonLd,
-            format,
-            EntityPayload::Collection(vec![EntityBody::new(&entity, None), EntityBody::new(&entity, None)]),
-        );
+        let collection = embedded_text(ResponseMediaType::JsonLd, format, &bodies, Shape::Collection);
         assert!(collection.starts_with(r#"[{"@context":"#), "{format:?}: {collection}");
         assert!(collection.contains(r#"},{"@context":"#), "{format:?}: {collection}");
-        let feature = embedded_text(ResponseMediaType::GeoJson, format, EntityPayload::Single(EntityBody::new(&entity, None)));
+        let feature = embedded_text(ResponseMediaType::GeoJson, format, &bodies[..1], Shape::Single);
         assert!(feature.starts_with(r#"{"@context":"#), "{format:?}: {feature}");
-        let features = embedded_text(
-            ResponseMediaType::GeoJson,
-            format,
-            EntityPayload::Collection(vec![EntityBody::new(&entity, None)]),
-        );
+        let features = embedded_text(ResponseMediaType::GeoJson, format, &bodies[..1], Shape::Collection);
         assert!(features.starts_with(r#"{"@context":"#), "{format:?}: {features}");
+    }
+}
+
+/// A page refuses the entity that takes it past its ceiling, and names how
+/// many entities it wrote whole before it.
+#[test]
+fn an_entity_page_over_its_ceiling_is_refused_at_the_entity_that_passes_it() {
+    let entity = entity("urn:ngsi-ld:Building:minimal");
+    let bodies = [EntityBody::new(&entity, None), EntityBody::new(&entity, None), EntityBody::new(&entity, None)];
+    for media_type in [ResponseMediaType::JsonLd, ResponseMediaType::GeoJson] {
+        let whole = embedded_text(media_type, ResponseFormat::Normalized, &bodies[..2], Shape::Collection);
+        let mut page = ResponseRenderer::new(media_type, embedded())
+            .start_entity_page(Vec::new(), None, PageByteCeiling::new(whole.len()), bodies.len())
+            .expect("an open page");
+        page.push(&bodies[0]).expect("the first entity fits");
+        page.push(&bodies[1]).expect("the second entity fits");
+        let refused = page.push(&bodies[2]);
+        let Err(RenderError::PageTooLarge(refusal)) = refused else {
+            panic!("{media_type:?}: the third entity passes the ceiling: {refused:?}");
+        };
+        assert!(refusal.to_string().contains("with 2 of its 3 members written"), "{media_type:?}: {refusal}");
     }
 }
 

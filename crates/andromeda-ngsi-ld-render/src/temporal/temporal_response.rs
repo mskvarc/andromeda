@@ -142,13 +142,10 @@ impl<'a> TemporalRoot<'a> {
 pub enum TemporalPayload<'a> {
     /// One Temporal Evolution (clause 6.5.3.1 of the temporal retrieval).
     Single(TemporalRoot<'a>),
-    /// A collection of Temporal Evolutions (clause 5.7.4), and a clause 4.5.23
-    /// flat join.
-    Collection(Vec<TemporalRoot<'a>>),
 }
 
 /// One Temporal Evolution, in whichever of the two shapes it is written in.
-enum NodeBody<'a> {
+pub(crate) enum NodeBody<'a> {
     /// The instances.
     Evolution(TemporalEntityBody<'a>),
     /// The aggregates.
@@ -166,18 +163,18 @@ impl Serialize for NodeBody<'_> {
 
 /// How one root is written, once the response's presentation rules are known.
 #[derive(Debug, Clone, Copy)]
-struct Presentation<'a> {
+pub(crate) struct Presentation<'a> {
     /// The representation written.
     representation: TemporalRepresentation,
     /// What the walk applies to the attribute members.
     walk: MemberWalk<'a>,
     /// The `@context` each entity carries, if the body carries one.
-    context: Option<&'a JsonLiteral>,
+    pub(crate) context: Option<&'a JsonLiteral>,
 }
 
 impl<'a> Presentation<'a> {
     /// `root` as it is written.
-    const fn body(&self, root: &TemporalRoot<'a>) -> NodeBody<'a> {
+    pub(crate) const fn body(&self, root: &TemporalRoot<'a>) -> NodeBody<'a> {
         match root.body {
             TemporalBody::Evolution(entity) => NodeBody::Evolution(root.evolution(entity, self.representation, self.walk, self.context)),
             TemporalBody::Aggregated(entity) => NodeBody::Aggregated(AggregatedBody {
@@ -185,6 +182,72 @@ impl<'a> Presentation<'a> {
                 walk: self.walk,
                 context: self.context,
             }),
+        }
+    }
+}
+
+/// A renderer taken apart into what every evolution is written under, the
+/// `@context` the body embeds and the head of the response.
+#[derive(Debug)]
+pub(crate) struct TemporalRendering<'a> {
+    /// The representation evolutions are written in.
+    pub(crate) representation: TemporalRepresentation,
+    /// What the walk applies to the attribute members.
+    pub(crate) walk: MemberWalk<'a>,
+    /// The `@context` the body embeds, if it carries one.
+    pub(crate) context: Option<JsonLiteral>,
+    /// What the response says about itself beside its body.
+    pub(crate) head: ResponseHead,
+}
+
+impl<'a> TemporalRendering<'a> {
+    /// `renderer` taken apart for evolutions in `representation`, negotiated
+    /// against `language_filter`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RenderError::TemporalGeoJson`] for the `GeoJSON` media type,
+    /// which clause 4.5.16 defines for Entities only.
+    pub(crate) fn of(
+        renderer: ResponseRenderer<'a>,
+        representation: TemporalRepresentation,
+        language_filter: Option<&'a LanguageFilter>,
+    ) -> Result<TemporalRendering<'a>, RenderError> {
+        match renderer.media_type {
+            ResponseMediaType::Json | ResponseMediaType::JsonLd => {}
+            ResponseMediaType::GeoJson => return Err(RenderError::TemporalGeoJson),
+        }
+        let adapted = AdaptedPayload::of_temporal(representation.format);
+        let (version_adaptation, fallback) = match renderer.requested_version {
+            None => (VersionAdaptation::None, None),
+            Some(target) => (VersionAdaptation::requested(target), VersionFallback::new(target, adapted)),
+        };
+        let (context, context_link) = match renderer.context {
+            ResponseContext::Body(context) => (Some(context), None),
+            ResponseContext::Link(target) => (None, Some(target)),
+            ResponseContext::Absent => (None, None),
+        };
+        Ok(TemporalRendering {
+            representation,
+            walk: MemberWalk::new(language_filter, fallback),
+            context,
+            head: ResponseHead {
+                context_link,
+                media_type: renderer.media_type,
+                version_adaptation,
+            },
+        })
+    }
+
+    /// How each evolution is written, carrying `context`.
+    pub(crate) const fn presentation<'p>(&'p self) -> Presentation<'p>
+    where
+        'a: 'p,
+    {
+        Presentation {
+            representation: self.representation,
+            walk: self.walk,
+            context: self.context.as_ref(),
         }
     }
 }
@@ -232,53 +295,11 @@ impl ReadyTemporalResponse<'_> {
     /// including when `writer` fails, and [`RenderError::TemporalGeoJson`] for
     /// the `GeoJSON` media type.
     pub fn render_into<W: Write>(self, writer: W) -> Result<ResponseHead, RenderError> {
-        let adapted = AdaptedPayload::of_temporal(self.representation.format);
-        let (version_adaptation, fallback) = match self.renderer.requested_version {
-            None => (VersionAdaptation::None, None),
-            Some(target) => (VersionAdaptation::requested(target), VersionFallback::new(target, adapted)),
-        };
-        let (context, context_link) = match &self.renderer.context {
-            ResponseContext::Body(context) => (Some(context), None),
-            ResponseContext::Link(target) => (None, Some(target.clone())),
-            ResponseContext::Absent => (None, None),
-        };
-        let presentation = Presentation {
-            representation: self.representation,
-            walk: MemberWalk::new(self.language_filter, fallback),
-            context: None,
-        };
-        let written = match (&self.payload, self.renderer.media_type) {
-            (TemporalPayload::Single(root), ResponseMediaType::Json | ResponseMediaType::JsonLd) => {
-                serde_json::to_writer(writer, &Presentation { context, ..presentation }.body(root))
-                    .map_err(|error| RenderError::serialization(RenderedShape::TemporalEntity, error))
-            }
-            (TemporalPayload::Collection(roots), ResponseMediaType::Json | ResponseMediaType::JsonLd) => {
-                let presentation = Presentation { context, ..presentation };
-                serde_json::to_writer(writer, &Collection { roots, presentation })
-                    .map_err(|error| RenderError::serialization(RenderedShape::TemporalEntity, error))
-            }
-            (TemporalPayload::Single(_) | TemporalPayload::Collection(_), ResponseMediaType::GeoJson) => Err(RenderError::TemporalGeoJson),
-        };
-        written?;
-        Ok(ResponseHead {
-            context_link,
-            media_type: self.renderer.media_type,
-            version_adaptation,
-        })
-    }
-}
-
-/// An array of evolutions, each carrying the body's `@context`.
-struct Collection<'r, 'a> {
-    /// The evolutions.
-    roots: &'r [TemporalRoot<'a>],
-    /// How each is written.
-    presentation: Presentation<'a>,
-}
-
-impl Serialize for Collection<'_, '_> {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.collect_seq(self.roots.iter().map(|root| self.presentation.body(root)))
+        let rendering = TemporalRendering::of(self.renderer, self.representation, self.language_filter)?;
+        let TemporalPayload::Single(root) = self.payload;
+        serde_json::to_writer(writer, &rendering.presentation().body(&root))
+            .map_err(|error| RenderError::serialization(RenderedShape::TemporalEntity, error))?;
+        Ok(rendering.head)
     }
 }
 

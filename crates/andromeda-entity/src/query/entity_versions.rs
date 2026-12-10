@@ -13,7 +13,7 @@ use crate::{
     port::retrieved_entity::RetrievedEntity,
     query::{EntityQueryService, dataset_filter::filter_entity_by_dataset_id},
 };
-use andromeda_jsonld::context_spec::ContextSpec;
+use andromeda_jsonld::{context_spec::ContextSpec, engine::context_compactor::ContextCompactor};
 use andromeda_ngsi_ld_compaction::entity_compactor::{EntityCompactor, EntityRead};
 use andromeda_ngsi_ld_expansion::received_state::ReceivedState;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
@@ -63,25 +63,59 @@ impl EntityQueryService {
     /// compact under `context`.
     pub async fn compact_versions(&self, versions: &[ReceivedState], read: &VersionRead<'_>, context: &ContextSpec) -> Result<Vec<Entity>, EntityError> {
         let compactor = self.engine().compactor(context);
-        let entity_compactor = EntityCompactor::new(&compactor);
-        let entity_read = EntityRead {
-            id_override: read.id_override,
-            sys_attrs: read.sys_attrs,
-            now: Utc::now(),
-        };
+        let compaction = VersionCompaction::new(&compactor, read);
         let mut entities = Vec::with_capacity(versions.len());
         for version in versions {
-            let mut entity = entity_compactor.entity(&version.state, &entity_read).await?;
-            // Clause 4.8: the entity-level system times are the version's own,
-            // read beside the state rather than held in it.
-            if read.sys_attrs == SysAttrsInclusion::Include {
-                version.system_times.restore(&mut entity);
-            }
-            if !read.dataset_ids.is_empty() {
-                filter_entity_by_dataset_id(&mut entity, read.dataset_ids);
-            }
-            entities.push(entity);
+            entities.push(compaction.compact(version).await?);
         }
         Ok(entities)
+    }
+}
+
+/// The versions of one read compacted one at a time under one request
+/// context, which is processed once for all of them.
+#[derive(Debug)]
+pub struct VersionCompaction<'c> {
+    /// The entity walk over the request context.
+    entity_compactor: EntityCompactor<'c>,
+    /// How each entity is written.
+    entity_read: EntityRead<'c>,
+    /// The clause 4.5.5 `datasetId` instances each entity keeps.
+    dataset_ids: &'c [DatasetSelector],
+}
+
+impl<'c> VersionCompaction<'c> {
+    /// The compaction of versions under `compactor`, the request context, each
+    /// written as `read` asks.
+    #[must_use]
+    pub fn new(compactor: &'c ContextCompactor<'c>, read: &VersionRead<'c>) -> VersionCompaction<'c> {
+        VersionCompaction {
+            entity_compactor: EntityCompactor::new(compactor),
+            entity_read: EntityRead {
+                id_override: read.id_override,
+                sys_attrs: read.sys_attrs,
+                now: Utc::now(),
+            },
+            dataset_ids: read.dataset_ids,
+        }
+    }
+
+    /// The compact entity `version` is.
+    ///
+    /// # Errors
+    ///
+    /// Returns the failure compaction reports for a version that does not
+    /// compact under the request context.
+    pub async fn compact(&self, version: &ReceivedState) -> Result<Entity, EntityError> {
+        let mut entity = self.entity_compactor.entity(&version.state, &self.entity_read).await?;
+        // Clause 4.8: the entity-level system times are the version's own,
+        // read beside the state rather than held in it.
+        if self.entity_read.sys_attrs == SysAttrsInclusion::Include {
+            version.system_times.restore(&mut entity);
+        }
+        if !self.dataset_ids.is_empty() {
+            filter_entity_by_dataset_id(&mut entity, self.dataset_ids);
+        }
+        Ok(entity)
     }
 }

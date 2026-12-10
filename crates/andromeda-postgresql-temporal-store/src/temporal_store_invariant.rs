@@ -47,4 +47,8 @@ pub enum TemporalStoreInvariant {
     /// reconciled.
     #[error("{0} declares no time dimension to reconcile")]
     NoTimeDimension(HypertableName),
+    /// The rows of one Entity of a page decoded into no Entity, which a run
+    /// that holds a row always does.
+    #[error("the history rows of one page entity decoded into no entity")]
+    HistoryRunWithoutEntity,
 }

@@ -19,6 +19,7 @@ use andromeda_http_response::{
     link_target::NotAPostedQuery,
     posted_query_failure::classify_posted_query_error,
     problem_response::ProblemResponse,
+    render_failure::classify_render_error,
 };
 use andromeda_jsonld::error::JsonLdError;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
@@ -84,7 +85,7 @@ impl EntityHttpClassify for ResponseContextError {
 
 impl EntityHttpClassify for RenderError {
     fn classify_for_entity_http(&self) -> ClassifiedReport {
-        ClassifiedReport::internal(self, InternalFailureSummary::RESPONSE_RENDERING)
+        classify_render_error(self, InternalFailureSummary::RESPONSE_RENDERING)
     }
 }
 

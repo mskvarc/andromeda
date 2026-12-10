@@ -21,10 +21,15 @@ use crate::{
         query::{EntityQueryRequest, run},
         query_binding::QueryBinding,
     },
-    entity_operations::{AcceptFormat, ApiRoot, EntityTenantState, NgsiLdProtocolHeaders, NgsiLdRequestEnvelope, ProblemResponse, Response},
+    entity_operations::{AcceptFormat, EntityTenantState, NgsiLdProtocolHeaders, NgsiLdRequestEnvelope, ProblemResponse, Response},
     error::EntityResultExt,
 };
-use andromeda_http_extraction::{context_target, entity_post_query::EntityPostQuery, pagination_policy::RequestPagination};
+use andromeda_http_extraction::{
+    context_target,
+    entity_post_query::EntityPostQuery,
+    pagination_policy::RequestPagination,
+    response_context_request::ResponseContextRequest,
+};
 use andromeda_jsonld::user_context_admission::admit_user_context;
 use andromeda_posted_query::posted_query::{PostedQuery, PostedQueryKind};
 
@@ -33,7 +38,9 @@ pub(crate) async fn query(
     context_target::ExistingTargetedTenantState { services, target, snapshot: _ }: EntityTenantState,
     accept: AcceptFormat,
     NgsiLdRequestEnvelope { uri, incoming_via: _, headers }: NgsiLdRequestEnvelope,
-    api_root: ApiRoot,
+    // The response names the context the body extractor resolved below, not
+    // the `Link` header's alone.
+    ResponseContextRequest { context: _, api_root, ceiling }: ResponseContextRequest,
     protocol: NgsiLdProtocolHeaders,
     pagination: RequestPagination,
     // Clause 6.3.5: the query is read against the one context the body
@@ -61,6 +68,7 @@ pub(crate) async fn query(
         .query(query)
         .binding(QueryBinding::PostedBody(Box::new(posted)))
         .pagination(pagination)
+        .ceiling(ceiling)
         .build())
     .await
 }

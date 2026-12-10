@@ -9,7 +9,6 @@
 
 use crate::{
     history_read::TemporalHistoryRead,
-    join::apply_temporal_join,
     temporal::{
         AcceptFormatNoGeo,
         ProblemResponse,
@@ -19,6 +18,8 @@ use crate::{
         complete_history::HistoryCompleteness,
         query::{
             admission::{AdmittedQuery, admit_request},
+            answered_page::{PageOutline, QueryAnswering},
+            assembled_page::answer_assembled_page,
             forwarding::{QueryScope, TemporalForwarding, forward_temporal_history},
             hub_aggregation::aggregate_at_hub,
             in_effect_gathering::{GatheringRequest, gather_in_effect},
@@ -26,12 +27,10 @@ use crate::{
             merged_page::{MergedPageCut, cut_merged_page},
             page::LocalRead,
             request::TemporalQueryRequest,
-            request_entity_map::record_query_map,
-            response::{TemporalCollectionMetadata, query_response},
             split_contribution::{ContributionMerge, ContributionShape, contributed_entities, merge_with_contributions},
+            streamed_page::{AnsweringSources, answer_streamed_page, answers_alone},
         },
     },
-    temporal_answer::matched_histories,
 };
 use andromeda_http_context_registry::response_rendering::ResponseContextSource;
 use andromeda_http_extraction::prefer::PreferHeader;
@@ -41,17 +40,22 @@ use andromeda_ngsi_ld_query::{
     projection::attrs_selection::AttrsAdmission,
     temporal::{contributed_entities::ContributedEntities, instance_page::InstancePage},
 };
-use andromeda_ngsi_ld_render::{response::ResponseRenderer, structural_projection::StructuralProjection};
+use andromeda_ngsi_ld_render::response::ResponseRenderer;
 use andromeda_ngsi_ld_request::query::temporal::admitted::AdmittedTemporalRequest;
 use andromeda_temporal::{
     error::TemporalError,
-    service::{TemporalQueryResult, TemporalQueryWarning, TemporalRange},
+    service::{TemporalQueryWarning, TemporalRange},
+    streamed_page::TemporalQueryPage,
     temporal_invariant::TemporalInvariant,
 };
 use axum::http::Uri;
 
 /// Admitting a decoded query before it runs.
 mod admission;
+/// Answering the query with its rendered page, whichever way the page was read.
+mod answered_page;
+/// A page answered whole, merged with what the context sources contributed.
+mod assembled_page;
 /// A followed pointer of a POST query, resolved to the held query.
 pub(crate) mod followed_query;
 /// Asking the registered context sources for their part of the history.
@@ -74,6 +78,8 @@ mod request_entity_map;
 mod response;
 /// The entities a source contributed to a split query, and the filters decided over them.
 mod split_contribution;
+/// A page this broker answers alone, written one Entity at a time.
+mod streamed_page;
 /// Closing the hub-computed aggregates of one response to the same whole-range period.
 mod whole_range_join;
 /// The query as the client wrote it, compiled once when a cursor or an Entity Map reads it.
@@ -102,6 +108,7 @@ pub(crate) async fn run(request: TemporalQueryRequest) -> Result<Response, Probl
         params,
         page,
         posted,
+        ceiling,
     } = request;
     let service = &state.temporal;
     let (params, admitted) = Box::pin(admit_request(&state, &target, &context, protocol, params, page, &uri)).await?;
@@ -130,7 +137,32 @@ pub(crate) async fn run(request: TemporalQueryRequest) -> Result<Response, Probl
         language_targeting: admitted.language.targeting,
         attrs_admission: AttrsAdmission::ReifiedScopeAdmitted,
     };
-    let (local_result, local_total) = query_local_history(&read, &admitted, &local, &contributed, &uri).await?;
+    let answering = QueryAnswering {
+        state: &state,
+        read: &read,
+        queried: page,
+        prefer: admitted.prefer,
+        accept,
+        api_root: &api_root,
+        posted: posted.as_deref(),
+        ceiling,
+        uri: &uri,
+    };
+    // The renderer is started before the local read opens, so the read never
+    // holds its connection while the response's context is resolved.
+    let renderer = answering.renderer().await?;
+    let local_result = match open_local_page(&read, &admitted, &local, &contributed, &uri).await? {
+        TemporalQueryPage::Streamed(streamed) if answers_alone(forwarded.as_ref(), in_effect.as_ref(), &contributed, &params) => {
+            let sources = AnsweringSources {
+                forwarded,
+                language_warning: admitted.language.warning,
+            };
+            return answer_streamed_page(answering, renderer, streamed, admitted.map_use, sources).await;
+        }
+        opened @ (TemporalQueryPage::Streamed(_) | TemporalQueryPage::Assembled(_)) => opened.collected().await.with_instance(&uri)?,
+    };
+    log_query_warnings(&local_result.warnings);
+    let local_total = local_match_count(local_result.total_count).with_instance(&uri)?;
     let answers = forwarded.as_ref().map_or(&[][..], |history| history.sources.as_slice());
     let completeness = HistoryCompleteness::of(&params, local_result.range, answers).with_instance(&uri)?;
     let contribution = ContributionMerge {
@@ -166,69 +198,19 @@ pub(crate) async fn run(request: TemporalQueryRequest) -> Result<Response, Probl
     // Clause 6.3.10: the `Content-Range` describes the history the page's own
     // entities carry, read before a flat join appends the linked ones.
     let range = completeness.range(&entities, timeproperty);
-    // Clause 5.5.9.1: the boundary a cursor pointer walks from is the first and
-    // last identifiers of the matching page, captured here before the flat join
-    // appends the linked entities the page must not point past.
-    let page_boundary = element_boundary(&entities);
-
-    // Join mode (clause 4.5.23) is parsed at the query boundary. `@none` and an
-    // absent `join` retrieve no linked entity at all, so neither reaches the
-    // traversal. The join runs after forwarding and after the `splitEntities`
-    // filters were decided over the merge, so the roots it walks are the ones
-    // the client will actually be shown.
-    // Clause 6.3.13 counts the matches the query returned, which the linked
-    // entities are not: they accompany the result set rather than belonging to
-    // it. Counting before the flat join appends is what keeps `count` and the
-    // 206 decision about the roots alone. The join also resolves before
-    // EntityMap creation so a requested map can include the linked ids
-    // (spec 5.5.14, 5.7.4.4).
-    // The histories are compacted under the request context once every holder's
-    // part has been merged into them (clause 5.7.3); the join then reads the
-    // compact roots.
-    let bodies = read.compacted(entities).await.with_instance(&uri)?;
-    let (resolved, warnings) = apply_temporal_join(&read, &bodies, merged.warnings).await.with_instance(&uri)?;
-    let linked_ids = resolved.linked_ids();
-
-    let map_created = admitted.map_use.mints();
-    let entity_map_uri = record_query_map(&state.entity_maps, &read, admitted.map_use, merged.contributions, linked_ids, &uri).await?;
-
-    let status = response_status(range.as_ref(), map_created);
-    // Reach is read from the matching entities alone: a flat clause 4.5.23
-    // join appends linked entities that accompany the result set rather than
-    // belonging to it.
-    let links = page.links(total_count, reach, page_boundary);
-    // A posted query is held only when its page points at another page.
-    if let Some(posted) = posted.as_deref()
-        && !links.is_empty()
-    {
-        state.posted_queries.hold(posted).await.with_instance(&uri)?;
-    }
-    // Table 6.18.3.2-2 carries the 203 row and clause 6.3.6 the
-    // `Preference-Applied` echo, so the preference the request expressed is
-    // what renders; clause 6.3.12's representation is what decides how clause
-    // 4.3.6.8 reads an Attribute of the answer. Table 6.24.3.1-1 prints no 203
-    // row for the POST form, but clause 6.24.3.1 gives it the clause 5.7.4
-    // behaviour of the GET and clause 6.3.6 ties the echo to any response
-    // carrying a payload body, so both bindings answer the same way.
-    let source = ResponseContextSource::new(service.engine(), &context, &state.context_hosting, &api_root);
-    let rendering = start_rendering(source, &accept, admitted.prefer, &uri).await?;
-    let plan = resolved.plan();
-    let answer = matched_histories(&bodies, plan.as_ref(), Some(StructuralProjection::from(&projection)));
-    query_response(
-        accept,
-        rendering,
-        answer,
-        &params,
-        TemporalCollectionMetadata {
-            status,
-            warnings,
-            total_count,
-            range,
-            entity_map_uri,
-            links,
-        },
-        &uri,
-    )
+    let outline = PageOutline {
+        warnings: merged.warnings,
+        total_count,
+        range,
+        reach,
+        // Clause 5.5.9.1: the boundary a cursor pointer walks from is the
+        // first and last identifiers of the matching page, captured here
+        // before the flat join appends the linked entities the page must not
+        // point past.
+        boundary: element_boundary(&entities),
+        contributions: merged.contributions,
+    };
+    answer_assembled_page(answering, renderer, entities, &projection, outline, admitted.map_use).await
 }
 
 /// Leave out of the merged history the instances past the bound it is
@@ -257,19 +239,17 @@ fn bound_merged_history(
     Ok(completeness)
 }
 
-/// Run the local read of the query under `read` and count its matches, logging
-/// the non-fatal per-entity failures the read collected.
-async fn query_local_history(
+/// Open the local read of the query under `read`.
+async fn open_local_page(
     read: &TemporalHistoryRead<'_>,
     admitted: &AdmittedQuery,
     local: &LocalRead<'_>,
     contributed: &ContributedEntities,
     instance: &Uri,
-) -> Result<(TemporalQueryResult, Option<usize>), ProblemResponse> {
-    let local_result = read
-        .service
+) -> Result<TemporalQueryPage, ProblemResponse> {
+    read.service
         // clone: the query takes ownership, but the settlement still reads the contributed entities
-        .query(
+        .query_page(
             read.target,
             read.params,
             &local.window,
@@ -278,14 +258,19 @@ async fn query_local_history(
             contributed.clone(),
         )
         .await
-        .with_instance(instance)?;
-    log_query_warnings(&local_result.warnings);
-    let local_total = local_match_count(local_result.total_count).with_instance(instance)?;
-    Ok((local_result, local_total))
+        .with_instance(instance)
 }
 
 /// Start the normalized rendering that `accept` and `prefer` negotiate against
 /// the context `source` presents.
+///
+/// Table 6.18.3.2-2 carries the 203 row and clause 6.3.6 the
+/// `Preference-Applied` echo, so the preference the request expressed is what
+/// renders; clause 6.3.12's representation is what decides how clause 4.3.6.8
+/// reads an Attribute of the answer. Table 6.24.3.1-1 prints no 203 row for the
+/// POST form, but clause 6.24.3.1 gives it the clause 5.7.4 behaviour of the
+/// GET and clause 6.3.6 ties the echo to any response carrying a payload body,
+/// so both bindings answer the same way.
 async fn start_rendering<'a>(
     source: ResponseContextSource<'a>,
     accept: &AcceptFormatNoGeo,

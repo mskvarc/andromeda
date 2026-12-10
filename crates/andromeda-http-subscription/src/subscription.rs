@@ -17,6 +17,7 @@ use andromeda_http_extraction::{
     prefer::PreferHeader,
     query::ValidatedQuery,
     resource_location::{ResourceCollection, ResourceLocator},
+    response_context_request::ResponseContextRequest,
     typed_path::TypedPath,
     via::IncomingVia,
 };
@@ -105,9 +106,8 @@ pub(crate) async fn get(
 pub(crate) async fn query(
     ExistingTargetedTenantState { services: state, target, .. }: SubscriptionTenantState,
     OriginalUri(uri): OriginalUri,
-    api_root: ApiRoot,
     accept: AcceptFormatNoGeo,
-    ContextUrl(context): ContextUrl,
+    ResponseContextRequest { context, api_root, ceiling }: ResponseContextRequest,
     pagination: RequestPagination,
     ValidatedQuery(params): ValidatedQuery<SubscriptionListParams>,
 ) -> Result<Response, ProblemResponse> {
@@ -131,7 +131,7 @@ pub(crate) async fn query(
         .start_rendering_normalized(accept.media_type(), PreferHeader::default().rendering_preferences())
         .await
         .with_subscription_instance(&uri)?
-        .with_collection(&views);
+        .with_page(&views, ceiling);
     let rendered = RenderedResponse::resource(ready).with_subscription_instance(&uri)?;
     listing.respond(rendered, total, boundary, reach, &uri, accept.media_type())
 }

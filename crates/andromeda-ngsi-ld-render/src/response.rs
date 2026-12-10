@@ -4,10 +4,13 @@
 //!
 //! A [`ResponseRenderer`] holds that configuration and nothing else. The body is
 //! attached by the writer that knows its shape and is written straight from the
-//! typed model into the response: [`ResponseRenderer::with_entities`] for
-//! entities (see [`crate::entity_response`]), `with_body` and `with_collection`
-//! for every other resource (see [`crate::body_response`]) and the temporal
-//! writer for temporal evolutions (see [`crate::temporal::temporal_response`]).
+//! typed model into the response: [`ResponseRenderer::with_entities`] for one
+//! entity (see [`crate::entity_response`]) and `start_entity_page` for a page of
+//! them (see [`crate::entity_page`]), `with_body`, `with_collection` and
+//! `with_page` for every other resource (see [`crate::body_response`]), and
+//! the temporal writers for temporal evolutions (see
+//! [`crate::temporal::temporal_response`] and
+//! [`crate::temporal::temporal_page`]).
 
 use crate::{
     context::ResponseContext,

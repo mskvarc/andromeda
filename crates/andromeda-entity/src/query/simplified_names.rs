@@ -26,6 +26,7 @@ use andromeda_jsonld::{context_spec::ContextSpec, engine::processor::JsonLdEngin
 use andromeda_ngsi_ld_compaction::name_compaction::NameCompaction;
 use andromeda_ngsi_ld_lexicon::attribute_name::AttributeName;
 use andromeda_ngsi_ld_model::entity::Entity;
+use andromeda_ngsi_ld_representation::response_format::ResponseFormat;
 use indexmap::IndexMap;
 
 /// The compaction of single names against the processed request context:
@@ -49,6 +50,21 @@ impl EntityQueryService {
     /// resolve or process (clause 5.5.7).
     pub async fn name_compaction(&self, context: &ContextSpec) -> Result<NameCompaction, EntityError> {
         request_name_compaction(self.engine(), context).await
+    }
+
+    /// The compaction of single names a response written in `format` renames
+    /// its Entities' Attributes by: the request context's for the simplified
+    /// representation, none for every other, which renders the names the
+    /// Entity's own compaction produced.
+    ///
+    /// # Errors
+    ///
+    /// As [`EntityQueryService::name_compaction`].
+    pub async fn representation_names(&self, format: ResponseFormat, context: &ContextSpec) -> Result<Option<NameCompaction>, EntityError> {
+        if !format.is_simplified() {
+            return Ok(None);
+        }
+        self.name_compaction(context).await.map(Some)
     }
 }
 

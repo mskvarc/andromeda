@@ -77,8 +77,12 @@ mod tests {
     use andromeda_context_space::context_target::ContextTarget;
     use andromeda_entity::{
         error::EntityError,
-        port::{query::EntityQueryStore, retrieved_entity::RetrievedEntity, stored_entry::StoredEntry},
-        query_outcome::QueryOutcome,
+        port::{
+            page_heads::{EntryStream, PageHead, PageHeads, StoredRow},
+            query::EntityQueryStore,
+            retrieved_entity::RetrievedEntity,
+            stored_entry::StoredEntry,
+        },
     };
     use andromeda_ngsi_ld_entity::entity_state::EntityState;
     use andromeda_ngsi_ld_lexicon::identifier::Identifier;
@@ -95,6 +99,7 @@ mod tests {
     use andromeda_subscription::compiled::CompiledSubscription;
     use async_trait::async_trait;
     use chrono::{DateTime, Utc};
+    use futures::{StreamExt, stream};
     use pretty_assertions::assert_eq;
     use serde_json::json;
     use std::sync::{Arc, Mutex};
@@ -122,37 +127,55 @@ mod tests {
 
     #[async_trait]
     impl EntityQueryStore for StoredMatches {
-        async fn query_compiled(
+        async fn query_heads(
             &self,
             _target: &ContextTarget,
             compiled: &CompiledEntityQuery,
             window: &PageWindow,
             _count: CountPolicy,
-            _instance_times: InstanceSystemTimes,
-        ) -> Result<QueryOutcome, EntityError> {
+        ) -> Result<PageHeads, EntityError> {
             self.reads
                 .lock()
                 .expect("the notes are not poisoned")
                 .push((window.start.clone(), compiled.selection.standing));
-            let rows = window
-                .cut(self.entities.clone(), |entry| entry.id(EntityState::id).as_str())
+            let places: Vec<(i64, &StoredEntry<EntityState>)> = (0..).zip(&self.entities).collect();
+            let heads = window
+                .cut(places, |(_, entry)| entry.id(EntityState::id).as_str())
                 .into_iter()
+                .map(|(place, entry)| PageHead {
+                    id: entry.id(EntityState::id).clone(),
+                    row: StoredRow::new(place),
+                })
+                .collect();
+            Ok(PageHeads {
+                heads,
+                total_count: None,
+                read_through: ReadThrough::EveryMatch,
+            })
+        }
+
+        async fn entities_of_heads(
+            &self,
+            _target: &ContextTarget,
+            _compiled: &CompiledEntityQuery,
+            heads: &[PageHead],
+            _instance_times: InstanceSystemTimes,
+        ) -> Result<EntryStream, EntityError> {
+            let entries: Vec<_> = heads
+                .iter()
+                .filter_map(|head| usize::try_from(head.row.get()).ok().and_then(|place| self.entities.get(place)))
                 .map(|entry| {
-                    entry.map(|state| RetrievedEntity {
+                    Ok(entry.clone().map(|state| RetrievedEntity {
                         state: Arc::new(state),
                         sys_attrs: SysAttrsSnapshot {
                             created_at: DateTime::<Utc>::MIN_UTC,
                             modified_at: DateTime::<Utc>::MIN_UTC,
                             expires_at: None,
                         },
-                    })
+                    }))
                 })
                 .collect();
-            Ok(QueryOutcome {
-                rows,
-                total_count: None,
-                read_through: ReadThrough::EveryMatch,
-            })
+            Ok(stream::iter(entries).boxed())
         }
 
         async fn query_ids(&self, _target: &ContextTarget, _compiled: &CompiledEntityQuery, _window: &PageWindow) -> Result<Vec<Identifier>, EntityError> {

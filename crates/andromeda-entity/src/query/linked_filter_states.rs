@@ -110,9 +110,13 @@ mod tests {
         configured_policy::{filter_complexity_limits, geometry_census_limits},
         entity_snapshot::EntitySnapshot,
         error::EntityError,
-        port::{query::EntityQueryStore, reader::EntityReader, retrieved_entity::RetrievedEntity},
+        port::{
+            page_heads::{EntryStream, PageHead, PageHeads},
+            query::EntityQueryStore,
+            reader::EntityReader,
+            retrieved_entity::RetrievedEntity,
+        },
         query::EntityQueryService,
-        query_outcome::QueryOutcome,
         spatial_acceleration::SpatialAcceleration,
     };
     use andromeda_configuration::schema::request_limits::RequestLimitsConfig;
@@ -207,15 +211,24 @@ mod tests {
 
     #[async_trait]
     impl EntityQueryStore for Held {
-        async fn query_compiled(
+        async fn query_heads(
             &self,
             _target: &ContextTarget,
             _compiled: &CompiledEntityQuery,
             _window: &PageWindow,
             _count: CountPolicy,
+        ) -> Result<PageHeads, EntityError> {
+            Err(unread("query_heads"))
+        }
+
+        async fn entities_of_heads(
+            &self,
+            _target: &ContextTarget,
+            _compiled: &CompiledEntityQuery,
+            _heads: &[PageHead],
             _instance_times: InstanceSystemTimes,
-        ) -> Result<QueryOutcome, EntityError> {
-            Err(unread("query_compiled"))
+        ) -> Result<EntryStream, EntityError> {
+            Err(unread("entities_of_heads"))
         }
 
         async fn query_ids(&self, _target: &ContextTarget, _compiled: &CompiledEntityQuery, _window: &PageWindow) -> Result<Vec<Identifier>, EntityError> {

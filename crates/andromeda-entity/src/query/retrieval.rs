@@ -2,15 +2,13 @@
 
 use crate::{
     error::EntityError,
-    port::{retrieved_entity::RetrievedEntity, stored_entry::StoredEntry},
+    port::retrieved_entity::RetrievedEntity,
     query::{
         EntityQueryService,
         entity_versions::held_version,
-        local_read::LocalRead,
         projection_remainder::state_remainder,
         state_projection::{keeps_a_standing_attribute, narrow_state},
     },
-    query_outcome::QueryOutcome,
 };
 use andromeda_context_space::context_target::ContextTarget;
 use andromeda_jsonld::{context_spec::ContextSpec, term_expansion::ContextualExpander};
@@ -19,8 +17,6 @@ use andromeda_ngsi_ld_entity::entity_state::EntityState;
 use andromeda_ngsi_ld_expansion::received_state::ReceivedState;
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Identifier};
 use andromeda_ngsi_ld_query::{
-    candidate_filters::CandidateFilters,
-    count_policy::CountPolicy,
     dataset_selector::DatasetSelector,
     entity::compiled::CompiledEntityQuery,
     name_stage::{Expanded, Written},
@@ -142,104 +138,6 @@ impl EntityQueryService {
         Ok(expand_type_selection(selector, &ContextualExpander::new(self.engine(), &prepared)).await?)
     }
 
-    /// Select the page `window` selects of the entity query `read` runs
-    /// (clause 5.7.2) as the stored states it matched, each narrowed to the
-    /// query's `attrs` and clause 4.21 projection and read with its
-    /// entity-level clause 4.8 system times, with the optional clause 6.3.13
-    /// count. A read deferring the split filters takes each local part whole
-    /// (clause 5.7.2.4), and each Attribute instance carries its own clause
-    /// 4.8 times unless the read's `instance_times` lets the store leave them
-    /// out.
-    ///
-    /// The states are what [`EntityQueryService::compact_versions`] writes:
-    /// no expiry (clause 4.22), `datasetId` (clause 4.5.5) or system-time
-    /// (clause 4.8) rule of the rendering has been applied to them yet. A
-    /// matching entity whose stored rows no longer read back keeps its place
-    /// in the page as [`StoredEntry::Unreadable`], so the caller decides
-    /// whether the page continues past it and how to report it.
-    ///
-    /// # Errors
-    ///
-    /// Reports [`EntityError::JsonLd`] when the request cannot be expanded
-    /// against its context, [`EntityError::Query`] when the request's filter
-    /// expressions are not well formed, and [`EntityError::Persistence`] when
-    /// the store could not answer the query.
-    pub async fn query_states(
-        &self,
-        target: &ContextTarget,
-        read: LocalRead<'_>,
-        window: &PageWindow,
-        count: CountPolicy,
-    ) -> Result<(Vec<StoredEntry<RetrievedEntity>>, Option<i64>), EntityError> {
-        let timer = entity::start(EntityOperation::Query);
-        let result: Result<(Vec<StoredEntry<RetrievedEntity>>, Option<i64>), EntityError> = async {
-            let compiled = self.compile_query_cached(read.query, read.context, read.language_targeting).await?;
-            let compiled = match read.filters {
-                CandidateFilters::Applied => compiled,
-                // The cached compilation is shared, so the deferring read
-                // holds a copy of its own.
-                CandidateFilters::Deferred => Arc::new(Arc::unwrap_or_clone(compiled).held_to(read.filters)),
-            };
-            let QueryOutcome { rows, total_count, .. } = self.read_compiled(target, &compiled, window, count, read.instance_times).await?;
-            Ok((rows, total_count))
-        }
-        .await;
-        timer.finish_result(&result);
-        result
-    }
-
-    /// Select the page `window` selects of the stored states an already
-    /// compiled query matches, uncounted, read as
-    /// [`EntityQueryService::query_states`] reads a request's, every
-    /// Attribute instance with its clause 4.8 system times.
-    ///
-    /// A matching entity whose stored rows no longer read back keeps its
-    /// place in the page as [`StoredEntry::Unreadable`], so a walk over
-    /// several pages still continues after it.
-    ///
-    /// # Errors
-    ///
-    /// Reports [`EntityError::Persistence`] when the store could not answer
-    /// the query.
-    pub async fn compiled_states(
-        &self,
-        target: &ContextTarget,
-        compiled: &Arc<CompiledEntityQuery>,
-        window: &PageWindow,
-    ) -> Result<Vec<StoredEntry<RetrievedEntity>>, EntityError> {
-        Ok(self
-            .read_compiled(target, compiled, window, CountPolicy::Omit, InstanceSystemTimes::Needed)
-            .await?
-            .rows)
-    }
-
-    /// The page `window` selects of the stored states `compiled` matches,
-    /// each narrowed to the query's `attrs` and clause 4.21 projection, with
-    /// the clause 6.3.13 count when `count` asks for it, and each Attribute
-    /// instance with its clause 4.8 times unless `instance_times` lets the
-    /// store leave them out.
-    pub(crate) async fn read_compiled(
-        &self,
-        target: &ContextTarget,
-        compiled: &Arc<CompiledEntityQuery>,
-        window: &PageWindow,
-        count: CountPolicy,
-        instance_times: InstanceSystemTimes,
-    ) -> Result<QueryOutcome, EntityError> {
-        // The spatial index narrows only the default `location` instances,
-        // so the store still evaluates the geo-query over what it narrowed.
-        let narrowed = self.spatial_prefilter(target, compiled, window).await;
-        let mut outcome = self.completed_page(target, compiled, &narrowed, window, count, instance_times).await?;
-        for row in &mut outcome.rows {
-            if let StoredEntry::Read(row) = row {
-                // The store decoded each state into its own allocation, so
-                // this borrows it mutably without a copy.
-                narrow_to_query(Arc::make_mut(&mut row.state), compiled);
-            }
-        }
-        Ok(outcome)
-    }
-
     /// Execute a compiled query returning only the identifiers of the matching
     /// entities `window` selects (clause 5.2.39 entity maps, and the
     /// operations that act on every match).
@@ -251,17 +149,6 @@ impl EntityQueryService {
     pub async fn query_ids(&self, target: &ContextTarget, compiled: &CompiledEntityQuery, window: &PageWindow) -> Result<Vec<Identifier>, EntityError> {
         self.query_store.query_ids(target, compiled, window).await
     }
-}
-
-/// Apply a query's `attrs` (clause 5.7.2) and clause 4.21 projection to one
-/// stored state before it is compacted.
-///
-/// Clause 5.7.2.5 reduces "every Entity within the payload body" to the
-/// members the projection defines; an entity it would reduce to none of them
-/// was never selected (`EntitySelection::projected_members`), so every entity
-/// here keeps one and the page stays the size the store cut it to.
-fn narrow_to_query(state: &mut EntityState, query: &CompiledEntityQuery) {
-    narrow_state(state, ListInForce::of(Some(&query.projection), &query.selection.attrs));
 }
 
 /// Narrow a retrieved state to the `attrs` list (clause 5.7.2), expanded to

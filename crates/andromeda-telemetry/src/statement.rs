@@ -1,6 +1,9 @@
 //! Latency and failure accounting for individual database statements.
 
-use crate::names::{LABEL_STATEMENT, POSTGRESQL_STATEMENT_DURATION_SECONDS, POSTGRESQL_STATEMENT_FAILURES_TOTAL};
+use crate::{
+    names::{LABEL_STATEMENT, POSTGRESQL_STATEMENT_DURATION_SECONDS, POSTGRESQL_STATEMENT_FAILURES_TOTAL},
+    operation::Outcome,
+};
 use metrics::{counter, histogram};
 use std::time::Instant;
 use strum::{EnumIter, IntoStaticStr};
@@ -82,24 +85,32 @@ pub async fn observe_statement<T, E, F>(name: ObservedStatement, statement: F) -
 where
     F: Future<Output = Result<T, E>>,
 {
-    let label: &'static str = name.into();
     let started = Instant::now();
     let outcome = statement.await;
+    record_statement(name, started, Outcome::of(&outcome));
+    outcome
+}
+
+/// Record the statement `name` sent at `started` as having ended now with
+/// `outcome`: a statement whose rows are read one at a time, past the call
+/// that sent it, ends with its last row or its failure.
+pub fn record_statement(name: ObservedStatement, started: Instant, outcome: Outcome) {
+    let label: &'static str = name.into();
     histogram!(POSTGRESQL_STATEMENT_DURATION_SECONDS, LABEL_STATEMENT => label).record(started.elapsed());
-    if outcome.is_err() {
+    if outcome == Outcome::Error {
         counter!(POSTGRESQL_STATEMENT_FAILURES_TOTAL, LABEL_STATEMENT => label).increment(1);
     }
-    outcome
 }
 
 #[cfg(test)]
 mod tests {
     use crate::{
         names::{POSTGRESQL_STATEMENT_DURATION_SECONDS, POSTGRESQL_STATEMENT_FAILURES_TOTAL},
+        operation::Outcome,
         recorder::TelemetryRecorder,
-        statement::{ObservedStatement, observe_statement},
+        statement::{ObservedStatement, observe_statement, record_statement},
     };
-    use std::error::Error;
+    use std::{error::Error, time::Instant};
     use strum::IntoEnumIterator;
     use tokio::runtime::Builder;
 
@@ -128,6 +139,22 @@ mod tests {
         );
         assert!(
             rendered.contains(&format!("{POSTGRESQL_STATEMENT_FAILURES_TOTAL}{{statement=\"entity-delete\"}} 1")),
+            "{rendered}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_statement_whose_rows_ended_in_a_failure_records_its_duration_and_one_failure() -> Result<(), Box<dyn Error>> {
+        let recorder = TelemetryRecorder::detached()?;
+        recorder.record_locally(|| record_statement(ObservedStatement::TemporalHistory, Instant::now(), Outcome::Error));
+        let rendered = recorder.render();
+        assert!(
+            rendered.contains(&format!("{POSTGRESQL_STATEMENT_DURATION_SECONDS}_count{{statement=\"temporal-history\"}} 1")),
+            "{rendered}"
+        );
+        assert!(
+            rendered.contains(&format!("{POSTGRESQL_STATEMENT_FAILURES_TOTAL}{{statement=\"temporal-history\"}} 1")),
             "{rendered}"
         );
         Ok(())

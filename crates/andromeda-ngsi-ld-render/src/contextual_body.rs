@@ -12,7 +12,7 @@ use andromeda_ngsi_ld_vocabulary::keyword;
 use serde::{
     Serialize,
     Serializer,
-    ser::{Error, Impossible, SerializeMap, SerializeSeq, SerializeStruct},
+    ser::{Error, Impossible, SerializeMap, SerializeStruct},
 };
 use thiserror::Error;
 
@@ -63,36 +63,6 @@ impl<T: Serialize> Serialize for ContextualBody<'_, T> {
             None => self.body.serialize(serializer),
             Some(context) => self.body.serialize(ContextFirst { inner: serializer, context }),
         }
-    }
-}
-
-/// An array of resource objects, each carrying its own `@context`.
-///
-/// An array of resources is not a JSON-LD document, so there is no enclosing
-/// object the member could go on instead (clause 6.3.6).
-#[derive(Debug)]
-pub struct ContextualCollection<'a, T> {
-    /// The context each item embeds, when the response carries it in the body.
-    context: Option<&'a JsonLiteral>,
-    /// The resources.
-    items: &'a [T],
-}
-
-impl<'a, T> ContextualCollection<'a, T> {
-    /// The resources `items`, each embedding `context` when it is given.
-    #[must_use]
-    pub const fn new(context: Option<&'a JsonLiteral>, items: &'a [T]) -> ContextualCollection<'a, T> {
-        ContextualCollection { context, items }
-    }
-}
-
-impl<T: Serialize> Serialize for ContextualCollection<'_, T> {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut sequence = serializer.serialize_seq(Some(self.items.len()))?;
-        for item in self.items {
-            sequence.serialize_element(&ContextualBody::new(self.context, item))?;
-        }
-        sequence.end()
     }
 }
 
@@ -218,7 +188,7 @@ impl<M: SerializeMap> SerializeStruct for ContextFirstStruct<M> {
 
 #[cfg(test)]
 mod tests {
-    use crate::contextual_body::{ContextualBody, ContextualCollection};
+    use crate::contextual_body::ContextualBody;
     use andromeda_json_literal::JsonLiteral;
     use serde::Serialize;
     use std::collections::BTreeMap;
@@ -267,17 +237,6 @@ mod tests {
         let body = Resource { id: "urn:a", type_: "T" };
         let written = serde_json::to_string(&ContextualBody::new(None, &body)).expect("a written body");
         pretty_assertions::assert_eq!(written, r#"{"id":"urn:a","type":"T"}"#);
-    }
-
-    #[test]
-    fn every_item_of_a_collection_carries_its_own_context() {
-        let context = context();
-        let items = [Resource { id: "urn:a", type_: "T" }, Resource { id: "urn:b", type_: "T" }];
-        let written = serde_json::to_string(&ContextualCollection::new(Some(&context), &items)).expect("a written body");
-        pretty_assertions::assert_eq!(
-            written,
-            r#"[{"@context":"https://example.org/ctx","id":"urn:a","type":"T"},{"@context":"https://example.org/ctx","id":"urn:b","type":"T"}]"#
-        );
     }
 
     #[test]

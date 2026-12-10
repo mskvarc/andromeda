@@ -19,7 +19,9 @@ andromeda-persistence-failure.workspace = true
 andromeda-postgresql-seaquery.workspace = true
 andromeda-retry = { workspace = true, features = ["tokio"] }
 andromeda-tenancy.workspace = true
+async-stream = "0.3.6"
 derive_more = { version = "2.1.1", features = ["as_ref", "deref", "deref_mut"] }
+futures = "0.3.34"
 sea-query = { version = "1.0.2", features = ["backend-postgres"] }
 sqlx = { version = "0.9.1", features = ["runtime-tokio", "postgres"] }
 strum = { version = "0.28.0", features = ["derive"] }

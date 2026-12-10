@@ -8,7 +8,6 @@ mod decompression_layer;
 mod encoded_entity_tag;
 mod forwarded_trust_layer;
 pub mod helmet_layer;
-mod page_ceiling_layer;
 mod request_deadline;
 mod request_metrics;
 mod server_timing;
@@ -24,7 +23,6 @@ use crate::{
         encoded_entity_tag::EncodedEntityTags,
         forwarded_trust_layer::{ForwardedTrustPolicy, install_forwarded_trust},
         helmet_layer::{SecurityHeadersError, build_helmet_layer},
-        page_ceiling_layer::refuse_oversized_page,
         request_deadline::{RequestDeadline, answer_within_deadline},
         request_metrics::observe_request,
         server_timing::apply_server_timing,
@@ -43,10 +41,10 @@ use andromeda_http_extraction::{
     request_json_value_limit::RequestJsonValueLimit,
 };
 use andromeda_http_headers::{link::field_layout::apply_link_field_layout, ngsild_tenant::NgsiLdTenant, x_request_id::XRequestId};
-use andromeda_http_response::page_ceiling::PageByteCeiling;
 use andromeda_http_tenancy::propagation::echo_tenant_header;
 use andromeda_ngsi_ld_geometry::geometry_census::GeometryPositionLimit;
 use andromeda_ngsi_ld_number::json_value::value_census::JsonValueLimit;
+use andromeda_ngsi_ld_render::page_ceiling::PageByteCeiling;
 use axum::{
     Extension,
     Router,
@@ -190,9 +188,10 @@ impl HttpStack {
             // size.
             .layer(Extension(self.request_decode_bounds))
             .layer(Extension(self.blocking_decode.clone()))
-            // A collection page is held to its byte ceiling once rendered,
-            // whichever handler answered it.
-            .layer(middleware::from_fn_with_state(self.page_byte_ceiling, refuse_oversized_page));
+            // Every collection handler writes its page through a page writer
+            // held to this ceiling, so a page stops rendering at the member
+            // that passes it.
+            .layer(Extension(self.page_byte_ceiling));
         if let Some(helmet) = &self.helmet {
             router = router.layer(helmet.clone());
         }
@@ -358,6 +357,7 @@ mod tests {
         forwarded_field_trust::ForwardedFieldTrust,
         request_json_value_limit::RequestJsonValueLimit,
     };
+    use andromeda_ngsi_ld_render::page_ceiling::PageByteCeiling;
     use axum::{
         Extension,
         Router,
@@ -654,6 +654,28 @@ mod tests {
         pretty_assertions::assert_eq!(response.status(), StatusCode::OK);
         let body = to_bytes(response.into_body(), usize::MAX).await?;
         pretty_assertions::assert_eq!(String::from_utf8(body.to_vec())?, "42 2048");
+        Ok(())
+    }
+
+    /// Every collection handler writes its page held to the ceiling it reads
+    /// from the request, so the API stack has to publish it as configured.
+    #[tokio::test]
+    async fn the_stack_publishes_the_page_byte_ceiling() -> Result<(), Box<dyn Error>> {
+        let stack = HttpStack::new(
+            disabled_config(),
+            RequestLimitsConfig {
+                max_page_body: HumanByteSize::kib(3),
+                ..test_limits()
+            },
+        )?;
+        let router = stack.apply_api(Router::new().route(
+            "/probe",
+            get(|Extension(ceiling): Extension<PageByteCeiling>| async move { ceiling.bytes().to_string() }),
+        ));
+        let response = router.oneshot(Request::get("/probe").body(Body::empty())?).await?;
+        pretty_assertions::assert_eq!(response.status(), StatusCode::OK);
+        let body = to_bytes(response.into_body(), usize::MAX).await?;
+        pretty_assertions::assert_eq!(String::from_utf8(body.to_vec())?, "3072");
         Ok(())
     }
 

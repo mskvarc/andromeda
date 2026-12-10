@@ -1,5 +1,7 @@
 use crate::{
     context::ResponseContext,
+    error::RenderError,
+    page_ceiling::PageByteCeiling,
     response::ResponseRenderer,
     structural_projection::StructuralProjection,
     temporal::temporal_response::{TemporalPayload, TemporalRepresentation, TemporalRoot},
@@ -585,4 +587,60 @@ fn a_response_context_member_comes_first_in_every_temporal_body() {
     ));
     let text = embedded_text(&aggregate, representation(TemporalFormat::AggregatedValues, TimeProp::Observed));
     assert!(text.starts_with(r#"{"@context":"https://example.org/ctx.jsonld","#), "{text}");
+}
+
+/// A page of `roots` under the embedded carrier, held to `ceiling`.
+fn page_text(roots: &[TemporalRoot<'_>], ceiling: usize) -> Result<String, RenderError> {
+    let context = JsonLiteral::admit(r#""https://example.org/ctx.jsonld""#).expect("an admissible literal");
+    let mut page = ResponseRenderer::new(ResponseMediaType::JsonLd, ResponseContext::Body(context)).start_temporal_page(
+        Vec::new(),
+        NORMALIZED,
+        None,
+        PageByteCeiling::new(ceiling),
+        roots.len(),
+    )?;
+    for root in roots {
+        page.push(root)?;
+    }
+    let (_, bytes) = page.finish()?;
+    Ok(String::from_utf8(bytes).expect("a JSON body is UTF-8"))
+}
+
+/// Clause 6.3.6: every evolution of a page carries the body's `@context`, and
+/// the page is the array of the evolutions as each is written alone.
+#[test]
+fn a_temporal_page_is_the_array_of_its_evolutions_each_carrying_the_context() {
+    let evolution = evolution(json!({"speed": {"type": "Property", "value": 25, "observedAt": "2025-01-01T00:00:00Z"}}));
+    let roots = [TemporalRoot::new(&evolution, None), TemporalRoot::new(&evolution, None)];
+    let single = embedded_text(&evolution, NORMALIZED);
+    assert_eq!(page_text(&roots, usize::MAX).expect("a written page"), format!("[{single},{single}]"));
+}
+
+/// The evolution that takes a page past its ceiling is refused, and the
+/// refusal names the evolutions written whole before it.
+#[test]
+fn a_temporal_page_over_its_ceiling_is_refused_at_the_evolution_that_passes_it() {
+    let evolution = evolution(json!({"speed": {"type": "Property", "value": 25, "observedAt": "2025-01-01T00:00:00Z"}}));
+    let roots = [TemporalRoot::new(&evolution, None), TemporalRoot::new(&evolution, None)];
+    let whole = page_text(&roots, usize::MAX).expect("a written page");
+    assert_eq!(page_text(&roots, whole.len()).expect("a page at its ceiling"), whole);
+    let refused = page_text(&roots, whole.len() - 2);
+    let Err(RenderError::PageTooLarge(refusal)) = refused else {
+        panic!("the second evolution passes the ceiling: {refused:?}");
+    };
+    assert!(refusal.to_string().contains("with 1 of its 2 members written"), "{refusal}");
+}
+
+/// Clause 4.5.16 defines a `GeoJSON` form for Entities only, so a temporal
+/// page refuses it before anything is written.
+#[test]
+fn a_geojson_temporal_page_is_refused() {
+    let refused = ResponseRenderer::new(ResponseMediaType::GeoJson, ResponseContext::Absent).start_temporal_page(
+        Vec::new(),
+        NORMALIZED,
+        None,
+        PageByteCeiling::new(usize::MAX),
+        0,
+    );
+    assert!(matches!(refused, Err(RenderError::TemporalGeoJson)), "{refused:?}");
 }

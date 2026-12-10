@@ -72,14 +72,71 @@ impl OperationTimer {
     }
 }
 
+/// The timing of an operation whose result is handed over past the call that
+/// started it, a page answered one member at a time among them.
+///
+/// It records its outcome once, when the operation ends or fails, and records
+/// a failure when it is dropped before either: a page refused part way, or
+/// abandoned, is an operation that did not answer.
+#[derive(Debug)]
+pub struct OpenOperation(Option<OperationTimer>);
+
+impl OpenOperation {
+    /// The operation `timer` times.
+    #[must_use]
+    pub const fn of(timer: OperationTimer) -> OpenOperation {
+        OpenOperation(Some(timer))
+    }
+
+    /// Record the operation as having ended with `outcome`; a second call
+    /// records nothing.
+    pub fn finish(&mut self, outcome: Outcome) {
+        if let Some(timer) = self.0.take() {
+            timer.finish(outcome);
+        }
+    }
+}
+
+impl Drop for OpenOperation {
+    fn drop(&mut self) {
+        self.finish(Outcome::Error);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use crate::{
         error::TelemetryError,
         names::{ENTITY_OPERATION_DURATION_SECONDS, ENTITY_OPERATIONS_TOTAL},
-        operation::{OperationTimer, Outcome},
+        operation::{OpenOperation, OperationTimer, Outcome},
         recorder::TelemetryRecorder,
     };
+
+    #[test]
+    fn an_open_operation_records_its_outcome_once_and_a_dropped_one_records_a_failure() -> Result<(), TelemetryError> {
+        let recorder = TelemetryRecorder::detached()?;
+        recorder.record_locally(|| {
+            let mut ended = OpenOperation::of(OperationTimer::start(ENTITY_OPERATIONS_TOTAL, ENTITY_OPERATION_DURATION_SECONDS, "query"));
+            ended.finish(Outcome::Ok);
+            drop(ended);
+            drop(OpenOperation::of(OperationTimer::start(
+                ENTITY_OPERATIONS_TOTAL,
+                ENTITY_OPERATION_DURATION_SECONDS,
+                "retrieve",
+            )));
+        });
+        let rendered = recorder.render();
+        assert!(
+            rendered.contains(&format!("{ENTITY_OPERATIONS_TOTAL}{{operation=\"query\",outcome=\"ok\"}} 1")),
+            "{rendered}"
+        );
+        assert!(!rendered.contains("operation=\"query\",outcome=\"error\""), "{rendered}");
+        assert!(
+            rendered.contains(&format!("{ENTITY_OPERATIONS_TOTAL}{{operation=\"retrieve\",outcome=\"error\"}} 1")),
+            "{rendered}"
+        );
+        Ok(())
+    }
 
     #[test]
     fn outcome_of_a_result_reflects_its_variant() {

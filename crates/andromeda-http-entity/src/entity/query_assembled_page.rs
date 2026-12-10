@@ -1,0 +1,212 @@
+//! A page of an entity query that needs every Entity of the page before any
+//! is written: one context sources contributed to, one whose `splitEntities`
+//! filters are decided over the merged entities, and one whose clause 4.5.23
+//! join walks from the whole page.
+//!
+//! The page is read, merged, cut, compacted and joined whole, then written
+//! through the page writer, which stops at the member that passes the page's
+//! byte ceiling.
+
+use crate::{
+    entity::{
+        ProblemResponse,
+        ResolvedJoin,
+        Response,
+        query_answering::{AnsweredPage, PageAnswering},
+        query_forwarding::{ForwardedQueryResults, MergedEntities},
+        query_local_page::local_versions,
+        request_entity_map::LocalEntitySource,
+        split_reading::SplitReading,
+        with_linked_resolution_warnings,
+    },
+    error::EntityResultExt,
+    join::JoinRequest,
+    read_rendering::{EntityRepresentation, matched_entities, settle_representation},
+    request_projection::RequestProjection,
+};
+use andromeda_entity::query::{EntityQueryService, answer_list::AnswerList, entity_versions::VersionRead, local_read::LocalRead};
+use andromeda_entity_map::{recording::PageMatches, reuse::EntityMapUse};
+use andromeda_failure_classification::result_limit_failure::classify_result_budget_refusal;
+use andromeda_http_headers::ngsild_warning::NgsiLdWarning;
+use andromeda_http_response::unreadable_entity_warning::with_unreadable_entity_warnings;
+use andromeda_jsonld::user_context_admission::AdmittedContext;
+use andromeda_linked_retrieval::{plan::JoinPlan, typed::TypedEntities};
+use andromeda_ngsi_ld_expansion::received_state::ReceivedState;
+use andromeda_ngsi_ld_lexicon::identifier::Identifier;
+use andromeda_ngsi_ld_model::entity::Entity;
+use andromeda_ngsi_ld_representation::sys_attrs::SysAttrsInclusion;
+use andromeda_ngsi_ld_request::query::entity::parameters::EntityQueryParameters;
+use axum::http::Uri as HttpUri;
+
+/// What the local read of an assembled page reads and merges.
+pub(crate) struct AssembledRead<'a> {
+    /// The local query the page reads.
+    pub(crate) local: LocalRead<'a>,
+    /// Whether the `splitEntities` filters are decided over the merge.
+    pub(crate) reading: SplitReading,
+    /// The request's clause 4.21 projection and Attribute list.
+    pub(crate) projection: &'a RequestProjection,
+    /// What the context sources answered, if any were asked.
+    pub(crate) forwarded: Option<ForwardedQueryResults>,
+}
+
+/// Answer a page that needs every Entity of the page before any is written,
+/// recording the Entity Map as `map_use` asks once the page fits, beside
+/// `language_warning`.
+///
+/// # Errors
+///
+/// The classified failure of reading the local entities, of merging what the
+/// context sources contributed, of walking the clause 4.5.23 join, of
+/// rendering the negotiated representation, of the page passing its byte
+/// ceiling, or of recording the map.
+pub(crate) async fn answer_assembled_page(
+    answering: &PageAnswering<'_>,
+    read: AssembledRead<'_>,
+    map_use: EntityMapUse,
+    language_warning: Option<NgsiLdWarning>,
+) -> Result<Response, ProblemResponse> {
+    let AssembledRead {
+        local: local_query,
+        reading,
+        projection: request_projection,
+        forwarded,
+    } = read;
+    let service = &answering.state.entity_query;
+    let uri = answering.uri;
+    let local = local_versions(service, answering.target, local_query, answering.page, uri).await?;
+    let list = request_projection.answer_list();
+    let MergedEntities {
+        entities,
+        warnings,
+        contributions,
+    } = merge_contributions(local.versions, forwarded, reading.merge_list(list), uri)?;
+    let map_listing = reading.map_listing(local_query);
+    let split_entities = reading.is_split();
+    let versions = reading.answered(service, answering.target, entities, list, local_query, uri).await?;
+    // Clause 6.3.17: a query evaluated by tag equality because a reached
+    // source lacks extended filtering says so.
+    let warnings = warnings.into_iter().chain(language_warning).collect::<Vec<_>>();
+    let warnings = with_unreadable_entity_warnings(warnings, &local.unreadable);
+    let split_survivors = split_entities.then(|| split_match_set(&versions));
+    let (mut versions, reach, total_count) = answering.page.cut(versions, |version| version.state.id().as_str(), local.total, local.reach);
+    let carried = ResolvedJoin::carried_by(&mut versions);
+    let mut entities = compacted_page(service, &versions, answering.opts.sys_attrs, answering.query, answering.context, uri).await?;
+
+    // The join resolves before the EntityMap is recorded so a minted map can
+    // include the linked ids (clauses 5.5.14 and 5.7.2.4).
+    let join = JoinRequest::of_query(answering.query, answering.opts.sys_attrs, request_projection.list(), &carried);
+    let mut resolved = ResolvedJoin::prepare(service, answering.target, &entities, answering.context, &join)
+        .await
+        .with_entity_instance(uri)?;
+    // Clause 6.3.17: a Linked Entity the join could not reach leaves the body
+    // incomplete, and the warning header is what says so.
+    let warnings = with_linked_resolution_warnings(warnings, ResolvedJoin::failures_of(resolved.as_ref()));
+
+    let representation = EntityRepresentation::new(answering.opts.render_mode, request_projection.projection());
+    settle_representation(service, &representation, answering.context, &mut entities, resolved.as_mut(), uri).await?;
+    let entities = entities;
+    let resolved = resolved;
+    let plan = resolved.as_ref().map(ResolvedJoin::plan);
+
+    let answer = matched_entities(&entities, plan.as_ref(), &representation);
+    let rendered = answer.render(answering.renderer().await?, answering.language_filter(), answering.ceiling, uri)?;
+    answering
+        .respond(
+            map_use,
+            AnsweredPage {
+                rendered,
+                warnings,
+                total_count,
+                reach,
+                boundary: cursor_boundary(&entities),
+                contributions,
+                map_entities: LocalEntitySource::queried(service, answering.target, map_listing, plan.as_ref(), uri),
+                page_matches: split_page_matches(split_survivors, plan.as_ref()),
+            },
+        )
+        .await
+}
+
+/// The identifiers of the entities that survived the deferred filters over the
+/// merged result of a `splitEntities` query.
+///
+/// Clause 5.5.9.3: under `splitEntities` those are the whole match set the
+/// reused map is pruned against, so they are captured over the full result,
+/// before the page window narrows it. A non-split page prunes per source.
+fn split_match_set(versions: &[ReceivedState]) -> Vec<Identifier> {
+    versions.iter().map(|version| version.state.id().clone()).collect() // clone: the map pruning owns the identifiers it keeps
+}
+
+/// The page of merged entities, compacted once under the request context:
+/// what every holder contributed is written the same way.
+///
+/// # Errors
+///
+/// The classified failure of a compaction.
+async fn compacted_page(
+    service: &EntityQueryService,
+    versions: &[ReceivedState],
+    sys_attrs: SysAttrsInclusion,
+    query: &EntityQueryParameters,
+    context: &AdmittedContext,
+    instance: &HttpUri,
+) -> Result<Vec<Entity>, ProblemResponse> {
+    let read = VersionRead {
+        id_override: None,
+        sys_attrs,
+        dataset_ids: query.dataset_id.as_deref().unwrap_or_default(),
+    };
+    service.compact_versions(versions, &read, context).await.with_entity_instance(instance)
+}
+
+/// Fold what the context sources contributed onto the entities this broker
+/// holds itself.
+///
+/// # Errors
+///
+/// `TooManyResults` when the merged collection exceeds the budget the sources
+/// were walked under (clause 4.12).
+fn merge_contributions(
+    local_entities: Vec<ReceivedState>,
+    forwarded: Option<ForwardedQueryResults>,
+    list: AnswerList<'_>,
+    instance: &HttpUri,
+) -> Result<MergedEntities, ProblemResponse> {
+    match forwarded {
+        Some(results) => results
+            .merge_onto(local_entities, list)
+            .map_err(|exceeded| ProblemResponse::classified(classify_result_budget_refusal(&exceeded), instance.clone())),
+        None => Ok(MergedEntities::local(local_entities)),
+    }
+}
+
+/// The first and last identifiers of the page as displayed, from which a
+/// clause 5.5.9.1 cursor pointer is computed; absent when the page is empty.
+fn cursor_boundary(entities: &[Entity]) -> Option<(Identifier, Identifier)> {
+    // clone: the pagination links own the identifiers, while the entities are
+    // consumed by the rendering that follows.
+    entities
+        .first()
+        .map(|entity| entity.id.clone())
+        .zip(entities.last().map(|entity| entity.id.clone()))
+}
+
+/// How the map a `splitEntities` query ran under is pruned (clause 5.5.9.3).
+///
+/// `split_survivors` is `Some` only under `splitEntities`, carrying the entities
+/// that survived the deferred filters over the merged result; the Linked
+/// Entities the join reached join them, since clause 5.5.14 fixes them as part
+/// of the same unitary request rather than as candidates a filter could shed.
+/// A non-split query prunes per source.
+fn split_page_matches(split_survivors: Option<Vec<Identifier>>, plan: Option<&JoinPlan<'_, TypedEntities>>) -> PageMatches {
+    match split_survivors {
+        Some(mut survivors) => {
+            if let Some(plan) = plan {
+                survivors.extend(plan.linked_ids().into_iter().cloned()); // clone: the match set owns its identifiers
+            }
+            PageMatches::Merged(survivors)
+        }
+        None => PageMatches::PerSource,
+    }
+}

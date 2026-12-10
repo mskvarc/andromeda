@@ -15,6 +15,7 @@ andromeda_architecture_checks::dependency_boundary! {
         "andromeda-ngsi-ld-geometry",
         "andromeda-ngsi-ld-number",
         "andromeda-ngsi-ld-problem-details",
+        "andromeda-ngsi-ld-render",
         "andromeda-telemetry",
     ],
     allow_workspace_dev_dependencies: [],
