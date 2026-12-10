@@ -14,7 +14,7 @@ use andromeda_failure_classification::{
 };
 use andromeda_federation::error::FederationError;
 use andromeda_http_context_registry::response_rendering::{ResponseContextError, classify_response_context_error};
-use andromeda_http_response::{entity_map_failure::classify_entity_map_error, problem_response::ProblemResponse};
+use andromeda_http_response::{entity_map_failure::classify_entity_map_error, problem_response::ProblemResponse, render_failure::classify_render_error};
 use andromeda_jsonld::error::JsonLdError;
 use andromeda_ngsi_ld_query::query_error::QueryError;
 use andromeda_ngsi_ld_render::error::RenderError;
@@ -66,7 +66,7 @@ impl EntityMapHttpClassify for ResponseContextError {
 
 impl EntityMapHttpClassify for RenderError {
     fn classify_for_entity_map_http(&self) -> ClassifiedReport {
-        ClassifiedReport::internal(self, InternalFailureSummary::RESPONSE_RENDERING)
+        classify_render_error(self, InternalFailureSummary::RESPONSE_RENDERING)
     }
 }
 

@@ -128,6 +128,8 @@ pub(crate) mod stream_shape_read;
 /// The history rows of a stream that carry a value, stated through its
 /// `createdAt` index.
 pub(crate) mod stream_value_rows;
+/// The history of every Entity of a page, handed over one Entity at a time.
+pub(crate) mod streamed_history;
 /// Reading the temporal catalogue.
 pub mod temporal_catalog_read;
 /// Temporal Evolution deletion and the orphan audit that checks it.

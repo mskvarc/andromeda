@@ -12,6 +12,8 @@ pub mod discovery;
 pub mod entity_types;
 /// Entity expiry candidates.
 pub mod expiry;
+/// The heads of a query page, and the Entities read for them one at a time.
+pub mod page_heads;
 /// Compiled entity queries and capability reporting.
 pub mod query;
 /// Entity payload and snapshot reads.

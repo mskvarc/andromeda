@@ -137,6 +137,11 @@ pub enum PgStatActivity {
     /// The kind of event the session waits for, `Lock` while it waits on a
     /// heavyweight lock, NULL while it waits for nothing.
     WaitEventType,
+    /// What the session is doing: `active` while it runs a statement.
+    State,
+    /// The text of the session's current statement, or of its last one while
+    /// it runs none.
+    Query,
 }
 
 /// `pg_stat_user_tables`: one row per user table of the current database,

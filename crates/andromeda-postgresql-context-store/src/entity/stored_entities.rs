@@ -35,6 +35,7 @@ use crate::{
 use andromeda_context_commit::entity_version::EntityVersion;
 use andromeda_context_space::context_target::ContextTarget;
 use andromeda_entity::{entity_snapshot::EntitySnapshot, port::retrieved_entity::RetrievedEntity};
+use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, entity_type_name::EntityTypeName};
 use andromeda_ngsi_ld_query::projection::instance_system_times::InstanceSystemTimes;
 use andromeda_postgresql_attribute_instance::{
     name_keys::{HeldKeys, KeyNames},
@@ -42,6 +43,7 @@ use andromeda_postgresql_attribute_instance::{
 };
 use andromeda_postgresql_branch::table_of;
 use andromeda_postgresql_context_query::entity_head::{EntityHead, select_head};
+use andromeda_postgresql_name_dictionary::name_lookup::NameLookup;
 use andromeda_postgresql_pool::pool_share::PoolLane;
 use andromeda_postgresql_schema::current::{E, Entities, EntitySearch};
 use andromeda_postgresql_stored_values::entity_key::EntityKey;
@@ -238,6 +240,23 @@ impl GatheredEntities {
     fn assemble(self, names: &KeyNames) -> Vec<Result<VersionedEntity, UnreadableEntity>> {
         self.entities.into_iter().map(|entity| entity.assemble(names)).collect()
     }
+
+    /// The states of the gathered Entities with their versions, as
+    /// [`assemble`](GatheredEntities::assemble) gives them, the names of every
+    /// key they hold looked up once in `attribute_names` and
+    /// `entity_type_names`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ContextStoreError`] when a dictionary lookup fails.
+    pub(crate) async fn versioned_through(
+        self,
+        attribute_names: &dyn NameLookup<AttributeName>,
+        entity_type_names: &dyn NameLookup<EntityTypeName>,
+    ) -> Result<Vec<Result<VersionedEntity, UnreadableEntity>>, ContextStoreError> {
+        let names = names_of(&self.held_keys(), attribute_names, entity_type_names).await?;
+        Ok(self.assemble(&names))
+    }
 }
 
 impl GatheredEntity {
@@ -291,11 +310,11 @@ pub(crate) fn heads_statement(target: &ContextTarget) -> SelectStatement {
 }
 
 impl EntityRepository {
-    /// The Entities whose heads a statement read into `heads`, with the rows
-    /// `selection` takes, in the order of their heads, each one that does not
-    /// read back named unreadable in its place. Each row's instance carries
-    /// its own system times unless `instance_times` lets the read leave them
-    /// out.
+    /// The Entities whose heads a statement read into `heads`, each with the
+    /// version its row stood at and the rows `selection` takes, in the order
+    /// of their heads, each one that does not read back named unreadable in
+    /// its place. Each row's instance carries its own system times unless
+    /// `instance_times` lets the read leave them out.
     ///
     /// The rows are a second statement on `lane`, by the keys of the heads; it
     /// is not sent when no head read back or the selection takes no row.
@@ -304,25 +323,6 @@ impl EntityRepository {
     ///
     /// Returns [`ContextStoreError`] when the row read or a dictionary lookup
     /// fails, or when a head's key or identifier does not read back.
-    pub(crate) async fn entities_of_heads(
-        &self,
-        lane: PoolLane,
-        target: &ContextTarget,
-        heads: &[PgRow],
-        selection: &RowSelection,
-        instance_times: InstanceSystemTimes,
-    ) -> Result<Vec<Result<RetrievedEntity, UnreadableEntity>>, ContextStoreError> {
-        Ok(retrieved(
-            self.versioned_entities_of_heads(lane, target, heads, selection, instance_times).await?,
-        ))
-    }
-
-    /// [`entities_of_heads`](EntityRepository::entities_of_heads), each
-    /// Entity with the version its row stood at.
-    ///
-    /// # Errors
-    ///
-    /// As [`entities_of_heads`](EntityRepository::entities_of_heads).
     pub(crate) async fn versioned_entities_of_heads(
         &self,
         lane: PoolLane,
@@ -359,8 +359,7 @@ impl EntityRepository {
     ///
     /// As [`assembled`](EntityRepository::assembled).
     pub(crate) async fn versioned(&self, gathered: GatheredEntities) -> Result<Vec<Result<VersionedEntity, UnreadableEntity>>, ContextStoreError> {
-        let names = names_of(&gathered.held_keys(), self.attribute_names.as_ref(), self.entity_type_names.as_ref()).await?;
-        Ok(gathered.assemble(&names))
+        gathered.versioned_through(self.attribute_names.as_ref(), self.entity_type_names.as_ref()).await
     }
 }
 

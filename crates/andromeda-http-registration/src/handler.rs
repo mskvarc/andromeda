@@ -101,7 +101,7 @@ pub(crate) async fn query(
     // Source Registrations is clause 5.10.2, and clause 5.10.2.5 gives its
     // output as a JSON-LD array of registrations, which has no GeoJSON form.
     accept: AcceptFormatNoGeo,
-    ResponseContextRequest { context, api_root }: ResponseContextRequest,
+    ResponseContextRequest { context, api_root, ceiling }: ResponseContextRequest,
     protocol: NgsiLdProtocolHeaders,
     RequestPagination {
         policy: pagination,
@@ -149,7 +149,7 @@ pub(crate) async fn query(
         .start_rendering_normalized(accept.media_type(), PreferHeader::default().rendering_preferences())
         .await
         .with_registration_instance(&uri)?
-        .with_collection(&registrations);
+        .with_page(&registrations, ceiling);
     let rendered = RenderedResponse::resource(ready).with_registration_instance(&uri)?;
     let pagination_total = i64::try_from(total).map_err(|error| {
         internal_problem(

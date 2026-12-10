@@ -1,36 +1,34 @@
 //! Query Temporal Evolution of Entities (clause 5.7.4): the matching entities of
-//! one page, each rendered at the page's common clause 6.3.10 cut.
+//! one page, each rendered at the page's common clause 6.3.10 cut, or one at a
+//! time when no stream of the page can be cut.
 
 use crate::{
     error::TemporalError,
     outcome::TemporalEntityIdOutcome,
-    port::{
-        history_reader::ShapeHolders,
-        read_scope::{ScopeReach, TemporalReadScope},
-    },
+    port::{history_reader::ShapeHolders, read_scope::ScopeReach},
     query_reading::QueryReading,
     query_warning_reason::TemporalQueryWarningReason,
     read::{
-        aggregated_page::{AggregationRendering, render_aggregation_page, settle_aggregation_pages},
         dataset_step::DatasetStep,
-        rendered_entity::{HistoryPresence, RenderedTemporalEntity, render_history_page},
-        unread_entity::UnreadEntity,
+        rendered_entity::{HistoryPresence, RenderedTemporalEntity},
     },
     service::{TemporalQueryResult, TemporalQueryWarning, TemporalService},
+    streamed_page::{SelectedPage, StreamedTemporalPage, TemporalQueryPage},
 };
 use andromeda_context_space::context_target::ContextTarget;
 use andromeda_ngsi_ld_compaction::entity_compactor::EntityCompactor;
-use andromeda_ngsi_ld_lexicon::{entity_type_name::EntityTypeName, identifier::Identifier};
+use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_query::{
     count_policy::CountPolicy,
     page_window::PageWindow,
     projection::attrs_selection::AttrsAdmission,
-    temporal::{compiled::CompiledTemporalQuery, contributed_entities::ContributedEntities, instance_page::InstancePage},
+    temporal::{compiled::CompiledTemporalQuery, contributed_entities::ContributedEntities},
 };
 use andromeda_ngsi_ld_request::query::temporal::admitted::AdmittedTemporalRequest;
-use andromeda_telemetry::temporal::{self, TemporalOperation};
-use chrono::{DateTime, Utc};
-use std::collections::HashMap;
+use andromeda_telemetry::{
+    operation::OpenOperation,
+    temporal::{self, TemporalOperation},
+};
 
 impl TemporalService {
     /// Query the page `window` selects of the temporal entities matching the
@@ -62,97 +60,103 @@ impl TemporalService {
         reading: QueryReading<'_>,
         contributed: ContributedEntities,
     ) -> Result<TemporalQueryResult, TemporalError> {
-        let context = reading.context;
-        let timer = temporal::start(TemporalOperation::Query);
-        let result = async {
-            let mut compiled = self.compile_temporal_query(params, reading, AttrsAdmission::ReifiedScopeAdmitted).await?;
-            compiled.contributed = contributed;
-            let compiled = compiled;
-
-            let scope = self.reader.read_scope(target, ScopeReach::Every).await?;
-            self.ensure_requested_attributes_aggregable(&scope, &compiled, ShapeHolders::Selected).await?;
-            // Clause 5.5.9.1: the identifier page is read one entity past the
-            // window, so whether the collection continues is known before any
-            // history is read, and only the page's own entities are read.
-            let read_window = window.with_lookahead();
-            let TemporalEntityIdOutcome {
-                entity_ids,
-                total: total_count,
-            } = self.reader.query_entity_ids(&scope, &compiled, &read_window, count).await?;
-            let (entity_ids, reach) = window.settle(entity_ids);
-            let entity_ids: Vec<Identifier> = entity_ids
-                .into_iter()
-                .filter(|entity_id| compiled.contributed.renders_locally(entity_id))
-                .collect();
-
-            // One batch read of the temporal catalogue, which owns the entity types
-            // (clauses 4.5.1 and 4.5.6) and answers for entities whose current
-            // state a clause 5.6.6 deletion has already removed.
-            let entity_types_map: HashMap<Identifier, Vec<EntityTypeName>> = self.reader.entity_types(&scope, &entity_ids).await?;
-
-            let dataset_step = DatasetStep::of(&compiled);
-            let compactor = self.engine.compactor(context);
-            let compactor = EntityCompactor::new(&compactor);
-            let mut warnings = Vec::new();
-            let (rendered, whole_windows) = if compiled.representation.format.is_aggregated() {
-                let aggregated = self
-                    .render_aggregated_pages(&scope, entity_ids, &compiled, &entity_types_map, &compactor, &mut warnings)
-                    .await?;
-                (aggregated, Vec::new())
-            } else {
-                let (whole_ids, paged_ids): (Vec<Identifier>, Vec<Identifier>) =
-                    entity_ids.into_iter().partition(|entity_id| compiled.contributed.reads_whole_window(entity_id));
-                let paged = self
-                    .render_instance_pages(&scope, paged_ids, &compiled, &entity_types_map, &mut warnings)
-                    .await?;
-                let whole = self
-                    .render_whole_windows(&scope, whole_ids, &compiled, &entity_types_map, &mut warnings)
-                    .await?;
-                (paged, whole)
-            };
-
-            let mut entities = Vec::with_capacity(rendered.len() + whole_windows.len());
-            let mut cut = None;
-            let mut overall_min: Option<DateTime<Utc>> = None;
-            let mut overall_max: Option<DateTime<Utc>> = None;
-            for rendered in rendered {
-                if !answers(&rendered, dataset_step) {
-                    continue;
-                }
-                cut = cut.or(rendered.cut);
-                if let Some((min_t, max_t)) = rendered.time_range {
-                    overall_min = Some(overall_min.map_or(min_t, |seen: DateTime<Utc>| seen.min(min_t)));
-                    overall_max = Some(overall_max.map_or(max_t, |seen: DateTime<Utc>| seen.max(max_t)));
-                }
-                entities.push(rendered.history);
-            }
-            // A whole window is cut once its entity's parts are merged, so it
-            // takes no part in the cut or in the instants the range reports.
-            entities.extend(
-                whole_windows
-                    .into_iter()
-                    .filter(|rendered| answers(rendered, dataset_step))
-                    .map(|rendered| rendered.history),
-            );
-
-            let any_truncated = cut.is_some();
-            let range = cut.map(|cut| cut.range(compiled.window.interval, overall_min.zip(overall_max)));
-
-            Ok(TemporalQueryResult {
-                entities,
-                total_count,
-                reach,
-                any_truncated,
-                range,
-                warnings,
-                page: compiled.instances.page,
-                projection: compiled.projection,
-            })
-        }
-        .await;
-        timer.finish_result(&result);
-        result
+        self.query_page(target, params, window, count, reading, contributed).await?.collected().await
     }
+
+    /// Query the page `window` selects, as [`TemporalService::query`] does,
+    /// answering it one Entity at a time when nothing about it needs the page
+    /// whole first.
+    ///
+    /// # Errors
+    ///
+    /// As for [`TemporalService::query`]; the failures of reading the history
+    /// of a page answered one Entity at a time arrive with its Entities.
+    pub async fn query_page(
+        &self,
+        target: &ContextTarget,
+        params: &AdmittedTemporalRequest,
+        window: &PageWindow,
+        count: CountPolicy,
+        reading: QueryReading<'_>,
+        contributed: ContributedEntities,
+    ) -> Result<TemporalQueryPage, TemporalError> {
+        let timer = temporal::start(TemporalOperation::Query);
+        match self.open_page(target, params, window, count, reading, contributed).await {
+            Ok(TemporalQueryPage::Streamed(mut page)) => {
+                page.timing = Some(OpenOperation::of(timer));
+                Ok(TemporalQueryPage::Streamed(page))
+            }
+            opened @ (Ok(TemporalQueryPage::Assembled(_)) | Err(_)) => {
+                timer.finish_result(&opened);
+                opened
+            }
+        }
+    }
+
+    /// Select the page `window` selects and open it: its history read whole
+    /// and rendered, or opened for its Entities to be read one at a time.
+    ///
+    /// # Errors
+    ///
+    /// As for [`TemporalService::query_page`].
+    async fn open_page(
+        &self,
+        target: &ContextTarget,
+        params: &AdmittedTemporalRequest,
+        window: &PageWindow,
+        count: CountPolicy,
+        reading: QueryReading<'_>,
+        contributed: ContributedEntities,
+    ) -> Result<TemporalQueryPage, TemporalError> {
+        let context = reading.context;
+        let mut compiled = self.compile_temporal_query(params, reading, AttrsAdmission::ReifiedScopeAdmitted).await?;
+        compiled.contributed = contributed;
+        let compiled = compiled;
+
+        let scope = self.reader.read_scope(target, ScopeReach::Every).await?;
+        self.ensure_requested_attributes_aggregable(&scope, &compiled, ShapeHolders::Selected).await?;
+        // Clause 5.5.9.1: the identifier page is read one entity past the
+        // window, so whether the collection continues is known before any
+        // history is read, and only the page's own entities are read.
+        let read_window = window.with_lookahead();
+        let TemporalEntityIdOutcome {
+            entity_ids,
+            total: total_count,
+        } = self.reader.query_entity_ids(&scope, &compiled, &read_window, count).await?;
+        let (entity_ids, reach) = window.settle(entity_ids);
+        let entity_ids: Vec<Identifier> = entity_ids
+            .into_iter()
+            .filter(|entity_id| compiled.contributed.renders_locally(entity_id))
+            .collect();
+
+        // One batch read of the temporal catalogue, which owns the entity types
+        // (clauses 4.5.1 and 4.5.6) and answers for entities whose current
+        // state a clause 5.6.6 deletion has already removed.
+        let entity_types = self.reader.entity_types(&scope, &entity_ids).await?;
+        let selected = SelectedPage {
+            entity_ids,
+            entity_types,
+            total_count,
+            reach,
+        };
+        if reads_one_entity_at_a_time(&compiled, &selected.entity_ids) {
+            let history = self.reader.read_page_history(&scope, &selected.entity_ids, &compiled).await?;
+            return Ok(TemporalQueryPage::Streamed(Box::new(StreamedTemporalPage::new(history, compiled, selected))));
+        }
+        let compactor = self.engine.compactor(context);
+        let compactor = EntityCompactor::new(&compactor);
+        let assembled = self.assembled_page(&scope, compiled, selected, &compactor).await?;
+        Ok(TemporalQueryPage::Assembled(Box::new(assembled)))
+    }
+}
+
+/// Whether the page of `entity_ids` is read one Entity at a time: an instance
+/// page no stream of which can be cut (clause 6.3.10), holding no local part
+/// of a contributed Entity read over its whole window.
+fn reads_one_entity_at_a_time(compiled: &CompiledTemporalQuery, entity_ids: &[Identifier]) -> bool {
+    !compiled.representation.format.is_aggregated()
+        && compiled.instances.page.direction().is_none()
+        && !entity_ids.iter().any(|entity_id| compiled.contributed.reads_whole_window(entity_id))
 }
 
 /// Whether the rendered entity is part of the result set.
@@ -168,126 +172,8 @@ impl TemporalService {
 /// members the projection defines. An Entity it would reduce to none of them
 /// was never selected (`EntitySelection::projected_members`), so none is left
 /// out here, after the page was cut.
-fn answers(rendered: &RenderedTemporalEntity, dataset_step: DatasetStep) -> bool {
+pub(crate) fn answers(rendered: &RenderedTemporalEntity, dataset_step: DatasetStep) -> bool {
     rendered.presence == HistoryPresence::Present || dataset_step == DatasetStep::Present
-}
-
-impl TemporalService {
-    /// Read every instance of the window of each of `entity_ids`, past the
-    /// page `compiled` asks for. They are the local parts of the contributed
-    /// entities whose merged instances are narrowed, bounded and paged once
-    /// every part is merged (clause 5.7.4.4).
-    ///
-    /// # Errors
-    ///
-    /// As for [`TemporalService::render_instance_pages`].
-    async fn render_whole_windows(
-        &self,
-        scope: &TemporalReadScope<'_>,
-        entity_ids: Vec<Identifier>,
-        compiled: &CompiledTemporalQuery,
-        entity_types_map: &HashMap<Identifier, Vec<EntityTypeName>>,
-        warnings: &mut Vec<TemporalQueryWarning>,
-    ) -> Result<Vec<RenderedTemporalEntity>, TemporalError> {
-        if entity_ids.is_empty() {
-            return Ok(Vec::new());
-        }
-        // clone: the page's own read keeps the query's page, and the whole windows are read under a copy paging nothing
-        let mut whole = compiled.clone();
-        whole.instances.page = InstancePage::Whole;
-        let whole = whole;
-        self.render_instance_pages(scope, entity_ids, &whole, entity_types_map, warnings).await
-    }
-
-    /// Read the aggregated page of every entity of the response in one read,
-    /// then render each at the response's common cut.
-    ///
-    /// Clause 6.3.10: one response carries one `Content-Range`, so every
-    /// entity of the page is cut at the same period boundary, and an absent
-    /// period is one whole range for the whole response (clause 4.5.19.1).
-    /// Every page is read before any is rendered, because the cut depends on
-    /// all of them.
-    ///
-    /// # Errors
-    ///
-    /// Returns the [`TemporalError::TooManyResults`] an entity raised, the
-    /// failure of the read itself, or the failure to resolve the names the
-    /// request context gives.
-    async fn render_aggregated_pages(
-        &self,
-        scope: &TemporalReadScope<'_>,
-        entity_ids: Vec<Identifier>,
-        compiled: &CompiledTemporalQuery,
-        entity_types_map: &HashMap<Identifier, Vec<EntityTypeName>>,
-        compactor: &EntityCompactor<'_>,
-        warnings: &mut Vec<TemporalQueryWarning>,
-    ) -> Result<Vec<RenderedTemporalEntity>, TemporalError> {
-        let mut pages = Vec::with_capacity(entity_ids.len());
-        for read in self.read_aggregation_pages(scope, entity_ids, compiled).await? {
-            match read {
-                Ok(page) => pages.push(page),
-                Err(UnreadEntity { entity_id, error }) => {
-                    settle_entity(entity_id, Err(*error), warnings)?;
-                }
-            }
-        }
-        let cut = settle_aggregation_pages(compiled, &mut pages)?;
-        let rendering = AggregationRendering {
-            compiled,
-            names: compactor.names().await?,
-            max_groups: self.limits.aggregation_grouping_max_groups,
-            cut,
-        };
-        let mut rendered = Vec::with_capacity(pages.len());
-        for page in pages {
-            let entity_types = entity_types_map.get(&page.entity_id).map_or_default(Vec::as_slice);
-            // clone: the page is moved into the render, and a failure still names its entity.
-            let entity_id = page.entity_id.clone();
-            let outcome = render_aggregation_page(page, entity_types, rendering);
-            rendered.extend(settle_entity(entity_id, outcome, warnings)?);
-        }
-        Ok(rendered)
-    }
-
-    /// Read the instance page of every entity of the response in one read,
-    /// then render each at the response's common cut.
-    ///
-    /// Clause 6.3.10: one response carries one `Content-Range`, so every
-    /// entity of the page is cut at the same instant. Every page is read
-    /// before any is rendered, because the cut depends on all of them.
-    ///
-    /// # Errors
-    ///
-    /// Returns the [`TemporalError::TooManyResults`] an entity or the common
-    /// cut raised, or the failure of the read itself.
-    async fn render_instance_pages(
-        &self,
-        scope: &TemporalReadScope<'_>,
-        entity_ids: Vec<Identifier>,
-        compiled: &CompiledTemporalQuery,
-        entity_types_map: &HashMap<Identifier, Vec<EntityTypeName>>,
-        warnings: &mut Vec<TemporalQueryWarning>,
-    ) -> Result<Vec<RenderedTemporalEntity>, TemporalError> {
-        let mut pages = Vec::with_capacity(entity_ids.len());
-        for read in self.read_history_pages(scope, entity_ids, compiled).await? {
-            match read {
-                Ok(page) => pages.push(page),
-                Err(UnreadEntity { entity_id, error }) => {
-                    settle_entity(entity_id, Err(*error), warnings)?;
-                }
-            }
-        }
-        let cut = self.common_page_cut(compiled, &pages)?;
-        let mut rendered = Vec::with_capacity(pages.len());
-        for page in pages {
-            let entity_types = entity_types_map.get(&page.entity_id).map_or_default(Vec::as_slice);
-            // clone: the page is moved into the render, and a failure still names its entity.
-            let entity_id = page.entity_id.clone();
-            let outcome = render_history_page(page, entity_types, compiled, cut);
-            rendered.extend(settle_entity(entity_id, outcome, warnings)?);
-        }
-        Ok(rendered)
-    }
 }
 
 /// Settle one entity of a temporal query: its representation, nothing, or a
@@ -301,7 +187,7 @@ impl TemporalService {
 /// # Errors
 ///
 /// Returns the [`TemporalError::TooManyResults`] the entity raised.
-fn settle_entity(
+pub(crate) fn settle_entity(
     entity_id: Identifier,
     outcome: Result<RenderedTemporalEntity, TemporalError>,
     warnings: &mut Vec<TemporalQueryWarning>,

@@ -37,7 +37,7 @@ use andromeda_http_headers::{language::LanguageFilter, ngsild_entity_map::NgsiLd
 use andromeda_jsonld::user_context_admission::{SubmittedContext, admit_user_context};
 use andromeda_linked_retrieval::narrowing::list::ListInForce;
 use andromeda_ngsi_ld_query::projection::instance_system_times::InstanceSystemTimes;
-use andromeda_ngsi_ld_render::response::ResponseRenderer;
+use andromeda_ngsi_ld_render::{page_ceiling::PageByteCeiling, response::ResponseRenderer};
 use andromeda_ngsi_ld_request::geometry_media_type::require_geojson_for_geometry_property;
 use futures::future::OptionFuture;
 use std::slice::{from_mut, from_ref};
@@ -53,6 +53,7 @@ fn retrieval_response(
     answer: RetrievedAnswer<'_>,
     rendering: ResponseRenderer<'_>,
     language_filter: Option<&LanguageFilter>,
+    ceiling: PageByteCeiling,
     warnings: Vec<NgsiLdWarning>,
     entity_map_uri: Option<Identifier>,
     uri: &HttpUri,
@@ -67,7 +68,7 @@ fn retrieval_response(
             Ok(response.into_response())
         }
         RetrievedAnswer::Collection(answer) => {
-            let rendered = answer.render(rendering, language_filter, uri)?;
+            let rendered = answer.render(rendering, language_filter, ceiling, uri)?;
             let mut response = NgsiLdCollectionResponse::ok(rendered).with_warnings(warnings);
             if let Some(map_uri) = entity_map_uri {
                 response = response.with_entity_map_uri(map_uri);
@@ -102,7 +103,7 @@ pub(crate) async fn get(
     }: EntityTenantState,
     accept: AcceptFormat,
     NgsiLdRequestEnvelope { uri, incoming_via, headers }: NgsiLdRequestEnvelope,
-    ResponseContextRequest { context, api_root }: ResponseContextRequest,
+    ResponseContextRequest { context, api_root, ceiling }: ResponseContextRequest,
     TypedPath(EntityId(id)): TypedPath<EntityId>,
     ValidatedQuery(params): ValidatedQuery<GetEntityParams>,
     protocol: NgsiLdProtocolHeaders,
@@ -241,7 +242,7 @@ pub(crate) async fn get(
     // forwarded to reads it from (clause 5.7.1.4 forwards the request); the
     // header's preference renders the response only when it names none.
     let language = params.lang.as_ref().or(protocol.language_filter.as_ref());
-    retrieval_response(answer, rendering, language, warnings, entity_map_uri, &uri)
+    retrieval_response(answer, rendering, language, ceiling, warnings, entity_map_uri, &uri)
 }
 
 #[cfg(test)]

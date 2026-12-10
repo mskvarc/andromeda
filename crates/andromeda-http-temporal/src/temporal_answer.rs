@@ -12,10 +12,12 @@
 //! written.
 
 use crate::error::TemporalResultExt;
-use andromeda_http_response::{problem_response::ProblemResponse, rendered_response::RenderedResponse};
+use andromeda_http_response::{problem_response::ProblemResponse, rendered_response::RenderedResponse, rendering_page::RenderingTemporalPage};
 use andromeda_linked_retrieval::plan::JoinPlan;
 use andromeda_ngsi_ld_model::temporal::temporal_body::TemporalBody;
 use andromeda_ngsi_ld_render::{
+    error::RenderError,
+    page_ceiling::PageByteCeiling,
     response::ResponseRenderer,
     structural_projection::StructuralProjection,
     temporal::{
@@ -27,8 +29,16 @@ use andromeda_ngsi_ld_request::query::temporal::TemporalQueryParameters;
 use axum::http::Uri as HttpUri;
 use std::slice::from_ref;
 
-/// What a temporal read answers with: typed evolutions, written straight into
-/// the body.
+/// The clause 6.3.12 representation `params` selected.
+fn representation_of(params: &TemporalQueryParameters) -> TemporalRepresentation {
+    TemporalRepresentation {
+        format: params.selected_format(),
+        timeproperty: params.timeproperty_or_default(),
+    }
+}
+
+/// What a temporal read of one entity answers with: the typed evolution,
+/// written straight into the body.
 pub(crate) struct TemporalAnswer<'a>(TemporalPayload<'a>);
 
 impl TemporalAnswer<'_> {
@@ -37,20 +47,61 @@ impl TemporalAnswer<'_> {
     ///
     /// # Errors
     ///
-    /// Returns a [`ProblemResponse`] when an evolution cannot be written in the
-    /// requested representation.
+    /// Returns a [`ProblemResponse`] when the evolution cannot be written in
+    /// the requested representation.
     pub(crate) fn render(
         self,
         rendering: ResponseRenderer<'_>,
         params: &TemporalQueryParameters,
         instance: &HttpUri,
     ) -> Result<RenderedResponse, ProblemResponse> {
-        let representation = TemporalRepresentation {
-            format: params.selected_format(),
-            timeproperty: params.timeproperty_or_default(),
-        };
-        RenderedResponse::temporal(rendering.with_temporal(self.0, representation, params.lang.as_ref())).with_instance(instance)
+        RenderedResponse::temporal(rendering.with_temporal(self.0, representation_of(params), params.lang.as_ref())).with_instance(instance)
     }
+}
+
+/// What a temporal read of a collection answers with: the typed evolutions of
+/// one page, written into the body one at a time.
+pub(crate) struct TemporalPageAnswer<'a>(Vec<TemporalRoot<'a>>);
+
+impl TemporalPageAnswer<'_> {
+    /// Render the page under `rendering`, in the representation and under the
+    /// language filter `params` selected, held to `ceiling`.
+    ///
+    /// # Errors
+    ///
+    /// Returns the clause 5.5.6 `TooManyResults` [`ProblemResponse`] of a page
+    /// that passes `ceiling`, and a [`ProblemResponse`] when an evolution
+    /// cannot be written in the requested representation.
+    pub(crate) fn render(
+        self,
+        rendering: ResponseRenderer<'_>,
+        params: &TemporalQueryParameters,
+        ceiling: PageByteCeiling,
+        instance: &HttpUri,
+    ) -> Result<RenderedResponse, ProblemResponse> {
+        let mut page = start_temporal_page(rendering, params, ceiling, self.0.len()).with_instance(instance)?;
+        for root in &self.0 {
+            page.push(root).with_instance(instance)?;
+        }
+        page.finish().with_instance(instance)
+    }
+}
+
+/// Open a page of `members` Temporal Evolutions under `rendering`, in the
+/// representation and under the language filter `params` selected, held to
+/// `ceiling`.
+///
+/// # Errors
+///
+/// Returns [`RenderError`] when the page cannot be opened in the requested
+/// representation.
+pub(crate) fn start_temporal_page<'a>(
+    rendering: ResponseRenderer<'a>,
+    params: &'a TemporalQueryParameters,
+    ceiling: PageByteCeiling,
+    members: usize,
+) -> Result<RenderingTemporalPage<'a>, RenderError> {
+    RenderingTemporalPage::start(rendering, representation_of(params), params.lang.as_ref(), ceiling, members)
 }
 
 /// What a retrieval writes into the response body.
@@ -58,7 +109,7 @@ pub(crate) enum RetrievedAnswer<'a> {
     /// The evolution itself (clause 6.5.3.1).
     Single(TemporalAnswer<'a>),
     /// The evolution beside the Linked Entities a flat join reached.
-    Collection(TemporalAnswer<'a>),
+    Collection(TemporalPageAnswer<'a>),
 }
 
 /// The answer to a query that matched `bodies`, together with the Linked
@@ -72,13 +123,13 @@ pub(crate) fn matched_histories<'a>(
     bodies: &'a [TemporalBody],
     plan: Option<&'a JoinPlan<'a, TemporalEvolutions>>,
     projection: Option<StructuralProjection<'a>>,
-) -> TemporalAnswer<'a> {
+) -> TemporalPageAnswer<'a> {
     let roots = bodies.iter().map(move |body| TemporalRoot::new(body, projection));
-    TemporalAnswer(TemporalPayload::Collection(match plan {
+    TemporalPageAnswer(match plan {
         None => roots.collect(),
         Some(JoinPlan::Flat(flat)) => roots.chain(flat.linked().map(TemporalRoot::linked)).collect(),
         Some(JoinPlan::Inline(inline)) => roots.map(|root| root.with_inline_join(inline.cursor())).collect(),
-    }))
+    })
 }
 
 /// The answer to a retrieval of `body`: the evolution itself, nested with the

@@ -13,6 +13,7 @@ use andromeda_ngsi_ld_model::temporal::{TemporalAggregationRow, TemporalHistoryR
 use andromeda_ngsi_ld_query::{count_policy::CountPolicy, page_window::PageWindow, split_filter::LeafTruths, temporal::compiled::CompiledTemporalQuery};
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
+use futures::stream::BoxStream;
 use std::collections::{HashMap, HashSet};
 
 /// What a history read answered for one entity.
@@ -29,6 +30,12 @@ impl TemporalHistoryOutcome {
         self.observations.into_iter().map(|observation| observation.row).collect()
     }
 }
+
+/// The history of each Entity of a page, one Entity at a time in the page's
+/// order: the Entity with its history, or the failure that kept its history
+/// from reading back. The stream ends with an error when the read itself
+/// fails; the Entities before it were read whole.
+pub type HistoryStream = BoxStream<'static, Result<(Identifier, Result<TemporalHistoryOutcome, TemporalError>), TemporalError>>;
 
 /// What an aggregation read answered for one entity.
 #[derive(Debug)]
@@ -212,19 +219,21 @@ pub trait TemporalHistoryReader: Send + Sync {
     ) -> Result<HashMap<Identifier, Vec<TemporalHistoryRow>>, TemporalError>;
 
     /// Read neutral temporal observations for each of `entity_ids`, in one
-    /// read whatever their number.
+    /// read whatever their number, handed over one Entity at a time in the
+    /// order of `entity_ids`, the Scope events of each leading its attribute
+    /// instances.
     ///
     /// An entity the compiled query selects nothing of is absent from the
-    /// result. One whose stored history does not read back maps to that
-    /// failure, so a caller can drop it alone; a failure of the read itself
-    /// fails the call.
+    /// stream. One whose stored history does not read back is answered with
+    /// that failure, so a caller can drop it alone; a failure of the read
+    /// itself ends the stream with it.
     #[must_use = "temporal history reads must be awaited"]
-    async fn query_entities_history(
+    async fn read_page_history(
         &self,
         scope: &TemporalReadScope<'_>,
         entity_ids: &[Identifier],
         compiled: &CompiledTemporalQuery,
-    ) -> Result<HashMap<Identifier, Result<TemporalHistoryOutcome, TemporalError>>, TemporalError>;
+    ) -> Result<HistoryStream, TemporalError>;
 
     /// Read neutral aggregation buckets for each of `entity_ids`, with the
     /// origin each entity's were laid from, in one read whatever their

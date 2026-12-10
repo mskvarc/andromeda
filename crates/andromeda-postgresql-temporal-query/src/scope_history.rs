@@ -17,7 +17,7 @@
 //! Vehicle B9211 (scoped at 11:00, queried between 12:00 and 13:00) into the
 //! answer with the 11:00 instant the annex renders.
 
-use crate::entity_reads::each_entity;
+use crate::entity_reads::{each_entity, in_page_order};
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_query::temporal::compiled::CompiledTemporalQuery;
 use andromeda_ngsi_ld_vocabulary::expanded::properties as expanded_properties;
@@ -27,6 +27,7 @@ use andromeda_postgresql_query::{
     window_reach::WindowReach,
 };
 use andromeda_postgresql_schema::temporal::ScopeHistory;
+use andromeda_postgresql_seaquery::unnest::UnnestAliased;
 use sea_query::{Alias, Asterisk, Expr, Order, Query, SelectStatement};
 
 /// The name the statement projects the requested axis under.
@@ -74,7 +75,7 @@ pub fn scope_is_selected(compiled: &CompiledTemporalQuery) -> bool {
 /// "each Property and Relationship" rather than among them; the events the
 /// window admits are what the representation carries.
 #[must_use]
-pub fn build_scope_history_query(branch: &HistoryBranch, entity_ids: &[Identifier], compiled: &CompiledTemporalQuery) -> SelectStatement {
+pub fn build_scope_history_query(branch: &HistoryBranch, entity_ids: &[Identifier], compiled: &CompiledTemporalQuery) -> UnnestAliased<SelectStatement> {
     let axis = scope_history_axis(compiled.window.timeproperty);
     // Clause 5.6.6 leaves the Temporal Evolution standing when the entity is
     // deleted, so the scope source reads the identity from the temporal
@@ -90,7 +91,7 @@ pub fn build_scope_history_query(branch: &HistoryBranch, entity_ids: &[Identifie
     });
     project_scope_event(&mut select, axis);
     order_scope_events(&mut select, axis);
-    select
+    in_page_order(select)
 }
 
 /// Project every column one scope event row is read back from, the event read
@@ -144,7 +145,7 @@ mod tests {
     use andromeda_ngsi_ld_representation::sys_attrs::SysAttrsInclusion;
     use andromeda_ngsi_ld_vocabulary::expanded::properties as expanded_properties;
     use andromeda_postgresql_query::history_source::HistoryBranch;
-    use andromeda_postgresql_seaquery::assert_statement_snapshot;
+    use andromeda_postgresql_seaquery::{assert_statement_snapshot, unnest::UnnestAliased};
     use iri_rs::IriBuf;
     use sea_query::SelectStatement;
     use std::slice;
@@ -167,7 +168,7 @@ mod tests {
             .build()
     }
 
-    fn statement_of(compiled: &CompiledTemporalQuery) -> SelectStatement {
+    fn statement_of(compiled: &CompiledTemporalQuery) -> UnnestAliased<SelectStatement> {
         build_scope_history_query(&HistoryBranch::live(), slice::from_ref(&vehicle_id()), compiled)
     }
 

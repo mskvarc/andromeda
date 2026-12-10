@@ -45,6 +45,8 @@ pub mod stored_entities;
 pub mod stored_entity_error;
 /// An Entity's head, read back by the order heads are selected in.
 pub mod stored_head;
+/// The Entities of a page's heads, read back one at a time in page order.
+pub mod streamed_entities;
 /// The clause 4.5.1 invariant that every stored entity carries at least one type.
 pub mod types_present;
 /// An Entity a read over many reached that does not read back.

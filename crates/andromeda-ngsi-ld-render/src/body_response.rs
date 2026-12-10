@@ -8,12 +8,15 @@
 //! first when the response carries its context in the body. None of those
 //! resources takes a `format`, holds a Relationship an entity renderer would
 //! decode, or has a `GeoJSON` representation, so nothing else happens to the
-//! body.
+//! body. A collection is written member by member, a page of it held to the
+//! page's byte ceiling.
 
 use crate::{
     context::ResponseContext,
-    contextual_body::{ContextualBody, ContextualCollection},
+    contextual_body::ContextualBody,
     error::{RenderError, RenderedShape},
+    page_ceiling::{PageBound, PageByteCeiling},
+    page_writer::{CollectionEnvelope, PageWriter},
     response::{ResponseHead, ResponseRenderer},
 };
 use serde::Serialize;
@@ -24,8 +27,9 @@ use std::io::Write;
 pub enum BodyPayload<'b, T> {
     /// One resource.
     Single(&'b T),
-    /// A collection of resources, each carrying its own `@context`.
-    Collection(&'b [T]),
+    /// A collection of resources, each carrying its own `@context`, and how
+    /// far its body may grow.
+    Collection(&'b [T], PageBound),
     /// A body that is no JSON-LD object (an array of identifiers, for one) and so
     /// carries no `@context` member whatever the response's carrier is.
     ContextFree(&'b T),
@@ -50,13 +54,24 @@ impl<'a> ResponseRenderer<'a> {
         }
     }
 
-    /// Attach a collection of typed resources to write, each carrying its own
-    /// `@context` (clause 6.3.6).
+    /// Attach a collection the API does not page (the type and attribute
+    /// information of clauses 6.25 to 6.28) to write, each item carrying its
+    /// own `@context` (clause 6.3.6).
     #[must_use]
     pub const fn with_collection<'b, T>(self, items: &'b [T]) -> ReadyBodyResponse<'a, 'b, T> {
         ReadyBodyResponse {
             renderer: self,
-            payload: BodyPayload::Collection(items),
+            payload: BodyPayload::Collection(items, PageBound::Unpaged),
+        }
+    }
+
+    /// Attach one page of a paged collection to write, each item carrying its
+    /// own `@context` (clause 6.3.6), the page held to `ceiling`.
+    #[must_use]
+    pub const fn with_page<'b, T>(self, items: &'b [T], ceiling: PageByteCeiling) -> ReadyBodyResponse<'a, 'b, T> {
+        ReadyBodyResponse {
+            renderer: self,
+            payload: BodyPayload::Collection(items, PageBound::Ceiling(ceiling)),
         }
     }
 
@@ -80,19 +95,26 @@ impl<T: Serialize> ReadyBodyResponse<'_, '_, T> {
     /// # Errors
     ///
     /// Returns [`RenderError::Serialization`] when the body cannot be written,
-    /// including when `writer` fails.
+    /// including when `writer` fails, and [`RenderError::PageTooLarge`] when a
+    /// page passes its ceiling.
     pub fn render_into<W: Write>(self, writer: W) -> Result<ResponseHead, RenderError> {
         let (context, context_link) = match &self.renderer.context {
             ResponseContext::Body(context) => (Some(context), None),
             ResponseContext::Link(target) => (None, Some(target.clone())),
             ResponseContext::Absent => (None, None),
         };
-        let written = match self.payload {
-            BodyPayload::Single(body) => serde_json::to_writer(writer, &ContextualBody::new(context, body)),
-            BodyPayload::Collection(items) => serde_json::to_writer(writer, &ContextualCollection::new(context, items)),
-            BodyPayload::ContextFree(body) => serde_json::to_writer(writer, &ContextualBody::new(None, body)),
-        };
-        written.map_err(|error| RenderError::serialization(RenderedShape::Resource, error))?;
+        let serialization = |error| RenderError::serialization(RenderedShape::Resource, error);
+        match self.payload {
+            BodyPayload::Single(body) => serde_json::to_writer(writer, &ContextualBody::new(context, body)).map_err(serialization)?,
+            BodyPayload::Collection(items, bound) => {
+                let mut page = PageWriter::begin(writer, CollectionEnvelope::Array, bound, items.len(), RenderedShape::Resource)?;
+                for item in items {
+                    page.member(&ContextualBody::new(context, item))?;
+                }
+                page.finish()?;
+            }
+            BodyPayload::ContextFree(body) => serde_json::to_writer(writer, &ContextualBody::new(None, body)).map_err(serialization)?,
+        }
         Ok(ResponseHead {
             context_link,
             media_type: self.renderer.media_type,
@@ -105,6 +127,8 @@ impl<T: Serialize> ReadyBodyResponse<'_, '_, T> {
 mod tests {
     use crate::{
         context::ResponseContext,
+        error::RenderError,
+        page_ceiling::PageByteCeiling,
         response::{ResponseHead, ResponseRenderer},
         version::adaptation::VersionAdaptation,
     };
@@ -168,6 +192,29 @@ mod tests {
             String::from_utf8(written).expect("UTF-8 JSON"),
             r#"[{"@context":"https://example.org/ctx","id":"urn:a"},{"@context":"https://example.org/ctx","id":"urn:b"}]"#
         );
+    }
+
+    #[test]
+    fn a_page_over_its_ceiling_is_refused_at_the_item_that_passes_it() {
+        let items = [Resource { id: "urn:a" }, Resource { id: "urn:b" }];
+        let refused = ResponseRenderer::new(ResponseMediaType::Json, linked())
+            .with_page(&items, PageByteCeiling::new(20))
+            .render_into(Vec::new());
+        let Err(RenderError::PageTooLarge(refusal)) = refused else {
+            panic!("the second item passes 20 bytes: {refused:?}");
+        };
+        assert!(refusal.to_string().contains("with 1 of its 2 members written"), "{refusal}");
+    }
+
+    #[test]
+    fn a_page_exactly_at_its_ceiling_is_the_whole_collection() {
+        let mut written = Vec::new();
+        let items = [Resource { id: "urn:a" }, Resource { id: "urn:b" }];
+        ResponseRenderer::new(ResponseMediaType::Json, linked())
+            .with_page(&items, PageByteCeiling::new(31))
+            .render_into(&mut written)
+            .expect("31 bytes fit 31");
+        pretty_assertions::assert_eq!(String::from_utf8(written).expect("UTF-8 JSON"), r#"[{"id":"urn:a"},{"id":"urn:b"}]"#);
     }
 
     #[test]

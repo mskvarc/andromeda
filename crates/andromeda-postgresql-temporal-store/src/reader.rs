@@ -23,7 +23,7 @@ use andromeda_temporal::{
     merged_parts::LocalPart,
     outcome::TemporalEntityIdOutcome,
     port::{
-        history_reader::{RecordedAttributeShape, RecordedValueKind, ShapeHolders, TemporalAggregationOutcome, TemporalHistoryOutcome, TemporalHistoryReader},
+        history_reader::{HistoryStream, RecordedAttributeShape, RecordedValueKind, ShapeHolders, TemporalAggregationOutcome, TemporalHistoryReader},
         read_scope::{ScopeReach, TemporalReadScope},
     },
 };
@@ -220,13 +220,13 @@ impl TemporalHistoryReader for TemporalRepository {
         self.read_window_relationship_instances(&branch_of(scope), compiled, entity_ids).await
     }
 
-    async fn query_entities_history(
+    async fn read_page_history(
         &self,
         scope: &TemporalReadScope<'_>,
         entity_ids: &[Identifier],
         compiled: &CompiledTemporalQuery,
-    ) -> Result<HashMap<Identifier, Result<TemporalHistoryOutcome, TemporalError>>, TemporalError> {
-        self.read_entities_history(&branch_of(scope), entity_ids, compiled).await
+    ) -> Result<HistoryStream, TemporalError> {
+        self.stream_entities_history(&branch_of(scope), entity_ids, compiled).await
     }
 
     async fn query_merged_entity_aggregation(

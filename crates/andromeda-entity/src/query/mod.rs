@@ -30,6 +30,9 @@ pub mod local_read;
 /// The Linked Entities a subscription's `join` reaches from the entities of
 /// one notification (clause 4.5.23).
 pub mod notification_join;
+/// Reading one page of an entity query: its heads, then the Entities of the
+/// heads kept.
+pub mod page_read;
 /// Continuing a page cut from a prefix of the spatial index's candidates
 /// past its last candidate.
 pub(crate) mod prefix_continuation;
@@ -58,6 +61,11 @@ pub mod simplified_names;
 pub mod spatial_prefilter;
 /// Narrowing a stored state to what a read selected, before compaction.
 pub(crate) mod state_projection;
+/// Answering a page of an entity query one Entity at a time.
+pub mod streamed_page;
+/// A page of an entity query answered one Entity at a time.
+#[cfg(test)]
+mod streamed_page_tests;
 
 use crate::{
     compiled_cache::CompiledQueryCache,

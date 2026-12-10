@@ -9,9 +9,13 @@ use andromeda_entity::{
     configured_policy::{filter_complexity_limits, geometry_census_limits},
     entity_snapshot::EntitySnapshot,
     error::EntityError,
-    port::{query::EntityQueryStore, reader::EntityReader, retrieved_entity::RetrievedEntity},
+    port::{
+        page_heads::{EntryStream, PageHead, PageHeads},
+        query::EntityQueryStore,
+        reader::EntityReader,
+        retrieved_entity::RetrievedEntity,
+    },
     query::EntityQueryService,
-    query_outcome::QueryOutcome,
     spatial_acceleration::SpatialAcceleration,
 };
 use andromeda_jsonld::engine::processor::JsonLdEngine;
@@ -40,6 +44,7 @@ use andromeda_subscription::{
 use andromeda_tenancy::tenant_ref::TenantRef;
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
+use futures::{StreamExt, stream};
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex},
@@ -172,19 +177,28 @@ impl EntityReader for NoEntities {
 
 #[async_trait]
 impl EntityQueryStore for NoEntities {
-    async fn query_compiled(
+    async fn query_heads(
         &self,
         _target: &ContextTarget,
         _compiled: &CompiledEntityQuery,
         _window: &PageWindow,
         _count: CountPolicy,
-        _instance_times: InstanceSystemTimes,
-    ) -> Result<QueryOutcome, EntityError> {
-        Ok(QueryOutcome {
-            rows: Vec::new(),
+    ) -> Result<PageHeads, EntityError> {
+        Ok(PageHeads {
+            heads: Vec::new(),
             total_count: None,
             read_through: ReadThrough::EveryMatch,
         })
+    }
+
+    async fn entities_of_heads(
+        &self,
+        _target: &ContextTarget,
+        _compiled: &CompiledEntityQuery,
+        _heads: &[PageHead],
+        _instance_times: InstanceSystemTimes,
+    ) -> Result<EntryStream, EntityError> {
+        Ok(stream::empty().boxed())
     }
 
     async fn query_ids(&self, _target: &ContextTarget, _compiled: &CompiledEntityQuery, _window: &PageWindow) -> Result<Vec<Identifier>, EntityError> {

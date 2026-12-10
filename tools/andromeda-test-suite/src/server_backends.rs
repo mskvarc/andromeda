@@ -42,7 +42,17 @@ pub enum BackendScope {
     Database(DatabaseName),
     /// The client backends connected to one database that wait on a heavyweight lock.
     LockWaiters(DatabaseName),
+    /// The client backends connected to one database that are running a statement whose text holds a fragment.
+    RunningStatement {
+        /// The database the backends are connected to.
+        database: DatabaseName,
+        /// The text the running statement holds.
+        fragment: &'static str,
+    },
 }
+
+/// The `state` of a session running a statement.
+const ACTIVE: &str = "active";
 
 /// Why the server's backends could not be read or closed.
 #[derive(Debug, thiserror::Error)]
@@ -128,6 +138,11 @@ fn count_statement(scope: &BackendScope, platform: &DatabaseName) -> SelectState
             .and_where(Expr::col(PgStatActivity::Datname).eq(database.as_str()))
             .and_where(Expr::col(PgStatActivity::WaitEventType).eq(LOCK_WAIT))
             .to_owned(),
+        BackendScope::RunningStatement { database, fragment } => statement
+            .and_where(Expr::col(PgStatActivity::Datname).eq(database.as_str()))
+            .and_where(Expr::col(PgStatActivity::State).eq(ACTIVE))
+            .and_where(Expr::col(PgStatActivity::Query).like(format!("%{fragment}%")))
+            .to_owned(),
     }
 }
 
@@ -150,6 +165,25 @@ mod tests {
             eq(concat!(
                 r#"SELECT COUNT(*) FROM "pg_stat_activity" WHERE "backend_type" = 'client backend' AND "pid" <> pg_backend_pid() "#,
                 r#"AND "datname" = 'andromeda_tenant_acme_0badc0de' AND "wait_event_type" = 'Lock'"#
+            ))
+        )
+    }
+
+    #[gtest]
+    fn the_running_statements_of_a_database_are_its_active_client_backends_whose_text_holds_the_fragment() -> Result<()> {
+        let platform = DatabaseName::from("andromeda".to_owned());
+        let tenant = DatabaseName::from("andromeda_tenant_acme_0badc0de".to_owned());
+        let scope = BackendScope::RunningStatement {
+            database: tenant,
+            fragment: "WITH ORDINALITY AS k(key, position)",
+        };
+        let sql = count_statement(&scope, &platform).to_string(PostgresQueryBuilder);
+        verify_that!(
+            sql,
+            eq(concat!(
+                r#"SELECT COUNT(*) FROM "pg_stat_activity" WHERE "backend_type" = 'client backend' AND "pid" <> pg_backend_pid() "#,
+                r#"AND "datname" = 'andromeda_tenant_acme_0badc0de' AND "state" = 'active' "#,
+                r#"AND "query" LIKE '%WITH ORDINALITY AS k(key, position)%'"#
             ))
         )
     }

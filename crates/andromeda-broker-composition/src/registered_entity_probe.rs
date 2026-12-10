@@ -169,7 +169,13 @@ impl RegisteredEntityProbe for EntityStoreRegistrationProbe {
 mod tests {
     use crate::registered_entity_probe::EntityStoreRegistrationProbe;
     use andromeda_context_space::context_target::ContextTarget;
-    use andromeda_entity::{error::EntityError, port::query::EntityQueryStore, query_outcome::QueryOutcome};
+    use andromeda_entity::{
+        error::EntityError,
+        port::{
+            page_heads::{EntryStream, PageHead, PageHeads},
+            query::EntityQueryStore,
+        },
+    };
     use andromeda_jsonld::engine::processor::JsonLdEngine;
     use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Identifier};
     use andromeda_ngsi_ld_query::{
@@ -197,14 +203,30 @@ mod tests {
     }
 
     impl EntityQueryStore for AttributeIndex {
-        fn query_compiled<'life0, 'life1, 'life2, 'life3, 'async_trait>(
+        fn query_heads<'life0, 'life1, 'life2, 'life3, 'async_trait>(
             &'life0 self,
             _target: &'life1 ContextTarget,
             _compiled: &'life2 CompiledEntityQuery,
             _window: &'life3 PageWindow,
             _count: CountPolicy,
+        ) -> BoxFuture<'async_trait, Result<PageHeads, EntityError>>
+        where
+            'life0: 'async_trait,
+            'life1: 'async_trait,
+            'life2: 'async_trait,
+            'life3: 'async_trait,
+            Self: 'async_trait,
+        {
+            panic!("an admission check reads no entity page")
+        }
+
+        fn entities_of_heads<'life0, 'life1, 'life2, 'life3, 'async_trait>(
+            &'life0 self,
+            _target: &'life1 ContextTarget,
+            _compiled: &'life2 CompiledEntityQuery,
+            _heads: &'life3 [PageHead],
             _instance_times: InstanceSystemTimes,
-        ) -> BoxFuture<'async_trait, Result<QueryOutcome, EntityError>>
+        ) -> BoxFuture<'async_trait, Result<EntryStream, EntityError>>
         where
             'life0: 'async_trait,
             'life1: 'async_trait,

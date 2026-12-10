@@ -99,7 +99,7 @@ impl Rerun<'_> {
     /// Returns [`sqlx::Error::PoolTimedOut`] when no connection is handed out
     /// within what is left of the acquire deadline, and the pool's error when
     /// one cannot be opened.
-    async fn probed(self) -> Result<PoolConnection<Postgres>, sqlx::Error> {
+    pub(crate) async fn probed(self) -> Result<PoolConnection<Postgres>, sqlx::Error> {
         timeout(self.deadline.left(), self.pool.acquire())
             .await
             .unwrap_or(Err(sqlx::Error::PoolTimedOut))

@@ -51,6 +51,8 @@ pub mod pool_share;
 /// Running an exchange once more on a probed connection when its idle one
 /// was lost.
 mod rerun;
+/// The rows of one read statement, handed over as the server sends them.
+pub mod row_stream;
 /// Whether a driver error is the pool or the pooler at capacity.
 pub mod saturation;
 /// How a failure met while changing a schema is classified.

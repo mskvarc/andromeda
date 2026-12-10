@@ -30,8 +30,9 @@ use iri_rs::IriBuf;
 /// preferences and the representation its payload is already rendered in.
 ///
 /// Returns the renderer before its body; the caller attaches that with
-/// `with_entities`, `with_body` or `with_collection`, which are the only routes
-/// to a runnable response, so a handler cannot render a body without one.
+/// `with_entities`, `with_body`, `with_collection` or `with_page`, or starts a
+/// page of entities or evolutions on it, which are the only routes to a
+/// runnable response, so a handler cannot render a body without one.
 ///
 /// `format` is a parameter rather than a `with_*` step because forgetting it is
 /// not a missed optimization. Clause 4.3.6.8's fallback tables are applied to

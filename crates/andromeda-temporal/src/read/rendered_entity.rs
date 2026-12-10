@@ -33,7 +33,8 @@ use andromeda_ngsi_ld_render::temporal::{
     history_row::TimeRange,
     page_cut::{PageCut, largest_simultaneous_group},
 };
-use std::slice;
+use futures::TryStreamExt;
+use std::{collections::HashMap, slice};
 
 /// Name what an empty row set means, so the presence is read off a variant
 /// rather than off a bare emptiness test at each use site.
@@ -146,7 +147,14 @@ impl TemporalService {
         entity_id: &Identifier,
         compiled: &CompiledTemporalQuery,
     ) -> Result<EntityHistoryPage, TemporalError> {
-        let mut read = self.reader.query_entities_history(scope, slice::from_ref(entity_id), compiled).await?;
+        // The read is drained to its end, which returns its connection to the
+        // pool rather than closing it.
+        let mut read: HashMap<Identifier, Result<TemporalHistoryOutcome, TemporalError>> = self
+            .reader
+            .read_page_history(scope, slice::from_ref(entity_id), compiled)
+            .await?
+            .try_collect()
+            .await?;
         history_page(entity_id.clone(), read.remove(entity_id)).map_err(|unread| *unread.error)
     }
 
@@ -166,7 +174,8 @@ impl TemporalService {
         if entity_ids.is_empty() {
             return Ok(Vec::new());
         }
-        let mut read = self.reader.query_entities_history(scope, &entity_ids, compiled).await?;
+        let mut read: HashMap<Identifier, Result<TemporalHistoryOutcome, TemporalError>> =
+            self.reader.read_page_history(scope, &entity_ids, compiled).await?.try_collect().await?;
         Ok(entity_ids
             .into_iter()
             .map(|entity_id| {
@@ -247,7 +256,7 @@ impl TemporalService {
 
 /// The page of `entity_id` the reader's `answer` for it holds: none when the
 /// compiled query selected nothing of it.
-fn history_page(entity_id: Identifier, answer: Option<Result<TemporalHistoryOutcome, TemporalError>>) -> Result<EntityHistoryPage, UnreadEntity> {
+pub(crate) fn history_page(entity_id: Identifier, answer: Option<Result<TemporalHistoryOutcome, TemporalError>>) -> Result<EntityHistoryPage, UnreadEntity> {
     match answer {
         None => Ok(EntityHistoryPage { entity_id, rows: Vec::new() }),
         Some(Ok(outcome)) => Ok(EntityHistoryPage {

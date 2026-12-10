@@ -18,13 +18,14 @@ use andromeda_http_response::{
     link_target::NotAPostedQuery,
     posted_query_failure::classify_posted_query_error,
     problem_response::ProblemResponse,
+    render_failure::classify_render_error,
 };
 use andromeda_jsonld::error::JsonLdError;
 use andromeda_ngsi_ld_query::{query_error::QueryError, query_identity::QueryIdentityError};
 use andromeda_ngsi_ld_render::error::RenderError;
 use andromeda_ngsi_ld_request::error::ParameterError;
 use andromeda_posted_query::error::PostedQueryError;
-use andromeda_temporal::error::TemporalError;
+use andromeda_temporal::{error::TemporalError, streamed_page::StreamedPageFailure};
 use andromeda_tenancy::error::TenancyError;
 use axum::http::Uri;
 
@@ -105,7 +106,16 @@ impl TemporalHttpClassify for ResponseContextError {
 
 impl TemporalHttpClassify for RenderError {
     fn classify_for_temporal_http(&self) -> ClassifiedReport {
-        ClassifiedReport::internal(self, InternalFailureSummary::new("failed to render the temporal representation"))
+        classify_render_error(self, InternalFailureSummary::new("failed to render the temporal representation"))
+    }
+}
+
+impl TemporalHttpClassify for StreamedPageFailure<RenderError> {
+    fn classify_for_temporal_http(&self) -> ClassifiedReport {
+        match self {
+            StreamedPageFailure::Read(error) => error.classify_for_temporal_http(),
+            StreamedPageFailure::Write(error) => error.classify_for_temporal_http(),
+        }
     }
 }
 

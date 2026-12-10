@@ -8,7 +8,7 @@ use andromeda_failure_classification::{
     query_failure::classify_query_error,
 };
 use andromeda_http_context_registry::response_rendering::{ResponseContextError, classify_response_context_error};
-use andromeda_http_response::problem_response::ProblemResponse;
+use andromeda_http_response::{problem_response::ProblemResponse, render_failure::classify_render_error};
 use andromeda_jsonld::error::JsonLdError;
 use andromeda_ngsi_ld_problem_details::error_type::NgsiLdErrorType;
 use andromeda_ngsi_ld_render::error::RenderError;
@@ -78,7 +78,7 @@ impl RegistrationHttpClassify for ResponseContextError {
 
 impl RegistrationHttpClassify for RenderError {
     fn classify_for_registration_http(&self) -> ClassifiedReport {
-        ClassifiedReport::internal(self, InternalFailureSummary::RESPONSE_RENDERING)
+        classify_render_error(self, InternalFailureSummary::RESPONSE_RENDERING)
     }
 }
 

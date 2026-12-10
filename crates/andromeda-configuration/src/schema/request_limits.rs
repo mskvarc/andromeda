@@ -127,10 +127,11 @@ pub struct RequestLimitsConfig {
     #[schemars(extend("x-andromeda-replica-consistent" = true))]
     pub max_q_nesting: NonZeroUsize,
     /// The largest body one page of a collection may render to, in
-    /// human-readable form (`"64 MiB"`). A page that renders larger is answered
-    /// 403 `TooManyResults` and nothing of it is sent.
+    /// human-readable form (`"64 MiB"`). A page is refused at the member that
+    /// takes it larger, answered 403 `TooManyResults` naming the members
+    /// written, and nothing of it is sent.
     #[schemars(
-        description = "The largest body one page of a collection may render to, before any compression. A page that renders to more is answered `403` `TooManyResults` naming the size and the ceiling, and none of it is sent; the client asks for a smaller `limit` and follows the next page pointer."
+        description = "The largest body one page of a collection may render to, before any compression. The page is refused at the member that takes it past this size and answered `403` `TooManyResults` naming the size reached, how many of its members were written, and the ceiling; none of it is sent, and the client asks for a smaller `limit` and follows the next page pointer."
     )]
     #[schemars(extend("x-andromeda-replica-consistent" = true))]
     pub max_page_body: HumanByteSize,

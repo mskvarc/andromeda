@@ -2,7 +2,6 @@
 
 use crate::{
     headers::{CommonHeadersOptions, apply_common_headers},
-    page_ceiling::RenderedPageSize,
     rendered_response::RenderedResponse,
     version_negotiation::apply_version_negotiation,
 };
@@ -17,13 +16,14 @@ use headers::HeaderMapExt;
 /// NGSI-LD response wrapper for a collection of entities.
 ///
 /// Constructed from a typed collection already written into a
-/// [`RenderedResponse`]:
+/// [`RenderedResponse`], a page of it held to its byte ceiling as it was
+/// written:
 ///
 /// ```ignore
 /// let renderer = ResponseContextSource::new(engine, &context, &context_hosting, &api_root)
 ///     .start_rendering(media_type, prefer, format)
 ///     .await?;
-/// let rendered = RenderedResponse::resource(renderer.with_collection(&resources))?;
+/// let rendered = RenderedResponse::resource(renderer.with_page(&resources, ceiling))?;
 /// NgsiLdCollectionResponse::ok(rendered)
 ///     .with_total_count(count)
 ///     .into_response()
@@ -129,9 +129,6 @@ impl IntoResponse for NgsiLdCollectionResponse {
             },
         );
 
-        let size = RenderedPageSize::new(body.len());
-        let mut response = (status, headers, body.into_body()).into_response();
-        response.extensions_mut().insert(size);
-        response
+        (status, headers, body.into_body()).into_response()
     }
 }

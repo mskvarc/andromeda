@@ -14,13 +14,14 @@
 use crate::{error::EntityResultExt, join::ResolvedJoin};
 use andromeda_entity::query::{EntityQueryService, simplified_names::apply_simplified_names};
 use andromeda_http_headers::language::LanguageFilter;
-use andromeda_http_response::{problem_response::ProblemResponse, rendered_response::RenderedResponse};
+use andromeda_http_response::{problem_response::ProblemResponse, rendered_response::RenderedResponse, rendering_page::RenderingEntityPage};
 use andromeda_jsonld::context_spec::ContextSpec;
 use andromeda_linked_retrieval::{plan::JoinPlan, typed::TypedEntities};
 use andromeda_ngsi_ld_model::entity::Entity;
 use andromeda_ngsi_ld_query::projection::expanded_projection::ExpandedProjection;
 use andromeda_ngsi_ld_render::{
     entity_response::{EntityBody, EntityPayload},
+    page_ceiling::PageByteCeiling,
     response::ResponseRenderer,
     structural_projection::StructuralProjection,
 };
@@ -49,7 +50,7 @@ impl<'a> EntityRepresentation<'a> {
     }
 
     /// One entity the request selected, narrowed by the request's own rule.
-    fn body<'e>(&self, entity: &'e Entity) -> EntityBody<'e>
+    pub(crate) fn body<'e>(&self, entity: &'e Entity) -> EntityBody<'e>
     where
         'a: 'e,
     {
@@ -104,10 +105,13 @@ async fn apply_representation_names(
     resolved: Option<&mut ResolvedJoin<'_>>,
     instance: &HttpUri,
 ) -> Result<(), ProblemResponse> {
-    if !representation.mode.is_simplified() {
+    let Some(names) = service
+        .representation_names(representation.mode, context)
+        .await
+        .with_entity_instance(instance)?
+    else {
         return Ok(());
-    }
-    let names = service.name_compaction(context).await.with_entity_instance(instance)?;
+    };
     let linked = resolved.into_iter().flat_map(|resolved| resolved.graph.nodes.values_mut());
     for entity in entities.iter_mut().chain(linked) {
         apply_simplified_names(entity, &names).with_entity_instance(instance)?;
@@ -115,7 +119,8 @@ async fn apply_representation_names(
     Ok(())
 }
 
-/// What a read answers with: typed entities, written straight into the body.
+/// What a read of one entity answers with: the typed entity, written straight
+/// into the body.
 pub(crate) struct ReadAnswer<'a>(EntityPayload<'a>);
 
 impl ReadAnswer<'_> {
@@ -123,7 +128,7 @@ impl ReadAnswer<'_> {
     ///
     /// # Errors
     ///
-    /// Returns a [`ProblemResponse`] when an entity cannot be written in the
+    /// Returns a [`ProblemResponse`] when the entity cannot be written in the
     /// requested representation.
     pub(crate) fn render(
         self,
@@ -132,6 +137,33 @@ impl ReadAnswer<'_> {
         instance: &HttpUri,
     ) -> Result<RenderedResponse, ProblemResponse> {
         RenderedResponse::entities(rendering.with_entities(self.0, language_filter)).with_entity_instance(instance)
+    }
+}
+
+/// What a read of a collection answers with: the typed entities of one page,
+/// written into the body one at a time.
+pub(crate) struct PageAnswer<'a>(Vec<EntityBody<'a>>);
+
+impl PageAnswer<'_> {
+    /// Render the page under `rendering`, held to `ceiling`.
+    ///
+    /// # Errors
+    ///
+    /// Returns the clause 5.5.6 `TooManyResults` [`ProblemResponse`] of a page
+    /// that passes `ceiling`, and a [`ProblemResponse`] when an entity cannot
+    /// be written in the requested representation.
+    pub(crate) fn render(
+        self,
+        rendering: ResponseRenderer<'_>,
+        language_filter: Option<&LanguageFilter>,
+        ceiling: PageByteCeiling,
+        instance: &HttpUri,
+    ) -> Result<RenderedResponse, ProblemResponse> {
+        let mut page = RenderingEntityPage::start(rendering, language_filter, ceiling, self.0.len()).with_entity_instance(instance)?;
+        for body in &self.0 {
+            page.push(body).with_entity_instance(instance)?;
+        }
+        page.finish().with_entity_instance(instance)
     }
 }
 
@@ -146,13 +178,13 @@ pub(crate) fn matched_entities<'a>(
     entities: &'a [Entity],
     plan: Option<&'a JoinPlan<'a, TypedEntities>>,
     representation: &EntityRepresentation<'a>,
-) -> ReadAnswer<'a> {
+) -> PageAnswer<'a> {
     let roots = entities.iter().map(|entity| representation.body(entity));
-    ReadAnswer(EntityPayload::Collection(match plan {
+    PageAnswer(match plan {
         None => roots.collect(),
         Some(JoinPlan::Flat(flat)) => roots.chain(flat.linked().map(EntityBody::linked)).collect(),
         Some(JoinPlan::Inline(inline)) => roots.map(|root| root.with_inline_join(inline.cursor())).collect(),
-    }))
+    })
 }
 
 /// The answer to a retrieval of `entity`: the entity itself, nested with the
@@ -178,5 +210,5 @@ pub(crate) enum RetrievedAnswer<'a> {
     /// The entity itself (clause 6.5.3.1).
     Single(ReadAnswer<'a>),
     /// The entity beside the Linked Entities a flat join reached.
-    Collection(ReadAnswer<'a>),
+    Collection(PageAnswer<'a>),
 }

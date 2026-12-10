@@ -9,14 +9,19 @@ use crate::{
     configured_policy::{filter_complexity_limits, geometry_census_limits},
     entity_snapshot::EntitySnapshot,
     error::EntityError,
-    port::{query::EntityQueryStore, reader::EntityReader, retrieved_entity::RetrievedEntity, stored_entry::StoredEntry},
+    port::{
+        page_heads::{EntryStream, PageHead, PageHeads, StoredRow},
+        query::EntityQueryStore,
+        reader::EntityReader,
+        retrieved_entity::RetrievedEntity,
+        stored_entry::StoredEntry,
+    },
     query::{
         EntityQueryService,
         entity_versions::{VersionRead, held_version},
         local_read::LocalRead,
         retrieval::RetrievalNarrowing,
     },
-    query_outcome::QueryOutcome,
     spatial_acceleration::SpatialAcceleration,
 };
 use andromeda_configuration::schema::request_limits::RequestLimitsConfig;
@@ -46,6 +51,7 @@ use andromeda_ngsi_ld_request::query::entity::{operation::EntityQueryOperation, 
 use andromeda_tenancy::tenant_ref::TenantRef;
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
+use futures::{StreamExt, TryStreamExt, stream};
 use serde_json::json;
 use std::{
     collections::HashMap,
@@ -112,20 +118,33 @@ impl EntityReader for RetrievalStore {
 
 #[async_trait]
 impl EntityQueryStore for RetrievalStore {
-    async fn query_compiled(
+    async fn query_heads(
         &self,
         _target: &ContextTarget,
         _compiled: &CompiledEntityQuery,
         _window: &PageWindow,
         _count: CountPolicy,
-        instance_times: InstanceSystemTimes,
-    ) -> Result<QueryOutcome, EntityError> {
-        self.note(instance_times);
-        Ok(QueryOutcome {
-            rows: vec![StoredEntry::Read(self.retrieved.clone())],
+    ) -> Result<PageHeads, EntityError> {
+        Ok(PageHeads {
+            heads: vec![PageHead {
+                id: self.retrieved.state.id().clone(),
+                row: StoredRow::new(0),
+            }],
             total_count: None,
             read_through: ReadThrough::EveryMatch,
         })
+    }
+
+    async fn entities_of_heads(
+        &self,
+        _target: &ContextTarget,
+        _compiled: &CompiledEntityQuery,
+        heads: &[PageHead],
+        instance_times: InstanceSystemTimes,
+    ) -> Result<EntryStream, EntityError> {
+        self.note(instance_times);
+        let entries: Vec<_> = heads.iter().map(|_| Ok(StoredEntry::Read(self.retrieved.clone()))).collect();
+        Ok(stream::iter(entries).boxed())
     }
 
     async fn query_ids(&self, _target: &ContextTarget, _compiled: &CompiledEntityQuery, _window: &PageWindow) -> Result<Vec<Identifier>, EntityError> {
@@ -425,6 +444,52 @@ async fn a_query_page_with_sys_attrs_carries_the_times_read_with_each_state() {
     pretty_assertions::assert_eq!(entities.len(), 1);
     pretty_assertions::assert_eq!(entities[0].created_at, Some(instant("2026-01-01T00:00:00Z")));
     pretty_assertions::assert_eq!(entities[0].modified_at, Some(instant("2026-02-01T00:00:00Z")));
+}
+
+/// Clause 5.7.2: the Entities of the heads a page keeps arrive one at a time,
+/// each already narrowed to the query's `attrs`, read with the instance times
+/// the read asked for.
+#[tokio::test]
+async fn the_page_entries_of_the_kept_heads_are_narrowed_one_by_one() {
+    let store = store_holding(&vehicle());
+    let service = service_over(&store);
+    let parameters = serde_urlencoded::from_str::<EntityQueryParameters>("type=Vehicle&attrs=speed")
+        .expect("valid query parameters")
+        .admit(EntityQueryOperation::Query, service.filter_admission())
+        .expect("a query validation admits");
+    let context = context();
+    let read = LocalRead {
+        query: &parameters,
+        context: &context,
+        language_targeting: LanguageTargeting::Specification,
+        filters: CandidateFilters::Applied,
+        instance_times: InstanceSystemTimes::Unneeded,
+    };
+    let compiled = service.compiled_read(read).await.expect("compiled");
+    let page = service
+        .page_heads(&ContextTarget::Live, &compiled, &PageWindow::offset(20, 0), CountPolicy::Omit)
+        .await
+        .expect("the heads are read");
+    let entries: Vec<_> = service
+        .page_entries(&ContextTarget::Live, &compiled, &page.heads, InstanceSystemTimes::Unneeded)
+        .await
+        .expect("the read starts")
+        .try_collect()
+        .await
+        .expect("the entities are read");
+    pretty_assertions::assert_eq!(entries.len(), 1);
+    let versions: Vec<_> = entries.into_iter().filter_map(StoredEntry::read).map(held_version).collect();
+    let version_read = VersionRead {
+        id_override: None,
+        sys_attrs: SysAttrsInclusion::Strip,
+        dataset_ids: &[],
+    };
+    let entities = service.compact_versions(&versions, &version_read, &context).await.expect("compacted");
+    pretty_assertions::assert_eq!(attribute_names(&entities[0]), vec!["speed"]);
+    pretty_assertions::assert_eq!(
+        store.instance_times.lock().expect("an unpoisoned record").clone(),
+        vec![InstanceSystemTimes::Unneeded]
+    );
 }
 
 /// Table 5.2.14-1: without `sysAttrs` a query page carries no system times.

@@ -2,27 +2,29 @@
 //! and the identifiers alone (clauses 5.7.2 and 5.5.9).
 
 use crate::{
-    current_attribute::read::RowSelection,
-    entity::{count_total::CountedQuery, mapper::stored_uri, repo::EntityRepository, unreadable_entity::stored_entry},
+    entity::{
+        count_total::CountedQuery,
+        mapper::{stored_entity_key, stored_uri},
+        repo::EntityRepository,
+    },
     error::ContextStoreError,
+    result_columns::ContractReader,
     store_invariant::StoreInvariant,
 };
 use andromeda_context_space::context_target::ContextTarget;
-use andromeda_entity::{
-    port::{retrieved_entity::RetrievedEntity, stored_entry::StoredEntry},
-    query_outcome::QueryOutcome,
-};
+use andromeda_entity::port::page_heads::{PageHead, PageHeads, StoredRow};
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_query::{
     count_policy::CountPolicy,
     entity::compiled::CompiledEntityQuery,
     filter::compiled_filter::CompiledFilter,
     page_window::PageWindow,
-    projection::{instance_system_times::InstanceSystemTimes, returned_attributes::ReturnedAttributes},
+    projection::returned_attributes::ReturnedAttributes,
 };
 use andromeda_postgresql_branch::schema_iden;
 use andromeda_postgresql_context_query::{
     entity::{self as entity_sql, PageAnswer},
+    entity_head::EntityHead,
     entity_page::{GATED_STEP_COLUMN, GatedStep, TOTAL_COUNT_COLUMN, WITHIN_HORIZON_COLUMN},
     entity_total::EntityTotal,
     filter_reads::counted_attributes,
@@ -43,18 +45,12 @@ use sea_query::Iden;
 use sqlx::{Row, postgres::PgRow};
 
 impl EntityRepository {
-    /// Execute a compiled entity query and return the matching stored states
-    /// `window` selects, each with its clause 4.8 system attributes, counting
-    /// every match when `count` asks for it. A match whose stored rows no
-    /// longer read back keeps its place in the page, named by its identifier.
+    /// Execute a compiled entity query and return the heads of the matching
+    /// Entities `window` selects, counting every match when `count` asks for
+    /// it. The rows of the Entities a caller keeps are read afterwards
+    /// ([`stream_entities_of_heads`](EntityRepository::stream_entities_of_heads)).
     ///
-    /// Two statements: the page's heads, then the `current_attributes` rows of
-    /// the Entities it kept, by their keys and limited to the attributes the
-    /// query's `attrs` or clause 4.21 projection can return, each instance's
-    /// own system times read as `instance_times` asks. A projection that
-    /// returns no attribute reads no row.
-    ///
-    /// The page is returned in the order it is presented: a backward or
+    /// The heads are returned in the order they are presented: a backward or
     /// from-end cursor page, read descending so one index scan serves it, is
     /// reversed here.
     ///
@@ -76,14 +72,13 @@ impl EntityRepository {
     /// resolved through the dictionaries, when the statement cannot be rendered
     /// from the compiled query, when a statement or the separate count fails,
     /// or when a head's key or identifier does not read back.
-    pub async fn query_compiled(
+    pub async fn query_heads(
         &self,
         target: &ContextTarget,
         compiled: &CompiledEntityQuery,
         window: &PageWindow,
         count: CountPolicy,
-        instance_times: InstanceSystemTimes,
-    ) -> Result<QueryOutcome, ContextStoreError> {
+    ) -> Result<PageHeads, ContextStoreError> {
         self.ensure_collations(&compiled.ordering).await?;
         let names = self.resolve_names(compiled).await?;
         let names = self.with_census_counts(target, compiled, window, count, names).await?;
@@ -103,16 +98,9 @@ impl EntityRepository {
             EntityTotal::OnPageRows { uncounted: total } | EntityTotal::Counted(total) if total.walked.is_some() => page_step(&head_rows)?,
             EntityTotal::Omitted | EntityTotal::OnPageRows { .. } | EntityTotal::Counted(_) => None,
         };
-        let returned = ReturnedAttributes::of(&compiled.projection, &compiled.selection.attrs);
-        let selection = RowSelection::of(&returned, &names.attributes);
-        let mut rows: Vec<StoredEntry<RetrievedEntity>> = self
-            .entities_of_heads(PoolLane::Reads, target, &head_rows, &selection, instance_times)
-            .await?
-            .into_iter()
-            .map(stored_entry)
-            .collect();
-        built.read_order.present(&mut rows);
-        let rows = rows;
+        let mut heads = head_rows.iter().map(page_head).collect::<Result<Vec<_>, _>>()?;
+        built.read_order.present(&mut heads);
+        let heads = heads;
 
         let counted = CountedQuery {
             target,
@@ -128,8 +116,8 @@ impl EntityRepository {
             EntityTotal::Counted(count) => Some(self.count_total(&counted, count.for_step(step), built.total_planning).await?),
         };
 
-        Ok(QueryOutcome {
-            rows,
+        Ok(PageHeads {
+            heads,
             total_count,
             read_through: built.read_through,
         })
@@ -213,7 +201,7 @@ impl EntityRepository {
     /// rows keyed on them are written in the entity's own transaction, so a
     /// name that resolves to nothing is a name nothing has ever written, not
     /// one written moments ago.
-    async fn resolve_names(&self, compiled: &CompiledEntityQuery) -> Result<QueryNames, ContextStoreError> {
+    pub(super) async fn resolve_names(&self, compiled: &CompiledEntityQuery) -> Result<QueryNames, ContextStoreError> {
         let returned = match ReturnedAttributes::of(&compiled.projection, &compiled.selection.attrs) {
             ReturnedAttributes::Every => Vec::new(),
             ReturnedAttributes::Named(iris) | ReturnedAttributes::AllBut(iris) => iris,
@@ -315,6 +303,20 @@ fn answered(answer: PageAnswer, rows: &[PgRow]) -> Result<bool, sqlx::Error> {
             Some(_) | None => Ok(false),
         },
     }
+}
+
+/// The head a page statement read in `row`: its identifier and its key.
+///
+/// # Errors
+///
+/// Returns [`ContextStoreError`] when the row's columns are not those of a
+/// head, or when its key or identifier does not read back.
+fn page_head(row: &PgRow) -> Result<PageHead, ContextStoreError> {
+    let cells = ContractReader::<EntityHead>::default().cells(row).map_err(StoreInvariant::from)?;
+    Ok(PageHead {
+        id: stored_uri(cells.id()?)?,
+        row: StoredRow::new(stored_entity_key(cells.entity_key()?)?.get()),
+    })
 }
 
 /// The piggybacked total of a page, read off its first row when the page

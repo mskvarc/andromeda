@@ -2,10 +2,11 @@
 //!
 //! Almost nothing. A rendering reads values that are already valid (the
 //! resource was parsed on the way in and the representation options are typed),
-//! so the only failure any of them can reach is `serde_json` refusing to
-//! build a value. That is why this enum has one cause and names the rendering
-//! it happened under rather than inventing categories nothing produces.
+//! so the failures a rendering can reach are `serde_json` refusing to build a
+//! value, a page passing its byte ceiling, and a Temporal Evolution asked for
+//! in the one media type it has no form in.
 
+use crate::page_ceiling::PageTooLarge;
 use strum::Display;
 use thiserror::Error;
 
@@ -49,6 +50,10 @@ pub enum RenderError {
     /// defines for Entities only.
     #[error("a Temporal Evolution has no GeoJSON representation")]
     TemporalGeoJson,
+    /// A page of a collection passed the bytes one page may hold, and was
+    /// refused at the member that passed it (clause 5.5.6 `TooManyResults`).
+    #[error(transparent)]
+    PageTooLarge(#[from] PageTooLarge),
 }
 
 impl RenderError {

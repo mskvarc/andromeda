@@ -22,11 +22,13 @@
 //! never the request they came from.
 
 pub mod body_response;
+mod ceiling_writer;
 mod concise;
 pub mod context;
 pub mod contextual_body;
 mod entity_body;
 pub mod entity_map_body;
+pub mod entity_page;
 pub mod entity_response;
 #[cfg(test)]
 mod entity_response_fallback_tests;
@@ -47,6 +49,8 @@ pub mod notification_entity;
 pub mod notified_changes;
 #[cfg(test)]
 mod notified_changes_tests;
+pub mod page_ceiling;
+mod page_writer;
 pub mod registration;
 pub mod response;
 pub mod structural_projection;

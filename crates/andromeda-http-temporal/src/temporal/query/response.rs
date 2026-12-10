@@ -1,17 +1,11 @@
-//! Rendering the collection a temporal query answers with, and the metadata
-//! that travels beside it (Table 6.18.3.2-2).
+//! The response a temporal query answers with: its rendered collection and
+//! the metadata that travels beside it (Table 6.18.3.2-2).
 
-use crate::{
-    temporal::{AcceptFormatNoGeo, IntoResponse, NgsiLdCollectionResponse, ProblemResponse, Response, StatusCode},
-    temporal_answer::TemporalAnswer,
-};
+use crate::temporal::{AcceptFormatNoGeo, IntoResponse, NgsiLdCollectionResponse, Response, StatusCode};
 use andromeda_http_headers::ngsild_warning::NgsiLdWarning;
-use andromeda_http_response::{content_range::build_content_range, page_link_targets::PageLinkTargets};
+use andromeda_http_response::{content_range::build_content_range, page_link_targets::PageLinkTargets, rendered_response::RenderedResponse};
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
-use andromeda_ngsi_ld_render::response::ResponseRenderer;
-use andromeda_ngsi_ld_request::query::temporal::TemporalQueryParameters;
 use andromeda_temporal::service::TemporalRange;
-use axum::http::Uri;
 
 /// The metadata a temporal query's response carries beside its rendered body.
 pub(crate) struct TemporalCollectionMetadata {
@@ -30,25 +24,12 @@ pub(crate) struct TemporalCollectionMetadata {
     pub(crate) links: PageLinkTargets,
 }
 
-/// Render the queried collection and assemble the response around it.
+/// Assemble the response around the rendered collection.
 ///
-/// `rendering` is the renderer the request's media type, `Prefer` tokens,
-/// clause 6.3.12 representation and `@context` configured (Table 6.18.3.2-2
-/// carries the 203 row and clause 6.3.6 the `Preference-Applied` echo, which
-/// `NgsiLdCollectionResponse` turns the rendering's outcome into).
-///
-/// # Errors
-///
-/// The classified rendering failure when the negotiated representation cannot
-/// be produced.
-pub(crate) fn query_response(
-    accept: AcceptFormatNoGeo,
-    rendering: ResponseRenderer<'_>,
-    answer: TemporalAnswer<'_>,
-    params: &TemporalQueryParameters,
-    metadata: TemporalCollectionMetadata,
-    instance: &Uri,
-) -> Result<Response, ProblemResponse> {
+/// `rendered` carries the outcome of the request's `Prefer` tokens (Table
+/// 6.18.3.2-2 carries the 203 row and clause 6.3.6 the `Preference-Applied`
+/// echo, which `NgsiLdCollectionResponse` turns that outcome into).
+pub(crate) fn query_response(accept: AcceptFormatNoGeo, rendered: RenderedResponse, metadata: TemporalCollectionMetadata) -> Response {
     let TemporalCollectionMetadata {
         status,
         warnings,
@@ -57,7 +38,6 @@ pub(crate) fn query_response(
         entity_map_uri,
         links,
     } = metadata;
-    let rendered = answer.render(rendering, params, instance)?;
     let mut response = NgsiLdCollectionResponse::ok(rendered).with_status(status).with_warnings(warnings);
     if let Some(count) = total_count {
         response = response.with_total_count(count);
@@ -76,5 +56,5 @@ pub(crate) fn query_response(
     // other, so a truncated page still says whether more matches follow.
     let mut response = response.into_response();
     links.append_to(&mut response, accept.media_type());
-    Ok(response)
+    response
 }

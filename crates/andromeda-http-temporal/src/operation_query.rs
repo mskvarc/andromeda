@@ -30,11 +30,11 @@ use crate::{
 use andromeda_http_extraction::{
     accept::AcceptFormatNoGeo,
     admitted_temporal_query::{AdmittedTemporalPostQuery, admitted_body_parameters},
-    api_root::ApiRoot,
     context_target,
     pagination_policy::RequestPagination,
     protocol::NgsiLdProtocolHeaders,
     request_envelope::NgsiLdRequestEnvelope,
+    response_context_request::ResponseContextRequest,
 };
 use andromeda_http_response::problem_response::ProblemResponse;
 use andromeda_ngsi_ld_request::pagination::page_pointers::PagePointers;
@@ -52,7 +52,9 @@ pub(crate) async fn query(
     context_target::ExistingTargetedTenantState { services, target, snapshot: _ }: TemporalTenantState,
     accept: AcceptFormatNoGeo,
     NgsiLdRequestEnvelope { uri, incoming_via: _, headers }: NgsiLdRequestEnvelope,
-    api_root: ApiRoot,
+    // The response names the context the body extractor resolved below, not
+    // the `Link` header's alone.
+    ResponseContextRequest { context: _, api_root, ceiling }: ResponseContextRequest,
     protocol: NgsiLdProtocolHeaders,
     pagination: RequestPagination,
     AdmittedTemporalPostQuery { body, url, admission, context }: AdmittedTemporalPostQuery<TemporalExtensionGate>,
@@ -82,6 +84,7 @@ pub(crate) async fn query(
         .params(params)
         .page(PageSource::Decided(page))
         .posted(Some(Box::new(posted)))
+        .ceiling(ceiling)
         .build()))
     .await
 }

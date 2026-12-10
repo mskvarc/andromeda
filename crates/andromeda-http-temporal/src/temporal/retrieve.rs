@@ -61,7 +61,7 @@ pub(crate) async fn get(
     }: TenantState,
     accept: AcceptFormatNoGeo,
     NgsiLdRequestEnvelope { uri, incoming_via, headers }: NgsiLdRequestEnvelope,
-    ResponseContextRequest { context, api_root }: ResponseContextRequest,
+    ResponseContextRequest { context, api_root, ceiling }: ResponseContextRequest,
     protocol: NgsiLdProtocolHeaders,
     TypedPath(EntityId(id)): TypedPath<EntityId>,
     AdmittedTemporalQuery { mut params, .. }: AdmittedTemporalQuery<TemporalExtensionGate, TemporalRetrieveParameters>,
@@ -136,10 +136,16 @@ pub(crate) async fn get(
     let Some(body) = bodies.first() else {
         return Err(temporal_problem(&TemporalError::from(TemporalInvariant::RetrievalWithoutRoot), &uri));
     };
-    let answer = retrieved_history(body, plan.as_ref(), Some(StructuralProjection::from(&projection)));
-    let (answer_shape, answer) = match answer {
-        RetrievedAnswer::Single(answer) => (AnswerShape::Single, answer),
-        RetrievedAnswer::Collection(answer) => (AnswerShape::Collection, answer),
+    // Table 6.19.3.1-2 carries the 203 row and clause 6.3.6 the
+    // `Preference-Applied` echo, so the preference the request expressed is the
+    // one that renders; `NgsiLdResponse` turns the outcome into both.
+    let rendering = ResponseContextSource::new(state.temporal.engine(), &context, &state.context_hosting, &api_root)
+        .start_rendering_normalized(accept.media_type(), protocol.prefer.rendering_preferences())
+        .await
+        .with_instance(&uri)?;
+    let (answer_shape, rendered) = match retrieved_history(body, plan.as_ref(), Some(StructuralProjection::from(&projection))) {
+        RetrievedAnswer::Single(answer) => (AnswerShape::Single, answer.render(rendering, &params, &uri)?),
+        RetrievedAnswer::Collection(answer) => (AnswerShape::Collection, answer.render(rendering, &params, ceiling, &uri)?),
     };
 
     // Table 6.19.3.1-1: 201 when an EntityMap has been (re)created, 206 when
@@ -151,14 +157,6 @@ pub(crate) async fn get(
     } else {
         StatusCode::OK
     };
-    // Table 6.19.3.1-2 carries the 203 row and clause 6.3.6 the
-    // `Preference-Applied` echo, so the preference the request expressed is the
-    // one that renders; `NgsiLdResponse` turns the outcome into both.
-    let rendering = ResponseContextSource::new(state.temporal.engine(), &context, &state.context_hosting, &api_root)
-        .start_rendering_normalized(accept.media_type(), protocol.prefer.rendering_preferences())
-        .await
-        .with_instance(&uri)?;
-    let rendered = answer.render(rendering, &params, &uri)?;
 
     let mut response = retrieval_response(
         answer_shape,

@@ -92,6 +92,10 @@ pub(crate) mod purge_entity_map;
 pub(crate) mod query;
 /// Admitting a decoded entity query before it runs.
 pub(crate) mod query_admission;
+/// What one page of an entity query is answered with.
+pub(crate) mod query_answering;
+/// A page of an entity query that needs every Entity before any is written.
+pub(crate) mod query_assembled_page;
 /// Which HTTP binding carried a Query Entities request.
 pub(crate) mod query_binding;
 /// The forwarding phases of an entity query.
@@ -102,6 +106,8 @@ pub(crate) mod query_local_page;
 pub(crate) mod query_page;
 /// Assembling the response an entity query answers with.
 pub(crate) mod query_response;
+/// A page of an entity query written one Entity at a time as it is read.
+pub(crate) mod query_streamed_page;
 /// Entity replacement handling.
 pub(crate) mod replace;
 /// Attribute replacement handling.

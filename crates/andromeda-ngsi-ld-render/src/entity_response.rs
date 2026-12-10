@@ -7,23 +7,24 @@
 //! rule, the clause 4.5.23 inline join, the presentation-boundary URI decoding,
 //! the clause 4.3.6.8 version fallback a `Prefer: ngsi-ld=<version>` asks for,
 //! the clause 6.3.6 `@context` member and the clause 4.5.16 `GeoJSON` envelope.
-//! No document of the entity is built beside the body.
+//! No document of the entity is built beside the body. A collection of
+//! entities is written as a page (see [`crate::entity_page`]).
 
 use crate::{
     context::ResponseContext,
     entity_body::{
-        entity_collection::EntityCollection,
         feature_body::FeatureBody,
-        feature_collection::FeatureCollection,
         member_walk::MemberWalk,
         typed_entity::{IdentifierMember, TypedEntity},
     },
     error::{RenderError, RenderedShape},
+    geometry_selection::GeometrySelection,
     response::{ResponseHead, ResponseRenderer},
     structural_projection::StructuralProjection,
     version::{adaptation::VersionAdaptation, adapted_payload::AdaptedPayload, fallback::VersionFallback},
 };
 use andromeda_http_headers::{language::LanguageFilter, media_type::ResponseMediaType};
+use andromeda_json_literal::JsonLiteral;
 use andromeda_linked_retrieval::{
     narrowing::member::MemberRule,
     plan::{FlatEntity, InlineCursor},
@@ -84,21 +85,76 @@ impl<'a> EntityBody<'a> {
     pub const fn with_inline_join(self, join: InlineCursor<'a, TypedEntities>) -> EntityBody<'a> {
         EntityBody { join: Some(join), ..self }
     }
+}
 
-    /// The entity written in `format` under the walk's presentation rules and
-    /// `fallback`.
-    const fn typed(&self, format: ResponseFormat, language_filter: Option<&'a LanguageFilter>, fallback: Option<VersionFallback>) -> TypedEntity<'a> {
-        TypedEntity {
-            entity: self.entity,
-            format,
-            walk: MemberWalk::new(language_filter, fallback),
-            projection: self.projection,
-            identifier: IdentifierMember::Written,
-            context: None,
-            stamped: None,
-            join: self.join,
-            narrowing: self.narrowing,
-            changes: None,
+/// How every entity of one response is written, once the response's
+/// configuration is known.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct EntityPresentation<'a> {
+    /// The clause 4.5 representation.
+    format: ResponseFormat,
+    /// The clause 4.5.16.1 rule a `GeoJSON` geometry is selected by.
+    pub(crate) selection: GeometrySelection<'a>,
+    /// The clause 4.15 `lang` filter, if the request sent one.
+    language_filter: Option<&'a LanguageFilter>,
+    /// The clause 4.3.6.8 fallback to an older version, if one was asked for.
+    fallback: Option<VersionFallback>,
+}
+
+/// `body` written under `presentation`, carrying no `@context` member.
+pub(crate) const fn typed<'a>(presentation: EntityPresentation<'a>, body: EntityBody<'a>) -> TypedEntity<'a> {
+    TypedEntity {
+        entity: body.entity,
+        format: presentation.format,
+        walk: MemberWalk::new(presentation.language_filter, presentation.fallback),
+        projection: body.projection,
+        identifier: IdentifierMember::Written,
+        context: None,
+        stamped: None,
+        join: body.join,
+        narrowing: body.narrowing,
+        changes: None,
+    }
+}
+
+/// A renderer taken apart into what every entity is written under, the
+/// `@context` the body embeds and the head of the response.
+#[derive(Debug)]
+pub(crate) struct EntityRendering<'a> {
+    /// How each entity is written.
+    pub(crate) presentation: EntityPresentation<'a>,
+    /// The `@context` the body embeds, if it carries one.
+    pub(crate) context: Option<JsonLiteral>,
+    /// What the response says about itself beside its body.
+    pub(crate) head: ResponseHead,
+}
+
+impl<'a> EntityRendering<'a> {
+    /// `renderer` taken apart for entities negotiated against
+    /// `language_filter`.
+    pub(crate) fn of(renderer: ResponseRenderer<'a>, language_filter: Option<&'a LanguageFilter>) -> EntityRendering<'a> {
+        let (version_adaptation, fallback) = match renderer.requested_version {
+            None => (VersionAdaptation::None, None),
+            Some(target) => (VersionAdaptation::requested(target), VersionFallback::new(target, AdaptedPayload::Entity)),
+        };
+        let (context, context_link) = match renderer.context {
+            ResponseContext::Body(context) => (Some(context), None),
+            ResponseContext::Link(target) => (None, Some(target)),
+            ResponseContext::Absent => (None, None),
+        };
+        EntityRendering {
+            presentation: EntityPresentation {
+                format: renderer.format,
+                selection: renderer.geometry_selection,
+                language_filter,
+                fallback,
+            },
+            context,
+            head: ResponseHead {
+                context_link,
+                media_type: renderer.media_type,
+                version_adaptation,
+            },
         }
     }
 }
@@ -108,15 +164,12 @@ impl<'a> EntityBody<'a> {
 pub enum EntityPayload<'a> {
     /// One entity (clause 6.5.3.1).
     Single(EntityBody<'a>),
-    /// A collection of entities (clause 6.4.3.2, and a clause 4.5.23 flat
-    /// join).
-    Collection(Vec<EntityBody<'a>>),
 }
 
-/// A renderer with its typed entities attached, ready to write.
+/// A renderer with its typed entity attached, ready to write.
 #[derive(Debug)]
 pub struct ReadyEntityResponse<'a> {
-    /// The configuration the entities were attached to.
+    /// The configuration the entity was attached to.
     renderer: ResponseRenderer<'a>,
     /// What is being answered.
     payload: EntityPayload<'a>,
@@ -125,7 +178,7 @@ pub struct ReadyEntityResponse<'a> {
 }
 
 impl<'a> ReadyEntityResponse<'a> {
-    /// The entities `payload`, to be written under `renderer`'s configuration.
+    /// The entity `payload`, to be written under `renderer`'s configuration.
     pub(crate) const fn new(
         renderer: ResponseRenderer<'a>,
         payload: EntityPayload<'a>,
@@ -139,7 +192,7 @@ impl<'a> ReadyEntityResponse<'a> {
     }
 }
 
-impl<'a> ReadyEntityResponse<'a> {
+impl ReadyEntityResponse<'_> {
     /// Write the response body into `writer` and say how the response
     /// carrying it is written.
     ///
@@ -148,43 +201,22 @@ impl<'a> ReadyEntityResponse<'a> {
     /// Returns [`RenderError::Serialization`] when the body cannot be written,
     /// including when `writer` fails.
     pub fn render_into<W: Write>(self, writer: W) -> Result<ResponseHead, RenderError> {
-        let (version_adaptation, fallback) = match self.renderer.requested_version {
-            None => (VersionAdaptation::None, None),
-            Some(target) => (VersionAdaptation::requested(target), VersionFallback::new(target, AdaptedPayload::Entity)),
-        };
-        let (context, context_link) = match &self.renderer.context {
-            ResponseContext::Body(context) => (Some(context), None),
-            ResponseContext::Link(target) => (None, Some(target.clone())),
-            ResponseContext::Absent => (None, None),
-        };
-        let format = self.renderer.format;
-        let selection = self.renderer.geometry_selection;
-        let language_filter = self.language_filter;
-        let typed = |body: &EntityBody<'a>| -> TypedEntity<'a> { body.typed(format, language_filter, fallback) };
-        let written = match (&self.payload, self.renderer.media_type) {
-            (EntityPayload::Single(body), ResponseMediaType::Json | ResponseMediaType::JsonLd) => {
-                serde_json::to_writer(writer, &TypedEntity { context, ..typed(body) }).map_err(|error| RenderError::serialization(RenderedShape::Entity, error))
-            }
-            (EntityPayload::Collection(bodies), ResponseMediaType::Json | ResponseMediaType::JsonLd) => {
-                let entities: Vec<TypedEntity<'_>> = bodies.iter().map(typed).collect();
-                serde_json::to_writer(writer, &EntityCollection { entities: &entities, context })
-                    .map_err(|error| RenderError::serialization(RenderedShape::Entity, error))
-            }
-            (EntityPayload::Single(body), ResponseMediaType::GeoJson) => FeatureBody::new(&typed(body), selection, context)
+        let EntityRendering { presentation, context, head } = EntityRendering::of(self.renderer, self.language_filter);
+        let EntityPayload::Single(body) = self.payload;
+        let entity = typed(presentation, body);
+        match head.media_type {
+            ResponseMediaType::Json | ResponseMediaType::JsonLd => serde_json::to_writer(
+                writer,
+                &TypedEntity {
+                    context: context.as_ref(),
+                    ..entity
+                },
+            )
+            .map_err(|error| RenderError::serialization(RenderedShape::Entity, error)),
+            ResponseMediaType::GeoJson => FeatureBody::new(&entity, presentation.selection, context.as_ref())
                 .and_then(|feature| serde_json::to_writer(writer, &feature))
                 .map_err(|error| RenderError::serialization(RenderedShape::GeoJsonFeature, error)),
-            (EntityPayload::Collection(bodies), ResponseMediaType::GeoJson) => bodies
-                .iter()
-                .map(|body| FeatureBody::new(&typed(body), selection, None))
-                .collect::<Result<Vec<_>, _>>()
-                .and_then(|features| serde_json::to_writer(writer, &FeatureCollection { features, context }))
-                .map_err(|error| RenderError::serialization(RenderedShape::GeoJsonFeatureCollection, error)),
-        };
-        written?;
-        Ok(ResponseHead {
-            context_link,
-            media_type: self.renderer.media_type,
-            version_adaptation,
-        })
+        }?;
+        Ok(head)
     }
 }
