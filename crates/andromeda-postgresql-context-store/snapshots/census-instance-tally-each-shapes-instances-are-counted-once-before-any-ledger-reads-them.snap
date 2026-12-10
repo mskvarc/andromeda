@@ -1,0 +1,36 @@
+---
+source: crates/andromeda-postgresql-context-store/src/entity/census/instance_tally.rs
+---
+SELECT
+  "shape"."shape_id",
+  "shape"."types",
+  "shape"."rows",
+  "held"."name_key",
+  "held"."kind",
+  "held"."instances"
+FROM
+  (
+    SELECT
+      "census_shapes"."types",
+      "census_shapes"."names",
+      "census_shapes"."kinds",
+      "census_shapes"."rows",
+      ROW_NUMBER() OVER () AS "shape_id"
+    FROM
+      "census_shapes"
+  ) AS "shape"
+  INNER JOIN LATERAL (
+    SELECT
+      "u"."name_key",
+      "u"."kind",
+      COUNT(*) AS "instances"
+    FROM
+      (
+        SELECT
+          UNNEST("shape"."names") AS "name_key",
+          UNNEST("shape"."kinds") AS "kind"
+      ) AS "u"
+    GROUP BY
+      "u"."name_key",
+      "u"."kind"
+  ) AS "held" ON TRUE

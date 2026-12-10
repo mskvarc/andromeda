@@ -1,0 +1,26 @@
+---
+source: crates/andromeda-postgresql-context-store/src/entity/census/delta.rs
+---
+INSERT INTO
+  "entity_type_attribute_census" (
+    "entity_type_name_key",
+    "attribute_name_key",
+    "attribute_kind",
+    "instance_delta"
+  )
+SELECT
+  "t"."type_key",
+  "i"."name_key",
+  "i"."kind",
+  SUM("i"."rows" * "i"."instances")
+FROM
+  "census_instances" AS "i"
+  INNER JOIN LATERAL (
+    SELECT
+      UNNEST("i"."types") AS "type_key") AS "t" ON TRUE
+GROUP BY
+  "t"."type_key",
+  "i"."name_key",
+  "i"."kind"
+HAVING
+  SUM("i"."rows" * "i"."instances") <> (0)

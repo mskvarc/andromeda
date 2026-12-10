@@ -17,5 +17,7 @@
 pub(crate) mod delta;
 /// Replacing each key's rows with their sum.
 pub mod fold;
+/// Each written shape's attribute instances counted once per name and family.
+mod instance_tally;
 /// The discovery answers read from the ledger sums.
 pub mod read;

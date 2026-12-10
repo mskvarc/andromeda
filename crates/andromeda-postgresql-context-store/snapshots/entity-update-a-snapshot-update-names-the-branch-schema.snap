@@ -901,6 +901,41 @@ WITH
   HAVING
     SUM("signed"."sign") <> (0)
 ),
+"census_instances" AS (
+  SELECT
+    "shape"."shape_id",
+    "shape"."types",
+    "shape"."rows",
+    "held"."name_key",
+    "held"."kind",
+    "held"."instances"
+  FROM
+    (
+      SELECT
+        "census_shapes"."types",
+        "census_shapes"."names",
+        "census_shapes"."kinds",
+        "census_shapes"."rows",
+        ROW_NUMBER() OVER () AS "shape_id"
+      FROM
+        "census_shapes"
+    ) AS "shape"
+    INNER JOIN LATERAL (
+      SELECT
+        "u"."name_key",
+        "u"."kind",
+        COUNT(*) AS "instances"
+      FROM
+        (
+          SELECT
+            UNNEST("shape"."names") AS "name_key",
+            UNNEST("shape"."kinds") AS "kind"
+        ) AS "u"
+      GROUP BY
+        "u"."name_key",
+        "u"."kind"
+    ) AS "held" ON TRUE
+),
 "census_types" AS (
   INSERT INTO
     "snap_5_stg"."entity_type_census" ("entity_type_name_key", "entity_delta")
@@ -930,42 +965,31 @@ WITH
     "t"."type_key",
     "i"."name_key",
     "i"."kind",
-    SUM("census_shapes"."rows")
+    SUM("i"."rows" * "i"."instances")
   FROM
-    "census_shapes"
+    "census_instances" AS "i"
     INNER JOIN LATERAL (
       SELECT
-        UNNEST("census_shapes"."types") AS "type_key"
-    ) AS "t" ON TRUE
-    INNER JOIN LATERAL (
-      SELECT
-        UNNEST("census_shapes"."names") AS "name_key",
-        UNNEST("census_shapes"."kinds") AS "kind"
-    ) AS "i" ON TRUE
+        UNNEST("i"."types") AS "type_key") AS "t" ON TRUE
   GROUP BY
     "t"."type_key",
     "i"."name_key",
     "i"."kind"
   HAVING
-    SUM("census_shapes"."rows") <> (0)
+    SUM("i"."rows" * "i"."instances") <> (0)
 ),
 "census_attributes" AS (
   INSERT INTO
     "snap_5_stg"."attribute_census" ("attribute_name_key", "instance_delta")
   SELECT
     "i"."name_key",
-    SUM("census_shapes"."rows")
+    SUM("i"."rows" * "i"."instances")
   FROM
-    "census_shapes"
-    INNER JOIN LATERAL (
-      SELECT
-        UNNEST("census_shapes"."names") AS "name_key",
-        UNNEST("census_shapes"."kinds") AS "kind"
-    ) AS "i" ON TRUE
+    "census_instances" AS "i"
   GROUP BY
     "i"."name_key"
   HAVING
-    SUM("census_shapes"."rows") <> (0)
+    SUM("i"."rows" * "i"."instances") <> (0)
 ),
 "census_carriers" AS (
   INSERT INTO
@@ -976,23 +1000,26 @@ WITH
     )
   SELECT
     "t"."type_key",
-    "n"."name_key",
-    SUM("census_shapes"."rows")
+    "c"."name_key",
+    SUM("c"."rows")
   FROM
-    "census_shapes"
+    (
+      SELECT DISTINCT
+        "i"."shape_id",
+        "i"."types",
+        "i"."rows",
+        "i"."name_key"
+      FROM
+        "census_instances" AS "i"
+    ) AS "c"
     INNER JOIN LATERAL (
       SELECT
-        UNNEST("census_shapes"."types") AS "type_key"
-    ) AS "t" ON TRUE
-    INNER JOIN LATERAL (
-      SELECT DISTINCT
-        UNNEST("census_shapes"."names") AS "name_key"
-    ) AS "n" ON TRUE
+        UNNEST("c"."types") AS "type_key") AS "t" ON TRUE
   GROUP BY
     "t"."type_key",
-    "n"."name_key"
+    "c"."name_key"
   HAVING
-    SUM("census_shapes"."rows") <> (0)
+    SUM("c"."rows") <> (0)
 )
 SELECT
   "id",
