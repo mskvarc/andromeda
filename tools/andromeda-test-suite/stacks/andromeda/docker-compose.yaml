@@ -54,6 +54,9 @@ services:
       ANDROMEDA__REQUEST_LIMITS__MAX_GEOMETRY_POSITIONS: "100000"
       # The page ceiling of runner.env: nine entities of 935,000 bytes render past it, eight under it.
       ANDROMEDA__REQUEST_LIMITS__MAX_PAGE_BODY: "8 MiB"
+      # @context downloads refuse both loopback families, two rules an environment variable separates by a comma.
+      # No other test of the front broker downloads a @context from loopback.
+      ANDROMEDA__JSONLD__FETCH__DENIED_ADDRESSES: "127.0.0.0/8,::1"
 
   postgres-conformance:
     <<: *postgres

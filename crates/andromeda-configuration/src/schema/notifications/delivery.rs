@@ -4,6 +4,7 @@
 
 use crate::{
     address_rule::AddressRule,
+    comma_list::array_or_comma_list,
     human_duration::HumanDuration,
     mqtt_packet_limit::MqttPacketLimit,
     notification_body_limit::NotificationBodyLimit,
@@ -153,11 +154,13 @@ pub struct DeliveryConfig {
     pub private_addresses: PrivateAddresses,
     /// Addresses and subnets a notification endpoint may resolve into even
     /// when `private_addresses` is `refused`.
+    #[serde(deserialize_with = "array_or_comma_list")]
     #[schemars(
         description = "IP addresses and subnets (`\"10.2.0.0/24\"`, `\"10.3.0.17\"`, `\"fd00:1234::/48\"`) that a notification endpoint (an HTTP URL or an MQTT server) may resolve into even though `notifications.delivery.private_addresses` is `\"refused\"`. Empty by default. An entry in `notifications.delivery.denied_addresses` takes precedence."
     )]
     pub allowed_addresses: Vec<AddressRule>,
     /// Addresses and subnets a notification endpoint is never notified at.
+    #[serde(deserialize_with = "array_or_comma_list")]
     #[schemars(
         description = "IP addresses and subnets (`\"203.0.113.0/24\"`, `\"198.51.100.9\"`) that a notification endpoint (an HTTP URL or an MQTT server) must not resolve into, public ones included and whatever `notifications.delivery.private_addresses` is set to. Empty by default. Takes precedence over `notifications.delivery.allowed_addresses`."
     )]

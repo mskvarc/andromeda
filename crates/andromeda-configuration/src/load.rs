@@ -140,17 +140,7 @@ pub struct LoadedConfiguration {
 /// Returns [`LoadError::Layers`] when the layers do not read into the
 /// configuration, and [`LoadError::Invalid`] when a check refuses it.
 pub fn load(configuration_file: Option<&Path>, overrides: ListenerOverrides) -> Result<LoadedConfiguration, LoadError> {
-    let mut figment = Figment::from(Serialized::defaults(BuiltInDefaults::default()));
-    if let Some(path) = configuration_file {
-        figment = figment.merge(Toml::file(path));
-    }
-    figment = figment.merge(environment_layer());
-    if let Some(host) = overrides.host {
-        figment = figment.merge(Serialized::default("server.host", host));
-    }
-    if let Some(port) = overrides.port {
-        figment = figment.merge(Serialized::default("server.port", port));
-    }
+    let figment = layers(configuration_file, overrides);
     let mut config: BrokerConfig = figment.extract().map_err(|error| LoadError::Layers(Box::new(error)))?;
     let writing_layers = WritingLayers {
         file: configuration_file.map(|path| (path, Figment::from(Toml::file(path)))),
@@ -163,6 +153,23 @@ pub fn load(configuration_file: Option<&Path>, overrides: ListenerOverrides) -> 
     config.jsonld.resolve_preload_paths(&configuration_directory);
     validate(&config)?;
     Ok(LoadedConfiguration { config, ignored })
+}
+
+/// Every layer in increasing precedence: the built-in defaults, the file when
+/// there is one, the environment, then the listener overrides.
+fn layers(configuration_file: Option<&Path>, overrides: ListenerOverrides) -> Figment {
+    let mut figment = Figment::from(Serialized::defaults(BuiltInDefaults::default()));
+    if let Some(path) = configuration_file {
+        figment = figment.merge(Toml::file(path));
+    }
+    figment = figment.merge(environment_layer());
+    if let Some(host) = overrides.host {
+        figment = figment.merge(Serialized::default("server.host", host));
+    }
+    if let Some(port) = overrides.port {
+        figment = figment.merge(Serialized::default("server.port", port));
+    }
+    figment
 }
 
 /// The `ANDROMEDA__` environment layer: `__` nests, and every value is a

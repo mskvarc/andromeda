@@ -14,7 +14,7 @@ mod example;
 pub mod json_schema;
 mod key_listing;
 mod rule_descriptor;
-mod schema_node;
+pub(crate) mod schema_node;
 pub mod template;
 
 #[cfg(test)]

@@ -251,6 +251,29 @@ impl SchemaNode {
         })
     }
 
+    /// Whether the value is a list of scalars, or one of the shapes it may
+    /// take is, as a CORS rule is a keyword or a list.
+    #[cfg(test)]
+    fn is_scalar_list(&self) -> bool {
+        let scalar_array = self.types.writable().contains(&"array") && !self.items.as_deref().is_some_and(SchemaNode::names_its_keys);
+        scalar_array || self.any_of.iter().any(SchemaNode::is_scalar_list)
+    }
+
+    /// The dotted path of every list setting below this node: a key whose
+    /// value is a list of scalars or may be written as one. A list of tables
+    /// is no list setting, since only the file can write it.
+    #[cfg(test)]
+    pub(crate) fn list_paths(&self, prefix: &str) -> Vec<String> {
+        self.properties
+            .iter()
+            .flat_map(|(name, node)| {
+                let path = if prefix.is_empty() { name.clone() } else { format!("{prefix}.{name}") };
+                if node.is_scalar_list() { vec![path] } else { node.list_paths(&path) }
+            })
+            .chain(self.any_of.iter().flat_map(|shape| shape.list_paths(prefix)))
+            .collect()
+    }
+
     /// The dotted path of every key the configuration names below this node:
     /// a value, a value that may also be written as a table, or a table whose
     /// keys are the operator's own.

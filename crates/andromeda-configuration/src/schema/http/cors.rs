@@ -1,14 +1,8 @@
 //! Cross-Origin Resource Sharing policy for browser-facing clients.
 
-use crate::human_duration::HumanDuration;
+use crate::{comma_list::comma_separated, human_duration::HumanDuration};
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
-use serde::{
-    Deserialize,
-    Deserializer,
-    Serialize,
-    Serializer,
-    de::{Error as DeError, value::StrDeserializer},
-};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::borrow::Cow;
 use strum::{Display, EnumString};
 use url::Url;
@@ -128,13 +122,7 @@ macro_rules! cors_rule {
                         $($token => Ok($name::$variant),)+
                         // An environment variable writes a list as its members
                         // separated by commas.
-                        members => members
-                            .split(',')
-                            .map(str::trim)
-                            .filter(|member| !member.is_empty())
-                            .map(|member| <$elem>::deserialize(StrDeserializer::<D::Error>::new(member)).map_err(DeError::custom))
-                            .collect::<Result<Vec<$elem>, D::Error>>()
-                            .map($name::List),
+                        members => comma_separated::<Vec<$elem>, $elem, D::Error>(members).map($name::List),
                     },
                     RuleRepr::List(values) => Ok($name::List(values)),
                 }
