@@ -254,7 +254,7 @@ pub(super) fn supervise_tasks(
     register_mqtt_health_probe(&task_supervisor, &storage.tenant, transport)?;
     let entity_subscriptions = Arc::new(storage.background.subscription_repository()) as Arc<dyn SubscriptionStore>;
     let csource_subscriptions = Arc::new(storage.background.csource_subscription_repository()) as Arc<dyn SubscriptionStore>;
-    let notification_query = compose_notification_query(storage, &storage.background, &services.state.forwarding, config);
+    let notification_query = compose_notification_query(storage, &storage.background, &services.tenant_services.forwarding, config);
     let notification_processor = compose_notification_processor(
         storage,
         &storage.background,
@@ -269,7 +269,7 @@ pub(super) fn supervise_tasks(
         storage,
         &config.notifications,
         notification_processor,
-        change_evaluation(config, storage, &services.state.forwarding, transport, entity.commits()),
+        change_evaluation(config, storage, &services.tenant_services.forwarding, transport, entity.commits()),
         EntityNotificationStreams {
             entity_changes: entity_receiver,
             handoffs: entity.handoffs().clone(),
@@ -283,7 +283,7 @@ pub(super) fn supervise_tasks(
     )?;
     register_expiry_workers(&task_supervisor, config, storage, services, &registration, &pacer)?;
     register_context_hit_flush(&task_supervisor, storage.hit_flush.as_ref())?;
-    if let Some(forwarding) = &services.state.subscription_forwarding {
+    if let Some(forwarding) = &services.tenant_services.subscription_forwarding {
         register_placement_resumption(&task_supervisor, Arc::clone(&pacer), Arc::clone(forwarding))?;
     }
     let periodic = PeriodicSweepDrive {

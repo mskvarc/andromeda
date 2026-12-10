@@ -31,7 +31,7 @@ mod tenancy_startup;
 mod tenant_factory;
 mod tenant_janitor;
 mod tenant_loading;
-mod tenant_state;
+mod tenant_services;
 mod tenant_waker;
 
 use crate::outcome::ProcessExitOutcome;

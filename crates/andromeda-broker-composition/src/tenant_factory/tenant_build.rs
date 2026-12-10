@@ -32,7 +32,7 @@ use crate::{
         tenant_stores::TenantStores,
         transport::construct_dispatcher,
     },
-    tenant_state::AndromedaState,
+    tenant_services::TenantServices,
 };
 use andromeda_context_commit::{commit_consequence_publisher::CommitConsequencePublisher, committer::ContextCommitter};
 use andromeda_postgresql_atomic_write::{committer::PostgresAtomicCommitter, history_mode::TemporalHistoryCommitMode};
@@ -54,13 +54,13 @@ pub(super) struct TenantCommitters {
 }
 
 /// Build every service, repository and worker one tenant needs.
-pub(super) async fn build_tenant_state(
+pub(super) async fn build_tenant_services(
     config: &TenantFactoryConfig,
     access: &TenantDatabaseAccess<'_>,
     tenant: &TenantRef,
     task_supervisor: TaskSupervisor,
     subscription_router: &Arc<dyn ForwardedSubscriptionRouter>,
-) -> Result<(AndromedaState, BrokerTenantRuntime), TenantAssemblyError> {
+) -> Result<(TenantServices, BrokerTenantRuntime), TenantAssemblyError> {
     let signals = TenantSignals::new(config.notifications.evaluation.max_queued_changes);
     // The spatial catch-up drain's wake channel is created before the index it
     // serves, which holds its handle from the seed on.
@@ -165,7 +165,7 @@ pub(super) async fn build_tenant_state(
         background: storage.background.pool.clone(),
     };
     Ok((
-        services.state,
+        services.tenant_services,
         BrokerTenantRuntime::new(storage.hit_flush, supervision, dispatcher, pools, pacer, periodic_due),
     ))
 }

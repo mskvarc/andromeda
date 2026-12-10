@@ -15,7 +15,7 @@ use crate::{
         tasks::TenantSignals,
         temporal_history::TemporalPorts,
     },
-    tenant_state::AndromedaState,
+    tenant_services::TenantServices,
 };
 use andromeda_context_commit::committer::ContextCommitter;
 use andromeda_context_registry::{service::ContextRegistryService, store::ContextRegistryStore};
@@ -61,10 +61,10 @@ use andromeda_temporal::{
 use andromeda_tenancy::context_source_alias::ContextSourceAliases;
 use std::sync::Arc;
 
-/// Request-facing state and the scheduled operations composed with it.
+/// Request-facing services and the scheduled operations composed with them.
 pub(super) struct ConstructedServices {
     /// The services every route of the tenant reaches.
-    pub(super) state: AndromedaState,
+    pub(super) tenant_services: TenantServices,
     /// The preparation the scheduled sweep drives; the Snapshot service starts
     /// the same one at create time.
     pub(super) snapshot_preparation: Arc<SnapshotPreparation>,
@@ -161,7 +161,7 @@ pub(super) fn construct_services(
         config.request_limits.timeout.duration(),
     );
     let expiring_subscriptions = compose_expiring_subscriptions(storage, signals, subscription_admission, subscriptions.forwarding.as_ref());
-    let state = AndromedaState {
+    let tenant_services = TenantServices {
         live_target: storage.live_target.clone(),
         entities,
         entity_query,
@@ -194,7 +194,7 @@ pub(super) fn construct_services(
         snapshots,
     };
     Ok(ConstructedServices {
-        state,
+        tenant_services,
         snapshot_preparation,
         expiring_subscriptions,
     })
