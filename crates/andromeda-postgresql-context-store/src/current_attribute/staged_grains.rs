@@ -1,18 +1,21 @@
 //! The grains an update moves or removes, and the Entities whose staged rows
 //! are every row they keep, staged beside the rows it writes whole.
 //!
-//! A grain travels as its Entity's identifier, its attribute name key, its
-//! `datasetId` and the ordinal it moves to, null for a grain removed. The
-//! grains are expanded with `UNNEST` under the alias `g`, in the common table
-//! expression `grains`; the Entities whose rows are overwritten travel as one
-//! identifier array.
+//! A moved grain travels as its Entity's identifier, its attribute name key,
+//! its `datasetId` and the ordinal it moves to. The moved grains are expanded
+//! with `UNNEST` under the alias `g`, in the common table expression `grains`;
+//! the removed grains travel as key sets ([`StagedRemovals`]), and the
+//! Entities whose rows are overwritten as one identifier array.
 
-use crate::current_attribute::row_edit::{EditReach, InstanceGrain, RowEdit};
+use crate::current_attribute::{
+    row_edit::{EditReach, InstanceGrain, RowEdit},
+    staged_removals::{RemovalArrays, StagedRemovals},
+};
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_postgresql_attribute_instance::{flatten::FlattenError, name_keys::NameKeys};
 use andromeda_postgresql_schema::current::{CurrentAttributes, Entities};
 use andromeda_postgresql_seaquery::{
-    pg_array::{nullable_array, text_array},
+    pg_array::text_array,
     pg_type::PostgresType,
     unnest::{UnnestAliased, UnnestColumn, unnest_call},
 };
@@ -28,7 +31,7 @@ use sea_query::{CommonTableExpression, Expr, Iden, Query, SimpleExpr};
 struct Staged;
 
 /// The common table expression, `grains`, an update reads the grains it moves
-/// or removes from.
+/// from.
 #[derive(Iden, Clone, Copy)]
 #[iden = "grains"]
 pub(crate) struct Grains;
@@ -46,13 +49,16 @@ fn staged_columns() -> [UnnestColumn; 4] {
 /// The arrays an update's grains stage, as the expressions standing for them
 /// in the statement.
 pub(crate) struct GrainArrays {
-    /// One array per grain staging column, in [`staged_columns`] order.
-    pub(crate) grains: [SimpleExpr; 4],
+    /// One array of the moved grains per grain staging column, in
+    /// [`staged_columns`] order.
+    pub(crate) moved: [SimpleExpr; 4],
+    /// The removed grains, one key set per Entity and attribute.
+    pub(crate) removed: RemovalArrays,
     /// The identifiers of the Entities whose rows are overwritten.
     pub(crate) overwritten: SimpleExpr,
 }
 
-/// The `grains` CTE over the four grain `arrays`:
+/// The `grains` CTE over the four moved grain `arrays`:
 /// `grains AS (SELECT g.id, g.attribute_name_key, g.dataset_key, g.ordinal FROM UNNEST(…) AS g(…))`.
 ///
 /// The statement it joins must be passed through [`with_grains_alias`] to name
@@ -75,18 +81,21 @@ pub(crate) fn with_grains_alias<S>(statement: UnnestAliased<S>) -> UnnestAliased
     statement.with_columns(Staged, &staged_columns())
 }
 
-/// The grains of many Entities' edits, one vector per staged column, and the
-/// Entities whose staged rows are every row they keep.
+/// The grains of many Entities' edits: the moved ones one vector per staged
+/// column, the removed ones as key sets, and the Entities whose staged rows
+/// are every row they keep.
 #[derive(Debug, Default)]
 pub struct StagedGrains<'a> {
-    /// The identifier of the Entity each grain belongs to.
+    /// The identifier of the Entity each moved grain belongs to.
     entity_ids: Vec<&'a str>,
-    /// `attribute_name_key`.
+    /// The `attribute_name_key` of each moved grain.
     attribute_name_keys: Vec<i32>,
-    /// `dataset_key`.
+    /// The `dataset_key` of each moved grain.
     dataset_keys: Vec<&'a str>,
-    /// The ordinal a moved grain takes, null for a removed one.
-    ordinals: Vec<Option<i32>>,
+    /// The ordinal each moved grain takes.
+    ordinals: Vec<i32>,
+    /// The removed grains.
+    removed: StagedRemovals<'a>,
     /// The Entities whose staged rows are every row they keep.
     overwritten: Vec<&'a str>,
 }
@@ -97,46 +106,47 @@ impl<'a> StagedGrains<'a> {
     /// # Errors
     ///
     /// Returns [`FlattenError::UnresolvedAttribute`] when a grain's attribute
-    /// name has no key in `keys`.
+    /// name has no key in `keys`, and [`FlattenError::TooManyInstances`] when
+    /// the removed grains pass what their bounds count.
     pub fn push(&mut self, entity: &'a Identifier, edit: &RowEdit<'a>, keys: &NameKeys) -> Result<(), FlattenError> {
         match edit.reach {
             EditReach::EveryRow => self.overwritten.push(entity.as_str()),
             EditReach::NamedRows => {}
         }
-        let moved = edit.moved.iter().map(|moved| (moved.grain, Some(moved.ordinal)));
-        let removed = edit.removed.iter().map(|grain| (*grain, None));
-        for (InstanceGrain { name, dataset_id }, ordinal) in moved.chain(removed) {
+        for moved in &edit.moved {
+            let InstanceGrain { name, dataset_id } = moved.grain;
             let key = keys.attribute(name).ok_or_else(|| FlattenError::UnresolvedAttribute(name.clone()))?;
             self.entity_ids.push(entity.as_str());
             self.attribute_name_keys.push(key.get());
             self.dataset_keys.push(DatasetKey::of(dataset_id).as_str());
-            self.ordinals.push(ordinal);
+            self.ordinals.push(moved.ordinal);
         }
-        Ok(())
+        self.removed.push(entity, &edit.removed, keys)
     }
 
-    /// The number of grains staged.
+    /// The number of grains staged, moved and removed.
     #[must_use]
     pub const fn len(&self) -> usize {
-        self.entity_ids.len()
+        self.entity_ids.len() + self.removed.len()
     }
 
     /// Whether no grain is staged.
     #[must_use]
     pub const fn is_empty(&self) -> bool {
-        self.entity_ids.is_empty()
+        self.entity_ids.is_empty() && self.removed.is_empty()
     }
 
-    /// The grain columns and the overwritten Entities as the expressions
-    /// standing for them in the statement.
+    /// The grain columns, the removal key sets and the overwritten Entities
+    /// as the expressions standing for them in the statement.
     pub(crate) fn into_arrays(self) -> GrainArrays {
         GrainArrays {
-            grains: [
+            moved: [
                 text_array(&self.entity_ids),
                 Expr::val(self.attribute_name_keys),
                 text_array(&self.dataset_keys),
-                nullable_array(self.ordinals),
+                Expr::val(self.ordinals),
             ],
+            removed: self.removed.into_arrays(),
             overwritten: text_array(&self.overwritten),
         }
     }
@@ -165,10 +175,11 @@ mod tests {
         "urn:ngsi-ld:Building:1".parse().expect("a valid identifier")
     }
 
-    /// A moved grain carries the ordinal it moves to and a removed one none;
-    /// an edit that names its rows overwrites nothing.
+    /// A moved grain carries the ordinal it moves to, and a removed one is
+    /// staged among the key sets, not beside it; an edit that names its rows
+    /// overwrites nothing.
     #[test]
-    fn a_moved_grain_carries_its_ordinal_and_a_removed_one_none() {
+    fn a_moved_grain_carries_its_ordinal() {
         let (level, pressure) = (name("https://ex.org/level"), name("https://ex.org/pressure"));
         let first: Identifier = "urn:ds:1".parse().expect("a valid dataset identifier");
         let keys = NameKeys::new(
@@ -193,9 +204,11 @@ mod tests {
         let id = entity();
         let mut grains = StagedGrains::default();
         grains.push(&id, &edit, &keys).expect("every grain resolves");
-        pretty_assertions::assert_eq!(grains.attribute_name_keys, vec![4, 3]);
-        pretty_assertions::assert_eq!(grains.dataset_keys, vec!["", "urn:ds:1"]);
-        pretty_assertions::assert_eq!(grains.ordinals, vec![Some(2), None]);
+        pretty_assertions::assert_eq!(grains.attribute_name_keys, vec![4]);
+        pretty_assertions::assert_eq!(grains.dataset_keys, vec![""]);
+        pretty_assertions::assert_eq!(grains.ordinals, vec![2]);
+        pretty_assertions::assert_eq!(grains.removed.len(), 1);
+        pretty_assertions::assert_eq!(grains.len(), 2);
         pretty_assertions::assert_eq!(grains.overwritten, Vec::<&str>::new());
     }
 
@@ -216,18 +229,22 @@ mod tests {
         pretty_assertions::assert_eq!(grains.overwritten, vec!["urn:ngsi-ld:Building:1"]);
     }
 
-    /// A grain whose name the dictionary did not resolve cannot be staged.
+    /// A moved grain whose name the dictionary did not resolve cannot be
+    /// staged.
     #[test]
-    fn a_grain_without_a_key_is_refused() {
+    fn a_moved_grain_without_a_key_is_refused() {
         let level = name("https://ex.org/level");
         let edit = RowEdit {
             reach: EditReach::NamedRows,
             written: Vec::new(),
-            moved: Vec::new(),
-            removed: vec![InstanceGrain {
-                name: &level,
-                dataset_id: None,
+            moved: vec![MovedInstance {
+                grain: InstanceGrain {
+                    name: &level,
+                    dataset_id: None,
+                },
+                ordinal: 0,
             }],
+            removed: Vec::new(),
         };
         let id = entity();
         assert!(StagedGrains::default().push(&id, &edit, &NameKeys::default()).is_err());
@@ -235,23 +252,9 @@ mod tests {
 
     #[test]
     fn the_grain_staging_names_one_column_per_array() {
-        let id = entity();
-        let mut grains = StagedGrains::default();
-        grains
-            .push(
-                &id,
-                &RowEdit {
-                    reach: EditReach::EveryRow,
-                    written: Vec::new(),
-                    moved: Vec::new(),
-                    removed: Vec::new(),
-                },
-                &NameKeys::default(),
-            )
-            .expect("no grain to resolve");
-        let GrainArrays { grains, .. } = grains.into_arrays();
+        let GrainArrays { moved, .. } = StagedGrains::default().into_arrays();
         let mut with_clause = WithClause::new();
-        with_clause.cte(grains_cte(grains));
+        with_clause.cte(grains_cte(moved));
         let sql = text_of(&with_grains_alias(UnnestAliased::new(with_clause.query(Query::select().take()))));
         assert!(
             sql.contains("UNNEST($1::text[], $2::integer[], $3::text[], $4::integer[]) AS g(id, attribute_name_key, dataset_key, ordinal)"),

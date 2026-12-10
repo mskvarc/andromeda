@@ -1,10 +1,10 @@
 //! The statements that write an Entity's `current_attributes` rows from the
-//! `instances` and `grains` stagings, inside the statement that writes its
-//! Entity row.
+//! `instances`, `grains` and removal group stagings, inside the statement that
+//! writes its Entity row.
 //!
 //! Each reads an anchor: the common table expression holding the key and
 //! identifier of every Entity row the statement wrote. Only the Entities the
-//! anchor holds get rows, and a staged row or grain finds its Entity by
+//! anchor holds get rows, and a staged row, grain or group finds its Entity by
 //! identifier. Every depth of an instance's sub-attribute tree travels inside
 //! its row, so one statement writes an Entity of any nesting.
 //!
@@ -13,12 +13,14 @@
 //! writes whole update their stored grain or are inserted, the rows that only
 //! move take their new ordinal, and the grains it removes are deleted. The
 //! sets are disjoint, so the statements run together without touching a row
-//! twice. A rewrite, a move and a deletion each read their staged rows or
-//! grains behind a fence and reach each stored row through one probe of its
-//! primary key, so each costs the rows it stages whatever the statistics of
-//! `current_attributes` say, even when they still describe the table before a
-//! large write. The deletion of an overwritten Entity's rows has no grain to
-//! probe for and tests every stored row of that Entity as a hashed set.
+//! twice. A rewrite and a move each read their staged rows or grains behind a
+//! fence and reach each stored row through one probe of its primary key; a
+//! deletion reads its (Entity, attribute) groups behind a fence and reaches
+//! each group's rows through one index scan of its key set. Each costs the
+//! rows it stages whatever the statistics of `current_attributes` say, even
+//! when they still describe the table before a large write. The deletion of an
+//! overwritten Entity's rows has no grain to probe for and tests every stored
+//! row of that Entity as a hashed set.
 //!
 //! A stored grain an instance rewrites is updated through a probe of its
 //! primary key, and a grain no row stores is inserted plainly: no
@@ -33,6 +35,7 @@
 use crate::{
     current_attribute::{
         staged_grains::Grains,
+        staged_removals::{KeyBound, RemovalArrays, removal_groups},
         staging::{Instances, written_columns},
     },
     error::ContextStoreError,
@@ -40,7 +43,14 @@ use crate::{
 use andromeda_context_space::context_target::ContextTarget;
 use andromeda_postgresql_branch::table_of;
 use andromeda_postgresql_schema::current::{CurrentAttributes, Entities};
-use andromeda_postgresql_seaquery::{delete_using::DeleteUsing, fenced_relation::FencedRelation, literal::int_literal, pg_array::any};
+use andromeda_postgresql_seaquery::{
+    cast::cast,
+    delete_using::DeleteUsing,
+    fenced_relation::FencedRelation,
+    literal::int_literal,
+    pg_array::{any, array_slice},
+    pg_type::PostgresType,
+};
 use sea_query::{
     CommonTableExpression,
     DeleteStatement,
@@ -57,7 +67,7 @@ use sea_query::{
     UpdateStatement,
 };
 
-/// The grains an update removes, read behind their fence, `removed`.
+/// The removal groups of an update, read behind their fence, `removed`.
 #[derive(Iden, Clone, Copy)]
 #[iden = "removed"]
 struct Removed;
@@ -67,11 +77,11 @@ struct Removed;
 #[iden = "reordered"]
 struct Reordered;
 
-/// A stored row a removed grain deletes, `doomed`.
+/// A stored row a removal group deletes, `doomed`.
 ///
 /// Spelled nowhere else in a statement, so the single `AS "doomed"` the
 /// deletion's target renders is the one [`with_dropped_using`] joins the
-/// removed grains after.
+/// removal groups after.
 #[derive(Iden, Clone, Copy)]
 #[iden = "doomed"]
 struct Doomed;
@@ -86,26 +96,6 @@ struct Restated;
 #[derive(Iden, Clone, Copy)]
 #[iden = "stored"]
 struct Stored;
-
-/// What an update does to the stored row of a grain it stages.
-#[derive(Clone, Copy)]
-enum GrainEdit {
-    /// The row takes the ordinal the grain carries.
-    Moved,
-    /// The row is deleted; the grain carries no ordinal.
-    Removed,
-}
-
-impl GrainEdit {
-    /// The grains staged for this edit.
-    fn staged(self) -> SimpleExpr {
-        let ordinal = Expr::col((Grains, CurrentAttributes::Ordinal));
-        match self {
-            GrainEdit::Moved => ordinal.is_not_null(),
-            GrainEdit::Removed => ordinal.is_null(),
-        }
-    }
-}
 
 /// The columns a stored row takes from the row an update writes in its place:
 /// every written column but the grain it is matched by and `created_at`, which
@@ -217,18 +207,26 @@ pub(crate) fn added_rows(target: &ContextTarget, anchor: impl IntoIden) -> Resul
 /// The rows an update keeps as they are but at another written position, for
 /// every Entity `anchor` holds:
 /// `UPDATE current_attributes SET ordinal = reordered.ordinal
-/// FROM (SELECT anchor.entity_key, grains.attribute_name_key, grains.dataset_key, grains.ordinal FROM anchor JOIN grains ON grains.id = anchor.id WHERE grains.ordinal IS NOT NULL OFFSET 0) AS reordered
+/// FROM (SELECT anchor.entity_key, grains.attribute_name_key, grains.dataset_key, grains.ordinal FROM anchor JOIN grains ON grains.id = anchor.id OFFSET 0) AS reordered
 /// WHERE current_attributes.entity_key = reordered.entity_key AND … AND (current_attributes.ordinal) IS DISTINCT FROM (reordered.ordinal)`.
 ///
 /// The fence keeps the moved grains a relation of their own, so PostgreSQL
 /// reaches each stored row through `pk_ca_grain` by its full key, one probe
 /// per moved grain, whatever the statistics of either side say, and the move
-/// costs the grains it moves however many rows their Entities hold. A move is
-/// staged only for a grain whose ordinal changed, so the `IS DISTINCT FROM`
-/// guard holds on every row the probe reaches.
+/// costs the grains it moves however many rows their Entities hold. `grains`
+/// holds moved grains alone, and a move is staged only for a grain whose
+/// ordinal changed, so the `IS DISTINCT FROM` guard holds on every row the
+/// probe reaches.
 pub(crate) fn moved_rows(target: &ContextTarget, anchor: impl IntoIden) -> UpdateStatement {
-    let mut moved = staged_grains(&anchor.into_iden(), GrainEdit::Moved);
-    moved.column((Grains, CurrentAttributes::Ordinal));
+    let anchor = anchor.into_iden();
+    let moved = Query::select()
+        .expr(Expr::col((anchor.clone(), Entities::EntityKey)))
+        .column((Grains, CurrentAttributes::AttributeNameKey))
+        .column((Grains, CurrentAttributes::DatasetKey))
+        .column((Grains, CurrentAttributes::Ordinal))
+        .from(anchor.clone())
+        .join(JoinType::Join, Grains, Expr::col((Grains, Entities::Id)).equals((anchor, Entities::Id)))
+        .take();
     FencedRelation::new(moved, Reordered).probe_update(
         table_of(target, CurrentAttributes::Table),
         &CurrentAttributes::Table.into_iden(),
@@ -238,35 +236,45 @@ pub(crate) fn moved_rows(target: &ContextTarget, anchor: impl IntoIden) -> Updat
 }
 
 /// The deletion of the stored rows an update removes, and the relation of
-/// removed grains it joins.
+/// removal groups it joins.
 pub(crate) struct DroppedRows {
-    /// The removed grains of every Entity the anchor holds, each as its
-    /// primary key, as the common table expression the deletion joins:
-    /// `removed AS NOT MATERIALIZED (SELECT anchor.entity_key, grains.attribute_name_key, grains.dataset_key FROM anchor JOIN grains ON grains.id = anchor.id WHERE grains.ordinal IS NULL OFFSET 0)`.
+    /// The removal groups of every Entity the anchor holds, each beside its
+    /// Entity's key, as the common table expression the deletion joins:
+    /// `removed AS NOT MATERIALIZED (SELECT anchor.entity_key, k.attribute_name_key, k.first_key, k.last_key
+    /// FROM anchor JOIN UNNEST(<groups>) AS k(id, attribute_name_key, first_key, last_key) ON k.id = anchor.id OFFSET 0)`.
     pub(crate) removed: CommonTableExpression,
     /// The deletion, its `USING removed` spelled by [`with_dropped_using`]:
     /// `DELETE FROM current_attributes AS doomed WHERE doomed.entity_key = removed.entity_key AND …`.
     pub(crate) deletion: DeleteStatement,
 }
 
-/// The stored rows an update removes, for every Entity `anchor` holds:
+/// The stored rows an update removes, for every Entity `anchor` holds, each
+/// (Entity, attribute) group reading its dataset keys as the slice of the
+/// staged `keys` its bounds give:
 /// `DELETE FROM current_attributes AS doomed USING removed
-/// WHERE doomed.entity_key = removed.entity_key AND doomed.attribute_name_key = removed.attribute_name_key AND doomed.dataset_key = removed.dataset_key`.
+/// WHERE doomed.entity_key = removed.entity_key AND doomed.attribute_name_key = removed.attribute_name_key
+/// AND doomed.dataset_key = ANY(($keys::text[])[removed.first_key:removed.last_key])`.
 ///
 /// PostgreSQL folds `removed` into the deletion as
-/// `(SELECT … OFFSET 0) AS removed`, and the fence keeps the removed grains a
-/// relation of their own, so PostgreSQL reaches each stored row through
-/// `pk_ca_grain` by its full key, one probe per removed grain, whatever the
-/// statistics of either side say: right after a large write the statistics of
-/// `current_attributes` can still read one row over pages that hold tens of
-/// thousands. The deletion costs the grains it removes however many rows
-/// their Entities hold.
-pub(crate) fn dropped_rows(target: &ContextTarget, anchor: impl IntoIden) -> DroppedRows {
-    let removed = FencedRelation::new(staged_grains(&anchor.into_iden(), GrainEdit::Removed), Removed);
-    let deletion = removed.probe_delete(
+/// `(SELECT … OFFSET 0) AS removed`, and the fence keeps the groups a relation
+/// of their own, so each group is one scan of `pk_ca_grain` whose index
+/// condition holds its whole key set, whatever the statistics of either side
+/// say: right after a large write the statistics of `current_attributes` can
+/// still read one row over pages that hold tens of thousands. The scan
+/// descends once and walks the leaves across the sorted keys, so removing one
+/// grain costs one descent and removing an Attribute's tail one range walk
+/// over it, however many rows the Entity holds. The comparison follows the
+/// column's `collate "C"`, the order the keys are staged in.
+pub(crate) fn dropped_rows(target: &ContextTarget, anchor: impl IntoIden, staged: RemovalArrays) -> DroppedRows {
+    let RemovalArrays { groups, keys } = staged;
+    let removed = FencedRelation::new(removal_groups(&anchor.into_iden(), groups), Removed);
+    let key_set = array_slice(cast(keys, PostgresType::TextArray), &Removed, &KeyBound::FirstKey, &KeyBound::LastKey);
+    let deletion = removed.key_set_delete(
         table_of(target, CurrentAttributes::Table),
         &Doomed.into_iden(),
-        &GRAIN_COLUMNS.map(IntoIden::into_iden),
+        &[CurrentAttributes::EntityKey.into_iden(), CurrentAttributes::AttributeNameKey.into_iden()],
+        &CurrentAttributes::DatasetKey.into_iden(),
+        key_set,
     );
     DroppedRows {
         removed: removed.common_table(),
@@ -274,36 +282,10 @@ pub(crate) fn dropped_rows(target: &ContextTarget, anchor: impl IntoIden) -> Dro
     }
 }
 
-/// `statement`, the deletion of [`dropped_rows`] joining the removed grains:
+/// `statement`, the deletion of [`dropped_rows`] joining the removal groups:
 /// `DELETE FROM current_attributes AS doomed USING removed …`.
 pub(crate) fn with_dropped_using<S>(statement: S) -> DeleteUsing<S> {
     DeleteUsing::new(statement).using(Doomed, [Removed.into_iden()])
-}
-
-/// The grains staged for `edit`, each as its primary key:
-/// `SELECT anchor.entity_key, grains.attribute_name_key, grains.dataset_key FROM anchor JOIN grains ON grains.id = anchor.id WHERE <edit>`.
-fn staged_grains(anchor: &DynIden, edit: GrainEdit) -> SelectStatement {
-    edited_grains(anchor, edit).exprs(staged_grain_parts(anchor)).take()
-}
-
-/// The grains staged for `edit`, each paired with its Entity, with nothing
-/// selected yet: `… FROM anchor JOIN grains ON grains.id = anchor.id WHERE <edit>`.
-fn edited_grains(anchor: &DynIden, edit: GrainEdit) -> SelectStatement {
-    Query::select()
-        .from(anchor.clone())
-        .join(JoinType::Join, Grains, Expr::col((Grains, Entities::Id)).equals((anchor.clone(), Entities::Id)))
-        .and_where(edit.staged())
-        .take()
-}
-
-/// A staged grain's primary key, its Entity's key from `anchor`:
-/// `anchor.entity_key, grains.attribute_name_key, grains.dataset_key`.
-fn staged_grain_parts(anchor: &DynIden) -> [SimpleExpr; 3] {
-    [
-        Expr::col((anchor.clone(), Entities::EntityKey)),
-        Expr::col((Grains, CurrentAttributes::AttributeNameKey)),
-        Expr::col((Grains, CurrentAttributes::DatasetKey)),
-    ]
 }
 
 /// The stored rows of every Entity `anchor` holds whose identifier is in
@@ -367,22 +349,22 @@ fn stored(column: CurrentAttributes) -> SimpleExpr {
 
 #[cfg(test)]
 mod tests {
-    use crate::current_attribute::write::{
-        DroppedRows,
-        added_rows,
-        dropped_rows,
-        inserted_rows,
-        moved_rows,
-        rewritten_rows,
-        vanished_rows,
-        with_dropped_using,
+    use crate::current_attribute::{
+        staged_removals::{RemovalArrays, StagedRemovals, with_removals_alias},
+        write::{DroppedRows, added_rows, dropped_rows, inserted_rows, moved_rows, rewritten_rows, vanished_rows, with_dropped_using},
     };
     use andromeda_context_space::context_target::ContextTarget;
-    use andromeda_postgresql_seaquery::assert_statement_snapshot;
+    use andromeda_postgresql_seaquery::{assert_statement_snapshot, unnest::UnnestAliased};
     use sea_query::{Alias, CommonTableExpression, Expr, PostgresQueryBuilder, Query, SimpleExpr, WithClause};
 
     fn anchor() -> Alias {
         Alias::new("ins")
+    }
+
+    /// The removal groups and dataset keys as the bound arrays the update
+    /// binds.
+    fn removals() -> RemovalArrays {
+        StagedRemovals::default().into_arrays()
     }
 
     /// The overwritten Entities as the one bound text array the update binds.
@@ -432,18 +414,22 @@ mod tests {
         );
     }
 
-    /// Clause 4.5.5: deleting one dataset instance deletes the row of that
-    /// grain, reached from its fenced removed grain, folded into the deletion
-    /// and joined in `USING`, through one probe of its primary key.
+    /// Clause 4.5.5: deleting dataset instances deletes the rows of those
+    /// grains. Each (Entity, attribute) group is read from the staged groups
+    /// joined to its Entity behind the fence, folded into the deletion and
+    /// joined in `USING`, and reaches its rows by the Entity's and attribute's
+    /// keys and its slice of the staged dataset keys.
     #[test]
-    fn a_removed_grain_is_deleted_through_a_probe_of_its_key() {
-        let DroppedRows { removed, deletion } = dropped_rows(&ContextTarget::Live, anchor());
+    fn dropped_rows_delete_each_group_through_one_key_set() {
+        let DroppedRows { removed, deletion } = dropped_rows(&ContextTarget::Live, anchor(), removals());
         let mut with = WithClause::new();
         with.cte(removed)
             .cte(CommonTableExpression::new().table_name(Alias::new("dropped")).query(deletion).to_owned());
         assert_statement_snapshot!(
-            "current-attribute-write-a-removed-grain-is-deleted-through-a-probe-of-its-key",
-            with_dropped_using(with.query(Query::select().column(Alias::new("id")).from(anchor()).take()))
+            "current-attribute-dropped-rows-delete-each-group-through-one-key-set",
+            with_dropped_using(with_removals_alias(UnnestAliased::new(
+                with.query(Query::select().column(Alias::new("id")).from(anchor()).take())
+            )))
         );
     }
 
@@ -468,7 +454,7 @@ mod tests {
         let moved = moved_rows(&target, anchor()).to_string(PostgresQueryBuilder);
         assert!(moved.contains(r#"UPDATE "snap_5_stg"."current_attributes""#), "{moved}");
         for delete in [
-            dropped_rows(&target, anchor()).deletion.to_string(PostgresQueryBuilder),
+            dropped_rows(&target, anchor(), removals()).deletion.to_string(PostgresQueryBuilder),
             vanished_rows(&target, anchor(), overwritten()).to_string(PostgresQueryBuilder),
         ] {
             assert!(delete.contains(r#"DELETE FROM "snap_5_stg"."current_attributes""#), "{delete}");

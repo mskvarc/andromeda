@@ -1,0 +1,40 @@
+---
+source: crates/andromeda-postgresql-context-store/src/current_attribute/write.rs
+---
+WITH
+"removed" AS NOT MATERIALIZED (
+  SELECT
+    "ins"."entity_key",
+    "k"."attribute_name_key",
+    "k"."first_key",
+    "k"."last_key"
+  FROM
+    "ins"
+    JOIN UNNEST(
+      $1::text[],
+      $2::integer[],
+      $3::integer[],
+      $4::integer[]
+    ) AS k(id, attribute_name_key, first_key, last_key) ON "k"."id" = "ins"."id" OFFSET 0
+),
+"dropped" AS (
+  DELETE FROM
+    "current_attributes" AS "doomed"
+  USING
+    "removed"
+  WHERE
+    "doomed"."entity_key" = "removed"."entity_key"
+    AND "doomed"."attribute_name_key" = "removed"."attribute_name_key"
+    AND "doomed"."dataset_key" = ANY(
+      ($5::text[])["removed"."first_key" :"removed"."last_key"]
+    )
+)
+SELECT
+  "id"
+FROM
+  "ins"
+1: Array '{}'
+2: Array '{}'
+3: Array '{}'
+4: Array '{}'
+5: Array '{}'

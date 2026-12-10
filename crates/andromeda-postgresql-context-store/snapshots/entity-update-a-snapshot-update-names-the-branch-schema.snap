@@ -54,8 +54,8 @@ WITH
       $3::text[],
       $4::text[],
       $5::text[],
-      $55::jsonb[],
-      $56::jsonb[],
+      $60::jsonb[],
+      $61::jsonb[],
       $6::bytea[],
       $7::bytea[],
       $8::timestamptz[],
@@ -518,15 +518,15 @@ WITH
       $29::integer[],
       $30::smallint[],
       $31::smallint[],
-      $57::numeric[],
+      $62::numeric[],
       $32::text[],
       $33::text[],
       $34::boolean[],
       $35::timestamptz[],
       $36::bytea[],
       $37::bytea[],
-      $58::jsonb[],
-      $59::jsonb[],
+      $63::jsonb[],
+      $64::jsonb[],
       $38::text[],
       $39::text[],
       $40::integer[],
@@ -538,7 +538,7 @@ WITH
       $46::timestamptz[],
       $47::timestamptz[],
       $48::timestamptz[],
-      $60::sub_attribute_tree[],
+      $65::sub_attribute_tree[],
       $49::text[]
     ) AS r(
       id,
@@ -615,13 +615,17 @@ WITH
 "removed" AS NOT MATERIALIZED (
   SELECT
     "ents"."entity_key",
-    "grains"."attribute_name_key",
-    "grains"."dataset_key"
+    "k"."attribute_name_key",
+    "k"."first_key",
+    "k"."last_key"
   FROM
     "ents"
-    JOIN "grains" ON "grains"."id" = "ents"."id"
-  WHERE
-    "grains"."ordinal" IS NULL OFFSET 0
+    JOIN UNNEST(
+      $55::text[],
+      $56::integer[],
+      $57::integer[],
+      $58::integer[]
+    ) AS k(id, attribute_name_key, first_key, last_key) ON "k"."id" = "ents"."id" OFFSET 0
 ),
 "dropped" AS (
   DELETE FROM
@@ -631,7 +635,9 @@ WITH
   WHERE
     "doomed"."entity_key" = "removed"."entity_key"
     AND "doomed"."attribute_name_key" = "removed"."attribute_name_key"
-    AND "doomed"."dataset_key" = "removed"."dataset_key"
+    AND "doomed"."dataset_key" = ANY(
+      ($59::text[])["removed"."first_key" :"removed"."last_key"]
+    )
 ),
 "moved" AS (
   UPDATE
@@ -647,9 +653,7 @@ WITH
         "grains"."ordinal"
       FROM
         "ents"
-        JOIN "grains" ON "grains"."id" = "ents"."id"
-      WHERE
-        "grains"."ordinal" IS NOT NULL OFFSET 0
+        JOIN "grains" ON "grains"."id" = "ents"."id" OFFSET 0
     ) AS "reordered"
   WHERE
     "current_attributes"."entity_key" = "reordered"."entity_key"

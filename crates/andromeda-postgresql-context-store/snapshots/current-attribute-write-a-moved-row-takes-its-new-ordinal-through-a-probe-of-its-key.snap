@@ -14,9 +14,7 @@ FROM
       "grains"."ordinal"
     FROM
       "ins"
-      JOIN "grains" ON "grains"."id" = "ins"."id"
-    WHERE
-      "grains"."ordinal" IS NOT NULL OFFSET 0
+      JOIN "grains" ON "grains"."id" = "ins"."id" OFFSET 0
   ) AS "reordered"
 WHERE
   "current_attributes"."entity_key" = "reordered"."entity_key"

@@ -25,6 +25,8 @@ pub mod row;
 pub mod row_edit;
 /// The grains an update moves or removes.
 pub mod staged_grains;
+/// The grains an update removes, as one key set per Entity and attribute.
+pub mod staged_removals;
 /// The bind vectors the rows of many Entities travel in.
 pub mod staged_rows;
 /// The `instances` staging every statement writing rows reads them from.
