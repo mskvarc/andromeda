@@ -3,7 +3,7 @@
 use crate::{
     count_walk::{count_planning, narrowed_walk},
     entity_conditions::{GeoFilter, QFilter, build_entity_conditions},
-    entity_page::{PageTotal, ProjectedPage, projected_page},
+    entity_page::{PageOrder, PageTotal, ProjectedPage, projected_page},
     entity_relations::{EntityRelations, StreamCount},
     entity_total::{EntityTotal, TotalSource, entity_total},
     gated_page::PageSource,
@@ -42,6 +42,9 @@ pub struct EntityQuery {
     /// The paginated statement selecting the heads of the matching entities,
     /// whose `current_attributes` rows the store reads by their keys.
     pub select: SelectStatement,
+    /// The keys `select` orders the heads by, which a statement reading it
+    /// restates its order on.
+    pub order: PageOrder,
     /// How the clause 6.3.13 total is read, when the query asked for one.
     pub total: EntityTotal,
     /// The order the page's rows come back in, which the store presents
@@ -175,10 +178,11 @@ pub fn build_query(
 
     let total_planning = count_planning(page.total_planning, query, names);
     let total_source = query_rows.total_source(query, names, total_planning);
-    let total = entity_total(&total_source, count, page.counted_on_page, page.whole, page.total_candidates)?;
+    let total = entity_total(&total_source, count, page.counted_on_page, page.carrying, page.whole, page.total_candidates)?;
 
     Ok(EntityQuery {
         select: page.select,
+        order: page.order,
         total,
         read_order: page.read_order,
         planning: page.planning,
@@ -378,7 +382,7 @@ mod tests {
         let entity_query = build_query(&target, query, window, count, names, OrderingReach::Whole).expect("valid entity query");
         let count = match entity_query.total {
             EntityTotal::Omitted => None,
-            EntityTotal::OnPageRows { uncounted: count } | EntityTotal::Counted(count) => Some(count.count),
+            EntityTotal::OnPageRows { uncounted: count, .. } | EntityTotal::Counted(count) => Some(count.count),
         };
         Built {
             select: entity_query.select,

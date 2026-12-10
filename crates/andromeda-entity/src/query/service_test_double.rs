@@ -12,7 +12,7 @@ use crate::{
     error::EntityError,
     port::{
         page_heads::{EntryStream, PageHead, PageHeads},
-        query::EntityQueryStore,
+        query::{EntityQueryStore, PageRead},
         reader::EntityReader,
         retrieved_entity::RetrievedEntity,
     },
@@ -116,6 +116,18 @@ impl EntityQueryStore for UnusedStore {
         _instance_times: InstanceSystemTimes,
     ) -> Result<EntryStream, EntityError> {
         Err(unused("entities_of_heads"))
+    }
+
+    async fn query_page(
+        &self,
+        target: &ContextTarget,
+        compiled: &CompiledEntityQuery,
+        window: &PageWindow,
+        count: CountPolicy,
+        instance_times: InstanceSystemTimes,
+    ) -> Result<PageRead, EntityError> {
+        let heads = self.query_heads(target, compiled, &window.with_lookahead(), count).await?;
+        PageRead::of_heads(self, target, compiled, window, heads, instance_times).await
     }
 
     async fn query_ids(&self, _target: &ContextTarget, _compiled: &CompiledEntityQuery, _window: &PageWindow) -> Result<Vec<Identifier>, EntityError> {

@@ -7,7 +7,7 @@ use crate::{
     entity_conditions::{Filtering, GeoFilter, QFilter, entity_conditions},
     entity_page::{PageTotal, StepColumn, heads_over},
     entity_relations::{EntityRelations, StreamCount},
-    entity_total::{TotalSource, selection_count},
+    entity_total::{CarryingRows, TotalSource, selection_count},
     gated_page::PageSource,
     page_shape::{CutPage, carried_on_rows},
     walk_streams::streamed_page,
@@ -64,11 +64,14 @@ pub(crate) fn plain_page<'q>(source: &PageSource<'_>, count: CountPolicy, planni
     let carried = total.carried();
     // clone: the total counts the matches under the filter the page reads
     let (page, read_order) = streamed_page(source, source.relations.clone(), condition.clone(), source.window, 0, total)?;
+    let (select, order) = heads_over(page, source.rows, carried, StepColumn::Unnamed);
     Ok(CutPage {
-        select: heads_over(page, source.rows, carried, StepColumn::Unnamed),
+        select,
+        order,
         read_order,
         planning,
         counted_on_page,
+        carrying: CarryingRows::Every,
         total_planning: StatementPlanning::Cached,
         total_candidates: None,
         whole: Some(condition),

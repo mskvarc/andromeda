@@ -34,6 +34,8 @@ pub enum EntityTotal {
     OnPageRows {
         /// The count run when the page carries no total.
         uncounted: TotalCount,
+        /// Which of the page's rows carry the total.
+        carrying: CarryingRows,
     },
     /// The page is a keyset window (clause 5.5.9.1), whose predicate keeps only
     /// the entities past its cursor, so a window count over it would count
@@ -41,6 +43,17 @@ pub enum EntityTotal {
     /// selection. The total is always this separate count over the whole
     /// selection.
     Counted(TotalCount),
+}
+
+/// Which rows of a page carry the total its rows carry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CarryingRows {
+    /// Every row: one statement over the selection under the whole filter
+    /// counts it, so only an empty page carries none.
+    Every,
+    /// The rows of a gated page whose index branch answered, which read every
+    /// candidate; the rows another branch answers with carry a null.
+    AnsweringBranch,
 }
 
 /// The statements that count a total its page does not carry.
@@ -163,8 +176,8 @@ pub(crate) struct TotalSource<'a> {
     pub(crate) reading: ReferenceReading,
 }
 
-/// The total `count` asks for, carried on the page's rows when
-/// `counted_on_page` says the page can, counted over the query's whole
+/// The total `count` asks for, carried on the page's rows `carrying` names
+/// when `counted_on_page` says the page can, counted over the query's whole
 /// filter, or from `candidates`, which the count reads in place of probing
 /// every Entity for what they answer, the selection walked instead when the
 /// page's short walk answered. The whole filter is `whole` when the page
@@ -181,6 +194,7 @@ pub(crate) fn entity_total(
     source: &TotalSource<'_>,
     count: CountPolicy,
     counted_on_page: CountPolicy,
+    carrying: CarryingRows,
     whole: Option<Condition>,
     candidates: Option<TotalCandidates<'_>>,
 ) -> Result<EntityTotal, RenderError> {
@@ -255,7 +269,7 @@ pub(crate) fn entity_total(
         }
     };
     Ok(match counted_on_page {
-        CountPolicy::Emit => EntityTotal::OnPageRows { uncounted: total },
+        CountPolicy::Emit => EntityTotal::OnPageRows { uncounted: total, carrying },
         CountPolicy::Omit => EntityTotal::Counted(total),
     })
 }
@@ -460,13 +474,13 @@ mod tests {
     /// `window`.
     fn counts_of(q: &str, window: &PageWindow) -> TotalCount {
         match total_of(q, window) {
-            EntityTotal::OnPageRows { uncounted: count } | EntityTotal::Counted(count) => count,
+            EntityTotal::OnPageRows { uncounted: count, .. } | EntityTotal::Counted(count) => count,
             EntityTotal::Omitted => panic!("a counted query has a total"),
         }
     }
 
     fn after_of(q: &str, window: &PageWindow) -> &'static [GatedStep] {
-        let EntityTotal::OnPageRows { uncounted } = total_of(q, window) else {
+        let EntityTotal::OnPageRows { uncounted, .. } = total_of(q, window) else {
             panic!("a first keyed page carries its total when its candidates answer");
         };
         uncounted.walked.expect("a keyed page has a walked count").after

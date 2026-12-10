@@ -173,7 +173,7 @@ mod tests {
     fn total_on(q: &str, window: &PageWindow) -> TotalCount {
         let built = build_query(&ContextTarget::Live, &query(q), window, CountPolicy::Emit, &names(), OrderingReach::Whole).expect("valid entity query");
         match built.total {
-            EntityTotal::OnPageRows { uncounted: count } | EntityTotal::Counted(count) => count,
+            EntityTotal::OnPageRows { uncounted: count, .. } | EntityTotal::Counted(count) => count,
             EntityTotal::Omitted => panic!("a counted query has a total"),
         }
     }
@@ -231,7 +231,7 @@ mod tests {
             OrderingReach::Whole,
         )
         .expect("valid entity query");
-        let EntityTotal::OnPageRows { uncounted } = built.total else {
+        let EntityTotal::OnPageRows { uncounted, .. } = built.total else {
             panic!("a first keyed page carries its total when the candidates answer");
         };
         let dense = uncounted.walked.expect("a keyed page counts a dense term by walking").select;
@@ -320,7 +320,7 @@ mod tests {
             OrderingReach::Whole,
         )
         .expect("valid entity query");
-        let EntityTotal::OnPageRows { uncounted } = built.total else {
+        let EntityTotal::OnPageRows { uncounted, .. } = built.total else {
             panic!("an unkeyed first page carries its total on its rows");
         };
         assert_statement_snapshot!("keyed-count-a-count-without-a-keyed-term-is-one-count-over-the-whole-filter", uncounted.count);
@@ -334,7 +334,7 @@ mod tests {
     #[test]
     fn a_keyed_count_beside_a_geo_query_probes_each_candidate_for_it() {
         let query = filtered(sensors_within_square(), "\"https://example.com/status\"==\"fail\"");
-        let EntityTotal::OnPageRows { uncounted } = built(&query, &first_page(), CountPolicy::Emit).total else {
+        let EntityTotal::OnPageRows { uncounted, .. } = built(&query, &first_page(), CountPolicy::Emit).total else {
             panic!("a counted first page carries the total it can");
         };
         assert_eq!(uncounted.count.to_string(PostgresQueryBuilder).matches("SELECT DISTINCT").count(), 1);

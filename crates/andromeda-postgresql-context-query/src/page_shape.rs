@@ -7,9 +7,9 @@ use crate::{
     carrier_coverage_page::carrier_coverage_page,
     carrier_page::{carrier_page, carriers},
     entity::PageAnswer,
-    entity_page::{StepColumn, heads_over},
+    entity_page::{PageOrder, StepColumn, heads_over},
     entity_relations::EntityRelations,
-    entity_total::TotalCandidates,
+    entity_total::{CarryingRows, TotalCandidates},
     gated_page::{GatedColumns, PageSource},
     gated_page_planning::gated_page_planning,
     geo_page::{GeoCandidates, candidates_of, geo_candidates, geo_page},
@@ -87,12 +87,16 @@ pub(crate) struct PlannedShape<'q> {
 pub(crate) struct CutPage<'q> {
     /// The statement selecting the heads of the page's Entities.
     pub(crate) select: SelectStatement,
+    /// The keys `select` orders the heads by.
+    pub(crate) order: PageOrder,
     /// The order the page's rows come back in.
     pub(crate) read_order: ReadOrder,
     /// How PostgreSQL may plan and run `select`.
     pub(crate) planning: StatementPlanning,
     /// Whether the page's rows carry the total the query asks for.
     pub(crate) counted_on_page: CountPolicy,
+    /// Which of the page's rows carry the total when they carry one.
+    pub(crate) carrying: CarryingRows,
     /// How PostgreSQL may plan the statement the total runs.
     pub(crate) total_planning: StatementPlanning,
     /// The candidates the total reads its matches from, `None` when it
@@ -301,11 +305,14 @@ impl<'q> PlannedShape<'q> {
             Some(_) => StepColumn::Named,
             None => StepColumn::Unnamed,
         };
+        let (select, order) = heads_over(page, source.rows, counted_on_page, step);
         Ok(CutPage {
-            select: heads_over(page, source.rows, counted_on_page, step),
+            select,
+            order,
             read_order,
             planning,
             counted_on_page,
+            carrying: CarryingRows::AnsweringBranch,
             total_planning,
             total_candidates,
             whole: None,
@@ -641,7 +648,7 @@ mod tests {
         let EntityTotal::Counted(continued) = built(&query, &past_first_sensor(), CountPolicy::Emit).total else {
             panic!("past a cursor the total is a count of its own");
         };
-        let EntityTotal::OnPageRows { uncounted: plain } = built(&query, &first_page(), CountPolicy::Emit).total else {
+        let EntityTotal::OnPageRows { uncounted: plain, .. } = built(&query, &first_page(), CountPolicy::Emit).total else {
             panic!("a counted first page carries its total");
         };
         assert!(continued.walked.is_none());

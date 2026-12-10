@@ -1,11 +1,11 @@
 //! The heads of a query page, and the Entities read for them one at a time.
 //!
-//! A store answers a page of a compiled query in two reads: the heads of the
-//! matching Entities the window selects, with the page's count, and then the
-//! stored states of the heads its caller keeps, handed over one Entity at a
-//! time in the order of the heads. A caller that drops the lookahead head or a
-//! head another page already holds reads no row of it, and a caller that stops
-//! part way reads no row past where it stopped.
+//! A store answers a page whose heads its caller must see first in two reads:
+//! the heads of the matching Entities the window selects, with the page's
+//! count, and then the stored states of the heads its caller keeps, handed
+//! over one Entity at a time in the order of the heads. A caller that drops
+//! the lookahead head or a head another page already holds reads no row of
+//! it, and a caller that stops part way reads no row past where it stopped.
 
 use crate::{
     error::EntityError,

@@ -34,7 +34,7 @@ use andromeda_postgresql_schema::current::CurrentAttributes;
 use andromeda_postgresql_seaquery::pg_array::{is_any_of, is_none_of};
 use andromeda_postgresql_stored_values::{attribute_name_key::AttributeNameKey, dataset_key::DatasetKey, entity_key::EntityKey, resolved_names::ResolvedNames};
 use iri_rs::IriBuf;
-use sea_query::{Expr, Iden, Query, SelectStatement, SimpleExpr};
+use sea_query::{Asterisk, Condition, Expr, ExprTrait, Iden, JoinType, Query, SelectStatement, SimpleExpr};
 
 /// The columns a row is selected and read as, in order.
 pub mod row_columns;
@@ -93,6 +93,19 @@ impl RowSelection {
     }
 }
 
+/// The rows of one Entity a statement reads in a subquery lateral to it
+/// ([`RowStatement::of_lateral`]).
+#[derive(Debug)]
+pub struct LateralRows<'a> {
+    /// The Entity's key, as the statement around the subquery reads it.
+    pub entity_key: SimpleExpr,
+    /// The rows of the Entity the read takes.
+    pub selection: &'a RowSelection,
+    /// The condition on the statement around the subquery under which the
+    /// subquery reads any row.
+    pub read_while: SimpleExpr,
+}
+
 /// A statement that selects `current_attributes` rows, beside the choice it
 /// selects each row instance's own system times by, which its result is read
 /// back by.
@@ -111,6 +124,45 @@ impl RowStatement {
     #[must_use]
     pub fn new(mut select: SelectStatement, instance_times: InstanceSystemTimes) -> RowStatement {
         select_row_columns(&mut select, instance_times);
+        RowStatement { select, instance_times }
+    }
+
+    /// `select` left-joined to the rows `lateral` reads, in the branch
+    /// `target` names, each row's columns selected whole from the lateral
+    /// subquery after the columns `select` selects already, the instance's own
+    /// system times selected as `instance_times` asks:
+    ///
+    /// ```sql
+    /// SELECT <select's columns>, ca.* FROM <select's relations>
+    /// LEFT JOIN LATERAL (
+    ///   SELECT <row columns> FROM current_attributes ca
+    ///   WHERE ca.entity_key = <entity key> [AND <selection>] AND <read while>
+    ///   OFFSET 0
+    /// ) AS ca ON TRUE
+    /// ```
+    ///
+    /// The `OFFSET 0` keeps PostgreSQL from pulling the subquery up into a
+    /// join, whose filter would read the rows of a head the condition refuses
+    /// and drop them only then; behind it the condition is a one-time filter
+    /// of each head's rows read, and a head it refuses reads none.
+    #[must_use]
+    pub fn of_lateral(mut select: SelectStatement, target: &ContextTarget, lateral: LateralRows<'_>, instance_times: InstanceSystemTimes) -> RowStatement {
+        let LateralRows {
+            entity_key,
+            selection,
+            read_while,
+        } = lateral;
+        let mut rows = Query::select();
+        select_row_columns(&mut rows, instance_times);
+        rows.from_as(table_of(target, CurrentAttributes::Table), Rows)
+            .and_where(Expr::col((Rows, CurrentAttributes::EntityKey)).eq(entity_key));
+        if let Some(condition) = selection.condition() {
+            rows.and_where(condition);
+        }
+        rows.and_where(read_while).offset(0);
+        select
+            .column((Rows, Asterisk))
+            .join_lateral(JoinType::LeftJoin, rows.take(), Rows, Condition::all());
         RowStatement { select, instance_times }
     }
 

@@ -88,7 +88,7 @@ mod tests {
         let page = built(&observed_within_square(), &total_only(), CountPolicy::Emit);
         assert_eq!(page.planning, StatementPlanning::BoundValues);
         assert_eq!(page.total_planning, StatementPlanning::BoundValues);
-        let EntityTotal::OnPageRows { uncounted } = page.total else {
+        let EntityTotal::OnPageRows { uncounted, .. } = page.total else {
             panic!("an offset page carries its total when it has rows");
         };
         assert_eq!(reference_reading(&uncounted.count), ReferenceReading::Inline);

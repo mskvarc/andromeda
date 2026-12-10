@@ -7,11 +7,19 @@
 //! the heads, each narrowed to the query's `attrs` and clause 4.21 projection
 //! as it arrives, so a caller that writes each Entity as it comes holds one
 //! Entity at a time. A caller that needs the whole page collects them.
+//!
+//! A caller that keeps every head of the page's window reads the page whole
+//! instead: the store reads the heads and their Entities together, in one
+//! statement where it can, and says how many heads it read, the element past
+//! the window included. A page cut from a prefix of the spatial index's
+//! candidates is read heads first even then, since only its heads say
+//! whether it continues past the prefix.
 
 use crate::{
     error::EntityError,
     port::{
         page_heads::{PageHead, PageHeads},
+        query::PageRead,
         retrieved_entity::RetrievedEntity,
         stored_entry::StoredEntry,
     },
@@ -23,11 +31,12 @@ use andromeda_ngsi_ld_query::{
     candidate_filters::CandidateFilters,
     count_policy::CountPolicy,
     entity::compiled::CompiledEntityQuery,
+    geo::default_location_narrowing::{CandidateExtent, DefaultLocationNarrowing},
     page_window::PageWindow,
     projection::instance_system_times::InstanceSystemTimes,
 };
 use andromeda_telemetry::entity::{self, EntityOperation};
-use futures::{Stream, TryStreamExt};
+use futures::{Stream, StreamExt, TryStreamExt};
 use std::sync::Arc;
 
 impl EntityQueryService {
@@ -99,6 +108,53 @@ impl EntityQueryService {
         Ok(entries.map_ok(move |entry| entry.map(|retrieved| narrowed_to_query(retrieved, &query))))
     }
 
+    /// The page `window` selects of the Entities `compiled` matches, read
+    /// through the window and the element past it, with the clause 6.3.13
+    /// count when `count` asks for it, and the stored states of the Entities
+    /// of the heads the page keeps, as
+    /// [`EntityQueryService::page_entries`] reads them. The element past the
+    /// page has none of its rows read; the read says how many heads it read,
+    /// so whether the collection continues is settled before the first
+    /// Entity.
+    ///
+    /// A page the spatial index cut from a prefix of its candidates is read
+    /// heads first and completed past the prefix
+    /// ([`EntityQueryService::page_heads`]); any other is the store's to read
+    /// in one go.
+    ///
+    /// # Errors
+    ///
+    /// Reports [`EntityError::Persistence`] when the store could not start
+    /// the read; the stream ends with it when the read fails part way.
+    pub async fn page_read(
+        &self,
+        target: &ContextTarget,
+        compiled: &Arc<CompiledEntityQuery>,
+        window: &PageWindow,
+        count: CountPolicy,
+        instance_times: InstanceSystemTimes,
+    ) -> Result<PageRead, EntityError> {
+        let read_window = window.with_lookahead();
+        let narrowed = self.spatial_prefilter(target, compiled, &read_window).await;
+        let read = if cut_from_a_prefix(&narrowed) {
+            let heads = self.completed_page(target, compiled, &narrowed, &read_window, count).await?;
+            PageRead::of_heads(self.query_store.as_ref(), target, compiled, window, heads, instance_times).await?
+        } else {
+            self.query_store.query_page(target, &narrowed, window, count, instance_times).await?
+        };
+        let PageRead {
+            heads_read,
+            total_count,
+            entries,
+        } = read;
+        let query = Arc::clone(compiled);
+        Ok(PageRead {
+            heads_read,
+            total_count,
+            entries: entries.map_ok(move |entry| entry.map(|retrieved| narrowed_to_query(retrieved, &query))).boxed(),
+        })
+    }
+
     /// Select the page `window` selects of the entity query `read` runs
     /// (clause 5.7.2) as the stored states it matched, read as
     /// [`EntityQueryService::page_entries`] reads them, with the optional
@@ -158,6 +214,15 @@ impl EntityQueryService {
             .await?
             .try_collect()
             .await
+    }
+}
+
+/// Whether the spatial index narrowed `narrowed` to a prefix of its
+/// candidates, past whose last one the page may continue.
+fn cut_from_a_prefix(narrowed: &CompiledEntityQuery) -> bool {
+    match &narrowed.selection.default_location {
+        DefaultLocationNarrowing::Candidates(candidates) => candidates.extent() == CandidateExtent::Prefix,
+        DefaultLocationNarrowing::Unnarrowed => false,
     }
 }
 

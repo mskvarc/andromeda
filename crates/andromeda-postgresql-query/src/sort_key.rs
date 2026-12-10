@@ -8,7 +8,7 @@
 
 use crate::entity_ordering::sql_order;
 use andromeda_ngsi_ld_query::ordering::sort_direction::SortDirection;
-use sea_query::{NullOrdering, SelectStatement, SimpleExpr};
+use sea_query::{NullOrdering, OrderedStatement, SelectStatement, SimpleExpr};
 
 /// Where a key places the rows that have no value for it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -35,11 +35,12 @@ impl KeyOrder {
         KeyOrder { direction, nulls }
     }
 
-    /// Order `select` by `key` in this order, after every key already added.
-    pub fn order_by(self, select: &mut SelectStatement, key: SimpleExpr) {
+    /// Order `statement`, a select or a window, by `key` in this order, after
+    /// every key already added.
+    pub fn order_by<S: OrderedStatement>(self, statement: &mut S, key: SimpleExpr) {
         match self.nulls {
-            NullPlacement::Unstated => select.order_by_expr(key, sql_order(self.direction)),
-            NullPlacement::Last => select.order_by_expr_with_nulls(key, sql_order(self.direction), NullOrdering::Last),
+            NullPlacement::Unstated => statement.order_by_expr(key, sql_order(self.direction)),
+            NullPlacement::Last => statement.order_by_expr_with_nulls(key, sql_order(self.direction), NullOrdering::Last),
         };
     }
 }

@@ -3,14 +3,19 @@
 //! returned one), with no `splitEntities` filter decided over a merge and no
 //! clause 4.5.23 join to walk from it.
 //!
-//! The page's heads are read and settled first, so the lookahead head that
-//! says whether the collection continues has none of its rows read. The
-//! service then hands over the Entities of the kept heads one at a time,
-//! compacted and named, and each is written before the next is read. The page
-//! writer refuses the Entity that takes the page past its byte ceiling; the
-//! refusal drops the read, which closes its connection, so the rest of the
-//! page is neither fetched nor rendered, and the request records no Entity Map
-//! and holds no posted query.
+//! Everything the page is written under, its renderer and the names its
+//! representation uses, is resolved before the read starts, since the read
+//! holds its connection until its last Entity is written. The store reads the
+//! page through its window and the element past it, in one statement where
+//! it can, and says how many heads it read: that settles whether the
+//! collection continues and how many Entities the page holds before the first
+//! is written, and the element past the page has none of its rows read. The
+//! service hands over the Entities of the kept heads one at a time, compacted
+//! and named, and each is written before the next is read. The page writer
+//! refuses the Entity that takes the page past its byte ceiling; the refusal
+//! drops the read, which closes its connection, so the rest of the page is
+//! neither fetched nor rendered, and the request records no Entity Map and
+//! holds no posted query.
 
 use crate::{
     entity::{
@@ -18,13 +23,14 @@ use crate::{
         Response,
         query_answering::{AnsweredPage, PageAnswering},
         query_forwarding::ForwardedQueryResults,
+        query_page::StoreCutPage,
         request_entity_map::LocalEntitySource,
     },
     error::EntityResultExt,
     read_rendering::EntityRepresentation,
 };
 use andromeda_entity::{
-    port::page_heads::PageHeads,
+    port::query::PageRead,
     query::{
         entity_versions::VersionRead,
         local_read::LocalRead,
@@ -49,6 +55,8 @@ pub(crate) struct StreamedRead<'a> {
     /// What the context sources answered, if any were asked: none returned an
     /// Entity, so they bring the page their warnings and contributions alone.
     pub(crate) forwarded: Option<ForwardedQueryResults>,
+    /// The page, which the local store cuts itself.
+    pub(crate) cut: StoreCutPage<'a>,
 }
 
 /// Answer a page this broker answers alone one Entity at a time, recording
@@ -76,23 +84,17 @@ pub(crate) async fn answer_streamed_page(
         map_listing,
         projection,
         forwarded,
+        cut,
     } = read;
     let service = &answering.state.entity_query;
     let uri = answering.uri;
     let query = service.open_streamed_query(local).await.with_entity_instance(uri)?;
-    let (window, count) = answering.page.local_read();
-    let PageHeads { heads, total_count, .. } = service
-        .page_heads(answering.target, query.compiled(), &window, count)
-        .await
-        .with_entity_instance(uri)?;
-    let (heads, settled) = answering.page.settle_local(heads);
-    let (heads, reach, total_count) = answering.page.cut(heads, |head| head.id.as_str(), total_count, settled);
-
     let representation = EntityRepresentation::new(answering.opts.render_mode, projection);
     let names = service
         .representation_names(representation.mode, answering.context)
         .await
         .with_entity_instance(uri)?;
+    let page_renderer = answering.renderer().await?;
     let writing = StreamedEntityWriting {
         read: VersionRead {
             id_override: None,
@@ -107,14 +109,16 @@ pub(crate) async fn answer_streamed_page(
             AnswerListing::AsStored
         },
     };
-    let mut page =
-        RenderingEntityPage::start(answering.renderer().await?, answering.language_filter(), answering.ceiling, heads.len()).with_entity_instance(uri)?;
-    // The read holds its connection until its last Entity is written, so it
-    // starts once everything the page is written under is ready.
-    let entries = service
-        .page_entries(answering.target, query.compiled(), &heads, local.instance_times)
+    let PageRead {
+        heads_read,
+        total_count,
+        entries,
+    } = service
+        .page_read(answering.target, query.compiled(), cut.window(), cut.count(), local.instance_times)
         .await
         .with_entity_instance(uri)?;
+    let (members, reach) = cut.settle(heads_read);
+    let mut page = RenderingEntityPage::start(page_renderer, answering.language_filter(), answering.ceiling, members).with_entity_instance(uri)?;
     let budget = forwarded.as_ref().map(|results| &results.budget);
     let mut answered: u64 = 0;
     let (mut first, mut last): (Option<Identifier>, Option<Identifier>) = (None, None);

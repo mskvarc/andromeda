@@ -1306,7 +1306,12 @@ mod tests {
             "keyed-page-a-counted-ordered-keyed-page-carries-its-total-on-its-index-branches-1",
             ordered.select
         );
-        let (EntityTotal::OnPageRows { uncounted: ordered_total }, EntityTotal::OnPageRows { uncounted: unordered_total }) = (ordered.total, unordered.total)
+        let (
+            EntityTotal::OnPageRows { uncounted: ordered_total, .. },
+            EntityTotal::OnPageRows {
+                uncounted: unordered_total, ..
+            },
+        ) = (ordered.total, unordered.total)
         else {
             panic!("a counted first keyed page carries its total when an index branch answers");
         };

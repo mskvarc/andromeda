@@ -1,10 +1,10 @@
-use crate::entity::{port::classify, repo::EntityRepository};
+use crate::entity::{page_read::ReadPage, port::classify, repo::EntityRepository};
 use andromeda_context_space::context_target::ContextTarget;
 use andromeda_entity::{
     error::EntityError,
     port::{
         page_heads::{EntryStream, PageHead, PageHeads},
-        query::EntityQueryStore,
+        query::{EntityQueryStore, PageRead},
     },
 };
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
@@ -43,6 +43,28 @@ impl EntityQueryStore for EntityRepository {
             .await
             .map_err(|error| classify(&error))?;
         Ok(entities.map_err(|error| classify(&error)).boxed())
+    }
+
+    async fn query_page(
+        &self,
+        target: &ContextTarget,
+        compiled: &CompiledEntityQuery,
+        window: &PageWindow,
+        count: CountPolicy,
+        instance_times: InstanceSystemTimes,
+    ) -> Result<PageRead, EntityError> {
+        let ReadPage {
+            heads_read,
+            total_count,
+            entries,
+        } = EntityRepository::query_page(self, target, compiled, window, count, instance_times)
+            .await
+            .map_err(|error| classify(&error))?;
+        Ok(PageRead {
+            heads_read,
+            total_count,
+            entries: entries.map_err(|error| classify(&error)).boxed(),
+        })
     }
 
     async fn query_ids(&self, target: &ContextTarget, compiled: &CompiledEntityQuery, window: &PageWindow) -> Result<Vec<Identifier>, EntityError> {

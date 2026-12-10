@@ -14,6 +14,53 @@ use andromeda_ngsi_ld_query::{
 };
 use futures::future::BoxFuture;
 
+/// A page of a compiled query read with the Entities of the heads it keeps.
+///
+/// The page was read through its window and the head past it, whose presence
+/// says whether the collection continues; that head's rows were never read.
+pub struct PageRead {
+    /// How many heads the read took, the head past the page included when
+    /// there is one: one more than the page's limit when the collection
+    /// continues past the page, at most the limit when it ends there.
+    pub heads_read: u32,
+    /// The clause 6.3.13 total, present when the query asked for it.
+    pub total_count: Option<i64>,
+    /// The Entities of the heads the page keeps, one at a time in the order
+    /// the page presents them.
+    pub entries: EntryStream,
+}
+
+impl PageRead {
+    /// The read of the page `window` selects from `page`, the heads a store
+    /// read for it through [`PageWindow::with_lookahead`]: how many there
+    /// were, their total, and the Entities of the heads the page keeps, which
+    /// `store` reads for `compiled` in the branch `target` names, each
+    /// instance's own system times read as `instance_times` asks.
+    ///
+    /// # Errors
+    ///
+    /// Reports what `store` reports when it cannot start the read of the
+    /// Entities.
+    pub async fn of_heads<S: EntityQueryStore + ?Sized>(
+        store: &S,
+        target: &ContextTarget,
+        compiled: &CompiledEntityQuery,
+        window: &PageWindow,
+        page: PageHeads,
+        instance_times: InstanceSystemTimes,
+    ) -> Result<PageRead, EntityError> {
+        let PageHeads { heads, total_count, .. } = page;
+        let heads_read = u32::try_from(heads.len()).unwrap_or(u32::MAX);
+        let (kept, _) = window.settle(heads);
+        let entries = store.entities_of_heads(target, compiled, &kept, instance_times).await?;
+        Ok(PageRead {
+            heads_read,
+            total_count,
+            entries,
+        })
+    }
+}
+
 /// Executes compiled entity and identifier queries.
 ///
 /// Every read is driven by the [`PageWindow`] the request boundary decided,
@@ -51,6 +98,32 @@ pub trait EntityQueryStore: Send + Sync + 'static {
         heads: &'life3 [PageHead],
         instance_times: InstanceSystemTimes,
     ) -> BoxFuture<'async_trait, Result<EntryStream, EntityError>>
+    where
+        'life0: 'async_trait,
+        'life1: 'async_trait,
+        'life2: 'async_trait,
+        'life3: 'async_trait,
+        Self: 'async_trait;
+    /// Execute a compiled query for the page `window` selects, read through
+    /// the window and the element past it, with the stored states of the
+    /// Entities of the heads the page keeps, as
+    /// [`entities_of_heads`](EntityQueryStore::entities_of_heads) reads them,
+    /// counting every match when `count` asks for it (clause 6.3.13). The
+    /// element past the page has none of its rows read.
+    ///
+    /// A store may read the heads and the rows in one statement, so the
+    /// page's selection, every head's version and every row come from one
+    /// snapshot. `compiled` is therefore never narrowed to a prefix of an
+    /// in-memory index's candidates, whose page may need continuing past its
+    /// last candidate before its rows are read.
+    fn query_page<'life0, 'life1, 'life2, 'life3, 'async_trait>(
+        &'life0 self,
+        target: &'life1 ContextTarget,
+        compiled: &'life2 CompiledEntityQuery,
+        window: &'life3 PageWindow,
+        count: CountPolicy,
+        instance_times: InstanceSystemTimes,
+    ) -> BoxFuture<'async_trait, Result<PageRead, EntityError>>
     where
         'life0: 'async_trait,
         'life1: 'async_trait,

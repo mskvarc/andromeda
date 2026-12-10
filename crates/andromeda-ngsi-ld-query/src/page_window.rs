@@ -113,6 +113,16 @@ impl PageWindow {
         (read, PageReach::Continues)
     }
 
+    /// How many of the `read` elements a reader counted through [`PageWindow::with_lookahead`] this page keeps, and whether the collection continues past it: [`PageWindow::settle`] for a reader that hands its elements over one at a time and knows only how many it read.
+    #[must_use]
+    pub const fn settle_count(&self, read: u32) -> (usize, PageReach) {
+        if read > self.limit {
+            (element_count(self.limit), PageReach::Continues)
+        } else {
+            (element_count(read), PageReach::Exhausted)
+        }
+    }
+
     /// Cuts this page from `sorted` as [`PageWindow::cut`] does, together with whether the collection continues past it.
     #[must_use]
     pub fn cut_settled<T>(&self, sorted: Vec<T>, key: impl Fn(&T) -> &str) -> (Vec<T>, PageReach) {
@@ -286,6 +296,24 @@ mod tests {
     fn a_forward_page_with_its_lookahead_continues_past_its_end() {
         let window = PageWindow::after(2, uri("urn:e:0"));
         assert_eq!(window.settle(ids(&[1, 2, 3])), (ids(&[1, 2]), PageReach::Continues));
+    }
+
+    /// A page read whole in one statement counts every head it read, the
+    /// lookahead one included: one past the limit says the collection goes on,
+    /// in either direction, and the page keeps the limit.
+    #[test]
+    fn the_reach_of_a_fused_page_settles_from_its_heads_read() {
+        let forward = PageWindow::after(2, uri("urn:e:0"));
+        let backward = PageWindow {
+            limit: 2,
+            start: PageStart::Cursor(Some(PageCursor::Before(uri("urn:e:5")))),
+        };
+        for window in [forward, backward, PageWindow::offset(2, 0)] {
+            assert_eq!(window.settle_count(3), (2, PageReach::Continues), "{window:?}");
+            assert_eq!(window.settle_count(2), (2, PageReach::Exhausted), "{window:?}");
+            assert_eq!(window.settle_count(0), (0, PageReach::Exhausted), "{window:?}");
+        }
+        assert_eq!(PageWindow::offset(0, 0).settle_count(1), (0, PageReach::Continues));
     }
 
     /// A full forward page that read no lookahead ends the collection.
