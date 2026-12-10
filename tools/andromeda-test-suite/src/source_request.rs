@@ -169,6 +169,17 @@ impl SourceRequest {
             && self.body.iter().all(|pattern| pattern.holds(&request.body)))
     }
 
+    /// The requests of `received` these requests describe, in their order.
+    pub(crate) fn select(&self, received: Vec<Request>) -> Result<Vec<Request>, SourceError> {
+        let mut selected = Vec::new();
+        for candidate in received {
+            if self.holds(&candidate)? {
+                selected.push(candidate);
+            }
+        }
+        Ok(selected)
+    }
+
     /// The mock answering these requests with `answer`.
     pub(crate) fn mock(&self, answer: ResponseTemplate) -> Mock {
         let builder = match &self.path {
@@ -229,6 +240,24 @@ mod tests {
         verify_that!(
             SourceRequest::any("/a").body(BodyPattern::DoesNotContain("V:1".to_owned())).holds(&forwarded)?,
             eq(false)
+        )
+    }
+
+    #[gtest]
+    fn only_the_described_requests_are_selected_in_arrival_order() -> Result<()> {
+        let received = vec![
+            request(Method::GET, "http://source.test/a/ngsi-ld/v1/types", "")?,
+            request(Method::GET, "http://source.test/a/ngsi-ld/v1/attributes", "")?,
+            request(Method::GET, "http://source.test/a/ngsi-ld/v1/types?details=true", "")?,
+        ];
+        let selected = SourceRequest::new(Method::GET, "/a/ngsi-ld/v1/types").select(received)?;
+        let urls: Vec<&str> = selected.iter().map(|request| request.url.as_str()).collect();
+        verify_that!(
+            urls,
+            elements_are![
+                eq(&"http://source.test/a/ngsi-ld/v1/types"),
+                eq(&"http://source.test/a/ngsi-ld/v1/types?details=true")
+            ]
         )
     }
 }
