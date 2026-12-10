@@ -1,5 +1,6 @@
 //! Loading the layered configuration: defaults, file, environment and flags.
 
+mod environment_lists;
 mod key_tree;
 
 use crate::{

@@ -3,6 +3,7 @@
 
 use crate::{
     address_rule::AddressRule,
+    comma_list::array_or_comma_list,
     human_byte_size::HumanByteSize,
     human_duration::HumanDuration,
     schema::{feature_mode::FeatureMode, private_addresses::PrivateAddresses},
@@ -46,11 +47,13 @@ pub struct JsonLdFetchConfig {
     pub private_addresses: PrivateAddresses,
     /// Addresses and subnets a `@context` download may resolve into even when
     /// `private_addresses` is `refused`.
+    #[serde(deserialize_with = "array_or_comma_list")]
     #[schemars(
         description = "IP addresses and subnets (`\"10.2.0.0/24\"`, `\"10.3.0.17\"`, `\"fd00:1234::/48\"`) that a `@context` download may resolve into even though `jsonld.fetch.private_addresses` is `\"refused\"`, such as a server in the broker's own network that hosts the contexts its clients use. Empty by default. An entry in `jsonld.fetch.denied_addresses` takes precedence."
     )]
     pub allowed_addresses: Vec<AddressRule>,
     /// Addresses and subnets a `@context` is never downloaded from.
+    #[serde(deserialize_with = "array_or_comma_list")]
     #[schemars(
         description = "IP addresses and subnets (`\"203.0.113.0/24\"`, `\"198.51.100.9\"`) that a `@context` download must not resolve into, public ones included and whatever `jsonld.fetch.private_addresses` is set to. Empty by default. Takes precedence over `jsonld.fetch.allowed_addresses`."
     )]
