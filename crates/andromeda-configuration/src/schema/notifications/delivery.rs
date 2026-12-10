@@ -149,7 +149,7 @@ pub struct DeliveryConfig {
     /// reserved address space is `allowed` or `refused`. Checked against the
     /// address actually resolved.
     #[schemars(
-        description = "Whether a notification endpoint (an HTTP URL or an MQTT server) resolving into private or reserved address space is notified. Checked against the address actually resolved, not the host name. `notifications.delivery.allowed_addresses` exempts addresses from `\"refused\"`, and `notifications.delivery.denied_addresses` refuses addresses whatever this is set to. Allowed by default because subscribers and MQTT servers commonly run on the broker's own private network; set `\"refused\"` when clients you do not trust create subscriptions."
+        description = "Whether a notification endpoint (an HTTP URL or an MQTT server) resolving into private or reserved address space is notified. Checked against the address actually resolved, not the host name. `notifications.delivery.allowed_addresses` exempts addresses from `\"refused\"`, and `notifications.delivery.denied_addresses` refuses addresses whatever this is set to. While this is `\"refused\"` or `notifications.delivery.denied_addresses` lists an address, an HTTP notification connects to the address the broker resolved and goes through no outbound proxy, the one `HTTP_PROXY`, `HTTPS_PROXY` or `ALL_PROXY` names included, since a proxy resolves the host itself where the check cannot judge the address. Allowed by default because subscribers and MQTT servers commonly run on the broker's own private network; set `\"refused\"` when clients you do not trust create subscriptions."
     )]
     pub private_addresses: PrivateAddresses,
     /// Addresses and subnets a notification endpoint may resolve into even

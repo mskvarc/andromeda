@@ -66,12 +66,21 @@ impl OutboundHttpPolicy {
 
     /// The builder both client kinds share, with `redirect` deciding what a
     /// redirect does.
+    ///
+    /// A policy that refuses any address takes the client off every proxy, the
+    /// one the `HTTP_PROXY`, `HTTPS_PROXY` or `ALL_PROXY` variable names
+    /// included. A proxy resolves the target's host itself, so through one the
+    /// connect-time resolver would vet only the proxy's address, and a redirect
+    /// to a host name would reach whatever the proxy resolves it to. An open
+    /// policy judges no address, so its client keeps the proxy the environment
+    /// names.
     fn builder_with(&self, redirect: Policy) -> ClientBuilder {
-        base_builder()
+        let builder = base_builder()
             .timeout(self.timeout)
             .pool_idle_timeout(self.pool_idle_timeout)
             .redirect(redirect)
-            .dns_resolver(PrivateIpResolver::new(self.addresses.clone()))
+            .dns_resolver(PrivateIpResolver::new(self.addresses.clone()));
+        if self.addresses.is_open() { builder } else { builder.no_proxy() }
     }
 
     /// The pre-send guard matching this policy.

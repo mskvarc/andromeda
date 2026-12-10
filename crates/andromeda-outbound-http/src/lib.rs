@@ -8,11 +8,12 @@
 //! address `reqwest` connects to ([`resolver`]), the pre-send guard that also
 //! covers IP-literal URLs the resolver never sees ([`endpoint_guard`]), the
 //! client builders that disable redirects for an endpoint, since a redirect
-//! would walk a request past a guard that only vets the original URL
-//! ([`client`]), and the redirect policy that vets every hop of a client that
-//! follows them ([`redirect_policy`]). A request of a safe method whose
-//! connection closed before any answer began is sent once more
-//! ([`safe_resend`]).
+//! would walk a request past a guard that only vets the original URL, and that
+//! keep a client whose policy refuses any address off every proxy, since a
+//! proxy resolves the host the resolver has to see ([`client`]), and the
+//! redirect policy that vets every hop of a client that follows them
+//! ([`redirect_policy`]). A request of a safe method whose connection closed
+//! before any answer began is sent once more ([`safe_resend`]).
 //!
 //! Every HTTP request the broker binary sends goes out on a client built here,
 //! the `health` command's probe over the local socket included, so each of them

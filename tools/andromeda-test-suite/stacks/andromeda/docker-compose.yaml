@@ -773,6 +773,33 @@ services:
       ANDROMEDA__TEMPORAL__QUERY__DEFAULT_LAST_N: "2"
       ANDROMEDA__TEMPORAL__QUERY__MAX_LAST_N: "2"
 
+  postgres-proxied:
+    <<: *postgres
+
+  # Names an outbound HTTP proxy in every proxy variable, at a port of its own PostgreSQL server that refuses every
+  # connection, and refuses loopback addresses to `@context` downloads, so a download reaches its server only over a
+  # direct connection. Every outbound request of an open address policy goes to that proxy and fails, which would fail
+  # any other test's notification or forwarded request. The deny list comes from broker-proxied.toml at the image's
+  # default configuration path, since an environment variable cannot set an address list.
+  broker-proxied:
+    extends:
+      <<: *template
+      service: broker
+    depends_on:
+      postgres-proxied:
+        condition: service_healthy
+    volumes:
+      - ./broker-proxied.toml:/var/lib/andromeda/.config/andromeda/andromeda.toml:ro
+    environment:
+      ANDROMEDA__SERVER__PORT: "1099"
+      ANDROMEDA__DATABASE__CONNECTION: "postgres://andromeda:andromeda@postgres-proxied:5432/andromeda"
+      ANDROMEDA__FEDERATION__IDENTITY__SOURCE_ID: "urn:ngsi-ld:ContextSourceIdentity:broker-proxied"
+      ANDROMEDA__FEDERATION__IDENTITY__SOURCE_ALIAS: "broker-proxied"
+      ANDROMEDA__SERVER__PUBLIC_URL: "http://broker-proxied:1099"
+      HTTP_PROXY: "http://postgres-proxied:1"
+      HTTPS_PROXY: "http://postgres-proxied:1"
+      ALL_PROXY: "http://postgres-proxied:1"
+
   # Sends SIGTERM to broker-restarted and starts it again, and SIGKILL to broker-crashed and broker-crashed-live.
   signaller:
     extends:
@@ -839,6 +866,8 @@ services:
       broker-retiring:
         condition: service_healthy
       broker-forgetful:
+        condition: service_healthy
+      broker-proxied:
         condition: service_healthy
       signaller:
         condition: service_healthy

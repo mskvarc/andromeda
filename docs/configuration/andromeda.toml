@@ -951,8 +951,12 @@ max_size = "2 MiB"
 # Checked against the address actually resolved, not the host name.
 # `jsonld.fetch.allowed_addresses` exempts addresses from `"refused"`, and
 # `jsonld.fetch.denied_addresses` refuses addresses whatever this is set to. A
-# refused download is answered `504` `LdContextNotAvailable`. Set `"refused"`
-# when clients you do not trust can name a `@context`.
+# refused download is answered `504` `LdContextNotAvailable`. While this is
+# `"refused"` or `jsonld.fetch.denied_addresses` lists an address, a download
+# connects to the address the broker resolved and goes through no outbound
+# proxy, the one `HTTP_PROXY`, `HTTPS_PROXY` or `ALL_PROXY` names included,
+# since a proxy resolves the host itself where the check cannot judge the
+# address. Set `"refused"` when clients you do not trust can name a `@context`.
 #
 # One of "allowed", "refused".
 private_addresses = "allowed"
@@ -1342,7 +1346,12 @@ max_error_length = 1024
 # actually resolved, not the host name.
 # `notifications.delivery.allowed_addresses` exempts addresses from `"refused"`,
 # and `notifications.delivery.denied_addresses` refuses addresses whatever this
-# is set to. Allowed by default because subscribers and MQTT servers commonly
+# is set to. While this is `"refused"` or
+# `notifications.delivery.denied_addresses` lists an address, an HTTP
+# notification connects to the address the broker resolved and goes through no
+# outbound proxy, the one `HTTP_PROXY`, `HTTPS_PROXY` or `ALL_PROXY` names
+# included, since a proxy resolves the host itself where the check cannot judge
+# the address. Allowed by default because subscribers and MQTT servers commonly
 # run on the broker's own private network; set `"refused"` when clients you do
 # not trust create subscriptions.
 #
@@ -1556,9 +1565,13 @@ request_timeout = "5s"
 # the host name. `federation.forwarding.allowed_addresses` exempts addresses
 # from `"refused"`, and `federation.forwarding.denied_addresses` refuses
 # addresses whatever this is set to. A redirect from a context source is never
-# followed, whatever this is set to. Allowed by default because context sources
-# commonly run beside the broker on a private network; set `"refused"` when
-# clients you do not trust create registrations.
+# followed, whatever this is set to. While this is `"refused"` or
+# `federation.forwarding.denied_addresses` lists an address, a request connects
+# to the address the broker resolved and goes through no outbound proxy, the one
+# `HTTP_PROXY`, `HTTPS_PROXY` or `ALL_PROXY` names included, since a proxy
+# resolves the host itself where the check cannot judge the address. Allowed by
+# default because context sources commonly run beside the broker on a private
+# network; set `"refused"` when clients you do not trust create registrations.
 #
 # One of "allowed", "refused".
 private_addresses = "allowed"

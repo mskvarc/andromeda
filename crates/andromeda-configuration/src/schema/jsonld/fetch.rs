@@ -42,7 +42,7 @@ pub struct JsonLdFetchConfig {
     /// to, resolving into private or reserved address space is downloaded.
     /// Checked against the address actually resolved.
     #[schemars(
-        description = "Whether a `@context` URL resolving into private or reserved address space is downloaded, and so every redirect and JSON-LD alternate the download follows. Checked against the address actually resolved, not the host name. `jsonld.fetch.allowed_addresses` exempts addresses from `\"refused\"`, and `jsonld.fetch.denied_addresses` refuses addresses whatever this is set to. A refused download is answered `504` `LdContextNotAvailable`. Set `\"refused\"` when clients you do not trust can name a `@context`."
+        description = "Whether a `@context` URL resolving into private or reserved address space is downloaded, and so every redirect and JSON-LD alternate the download follows. Checked against the address actually resolved, not the host name. `jsonld.fetch.allowed_addresses` exempts addresses from `\"refused\"`, and `jsonld.fetch.denied_addresses` refuses addresses whatever this is set to. A refused download is answered `504` `LdContextNotAvailable`. While this is `\"refused\"` or `jsonld.fetch.denied_addresses` lists an address, a download connects to the address the broker resolved and goes through no outbound proxy, the one `HTTP_PROXY`, `HTTPS_PROXY` or `ALL_PROXY` names included, since a proxy resolves the host itself where the check cannot judge the address. Set `\"refused\"` when clients you do not trust can name a `@context`."
     )]
     pub private_addresses: PrivateAddresses,
     /// Addresses and subnets a `@context` download may resolve into even when

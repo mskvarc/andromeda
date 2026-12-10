@@ -6,7 +6,9 @@
 //! a private one for the connection (DNS rebinding). Installing this resolver on
 //! the client closes that window: the addresses `reqwest` connects to are the
 //! ones this resolver vetted, and a resolution containing any private or
-//! reserved address is refused outright.
+//! reserved address is refused outright. A client whose policy refuses any
+//! address connects without a proxy, so this resolver sees every target host
+//! and not the proxy's alone.
 
 use crate::address_policy::AddressPolicy;
 use reqwest::dns::{Addrs, Name, Resolve, Resolving};

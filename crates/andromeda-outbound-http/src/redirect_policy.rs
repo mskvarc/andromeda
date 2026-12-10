@@ -4,7 +4,8 @@
 //! connect-time resolver never sees a host written as an IP literal. A client
 //! that follows redirects therefore vets every hop's literal host here, before
 //! the hop is followed, while a hop naming a domain is vetted by the resolver
-//! when it connects.
+//! when it connects. The resolver sees that domain because a client whose
+//! policy refuses any address connects without a proxy.
 
 use crate::{address_policy::AddressPolicy, endpoint_refusal::EndpointRefusal};
 use reqwest::redirect::Policy;

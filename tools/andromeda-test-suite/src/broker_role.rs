@@ -126,6 +126,10 @@ pub enum BrokerRole {
     /// meet names their dictionaries no longer hold use, since every other test's requests on its default tenant would
     /// queue on that one connection.
     Forgetful,
+    /// The andromeda stack broker whose environment names an outbound HTTP proxy that refuses every connection and
+    /// whose `@context` downloads refuse loopback addresses, only the tests of downloads past a proxy variable use,
+    /// since every other outbound request of the broker goes to that proxy and fails.
+    Proxied,
     /// The pgbouncer stack broker keeping at most 32 tenants resident and delivering notifications durably, whose
     /// evicted tenants the dormant tests watch.
     Dormant,
