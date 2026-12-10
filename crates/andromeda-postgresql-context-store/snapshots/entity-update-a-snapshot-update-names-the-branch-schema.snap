@@ -612,105 +612,51 @@ WITH
         JOIN "ents" ON "ents"."id" = "instances"."id"
     )
 ),
+"removed" AS NOT MATERIALIZED (
+  SELECT
+    "ents"."entity_key",
+    "grains"."attribute_name_key",
+    "grains"."dataset_key"
+  FROM
+    "ents"
+    JOIN "grains" ON "grains"."id" = "ents"."id"
+  WHERE
+    "grains"."ordinal" IS NULL OFFSET 0
+),
 "dropped" AS (
   DELETE FROM
-    "snap_5_stg"."current_attributes"
+    "snap_5_stg"."current_attributes" AS "doomed"
+  USING
+    "removed"
   WHERE
-    "current_attributes"."entity_key" IN (
-      SELECT
-        "ents"."entity_key"
-      FROM
-        "ents"
-        JOIN (
-          SELECT DISTINCT
-            "grains"."id"
-          FROM
-            "grains"
-          WHERE
-            "grains"."ordinal" IS NULL
-        ) AS "edited" ON "edited"."id" = "ents"."id"
-    )
-    AND (
-      (
-        (
-          "current_attributes"."entity_key",
-          "current_attributes"."attribute_name_key",
-          "current_attributes"."dataset_key"
-        ) IN (
-          SELECT
-            "ents"."entity_key",
-            "grains"."attribute_name_key",
-            "grains"."dataset_key"
-          FROM
-            "ents"
-            JOIN "grains" ON "grains"."id" = "ents"."id"
-          WHERE
-            "grains"."ordinal" IS NULL
-        )
-      ) IS TRUE
-    )
+    "doomed"."entity_key" = "removed"."entity_key"
+    AND "doomed"."attribute_name_key" = "removed"."attribute_name_key"
+    AND "doomed"."dataset_key" = "removed"."dataset_key"
 ),
 "moved" AS (
   UPDATE
     "snap_5_stg"."current_attributes"
   SET
-    "ordinal" = (
-      (
-        SELECT
-          jsonb_object_agg(
-            (
-              "ents"."entity_key",
-              "grains"."attribute_name_key",
-              "grains"."dataset_key"
-            )::text,
-            "grains"."ordinal"
-          )
-        FROM
-          "ents"
-          JOIN "grains" ON "grains"."id" = "ents"."id"
-        WHERE
-          "grains"."ordinal" IS NOT NULL
-      ) ->> (
-        (
-          "current_attributes"."entity_key",
-          "current_attributes"."attribute_name_key",
-          "current_attributes"."dataset_key"
-        )::text
-      )
-    )::integer
-  WHERE
-    "current_attributes"."entity_key" IN (
+    "ordinal" = "reordered"."ordinal"
+  FROM
+    (
       SELECT
-        "ents"."entity_key"
+        "ents"."entity_key",
+        "grains"."attribute_name_key",
+        "grains"."dataset_key",
+        "grains"."ordinal"
       FROM
         "ents"
-        JOIN (
-          SELECT DISTINCT
-            "grains"."id"
-          FROM
-            "grains"
-          WHERE
-            "grains"."ordinal" IS NOT NULL
-        ) AS "edited" ON "edited"."id" = "ents"."id"
-    )
+        JOIN "grains" ON "grains"."id" = "ents"."id"
+      WHERE
+        "grains"."ordinal" IS NOT NULL OFFSET 0
+    ) AS "reordered"
+  WHERE
+    "current_attributes"."entity_key" = "reordered"."entity_key"
+    AND "current_attributes"."attribute_name_key" = "reordered"."attribute_name_key"
+    AND "current_attributes"."dataset_key" = "reordered"."dataset_key"
     AND (
-      (
-        (
-          "current_attributes"."entity_key",
-          "current_attributes"."attribute_name_key",
-          "current_attributes"."dataset_key"
-        ) IN (
-          SELECT
-            "ents"."entity_key",
-            "grains"."attribute_name_key",
-            "grains"."dataset_key"
-          FROM
-            "ents"
-            JOIN "grains" ON "grains"."id" = "ents"."id"
-          WHERE
-            "grains"."ordinal" IS NOT NULL
-        )
-      ) IS TRUE
+      ("current_attributes"."ordinal") IS DISTINCT FROM ("reordered"."ordinal")
     )
 ),
 "attrs" AS (

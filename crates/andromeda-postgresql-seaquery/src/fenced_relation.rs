@@ -1,5 +1,5 @@
-//! A staged relation read behind `OFFSET 0`, and the update that probes a
-//! target relation once per staged row through it.
+//! A staged relation read behind `OFFSET 0`, and the update and the deletion
+//! that probe a target relation once per staged row through it.
 //!
 //! PostgreSQL neither pulls a subquery carrying an `OFFSET` up into the
 //! statement around it nor pushes that statement's conditions down into it, so
@@ -11,9 +11,15 @@
 //! The update logs a stored row's new version alone: an
 //! `INSERT ... ON CONFLICT DO UPDATE` locks the conflicting row before it
 //! updates it, and logs that lock as a record of its own.
+//!
+//! A deletion names the staged rows in its `USING` list, which lists
+//! relations by name alone ([`crate::delete_using`]), so they are read as a
+//! common table expression marked `NOT MATERIALIZED`. PostgreSQL folds such a
+//! side-effect-free `SELECT` into the query that reads it, so the deletion
+//! reads `(<select> OFFSET 0) AS <alias>` behind the same fence.
 
 use crate::pg_operator::PgBinaryOperator;
-use sea_query::{DynIden, Expr, ExprTrait, IntoIden, Query, SelectStatement, SimpleExpr, TableRef, UpdateStatement};
+use sea_query::{CommonTableExpression, DeleteStatement, DynIden, Expr, ExprTrait, IntoIden, Query, SelectStatement, SimpleExpr, TableRef, UpdateStatement};
 
 /// A staged relation read behind `OFFSET 0` under an alias:
 /// `(<select> OFFSET 0) AS <alias>`.
@@ -79,13 +85,45 @@ impl FencedRelation {
         update.from(self.table_ref());
         update
     }
+
+    /// The relation as a common table expression named by its alias, folded
+    /// into the query that reads it:
+    /// `<alias> AS NOT MATERIALIZED (<select> OFFSET 0)`.
+    #[must_use]
+    pub fn common_table(self) -> CommonTableExpression {
+        let FencedRelation { mut select, alias } = self;
+        select.offset(0);
+        CommonTableExpression::new().table_name(alias).materialized(false).query(select).to_owned()
+    }
+
+    /// The deletion of the rows of `target`, rendered under `target_alias`,
+    /// whose `key` columns equal those of a staged row:
+    ///
+    /// ```sql
+    /// DELETE FROM <target> AS <target_alias>
+    /// WHERE <target_alias>.<key> = <alias>.<key> AND …
+    /// ```
+    ///
+    /// The statement holding it lists [`FencedRelation::common_table`] and
+    /// joins it through [`DeleteUsing`](crate::delete_using::DeleteUsing),
+    /// `USING <alias>` after `target_alias`. A staged row whose key matches no
+    /// stored row deletes nothing.
+    #[must_use]
+    pub fn probe_delete(&self, target: TableRef, target_alias: &DynIden, key: &[DynIden]) -> DeleteStatement {
+        let mut delete = Query::delete();
+        delete.from_table(target.alias(target_alias.clone()));
+        for column in key {
+            delete.and_where(Expr::col((target_alias.clone(), column.clone())).equals((self.alias.clone(), column.clone())));
+        }
+        delete
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::fenced_relation::FencedRelation;
+    use crate::{delete_using::DeleteUsing, fenced_relation::FencedRelation, statement::rendering::Rendered};
     use pretty_assertions::assert_eq;
-    use sea_query::{Alias, DynIden, Expr, ExprTrait, IntoIden, PostgresQueryBuilder, Query, TableName, TableRef};
+    use sea_query::{Alias, CommonTableExpression, DynIden, Expr, ExprTrait, IntoIden, PostgresQueryBuilder, Query, TableName, TableRef, WithClause};
 
     fn staged() -> FencedRelation {
         FencedRelation::new(
@@ -137,5 +175,30 @@ mod tests {
                 r#"WHERE "t"."k" = "staged"."k" AND (("t"."c", "t"."v") IS DISTINCT FROM ("staged"."c", "staged"."v"))"#
             )
         );
+    }
+
+    /// The staged rows are a common table expression PostgreSQL folds into
+    /// the deletion, fenced, and the deletion equates every key column with
+    /// the staged column of its name through its `USING` list.
+    #[test]
+    fn a_probe_delete_matches_the_folded_staged_rows_by_the_key() {
+        let target_alias = Alias::new("doomed").into_iden();
+        let staged = staged();
+        let delete = staged.probe_delete(target(), &target_alias, &names(&["k", "c"]));
+        let mut with = WithClause::new();
+        with.cte(staged.common_table())
+            .cte(CommonTableExpression::new().table_name(Alias::new("gone")).query(delete).to_owned());
+        let (sql, values) = DeleteUsing::new(with.query(Query::select().expr(Expr::val(1)).take()))
+            .using(target_alias, [Alias::new("staged").into_iden()])
+            .rendered();
+        assert_eq!(
+            sql,
+            concat!(
+                r#"WITH "staged" AS NOT MATERIALIZED (SELECT "k", "c", "v" FROM "rows" WHERE "v" > $1 OFFSET 0) , "#,
+                r#""gone" AS (DELETE FROM "snap_5"."t" AS "doomed" USING "staged" WHERE "doomed"."k" = "staged"."k" AND "doomed"."c" = "staged"."c") "#,
+                r#"SELECT $2"#
+            )
+        );
+        assert_eq!(values.0.len(), 2, "{sql}");
     }
 }

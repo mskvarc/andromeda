@@ -1,0 +1,29 @@
+---
+source: crates/andromeda-postgresql-context-store/src/current_attribute/write.rs
+---
+WITH
+"removed" AS NOT MATERIALIZED (
+  SELECT
+    "ins"."entity_key",
+    "grains"."attribute_name_key",
+    "grains"."dataset_key"
+  FROM
+    "ins"
+    JOIN "grains" ON "grains"."id" = "ins"."id"
+  WHERE
+    "grains"."ordinal" IS NULL OFFSET 0
+),
+"dropped" AS (
+  DELETE FROM
+    "current_attributes" AS "doomed"
+  USING
+    "removed"
+  WHERE
+    "doomed"."entity_key" = "removed"."entity_key"
+    AND "doomed"."attribute_name_key" = "removed"."attribute_name_key"
+    AND "doomed"."dataset_key" = "removed"."dataset_key"
+)
+SELECT
+  "id"
+FROM
+  "ins"
