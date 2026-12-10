@@ -13,9 +13,12 @@ pub mod connection;
 pub mod connection_key;
 pub mod dial;
 pub mod envelope;
+pub mod event_loop_task;
 pub mod handle;
 pub mod health;
 pub mod indicator;
+#[cfg(test)]
+mod loopback_server;
 pub mod metadata;
 pub mod outgoing_publish;
 pub mod packet_ceiling;

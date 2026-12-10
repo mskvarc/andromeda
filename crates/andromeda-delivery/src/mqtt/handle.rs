@@ -175,26 +175,19 @@ impl MqttTransportHandle {
 #[cfg(test)]
 mod tests {
     use crate::{
-        endpoint::{
-            mqtt::{MqttEndpointConfig, MqttQoS, MqttVersion},
-            topic::MqttTopic,
-        },
+        endpoint::mqtt::MqttQoS,
         error::TransportError,
         failure_class::FailureClass,
-        host_port::HostPort,
         mqtt::{
-            client_tls::mqtt_client_tls,
             config::MqttPoolConfig,
-            dial::RumqttcDialer,
             envelope::build_envelope,
             handle::MqttTransportHandle,
+            loopback_server::{LoopbackServer, Publishes, notification, pool},
             pool::MqttTransportPool,
         },
-        notification_body::NotificationBody,
-        notification_context::NotificationContext,
         outcome::DeliveryOutcome,
         oversized_notification::OversizedNotification,
-        request::{DeliveryRequest, NotificationDelivery},
+        request::DeliveryRequest,
         transport::NotificationTransport,
     };
     use andromeda_configuration::{
@@ -203,339 +196,11 @@ mod tests {
         mqtt_packet_limit::MqttPacketLimit,
         schema::private_addresses::PrivateAddresses,
     };
-    use andromeda_ngsi_ld_lexicon::identifier::Identifier;
     use andromeda_outbound_http::address_policy::AddressPolicy;
-    use bytes::BytesMut;
-    use rumqttc::{
-        ConnAck,
-        ConnectReturnCode,
-        Packet,
-        PubAck,
-        QoS,
-        SubAck,
-        SubscribeReasonCode,
-        mqttbytes::Error as PacketError,
-        v5::mqttbytes::{
-            Error as PacketErrorV5,
-            QoS as QoSV5,
-            v5::{
-                ConnAck as ConnAckV5,
-                ConnAckProperties,
-                ConnectReturnCode as ConnectReturnCodeV5,
-                Packet as PacketV5,
-                PingResp as PingRespV5,
-                PubAck as PubAckV5,
-                SubAck as SubAckV5,
-                SubscribeReasonCode as SubscribeReasonCodeV5,
-            },
-        },
-    };
-    use sonic_rs::json;
-    use std::{
-        future::{Future, pending},
-        net::SocketAddr,
-        str::FromStr,
-        sync::{
-            Arc,
-            atomic::{AtomicUsize, Ordering},
-        },
-        time::Duration,
-    };
-    use tokio::{
-        io::{AsyncReadExt, AsyncWriteExt},
-        net::{TcpListener, TcpStream},
-        task::JoinSet,
-        time::timeout,
-    };
-    use url::Url;
+    use std::{sync::Arc, time::Duration};
+    use tokio::{task::JoinSet, time::timeout};
 
     const MIB: usize = 1024 * 1024;
-
-    /// What a test server does with the publishes it reads.
-    #[derive(Debug, Clone, Copy)]
-    enum Publishes {
-        /// Each `QoS` 1 publish is acknowledged.
-        Acknowledged,
-        /// No publish is acknowledged, while the session, its subscriptions
-        /// and its pings still are.
-        Withheld,
-        /// Nothing more is read once the first publish arrives, and the
-        /// connection is held open, so the client's writes back up.
-        Unread,
-    }
-
-    /// What a session does after reading one packet.
-    enum Turn<P> {
-        /// Write back the reply, if any, and read on.
-        Answer(Option<P>),
-        /// Read nothing more and hold the connection open.
-        StopReading,
-    }
-
-    impl Publishes {
-        /// The turn a session takes on reading a publish that `acknowledgement`
-        /// would acknowledge.
-        fn on_publish<P>(self, acknowledgement: Option<P>) -> Turn<P> {
-            match self {
-                Publishes::Acknowledged => Turn::Answer(acknowledgement),
-                Publishes::Withheld => Turn::Answer(None),
-                Publishes::Unread => Turn::StopReading,
-            }
-        }
-    }
-
-    /// The packet a 3.1.1 test server writes back for `packet`, if any.
-    fn answer(packet: &Packet) -> Option<Packet> {
-        match packet {
-            Packet::Connect(_) => Some(Packet::ConnAck(ConnAck::new(ConnectReturnCode::Success, false))),
-            Packet::Subscribe(subscribe) => Some(Packet::SubAck(SubAck::new(
-                subscribe.pkid,
-                subscribe.filters.iter().map(|_| SubscribeReasonCode::Success(QoS::AtMostOnce)).collect(),
-            ))),
-            Packet::Publish(publish) => (publish.qos == QoS::AtLeastOnce).then(|| Packet::PubAck(PubAck::new(publish.pkid))),
-            Packet::PingReq => Some(Packet::PingResp),
-            Packet::ConnAck(_)
-            | Packet::PubAck(_)
-            | Packet::PubRec(_)
-            | Packet::PubRel(_)
-            | Packet::PubComp(_)
-            | Packet::SubAck(_)
-            | Packet::Unsubscribe(_)
-            | Packet::UnsubAck(_)
-            | Packet::PingResp
-            | Packet::Disconnect => None,
-        }
-    }
-
-    /// The turn a 3.1.1 session treating publishes as `publishes` takes on
-    /// `packet`, recording a publish's payload length in `received`.
-    fn turn(packet: &Packet, received: &AtomicUsize, publishes: Publishes) -> Turn<Packet> {
-        if let Packet::Publish(publish) = packet {
-            received.store(publish.payload.len(), Ordering::SeqCst);
-            publishes.on_publish(answer(packet))
-        } else {
-            Turn::Answer(answer(packet))
-        }
-    }
-
-    /// Serve one MQTT 3.1.1 session: accept every connect and subscription,
-    /// answer every ping, and treat each publish as `publishes` says,
-    /// recording its payload length.
-    async fn serve(mut stream: TcpStream, received: Arc<AtomicUsize>, publishes: Publishes) {
-        let mut buffer = BytesMut::new();
-        loop {
-            match stream.read_buf(&mut buffer).await {
-                Ok(0) | Err(_) => return,
-                Ok(_) => {}
-            }
-            loop {
-                let packet = match Packet::read(&mut buffer, usize::MAX) {
-                    Ok(packet) => packet,
-                    Err(PacketError::InsufficientBytes(_)) => break,
-                    Err(_) => return,
-                };
-                let reply = match turn(&packet, &received, publishes) {
-                    Turn::Answer(reply) => reply,
-                    Turn::StopReading => return pending().await,
-                };
-                if let Some(reply) = reply {
-                    let mut written = BytesMut::new();
-                    reply.write(&mut written, usize::MAX).expect("the reply is written");
-                    if stream.write_all(&written).await.is_err() {
-                        return;
-                    }
-                }
-            }
-        }
-    }
-
-    /// A CONNACK accepting the session and announcing `announced` as the
-    /// largest packet the server accepts.
-    const fn connack_v5(announced: u32) -> ConnAckV5 {
-        ConnAckV5 {
-            session_present: false,
-            code: ConnectReturnCodeV5::Success,
-            properties: Some(ConnAckProperties {
-                session_expiry_interval: None,
-                receive_max: None,
-                max_qos: None,
-                retain_available: None,
-                max_packet_size: Some(announced),
-                assigned_client_identifier: None,
-                topic_alias_max: None,
-                reason_string: None,
-                user_properties: Vec::new(),
-                wildcard_subscription_available: None,
-                subscription_identifiers_available: None,
-                shared_subscription_available: None,
-                server_keep_alive: None,
-                response_information: None,
-                server_reference: None,
-                authentication_method: None,
-                authentication_data: None,
-            }),
-        }
-    }
-
-    /// The packet an MQTT 5 server announcing `announced` writes back for
-    /// `packet`, if any.
-    fn answer_v5(packet: &PacketV5, announced: u32) -> Option<PacketV5> {
-        match packet {
-            PacketV5::Connect(..) => Some(PacketV5::ConnAck(connack_v5(announced))),
-            PacketV5::Subscribe(subscribe) => Some(PacketV5::SubAck(SubAckV5 {
-                pkid: subscribe.pkid,
-                return_codes: subscribe.filters.iter().map(|_| SubscribeReasonCodeV5::Success(QoSV5::AtMostOnce)).collect(),
-                properties: None,
-            })),
-            PacketV5::Publish(publish) => (publish.qos == QoSV5::AtLeastOnce).then(|| PacketV5::PubAck(PubAckV5::new(publish.pkid, None))),
-            PacketV5::PingReq(_) => Some(PacketV5::PingResp(PingRespV5)),
-            PacketV5::Auth(_)
-            | PacketV5::ConnAck(_)
-            | PacketV5::PubAck(_)
-            | PacketV5::PingResp(_)
-            | PacketV5::SubAck(_)
-            | PacketV5::PubRec(_)
-            | PacketV5::PubRel(_)
-            | PacketV5::PubComp(_)
-            | PacketV5::Unsubscribe(_)
-            | PacketV5::UnsubAck(_)
-            | PacketV5::Disconnect(_) => None,
-        }
-    }
-
-    /// The turn an MQTT 5 session announcing `announced` and treating
-    /// publishes as `publishes` takes on `packet`, recording a publish's
-    /// payload length in `received`.
-    fn turn_v5(packet: &PacketV5, received: &AtomicUsize, announced: u32, publishes: Publishes) -> Turn<PacketV5> {
-        if let PacketV5::Publish(publish) = packet {
-            received.store(publish.payload.len(), Ordering::SeqCst);
-            publishes.on_publish(answer_v5(packet, announced))
-        } else {
-            Turn::Answer(answer_v5(packet, announced))
-        }
-    }
-
-    /// Serve one MQTT 5 session as [`serve`] does a 3.1.1 one, announcing
-    /// `announced` as the largest packet the server accepts.
-    async fn serve_v5(mut stream: TcpStream, received: Arc<AtomicUsize>, announced: u32, publishes: Publishes) {
-        let mut buffer = BytesMut::new();
-        loop {
-            match stream.read_buf(&mut buffer).await {
-                Ok(0) | Err(_) => return,
-                Ok(_) => {}
-            }
-            loop {
-                let packet = match PacketV5::read(&mut buffer, None) {
-                    Ok(packet) => packet,
-                    Err(PacketErrorV5::InsufficientBytes(_)) => break,
-                    Err(_) => return,
-                };
-                let reply = match turn_v5(&packet, &received, announced, publishes) {
-                    Turn::Answer(reply) => reply,
-                    Turn::StopReading => return pending().await,
-                };
-                if let Some(reply) = reply {
-                    let mut written = BytesMut::new();
-                    reply.write(&mut written, None).expect("the reply is written");
-                    if stream.write_all(&written).await.is_err() {
-                        return;
-                    }
-                }
-            }
-        }
-    }
-
-    /// A broker on loopback serving each session with `session`, which records
-    /// the payload length of the last publish it received.
-    async fn listen<S, F>(session: S) -> (SocketAddr, Arc<AtomicUsize>)
-    where
-        S: Fn(TcpStream, Arc<AtomicUsize>) -> F + Send + 'static,
-        F: Future<Output = ()> + Send + 'static,
-    {
-        let listener = TcpListener::bind("127.0.0.1:0").await.expect("a loopback listener binds");
-        let address = listener.local_addr().expect("the listener has an address");
-        let received = Arc::new(AtomicUsize::new(0));
-        let recorder = Arc::clone(&received);
-        tokio::spawn(async move {
-            while let Ok((stream, _)) = listener.accept().await {
-                tokio::spawn(session(stream, Arc::clone(&recorder)));
-            }
-        });
-        (address, received)
-    }
-
-    /// An MQTT 3.1.1 broker on loopback.
-    async fn broker() -> (SocketAddr, Arc<AtomicUsize>) {
-        listen(|stream, received| serve(stream, received, Publishes::Acknowledged)).await
-    }
-
-    /// An MQTT 5 broker on loopback announcing `announced` as the largest
-    /// packet it accepts.
-    async fn broker_v5(announced: u32) -> (SocketAddr, Arc<AtomicUsize>) {
-        listen(move |stream, received| serve_v5(stream, received, announced, Publishes::Acknowledged)).await
-    }
-
-    /// An MQTT 3.1.1 broker on loopback whose sessions treat publishes as
-    /// `publishes` says, and the count of sessions it has accepted.
-    async fn stalling_broker(publishes: Publishes) -> (SocketAddr, Arc<AtomicUsize>) {
-        let sessions = Arc::new(AtomicUsize::new(0));
-        let counted = Arc::clone(&sessions);
-        let (address, _received) = listen(move |stream, received| {
-            counted.fetch_add(1, Ordering::SeqCst);
-            serve(stream, received, publishes)
-        })
-        .await;
-        (address, sessions)
-    }
-
-    /// An MQTT 5 broker on loopback whose sessions treat publishes as
-    /// `publishes` says, and the count of sessions it has accepted.
-    async fn stalling_broker_v5(publishes: Publishes) -> (SocketAddr, Arc<AtomicUsize>) {
-        let sessions = Arc::new(AtomicUsize::new(0));
-        let counted = Arc::clone(&sessions);
-        let announced = MqttPacketLimit::DEFAULT.octets();
-        let (address, _received) = listen(move |stream, received| {
-            counted.fetch_add(1, Ordering::SeqCst);
-            serve_v5(stream, received, announced, publishes)
-        })
-        .await;
-        (address, sessions)
-    }
-
-    fn endpoint(address: SocketAddr, qos: MqttQoS) -> MqttEndpointConfig {
-        MqttEndpointConfig {
-            authority: HostPort::from_str(&address.to_string()).expect("a valid authority"),
-            topic: MqttTopic::from_str("notifications").expect("a valid topic"),
-            endpoint_uri: Url::parse(&format!("mqtt://{address}/notifications")).expect("a valid endpoint URI"),
-            use_tls: false,
-            version: MqttVersion::V311,
-            qos,
-            username: None,
-            password: None,
-        }
-    }
-
-    /// A notification to `endpoint` whose `data` text holds `bytes` characters.
-    fn notification(endpoint: &MqttEndpointConfig, bytes: usize) -> DeliveryRequest {
-        let subscription = Identifier::from_str("urn:ngsi-ld:Subscription:1").expect("a well-formed subscription id");
-        let context = NotificationContext::core();
-        let payload = json!({"id": "urn:ngsi-ld:Notification:1", "type": "Notification", "data": "x".repeat(bytes)});
-        NotificationDelivery::builder()
-            .endpoint_uri(&endpoint.endpoint_uri)
-            .context(&context)
-            .subscription_id(&subscription)
-            .build()
-            .assemble(NotificationBody::written(&payload).expect("a written notification"))
-    }
-
-    fn pool(config: MqttPoolConfig) -> Arc<MqttTransportPool> {
-        Arc::new(MqttTransportPool::new(
-            config,
-            Arc::new(RumqttcDialer::new(
-                mqtt_client_tls().expect("the system trust store yields a TLS client configuration"),
-            )),
-        ))
-    }
 
     fn packet_limit_mib(mib: u64) -> MqttPacketLimit {
         MqttPacketLimit::try_from(HumanByteSize::mib(mib)).expect("a limit within the protocol")
@@ -543,8 +208,8 @@ mod tests {
 
     #[tokio::test]
     async fn a_20_mib_notification_is_acknowledged_at_qos_1_under_the_default_packet_limit() {
-        let (address, received) = broker().await;
-        let endpoint = endpoint(address, MqttQoS::AtLeast);
+        let server = LoopbackServer::mqtt_311(Publishes::Acknowledged).await;
+        let endpoint = server.endpoint(MqttQoS::AtLeast);
         let request = notification(&endpoint, 20 * MIB);
         let handle = pool(MqttPoolConfig::default()).transport_for(&endpoint);
 
@@ -552,13 +217,13 @@ mod tests {
 
         assert!(matches!(outcome, DeliveryOutcome::Success { .. }), "{outcome:?}");
         let envelope = build_envelope(&request).expect("the envelope is written");
-        pretty_assertions::assert_eq!(received.load(Ordering::SeqCst), envelope.len());
+        pretty_assertions::assert_eq!(server.last_payload(), envelope.len());
     }
 
     #[tokio::test]
     async fn a_qos_0_notification_is_delivered_once_the_client_has_written_it() {
-        let (address, _received) = broker().await;
-        let endpoint = endpoint(address, MqttQoS::AtMost);
+        let server = LoopbackServer::mqtt_311(Publishes::Acknowledged).await;
+        let endpoint = server.endpoint(MqttQoS::AtMost);
         let handle = pool(MqttPoolConfig::default()).transport_for(&endpoint);
 
         let outcome = handle.deliver(&notification(&endpoint, 64)).await.expect("the notification is written");
@@ -570,8 +235,8 @@ mod tests {
     /// the connection survives and carries the next notification.
     #[tokio::test]
     async fn a_qos_0_notification_over_the_packet_limit_is_refused_without_a_retry_and_the_connection_stays_up() {
-        let (address, _received) = broker().await;
-        let endpoint = endpoint(address, MqttQoS::AtMost);
+        let server = LoopbackServer::mqtt_311(Publishes::Acknowledged).await;
+        let endpoint = server.endpoint(MqttQoS::AtMost);
         let config = MqttPoolConfig {
             max_packet_size: packet_limit_mib(1),
             ..MqttPoolConfig::default()
@@ -602,11 +267,8 @@ mod tests {
     /// notification.
     #[tokio::test]
     async fn an_mqtt_5_notification_over_the_maximum_the_server_announced_is_refused_naming_the_server_and_max_mqtt_packet() {
-        let (address, received) = broker_v5(1_048_576).await;
-        let endpoint = MqttEndpointConfig {
-            version: MqttVersion::V5,
-            ..endpoint(address, MqttQoS::AtLeast)
-        };
+        let server = LoopbackServer::mqtt_5(1_048_576, Publishes::Acknowledged).await;
+        let endpoint = server.endpoint(MqttQoS::AtLeast);
         let handle = pool(MqttPoolConfig::default()).transport_for(&endpoint);
 
         let refused = handle
@@ -626,21 +288,18 @@ mod tests {
             "{refused:?}"
         );
         pretty_assertions::assert_eq!(refused.class(), FailureClass::Permanent, "every attempt would publish the same packet");
-        pretty_assertions::assert_eq!(received.load(Ordering::SeqCst), 0, "nothing was published to the server");
+        pretty_assertions::assert_eq!(server.publishes(), 0, "nothing was published to the server");
 
         let small = notification(&endpoint, 64);
         let outcome = handle.deliver(&small).await.expect("the connection still delivers");
         assert!(matches!(outcome, DeliveryOutcome::Success { .. }), "{outcome:?}");
-        pretty_assertions::assert_eq!(received.load(Ordering::SeqCst), build_envelope(&small).expect("the envelope is written").len());
+        pretty_assertions::assert_eq!(server.last_payload(), build_envelope(&small).expect("the envelope is written").len());
     }
 
     #[tokio::test]
     async fn an_mqtt_5_notification_over_max_mqtt_packet_is_refused_naming_it_when_the_server_announced_more() {
-        let (address, received) = broker_v5(2 * 1_048_576).await;
-        let endpoint = MqttEndpointConfig {
-            version: MqttVersion::V5,
-            ..endpoint(address, MqttQoS::AtLeast)
-        };
+        let server = LoopbackServer::mqtt_5(2 * 1_048_576, Publishes::Acknowledged).await;
+        let endpoint = server.endpoint(MqttQoS::AtLeast);
         let config = MqttPoolConfig {
             max_packet_size: packet_limit_mib(1),
             ..MqttPoolConfig::default()
@@ -659,13 +318,13 @@ mod tests {
             ),
             "{refused:?}"
         );
-        pretty_assertions::assert_eq!(received.load(Ordering::SeqCst), 0, "nothing was published to the server");
+        pretty_assertions::assert_eq!(server.publishes(), 0, "nothing was published to the server");
     }
 
     #[tokio::test]
     async fn a_loopback_broker_is_refused_before_it_is_dialled_when_private_addresses_are_refused() {
-        let (address, received) = broker().await;
-        let endpoint = endpoint(address, MqttQoS::AtLeast);
+        let server = LoopbackServer::mqtt_311(Publishes::Acknowledged).await;
+        let endpoint = server.endpoint(MqttQoS::AtLeast);
         let config = MqttPoolConfig {
             addresses: AddressPolicy::new(PrivateAddresses::Refused, Vec::new(), Vec::new()),
             ..MqttPoolConfig::default()
@@ -680,7 +339,7 @@ mod tests {
 
         assert!(matches!(refused, TransportError::PrivateIpBlocked { .. }), "{refused:?}");
         pretty_assertions::assert_eq!(refused.class(), FailureClass::Permanent);
-        pretty_assertions::assert_eq!(received.load(Ordering::SeqCst), 0, "nothing was published to the refused broker");
+        pretty_assertions::assert_eq!(server.publishes(), 0, "nothing was published to the refused broker");
     }
 
     fn loopback_rule() -> Vec<AddressRule> {
@@ -689,8 +348,8 @@ mod tests {
 
     #[tokio::test]
     async fn a_loopback_broker_is_published_to_when_its_subnet_is_allowed_though_private_addresses_are_refused() {
-        let (address, received) = broker().await;
-        let endpoint = endpoint(address, MqttQoS::AtLeast);
+        let server = LoopbackServer::mqtt_311(Publishes::Acknowledged).await;
+        let endpoint = server.endpoint(MqttQoS::AtLeast);
         let config = MqttPoolConfig {
             addresses: AddressPolicy::new(PrivateAddresses::Refused, loopback_rule(), Vec::new()),
             ..MqttPoolConfig::default()
@@ -701,16 +360,13 @@ mod tests {
         let outcome = handle.deliver(&request).await.expect("an allowed broker is published to");
 
         assert!(matches!(outcome, DeliveryOutcome::Success { .. }), "{outcome:?}");
-        pretty_assertions::assert_eq!(
-            received.load(Ordering::SeqCst),
-            build_envelope(&request).expect("the envelope is written").len()
-        );
+        pretty_assertions::assert_eq!(server.last_payload(), build_envelope(&request).expect("the envelope is written").len());
     }
 
     #[tokio::test]
     async fn a_loopback_broker_is_refused_when_its_subnet_is_denied_though_private_addresses_are_allowed() {
-        let (address, received) = broker().await;
-        let endpoint = endpoint(address, MqttQoS::AtLeast);
+        let server = LoopbackServer::mqtt_311(Publishes::Acknowledged).await;
+        let endpoint = server.endpoint(MqttQoS::AtLeast);
         let config = MqttPoolConfig {
             addresses: AddressPolicy::new(PrivateAddresses::Allowed, Vec::new(), loopback_rule()),
             ..MqttPoolConfig::default()
@@ -724,7 +380,7 @@ mod tests {
             .expect_err("a denied broker is refused");
 
         assert!(matches!(refused, TransportError::PrivateIpBlocked { .. }), "{refused:?}");
-        pretty_assertions::assert_eq!(received.load(Ordering::SeqCst), 0, "nothing was published to the denied broker");
+        pretty_assertions::assert_eq!(server.publishes(), 0, "nothing was published to the denied broker");
     }
 
     /// The pool's acknowledgement window, which every attempt below runs
@@ -769,8 +425,8 @@ mod tests {
     #[tokio::test]
     async fn deliveries_beside_publishes_a_server_never_acknowledges_end_by_their_deadline_and_the_next_opens_a_new_connection() {
         for qos in [MqttQoS::AtLeast, MqttQoS::Exactly] {
-            let (address, sessions) = stalling_broker(Publishes::Withheld).await;
-            let endpoint = endpoint(address, qos);
+            let server = LoopbackServer::mqtt_311(Publishes::Withheld).await;
+            let endpoint = server.endpoint(qos);
             let pool = pool_with_window(WINDOW);
             let mut burst = JoinSet::new();
             for _ in 0..BURST {
@@ -790,14 +446,14 @@ mod tests {
                 );
                 pretty_assertions::assert_eq!(failure.class(), FailureClass::Unavailable, "{qos:?}: the delivery is retried");
             }
-            pretty_assertions::assert_eq!(sessions.load(Ordering::SeqCst), 1, "{qos:?}");
+            pretty_assertions::assert_eq!(server.sessions(), 1, "{qos:?}");
 
             let next = attempt(&pool.transport_for(&endpoint), &notification(&endpoint, 64))
                 .await
                 .map(drop)
                 .expect_err("the new connection's publish is not acknowledged either");
             assert!(matches!(next, TransportError::Timeout { duration: WINDOW, .. }), "{qos:?}: {next:?}");
-            pretty_assertions::assert_eq!(sessions.load(Ordering::SeqCst), 2, "{qos:?}: the next delivery opened a new connection");
+            pretty_assertions::assert_eq!(server.sessions(), 2, "{qos:?}: the next delivery opened a new connection");
         }
     }
 
@@ -807,16 +463,13 @@ mod tests {
     /// it out.
     #[tokio::test]
     async fn every_qos_0_delivery_in_a_stream_to_a_server_that_stops_reading_ends_by_its_deadline_until_a_new_connection_opens() {
-        let (address, sessions) = stalling_broker_v5(Publishes::Unread).await;
-        let endpoint = MqttEndpointConfig {
-            version: MqttVersion::V5,
-            ..endpoint(address, MqttQoS::AtMost)
-        };
+        let server = LoopbackServer::mqtt_5(MqttPacketLimit::DEFAULT.octets(), Publishes::Unread).await;
+        let endpoint = server.endpoint(MqttQoS::AtMost);
         let handle = pool_with_window(Duration::from_millis(50)).transport_for(&endpoint);
         let request = notification(&endpoint, STREAMED_BYTES);
 
         let mut sent = 0;
-        while sessions.load(Ordering::SeqCst) < 2 {
+        while server.sessions() < 2 {
             assert!(sent < STREAM_CEILING, "no new connection opened after {sent} deliveries");
             match attempt(&handle, &request).await {
                 Ok(outcome) => assert!(matches!(outcome, DeliveryOutcome::Success { .. }), "{outcome:?}"),
