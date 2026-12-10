@@ -2,9 +2,10 @@
 
 use crate::{handler, query_creation, state::EntityMapRouteServices};
 use andromeda_extensions::enabled::EnabledExtensions;
-use andromeda_http_extraction::{snapshot_scope_guard::reject_snapshot_scope, tenant_state::TenantServicesResolver};
+use andromeda_http_extraction::{snapshot_scope_guard::SnapshotScopeGuard, tenant_state::TenantServicesResolver};
+use andromeda_http_middleware::request_guard::RequestGuardLayer;
 use andromeda_http_temporal::extension_gate::TemporalExtensionGate;
-use axum::{Extension, Router, middleware::from_fn, routing::get};
+use axum::{Extension, Router, routing::get};
 use std::sync::Arc;
 
 /// Current and temporal Entity Map route fragments.
@@ -34,7 +35,7 @@ impl EntityMapRoutes {
             .nest("/entityMaps", current_routes)
             .nest("/temporal/entityMaps", temporal_routes)
             .with_state(state)
-            .layer(from_fn(reject_snapshot_scope));
+            .layer(RequestGuardLayer::new(SnapshotScopeGuard));
         EntityMapRoutes { router }
     }
 

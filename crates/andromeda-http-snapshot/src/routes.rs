@@ -1,10 +1,10 @@
 //! Typed, state-complete inventory of snapshot routes.
 
 use crate::{handler, state::SnapshotRouteServices};
-use andromeda_http_extraction::{snapshot_scope_guard::reject_snapshot_scope, tenant_state::TenantServicesResolver};
+use andromeda_http_extraction::{snapshot_scope_guard::SnapshotScopeGuard, tenant_state::TenantServicesResolver};
+use andromeda_http_middleware::request_guard::RequestGuardLayer;
 use axum::{
     Router,
-    middleware::from_fn,
     routing::{get, post},
 };
 use std::sync::Arc;
@@ -27,7 +27,7 @@ impl SnapshotRoutes {
         let router = Router::new()
             .nest("/snapshots", snapshot_routes)
             .with_state(resolver)
-            .layer(from_fn(reject_snapshot_scope));
+            .layer(RequestGuardLayer::new(SnapshotScopeGuard));
         SnapshotRoutes { router }
     }
 

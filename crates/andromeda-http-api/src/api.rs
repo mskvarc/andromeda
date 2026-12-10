@@ -1,11 +1,13 @@
 //! Assembly of named state-complete fragments under the public API root.
 
 use crate::{management::ManagementRoutes, routes::ApiRoutes};
-use andromeda_http_extraction::{api_root::ConfiguredApiRoot, operation_hit_scope::scope_operation_hits, request_links::validate_request_links};
+use andromeda_http_extraction::{api_root::ConfiguredApiRoot, operation_hit_scope::OperationHitScopeLayer, request_links::RequestLinksGuard};
+use andromeda_http_middleware::request_guard::RequestGuardLayer;
 use andromeda_http_response::method_not_allowed::registered_on;
 use andromeda_http_stack::stack::HttpStack;
 use andromeda_ngsi_ld_request::pagination::policy::PaginationPolicy;
-use axum::{Extension, Router, middleware::from_fn};
+use axum::{Extension, Router};
+use tower::ServiceBuilder;
 use tower_http::normalize_path::NormalizePath;
 
 /// Path prefix every NGSI-LD route is served under.
@@ -95,26 +97,28 @@ impl HttpApi {
     }
 }
 
-/// The layers every request to either API nest passes before any route.
+/// The layers every request to either API nest passes before any route,
+/// applied as one stack.
 fn ngsi_request_layers(ngsi: Router, configured_api_root: Option<ConfiguredApiRoot>, pagination: PaginationPolicy) -> Router {
-    // Clause 5.13.3.5: one NGSI-LD request resolves the same `@context`
-    // several times internally (write screening, then the write itself);
-    // an operation scope makes those internal resolutions count as one use.
-    let ngsi = ngsi.layer(from_fn(scope_operation_hits));
-    // Clauses 5.5.4 and 6.3.5: every NGSI-LD request's `Link` headers are
-    // read once, before any route, so a malformed `Link` or several
-    // context links are refused for every verb and no extractor parses
-    // the header again.
-    let ngsi = ngsi.layer(from_fn(validate_request_links));
-    // Clauses 5.5.9.1 and 5.5.9.2: every paged collection pages by the one
-    // policy the operator configured.
-    let ngsi = ngsi.layer(Extension(pagination));
-    // Clause 6.2: a configured `apiRoot`, prefix included, is the one every
-    // route builds on.
-    match configured_api_root {
-        Some(configured) => ngsi.layer(Extension(configured)),
-        None => ngsi,
-    }
+    ngsi.layer(
+        ServiceBuilder::new()
+            // Clause 6.2: a configured `apiRoot`, prefix included, is the one
+            // every route builds on.
+            .option_layer(configured_api_root.map(Extension))
+            // Clauses 5.5.9.1 and 5.5.9.2: every paged collection pages by the
+            // one policy the operator configured.
+            .layer(Extension(pagination))
+            // Clauses 5.5.4 and 6.3.5: every NGSI-LD request's `Link` headers
+            // are read once, before any route, so a malformed `Link` or
+            // several context links are refused for every verb and no
+            // extractor parses the header again.
+            .layer(RequestGuardLayer::new(RequestLinksGuard))
+            // Clause 5.13.3.5: one NGSI-LD request resolves the same
+            // `@context` several times internally (write screening, then the
+            // write itself); an operation scope makes those internal
+            // resolutions count as one use.
+            .layer(OperationHitScopeLayer),
+    )
 }
 
 #[cfg(test)]

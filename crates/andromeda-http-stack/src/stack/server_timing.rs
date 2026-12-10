@@ -4,16 +4,17 @@ use andromeda_configuration::schema::{
     feature_mode::FeatureMode,
     http::server_timing::{ServerTimingConfig, ServerTimingPhase},
 };
-use axum::{
-    Router,
-    extract::Request,
-    middleware::{self, Next},
-    response::Response,
-};
+use andromeda_http_middleware::exchange_hook::{ExchangeHook, ExchangeHookLayer};
+use axum::http::{Request, Response};
 use axum_server_timing::{ServerTiming, ServerTimingExtension, ServerTimingLayer};
 use std::{
     sync::{MutexGuard, PoisonError},
     time::Instant,
+};
+use tower::{
+    ServiceBuilder,
+    layer::util::{Identity, Stack},
+    util::Either,
 };
 
 /// The metric name the base layer records the whole-request span under.
@@ -21,38 +22,52 @@ const TOTAL_METRIC: &str = "total";
 /// The metric name for the stack-entry-to-dispatch span.
 const DISPATCH_METRIC: &str = "dispatch";
 
-/// Install the `Server-Timing` mechanism the configuration calls for.
+/// The `Server-Timing` layers, outermost first: the base layer, then the
+/// dispatch phase, each present only when the configuration calls for it.
+pub(crate) type ServerTimingLayers =
+    ServiceBuilder<Stack<Either<ExchangeHookLayer<DispatchPhase>, Identity>, Stack<Either<ServerTimingLayer<'static>, Identity>, Identity>>>;
+
+/// The `Server-Timing` layers the configuration calls for.
 ///
 /// When enabled, the base [`ServerTimingLayer`] injects the shared response
 /// extension and records the whole-request span under `total`; that total is
 /// therefore emitted whenever `Server-Timing` is on. The `dispatch` phase adds a
-/// middleware, installed inside the layer, that records the stack-entry-to-handler
+/// hook, installed inside the layer, that records the stack-entry-to-handler
 /// span into the same extension. Deeper per-subsystem spans are recorded by their
 /// owning crates into this extension and are not installed here.
-pub(crate) fn apply_server_timing(router: Router, config: &ServerTimingConfig) -> Router {
-    if let FeatureMode::Disabled = config.mode {
-        return router;
-    }
-    // The dispatch middleware must run inside the timing layer so the extension
-    // the layer injects is already present when the middleware records into it.
-    let router = if config.phases.contains(ServerTimingPhase::Dispatch) {
-        router.layer(middleware::from_fn(record_dispatch_phase))
-    } else {
-        router
+pub(crate) fn server_timing_layers(config: &ServerTimingConfig) -> ServerTimingLayers {
+    let (total, dispatch) = match config.mode {
+        FeatureMode::Disabled => (None, None),
+        // The dispatch hook runs inside the timing layer, so the extension the
+        // layer injects is already present when the hook records into it.
+        FeatureMode::Enabled => (
+            Some(ServerTimingLayer::new(TOTAL_METRIC)),
+            config
+                .phases
+                .contains(ServerTimingPhase::Dispatch)
+                .then_some(ExchangeHookLayer::new(DispatchPhase)),
+        ),
     };
-    router.layer(ServerTimingLayer::new(TOTAL_METRIC))
+    ServiceBuilder::new().option_layer(total).option_layer(dispatch)
 }
 
-/// Record the stack-entry-to-dispatch span into the shared timing extension.
-async fn record_dispatch_phase(request: Request, next: Next) -> Response {
-    let extension = request.extensions().get::<ServerTimingExtension>().cloned();
-    let started = Instant::now();
-    let response = next.run(request).await;
-    if let Some(extension) = extension {
-        let elapsed = started.elapsed();
-        lock_recovering(&extension).record_timing(DISPATCH_METRIC.to_owned(), elapsed, None);
+/// Records the stack-entry-to-dispatch span into the shared timing extension.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct DispatchPhase;
+
+impl ExchangeHook for DispatchPhase {
+    type Carried = (Option<ServerTimingExtension>, Instant);
+
+    fn on_request<B>(&self, request: &mut Request<B>) -> (Option<ServerTimingExtension>, Instant) {
+        (request.extensions().get::<ServerTimingExtension>().cloned(), Instant::now())
     }
-    response
+
+    fn on_response<B>((extension, started): (Option<ServerTimingExtension>, Instant), _response: &mut Response<B>) {
+        if let Some(extension) = extension {
+            let elapsed = started.elapsed();
+            lock_recovering(&extension).record_timing(DISPATCH_METRIC.to_owned(), elapsed, None);
+        }
+    }
 }
 
 /// Lock the shared timing state, recovering the guard if a prior holder panicked.
@@ -66,7 +81,7 @@ fn lock_recovering(extension: &ServerTimingExtension) -> MutexGuard<'_, ServerTi
 
 #[cfg(test)]
 mod tests {
-    use crate::stack::server_timing::apply_server_timing;
+    use crate::stack::server_timing::server_timing_layers;
     use andromeda_configuration::schema::{
         feature_mode::FeatureMode,
         http::server_timing::{ServerTimingConfig, ServerTimingPhase},
@@ -76,7 +91,9 @@ mod tests {
     use tower::ServiceExt;
 
     fn probe_router(config: &ServerTimingConfig) -> Router {
-        apply_server_timing(Router::new().route("/probe", get(|| async { StatusCode::OK })), config)
+        Router::new()
+            .route("/probe", get(|| async { StatusCode::OK }))
+            .layer(server_timing_layers(config))
     }
 
     #[tokio::test]

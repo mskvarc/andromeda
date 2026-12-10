@@ -2,8 +2,9 @@
 
 use crate::{handler, state::ComponentReportState};
 use andromeda_component_report::ComponentReport;
-use andromeda_http_extraction::snapshot_scope_guard::reject_snapshot_scope;
-use axum::{Router, middleware::from_fn, routing::get};
+use andromeda_http_extraction::snapshot_scope_guard::SnapshotScopeGuard;
+use andromeda_http_middleware::request_guard::RequestGuardLayer;
+use axum::{Router, routing::get};
 
 /// The complete active-component report route fragment.
 pub struct ComponentReportRoutes {
@@ -18,7 +19,7 @@ impl ComponentReportRoutes {
         let router = Router::new()
             .route("/version", get(handler::get))
             .with_state(ComponentReportState::new(components))
-            .layer(from_fn(reject_snapshot_scope));
+            .layer(RequestGuardLayer::new(SnapshotScopeGuard));
         ComponentReportRoutes { router }
     }
 

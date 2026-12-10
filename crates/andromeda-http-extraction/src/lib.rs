@@ -83,6 +83,7 @@ andromeda_architecture_checks::dependency_boundary! {
         "andromeda-context-space",
         "andromeda-failure-classification",
         "andromeda-http-headers",
+        "andromeda-http-middleware",
         "andromeda-http-response",
         "andromeda-json-literal",
         "andromeda-jsonld",

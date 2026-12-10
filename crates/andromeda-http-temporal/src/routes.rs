@@ -2,14 +2,15 @@
 
 use crate::{extension_gate::TemporalExtensionGate, operation_query, state::TemporalRouteServices, temporal};
 use andromeda_extensions::enabled::EnabledExtensions;
-use andromeda_http_extraction::{accept_language::AcceptLanguageReading, scoped_response::echo_scope_headers, tenant_state::TenantServicesResolver};
+use andromeda_http_extraction::{accept_language::AcceptLanguageReading, scoped_response::SnapshotEcho, tenant_state::TenantServicesResolver};
+use andromeda_http_middleware::exchange_hook::ExchangeHookLayer;
 use axum::{
     Extension,
     Router,
-    middleware::from_fn,
     routing::{delete, get, patch, post},
 };
 use std::sync::Arc;
+use tower::ServiceBuilder;
 
 /// The state-complete temporal route fragment consumed by router assembly.
 pub struct TemporalRoutes {
@@ -54,13 +55,16 @@ impl TemporalRoutes {
         let router = Router::new()
             .nest("/entities", entity_routes)
             .nest("/entityOperations", operation_routes)
-            .layer(from_fn(echo_scope_headers))
-            // The temporal query bindings read their parameters through the
-            // extension gate installed here: they reject `aggrGroupBy`,
-            // `groupedValues` and the join parameters when the extension
-            // defining them is off, exactly as a broker that never
-            // implemented them does.
-            .layer(Extension(TemporalExtensionGate::new(enabled)))
+            .layer(
+                ServiceBuilder::new()
+                    // The temporal query bindings read their parameters through
+                    // the extension gate installed here: they reject
+                    // `aggrGroupBy`, `groupedValues` and the join parameters
+                    // when the extension defining them is off, exactly as a
+                    // broker that never implemented them does.
+                    .layer(Extension(TemporalExtensionGate::new(enabled)))
+                    .layer(ExchangeHookLayer::new(SnapshotEcho)),
+            )
             .with_state(state);
         TemporalRoutes { router }
     }

@@ -2,11 +2,8 @@
 
 use andromeda_configuration::schema::{feature_mode::FeatureMode, http::security_headers::SecurityHeadersConfig};
 use andromeda_http_extraction::{api_root_scheme::ApiRootScheme, listener_scheme::ListenerScheme};
-use axum::{
-    extract::{Request, State},
-    middleware::Next,
-    response::Response,
-};
+use andromeda_http_middleware::exchange_hook::ExchangeHook;
+use axum::http::{Request, Response};
 use headers::{HeaderMapExt, StrictTransportSecurity};
 
 /// The policy `config` sends, or `None` when the security fields or this one
@@ -22,27 +19,39 @@ pub(crate) fn strict_transport_security(config: &SecurityHeadersConfig) -> Optio
     }
 }
 
-/// Sets `policy` on a response to a request that arrived over an `https`
+/// Sets its policy on a response to a request that arrived over an `https`
 /// listener, on every such response including errors.
 ///
 /// RFC 6797 section 7.2 has a user agent ignore the field on a plaintext
 /// transport. A request with no [`ListenerScheme`] extension counts as
 /// plaintext, matching how the broker treats an unlabelled request elsewhere.
-pub(crate) async fn set_strict_transport_security(State(policy): State<StrictTransportSecurity>, request: Request, next: Next) -> Response {
-    let over_tls = request
-        .extensions()
-        .get::<ListenerScheme>()
-        .is_some_and(|scheme| ApiRootScheme::from(*scheme) == ApiRootScheme::Https);
-    let mut response = next.run(request).await;
-    if over_tls {
-        response.headers_mut().typed_insert(policy);
+#[derive(Clone, Debug)]
+pub(crate) struct StrictTransportSecurityOverTls(
+    /// The policy a response over TLS carries.
+    pub(crate) StrictTransportSecurity,
+);
+
+impl ExchangeHook for StrictTransportSecurityOverTls {
+    type Carried = Option<StrictTransportSecurity>;
+
+    fn on_request<B>(&self, request: &mut Request<B>) -> Option<StrictTransportSecurity> {
+        request
+            .extensions()
+            .get::<ListenerScheme>()
+            .is_some_and(|scheme| ApiRootScheme::from(*scheme) == ApiRootScheme::Https)
+            .then(|| self.0.clone())
     }
-    response
+
+    fn on_response<B>(carried: Option<StrictTransportSecurity>, response: &mut Response<B>) {
+        if let Some(policy) = carried {
+            response.headers_mut().typed_insert(policy);
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::stack::strict_transport_security_layer::{set_strict_transport_security, strict_transport_security};
+    use crate::stack::strict_transport_security_layer::{StrictTransportSecurityOverTls, strict_transport_security};
     use andromeda_configuration::{
         human_duration::HumanDuration,
         schema::{
@@ -51,11 +60,11 @@ mod tests {
         },
     };
     use andromeda_http_extraction::{api_root_scheme::ApiRootScheme, listener_scheme::ListenerScheme};
+    use andromeda_http_middleware::exchange_hook::ExchangeHookLayer;
     use axum::{
         Router,
         body::Body,
         http::{Request, StatusCode, header},
-        middleware,
         routing::get,
     };
     use headers::StrictTransportSecurity;
@@ -77,10 +86,11 @@ mod tests {
     /// The `Strict-Transport-Security` value a response to `/` carries when the
     /// request arrived with `scheme` on its listener, or with no listener scheme.
     async fn policy_header_for(scheme: Option<ListenerScheme>) -> Result<Option<String>, Box<dyn Error>> {
-        let router = Router::new().route("/", get(|| async { StatusCode::OK })).layer(middleware::from_fn_with_state(
-            StrictTransportSecurity::excluding_subdomains(HumanDuration::from_days(180).duration()),
-            set_strict_transport_security,
-        ));
+        let router = Router::new()
+            .route("/", get(|| async { StatusCode::OK }))
+            .layer(ExchangeHookLayer::new(StrictTransportSecurityOverTls(
+                StrictTransportSecurity::excluding_subdomains(HumanDuration::from_days(180).duration()),
+            )));
         let mut request = Request::get("/").body(Body::empty())?;
         if let Some(scheme) = scheme {
             request.extensions_mut().insert(scheme);

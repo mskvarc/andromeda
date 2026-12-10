@@ -122,6 +122,7 @@ andromeda-http-entity-map = { path = "crates/andromeda-http-entity-map" }
 andromeda-http-extraction = { path = "crates/andromeda-http-extraction" }
 andromeda-http-headers = { path = "crates/andromeda-http-headers" }
 andromeda-http-health = { path = "crates/andromeda-http-health" }
+andromeda-http-middleware = { path = "crates/andromeda-http-middleware" }
 andromeda-http-notification-receiver = { path = "crates/andromeda-http-notification-receiver" }
 andromeda-http-registration = { path = "crates/andromeda-http-registration" }
 andromeda-http-response = { path = "crates/andromeda-http-response" }

@@ -25,12 +25,13 @@ use andromeda_http_extraction::{
     request_envelope::NgsiLdRequestEnvelope,
     snapshot::SnapshotHeader,
     snapshot_purge::SnapshotPurgeQ,
-    snapshot_scope_guard::reject_snapshot_scope,
+    snapshot_scope_guard::SnapshotScopeGuard,
     temporal_delete_query::TemporalDeleteQuery,
     tenant::TenantHeader,
     tenant_state::{ExistingTenantState, TenantStateResolver},
     typed_path::TypedPath,
 };
+use andromeda_http_middleware::request_guard::RequestGuardLayer;
 use andromeda_http_response::problem_response::ProblemResponse;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::entity::Entity;
@@ -44,7 +45,6 @@ use axum::{
     Router,
     body::{Body, to_bytes},
     http::{Method, Request, StatusCode, Uri},
-    middleware::from_fn,
     routing::{delete, get, post},
 };
 use futures::future::BoxFuture;
@@ -217,7 +217,10 @@ fn nested_api() -> Router {
         .route("/info/sourceIdentity", get(origin))
         .route("/tenants/current", get(existing_tenant).with_state(RefusingTenants))
         .route("/entities/{id}/attrs", get(targeted_tenant).with_state(AdmittingTenants))
-        .route("/info/health", get(|| async { StatusCode::OK }).layer(from_fn(reject_snapshot_scope)));
+        .route(
+            "/info/health",
+            get(|| async { StatusCode::OK }).layer(RequestGuardLayer::new(SnapshotScopeGuard)),
+        );
     Router::new().nest(API_ROOT, api)
 }
 

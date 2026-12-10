@@ -5,13 +5,12 @@
 //! the last response in flight ends, not when the handler returns: a large
 //! response is still being written long after that. The response body carries
 //! the record of its request, and the HTTP server drops the body once the
-//! response has been sent, or abandoned with its connection.
+//! response has been sent, or abandoned with its connection. This module owns
+//! that body; the connection's service begins the record and hands it over.
 
-use crate::connection_clock::{ActiveRequest, ConnectionClock};
+use crate::connection_clock::ActiveRequest;
 use axum::{
     body::{Body, Bytes, HttpBody},
-    extract::{ConnectInfo, Request},
-    middleware::Next,
     response::Response,
 };
 use http_body::{Frame, SizeHint};
@@ -20,11 +19,9 @@ use std::{
     task::{Context, Poll},
 };
 
-/// Record a request against the connection carrying it, for as long as the
-/// request and its response are in flight.
-pub(crate) async fn track_request(ConnectInfo(clock): ConnectInfo<ConnectionClock>, request: Request, next: Next) -> Response {
-    let active = clock.request_began();
-    next.run(request).await.map(|body| Body::new(TrackedBody { body, _active: active }))
+/// `response`, its body keeping `active` in flight until the body is dropped.
+pub(crate) fn tracked(response: Response, active: ActiveRequest) -> Response {
+    response.map(|body| Body::new(TrackedBody { body, _active: active }))
 }
 
 /// A response body that keeps its request in flight until it is dropped.
@@ -56,33 +53,24 @@ impl HttpBody for TrackedBody {
 mod tests {
     use crate::{
         connection_clock::{ConnectionClock, Phase},
-        request_tracking::track_request,
+        request_tracking::tracked,
     };
     use axum::{
-        Router,
-        body::{Body, HttpBody, to_bytes},
-        extract::ConnectInfo,
-        http::Request,
-        middleware::from_fn,
-        response::Response,
-        routing::get,
+        body::{HttpBody, to_bytes},
+        response::{IntoResponse, Response},
     };
     use pretty_assertions::assert_eq;
     use std::num::NonZeroUsize;
-    use tower::ServiceExt;
 
     /// Answer one request on `clock`'s connection with `answered` as the body.
-    async fn answer(clock: &ConnectionClock) -> Response {
-        let router = Router::new().route("/", get(|| async { "answered" })).layer(from_fn(track_request));
-        let mut request = Request::get("/").body(Body::empty()).expect("a valid request");
-        request.extensions_mut().insert(ConnectInfo(clock.clone()));
-        router.oneshot(request).await.expect("the router answers")
+    fn answer(clock: &ConnectionClock) -> Response {
+        tracked("answered".into_response(), clock.request_began())
     }
 
     #[tokio::test]
     async fn the_connection_stays_busy_until_the_response_body_is_dropped() {
         let clock = ConnectionClock::opened();
-        let response = answer(&clock).await;
+        let response = answer(&clock);
         assert_eq!(clock.phase(), Phase::Busy { requests: NonZeroUsize::MIN });
         drop(response);
         assert!(matches!(clock.phase(), Phase::Idle { .. }), "{:?}", clock.phase());
@@ -91,7 +79,7 @@ mod tests {
     #[tokio::test]
     async fn the_tracked_body_keeps_its_length_and_content() {
         let clock = ConnectionClock::opened();
-        let response = answer(&clock).await;
+        let response = answer(&clock);
         assert_eq!(response.body().size_hint().exact(), Some(8));
         let content = to_bytes(response.into_body(), 64).await.expect("the body is read");
         assert_eq!(content.as_ref(), b"answered");

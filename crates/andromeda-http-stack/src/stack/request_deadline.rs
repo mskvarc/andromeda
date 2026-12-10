@@ -18,15 +18,24 @@ use andromeda_http_extraction::addressed_uri::addressed_request_uri;
 use andromeda_http_response::problem_response::ProblemResponse;
 use andromeda_ngsi_ld_problem_details::error_type::NgsiLdErrorType;
 use axum::{
-    extract::{Request, State},
-    middleware::Next,
-    response::{IntoResponse, Response},
+    body::Body,
+    http::{Request, Response, Uri},
+    response::IntoResponse,
 };
-use std::time::Duration;
+use http_body_util::Either;
+use pin_project::pin_project;
+use std::{
+    mem,
+    pin::Pin,
+    task::{Context, Poll, ready},
+    time::Duration,
+};
 use thiserror::Error;
-use tokio::time::timeout;
+use tokio::time::{Timeout, timeout};
+use tower::{Layer, Service};
 
-/// The longest one request may run before it is answered as failed.
+/// The longest one request may run before it is answered as failed, and the
+/// layer that answers a request still running once it passes.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) struct RequestDeadline(Duration);
 
@@ -35,6 +44,89 @@ impl RequestDeadline {
     #[must_use]
     pub(super) const fn new(limit: Duration) -> RequestDeadline {
         RequestDeadline(limit)
+    }
+}
+
+impl<S> Layer<S> for RequestDeadline {
+    type Service = RequestDeadlineService<S>;
+
+    fn layer(&self, inner: S) -> RequestDeadlineService<S> {
+        RequestDeadlineService { deadline: *self, inner }
+    }
+}
+
+/// A service whose every request is answered by its deadline: by the wrapped
+/// service, or failed in its place once the deadline passes.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct RequestDeadlineService<S> {
+    /// The deadline every request runs under.
+    deadline: RequestDeadline,
+    /// The wrapped service.
+    inner: S,
+}
+
+impl<S, ResponseBody> Service<Request<Body>> for RequestDeadlineService<S>
+where
+    S: Service<Request<Body>, Response = Response<ResponseBody>>,
+{
+    type Response = Response<Either<ResponseBody, Body>>;
+    type Error = S::Error;
+    type Future = RequestDeadlineFuture<S::Future>;
+
+    fn poll_ready(&mut self, cx: &mut Context<'_>) -> Poll<Result<(), S::Error>> {
+        self.inner.poll_ready(cx)
+    }
+
+    fn call(&mut self, request: Request<Body>) -> RequestDeadlineFuture<S::Future> {
+        let instance = addressed_request_uri(&request);
+        let (request, arrival) = BodyArrival::watch(request);
+        RequestDeadlineFuture {
+            answer: Some(timeout(self.deadline.0, self.inner.call(request))),
+            deadline: self.deadline,
+            instance,
+            arrival,
+        }
+    }
+}
+
+/// The wrapped service's answer, raced against the request's deadline.
+///
+/// Once the deadline answers, the wrapped service's future is dropped before
+/// the answer leaves, so what the handler held is released while the layers
+/// outside the deadline still see the request in flight.
+#[pin_project]
+pub(super) struct RequestDeadlineFuture<F> {
+    /// The wrapped service's answer, bounded by the deadline; `None` once the
+    /// deadline has answered and the wrapped service's future is dropped.
+    #[pin]
+    answer: Option<Timeout<F>>,
+    /// The deadline the request runs under.
+    deadline: RequestDeadline,
+    /// The request's own URI, the `instance` of a failure answer.
+    instance: Uri,
+    /// The watch on whether the client has finished sending the body.
+    arrival: BodyArrival,
+}
+
+impl<F, ResponseBody, E> Future for RequestDeadlineFuture<F>
+where
+    F: Future<Output = Result<Response<ResponseBody>, E>>,
+{
+    type Output = Result<Response<Either<ResponseBody, Body>>, E>;
+
+    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+        let mut request = self.project();
+        let outcome = match request.answer.as_mut().as_pin_mut() {
+            Some(answer) => ready!(answer.poll(cx)),
+            None => return Poll::Pending,
+        };
+        Poll::Ready(match outcome {
+            Ok(answered) => answered.map(|response| response.map(Either::Left)),
+            Err(_elapsed) => {
+                request.answer.set(None);
+                Ok(deadline_answer(request.arrival.held_up_by(), *request.deadline, mem::take(request.instance)).map(Either::Right))
+            }
+        })
     }
 }
 
@@ -48,38 +140,33 @@ struct DeadlinePassed(Duration);
 #[error("the request body did not arrive within {} ms", .0.as_millis())]
 struct BodyLate(Duration);
 
-/// Run the rest of the stack, answering once the deadline passes first: 408
-/// `RequestTimeout` while the stack waits on the client for more of the body,
-/// 500 `InternalError` otherwise.
-pub(super) async fn answer_within_deadline(State(deadline): State<RequestDeadline>, request: Request, next: Next) -> Response {
-    let instance = addressed_request_uri(&request);
-    let (request, arrival) = BodyArrival::watch(request);
-    match timeout(deadline.0, next.run(request)).await {
-        Ok(response) => response,
-        Err(_elapsed) => match arrival.held_up_by() {
-            HeldUpBy::Broker => ProblemResponse::classified(
-                ClassifiedReport::public(NgsiLdErrorType::InternalError, DeadlinePassed(deadline.0).to_string()),
-                instance,
-            )
-            .into_response(),
-            HeldUpBy::Client => ProblemResponse::classified(
-                ClassifiedReport::public(NgsiLdErrorType::RequestTimeout, BodyLate(deadline.0).to_string()),
-                instance,
-            )
-            .into_response(),
-        },
+/// The answer to `instance` once `deadline` passed first: 408 `RequestTimeout`
+/// while the stack waits on the client for more of the body, 500
+/// `InternalError` otherwise.
+fn deadline_answer(held_up_by: HeldUpBy, deadline: RequestDeadline, instance: Uri) -> Response<Body> {
+    match held_up_by {
+        HeldUpBy::Broker => ProblemResponse::classified(
+            ClassifiedReport::public(NgsiLdErrorType::InternalError, DeadlinePassed(deadline.0).to_string()),
+            instance,
+        )
+        .into_response(),
+        HeldUpBy::Client => ProblemResponse::classified(
+            ClassifiedReport::public(NgsiLdErrorType::RequestTimeout, BodyLate(deadline.0).to_string()),
+            instance,
+        )
+        .into_response(),
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::stack::request_deadline::{RequestDeadline, answer_within_deadline};
+    use crate::stack::request_deadline::RequestDeadline;
+    use andromeda_http_middleware::exchange_hook::{ExchangeHook, ExchangeHookLayer};
     use axum::{
         Router,
         body::{Body, Bytes, to_bytes},
         extract::Request,
-        http::{Error as RequestBuildError, StatusCode, Version, header::CONTENT_TYPE},
-        middleware::from_fn_with_state,
+        http::{Error as RequestBuildError, Response, StatusCode, Version, header::CONTENT_TYPE},
         routing::{get, post},
     };
     use futures::stream::{StreamExt, iter, pending as pending_stream};
@@ -94,10 +181,10 @@ mod tests {
         },
         time::Duration,
     };
-    use tower::ServiceExt;
+    use tower::{ServiceBuilder, ServiceExt};
 
     fn bounded(router: Router, limit: Duration) -> Router {
-        router.layer(from_fn_with_state(RequestDeadline::new(limit), answer_within_deadline))
+        router.layer(RequestDeadline::new(limit))
     }
 
     /// Raises its flag once dropped, standing in for the rows and connections a
@@ -110,9 +197,30 @@ mod tests {
         }
     }
 
+    /// Records, as a response passes it, whether the handler's state was
+    /// already released.
+    #[derive(Clone, Debug)]
+    struct ReleaseObserver {
+        released: Arc<AtomicBool>,
+        released_at_response: Arc<AtomicBool>,
+    }
+
+    impl ExchangeHook for ReleaseObserver {
+        type Carried = (Arc<AtomicBool>, Arc<AtomicBool>);
+
+        fn on_request<B>(&self, _request: &mut Request<B>) -> Self::Carried {
+            (Arc::clone(&self.released), Arc::clone(&self.released_at_response))
+        }
+
+        fn on_response<B>((released, released_at_response): Self::Carried, _response: &mut Response<B>) {
+            released_at_response.store(released.load(Ordering::SeqCst), Ordering::SeqCst);
+        }
+    }
+
     #[tokio::test]
     async fn a_request_outliving_its_deadline_has_released_what_its_handler_held_when_answered() -> Result<(), Box<dyn Error>> {
         let released = Arc::new(AtomicBool::new(false));
+        let released_at_response = Arc::new(AtomicBool::new(false));
         let flag = Arc::clone(&released);
         let handler = move || {
             let held = Held(Arc::clone(&flag));
@@ -121,10 +229,20 @@ mod tests {
                 pending::<StatusCode>().await
             }
         };
-        let router = bounded(Router::new().route("/ngsi-ld/v1/entities", get(handler)), Duration::from_millis(20));
-        let response = router.oneshot(Request::get("/ngsi-ld/v1/entities?georel=near").body(Body::empty())?).await?;
+        let observer = ReleaseObserver {
+            released,
+            released_at_response: Arc::clone(&released_at_response),
+        };
+        let service = ServiceBuilder::new()
+            .layer(ExchangeHookLayer::new(observer))
+            .layer(RequestDeadline::new(Duration::from_millis(20)))
+            .service(Router::new().route("/ngsi-ld/v1/entities", get(handler)));
+        let response = service.oneshot(Request::get("/ngsi-ld/v1/entities?georel=near").body(Body::empty())?).await?;
         pretty_assertions::assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
-        assert!(released.load(Ordering::SeqCst), "the handler still holds its state after the deadline answered");
+        assert!(
+            released_at_response.load(Ordering::SeqCst),
+            "the handler still held its state when the answer passed the layers outside the deadline"
+        );
         Ok(())
     }
 

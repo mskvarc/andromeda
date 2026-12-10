@@ -10,6 +10,7 @@ andromeda_architecture_checks::dependency_boundary! {
         "andromeda-failure-classification",
         "andromeda-http-extraction",
         "andromeda-http-headers",
+        "andromeda-http-middleware",
         "andromeda-http-response",
         "andromeda-http-tenancy",
         "andromeda-ngsi-ld-geometry",

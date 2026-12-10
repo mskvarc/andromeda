@@ -6,11 +6,11 @@
 
 use crate::addressed_uri::addressed_request_uri;
 use andromeda_http_headers::ngsild_snapshot::NgsiLdSnapshot;
+use andromeda_http_middleware::request_guard::RequestGuard;
 use andromeda_http_response::request_refusal::RequestRefusal;
 use andromeda_ngsi_ld_problem_details::error_type::NgsiLdErrorType;
 use axum::{
-    extract::Request,
-    middleware::Next,
+    http::Request,
     response::{IntoResponse, Response},
 };
 use headers::{Header, HeaderMapExt};
@@ -27,30 +27,35 @@ impl RequestRefusal for SnapshotScopeRefused {
     }
 }
 
-/// Refuse a request carrying `NGSILD-Snapshot`, whatever its value, with `OperationNotSupported`.
+/// Refuses a request carrying `NGSILD-Snapshot`, whatever its value, with `OperationNotSupported`.
 ///
 /// A valid value is echoed on the refusal, since clause 6.3.22 puts the header on the response to every request that
 /// carries it.
-pub async fn reject_snapshot_scope(request: Request, next: Next) -> Response {
-    if !request.headers().contains_key(NgsiLdSnapshot::name()) {
-        return next.run(request).await;
+#[derive(Clone, Copy, Debug, Default)]
+pub struct SnapshotScopeGuard;
+
+impl RequestGuard for SnapshotScopeGuard {
+    fn admit<B>(&self, request: Request<B>) -> Result<Request<B>, Response> {
+        if !request.headers().contains_key(NgsiLdSnapshot::name()) {
+            return Ok(request);
+        }
+        let named = request.headers().typed_try_get::<NgsiLdSnapshot>().ok().flatten();
+        let mut response = SnapshotScopeRefused.into_problem(addressed_request_uri(&request)).into_response();
+        if let Some(snapshot) = named {
+            response.headers_mut().typed_insert(snapshot);
+        }
+        Err(response)
     }
-    let named = request.headers().typed_try_get::<NgsiLdSnapshot>().ok().flatten();
-    let mut response = SnapshotScopeRefused.into_problem(addressed_request_uri(&request)).into_response();
-    if let Some(snapshot) = named {
-        response.headers_mut().typed_insert(snapshot);
-    }
-    response
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::snapshot_scope_guard::reject_snapshot_scope;
+    use crate::snapshot_scope_guard::SnapshotScopeGuard;
+    use andromeda_http_middleware::request_guard::RequestGuardLayer;
     use axum::{
         Router,
         body::{Body, to_bytes},
         http::{Request, StatusCode},
-        middleware::from_fn,
         response::Response,
         routing::get,
     };
@@ -61,7 +66,7 @@ mod tests {
     async fn answer(snapshot: Option<&str>) -> Result<Response, Box<dyn Error>> {
         let router = Router::new()
             .route("/health", get(|| async { StatusCode::OK }))
-            .layer(from_fn(reject_snapshot_scope));
+            .layer(RequestGuardLayer::new(SnapshotScopeGuard));
         let mut request = Request::builder().uri("/health");
         if let Some(snapshot) = snapshot {
             request = request.header("NGSILD-Snapshot", snapshot);

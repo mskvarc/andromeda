@@ -1,38 +1,29 @@
 //! Binding and serving an already assembled state-complete HTTP service.
 
 use crate::{
-    announced_close::record_close_announcement,
     clocked_stream::ClockedStream,
     close_policy::ClosePolicy,
     connection_bounds::ConnectionBounds,
     connection_builder::connection_builder,
     connection_clock::ConnectionClock,
     connection_lifetime::serve_until_closed,
+    connection_service::ConnectionService,
     error::HttpServerError,
-    field_section::{HeaderSectionPolicy, refuse_oversized_http1_section},
+    field_section::HeaderSectionPolicy,
     listener_security::ListenerSecurity,
     local_socket_listener::LocalSocketListener,
-    request_tracking::track_request,
     staged_close_listener::StagedCloseListener,
     tls_tcp_listener::TlsTcpListener,
-    unread_content::announce_close_of_unread_content,
 };
 use andromeda_configuration::{
     header_section_limit::HeaderSectionLimit,
     schema::{listener_transport::ListenerTransport, server::ServerConfig},
 };
-use axum::{
-    body::Body,
-    extract::{ConnectInfo, Request},
-    middleware::{from_fn, from_fn_with_state},
-    response::Response,
-    serve::Listener,
-};
-use hyper::body::Incoming;
+use axum::{extract::Request, response::Response, serve::Listener};
 use hyper_util::{rt::TokioIo, server::conn::auto::Connection, service::TowerToHyperService};
 use std::{convert::Infallible, future::Future, net::SocketAddr};
 use tokio::{net::TcpListener, sync::watch, time::timeout};
-use tower::{Layer, Service, ServiceExt};
+use tower::Service;
 
 /// Bind the configured listener and serve until the supplied shutdown future resolves.
 ///
@@ -152,11 +143,10 @@ where
 /// Each connection speaks HTTP/1.1 or HTTP/2 as the client chooses, and a
 /// request whose header section is over `header_section`'s limit is answered
 /// 431 on either. A connection on which a response announced `Connection:
-/// close` closes in stages, delayed by the policy's announced-close delay (see
-/// [`crate::staged_close_stream`]); every other connection closes as soon as
-/// it is done. A connection whose request head is later than `bounds` allow
-/// is ended (see [`crate::clocked_stream`]), and one idle for longer than they
-/// allow is shut down gracefully (see [`crate::connection_lifetime`]). Every
+/// close` closes in stages, delayed by the policy's announced-close delay;
+/// every other connection closes as soon as it is done. A connection whose
+/// request head is later than `bounds` allow is ended, and one idle for longer
+/// than they allow is shut down gracefully. Every
 /// request carries the peer its connection came from as a `ConnectInfo` of the
 /// listener's address type, `SocketAddr` on TCP. Once `shutdown` resolves no connection
 /// is accepted, and the open ones finish their in-flight requests.
@@ -181,10 +171,6 @@ where
     F: Future<Output = ()> + Send,
 {
     let builder = connection_builder(header_section.limit);
-    let service = from_fn(track_request).layer(
-        from_fn(record_close_announcement)
-            .layer(from_fn(announce_close_of_unread_content).layer(from_fn_with_state(header_section, refuse_oversized_http1_section).layer(service))),
-    );
     let mut listener = StagedCloseListener::new(listener, policy.announced_close_delay);
     let (drain, _) = watch::channel(());
     tokio::pin!(shutdown);
@@ -194,14 +180,13 @@ where
                 let announcement = io.announcement().clone();
                 let clock = ConnectionClock::opened();
                 let io = ClockedStream::new(io, clock.clone(), bounds.head, announcement.clone());
-                let request_clock = clock.clone();
-                let connection_service = service.clone().map_request(move |request: Request<Incoming>| {
-                    let mut request = request.map(Body::new);
-                    request.extensions_mut().insert(ConnectInfo(announcement.clone()));
-                    request.extensions_mut().insert(ConnectInfo(request_clock.clone()));
-                    request.extensions_mut().insert(ConnectInfo(peer));
-                    request
-                });
+                let connection_service = ConnectionService::builder()
+                    .inner(service.clone())
+                    .peer(peer)
+                    .clock(clock.clone())
+                    .announcement(announcement)
+                    .header_section(header_section)
+                    .build();
                 let connection = builder.serve_connection(TokioIo::new(io), TowerToHyperService::new(connection_service)).into_owned();
                 let served = serve_until_closed(connection, Connection::graceful_shutdown, clock, bounds.idle, drain.subscribe());
                 tokio::spawn(async move {

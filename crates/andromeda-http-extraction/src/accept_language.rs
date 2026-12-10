@@ -6,25 +6,31 @@
 //! request without `lang` is answered with whole `languageMap`s. Under the
 //! `accept_language` extension the operations whose `lang` converts the
 //! `LanguageProperty` Attributes of Entities read the header in its place.
-//! `negotiate_accept_language` decodes it once, before the handler, and keeps
-//! the filter as an `AcceptedLanguage` request extension for
-//! [`crate::language`] to hand over when no `lang` names one.
+//! `AcceptLanguageGuard` decodes it once, before the handler, and keeps the
+//! filter as an `AcceptedLanguage` request extension for the language
+//! extractor to hand over when no `lang` names one; `VaryOnLanguage` marks every answer
+//! of such an operation, a refusal of the header included, as varying on it.
 
-use crate::addressed_uri::addressed_uri;
+use crate::addressed_uri::addressed_request_uri;
 use andromeda_http_headers::language::{LanguageFilter, LanguageFilterError};
+use andromeda_http_middleware::{
+    exchange_hook::{ExchangeHook, ExchangeHookLayer},
+    request_guard::{RequestGuard, RequestGuardLayer},
+};
 use andromeda_http_response::request_refusal::RequestRefusal;
 use andromeda_ngsi_ld_problem_details::error_type::NgsiLdErrorType;
 use axum::{
-    extract::Request,
     http::{
         HeaderValue,
+        Request,
+        Response as HttpResponse,
         header::{ACCEPT_LANGUAGE, VARY},
     },
-    middleware::{Next, from_fn},
     response::{IntoResponse, Response},
     routing::MethodRouter,
 };
 use thiserror::Error;
+use tower::ServiceBuilder;
 
 /// The `Vary` member a response chosen by `Accept-Language` names.
 static VARY_ON_LANGUAGE: HeaderValue = HeaderValue::from_static("accept-language");
@@ -48,7 +54,11 @@ impl AcceptLanguageReading {
         S: Clone + Send + Sync + 'static,
     {
         match self {
-            AcceptLanguageReading::Honoured => route.layer(from_fn(negotiate_accept_language)),
+            AcceptLanguageReading::Honoured => route.layer(
+                ServiceBuilder::new()
+                    .layer(ExchangeHookLayer::new(VaryOnLanguage))
+                    .layer(RequestGuardLayer::new(AcceptLanguageGuard)),
+            ),
             AcceptLanguageReading::Ignored => route,
         }
     }
@@ -69,25 +79,41 @@ impl RequestRefusal for InvalidAcceptLanguage {
     }
 }
 
-/// Decode `Accept-Language` into an [`AcceptedLanguage`] request extension, and
-/// mark the response as varying on the header (RFC 9110 section 12.5.5).
+/// Decodes `Accept-Language` into an [`AcceptedLanguage`] request extension.
 ///
 /// A header naming no language leaves the request without a filter. A header
 /// that is not a preference list is refused as `BadRequestData`, as an
 /// unparsable `lang` is.
-async fn negotiate_accept_language(request: Request, next: Next) -> Response {
-    let (mut parts, body) = request.into_parts();
-    let mut response = match LanguageFilter::from_header_values(parts.headers.get_all(ACCEPT_LANGUAGE)) {
-        Ok(filter) => {
-            if let Some(filter) = filter {
-                parts.extensions.insert(AcceptedLanguage(filter));
+#[derive(Clone, Copy, Debug, Default)]
+struct AcceptLanguageGuard;
+
+impl RequestGuard for AcceptLanguageGuard {
+    fn admit<B>(&self, mut request: Request<B>) -> Result<Request<B>, Response> {
+        match LanguageFilter::from_header_values(request.headers().get_all(ACCEPT_LANGUAGE)) {
+            Ok(filter) => {
+                if let Some(filter) = filter {
+                    request.extensions_mut().insert(AcceptedLanguage(filter));
+                }
+                Ok(request)
             }
-            next.run(Request::from_parts(parts, body)).await
+            Err(error) => Err(InvalidAcceptLanguage(error).into_problem(addressed_request_uri(&request)).into_response()),
         }
-        Err(error) => InvalidAcceptLanguage(error).into_problem(addressed_uri(&parts)).into_response(),
-    };
-    response.headers_mut().append(VARY, VARY_ON_LANGUAGE.clone());
-    response
+    }
+}
+
+/// Marks a response as varying on `Accept-Language` (RFC 9110 section
+/// 12.5.5), whether the header selected it or was refused.
+#[derive(Clone, Copy, Debug, Default)]
+struct VaryOnLanguage;
+
+impl ExchangeHook for VaryOnLanguage {
+    type Carried = ();
+
+    fn on_request<B>(&self, _request: &mut Request<B>) {}
+
+    fn on_response<B>((): (), response: &mut HttpResponse<B>) {
+        response.headers_mut().append(VARY, VARY_ON_LANGUAGE.clone());
+    }
 }
 
 #[cfg(test)]

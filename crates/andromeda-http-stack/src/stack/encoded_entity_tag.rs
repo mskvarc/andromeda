@@ -21,14 +21,14 @@
 //! tag.
 
 use andromeda_configuration::schema::content_coding::ContentCoding;
-use axum::{
-    http::{
-        HeaderMap,
-        HeaderValue,
-        StatusCode,
-        header::{ACCEPT_ENCODING, CONTENT_ENCODING, ETAG, VARY},
-    },
-    response::Response,
+use andromeda_http_middleware::exchange_hook::ExchangeHook;
+use axum::http::{
+    HeaderMap,
+    HeaderValue,
+    Request,
+    Response,
+    StatusCode,
+    header::{ACCEPT_ENCODING, CONTENT_ENCODING, ETAG, VARY},
 };
 use enumset::EnumSet;
 
@@ -43,10 +43,24 @@ static VARY_ON_ENCODING: HeaderValue = HeaderValue::from_static("accept-encoding
 
 /// The codings the compression layer applies, and the header rewrite that
 /// keeps a response's validators true to them.
+///
+/// Wrapped around the compression layer, it reads on the way in whether the
+/// request selects a coding the layer applies, and rewrites the response on
+/// the way out, once the layer has seen it.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct EncodedEntityTags {
     /// The codings the compression layer is configured with.
     codings: EnumSet<ContentCoding>,
+}
+
+/// Whether a request's `Accept-Encoding` selects a coding the compression
+/// layer applies.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AcceptedCoding {
+    /// It selects one, so a 304 answering it stands for the encoded 200.
+    Applied,
+    /// It selects none, so a 304 answering it stands for the identity 200.
+    Identity,
 }
 
 impl EncodedEntityTags {
@@ -55,26 +69,10 @@ impl EncodedEntityTags {
         EncodedEntityTags { codings }
     }
 
-    /// Rewrite `response`, answering a request with `request_headers`, once the
-    /// compression layer has seen it.
-    pub(crate) fn revalidated(self, request_headers: &HeaderMap, mut response: Response) -> Response {
-        let not_modified = response.status() == StatusCode::NOT_MODIFIED;
-        let stands_for_encoded = not_modified && self.selects_coding(request_headers);
-        let headers = response.headers_mut();
-        if not_modified {
-            vary_on_encoding(headers);
-        }
-        if stands_for_encoded || is_content_encoded(headers) {
-            weaken(headers);
-        }
-        response
-    }
-
-    /// Whether the request's `Accept-Encoding` selects a coding the layer
-    /// applies: one it lists, or `*`, with a non-zero quality (RFC 9110
-    /// section 12.5.3).
-    fn selects_coding(self, request_headers: &HeaderMap) -> bool {
-        request_headers
+    /// Whether `request_headers` select a coding the layer applies: one it
+    /// lists, or `*`, with a non-zero quality (RFC 9110 section 12.5.3).
+    fn accepted_coding(self, request_headers: &HeaderMap) -> AcceptedCoding {
+        let applied = request_headers
             .get_all(ACCEPT_ENCODING)
             .iter()
             .flat_map(|value| value.as_bytes().split(|byte| *byte == b','))
@@ -85,7 +83,34 @@ impl EncodedEntityTags {
                     return !self.codings.is_empty();
                 }
                 wire_coding(coding).is_some_and(|coding| self.codings.contains(coding))
-            })
+            });
+        if applied { AcceptedCoding::Applied } else { AcceptedCoding::Identity }
+    }
+}
+
+impl ExchangeHook for EncodedEntityTags {
+    type Carried = AcceptedCoding;
+
+    fn on_request<B>(&self, request: &mut Request<B>) -> AcceptedCoding {
+        self.accepted_coding(request.headers())
+    }
+
+    fn on_response<B>(carried: AcceptedCoding, response: &mut Response<B>) {
+        revalidated(carried, response);
+    }
+}
+
+/// Rewrite `response`, answering a request whose `Accept-Encoding` is
+/// `accepted`, once the compression layer has seen it.
+fn revalidated<B>(accepted: AcceptedCoding, response: &mut Response<B>) {
+    let not_modified = response.status() == StatusCode::NOT_MODIFIED;
+    let stands_for_encoded = not_modified && accepted == AcceptedCoding::Applied;
+    let headers = response.headers_mut();
+    if not_modified {
+        vary_on_encoding(headers);
+    }
+    if stands_for_encoded || is_content_encoded(headers) {
+        weaken(headers);
     }
 }
 
@@ -156,7 +181,7 @@ fn is_content_encoded(headers: &HeaderMap) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use crate::stack::encoded_entity_tag::EncodedEntityTags;
+    use crate::stack::encoded_entity_tag::{EncodedEntityTags, revalidated};
     use andromeda_configuration::schema::content_coding::ContentCoding;
     use axum::{
         http::{
@@ -171,6 +196,12 @@ mod tests {
 
     fn gzip_only() -> EncodedEntityTags {
         EncodedEntityTags::new(EnumSet::only(ContentCoding::Gzip))
+    }
+
+    /// `response` as `tags` rewrite it for a request with `request_headers`.
+    fn revalidate(tags: EncodedEntityTags, request_headers: &HeaderMap, mut response: Response) -> Response {
+        revalidated(tags.accepted_coding(request_headers), &mut response);
+        response
     }
 
     fn response(status: StatusCode, coding: Option<&'static [u8]>, tag: &'static str) -> Response {
@@ -196,21 +227,21 @@ mod tests {
 
     #[test]
     fn a_gzip_encoded_response_carries_the_weak_form_of_its_tag() {
-        let encoded = gzip_only().revalidated(&accepting("gzip"), response(StatusCode::OK, Some(b"gzip"), "\"x\""));
+        let encoded = revalidate(gzip_only(), &accepting("gzip"), response(StatusCode::OK, Some(b"gzip"), "\"x\""));
         pretty_assertions::assert_eq!(tag(&encoded), Some(&HeaderValue::from_static("W/\"x\"")));
     }
 
     #[test]
     fn an_unencoded_response_keeps_its_strong_tag() {
         for coding in [None, Some(b"identity" as &[u8]), Some(b" IDENTITY ")] {
-            let unencoded = gzip_only().revalidated(&HeaderMap::new(), response(StatusCode::OK, coding, "\"x\""));
+            let unencoded = revalidate(gzip_only(), &HeaderMap::new(), response(StatusCode::OK, coding, "\"x\""));
             pretty_assertions::assert_eq!(tag(&unencoded), Some(&HeaderValue::from_static("\"x\"")), "{coding:?}");
         }
     }
 
     #[test]
     fn a_weak_tag_is_left_as_it_is() {
-        let encoded = gzip_only().revalidated(&HeaderMap::new(), response(StatusCode::OK, Some(b"br"), "W/\"x\""));
+        let encoded = revalidate(gzip_only(), &HeaderMap::new(), response(StatusCode::OK, Some(b"br"), "W/\"x\""));
         pretty_assertions::assert_eq!(tag(&encoded), Some(&HeaderValue::from_static("W/\"x\"")));
     }
 
@@ -218,7 +249,7 @@ mod tests {
     /// the tag is weakened rather than the header being read as absent.
     #[test]
     fn an_opaque_content_coding_still_weakens_the_tag() {
-        let encoded = gzip_only().revalidated(&HeaderMap::new(), response(StatusCode::OK, Some(b"g\xe9zip"), "\"x\""));
+        let encoded = revalidate(gzip_only(), &HeaderMap::new(), response(StatusCode::OK, Some(b"g\xe9zip"), "\"x\""));
         pretty_assertions::assert_eq!(tag(&encoded), Some(&HeaderValue::from_static("W/\"x\"")));
     }
 
@@ -227,7 +258,7 @@ mod tests {
     #[test]
     fn a_not_modified_answer_to_an_encoding_request_carries_the_encoded_validators() {
         for accept in ["gzip", "br, gzip;q=0.5", "*", "GZIP;Q=1"] {
-            let revalidated = gzip_only().revalidated(&accepting(accept), response(StatusCode::NOT_MODIFIED, None, "\"x\""));
+            let revalidated = revalidate(gzip_only(), &accepting(accept), response(StatusCode::NOT_MODIFIED, None, "\"x\""));
             pretty_assertions::assert_eq!(tag(&revalidated), Some(&HeaderValue::from_static("W/\"x\"")), "{accept}");
             pretty_assertions::assert_eq!(revalidated.headers().get(VARY), Some(&HeaderValue::from_static("accept-encoding")), "{accept}");
         }
@@ -241,7 +272,7 @@ mod tests {
     fn a_not_modified_answer_to_an_identity_request_keeps_the_strong_tag_and_varies_on_encoding() {
         let requests = ["identity", "br", "gzip;q=0", "gzip;q=0.000", "*;q=0"].map(accepting);
         for request in requests.iter().chain([&HeaderMap::new()]) {
-            let revalidated = gzip_only().revalidated(request, response(StatusCode::NOT_MODIFIED, None, "\"x\""));
+            let revalidated = revalidate(gzip_only(), request, response(StatusCode::NOT_MODIFIED, None, "\"x\""));
             pretty_assertions::assert_eq!(tag(&revalidated), Some(&HeaderValue::from_static("\"x\"")), "{request:?}");
             pretty_assertions::assert_eq!(
                 revalidated.headers().get(VARY),
@@ -253,7 +284,7 @@ mod tests {
 
     #[test]
     fn a_full_answer_the_layer_left_unencoded_gains_no_vary() {
-        let unencoded = gzip_only().revalidated(&HeaderMap::new(), response(StatusCode::OK, None, "\"x\""));
+        let unencoded = revalidate(gzip_only(), &HeaderMap::new(), response(StatusCode::OK, None, "\"x\""));
         assert!(unencoded.headers().get(VARY).is_none());
     }
 
@@ -264,7 +295,7 @@ mod tests {
             .headers_mut()
             .insert(VARY, HeaderValue::from_static("NGSILD-Tenant, Accept-Encoding"));
 
-        let revalidated = gzip_only().revalidated(&accepting("gzip"), not_modified);
+        let revalidated = revalidate(gzip_only(), &accepting("gzip"), not_modified);
 
         pretty_assertions::assert_eq!(revalidated.headers().get_all(VARY).iter().count(), 1);
     }

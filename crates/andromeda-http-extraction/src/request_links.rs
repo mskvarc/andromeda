@@ -9,28 +9,27 @@
 //! by a `profile` link in the same header.
 //!
 //! [`RequestLinks`] is that one reading, done once per request and kept as a
-//! request extension: the [`validate_request_links`] layer every NGSI-LD
-//! request passes through rejects a malformed `Link` for every verb, and every
-//! extractor that needs the context or the profile ([`crate::context`],
-//! [`crate::jsonld`], [`crate::entity_batch`], [`crate::profile`]) reads the
-//! kept result rather than parsing the header again.
+//! request extension: the [`RequestLinksGuard`] every NGSI-LD request passes
+//! through rejects a malformed `Link` for every verb, and every extractor
+//! that needs the context or the profile reads the kept result rather than
+//! parsing the header again.
 
 use crate::{
-    addressed_uri::{addressed_request_uri, addressed_uri},
+    addressed_uri::addressed_uri,
     api_root::{ApiRootError, request_origin},
     classification::classify_context_link_error,
 };
 use andromeda_http_headers::link::{error::LinkParseError, header::Link};
+use andromeda_http_middleware::request_guard::RequestGuard;
 use andromeda_http_response::{extraction_rejection::ExtractorRejection, problem_response::ProblemResponse};
 use andromeda_ngsi_ld_lexicon::spec_version::SpecVersion;
 use axum::{
-    extract::Request,
     http::{
+        Request,
         header::{LINK, ToStrError},
         request::Parts,
         uri::PathAndQuery,
     },
-    middleware::Next,
     response::{IntoResponse, Response},
 };
 use iri_rs::{InvalidIri, IriBuf, IriParseError, IriRefBuf};
@@ -195,7 +194,7 @@ fn effective_request_uri(parts: &Parts) -> Result<IriBuf, ContextLinkError> {
     IriBuf::new(format!("{}{path_and_query}", origin.as_str().trim_end_matches('/'))).map_err(ContextLinkError::RequestUriNotIri)
 }
 
-/// Refuse a request whose `Link` headers are unreadable, before any route
+/// Refuses a request whose `Link` headers are unreadable, before any route
 /// looks at it.
 ///
 /// Clause 5.5.4 validates every request's context, whatever its verb, and a
@@ -203,24 +202,30 @@ fn effective_request_uri(parts: &Parts) -> Result<IriBuf, ContextLinkError> {
 /// `Link`, or several context links, as `BadRequestData` rather than ignoring
 /// them. The reading is kept on the request, so no extractor parses the header
 /// again.
-pub async fn validate_request_links(request: Request, next: Next) -> Response {
-    let instance = addressed_request_uri(&request);
-    let (mut parts, body) = request.into_parts();
-    match RequestLinks::of(&mut parts) {
-        Ok(_) => next.run(Request::from_parts(parts, body)).await,
-        Err(error) => ExtractorRejection::Classified(ProblemResponse::classified(classify_context_link_error(&error), instance)).into_response(),
+#[derive(Clone, Copy, Debug, Default)]
+pub struct RequestLinksGuard;
+
+impl RequestGuard for RequestLinksGuard {
+    fn admit<B>(&self, request: Request<B>) -> Result<Request<B>, Response> {
+        let (mut parts, body) = request.into_parts();
+        match RequestLinks::of(&mut parts) {
+            Ok(_) => Ok(Request::from_parts(parts, body)),
+            Err(error) => {
+                Err(ExtractorRejection::Classified(ProblemResponse::classified(classify_context_link_error(&error), addressed_uri(&parts))).into_response())
+            }
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::request_links::{ContextLinkError, PayloadCarrier, RequestLinks, validate_request_links};
+    use crate::request_links::{ContextLinkError, PayloadCarrier, RequestLinks, RequestLinksGuard};
+    use andromeda_http_middleware::request_guard::RequestGuardLayer;
     use andromeda_ngsi_ld_lexicon::spec_version::SpecVersion;
     use axum::{
         Router,
         body::Body,
         http::{HeaderValue, Request, StatusCode, request::Parts},
-        middleware::from_fn,
         routing::get,
     };
     use iri_rs::IriBuf;
@@ -371,7 +376,7 @@ mod tests {
     async fn the_layer_refuses_unreadable_links_before_any_route() {
         let router = Router::new()
             .route("/ngsi-ld/v1/entities", get(|| async { StatusCode::OK }))
-            .layer(from_fn(validate_request_links));
+            .layer(RequestGuardLayer::new(RequestLinksGuard));
         for (lines, expected) in [
             (vec![], StatusCode::OK),
             (vec![CONTEXT_A], StatusCode::OK),

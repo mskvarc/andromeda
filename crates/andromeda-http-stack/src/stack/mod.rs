@@ -1,4 +1,8 @@
 //! Deterministic application of API-wide and process-wide middleware.
+//!
+//! Each scope applies its layers as one stack with one `Router::layer`, so a
+//! request passes one routed service per scope however many layers the scope
+//! holds.
 
 mod body_arrival;
 mod compression_layer;
@@ -8,8 +12,11 @@ mod decompression_layer;
 mod encoded_entity_tag;
 mod forwarded_trust_layer;
 pub mod helmet_layer;
+mod link_field_layer;
+mod optional_coding;
 mod request_deadline;
 mod request_metrics;
+mod request_trace;
 mod server_timing;
 mod strict_transport_security_layer;
 
@@ -19,14 +26,17 @@ use crate::{
         compression_layer::build_compression_layer,
         cors_layer::build_cors_layer,
         csrf_layer::{CsrfLayerError, build_csrf_layer},
-        decompression_layer::{build_decompression_layer, record_received_content_length},
+        decompression_layer::{ReceivedContentLengthRecord, build_decompression_layer},
         encoded_entity_tag::EncodedEntityTags,
-        forwarded_trust_layer::{ForwardedTrustPolicy, install_forwarded_trust},
+        forwarded_trust_layer::ForwardedTrustPolicy,
         helmet_layer::{SecurityHeadersError, build_helmet_layer},
-        request_deadline::{RequestDeadline, answer_within_deadline},
-        request_metrics::observe_request,
-        server_timing::apply_server_timing,
-        strict_transport_security_layer::{set_strict_transport_security, strict_transport_security},
+        link_field_layer::ResponseLinkLayout,
+        optional_coding::optional_coding,
+        request_deadline::RequestDeadline,
+        request_metrics::RequestMetrics,
+        request_trace::{RequestFinished, RequestSpan, RequestStarted},
+        server_timing::server_timing_layers,
+        strict_transport_security_layer::{StrictTransportSecurityOverTls, strict_transport_security},
     },
 };
 use andromeda_configuration::schema::{
@@ -40,34 +50,52 @@ use andromeda_http_extraction::{
     request_decode_bounds::RequestDecodeBounds,
     request_json_value_limit::RequestJsonValueLimit,
 };
-use andromeda_http_headers::{link::field_layout::apply_link_field_layout, ngsild_tenant::NgsiLdTenant, x_request_id::XRequestId};
-use andromeda_http_tenancy::propagation::echo_tenant_header;
+use andromeda_http_middleware::exchange_hook::ExchangeHookLayer;
+use andromeda_http_tenancy::propagation::TenantEcho;
 use andromeda_ngsi_ld_geometry::geometry_census::GeometryPositionLimit;
 use andromeda_ngsi_ld_number::json_value::value_census::JsonValueLimit;
 use andromeda_ngsi_ld_render::page_ceiling::PageByteCeiling;
-use axum::{
-    Extension,
-    Router,
-    extract::{DefaultBodyLimit, MatchedPath, Request},
-    http::{HeaderMap, header},
-    middleware,
-    response::Response,
-};
+use axum::{Extension, Router, body::Body, extract::DefaultBodyLimit, http::header};
 use axum_helmet::HelmetLayer;
-use headers::{Header, HeaderMapExt, StrictTransportSecurity};
-use std::{sync::Arc, time::Duration};
+use headers::StrictTransportSecurity;
+use std::sync::Arc;
 use thiserror::Error;
-use tower::{Layer, ServiceBuilder};
+use tower::{
+    Layer,
+    ServiceBuilder,
+    layer::util::{Identity, Stack},
+};
 use tower_http::{
+    classify::{ServerErrorsAsFailures, SharedClassifier},
     compression::CompressionLayer,
     cors::CorsLayer,
     csrf::CsrfLayer,
     decompression::RequestDecompressionLayer,
+    map_response_body::MapResponseBodyLayer,
     normalize_path::{NormalizePath, NormalizePathLayer},
-    request_id::{MakeRequestUuid, PropagateRequestIdLayer, RequestId, SetRequestIdLayer},
+    request_id::{MakeRequestUuid, PropagateRequestIdLayer, SetRequestIdLayer},
     sensitive_headers::{SetSensitiveRequestHeadersLayer, SetSensitiveResponseHeadersLayer},
     trace::TraceLayer,
 };
+
+/// The request/response trace the diagnostic layers run every request in.
+type RequestTraceLayer = TraceLayer<SharedClassifier<ServerErrorsAsFailures>, RequestSpan, RequestStarted, RequestFinished>;
+
+/// The diagnostic layers every listener shares, outermost first: sensitive
+/// request headers, request id, trace, sensitive response headers, request-id
+/// propagation, deadline.
+type DiagnosticLayers = ServiceBuilder<
+    Stack<
+        RequestDeadline,
+        Stack<
+            PropagateRequestIdLayer,
+            Stack<
+                SetSensitiveResponseHeadersLayer,
+                Stack<RequestTraceLayer, Stack<SetRequestIdLayer<MakeRequestUuid>, Stack<SetSensitiveRequestHeadersLayer, Identity>>>,
+            >,
+        >,
+    >,
+>;
 
 /// A fallible middleware layer could not be built from its configuration.
 #[derive(Debug, Error)]
@@ -167,48 +195,47 @@ impl HttpStack {
         })
     }
 
-    /// Apply middleware scoped to the complete NGSI-LD API subtree.
+    /// Apply middleware scoped to the complete NGSI-LD API subtree, as one
+    /// stack.
     pub fn apply_api(&self, router: Router) -> Router {
-        // Every absolute URL the broker mints from a request origin reads the
-        // trust decided here for the request's peer, so a router assembled
-        // without the stack treats every forwarded field as untrusted rather
-        // than inheriting a permissive default.
-        let mut router = router
-            .layer(middleware::from_fn_with_state(self.forwarded_trust.clone(), install_forwarded_trust))
-            // The limit travels with the request as well as bounding it, so a
-            // payload reader refusing a body names the size it would accept.
-            .layer(Extension(self.request_body_limit))
-            .layer(DefaultBodyLimit::max(self.request_body_limit.bytes()))
-            // Every payload parser counts the payload's values against this
-            // limit before it builds a tree, and decodes a payload this large
-            // or larger beside the executor.
-            .layer(Extension(self.request_json_value_limit))
-            // A geometry is recorded no further than this limit lets a
-            // geometry be, so refusing one past it costs the same whatever its
-            // size.
-            .layer(Extension(self.request_decode_bounds))
-            .layer(Extension(self.blocking_decode.clone()))
-            // Every collection handler writes its page through a page writer
-            // held to this ceiling, so a page stops rendering at the member
-            // that passes it.
-            .layer(Extension(self.page_byte_ceiling));
-        if let Some(helmet) = &self.helmet {
-            router = router.layer(helmet.clone());
-        }
-        if let Some(policy) = &self.strict_transport_security {
-            router = router.layer(middleware::from_fn_with_state(policy.clone(), set_strict_transport_security));
-        }
-        // Applied to the assembled response, so the `@context` link and the
-        // pagination links each handler writes are laid out once, whichever
-        // handler wrote them.
-        let link_field = self.link_field;
-        router.layer(middleware::map_response(move |mut response: Response| async move {
-            apply_link_field_layout(link_field, response.headers_mut());
-            response
-        }))
+        router.layer(
+            ServiceBuilder::new()
+                .layer(ExchangeHookLayer::new(ResponseLinkLayout(self.link_field)))
+                .option_layer(
+                    self.strict_transport_security
+                        .clone()
+                        .map(|policy| ExchangeHookLayer::new(StrictTransportSecurityOverTls(policy))),
+                )
+                .option_layer(self.helmet.clone())
+                // Every collection handler writes its page through a page
+                // writer held to this ceiling, so a page stops rendering at the
+                // member that passes it.
+                .layer(Extension(self.page_byte_ceiling))
+                // A payload this large or larger is decoded beside the
+                // executor.
+                .layer(Extension(self.blocking_decode.clone()))
+                // A geometry is recorded no further than this limit lets a
+                // geometry be, so refusing one past it costs the same whatever
+                // its size.
+                .layer(Extension(self.request_decode_bounds))
+                // Every payload parser counts the payload's values against this
+                // limit before it builds a tree.
+                .layer(Extension(self.request_json_value_limit))
+                // The limit travels with the request as well as bounding it, so
+                // a payload reader refusing a body names the size it would
+                // accept.
+                .layer(DefaultBodyLimit::max(self.request_body_limit.bytes()))
+                .layer(Extension(self.request_body_limit))
+                // Every absolute URL the broker mints from a request origin
+                // reads the trust decided here for the request's peer, so a
+                // router assembled without the stack treats every forwarded
+                // field as untrusted rather than inheriting a permissive
+                // default.
+                .layer(ExchangeHookLayer::new(self.forwarded_trust.clone())),
+        )
     }
 
-    /// Apply the shared diagnostic layers common to every listener.
+    /// The shared diagnostic layers common to every listener.
     ///
     /// Request-id assignment and propagation, sensitive-header redaction, the
     /// request/response trace, and the per-request timeout are diagnostics every
@@ -217,95 +244,52 @@ impl HttpStack {
     /// it. The request-metric layer is intentionally excluded: only the process
     /// stack instruments requests, and it adds the metric layer outside this
     /// core so the metric spans every request.
-    fn apply_diagnostic_layers(&self, router: Router) -> Router {
+    fn diagnostic_layers(&self) -> DiagnosticLayers {
         let sensitive_request_headers = Arc::<[_]>::from([header::AUTHORIZATION, header::COOKIE, header::PROXY_AUTHORIZATION]);
         let sensitive_response_headers = Arc::<[_]>::from([header::SET_COOKIE]);
-        let trace_layer = TraceLayer::new_for_http()
-            .make_span_with(|request: &Request| {
-                let path = request
-                    .extensions()
-                    .get::<MatchedPath>()
-                    .map_or_else(|| request.uri().path(), MatchedPath::as_str);
-                let request_id = request
-                    .extensions()
-                    .get::<RequestId>()
-                    .and_then(|id| id.header_value().to_str().ok())
-                    .map(str::to_owned)
-                    .or_else(|| request.headers().typed_get::<XRequestId>().map(|id| id.as_str().to_owned()))
-                    .unwrap_or_default();
-                let tenant = request
-                    .headers()
-                    .get(NgsiLdTenant::name())
-                    .and_then(|value| value.to_str().ok())
-                    .unwrap_or_default();
-                tracing::info_span!(
-                    "http-request",
-                    method = %request.method(),
-                    path = %path,
-                    request_id = %request_id,
-                    tenant = %tenant,
-                )
-            })
-            .on_request(|request: &Request, _span: &tracing::Span| {
-                let request_id = request
-                    .extensions()
-                    .get::<RequestId>()
-                    .and_then(|id| id.header_value().to_str().ok())
-                    .map(str::to_owned)
-                    .or_else(|| request.headers().typed_get::<XRequestId>().map(|id| id.as_str().to_owned()))
-                    .unwrap_or_default();
-                tracing::info!(request_id = %request_id, method = %request.method(), uri = %request.uri(), "started request");
-            })
-            .on_response(|response: &Response, latency: Duration, _span: &tracing::Span| {
-                let request_id = response
-                    .headers()
-                    .typed_get::<XRequestId>()
-                    .map_or_else(String::new, |id| id.as_str().to_owned());
-                tracing::info!(request_id = %request_id, status = %response.status(), latency_us = latency.as_micros(), "finished request");
-            });
-        let diagnostic = ServiceBuilder::new()
+        ServiceBuilder::new()
             .layer(SetSensitiveRequestHeadersLayer::from_shared(sensitive_request_headers))
             .layer(SetRequestIdLayer::x_request_id(MakeRequestUuid))
-            .layer(trace_layer)
+            .layer(
+                TraceLayer::new_for_http()
+                    .make_span_with(RequestSpan)
+                    .on_request(RequestStarted)
+                    .on_response(RequestFinished),
+            )
             .layer(SetSensitiveResponseHeadersLayer::from_shared(sensitive_response_headers))
             .layer(PropagateRequestIdLayer::x_request_id())
-            .layer(middleware::from_fn_with_state(self.request_deadline, answer_within_deadline));
-        router.layer(diagnostic)
+            .layer(self.request_deadline)
     }
 
-    /// Apply process-wide middleware in deterministic order and normalize paths before routing.
+    /// Apply process-wide middleware as one stack in deterministic order, and
+    /// normalize paths before routing.
     pub fn apply_process(&self, router: Router) -> NormalizePath<Router> {
-        let mut router = router.layer(middleware::from_fn(echo_tenant_header));
-        router = apply_server_timing(router, &self.server_timing);
-        if let Some(compression) = &self.compression {
-            // Wrapped around the compression layer, so it sees the response as
-            // encoded and weakens a strong tag the handler computed over the
-            // unencoded bytes (RFC 7232 section 2.3.3), and gives a 304 the
-            // validators of the encoded 200 it stands for (section 4.1).
-            let tags = self.encoded_entity_tags;
-            router = router
-                .layer(compression.clone())
-                .layer(middleware::map_response(move |request_headers: HeaderMap, response: Response| async move {
-                    tags.revalidated(&request_headers, response)
-                }));
-        }
-        if let Some(decompression) = &self.decompression {
-            router = router
-                .layer(decompression.clone())
-                .layer(middleware::map_request(record_received_content_length));
-        }
-        router = self.apply_diagnostic_layers(router);
-        // Outside the diagnostic core, so a request the deadline or the body
-        // limits answer is counted with the status it was answered with.
-        // `Router::layer` runs it after routing, which gives the `endpoint`
-        // label the matched route template rather than the raw path.
-        router = router.layer(middleware::from_fn(observe_request));
-        if let Some(cors) = &self.cors {
-            router = router.layer(cors.clone());
-        }
-        if let Some(csrf) = &self.csrf {
-            router = router.layer(csrf.clone());
-        }
+        let router = router.layer(
+            ServiceBuilder::new()
+                .option_layer(self.csrf.clone())
+                .option_layer(self.cors.clone())
+                // CSRF and CORS answer some requests themselves with a default
+                // body of the type they wrap, so every answer reaches them as
+                // the body every route answers with.
+                .layer(MapResponseBodyLayer::new(Body::new))
+                // Outside the diagnostic core, so a request the deadline or the
+                // body limits answer is counted with the status it was answered
+                // with. `Router::layer` runs it after routing, which gives the
+                // `endpoint` label the matched route template rather than the
+                // raw path.
+                .layer(ExchangeHookLayer::new(RequestMetrics))
+                .layer(self.diagnostic_layers())
+                .option_layer(self.decompression.is_some().then_some(ExchangeHookLayer::new(ReceivedContentLengthRecord)))
+                .layer(optional_coding(self.decompression.clone()))
+                // Wrapped around the compression layer, so it sees the response
+                // as encoded and weakens a strong tag the handler computed over
+                // the unencoded bytes (RFC 7232 section 2.3.3), and gives a 304
+                // the validators of the encoded 200 it stands for (section 4.1).
+                .option_layer(self.compression.is_some().then_some(ExchangeHookLayer::new(self.encoded_entity_tags)))
+                .layer(optional_coding(self.compression.clone()))
+                .layer(server_timing_layers(&self.server_timing))
+                .layer(ExchangeHookLayer::new(TenantEcho)),
+        );
         NormalizePathLayer::trim_trailing_slash().layer(router)
     }
 
@@ -318,10 +302,12 @@ impl HttpStack {
     /// therefore reaches `/metrics`, `/livez` and `/readyz` unencumbered, and the
     /// endpoints keep answering while the data plane is saturated or draining.
     pub fn apply_management(&self, router: Router) -> NormalizePath<Router> {
-        let router = self.apply_diagnostic_layers(router);
-        NormalizePathLayer::trim_trailing_slash().layer(router)
+        NormalizePathLayer::trim_trailing_slash().layer(router.layer(self.diagnostic_layers()))
     }
 }
+
+#[cfg(test)]
+mod allocation_tests;
 
 #[cfg(test)]
 mod content_coding_tests;
@@ -705,6 +691,20 @@ mod tests {
         let service = stack.apply_process(Router::new().route("/health", get(|| async { StatusCode::OK })));
         let response = service.oneshot(Request::get("/health/").body(Body::empty())?).await?;
         pretty_assertions::assert_eq!(response.status(), StatusCode::OK);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn process_stack_echoes_a_valid_tenant_on_a_routed_and_an_unrouted_answer() -> Result<(), Box<dyn Error>> {
+        let stack = HttpStack::new(disabled_config(), test_limits())?;
+        let service = stack.apply_process(Router::new().route("/health", get(|| async { StatusCode::OK })));
+        for (path, status) in [("/health", StatusCode::OK), ("/missing", StatusCode::NOT_FOUND)] {
+            let request = Request::get(path).header("ngsild-tenant", "acme").body(Body::empty())?;
+            let response = service.clone().oneshot(request).await?;
+            pretty_assertions::assert_eq!(response.status(), status, "{path}");
+            let echoed = response.headers().get("ngsild-tenant").map(|value| value.to_str()).transpose()?;
+            pretty_assertions::assert_eq!(echoed, Some("acme"), "{path}");
+        }
         Ok(())
     }
 

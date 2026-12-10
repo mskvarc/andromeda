@@ -16,17 +16,18 @@
 //! revalidating every `max-age` gets 304 without the document. The same path
 //! serves a different answer per tenant, errors included, so every Serve
 //! response carries `Vary: ngsild-tenant` (RFC 9111 section 4.1,
-//! [`vary_on_tenant`]), or a shared cache between a client and the broker
-//! could hand one tenant's answer to another.
+//! [`VaryOnTenant`]), or a shared cache between a client and the broker could
+//! hand one tenant's answer to another.
 
 use andromeda_context_registry::served_context::ServedContext;
 use andromeda_failure_classification::{classified_report::ClassifiedReport, internal_failure_summary::InternalFailureSummary};
 use andromeda_http_headers::ngsild_tenant::NgsiLdTenant;
+use andromeda_http_middleware::exchange_hook::ExchangeHook;
 use andromeda_json_literal::JsonLiteral;
 use andromeda_jsonld::loader::cache_lifetime::CacheLifetime;
 use axum::{
     Json,
-    http::{HeaderValue, StatusCode, header::VARY},
+    http::{HeaderValue, Request, Response as HttpResponse, StatusCode, header::VARY},
     response::{IntoResponse, Response},
 };
 use headers::{CacheControl, ContentType, ETag, Header, HeaderMapExt, IfNoneMatch};
@@ -91,14 +92,22 @@ fn stored_document_response(document: &JsonLiteral, revalidation: CacheLifetime,
     Ok(response)
 }
 
-/// Mark a Serve response as selected by the tenant header.
+/// Marks a Serve response as selected by the tenant header.
 ///
 /// Layered on the Serve route rather than called per answer, so a 304, a 404
 /// for an unknown identifier or tenant and a 422 for a Cached entry carry it
 /// as the 200 does: each depends on the tenant the request addressed.
-pub(crate) async fn vary_on_tenant(mut response: Response) -> Response {
-    response.headers_mut().append(VARY, HeaderValue::from(NgsiLdTenant::name().clone()));
-    response
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct VaryOnTenant;
+
+impl ExchangeHook for VaryOnTenant {
+    type Carried = ();
+
+    fn on_request<B>(&self, _request: &mut Request<B>) {}
+
+    fn on_response<B>((): (), response: &mut HttpResponse<B>) {
+        response.headers_mut().append(VARY, HeaderValue::from(NgsiLdTenant::name().clone()));
+    }
 }
 
 /// The strong entity tag of a representation: the SHA-256 digest of its bytes.
@@ -117,8 +126,9 @@ fn entity_tag(representation: &[u8]) -> Result<ETag, headers::Error> {
 
 #[cfg(test)]
 mod tests {
-    use crate::served_document::{served_response, vary_on_tenant};
+    use crate::served_document::{VaryOnTenant, served_response};
     use andromeda_context_registry::served_context::ServedContext;
+    use andromeda_http_middleware::exchange_hook::ExchangeHook;
     use andromeda_json_literal::JsonLiteral;
     use andromeda_jsonld::loader::cache_lifetime::CacheLifetime;
     use andromeda_ngsi_ld_lexicon::identifier::Identifier;
@@ -213,7 +223,8 @@ mod tests {
         let mut compressed = StatusCode::NOT_FOUND.into_response();
         compressed.headers_mut().insert(VARY, HeaderValue::from_static("accept-encoding"));
 
-        let marked = vary_on_tenant(compressed).await;
+        let mut marked = compressed;
+        VaryOnTenant::on_response((), &mut marked);
 
         let varied: Vec<&str> = marked.headers().get_all(VARY).iter().filter_map(|value| value.to_str().ok()).collect();
         pretty_assertions::assert_eq!(varied, vec!["accept-encoding", "ngsild-tenant"]);

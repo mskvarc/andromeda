@@ -7,7 +7,8 @@ use andromeda_configuration::schema::{
     http::decompression::{DecompressionConfig, UnacceptedEncoding},
 };
 use andromeda_http_extraction::content_length_precondition::ReceivedContentLength;
-use axum::extract::Request;
+use andromeda_http_middleware::exchange_hook::ExchangeHook;
+use axum::http::Request;
 use tower_http::decompression::RequestDecompressionLayer;
 
 /// Build the request-decompression layer, or `None` while decompression is
@@ -36,15 +37,21 @@ pub(crate) fn build_decompression_layer(config: &DecompressionConfig) -> Option<
     Some(layer.pass_through_unaccepted(matches!(config.unaccepted_encoding, UnacceptedEncoding::Allowed)))
 }
 
-/// Record the `Content-Length` a request was received with, ahead of the
+/// Records the `Content-Length` a request was received with, ahead of the
 /// decompression layer that removes it from a decoded request.
 ///
 /// ETSI GS CIM 009 v1.9.1 clause 6.3.4 checks the length the client declared,
 /// which only this record keeps once the body is decoded.
-pub(crate) async fn record_received_content_length(mut request: Request) -> Request {
-    let received = ReceivedContentLength::of(request.headers());
-    request.extensions_mut().insert(received);
-    request
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct ReceivedContentLengthRecord;
+
+impl ExchangeHook for ReceivedContentLengthRecord {
+    type Carried = ();
+
+    fn on_request<B>(&self, request: &mut Request<B>) {
+        let received = ReceivedContentLength::of(request.headers());
+        request.extensions_mut().insert(received);
+    }
 }
 
 #[cfg(test)]

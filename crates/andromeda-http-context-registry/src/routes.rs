@@ -1,11 +1,11 @@
 //! Typed, state-complete inventory of Context Registry routes.
 
-use crate::{handler, served_document::vary_on_tenant, state::ContextRegistryRouteServices};
-use andromeda_http_extraction::{snapshot_scope_guard::reject_snapshot_scope, tenant_state::TenantServicesResolver};
+use crate::{handler, served_document::VaryOnTenant, state::ContextRegistryRouteServices};
+use andromeda_http_extraction::{snapshot_scope_guard::SnapshotScopeGuard, tenant_state::TenantServicesResolver};
+use andromeda_http_middleware::{exchange_hook::ExchangeHookLayer, request_guard::RequestGuardLayer};
 use axum::{
     Router,
     handler::Handler,
-    middleware::{from_fn, map_response},
     routing::{get, post},
 };
 use std::sync::Arc;
@@ -21,13 +21,14 @@ impl ContextRegistryRoutes {
     /// `@context` API takes no Snapshot (clause 5.5.15), so each route
     /// refuses one.
     pub fn new(resolver: Arc<dyn TenantServicesResolver<ContextRegistryRouteServices>>) -> ContextRegistryRoutes {
-        let context_routes = Router::new()
-            .route("/", post(handler::create).get(handler::query))
-            .route("/{context_id}", get(handler::get.layer(map_response(vary_on_tenant))).delete(handler::delete));
+        let context_routes = Router::new().route("/", post(handler::create).get(handler::query)).route(
+            "/{context_id}",
+            get(handler::get.layer(ExchangeHookLayer::new(VaryOnTenant))).delete(handler::delete),
+        );
         let router = Router::new()
             .nest("/jsonldContexts", context_routes)
             .with_state(resolver)
-            .layer(from_fn(reject_snapshot_scope));
+            .layer(RequestGuardLayer::new(SnapshotScopeGuard));
         ContextRegistryRoutes { router }
     }
 

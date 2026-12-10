@@ -15,6 +15,7 @@ andromeda_architecture_checks::dependency_boundary! {
         "andromeda-failure-classification",
         "andromeda-http-context-registry",
         "andromeda-http-extraction",
+        "andromeda-http-middleware",
         "andromeda-http-response",
         "andromeda-json-literal",
         "andromeda-jsonld",
