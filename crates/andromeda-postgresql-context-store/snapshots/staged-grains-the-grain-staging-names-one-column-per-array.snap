@@ -1,0 +1,32 @@
+---
+source: crates/andromeda-postgresql-context-store/src/current_attribute/staged_grains.rs
+---
+WITH
+"grains" AS (
+  SELECT
+    "g"."id" AS "id",
+    "g"."attribute_name_key" AS "attribute_name_key",
+    "g"."dataset_key" AS "dataset_key",
+    "g"."ordinal" AS "ordinal",
+    "g"."shift" AS "shift"
+  FROM
+    UNNEST(
+      $1::text[],
+      $2::integer[],
+      $3::text[],
+      $4::integer[],
+      $5::integer[]
+    ) AS g(
+      id,
+      attribute_name_key,
+      dataset_key,
+      ordinal,
+      shift
+    )
+)
+SELECT
+1: Array '{}'
+2: Array '{}'
+3: Array '{}'
+4: Array '{}'
+5: Array '{}'

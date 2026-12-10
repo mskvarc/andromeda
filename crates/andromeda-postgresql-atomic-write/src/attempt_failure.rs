@@ -9,6 +9,7 @@
 //! at the phase that raised the refusal and carried out to the committer here,
 //! never reconstructed from the refusal afterwards.
 
+use crate::ordinal_rerun::exhausted_at_positions;
 use andromeda_context_commit::{error::CommitError, submission_refusal::SubmissionRefusal};
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use derive_more::From;
@@ -19,6 +20,11 @@ pub(crate) enum AttemptFailure {
     /// The content of one write was refused; the other writes are not at fault.
     /// Boxed because a refusal is the rare outcome of an attempt.
     Refused(Box<RefusedWrite>),
+    /// The ordinals an updated Entity's rows reached their bound. The same
+    /// attempt with every row restated at its written position stays below
+    /// it.
+    #[from(skip)]
+    OrdinalsExhausted,
     /// The attempt failed as a whole.
     Failed(CommitError),
 }
@@ -55,10 +61,12 @@ impl AttemptFailure {
 
     /// The failure as the commit port reports it for a call whose writes are
     /// never set aside, such as a replay: a refused write is the call's
-    /// refusal.
+    /// refusal, and ordinals still exhausted once the attempt ran again with
+    /// absolute ones a broken store invariant.
     pub(crate) fn into_commit_error(self) -> CommitError {
         match self {
             AttemptFailure::Refused(refused) => CommitError::Submission(refused.refusal),
+            AttemptFailure::OrdinalsExhausted => exhausted_at_positions(),
             AttemptFailure::Failed(error) => error,
         }
     }

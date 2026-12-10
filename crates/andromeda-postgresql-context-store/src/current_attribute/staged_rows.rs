@@ -5,10 +5,12 @@
 //! Everything that turns a row into a column happens on the way in here: the
 //! length split a String or a URI makes, the EWKB of a geometry, the array
 //! literals of the `objectType` keys and of the sub-attribute equality keys,
-//! and the `sub_attribute_tree` each row's elements travel in.
+//! the `sub_attribute_tree` each row's elements travel in, and the placement
+//! columns a row's placement sets.
 
 use crate::current_attribute::{
     hoisted_grain::HoistedGrain,
+    placement::{KeyedGrain, Placement, StagedOrdinal},
     row::{CurrentAttributeRow, RowSystemTimes},
     text_columns::TextColumns,
 };
@@ -120,8 +122,8 @@ pub struct StagedRows<'a> {
     dataset_keys: Vec<String>,
     /// `is_hoisted`.
     hoisted: Vec<bool>,
-    /// `ordinal`.
-    ordinals: Vec<i32>,
+    /// `ordinal`, NULL on a row placed relative to the stored ordinals.
+    ordinals: Vec<Option<i32>>,
     /// `attribute_kind`.
     attribute_kinds: Vec<i16>,
     /// `value_kind`.
@@ -171,22 +173,35 @@ pub struct StagedRows<'a> {
     /// `sub_eq_keys`, as array literals, NULL when the tree holds no keyed
     /// value.
     sub_eq_keys: Vec<Option<IntegerArrayLiteral>>,
+    /// `shift`, set on a row placed at its stored ordinal shifted.
+    shifts: Vec<Option<i32>>,
+    /// `after_attribute_name_key`, set on a new instance a kept row precedes.
+    after_attribute_name_keys: Vec<Option<i32>>,
+    /// `after_dataset_key`, set with `after_attribute_name_key`.
+    after_dataset_keys: Vec<Option<&'a str>>,
+    /// `rank`, set on a new instance placed after the stored rows.
+    ranks: Vec<Option<i32>>,
 }
 
 impl<'a> StagedRows<'a> {
     /// Stage the rows of the Entity `entity`, whose names the write resolved
-    /// as `names`.
+    /// as `names`, each at its placement.
     ///
     /// # Errors
     ///
     /// Returns [`StagedRowError`] when a geometry, of a row or of an element,
     /// cannot be encoded as EWKB, or the equality keys of a sub-attribute tree
     /// cannot be computed.
-    pub fn push(&mut self, entity: &'a Identifier, rows: Vec<CurrentAttributeRow<RowSystemTimes>>, names: &NameKeys) -> Result<(), StagedRowError> {
+    pub fn push(
+        &mut self,
+        entity: &'a Identifier,
+        rows: Vec<CurrentAttributeRow<RowSystemTimes, Placement<KeyedGrain<'a>>>>,
+        names: &NameKeys,
+    ) -> Result<(), StagedRowError> {
         let hoisted = HoistedGrain::of(names);
         for row in rows {
             let CurrentAttributeRow {
-                ordinal,
+                ordinal: placement,
                 members,
                 system_times: RowSystemTimes { created_at, modified_at },
                 sub_attributes,
@@ -216,7 +231,7 @@ impl<'a> StagedRows<'a> {
             self.dataset_keys.push(DatasetKey::of(dataset_id.as_ref()).as_str().to_owned());
             let hoisting = hoisted.hoisting(attribute_name_key, dataset_id.as_ref());
             self.hoisted.push(hoisting.stored());
-            self.ordinals.push(ordinal);
+            self.push_placement(placement);
             self.attribute_kinds.push(AttributeKind::code(attribute_kind));
             self.value_kinds.push(kind);
             self.value_numbers.push(values.number);
@@ -244,6 +259,20 @@ impl<'a> StagedRows<'a> {
             self.sub_eq_keys.push(sub_eq_keys);
         }
         Ok(())
+    }
+
+    /// Stage the columns of one row's `placement`: its ordinal, its shift, or
+    /// the kept row it follows and its rank.
+    fn push_placement(&mut self, placement: Placement<KeyedGrain<'a>>) {
+        let (StagedOrdinal { ordinal, shift }, after, rank) = match placement {
+            Placement::At(at) => (at.staged(), None, None),
+            Placement::After { after, rank } => (StagedOrdinal { ordinal: None, shift: None }, after, Some(rank)),
+        };
+        self.ordinals.push(ordinal);
+        self.shifts.push(shift);
+        self.after_attribute_name_keys.push(after.map(|grain| grain.attribute_name_key.get()));
+        self.after_dataset_keys.push(after.map(|grain| grain.dataset_key.as_str()));
+        self.ranks.push(rank);
     }
 
     /// The number of rows staged.
@@ -274,7 +303,7 @@ impl<'a> StagedRows<'a> {
             Expr::val(self.attribute_name_keys),
             Expr::val(self.dataset_keys),
             Expr::val(self.hoisted),
-            Expr::val(self.ordinals),
+            nullable_array(self.ordinals),
             Expr::val(self.attribute_kinds),
             Expr::val(self.value_kinds),
             external.push(self.value_numbers),
@@ -299,6 +328,10 @@ impl<'a> StagedRows<'a> {
             nullable_array(self.expires_ats),
             external.push(self.sub_attributes),
             nullable_array(sub_eq_keys),
+            nullable_array(self.shifts),
+            nullable_array(self.after_attribute_name_keys),
+            nullable_array(self.after_dataset_keys.into_iter().map(|key| key.map(str::to_owned))),
+            nullable_array(self.ranks),
         ]
     }
 }
@@ -312,25 +345,65 @@ fn literal_texts(column: &[Option<IntegerArrayLiteral>]) -> Vec<Option<String>> 
 #[cfg(test)]
 mod tests {
     use crate::current_attribute::{
-        flatten::flatten,
-        round_trip_tests::{committed, dictionary, document, ex, family, ngsi, property, with},
+        round_trip_tests::{committed, dictionary, dictionary_of, document, ex, family, ngsi, property, with},
+        row_edit::{Ordinals, RowEdit},
         staged_rows::StagedRows,
     };
     use andromeda_ngsi_ld_entity::entity_state::EntityState;
-    use andromeda_ngsi_ld_lexicon::identifier::Identifier;
+    use andromeda_ngsi_ld_lexicon::{identifier::Identifier, time::system_instant::SystemInstant};
+    use chrono::{TimeZone, Utc};
     use serde_json::{Value, json};
 
     fn entity_id() -> Identifier {
         "urn:ngsi-ld:Building:1".parse().expect("a valid identifier")
     }
 
-    /// The rows of `state`, staged.
-    fn staged<'a>(id: &'a Identifier, state: &EntityState) -> StagedRows<'a> {
+    /// The rows of `state` as its create stages them, each at its written
+    /// position.
+    fn staged<'a>(id: &'a Identifier, state: &'a EntityState) -> StagedRows<'a> {
         let (keys, _) = dictionary(state);
+        let edit = RowEdit::between(None, state, Ordinals::Relative).expect("an edit");
         let mut rows = StagedRows::default();
-        rows.push(id, flatten(state.attributes(), &keys).expect("a committed state flattens"), &keys)
+        rows.push(id, edit.rows(&keys).expect("a committed state flattens"), &keys)
             .expect("every geometry encodes");
         rows
+    }
+
+    /// A Property holding the number `value`.
+    fn number(value: f64) -> Value {
+        property(&json!([{"@value": value}]))
+    }
+
+    /// Each placement sets its own columns: a created row its ordinal, a
+    /// rewritten kept row its shift, and a new instance the kept row it
+    /// follows, if any, and its rank.
+    #[test]
+    fn each_placement_stages_its_own_columns() {
+        let created = committed(&document(&json!({ex("a"): [number(1.0)]})));
+        let previous = committed(&document(&json!({ex("b"): [number(2.0)], ex("c"): [number(3.0)]})));
+        let dataset = with(number(4.0), &json!({ngsi("datasetId"): [{"@id": "urn:ds:1"}]}));
+        let attributes = json!({ex("a"): [number(1.0)], ex("b"): [number(2.5)], ex("c"): [number(3.0), dataset]});
+        let mut current = EntityState::from_slice(document(&attributes).to_string().as_bytes()).expect("a stored entity");
+        let later = SystemInstant::new(Utc.with_ymd_and_hms(2026, 10, 9, 13, 0, 0).single().expect("a valid instant"));
+        current.settle(Some(&previous), later);
+        let (keys, _) = dictionary_of([&created, &current]);
+        let (first, second) = (entity_id(), "urn:ngsi-ld:Building:2".parse::<Identifier>().expect("a valid identifier"));
+        let creation = RowEdit::between(None, &created, Ordinals::Relative).expect("an edit");
+        let update = RowEdit::between(Some(&previous), &current, Ordinals::Relative).expect("an edit");
+        let mut rows = StagedRows::default();
+        rows.push(&first, creation.rows(&keys).expect("the rows flatten"), &keys)
+            .expect("every geometry encodes");
+        rows.push(&second, update.rows(&keys).expect("the rows flatten"), &keys)
+            .expect("every geometry encodes");
+        let c = keys
+            .attribute(&ex("c").parse().expect("a valid attribute name"))
+            .expect("the dictionary records c")
+            .get();
+        pretty_assertions::assert_eq!(rows.ordinals, vec![Some(0), None, None, None]);
+        pretty_assertions::assert_eq!(rows.shifts, vec![None, None, Some(1), None]);
+        pretty_assertions::assert_eq!(rows.after_attribute_name_keys, vec![None, None, None, Some(c)]);
+        pretty_assertions::assert_eq!(rows.after_dataset_keys, vec![None, None, None, Some("")]);
+        pretty_assertions::assert_eq!(rows.ranks, vec![None, Some(1), None, Some(2)]);
     }
 
     /// A Property holding `sub_attributes`.

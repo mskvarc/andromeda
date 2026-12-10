@@ -39,7 +39,24 @@ SELECT
   "instances"."attribute_name_key",
   "instances"."dataset_key",
   "instances"."is_hoisted",
-  "instances"."ordinal",
+  COALESCE(
+    "instances"."ordinal",
+    (
+      CASE
+        WHEN ("instances"."after_attribute_name_key" IS NULL) THEN "instances"."rank" - (1)
+        ELSE (
+          SELECT
+            "before"."ordinal"
+          FROM
+            "current_attributes" AS "before"
+          WHERE
+            "before"."entity_key" = "ins"."entity_key"
+            AND "before"."attribute_name_key" = "instances"."after_attribute_name_key"
+            AND "before"."dataset_key" = "instances"."after_dataset_key"
+        ) + "instances"."rank"
+      END
+    )
+  ),
   "instances"."attribute_kind",
   "instances"."value_kind",
   "instances"."value_number",

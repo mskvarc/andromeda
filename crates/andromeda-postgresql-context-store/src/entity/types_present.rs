@@ -10,7 +10,7 @@
 //! means the check let a typeless entity through: a broken store contract, not
 //! a refusal of the client's write.
 
-use crate::{entity::params::PreparedEntityColumns, error::ContextStoreError};
+use crate::entity::params::PreparedEntityColumns;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use thiserror::Error;
 
@@ -46,18 +46,6 @@ pub fn types_present(columns: &PreparedEntityColumns) -> Result<(), EntityTypesM
         Some((id, _)) => Err(EntityTypesMissing::Rejected(Identifier::clone(id))), // clone: the error outlives the borrowed column set.
         None => Ok(()),
     }
-}
-
-/// Lift a statement failure into the typed invariant when the entity types
-/// check constraint is what refused the write.
-#[must_use]
-pub fn entity_write_failure(error: sqlx::Error) -> ContextStoreError {
-    if let sqlx::Error::Database(database) = &error
-        && database.constraint() == Some(ENTITY_TYPES_PRESENT_CONSTRAINT)
-    {
-        return EntityTypesMissing::ConstraintViolated.into();
-    }
-    ContextStoreError::from(error)
 }
 
 #[cfg(test)]

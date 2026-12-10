@@ -56,34 +56,38 @@ impl FencedRelation {
     }
 
     /// The update of `target`, whose columns are qualified by `target_name`,
-    /// that sets each of `rewritten` from the staged column of the same name
-    /// on the row whose `key` columns equal the staged row's, when the row's
-    /// `rewritten` columns, as one row value, are distinct from the staged
-    /// row's:
+    /// that sets each column of `rewritten` to the value beside it, which may
+    /// read the staged row and the target row, on the row whose `key` columns
+    /// equal the staged row's, when the row's `rewritten` columns, as one row
+    /// value, are distinct from those values:
     ///
     /// ```sql
-    /// UPDATE <target> SET <rewritten> = <alias>.<rewritten>, …
+    /// UPDATE <target> SET <rewritten> = <value>, …
     /// FROM (<select> OFFSET 0) AS <alias>
     /// WHERE <target_name>.<key> = <alias>.<key> AND …
-    ///   AND (<target_name>.<rewritten>, …) IS DISTINCT FROM (<alias>.<rewritten>, …)
+    ///   AND (<target_name>.<rewritten>, …) IS DISTINCT FROM (<value>, …)
     /// ```
     ///
-    /// A row restated equal leaves no new heap or index tuple, and a staged
-    /// row whose key matches no stored row updates nothing.
+    /// A value is most often the staged column of the same name,
+    /// [`FencedRelation::column`]. A row restated equal leaves no new heap or
+    /// index tuple, and a staged row whose key matches no stored row updates
+    /// nothing.
     #[must_use]
-    pub fn probe_update(self, target: TableRef, target_name: &DynIden, key: &[DynIden], rewritten: &[DynIden]) -> UpdateStatement {
+    pub fn probe_update(self, target: TableRef, target_name: &DynIden, key: &[DynIden], rewritten: Vec<(DynIden, SimpleExpr)>) -> UpdateStatement {
         let stored = |column: &DynIden| Expr::col((target_name.clone(), column.clone()));
         let mut update = Query::update();
         update.table(target);
-        for column in rewritten {
-            update.value(column.clone(), self.column(column.clone()));
+        let mut current = Vec::with_capacity(rewritten.len());
+        let mut staged = Vec::with_capacity(rewritten.len());
+        for (column, value) in rewritten {
+            update.value(column.clone(), value.clone()); // clone: the value is both set and compared.
+            current.push(stored(&column));
+            staged.push(value);
         }
         for column in key {
             update.and_where(stored(column).equals((self.alias.clone(), column.clone())));
         }
-        let current = Expr::tuple(rewritten.iter().map(stored));
-        let staged = Expr::tuple(rewritten.iter().map(|column| self.column(column.clone())));
-        update.and_where(current.distinct_from(staged));
+        update.and_where(Expr::tuple(current).distinct_from(Expr::tuple(staged)));
         update.from(self.table_ref());
         update
     }
@@ -172,19 +176,28 @@ mod tests {
 
     /// Every key column is equated with the staged column of its name, so the
     /// update is a probe of the key per staged row, and only a row the guard
-    /// finds differing is rewritten.
+    /// finds differing is rewritten, each column set to and compared with its
+    /// value, which may read the target row beside the staged one.
     #[test]
     fn a_probe_update_matches_by_the_key_and_rewrites_a_differing_row_alone() {
         let target_name = Alias::new("t").into_iden();
-        let (sql, _) = staged()
-            .probe_update(target(), &target_name, &names(&["k"]), &names(&["c", "v"]))
+        let staged = staged();
+        let rewritten = vec![
+            (Alias::new("c").into_iden(), staged.column(Alias::new("c"))),
+            (
+                Alias::new("v").into_iden(),
+                Expr::col((Alias::new("t"), Alias::new("v"))).add(staged.column(Alias::new("v"))),
+            ),
+        ];
+        let (sql, _) = staged
+            .probe_update(target(), &target_name, &names(&["k"]), rewritten)
             .build(PostgresQueryBuilder);
         assert_eq!(
             sql,
             concat!(
-                r#"UPDATE "snap_5"."t" SET "c" = "staged"."c", "v" = "staged"."v" "#,
+                r#"UPDATE "snap_5"."t" SET "c" = "staged"."c", "v" = "t"."v" + "staged"."v" "#,
                 r#"FROM (SELECT "k", "c", "v" FROM "rows" WHERE "v" > $1 OFFSET $2) AS "staged" "#,
-                r#"WHERE "t"."k" = "staged"."k" AND (("t"."c", "t"."v") IS DISTINCT FROM ("staged"."c", "staged"."v"))"#
+                r#"WHERE "t"."k" = "staged"."k" AND (("t"."c", "t"."v") IS DISTINCT FROM ("staged"."c", "t"."v" + "staged"."v"))"#
             )
         );
     }

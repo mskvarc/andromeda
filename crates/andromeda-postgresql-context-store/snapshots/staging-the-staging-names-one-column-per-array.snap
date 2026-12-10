@@ -40,7 +40,11 @@ WITH
         ) THEN NULL
         ELSE ST_MakeValid(ST_GeomFromEWKB("r"."value_geometry"))
       END
-    ) AS "value_geometry_valid"
+    ) AS "value_geometry_valid",
+    "r"."shift" AS "shift",
+    "r"."after_attribute_name_key" AS "after_attribute_name_key",
+    "r"."after_dataset_key" AS "after_dataset_key",
+    "r"."rank" AS "rank"
   FROM
     UNNEST(
       $1::text[],
@@ -71,7 +75,11 @@ WITH
       $26::timestamptz[],
       $27::timestamptz[],
       $28::sub_attribute_tree[],
-      $29::text[]
+      $29::text[],
+      $30::integer[],
+      $31::integer[],
+      $32::text[],
+      $33::integer[]
     ) AS r(
       id,
       attribute_name_key,
@@ -101,7 +109,11 @@ WITH
       modified_at,
       expires_at,
       sub_attributes,
-      sub_eq_keys
+      sub_eq_keys,
+      shift,
+      after_attribute_name_key,
+      after_dataset_key,
+      rank
     )
 )
 SELECT
@@ -134,3 +146,7 @@ SELECT
 27: Array ARRAY [26]
 28: Array ARRAY [27]
 29: Array ARRAY [28]
+30: Array ARRAY [29]
+31: Array ARRAY [30]
+32: Array ARRAY [31]
+33: Array ARRAY [32]

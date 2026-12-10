@@ -1,0 +1,22 @@
+---
+source: crates/andromeda-postgresql-context-store/src/current_attribute/placed_ordinal.rs
+---
+SELECT
+  COALESCE(
+    "instances"."ordinal",
+    (
+      CASE
+        WHEN ("instances"."after_attribute_name_key" IS NULL) THEN "instances"."rank" - (1)
+        ELSE (
+          SELECT
+            "before"."ordinal"
+          FROM
+            "snap_5_stg"."current_attributes" AS "before"
+          WHERE
+            "before"."entity_key" = "ents"."entity_key"
+            AND "before"."attribute_name_key" = "instances"."after_attribute_name_key"
+            AND "before"."dataset_key" = "instances"."after_dataset_key"
+        ) + "instances"."rank"
+      END
+    )
+  )

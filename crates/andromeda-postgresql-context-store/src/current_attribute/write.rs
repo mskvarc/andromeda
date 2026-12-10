@@ -13,7 +13,11 @@
 //! writes whole update their stored grain or are inserted, the rows that only
 //! move take their new ordinal, and the grains it removes are deleted. The
 //! sets are disjoint, so the statements run together without touching a row
-//! twice. A rewrite and a move each read their staged rows or grains behind a
+//! twice. A rewritten or moved row takes its absolute ordinal or its stored
+//! one shifted, and an inserted row its absolute ordinal or the stored ordinal
+//! of the kept row it follows plus its rank
+//! ([`placed_ordinal`](crate::current_attribute::placed_ordinal)), so a
+//! deletion moves no row. A rewrite and a move each read their staged rows or grains behind a
 //! fence and reach each stored row through one probe of its primary key; a
 //! deletion reads its (Entity, attribute) groups behind a fence and reaches
 //! each group's rows through one index scan of its key set. Each costs the
@@ -34,9 +38,10 @@
 
 use crate::{
     current_attribute::{
+        placed_ordinal::{added_ordinal, kept_ordinal},
         staged_grains::Grains,
         staged_removals::{KeyBound, RemovalArrays, removal_groups},
-        staging::{Instances, written_columns},
+        staging::{Instances, PlacementColumn, written_columns},
     },
     error::ContextStoreError,
 };
@@ -114,13 +119,18 @@ fn rewritten_columns() -> impl Iterator<Item = CurrentAttributes> {
 const GRAIN_COLUMNS: [CurrentAttributes; 3] = [CurrentAttributes::EntityKey, CurrentAttributes::AttributeNameKey, CurrentAttributes::DatasetKey];
 
 /// The staged rows of every Entity `anchor` holds, each beside its Entity's
-/// key, nothing filtered yet:
-/// `SELECT anchor.entity_key, instances.… FROM anchor JOIN instances ON instances.id = anchor.id`.
-fn staged_rows(anchor: &DynIden) -> SelectStatement {
+/// key and with the expression `ordinal` builds in place of its staged
+/// ordinal, nothing filtered yet:
+/// `SELECT anchor.entity_key, instances.attribute_name_key, …, <ordinal>, … FROM anchor JOIN instances ON instances.id = anchor.id`.
+fn staged_rows(anchor: &DynIden, ordinal: impl Fn() -> SimpleExpr) -> SelectStatement {
     let mut select = Query::select();
     select.expr(Expr::col((anchor.clone(), Entities::EntityKey)));
     for column in written_columns() {
-        select.expr(Expr::col((Instances, column)));
+        select.expr(if matches!(column, CurrentAttributes::Ordinal) {
+            ordinal()
+        } else {
+            Expr::col((Instances, column))
+        });
     }
     select.from(anchor.clone()).join(
         JoinType::Join,
@@ -138,7 +148,12 @@ fn staged_rows(anchor: &DynIden) -> SelectStatement {
 /// Returns [`ContextStoreError::StatementBuild`] if the selection ever stops
 /// matching the column list, which the shared column set makes unreachable.
 pub(crate) fn inserted_rows(target: &ContextTarget, anchor: impl IntoIden) -> Result<InsertStatement, ContextStoreError> {
-    insert_of(target, staged_rows(&anchor.into_iden()))
+    insert_of(target, staged_rows(&anchor.into_iden(), staged_ordinal))
+}
+
+/// A staged row's own ordinal, `instances.ordinal`.
+fn staged_ordinal() -> SimpleExpr {
+    Expr::col((Instances, CurrentAttributes::Ordinal))
 }
 
 /// `INSERT INTO current_attributes (entity_key, …) <rows>`.
@@ -155,10 +170,11 @@ fn insert_of(target: &ContextTarget, rows: SelectStatement) -> Result<InsertStat
 
 /// The stored grains (clause 4.5.5) an update rewrites, for every Entity
 /// `anchor` holds: each staged row's stored row updated in place with every
-/// staged column but its grain and `created_at`, unless it already holds them:
-/// `UPDATE current_attributes SET ordinal = restated.ordinal, …
-/// FROM (SELECT anchor.entity_key, instances.… FROM anchor JOIN instances ON instances.id = anchor.id OFFSET 0) AS restated
-/// WHERE current_attributes.entity_key = restated.entity_key AND … AND (current_attributes.ordinal, …) IS DISTINCT FROM (restated.ordinal, …)`.
+/// staged column but its grain and `created_at`, its ordinal absolute or its
+/// stored one shifted, unless it already holds them:
+/// `UPDATE current_attributes SET ordinal = COALESCE(restated.ordinal, current_attributes.ordinal + restated.shift), …
+/// FROM (SELECT anchor.entity_key, instances.…, instances.shift FROM anchor JOIN instances ON instances.id = anchor.id OFFSET 0) AS restated
+/// WHERE current_attributes.entity_key = restated.entity_key AND … AND (current_attributes.ordinal, …) IS DISTINCT FROM (COALESCE(…), …)`.
 ///
 /// The staged rows are fenced, so each reaches its stored row by one probe of
 /// the primary key. `IS DISTINCT FROM` over row values compares field by field
@@ -168,19 +184,31 @@ fn insert_of(target: &ContextTarget, rows: SelectStatement) -> Result<InsertStat
 /// update restates equal leaves no new heap or index tuple. A staged row whose
 /// grain no row stores updates nothing; [`added_rows`] inserts it.
 pub(crate) fn rewritten_rows(target: &ContextTarget, anchor: impl IntoIden) -> UpdateStatement {
-    let grain = GRAIN_COLUMNS.map(IntoIden::into_iden);
-    let rewritten = rewritten_columns().map(IntoIden::into_iden).collect::<Vec<_>>();
-    FencedRelation::new(staged_rows(&anchor.into_iden()), Restated).probe_update(
+    let mut staged = staged_rows(&anchor.into_iden(), staged_ordinal);
+    staged.expr(Expr::col((Instances, PlacementColumn::Shift)));
+    let restated = FencedRelation::new(staged, Restated);
+    let rewritten = rewritten_columns()
+        .map(|column| {
+            let value = if matches!(column, CurrentAttributes::Ordinal) {
+                kept_ordinal(&restated)
+            } else {
+                restated.column(column)
+            };
+            (column.into_iden(), value)
+        })
+        .collect();
+    restated.probe_update(
         table_of(target, CurrentAttributes::Table),
         &CurrentAttributes::Table.into_iden(),
-        &grain,
-        &rewritten,
+        &GRAIN_COLUMNS.map(IntoIden::into_iden),
+        rewritten,
     )
 }
 
 /// The staged rows of every Entity `anchor` holds whose grain no row stores,
-/// inserted:
-/// `INSERT INTO current_attributes (entity_key, …) SELECT anchor.entity_key, instances.… FROM anchor JOIN instances ON instances.id = anchor.id
+/// inserted at their absolute ordinal or after the kept row they follow
+/// ([`added_ordinal`]):
+/// `INSERT INTO current_attributes (entity_key, …) SELECT anchor.entity_key, instances.…, <added ordinal>, … FROM anchor JOIN instances ON instances.id = anchor.id
 /// WHERE NOT EXISTS (SELECT 1 FROM current_attributes AS stored WHERE stored.entity_key = anchor.entity_key AND …)`.
 ///
 /// # Errors
@@ -199,24 +227,24 @@ pub(crate) fn added_rows(target: &ContextTarget, anchor: impl IntoIden) -> Resul
     for (column, staged) in GRAIN_COLUMNS.into_iter().zip(staged) {
         probe.and_where(Expr::col((Stored, column)).eq(staged));
     }
-    let mut rows = staged_rows(&anchor);
+    let mut rows = staged_rows(&anchor, || added_ordinal(target, &anchor));
     rows.and_where(Expr::exists(probe.take()).not());
     insert_of(target, rows)
 }
 
-/// The rows an update keeps as they are but at another written position, for
-/// every Entity `anchor` holds:
-/// `UPDATE current_attributes SET ordinal = reordered.ordinal
-/// FROM (SELECT anchor.entity_key, grains.attribute_name_key, grains.dataset_key, grains.ordinal FROM anchor JOIN grains ON grains.id = anchor.id OFFSET 0) AS reordered
-/// WHERE current_attributes.entity_key = reordered.entity_key AND … AND (current_attributes.ordinal) IS DISTINCT FROM (reordered.ordinal)`.
+/// The rows an update keeps as they are but at another ordinal, absolute or
+/// their stored one shifted, for every Entity `anchor` holds:
+/// `UPDATE current_attributes SET ordinal = COALESCE(reordered.ordinal, current_attributes.ordinal + reordered.shift)
+/// FROM (SELECT anchor.entity_key, grains.attribute_name_key, grains.dataset_key, grains.ordinal, grains.shift FROM anchor JOIN grains ON grains.id = anchor.id OFFSET 0) AS reordered
+/// WHERE current_attributes.entity_key = reordered.entity_key AND … AND (current_attributes.ordinal) IS DISTINCT FROM (COALESCE(…))`.
 ///
 /// The fence keeps the moved grains a relation of their own, so PostgreSQL
 /// reaches each stored row through `pk_ca_grain` by its full key, one probe
 /// per moved grain, whatever the statistics of either side say, and the move
 /// costs the grains it moves however many rows their Entities hold. `grains`
-/// holds moved grains alone, and a move is staged only for a grain whose
-/// ordinal changed, so the `IS DISTINCT FROM` guard holds on every row the
-/// probe reaches.
+/// holds moved grains alone. A shifted grain always changes its ordinal; a
+/// grain restaged at its absolute position keeps a row already there, which
+/// the `IS DISTINCT FROM` guard leaves unwritten.
 pub(crate) fn moved_rows(target: &ContextTarget, anchor: impl IntoIden) -> UpdateStatement {
     let anchor = anchor.into_iden();
     let moved = Query::select()
@@ -224,14 +252,17 @@ pub(crate) fn moved_rows(target: &ContextTarget, anchor: impl IntoIden) -> Updat
         .column((Grains, CurrentAttributes::AttributeNameKey))
         .column((Grains, CurrentAttributes::DatasetKey))
         .column((Grains, CurrentAttributes::Ordinal))
+        .column((Grains, PlacementColumn::Shift))
         .from(anchor.clone())
         .join(JoinType::Join, Grains, Expr::col((Grains, Entities::Id)).equals((anchor, Entities::Id)))
         .take();
-    FencedRelation::new(moved, Reordered).probe_update(
+    let reordered = FencedRelation::new(moved, Reordered);
+    let ordinal = kept_ordinal(&reordered);
+    reordered.probe_update(
         table_of(target, CurrentAttributes::Table),
         &CurrentAttributes::Table.into_iden(),
         &GRAIN_COLUMNS.map(IntoIden::into_iden),
-        &[CurrentAttributes::Ordinal.into_iden()],
+        vec![(CurrentAttributes::Ordinal.into_iden(), ordinal)],
     )
 }
 
@@ -383,33 +414,37 @@ mod tests {
 
     /// Clause 4.8: a surviving grain is updated in place through one probe of
     /// its primary key and keeps the `createdAt` it was stored with; every
-    /// other staged column, its new ordinal, its element array, its repaired
-    /// geometry and its hoisted mark included, replaces the stored one, and a
-    /// row restated equal is not rewritten.
+    /// other staged column, its element array, its repaired geometry and its
+    /// hoisted mark included, replaces the stored one, its ordinal the staged
+    /// absolute one or its stored one plus the staged shift, and a row
+    /// restated equal is not rewritten.
     #[test]
-    fn a_surviving_grain_is_updated_in_place_through_a_probe_of_its_key() {
+    fn a_surviving_grain_is_rewritten_at_its_absolute_or_shifted_ordinal_through_a_probe_of_its_key() {
         assert_statement_snapshot!(
-            "current-attribute-write-a-surviving-grain-is-updated-in-place-through-a-probe-of-its-key",
+            "current-attribute-write-a-surviving-grain-is-rewritten-at-its-absolute-or-shifted-ordinal-through-a-probe-of-its-key",
             rewritten_rows(&ContextTarget::Live, anchor())
         );
     }
 
     /// A staged grain no row stores is inserted with no conflict clause, so
-    /// no stored row is locked before it is written.
+    /// no stored row is locked before it is written, at its absolute ordinal,
+    /// or after the kept row it follows, whose stored ordinal one probe of its
+    /// primary key reads.
     #[test]
-    fn a_grain_no_row_stores_is_inserted_without_a_conflict_clause() {
+    fn a_new_instance_is_inserted_after_the_kept_row_before_it_without_a_conflict_clause() {
         assert_statement_snapshot!(
-            "current-attribute-write-a-grain-no-row-stores-is-inserted-without-a-conflict-clause",
+            "current-attribute-write-a-new-instance-is-inserted-after-the-kept-row-before-it-without-a-conflict-clause",
             added_rows(&ContextTarget::Live, anchor()).expect("the insert builds")
         );
     }
 
-    /// A row that only moves takes its new ordinal and nothing else, reached
-    /// from its fenced moved grain through one probe of its primary key.
+    /// A row that only moves takes its staged absolute ordinal or its stored
+    /// one plus the staged shift and nothing else, reached from its fenced
+    /// moved grain through one probe of its primary key.
     #[test]
-    fn a_moved_row_takes_its_new_ordinal_through_a_probe_of_its_key() {
+    fn a_moved_row_takes_its_absolute_or_shifted_ordinal_through_a_probe_of_its_key() {
         assert_statement_snapshot!(
-            "current-attribute-write-a-moved-row-takes-its-new-ordinal-through-a-probe-of-its-key",
+            "current-attribute-write-a-moved-row-takes-its-absolute-or-shifted-ordinal-through-a-probe-of-its-key",
             moved_rows(&ContextTarget::Live, anchor())
         );
     }

@@ -12,6 +12,12 @@
 //! tree's one field, the `sub_attribute[]` itself. Every row carries its
 //! Entity's identifier, which is how a statement pairs it with the Entity row
 //! it writes: never by position.
+//!
+//! Beside the columns it lands in, a row carries its placement among its
+//! Entity's rows: an absolute `ordinal`, or a `shift` of its stored ordinal,
+//! or the grain of the kept row it follows and its `rank` after it. Exactly
+//! one of the three is set, and a statement derives the stored ordinal from
+//! it.
 
 use andromeda_postgresql_schema::current::{CurrentAttributes, Entities};
 use andromeda_postgresql_seaquery::{
@@ -36,9 +42,45 @@ struct Staged;
 #[iden = "instances"]
 pub(crate) struct Instances;
 
+/// A staged column that places a row among its Entity's rows rather than
+/// landing in one of its columns.
+#[derive(Iden, Clone, Copy)]
+pub(crate) enum PlacementColumn {
+    /// `shift`, added to the stored ordinal of a kept row; NULL on a row
+    /// placed otherwise.
+    Shift,
+    /// `after_attribute_name_key`, the attribute key of the kept row a new
+    /// instance follows; NULL when none precedes it or the row is placed
+    /// otherwise.
+    AfterAttributeNameKey,
+    /// `after_dataset_key`, the dataset key of the kept row a new instance
+    /// follows; NULL with `after_attribute_name_key`.
+    AfterDatasetKey,
+    /// `rank`, the number of new instances written up to and including this
+    /// one; NULL on a row placed otherwise.
+    Rank,
+}
+
+/// The placement columns the staging carries after the row columns, in bind
+/// order.
+pub(crate) const PLACEMENT_COLUMNS: [PlacementColumn; 4] = [
+    PlacementColumn::Shift,
+    PlacementColumn::AfterAttributeNameKey,
+    PlacementColumn::AfterDatasetKey,
+    PlacementColumn::Rank,
+];
+
+/// The array type each placement column binds as.
+const fn placement_type(column: PlacementColumn) -> PostgresType {
+    match column {
+        PlacementColumn::Shift | PlacementColumn::AfterAttributeNameKey | PlacementColumn::Rank => PostgresType::IntegerArray,
+        PlacementColumn::AfterDatasetKey => PostgresType::TextArray,
+    }
+}
+
 /// Every `current_attributes` column a row is written with, the Entity's key
 /// aside, in bind order. The staging carries the same columns, after the
-/// Entity's identifier.
+/// Entity's identifier and before the placement columns.
 pub(crate) const ROW_COLUMNS: [CurrentAttributes; 28] = [
     CurrentAttributes::AttributeNameKey,
     CurrentAttributes::DatasetKey,
@@ -113,10 +155,12 @@ const fn staged_type(column: CurrentAttributes) -> PostgresType {
     }
 }
 
-/// The staging columns, `AS r(id, …)`, in bind order.
+/// The staging columns, `AS r(id, …, shift, after_attribute_name_key,
+/// after_dataset_key, rank)`, in bind order.
 fn staged_columns() -> Vec<UnnestColumn> {
     let mut columns = vec![UnnestColumn::new(Entities::Id, PostgresType::TextArray)];
     columns.extend(ROW_COLUMNS.map(|column| UnnestColumn::new(column, staged_type(column))));
+    columns.extend(PLACEMENT_COLUMNS.map(|column| UnnestColumn::new(column, placement_type(column))));
     columns
 }
 
@@ -161,11 +205,12 @@ fn projected(column: CurrentAttributes) -> SimpleExpr {
 /// The `instances` CTE over `arrays`, one expression per staged column in
 /// [`staged_columns`] order
 /// ([`StagedRows::into_arrays`](crate::current_attribute::staged_rows::StagedRows::into_arrays)):
-/// `instances AS (SELECT r.id, r.attribute_name_key, … FROM UNNEST(…) AS r(id, …))`.
+/// `instances AS (SELECT r.id, r.attribute_name_key, …, r.shift, … FROM UNNEST(…) AS r(id, …))`.
 ///
 /// Its columns carry the names of the `current_attributes` columns they land
-/// in ([`written_columns`]), beside `id`. The statement it joins must be passed through
-/// [`with_instances_alias`] to name the source's columns.
+/// in ([`written_columns`]), beside `id` and the placement columns. The
+/// statement it joins must be passed through [`with_instances_alias`] to name
+/// the source's columns.
 pub(crate) fn instances_cte(arrays: Vec<SimpleExpr>) -> CommonTableExpression {
     let columns = staged_columns();
     let source = unnest_call(columns.iter().zip(arrays));
@@ -173,6 +218,9 @@ pub(crate) fn instances_cte(arrays: Vec<SimpleExpr>) -> CommonTableExpression {
     select.expr_as(Expr::col((Staged, Entities::Id)), Entities::Id);
     for column in written_columns() {
         select.expr_as(projected(column), column);
+    }
+    for column in PLACEMENT_COLUMNS {
+        select.expr_as(Expr::col((Staged, column)), column);
     }
     select.from_function(source, Staged);
     CommonTableExpression::new().table_name(Instances).query(select.take()).to_owned()
@@ -186,20 +234,22 @@ pub(crate) fn with_instances_alias<S>(statement: UnnestAliased<S>) -> UnnestAlia
 #[cfg(test)]
 mod tests {
     use crate::{
-        current_attribute::staging::{Staged, instances_cte, staged_columns},
+        current_attribute::staging::{PLACEMENT_COLUMNS, ROW_COLUMNS, Staged, instances_cte, staged_columns},
         statement_text::text_of,
     };
     use andromeda_postgresql_seaquery::{assert_statement_snapshot, unnest::UnnestAliased};
     use sea_query::{Expr, Query, WithClause};
 
     /// One array per staged column: the identifier, then every row column,
-    /// the hoisted mark among them as a `boolean[]`.
+    /// the hoisted mark among them as a `boolean[]`, then the placement
+    /// columns.
     #[test]
     fn the_staging_names_one_column_per_array() {
         let mut with_clause = WithClause::new();
-        let arrays = (0..29).map(|index| Expr::val(vec![index])).collect();
+        let arrays = (0..33).map(|index| Expr::val(vec![index])).collect();
         with_clause.cte(instances_cte(arrays));
-        pretty_assertions::assert_eq!(staged_columns().len(), 29);
+        pretty_assertions::assert_eq!(staged_columns().len(), 1 + ROW_COLUMNS.len() + PLACEMENT_COLUMNS.len());
+        pretty_assertions::assert_eq!(staged_columns().len(), 33);
         assert_statement_snapshot!(
             "staging-the-staging-names-one-column-per-array",
             UnnestAliased::new(with_clause.query(Query::select().take())).with_columns(Staged, &staged_columns())
@@ -211,7 +261,7 @@ mod tests {
     #[test]
     fn the_staging_holds_the_written_geometry_and_derives_its_repair() {
         let mut with_clause = WithClause::new();
-        let arrays = (0..29).map(|index| Expr::val(vec![index])).collect();
+        let arrays = (0..33).map(|index| Expr::val(vec![index])).collect();
         with_clause.cte(instances_cte(arrays));
         let sql = text_of(&UnnestAliased::new(with_clause.query(Query::select().take())).with_columns(Staged, &staged_columns()));
         assert!(

@@ -5,17 +5,19 @@ use andromeda_postgresql_attribute_instance::{stored_members::InstanceMembers, s
 use chrono::{DateTime, Utc};
 
 /// One row of `current_attributes`, for one Entity, its instance's own system
-/// times held as `T`.
+/// times held as `T` and its place among the Entity's rows as `O`.
 ///
 /// A row a write stages holds [`RowSystemTimes`], since a committed instance
 /// is always stamped. A row a read returns holds an `Option` of them, `None`
 /// exactly when the read left them unread.
 #[derive(Debug, PartialEq)]
-pub struct CurrentAttributeRow<T> {
-    /// The written position of the instance among the Entity's attribute
-    /// instances, from 0: attributes in order, each attribute's datasets in
-    /// order.
-    pub ordinal: i32,
+pub struct CurrentAttributeRow<T, O = i32> {
+    /// Where the instance stands among the Entity's attribute instances,
+    /// attributes in order and each attribute's datasets in order. A row read
+    /// back or flattened from a state holds its ordinal, which strictly
+    /// increases along that order, gaps allowed; a row an update stages holds
+    /// the placement the update states it at.
+    pub ordinal: O,
     /// The instance's members.
     pub members: InstanceMembers,
     /// The instance's own `createdAt` and `modifiedAt` (clause 4.8). The

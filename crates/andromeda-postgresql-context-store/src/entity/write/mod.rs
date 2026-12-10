@@ -57,6 +57,8 @@ mod update;
 mod update_anchor;
 /// The version a guarded write compares and the count every write moves.
 mod version_guard;
+/// The typed failure an entity write statement's refusal is.
+mod write_failure;
 
 /// Every `$n` placeholder in `sql`, as numbers.
 #[cfg(test)]

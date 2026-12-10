@@ -403,6 +403,29 @@ fn instance_references_are_checked_per_statement() -> Result<(), PinError> {
     Ok(())
 }
 
+/// An Entity's ordinals keep their gaps, so they climb; the check holds each
+/// below 2^30, so a stored ordinal plus a shift or a rank stays inside an
+/// `integer`. It is added for the rows written from then on and validated by
+/// a later migration of its own.
+#[test]
+fn the_ordinal_bound_is_checked_and_validated() -> Result<(), PinError> {
+    let schema = schema()?;
+    assert_eq!(
+        constraint_definition(&schema, "chk_ca_ordinal_ceiling")?,
+        format!("check (ordinal < {}) not valid", 1_i64 << 30)
+    );
+    let added = constraint(&schema, "chk_ca_ordinal_ceiling")?.origin().version();
+    assert!(
+        schema
+            .validations()
+            .iter()
+            .any(|validation| validation.table() == TABLE && validation.name() == "chk_ca_ordinal_ceiling" && validation.origin().version() > added),
+        "no later migration validates chk_ca_ordinal_ceiling"
+    );
+    assert_eq!(constraint_definition(&schema, "chk_ca_ordinal_non_negative")?, "check (ordinal >= 0)");
+    Ok(())
+}
+
 #[test]
 fn current_attributes_unit_code_id_is_checked_positive() -> Result<(), PinError> {
     let schema = schema()?;
