@@ -7,6 +7,7 @@
 //! indicator, rather than a single transport.
 
 pub mod ack;
+pub mod attempt_deadline;
 pub mod client_tls;
 pub mod config;
 pub mod connection;

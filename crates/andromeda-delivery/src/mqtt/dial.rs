@@ -1,8 +1,8 @@
 //! Opening a broker connection, in whichever protocol version it speaks.
 //!
 //! The two halves of this module are the same sequence written against two
-//! `rumqttc` APIs: build options, connect with a timeout, subscribe to `$SYS`,
-//! spawn the event loop. They are not deduplicated because nothing they touch
+//! `rumqttc` APIs: build options, connect, subscribe to `$SYS`, spawn the
+//! event loop. They are not deduplicated because nothing they touch
 //! is the same type: options, client, event, packet, and quality of service
 //! are all distinct between MQTT 5 and MQTT 3.1.1, and a macro that papered
 //! over that would hide which protocol a line belongs to.
@@ -40,7 +40,6 @@ use rustls::ClientConfig;
 use secrecy::ExposeSecret;
 use std::{future::Future, pin::Pin, str, sync::Arc};
 use strum::IntoEnumIterator;
-use tokio::time::timeout;
 use tracing::{debug, info, warn};
 use url::Url;
 use uuid::Uuid;
@@ -109,12 +108,15 @@ struct BrokerLabel {
 /// Open a connection to the broker the key names, over TLS configured by `tls`
 /// when the key asks for it.
 ///
+/// The caller bounds how long it waits for the connect handshake: the pool
+/// dials within the deadline of the delivery attempt that needs the
+/// connection.
+///
 /// # Errors
 ///
-/// Returns [`TransportError::Timeout`] when the broker does not complete the
-/// connect handshake within the pool's connect timeout, and
-/// [`TransportError::ConnectionFailed`] when the handshake itself fails: the
-/// socket is refused, TLS is rejected, or the broker denies the credentials.
+/// Returns [`TransportError::ConnectionFailed`] when the handshake fails: the
+/// socket is refused, TLS is rejected, the broker denies the credentials, or
+/// the handshake has not completed within the client's own connection timeout.
 /// Failing to subscribe to a `$SYS` topic is not an error: the connection is
 /// usable without the health telemetry those topics carry.
 pub async fn dial(
@@ -154,14 +156,6 @@ fn connect_failed(label: &BrokerLabel, cause: ConnectionFailure) -> TransportErr
     }
 }
 
-/// The failure a connect attempt that ran out of time becomes.
-fn connect_timed_out(label: &BrokerLabel, pool: &MqttPoolConfig) -> TransportError {
-    TransportError::Timeout {
-        endpoint: label.endpoint_uri.clone(),
-        duration: pool.connect_timeout,
-    }
-}
-
 /// The largest packet an MQTT 5 server announced it accepts, carried by the
 /// CONNACK that opens the session (MQTT 5.0 section 3.2.2.3.6).
 fn announced_max_packet_size(connected: &EventV5) -> Option<u32> {
@@ -193,13 +187,12 @@ async fn dial_v5(
 
     let (client, mut eventloop) = AsyncClientV5::new(options, EVENT_LOOP_CAPACITY);
 
-    let announced = match timeout(pool.connect_timeout, eventloop.poll()).await {
-        Ok(Ok(connected)) => {
+    let announced = match eventloop.poll().await {
+        Ok(connected) => {
             info!(version = %label.version, endpoint = %label.endpoint_uri, "MQTT connected");
             announced_max_packet_size(&connected)
         }
-        Ok(Err(error)) => return Err(connect_failed(&label, ConnectionFailure::MqttV5Connect(Box::new(error)))),
-        Err(_elapsed) => return Err(connect_timed_out(&label, pool)),
+        Err(error) => return Err(connect_failed(&label, ConnectionFailure::MqttV5Connect(Box::new(error)))),
     };
     let packet_ceiling = MqttPacketCeiling::negotiated(pool.max_packet_size, announced);
     if let MqttPacketCeiling::ServerAnnounced { announced, configured } = packet_ceiling {
@@ -289,10 +282,9 @@ async fn dial_v311(
 
     let (client, mut eventloop) = AsyncClient::new(options, EVENT_LOOP_CAPACITY);
 
-    match timeout(pool.connect_timeout, eventloop.poll()).await {
-        Ok(Ok(_connected)) => info!(version = %label.version, endpoint = %label.endpoint_uri, "MQTT connected"),
-        Ok(Err(error)) => return Err(connect_failed(&label, ConnectionFailure::MqttV311Connect(Box::new(error)))),
-        Err(_elapsed) => return Err(connect_timed_out(&label, pool)),
+    match eventloop.poll().await {
+        Ok(_connected) => info!(version = %label.version, endpoint = %label.endpoint_uri, "MQTT connected"),
+        Err(error) => return Err(connect_failed(&label, ConnectionFailure::MqttV311Connect(Box::new(error)))),
     }
 
     for sys in SysTopic::iter() {

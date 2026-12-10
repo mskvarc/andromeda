@@ -5,8 +5,9 @@ use crate::{
     endpoint::mqtt::MqttEndpointConfig,
     error::TransportError,
     mqtt::{
+        attempt_deadline::AttemptDeadline,
         config::MqttPoolConfig,
-        connection::{ConnectionState, MqttConnection, ReconnectState},
+        connection::{ConnectionState, DISCONNECT_GRACE, MqttConnection, ReconnectState},
         connection_key::MqttConnectionKey,
         dial::MqttDialer,
         handle::MqttTransportHandle,
@@ -18,7 +19,10 @@ use andromeda_retry::cursor::BackoffCursor;
 use dashmap::DashMap;
 use futures::future::join_all;
 use std::{sync::Arc, time::Duration};
-use tokio::{sync::Mutex, time::Instant};
+use tokio::{
+    sync::Mutex,
+    time::{Instant, timeout_at},
+};
 use tracing::{debug, info};
 
 /// How many keep-alive intervals of silence make a connection degraded.
@@ -77,10 +81,11 @@ impl MqttTransportPool {
         MqttTransportHandle::new(Arc::clone(self), config.clone()) // clone: the handle outlives the subscription it was read from
     }
 
-    /// How long a `QoS` 1/2 publish waits for its broker acknowledgement.
+    /// The longest one delivery attempt may take, opening its connection
+    /// included.
     #[must_use]
-    pub const fn publish_ack_timeout(&self) -> Duration {
-        self.config.publish_ack_timeout
+    pub const fn request_timeout(&self) -> Duration {
+        self.config.request_timeout
     }
 
     /// How often [`MqttTransportPool::mark_quiet_connections_degraded`] is
@@ -112,19 +117,22 @@ impl MqttTransportPool {
         }
     }
 
-    /// The connection for an endpoint, opening one if the pool has none that
-    /// is answering.
+    /// The connection for an endpoint, opening one by `deadline` if the pool
+    /// has none that is answering.
+    ///
+    /// Waiting for another dial to the same broker, closing the connection
+    /// replaced or evicted, and the dial itself all count against `deadline`,
+    /// the deadline of the delivery attempt that needs the connection.
     ///
     /// # Errors
     ///
     /// Returns [`TransportError::ConnectionFailed`] when the broker is still
-    /// inside its reconnect backoff, so no dial is attempted at all, and
-    /// otherwise whatever the dial reports:
-    /// [`TransportError::ConnectionFailed`] for a refused or rejected
-    /// handshake, [`TransportError::Timeout`] when the broker does not answer
-    /// within the configured connect timeout. A failed dial advances the
-    /// broker's backoff.
-    pub async fn get_or_create_connection(&self, config: &MqttEndpointConfig) -> Result<Arc<MqttConnection>, TransportError> {
+    /// inside its reconnect backoff, so no dial is attempted at all,
+    /// [`TransportError::Timeout`] when `deadline` passes first, and otherwise
+    /// whatever the dial reports: [`TransportError::ConnectionFailed`] for a
+    /// refused or rejected handshake. A failed dial, and one the deadline cut
+    /// short, advances the broker's backoff.
+    pub async fn get_or_create_connection(&self, config: &MqttEndpointConfig, deadline: AttemptDeadline) -> Result<Arc<MqttConnection>, TransportError> {
         let key = MqttConnectionKey::from_config(config);
 
         // A live, answering connection needs no dial.
@@ -137,7 +145,9 @@ impl MqttTransportPool {
         // Serialise dials to one broker: two concurrent first-misses must not
         // each open a connection and detach the loser's event loop.
         let dial_lock = self.dial_lock_for(&key);
-        let _dialling = dial_lock.lock().await;
+        let Ok(_dialling) = timeout_at(deadline.expires(), dial_lock.lock()).await else {
+            return Err(deadline.timed_out(&config.endpoint_uri));
+        };
 
         // Another dial may have won the race while this one waited for the lock.
         if let Some(entry) = self.connections.get(&key)
@@ -160,14 +170,21 @@ impl MqttTransportPool {
         // Tear down any stale connection under this key before replacing it, so
         // its event loop stops and its unacknowledged publishes fail retryably.
         if let Some((_, stale)) = self.connections.remove(&key) {
-            stale.close().await;
+            stale.close(deadline.expires()).await;
         }
 
         if self.connections.len() >= self.config.max_connections {
-            self.evict_stalest().await;
+            self.evict_stalest(deadline.expires()).await;
         }
 
-        match self.create_connection(&key, config).await {
+        // An attempt whose deadline the teardown used up dials nothing: the
+        // broker was never given the time to answer, so its backoff is left
+        // as it is.
+        if deadline.has_passed() {
+            return Err(deadline.timed_out(&config.endpoint_uri));
+        }
+
+        match self.create_connection(&key, config, deadline).await {
             Ok(connection) => {
                 self.clear_backoff(&key);
                 let connection = Arc::new(connection);
@@ -210,8 +227,9 @@ impl MqttTransportPool {
         self.reconnect.remove(key);
     }
 
-    /// Drop the connection that has been idle longest, making room in the pool.
-    async fn evict_stalest(&self) {
+    /// Drop the connection that has been idle longest, making room in the
+    /// pool, its close done by `by`.
+    async fn evict_stalest(&self, by: Instant) {
         let mut stalest_key: Option<MqttConnectionKey> = None;
         let mut stalest_time = Instant::now();
 
@@ -232,14 +250,21 @@ impl MqttTransportPool {
                 port = key.authority.port(),
                 "evicted stalest MQTT connection to make room in pool"
             );
-            connection.close().await;
+            connection.close(by).await;
         }
     }
 
-    /// Open a connection to the broker the key names.
-    async fn create_connection(&self, key: &MqttConnectionKey, config: &MqttEndpointConfig) -> Result<MqttConnection, TransportError> {
+    /// Open a connection to the broker the key names, by `deadline`.
+    async fn create_connection(
+        &self,
+        key: &MqttConnectionKey,
+        config: &MqttEndpointConfig,
+        deadline: AttemptDeadline,
+    ) -> Result<MqttConnection, TransportError> {
         let state = Arc::new(ConnectionState::connected());
-        let (client, event_loop) = self.dialer.dial(key, config, &self.config, &state).await?;
+        let (client, event_loop) = deadline
+            .bound(&config.endpoint_uri, self.dialer.dial(key, config, &self.config, &state))
+            .await?;
 
         Ok(MqttConnection {
             client,
@@ -269,11 +294,12 @@ impl MqttTransportPool {
         summaries
     }
 
-    /// Disconnect every pooled connection, all at once, so shutdown takes as
-    /// long as the slowest close rather than their sum.
+    /// Disconnect every pooled connection, all at once, so shutdown takes one
+    /// [`DISCONNECT_GRACE`] at most rather than one for each connection.
     pub async fn shutdown_all(&self) {
         let connections: Vec<_> = self.connections.iter().map(|entry| Arc::clone(entry.value())).collect();
-        join_all(connections.iter().map(|connection| connection.close())).await;
+        let by = Instant::now() + DISCONNECT_GRACE;
+        join_all(connections.iter().map(|connection| connection.close(by))).await;
         self.connections.clear();
     }
 }
@@ -290,6 +316,7 @@ mod tests {
         host_port::HostPort,
         mqtt::{
             ack::AckKind,
+            attempt_deadline::AttemptDeadline,
             client_tls::mqtt_client_tls,
             config::MqttPoolConfig,
             connection::{ConnectionState, DISCONNECT_GRACE, MqttClientVariant, MqttConnection},
@@ -401,8 +428,8 @@ mod tests {
         let pool = MqttTransportPool::new(MqttPoolConfig::default(), Arc::clone(&dialer) as Arc<dyn MqttDialer>);
         let endpoint = refused_endpoint();
 
-        let first = pool.get_or_create_connection(&endpoint).await.expect("scripted dial succeeds");
-        let second = pool.get_or_create_connection(&endpoint).await.expect("healthy connection is reused");
+        let first = pool.get_or_create_connection(&endpoint, patient()).await.expect("scripted dial succeeds");
+        let second = pool.get_or_create_connection(&endpoint, patient()).await.expect("healthy connection is reused");
 
         assert!(Arc::ptr_eq(&first, &second));
         assert_eq!(dialer.calls.load(Ordering::Relaxed), 1);
@@ -417,13 +444,19 @@ mod tests {
             ..MqttPoolConfig::default()
         };
         let pool = MqttTransportPool::new(config, Arc::new(ScriptedDialer::succeeding()));
-        let quiet = pool.get_or_create_connection(&refused_endpoint()).await.expect("scripted dial succeeds");
+        let quiet = pool
+            .get_or_create_connection(&refused_endpoint(), patient())
+            .await
+            .expect("scripted dial succeeds");
         let answering = pool
-            .get_or_create_connection(&MqttEndpointConfig {
-                authority: HostPort::from_str("127.0.0.1:2").expect("a valid authority"),
-                endpoint_uri: Url::parse("mqtt://127.0.0.1:2/andromeda/test").expect("a valid endpoint URI"),
-                ..refused_endpoint()
-            })
+            .get_or_create_connection(
+                &MqttEndpointConfig {
+                    authority: HostPort::from_str("127.0.0.1:2").expect("a valid authority"),
+                    endpoint_uri: Url::parse("mqtt://127.0.0.1:2/andromeda/test").expect("a valid endpoint URI"),
+                    ..refused_endpoint()
+                },
+                patient(),
+            )
             .await
             .expect("scripted dial succeeds");
         *quiet.state.last_healthy.write().await = Instant::now()
@@ -440,7 +473,6 @@ mod tests {
     async fn a_failed_dial_arms_the_backoff_so_the_next_attempt_is_refused_until_it_lifts() {
         // A short, jitter-free backoff so the test's timing is deterministic.
         let config = MqttPoolConfig {
-            connect_timeout: Duration::from_secs(2),
             reconnect_backoff: BackoffSchedule::new(Duration::from_millis(200), Duration::from_millis(400), Growth::Doubling),
             ..MqttPoolConfig::default()
         };
@@ -454,18 +486,26 @@ mod tests {
 
         // First dial: the broker refuses, so the connection fails and the backoff
         // arms, even though no connection was ever inserted under the key.
-        assert!(pool.get_or_create_connection(&endpoint).await.is_err());
+        assert!(pool.get_or_create_connection(&endpoint, patient()).await.is_err());
 
         // Second dial, immediately: inside the backoff window, refused without a
         // dial. The backoff is keyed by broker, so it holds although no connection
         // was ever inserted.
-        let refused = pool.get_or_create_connection(&endpoint).await.map(drop).expect_err("the backoff refuses");
+        let refused = pool
+            .get_or_create_connection(&endpoint, patient())
+            .await
+            .map(drop)
+            .expect_err("the backoff refuses");
         assert!(refused.to_string().contains("backoff active"), "{refused}");
 
         // Once the backoff elapses, a dial is permitted again (and fails on its
         // own terms, since the broker is still not there).
         sleep(Duration::from_millis(500)).await;
-        let permitted = pool.get_or_create_connection(&endpoint).await.map(drop).expect_err("the broker is still down");
+        let permitted = pool
+            .get_or_create_connection(&endpoint, patient())
+            .await
+            .map(drop)
+            .expect_err("the broker is still down");
         assert!(!permitted.to_string().contains("backoff active"), "{permitted}");
     }
 
@@ -491,7 +531,7 @@ mod tests {
             event_loop,
         };
 
-        connection.close().await;
+        connection.close(Instant::now() + PROMPTLY).await;
 
         // Closing the tracker resolved the waiter to a cancellation the delivery path retries.
         assert!(ack.try_recv().is_err(), "the pending publish is failed when the connection closes");
@@ -520,9 +560,14 @@ mod tests {
     fn patient_pool(max_connections: usize) -> Arc<MqttTransportPool> {
         pool(MqttPoolConfig {
             max_connections,
-            publish_ack_timeout: PATIENT,
+            request_timeout: PATIENT,
             ..MqttPoolConfig::default()
         })
+    }
+
+    /// A deadline no dial or close in these tests reaches.
+    fn patient() -> AttemptDeadline {
+        AttemptDeadline::starting_now(PATIENT)
     }
 
     /// Start `deliveries` `QoS` 1 deliveries to `endpoint` at `server`, which
@@ -586,7 +631,10 @@ mod tests {
         let endpoint = server.endpoint(MqttQoS::AtLeast);
         let pool = patient_pool(MqttPoolConfig::default().max_connections);
         let stalled = stall(&pool, &server, &endpoint, BURST).await;
-        let quiet = pool.get_or_create_connection(&endpoint).await.expect("the stalled connection is pooled");
+        let quiet = pool
+            .get_or_create_connection(&endpoint, patient())
+            .await
+            .expect("the stalled connection is pooled");
         quiet.state.mark_degraded();
         let mut next = notification(&endpoint, 64);
         next.timeout = Some(PositiveMilliseconds::try_from(300).expect("a positive millisecond count"));
@@ -671,5 +719,50 @@ mod tests {
         for server in servers {
             assert_eq!(server.disconnects(), 0, "the event loop never wrote the DISCONNECT");
         }
+    }
+
+    /// Ten requests wait in the queue, leaving room for the DISCONNECT, but the
+    /// event loop takes none of them, so closing the connection would wait a
+    /// whole [`DISCONNECT_GRACE`] for it.
+    #[tokio::test]
+    async fn replacing_a_quiet_connection_whose_event_loop_takes_no_requests_ends_by_the_deadline_of_the_delivery_replacing_it() {
+        let server = LoopbackServer::mqtt_311(Publishes::Withheld).await;
+        let endpoint = server.endpoint(MqttQoS::AtLeast);
+        let pool = patient_pool(MqttPoolConfig::default().max_connections);
+        let stalled = stall(&pool, &server, &endpoint, IN_FLIGHT + 10).await;
+        let quiet = pool
+            .get_or_create_connection(&endpoint, patient())
+            .await
+            .expect("the stalled connection is pooled");
+        quiet.state.mark_degraded();
+        let allowed = Duration::from_millis(300);
+        let mut next = notification(&endpoint, 64);
+        next.timeout = Some(PositiveMilliseconds::try_from(300).expect("a positive millisecond count"));
+
+        let started = Instant::now();
+        let failure = pool
+            .transport_for(&endpoint)
+            .deliver(&next)
+            .await
+            .map(drop)
+            .expect_err("the close uses up the delivery's deadline");
+        let took = started.elapsed();
+
+        assert!(
+            matches!(failure, TransportError::Timeout { duration, .. } if duration == allowed),
+            "{failure:?}"
+        );
+        assert!(took < DISCONNECT_GRACE, "the close waited past the delivery's deadline: {took:?}");
+        assert_eq!(server.sessions(), 1, "a delivery whose deadline the close used up dials nothing");
+        assert_failed_retryably(stalled).await;
+
+        let after = pool
+            .transport_for(&endpoint)
+            .deliver(&next)
+            .await
+            .map(drop)
+            .expect_err("the new connection's publish is not acknowledged either");
+        assert!(matches!(after, TransportError::Timeout { .. }), "the broker's backoff is not armed: {after:?}");
+        assert_eq!(server.sessions(), 2, "the next delivery opened a new connection");
     }
 }

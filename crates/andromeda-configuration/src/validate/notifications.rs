@@ -21,10 +21,10 @@ use std::time::Duration;
 /// How much longer than `request_timeout` a delivery lease must run.
 ///
 /// One lease covers one delivery attempt from its claim to its
-/// acknowledgement. The POST is bounded by `request_timeout`, but the attempt
-/// also re-reads its subscription and the entity it notifies before sending,
-/// and writes its acknowledgement after: three store round trips the timeout
-/// does not bound. This margin is what they may take together before a second
+/// acknowledgement. Sending, an HTTP POST or an MQTT publish with its connect,
+/// is bounded by `request_timeout`, but the attempt also re-reads its
+/// subscription and the entity it notifies before sending, and writes its
+/// acknowledgement after: three store round trips the timeout does not bound. This margin is what they may take together before a second
 /// worker could reclaim the delivery and send it again.
 const DELIVERY_LEASE_MARGIN: Duration = Duration::from_secs(5);
 

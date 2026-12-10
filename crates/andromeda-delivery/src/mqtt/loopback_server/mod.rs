@@ -4,7 +4,8 @@
 //! The server speaks just enough MQTT 3.1.1 or 5 to hold a session: it accepts
 //! the connect and every subscription, answers every ping, and treats each
 //! publish as the test chose. It counts what it reads across every session it
-//! accepts.
+//! accepts. A server that never completes the connect handshake says nothing
+//! at all.
 
 mod session_v311;
 mod session_v5;
@@ -23,7 +24,7 @@ use crate::{
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use sonic_rs::json;
 use std::{
-    future::Future,
+    future::{Future, pending},
     net::SocketAddr,
     str::FromStr,
     sync::{
@@ -113,6 +114,17 @@ impl LoopbackServer {
     /// accepts and treating publishes as `publishes` says.
     pub(crate) async fn mqtt_5(announced: u32, publishes: Publishes) -> LoopbackServer {
         LoopbackServer::listen(MqttVersion::V5, move |stream, seen| session_v5::serve(stream, seen, announced, publishes)).await
+    }
+
+    /// A server for clients of `version` that accepts each connection and
+    /// holds it open without reading or writing a byte, so no connect
+    /// handshake completes.
+    pub(crate) async fn unanswering(version: MqttVersion) -> LoopbackServer {
+        LoopbackServer::listen(version, |stream, _seen| async move {
+            let _held = stream;
+            pending::<()>().await;
+        })
+        .await
     }
 
     /// A server speaking `version` that serves each session it accepts with

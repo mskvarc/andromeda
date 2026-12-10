@@ -11,6 +11,8 @@ use crate::{
     request::DeliveryRequest,
     transport::NotificationTransport,
 };
+use andromeda_configuration::schema::{link_field_layout::LinkFieldLayout, notifications::delivery::DeliveryConfig};
+use andromeda_outbound_http::address_policy::AddressPolicy;
 use andromeda_telemetry::delivery_ops::count_oversized_notification;
 use async_trait::async_trait;
 use std::sync::Arc;
@@ -87,6 +89,44 @@ impl TransportDispatcher {
             http: HttpTransport::new(http_config)?,
             mqtt_pool: Arc::new(MqttTransportPool::new(mqtt_config, Arc::new(RumqttcDialer::new(mqtt_tls)))),
         })
+    }
+
+    /// The dispatcher a tenant's `notifications.delivery` section configures,
+    /// laying out the `Link` field lines of every HTTP notification as
+    /// `link_field` says.
+    ///
+    /// `request_timeout` bounds every attempt on either transport, opening an
+    /// MQTT connection included, and a subscription's own Table 5.2.15-1
+    /// `timeout` may only shorten it. `private_addresses`, `allowed_addresses`
+    /// and `denied_addresses` decide which addresses an HTTP endpoint or an
+    /// MQTT broker may resolve into, and `max_http_body` and
+    /// `max_mqtt_packet` bound what one notification may weigh on each
+    /// transport.
+    ///
+    /// # Errors
+    ///
+    /// Returns what [`TransportDispatcher::new`] returns.
+    pub fn configured(delivery: &DeliveryConfig, link_field: LinkFieldLayout) -> Result<TransportDispatcher, TransportError> {
+        let addresses = AddressPolicy::new(
+            delivery.private_addresses,
+            delivery.allowed_addresses.clone(),
+            delivery.denied_addresses.clone(),
+        );
+        TransportDispatcher::new(
+            HttpTransportConfig {
+                timeout: delivery.request_timeout(),
+                addresses: addresses.clone(), // clone: addresses is still needed for the MQTT pool config.
+                max_body: delivery.max_http_body,
+                link_field,
+                ..HttpTransportConfig::default()
+            },
+            MqttPoolConfig {
+                request_timeout: delivery.request_timeout(),
+                max_packet_size: delivery.max_mqtt_packet,
+                addresses,
+                ..MqttPoolConfig::default()
+            },
+        )
     }
 
     /// Deliver a notification, logging the outcome and classifying a failure by
