@@ -1,0 +1,25 @@
+---
+source: crates/andromeda-postgresql-query/src/ordering/nearest_location.rs
+---
+SELECT
+WHERE
+  "geo_order_location_0"."location" IS NOT NULL
+  AND (
+    COALESCE(
+      "geo_order_location_0"."location_reach",
+      "geo_order_location_0"."location"
+    ) && ST_MakeEnvelope($1, $2, $3, $4, $5)
+  )
+  AND (
+    (
+      "geo_order_location_0"."entity_type_name_keys" @> (ARRAY[3])
+    )
+    OR (
+      "geo_order_location_0"."entity_type_name_keys" @> (ARRAY[7])
+    )
+  )
+1: Double 14.489416672186717
+2: Double 46.04265551984601
+3: Double 14.510583327813283
+4: Double 46.057344480153986
+5: Int 4326

@@ -178,7 +178,7 @@ impl<'q> PageShape<'q> {
             });
         }
         let plain = plain_planning(relations);
-        if let Some(nearest) = nearest_cut(query, window, count, reach, rows, ReferenceReading::under(plain)) {
+        if let Some(nearest) = nearest_cut(query, names, window, count, reach, rows, ReferenceReading::under(plain)) {
             let planning = nearest.planning(plain);
             return Ok(PlannedShape {
                 shape: PageShape::Nearest(nearest),
