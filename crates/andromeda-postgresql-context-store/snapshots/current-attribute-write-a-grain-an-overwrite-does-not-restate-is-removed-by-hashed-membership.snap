@@ -1,0 +1,28 @@
+---
+source: crates/andromeda-postgresql-context-store/src/current_attribute/write.rs
+---
+DELETE FROM
+  "current_attributes"
+WHERE
+  "current_attributes"."entity_key" IN (
+    SELECT
+      "entity_key"
+    FROM
+      "ins"
+    WHERE
+      "id" = ANY($1)
+  )
+  AND (
+    "current_attributes"."entity_key",
+    "current_attributes"."attribute_name_key",
+    "current_attributes"."dataset_key"
+  ) NOT IN (
+    SELECT
+      "ins"."entity_key",
+      "instances"."attribute_name_key",
+      "instances"."dataset_key"
+    FROM
+      "instances"
+      JOIN "ins" ON "ins"."id" = "instances"."id"
+  )
+1: Array ARRAY ['urn:ngsi-ld:Building:1']

@@ -6,7 +6,7 @@ use crate::{
         staged_grains::{GrainArrays, StagedGrains, grains_cte, with_grains_alias},
         staged_rows::StagedRows,
         staging::{instances_cte, with_instances_alias},
-        write::{added_rows, dropped_rows, moved_rows, rewritten_rows, vanished_rows},
+        write::{DroppedRows, added_rows, dropped_rows, moved_rows, rewritten_rows, vanished_rows, with_dropped_using},
     },
     entity::{
         census::delta::{CensusChange, CensusStatements},
@@ -36,6 +36,7 @@ use andromeda_postgresql_schema::current::{Entities, EntitySearch};
 use andromeda_postgresql_seaquery::{
     cast::cast,
     clock::now,
+    delete_using::DeleteUsing,
     external_arguments::{ExternalArguments, ExternallyBound},
     generic_plan_stretch::GenericPlanStretch,
     pg_operator::PgBinaryOperator,
@@ -86,9 +87,13 @@ use sqlx::{Postgres, Transaction};
 ///      grains AS (SELECT g.id, g.attribute_name_key, g.dataset_key, g.ordinal FROM UNNEST($42::text[], …) AS g(…)),
 ///      gone AS (DELETE FROM current_attributes WHERE entity_key IN (SELECT entity_key FROM ents WHERE id = ANY($46::text[]))
 ///               AND (<the row's grain>) NOT IN (<every staged grain>)),
-///      dropped AS (DELETE FROM current_attributes WHERE entity_key IN (<ents removing a grain>) AND ((<the row's grain>) IN (<the removed grains>)) IS TRUE),
-///      moved AS (UPDATE current_attributes SET ordinal = ((<the moved grains' ordinals by grain>) ->> (<the row's grain>)::text)::integer
-///                WHERE entity_key IN (<ents moving a grain>) AND ((<the row's grain>) IN (<the moved grains>)) IS TRUE),
+///      removed AS NOT MATERIALIZED (SELECT ents.entity_key, grains.attribute_name_key, grains.dataset_key FROM ents JOIN grains ON grains.id = ents.id
+///                                   WHERE grains.ordinal IS NULL OFFSET 0),
+///      dropped AS (DELETE FROM current_attributes AS doomed USING removed WHERE <the row's grain> = <the removed grain>),
+///      moved AS (UPDATE current_attributes SET ordinal = reordered.ordinal
+///                FROM (SELECT ents.entity_key, grains.attribute_name_key, grains.dataset_key, grains.ordinal FROM ents JOIN grains ON grains.id = ents.id
+///                      WHERE grains.ordinal IS NOT NULL OFFSET 0) AS reordered
+///                WHERE <the row's grain> = <the moved grain> AND (current_attributes.ordinal) IS DISTINCT FROM (reordered.ordinal)),
 ///      attrs AS (UPDATE current_attributes SET ordinal = restated.ordinal, …
 ///                FROM (SELECT ents.entity_key, instances.… FROM ents JOIN instances ON instances.id = ents.id OFFSET 0) AS restated
 ///                WHERE <the row's grain> = <the staged grain> AND (current_attributes.ordinal, …) IS DISTINCT FROM (restated.ordinal, …)),
@@ -141,7 +146,8 @@ use sqlx::{Postgres, Transaction};
 /// loses every stored grain none of them has. A row the edit does not name is
 /// not touched. A stored grain is reached by a probe of its primary key and a
 /// new one inserted plainly, so no row is locked before it is written
-/// ([`rewritten_rows`], [`added_rows`]). The search row is rewritten only where
+/// ([`rewritten_rows`], [`added_rows`]); a moved or removed grain reaches its
+/// row by the same probe ([`moved_rows`], [`dropped_rows`]). The search row is rewritten only where
 /// a projected column actually differs from what is stored: `IS DISTINCT FROM`
 /// on every column, so a value-only write and a move leave it and every search
 /// index untouched. The location row ([`relocated`], [`first_location`]) is
@@ -168,7 +174,7 @@ pub(super) fn entity_update_statement<'entities>(
     grains: StagedGrains<'_>,
     expected: &[Option<EntityVersion>],
     accepted_at: DateTime<Utc>,
-) -> Result<ExternallyBound<'entities, UnnestAliased<WithQuery>>, ContextStoreError> {
+) -> Result<ExternallyBound<'entities, DeleteUsing<UnnestAliased<WithQuery>>>, ContextStoreError> {
     let columns = update_staging_columns();
     let mut external = ExternalArguments::default();
     let mut staged_entities = entity_arrays(entities, &staged_column(&entities.locations), &mut external);
@@ -182,6 +188,7 @@ pub(super) fn entity_update_statement<'entities>(
     } = grains.into_arrays();
 
     let dropped = dropped_memberships(target);
+    let DroppedRows { removed, deletion } = dropped_rows(target, Ents);
     let mut with = WithClause::new();
     with.cte(projection_cte(&columns, staged_entities, ProjectedWrite::Update))
         .cte(
@@ -232,7 +239,8 @@ pub(super) fn entity_update_statement<'entities>(
                 .query(vanished_rows(target, Ents, cast(overwritten, PostgresType::TextArray)))
                 .to_owned(),
         )
-        .cte(CommonTableExpression::new().table_name(Dropped).query(dropped_rows(target, Ents)).to_owned())
+        .cte(removed)
+        .cte(CommonTableExpression::new().table_name(Dropped).query(deletion).to_owned())
         .cte(CommonTableExpression::new().table_name(Moved).query(moved_rows(target, Ents)).to_owned())
         .cte(CommonTableExpression::new().table_name(Attrs).query(rewritten_rows(target, Ents)).to_owned())
         .cte(CommonTableExpression::new().table_name(Added).query(added_rows(target, Ents)?).to_owned());
@@ -248,7 +256,10 @@ pub(super) fn entity_update_statement<'entities>(
             .take(),
     );
 
-    let statement = with_grains_alias(with_instances_alias(with_staged_alias(UnnestAliased::new(statement), &columns)));
+    let statement = with_dropped_using(with_grains_alias(with_instances_alias(with_staged_alias(
+        UnnestAliased::new(statement),
+        &columns,
+    ))));
     Ok(ExternallyBound::new(statement, external))
 }
 

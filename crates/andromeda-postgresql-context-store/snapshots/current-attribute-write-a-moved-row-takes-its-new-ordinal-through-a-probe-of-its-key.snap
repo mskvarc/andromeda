@@ -1,0 +1,27 @@
+---
+source: crates/andromeda-postgresql-context-store/src/current_attribute/write.rs
+---
+UPDATE
+  "current_attributes"
+SET
+  "ordinal" = "reordered"."ordinal"
+FROM
+  (
+    SELECT
+      "ins"."entity_key",
+      "grains"."attribute_name_key",
+      "grains"."dataset_key",
+      "grains"."ordinal"
+    FROM
+      "ins"
+      JOIN "grains" ON "grains"."id" = "ins"."id"
+    WHERE
+      "grains"."ordinal" IS NOT NULL OFFSET 0
+  ) AS "reordered"
+WHERE
+  "current_attributes"."entity_key" = "reordered"."entity_key"
+  AND "current_attributes"."attribute_name_key" = "reordered"."attribute_name_key"
+  AND "current_attributes"."dataset_key" = "reordered"."dataset_key"
+  AND (
+    ("current_attributes"."ordinal") IS DISTINCT FROM ("reordered"."ordinal")
+  )
