@@ -17,7 +17,7 @@ use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_query::temporal::compiled::CompiledTemporalQuery;
 use andromeda_postgresql_query::history_source::HistoryBranch;
 use andromeda_postgresql_temporal_query::{
-    entity_reads::entity_read_planning,
+    entity_reads::ENTITY_READ_PLANNING,
     history::build_temporal_history_query,
     scope_history::{build_scope_history_query, scope_is_selected},
 };
@@ -60,7 +60,7 @@ impl TemporalRepository {
         }
         let statement = build_scope_history_query(branch, entity_ids, compiled);
         let rows = self
-            .execute_temporal_query(ObservedStatement::TemporalScopeHistory, &statement, entity_read_planning(entity_ids))
+            .execute_temporal_query(ObservedStatement::TemporalScopeHistory, &statement, ENTITY_READ_PLANNING)
             .await?;
         Ok(by_entity(&rows)?
             .into_iter()
@@ -83,7 +83,7 @@ impl TemporalRepository {
         let names = self.resolve_query_names(compiled).await?;
         let statement = build_temporal_history_query(branch, entity_ids, compiled, &names).map_err(TemporalStoreError::Render)?;
         let rows = self
-            .execute_temporal_query(ObservedStatement::TemporalAggregation, &statement, entity_read_planning(entity_ids))
+            .execute_temporal_query(ObservedStatement::TemporalAggregation, &statement, ENTITY_READ_PLANNING)
             .await?;
         Ok(by_entity(&rows)?
             .into_iter()

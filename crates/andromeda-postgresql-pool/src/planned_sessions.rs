@@ -58,11 +58,10 @@ impl PlannedSessions {
     /// of them, each acquired within `acquire_timeout`.
     ///
     /// Those are the Entity pages and temporal candidate reads that keep one
-    /// generic plan per connection, the reads of the history, Scope and
-    /// aggregates of a temporal page of several Entities, and the lookups of
-    /// the registrations a request may reach. Such a statement binds and
-    /// executes in a fraction of a millisecond, so opening a transaction to
-    /// set its planning costs about as much as the statement.
+    /// generic plan per connection, and the lookups of the registrations a
+    /// request may reach. Such a statement binds and executes in a fraction of
+    /// a millisecond, so opening a transaction to set its planning costs about
+    /// as much as the statement.
     ///
     /// # Errors
     ///

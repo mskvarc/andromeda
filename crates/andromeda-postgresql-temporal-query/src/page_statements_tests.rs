@@ -1,7 +1,7 @@
 //! The statements that read the history of a page of Entities: one statement
 //! per kind of read, the identifiers of the page bound as one array.
 
-use crate::{entity_reads::entity_read_planning, history::build_temporal_history_query, scope_history::build_scope_history_query};
+use crate::{entity_reads::ENTITY_READ_PLANNING, history::build_temporal_history_query, scope_history::build_scope_history_query};
 use andromeda_ngsi_ld_lexicon::{aggr_method::AggrMethod, identifier::Identifier, temporal_format::TemporalFormat, time_prop::TimeProp};
 use andromeda_ngsi_ld_query::{
     entity_selection::EntitySelection,
@@ -59,7 +59,7 @@ fn a_page_of_three_entities_reads_its_history_in_one_statement_over_one_array() 
         "page-statements-a-page-of-three-entities-reads-its-history-in-one-statement-over-one-array",
         statement
     );
-    pretty_assertions::assert_eq!(entity_read_planning(&entity_ids), StatementPlanning::GenericSerial);
+    pretty_assertions::assert_eq!(ENTITY_READ_PLANNING, StatementPlanning::Cached);
 }
 
 /// Clause 4.18: the reified Scope of the three Entities is one statement over
@@ -88,5 +88,5 @@ fn a_page_of_three_entities_reads_its_aggregates_in_one_statement_over_one_array
         "page-statements-a-page-of-three-entities-reads-its-aggregates-in-one-statement-over-one-array",
         statement
     );
-    pretty_assertions::assert_eq!(entity_read_planning(&entity_ids), StatementPlanning::GenericSerial);
+    pretty_assertions::assert_eq!(ENTITY_READ_PLANNING, StatementPlanning::Cached);
 }

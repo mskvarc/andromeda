@@ -9,11 +9,13 @@
 //! execution as a scalar subquery: over the probes of a page of 100 the planar
 //! relations cost 0.2 to 0.3 ms less that way.
 //!
-//! The reading follows the statement's planning alone
+//! The reading follows the statement's planning
 //! ([`ReferenceReading::under`]), and no reference is built without naming one,
 //! so no statement planned once without its values spells the reference into
 //! a test. The envelope a `near` box test builds around the reference follows
 //! the same reading, since a generic plan rebuilds it in every probe as well.
+//! A statement whose reference test filters rows it reads by key, and is never
+//! an index condition, reads the reference once whatever its planning.
 
 use crate::error::RenderError;
 use andromeda_ngsi_ld_geometry::geometry::Geometry;

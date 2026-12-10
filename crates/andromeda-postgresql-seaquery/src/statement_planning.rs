@@ -41,12 +41,9 @@ pub enum StatementPlanning {
     /// parallel workers: a statement each of whose reads takes one access path
     /// whatever values are bound, so a plan made with them would cost its
     /// planning on every execution and buy nothing, and which a worker would
-    /// only slow or never gets. That is a `UNION ALL` of gated branches, a walk
-    /// of the identifiers an in-memory index named, a lookup of the few rows an
-    /// index finds, or a read of each Entity of a bound array of identifiers.
-    /// The custom plans' exact count of such an array makes the generic plan,
-    /// which counts ten elements, look dearer than it is, so the plan cache
-    /// would not adopt it unforced.
+    /// only slow. That is a `UNION ALL` of gated branches, a walk of the
+    /// identifiers an in-memory index named, or a lookup of the few rows an
+    /// index finds.
     GenericSerial,
     /// Any plan the plan cache chooses serves it, run without parallel
     /// workers: a merge of streams each read in order up to a bound. The
