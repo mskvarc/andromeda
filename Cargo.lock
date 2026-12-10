@@ -2655,6 +2655,8 @@ dependencies = [
  "http-body",
  "http-body-util",
  "httparse",
+ "hyper",
+ "hyper-util",
  "indexmap 2.14.2",
  "iri-rs",
  "jsonpath-rust",

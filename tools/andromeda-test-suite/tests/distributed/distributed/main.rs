@@ -2,6 +2,7 @@
 //! the peers its registrations name, each a sequence of requests and the requirements on their answers, against the
 //! seven brokers of the multi stack.
 
+mod architecture;
 mod batch;
 mod discovery;
 mod error;

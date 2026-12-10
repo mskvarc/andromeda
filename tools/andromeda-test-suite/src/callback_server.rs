@@ -156,7 +156,7 @@ impl CallbackServer {
 }
 
 /// Opens a port on every interface and the base URL the brokers reach it by.
-fn listen() -> Result<(TcpListener, Url), CallbackError> {
+pub(crate) fn listen() -> Result<(TcpListener, Url), CallbackError> {
     let listener = TcpListener::bind(SocketAddr::from((Ipv4Addr::UNSPECIFIED, 0))).map_err(CallbackError::Listen)?;
     let port = listener.local_addr().map_err(CallbackError::Listen)?.port();
     let config = SuiteConfig::get().map_err(|error| CallbackError::Config(error.clone()))?;

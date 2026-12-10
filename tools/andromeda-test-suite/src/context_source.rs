@@ -5,14 +5,15 @@
 //! request that names an entity id but no entity type matches every registration whose entity information names a
 //! type and neither an id nor an idPattern (clause 5.12). Every read of what the source received therefore leaves a
 //! discovery of types or attributes out, below whatever prefix the registration's endpoint names, and counts entity
-//! paths only, except the read of discoveries a test in a tenant of its own makes. Every wait names the requests it
-//! waits for.
+//! paths only, except the read of discoveries a test in a tenant of its own makes and the journal, which holds every
+//! request. Every wait names the requests it waits for.
 //!
 //! A dropped source releases its port, and the kernel can hand that port to another test's server at once. The
 //! broker then forwards to that server whatever matches a registration still naming the port, so a source lives as
 //! long as every registration that names it.
 
 use crate::{
+    api_resource::API_ROOT,
     callback_server::{CallbackError, CallbackServer},
     eventually::{Arrivals, Poll, TimedOut, delivery_deadline, eventually},
     source_request::SourceRequest,
@@ -20,10 +21,6 @@ use crate::{
 use http::Method;
 use url::Url;
 use wiremock::{Match, Mock, MockBuilder, Request, ResponseTemplate};
-
-/// The API name and version a forwarded request names after the registration's endpoint, the apiRoot with its
-/// optional prefix (clause 6.2).
-const API_ROOT: &str = "/ngsi-ld/v1/";
 
 /// The resources of the discovery operations a broker forwards to every source of the tenant (clauses 5.7.5 to
 /// 5.7.11).
@@ -201,7 +198,7 @@ impl ContextSource {
     /// Returns [`SourceError::Server`] before the source serves, and [`SourceError::Pattern`] for a path pattern
     /// that is not a regular expression.
     pub async fn received_matching(&self, request: &SourceRequest) -> Result<Vec<Request>, SourceError> {
-        described(request, self.received().await?)
+        request.select(self.received().await?)
     }
 
     /// Every discovery of types or attributes that `request` describes and the source received, in arrival order.
@@ -221,7 +218,7 @@ impl ContextSource {
             .into_iter()
             .filter(|received| is_discovery(received.url.path()))
             .collect();
-        described(request, discoveries)
+        request.select(discoveries)
     }
 
     /// Every request `request` describes once the source holds at least `count` of them, waiting up to the
@@ -259,6 +256,18 @@ impl ContextSource {
             .collect())
     }
 
+    /// Every request the source received, discoveries of types or attributes included, in arrival order.
+    ///
+    /// In a shared tenant this holds the discoveries of every other test, so a test reads from it only what every
+    /// request the broker sends must meet.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SourceError::Server`] before the source serves.
+    pub async fn journal(&self) -> Result<Vec<Request>, SourceError> {
+        Ok(self.server.received().await?)
+    }
+
     /// Every request on an entity path that `matcher` matches, in arrival order.
     ///
     /// # Errors
@@ -294,23 +303,9 @@ fn matched(matcher: &impl Match, received: Vec<Request>) -> Vec<Request> {
     received.into_iter().filter(|request| matcher.matches(request)).collect()
 }
 
-/// The requests of `received` that `request` describes, in their order.
-fn described(request: &SourceRequest, received: Vec<Request>) -> Result<Vec<Request>, SourceError> {
-    let mut matching = Vec::new();
-    for candidate in received {
-        if request.holds(&candidate)? {
-            matching.push(candidate);
-        }
-    }
-    Ok(matching)
-}
-
 #[cfg(test)]
 mod tests {
-    use crate::{
-        context_source::{described, is_discovery, matched},
-        source_request::SourceRequest,
-    };
+    use crate::context_source::{is_discovery, matched};
     use googletest::prelude::*;
     use http::Method;
     use url::Url;
@@ -365,24 +360,6 @@ mod tests {
             elements_are![
                 eq(&"http://source.test/a/ngsi-ld/v1/entities/urn:ngsi-ld:Vehicle:a-1"),
                 eq(&"http://source.test/a/ngsi-ld/v1/entities/urn:ngsi-ld:Vehicle:a-1?attrs=speed")
-            ]
-        )
-    }
-
-    #[gtest]
-    fn only_the_described_requests_are_kept_in_arrival_order() -> Result<()> {
-        let received = vec![
-            get("http://source.test/a/ngsi-ld/v1/types")?,
-            get("http://source.test/a/ngsi-ld/v1/attributes")?,
-            get("http://source.test/a/ngsi-ld/v1/types?details=true")?,
-        ];
-        let kept = described(&SourceRequest::new(Method::GET, "/a/ngsi-ld/v1/types"), received)?;
-        let urls: Vec<&str> = kept.iter().map(|request| request.url.as_str()).collect();
-        verify_that!(
-            urls,
-            elements_are![
-                eq(&"http://source.test/a/ngsi-ld/v1/types"),
-                eq(&"http://source.test/a/ngsi-ld/v1/types?details=true")
             ]
         )
     }
