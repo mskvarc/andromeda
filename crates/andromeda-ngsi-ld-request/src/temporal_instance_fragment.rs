@@ -107,7 +107,7 @@ mod tests {
     use andromeda_ngsi_ld_model::{request_body::RequestBody, temporal::written_temporal_entity::WrittenTemporalEntity};
     use andromeda_ngsi_ld_representation::compact_node::context_reading::ContextReading;
     use pretty_assertions::assert_eq;
-    use serde_json::{Value, json};
+    use sonic_rs::{Value, json};
 
     fn target() -> Identifier {
         "urn:ngsi-ld:Vehicle:1".parse().expect("valid identifier")

@@ -1,6 +1,7 @@
 //! The refusal of a request body that is not a JSON document.
 
 use andromeda_http_response::request_refusal::RequestRefusal;
+use andromeda_ngsi_ld_number::json_value::json_error_text::JsonErrorText;
 use andromeda_ngsi_ld_problem_details::error_type::NgsiLdErrorType;
 use thiserror::Error;
 
@@ -10,8 +11,8 @@ use thiserror::Error;
 /// JSON document". Every reader of a request body states this refusal in these
 /// words, whichever model the body was to decode into.
 #[derive(Debug, Error)]
-#[error("request body is not a JSON document: {0}")]
-pub struct NotJsonDocument(#[source] pub serde_json::Error);
+#[error("request body is not a JSON document: {}", JsonErrorText::new(.0))]
+pub struct NotJsonDocument(#[source] pub sonic_rs::Error);
 
 impl RequestRefusal for NotJsonDocument {
     fn error_type(&self) -> NgsiLdErrorType {
@@ -27,14 +28,14 @@ mod tests {
     use axum::http::{StatusCode, Uri};
 
     fn refusal() -> NotJsonDocument {
-        NotJsonDocument(serde_json::from_str::<serde_json::Value>("{").expect_err("not a JSON document"))
+        NotJsonDocument(sonic_rs::from_str::<sonic_rs::Value>("{").expect_err("not a JSON document"))
     }
 
     #[test]
     fn the_detail_names_the_document_and_carries_the_parser_error() {
         pretty_assertions::assert_eq!(
             refusal().to_string(),
-            "request body is not a JSON document: EOF while parsing an object at line 1 column 1"
+            "request body is not a JSON document: expected this character to be '\"' or '}' at line 1 column 2"
         );
     }
 

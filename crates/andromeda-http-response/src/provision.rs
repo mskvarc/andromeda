@@ -7,13 +7,12 @@
 //! operation failed. The current-entity and the temporal bindings answer the
 //! same way, so the decision lives here, between them.
 
-use crate::{batch_projection::forwarded_write_error, problem_response::ProblemResponse};
+use crate::{batch_projection::forwarded_write_error, json_body::JsonBody, problem_response::ProblemResponse};
 use andromeda_failure_classification::{classified_report::ClassifiedReport, forwarding_failure::classify_forwarding_error};
 use andromeda_federation::{outcome::ForwardedWriteResult, single_source_failure::single_source_failure};
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_problem_details::batch_operation::{BatchEntityError, BatchOperationResult};
 use axum::{
-    Json,
     http::{StatusCode, Uri as HttpUri},
     response::{IntoResponse, Response},
 };
@@ -112,7 +111,7 @@ pub fn provision_response(
 /// negotiated `Accept`, so it carries no JSON-LD context.
 #[must_use]
 pub fn multi_status(body: BatchOperationResult) -> Response {
-    (StatusCode::MULTI_STATUS, Json(body)).into_response()
+    JsonBody::new(StatusCode::MULTI_STATUS, body).into_response()
 }
 
 /// The clause 5.2.16 body of a single-entity write that partly failed: the
@@ -163,7 +162,7 @@ mod tests {
         http::{StatusCode, Uri as HttpUri},
         response::{IntoResponse, Response},
     };
-    use serde_json::json;
+    use sonic_rs::{Array, JsonContainerTrait, JsonValueTrait, json};
     use std::time::Duration;
 
     fn uri(raw: &str) -> Identifier {
@@ -350,11 +349,12 @@ mod tests {
             after: Duration::from_millis(5000),
         });
         timed_out.registration_id = uri("urn:ngsi-ld:ContextSourceRegistration:slow");
-        let body = serde_json::to_value(multi_status_result(
+        let body = sonic_rs::to_string(&multi_status_result(
             &uri("urn:test:1"),
             &LocalOutcome::Processed(Err(not_found())),
             &[result(ForwardingMode::Inclusive, 500), timed_out],
         ))
+        .and_then(|text| sonic_rs::from_str::<sonic_rs::Value>(&text))
         .expect("serialises");
         let errors = body["errors"].as_array().expect("errors array");
         pretty_assertions::assert_eq!(errors.len(), 3);
@@ -363,7 +363,7 @@ mod tests {
         pretty_assertions::assert_eq!(errors[1]["error"]["status"], json!(500));
         pretty_assertions::assert_eq!(errors[2]["registrationId"], json!("urn:ngsi-ld:ContextSourceRegistration:slow"));
         pretty_assertions::assert_eq!(errors[2]["error"]["status"], json!(504));
-        assert!(body["success"].as_array().is_some_and(Vec::is_empty), "nothing landed: {body}");
+        assert!(body["success"].as_array().is_some_and(Array::is_empty), "nothing landed: {body}");
     }
 
     #[test]

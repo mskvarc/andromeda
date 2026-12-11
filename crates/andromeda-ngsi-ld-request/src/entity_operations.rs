@@ -142,10 +142,10 @@ mod tests {
     use andromeda_ngsi_ld_lexicon::attribute_name::AttributeName;
     use andromeda_ngsi_ld_model::query::body::Query;
     use andromeda_ngsi_ld_query::count_policy::CountPolicy;
-    use serde_json::json;
+    use sonic_rs::json;
 
     fn body_query() -> Query {
-        serde_json::from_value(json!({"type": "Query", "entities": [{"type": "Vehicle"}]})).expect("a valid query body")
+        sonic_rs::from_value(&json!({"type": "Query", "entities": [{"type": "Vehicle"}]})).expect("a valid query body")
     }
 
     /// Clause 6.3.10: the POST binding reads its page off the URL, the only

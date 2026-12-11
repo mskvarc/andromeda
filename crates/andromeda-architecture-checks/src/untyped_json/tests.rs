@@ -40,89 +40,122 @@ fn site(path: &str, line: usize) -> UntypedJsonSite {
     UntypedJsonSite {
         path: path.to_owned(),
         line,
-        subject: "serde_json::Value".to_owned(),
+        subject: "sonic_rs::Value".to_owned(),
     }
 }
 
 #[test]
 fn a_value_in_production_code_is_reported() {
-    let source = "struct Body {\n    payload: serde_json::Value,\n}\n";
-    assert_eq!(reports(OUTSIDE, source), vec![format!("{OUTSIDE}:2: serde_json::Value")]);
+    let source = "struct Body {\n    payload: sonic_rs::Value,\n}\n";
+    assert_eq!(reports(OUTSIDE, source), vec![format!("{OUTSIDE}:2: sonic_rs::Value")]);
 }
 
 #[test]
 fn a_value_in_a_test_module_is_allowed() {
-    let source = "#[cfg(test)]\nmod tests {\n    use serde_json::{Value, json};\n    fn fixture() -> Value { json!({}) }\n}\n";
+    let source = "#[cfg(test)]\nmod tests {\n    use sonic_rs::{Value, json};\n    fn fixture() -> Value { json!({}) }\n}\n";
     assert_eq!(reports(OUTSIDE, source), Vec::<String>::new());
 }
 
 #[test]
 fn a_test_only_impl_member_is_allowed() {
-    let source = "impl Body {\n    #[cfg(test)]\n    fn fixture() -> serde_json::Value { todo!() }\n}\n";
+    let source = "impl Body {\n    #[cfg(test)]\n    fn fixture() -> sonic_rs::Value { todo!() }\n}\n";
     assert_eq!(reports(OUTSIDE, source), Vec::<String>::new());
 }
 
 #[test]
 fn an_imported_value_counts_at_the_import_and_at_every_use() {
-    let source = "use serde_json::{Map, Value};\nfn f(map: Map<String, Value>) -> Value {\n    Value::Object(map)\n}\n";
+    let source = "use sonic_rs::{Object, Value};\nfn f(map: Object) -> Value {\n    Value::from(map)\n}\n";
     assert_eq!(
         reports(OUTSIDE, source),
         vec![
-            format!("{OUTSIDE}:1: serde_json::Map"),
-            format!("{OUTSIDE}:1: serde_json::Value"),
-            format!("{OUTSIDE}:2: Map"),
+            format!("{OUTSIDE}:1: sonic_rs::Object"),
+            format!("{OUTSIDE}:1: sonic_rs::Value"),
+            format!("{OUTSIDE}:2: Object"),
             format!("{OUTSIDE}:2: Value"),
-            format!("{OUTSIDE}:2: Value"),
-            format!("{OUTSIDE}:3: Value::Object"),
+            format!("{OUTSIDE}:3: Value::from"),
         ]
     );
 }
 
 #[test]
 fn a_renamed_import_counts_under_its_local_name() {
-    let source = "use serde_json::Value as JsonValue;\nfn f() -> JsonValue { todo!() }\n";
+    let source = "use sonic_rs::Value as JsonValue;\nfn f() -> JsonValue { todo!() }\n";
     assert_eq!(
         reports(OUTSIDE, source),
-        vec![format!("{OUTSIDE}:1: serde_json::Value"), format!("{OUTSIDE}:2: JsonValue")]
+        vec![format!("{OUTSIDE}:1: sonic_rs::Value"), format!("{OUTSIDE}:2: JsonValue")]
     );
 }
 
 #[test]
 fn the_json_macro_counts_inside_another_macro() {
-    let source = "use serde_json::json;\nfn f() -> Vec<B> {\n    let json = 1;\n    vec![json!({ \"a\": json })]\n}\n";
+    let source = "use sonic_rs::json;\nfn f() -> Vec<B> {\n    let json = 1;\n    vec![json!({ \"a\": json })]\n}\n";
     assert_eq!(
         reports(OUTSIDE, source),
-        vec![format!("{OUTSIDE}:1: serde_json::json"), format!("{OUTSIDE}:4: json")]
+        vec![format!("{OUTSIDE}:1: sonic_rs::json"), format!("{OUTSIDE}:4: json")]
     );
 }
 
 #[test]
 fn tree_conversions_count_and_text_forms_do_not() {
-    let source = "fn f(v: &T) -> R {\n    let raw: Box<serde_json::value::RawValue> = serde_json::value::to_raw_value(v)?;\n    let tree = serde_json::to_value(v)?;\n    serde_json::from_slice(b\"1\")\n}\n";
-    assert_eq!(reports(OUTSIDE, source), vec![format!("{OUTSIDE}:3: serde_json::to_value")]);
+    let source = "fn f(v: &T) -> R {\n    let raw: sonic_rs::LazyValue<'_> = sonic_rs::from_slice(v)?;\n    let tree = sonic_rs::to_value(v)?;\n    sonic_rs::from_slice(b\"1\")\n}\n";
+    assert_eq!(reports(OUTSIDE, source), vec![format!("{OUTSIDE}:3: sonic_rs::to_value")]);
 }
 
 #[test]
 fn a_tree_named_through_the_value_module_counts() {
-    let source = "fn f(map: serde_json::value::Map<K, V>) -> serde_json::value::Value { todo!() }\n";
+    let source = "fn f(map: sonic_rs::value::Object) -> sonic_rs::value::Value { todo!() }\n";
     assert_eq!(
         reports(OUTSIDE, source),
-        vec![format!("{OUTSIDE}:1: serde_json::value::Map"), format!("{OUTSIDE}:1: serde_json::value::Value")]
+        vec![format!("{OUTSIDE}:1: sonic_rs::value::Object"), format!("{OUTSIDE}:1: sonic_rs::value::Value")]
+    );
+}
+
+#[test]
+fn every_member_that_builds_or_owns_a_tree_counts() {
+    let source = "fn f(a: sonic_rs::ValueRef<'_>, b: sonic_rs::Array, c: sonic_rs::OwnedLazyValue) {\n    let d = sonic_rs::to_lazyvalue(&1);\n    let e = sonic_rs::get_by_schema(j, s);\n    let g = sonic_rs::from_value(&v);\n}\n";
+    assert_eq!(
+        reports(OUTSIDE, source),
+        vec![
+            format!("{OUTSIDE}:1: sonic_rs::ValueRef"),
+            format!("{OUTSIDE}:1: sonic_rs::Array"),
+            format!("{OUTSIDE}:1: sonic_rs::OwnedLazyValue"),
+            format!("{OUTSIDE}:2: sonic_rs::to_lazyvalue"),
+            format!("{OUTSIDE}:3: sonic_rs::get_by_schema"),
+            format!("{OUTSIDE}:4: sonic_rs::from_value"),
+        ]
+    );
+}
+
+#[test]
+fn text_and_streaming_names_of_sonic_are_not_a_tree() {
+    let source = "use sonic_rs::{Deserializer, JsonValueTrait, LazyValue, RawNumber};\nfn f(text: &str) -> Result<(), sonic_rs::Error> {\n    let lazy: LazyValue<'_> = sonic_rs::from_str(text)?;\n    let number: RawNumber = sonic_rs::from_str(text)?;\n    let _ = sonic_rs::to_string(&1)?;\n    Deserializer::from_str(text).end()\n}\n";
+    assert_eq!(reports(OUTSIDE, source), Vec::<String>::new());
+}
+
+#[test]
+fn a_tree_named_through_the_value_module_after_a_nested_path_counts() {
+    let source = "fn f(v: sonic_rs::value::OwnedLazyValue) {\n    sonic_rs::value::to_value(&v);\n}\n";
+    assert_eq!(
+        reports(OUTSIDE, source),
+        vec![
+            format!("{OUTSIDE}:1: sonic_rs::value::OwnedLazyValue"),
+            format!("{OUTSIDE}:2: sonic_rs::value::to_value")
+        ]
     );
 }
 
 #[test]
 fn a_field_or_method_with_a_tree_name_is_not_counted() {
-    let source = "use serde_json::Value;\nfn f(body: &B) -> u8 {\n    body.Value.json()\n}\n";
-    assert_eq!(reports(OUTSIDE, source), vec![format!("{OUTSIDE}:1: serde_json::Value")]);
+    let source = "use sonic_rs::Value;\nfn f(body: &B) -> u8 {\n    body.Value.json()\n}\n";
+    assert_eq!(reports(OUTSIDE, source), vec![format!("{OUTSIDE}:1: sonic_rs::Value")]);
 }
 
 #[test]
 fn a_nested_import_counts_once() {
-    let source = "fn f() {\n    use serde_json::Value;\n    let _: Option<Value> = None;\n}\n";
+    let source = "fn f() {\n    use sonic_rs::Value;\n    let _: Option<Value> = None;\n}\n";
     assert_eq!(
         reports(OUTSIDE, source),
-        vec![format!("{OUTSIDE}:2: serde_json::Value"), format!("{OUTSIDE}:3: Value")]
+        vec![format!("{OUTSIDE}:2: sonic_rs::Value"), format!("{OUTSIDE}:3: Value")]
     );
 }
 
@@ -150,25 +183,25 @@ fn the_processor_tree_is_admitted_in_the_engine_and_the_literal_crate() {
 }
 
 #[test]
-fn a_serde_json_tree_is_reported_in_the_processor_owners_too() {
-    let source = "fn f() -> serde_json::Value { todo!() }\n";
+fn a_sonic_tree_is_reported_in_the_processor_owners_too() {
+    let source = "fn f() -> sonic_rs::Value { todo!() }\n";
     assert_eq!(
         reports("crates/andromeda-jsonld/src/engine/expansion.rs", source),
-        vec!["crates/andromeda-jsonld/src/engine/expansion.rs:1: serde_json::Value".to_owned()]
+        vec!["crates/andromeda-jsonld/src/engine/expansion.rs:1: sonic_rs::Value".to_owned()]
     );
 }
 
 #[test]
 fn a_production_value_fails_the_gate_with_its_file_and_line() {
     let report = violation_report(&[site(OUTSIDE, 7)]).unwrap_or_default();
-    assert!(report.ends_with(&format!("\n  {OUTSIDE}:7: serde_json::Value")), "{report}");
+    assert!(report.ends_with(&format!("\n  {OUTSIDE}:7: sonic_rs::Value")), "{report}");
 }
 
 #[test]
 fn every_site_is_reported_on_its_own_line() {
     let report = violation_report(&[site(OUTSIDE, 1), site(OUTSIDE, 2)]).unwrap_or_default();
     assert!(
-        report.contains(&format!("\n  {OUTSIDE}:1: serde_json::Value\n  {OUTSIDE}:2: serde_json::Value")),
+        report.contains(&format!("\n  {OUTSIDE}:1: sonic_rs::Value\n  {OUTSIDE}:2: sonic_rs::Value")),
         "{report}"
     );
 }
@@ -183,7 +216,7 @@ fn a_parent_import_reached_through_crate_counts_in_the_child() {
     let parent = "crates/andromeda-http-entity/src/entity.rs";
     let child = "crates/andromeda-http-entity/src/entity/append_attributes.rs";
     let modules = [
-        (parent, "use serde_json::Value;\nmod append_attributes;\n"),
+        (parent, "use sonic_rs::Value;\nmod append_attributes;\n"),
         (child, "use crate::entity::{Value, Other};\nfn f() -> Vec<Value> { todo!() }\n"),
     ];
     assert_eq!(
@@ -198,7 +231,7 @@ fn a_parent_import_reached_through_super_counts_in_a_grandchild() {
     let child = "crates/andromeda-temporal/src/temporal/read.rs";
     let grandchild = "crates/andromeda-temporal/src/temporal/read/split.rs";
     let modules = [
-        (parent, "use serde_json::Value as Json;\n"),
+        (parent, "use sonic_rs::Value as Json;\n"),
         (child, "use super::Json;\n"),
         (grandchild, "use super::super::Json;\nuse super::Json as Again;\n"),
     ];

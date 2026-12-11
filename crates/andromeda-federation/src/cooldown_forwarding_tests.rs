@@ -23,7 +23,7 @@ use andromeda_ngsi_ld_lexicon::{context_source_alias::ContextSourceAlias, identi
 use andromeda_ngsi_ld_model::{registration::ContextSourceRegistration, subscription_request::SubscriptionRequest};
 use andromeda_tenancy::{context_source_alias::ContextSourceAliases, tenant_ref::TenantRef};
 use http::StatusCode;
-use serde_json::json;
+use sonic_rs::json;
 use std::{sync::Arc, time::Duration};
 use url::Url;
 use wiremock::{
@@ -39,8 +39,8 @@ const SUBSCRIPTIONS_PATH: &str = "/ngsi-ld/v1/subscriptions";
 
 const STALL: Duration = Duration::from_millis(600);
 
-fn registration(source: &MockServer, management: &serde_json::Value) -> ContextSourceRegistration {
-    serde_json::from_value(json!({
+fn registration(source: &MockServer, management: &sonic_rs::Value) -> ContextSourceRegistration {
+    sonic_rs::from_value(&json!({
         "id": "urn:ngsi-ld:ContextSourceRegistration:cooling",
         "type": "ContextSourceRegistration",
         "endpoint": endpoint(source),

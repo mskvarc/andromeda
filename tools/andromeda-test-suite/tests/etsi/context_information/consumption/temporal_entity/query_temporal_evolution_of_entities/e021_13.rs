@@ -12,7 +12,7 @@ use ngsi_ld::{
     http::{headers::Accept, operation::QueryMethod},
     query::{temporal_query, type_selection},
 };
-use serde_json::{Value, json};
+use sonic_rs::{Value, json};
 
 /// The expected answer for Vehicle `<ns>-021-13-B`, with every instance it holds in September 2020.
 fn september_vehicle(namespace: &Namespace) -> Value {

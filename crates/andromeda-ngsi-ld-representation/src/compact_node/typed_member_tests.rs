@@ -11,12 +11,11 @@ use crate::{
 use andromeda_json_literal::piece::JsonPiece;
 use andromeda_ngsi_ld_geometry::{geojson::GeometryError, geometry_type::GeometryType, typed_geometry_refusal::TypedGeometryRefusal};
 use serde::Deserialize;
-use serde_json::value::RawValue;
 use std::marker::PhantomData;
 
 /// The text `text` as raw JSON, written as it stands.
-fn written(text: &str) -> Box<RawValue> {
-    RawValue::from_string(text.to_owned()).expect("the fixture is JSON")
+fn written(text: &str) -> String {
+    text.to_owned()
 }
 
 /// The keyword spellings with `alias` read as `core`.
@@ -69,7 +68,7 @@ fn a_geometry_reads_its_type_without_the_container_of_its_alias() {
 
 /// The type of `text` read as a geometry through `reading`, or the refusal of
 /// the geometry; a geometry carrying a keyword member reads as none.
-fn geometry_type(text: &RawValue, reading: ContextReading<'_>) -> Result<Option<GeometryType>, GeometryError> {
+fn geometry_type(text: &str, reading: ContextReading<'_>) -> Result<Option<GeometryType>, GeometryError> {
     match reading.read(JsonPiece::new(text)).read_geometry().expect("read to its end").into_typed() {
         Ok(geometry) => Ok(Some(geometry.form().geometry_type())),
         Err(TypedGeometryRefusal::JsonLdKeyword { .. }) => Ok(None),

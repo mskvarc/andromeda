@@ -190,166 +190,166 @@ impl AttributeValue {
 mod tests {
     use crate::attribute::instance::*;
     use chrono::TimeZone;
-    use serde_json::Value;
+    use sonic_rs::{JsonValueTrait, Value};
 
     #[test]
     fn property_round_trip_with_expires_at() {
-        let json = serde_json::json!({
+        let json = sonic_rs::json!({
             "type": "Property",
             "value": 25,
             "expiresAt": "2030-12-31T23:59:59Z"
         });
-        let attr: Attribute = serde_json::from_value(json).unwrap();
+        let attr: Attribute = sonic_rs::from_value(&json).unwrap();
         let Attribute::Property(ref p) = attr else {
             panic!("expected Property");
         };
         pretty_assertions::assert_eq!(p.common.expires_at, Some(Utc.with_ymd_and_hms(2030, 12, 31, 23, 59, 59).unwrap()));
-        let reserialized = serde_json::to_value(&attr).unwrap();
+        let reserialized = sonic_rs::to_string(&attr).and_then(|text| sonic_rs::from_str::<Value>(&text)).unwrap();
         pretty_assertions::assert_eq!(reserialized["expiresAt"], "2030-12-31T23:59:59Z");
     }
 
     #[test]
     fn property_omits_expires_at_when_none() {
-        let json = serde_json::json!({
+        let json = sonic_rs::json!({
             "type": "Property",
             "value": 42
         });
-        let attr: Attribute = serde_json::from_value(json).unwrap();
-        let serialized = serde_json::to_value(&attr).unwrap();
+        let attr: Attribute = sonic_rs::from_value(&json).unwrap();
+        let serialized = sonic_rs::to_string(&attr).and_then(|text| sonic_rs::from_str::<Value>(&text)).unwrap();
         assert!(serialized.get("expiresAt").is_none());
     }
 
     #[test]
     fn relationship_round_trip_with_expires_at() {
-        let json = serde_json::json!({
+        let json = sonic_rs::json!({
             "type": "Relationship",
             "object": "urn:ngsi-ld:Entity:1",
             "expiresAt": "2030-06-15T12:00:00Z"
         });
-        let attr: Attribute = serde_json::from_value(json).unwrap();
+        let attr: Attribute = sonic_rs::from_value(&json).unwrap();
         let Attribute::Relationship(ref r) = attr else {
             panic!("expected Relationship");
         };
         pretty_assertions::assert_eq!(r.common.expires_at, Some(Utc.with_ymd_and_hms(2030, 6, 15, 12, 0, 0).unwrap()));
-        let reserialized = serde_json::to_value(&attr).unwrap();
+        let reserialized = sonic_rs::to_string(&attr).and_then(|text| sonic_rs::from_str::<Value>(&text)).unwrap();
         pretty_assertions::assert_eq!(reserialized["expiresAt"], "2030-06-15T12:00:00Z");
     }
 
     #[test]
     fn geo_property_round_trip_with_expires_at() {
-        let json = serde_json::json!({
+        let json = sonic_rs::json!({
             "type": "GeoProperty",
             "value": {"type": "Point", "coordinates": [13, 52]},
             "expiresAt": "2030-01-01T00:00:00Z"
         });
-        let attr: Attribute = serde_json::from_value(json).unwrap();
+        let attr: Attribute = sonic_rs::from_value(&json).unwrap();
         let Attribute::GeoProperty(ref g) = attr else {
             panic!("expected GeoProperty");
         };
         assert!(g.common.expires_at.is_some());
-        let reserialized = serde_json::to_value(&attr).unwrap();
+        let reserialized = sonic_rs::to_string(&attr).and_then(|text| sonic_rs::from_str::<Value>(&text)).unwrap();
         pretty_assertions::assert_eq!(reserialized["expiresAt"], "2030-01-01T00:00:00Z");
     }
 
     #[test]
     fn vocab_property_round_trip_with_expires_at() {
-        let json = serde_json::json!({
+        let json = sonic_rs::json!({
             "type": "VocabProperty",
             "vocab": "categoryA",
             "expiresAt": "2030-03-15T08:00:00Z"
         });
-        let attr: Attribute = serde_json::from_value(json).unwrap();
+        let attr: Attribute = sonic_rs::from_value(&json).unwrap();
         let Attribute::VocabProperty(ref v) = attr else {
             panic!("expected VocabProperty");
         };
         assert!(v.common.expires_at.is_some());
-        let reserialized = serde_json::to_value(&attr).unwrap();
+        let reserialized = sonic_rs::to_string(&attr).and_then(|text| sonic_rs::from_str::<Value>(&text)).unwrap();
         pretty_assertions::assert_eq!(reserialized["expiresAt"], "2030-03-15T08:00:00Z");
     }
 
     #[test]
     fn language_property_round_trip_with_expires_at() {
-        let json = serde_json::json!({
+        let json = sonic_rs::json!({
             "type": "LanguageProperty",
             "languageMap": {"en": "hello", "de": "hallo"},
             "expiresAt": "2030-07-01T00:00:00Z"
         });
-        let attr: Attribute = serde_json::from_value(json).unwrap();
+        let attr: Attribute = sonic_rs::from_value(&json).unwrap();
         let Attribute::LanguageProperty(ref l) = attr else {
             panic!("expected LanguageProperty");
         };
         assert!(l.common.expires_at.is_some());
-        let reserialized = serde_json::to_value(&attr).unwrap();
+        let reserialized = sonic_rs::to_string(&attr).and_then(|text| sonic_rs::from_str::<Value>(&text)).unwrap();
         pretty_assertions::assert_eq!(reserialized["expiresAt"], "2030-07-01T00:00:00Z");
     }
 
     #[test]
     fn json_property_round_trip_with_expires_at() {
-        let json = serde_json::json!({
+        let json = sonic_rs::json!({
             "type": "JsonProperty",
             "json": {"key": "value"},
             "expiresAt": "2030-09-01T12:00:00Z"
         });
-        let attr: Attribute = serde_json::from_value(json).unwrap();
+        let attr: Attribute = sonic_rs::from_value(&json).unwrap();
         let Attribute::JsonProperty(ref j) = attr else {
             panic!("expected JsonProperty");
         };
         assert!(j.common.expires_at.is_some());
-        let reserialized = serde_json::to_value(&attr).unwrap();
+        let reserialized = sonic_rs::to_string(&attr).and_then(|text| sonic_rs::from_str::<Value>(&text)).unwrap();
         pretty_assertions::assert_eq!(reserialized["expiresAt"], "2030-09-01T12:00:00Z");
     }
 
     #[test]
     fn list_property_round_trip_with_expires_at() {
-        let json = serde_json::json!({
+        let json = sonic_rs::json!({
             "type": "ListProperty",
             "valueList": [1, 2, 3],
             "expiresAt": "2030-11-20T06:30:00Z"
         });
-        let attr: Attribute = serde_json::from_value(json).unwrap();
+        let attr: Attribute = sonic_rs::from_value(&json).unwrap();
         let Attribute::ListProperty(ref lp) = attr else {
             panic!("expected ListProperty");
         };
         assert!(lp.common.expires_at.is_some());
-        let reserialized = serde_json::to_value(&attr).unwrap();
+        let reserialized = sonic_rs::to_string(&attr).and_then(|text| sonic_rs::from_str::<Value>(&text)).unwrap();
         pretty_assertions::assert_eq!(reserialized["expiresAt"], "2030-11-20T06:30:00Z");
     }
 
     #[test]
     fn list_relationship_round_trip_with_expires_at() {
-        let json = serde_json::json!({
+        let json = sonic_rs::json!({
             "type": "ListRelationship",
             "objectList": ["urn:ngsi-ld:Entity:1", "urn:ngsi-ld:Entity:2"],
             "expiresAt": "2030-04-10T18:00:00Z"
         });
-        let attr: Attribute = serde_json::from_value(json).unwrap();
+        let attr: Attribute = sonic_rs::from_value(&json).unwrap();
         let Attribute::ListRelationship(ref lr) = attr else {
             panic!("expected ListRelationship");
         };
         assert!(lr.common.expires_at.is_some());
-        let reserialized = serde_json::to_value(&attr).unwrap();
+        let reserialized = sonic_rs::to_string(&attr).and_then(|text| sonic_rs::from_str::<Value>(&text)).unwrap();
         pretty_assertions::assert_eq!(reserialized["expiresAt"], "2030-04-10T18:00:00Z");
     }
 
     #[test]
     fn attribute_enum_expires_at_returns_value() {
         let dt = Utc.with_ymd_and_hms(2030, 6, 1, 0, 0, 0).unwrap();
-        let json = serde_json::json!({
+        let json = sonic_rs::json!({
             "type": "Property",
             "value": 10,
             "expiresAt": "2030-06-01T00:00:00Z"
         });
-        let attr: Attribute = serde_json::from_value(json).unwrap();
+        let attr: Attribute = sonic_rs::from_value(&json).unwrap();
         pretty_assertions::assert_eq!(attr.expires_at(), Some(dt));
     }
 
     #[test]
     fn attribute_enum_expires_at_returns_none() {
-        let json = serde_json::json!({
+        let json = sonic_rs::json!({
             "type": "Property",
             "value": 10
         });
-        let attr: Attribute = serde_json::from_value(json).unwrap();
+        let attr: Attribute = sonic_rs::from_value(&json).unwrap();
         pretty_assertions::assert_eq!(attr.expires_at(), None);
     }
 
@@ -360,7 +360,7 @@ mod tests {
     /// wire form untouched, so every one of these round-trips unchanged.
     fn fully_populated_instances() -> Vec<Value> {
         vec![
-            serde_json::json!({
+            sonic_rs::json!({
                 "type": "Property",
                 "value": 25,
                 "valueType": "Integer",
@@ -373,7 +373,7 @@ mod tests {
                 "instanceId": "urn:ngsi-ld:attribute:instance:1",
                 "accuracy": {"type": "Property", "value": 0.95}
             }),
-            serde_json::json!({
+            sonic_rs::json!({
                 "type": "Relationship",
                 "object": "urn:ngsi-ld:Entity:1",
                 "objectType": "Building",
@@ -382,7 +382,7 @@ mod tests {
                 "observedAt": "2026-04-12T12:00:00Z",
                 "providedBy": {"type": "Relationship", "object": "urn:ngsi-ld:Entity:9"}
             }),
-            serde_json::json!({
+            sonic_rs::json!({
                 "type": "GeoProperty",
                 "value": {"type": "Point", "coordinates": [13, 52]},
                 "valueType": "geojson:Point",
@@ -390,7 +390,7 @@ mod tests {
                 "observedAt": "2026-04-12T12:00:00Z",
                 "accuracy": {"type": "Property", "value": 1.5}
             }),
-            serde_json::json!({
+            sonic_rs::json!({
                 "type": "VocabProperty",
                 "vocab": "commercial",
                 "valueType": "xsd:string",
@@ -398,7 +398,7 @@ mod tests {
                 "datasetId": "urn:ngsi-ld:Dataset:1",
                 "source": {"type": "Property", "value": "catalogue"}
             }),
-            serde_json::json!({
+            sonic_rs::json!({
                 "type": "LanguageProperty",
                 "languageMap": {"en": "hello", "de": "hallo"},
                 "valueType": "langString",
@@ -406,7 +406,7 @@ mod tests {
                 "observedAt": "2026-04-12T12:00:00Z",
                 "source": {"type": "Property", "value": "catalogue"}
             }),
-            serde_json::json!({
+            sonic_rs::json!({
                 "type": "JsonProperty",
                 "json": {"key": "value"},
                 "valueType": "json",
@@ -414,7 +414,7 @@ mod tests {
                 "createdAt": "2024-01-01T00:00:00Z",
                 "source": {"type": "Property", "value": "catalogue"}
             }),
-            serde_json::json!({
+            sonic_rs::json!({
                 "type": "ListProperty",
                 "valueList": [1, 2, 3],
                 "valueType": "Integer",
@@ -429,7 +429,7 @@ mod tests {
             // Table 5.2.37-1 confines the bare-string array to the concise
             // form. The typed model is the normalized representation, so that
             // is the spelling a round trip through it lands on.
-            serde_json::json!({
+            sonic_rs::json!({
                 "type": "ListRelationship",
                 "objectList": [{"object": "urn:ngsi-ld:Entity:1"}, {"object": "urn:ngsi-ld:Entity:2"}],
                 "objectType": "Building",
@@ -445,25 +445,40 @@ mod tests {
     #[test]
     fn a_unit_code_survives_a_string_and_a_value_round_trip() {
         let json = r#"{"type":"Property","value":25,"unitCode":"CEL"}"#;
-        let from_str: Attribute = serde_json::from_str(json).expect("parses from a string");
-        let expected = serde_json::from_str::<Value>(json).expect("json");
-        pretty_assertions::assert_eq!(serde_json::to_value(&from_str).expect("serialises"), expected);
-        let from_value: Attribute = serde_json::from_value(expected.clone()).expect("parses from a value");
-        pretty_assertions::assert_eq!(serde_json::to_value(&from_value).expect("serialises"), expected);
+        let from_str: Attribute = sonic_rs::from_str(json).expect("parses from a string");
+        let expected = sonic_rs::from_str::<Value>(json).expect("json");
+        pretty_assertions::assert_eq!(
+            sonic_rs::to_string(&from_str)
+                .and_then(|text| sonic_rs::from_str::<Value>(&text))
+                .expect("serialises"),
+            expected
+        );
+        let from_value: Attribute = sonic_rs::from_value(&expected).expect("parses from a value");
+        pretty_assertions::assert_eq!(
+            sonic_rs::to_string(&from_value)
+                .and_then(|text| sonic_rs::from_str::<Value>(&text))
+                .expect("serialises"),
+            expected
+        );
     }
 
     #[test]
     fn every_attribute_family_reserialises_to_the_json_it_was_read_from() {
         for original in fully_populated_instances() {
-            let attribute: Attribute = serde_json::from_value(original.clone()).expect("attribute parses");
-            pretty_assertions::assert_eq!(serde_json::to_value(&attribute).expect("attribute serialises"), original);
+            let attribute: Attribute = sonic_rs::from_value(&original).expect("attribute parses");
+            pretty_assertions::assert_eq!(
+                sonic_rs::to_string(&attribute)
+                    .and_then(|text| sonic_rs::from_str::<Value>(&text))
+                    .expect("attribute serialises"),
+                original
+            );
         }
     }
 
     #[test]
     fn every_attribute_family_keeps_its_sub_attributes_out_of_its_own_members() {
         for original in fully_populated_instances() {
-            let attribute: Attribute = serde_json::from_value(original).expect("attribute parses");
+            let attribute: Attribute = sonic_rs::from_value(&original).expect("attribute parses");
             let sub_attributes = match &attribute {
                 Attribute::Property(p) => &p.common.sub_attributes,
                 Attribute::Relationship(r) => &r.common.sub_attributes,
@@ -481,7 +496,7 @@ mod tests {
     #[test]
     fn common_reaches_the_shared_fields_of_every_family() {
         for original in fully_populated_instances() {
-            let attribute: Attribute = serde_json::from_value(original).expect("attribute parses");
+            let attribute: Attribute = sonic_rs::from_value(&original).expect("attribute parses");
             let common = attribute.common();
             pretty_assertions::assert_eq!(common.sub_attributes.len(), 1, "{attribute:?}");
             pretty_assertions::assert_eq!(attribute.expires_at(), common.expires_at);

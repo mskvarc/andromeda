@@ -99,12 +99,12 @@ mod tests {
     use andromeda_ngsi_ld_entity::{document::EntityDocument, entity_state::EntityState};
     use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, attribute_type::AttributeType, identifier::Identifier};
     use chrono::{TimeZone, Utc};
-    use serde_json::{Value, json};
+    use sonic_rs::{JsonValueMutTrait, Value, json};
     use std::sync::Arc;
 
     /// The stored expanded document of a Vehicle whose `speed` is 1.
     fn speed_document(entity_id: &str) -> Vec<u8> {
-        serde_json::to_vec(&json!([{
+        sonic_rs::to_vec(&json!([{
             "@id": entity_id,
             "@type": ["https://example.com/Vehicle"],
             "https://example.com/speed": [{
@@ -239,7 +239,7 @@ mod tests {
             "https://uri.etsi.org/ngsi-ld/instanceId": [{"@id": instance_id}]
         });
         if let (Some(dataset), Some(members)) = (dataset, instance.as_object_mut()) {
-            members.insert("https://uri.etsi.org/ngsi-ld/datasetId".to_owned(), json!([{"@id": dataset}]));
+            members.insert("https://uri.etsi.org/ngsi-ld/datasetId", json!([{"@id": dataset}]));
         }
         instance
     }
@@ -247,7 +247,7 @@ mod tests {
     /// A Temporal API write of the `speed` instances `instances`.
     fn speed_evolution_write(entity_id: &str, instances: &[Value]) -> AtomicWrite {
         let uri = entity_id.parse::<Identifier>().expect("valid entity URI");
-        let document = serde_json::to_vec(&json!([{
+        let document = sonic_rs::to_vec(&json!([{
             "@id": entity_id,
             "@type": ["https://example.com/Vehicle"],
             "https://example.com/speed": instances

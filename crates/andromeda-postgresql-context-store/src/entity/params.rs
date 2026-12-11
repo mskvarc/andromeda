@@ -17,9 +17,9 @@ use crate::{
 use andromeda_ngsi_ld_geometry::form::GeometryForm;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_postgresql_encoding::array_literal::IntegerArrayLiteral;
+use andromeda_postgresql_json::json_column::JsonColumn;
 use andromeda_postgresql_stored_values::{attribute_kind::AttributeKind, attribute_name_key::AttributeNameKey, entity_type_name_key::EntityTypeNameKey};
 use chrono::{DateTime, Utc};
-use sqlx::types::Json;
 
 /// Parallel column vectors for one fused entity statement.
 ///
@@ -82,13 +82,13 @@ impl PreparedEntityColumns {
 
     /// The scope label paths as the `jsonb[]` parameter the entity statements
     /// bind.
-    pub(crate) fn scope_paths_bind(&self) -> Vec<Option<Json<&[String]>>> {
+    pub(crate) fn scope_paths_bind(&self) -> Vec<Option<JsonColumn<&[String]>>> {
         self.scopes.iter().map(StagedScopes::label_paths).collect()
     }
 
     /// The written Scopes as the `jsonb[]` parameter the entity statements
     /// bind.
-    pub(crate) fn verbatim_scope_paths_bind(&self) -> Vec<Option<Json<&[String]>>> {
+    pub(crate) fn verbatim_scope_paths_bind(&self) -> Vec<Option<JsonColumn<&[String]>>> {
         self.scopes.iter().map(StagedScopes::written).collect()
     }
 

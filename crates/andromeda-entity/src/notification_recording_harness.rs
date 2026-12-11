@@ -56,7 +56,7 @@ use andromeda_tenancy::tenant_ref::TenantRef;
 use chrono::Utc;
 use futures::{future, future::BoxFuture};
 use pretty_assertions::assert_eq;
-use serde_json::json;
+use sonic_rs::json;
 use std::{
     collections::HashSet,
     num::NonZeroUsize,
@@ -93,7 +93,7 @@ pub(crate) fn building_snapshot() -> EntityState {
             }]
         }]
     }]);
-    EntityState::from_slice(&serde_json::to_vec(&stored).expect("the fixture is JSON")).expect("the fixture is a stored entity")
+    EntityState::from_slice(&sonic_rs::to_vec(&stored).expect("the fixture is JSON")).expect("the fixture is a stored entity")
 }
 
 /// An entity service of a durable-delivery broker wired to the recording

@@ -24,7 +24,7 @@ use andromeda_ngsi_ld_model::{
 };
 use andromeda_ngsi_ld_representation::sys_attrs::SysAttrsInclusion;
 use indexmap::IndexMap;
-use serde_json::{Value, json};
+use sonic_rs::{Value, json};
 
 /// The stored document of a Vehicle named `id` whose `owner` Relationship
 /// names `id` as its object and as its `datasetId`.
@@ -168,7 +168,9 @@ async fn a_request_base_leaves_every_stored_identifier_and_node_reference_as_sto
             .await
             .expect("the processor route reads the entity");
         let uri: Uri = id.parse().expect("a URI");
-        let written = serde_json::to_value(&walked).expect("the entity renders");
+        let written = sonic_rs::to_string(&walked)
+            .and_then(|text| sonic_rs::from_str::<Value>(&text))
+            .expect("the entity renders");
 
         let identifier = Identifier::try_from(uri.clone()).expect("an identifier");
         pretty_assertions::assert_eq!(identifiers(&walked), (identifier.clone(), vec![uri], vec![Some(identifier), None]), "{spec:?}");
@@ -187,7 +189,7 @@ async fn a_request_base_leaves_every_instance_id_of_a_temporal_evolution_as_stor
         .into_iter()
         .find(|(name, _)| *name == "temporal-evolution")
         .expect("the corpus holds a Temporal Evolution");
-    let document = EntityDocument::from_slice(&serde_json::to_vec(&expanded).expect("the document renders")).expect("the canonical codec reads the document");
+    let document = EntityDocument::from_slice(&sonic_rs::to_vec(&expanded).expect("the document renders")).expect("the canonical codec reads the document");
     let engine = offline_engine();
     let spec = body_context(&json!({"@base": "urn:ngsi-ld:", "ref": "https://example.org/ref"}));
     let compactor = engine.compactor(&spec);
@@ -203,7 +205,9 @@ async fn a_request_base_leaves_every_instance_id_of_a_temporal_evolution_as_stor
         .expect("the processor route reads the Temporal Evolution");
     pretty_assertions::assert_eq!(format!("{walked:?}"), format!("{expected:?}"));
     let (entity, _) = walked.into_entity().expect("the Temporal Evolution reads as an entity");
-    let written = serde_json::to_value(&entity).expect("the entity renders");
+    let written = sonic_rs::to_string(&entity)
+        .and_then(|text| sonic_rs::from_str::<Value>(&text))
+        .expect("the entity renders");
 
     pretty_assertions::assert_eq!(
         [

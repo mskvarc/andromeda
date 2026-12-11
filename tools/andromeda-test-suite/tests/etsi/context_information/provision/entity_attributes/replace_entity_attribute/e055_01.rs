@@ -12,11 +12,11 @@ use ngsi_ld::{
     http::headers::Accept,
     model::{Attribute, AttributeName, Property},
 };
-use serde_json::json;
+use sonic_rs::{JsonValueTrait, json};
 
 /// The `speed` the replace cases leave as it was: the Speedometer instance of 55 and the GPS instance of 54.5 in its
 /// dataset.
-fn retained_speed(namespace: &Namespace) -> serde_json::Value {
+fn retained_speed(namespace: &Namespace) -> sonic_rs::Value {
     json!([
         {"type": "Property", "value": 55, "source": {"type": "Property", "value": "Speedometer"}},
         {
@@ -42,7 +42,7 @@ async fn e055_01_01_replace_entity_attribute() -> Result<()> {
     let client = broker.with_context(vocabulary.context())?;
 
     let before = retrieve_entity_sys_attrs_json(&client.with_accept(Accept::any()), &id).await?;
-    let created_at = before.pointer("/isParked/createdAt");
+    let created_at = before.pointer(&sonic_rs::pointer!["isParked", "createdAt"]);
     verify_that!(created_at, some(anything()))?;
 
     let replacement = Attribute::from(is_parked_downtown2(&namespace)?);
@@ -69,7 +69,7 @@ async fn e055_01_01_replace_entity_attribute() -> Result<()> {
         .hiding_everywhere("createdAt")
         .hiding_everywhere("modifiedAt")
     );
-    expect_that!(after.pointer("/isParked/createdAt"), eq(created_at));
+    expect_that!(after.pointer(&sonic_rs::pointer!["isParked", "createdAt"]), eq(created_at));
 
     delete_entities(&broker, &[&id]).await;
     Ok(())
@@ -89,7 +89,7 @@ async fn e055_01_02_replace_entity_attribute_giving_a_new_attribute_type() -> Re
     let client = broker.with_context(vocabulary.context())?;
 
     let before = retrieve_entity_sys_attrs_json(&client.with_accept(Accept::any()), &id).await?;
-    let created_at = before.pointer("/isParked/createdAt");
+    let created_at = before.pointer(&sonic_rs::pointer!["isParked", "createdAt"]);
     verify_that!(created_at, some(anything()))?;
 
     let replacement = Attribute::from(Property::builder(true).build()?);
@@ -111,7 +111,7 @@ async fn e055_01_02_replace_entity_attribute_giving_a_new_attribute_type() -> Re
         .hiding_everywhere("createdAt")
         .hiding_everywhere("modifiedAt")
     );
-    expect_that!(after.pointer("/isParked/createdAt"), eq(created_at));
+    expect_that!(after.pointer(&sonic_rs::pointer!["isParked", "createdAt"]), eq(created_at));
 
     delete_entities(&broker, &[&id]).await;
     Ok(())

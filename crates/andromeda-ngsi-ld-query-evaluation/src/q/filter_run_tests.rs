@@ -12,6 +12,7 @@ use crate::{
         resource_members::ResourceMembers,
     },
 };
+use andromeda_ngsi_ld_number::spelled_number::SpelledNumber;
 use andromeda_ngsi_ld_query::{
     filter::{
         Filter,
@@ -29,7 +30,7 @@ use andromeda_ngsi_ld_query::{
 };
 use andromeda_q_corpus::conformance::{COLOR, CONFORMANCE, ConformanceVehicle, NAME, SPEED};
 use pretty_assertions::assert_eq;
-use serde_json::Value;
+use sonic_rs::{Value, json};
 use std::borrow::Cow;
 
 /// Whether an expanded entity satisfies an expression, read through the
@@ -56,7 +57,7 @@ fn holds_linked(expr: &Filter<Expanded>, document: &Value, linked: &[Value]) -> 
 }
 
 fn vehicle_entity() -> Value {
-    serde_json::json!([{
+    sonic_rs::json!([{
         "@id": "urn:ngsi-ld:Vehicle:A1",
         "@type": ["https://example.com/Vehicle"],
         "https://example.com/speed": [{
@@ -187,10 +188,8 @@ fn eval_float_equal() {
 
 #[test]
 fn exact_decimals_compare_beyond_binary64_precision() {
-    let entity: Value = serde_json::from_str(
-        r#"[{"@id":"urn:ngsi-ld:Sensor:1","https://example.com/reading":[{"https://uri.etsi.org/ngsi-ld/hasValue":[{"@value":0.100000000000000005}]}]}]"#,
-    )
-    .expect("exact arbitrary-precision JSON");
+    let reading = sonic_rs::to_value(&SpelledNumber("0.100000000000000005")).expect("a number held as written");
+    let entity = json!([{"@id": "urn:ngsi-ld:Sensor:1", "https://example.com/reading": [{"https://uri.etsi.org/ngsi-ld/hasValue": [{"@value": reading}]}]}]);
     assert!(holds(
         &EXAMPLE_NAMESPACE
             .expanded(
@@ -228,7 +227,7 @@ fn exact_decimals_compare_beyond_binary64_precision() {
 /// literal), so it matches a number operand and no String one.
 #[test]
 fn a_json_string_declared_as_a_number_compares_as_the_number_it_names() {
-    let entity = serde_json::json!([{
+    let entity = sonic_rs::json!([{
         "@id": "urn:ngsi-ld:Sensor:1",
         "https://example.com/reading": [{
             "https://uri.etsi.org/ngsi-ld/hasValue": [{"@value": "0.100000000000000005", "@type": "http://www.w3.org/2001/XMLSchema#decimal"}]
@@ -252,7 +251,7 @@ fn a_json_string_declared_as_a_number_compares_as_the_number_it_names() {
 }
 
 fn declared_double(value: &str) -> Value {
-    serde_json::json!([{
+    sonic_rs::json!([{
         "@id": "urn:ngsi-ld:Sensor:1",
         "https://example.com/reading": [{
             "https://uri.etsi.org/ngsi-ld/hasValue": [{"@value": value, "@type": "http://www.w3.org/2001/XMLSchema#double"}]
@@ -302,7 +301,7 @@ fn not_a_number_matches_only_unequal() {
 
 #[test]
 fn a_json_string_declared_as_a_boolean_compares_as_a_boolean() {
-    let entity = serde_json::json!([{
+    let entity = sonic_rs::json!([{
         "@id": "urn:ngsi-ld:Sensor:1",
         "https://example.com/open": [{
             "https://uri.etsi.org/ngsi-ld/hasValue": [{"@value": "true", "@type": "http://www.w3.org/2001/XMLSchema#boolean"}]
@@ -329,10 +328,10 @@ fn a_json_string_declared_as_a_boolean_compares_as_a_boolean() {
 #[test]
 fn a_json_string_declared_as_no_number_compares_as_a_string() {
     for value in [
-        serde_json::json!({"@value": "4"}),
-        serde_json::json!({"@value": "4", "@type": "http://www.w3.org/2001/XMLSchema#string"}),
+        sonic_rs::json!({"@value": "4"}),
+        sonic_rs::json!({"@value": "4", "@type": "http://www.w3.org/2001/XMLSchema#string"}),
     ] {
-        let entity = serde_json::json!([{
+        let entity = sonic_rs::json!([{
             "@id": "urn:ngsi-ld:Sensor:1",
             "https://example.com/reading": [{"https://uri.etsi.org/ngsi-ld/hasValue": [value]}]
         }]);
@@ -416,7 +415,7 @@ fn eval_relationship_equal() {
 /// own spelling, quoted or bare.
 #[test]
 fn a_percent_encoded_relationship_object_matches_only_its_own_spelling() {
-    let entity = serde_json::json!([{
+    let entity = sonic_rs::json!([{
         "@id": "urn:ngsi-ld:Room:1",
         "@type": ["https://example.com/Room"],
         "https://example.com/locatedIn": [{
@@ -573,7 +572,7 @@ fn eval_compound_value_path_no_match() {
 
 /// A structured Property value expanded by JSON-LD, which is the shape a notification payload and a stored entity carry: the members are IRI-keyed nodes hanging off `hasValue`, not keys inside one `@value`.
 fn entity_with_expanded_compound_value() -> Value {
-    serde_json::json!([{
+    sonic_rs::json!([{
         "@id": "urn:ngsi-ld:Building:1",
         "@type": ["https://example.com/Building"],
         "https://example.com/address": [{
@@ -670,7 +669,7 @@ fn a_compound_member_the_value_does_not_carry_resolves_no_target() {
 /// A structured value whose `rooms` member holds two values and whose
 /// `floors` member holds two nodes, each with a `level`.
 fn entity_with_several_member_values() -> Value {
-    serde_json::json!([{
+    sonic_rs::json!([{
         "@id": "urn:ngsi-ld:Building:2",
         "@type": ["https://example.com/Building"],
         "https://example.com/address": [{
@@ -701,7 +700,7 @@ fn several_values_hold(q: &str) -> bool {
 /// unquoted number only with a number member, alone and inside `;` and `|`.
 #[test]
 fn a_member_compares_only_with_an_operand_of_its_own_json_type() {
-    let entity = serde_json::json!([{
+    let entity = sonic_rs::json!([{
         "@id": "urn:ngsi-ld:Building:3",
         "https://example.com/address": [{
             "https://uri.etsi.org/ngsi-ld/hasValue": [{
@@ -777,17 +776,17 @@ fn a_step_through_a_member_holding_several_values_reaches_nothing() {
 #[test]
 fn a_trailing_path_into_a_property_holding_several_structured_values_reaches_nothing() {
     let entity = |values: Value| {
-        serde_json::json!([{
+        sonic_rs::json!([{
             "@id": "urn:ngsi-ld:Company:1",
             "@type": ["https://example.com/Company"],
             "https://example.com/p": [{"https://uri.etsi.org/ngsi-ld/hasValue": values}]
         }])
     };
-    let several = entity(serde_json::json!([
+    let several = entity(sonic_rs::json!([
         {"https://example.com/a": [{"@value": 5}]},
         {"https://example.com/a": [{"@value": 6}]}
     ]));
-    let one = entity(serde_json::json!([{"https://example.com/a": [{"@value": 5}]}]));
+    let one = entity(sonic_rs::json!([{"https://example.com/a": [{"@value": 5}]}]));
     let path = "\"https://example.com/p\"[\"https://example.com/a\"]";
     for q in [
         String::from(path),
@@ -841,7 +840,7 @@ fn a_member_holding_the_empty_array_exists_and_includes_no_operand() {
 /// touches: `hasJSON`'s `@value` holds the object exactly as the client
 /// wrote it, keys included.
 fn entity_with_json_property() -> Value {
-    serde_json::json!([{
+    sonic_rs::json!([{
         "@id": "urn:ngsi-ld:Building:1",
         "@type": ["https://example.com/Building"],
         "https://example.com/myJson": [{
@@ -876,7 +875,7 @@ async fn a_json_property_compound_member_is_still_reached_after_the_path_is_expa
 
 /// Two `datasetId`-partitioned instances of the same attribute.
 fn multi_instance_entity() -> Value {
-    serde_json::json!([{
+    sonic_rs::json!([{
         "@id": "urn:ngsi-ld:Vehicle:A1",
         "@type": ["https://example.com/Vehicle"],
         "https://example.com/speed": [
@@ -938,7 +937,7 @@ fn eval_not_match_pattern_still_matches_a_present_non_matching_value() {
 /// An entity exercising the attribute families and the sub-attribute shape a
 /// `q` has to reach beyond Property/Relationship.
 fn rich_entity() -> Value {
-    serde_json::json!([{
+    sonic_rs::json!([{
         "@id": "urn:ngsi-ld:Device:1",
         "@type": ["https://example.com/Device"],
         "https://example.com/temperature": [{
@@ -1001,7 +1000,7 @@ fn a_language_property_satisfies_a_bare_existence_check() {
 /// which is why these assertions read the entity traits alone.
 #[test]
 fn a_bare_attribute_path_holds_for_a_structured_value_and_a_geometry() {
-    let entity = serde_json::json!([{
+    let entity = sonic_rs::json!([{
         "@id": "urn:ngsi-ld:Building:1",
         "@type": ["https://example.com/Building"],
         "https://example.com/address": [{
@@ -1401,7 +1400,7 @@ fn a_target_incomparable_with_a_range_is_outside_it() {
 
 /// A vehicle whose `isParkedIn` Relationship names `parking`.
 fn vehicle_parked_in(parking: &str) -> Value {
-    serde_json::json!([{
+    sonic_rs::json!([{
         "@id": "urn:ngsi-ld:Vehicle:A1",
         "@type": ["https://example.com/Vehicle"],
         "https://example.com/isParkedIn": [{
@@ -1412,7 +1411,7 @@ fn vehicle_parked_in(parking: &str) -> Value {
 
 /// A parking of `parking_type` whose `category` is `category`.
 fn parking(parking_id: &str, category: &str, parking_type: &str) -> Value {
-    serde_json::json!({
+    sonic_rs::json!({
         "@id": parking_id,
         "@type": [parking_type],
         "https://example.com/category": [{
@@ -1475,15 +1474,18 @@ fn station(objects: &[&str]) -> Value {
     let instances: Vec<Value> = objects
         .iter()
         .enumerate()
-        .map(|(index, object)| match index {
-            0 => serde_json::json!({"https://uri.etsi.org/ngsi-ld/hasObject": [{"@id": object}]}),
-            _ => serde_json::json!({
-                "https://uri.etsi.org/ngsi-ld/hasObject": [{"@id": object}],
-                "https://uri.etsi.org/ngsi-ld/datasetId": [{"@id": format!("urn:ngsi-ld:Dataset:{index}")}]
-            }),
+        .map(|(index, object)| {
+            if index == 0 {
+                sonic_rs::json!({"https://uri.etsi.org/ngsi-ld/hasObject": [{"@id": object}]})
+            } else {
+                sonic_rs::json!({
+                    "https://uri.etsi.org/ngsi-ld/hasObject": [{"@id": object}],
+                    "https://uri.etsi.org/ngsi-ld/datasetId": [{"@id": format!("urn:ngsi-ld:Dataset:{index}")}]
+                })
+            }
         })
         .collect();
-    serde_json::json!([{
+    sonic_rs::json!([{
         "@id": "urn:x",
         "@type": ["https://example.com/WeatherStation"],
         "https://example.com/sensor": instances
@@ -1493,7 +1495,7 @@ fn station(objects: &[&str]) -> Value {
 /// The linked Entity `id` of the example `types`, whose `humidity` is `humidity`.
 fn sensing(id: &str, types: &[&str], humidity: i32) -> Value {
     let types: Vec<String> = types.iter().map(|name| format!("https://example.com/{name}")).collect();
-    serde_json::json!({
+    sonic_rs::json!({
         "@id": id,
         "@type": types,
         "https://example.com/humidity": [{"https://uri.etsi.org/ngsi-ld/hasValue": [{"@value": humidity}]}]
@@ -1529,7 +1531,7 @@ fn a_linked_entity_counts_when_its_type_is_any_of_the_listed_ones() {
 /// A `ListRelationship` names every Entity of its list, and the list filters each one by its own type.
 #[test]
 fn a_list_relationship_reaches_only_the_listed_entities_of_a_listed_type() {
-    let entity = serde_json::json!([{
+    let entity = sonic_rs::json!([{
         "@id": "urn:x",
         "@type": ["https://example.com/WeatherStation"],
         "https://example.com/sensor": [{
@@ -1547,18 +1549,18 @@ fn a_list_relationship_reaches_only_the_listed_entities_of_a_listed_type() {
 /// A list of one type stands before a further hop, and types the Entity the outer hop reaches.
 #[test]
 fn a_list_of_one_type_before_a_further_hop_types_the_entity_the_outer_hop_reaches() {
-    let entity = serde_json::json!([{
+    let entity = sonic_rs::json!([{
         "@id": "urn:x",
         "@type": ["https://example.com/A"],
         "https://example.com/a": [{"https://uri.etsi.org/ngsi-ld/hasObject": [{"@id": "urn:y"}]}]
     }]);
     let linked = [
-        serde_json::json!({
+        sonic_rs::json!({
             "@id": "urn:y",
             "@type": ["https://example.com/T"],
             "https://example.com/b": [{"https://uri.etsi.org/ngsi-ld/hasObject": [{"@id": "urn:z"}]}]
         }),
-        serde_json::json!({
+        sonic_rs::json!({
             "@id": "urn:z",
             "@type": ["https://example.com/Z"],
             "https://example.com/c": [{"https://uri.etsi.org/ngsi-ld/hasValue": [{"@value": 1}]}]
@@ -1571,18 +1573,18 @@ fn a_list_of_one_type_before_a_further_hop_types_the_entity_the_outer_hop_reache
 /// A list of two types stands before a further hop, and admits the Entity the outer hop reaches when it is of either.
 #[test]
 fn a_list_of_two_types_before_a_further_hop_admits_an_entity_of_either() {
-    let entity = serde_json::json!([{
+    let entity = sonic_rs::json!([{
         "@id": "urn:x",
         "@type": ["https://example.com/A"],
         "https://example.com/a": [{"https://uri.etsi.org/ngsi-ld/hasObject": [{"@id": "urn:y"}]}]
     }]);
     let linked = [
-        serde_json::json!({
+        sonic_rs::json!({
             "@id": "urn:y",
             "@type": ["https://example.com/T2"],
             "https://example.com/b": [{"https://uri.etsi.org/ngsi-ld/hasObject": [{"@id": "urn:z"}]}]
         }),
-        serde_json::json!({
+        sonic_rs::json!({
             "@id": "urn:z",
             "@type": ["https://example.com/Z"],
             "https://example.com/c": [{"https://uri.etsi.org/ngsi-ld/hasValue": [{"@value": 1}]}]
@@ -1595,18 +1597,18 @@ fn a_list_of_two_types_before_a_further_hop_admits_an_entity_of_either() {
 /// Each hop of a chain takes a list of its own, which types the Entity that hop reaches.
 #[test]
 fn each_hop_of_a_chain_is_typed_by_its_own_list() {
-    let entity = serde_json::json!([{
+    let entity = sonic_rs::json!([{
         "@id": "urn:x",
         "@type": ["https://example.com/A"],
         "https://example.com/a": [{"https://uri.etsi.org/ngsi-ld/hasObject": [{"@id": "urn:y"}]}]
     }]);
     let linked = [
-        serde_json::json!({
+        sonic_rs::json!({
             "@id": "urn:y",
             "@type": ["https://example.com/T1"],
             "https://example.com/b": [{"https://uri.etsi.org/ngsi-ld/hasObject": [{"@id": "urn:z"}]}]
         }),
-        serde_json::json!({
+        sonic_rs::json!({
             "@id": "urn:z",
             "@type": ["https://example.com/T2"],
             "https://example.com/c": [{"https://uri.etsi.org/ngsi-ld/hasValue": [{"@value": 1}]}]
@@ -1620,12 +1622,12 @@ fn each_hop_of_a_chain_is_typed_by_its_own_list() {
 /// A list of two types stands before a plain path.
 #[test]
 fn a_list_of_two_types_before_a_plain_path_selects_through_an_entity_of_either() {
-    let entity = serde_json::json!([{
+    let entity = sonic_rs::json!([{
         "@id": "urn:x",
         "@type": ["https://example.com/A"],
         "https://example.com/a": [{"https://uri.etsi.org/ngsi-ld/hasObject": [{"@id": "urn:y"}]}]
     }]);
-    let linked = [serde_json::json!({
+    let linked = [sonic_rs::json!({
         "@id": "urn:y",
         "@type": ["https://example.com/T1"],
         "https://example.com/b": [{"https://uri.etsi.org/ngsi-ld/hasValue": [{"@value": 1}]}]
@@ -1673,18 +1675,18 @@ fn a_hop_whose_object_names_no_known_entity_resolves_no_target() {
 
 #[test]
 fn two_hops_descend_through_two_linked_levels() {
-    let entity = serde_json::json!([{
+    let entity = sonic_rs::json!([{
         "@id": "urn:a",
         "@type": ["https://example.com/A"],
         "https://example.com/outer": [{"https://uri.etsi.org/ngsi-ld/hasObject": [{"@id": "urn:b"}]}]
     }]);
     let linked = [
-        serde_json::json!({
+        sonic_rs::json!({
             "@id": "urn:b",
             "@type": ["https://example.com/B"],
             "https://example.com/inner": [{"https://uri.etsi.org/ngsi-ld/hasObject": [{"@id": "urn:c"}]}]
         }),
-        serde_json::json!({
+        sonic_rs::json!({
             "@id": "urn:c",
             "@type": ["https://example.com/C"],
             "https://example.com/zone": [{"https://uri.etsi.org/ngsi-ld/hasValue": [{"@value": "north"}]}]
@@ -1706,7 +1708,7 @@ fn two_hops_descend_through_two_linked_levels() {
 /// names, and holds when one of them matches.
 #[test]
 fn a_hop_follows_every_object_of_every_instance() {
-    let entity = serde_json::json!([{
+    let entity = sonic_rs::json!([{
         "@id": "urn:ngsi-ld:Vehicle:A1",
         "@type": ["https://example.com/Vehicle"],
         "https://example.com/isParkedIn": [
@@ -1730,7 +1732,7 @@ fn a_hop_follows_every_object_of_every_instance() {
 /// a URI is crossed into nothing.
 #[test]
 fn a_hop_through_a_property_follows_nothing() {
-    let entity = serde_json::json!([{
+    let entity = sonic_rs::json!([{
         "@id": "urn:ngsi-ld:Vehicle:A1",
         "@type": ["https://example.com/Vehicle"],
         "https://example.com/isParkedIn": [{"https://uri.etsi.org/ngsi-ld/hasValue": [{"@value": DOWNTOWN}]}]
@@ -1742,7 +1744,7 @@ fn a_hop_through_a_property_follows_nothing() {
 /// A Door whose `description` is a language map, and whose `tags` hold two
 /// strings under one language.
 fn door() -> Value {
-    serde_json::json!([{
+    sonic_rs::json!([{
         "@id": "urn:ngsi-ld:Door:1",
         "@type": ["https://example.com/Door"],
         "https://example.com/description": [{
@@ -1994,7 +1996,7 @@ fn a_language_property_with_no_target_language_matches_any_language_value() {
 /// An entity whose instances carry the members a `.` segment can name
 /// besides a sub-attribute.
 fn instance_members_entity() -> Value {
-    serde_json::json!([{
+    sonic_rs::json!([{
         "@id": "urn:ngsi-ld:Sensor:1",
         "@type": ["https://example.com/Sensor"],
         "https://example.com/temperature": [
@@ -2023,7 +2025,7 @@ fn instance_members_entity() -> Value {
 /// literal, and an order or a pattern holds for no array.
 #[test]
 fn a_literal_beside_a_node_is_compared_as_an_element() {
-    let entity = serde_json::json!([{
+    let entity = sonic_rs::json!([{
         "@id": "urn:ngsi-ld:Sensor:4",
         "@type": ["https://example.com/Sensor"],
         "https://example.com/p": [{
@@ -2078,7 +2080,7 @@ fn a_literal_beside_a_node_is_compared_as_an_element() {
 /// several literals has no member.
 #[test]
 fn a_json_literal_value_is_read_by_its_written_keys() {
-    let entity = serde_json::json!([{
+    let entity = sonic_rs::json!([{
         "@id": "urn:ngsi-ld:Sensor:3",
         "@type": ["https://example.com/Sensor"],
         "https://example.com/one": [{
@@ -2137,7 +2139,7 @@ fn the_dataset_of_every_instance_is_addressable() {
 /// A Property declaring a `valueType` and a Relationship declaring one
 /// `objectType`, beside one declaring two.
 fn declared_types_entity() -> Value {
-    serde_json::json!([{
+    sonic_rs::json!([{
         "@id": "urn:ngsi-ld:Sensor:2",
         "@type": ["https://example.com/Sensor"],
         "https://example.com/reading": [{
@@ -2256,7 +2258,7 @@ fn a_unit_code_and_a_creation_time_are_compared_as_their_lexical_forms() {
 
 /// One plain and one typed value in `DateTime` form, and an `observedAt`.
 fn time_value_entity() -> Value {
-    serde_json::json!([{
+    sonic_rs::json!([{
         "@id": "urn:ngsi-ld:Device:1",
         "@type": ["https://example.com/Device"],
         "https://example.com/plain": [{
@@ -2360,7 +2362,7 @@ fn a_structured_value_is_entered_through_the_trailing_path_alone() {
 
 /// A languageMap holding `en-GB`, `en`, `de-Latn-DE` and `fr`.
 fn multilingual_entity() -> Value {
-    serde_json::json!([{
+    sonic_rs::json!([{
         "@id": "urn:ngsi-ld:Building:1",
         "https://example.com/name": [{
             "https://uri.etsi.org/ngsi-ld/hasLanguageMap": [
@@ -2503,8 +2505,8 @@ fn a_resource_member_is_compared_and_one_it_does_not_hold_matches_nothing() {
 /// An entity carrying one Property value for each of the conformance
 /// attributes.
 fn vehicle(vehicle: &ConformanceVehicle) -> Value {
-    let property = |value: Value| serde_json::json!([{"https://uri.etsi.org/ngsi-ld/hasValue": [{"@value": value}]}]);
-    serde_json::json!([{
+    let property = |value: Value| sonic_rs::json!([{"https://uri.etsi.org/ngsi-ld/hasValue": [{"@value": value}]}]);
+    sonic_rs::json!([{
         "@id": "urn:ngsi-ld:Vehicle:A1",
         "@type": ["https://example.com/Vehicle"],
         SPEED.as_str(): property(vehicle.speed.into()),
@@ -2518,7 +2520,7 @@ fn vehicle(vehicle: &ConformanceVehicle) -> Value {
 /// predicate over it, in either polarity.
 #[test]
 fn every_operator_selects_by_value_and_never_an_entity_without_the_attribute() {
-    let absent = serde_json::json!([{"@id": "urn:ngsi-ld:Vehicle:A2", "@type": ["https://example.com/Vehicle"]}]);
+    let absent = sonic_rs::json!([{"@id": "urn:ngsi-ld:Vehicle:A2", "@type": ["https://example.com/Vehicle"]}]);
     for case in CONFORMANCE {
         let expr = case.filter.parse::<Filter<Written>>().expect("parses").into_expanded().expect("absolute names");
         assert!(holds(&expr, &vehicle(&case.selected)), "{} must select its matching entity", case.filter);

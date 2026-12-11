@@ -89,14 +89,14 @@ mod tests {
     use andromeda_tenancy::tenant_ref::TenantRef;
     use chrono::{DateTime, Utc};
     use pretty_assertions::assert_eq;
-    use serde_json::{Value, json};
+    use sonic_rs::{Value, json};
     use std::sync::Arc;
 
     const SPEED: &str = "https://example.org/speed";
 
     /// A periodic subscription on `q=speed>10`, its `q` already expanded.
     fn speeding() -> Subscription {
-        serde_json::from_value(json!({
+        sonic_rs::from_value(&json!({
             "id": "urn:ngsi-ld:Subscription:speeding",
             "type": "Subscription",
             "entities": [{"type": "https://example.org/Vehicle"}],
@@ -145,7 +145,7 @@ mod tests {
                 "https://uri.etsi.org/ngsi-ld/expiresAt": [{"@type": "https://uri.etsi.org/ngsi-ld/DateTime", "@value": expires_at}]
             }]
         }]);
-        EntityState::from_slice(&serde_json::to_vec(&document).expect("JSON")).expect("a stored entity decodes")
+        EntityState::from_slice(&sonic_rs::to_vec(&document).expect("JSON")).expect("a stored entity decodes")
     }
 
     /// Clause 4.22: an instance past its `expiresAt` is invalid, so a periodic
@@ -173,7 +173,7 @@ mod tests {
                 "https://uri.etsi.org/ngsi-ld/hasValue": [{"@value": 20}]
             }]
         }]);
-        EntityState::from_slice(&serde_json::to_vec(&document).expect("JSON")).expect("a stored entity decodes")
+        EntityState::from_slice(&sonic_rs::to_vec(&document).expect("JSON")).expect("a stored entity decodes")
     }
 
     /// Clause 4.22: an Entity past its `expiresAt` is invalid, so a periodic
@@ -228,12 +228,14 @@ mod tests {
     /// entity rather than every one.
     #[test]
     fn a_periodic_geo_q_that_no_longer_compiles_carries_no_entity() {
-        let mut subscription = serde_json::to_value(speeding()).expect("the subscription serialises");
-        subscription["q"] = Value::Null;
+        let mut subscription = sonic_rs::to_string(&speeding())
+            .and_then(|text| sonic_rs::from_str::<Value>(&text))
+            .expect("the subscription serialises");
+        subscription["q"] = Value::new_null();
         // Coordinates a string encodes are read when the `geoQ` is compiled, so
         // ones that are no JSON make a stored `geoQ` that no longer compiles.
         subscription["geoQ"] = json!({"georel": "near;maxDistance==2000", "geometry": "Point", "coordinates": "[1, "});
-        let subscription: Subscription = serde_json::from_value(subscription).expect("valid subscription");
+        let subscription: Subscription = sonic_rs::from_value(&subscription).expect("valid subscription");
         let matched = filtered(
             subscription,
             vec![vehicle("2030-01-01T00:00:00Z")],
@@ -247,7 +249,7 @@ mod tests {
     /// Relationship names, as the sweep gathered it.
     #[test]
     fn a_periodic_hop_reads_the_linked_entity() {
-        let subscription: Subscription = serde_json::from_value(json!({
+        let subscription: Subscription = sonic_rs::from_value(&json!({
             "id": "urn:ngsi-ld:Subscription:parked",
             "type": "Subscription",
             "entities": [{"type": "https://example.org/Vehicle"}],
@@ -268,7 +270,7 @@ mod tests {
                     "https://uri.etsi.org/ngsi-ld/hasObject": [{"@id": parking}]
                 }]
             }]);
-            EntityState::from_slice(&serde_json::to_vec(&document).expect("JSON")).expect("a stored entity decodes")
+            EntityState::from_slice(&sonic_rs::to_vec(&document).expect("JSON")).expect("a stored entity decodes")
         };
         let mut linked = LinkedStates::new();
         for (parking, category) in [("urn:p1", "commercial"), ("urn:p2", "residential")] {
@@ -281,7 +283,7 @@ mod tests {
                 }]
             }]);
             linked.insert(Arc::new(
-                EntityState::from_slice(&serde_json::to_vec(&document).expect("JSON")).expect("a stored entity decodes"),
+                EntityState::from_slice(&sonic_rs::to_vec(&document).expect("JSON")).expect("a stored entity decodes"),
             ));
         }
         let matched = filtered(
@@ -298,10 +300,12 @@ mod tests {
     /// notification carries, whatever it says of them.
     #[test]
     fn a_periodic_subscription_ignores_its_csf() {
-        let mut subscription = serde_json::to_value(speeding()).expect("the subscription serialises");
-        subscription["q"] = Value::Null;
+        let mut subscription = sonic_rs::to_string(&speeding())
+            .and_then(|text| sonic_rs::from_str::<Value>(&text))
+            .expect("the subscription serialises");
+        subscription["q"] = Value::new_null();
         subscription["csf"] = json!(format!("\"{SPEED}\">30"));
-        let subscription: Subscription = serde_json::from_value(subscription).expect("valid subscription");
+        let subscription: Subscription = sonic_rs::from_value(&subscription).expect("valid subscription");
 
         let carried = filtered(
             subscription,
@@ -333,15 +337,17 @@ mod tests {
             }],
             "https://uri.etsi.org/ngsi-ld/scope": [{"@value": "/Spain"}]
         }]);
-        EntityState::from_slice(&serde_json::to_vec(&document).expect("JSON")).expect("a stored entity decodes")
+        EntityState::from_slice(&sonic_rs::to_vec(&document).expect("JSON")).expect("a stored entity decodes")
     }
 
     /// A periodic subscription whose only entity filter is `member`.
     fn filtering_on(member: &str, filter: &Value) -> Subscription {
-        let mut subscription = serde_json::to_value(speeding()).expect("the subscription serialises");
-        subscription["q"] = Value::Null;
+        let mut subscription = sonic_rs::to_string(&speeding())
+            .and_then(|text| sonic_rs::from_str::<Value>(&text))
+            .expect("the subscription serialises");
+        subscription["q"] = Value::new_null();
         subscription[member] = filter.clone();
-        serde_json::from_value(subscription).expect("valid subscription")
+        sonic_rs::from_value(&subscription).expect("valid subscription")
     }
 
     /// Whether the periodic notification at `at` carries the entity.

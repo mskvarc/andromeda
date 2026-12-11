@@ -4,7 +4,7 @@
 //! writes (a whole attribute, a structured member, a language, a member's
 //! value).
 
-use serde_json::{Value, json};
+use sonic_rs::{Object, Value, json};
 
 /// The NGSI-LD core namespace.
 const NGSI_LD: &str = "https://uri.etsi.org/ngsi-ld/";
@@ -14,13 +14,15 @@ const DEFAULT_CONTEXT: &str = "https://uri.etsi.org/ngsi-ld/default-context/";
 const DATE_TIME: &str = "https://uri.etsi.org/ngsi-ld/DateTime";
 
 /// A core IRI.
-fn core(term: &str) -> String {
-    format!("{NGSI_LD}{term}")
+/// Leaked, so a `json!` key borrows it for the whole test.
+fn core(term: &str) -> &'static str {
+    format!("{NGSI_LD}{term}").leak()
 }
 
 /// A default-context IRI.
-fn user(term: &str) -> String {
-    format!("{DEFAULT_CONTEXT}{term}")
+/// Leaked, so a `json!` key borrows it for the whole test.
+fn user(term: &str) -> &'static str {
+    format!("{DEFAULT_CONTEXT}{term}").leak()
 }
 
 /// A `DateTime` value object array.
@@ -39,24 +41,24 @@ pub(crate) fn written_documents() -> Vec<(&'static str, Value)> {
 
 /// A Temporal Evolution of every family the temporal API renders.
 fn temporal_evolution() -> Value {
-    let mut speed_1 = serde_json::Map::new();
-    speed_1.insert("@type".to_owned(), json!([core("Property")]));
-    speed_1.insert(core("hasValue"), json!([{"@value": 120}]));
-    speed_1.insert(core("observedAt"), date_time("2020-01-01T00:00:00Z"));
-    speed_1.insert(core("instanceId"), json!([{"@id": "urn:ngsi-ld:attribute:instance:1"}]));
-    speed_1.insert(core("datasetId"), json!([{"@id": "urn:ngsi-ld:Dataset:d"}]));
-    speed_1.insert(core("createdAt"), date_time("2020-01-01T00:00:01.000000Z"));
-    speed_1.insert(core("modifiedAt"), date_time("2020-01-01T00:00:01.000000Z"));
+    let mut speed_1 = Object::new();
+    speed_1.insert("@type", json!([core("Property")]));
+    speed_1.insert(&core("hasValue"), json!([{"@value": 120}]));
+    speed_1.insert(&core("observedAt"), date_time("2020-01-01T00:00:00Z"));
+    speed_1.insert(&core("instanceId"), json!([{"@id": "urn:ngsi-ld:attribute:instance:1"}]));
+    speed_1.insert(&core("datasetId"), json!([{"@id": "urn:ngsi-ld:Dataset:d"}]));
+    speed_1.insert(&core("createdAt"), date_time("2020-01-01T00:00:01.000000Z"));
+    speed_1.insert(&core("modifiedAt"), date_time("2020-01-01T00:00:01.000000Z"));
     let mut speed_2 = speed_1.clone();
-    speed_2.insert(core("hasValue"), json!([{"@value": 80.25}]));
-    speed_2.insert(core("observedAt"), date_time("2020-01-02T00:00:00Z"));
-    speed_2.insert(core("instanceId"), json!([{"@id": "urn:ngsi-ld:attribute:instance:2"}]));
+    speed_2.insert(&core("hasValue"), json!([{"@value": 80.25}]));
+    speed_2.insert(&core("observedAt"), date_time("2020-01-02T00:00:00Z"));
+    speed_2.insert(&core("instanceId"), json!([{"@id": "urn:ngsi-ld:attribute:instance:2"}]));
     json!([{
         "@id": "urn:ngsi-ld:Vehicle:temporal",
         "@type": [user("Vehicle")],
         (user("speed")): [
-            Value::Object(speed_1),
-            Value::Object(speed_2),
+            speed_1,
+            speed_2,
             {
                 "@type": [core("Property")],
                 (core("hasValue")): [{"@value": "urn:ngsi-ld:null"}],

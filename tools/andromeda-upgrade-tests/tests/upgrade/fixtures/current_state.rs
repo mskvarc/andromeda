@@ -11,7 +11,7 @@ use andromeda_postgresql_seaquery::{
     postgis::{repaired_when_invalid, st_geom_from_text_wgs84},
 };
 use sea_query::{Expr, Func, SimpleExpr};
-use serde_json::Value;
+use sonic_rs::Value;
 use sqlx::PgPool;
 
 /// The instant every seeded row was created and modified at.

@@ -1,7 +1,7 @@
 use crate::attribute::value::NgsiLdValue;
-use andromeda_json_literal::{JsonLiteral, admission::JsonLiteralError, piece::JsonPiece};
+use andromeda_json_literal::{JsonLiteral, admission::JsonLiteralError, raw_json::RawJson};
 use andromeda_ngsi_ld_representation::{compact_node::context_reading::ContextReading, container_terms::ContainerTerms, core_term_aliases::CoreTermAliases};
-use serde_json::{Value, json, value::RawValue};
+use sonic_rs::{Value, json};
 
 /// The value `json` reads as, from the text it is written as.
 fn read(json: &Value) -> Result<NgsiLdValue, JsonLiteralError> {
@@ -10,8 +10,8 @@ fn read(json: &Value) -> Result<NgsiLdValue, JsonLiteralError> {
 
 /// The value the JSON text `text` reads as.
 fn read_text(text: &str) -> Result<NgsiLdValue, JsonLiteralError> {
-    let text = RawValue::from_string(text.to_owned()).expect("the fixture is JSON");
-    NgsiLdValue::from_node(JsonPiece::new(&text))
+    let text = RawJson::validated(text.to_owned()).expect("the fixture is JSON");
+    NgsiLdValue::from_node(text.piece())
 }
 
 /// Clause 4.6.4: "implementations shall preserve the representation of the
@@ -32,7 +32,13 @@ fn a_string_value_is_served_back_in_the_spelling_the_client_wrote() {
         let value = read(&json!(literal)).expect("a string value");
         let expected = JsonLiteral::admit(&json!(literal).to_string()).expect("a literal");
         pretty_assertions::assert_eq!(value, NgsiLdValue::from(expected), "{literal}");
-        pretty_assertions::assert_eq!(serde_json::to_value(&value).expect("serialize"), json!(literal), "{literal}");
+        pretty_assertions::assert_eq!(
+            sonic_rs::to_string(&value)
+                .and_then(|text| sonic_rs::from_str::<Value>(&text))
+                .expect("serialize"),
+            json!(literal),
+            "{literal}"
+        );
     }
 }
 
@@ -49,7 +55,7 @@ fn a_geojson_shaped_value_is_json() {
     ] {
         let read = read_text(value).expect("any JSON value");
         pretty_assertions::assert_eq!(read, NgsiLdValue::from(JsonLiteral::admit(value).expect("a literal")), "{value}");
-        pretty_assertions::assert_eq!(serde_json::to_string(&read).expect("serialize"), value, "{value}");
+        pretty_assertions::assert_eq!(sonic_rs::to_string(&read).expect("serialize"), value, "{value}");
     }
 }
 
@@ -59,7 +65,7 @@ fn a_geojson_shaped_value_is_json() {
 fn an_ordinate_in_a_property_value_keeps_every_digit() {
     let value = r#"{"type":"Point","coordinates":[13.123456789012345678,52.5]}"#;
     let read = read_text(value).expect("any JSON value");
-    pretty_assertions::assert_eq!(serde_json::to_string(&read).expect("serialize"), value);
+    pretty_assertions::assert_eq!(sonic_rs::to_string(&read).expect("serialize"), value);
 }
 
 /// JSON-LD 1.1 section 4.1.6 and API section 6.3.2: a value member holding
@@ -74,8 +80,8 @@ fn a_value_member_holding_the_null_as_a_value_object_is_held_in_the_keyword_spel
     let none = ContainerTerms::none();
     let reading = ContextReading::new(&aliases, &none);
     let held = |text: &str| {
-        let raw = RawValue::from_string(text.to_owned()).expect("the fixture is JSON");
-        NgsiLdValue::of_value_member(reading.read(JsonPiece::new(&raw))).expect("a value")
+        let raw = RawJson::validated(text.to_owned()).expect("the fixture is JSON");
+        NgsiLdValue::of_value_member(reading.read(raw.piece())).expect("a value")
     };
     let keyword_spelling = NgsiLdValue::from(JsonLiteral::admit(r#"{"@value":"urn:ngsi-ld:null"}"#).expect("a literal"));
     for written in [
@@ -99,7 +105,7 @@ fn a_value_member_holding_the_null_as_a_value_object_is_held_in_the_keyword_spel
 /// refused.
 #[test]
 fn a_value_naming_a_member_twice_is_refused() {
-    let text = RawValue::from_string(r#"{"a": 1, "a": 2}"#.to_owned()).expect("JSON text");
-    let read = NgsiLdValue::from_node(JsonPiece::new(&text));
+    let text = RawJson::validated(r#"{"a": 1, "a": 2}"#.to_owned()).expect("JSON text");
+    let read = NgsiLdValue::from_node(text.piece());
     assert!(read.is_err(), "{read:?}");
 }

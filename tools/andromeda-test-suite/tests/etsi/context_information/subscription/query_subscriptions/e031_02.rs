@@ -12,7 +12,7 @@ use ngsi_ld::{
     http::headers::RelationType,
     model::{APPLICATION_LD_JSON, NgsiLdMediaType},
 };
-use serde_json::json;
+use sonic_rs::{Array, JsonContainerTrait, JsonValueTrait, json};
 
 /// Pins: Check that one can query a list of subscriptions: Pagination logic shall be in place
 /// Clause: 5.8.4
@@ -145,9 +145,9 @@ async fn e031_02_03_query_all_subscriptions() -> Result<()> {
     verify_that!(&received, answered(StatusCode::OK))?;
     let received = received?;
     let body = json_body(&received)?;
-    expect_that!(body.as_array().map(Vec::len), some(eq(3)));
-    for pointer in ["/0/type", "/1/type", "/2/type"] {
-        expect_that!(body.pointer(pointer), some(eq(&json!("Subscription"))));
+    expect_that!(body.as_array().map(Array::len), some(eq(3)));
+    for position in 0..3_usize {
+        expect_that!(body.pointer(&sonic_rs::pointer![position, "type"]), some(eq(&json!("Subscription"))));
     }
     expect_page_links(received.head.headers(), &[])?;
 

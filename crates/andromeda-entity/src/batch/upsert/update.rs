@@ -205,7 +205,7 @@ mod tests {
     use andromeda_context_space::context_target::ContextTarget;
     use andromeda_jsonld::context_spec::ContextSpec;
     use andromeda_ngsi_ld_entity::refusal::EntityRefusal;
-    use serde_json::json;
+    use sonic_rs::json;
 
     /// Clause 5.6.8.4 creates an absent Entity by clause 5.6.1, which admits
     /// no NGSI-LD Null, although the update branch's screening admits the Null
@@ -214,7 +214,7 @@ mod tests {
     async fn an_update_mode_upsert_creates_no_entity_typed_as_the_null() {
         let contended = contended_service(Watchers::None).await;
         let id = building_id("null-typed");
-        let entity = serde_json::from_value(json!({"id": id.as_str(), "type": ["Building", "urn:ngsi-ld:null"]})).expect("the compact model reads it");
+        let entity = sonic_rs::from_value(&json!({"id": id.as_str(), "type": ["Building", "urn:ngsi-ld:null"]})).expect("the compact model reads it");
         let admitted = admitted_batch(&contended.service, BatchUpsert(UpsertPolicy::Update), vec![entity], &ContextSpec::core_only()).await;
         let (result, created) = contended
             .service

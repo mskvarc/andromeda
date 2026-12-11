@@ -11,11 +11,11 @@ use andromeda_jsonld::context_spec::ContextSpec;
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, time_prop::TimeProp};
 use andromeda_ngsi_ld_model::{registration::ContextSourceRegistration, temporal::temporal_history::TemporalHistory};
 use pretty_assertions::assert_eq;
-use serde_json::{Value, json};
+use sonic_rs::{Value, json};
 use std::sync::Arc;
 
 fn registration() -> ContextSourceRegistration {
-    serde_json::from_value(json!({
+    sonic_rs::from_value(&json!({
         "id": "urn:ngsi-ld:ContextSourceRegistration:1",
         "type": "ContextSourceRegistration",
         "endpoint": "https://peer.example.org",
@@ -303,7 +303,7 @@ mod shapes {
     use crate::answered_temporal::tests::{answered, ids};
     use andromeda_http_headers::ngsild_warning::{NgsiLdWarning, WarnCode};
     use andromeda_jsonld::context_spec::ContextSpec;
-    use serde_json::{Value, json};
+    use sonic_rs::{JsonValueMutTrait, Value, json};
 
     /// What a route makes of a member written in one shape.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -317,9 +317,9 @@ mod shapes {
 
     /// The history `member` is the one instance of, observed once.
     fn history(member: &str) -> Value {
-        let mut instance: Value = serde_json::from_str(member).expect("the member is JSON");
+        let mut instance: Value = sonic_rs::from_str(member).expect("the member is JSON");
         if let Some(members) = instance.as_object_mut() {
-            members.insert("observedAt".to_owned(), json!("2020-01-01T00:00:00Z"));
+            members.insert("observedAt", json!("2020-01-01T00:00:00Z"));
         }
         json!([instance])
     }

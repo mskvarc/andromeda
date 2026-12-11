@@ -122,20 +122,20 @@ pub enum Spelling {
 impl Spelling {
     /// The JSON of `text` written as this spelling writes a String; the second Scope of [`Spelling::MixedScope`] is
     /// written by [`Spelling::scope`].
-    fn string(self, text: &str) -> serde_json::Value {
+    fn string(self, text: &str) -> sonic_rs::Value {
         match self {
-            Spelling::Bare | Spelling::MixedScope => serde_json::json!(text),
-            Spelling::ValueObjects => serde_json::json!({"@value": text}),
+            Spelling::Bare | Spelling::MixedScope => sonic_rs::json!(text),
+            Spelling::ValueObjects => sonic_rs::json!({"@value": text}),
         }
     }
 
     /// The `scope` member as this spelling writes it.
-    fn scope(self) -> serde_json::Value {
+    fn scope(self) -> sonic_rs::Value {
         let [first, second] = SCOPES;
         match self {
-            Spelling::Bare => serde_json::json!([first, second]),
-            Spelling::ValueObjects => serde_json::json!([{"@value": first}, {"@value": second}]),
-            Spelling::MixedScope => serde_json::json!([first, {"@value": second}]),
+            Spelling::Bare => sonic_rs::json!([first, second]),
+            Spelling::ValueObjects => sonic_rs::json!([{"@value": first}, {"@value": second}]),
+            Spelling::MixedScope => sonic_rs::json!([first, {"@value": second}]),
         }
     }
 }
@@ -158,25 +158,25 @@ pub async fn create_core_strings(broker: &BrokerClient, namespace: &Namespace, p
         .property(namespace.suffixed("other").as_str(), Property::builder(1).observed_at(observed))
         .geo_property(namespace.suffixed("location").as_str(), GeoProperty::builder(point()?).observed_at(observed))
         .build()?;
-    let written = |member: serde_json::Value| member.to_string().parse::<RawJson>();
-    let geometry = serde_json::json!({"type": "Point", "coordinates": [13.4, 52.5]});
+    let written = |member: sonic_rs::Value| member.to_string().parse::<RawJson>();
+    let geometry = sonic_rs::json!({"type": "Point", "coordinates": [13.4, 52.5]});
     let document = UncheckedDocument::from_entity(&entity, Lossless::Normalized)
         .set_member("scope", &written(spelling.scope())?)
         .set_member(
             &names.property,
-            &written(serde_json::json!({"type": "Property", "value": 21, "unitCode": spelling.string("CEL"), "observedAt": OBSERVED_AT}))?,
+            &written(sonic_rs::json!({"type": "Property", "value": 21, "unitCode": spelling.string("CEL"), "observedAt": OBSERVED_AT}))?,
         )
         .set_member(
             &names.geo_property,
-            &written(serde_json::json!({"type": "GeoProperty", "value": geometry, "unitCode": spelling.string("MTR"), "observedAt": OBSERVED_AT}))?,
+            &written(sonic_rs::json!({"type": "GeoProperty", "value": geometry, "unitCode": spelling.string("MTR"), "observedAt": OBSERVED_AT}))?,
         )
         .set_member(
             &names.list_property,
-            &written(serde_json::json!({"type": "ListProperty", "valueList": [1, 2], "unitCode": spelling.string("CEL"), "observedAt": OBSERVED_AT}))?,
+            &written(sonic_rs::json!({"type": "ListProperty", "valueList": [1, 2], "unitCode": spelling.string("CEL"), "observedAt": OBSERVED_AT}))?,
         )
         .set_member(
             &names.footprint,
-            &written(serde_json::json!({"type": "GeoProperty", "value": spelling.string(POINT_TEXT), "observedAt": OBSERVED_AT}))?,
+            &written(sonic_rs::json!({"type": "GeoProperty", "value": spelling.string(POINT_TEXT), "observedAt": OBSERVED_AT}))?,
         );
     let request = broker.unchecked(&CreateEntity::builder().entity(&entity).build())?.document(&document);
     expect_that!(&broker.send_unchecked(request).await, answered(StatusCode::CREATED), "Create Entity");
@@ -189,7 +189,7 @@ pub async fn create_core_strings(broker: &BrokerClient, namespace: &Namespace, p
 /// # Errors
 ///
 /// Fails when a read does not answer 200.
-pub async fn expect_core_string(client: &BrokerClient, probe: &Probe, string: CoreString<'_>, expected: &serde_json::Value, label: &str) -> Result<()> {
+pub async fn expect_core_string(client: &BrokerClient, probe: &Probe, string: CoreString<'_>, expected: &sonic_rs::Value, label: &str) -> Result<()> {
     for reading in Reading::ALL {
         let Some(path) = string.path(reading) else {
             continue;

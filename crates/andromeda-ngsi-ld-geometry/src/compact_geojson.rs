@@ -39,7 +39,7 @@ impl GeometryForm {
     /// positions, and [`GeometryError::LinearRing`] for a Polygon ring that is
     /// open or holds fewer than four.
     pub fn from_compact_text(text: &str) -> Result<GeometryForm, GeometryError> {
-        let mut reader = serde_json::Deserializer::from_str(text);
+        let mut reader = sonic_rs::Deserializer::from_str(text);
         let written = WrittenGeometry::deserialize_without_foreign_members(&mut reader).map_err(GeometryError::EncodedNotJson)?;
         reader.end().map_err(GeometryError::EncodedNotJson)?;
         written.into_geometry().map(|geometry| geometry.into_parts().0)
@@ -55,7 +55,7 @@ mod tests {
         geojson_oracle::{OracleRefusal, through_geojson},
         position::PositionError,
     };
-    use serde_json::{Value, json};
+    use sonic_rs::{Value, json};
 
     /// Read `value` as the compact `GeoJSON` text it is written as.
     fn read(value: &Value) -> Result<GeometryForm, GeometryError> {
@@ -156,9 +156,9 @@ mod tests {
         assert!(matches!(read(&collection), Err(GeometryError::GeometryCollectionUnsupported)));
     }
 
-    /// An arbitrary-precision decimal reads as the double nearest to it.
+    /// A decimal finer than a double reads as the double nearest to it.
     #[test]
-    fn an_arbitrary_precision_ordinate_reads_as_its_nearest_double() {
+    fn an_ordinate_finer_than_a_double_reads_as_its_nearest_double() {
         let GeometryForm::Point(point) =
             GeometryForm::from_compact_text(r#"{"type": "Point", "coordinates": [14.550000000000000001, 46.05]}"#).expect("a point")
         else {

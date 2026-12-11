@@ -19,7 +19,7 @@ use ngsi_ld::{
     http::headers::Accept,
     query::{temporal_query, type_selection},
 };
-use serde_json::{Value, json};
+use sonic_rs::{Array, JsonContainerTrait, JsonValueTrait, Value, json};
 
 /// Registers the terms of the cases and creates Vehicle `<ns>-1` observed on 2020-08-01, and Vehicles `<ns>-2` and
 /// `<ns>-3` observed on 2020-09-01, in the vocabulary's context.
@@ -65,7 +65,7 @@ async fn e021_11_01_query_some_entities() -> Result<()> {
     let vocabulary = create_vehicles(&broker, &namespace).await?;
 
     let body = limited_query(&broker, &vocabulary, 2).await?;
-    expect_that!(body.as_array().map(Vec::len), some(eq(2)));
+    expect_that!(body.as_array().map(Array::len), some(eq(2)));
     expect_that!(vehicles_only(&body, 2), is_true());
 
     delete_temporal_entities(
@@ -87,7 +87,7 @@ async fn e021_11_02_query_all_entities() -> Result<()> {
     let vocabulary = create_vehicles(&broker, &namespace).await?;
 
     let body = limited_query(&broker, &vocabulary, 3).await?;
-    expect_that!(body.as_array().map(Vec::len), some(eq(3)));
+    expect_that!(body.as_array().map(Array::len), some(eq(3)));
     expect_that!(vehicles_only(&body, 3), is_true());
 
     delete_temporal_entities(

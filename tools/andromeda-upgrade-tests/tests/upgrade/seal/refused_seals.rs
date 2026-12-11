@@ -26,7 +26,7 @@ use crate::fixtures::{
 };
 use andromeda_upgrade_tests::release_schema::SealedRelease;
 use pretty_assertions::assert_eq;
-use serde_json::{Value, json};
+use sonic_rs::{Value, json};
 
 /// The expanded `created` member name.
 const CREATED: &str = "http://purl.org/dc/terms/created";

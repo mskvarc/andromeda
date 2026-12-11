@@ -87,7 +87,7 @@ mod tests {
     use andromeda_ngsi_ld_model::temporal::TemporalValue;
     use andromeda_ngsi_ld_vocabulary::expanded::{classes as expanded_classes, properties as expanded_properties};
     use chrono::{DateTime, Utc};
-    use serde_json::{Value, json};
+    use sonic_rs::{Value, json};
 
     const PROPERTY: &str = "https://uri.etsi.org/ngsi-ld/Property";
     const RELATIONSHIP: &str = "https://uri.etsi.org/ngsi-ld/Relationship";
@@ -95,7 +95,7 @@ mod tests {
     /// What the expanded instance `instance` of `speed` records.
     fn read(instance: &Value) -> Option<WrittenInstance> {
         let attribute: AttributeName = "https://example.org/speed".parse().expect("a valid attribute name");
-        let document = InstanceDocument::from_slice(&attribute, &serde_json::to_vec(instance).expect("JSON")).expect("an expanded instance");
+        let document = InstanceDocument::from_slice(&attribute, &sonic_rs::to_vec(instance).expect("JSON")).expect("an expanded instance");
         WrittenInstance::read(document).expect("a readable instance")
     }
 
@@ -197,7 +197,7 @@ mod tests {
             expanded_properties::VALUE.as_str(): [{"@value": "urn:ngsi-ld:null"}],
             expanded_properties::OBSERVED_AT.as_str(): [{"@value": "2024-01-01T01:00:00+01:00"}]
         });
-        let error = InstanceDocument::from_slice(&attribute, &serde_json::to_vec(&instance).expect("JSON")).expect_err("a numeric offset is not the UTC form");
+        let error = InstanceDocument::from_slice(&attribute, &sonic_rs::to_vec(&instance).expect("JSON")).expect_err("a numeric offset is not the UTC form");
         assert!(error.to_string().contains("observedAt"), "{error}");
     }
 }

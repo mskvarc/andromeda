@@ -19,6 +19,7 @@ use andromeda_test_suite::{broker, context_source::ContextSource, namespace::Nam
 use googletest::prelude::*;
 use http::{Method, StatusCode};
 use ngsi_ld::{http::headers::Accept, query::Locality, registration::RegistrationMode};
+use sonic_rs::JsonValueTrait;
 
 /// Pins: Verify that, when one has an inclusive registration on a Context Broker with redirectionOps, one is able to
 /// delete entities attributes on a Context Source too
@@ -54,7 +55,7 @@ async fn d006_01_inc_delete_entity_attributes() -> Result<()> {
         .send()
         .await;
     verify_that!(&retrieved, answered(StatusCode::OK))?;
-    expect_that!(json_body(&retrieved?)?.pointer("/speed"), some(anything()));
+    expect_that!(json_body(&retrieved?)?.pointer(&sonic_rs::pointer!["speed"]), some(anything()));
     unregister(&broker, &namespace, 1).await?;
     delete_entities(&broker, &[&id]).await;
     Ok(())

@@ -351,6 +351,7 @@ mod tests {
     };
     use andromeda_ngsi_ld_lexicon::{attribute_iri::AttributeIri, identifier::Identifier, positive_milliseconds::PositiveMilliseconds};
     use chrono::{TimeZone, Utc};
+    use sonic_rs::{JsonValueMutTrait, JsonValueTrait};
     use std::{
         num::{NonZeroU32, NonZeroU64},
         str::FromStr,
@@ -361,9 +362,9 @@ mod tests {
     /// silently read as the default of one hop.
     #[test]
     fn a_notification_join_level_of_zero_is_rejected() {
-        let raw = serde_json::json!({"endpoint": {"uri": "https://example.com/notify"}, "join": "flat", "joinLevel": 0});
+        let raw = sonic_rs::json!({"endpoint": {"uri": "https://example.com/notify"}, "join": "flat", "joinLevel": 0});
 
-        let parsed = serde_json::from_value::<NotificationParams>(raw);
+        let parsed = sonic_rs::from_value::<NotificationParams>(&raw);
 
         assert!(parsed.is_err());
     }
@@ -371,9 +372,9 @@ mod tests {
     /// A positive `joinLevel` parses to exactly the depth it names.
     #[test]
     fn a_positive_notification_join_level_parses_to_that_depth() {
-        let raw = serde_json::json!({"endpoint": {"uri": "https://example.com/notify"}, "join": "flat", "joinLevel": 7});
+        let raw = sonic_rs::json!({"endpoint": {"uri": "https://example.com/notify"}, "join": "flat", "joinLevel": 7});
 
-        let parsed = serde_json::from_value::<NotificationParams>(raw).expect("parses");
+        let parsed = sonic_rs::from_value::<NotificationParams>(&raw).expect("parses");
 
         assert_eq!(parsed.join_level.map(NonZeroU32::get), Some(7));
         assert_eq!(parsed.effective_join_level().get(), 7);
@@ -382,9 +383,9 @@ mod tests {
     /// Table 5.2.14.1-1: an absent `joinLevel` follows one hop.
     #[test]
     fn an_absent_notification_join_level_follows_one_hop() {
-        let raw = serde_json::json!({"endpoint": {"uri": "https://example.com/notify"}, "join": "flat"});
+        let raw = sonic_rs::json!({"endpoint": {"uri": "https://example.com/notify"}, "join": "flat"});
 
-        let parsed = serde_json::from_value::<NotificationParams>(raw).expect("parses");
+        let parsed = sonic_rs::from_value::<NotificationParams>(&raw).expect("parses");
 
         assert_eq!(parsed.effective_join_level().get(), 1);
     }
@@ -421,8 +422,8 @@ mod tests {
 
     /// One subscription carrying every member clause 5.2.12 defines, so the
     /// flattened groups are proven to leave the wire form flat.
-    fn fully_populated_subscription() -> serde_json::Value {
-        serde_json::json!({
+    fn fully_populated_subscription() -> sonic_rs::Value {
+        sonic_rs::json!({
             "id": "urn:ngsi-ld:Subscription:1",
             "type": "Subscription",
             "subscriptionName": "speeding",
@@ -462,22 +463,27 @@ mod tests {
     #[test]
     fn a_subscription_reserialises_to_the_flat_object_it_was_read_from() {
         let original = fully_populated_subscription();
-        let subscription: Subscription = serde_json::from_value(original.clone()).expect("subscription parses");
-        pretty_assertions::assert_eq!(serde_json::to_value(&subscription).expect("serialises"), original);
+        let subscription: Subscription = sonic_rs::from_value(&original).expect("subscription parses");
+        pretty_assertions::assert_eq!(
+            sonic_rs::to_string(&subscription)
+                .and_then(|text| sonic_rs::from_str::<sonic_rs::Value>(&text))
+                .expect("serialises"),
+            original
+        );
     }
 
     /// Table 5.2.12-1 gives `type` cardinality 1.
     #[test]
     fn a_subscription_without_its_type_does_not_parse() {
         let mut untyped = fully_populated_subscription();
-        let removed = untyped.as_object_mut().and_then(|members| members.remove("type"));
-        pretty_assertions::assert_eq!(removed, Some(serde_json::json!("Subscription")));
-        assert!(serde_json::from_value::<Subscription>(untyped).is_err());
+        let removed = untyped.as_object_mut().and_then(|members| members.remove(&"type"));
+        pretty_assertions::assert_eq!(removed, Some(sonic_rs::json!("Subscription")));
+        assert!(sonic_rs::from_value::<Subscription>(&untyped).is_err());
     }
 
     #[test]
     fn a_subscription_builder_produces_the_same_value_as_the_parsed_form() {
-        let parsed: Subscription = serde_json::from_value(fully_populated_subscription()).expect("subscription parses");
+        let parsed: Subscription = sonic_rs::from_value(&fully_populated_subscription()).expect("subscription parses");
         let built = Subscription::builder()
             .id(parsed.id.clone())
             .subscription_name(parsed.subscription_name.clone())
@@ -489,8 +495,12 @@ mod tests {
             .lifecycle(parsed.lifecycle.clone())
             .build();
         pretty_assertions::assert_eq!(
-            serde_json::to_value(&built).expect("serialises"),
-            serde_json::to_value(&parsed).expect("serialises")
+            sonic_rs::to_string(&built)
+                .and_then(|text| sonic_rs::from_str::<sonic_rs::Value>(&text))
+                .expect("serialises"),
+            sonic_rs::to_string(&parsed)
+                .and_then(|text| sonic_rs::from_str::<sonic_rs::Value>(&text))
+                .expect("serialises")
         );
     }
 
@@ -498,7 +508,7 @@ mod tests {
     fn a_subscription_builder_defaults_every_group_that_carries_no_required_member() {
         let built = Subscription::builder()
             .id("urn:ngsi-ld:Subscription:2".parse::<Identifier>().expect("valid id"))
-            .notification(serde_json::from_value(serde_json::json!({"endpoint": {"uri": "https://receiver.example.com/notify"}})).expect("endpoint"))
+            .notification(sonic_rs::from_value(&sonic_rs::json!({"endpoint": {"uri": "https://receiver.example.com/notify"}})).expect("endpoint"))
             .lifecycle(
                 SubscriptionLifecycle::builder()
                     .standing(SubscriptionStanding {
@@ -519,7 +529,7 @@ mod tests {
     #[test]
     fn a_subscription_endpoint_uri_is_an_absolute_url() {
         let endpoint: Endpoint =
-            serde_json::from_value(serde_json::json!({"uri": "https://receiver.example.com/notify", "accept": "application/json"})).expect("parses");
+            sonic_rs::from_value(&sonic_rs::json!({"uri": "https://receiver.example.com/notify", "accept": "application/json"})).expect("parses");
         pretty_assertions::assert_eq!(endpoint.uri.url().scheme(), "https");
         pretty_assertions::assert_eq!(endpoint.uri.url().host_str(), Some("receiver.example.com"));
     }
@@ -529,23 +539,23 @@ mod tests {
     /// (clause 5.2.2) are accepted.
     #[test]
     fn an_unknown_endpoint_member_is_refused_naming_it() {
-        let error = serde_json::from_value::<Endpoint>(serde_json::json!({"uri": "https://receiver.example.com/notify", "protcol": "http"}))
+        let error = sonic_rs::from_value::<Endpoint>(&sonic_rs::json!({"uri": "https://receiver.example.com/notify", "protcol": "http"}))
             .expect_err("an unknown member is refused");
         assert!(error.to_string().contains("unknown field `protcol`"), "got {error}");
-        let accepted = serde_json::from_value::<Endpoint>(
-            serde_json::json!({"uri": "https://receiver.example.com/notify", "createdAt": "2024-01-01T00:00:00Z", "modifiedAt": null}),
+        let accepted = sonic_rs::from_value::<Endpoint>(
+            &sonic_rs::json!({"uri": "https://receiver.example.com/notify", "createdAt": "2024-01-01T00:00:00Z", "modifiedAt": null}),
         );
         assert!(accepted.is_ok(), "got {accepted:?}");
     }
 
     #[test]
     fn a_subscription_endpoint_rejects_a_relative_uri() {
-        assert!(serde_json::from_value::<Endpoint>(serde_json::json!({"uri": "/notify"})).is_err());
+        assert!(sonic_rs::from_value::<Endpoint>(&sonic_rs::json!({"uri": "/notify"})).is_err());
     }
 
     #[test]
     fn a_subscription_endpoint_accepts_an_mqtt_target() {
-        let endpoint: Endpoint = serde_json::from_value(serde_json::json!({"uri": "mqtt://broker.example.com:1883/topic"})).expect("parses");
+        let endpoint: Endpoint = sonic_rs::from_value(&sonic_rs::json!({"uri": "mqtt://broker.example.com:1883/topic"})).expect("parses");
         pretty_assertions::assert_eq!(endpoint.uri.url().scheme(), "mqtt");
         assert!(endpoint.accept.is_none());
     }
@@ -553,7 +563,7 @@ mod tests {
     #[test]
     fn a_subscription_endpoint_accept_is_one_of_the_notification_media_types() {
         let endpoint: Endpoint =
-            serde_json::from_value(serde_json::json!({"uri": "https://receiver.example.com/notify", "accept": "application/ld+json"})).expect("parses");
+            sonic_rs::from_value(&sonic_rs::json!({"uri": "https://receiver.example.com/notify", "accept": "application/ld+json"})).expect("parses");
         pretty_assertions::assert_eq!(endpoint.accept, Some(NotificationMediaType::JsonLd));
     }
 
@@ -561,7 +571,7 @@ mod tests {
     #[test]
     fn a_subscription_endpoint_rejects_an_accept_outside_the_three() {
         for refused in ["not a media type", "application/xml"] {
-            assert!(serde_json::from_value::<Endpoint>(serde_json::json!({"uri": "https://receiver.example.com/notify", "accept": refused})).is_err());
+            assert!(sonic_rs::from_value::<Endpoint>(&sonic_rs::json!({"uri": "https://receiver.example.com/notify", "accept": refused})).is_err());
         }
     }
 
@@ -580,7 +590,7 @@ mod tests {
     /// silently ignored member.
     #[test]
     fn a_subscription_endpoint_carries_its_cooldown_and_timeout_in_milliseconds() {
-        let endpoint: Endpoint = serde_json::from_value(serde_json::json!({
+        let endpoint: Endpoint = sonic_rs::from_value(&sonic_rs::json!({
             "uri": "https://receiver.example.com/notify",
             "cooldown": 250,
             "timeout": 1500
@@ -589,8 +599,10 @@ mod tests {
         pretty_assertions::assert_eq!(endpoint.cooldown.map(PositiveMilliseconds::get), Some(250));
         pretty_assertions::assert_eq!(endpoint.timeout.map(PositiveMilliseconds::get), Some(1500));
         pretty_assertions::assert_eq!(
-            serde_json::to_value(&endpoint).expect("serialises"),
-            serde_json::json!({"uri": "https://receiver.example.com/notify", "cooldown": 250, "timeout": 1500})
+            sonic_rs::to_string(&endpoint)
+                .and_then(|text| sonic_rs::from_str::<sonic_rs::Value>(&text))
+                .expect("serialises"),
+            sonic_rs::json!({"uri": "https://receiver.example.com/notify", "cooldown": 250, "timeout": 1500})
         );
     }
 
@@ -598,14 +610,14 @@ mod tests {
     #[test]
     fn a_subscription_endpoint_rejects_a_non_positive_cooldown_or_timeout() {
         for wire in [
-            serde_json::json!({"uri": "https://receiver.example.com/notify", "cooldown": 0}),
-            serde_json::json!({"uri": "https://receiver.example.com/notify", "cooldown": -1}),
-            serde_json::json!({"uri": "https://receiver.example.com/notify", "cooldown": "abc"}),
-            serde_json::json!({"uri": "https://receiver.example.com/notify", "timeout": 0}),
-            serde_json::json!({"uri": "https://receiver.example.com/notify", "timeout": -1}),
-            serde_json::json!({"uri": "https://receiver.example.com/notify", "timeout": 1.5}),
+            sonic_rs::json!({"uri": "https://receiver.example.com/notify", "cooldown": 0}),
+            sonic_rs::json!({"uri": "https://receiver.example.com/notify", "cooldown": -1}),
+            sonic_rs::json!({"uri": "https://receiver.example.com/notify", "cooldown": "abc"}),
+            sonic_rs::json!({"uri": "https://receiver.example.com/notify", "timeout": 0}),
+            sonic_rs::json!({"uri": "https://receiver.example.com/notify", "timeout": -1}),
+            sonic_rs::json!({"uri": "https://receiver.example.com/notify", "timeout": 1.5}),
         ] {
-            assert!(serde_json::from_value::<Endpoint>(wire.clone()).is_err(), "{wire} must be rejected");
+            assert!(sonic_rs::from_value::<Endpoint>(&wire).is_err(), "{wire} must be rejected");
         }
     }
 
@@ -613,7 +625,7 @@ mod tests {
     /// query or retrieve of a subscription reports.
     #[test]
     fn notification_parameters_carry_the_times_failed_counter() {
-        let notification: NotificationParams = serde_json::from_value(serde_json::json!({
+        let notification: NotificationParams = sonic_rs::from_value(&sonic_rs::json!({
             "endpoint": {"uri": "https://receiver.example.com/notify"},
             "timesSent": 7,
             "timesFailed": 3
@@ -629,10 +641,10 @@ mod tests {
     #[test]
     fn a_delivery_counter_of_zero_is_outside_the_notification_parameters() {
         for wire in [
-            serde_json::json!({"endpoint": {"uri": "https://receiver.example.com/notify"}, "timesSent": 0}),
-            serde_json::json!({"endpoint": {"uri": "https://receiver.example.com/notify"}, "timesFailed": 0}),
+            sonic_rs::json!({"endpoint": {"uri": "https://receiver.example.com/notify"}, "timesSent": 0}),
+            sonic_rs::json!({"endpoint": {"uri": "https://receiver.example.com/notify"}, "timesFailed": 0}),
         ] {
-            assert!(serde_json::from_value::<NotificationParams>(wire.clone()).is_err(), "{wire} must be rejected");
+            assert!(sonic_rs::from_value::<NotificationParams>(&wire).is_err(), "{wire} must be rejected");
         }
     }
 
@@ -641,8 +653,10 @@ mod tests {
     #[test]
     fn an_unmoved_delivery_counter_renders_as_an_absent_member() {
         let notification: NotificationParams =
-            serde_json::from_value(serde_json::json!({"endpoint": {"uri": "https://receiver.example.com/notify"}})).expect("parses");
-        let rendered = serde_json::to_value(&notification).expect("renders");
+            sonic_rs::from_value(&sonic_rs::json!({"endpoint": {"uri": "https://receiver.example.com/notify"}})).expect("parses");
+        let rendered = sonic_rs::to_string(&notification)
+            .and_then(|text| sonic_rs::from_str::<sonic_rs::Value>(&text))
+            .expect("renders");
         assert!(rendered.get("timesSent").is_none(), "{rendered}");
         assert!(rendered.get("timesFailed").is_none(), "{rendered}");
     }
@@ -651,8 +665,8 @@ mod tests {
     /// holding a comma separated list of attribute names, not an array.
     #[test]
     fn subscription_filters_read_expand_values_and_json_keys_as_comma_separated_names() {
-        let filters: SubscriptionFilters = serde_json::from_value(
-            serde_json::json!({"expandValues": "https://example.com/speed,https://example.com/colour", "jsonKeys": "https://example.com/payload"}),
+        let filters: SubscriptionFilters = sonic_rs::from_value(
+            &sonic_rs::json!({"expandValues": "https://example.com/speed,https://example.com/colour", "jsonKeys": "https://example.com/payload"}),
         )
         .expect("parses");
         pretty_assertions::assert_eq!(
@@ -670,14 +684,16 @@ mod tests {
             Some(vec!["https://example.com/payload"])
         );
         pretty_assertions::assert_eq!(
-            serde_json::to_value(&filters).expect("serialises"),
-            serde_json::json!({"expandValues": "https://example.com/speed,https://example.com/colour", "jsonKeys": "https://example.com/payload"})
+            sonic_rs::to_string(&filters)
+                .and_then(|text| sonic_rs::from_str::<sonic_rs::Value>(&text))
+                .expect("serialises"),
+            sonic_rs::json!({"expandValues": "https://example.com/speed,https://example.com/colour", "jsonKeys": "https://example.com/payload"})
         );
     }
 
     #[test]
     fn subscription_filters_reject_an_expand_values_array_or_an_empty_member() {
-        assert!(serde_json::from_value::<SubscriptionFilters>(serde_json::json!({"expandValues": ["speed"]})).is_err());
-        assert!(serde_json::from_value::<SubscriptionFilters>(serde_json::json!({"jsonKeys": "payload,"})).is_err());
+        assert!(sonic_rs::from_value::<SubscriptionFilters>(&sonic_rs::json!({"expandValues": ["speed"]})).is_err());
+        assert!(sonic_rs::from_value::<SubscriptionFilters>(&sonic_rs::json!({"jsonKeys": "payload,"})).is_err());
     }
 }

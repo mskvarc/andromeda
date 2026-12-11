@@ -1,11 +1,7 @@
 //! Encoding a typed value as the `json` a snapshot statement writes.
 
-use crate::{
-    error::ContextStoreError,
-    json_text::optional_json_text,
-    snapshot::unencodable_snapshot_error::UnencodableSnapshotError,
-    store_fault::persistence_error,
-};
+use crate::{error::ContextStoreError, snapshot::unencodable_snapshot_error::UnencodableSnapshotError, store_fault::persistence_error};
+use andromeda_postgresql_json::json_text::optional_json_text;
 use andromeda_postgresql_seaquery::{cast::cast, pg_type::PostgresType};
 use andromeda_snapshot::error::SnapshotError;
 use sea_query::{Expr, Keyword, SimpleExpr};
@@ -20,7 +16,7 @@ use serde::Serialize;
 /// `unencodable` classifies as when the value cannot be written as JSON.
 pub(crate) fn document_text<T: Serialize + ?Sized>(
     value: Option<&T>,
-    unencodable: fn(serde_json::Error) -> UnencodableSnapshotError,
+    unencodable: fn(sonic_rs::Error) -> UnencodableSnapshotError,
 ) -> Result<Option<String>, SnapshotError> {
     optional_json_text(value).map_err(|error| persistence_error::<SnapshotError>(ContextStoreError::from(unencodable(error))))
 }
@@ -37,7 +33,7 @@ pub(crate) fn document_text<T: Serialize + ?Sized>(
 /// `unencodable` classifies as when the value cannot be written as JSON.
 pub(crate) fn optional_json<T: Serialize + ?Sized>(
     value: Option<&T>,
-    unencodable: fn(serde_json::Error) -> UnencodableSnapshotError,
+    unencodable: fn(sonic_rs::Error) -> UnencodableSnapshotError,
 ) -> Result<SimpleExpr, SnapshotError> {
     Ok(document_text(value, unencodable)?.map_or(SimpleExpr::Keyword(Keyword::Null), |text| cast(Expr::val(text), PostgresType::Json)))
 }

@@ -7,15 +7,77 @@
 //! that is not a `JSONPath`, matches nothing and says why, so a requirement of absence never passes on a body that is
 //! no document.
 
+use crate::{path_expression::PathExpression, path_node::PathNode};
 use bytes::Bytes;
 use googletest::{
     description::Description,
     matcher::{Matcher, MatcherBase, MatcherResult},
 };
 use regex::Regex;
-use serde_json::Value;
-use serde_json_path::JsonPath;
+use sonic_rs::{Number, Value};
 use wiremock::Request;
+
+/// A value a matcher expects at a path: JSON itself, text, a boolean or a number.
+pub trait ExpectedJson {
+    /// The expectation as JSON.
+    fn into_json(self) -> Value;
+}
+
+impl ExpectedJson for Value {
+    fn into_json(self) -> Value {
+        self
+    }
+}
+
+impl ExpectedJson for &Value {
+    fn into_json(self) -> Value {
+        self.clone()
+    }
+}
+
+impl ExpectedJson for &str {
+    fn into_json(self) -> Value {
+        Value::from(self)
+    }
+}
+
+impl ExpectedJson for String {
+    fn into_json(self) -> Value {
+        Value::from(self.as_str())
+    }
+}
+
+impl<T: ExpectedJson> ExpectedJson for Vec<T> {
+    fn into_json(self) -> Value {
+        Value::from(self.into_iter().map(ExpectedJson::into_json).collect::<Vec<Value>>())
+    }
+}
+
+impl ExpectedJson for bool {
+    fn into_json(self) -> Value {
+        Value::from(self)
+    }
+}
+
+/// A float JSON cannot hold (NaN, infinity) is expected as `null`, which no body at a path can match by accident.
+impl ExpectedJson for f64 {
+    fn into_json(self) -> Value {
+        Number::from_f64(self).map_or_else(Value::default, Value::from)
+    }
+}
+
+/// Implements [`ExpectedJson`] for the integer types, each as the JSON number it writes.
+macro_rules! expected_json_for_integers {
+    ($($integer:ty),+) => {
+        $(impl ExpectedJson for $integer {
+            fn into_json(self) -> Value {
+                Value::from(self)
+            }
+        })+
+    };
+}
+
+expected_json_for_integers!(i8, i16, i32, i64, isize, u8, u16, u32, u64, usize);
 
 /// What the body is required to hold at the path.
 #[derive(Debug, Clone)]
@@ -59,8 +121,8 @@ pub fn json_absent(path: &str) -> BodyJson {
 
 /// A body whose one node at `path` equals `expected`.
 #[must_use]
-pub fn json_equals(path: &str, expected: impl Into<Value>) -> BodyJson {
-    BodyJson::new(path, Requirement::Equals(expected.into()))
+pub fn json_equals(path: &str, expected: impl ExpectedJson) -> BodyJson {
+    BodyJson::new(path, Requirement::Equals(expected.into_json()))
 }
 
 /// A body whose one node at `path` is a string matching `pattern` anywhere.
@@ -80,8 +142,8 @@ pub fn json_contains_text(path: &str, text: &str) -> BodyJson {
 
 /// A body whose one node at `path` is an array holding `item`.
 #[must_use]
-pub fn json_includes(path: &str, item: impl Into<Value>) -> BodyJson {
-    BodyJson::new(path, Requirement::Includes(item.into()))
+pub fn json_includes(path: &str, item: impl ExpectedJson) -> BodyJson {
+    BodyJson::new(path, Requirement::Includes(item.into_json()))
 }
 
 /// A body whose node at `path` is an array or object of `count` items or members, or which selects `count` nodes.
@@ -101,26 +163,35 @@ impl BodyJson {
 
     /// Why `body` breaks the requirement, or `None` when it meets it.
     fn mismatch(&self, body: &[u8]) -> Option<String> {
-        let document = match serde_json::from_slice::<Value>(body) {
+        let document = match PathNode::parse(body) {
             Ok(document) => document,
             Err(error) => return Some(format!("is not JSON: {error}")),
         };
-        let path = match self.path.parse::<JsonPath>() {
+        let path = match self.path.parse::<PathExpression>() {
             Ok(path) => path,
-            Err(error) => return Some(format!("cannot be queried, {} is not a JSONPath: {error}", self.path)),
+            Err(error) => return Some(format!("cannot be queried, {error}")),
         };
-        let nodes = path.query(&document).all();
+        let nodes = match path.select(&document) {
+            Ok(nodes) => nodes,
+            Err(error) => return Some(format!("cannot be queried, {error}")),
+        };
         match &self.requirement {
             Requirement::Exists => nodes.is_empty().then(|| "selects nothing".to_owned()),
             Requirement::Absent => (!nodes.is_empty()).then(|| format!("selects {} node(s): {nodes:?}", nodes.len())),
-            Requirement::Equals(expected) => single(&nodes, |node| node == expected),
+            Requirement::Equals(expected) => {
+                let expected = PathNode::from(expected);
+                single(&nodes, |node| *node == expected)
+            }
             Requirement::Matches(pattern) => single(&nodes, |node| node.as_str().is_some_and(|text| pattern.is_match(text))),
             Requirement::ContainsText(text) => single(&nodes, |node| node.as_str().is_some_and(|held| held.contains(text.as_str()))),
-            Requirement::Includes(item) => single(&nodes, |node| node.as_array().is_some_and(|items| items.contains(item))),
+            Requirement::Includes(item) => {
+                let item = PathNode::from(item);
+                single(&nodes, |node| node.as_array().is_some_and(|items| items.contains(&item)))
+            }
             Requirement::Count(count) => {
                 let held = match nodes.as_slice() {
-                    [Value::Array(items)] => items.len(),
-                    [Value::Object(members)] => members.len(),
+                    [PathNode::Array(items)] => items.len(),
+                    [PathNode::Object(members)] => members.len(),
                     [] | [_] | [_, _, ..] => nodes.len(),
                 };
                 (held != *count).then(|| format!("counts {held}"))
@@ -143,7 +214,7 @@ impl BodyJson {
 }
 
 /// Why the one node of `nodes` is not accepted by `accepts`, or why there is not exactly one.
-fn single(nodes: &[&Value], accepts: impl Fn(&Value) -> bool) -> Option<String> {
+fn single(nodes: &[&PathNode], accepts: impl Fn(&PathNode) -> bool) -> Option<String> {
     match nodes {
         [node] => (!accepts(node)).then(|| format!("holds {node}")),
         [] => Some("selects nothing".to_owned()),
@@ -222,7 +293,7 @@ mod tests {
     use crate::body_json::{json_absent, json_contains_text, json_count, json_equals, json_exists, json_includes, json_matches};
     use bytes::Bytes;
     use googletest::prelude::*;
-    use serde_json::json;
+    use sonic_rs::json;
 
     fn body() -> Bytes {
         Bytes::from_static(br#"[{"id":"a","label":{"type":"Property","value":"Hoofdbron","tags":["x","y"]}}]"#)

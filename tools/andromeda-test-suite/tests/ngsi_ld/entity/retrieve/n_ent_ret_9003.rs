@@ -13,7 +13,7 @@ use ngsi_ld::{
     http::{headers::Accept, operation::RepresentationSpelling},
     model::{Entity, Lossless, NgsiLdMediaType, Property},
 };
-use serde_json::json;
+use sonic_rs::json;
 
 /// Pins: Retrieve Entity with options=concise of a Property whose value is a `GeoJSON` Point and which carries
 /// `observedAt` answers it with its type, value and `observedAt`, and that concise attribute written back reads

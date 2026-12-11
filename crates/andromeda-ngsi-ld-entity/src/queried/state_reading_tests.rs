@@ -15,7 +15,7 @@ use andromeda_ngsi_ld_query_evaluation::{
     queried_entity::{linked_entities::NoLinkedEntities, scoped_entity::ScopedEntity},
     scope_query::scope_query_matches,
 };
-use serde_json::{Value, json};
+use sonic_rs::{Value, json};
 use std::sync::Arc;
 
 const PROPERTY: &str = "https://uri.etsi.org/ngsi-ld/Property";
@@ -25,7 +25,7 @@ const DATE_TIME: &str = "https://uri.etsi.org/ngsi-ld/DateTime";
 
 /// Decode a stored document into a state.
 fn state(document: &Value) -> EntityState {
-    EntityState::from_slice(&serde_json::to_vec(document).expect("JSON")).expect("a stored entity decodes")
+    EntityState::from_slice(&sonic_rs::to_vec(document).expect("JSON")).expect("a stored entity decodes")
 }
 
 /// A vehicle with a value of every JSON scalar type, a Relationship and a

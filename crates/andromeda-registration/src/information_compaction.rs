@@ -70,7 +70,7 @@ mod tests {
     use andromeda_jsonld::{context_spec::ContextSpec, engine::processor::JsonLdEngine};
     use andromeda_ngsi_ld_compaction::name_compaction::NameCompaction;
     use andromeda_ngsi_ld_model::registration::info::RegistrationInfo;
-    use serde_json::json;
+    use sonic_rs::json;
 
     /// Names compacted under the core context, resolved offline.
     async fn core_names() -> NameCompaction {
@@ -84,8 +84,8 @@ mod tests {
         )
     }
 
-    fn information(document: serde_json::Value) -> RegistrationInfo {
-        serde_json::from_value(document).expect("a RegistrationInfo")
+    fn information(document: &sonic_rs::Value) -> RegistrationInfo {
+        sonic_rs::from_value(document).expect("a RegistrationInfo")
     }
 
     /// Clause 5.10.4.5: entity types and attribute names in the default
@@ -94,11 +94,11 @@ mod tests {
     #[tokio::test]
     async fn names_compact_under_the_context_and_types_keep_their_shape() {
         let stored = [
-            information(json!({
+            information(&json!({
                 "entities": [{"type": "https://uri.etsi.org/ngsi-ld/default-context/Vehicle", "id": "urn:ngsi-ld:Vehicle:1"}],
                 "propertyNames": ["https://uri.etsi.org/ngsi-ld/default-context/speed", "https://example.com/brand"]
             })),
-            information(json!({
+            information(&json!({
                 "entities": [{"type": ["https://uri.etsi.org/ngsi-ld/default-context/Car", "https://example.com/Bus"], "idPattern": "urn:ngsi-ld:Car:.*"}],
                 "relationshipNames": ["https://uri.etsi.org/ngsi-ld/default-context/owner"]
             })),
@@ -107,7 +107,9 @@ mod tests {
         let compacted = compacted_information(&core_names().await, &stored);
 
         pretty_assertions::assert_eq!(
-            serde_json::to_value(&compacted).expect("serialises"),
+            sonic_rs::to_string(&compacted)
+                .and_then(|text| sonic_rs::from_str::<sonic_rs::Value>(&text))
+                .expect("serialises"),
             json!([
                 {"entities": [{"type": "Vehicle", "id": "urn:ngsi-ld:Vehicle:1"}], "propertyNames": ["speed", "https://example.com/brand"]},
                 {"entities": [{"type": ["Car", "https://example.com/Bus"], "idPattern": "urn:ngsi-ld:Car:.*"}], "relationshipNames": ["owner"]}

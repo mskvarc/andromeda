@@ -106,9 +106,9 @@ mod tests {
 
     #[test]
     fn the_member_is_read_through_the_check() {
-        assert!(serde_json::from_str::<ContextSourceEndpoint>(r#""https://my.csource.org""#).is_ok());
+        assert!(sonic_rs::from_str::<ContextSourceEndpoint>(r#""https://my.csource.org""#).is_ok());
         for refused in [r#""ftp://x/y""#, r#""nope""#] {
-            let refusal = serde_json::from_str::<ContextSourceEndpoint>(refused).expect_err(refused).to_string();
+            let refusal = sonic_rs::from_str::<ContextSourceEndpoint>(refused).expect_err(refused).to_string();
             assert!(refusal.starts_with("endpoint must be an absolute http or https URI"), "{refusal}");
         }
     }

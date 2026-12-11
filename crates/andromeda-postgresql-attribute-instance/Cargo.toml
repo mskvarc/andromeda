@@ -13,6 +13,7 @@ description = "The stored form of one NGSI-LD attribute instance, shared by curr
 workspace = true
 
 [dependencies]
+andromeda-json-literal.workspace = true
 andromeda-ngsi-ld-entity.workspace = true
 andromeda-ngsi-ld-geometry.workspace = true
 andromeda-ngsi-ld-lexicon.workspace = true
@@ -20,6 +21,7 @@ andromeda-ngsi-ld-model.workspace = true
 andromeda-ngsi-ld-number.workspace = true
 andromeda-ngsi-ld-vocabulary.workspace = true
 andromeda-postgresql-encoding.workspace = true
+andromeda-postgresql-json.workspace = true
 andromeda-postgresql-name-dictionary.workspace = true
 andromeda-postgresql-stored-values.workspace = true
 bigdecimal = "0.4.11"
@@ -29,10 +31,11 @@ foldhash = "0.2.0"
 indexmap = "2.14.2"
 langtag = "1.1.0"
 serde = { version = "1.0.230", features = ["derive"] }
-serde_json = { version = "1.0.157", features = ["arbitrary_precision", "raw_value"] }
-sqlx = { version = "0.9.1", features = ["bigdecimal", "runtime-tokio", "postgres", "json", "chrono"] }
+sonic-rs = "0.5.12"
+sqlx = { version = "0.9.1", default-features = false, features = ["bigdecimal", "chrono", "derive", "postgres", "runtime-tokio"] }
 thiserror = "2.0.21"
 
 [dev-dependencies]
 andromeda-architecture-checks.workspace = true
 pretty_assertions = "1.4.1"
+sonic-rs = { version = "0.5.12", features = ["sort_keys"] }

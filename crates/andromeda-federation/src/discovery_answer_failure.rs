@@ -18,7 +18,7 @@ pub(crate) enum DiscoveryAnswerFailure<'a> {
         registration: &'a Identifier,
         /// Why the body does not decode.
         #[source]
-        error: serde_json::Error,
+        error: sonic_rs::Error,
     },
     /// An entity type name does not expand under the context the source spelled it in.
     #[error("a context source answered discovery with an entity type name its context does not expand")]

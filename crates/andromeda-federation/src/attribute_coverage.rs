@@ -139,11 +139,11 @@ mod tests {
     use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, entity_type_name::EntityTypeName, identifier::Identifier};
     use andromeda_ngsi_ld_model::registration::ContextSourceRegistration;
     use indexmap::IndexMap;
-    use serde_json::{Value, json};
+    use sonic_rs::{Value, json};
     use std::borrow::Cow;
 
     fn registration(information: &Value) -> ContextSourceRegistration {
-        serde_json::from_value(json!({
+        sonic_rs::from_value(&json!({
             "id": "urn:ngsi-ld:csr:1",
             "type": "ContextSourceRegistration",
             "endpoint": "https://peer.example.org",

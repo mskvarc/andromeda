@@ -50,7 +50,7 @@ mod tests {
         status::HealthStatus,
     };
     use andromeda_ngsi_ld_lexicon::identifier::Identifier;
-    use serde_json::json;
+    use sonic_rs::{JsonValueTrait, json};
     use std::collections::BTreeMap;
     use urn_rs::{Urn, urn};
 
@@ -95,7 +95,7 @@ mod tests {
 
     #[test]
     fn the_response_serialises_to_the_documented_shape() {
-        let json = serde_json::to_value(sample_response()).expect("serialises");
+        let json = sonic_rs::to_value(&sample_response()).expect("serialises");
 
         let expected = json!({
             "id": "urn:ngsi-ld:HealthCheck:550e8400-e29b-41d4-a716-446655440000",
@@ -130,8 +130,8 @@ mod tests {
     #[test]
     fn the_response_round_trips_through_serde() {
         let response = sample_response();
-        let json = serde_json::to_string(&response).expect("serialises");
-        let deserialized: HealthCheckResponse = serde_json::from_str(&json).expect("parses");
+        let json = sonic_rs::to_string(&response).expect("serialises");
+        let deserialized: HealthCheckResponse = sonic_rs::from_str(&json).expect("parses");
         pretty_assertions::assert_eq!(deserialized, response);
     }
 
@@ -141,7 +141,7 @@ mod tests {
             status: HealthStatus::Up,
             components: BTreeMap::new(),
         };
-        let json = serde_json::to_value(&details).expect("serialises");
+        let json = sonic_rs::to_value(&details).expect("serialises");
         assert!(json.get("components").is_none());
     }
 }

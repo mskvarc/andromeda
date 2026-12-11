@@ -6,9 +6,10 @@ use andromeda_test_suite::{
     json_literal_probes::{CoreWrite, Probe, write_core_value},
     json_literal_reads::{Subject, expect_everywhere},
     namespace::Namespace,
+    written_value::written_value,
 };
 use googletest::prelude::*;
-use serde_json::{Value, json};
+use sonic_rs::json;
 
 /// The scalars each written as the JSON literal `{"@type": "@json", "@value": <scalar>}`.
 const SCALARS: [&str; 4] = ["5", r#""text""#, "true", "null"];
@@ -29,7 +30,7 @@ async fn n_tmp_cwh_9034_a_json_literal_holding_a_scalar_keeps_its_type_in_the_in
         for (index, scalar) in SCALARS.into_iter().enumerate() {
             let probe = Probe::numbered(&namespace, offset + index)?;
             write_core_value(&broker, &probe, write, &format!(r#"{{"@type": "@json", "@value": {scalar}}}"#)).await?;
-            probes.push((probe, write, serde_json::from_str::<Value>(scalar)?));
+            probes.push((probe, write, written_value(scalar.as_bytes())?));
         }
     }
     let core = reader(&broker, &namespace, Route::Core, Terms::None).await?;

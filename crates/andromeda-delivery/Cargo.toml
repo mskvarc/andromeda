@@ -20,24 +20,26 @@ andromeda-json-literal.workspace = true
 andromeda-jsonld.workspace = true
 andromeda-ngsi-ld-lexicon.workspace = true
 andromeda-ngsi-ld-model.workspace = true
+andromeda-ngsi-ld-number.workspace = true
 andromeda-ngsi-ld-vocabulary.workspace = true
 andromeda-outbound-http.workspace = true
 andromeda-retry.workspace = true
 andromeda-telemetry.workspace = true
 async-trait = "0.1.92"
+bytes = "1.12.2"
 chrono = "0.4.45"
 dashmap = { version = "6.2.1", features = ["inline"] }
 derive_more = { version = "2.1.1", features = ["display"] }
 headers = "0.4.2"
 humantime = "2.4.0"
 iri-rs = "4.1.1"
-reqwest = { version = "0.13.5", features = ["json"] }
+reqwest = "0.13.5"
 rumqttc = { version = "0.25.1", features = ["use-rustls-no-provider"] }
 rustls = { version = "0.23.48", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
 rustls-platform-verifier = "0.7.1"
 secrecy = "0.10.3"
 serde = "1.0.230"
-serde_json = { version = "1.0.157", features = ["arbitrary_precision", "raw_value"] }
+sonic-rs = "0.5.12"
 strum = { version = "0.28.0", features = ["derive"] }
 thiserror = "2.0.21"
 tokio = { version = "1.54.1", features = ["macros", "net", "rt", "sync", "time"] }
@@ -48,6 +50,6 @@ uuid = { version = "1.29.3", features = ["fast-rng", "v4"] }
 
 [dev-dependencies]
 andromeda-architecture-checks.workspace = true
-bytes = "1.12.2"
 pretty_assertions = "1.4.1"
+sonic-rs = { version = "0.5.12", features = ["sort_keys"] }
 tokio = { version = "1.54.1", features = ["io-util", "macros", "rt-multi-thread"] }

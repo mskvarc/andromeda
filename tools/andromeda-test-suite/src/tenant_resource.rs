@@ -63,7 +63,7 @@ pub struct TenantResource {
 pub enum TenantResourceError {
     /// The body is not the JSON of a Tenant resource.
     #[error("the body is not a Tenant resource")]
-    NotATenant(#[source] serde_json::Error),
+    NotATenant(#[source] sonic_rs::Error),
 }
 
 impl TenantResource {
@@ -73,7 +73,7 @@ impl TenantResource {
     ///
     /// Returns [`TenantResourceError`] when the body is not a Tenant resource.
     pub fn read(response: &Response<Bytes>) -> Result<TenantResource, TenantResourceError> {
-        serde_json::from_slice(response.body()).map_err(TenantResourceError::NotATenant)
+        sonic_rs::from_slice(response.body()).map_err(TenantResourceError::NotATenant)
     }
 
     /// The Tenant resources the collection `response` carries, in the order it lists them.
@@ -82,7 +82,7 @@ impl TenantResource {
     ///
     /// Returns [`TenantResourceError`] when the body is not an array of Tenant resources.
     pub fn read_all(response: &Response<Bytes>) -> Result<Vec<TenantResource>, TenantResourceError> {
-        serde_json::from_slice(response.body()).map_err(TenantResourceError::NotATenant)
+        sonic_rs::from_slice(response.body()).map_err(TenantResourceError::NotATenant)
     }
 }
 

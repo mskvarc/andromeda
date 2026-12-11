@@ -50,6 +50,7 @@ andromeda_architecture_checks::dependency_boundary! {
         "andromeda-jsonld",
         "andromeda-ngsi-ld-lexicon",
         "andromeda-ngsi-ld-model",
+        "andromeda-ngsi-ld-number",
         "andromeda-ngsi-ld-vocabulary",
         "andromeda-outbound-http",
         "andromeda-retry",
@@ -62,3 +63,6 @@ andromeda_architecture_checks::dependency_boundary! {
 
 #[cfg(test)]
 andromeda_architecture_checks::forbid_sql!();
+
+#[cfg(test)]
+mod notification_body_golden_tests;

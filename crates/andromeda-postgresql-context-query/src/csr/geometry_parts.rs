@@ -134,10 +134,10 @@ mod tests {
 
     const LOCATION: &str = "https://uri.etsi.org/ngsi-ld/location";
 
-    fn query(georel: GeoRel, geoproperty: &str, coordinates: &serde_json::Value) -> CompiledGeoQuery {
+    fn query(georel: GeoRel, geoproperty: &str, coordinates: &sonic_rs::Value) -> CompiledGeoQuery {
         CompiledGeoQuery::new(
             georel,
-            serde_json::from_value::<Geometry>(serde_json::json!({ "type": "Point", "coordinates": coordinates })).expect("point parses"),
+            sonic_rs::from_value::<Geometry>(&sonic_rs::json!({ "type": "Point", "coordinates": coordinates })).expect("point parses"),
             geoproperty.parse().expect("valid attribute name"),
         )
     }
@@ -162,7 +162,7 @@ mod tests {
     /// serve the area, so it forms a part of its own.
     #[test]
     fn a_registration_without_the_geometry_forms_its_own_part() {
-        let (absent, present) = parts(&query(GeoRel::Within, LOCATION, &serde_json::json!([1.0, 2.0])));
+        let (absent, present) = parts(&query(GeoRel::Within, LOCATION, &sonic_rs::json!([1.0, 2.0])));
         assert_statement_snapshot!("geometry-parts-a-registration-without-the-geometry-forms-its-own-part-1", absent);
         assert_statement_snapshot!("geometry-parts-a-registration-without-the-geometry-forms-its-own-part-2", present);
     }
@@ -177,7 +177,7 @@ mod tests {
         .into_iter()
         .enumerate()
         {
-            let (absent, present) = parts(&query(GeoRel::Intersects, iri, &serde_json::json!([1.0, 2.0])));
+            let (absent, present) = parts(&query(GeoRel::Intersects, iri, &sonic_rs::json!([1.0, 2.0])));
             assert_statement_snapshot!(format!("geometry-parts-each-space-is-split-on-its-own-column-{}", index * 2 + 1), absent);
             assert_statement_snapshot!(format!("geometry-parts-each-space-is-split-on-its-own-column-{}", index * 2 + 2), present);
         }
@@ -198,7 +198,7 @@ mod tests {
             near(Some("500"), Some("100")),
         ];
         for (index, georel) in cases.into_iter().enumerate() {
-            let geo = query(georel, LOCATION, &serde_json::json!([1.0, 2.0]));
+            let geo = query(georel, LOCATION, &sonic_rs::json!([1.0, 2.0]));
             let (_, present) = parts(&geo);
             assert_statement_snapshot!(format!("geometry-parts-every-georel-is-tested-through-its-reduction-{}", index + 1), present);
         }
@@ -208,10 +208,10 @@ mod tests {
     /// a minimum distance excludes none, and only a maximum distance bounds it.
     #[test]
     fn a_near_relation_is_tested_against_its_maximum_distance_only() {
-        let (_, bounded) = parts(&query(near(Some("500"), Some("100")), LOCATION, &serde_json::json!([13.4, 52.5])));
+        let (_, bounded) = parts(&query(near(Some("500"), Some("100")), LOCATION, &sonic_rs::json!([13.4, 52.5])));
         assert_statement_snapshot!("geometry-parts-a-near-relation-is-tested-against-its-maximum-distance-only", bounded);
         assert!(
-            geometry_parts(&query(near(None, Some("100")), LOCATION, &serde_json::json!([13.4, 52.5])), Judgement::Relation)
+            geometry_parts(&query(near(None, Some("100")), LOCATION, &sonic_rs::json!([13.4, 52.5])), Judgement::Relation)
                 .expect("renders")
                 .is_none(),
             "a minimum distance alone keeps every registration"
@@ -223,7 +223,7 @@ mod tests {
     /// prefilters it.
     #[test]
     fn a_near_relation_is_prefiltered_by_the_reach_box_the_spatial_index_keys() {
-        let (_, present) = parts(&query(near(Some("500"), None), LOCATION, &serde_json::json!([13.4, 52.5])));
+        let (_, present) = parts(&query(near(Some("500"), None), LOCATION, &sonic_rs::json!([13.4, 52.5])));
         assert_statement_snapshot!("geometry-parts-a-near-relation-is-prefiltered-by-the-reach-box-the-spatial-index-keys", present);
     }
 
@@ -232,9 +232,9 @@ mod tests {
     /// negation, which admits none.
     #[test]
     fn a_topological_relation_is_prefiltered_by_its_reduced_relations_box() {
-        let (_, within) = parts(&query(GeoRel::Within, LOCATION, &serde_json::json!([13.4, 52.5])));
+        let (_, within) = parts(&query(GeoRel::Within, LOCATION, &sonic_rs::json!([13.4, 52.5])));
         assert_statement_snapshot!("geometry-parts-a-topological-relation-is-prefiltered-by-its-reduced-relations-box-1", within);
-        let (_, disjoint) = parts(&query(GeoRel::Disjoint, LOCATION, &serde_json::json!([13.4, 52.5])));
+        let (_, disjoint) = parts(&query(GeoRel::Disjoint, LOCATION, &sonic_rs::json!([13.4, 52.5])));
         assert_statement_snapshot!("geometry-parts-a-topological-relation-is-prefiltered-by-its-reduced-relations-box-2", disjoint);
     }
 
@@ -243,7 +243,7 @@ mod tests {
     /// location's box overlapping the reference, with no exact relation.
     #[test]
     fn a_box_judged_part_tests_the_box_alone() {
-        let GeometryParts { absent, present } = geometry_parts(&query(GeoRel::Within, LOCATION, &serde_json::json!([1.0, 2.0])), Judgement::BoxHits)
+        let GeometryParts { absent, present } = geometry_parts(&query(GeoRel::Within, LOCATION, &sonic_rs::json!([1.0, 2.0])), Judgement::BoxHits)
             .expect("renders")
             .expect("constrains the geometry");
         assert_statement_snapshot!("geometry-parts-a-box-judged-part-tests-the-box-alone-1", render(absent));
@@ -255,7 +255,7 @@ mod tests {
     #[test]
     fn a_box_judged_disjoint_query_has_no_parts() {
         assert!(
-            geometry_parts(&query(GeoRel::Disjoint, LOCATION, &serde_json::json!([1.0, 2.0])), Judgement::BoxHits)
+            geometry_parts(&query(GeoRel::Disjoint, LOCATION, &sonic_rs::json!([1.0, 2.0])), Judgement::BoxHits)
                 .expect("renders")
                 .is_none()
         );
@@ -264,7 +264,7 @@ mod tests {
     #[test]
     fn a_box_judged_minimum_distance_only_query_has_no_parts() {
         assert!(
-            geometry_parts(&query(near(None, Some("100")), LOCATION, &serde_json::json!([13.4, 52.5])), Judgement::BoxHits)
+            geometry_parts(&query(near(None, Some("100")), LOCATION, &sonic_rs::json!([13.4, 52.5])), Judgement::BoxHits)
                 .expect("renders")
                 .is_none()
         );
@@ -275,7 +275,7 @@ mod tests {
     #[test]
     fn a_box_judged_near_query_tests_the_envelope_of_its_maximum_distance() {
         let GeometryParts { present, .. } = geometry_parts(
-            &query(near(Some("500"), Some("100")), LOCATION, &serde_json::json!([13.4, 52.5])),
+            &query(near(Some("500"), Some("100")), LOCATION, &sonic_rs::json!([13.4, 52.5])),
             Judgement::BoxHits,
         )
         .expect("renders")
@@ -292,7 +292,7 @@ mod tests {
     #[test]
     fn a_box_judged_contains_equals_and_overlaps_query_tests_the_box_of_its_reduction() {
         for (index, georel) in [GeoRel::Contains, GeoRel::Equals, GeoRel::Overlaps].into_iter().enumerate() {
-            let GeometryParts { present, .. } = geometry_parts(&query(georel, LOCATION, &serde_json::json!([1.0, 2.0])), Judgement::BoxHits)
+            let GeometryParts { present, .. } = geometry_parts(&query(georel, LOCATION, &sonic_rs::json!([1.0, 2.0])), Judgement::BoxHits)
                 .expect("renders")
                 .expect("constrains the geometry");
             assert_statement_snapshot!(
@@ -310,10 +310,10 @@ mod tests {
     #[test]
     fn a_three_dimensional_reference_renders_the_same_parts_as_a_two_dimensional_one() {
         for georel in [GeoRel::Within, GeoRel::Contains, GeoRel::Disjoint, near(Some("500"), Some("10"))] {
-            let flat = geometry_parts(&query(georel.clone(), LOCATION, &serde_json::json!([1.0, 2.0])), Judgement::Relation)
+            let flat = geometry_parts(&query(georel.clone(), LOCATION, &sonic_rs::json!([1.0, 2.0])), Judgement::Relation)
                 .expect("renders")
                 .expect("constrains the geometry");
-            let elevated = geometry_parts(&query(georel, LOCATION, &serde_json::json!([1.0, 2.0, 3.0])), Judgement::Relation)
+            let elevated = geometry_parts(&query(georel, LOCATION, &sonic_rs::json!([1.0, 2.0, 3.0])), Judgement::Relation)
                 .expect("renders")
                 .expect("constrains the geometry");
             let shape = |condition: Condition| {

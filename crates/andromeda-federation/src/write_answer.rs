@@ -24,6 +24,7 @@ use andromeda_jsonld::{
 };
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Identifier};
 use andromeda_ngsi_ld_model::update_result::UpdateResult;
+use andromeda_ngsi_ld_number::json_value::{json_error_text::JsonErrorText, json_text::json_text};
 use serde::de::IgnoredAny;
 use std::{str::FromStr, sync::Arc};
 use tracing::warn;
@@ -37,10 +38,10 @@ fn answer_body(registration: &Identifier, status: u16, bytes: &[u8]) -> AnswerBo
     if bytes.is_empty() {
         return AnswerBody::Absent;
     }
-    match serde_json::from_slice::<IgnoredAny>(bytes) {
-        Ok(_) => AnswerBody::Text(Arc::from(bytes)),
+    match json_text(bytes).and_then(|text| sonic_rs::from_str::<IgnoredAny>(text).map(|IgnoredAny| text)) {
+        Ok(text) => AnswerBody::Text(Arc::from(text)),
         Err(error) => {
-            warn!(registration = %registration, status, %error, "context source answered a forwarded write with a body that is not JSON");
+            warn!(registration = %registration, status, error = %JsonErrorText::new(&error), "context source answered a forwarded write with a body that is not JSON");
             AnswerBody::Absent
         }
     }
@@ -82,7 +83,7 @@ pub(crate) async fn with_full_update_result_names(engine: &JsonLdEngine, forward
         return outcome;
     };
     let prepared = engine.prepare_term_context(forwarding);
-    let read = match serde_json::from_slice::<UpdateResult>(&text) {
+    let read = match sonic_rs::from_str::<UpdateResult>(&text) {
         Ok(result) => full_update_result_names(engine, &prepared, result).await,
         Err(error) => Err(FederationError::MultiStatusUnreadable(error)),
     };
@@ -122,7 +123,7 @@ mod tests {
     };
     use andromeda_json_literal::JsonLiteral;
     use andromeda_jsonld::{context_spec::ContextSpec, engine::processor::JsonLdEngine};
-    use serde_json::json;
+    use sonic_rs::json;
     use std::sync::Arc;
 
     fn engine() -> JsonLdEngine {
@@ -138,8 +139,8 @@ mod tests {
         )
     }
 
-    fn text(body: &serde_json::Value) -> AnswerBody {
-        AnswerBody::Text(Arc::from(body.to_string().into_bytes()))
+    fn text(body: &sonic_rs::Value) -> AnswerBody {
+        AnswerBody::Text(Arc::from(body.to_string()))
     }
 
     /// Clause 6.3.6: a 207 body carries Fully Qualified Names, so the names a

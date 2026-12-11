@@ -315,16 +315,16 @@ mod tests {
         registration::operation::CsrOperation,
         request_body::RequestBody,
     };
+    use andromeda_ngsi_ld_number::json_value::json_error_text::JsonErrorText;
     use andromeda_ngsi_ld_representation::{
         compact_node::context_reading::ContextReading,
         container_terms::{ContainerTerms, TermContainer},
         context_terms::ContextTerms,
         core_term_aliases::CoreTermAliases,
-        decode_message::DecodeMessage,
         expansion_key_terms::ExpansionKeyTerms,
     };
     use serde::de::DeserializeSeed;
-    use serde_json::{Value, json};
+    use sonic_rs::{JsonValueMutTrait, Value, json};
 
     fn baseline() -> Value {
         json!({
@@ -341,7 +341,7 @@ mod tests {
     }
 
     /// The body `document` is as a request carrying it as text.
-    fn body_of(document: &Value) -> Result<RegistrationBody, serde_json::Error> {
+    fn body_of(document: &Value) -> Result<RegistrationBody, sonic_rs::Error> {
         RegistrationBody::from_request_text(document.to_string().as_bytes(), ContextReading::keyword_spellings())
     }
 
@@ -368,7 +368,7 @@ mod tests {
     fn create_requires_type_endpoint_and_information() {
         for member in ["type", "endpoint", "information"] {
             let mut payload = baseline();
-            payload.as_object_mut().expect("object").remove(member);
+            payload.as_object_mut().expect("object").remove(&member);
             assert!(create_of(&payload).is_err(), "missing {member} must be rejected");
         }
     }
@@ -409,10 +409,10 @@ mod tests {
             ("management", json!({"cooldown": -5})),
             ("management", json!({"timeout": 0})),
             ("management", json!({"timeout": -1})),
-            ("registrationName", Value::Null),
-            ("scope", Value::Null),
-            ("location", Value::Null),
-            ("customThing", Value::Null),
+            ("registrationName", Value::new_null()),
+            ("scope", Value::new_null()),
+            ("location", Value::new_null()),
+            ("customThing", Value::new_null()),
         ] {
             assert!(create_of(&with(member, value.clone())).is_err(), "{member} = {value} must be rejected");
         }
@@ -515,8 +515,13 @@ mod tests {
             .expect("a registration body")
             .into_create_params()
             .expect("valid registration");
-        let geometries = [params.location, params.observation_space, params.operation_space]
-            .map(|geometry| geometry.map(|geometry| serde_json::to_value(geometry).expect("the geometry renders")));
+        let geometries = [params.location, params.observation_space, params.operation_space].map(|geometry| {
+            geometry.map(|geometry| {
+                sonic_rs::to_string(&geometry)
+                    .and_then(|text| sonic_rs::from_str::<Value>(&text))
+                    .expect("the geometry renders")
+            })
+        });
         pretty_assertions::assert_eq!(
             geometries,
             [
@@ -526,7 +531,7 @@ mod tests {
             ]
         );
         let refusal = body_of(&payload).expect_err("no type is read under a term no context defines");
-        pretty_assertions::assert_eq!(DecodeMessage(&refusal).to_string(), GeometryError::MissingType.to_string());
+        pretty_assertions::assert_eq!(JsonErrorText::without_position(&refusal).to_string(), GeometryError::MissingType.to_string());
     }
 
     /// Clauses 4.4 and 5.9.3: an update reads a geometry whose type is written
@@ -538,10 +543,9 @@ mod tests {
             .into_update_fragment()
             .expect("valid fragment");
         pretty_assertions::assert_eq!(
-            fragment
-                .location
-                .as_set()
-                .map(|geometry| serde_json::to_value(geometry).expect("the geometry renders")),
+            fragment.location.as_set().map(|geometry| sonic_rs::to_string(&geometry)
+                .and_then(|text| sonic_rs::from_str::<Value>(&text))
+                .expect("the geometry renders")),
             Some(json!({"type": "Point", "coordinates": [1.5, 2.5]}))
         );
     }
@@ -554,11 +558,11 @@ mod tests {
             r#"{{"type": "ContextSourceRegistration", "endpoint": "https://source.example.org", "information": [{{"entities": [{{"type": "https://example.org/Vehicle"}}]}}], "location": {geometry}}}"#
         );
         let created = RegistrationBody::from_request_text(creation.as_bytes(), reading)
-            .map_err(|error| DecodeMessage(&error).to_string())
+            .map_err(|error| JsonErrorText::without_position(&error).to_string())
             .and_then(|body| body.into_create_params().map_err(|error| error.to_string()))
             .map(|params| params.location.expect("a creation stores its location"));
         let updated = RegistrationBody::from_request_text(format!(r#"{{"location": {geometry}}}"#).as_bytes(), reading)
-            .map_err(|error| DecodeMessage(&error).to_string())
+            .map_err(|error| JsonErrorText::without_position(&error).to_string())
             .and_then(|body| body.into_update_fragment().map_err(|error| error.to_string()))
             .map(|fragment| fragment.location.as_set().cloned().expect("a fragment sets its location"));
         [created, updated]
@@ -566,7 +570,7 @@ mod tests {
 
     /// The JSON text `geometry` read as a geometry of an NGSI-LD document.
     fn document_geometry(geometry: &str) -> Result<Geometry, TypedGeometryRefusal> {
-        let mut reader = serde_json::Deserializer::from_str(geometry);
+        let mut reader = sonic_rs::Deserializer::from_str(geometry);
         WrittenGeometry::within(None, MemberNaming::NgsiLdDocument)
             .deserialize(&mut reader)
             .expect("read to its end")
@@ -655,7 +659,7 @@ mod tests {
         for reading in [ContextReading::keyword_spellings(), aliasing.reading()] {
             for member in members {
                 assert!(
-                    RegistrationBody::from_request_text(with(member, Value::Null).to_string().as_bytes(), reading).is_err(),
+                    RegistrationBody::from_request_text(with(member, Value::new_null()).to_string().as_bytes(), reading).is_err(),
                     "{member} on create"
                 );
                 assert!(
@@ -845,7 +849,7 @@ mod tests {
             ("custom", false),
         ]) {
             assert!(body_of(&json!({ member: null })).is_err(), "{member}");
-            assert!(body_of(&with(member, Value::Null)).is_err(), "{member}");
+            assert!(body_of(&with(member, Value::new_null())).is_err(), "{member}");
         }
     }
 

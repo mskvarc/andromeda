@@ -13,7 +13,7 @@ use andromeda_ngsi_ld_model::{
     temporal::{temporal_document::TemporalDocument, temporal_history::TemporalHistory},
 };
 use andromeda_temporal::merged_parts::LocalPart;
-use serde_json::json;
+use sonic_rs::json;
 
 fn id(raw: &str) -> Identifier {
     raw.parse().expect("a valid identifier")

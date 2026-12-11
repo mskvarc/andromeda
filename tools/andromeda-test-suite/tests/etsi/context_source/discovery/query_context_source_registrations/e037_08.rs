@@ -8,7 +8,7 @@ use crate::{
 use andromeda_test_suite::{broker, comparison::matches_document, namespace::Namespace, problem::answered, vocabulary::Vocabulary, wire::json_body};
 use googletest::prelude::*;
 use http::StatusCode;
-use serde_json::json;
+use sonic_rs::json;
 
 /// Pins: Check that one can query context source registrations. If no temporal query is present, only Context Source
 /// Registrations for Context Sources providing latest information are considered

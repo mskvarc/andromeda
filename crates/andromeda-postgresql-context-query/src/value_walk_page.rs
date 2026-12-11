@@ -397,7 +397,7 @@ mod tests {
         }
         let mut distance = vehicles_by(vec![ordering_term(own_value("https://example.com/location"), OrderingDirection::DistAsc)]);
         distance.ordering.geometry = Some(OrderingGeometry::new(
-            serde_json::from_value::<Geometry>(serde_json::json!({ "type": "Point", "coordinates": [13.4, 52.5] })).expect("point parses"),
+            sonic_rs::from_value::<Geometry>(&sonic_rs::json!({ "type": "Point", "coordinates": [13.4, 52.5] })).expect("point parses"),
         ));
         let unrecorded = vehicles_by(vec![ordering_term(own_value("https://example.com/neverWritten"), OrderingDirection::Asc)]);
         let by_identifier = vehicles_by(vec![ordering_term(ExpandedOrderingTarget::Id, OrderingDirection::Asc)]);

@@ -163,7 +163,7 @@ mod tests {
     };
     use andromeda_ngsi_ld_request::{deferred_split_filters::DeferredSplitFilters, error::ParameterError};
     use iri_rs::IriBuf;
-    use serde_json::json;
+    use sonic_rs::json;
 
     /// The filter `q` writes, admitted for Query Entities under no join.
     fn admitted(q: &str) -> AdmittedFilter {
@@ -184,7 +184,7 @@ mod tests {
             }]
         }]);
         ReceivedState {
-            state: EntityState::from_slice(&serde_json::to_vec(&document).expect("JSON")).expect("a stored state"),
+            state: EntityState::from_slice(&sonic_rs::to_vec(&document).expect("JSON")).expect("a stored state"),
             system_times: EntitySystemTimes::default(),
             linked: Vec::new(),
         }

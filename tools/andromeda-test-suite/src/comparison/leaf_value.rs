@@ -10,20 +10,24 @@ use crate::{
     ngsild_date::same_instant,
 };
 use chrono::DateTime;
-use serde_json::{Number, Value};
+use sonic_rs::{JsonNumberTrait, JsonValueTrait, Number, Value};
 
 /// Compares an `observedAt` as an instant.
 pub(crate) fn compare_observed_at(path: &DocumentPath, actual: &Value, expected: &Value, out: &mut Vec<Difference>) {
-    match (actual, expected) {
-        (Value::String(actual), Value::String(expected)) if same_instant(actual, expected) => {}
-        (actual, expected) => out.push(Difference::at(
-            path,
-            Discrepancy::OtherInstant {
-                actual: actual.clone(), // clone: the difference outlives the answer
-                expected: expected.clone(),
-            },
-        )),
+    if actual
+        .as_str()
+        .zip(expected.as_str())
+        .is_some_and(|(actual, expected)| same_instant(actual, expected))
+    {
+        return;
     }
+    out.push(Difference::at(
+        path,
+        Discrepancy::OtherInstant {
+            actual: actual.clone(), // clone: the difference outlives the answer
+            expected: expected.clone(),
+        },
+    ));
 }
 
 /// Requires a system timestamp to be a well-formed date.
@@ -56,8 +60,8 @@ pub(crate) fn compare_numbers(path: &DocumentPath, actual: &Number, expected: &N
         (false, _, _) => out.push(Difference::at(
             path,
             Discrepancy::Unequal {
-                actual: Value::Number(actual.clone()), // clone: the difference outlives the answer
-                expected: Value::Number(expected.clone()),
+                actual: Value::from(actual.clone()), // clone: the difference outlives the answer
+                expected: Value::from(expected.clone()),
             },
         )),
     }

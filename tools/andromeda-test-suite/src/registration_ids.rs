@@ -14,7 +14,7 @@ use std::collections::HashSet;
 pub enum RegistrationIdsError {
     /// The body is not the JSON shape it should be.
     #[error("the body is not a list of registrations")]
-    Shape(#[source] serde_json::Error),
+    Shape(#[source] sonic_rs::Error),
     /// A registration's `id` is not a URI.
     #[error("a registration id is not a URI")]
     Id(#[source] UriError),
@@ -40,7 +40,7 @@ struct Notified {
 ///
 /// Returns [`RegistrationIdsError`] when the body is no JSON array of objects carrying a URI `id`.
 pub fn listed(body: &[u8]) -> Result<HashSet<RegistrationId>, RegistrationIdsError> {
-    ids(serde_json::from_slice::<Vec<Identified>>(body).map_err(RegistrationIdsError::Shape)?)
+    ids(sonic_rs::from_slice::<Vec<Identified>>(body).map_err(RegistrationIdsError::Shape)?)
 }
 
 /// The ids of the registrations a context source notification body reports.
@@ -49,7 +49,7 @@ pub fn listed(body: &[u8]) -> Result<HashSet<RegistrationId>, RegistrationIdsErr
 ///
 /// Returns [`RegistrationIdsError`] when the body is no notification whose `data` holds objects carrying a URI `id`.
 pub fn notified(body: &[u8]) -> Result<HashSet<RegistrationId>, RegistrationIdsError> {
-    ids(serde_json::from_slice::<Notified>(body).map_err(RegistrationIdsError::Shape)?.data)
+    ids(sonic_rs::from_slice::<Notified>(body).map_err(RegistrationIdsError::Shape)?.data)
 }
 
 /// The ids `registrations` carry, each read as a URI.

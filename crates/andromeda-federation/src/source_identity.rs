@@ -35,6 +35,7 @@ use andromeda_json_literal::JsonLiteral;
 use andromeda_jsonld::context_spec::ContextSpec;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::registration::ContextSourceRegistration;
+use andromeda_ngsi_ld_number::json_value::{json_error_text::JsonErrorText, json_text::json_text};
 use andromeda_ngsi_ld_query::entity_constraint::EntityConstraint;
 use dashmap::DashMap;
 use serde::Deserialize;
@@ -256,10 +257,17 @@ impl FederationService {
                 return SourceConfiguration::Undescribed;
             }
         };
-        match response.json::<AnsweredIdentity>().await {
+        let body = match response.bytes().await {
+            Ok(body) => body,
+            Err(error) => {
+                debug!(registration = %registration.id, %error, "the identity answer of the context source could not be read");
+                return SourceConfiguration::Undescribed;
+            }
+        };
+        match json_text(&body).and_then(sonic_rs::from_str::<AnsweredIdentity>) {
             Ok(identity) => SourceConfiguration::Described(identity.context_source_extras),
             Err(error) => {
-                debug!(registration = %registration.id, %error, "the context source answered an unreadable identity");
+                debug!(registration = %registration.id, error = %JsonErrorText::new(&error), "the context source answered an unreadable identity");
                 SourceConfiguration::Undescribed
             }
         }

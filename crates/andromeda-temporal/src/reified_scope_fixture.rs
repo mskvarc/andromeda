@@ -9,7 +9,7 @@
 use andromeda_ngsi_ld_entity::{member_shape::MemberShape, scope_refusal::ScopeRefusal};
 use andromeda_ngsi_ld_model::{request_body::RequestBody, temporal::written_temporal_entity::WrittenTemporalEntity};
 use andromeda_ngsi_ld_representation::compact_node::context_reading::ContextReading;
-use serde_json::{Value, json};
+use sonic_rs::{Value, json};
 
 /// The Temporal Evolution of `urn:ngsi-ld:Vehicle:1` whose `scope` member is
 /// `scope`, beside one `speed` observation.

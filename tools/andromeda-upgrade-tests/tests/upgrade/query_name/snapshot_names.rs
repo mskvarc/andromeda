@@ -18,7 +18,7 @@ use andromeda_postgresql_context_store::snapshot::repo::SnapshotRepository;
 use andromeda_snapshot::store::SnapshotStore;
 use andromeda_upgrade_tests::release_schema::SealedRelease;
 use pretty_assertions::assert_eq;
-use serde_json::{Value, json};
+use sonic_rs::{Value, json};
 
 /// The Snapshot every rehearsal of this file stores.
 const SNAPSHOT: &str = "urn:ngsi-ld:Snapshot:named-queries";
@@ -48,11 +48,11 @@ const CSF: (&str, &str) = (r#"urn:x:tier=="gold";ex:region=="north""#, r#"urn:x:
 fn stored_queries() -> Value {
     let order_by: Vec<&str> = ORDER_BY.iter().map(|(stored, _)| *stored).collect();
     let (csf, _) = CSF;
-    Value::Array(
+    Value::from(
         QUERIES
             .iter()
             .map(|(stored, _)| json!({"type": "Query", "q": stored, "csf": csf, "ordering": {"orderBy": order_by}}))
-            .collect(),
+            .collect::<Vec<_>>(),
     )
 }
 

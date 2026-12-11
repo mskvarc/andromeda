@@ -8,6 +8,7 @@ use andromeda_configuration::{
 };
 use andromeda_context_commit::{lease_acknowledgement::LeaseAcknowledgement, lease_holder::LeaseHolder};
 use andromeda_delivery::{dispatch::DeliveryResult, endpoint_failure::EndpointFailure, failure_class::FailureClass, outcome::EndpointRejection};
+use andromeda_json_literal::raw_json::RawJson;
 use andromeda_notification::delivery_backoff::BackoffStep;
 use andromeda_postgresql_context_store::snapshot::status_outbox::{SnapshotDeliveryFailure, SnapshotStatusDelivery};
 use andromeda_snapshot::error::SnapshotError;
@@ -15,7 +16,6 @@ use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use futures::executor::block_on;
 use pretty_assertions::assert_eq;
-use serde_json::value::RawValue;
 use std::{
     collections::BTreeMap,
     mem::take,
@@ -188,7 +188,7 @@ fn delivery(id: u128) -> SnapshotStatusDelivery {
         snapshot_id: "urn:ngsi-ld:Snapshot:1".parse().expect("a valid Snapshot identifier"),
         endpoint: Url::parse("http://receiver.example/notify").expect("a valid URL"),
         receiver_info: None,
-        notification: RawValue::from_string("{}".to_owned()).expect("valid JSON"),
+        notification: RawJson::validated("{}".to_owned()).expect("valid JSON"),
         attempt_count: 0,
     }
 }

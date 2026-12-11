@@ -149,7 +149,7 @@ mod tests {
     #[test]
     fn a_semi_join_reads_the_lens_where_the_reach_meets_the_envelope() {
         let point =
-            |longitude: f64| serde_json::from_value::<Geometry>(serde_json::json!({ "type": "Point", "coordinates": [longitude, 2.0] })).expect("point parses");
+            |longitude: f64| sonic_rs::from_value::<Geometry>(&sonic_rs::json!({ "type": "Point", "coordinates": [longitude, 2.0] })).expect("point parses");
         let (centre, origin) = (point(1.0), point(1.05));
         let near = GeoRel::Near {
             max_distance: Some(PositiveDistance::from_str("1000").expect("positive distance")),
@@ -167,7 +167,7 @@ mod tests {
 
     #[test]
     fn the_envelope_tests_a_box_as_the_horizon_box_test_of_its_reference() {
-        let point = serde_json::from_value::<Geometry>(serde_json::json!({ "type": "Point", "coordinates": [14.5, 46.05] })).expect("point parses");
+        let point = sonic_rs::from_value::<Geometry>(&sonic_rs::json!({ "type": "Point", "coordinates": [14.5, 46.05] })).expect("point parses");
         let reference = GeoReference::new(&point, ReferenceReading::Once);
         let horizon = DistanceHorizon::try_from(812.0).expect("a horizon");
         let subject = StoredGeometry::valid(Expr::col(Alias::new("reach")), Expr::col(Alias::new("location"))).indexed_box();
@@ -183,7 +183,7 @@ mod tests {
     /// widened by the slack and never the horizon itself.
     #[test]
     fn the_distance_test_keeps_an_instance_one_rounding_step_past_the_horizon() {
-        let point = serde_json::from_value::<Geometry>(serde_json::json!({ "type": "Point", "coordinates": [14.5, 46.05] })).expect("point parses");
+        let point = sonic_rs::from_value::<Geometry>(&sonic_rs::json!({ "type": "Point", "coordinates": [14.5, 46.05] })).expect("point parses");
         let envelope = HorizonEnvelope::new(
             GeoReference::new(&point, ReferenceReading::Inline),
             DistanceHorizon::try_from(812.0).expect("a horizon"),
@@ -202,7 +202,7 @@ mod tests {
     /// read once for a statement planned without its values.
     #[test]
     fn the_distance_test_measures_the_ordering_distance_within_the_horizon() {
-        let point = serde_json::from_value::<Geometry>(serde_json::json!({ "type": "Point", "coordinates": [14.5, 46.05] })).expect("point parses");
+        let point = sonic_rs::from_value::<Geometry>(&sonic_rs::json!({ "type": "Point", "coordinates": [14.5, 46.05] })).expect("point parses");
         let envelope = HorizonEnvelope::new(
             GeoReference::new(&point, ReferenceReading::Once),
             DistanceHorizon::try_from(812.0).expect("a horizon"),

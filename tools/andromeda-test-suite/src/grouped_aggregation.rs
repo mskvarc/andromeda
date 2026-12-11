@@ -13,7 +13,7 @@ use ngsi_ld::{
     http::UncheckedRequest,
     model::{EntityId, EntityTypeName, NameError, Uri, UriError},
 };
-use serde_json::{Map, Value};
+use sonic_rs::{JsonContainerTrait, JsonValueTrait, Object, Value, ValueRef};
 use std::collections::BTreeMap;
 
 /// Why an answer is not a grouped aggregated temporal entity.
@@ -21,7 +21,7 @@ use std::collections::BTreeMap;
 pub enum GroupedError {
     /// The body is not JSON.
     #[error("the body is not JSON")]
-    NotJson(#[source] serde_json::Error),
+    NotJson(#[source] sonic_rs::Error),
     /// The body of one entity is not an object.
     #[error("the body is not an object")]
     NotObject,
@@ -88,9 +88,9 @@ impl GroupedSeries {
     }
 
     /// The series of one attribute member.
-    fn read(member: &Map<String, Value>) -> Result<GroupedSeries, GroupedError> {
+    fn read(member: &Object) -> Result<GroupedSeries, GroupedError> {
         let dataset_id = member
-            .get("datasetId")
+            .get(&"datasetId")
             .map(|dataset| {
                 dataset
                     .as_str()
@@ -102,13 +102,13 @@ impl GroupedSeries {
         let aggregates = member
             .iter()
             .filter_map(|(method, groups)| groups.as_object().map(|groups| (method, groups)))
-            .map(|(method, groups)| Ok((method.clone(), GroupedSeries::groups(groups)?)))
+            .map(|(method, groups)| Ok((method.to_owned(), GroupedSeries::groups(groups)?)))
             .collect::<Result<BTreeMap<_, _>, GroupedError>>()?;
         Ok(GroupedSeries { dataset_id, aggregates })
     }
 
     /// The first aggregate value of each group of one method.
-    fn groups(groups: &Map<String, Value>) -> Result<BTreeMap<String, f64>, GroupedError> {
+    fn groups(groups: &Object) -> Result<BTreeMap<String, f64>, GroupedError> {
         groups
             .iter()
             .map(|(group, periods)| {
@@ -118,7 +118,7 @@ impl GroupedSeries {
                     .and_then(Value::as_array)
                     .and_then(|period| period.first())
                     .and_then(Value::as_f64)
-                    .map(|value| (group.clone(), value))
+                    .map(|value| (group.to_owned(), value))
                     // The error owns the periods it names; the answer keeps its own.
                     .ok_or_else(|| GroupedError::GroupWithoutNumber(periods.clone()))
             })
@@ -182,26 +182,26 @@ impl GroupedEntity {
     ///
     /// Returns [`GroupedError`] when the body is not a grouped aggregated temporal entity.
     pub fn read(response: &Response<Bytes>) -> Result<GroupedEntity, GroupedError> {
-        let document: Value = serde_json::from_slice(response.body()).map_err(GroupedError::NotJson)?;
-        let Value::Object(members) = document else {
+        let document: Value = sonic_rs::from_slice(response.body()).map_err(GroupedError::NotJson)?;
+        let Some(members) = document.as_object() else {
             return Err(GroupedError::NotObject);
         };
         let id = members
-            .get("id")
+            .get(&"id")
             .and_then(Value::as_str)
             .ok_or(GroupedError::IdNotString)?
             .parse::<EntityId>()
             .map_err(GroupedError::Id)?;
         let entity_type = members
-            .get("type")
+            .get(&"type")
             .and_then(Value::as_str)
             .ok_or(GroupedError::TypeNotString)?
             .parse::<EntityTypeName>()
             .map_err(GroupedError::Type)?;
         let attributes = members
             .iter()
-            .filter(|(name, _)| !matches!(name.as_str(), "id" | "type" | "@context"))
-            .map(|(name, member)| Ok((name.clone(), GroupedEntity::read_attribute(member)?)))
+            .filter(|(name, _)| !matches!(*name, "id" | "type" | "@context"))
+            .map(|(name, member)| Ok((name.to_owned(), GroupedEntity::read_attribute(member)?)))
             .collect::<Result<BTreeMap<_, _>, GroupedError>>()?;
         Ok(GroupedEntity { id, entity_type, attributes })
     }
@@ -214,9 +214,9 @@ impl GroupedEntity {
 
     /// One attribute member: an object or an array of objects.
     fn read_attribute(member: &Value) -> Result<GroupedAttribute, GroupedError> {
-        match member {
-            Value::Object(object) => Ok(GroupedAttribute::Single(GroupedSeries::read(object)?)),
-            Value::Array(items) => items
+        match member.as_ref() {
+            ValueRef::Object(object) => Ok(GroupedAttribute::Single(GroupedSeries::read(object)?)),
+            ValueRef::Array(items) => items
                 .iter()
                 .map(|item| {
                     item.as_object()
@@ -226,7 +226,7 @@ impl GroupedEntity {
                 })
                 .collect::<Result<Vec<_>, _>>()
                 .map(GroupedAttribute::PerDataset),
-            Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => Err(GroupedError::AttributeShape(member.clone())),
+            ValueRef::Null | ValueRef::Bool(_) | ValueRef::Number(_) | ValueRef::String(_) => Err(GroupedError::AttributeShape(member.clone())),
         }
     }
 }

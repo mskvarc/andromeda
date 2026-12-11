@@ -23,7 +23,7 @@ use ngsi_ld::{
     query::EntitySelector,
     subscription::{Endpoint, NotificationParams, Subscription, SubscriptionId},
 };
-use serde_json::Value;
+use sonic_rs::{JsonContainerTrait, JsonValueTrait, Value};
 use url::Url;
 
 /// The path the test `@context` is served at.

@@ -5,7 +5,7 @@ use crate::{discovery_fleet::fleet_tenant, printed_document::sort_texts, served_
 use andromeda_test_suite::namespace::Namespace;
 use googletest::prelude::*;
 use ngsi_ld::model::NgsiLdMediaType;
-use serde_json::json;
+use sonic_rs::{JsonValueMutTrait, JsonValueTrait, Value, json};
 
 /// Pins: Retrieve Available Attributes answers an `AttributeList` naming the attributes the supplied @context knows
 /// by short name and the rest by Fully Qualified Name, as C.5.10.3 prints
@@ -20,12 +20,9 @@ async fn c_5_10_0001_the_attribute_list_names_known_attributes_short() -> Result
     let namespace = Namespace::fresh();
     let (served, tenant) = fleet_tenant(&namespace).await?;
     let mut body = ok_body(tenant.with_accept(NgsiLdMediaType::Json).with_responses().attributes().list().send().await)?;
-    expect_that!(
-        body.get("id").and_then(serde_json::Value::as_str),
-        some(matches_regex("^urn:ngsi-ld:AttributeList:.*"))
-    );
+    expect_that!(body.get("id").and_then(Value::as_str), some(matches_regex("^urn:ngsi-ld:AttributeList:.*")));
     if let Some(members) = body.as_object_mut() {
-        members.remove("id");
+        members.remove(&"id");
     }
     // Clause 5.7.8 leaves the order of the attribute list open.
     sort_texts(&mut body, "/attributeList");

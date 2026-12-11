@@ -295,7 +295,6 @@ mod tests {
         core_term_aliases::CoreTermAliases,
     };
     use andromeda_json_literal::piece::JsonPiece;
-    use serde_json::value::RawValue;
 
     /// A `@set` alias of `@type` is read as `type`, its array of one as the
     /// class it holds.
@@ -305,32 +304,32 @@ mod tests {
         aliases.alias("kind", "type");
         let mut containers = ContainerTerms::none();
         containers.contain("kind", TermContainer::Set);
-        let text = RawValue::from_string(r#"{"kind": ["Property"]}"#.to_owned()).expect("JSON");
-        let node = ContextReading::new(&aliases, &containers).read(JsonPiece::new(&text));
+        let text = r#"{"kind": ["Property"]}"#;
+        let node = ContextReading::new(&aliases, &containers).read(JsonPiece::new(text));
         let kind = node.member("type").map(CompactNode::shape);
         assert!(matches!(&kind, Some(NodeShape::String(text)) if text == "Property"), "{kind:?}");
     }
 
     #[test]
     fn the_keyword_spellings_read_at_type_as_type() {
-        let text = RawValue::from_string(r#"{"@type": "Property"}"#.to_owned()).expect("JSON");
-        let node = ContextReading::keyword_spellings().read(JsonPiece::new(&text));
+        let text = r#"{"@type": "Property"}"#;
+        let node = ContextReading::keyword_spellings().read(JsonPiece::new(text));
         assert!(node.member("type").is_some());
     }
 
     #[test]
     fn a_context_giving_no_term_a_container_reads_through_its_aliases_alone() {
-        let text = RawValue::from_string(r#"{"kind": ["Property"]}"#.to_owned()).expect("JSON");
+        let text = r#"{"kind": ["Property"]}"#;
         let aliases = CoreTermAliases::keyword_spellings();
         let none = ContainerTerms::none();
         assert!(matches!(
-            ContextReading::new(aliases, &none).read(JsonPiece::new(&text)),
+            ContextReading::new(aliases, &none).read(JsonPiece::new(text)),
             ContextNode::Aliased(_)
         ));
         let mut containers = ContainerTerms::none();
         containers.contain("kind", TermContainer::Set);
         assert!(matches!(
-            ContextReading::new(aliases, &containers).read(JsonPiece::new(&text)),
+            ContextReading::new(aliases, &containers).read(JsonPiece::new(text)),
             ContextNode::Contained(_)
         ));
     }

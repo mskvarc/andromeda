@@ -71,7 +71,7 @@ mod tests {
     use andromeda_ngsi_ld_entity::attributes::Attributes;
     use andromeda_postgresql_attribute_instance::{assemble::AssemblyError, name_keys::KeyNames};
     use pretty_assertions::assert_eq;
-    use serde_json::{Value, json};
+    use sonic_rs::{Object, Value, json};
 
     /// A Property instance holding `value`, in the dataset `dataset` when one
     /// is named.
@@ -130,10 +130,10 @@ mod tests {
             assembled_order(rows, &names),
             vec![
                 (
-                    ex("a"),
+                    ex("a").to_owned(),
                     vec![Some("urn:ngsi-ld:Dataset:2".to_owned()), Some("urn:ngsi-ld:Dataset:1".to_owned())]
                 ),
-                (ex("b"), vec![None]),
+                (ex("b").to_owned(), vec![None]),
             ]
         );
     }
@@ -145,11 +145,11 @@ mod tests {
     /// The allocations of assembling, a second time, the rows of an Entity of
     /// `count` Properties that each hold one default instance.
     fn single_instance_assembly_count(count: usize) -> u64 {
-        let attributes = Value::Object(
-            (0..count)
-                .map(|index| (ex(&format!("a{index}")), json!([instance(i64::try_from(index).expect("a small index"), None)])))
-                .collect(),
-        );
+        let mut members = Object::new();
+        for index in 0..count {
+            members.insert(ex(&format!("a{index}")), json!([instance(i64::try_from(index).expect("a small index"), None)]));
+        }
+        let attributes = Value::from(members);
         let ordinals = (0..count).map(|index| i32::try_from(index).expect("a small index")).collect::<Vec<_>>();
         let (rows, names) = renumbered(&attributes, &ordinals);
         drop(assemble(rows, &names).expect("the rows assemble"));

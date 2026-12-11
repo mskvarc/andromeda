@@ -14,11 +14,10 @@ use crate::{
 use andromeda_ngsi_ld_geometry::geometry::Geometry;
 use andromeda_ngsi_ld_number::{JsonNumber, declared_number::DeclaredNumber};
 use andromeda_postgresql_encoding::ewkb::Ewkb;
+use andromeda_postgresql_json::raw_json_column::RawJsonColumn;
 use andromeda_postgresql_stored_values::{entity_type_name_key::EntityTypeNameKey, value_kind::ValueKind};
 use chrono::{DateTime, Utc};
 use langtag::LangTagBuf;
-use serde_json::value::RawValue;
-use sqlx::types::Json;
 
 /// The value fields of one instance.
 pub(crate) struct ValueFields {
@@ -33,9 +32,9 @@ pub(crate) struct ValueFields {
     /// `value_geometry`.
     pub(crate) geometry: Option<EwkbGeometry>,
     /// `value_geometry_members`, which only a geometry carries.
-    pub(crate) geometry_members: Option<Json<Box<RawValue>>>,
+    pub(crate) geometry_members: Option<RawJsonColumn>,
     /// `value_object`.
-    pub(crate) object: Option<Json<Box<RawValue>>>,
+    pub(crate) object: Option<RawJsonColumn>,
     /// `value_uri`.
     pub(crate) uri: Option<String>,
 }

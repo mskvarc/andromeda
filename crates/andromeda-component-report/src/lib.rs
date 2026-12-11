@@ -152,8 +152,8 @@ mod tests {
     };
 
     #[test]
-    fn the_andromeda_component_carries_its_release_and_toolchain_and_nothing_else() -> Result<(), serde_json::Error> {
-        let value = serde_json::to_value(ComponentReport::Andromeda {
+    fn the_andromeda_component_carries_its_release_and_toolchain_and_nothing_else() -> Result<(), sonic_rs::Error> {
+        let value = sonic_rs::to_value(&ComponentReport::Andromeda {
             version: ComponentVersion::from("v1.0.0".to_owned()),
             rust_version: RustVersion::from("rustc 1.99.0-nightly (0123456789 2026-08-20)".to_owned()),
             rust_channel: RustChannel::from("nightly".to_owned()),
@@ -163,7 +163,7 @@ mod tests {
         })?;
         pretty_assertions::assert_eq!(
             value,
-            serde_json::json!({
+            sonic_rs::json!({
                 "component": "andromeda",
                 "version": "v1.0.0",
                 "rustVersion": "rustc 1.99.0-nightly (0123456789 2026-08-20)",
@@ -177,8 +177,8 @@ mod tests {
     }
 
     #[test]
-    fn component_variants_use_stable_product_names() -> Result<(), serde_json::Error> {
-        let value = serde_json::to_value(ComponentReport::PostgreSql {
+    fn component_variants_use_stable_product_names() -> Result<(), sonic_rs::Error> {
+        let value = sonic_rs::to_value(&ComponentReport::PostgreSql {
             version: ComponentVersion::from("16.2".to_owned()),
             connections: ConnectionCapacity::new(200, 3, 150),
         })?;

@@ -9,7 +9,7 @@ use andromeda_test_suite::{
 };
 use googletest::prelude::*;
 use ngsi_ld::model::Context;
-use serde_json::json;
+use sonic_rs::json;
 
 /// Pins: an Entity created with the `unitCode`s `{"@value": "CEL"}` on a Property, `{"@value": "MTR"}` on a
 /// `GeoProperty` and `{"@value": "CEL"}` on a `ListProperty`, the `scope` `[{"@value": "/Madrid"}, {"@value":

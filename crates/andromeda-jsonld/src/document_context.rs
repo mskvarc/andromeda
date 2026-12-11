@@ -173,15 +173,15 @@ mod tests {
         core_context::{NGSI_LD_CORE_CONTEXT_V16_URL, NGSI_LD_CORE_CONTEXT_V18_URL},
     };
     use iri_rs::{IriBuf, IriRefBuf};
-    use serde_json::json;
+    use sonic_rs::json;
 
-    fn body(value: &serde_json::Value) -> ContextSpec {
+    fn body(value: &sonic_rs::Value) -> ContextSpec {
         ContextSpec::from_body(JsonLiteral::admit(&value.to_string()).expect("an admissible context"))
     }
 
     /// The resolved context of `spec`, read as written, as JSON.
-    fn resolved(spec: &ContextSpec) -> serde_json::Value {
-        serde_json::from_str(resolved_context(spec, ReferenceReading::AsWritten).text()).expect("the resolved context is JSON")
+    fn resolved(spec: &ContextSpec) -> sonic_rs::Value {
+        sonic_rs::from_str(resolved_context(spec, ReferenceReading::AsWritten).text()).expect("the resolved context is JSON")
     }
 
     #[test]
@@ -307,7 +307,7 @@ mod tests {
         pretty_assertions::assert_eq!(first.context_key(), second.context_key());
         pretty_assertions::assert_eq!(first.context_key(), unbased.context_key());
         assert_ne!(written_context_key(&first), written_context_key(&second));
-        let written: serde_json::Value = serde_json::from_str(&written_context_key(&first)).expect("JSON");
+        let written: sonic_rs::Value = sonic_rs::from_str(&written_context_key(&first)).expect("JSON");
         pretty_assertions::assert_eq!(written, json!([{"@base": "http://example.org/a/"}, speed, NGSI_LD_CORE_CONTEXT_URL]));
         pretty_assertions::assert_eq!(written_context_key(&unbased), unbased.context_key());
     }
@@ -354,7 +354,7 @@ mod tests {
     fn a_root_relative_reference_to_a_stored_context_is_processed_under_its_identifier() {
         let spec = body(&json!(["/ngsi-ld/v1/jsonldContexts/stored", "other.jsonld"]));
         let hosted = resolved_context(&spec, ReferenceReading::Hosted(&StoredPath));
-        let read: serde_json::Value = serde_json::from_str(hosted.text()).expect("JSON");
+        let read: sonic_rs::Value = sonic_rs::from_str(hosted.text()).expect("JSON");
         pretty_assertions::assert_eq!(read, json!([STORED, "other.jsonld", NGSI_LD_CORE_CONTEXT_URL]));
     }
 }

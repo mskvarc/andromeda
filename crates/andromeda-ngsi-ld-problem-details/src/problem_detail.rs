@@ -362,7 +362,7 @@ mod tests {
         status_member::StatusMember,
     };
     use http::{StatusCode, Uri};
-    use serde_json::json;
+    use sonic_rs::{JsonValueTrait, json};
     use strum::IntoEnumIterator;
 
     /// No detail holds a line break, whatever text it was made from: one the
@@ -376,7 +376,7 @@ mod tests {
             ProblemDetail::from_classification(ProblemClassification::GatewayTimeout, multi_line).detail(),
             one_line
         );
-        let read = serde_json::from_value::<ProblemDetail>(json!({
+        let read = sonic_rs::from_value::<ProblemDetail>(&json!({
             "type": "https://uri.etsi.org/ngsi-ld/errors/BadRequestData",
             "detail": multi_line,
         }))
@@ -385,9 +385,9 @@ mod tests {
     }
 
     #[test]
-    fn ordinary_categories_serialize_with_derived_type_title_and_status() -> Result<(), serde_json::Error> {
+    fn ordinary_categories_serialize_with_derived_type_title_and_status() -> Result<(), sonic_rs::Error> {
         for category in NgsiLdErrorType::iter() {
-            let value = serde_json::to_value(ProblemDetail::new(category, "detail"))?;
+            let value = sonic_rs::to_value(&ProblemDetail::new(category, "detail"))?;
             pretty_assertions::assert_eq!(value["type"], category.type_iri().as_str());
             pretty_assertions::assert_eq!(value["title"], category.title());
             pretty_assertions::assert_eq!(value["status"], category.status_code().as_u16());
@@ -398,9 +398,9 @@ mod tests {
     }
 
     #[test]
-    fn request_instance_is_serialized_without_changing_category_fields() -> Result<(), serde_json::Error> {
+    fn request_instance_is_serialized_without_changing_category_fields() -> Result<(), sonic_rs::Error> {
         let problem = ProblemDetail::new(NgsiLdErrorType::ResourceNotFound, "Entity missing").with_instance(Uri::from_static("/ngsi-ld/v1/entities/x"));
-        let value = serde_json::to_value(problem)?;
+        let value = sonic_rs::to_value(&problem)?;
         pretty_assertions::assert_eq!(value["instance"], "/ngsi-ld/v1/entities/x");
         pretty_assertions::assert_eq!(value["status"], 404);
         pretty_assertions::assert_eq!(value["title"], "Resource not found");
@@ -408,7 +408,7 @@ mod tests {
     }
 
     #[test]
-    fn distributed_classifications_fix_their_payload_types_titles_and_statuses() -> Result<(), serde_json::Error> {
+    fn distributed_classifications_fix_their_payload_types_titles_and_statuses() -> Result<(), sonic_rs::Error> {
         for (classification, expected_type_iri, expected_title, expected_status) in [
             (
                 ProblemClassification::LoopDetected,
@@ -448,7 +448,7 @@ mod tests {
             ),
         ] {
             let problem = ProblemDetail::from_classification(classification, "distributed failure");
-            let value = serde_json::to_value(&problem)?;
+            let value = sonic_rs::to_value(&problem)?;
             pretty_assertions::assert_eq!(problem.status_code(), expected_status);
             pretty_assertions::assert_eq!(value["type"], expected_type_iri);
             pretty_assertions::assert_eq!(value["title"], expected_title);
@@ -458,22 +458,22 @@ mod tests {
     }
 
     #[test]
-    fn dedicated_types_round_trip_through_their_own_iris() -> Result<(), serde_json::Error> {
+    fn dedicated_types_round_trip_through_their_own_iris() -> Result<(), sonic_rs::Error> {
         for classification in [
             ProblemClassification::LoopDetected,
             ProblemClassification::GatewayTimeout,
             ProblemClassification::BadGateway,
             ProblemClassification::ServiceUnavailable,
         ] {
-            let rendered = serde_json::to_string(&ProblemDetail::from_classification(classification, "distributed failure"))?;
-            let parsed = serde_json::from_str::<ProblemDetail>(&rendered)?;
+            let rendered = sonic_rs::to_string(&ProblemDetail::from_classification(classification, "distributed failure"))?;
+            let parsed = sonic_rs::from_str::<ProblemDetail>(&rendered)?;
             pretty_assertions::assert_eq!(parsed.classification(), classification);
         }
         Ok(())
     }
 
     #[test]
-    fn an_internal_error_with_a_dedicated_status_is_read_inbound() -> Result<(), serde_json::Error> {
+    fn an_internal_error_with_a_dedicated_status_is_read_inbound() -> Result<(), sonic_rs::Error> {
         // A peer may stamp these failures as InternalError plus the status
         // that names them; the broker reads that pairing as the classification.
         for (status, expected) in [
@@ -488,7 +488,7 @@ mod tests {
                 "status": status,
                 "detail": "distributed failure"
             });
-            let parsed = serde_json::from_value::<ProblemDetail>(value)?;
+            let parsed = sonic_rs::from_value::<ProblemDetail>(&value)?;
             pretty_assertions::assert_eq!(parsed.classification(), expected);
         }
         Ok(())
@@ -501,14 +501,14 @@ mod tests {
             "https://uri.etsi.org/ngsi-ld/errors/ServiceUnavailable",
         ] {
             let value = json!({ "type": type_iri, "status": 500, "detail": "x" });
-            assert!(serde_json::from_value::<ProblemDetail>(value).is_err(), "{type_iri}");
+            assert!(sonic_rs::from_value::<ProblemDetail>(&value).is_err(), "{type_iri}");
         }
     }
 
     /// Table 6.3.2-1 binds `InternalError` to 500, so a document of any other
     /// status names another type.
     #[test]
-    fn only_a_500_carries_the_internal_error_type() -> Result<(), serde_json::Error> {
+    fn only_a_500_carries_the_internal_error_type() -> Result<(), sonic_rs::Error> {
         let classifications = NgsiLdErrorType::iter().map(ProblemClassification::Category).chain([
             ProblemClassification::LoopDetected,
             ProblemClassification::GatewayTimeout,
@@ -518,7 +518,7 @@ mod tests {
             ProblemClassification::ServiceUnavailable,
         ]);
         for classification in classifications {
-            let value = serde_json::to_value(ProblemDetail::from_classification(classification, "detail"))?;
+            let value = sonic_rs::to_value(&ProblemDetail::from_classification(classification, "detail"))?;
             if value["type"] == NgsiLdErrorType::InternalError.type_iri().as_str() {
                 pretty_assertions::assert_eq!(value["status"], 500, "{classification:?}");
             }
@@ -529,10 +529,10 @@ mod tests {
     /// Clause 5.5.3 requires `type`, `title` and `detail` only, so a problem
     /// accompanying no error response leaves `status` out.
     #[test]
-    fn a_problem_without_status_serializes_without_the_member() -> Result<(), serde_json::Error> {
+    fn a_problem_without_status_serializes_without_the_member() -> Result<(), sonic_rs::Error> {
         let problem = ProblemDetail::from_classification(ProblemClassification::BadGateway, "a source failed").without_status();
         pretty_assertions::assert_eq!(
-            serde_json::to_value(&problem)?,
+            sonic_rs::to_value(&problem)?,
             json!({
                 "type": "https://uri.etsi.org/ngsi-ld/errors/BadGateway",
                 "title": "Bad gateway",
@@ -545,13 +545,13 @@ mod tests {
     }
 
     #[test]
-    fn whether_status_is_stated_round_trips() -> Result<(), serde_json::Error> {
+    fn whether_status_is_stated_round_trips() -> Result<(), sonic_rs::Error> {
         for problem in [
             ProblemDetail::from_classification(ProblemClassification::BadGateway, "a source failed"),
             ProblemDetail::from_classification(ProblemClassification::BadGateway, "a source failed").without_status(),
             ProblemDetail::new(NgsiLdErrorType::InternalError, "unexpected").without_status(),
         ] {
-            let parsed = serde_json::from_str::<ProblemDetail>(&serde_json::to_string(&problem)?)?;
+            let parsed = sonic_rs::from_str::<ProblemDetail>(&sonic_rs::to_string(&problem)?)?;
             pretty_assertions::assert_eq!(parsed, problem);
         }
         Ok(())
@@ -565,6 +565,6 @@ mod tests {
             "status": 500,
             "detail": "missing"
         });
-        assert!(serde_json::from_value::<ProblemDetail>(value).is_err());
+        assert!(sonic_rs::from_value::<ProblemDetail>(&value).is_err());
     }
 }

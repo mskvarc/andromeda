@@ -65,7 +65,7 @@ mod tests {
             at: NaiveTime::from_hms_micro_opt(12, 30, 0, 750_000).expect("a time of day"),
         };
         pretty_assertions::assert_eq!(
-            serde_json::to_string(&calendar).expect("serializable"),
+            sonic_rs::to_string(&calendar).expect("serializable"),
             r#"{"day":"2024-06-05","at":"12:30:00.750000Z"}"#
         );
     }
@@ -77,7 +77,7 @@ mod tests {
             at: NaiveTime::from_hms_nano_opt(12, 30, 0, 123_456_789).expect("a time of day"),
         };
         pretty_assertions::assert_eq!(
-            serde_json::to_string(&calendar).expect("serializable"),
+            sonic_rs::to_string(&calendar).expect("serializable"),
             r#"{"day":"2024-06-05","at":"12:30:00.123456Z"}"#
         );
     }

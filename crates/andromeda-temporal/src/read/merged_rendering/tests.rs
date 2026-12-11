@@ -34,7 +34,7 @@ use andromeda_ngsi_ld_request::{
     representation_parameter::WrittenValue,
 };
 use pretty_assertions::assert_eq;
-use serde_json::json;
+use sonic_rs::json;
 use std::sync::Arc;
 
 const SPEED: &str = "https://example.com/speed";

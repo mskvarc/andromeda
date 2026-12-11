@@ -83,8 +83,8 @@ async fn n_ctx_exp_9087_a_type_definition_is_admitted_only_with_a_set_container_
         return fail!("the served context is not one inline object");
     };
     expect_that!(
-        serde_json::from_str::<serde_json::Value>(&terms.to_string())?,
-        eq(&serde_json::from_str::<serde_json::Value>(&document)?)
+        sonic_rs::from_str::<sonic_rs::Value>(&terms.to_string())?,
+        eq(&sonic_rs::from_str::<sonic_rs::Value>(&document)?)
     );
     let by_link = broker.with_context(Context::Single(stored.entry()?))?;
     by_link.entities().create(&device(stored_id)?).send().await?.done()?;

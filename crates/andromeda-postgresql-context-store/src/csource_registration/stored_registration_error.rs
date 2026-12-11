@@ -16,6 +16,7 @@ use andromeda_ngsi_ld_lexicon::{
     scope::path::ScopePathError,
     tenant::InvalidTenantName,
 };
+use andromeda_ngsi_ld_number::json_value::json_error_text::JsonErrorText;
 use andromeda_ngsi_ld_query::dataset_selector::DatasetSelectorError;
 use andromeda_postgresql_encoding::ewkb::EwkbError;
 use andromeda_postgresql_stored_values::registry::UnknownCompactCode;
@@ -63,8 +64,8 @@ pub enum StoredRegistrationError {
     #[error("a stored registration operationSpace is not a geometry: {0}")]
     OperationSpace(#[source] EwkbError),
     /// The `additional_properties` column does not deserialize.
-    #[error("a stored registration's Context Source Properties do not deserialize: {0}")]
-    AdditionalProperties(#[source] serde_json::Error),
+    #[error("a stored registration's Context Source Properties do not deserialize: {}", JsonErrorText::new(.0))]
+    AdditionalProperties(#[source] sonic_rs::Error),
     /// The `endpoint` column is not a dereferenceable URI.
     #[error("a stored registration endpoint is not a dereferenceable URI: {0}")]
     Endpoint(#[source] NotDereferenceable),

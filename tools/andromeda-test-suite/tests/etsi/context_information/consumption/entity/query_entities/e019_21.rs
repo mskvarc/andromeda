@@ -12,7 +12,7 @@ use ngsi_ld::{
     http::headers::Accept,
     query::{Join, Locality, projection},
 };
-use serde_json::json;
+use sonic_rs::json;
 use std::num::NonZeroU32;
 
 /// The pair suffix of the Buildings and Cities of the cases.

@@ -174,18 +174,18 @@ mod tests {
         name_stage::{Expanded, Written},
     };
     use andromeda_ngsi_ld_geometry::{geo_rel::GeoRel, geometry::Geometry, geometry_type::GeometryType, query_coordinates::QueryCoordinates};
-    use serde_json::{Value, json};
+    use sonic_rs::{Value, json};
 
     /// The coordinates a request spells as `value`.
-    fn coordinates(value: Value) -> QueryCoordinates {
-        serde_json::from_value(value).expect("coordinates read from JSON")
+    fn coordinates(value: &Value) -> QueryCoordinates {
+        sonic_rs::from_value(value).expect("coordinates read from JSON")
     }
 
     #[test]
     fn a_geo_query_serializes_its_geometry_as_type_and_coordinates_members() {
-        let geometry: Geometry = serde_json::from_value(json!({"type": "Point", "coordinates": [1, 2]})).expect("a valid point");
-        let georel: GeoRel = serde_json::from_value(json!("intersects")).expect("a valid georel");
-        let serialized = serde_json::to_value(GeoConstraint::new(georel, geometry, None)).expect("serializes");
+        let geometry: Geometry = sonic_rs::from_value(&json!({"type": "Point", "coordinates": [1, 2]})).expect("a valid point");
+        let georel: GeoRel = sonic_rs::from_value(&json!("intersects")).expect("a valid georel");
+        let serialized = sonic_rs::to_value(&GeoConstraint::new(georel, geometry, None)).expect("serializes");
         pretty_assertions::assert_eq!(serialized["geometry"], json!("Point"));
         pretty_assertions::assert_eq!(serialized["coordinates"], json!([1, 2]));
     }
@@ -194,7 +194,7 @@ mod tests {
     /// unread, and written back the way they arrived.
     #[test]
     fn string_coordinates_are_held_encoded_and_written_back_as_a_string() {
-        let geo_query = GeoConstraint::from_wire("within", "Polygon", coordinates(json!("[[[0,0],[1,0],[1,1],[0,0]]]")), None).expect("a decoded geo-query");
+        let geo_query = GeoConstraint::from_wire("within", "Polygon", coordinates(&json!("[[[0,0],[1,0],[1,1],[0,0]]]")), None).expect("a decoded geo-query");
         pretty_assertions::assert_eq!(
             geo_query.reference,
             ReferenceGeometry::Encoded {
@@ -202,7 +202,7 @@ mod tests {
                 coordinates: "[[[0,0],[1,0],[1,1],[0,0]]]".to_owned(),
             }
         );
-        let serialized = serde_json::to_value(&geo_query).expect("serializes");
+        let serialized = sonic_rs::to_value(&geo_query).expect("serializes");
         pretty_assertions::assert_eq!(serialized["coordinates"], json!("[[[0,0],[1,0],[1,1],[0,0]]]"));
     }
 
@@ -210,8 +210,8 @@ mod tests {
     /// the compilation refuses them.
     #[test]
     fn string_coordinates_are_not_parsed_at_extraction() {
-        assert!(GeoConstraint::from_wire("within", "Point", coordinates(json!("[1, ")), None).is_ok());
-        assert!(GeoConstraint::from_wire("within", "Point", coordinates(json!([1])), None).is_err());
+        assert!(GeoConstraint::from_wire("within", "Point", coordinates(&json!("[1, ")), None).is_ok());
+        assert!(GeoConstraint::from_wire("within", "Point", coordinates(&json!([1])), None).is_err());
     }
 
     /// Table 5.2.13-1 gives `georel`, `geometry` and `coordinates` cardinality
@@ -224,7 +224,7 @@ mod tests {
             (json!({"georel": "within", "geometry": "Point"}), "coordinates"),
             (json!({"geometry": "Point", "coordinates": [1, 2]}), "georel"),
         ] {
-            let error = serde_json::from_value::<GeoConstraint<Written>>(body).expect_err("an incomplete geo-query is refused");
+            let error = sonic_rs::from_value::<GeoConstraint<Written>>(&body).expect_err("an incomplete geo-query is refused");
             let message = error.to_string();
             assert!(
                 message.contains(&format!("'{member}'")) && message.contains("Table 5.2.13-1"),
@@ -237,21 +237,21 @@ mod tests {
     /// at extraction, never held as text.
     #[test]
     fn array_coordinates_are_read_into_the_reference_geometry() {
-        let geo_query = GeoConstraint::from_wire("within", "Point", coordinates(json!([1, 2])), None).expect("a decoded geo-query");
+        let geo_query = GeoConstraint::from_wire("within", "Point", coordinates(&json!([1, 2])), None).expect("a decoded geo-query");
         assert!(matches!(geo_query.reference, ReferenceGeometry::Read(_)));
     }
 
     #[test]
     fn an_expanded_geoproperty_reads_as_an_absolute_iri_and_refuses_a_term() {
         let wire = |geoproperty: &str| json!({"georel": "within", "geometry": "Point", "coordinates": [1, 2], "geoproperty": geoproperty});
-        let expanded = serde_json::from_value::<GeoConstraint<Expanded>>(wire("https://example.com/place")).expect("an absolute IRI");
+        let expanded = sonic_rs::from_value::<GeoConstraint<Expanded>>(&wire("https://example.com/place")).expect("an absolute IRI");
         pretty_assertions::assert_eq!(
-            serde_json::to_value(&expanded).expect("serializes")["geoproperty"],
+            sonic_rs::to_value(&expanded).expect("serializes")["geoproperty"],
             json!("https://example.com/place")
         );
-        assert!(serde_json::from_value::<GeoConstraint<Expanded>>(wire("place")).is_err());
+        assert!(sonic_rs::from_value::<GeoConstraint<Expanded>>(&wire("place")).is_err());
         pretty_assertions::assert_eq!(
-            serde_json::to_value(expanded.into_written()).expect("serializes")["geoproperty"],
+            sonic_rs::to_value(&expanded.into_written()).expect("serializes")["geoproperty"],
             json!("https://example.com/place")
         );
     }

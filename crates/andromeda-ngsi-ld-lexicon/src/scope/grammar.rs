@@ -120,21 +120,21 @@ mod tests {
 
     #[test]
     fn serde_deserialize_valid() {
-        let result: Result<ScopeBuf, _> = serde_json::from_str("\"/Madrid/Gardens\"");
+        let result: Result<ScopeBuf, _> = sonic_rs::from_str("\"/Madrid/Gardens\"");
         let scope = result.expect("valid scope deserializes");
         pretty_assertions::assert_eq!(scope.as_str(), "/Madrid/Gardens");
     }
 
     #[test]
     fn serde_deserialize_invalid_rejects() {
-        let result: Result<ScopeBuf, _> = serde_json::from_str("\"//invalid\"");
+        let result: Result<ScopeBuf, _> = sonic_rs::from_str("\"//invalid\"");
         assert!(result.is_err());
     }
 
     #[test]
     fn serde_serialize() {
         let scope = ScopeBuf::new("/Madrid".to_string()).expect("valid scope");
-        let json = serde_json::to_string(&scope).expect("serializes");
+        let json = sonic_rs::to_string(&scope).expect("serializes");
         pretty_assertions::assert_eq!(json, "\"/Madrid\"");
     }
 }

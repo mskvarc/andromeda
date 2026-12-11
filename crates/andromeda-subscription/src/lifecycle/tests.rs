@@ -48,7 +48,7 @@ use async_trait::async_trait;
 use chrono::{DateTime, Duration, Utc};
 use iri_rs::IriBuf;
 use pretty_assertions::assert_eq;
-use serde_json::{Value, json};
+use sonic_rs::{Value, json};
 use std::{
     collections::HashMap,
     env,
@@ -540,7 +540,7 @@ async fn a_new_entity_selector_restarts_the_selected_instant() {
 /// An entity subscription whose subscriber chose [`CHOSEN_CONTEXT`] for its
 /// notifications.
 fn subscription_with_chosen_context() -> Subscription {
-    serde_json::from_value(json!({
+    sonic_rs::from_value(&json!({
         "id": "urn:ngsi-ld:Subscription:stored",
         "type": "Subscription",
         "entities": [{ "type": "https://example.com/Vehicle" }],
@@ -960,7 +960,7 @@ impl ListingStore {
     fn of_five() -> ListingStore {
         let stored = (1..=5)
             .map(|index| {
-                serde_json::from_value(json!({
+                sonic_rs::from_value(&json!({
                     "id": format!("urn:ngsi-ld:Subscription:{index}"),
                     "type": "Subscription",
                     "entities": [{ "type": "https://example.com/Vehicle" }],

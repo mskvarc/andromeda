@@ -47,7 +47,7 @@ mod tests {
     use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, time::date_time::NgsiLdDateTime};
     use andromeda_ngsi_ld_query::projection::{expanded_projection::ExpandedProjection, expanded_projection_term::ExpandedProjectionTerm};
     use iri_rs::IriBuf;
-    use serde_json::{Value, json};
+    use sonic_rs::{Value, json};
 
     const SPEED: &str = "https://example.com/speed";
     const NAME: &str = "https://example.com/name";
@@ -74,7 +74,7 @@ mod tests {
                 }]
             }]
         }]);
-        EntityState::from_slice(&serde_json::to_vec(&document).expect("JSON")).expect("a stored state")
+        EntityState::from_slice(&sonic_rs::to_vec(&document).expect("JSON")).expect("a stored state")
     }
 
     fn iri(value: &str) -> IriBuf {
@@ -175,7 +175,7 @@ mod tests {
                 "https://uri.etsi.org/ngsi-ld/expiresAt": [{"@type": "https://uri.etsi.org/ngsi-ld/DateTime", "@value": "2030-01-01T00:00:00Z"}]
             }]
         }]);
-        let state = EntityState::from_slice(&serde_json::to_vec(&document).expect("JSON")).expect("a stored state");
+        let state = EntityState::from_slice(&sonic_rs::to_vec(&document).expect("JSON")).expect("a stored state");
         let before = "2029-12-31T00:00:00Z".parse::<NgsiLdDateTime>().expect("instant").get();
         let after = "2030-01-01T00:00:00Z".parse::<NgsiLdDateTime>().expect("instant").get();
         assert!(keeps_a_standing_attribute(&state, before));

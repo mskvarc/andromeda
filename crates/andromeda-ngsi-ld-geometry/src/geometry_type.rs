@@ -47,13 +47,13 @@ impl GeometryType {
 #[cfg(test)]
 mod tests {
     use crate::geometry_type::GeometryType;
-    use serde_json::{Value, json};
+    use sonic_rs::{Value, ValueRef, json};
 
     /// How many arrays `value` nests, following its first item.
     fn array_depth(value: &Value) -> usize {
-        match value {
-            Value::Array(items) => 1 + items.first().map_or(0, array_depth),
-            Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) | Value::Object(_) => 0,
+        match value.as_ref() {
+            ValueRef::Array(items) => 1 + items.first().map_or(0, array_depth),
+            ValueRef::Null | ValueRef::Bool(_) | ValueRef::Number(_) | ValueRef::String(_) | ValueRef::Object(_) => 0,
         }
     }
 

@@ -188,8 +188,8 @@ impl HttpTransport {
             .post(req.endpoint_uri.clone())
             .headers(header_map)
             .timeout(deadline)
-            // `reqwest` owns the body it sends, and the request keeps the written notification for another attempt
-            .body(body.to_owned());
+            // `reqwest` owns the body it sends; it shares the written notification, which the request keeps for another attempt
+            .body(req.body.bytes());
 
         let start = Instant::now();
         let response = request.send().await.map_err(|error| send_failure(req.endpoint_uri.clone(), deadline, error))?; // clone: the error path owns the endpoint it names
@@ -307,7 +307,7 @@ mod tests {
     use andromeda_outbound_http::address_policy::AddressPolicy;
     use headers::HeaderMapExt;
     use reqwest::header::{AUTHORIZATION, CONTENT_LENGTH, CONTENT_TYPE, HOST, HeaderMap, HeaderValue, LINK, TRANSFER_ENCODING};
-    use serde_json::json;
+    use sonic_rs::json;
     use std::{
         io::{Error, ErrorKind},
         str::FromStr,
@@ -373,7 +373,7 @@ mod tests {
     }
 
     /// The written notification `document`.
-    fn notification(document: &serde_json::Value) -> NotificationBody {
+    fn notification(document: &sonic_rs::Value) -> NotificationBody {
         NotificationBody::written(document).expect("a written notification")
     }
 

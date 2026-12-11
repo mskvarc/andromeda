@@ -253,10 +253,10 @@ mod tests {
 
     #[test]
     fn the_new_enums_round_trip_kebab_case_through_serde_and_from_str() {
-        assert_eq!(serde_json::to_string(&FeatureMode::Enabled).expect("serialises"), "\"enabled\"");
-        assert_eq!(serde_json::to_string(&LogFileFormat::Jsonl).expect("serialises"), "\"jsonl\"");
-        assert_eq!(serde_json::to_string(&LogRotationInterval::Hourly).expect("serialises"), "\"hourly\"");
-        assert_eq!(serde_json::to_string(&LogCompression::None).expect("serialises"), "\"none\"");
+        assert_eq!(sonic_rs::to_string(&FeatureMode::Enabled).expect("serialises"), "\"enabled\"");
+        assert_eq!(sonic_rs::to_string(&LogFileFormat::Jsonl).expect("serialises"), "\"jsonl\"");
+        assert_eq!(sonic_rs::to_string(&LogRotationInterval::Hourly).expect("serialises"), "\"hourly\"");
+        assert_eq!(sonic_rs::to_string(&LogCompression::None).expect("serialises"), "\"none\"");
         assert_eq!(FeatureMode::from_str("enabled").expect("parses"), FeatureMode::Enabled);
         assert_eq!(LogFileFormat::from_str("jsonl").expect("parses"), LogFileFormat::Jsonl);
         assert_eq!(LogRotationInterval::from_str("hourly").expect("parses"), LogRotationInterval::Hourly);

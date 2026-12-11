@@ -104,7 +104,7 @@ mod tests {
     /// key and its box tested off the spatial index.
     #[test]
     fn a_probe_tests_the_hoisted_instance_or_a_dataset_instance_of_the_entity() {
-        let point = serde_json::from_value::<Geometry>(serde_json::json!({ "type": "Point", "coordinates": [1.0, 2.0] })).expect("point parses");
+        let point = sonic_rs::from_value::<Geometry>(&sonic_rs::json!({ "type": "Point", "coordinates": [1.0, 2.0] })).expect("point parses");
         let geo = CompiledGeoQuery::new(
             GeoRel::Near {
                 max_distance: Some(PositiveDistance::from_str("500").expect("positive distance")),

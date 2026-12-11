@@ -76,12 +76,12 @@ mod tests {
         subscription_forward_failure::SubscriptionForwardFailure,
     };
     use andromeda_ngsi_ld_problem_details::batch_operation::BatchProblemDetail;
-    use serde_json::json;
+    use sonic_rs::json;
     use std::{sync::Arc, time::Duration};
 
     /// An answer of `status` carrying a problem document of `problem_type`.
     fn answered(status: u16, problem_type: &str) -> SubscriptionForwardFailure {
-        let problem: BatchProblemDetail = serde_json::from_value(json!({"type": problem_type, "detail": "the forward failed"})).expect("a problem detail");
+        let problem: BatchProblemDetail = sonic_rs::from_value(&json!({"type": problem_type, "detail": "the forward failed"})).expect("a problem detail");
         SubscriptionForwardFailure::Answered(RemoteAnswer {
             status,
             problem: Some(problem),

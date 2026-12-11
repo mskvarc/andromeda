@@ -128,7 +128,7 @@ impl InstanceMetadata {
 mod tests {
     use crate::filter::instance_metadata::InstanceMetadata;
     use andromeda_ngsi_ld_vocabulary::core_context::NGSI_LD_CORE_CONTEXT_V19;
-    use serde_json::Value;
+    use sonic_rs::{JsonValueTrait, Value};
     use strum::IntoEnumIterator;
 
     #[test]
@@ -143,7 +143,7 @@ mod tests {
     /// `@context` expands to its IRI, and the expanded IRI is no term.
     #[test]
     fn every_member_is_spelled_by_the_term_it_expands_from() {
-        let context: Value = serde_json::from_str(NGSI_LD_CORE_CONTEXT_V19).expect("the core context is JSON");
+        let context: Value = sonic_rs::from_str(NGSI_LD_CORE_CONTEXT_V19).expect("the core context is JSON");
         for member in InstanceMetadata::iter() {
             let definition = context.get("@context").and_then(|terms| terms.get(member.term())).expect("a core context term");
             let compact_iri = definition

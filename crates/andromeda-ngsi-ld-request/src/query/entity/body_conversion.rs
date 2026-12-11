@@ -71,7 +71,7 @@ mod tests {
 
     #[test]
     fn every_applicable_query_member_survives_body_conversion() {
-        let query: Query = serde_json::from_value(serde_json::json!({
+        let query: Query = sonic_rs::from_value(&sonic_rs::json!({
             "type": "Query",
             "entities": [{"type": "Vehicle", "id": ["urn:ngsi-ld:Vehicle:1"]}],
             "q": "speed>50",
@@ -108,7 +108,7 @@ mod tests {
 
     #[test]
     fn multiple_body_selectors_are_not_flattened_into_a_cross_product() {
-        let query: Query = serde_json::from_value(serde_json::json!({
+        let query: Query = sonic_rs::from_value(&sonic_rs::json!({
             "type": "Query",
             "entities": [
                 {"type": "Vehicle", "id": "urn:ngsi-ld:Vehicle:1"},
@@ -127,7 +127,7 @@ mod tests {
     /// on its own and the resulting terms concatenate in array order.
     #[test]
     fn each_pick_array_member_parses_through_the_projection_grammar_and_concatenates() {
-        let query: Query = serde_json::from_value(serde_json::json!({
+        let query: Query = sonic_rs::from_value(&sonic_rs::json!({
             "type": "Query",
             "pick": ["observation{temperature}", "name"]
         }))
@@ -144,7 +144,7 @@ mod tests {
 
     #[test]
     fn temporal_members_are_rejected_for_an_entity_query() {
-        let query: Query = serde_json::from_value(serde_json::json!({
+        let query: Query = sonic_rs::from_value(&sonic_rs::json!({
             "type": "Query",
             "temporalQ": {"timerel": "after", "timeAt": "2024-01-01T00:00:00Z"}
         }))

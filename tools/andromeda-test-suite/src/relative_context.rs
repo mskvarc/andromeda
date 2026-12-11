@@ -10,7 +10,7 @@ use ngsi_ld::{
     http::{UncheckedDocument, UncheckedRequest},
     model::{InvalidJson, RawJson},
 };
-use serde_json::{Value, value::RawValue};
+use sonic_rs::{LazyValue, Value};
 
 /// The member holding a document's `@context`.
 const CONTEXT: &str = "@context";
@@ -20,7 +20,7 @@ const CONTEXT: &str = "@context";
 pub enum RelativeContextError {
     /// The body of the operation is not JSON.
     #[error("the request body is not JSON")]
-    NotJson(#[source] serde_json::Error),
+    NotJson(#[source] sonic_rs::Error),
     /// The body is neither a document nor an array of documents.
     #[error("the request body is neither a document nor an array of documents")]
     Shape,
@@ -39,14 +39,18 @@ pub enum RelativeContextError {
 ///
 /// Returns [`RelativeContextError`] when the body is not a JSON document or an array of documents.
 pub fn with_context_text(request: UncheckedRequest, context: &Value) -> Result<UncheckedRequest, RelativeContextError> {
-    let body: Box<RawValue> = serde_json::from_slice(request.as_request().body()).map_err(RelativeContextError::NotJson)?;
+    let written = request.as_request().body().clone();
+    let body: LazyValue<'_> = sonic_rs::from_slice(&written).map_err(RelativeContextError::NotJson)?;
     let raw: RawJson = context.to_string().parse().map_err(RelativeContextError::Context)?;
     // The documents are read as their text, so each keeps its members in the order the operation wrote them.
-    match body.get().as_bytes().first() {
-        Some(b'{') => Ok(request.document(&replaced(&body, &raw)?)),
+    match body.as_raw_str().as_bytes().first() {
+        Some(b'{') => Ok(request.document(&replaced(body.as_raw_str(), &raw)?)),
         Some(b'[') => {
-            let documents: Vec<Box<RawValue>> = serde_json::from_str(body.get()).map_err(RelativeContextError::NotJson)?;
-            let replaced: Vec<UncheckedDocument> = documents.iter().map(|document| replaced(document, &raw)).collect::<Result<_, _>>()?;
+            let documents: Vec<LazyValue<'_>> = sonic_rs::from_str(body.as_raw_str()).map_err(RelativeContextError::NotJson)?;
+            let replaced: Vec<UncheckedDocument> = documents
+                .iter()
+                .map(|document| replaced(document.as_raw_str(), &raw))
+                .collect::<Result<_, _>>()?;
             Ok(request.documents(&replaced))
         }
         Some(_) | None => Err(RelativeContextError::Shape),
@@ -54,8 +58,8 @@ pub fn with_context_text(request: UncheckedRequest, context: &Value) -> Result<U
 }
 
 /// The document `body` with its `@context` set to `context`.
-fn replaced(body: &RawValue, context: &RawJson) -> Result<UncheckedDocument, RelativeContextError> {
-    let rendered: RawJson = body.get().parse().map_err(|_| RelativeContextError::Shape)?;
+fn replaced(body: &str, context: &RawJson) -> Result<UncheckedDocument, RelativeContextError> {
+    let rendered: RawJson = body.parse().map_err(|_| RelativeContextError::Shape)?;
     Ok(from_rendered(&rendered)?.set_member(CONTEXT, context))
 }
 
@@ -69,7 +73,7 @@ mod tests {
         http::{ContextDelivery, Endpoint, UncheckedRequest, operation::BatchCreate},
         model::Entity,
     };
-    use serde_json::json;
+    use sonic_rs::json;
     use std::str::from_utf8;
     use url::Url;
 

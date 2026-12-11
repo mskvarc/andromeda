@@ -95,12 +95,12 @@ fn corrected_document(namespace: &Namespace) -> String {
 mod tests {
     use crate::{corrected_context::corrected_document, namespace::Namespace};
     use googletest::prelude::*;
-    use serde_json::{Value, json};
+    use sonic_rs::{Value, json};
 
     #[gtest]
     fn the_corrected_document_defines_speed_under_the_namespace() -> Result<()> {
         let namespace = Namespace::fresh();
-        let document: Value = serde_json::from_str(&corrected_document(&namespace))?;
+        let document: Value = sonic_rs::from_str(&corrected_document(&namespace))?;
         verify_that!(
             document,
             eq(&json!({ "@context": { "speed": format!("https://test.andromeda/{namespace}/speed") } }))

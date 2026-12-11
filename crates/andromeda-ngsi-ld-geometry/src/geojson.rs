@@ -19,6 +19,7 @@ use crate::{
     position::{Position, PositionError},
 };
 use andromeda_json_literal::admission::JsonLiteralError;
+use andromeda_ngsi_ld_number::json_value::json_error_text::JsonErrorText;
 use geojson::{GeometryValue, Position as GeoJsonPosition};
 use strum::Display;
 use thiserror::Error;
@@ -88,8 +89,8 @@ pub enum GeometryError {
     NotAnObject,
     /// A geometry encoded as a JSON string (ETSI GS CIM 009 v1.9.1 clause
     /// 4.7.2) is not a JSON text.
-    #[error("the string-encoded GeoJSON geometry is not JSON: {0}")]
-    EncodedNotJson(#[source] serde_json::Error),
+    #[error("the string-encoded GeoJSON geometry is not JSON: {}", JsonErrorText::new(.0))]
+    EncodedNotJson(#[source] sonic_rs::Error),
     /// The geometry object carries no string `type` member.
     #[error("a GeoJSON geometry must carry a string `type`")]
     MissingType,
@@ -183,13 +184,13 @@ mod tests {
     };
 
     /// Read `value` as the compact `GeoJSON` geometry every write path reads.
-    fn decode(value: &serde_json::Value) -> Result<GeometryForm, GeometryError> {
+    fn decode(value: &sonic_rs::Value) -> Result<GeometryForm, GeometryError> {
         GeometryForm::from_compact_text(&value.to_string())
     }
 
     #[test]
     fn a_point_with_four_ordinates_is_a_position_error() {
-        let error = decode(&serde_json::json!({ "type": "Point", "coordinates": [1.0, 2.0, 3.0, 4.0] })).expect_err("four ordinates have no defined meaning");
+        let error = decode(&sonic_rs::json!({ "type": "Point", "coordinates": [1.0, 2.0, 3.0, 4.0] })).expect_err("four ordinates have no defined meaning");
         assert!(
             matches!(
                 error,
@@ -204,7 +205,7 @@ mod tests {
 
     #[test]
     fn a_line_string_position_with_one_ordinate_is_a_position_error() {
-        let error = decode(&serde_json::json!({ "type": "LineString", "coordinates": [[1.0], [2.0, 3.0]] })).expect_err("one ordinate is not a position");
+        let error = decode(&sonic_rs::json!({ "type": "LineString", "coordinates": [[1.0], [2.0, 3.0]] })).expect_err("one ordinate is not a position");
         assert!(
             matches!(
                 error,
@@ -221,7 +222,7 @@ mod tests {
     /// is not echoed back.
     #[test]
     fn a_geometry_of_an_unknown_type_is_refused_without_echoing_it() {
-        let error = decode(&serde_json::json!({ "type": "Nonsense<script>", "coordinates": [] })).expect_err("must reject");
+        let error = decode(&sonic_rs::json!({ "type": "Nonsense<script>", "coordinates": [] })).expect_err("must reject");
         assert!(matches!(error, GeometryError::UnknownType(_)), "got {error:?}");
         pretty_assertions::assert_eq!(error.to_string(), "the GeoJSON geometry `type` is not one RFC 7946 defines");
     }
@@ -230,7 +231,7 @@ mod tests {
     fn a_geometry_collection_is_refused_as_a_geoproperty_geometry() {
         // ETSI GS CIM 009 v1.9.1 clause 4.7.1 allows every RFC 7946 geometry
         // except GeometryCollection.
-        let error = decode(&serde_json::json!({
+        let error = decode(&sonic_rs::json!({
             "type": "GeometryCollection",
             "geometries": [{ "type": "Point", "coordinates": [1.0, 2.0] }]
         }))
@@ -241,7 +242,7 @@ mod tests {
     #[test]
     fn a_mixed_arity_line_string_is_refused_at_the_disagreeing_position() {
         let error =
-            decode(&serde_json::json!({ "type": "LineString", "coordinates": [[0.0, 0.0], [1.0, 1.0, 50.0]] })).expect_err("positions disagree on altitude");
+            decode(&sonic_rs::json!({ "type": "LineString", "coordinates": [[0.0, 0.0], [1.0, 1.0, 50.0]] })).expect_err("positions disagree on altitude");
         assert!(
             matches!(error, GeometryError::MixedArity { ref at } if *at == CoordinatePath::new(vec![1])),
             "got {error:?}"
@@ -250,7 +251,7 @@ mod tests {
 
     #[test]
     fn a_line_string_of_one_position_is_refused_with_its_place() {
-        let error = decode(&serde_json::json!({ "type": "LineString", "coordinates": [[1.0, 2.0]] })).expect_err("one position traces no line");
+        let error = decode(&sonic_rs::json!({ "type": "LineString", "coordinates": [[1.0, 2.0]] })).expect_err("one position traces no line");
         assert!(
             matches!(
                 error,
@@ -266,8 +267,8 @@ mod tests {
 
     #[test]
     fn a_short_member_of_a_multi_line_string_is_refused_with_its_index() {
-        let error = decode(&serde_json::json!({ "type": "MultiLineString", "coordinates": [[[0.0, 0.0], [1.0, 1.0]], []] }))
-            .expect_err("an empty member traces no line");
+        let error =
+            decode(&sonic_rs::json!({ "type": "MultiLineString", "coordinates": [[[0.0, 0.0], [1.0, 1.0]], []] })).expect_err("an empty member traces no line");
         assert!(
             matches!(
                 error,
@@ -279,7 +280,7 @@ mod tests {
 
     #[test]
     fn an_open_polygon_ring_is_refused_with_its_index() {
-        let error = decode(&serde_json::json!({
+        let error = decode(&sonic_rs::json!({
             "type": "Polygon",
             "coordinates": [
                 [[0.0, 0.0], [4.0, 0.0], [4.0, 4.0], [0.0, 4.0], [0.0, 0.0]],
@@ -299,7 +300,7 @@ mod tests {
 
     #[test]
     fn a_short_ring_of_a_later_polygon_is_refused_with_both_indices() {
-        let error = decode(&serde_json::json!({
+        let error = decode(&sonic_rs::json!({
             "type": "MultiPolygon",
             "coordinates": [
                 [[[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 0.0]]],
@@ -319,12 +320,12 @@ mod tests {
     #[test]
     fn a_polygon_with_no_rings_decodes() {
         // RFC 7946 section 3.1 lets empty coordinates stand for a null geometry.
-        assert!(decode(&serde_json::json!({ "type": "Polygon", "coordinates": [] })).is_ok());
+        assert!(decode(&sonic_rs::json!({ "type": "Polygon", "coordinates": [] })).is_ok());
     }
 
     #[test]
     fn a_position_off_the_axes_is_named_before_the_ring_it_sits_in() {
-        let error = decode(&serde_json::json!({ "type": "Polygon", "coordinates": [[[0.0, 0.0], [0.0, 95.0]]] })).expect_err("latitude 95 is no position");
+        let error = decode(&sonic_rs::json!({ "type": "Polygon", "coordinates": [[[0.0, 0.0], [0.0, 95.0]]] })).expect_err("latitude 95 is no position");
         assert!(
             matches!(
                 error,
@@ -339,7 +340,7 @@ mod tests {
 
     #[test]
     fn a_fully_elevated_polygon_is_three_dimensional() {
-        let form = decode(&serde_json::json!({
+        let form = decode(&sonic_rs::json!({
             "type": "Polygon",
             "coordinates": [[[0.0, 0.0, 1.0], [1.0, 0.0, 1.0], [1.0, 1.0, 1.0], [0.0, 0.0, 1.0]]]
         }))

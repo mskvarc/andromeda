@@ -13,7 +13,7 @@ use andromeda_test_suite::{broker, context_source::ContextSource, namespace::Nam
 use googletest::prelude::*;
 use http::{Method, StatusCode};
 use ngsi_ld::{http::headers::Accept, model::AttributeName};
-use serde_json::json;
+use sonic_rs::{JsonContainerTrait, json};
 
 /// Pins: Check that if one queries for attribute present in neither of the entities, neither of them gets returned.
 /// Contrast with `D011_01_02`, where no local entity exists at all.

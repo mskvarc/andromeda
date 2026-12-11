@@ -23,12 +23,11 @@ use crate::{
     geojson::GeometryError,
     geometry::Geometry,
     geometry_census::GeometryPositionLimit,
-    geometry_member_reading::{GeometryKey, GeometryKeySeed, read_member},
+    geometry_member_reading::{GeometryKeySeed, read_member},
     geometry_members::{ForeignMemberReading, GeometryMembers, JsonLdKeywordMember},
     member_naming::MemberNaming,
     typed_geometry_refusal::TypedGeometryRefusal,
 };
-use andromeda_ngsi_ld_number::json_value::value_census::MemberName;
 use serde::de::{Deserialize, DeserializeSeed, Deserializer, Error as DeserializeError, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use std::fmt;
 
@@ -252,17 +251,9 @@ impl<'de> Visitor<'de> for WrittenGeometryVisitor {
     fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<WrittenGeometry, A::Error> {
         let mut members = GeometryMembers::default();
         let keys = GeometryKeySeed::new(self.naming);
-        let Some(first) = map.next_key_seed(keys)? else {
+        let Some(mut key) = map.next_key_seed(keys)? else {
             return Ok(WrittenGeometry::of_members(members, self.positions));
         };
-        // The reader's spelling of a number, which is no object.
-        if let GeometryKey::Other(name) = &first
-            && MemberName::of(name) == MemberName::NumberToken
-        {
-            map.next_value::<IgnoredAny>()?;
-            return Ok(WrittenGeometry::not_an_object());
-        }
-        let mut key = first;
         loop {
             read_member(&mut map, key, self.foreign, self.positions, &mut members)?;
             match map.next_key_seed(keys)? {
@@ -285,7 +276,7 @@ mod tests {
         written_geometry::WrittenGeometry,
     };
     use serde::de::DeserializeSeed;
-    use serde_json::Value;
+    use sonic_rs::Value;
     use std::num::NonZeroUsize;
 
     /// Geometry texts covering every refusal and acceptance, written with
@@ -333,13 +324,14 @@ mod tests {
 
     /// The reading over a parsed tree agrees with the reading of its text, in
     /// what it accepts, its box and foreign members included, in what it
-    /// refuses and why.
+    /// refuses and why. A tree holds every number as a double, so a text with
+    /// a number past every double has no tree.
     #[test]
     fn a_geometry_read_from_a_tree_reads_as_its_text_does() {
-        for text in TEXTS {
-            let tree: Value = serde_json::from_str(text).expect("valid JSON");
+        for text in TEXTS.iter().filter(|text| !text.contains("1e400")) {
+            let tree: Value = sonic_rs::from_str(text).expect("valid JSON");
             let from_tree = WrittenGeometry::deserialize_from(&tree);
-            let from_text = serde_json::from_str::<WrittenGeometry>(text).expect("every value is read to its end");
+            let from_text = sonic_rs::from_str::<WrittenGeometry>(text).expect("every value is read to its end");
             pretty_assertions::assert_eq!(outcome(from_tree.into_geometry()), outcome(from_text.into_geometry()), "{text}");
         }
     }
@@ -348,7 +340,7 @@ mod tests {
     /// kept.
     #[test]
     fn a_written_geometry_keeps_its_box_and_foreign_members() {
-        let geometry = serde_json::from_str::<WrittenGeometry>(r#"{"title": "x", "type": "Point", "coordinates": [1, 2], "bbox": [1, 2, 1, 2], "z": 1}"#)
+        let geometry = sonic_rs::from_str::<WrittenGeometry>(r#"{"title": "x", "type": "Point", "coordinates": [1, 2], "bbox": [1, 2, 1, 2], "z": 1}"#)
             .expect("read")
             .into_geometry()
             .expect("a geometry");
@@ -370,18 +362,18 @@ mod tests {
     #[test]
     fn a_member_named_by_a_json_ld_keyword_is_reported() {
         let (geometry, keyword) =
-            parts(serde_json::from_str::<WrittenGeometry>(r#"{"@context": {}, "type": "Point", "coordinates": [13.4, 52.5]}"#).expect("read"));
+            parts(sonic_rs::from_str::<WrittenGeometry>(r#"{"@context": {}, "type": "Point", "coordinates": [13.4, 52.5]}"#).expect("read"));
         pretty_assertions::assert_eq!(keyword.as_deref(), Some("@context"));
         let geometry = geometry.expect("the geometry itself is read");
         assert!(geometry.members().is_none(), "a keyword is never kept as a foreign member");
-        let (_, keyword) = parts(serde_json::from_str::<WrittenGeometry>(r#"{"type": "Point", "coordinates": [13.4, 52.5], "title": "x"}"#).expect("read"));
+        let (_, keyword) = parts(sonic_rs::from_str::<WrittenGeometry>(r#"{"type": "Point", "coordinates": [13.4, 52.5], "title": "x"}"#).expect("read"));
         pretty_assertions::assert_eq!(keyword, None);
     }
 
     /// The written geometry the JSON text `text` holds, its members named as
     /// `naming` says.
     fn read_named(text: &str, naming: MemberNaming) -> WrittenGeometry {
-        let mut reader = serde_json::Deserializer::from_str(text);
+        let mut reader = sonic_rs::Deserializer::from_str(text);
         WrittenGeometry::within(None, naming).deserialize(&mut reader).expect("read to its end")
     }
 
@@ -470,9 +462,9 @@ mod tests {
     /// refusal's own words.
     #[test]
     fn deserialising_a_refused_geometry_fails_with_its_geometry_error() {
-        let error = serde_json::from_str::<Geometry>(r#"{"type": "Point", "coordinates": [0.0, 91.0]}"#).expect_err("latitude 91");
+        let error = sonic_rs::from_str::<Geometry>(r#"{"type": "Point", "coordinates": [0.0, 91.0]}"#).expect_err("latitude 91");
         assert!(error.to_string().contains("latitude 91 is outside [-90, 90]"), "{error}");
-        let error = serde_json::from_str::<Geometry>(r#"{"type": "Point", "coordinates": [0, 0], "bbox": [0, 0, 4]}"#).expect_err("three numbers");
+        let error = sonic_rs::from_str::<Geometry>(r#"{"type": "Point", "coordinates": [0, 0], "bbox": [0, 0, 4]}"#).expect_err("three numbers");
         assert!(error.to_string().contains("RFC 7946 section 5"), "{error}");
     }
 
@@ -480,7 +472,7 @@ mod tests {
     /// it goes on being read.
     #[test]
     fn a_value_that_is_no_geometry_is_read_to_its_end() {
-        let read: Vec<WrittenGeometry> = serde_json::from_str(r#"[[1, [2]], {"a": {"b": 1}}, 7, {"type": "Point", "coordinates": [1, 2]}]"#).expect("read");
+        let read: Vec<WrittenGeometry> = sonic_rs::from_str(r#"[[1, [2]], {"a": {"b": 1}}, 7, {"type": "Point", "coordinates": [1, 2]}]"#).expect("read");
         let forms: Vec<bool> = read.into_iter().map(|written| written.into_geometry().is_ok()).collect();
         pretty_assertions::assert_eq!(forms, vec![false, false, false, true]);
     }
@@ -490,8 +482,8 @@ mod tests {
     }
 
     /// The written geometry the JSON text `text` holds, read under `limit`.
-    fn read_within(text: &str, limit: GeometryPositionLimit) -> Result<WrittenGeometry, serde_json::Error> {
-        let mut reader = serde_json::Deserializer::from_str(text);
+    fn read_within(text: &str, limit: GeometryPositionLimit) -> Result<WrittenGeometry, sonic_rs::Error> {
+        let mut reader = sonic_rs::Deserializer::from_str(text);
         let written = WrittenGeometry::within(Some(limit), MemberNaming::GeoJson).deserialize(&mut reader)?;
         reader.end()?;
         Ok(written)

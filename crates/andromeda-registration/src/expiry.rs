@@ -127,7 +127,7 @@ mod tests {
     };
     use chrono::{DateTime, Utc};
     use pretty_assertions::assert_eq;
-    use serde_json::json;
+    use sonic_rs::json;
     use std::sync::Arc;
 
     /// A sweep over a store whose expiry deletes `count` registrations.

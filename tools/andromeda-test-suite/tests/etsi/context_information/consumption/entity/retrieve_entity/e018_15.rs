@@ -17,38 +17,46 @@ use ngsi_ld::{
     },
     model::{CORE_CONTEXT, EntityId, Lossless, NgsiLdMediaType},
 };
-use serde_json::{Value, json};
+use sonic_rs::{Value, json};
 
 /// The terms of the case's `@context`.
 const TERMS: [&str; 5] = ["Building", "name", "subCategory", "airQualityLevel", "almostFull"];
 
 /// The keyValues representation of the case's Building: each property is its value, under its expanded name.
 fn key_values(namespace: &Namespace) -> Result<Value> {
+    let key_name = namespace.expanded_term("name")?;
+    let key_air_quality_level = namespace.expanded_term("airQualityLevel")?;
+    let key_almost_full = namespace.expanded_term("almostFull")?;
+    let key_sub_category = namespace.expanded_term("subCategory")?;
     Ok(json!({
         "id": namespace.urn_text("Building", 1),
         "type": namespace.expanded_term("Building")?,
-        namespace.expanded_term("name")?: "Eiffel Tower",
-        namespace.expanded_term("airQualityLevel")?: 4,
-        namespace.expanded_term("almostFull")?: false,
-        namespace.expanded_term("subCategory")?: "tourism",
+        key_name: "Eiffel Tower",
+        key_air_quality_level: 4,
+        key_almost_full: false,
+        key_sub_category: "tourism",
         "@context": CORE_CONTEXT.as_str(),
     }))
 }
 
 /// The normalized representation of the case's Building: each property is a Property with its value.
 fn normalized(namespace: &Namespace) -> Result<Value> {
+    let key_name = namespace.expanded_term("name")?;
+    let key_air_quality_level = namespace.expanded_term("airQualityLevel")?;
+    let key_almost_full = namespace.expanded_term("almostFull")?;
+    let key_sub_category = namespace.expanded_term("subCategory")?;
     Ok(json!({
         "id": namespace.urn_text("Building", 1),
         "type": namespace.expanded_term("Building")?,
-        namespace.expanded_term("name")?: {"type": "Property", "value": "Eiffel Tower"},
-        namespace.expanded_term("airQualityLevel")?: {
+        key_name: {"type": "Property", "value": "Eiffel Tower"},
+        key_air_quality_level: {
             "type": "Property",
             "value": 4,
             "unitCode": "C62",
             "observedAt": "2020-09-09T16:40:00.000Z",
         },
-        namespace.expanded_term("almostFull")?: {"type": "Property", "value": false},
-        namespace.expanded_term("subCategory")?: {"type": "Property", "value": "tourism"},
+        key_almost_full: {"type": "Property", "value": false},
+        key_sub_category: {"type": "Property", "value": "tourism"},
         "@context": CORE_CONTEXT.as_str(),
     }))
 }

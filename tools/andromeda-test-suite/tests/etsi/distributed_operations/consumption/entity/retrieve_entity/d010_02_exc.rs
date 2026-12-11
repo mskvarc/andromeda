@@ -5,6 +5,7 @@ use crate::distributed_operations::consumption::entity::retrieve_entity::vehicle
 use andromeda_test_suite::{broker, namespace::Namespace, wire::json_body};
 use googletest::prelude::*;
 use ngsi_ld::{http::headers::Accept, query::Locality};
+use sonic_rs::{JsonContainerTrait, JsonValueTrait};
 
 /// Pins: Check that if one retrieves a fragmented entity locally, the response does not contain the exclusive
 /// attribute
@@ -26,6 +27,6 @@ async fn d010_02_exc_query_context_broker_and_retrieve_entity_by_id() -> Result<
         .await?;
     let body = json_body(&retrieved)?;
     expect_that!(body.as_object(), some(anything()));
-    expect_that!(body.pointer("/speed"), none());
+    expect_that!(body.pointer(&sonic_rs::pointer!["speed"]), none());
     torn_down(&broker, &namespace, &[1]).await
 }

@@ -10,6 +10,7 @@
 
 pub mod admission;
 mod canonical_serializer;
+mod canonical_sink;
 mod canonical_writer;
 mod captured_text;
 pub mod configured_extras;
@@ -17,34 +18,37 @@ pub mod equality;
 pub mod json_text;
 #[cfg(any(test, feature = "test-support"))]
 pub mod literal_fixture;
+mod literal_walk;
 pub mod merge_patch;
 pub mod null_sentinel;
 pub mod piece;
 pub mod processor_json;
+pub mod raw_json;
 mod transcription;
 
 use crate::{
-    admission::{JsonLiteralError, canonical_text},
+    admission::{JsonLiteralError, StringSpelling, canonical_text},
     canonical_writer::CanonicalWriter,
     equality::same_value,
     json_text::quoted,
     piece::JsonPiece,
-    transcription::transcribed,
+    raw_json::RawJson,
+    transcription::{Transcription, transcribed},
 };
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error as DeserializeError};
-use serde_json::value::RawValue;
-use std::{fmt, str::FromStr};
+use std::{borrow::Cow, fmt, str::FromStr};
 
 /// A JSON value carried as data: a `JsonProperty` value, an `@json` literal,
 /// a `GeoJSON` foreign member.
 ///
 /// The text is admitted once: every number is spelled the canonical way
 /// [`JsonNumber`](andromeda_ngsi_ld_number::JsonNumber) spells it, an object
-/// never names a member twice, nothing nests deeper than the reader accepts,
+/// never names a member twice, nothing nests deeper than the broker admits,
 /// and members keep the order they were written in. Equality is the JSON data
-/// model's: member order is ignored and numbers compare by value.
+/// model's: member order is ignored and numbers compare by value. A clone
+/// shares the text.
 #[derive(Clone, Debug)]
-pub struct JsonLiteral(Box<RawValue>);
+pub struct JsonLiteral(RawJson);
 
 impl JsonLiteral {
     /// Admit one JSON text.
@@ -55,17 +59,17 @@ impl JsonLiteral {
     /// value, names a member twice in one object, carries a number outside the
     /// supported range, or nests too deep.
     pub fn admit(text: &str) -> Result<JsonLiteral, JsonLiteralError> {
-        let raw: &RawValue = serde_json::from_str(text).map_err(|source| JsonLiteralError::Syntax { source })?;
-        JsonLiteral::admit_raw(raw)
+        let piece = JsonPiece::read_str(text).map_err(|source| JsonLiteralError::Syntax { source })?;
+        JsonLiteral::admit_raw(piece)
     }
 
-    /// Admit the text of one raw JSON value.
+    /// Admit the text of one JSON value read in place.
     ///
     /// # Errors
     ///
     /// As [`JsonLiteral::admit`], for text that is one JSON value already.
-    pub fn admit_raw(raw: &RawValue) -> Result<JsonLiteral, JsonLiteralError> {
-        JsonLiteral::from_admitted_text(canonical_text(raw)?)
+    pub fn admit_raw(piece: JsonPiece<'_>) -> Result<JsonLiteral, JsonLiteralError> {
+        canonical_text(piece, StringSpelling::AsWritten).map(JsonLiteral::from_canonical_text)
     }
 
     /// Admit the value `value` serializes as. The canonical text is written
@@ -86,17 +90,21 @@ impl JsonLiteral {
         writer.finish(written)
     }
 
+    /// Hold the canonical text a pass over a whole JSON value wrote, which
+    /// read every token of it and so needs no second check.
+    fn from_canonical_text(text: Cow<'_, str>) -> JsonLiteral {
+        JsonLiteral(RawJson::trusted(text))
+    }
+
     /// Hold text this crate wrote from admitted pieces.
     fn from_admitted_text(text: String) -> Result<JsonLiteral, JsonLiteralError> {
-        RawValue::from_string(text)
-            .map(JsonLiteral)
-            .map_err(|source| JsonLiteralError::Syntax { source })
+        RawJson::validated(text).map(JsonLiteral).map_err(|source| JsonLiteralError::Syntax { source })
     }
 
     /// The literal `null`.
     #[must_use]
     pub fn null() -> JsonLiteral {
-        JsonLiteral(RawValue::NULL.to_owned())
+        JsonLiteral(RawJson::trusted("null"))
     }
 
     /// The JSON string `text`.
@@ -112,13 +120,25 @@ impl JsonLiteral {
     /// The admitted JSON text.
     #[must_use]
     pub fn text(&self) -> &str {
-        self.0.get()
+        self.0.text()
     }
 
     /// The value, read in place.
     #[must_use]
     pub fn piece(&self) -> JsonPiece<'_> {
-        JsonPiece::new(&self.0)
+        self.0.piece()
+    }
+
+    /// The admitted text, shared.
+    #[must_use]
+    pub const fn raw(&self) -> &RawJson {
+        &self.0
+    }
+
+    /// The admitted text, given up.
+    #[must_use]
+    pub fn into_raw(self) -> RawJson {
+        self.0
     }
 }
 
@@ -147,16 +167,9 @@ impl PartialEq for JsonLiteral {
 
 impl Eq for JsonLiteral {}
 
-/// The newtype name a [`JsonLiteral`] asks its deserializer for: a
-/// deserializer that rewrites what it reads, as a request is read through the
-/// terms its `@context` aliases, recognises the name and hands the literal over
-/// as written. Every other deserializer reads the newtype as the value it
-/// wraps.
-pub const LITERAL_CAPTURE: &str = "$andromeda_json_literal::JsonLiteral";
-
-// Hand-written on both halves: the text is written verbatim, and read back by
-// transcribing whatever the deserializer delivers and admitting the text,
-// which no derive expresses.
+// Hand-written on both halves: the text is written verbatim, and read back
+// from the text the JSON reader lends as written, or transcribed from whatever
+// another deserializer delivers and admitted, which no derive expresses.
 impl Serialize for JsonLiteral {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         self.0.serialize(serializer)
@@ -165,9 +178,21 @@ impl Serialize for JsonLiteral {
 
 impl<'de> Deserialize<'de> for JsonLiteral {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<JsonLiteral, D::Error> {
-        JsonLiteral::admit(&transcribed(deserializer)?).map_err(DeserializeError::custom)
+        match transcribed(deserializer)? {
+            Transcription::Canonical(text) => Ok(JsonLiteral(text)),
+            Transcription::Written(text) => JsonLiteral::admit(&text),
+        }
+        .map_err(DeserializeError::custom)
     }
 }
+
+/// The newtype name a [`JsonLiteral`] asks its deserializer for first: the
+/// JSON reader answers with itself, and is then asked for the literal as
+/// written; a deserializer that rewrites what it reads, as a request is read
+/// through the terms its `@context` aliases, recognises the name and hands the
+/// literal over as written. Every other deserializer reads the newtype as the
+/// value it wraps.
+pub const LITERAL_CAPTURE: &str = "$andromeda_json_literal::JsonLiteral";
 
 #[cfg(test)]
 mod tests;
@@ -181,3 +206,6 @@ andromeda_architecture_checks::dependency_boundary! {
 
 #[cfg(test)]
 andromeda_architecture_checks::forbid_sql!();
+
+#[cfg(test)]
+mod literal_golden_tests;

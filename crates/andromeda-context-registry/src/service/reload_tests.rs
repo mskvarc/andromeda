@@ -15,7 +15,7 @@ use crate::{
 use andromeda_json_literal::JsonLiteral;
 use andromeda_ngsi_ld_lexicon::{identifier::Identifier, ngsi_ld_urn::JsonLdContextId};
 use iri_rs::IriBuf;
-use serde_json::Value;
+use sonic_rs::Value;
 use std::sync::Arc;
 use wiremock::{
     Mock,
@@ -42,7 +42,7 @@ struct Reloaded {
 
 /// `document` read as JSON, so documents compare by value.
 fn parsed(document: &str) -> Value {
-    serde_json::from_str(document).expect("a JSON document")
+    sonic_rs::from_str(document).expect("a JSON document")
 }
 
 /// The document `store` holds under `identifier`.

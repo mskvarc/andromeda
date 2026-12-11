@@ -42,18 +42,15 @@ mod tests {
         postgresql_details::PostgreSqlDetails,
         status::HealthStatus,
     };
-    use serde_json::{Value, json};
+    use sonic_rs::{JsonValueTrait, Value, json};
 
     #[test]
     fn a_component_name_serialises_as_the_key_the_response_uses() {
+        pretty_assertions::assert_eq!(sonic_rs::to_value(&ComponentName::PostgreSql).expect("serialises"), Value::from("postgresql"));
+        pretty_assertions::assert_eq!(sonic_rs::to_value(&ComponentName::Mqtt).expect("serialises"), Value::from("mqtt"));
         pretty_assertions::assert_eq!(
-            serde_json::to_value(ComponentName::PostgreSql).expect("serialises"),
-            Value::String("postgresql".to_owned())
-        );
-        pretty_assertions::assert_eq!(serde_json::to_value(ComponentName::Mqtt).expect("serialises"), Value::String("mqtt".to_owned()));
-        pretty_assertions::assert_eq!(
-            serde_json::to_value(ComponentName::BackgroundTasks).expect("serialises"),
-            Value::String("backgroundTasks".to_owned())
+            sonic_rs::to_value(&ComponentName::BackgroundTasks).expect("serialises"),
+            Value::from("backgroundTasks")
         );
     }
 
@@ -74,7 +71,7 @@ mod tests {
                 pool_size: 5,
             })),
         };
-        let json = serde_json::to_value(&component).expect("serialises");
+        let json = sonic_rs::to_value(&component).expect("serialises");
         pretty_assertions::assert_eq!(json["details"]["poolSize"], json!(5));
     }
 
@@ -84,7 +81,7 @@ mod tests {
             status: HealthStatus::Up,
             details: None,
         };
-        let json = serde_json::to_value(&component).expect("serialises");
+        let json = sonic_rs::to_value(&component).expect("serialises");
         assert!(json.get("details").is_none());
     }
 }

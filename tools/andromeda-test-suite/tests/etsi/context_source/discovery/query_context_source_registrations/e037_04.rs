@@ -9,7 +9,7 @@ use andromeda_test_suite::{broker, comparison::matches_document, namespace::Name
 use googletest::prelude::*;
 use http::StatusCode;
 use ngsi_ld::http::headers::Accept;
-use serde_json::json;
+use sonic_rs::json;
 
 /// Pins: Check that one can query context source registrations. If a JSON-LD context is not provided, then all the
 /// query terms shall be resolved against the default JSON-LD @context

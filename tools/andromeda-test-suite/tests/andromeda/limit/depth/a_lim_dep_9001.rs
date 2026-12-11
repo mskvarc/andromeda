@@ -28,7 +28,7 @@ async fn a_lim_dep_9001_every_shape_at_the_limit_is_recorded_and_reads_back() ->
     let broker = broker::front()?;
     let nesting_probe_type = namespace.entity_type("NestingProbe")?;
     let observed_at = "2024-01-01T00:00:00Z";
-    let leaf_json = serde_json::from_str::<serde_json::Value>(&object_chain_text(32, "leaf"))?;
+    let leaf_json = sonic_rs::from_str::<sonic_rs::Value>(&object_chain_text(32, "leaf"))?;
     let object_chain_id = namespace.urn("NestingProbe", "object-chain")?;
     let object_chain_evolution = TemporalEntity::builder()
         .id(object_chain_id.clone())

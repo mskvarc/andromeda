@@ -253,7 +253,7 @@ mod tests {
     use andromeda_tenancy::tenant_ref::TenantRef;
     use async_trait::async_trait;
     use chrono::DateTime;
-    use serde_json::{Value, json};
+    use sonic_rs::{Value, json};
     use std::{
         collections::HashMap,
         sync::{Arc, Mutex, MutexGuard},
@@ -279,14 +279,14 @@ mod tests {
         if !targets.is_empty() {
             entity["linksTo"] = json!({"type": "Relationship", "object": targets});
         }
-        serde_json::from_value(entity).expect("entity")
+        sonic_rs::from_value(&entity).expect("entity")
     }
 
     /// A root entity whose single Relationship names `targets` and annotates
     /// them with the clause 4.5.23.1 `objectType` that declares each object an
     /// Internal Linked Entity.
     fn root_with_object_type(id: &str, targets: &[&str]) -> Entity {
-        serde_json::from_value(json!({
+        sonic_rs::from_value(&json!({
             "id": id,
             "type": "Thing",
             "linksTo": {"type": "Relationship", "object": targets, "objectType": "Thing"}
@@ -306,7 +306,7 @@ mod tests {
                 "https://uri.etsi.org/ngsi-ld/hasObject": objects
             }]);
         }
-        Arc::new(EntityState::from_slice(&serde_json::to_vec(&document).expect("JSON")).expect("a stored state"))
+        Arc::new(EntityState::from_slice(&sonic_rs::to_vec(&document).expect("JSON")).expect("a stored state"))
     }
 
     /// A store holding a fixed set of states, keyed by id.
@@ -660,7 +660,7 @@ mod tests {
     async fn remotely_resolved_entities_follow_the_local_ones_of_the_same_level() {
         let source = RecordingSource::returning([(uri("urn:ngsi-ld:T:R"), vec![root("urn:ngsi-ld:T:R", &[])])]);
         let roots: Vec<Entity> = vec![
-            serde_json::from_value(json!({
+            sonic_rs::from_value(&json!({
                 "id": "urn:ngsi-ld:T:A",
                 "type": "Thing",
                 "linksTo": {"type": "Relationship", "object": "urn:ngsi-ld:T:R", "objectType": "Thing"},

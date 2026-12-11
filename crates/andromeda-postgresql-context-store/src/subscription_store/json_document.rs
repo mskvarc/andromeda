@@ -1,6 +1,8 @@
 //! A subscription document as the `json` column value a statement writes.
 
-use crate::{json_text::optional_json_text, store_fault::persistence_error};
+use crate::store_fault::persistence_error;
+use andromeda_ngsi_ld_number::json_value::json_error_text::JsonErrorText;
+use andromeda_postgresql_json::json_text::optional_json_text;
 use andromeda_postgresql_seaquery::{cast::cast, pg_type::PostgresType};
 use andromeda_subscription::error::SubscriptionError;
 use sea_query::{Expr, SimpleExpr};
@@ -14,7 +16,7 @@ use serde::Serialize;
 /// Returns the persistence failure of a document that cannot be written as
 /// JSON.
 pub(super) fn json_document<T: Serialize + ?Sized>(document: Option<&T>) -> Result<SimpleExpr, SubscriptionError> {
-    let text = optional_json_text(document).map_err(|error| persistence_error::<SubscriptionError>(error))?;
+    let text = optional_json_text(document).map_err(|error| persistence_error::<SubscriptionError>(JsonErrorText::new(&error)))?;
     Ok(cast(Expr::val(text), PostgresType::Json))
 }
 

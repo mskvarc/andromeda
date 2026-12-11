@@ -72,10 +72,10 @@ pub(crate) fn read_binding_for(intent: ReadIntent, csr: &ContextSourceRegistrati
 mod tests {
     use crate::read_binding::{ReadBinding, ReadIntent, read_binding_for};
     use andromeda_ngsi_ld_model::registration::ContextSourceRegistration;
-    use serde_json::json;
+    use sonic_rs::json;
 
     fn registration(operations: &[&str]) -> ContextSourceRegistration {
-        serde_json::from_value(json!({
+        sonic_rs::from_value(&json!({
             "id": "urn:ngsi-ld:csr:1",
             "type": "ContextSourceRegistration",
             "endpoint": "https://peer.example.org",

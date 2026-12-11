@@ -2,6 +2,7 @@
 
 use andromeda_jsonld::error::JsonLdError;
 use andromeda_ngsi_ld_entity::refusal::EntityRefusal;
+use andromeda_ngsi_ld_number::json_value::json_error_text::JsonErrorText;
 use andromeda_ngsi_ld_representation::payload_budget::PayloadBudgetExceeded;
 use thiserror::Error;
 
@@ -24,6 +25,6 @@ pub enum ExpansionError {
     #[error(transparent)]
     PayloadBudget(#[from] PayloadBudgetExceeded),
     /// The typed compact request did not serialize for the processor.
-    #[error("the request did not serialize as JSON: {0}")]
-    CompactDocument(#[source] serde_json::Error),
+    #[error("the request did not serialize as JSON: {}", JsonErrorText::new(.0))]
+    CompactDocument(#[source] sonic_rs::Error),
 }

@@ -122,12 +122,14 @@ impl BatchProblemDetail {
     /// RFC 7807 clause 3.1 reads as `about:blank` and which still carries the
     /// `detail` (or else the `title`) a peer explained the failure with.
     ///
-    /// `None` when the text is no problem document at all: no JSON object, or
-    /// one that names neither a `type`, a `detail` nor a `title`.
+    /// `None` when the text is no problem document at all: bytes that are no
+    /// UTF-8, no JSON object, or one that names neither a `type`, a `detail`
+    /// nor a `title`.
     #[must_use]
     pub fn from_answer(text: &[u8]) -> Option<BatchProblemDetail> {
-        serde_json::from_slice::<BatchProblemDetail>(text).ok().or_else(|| {
-            let untyped = serde_json::from_slice::<UntypedProblem>(text).ok()?;
+        let text = str::from_utf8(text).ok()?;
+        sonic_rs::from_str::<BatchProblemDetail>(text).ok().or_else(|| {
+            let untyped = sonic_rs::from_str::<UntypedProblem>(text).ok()?;
             if untyped.detail.is_none() && untyped.title.is_none() {
                 return None;
             }
@@ -248,7 +250,7 @@ mod tests {
     };
     use andromeda_ngsi_ld_lexicon::{identifier::Identifier, identifier_length::IDENTIFIER_BYTE_LIMIT, uri::Uri};
     use iri_rs::IriRefBuf;
-    use serde_json::json;
+    use sonic_rs::{JsonValueTrait, json};
     use strum::IntoEnumIterator;
 
     fn uri(value: &str) -> Identifier {
@@ -274,7 +276,7 @@ mod tests {
             )],
         };
 
-        let rendered = serde_json::to_value(&result).expect("serialises");
+        let rendered = sonic_rs::to_value(&result).expect("serialises");
         pretty_assertions::assert_eq!(rendered["success"], json!(["urn:ngsi-ld:Entity:1"]));
         pretty_assertions::assert_eq!(rendered["errors"][0]["entityId"], "urn:ngsi-ld:Entity:2");
         assert!(rendered["errors"][0].get("entity_id").is_none());
@@ -289,14 +291,14 @@ mod tests {
         assert!(long.len() > IDENTIFIER_BYTE_LIMIT);
         let original = BatchEntityError::new(entity(&long), NgsiLdErrorType::BadRequestData, "the 'id' is not storable");
 
-        let rendered = serde_json::to_value(&original).expect("serialises");
+        let rendered = sonic_rs::to_value(&original).expect("serialises");
         pretty_assertions::assert_eq!(rendered["entityId"].as_str(), Some(long.as_str()));
-        pretty_assertions::assert_eq!(serde_json::from_value::<BatchEntityError>(rendered).expect("deserialises"), original);
+        pretty_assertions::assert_eq!(sonic_rs::from_value::<BatchEntityError>(&rendered).expect("deserialises"), original);
     }
 
     #[test]
     fn an_empty_batch_result_still_carries_both_members() {
-        let rendered = serde_json::to_value(BatchOperationResult {
+        let rendered = sonic_rs::to_value(&BatchOperationResult {
             success: vec![],
             errors: vec![],
         })
@@ -307,14 +309,14 @@ mod tests {
 
     #[test]
     fn success_only_and_error_only_results_preserve_exact_identifiers() {
-        let success_only = serde_json::to_value(BatchOperationResult {
+        let success_only = sonic_rs::to_value(&BatchOperationResult {
             success: vec![uri("urn:ngsi-ld:Entity:1")],
             errors: vec![],
         })
         .expect("serialises");
         pretty_assertions::assert_eq!(success_only, json!({"success": ["urn:ngsi-ld:Entity:1"], "errors": []}));
 
-        let error_only = serde_json::to_value(BatchOperationResult {
+        let error_only = sonic_rs::to_value(&BatchOperationResult {
             success: vec![],
             errors: vec![BatchEntityError::new(
                 entity("urn:ngsi-ld:Entity:2"),
@@ -331,8 +333,8 @@ mod tests {
 
     #[test]
     fn distributed_batch_error_uses_the_exact_registration_id_member() {
-        let rendered = serde_json::to_value(
-            BatchEntityError::new(entity("urn:ngsi-ld:Entity:2"), NgsiLdErrorType::InternalError, "forwarding failed")
+        let rendered = sonic_rs::to_value(
+            &BatchEntityError::new(entity("urn:ngsi-ld:Entity:2"), NgsiLdErrorType::InternalError, "forwarding failed")
                 .with_registration_id(uri("urn:ngsi-ld:ContextSourceRegistration:7")),
         )
         .expect("serialises");
@@ -343,7 +345,7 @@ mod tests {
 
     #[test]
     fn a_problem_detail_derives_its_rfc_7807_members_from_its_category() {
-        let rendered = serde_json::to_value(BatchProblemDetail {
+        let rendered = sonic_rs::to_value(&BatchProblemDetail {
             error_type: BatchErrorKind::Known(ProblemClassification::Category(NgsiLdErrorType::BadRequestData)),
             detail: DetailText::from("Invalid payload"),
         })
@@ -363,8 +365,8 @@ mod tests {
                 error_type: BatchErrorKind::Known(ProblemClassification::Category(category)),
                 detail: DetailText::from("test"),
             };
-            let rendered = serde_json::to_string(&original).expect("serialises");
-            pretty_assertions::assert_eq!(serde_json::from_str::<BatchProblemDetail>(&rendered).expect("deserialises"), original);
+            let rendered = sonic_rs::to_string(&original).expect("serialises");
+            pretty_assertions::assert_eq!(sonic_rs::from_str::<BatchProblemDetail>(&rendered).expect("deserialises"), original);
         }
     }
 
@@ -378,8 +380,8 @@ mod tests {
                 "Something went wrong",
             )],
         };
-        let rendered = serde_json::to_string(&original).expect("serialises");
-        pretty_assertions::assert_eq!(serde_json::from_str::<BatchOperationResult>(&rendered).expect("deserialises"), original);
+        let rendered = sonic_rs::to_string(&original).expect("serialises");
+        pretty_assertions::assert_eq!(sonic_rs::from_str::<BatchOperationResult>(&rendered).expect("deserialises"), original);
     }
 
     #[test]
@@ -387,7 +389,7 @@ mod tests {
         // RFC 7807 clause 3 permits arbitrary `type` URIs, so a foreign one from
         // a peer broker is accepted as `Other` rather than rejected.
         let rendered = json!({"type": "https://uri.etsi.org/ngsi-ld/errors/Invented", "detail": "x"}).to_string();
-        let parsed = serde_json::from_str::<BatchProblemDetail>(&rendered).expect("a foreign type URI is accepted");
+        let parsed = sonic_rs::from_str::<BatchProblemDetail>(&rendered).expect("a foreign type URI is accepted");
         pretty_assertions::assert_eq!(
             parsed.error_type,
             BatchErrorKind::Other(iri_ref("https://uri.etsi.org/ngsi-ld/errors/Invented"))
@@ -407,14 +409,14 @@ mod tests {
             "vendorField": {"nested": true}
         })
         .to_string();
-        let parsed = serde_json::from_str::<BatchProblemDetail>(&rendered).expect("a foreign problem detail deserialises");
+        let parsed = sonic_rs::from_str::<BatchProblemDetail>(&rendered).expect("a foreign problem detail deserialises");
         pretty_assertions::assert_eq!(parsed.error_type, BatchErrorKind::Other(iri_ref("https://scorpio.example/errors/Custom")));
         pretty_assertions::assert_eq!(parsed.detail.as_str(), "brewing");
     }
 
     #[test]
     fn a_problem_detail_missing_its_type_is_rejected() {
-        assert!(serde_json::from_str::<BatchProblemDetail>(&json!({"detail": "x"}).to_string()).is_err());
+        assert!(sonic_rs::from_str::<BatchProblemDetail>(&json!({"detail": "x"}).to_string()).is_err());
     }
 
     /// RFC 7807 clause 3.1: a document naming no `type` is `about:blank`, and
@@ -427,6 +429,7 @@ mod tests {
         let titled = BatchProblemDetail::from_answer(json!({"title": "Forbidden"}).to_string().as_bytes()).expect("a problem document");
         pretty_assertions::assert_eq!(titled.detail.as_str(), "Forbidden");
         assert!(BatchProblemDetail::from_answer(b"not json").is_none());
+        assert!(BatchProblemDetail::from_answer(b"{\"detail\":\"\xff\xfe\"}").is_none());
         assert!(BatchProblemDetail::from_answer(br#"{"success":[],"errors":[]}"#).is_none());
         let typed = BatchProblemDetail::from_answer(
             json!({"type": "https://uri.etsi.org/ngsi-ld/errors/Conflict", "detail": "exists"})
@@ -444,11 +447,10 @@ mod tests {
     fn a_problem_detail_without_detail_reads_its_title_and_without_both_reads_nothing() {
         // RFC 7807 clause 3.1 makes `detail` optional; a peer that reports only
         // a title must still merge into the batch.
-        let titled =
-            serde_json::from_str::<BatchProblemDetail>(&json!({"type": "https://uri.etsi.org/ngsi-ld/errors/Conflict", "title": "exists"}).to_string())
-                .expect("a title-only problem detail deserialises");
+        let titled = sonic_rs::from_str::<BatchProblemDetail>(&json!({"type": "https://uri.etsi.org/ngsi-ld/errors/Conflict", "title": "exists"}).to_string())
+            .expect("a title-only problem detail deserialises");
         pretty_assertions::assert_eq!(titled.detail.as_str(), "exists");
-        let bare = serde_json::from_str::<BatchProblemDetail>(&json!({"type": "https://uri.etsi.org/ngsi-ld/errors/Conflict"}).to_string())
+        let bare = sonic_rs::from_str::<BatchProblemDetail>(&json!({"type": "https://uri.etsi.org/ngsi-ld/errors/Conflict"}).to_string())
             .expect("a type-only problem detail deserialises");
         pretty_assertions::assert_eq!(bare.detail.as_str(), "");
         pretty_assertions::assert_eq!(
@@ -473,7 +475,7 @@ mod tests {
                 ProblemClassification::Category(NgsiLdErrorType::ResourceNotFound),
             ),
         ] {
-            let rendered = serde_json::to_value(BatchEntityError::from_classification(
+            let rendered = sonic_rs::to_value(&BatchEntityError::from_classification(
                 entity("urn:ngsi-ld:Entity:1"),
                 classification,
                 "forwarding failed",
@@ -481,7 +483,7 @@ mod tests {
             .expect("serialises");
             pretty_assertions::assert_eq!(rendered["error"]["status"], status, "{classification:?}");
             pretty_assertions::assert_eq!(rendered["error"]["type"], classification.type_iri().as_str());
-            let parsed = serde_json::from_value::<BatchEntityError>(rendered).expect("deserialises");
+            let parsed = sonic_rs::from_value::<BatchEntityError>(&rendered).expect("deserialises");
             pretty_assertions::assert_eq!(parsed.error.error_type, BatchErrorKind::Known(expected), "{classification:?}");
         }
     }
@@ -489,6 +491,6 @@ mod tests {
     #[test]
     fn a_known_type_with_a_disagreeing_status_is_rejected() {
         let rendered = json!({"type": "https://uri.etsi.org/ngsi-ld/errors/Conflict", "status": 500, "detail": "x"}).to_string();
-        assert!(serde_json::from_str::<BatchProblemDetail>(&rendered).is_err());
+        assert!(sonic_rs::from_str::<BatchProblemDetail>(&rendered).is_err());
     }
 }

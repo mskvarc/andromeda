@@ -27,6 +27,7 @@ use andromeda_test_suite::{
 use googletest::prelude::*;
 use http::{Method, StatusCode};
 use ngsi_ld::{http::headers::Accept, model::NgsiLdMediaType};
+use sonic_rs::JsonValueTrait;
 
 /// Pins: Check that if one requests the Context Broker to update a batch of entities that match an inclusive
 /// registration, these are updated on the Context Source too

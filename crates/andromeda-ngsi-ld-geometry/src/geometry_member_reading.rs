@@ -8,15 +8,19 @@
 //! listed name never reaches.
 
 use crate::{
-    coordinate_tape::{CoordinateTape, CoordinateTapeSeed},
+    coordinate_tape::CoordinateTape,
+    coordinate_tape_seed::CoordinateTapeSeed,
     foreign_members::{ForeignMemberName, ForeignMemberNameError},
     geometry_census::GeometryPositionLimit,
     geometry_member::GeometryMember,
     geometry_members::{ForeignMemberReading, GeometriesMember, GeometryMembers, JsonLdKeywordMember, TypeMember},
     member_naming::MemberNaming,
 };
-use andromeda_json_literal::JsonLiteral;
-use andromeda_ngsi_ld_number::json_value::value_census::{MemberName, MemberNameSeed};
+use andromeda_json_literal::{
+    JsonLiteral,
+    piece::{JsonKind, JsonPiece},
+};
+use andromeda_ngsi_ld_number::json_value::reader_tokens::deserialize_raw_value;
 use serde::de::{DeserializeSeed, Deserializer, Error as DeserializeError, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use std::{fmt, str::FromStr};
 
@@ -139,7 +143,21 @@ enum MemberShape {
     Other,
 }
 
-/// Reads one member value into its [`MemberShape`], to its end.
+impl MemberShape {
+    /// The shape of `written`, a value as written.
+    fn of_written(written: JsonPiece<'_>) -> MemberShape {
+        match written.kind() {
+            JsonKind::String => written.as_str().map_or(MemberShape::Other, |text| MemberShape::Text(text.into_owned())),
+            JsonKind::Number => MemberShape::Number,
+            JsonKind::Array => MemberShape::Array,
+            JsonKind::Null | JsonKind::Boolean | JsonKind::Object => MemberShape::Other,
+        }
+    }
+}
+
+/// Reads one member value into its [`MemberShape`], to its end: from its text
+/// when the JSON reader hands it over as written, so a number is a number
+/// whatever its spelling, and value by value from any other deserializer.
 #[derive(Clone, Copy, Debug)]
 struct MemberShapeSeed;
 
@@ -147,11 +165,36 @@ impl<'de> DeserializeSeed<'de> for MemberShapeSeed {
     type Value = MemberShape;
 
     fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<MemberShape, D::Error> {
-        deserializer.deserialize_any(self)
+        deserialize_raw_value(deserializer, self)
     }
 }
 
 impl<'de> Visitor<'de> for MemberShapeSeed {
+    type Value = MemberShape;
+
+    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("any JSON value")
+    }
+
+    fn visit_borrowed_str<E: DeserializeError>(self, written: &'de str) -> Result<MemberShape, E> {
+        Ok(MemberShape::of_written(JsonPiece::new(written)))
+    }
+
+    fn visit_str<E: DeserializeError>(self, written: &str) -> Result<MemberShape, E> {
+        Ok(MemberShape::of_written(JsonPiece::new(written)))
+    }
+
+    fn visit_newtype_struct<D: Deserializer<'de>>(self, deserializer: D) -> Result<MemberShape, D::Error> {
+        deserializer.deserialize_any(ValueShape)
+    }
+}
+
+/// Reads one member value handed over value by value into its
+/// [`MemberShape`], to its end.
+#[derive(Clone, Copy, Debug)]
+struct ValueShape;
+
+impl<'de> Visitor<'de> for ValueShape {
     type Value = MemberShape;
 
     fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -200,18 +243,7 @@ impl<'de> Visitor<'de> for MemberShapeSeed {
     }
 
     fn visit_map<A: MapAccess<'de>>(self, mut members: A) -> Result<MemberShape, A::Error> {
-        match members.next_key_seed(MemberNameSeed)? {
-            // The reader's spelling of a number that is not a 64-bit integer.
-            Some(MemberName::NumberToken) => {
-                members.next_value::<IgnoredAny>()?;
-                Ok(MemberShape::Number)
-            }
-            Some(MemberName::Member) => {
-                members.next_value::<IgnoredAny>()?;
-                while members.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
-                Ok(MemberShape::Other)
-            }
-            None => Ok(MemberShape::Other),
-        }
+        while members.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
+        Ok(MemberShape::Other)
     }
 }

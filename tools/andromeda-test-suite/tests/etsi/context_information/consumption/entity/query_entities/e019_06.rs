@@ -8,7 +8,7 @@ use andromeda_test_suite::{broker, namespace::Namespace, problem::answered, voca
 use googletest::prelude::*;
 use http::StatusCode;
 use ngsi_ld::http::headers::Accept;
-use serde_json::{Value, json};
+use sonic_rs::{Array, JsonContainerTrait, JsonValueTrait, Value, json};
 
 /// Pins: Check that one can query entities specifying a maximum number of results
 /// Clause: 6.3.10
@@ -37,9 +37,15 @@ async fn e019_06_01_query_entities_specifying_a_maximum_number_of_results() -> R
         .await;
     verify_that!(&received, answered(StatusCode::OK))?;
     let body: Value = json_body(&received?)?;
-    expect_that!(body.as_array().map(Vec::len), some(eq(2)));
-    expect_that!(body.pointer("/0/type"), some(eq(&json!(namespace.expanded_term("Building")?))));
-    expect_that!(body.pointer("/1/type"), some(eq(&json!(namespace.expanded_term("Building")?))));
+    expect_that!(body.as_array().map(Array::len), some(eq(2)));
+    expect_that!(
+        body.pointer(&sonic_rs::pointer![0, "type"]),
+        some(eq(&json!(namespace.expanded_term("Building")?)))
+    );
+    expect_that!(
+        body.pointer(&sonic_rs::pointer![1, "type"]),
+        some(eq(&json!(namespace.expanded_term("Building")?)))
+    );
     delete_entities(
         &broker,
         &[&namespace.urn("Building", 1)?, &namespace.urn("Building", 2)?, &namespace.urn("Building", 3)?],

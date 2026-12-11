@@ -15,12 +15,12 @@ use andromeda_ngsi_ld_render::{notification_entity::StampedInstants, notified_ch
 use andromeda_ngsi_ld_representation::response_format::ResponseFormat;
 use chrono::{TimeZone, Utc};
 use pretty_assertions::assert_eq;
-use serde_json::{Value, json};
+use sonic_rs::{Value, json};
 use std::{num::NonZeroU32, slice::from_ref, sync::Arc};
 
 /// An entity read from its compact document.
 fn entity(document: &Value) -> Entity {
-    serde_json::from_str(&document.to_string()).expect("the entity decodes")
+    sonic_rs::from_str(&document.to_string()).expect("the entity decodes")
 }
 
 /// The projection that narrows nothing.
@@ -55,7 +55,9 @@ const fn shape<'a>(format: ResponseFormat) -> WrittenShape<'a> {
 fn written(entity: Entity, format: ResponseFormat) -> Value {
     let projection = whole();
     let current = current(entity);
-    serde_json::to_value(current.notified(shape(format), None, StructuralProjection::from(&projection))).expect("the walk writes it")
+    sonic_rs::to_string(&current.notified(shape(format), None, StructuralProjection::from(&projection)))
+        .and_then(|text| sonic_rs::from_str::<Value>(&text))
+        .expect("the walk writes it")
 }
 
 /// A Vehicle with a speed and a Relationship.
@@ -73,7 +75,8 @@ fn vehicle() -> Entity {
 #[test]
 fn a_current_entity_is_written_as_it_stands() {
     let projection = whole();
-    let rendered = serde_json::to_value(current(vehicle()).notified(shape(ResponseFormat::Normalized), None, StructuralProjection::from(&projection)))
+    let rendered = sonic_rs::to_string(&current(vehicle()).notified(shape(ResponseFormat::Normalized), None, StructuralProjection::from(&projection)))
+        .and_then(|text| sonic_rs::from_str::<Value>(&text))
         .expect("the walk writes it");
     assert_eq!(rendered["speed"], json!({"type": "Property", "value": 80}));
     assert_eq!(rendered["parkedIn"]["object"], json!("urn:ngsi-ld:Parking:a%2Fb"));
@@ -96,8 +99,9 @@ fn an_entity_deletion_reports_every_attribute_deleted_with_its_previous_value() 
         previous: Some(previous),
     };
     let projection = whole();
-    let rendered =
-        serde_json::to_value(notified.notified(shape(ResponseFormat::Normalized), None, StructuralProjection::from(&projection))).expect("the walk writes it");
+    let rendered = sonic_rs::to_string(&notified.notified(shape(ResponseFormat::Normalized), None, StructuralProjection::from(&projection)))
+        .and_then(|text| sonic_rs::from_str::<Value>(&text))
+        .expect("the walk writes it");
     assert_eq!(rendered["deletedAt"], json!("2024-06-15T12:30:00Z"));
     assert_eq!(rendered["speed"], json!({"type": "Property", "value": "urn:ngsi-ld:null", "previousValue": 80}));
     assert_eq!(
@@ -120,8 +124,9 @@ fn deleted_instances_join_the_held_ones() {
         deleted_at: None,
     });
     let projection = whole();
-    let rendered =
-        serde_json::to_value(notified.notified(shape(ResponseFormat::Simplified), None, StructuralProjection::from(&projection))).expect("the walk writes it");
+    let rendered = sonic_rs::to_string(&notified.notified(shape(ResponseFormat::Simplified), None, StructuralProjection::from(&projection)))
+        .and_then(|text| sonic_rs::from_str::<Value>(&text))
+        .expect("the walk writes it");
     assert_eq!(
         rendered["speed"],
         json!({"dataset": {"@none": 80, "urn:ngsi-ld:Dataset:old": "urn:ngsi-ld:null"}})
@@ -152,11 +157,12 @@ fn an_inline_join_nests_the_linked_entity() {
         panic!("an inline join plans inline");
     };
     let projection = whole();
-    let rendered = serde_json::to_value(notified.notified(
+    let rendered = sonic_rs::to_string(&notified.notified(
         shape(ResponseFormat::Simplified),
         Some(inline.cursor()),
         StructuralProjection::from(&projection),
     ))
+    .and_then(|text| sonic_rs::from_str::<Value>(&text))
     .expect("the walk writes it");
     assert_eq!(rendered["parkedIn"], json!({"id": "urn:ngsi-ld:Parking:a%2Fb", "type": "Parking", "free": 3}));
 }

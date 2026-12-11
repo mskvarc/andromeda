@@ -99,7 +99,7 @@ mod tests {
         queried_entity::expanded_fixture::{FixtureInstance, target_json},
     };
     use andromeda_ngsi_ld_query::filter::reading::family_reading::TargetOrigin;
-    use serde_json::{Value, json};
+    use sonic_rs::{Value, json};
 
     /// The target value one expanded attribute instance carries, panicking when
     /// it carries none.

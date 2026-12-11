@@ -240,14 +240,16 @@ mod tests {
     use iri_rs::IriBuf;
     use strum::IntoEnumIterator;
 
-    fn notification(value: serde_json::Value) -> NotificationParams {
-        serde_json::from_value(value).expect("valid notification parameters")
+    fn notification(value: &sonic_rs::Value) -> NotificationParams {
+        sonic_rs::from_value(value).expect("valid notification parameters")
     }
 
     /// The stored tree of one clause 4.21 string per element.
-    fn stored(text: &[&str]) -> serde_json::Value {
+    fn stored(text: &[&str]) -> sonic_rs::Value {
         let lists: Vec<WrittenProjectionList> = text.iter().map(|raw| raw.parse().expect("valid projection list")).collect();
-        serde_json::to_value(lists).expect("serializes")
+        sonic_rs::to_string(&lists)
+            .and_then(|text| sonic_rs::from_str::<sonic_rs::Value>(&text))
+            .expect("serializes")
     }
 
     fn attribute(iri: &str, linked: Vec<ExpandedProjectionTerm>) -> ExpandedProjectionTerm {
@@ -261,7 +263,7 @@ mod tests {
     /// other stored name is an expanded attribute IRI.
     #[test]
     fn pick_and_omit_compile_to_keyword_and_attribute_terms() {
-        let notification = notification(serde_json::json!({
+        let notification = notification(&sonic_rs::json!({
             "endpoint": {"uri": "https://receiver.example.com/notify"},
             "pick": stored(&["id", "https://example.com/speed"]),
             "omit": stored(&["scope,type"])
@@ -280,7 +282,7 @@ mod tests {
     /// its Relationship term, at every level.
     #[test]
     fn a_nested_pick_compiles_to_a_linked_term() {
-        let notification = notification(serde_json::json!({
+        let notification = notification(&sonic_rs::json!({
             "endpoint": {"uri": "https://receiver.example.com/notify"},
             "pick": stored(&["https://example.com/owner{id,https://example.com/employer{https://example.com/size}}"])
         }));
@@ -301,7 +303,7 @@ mod tests {
 
     #[test]
     fn a_subscription_without_pick_or_omit_compiles_to_the_empty_projection() {
-        let notification = notification(serde_json::json!({"endpoint": {"uri": "https://receiver.example.com/notify"}}));
+        let notification = notification(&sonic_rs::json!({"endpoint": {"uri": "https://receiver.example.com/notify"}}));
 
         let projection = notification_projection(&notification);
 
@@ -310,7 +312,7 @@ mod tests {
 
     #[test]
     fn a_projection_list_holding_a_name_that_is_no_expanded_iri_is_read_as_absent_and_no_list_is_kept() {
-        let notification = notification(serde_json::json!({
+        let notification = notification(&sonic_rs::json!({
             "endpoint": {"uri": "https://receiver.example.com/notify"},
             "pick": stored(&["speed", "https://example.com/colour"])
         }));
@@ -322,7 +324,7 @@ mod tests {
     /// Table 5.2.14.1-1: `attributes` lists expanded attribute names.
     #[test]
     fn notification_attributes_compile_as_the_pick_synonym() {
-        let notification = notification(serde_json::json!({
+        let notification = notification(&sonic_rs::json!({
             "endpoint": {"uri": "https://receiver.example.com/notify"},
             "attributes": ["https://example.com/speed", "https://example.com/colour"]
         }));
@@ -356,15 +358,15 @@ mod tests {
     }
 
     /// The `temporalQ` a request writes, read as the request model reads it.
-    fn temporal_q(wire: serde_json::Value) -> TemporalQuery {
-        serde_json::from_value(wire).expect("a readable temporalQ")
+    fn temporal_q(wire: &sonic_rs::Value) -> TemporalQuery {
+        sonic_rs::from_value(wire).expect("a readable temporalQ")
     }
 
     #[test]
     fn a_temporal_q_compiles_to_the_window_and_timeproperty_it_names() {
         let compiled = compile_temporal_q(
             &temporal_q(
-                serde_json::json!({"timerel": "between", "timeAt": "2020-06-01T00:00:00Z", "endTimeAt": "2020-09-01T00:00:00Z", "timeproperty": "createdAt"}),
+                &sonic_rs::json!({"timerel": "between", "timeAt": "2020-06-01T00:00:00Z", "endTimeAt": "2020-09-01T00:00:00Z", "timeproperty": "createdAt"}),
             ),
             "urn:ngsi-ld:Subscription:test",
         )
@@ -372,7 +374,7 @@ mod tests {
         assert!(matches!(compiled.interval, TimeInterval::Between { .. }));
         pretty_assertions::assert_eq!(compiled.timeproperty, Some(TimeProp::Created));
         let after = compile_temporal_q(
-            &temporal_q(serde_json::json!({"timerel": "after", "timeAt": "2020-06-01T00:00:00Z"})),
+            &temporal_q(&sonic_rs::json!({"timerel": "after", "timeAt": "2020-06-01T00:00:00Z"})),
             "urn:ngsi-ld:Subscription:test",
         )
         .expect("temporalQ compiles");
@@ -388,18 +390,18 @@ mod tests {
     fn a_between_without_an_end_does_not_compile() {
         assert!(
             compile_temporal_q(
-                &temporal_q(serde_json::json!({"timerel": "between", "timeAt": "2020-06-01T00:00:00Z"})),
+                &temporal_q(&sonic_rs::json!({"timerel": "between", "timeAt": "2020-06-01T00:00:00Z"})),
                 "urn:ngsi-ld:Subscription:test"
             )
             .is_none()
         );
-        assert!(serde_json::from_value::<TemporalQuery>(serde_json::json!({"timerel": "after"})).is_err());
-        assert!(serde_json::from_value::<TemporalQuery>(serde_json::json!({"timerel": "soon", "timeAt": "2020-06-01T00:00:00Z"})).is_err());
+        assert!(sonic_rs::from_value::<TemporalQuery>(&sonic_rs::json!({"timerel": "after"})).is_err());
+        assert!(sonic_rs::from_value::<TemporalQuery>(&sonic_rs::json!({"timerel": "soon", "timeAt": "2020-06-01T00:00:00Z"})).is_err());
     }
 
     /// A subscription the store listed a member of as unreadable.
     fn subscription_with_unreadable_member() -> Subscription {
-        let mut subscription: Subscription = serde_json::from_value(serde_json::json!({
+        let mut subscription: Subscription = sonic_rs::from_value(&sonic_rs::json!({
             "id": "urn:ngsi-ld:Subscription:corrupt",
             "type": "Subscription",
             "entities": [{"type": "https://example.com/Vehicle"}],
@@ -443,7 +445,7 @@ mod tests {
 
     #[test]
     fn a_notification_attribute_list_holding_a_name_that_is_no_absolute_iri_is_read_as_absent_for_the_store_to_list() {
-        let notification = notification(serde_json::json!({
+        let notification = notification(&sonic_rs::json!({
             "endpoint": {"uri": "https://receiver.example.com/notify"},
             "attributes": ["https://example.com/speed", "colour"]
         }));
@@ -454,7 +456,7 @@ mod tests {
     #[test]
     fn a_subscription_whose_notification_attributes_are_unreadable_selects_nothing_whatever_it_listed() {
         let mut subscription = subscription_with_unreadable_member();
-        subscription.notification = notification(serde_json::json!({
+        subscription.notification = notification(&sonic_rs::json!({
             "endpoint": {"uri": "https://receiver.example.com/notify"},
             "attributes": ["bare"]
         }));

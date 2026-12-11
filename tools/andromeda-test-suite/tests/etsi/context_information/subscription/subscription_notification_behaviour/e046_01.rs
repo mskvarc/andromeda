@@ -23,7 +23,7 @@ use ngsi_ld::{
     query::EntitySelector,
     subscription::{Activation, Endpoint, NotificationParams, Subscription, SubscriptionId},
 };
-use serde_json::json;
+use sonic_rs::{JsonValueTrait, json};
 use std::time::Duration;
 use tokio::time::sleep;
 
@@ -69,9 +69,9 @@ async fn e046_01_01_check_that_a_notification_is_only_sent_if_status_is_active()
 
     let notification = sink.wait_for(1, 1).await?;
     let body = notification.json()?;
-    expect_that!(body.pointer("/subscriptionId"), some(eq(&json!(id.to_string()))));
-    expect_that!(body.pointer("/data/0/id"), some(eq(&json!(building.id.to_string()))));
-    expect_that!(body.pointer("/data/0/airQualityLevel/value"), some(eq(&json!(5))));
+    expect_that!(body.pointer(&sonic_rs::pointer!["subscriptionId"]), some(eq(&json!(id.to_string()))));
+    expect_that!(body.pointer(&sonic_rs::pointer!["data", 0, "id"]), some(eq(&json!(building.id.to_string()))));
+    expect_that!(body.pointer(&sonic_rs::pointer!["data", 0, "airQualityLevel", "value"]), some(eq(&json!(5))));
 
     broker.subscriptions().delete(&id).send().await.any_answer();
     broker.entities().delete(&building.id).send().await.any_answer();

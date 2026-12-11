@@ -140,33 +140,37 @@ mod tests {
         },
     };
     use andromeda_ngsi_ld_query::name_stage::{Expanded, Written};
-    use serde_json::{Value, json};
+    use sonic_rs::{JsonContainerTrait, JsonValueTrait, Value, json};
 
     const VEHICLE: &str = "https://example.org/Vehicle";
     const BUS: &str = "https://example.org/Bus";
     const ELECTRIC: &str = "https://example.org/Electric";
     const SEVEN: &str = "urn:ngsi-ld:Vehicle:7";
 
-    fn selector(wire: Value) -> EntitySelector<Written> {
-        serde_json::from_value(wire).expect("a readable selector")
+    fn selector(wire: &Value) -> EntitySelector<Written> {
+        sonic_rs::from_value(wire).expect("a readable selector")
     }
 
     fn expanded(selector: &EntitySelector<Written>) -> EntitySelector<Expanded> {
         selector.with_type(selector.type_.clone().into_expanded().expect("every type is an IRI"))
     }
 
-    fn selectors(wire: Value) -> Vec<EntitySelector<Written>> {
-        serde_json::from_value(wire).expect("readable selectors")
+    fn selectors(wire: &Value) -> Vec<EntitySelector<Written>> {
+        sonic_rs::from_value(wire).expect("readable selectors")
     }
 
-    fn information(wire: Value) -> Vec<RegistrationInfo> {
-        serde_json::from_value(wire).expect("readable information")
+    fn information(wire: &Value) -> Vec<RegistrationInfo> {
+        sonic_rs::from_value(wire).expect("readable information")
     }
 
     /// The selectors `subscribed` reduce to against `registered`, as written.
-    fn reduced(subscribed: &Value, registered: Value) -> Option<Value> {
-        let subscribed = (!subscribed.is_null()).then(|| selectors(subscribed.clone()));
-        reduced_selectors(subscribed.as_deref(), &information(registered)).map(|reduced| serde_json::to_value(reduced).expect("selectors write"))
+    fn reduced(subscribed: &Value, registered: &Value) -> Option<Value> {
+        let subscribed = (!subscribed.is_null()).then(|| selectors(&subscribed.clone()));
+        reduced_selectors(subscribed.as_deref(), &information(registered)).map(|reduced| {
+            sonic_rs::to_string(&reduced)
+                .and_then(|text| sonic_rs::from_str::<Value>(&text))
+                .expect("selectors write")
+        })
     }
 
     /// Clause 4.3.6.1: a registration naming one entity is offered for that
@@ -174,7 +178,7 @@ mod tests {
     #[test]
     fn a_type_only_selector_takes_the_registered_id() {
         pretty_assertions::assert_eq!(
-            reduced(&json!([{"type": VEHICLE}]), json!([{"entities": [{"type": VEHICLE, "id": SEVEN}]}])),
+            reduced(&json!([{"type": VEHICLE}]), &json!([{"entities": [{"type": VEHICLE, "id": SEVEN}]}])),
             Some(json!([{"type": VEHICLE, "id": SEVEN}]))
         );
     }
@@ -184,7 +188,7 @@ mod tests {
         pretty_assertions::assert_eq!(
             reduced(
                 &json!([{"type": VEHICLE}]),
-                json!([{"entities": [{"type": VEHICLE, "idPattern": "^urn:ngsi-ld:Vehicle:A"}]}])
+                &json!([{"entities": [{"type": VEHICLE, "idPattern": "^urn:ngsi-ld:Vehicle:A"}]}])
             ),
             Some(json!([{"type": VEHICLE, "idPattern": "^urn:ngsi-ld:Vehicle:A"}]))
         );
@@ -197,11 +201,11 @@ mod tests {
     fn a_selector_pattern_takes_the_registered_id_it_matches() {
         let registered = json!([{"entities": [{"type": VEHICLE, "id": SEVEN}]}]);
         pretty_assertions::assert_eq!(
-            reduced(&json!([{"type": VEHICLE, "idPattern": "^urn:ngsi-ld:Vehicle:"}]), registered.clone()),
+            reduced(&json!([{"type": VEHICLE, "idPattern": "^urn:ngsi-ld:Vehicle:"}]), &registered),
             Some(json!([{"type": VEHICLE, "id": SEVEN}]))
         );
         pretty_assertions::assert_eq!(
-            reduced(&json!([{"type": VEHICLE, "idPattern": "^urn:ngsi-ld:Bus:"}]), registered),
+            reduced(&json!([{"type": VEHICLE, "idPattern": "^urn:ngsi-ld:Bus:"}]), &registered),
             Some(json!([]))
         );
     }
@@ -210,11 +214,11 @@ mod tests {
     #[test]
     fn a_registered_id_beside_a_pattern_is_the_registered_constraint() {
         let registered = json!([{"entities": [{"type": VEHICLE, "id": SEVEN, "idPattern": ".*"}]}]);
+        pretty_assertions::assert_eq!(reduced(&json!([{"type": VEHICLE}]), &registered), Some(json!([{"type": VEHICLE, "id": SEVEN}])));
         pretty_assertions::assert_eq!(
-            reduced(&json!([{"type": VEHICLE}]), registered.clone()),
-            Some(json!([{"type": VEHICLE, "id": SEVEN}]))
+            reduced(&json!([{"type": VEHICLE, "id": "urn:ngsi-ld:Vehicle:1"}]), &registered),
+            Some(json!([]))
         );
-        pretty_assertions::assert_eq!(reduced(&json!([{"type": VEHICLE, "id": "urn:ngsi-ld:Vehicle:1"}]), registered), Some(json!([])));
     }
 
     /// A selector identifier the registration admits is already narrower, so
@@ -224,8 +228,8 @@ mod tests {
         let written = json!({"type": VEHICLE, "id": SEVEN, "idPattern": "^urn:ngsi-ld:Bus:"});
         pretty_assertions::assert_eq!(
             reduced(
-                &json!([written.clone()]),
-                json!([{"entities": [{"type": VEHICLE, "idPattern": "^urn:ngsi-ld:Vehicle:"}]}])
+                &json!([written]),
+                &json!([{"entities": [{"type": VEHICLE, "idPattern": "^urn:ngsi-ld:Vehicle:"}]}])
             ),
             Some(json!([written]))
         );
@@ -238,18 +242,18 @@ mod tests {
     fn an_id_array_reaches_the_source_narrowed_to_the_registered_identifiers() {
         let subscribed = json!([{"type": VEHICLE, "id": ["urn:ngsi-ld:Vehicle:1", SEVEN, "urn:ngsi-ld:Vehicle:8"]}]);
         pretty_assertions::assert_eq!(
-            reduced(&subscribed, json!([{"entities": [{"type": VEHICLE, "id": SEVEN}]}])),
+            reduced(&subscribed, &json!([{"entities": [{"type": VEHICLE, "id": SEVEN}]}])),
             Some(json!([{"type": VEHICLE, "id": SEVEN}]))
         );
         pretty_assertions::assert_eq!(
             reduced(
                 &subscribed,
-                json!([{"entities": [{"type": VEHICLE, "idPattern": "^urn:ngsi-ld:Vehicle:[78]$"}]}])
+                &json!([{"entities": [{"type": VEHICLE, "idPattern": "^urn:ngsi-ld:Vehicle:[78]$"}]}])
             ),
             Some(json!([{"type": VEHICLE, "id": [SEVEN, "urn:ngsi-ld:Vehicle:8"]}]))
         );
         pretty_assertions::assert_eq!(
-            reduced(&subscribed, json!([{"entities": [{"type": VEHICLE, "id": "urn:ngsi-ld:Vehicle:9"}]}])),
+            reduced(&subscribed, &json!([{"entities": [{"type": VEHICLE, "id": "urn:ngsi-ld:Vehicle:9"}]}])),
             Some(json!([]))
         );
     }
@@ -261,7 +265,7 @@ mod tests {
         pretty_assertions::assert_eq!(
             reduced(
                 &json!([{"type": VEHICLE, "idPattern": "^urn:ngsi-ld:Vehicle:A"}]),
-                json!([{"entities": [{"type": VEHICLE, "idPattern": "7$"}]}])
+                &json!([{"entities": [{"type": VEHICLE, "idPattern": "7$"}]}])
             ),
             Some(json!([{"type": VEHICLE, "idPattern": "7$"}]))
         );
@@ -274,19 +278,19 @@ mod tests {
     fn a_type_selector_keeps_only_the_registered_alternatives() {
         let vehicle_or_bus = json!([{"type": format!("{VEHICLE}|{BUS}")}]);
         pretty_assertions::assert_eq!(
-            reduced(&vehicle_or_bus, json!([{"entities": [{"type": VEHICLE}]}])),
+            reduced(&vehicle_or_bus, &json!([{"entities": [{"type": VEHICLE}]}])),
             Some(json!([{"type": VEHICLE}]))
         );
         pretty_assertions::assert_eq!(
-            reduced(&vehicle_or_bus, json!([{"entities": [{"type": [VEHICLE, BUS, ELECTRIC]}]}])),
+            reduced(&vehicle_or_bus, &json!([{"entities": [{"type": [VEHICLE, BUS, ELECTRIC]}]}])),
             Some(json!([{"type": format!("{VEHICLE},{BUS}")}]))
         );
         let conjunction = json!([{"type": format!("({VEHICLE};{ELECTRIC})|{BUS}")}]);
         pretty_assertions::assert_eq!(
-            reduced(&conjunction, json!([{"entities": [{"type": [VEHICLE, ELECTRIC]}]}])),
+            reduced(&conjunction, &json!([{"entities": [{"type": [VEHICLE, ELECTRIC]}]}])),
             Some(json!([{"type": format!("({VEHICLE};{ELECTRIC})")}]))
         );
-        pretty_assertions::assert_eq!(reduced(&conjunction, json!([{"entities": [{"type": VEHICLE}]}])), Some(json!([])));
+        pretty_assertions::assert_eq!(reduced(&conjunction, &json!([{"entities": [{"type": VEHICLE}]}])), Some(json!([])));
     }
 
     /// Each selector is intersected with every registered entry it matches,
@@ -297,7 +301,7 @@ mod tests {
         pretty_assertions::assert_eq!(
             reduced(
                 &json!([{"type": BUS}, {"type": VEHICLE}]),
-                json!([
+                &json!([
                     {"entities": [{"type": VEHICLE, "id": SEVEN}, {"type": VEHICLE, "id": "urn:ngsi-ld:Vehicle:8"}]},
                     {"entities": [{"type": [VEHICLE, BUS]}]},
                     {"entities": [{"type": VEHICLE, "id": SEVEN}], "propertyNames": ["https://example.org/speed"]}
@@ -319,7 +323,7 @@ mod tests {
         pretty_assertions::assert_eq!(
             reduced(
                 &json!([{"type": VEHICLE, "idPattern": "^urn:"}]),
-                json!([{"propertyNames": ["https://example.org/speed"]}])
+                &json!([{"propertyNames": ["https://example.org/speed"]}])
             ),
             Some(json!([{"type": VEHICLE, "idPattern": "^urn:"}]))
         );
@@ -332,15 +336,15 @@ mod tests {
     fn a_subscription_without_selectors_takes_the_registered_entities() {
         pretty_assertions::assert_eq!(
             reduced(
-                &Value::Null,
-                json!([{"entities": [{"type": [VEHICLE, BUS], "id": SEVEN}, {"type": BUS, "idPattern": "^urn:ngsi-ld:Bus:"}]}])
+                &Value::new(),
+                &json!([{"entities": [{"type": [VEHICLE, BUS], "id": SEVEN}, {"type": BUS, "idPattern": "^urn:ngsi-ld:Bus:"}]}])
             ),
             Some(json!([{"type": format!("{VEHICLE},{BUS}"), "id": SEVEN}, {"type": BUS, "idPattern": "^urn:ngsi-ld:Bus:"}]))
         );
         pretty_assertions::assert_eq!(
             reduced(
-                &Value::Null,
-                json!([{"entities": [{"type": VEHICLE}]}, {"propertyNames": ["https://example.org/speed"]}])
+                &Value::new(),
+                &json!([{"entities": [{"type": VEHICLE}]}, {"propertyNames": ["https://example.org/speed"]}])
             ),
             None
         );
@@ -351,7 +355,7 @@ mod tests {
     /// from the matching that placed it.
     #[test]
     fn a_selector_reduces_against_an_entry_exactly_when_it_matches_it() {
-        let selectors = selectors(json!([
+        let selectors = selectors(&json!([
             {"type": VEHICLE},
             {"type": BUS},
             {"type": format!("{VEHICLE}|{BUS}")},
@@ -371,7 +375,7 @@ mod tests {
             {"type": VEHICLE, "id": SEVEN, "idPattern": "^urn:ngsi-ld:Bus:"}
         ]);
         for entry in entries.as_array().expect("an array of entries") {
-            let block = information(json!([{"entities": [entry]}])).remove(0);
+            let block = information(&json!([{"entities": [entry]}])).remove(0);
             let info = block.entities.as_deref().and_then(<[_]>::first).expect("one entry");
             for selector in &selectors {
                 pretty_assertions::assert_eq!(
@@ -385,11 +389,13 @@ mod tests {
 
     #[test]
     fn a_wildcard_selector_takes_the_registered_types() {
-        let every = selector(json!({"type": "*"}));
-        let block = information(json!([{"entities": [{"type": [VEHICLE, BUS]}]}])).remove(0);
+        let every = selector(&json!({"type": "*"}));
+        let block = information(&json!([{"entities": [{"type": [VEHICLE, BUS]}]}])).remove(0);
         let info = block.entities.as_deref().and_then(<[_]>::first).expect("one entry");
         pretty_assertions::assert_eq!(
-            serde_json::to_value(narrowed_selector(&every, info)).expect("writes"),
+            sonic_rs::to_string(&narrowed_selector(&every, info))
+                .and_then(|text| sonic_rs::from_str::<Value>(&text))
+                .expect("writes"),
             json!({"type": format!("{VEHICLE},{BUS}")})
         );
     }

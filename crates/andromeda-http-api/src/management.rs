@@ -83,7 +83,7 @@ mod tests {
         body::{Body, to_bytes},
         http::{Request, StatusCode},
     };
-    use serde_json::Value;
+    use sonic_rs::{JsonValueTrait, Value};
     use std::{error::Error, sync::Arc};
     use tower::ServiceExt;
 
@@ -177,7 +177,7 @@ mod tests {
         let allow = response.headers().get("allow").and_then(|value| value.to_str().ok());
         assert!(allow.is_some_and(|allow| allow.contains("GET")), "{allow:?}");
         let body = to_bytes(response.into_body(), usize::MAX).await?;
-        let document: Value = serde_json::from_slice(&body)?;
+        let document: Value = sonic_rs::from_slice(&body)?;
         pretty_assertions::assert_eq!(document["type"], "https://uri.etsi.org/ngsi-ld/errors/MethodNotAllowed");
         pretty_assertions::assert_eq!(document["status"], 405);
         assert!(

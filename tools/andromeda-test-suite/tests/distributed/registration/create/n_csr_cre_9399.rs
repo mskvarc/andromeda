@@ -4,7 +4,7 @@ use andromeda_test_suite::{broker, cleanup::Cleanup, context_source::ContextSour
 use googletest::prelude::*;
 use http::{Method, StatusCode};
 use ngsi_ld::http::operation::RetrieveRegistration;
-use serde_json::{Value, json};
+use sonic_rs::{JsonValueTrait, Value, json};
 
 /// Pins: Create Context Source Registration whose `contextSourceInfo` holds an `NGSILD-Tenant` entry, in either
 /// casing, answers 201 and returns the entry as written
@@ -30,9 +30,9 @@ async fn n_csr_cre_9399_a_tenant_key_in_context_source_info_is_stored_and_the_re
         let _registration_cleanup = Cleanup::of(&broker).registration(&id);
         let read = broker.send_unchecked(broker.unchecked(&RetrieveRegistration::builder().id(&id).build())?).await;
         verify_that!(&read, answered(StatusCode::OK))?;
-        let stored = serde_json::from_slice::<Value>(read?.body())?;
+        let stored = sonic_rs::from_slice::<Value>(read?.body())?;
         expect_that!(
-            stored.pointer("/contextSourceInfo"),
+            stored.pointer(&sonic_rs::pointer!["contextSourceInfo"]),
             some(eq(&json!([{"key": key, "value": "t1"}, {"key": "Content-Length", "value": "10"}])))
         );
     }

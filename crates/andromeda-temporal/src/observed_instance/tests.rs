@@ -12,7 +12,7 @@ use andromeda_ngsi_ld_model::temporal::{TemporalValue, text_annotation::TextAnno
 use andromeda_ngsi_ld_number::{JsonNumber, declared_number::DeclaredNumber};
 use andromeda_ngsi_ld_vocabulary::expanded::{classes as expanded_classes, properties as expanded_properties};
 use langtag::LangTagBuf;
-use serde_json::{Value, json};
+use sonic_rs::{Value, json};
 
 const PROPERTY: &str = "https://uri.etsi.org/ngsi-ld/Property";
 const RELATIONSHIP: &str = "https://uri.etsi.org/ngsi-ld/Relationship";
@@ -22,7 +22,7 @@ const LIST_RELATIONSHIP: &str = "https://uri.etsi.org/ngsi-ld/ListRelationship";
 /// Read the expanded instance `instance` of `speed`.
 fn read(instance: &Value) -> Result<Option<ObservedInstance>, TemporalError> {
     let attribute: AttributeName = "https://example.org/speed".parse().expect("a valid attribute name");
-    let document = InstanceDocument::from_slice(&attribute, &serde_json::to_vec(instance).expect("JSON")).expect("an expanded instance");
+    let document = InstanceDocument::from_slice(&attribute, &sonic_rs::to_vec(instance).expect("JSON")).expect("an expanded instance");
     ObservedInstance::read(document)
 }
 
@@ -41,7 +41,7 @@ fn stored(value: &TemporalValue) -> Value {
     let TemporalValue::Structured(structured) = value else {
         panic!("a structured value: {value:?}");
     };
-    serde_json::from_str(structured.to_stored_json().expect("the value writes").get()).expect("the stored JSON parses")
+    sonic_rs::from_str(structured.to_stored_json().expect("the value writes").text()).expect("the stored JSON parses")
 }
 
 fn relationship(targets: &[&str]) -> Value {
@@ -249,7 +249,7 @@ fn a_number_reaches_its_column_exactly() {
         ("9007199254740993", "9007199254740993"),
         ("9007199254740992", "9007199254740992"),
     ] {
-        let instance: Value = serde_json::from_str(&format!(
+        let instance: Value = sonic_rs::from_str(&format!(
             r#"{{"@type": ["{PROPERTY}"], "{}": [{{"@value": {raw}}}]}}"#,
             expanded_properties::VALUE.as_str()
         ))
@@ -364,7 +364,9 @@ fn the_metadata_holds_neither_the_value_nor_the_identity_nor_the_time_axes() {
     assert!(observation.observed_at.is_some());
     let metadata = observation.metadata.expect("the unit and the sub-attribute are metadata");
     pretty_assertions::assert_eq!(
-        serde_json::to_value(InstanceDocument::from(metadata)).expect("metadata writes"),
+        sonic_rs::to_string(&InstanceDocument::from(metadata))
+            .and_then(|text| sonic_rs::from_str::<Value>(&text))
+            .expect("metadata writes"),
         json!({
             expanded_properties::UNIT_CODE.as_str(): [{"@value": "KMH"}],
             "https://example.org/accuracy": accuracy
@@ -424,7 +426,7 @@ fn an_observed_at_outside_the_strict_utc_form_is_refused() {
     let mut instance = bare_property("free");
     instance[expanded_properties::OBSERVED_AT.as_str()] = json!([{"@value": "2024-01-01T01:00:00+01:00"}]);
     let attribute: AttributeName = "https://example.org/speed".parse().expect("a valid attribute name");
-    let error = InstanceDocument::from_slice(&attribute, &serde_json::to_vec(&instance).expect("JSON")).expect_err("a numeric offset is not the UTC form");
+    let error = InstanceDocument::from_slice(&attribute, &sonic_rs::to_vec(&instance).expect("JSON")).expect_err("a numeric offset is not the UTC form");
     assert!(error.to_string().contains("observedAt"), "{error}");
 }
 
@@ -460,7 +462,9 @@ fn an_empty_array_valued_property_is_recorded_as_the_empty_array() {
 
 /// The metadata `instance` records, as the expanded members it renders as.
 fn metadata_of(instance: &Value) -> Value {
-    serde_json::to_value(InstanceDocument::from(observed(instance).metadata.expect("metadata"))).expect("metadata writes")
+    sonic_rs::to_string(&InstanceDocument::from(observed(instance).metadata.expect("metadata")))
+        .and_then(|text| sonic_rs::from_str::<Value>(&text))
+        .expect("metadata writes")
 }
 
 /// Table 5.2.5-2: `createdAt`, `modifiedAt`, `deletedAt` and `instanceId`

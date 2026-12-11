@@ -23,6 +23,7 @@ use ngsi_ld::{
     model::Representation,
     query::Locality,
 };
+use sonic_rs::JsonContainerTrait;
 use std::time::Duration;
 use tokio::time::sleep;
 

@@ -27,6 +27,7 @@ use andromeda_postgresql_attribute_instance::{
     stored_number::StoredNumber,
     sub_attribute::{EwkbGeometry, SubAttributeRecord},
 };
+use andromeda_postgresql_json::raw_json_column::RawJsonColumn;
 use andromeda_postgresql_stored_values::{
     attribute_kind_code::stored_attribute_kind,
     entity_type_name_key::EntityTypeNameKey,
@@ -40,8 +41,6 @@ use andromeda_temporal::{
     write_purpose::TemporalWritePurpose,
 };
 use chrono::{DateTime, Utc};
-use serde_json::value::RawValue;
-use sqlx::types::Json;
 use uuid::Uuid;
 
 /// The `temporal_entry` composite, field for field in declaration order.
@@ -95,9 +94,9 @@ pub struct TemporalEntryRecord {
     /// where it bows past the planar bounding box.
     pub value_geometry_reach: Option<EwkbGeometry>,
     /// `value_geometry_members`.
-    pub value_geometry_members: Option<Json<Box<RawValue>>>,
+    pub value_geometry_members: Option<RawJsonColumn>,
     /// `value_object`.
-    pub value_object: Option<Json<Box<RawValue>>>,
+    pub value_object: Option<RawJsonColumn>,
     /// `value_uri`.
     pub value_uri: Option<String>,
     /// `object_type_keys`, NULL when the list is empty.

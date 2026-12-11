@@ -170,7 +170,7 @@ mod tests {
         routing::{get, post},
     };
     use futures::stream::{StreamExt, iter, pending as pending_stream};
-    use serde_json::Value;
+    use sonic_rs::Value;
     use std::{
         convert::Infallible,
         error::Error,
@@ -258,7 +258,7 @@ mod tests {
             response.headers().get(CONTENT_TYPE).and_then(|value| value.to_str().ok()),
             Some("application/json")
         );
-        let problem: Value = serde_json::from_slice(&to_bytes(response.into_body(), usize::MAX).await?)?;
+        let problem: Value = sonic_rs::from_slice(&to_bytes(response.into_body(), usize::MAX).await?)?;
         pretty_assertions::assert_eq!(problem["type"], "https://uri.etsi.org/ngsi-ld/errors/InternalError");
         pretty_assertions::assert_eq!(problem["status"], 500);
         pretty_assertions::assert_eq!(problem["instance"], "/ngsi-ld/v1/entities?type=Room");
@@ -286,7 +286,7 @@ mod tests {
             .oneshot(stalled_body_request(Version::HTTP_11)?)
             .await?;
         pretty_assertions::assert_eq!(response.status(), StatusCode::REQUEST_TIMEOUT);
-        let problem: Value = serde_json::from_slice(&to_bytes(response.into_body(), usize::MAX).await?)?;
+        let problem: Value = sonic_rs::from_slice(&to_bytes(response.into_body(), usize::MAX).await?)?;
         pretty_assertions::assert_eq!(problem["type"], "https://uri.etsi.org/ngsi-ld/errors/RequestTimeout");
         pretty_assertions::assert_eq!(problem["title"], "Request timeout");
         pretty_assertions::assert_eq!(problem["status"], 408);

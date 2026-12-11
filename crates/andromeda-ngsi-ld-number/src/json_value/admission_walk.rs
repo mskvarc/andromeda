@@ -1,11 +1,11 @@
-//! The one streaming walk that admits a request text.
+//! The one walk that admits a request text.
 //!
-//! The walk drives `serde_json`'s reader through every value of the text: it
-//! counts each value against the limit the text is held to, checks every
-//! number, string and member name, and tells its observer what it reads. Member
-//! names and number tokens are borrowed from the text, so a text that is
-//! admitted costs an allocation only where it spells a name with an escape,
-//! and for the names each object is checked for repeats against.
+//! The walk reads the text token by token ([`JsonTokens`]): it counts each
+//! value against the limit the text is held to, checks every number, string
+//! and member name, and tells its observer what it reads. Member names and
+//! number spellings are borrowed from the text, so a text that is admitted
+//! costs an allocation only where it spells a name with an escape, and for the
+//! names each object is checked for repeats against.
 
 use crate::{
     JsonNumberError,
@@ -13,20 +13,15 @@ use crate::{
     held_text::{UnholdableCharacter, admit_held_text},
     json_value::{
         json_pointer::{JsonPointer, PathSegment},
-        reader_private_members::SERDE_JSON_PRIVATE_MEMBER_PREFIX,
+        json_tokens::{JsonToken, JsonTokens},
         text_admission::{JsonNumberPathError, JsonTextRefusal, TextSite},
         text_observer::{JsonValueKind, MemberValue, TextLocation, TextObserver, WalkStep},
-        value_census::{MemberName, ValueTally},
+        value_census::ValueTally,
     },
     number_token::NumberToken,
 };
-use serde::de::{DeserializeSeed, Deserializer, Error as DeserializeError, MapAccess, SeqAccess, Visitor};
-use serde_json::{Deserializer as JsonReader, value::RawValue};
-use std::{borrow::Cow, cell::RefCell, collections::HashSet, fmt};
-
-/// The reader's refusal of a number token that follows no JSON number
-/// grammar.
-const UNREADABLE_TOKEN: &str = "invalid number";
+use serde::de::Error as DeserializeError;
+use std::{borrow::Cow, collections::HashSet, mem};
 
 /// The first refusal one walk met.
 #[derive(Debug)]
@@ -35,10 +30,67 @@ enum Refusal {
     Number(JsonNumberPathError),
     /// A string the broker cannot hold, at this location.
     Unholdable(JsonPointer, TextSite, UnholdableCharacter),
-    /// A member named with the reader's reserved prefix, at this location.
-    ReservedMemberName(JsonPointer),
     /// A member named twice in its object, at this location.
     DuplicateMember(JsonPointer),
+}
+
+/// What one token tells the walk, read off the token before the next one is.
+enum Read<'de> {
+    /// A scalar of this kind, with what it is checked for.
+    Scalar(JsonValueKind, Checked<'de>),
+    /// An array or an object opens.
+    Open(Container),
+    /// The innermost container closes.
+    Close,
+    /// The next member of the innermost object is named so.
+    Name(Cow<'de, str>),
+}
+
+/// What a scalar is checked for.
+enum Checked<'de> {
+    /// Nothing.
+    Nothing,
+    /// A number, by its spelling.
+    Number(&'de str),
+    /// A string, already looked at for a character the broker cannot hold.
+    Text(Result<(), UnholdableCharacter>),
+}
+
+/// A container being walked.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Container {
+    /// An array.
+    Array,
+    /// An object.
+    Object,
+}
+
+/// How many member names an object is checked for repeats against by
+/// comparing each with the next; past it the names are hashed.
+const COMPARED_NAMES: usize = 8;
+
+/// What the walk keeps of one open container.
+enum Frame<'de> {
+    /// An array, and the index of its next element.
+    Array(usize),
+    /// An object, and the names its members carried so far.
+    Object(SeenNames<'de>),
+}
+
+/// The names the members of one object carried so far.
+enum SeenNames<'de> {
+    /// Few enough to compare: they start at this index of the walk's names.
+    Compared(usize),
+    /// Hashed, for an object of many members.
+    Hashed(HashSet<Cow<'de, str>>),
+}
+
+/// A member value asked for as written, being walked.
+struct Capture {
+    /// How many steps the location of the value has.
+    depth: usize,
+    /// Where its text starts.
+    start: usize,
 }
 
 /// Walk `text`, counting its values into `tally` when it is held to a limit
@@ -46,24 +98,47 @@ enum Refusal {
 ///
 /// # Errors
 ///
-/// Returns [`JsonTextRefusal::Syntax`] for a text the streaming reader
-/// refuses, trailing content included, or once `tally` passes its limit, and
-/// otherwise the first refusal in document order.
+/// Returns [`JsonTextRefusal::Syntax`] for a text the token reader refuses,
+/// trailing content and nesting past the broker's limit included, or once
+/// `tally` passes its limit, and otherwise the first refusal in document
+/// order.
 pub(crate) fn walk_text<'de, O: TextObserver<'de>>(text: &'de [u8], tally: Option<&ValueTally>, observer: &mut O) -> Result<(), JsonTextRefusal> {
-    let walk = AdmissionWalk {
-        path: RefCell::default(),
-        refused: RefCell::default(),
+    let mut tokens = JsonTokens::new(text);
+    let mut walk = AdmissionWalk {
+        path: Vec::new(),
+        names: Vec::new(),
+        frames: Vec::new(),
+        captures: Vec::new(),
+        captured_next: false,
+        refused: None,
         tally,
-        observer: RefCell::new(observer),
+        observer,
     };
-    let mut reader = JsonReader::from_slice(text);
-    walk.seed().deserialize(&mut reader).and_then(|()| reader.end())?;
-    match walk.refused.into_inner() {
+    while let Some(token) = tokens.next_token()? {
+        let read = Read::of(token);
+        walk.read(read, &tokens)?;
+    }
+    match walk.refused {
         None => Ok(()),
         Some(Refusal::Number(refused)) => Err(JsonTextRefusal::OutOfRange(refused)),
         Some(Refusal::Unholdable(path, site, source)) => Err(JsonTextRefusal::Unholdable { path, site, source }),
-        Some(Refusal::ReservedMemberName(path)) => Err(JsonTextRefusal::ReservedMemberName { path }),
         Some(Refusal::DuplicateMember(path)) => Err(JsonTextRefusal::DuplicateMember { path }),
+    }
+}
+
+impl<'de> Read<'de> {
+    /// What `token` tells the walk.
+    fn of(token: JsonToken<'de, '_>) -> Read<'de> {
+        match token {
+            JsonToken::Null => Read::Scalar(JsonValueKind::Null, Checked::Nothing),
+            JsonToken::Boolean(_) => Read::Scalar(JsonValueKind::Boolean, Checked::Nothing),
+            JsonToken::Number(spelling) => Read::Scalar(JsonValueKind::Number, Checked::Number(spelling)),
+            JsonToken::String(text) => Read::Scalar(JsonValueKind::String, Checked::Text(admit_held_text(text.as_str()))),
+            JsonToken::MemberName(name) => Read::Name(name.to_cow()),
+            JsonToken::ArrayStart => Read::Open(Container::Array),
+            JsonToken::ObjectStart => Read::Open(Container::Object),
+            JsonToken::ArrayEnd | JsonToken::ObjectEnd => Read::Close,
+        }
     }
 }
 
@@ -71,258 +146,208 @@ pub(crate) fn walk_text<'de, O: TextObserver<'de>>(text: &'de [u8], tally: Optio
 /// count it keeps and the observer it tells.
 struct AdmissionWalk<'t, 'o, 'de, O> {
     /// The location of the value being read, root first.
-    path: RefCell<Vec<WalkStep<'de>>>,
+    path: Vec<WalkStep<'de>>,
+    /// The member names of the open objects whose names are compared, outer
+    /// objects first.
+    names: Vec<Cow<'de, str>>,
+    /// The containers open, innermost last.
+    frames: Vec<Frame<'de>>,
+    /// The member values asked for as written that are being walked,
+    /// innermost last.
+    captures: Vec<Capture>,
+    /// Whether the next value begun is a member value asked for as written.
+    captured_next: bool,
     /// The first refusal met.
-    refused: RefCell<Option<Refusal>>,
+    refused: Option<Refusal>,
     /// The count of the values read, when the text is held to a limit.
     tally: Option<&'t ValueTally>,
     /// The reader told of what the walk reads.
-    observer: RefCell<&'o mut O>,
+    observer: &'o mut O,
 }
 
-impl<'t, 'o, 'de, O: TextObserver<'de>> AdmissionWalk<'t, 'o, 'de, O> {
-    /// A seed reading one value of this walk.
-    const fn seed(&self) -> AdmissionSeed<'_, 't, 'o, 'de, O> {
-        AdmissionSeed { walk: self }
-    }
-
-    /// Count a value of `kind` reached at the current location and tell the
-    /// observer of it.
+impl<'de, O: TextObserver<'de>> AdmissionWalk<'_, '_, 'de, O> {
+    /// Take what one token tells.
     ///
     /// # Errors
     ///
-    /// Returns the reader's error carrying the limit once the count passes it.
-    fn reached<E: DeserializeError>(&self, kind: JsonValueKind) -> Result<(), E> {
-        if let Some(tally) = self.tally {
-            tally.count()?;
+    /// Returns an error once the count passes its limit.
+    fn read(&mut self, read: Read<'de>, tokens: &JsonTokens<'de>) -> Result<(), sonic_rs::Error> {
+        match read {
+            Read::Name(name) => {
+                self.name(name);
+                Ok(())
+            }
+            Read::Scalar(kind, checked) => {
+                self.begin(kind, tokens)?;
+                match checked {
+                    Checked::Nothing => {}
+                    Checked::Number(spelling) => self.check_number(spelling),
+                    Checked::Text(held) => self.check_text(held),
+                }
+                self.complete(tokens)
+            }
+            Read::Open(container) => {
+                let kind = match container {
+                    Container::Array => JsonValueKind::Array,
+                    Container::Object => JsonValueKind::Object,
+                };
+                self.begin(kind, tokens)?;
+                self.frames.push(match container {
+                    Container::Array => Frame::Array(0),
+                    Container::Object => Frame::Object(SeenNames::Compared(self.names.len())),
+                });
+                Ok(())
+            }
+            Read::Close => {
+                if let Some(Frame::Object(SeenNames::Compared(first))) = self.frames.pop() {
+                    self.names.truncate(first);
+                }
+                self.complete(tokens)
+            }
         }
-        self.observer.borrow_mut().value(TextLocation::new(&self.path.borrow()), kind);
+    }
+
+    /// A value of `kind` begins at the current location: step into it, count
+    /// it, and tell the observer of it.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error carrying the limit once the count passes it.
+    fn begin(&mut self, kind: JsonValueKind, tokens: &JsonTokens<'de>) -> Result<(), sonic_rs::Error> {
+        if let Some(Frame::Array(next)) = self.frames.last_mut() {
+            self.path.push(WalkStep::Index(*next));
+            *next += 1;
+        }
+        if mem::take(&mut self.captured_next) {
+            self.captures.push(Capture {
+                depth: self.path.len(),
+                start: tokens.value_start(),
+            });
+        }
+        if let Some(tally) = self.tally {
+            tally.admit_one().map_err(<sonic_rs::Error as DeserializeError>::custom)?;
+        }
+        self.observer.value(TextLocation::new(&self.path), kind);
         Ok(())
     }
 
-    /// How the value of the member `name` of the object at the current
-    /// location is read, as the observer asks.
-    fn member_value(&self, name: &str) -> MemberValue {
-        self.observer.borrow_mut().member(TextLocation::new(&self.path.borrow()), name)
-    }
-
-    /// Hand the value of the member `name` of the object at the current
-    /// location to the observer as written.
-    fn capture(&self, name: &str, value: &'de RawValue) {
-        self.observer.borrow_mut().captured(TextLocation::new(&self.path.borrow()), name, value);
-    }
-
-    /// Check one number token, recording the first refusal.
+    /// The value at the current location is read to its end: hand it over
+    /// when it was asked for as written, and step out of it.
     ///
-    /// A token without an exponent whose digits lie in range is accepted
+    /// # Errors
+    ///
+    /// Returns the token reader's error for a span it did not read, which a
+    /// value it just read never is.
+    fn complete(&mut self, tokens: &JsonTokens<'de>) -> Result<(), sonic_rs::Error> {
+        if let Some(capture) = self.captures.pop_if(|capture| capture.depth == self.path.len()) {
+            let written = tokens.written_since(capture.start)?;
+            if let Some((WalkStep::Member(name), object)) = self.path.split_last() {
+                self.observer.captured(TextLocation::new(object), name, written);
+            }
+        }
+        if !self.frames.is_empty() {
+            self.path.pop();
+        }
+        Ok(())
+    }
+
+    /// The innermost object names its next member `name`: check the name,
+    /// ask the observer how its value is read, and step into it.
+    fn name(&mut self, name: Cow<'de, str>) {
+        self.check_name(&name);
+        // clone: the walk keeps the name after moving it into its location
+        if !self.remember(name.clone()) {
+            self.refuse_repeat(&name);
+        }
+        let read = self.observer.member(TextLocation::new(&self.path), &name);
+        self.captured_next = read == MemberValue::Captured;
+        self.path.push(WalkStep::Member(name));
+    }
+
+    /// Keep `name` as a member name of the innermost object; `false` when the
+    /// object named a member so before.
+    fn remember(&mut self, name: Cow<'de, str>) -> bool {
+        let Some(Frame::Object(seen)) = self.frames.last_mut() else {
+            return true;
+        };
+        match seen {
+            SeenNames::Compared(first) => {
+                let earlier = self.names.get(*first..).unwrap_or_default();
+                if earlier.contains(&name) {
+                    return false;
+                }
+                if earlier.len() < COMPARED_NAMES {
+                    self.names.push(name);
+                } else {
+                    let mut hashed: HashSet<Cow<'de, str>> = self.names.drain(*first..).collect();
+                    hashed.insert(name);
+                    *seen = SeenNames::Hashed(hashed);
+                }
+                true
+            }
+            SeenNames::Hashed(hashed) => hashed.insert(name),
+        }
+    }
+
+    /// Check one number spelling, recording the first refusal.
+    ///
+    /// A spelling without an exponent whose digits lie in range is accepted
     /// without building its decimal, so a text of millions of ordinates is
     /// checked without an allocation per number.
-    ///
-    /// # Errors
-    ///
-    /// Returns the reader's error for a token that is no JSON number at all,
-    /// which only an object spelling out the reader's private number member
-    /// can carry and which a parse of the text refuses as well.
-    fn check<E: DeserializeError>(&self, token: &str) -> Result<(), E> {
-        let Some(parsed) = NumberToken::parse(token) else {
-            return Err(E::custom(UNREADABLE_TOKEN));
-        };
-        if self.refused.borrow().is_some() || parsed.is_plainly_within_range() {
-            return Ok(());
+    fn check_number(&mut self, spelling: &str) {
+        if self.refused.is_some() || NumberToken::parse(spelling).is_some_and(|token| token.is_plainly_within_range()) {
+            return;
         }
-        if let Err(source) = checked_decimal_from_json(token) {
-            self.refuse(source);
+        if let Err(source) = checked_decimal_from_json(spelling) {
+            self.refuse_number(source);
         }
-        Ok(())
     }
 
     /// Record `source` as the refusal of the number at the current location.
-    fn refuse(&self, source: JsonNumberError) {
+    fn refuse_number(&mut self, source: JsonNumberError) {
         let path = self.location();
-        *self.refused.borrow_mut() = Some(Refusal::Number(JsonNumberPathError { path, source }));
+        self.refused = Some(Refusal::Number(JsonNumberPathError { path, source }));
     }
 
     /// Refuse the member `name` of the object at the current location if it
-    /// holds a character the broker cannot hold or the reader reserves its
-    /// prefix, unless an earlier refusal stands.
-    fn check_name(&self, name: &str) {
-        if self.refused.borrow().is_some() {
-            return;
+    /// holds a character the broker cannot hold, unless an earlier refusal
+    /// stands.
+    fn check_name(&mut self, name: &str) {
+        if self.refused.is_none()
+            && let Err(source) = admit_held_text(name)
+        {
+            self.refused = Some(Refusal::Unholdable(self.member_location(name), TextSite::MemberName, source));
         }
-        let refusal = match admit_held_text(name) {
-            Err(source) => Refusal::Unholdable(self.member_location(name), TextSite::MemberName, source),
-            Ok(()) if name.starts_with(SERDE_JSON_PRIVATE_MEMBER_PREFIX) => Refusal::ReservedMemberName(self.member_location(name)),
-            Ok(()) => return,
-        };
-        *self.refused.borrow_mut() = Some(refusal);
     }
 
-    /// Refuse the string value `text` at the current location if it holds a
-    /// character the broker cannot hold, unless an earlier refusal stands.
-    fn check_text(&self, text: &str) {
-        if self.refused.borrow().is_none()
-            && let Err(source) = admit_held_text(text)
+    /// Refuse the string at the current location if `held` found a character
+    /// the broker cannot hold in it, unless an earlier refusal stands.
+    fn check_text(&mut self, held: Result<(), UnholdableCharacter>) {
+        if self.refused.is_none()
+            && let Err(source) = held
         {
-            *self.refused.borrow_mut() = Some(Refusal::Unholdable(self.location(), TextSite::Value, source));
+            self.refused = Some(Refusal::Unholdable(self.location(), TextSite::Value, source));
         }
     }
 
     /// Refuse the member `name` of the object at the current location, which
     /// the object named before, unless an earlier refusal stands.
-    fn refuse_repeat(&self, name: &str) {
-        if self.refused.borrow().is_none() {
-            *self.refused.borrow_mut() = Some(Refusal::DuplicateMember(self.member_location(name)));
+    fn refuse_repeat(&mut self, name: &str) {
+        if self.refused.is_none() {
+            self.refused = Some(Refusal::DuplicateMember(self.member_location(name)));
         }
     }
 
     /// The location of the member `name` of the object at the current
     /// location.
     fn member_location(&self, name: &str) -> JsonPointer {
-        let path = self.path.borrow();
-        let location = TextLocation::new(&path);
+        let location = TextLocation::new(&self.path);
         let segments: Vec<_> = location.segments().chain([PathSegment::Member(name)]).collect();
         JsonPointer::from_walk(&segments)
     }
 
     /// The location of the value being read.
     fn location(&self) -> JsonPointer {
-        TextLocation::new(&self.path.borrow()).pointer()
-    }
-
-    /// Read the value at `step` below the current location with `read`.
-    fn below<T, E>(&self, step: WalkStep<'de>, read: impl FnOnce() -> Result<T, E>) -> Result<T, E> {
-        self.path.borrow_mut().push(step);
-        let read = read();
-        self.path.borrow_mut().pop();
-        read
-    }
-
-    /// Read the members of an object whose first member is `first`, which
-    /// is no number token.
-    fn object<A: MapAccess<'de>>(&self, first: Cow<'de, str>, mut members: A) -> Result<(), A::Error> {
-        let mut name = first;
-        let mut seen: HashSet<Cow<'de, str>> = HashSet::new();
-        loop {
-            self.check_name(&name);
-            // clone: the set keeps the name after the walk moves it into its location
-            if !seen.insert(name.clone()) {
-                self.refuse_repeat(&name);
-            }
-            match self.member_value(&name) {
-                MemberValue::Walked => self.below(WalkStep::Member(name), || members.next_value_seed(self.seed()))?,
-                MemberValue::Captured => {
-                    let written: &'de RawValue = members.next_value()?;
-                    self.capture(&name, written);
-                    // The captured text is one JSON value the reader already
-                    // accepted, walked as the rest of the text is.
-                    self.below(WalkStep::Member(name), || {
-                        self.seed().deserialize(&mut JsonReader::from_str(written.get())).map_err(A::Error::custom)
-                    })?;
-                }
-            }
-            match members.next_key_seed(NameSeed)? {
-                Some(next) => name = next,
-                None => return Ok(()),
-            }
-        }
-    }
-}
-
-/// Reads one value and everything below it, checking every number, string and
-/// member name.
-struct AdmissionSeed<'w, 't, 'o, 'de, O> {
-    /// The walk this value belongs to.
-    walk: &'w AdmissionWalk<'t, 'o, 'de, O>,
-}
-
-impl<'de, O: TextObserver<'de>> DeserializeSeed<'de> for AdmissionSeed<'_, '_, '_, 'de, O> {
-    type Value = ();
-
-    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<(), D::Error> {
-        deserializer.deserialize_any(self)
-    }
-}
-
-impl<'de, O: TextObserver<'de>> Visitor<'de> for AdmissionSeed<'_, '_, '_, 'de, O> {
-    type Value = ();
-
-    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("any JSON value")
-    }
-
-    fn visit_bool<E: DeserializeError>(self, _value: bool) -> Result<(), E> {
-        self.walk.reached(JsonValueKind::Boolean)
-    }
-
-    // A 64-bit integer reaches the visitor as itself rather than as a token,
-    // and every one of them lies within the supported range.
-    fn visit_i64<E: DeserializeError>(self, _value: i64) -> Result<(), E> {
-        self.walk.reached(JsonValueKind::Number)
-    }
-
-    fn visit_u64<E: DeserializeError>(self, _value: u64) -> Result<(), E> {
-        self.walk.reached(JsonValueKind::Number)
-    }
-
-    fn visit_str<E: DeserializeError>(self, value: &str) -> Result<(), E> {
-        self.walk.reached(JsonValueKind::String)?;
-        self.walk.check_text(value);
-        Ok(())
-    }
-
-    fn visit_unit<E: DeserializeError>(self) -> Result<(), E> {
-        self.walk.reached(JsonValueKind::Null)
-    }
-
-    fn visit_seq<A: SeqAccess<'de>>(self, mut items: A) -> Result<(), A::Error> {
-        self.walk.reached(JsonValueKind::Array)?;
-        let mut index = 0;
-        while self.walk.below(WalkStep::Index(index), || items.next_element_seed(self.walk.seed()))?.is_some() {
-            index += 1;
-        }
-        Ok(())
-    }
-
-    fn visit_map<A: MapAccess<'de>>(self, mut members: A) -> Result<(), A::Error> {
-        let Some(first) = members.next_key_seed(NameSeed)? else {
-            return self.walk.reached(JsonValueKind::Object);
-        };
-        // The reader's spelling of one number, not an object.
-        if MemberName::of(&first) == MemberName::NumberToken {
-            self.walk.reached(JsonValueKind::Number)?;
-            let token = members.next_value_seed(NameSeed)?;
-            return self.walk.check(&token);
-        }
-        self.walk.reached(JsonValueKind::Object)?;
-        self.walk.object(first, members)
-    }
-}
-
-/// Reads one member name, or the text of a number token, borrowed from the
-/// text unless the text spells it with an escape.
-#[derive(Clone, Copy, Debug)]
-struct NameSeed;
-
-impl<'de> DeserializeSeed<'de> for NameSeed {
-    type Value = Cow<'de, str>;
-
-    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<Cow<'de, str>, D::Error> {
-        deserializer.deserialize_str(self)
-    }
-}
-
-impl<'de> Visitor<'de> for NameSeed {
-    type Value = Cow<'de, str>;
-
-    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("a member name")
-    }
-
-    fn visit_borrowed_str<E: DeserializeError>(self, name: &'de str) -> Result<Cow<'de, str>, E> {
-        Ok(Cow::Borrowed(name))
-    }
-
-    fn visit_str<E: DeserializeError>(self, name: &str) -> Result<Cow<'de, str>, E> {
-        Ok(Cow::Owned(name.to_owned()))
+        TextLocation::new(&self.path).pointer()
     }
 }

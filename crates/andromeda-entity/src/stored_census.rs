@@ -117,7 +117,7 @@ mod tests {
         attribute_nesting::AttributeNestingLimit,
         payload_budget::{EntityPayloadBudget, PayloadBudgetExceeded},
     };
-    use serde_json::{Value, json};
+    use sonic_rs::{Value, json};
     use std::num::NonZeroUsize;
 
     fn limit(values: usize) -> JsonValueLimit {
@@ -133,7 +133,7 @@ mod tests {
     }
 
     fn document(expanded: &Value) -> EntityDocument {
-        EntityDocument::from_slice(&serde_json::to_vec(expanded).expect("JSON")).expect("a written document")
+        EntityDocument::from_slice(&sonic_rs::to_vec(expanded).expect("JSON")).expect("a written document")
     }
 
     fn state(expanded: &Value) -> EntityState {

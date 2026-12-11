@@ -4,7 +4,7 @@ use crate::entity_operations::{create_entity_answer, delete_entities, expect_cre
 use andromeda_test_suite::{broker, comparison::matches_document, namespace::Namespace, vocabulary::Vocabulary};
 use googletest::prelude::*;
 use ngsi_ld::model::{Entity, Input, NgsiLdMediaType};
-use serde_json::json;
+use sonic_rs::json;
 
 /// The Building `urn:ngsi-ld:Building:<ns>-1` whose `street` is a `LanguageProperty` in French and Dutch.
 fn building_with_street(namespace: &Namespace) -> Result<Entity<Input>> {

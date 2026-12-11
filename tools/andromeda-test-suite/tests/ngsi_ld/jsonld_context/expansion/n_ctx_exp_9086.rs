@@ -11,7 +11,7 @@ use andromeda_test_suite::{
 use googletest::prelude::*;
 use http::StatusCode;
 use ngsi_ld::model::{Context, Entity, ErrorType};
-use serde_json::json;
+use sonic_rs::json;
 
 /// The detail of the refusal of the context where it is written in the body.
 const BODY_DETAIL: &str = r#"the @context cannot define the term "speed": invalid IRI mapping"#;

@@ -175,21 +175,23 @@ mod tests {
         scopes::Scopes,
     };
     use andromeda_ngsi_ld_lexicon::{attribute_type::AttributeType, identifier::Identifier, scope::presence::ScopePresence};
-    use serde_json::{Value, json};
+    use sonic_rs::{JsonContainerTrait, JsonValueMutTrait, Value, json};
     use std::sync::Arc;
 
     const PROPERTY: &str = "https://uri.etsi.org/ngsi-ld/Property";
 
     /// Decode a stored document into a state.
     fn state(document: &Value) -> EntityState {
-        EntityState::from_slice(&serde_json::to_vec(document).expect("JSON")).expect("a stored entity decodes")
+        EntityState::from_slice(&sonic_rs::to_vec(document).expect("JSON")).expect("a stored entity decodes")
     }
 
     /// An entity of the given members.
     fn entity(members: &Value) -> Value {
         let mut node = json!({"@id": "urn:ngsi-ld:A", "@type": ["https://example.org/T"]});
         if let (Some(node), Some(members)) = (node.as_object_mut(), members.as_object()) {
-            node.extend(members.iter().map(|(key, value)| (key.clone(), value.clone())));
+            members.iter().for_each(|(key, value)| {
+                node.insert(key, value.clone());
+            });
         }
         json!([node])
     }
@@ -198,8 +200,8 @@ mod tests {
         let mut document = entity(members);
         if let Some(node) = document.get_mut(0).and_then(Value::as_object_mut) {
             node.insert(
-                "https://uri.etsi.org/ngsi-ld/scope".to_owned(),
-                Value::Array(paths.iter().map(|path| json!({"@value": path})).collect()),
+                "https://uri.etsi.org/ngsi-ld/scope",
+                paths.iter().map(|path| json!({"@value": path})).collect::<Value>(),
             );
         }
         state(&document)

@@ -31,7 +31,7 @@ async fn refused(client: &BrokerClient, method: Method, path: &str, body: Option
 /// send beside the invalid parameter.
 fn building_minimal(namespace: &Namespace) -> Result<String> {
     let text = format!("{{\n    \"id\": \"{}\",\n    \"type\": \"Building\"\n}}", namespace.urn("Building", 1)?);
-    Ok(serde_json::to_string(&text)?)
+    Ok(sonic_rs::to_string(&text)?)
 }
 
 /// Pins: Check that sending an invalid parameter returns a 400 invalidRequest
@@ -120,7 +120,7 @@ async fn e059_01_06_create_subscription() -> Result<()> {
         &broker,
         Method::POST,
         "subscriptions?invalidParams=invalidValue",
-        Some(serde_json::to_string(&text)?),
+        Some(sonic_rs::to_string(&text)?),
     )
     .await
 }

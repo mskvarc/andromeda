@@ -34,13 +34,13 @@ mod tests {
     use crate::executor::captured_state::narrow_captured;
     use andromeda_ngsi_ld_entity::entity_state::EntityState;
     use andromeda_ngsi_ld_query::dataset_selector::DatasetSelector;
-    use serde_json::json;
+    use sonic_rs::json;
     use std::sync::Arc;
 
     const SPEED: &str = "https://example.org/speed";
     const BRAND: &str = "https://example.org/brand";
 
-    fn property(value: i64, dataset_id: Option<&str>) -> serde_json::Value {
+    fn property(value: i64, dataset_id: Option<&str>) -> sonic_rs::Value {
         let mut instance = json!({
             "@type": ["https://uri.etsi.org/ngsi-ld/Property"],
             "https://uri.etsi.org/ngsi-ld/hasValue": [{"@value": value}]
@@ -51,7 +51,7 @@ mod tests {
         instance
     }
 
-    fn state(speed: &[serde_json::Value], brand: &[serde_json::Value]) -> EntityState {
+    fn state(speed: &[sonic_rs::Value], brand: &[sonic_rs::Value]) -> EntityState {
         let mut node = json!({"@id": "urn:ngsi-ld:Vehicle:1", "@type": ["https://example.org/Vehicle"]});
         if !speed.is_empty() {
             node[SPEED] = json!(speed);

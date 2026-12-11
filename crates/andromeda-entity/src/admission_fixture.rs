@@ -22,7 +22,7 @@ use andromeda_ngsi_ld_model::{
     attribute::member_reading::MemberReading,
     entity::{Entity, EntityPatch},
 };
-use serde_json::{Value, value::RawValue};
+use sonic_rs::Value;
 
 /// Admit `context` as a request handler admits the context it was submitted,
 /// failing the test when it is refused.
@@ -50,7 +50,7 @@ pub(crate) async fn admitted_entity<W: EntityWriteKind>(
 /// Admit the entity-shaped payload `written`, decoded as the transport decodes
 /// it for the write `W`, failing the test when it is refused.
 pub(crate) async fn admitted_written<W: EntityWriteKind>(service: &EntityService, written: Value, context: &ContextSpec) -> AdmittedEntity<W> {
-    let payload: EntityPatch<W::Member> = serde_json::from_value(written).expect("the payload decodes");
+    let payload: EntityPatch<W::Member> = sonic_rs::from_value(&written).expect("the payload decodes");
     admitted_entity::<W>(service, &payload, context).await
 }
 
@@ -63,7 +63,7 @@ pub(crate) async fn admitted_attribute<'a, W: AttributeWriteKind>(
     context: &ContextSpec,
 ) -> AdmittedAttribute<'a, W> {
     let context = admitted_context(service, context).await;
-    let written = RawValue::from_string(payload.to_string()).expect("the fragment is JSON");
+    let written = payload.to_string();
     let member = W::Member::from_fragment_node(attribute.as_str(), JsonPiece::new(&written)).expect("the fragment decodes");
     service
         .admit_attribute_write::<W>(attribute, &member, &context)

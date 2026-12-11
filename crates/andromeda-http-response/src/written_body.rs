@@ -1,10 +1,12 @@
-//! A response body written in fixed-size chunks.
+//! A response body held in fixed-size chunks.
 //!
-//! A typed entity response is serialised straight into the body. Writing it
-//! into one growing buffer would hold, at the moment the buffer doubles, the
-//! old and the new copy of everything written so far; chunks of a fixed size
+//! The renderer hands a body over in writes: a single body within its byte
+//! budget in one write of the whole, a larger one in the pieces its streaming
+//! writer passes on, and a page in one write per member. Each write is copied
+//! into chunks of a fixed size. One growing buffer would hold, at the moment it
+//! doubles, the old and the new copy of everything written so far; the chunks
 //! hold the body once and one partly filled chunk beside it, whatever the size
-//! of the entity. The chunks go to the wire as they are, with the body's exact
+//! of the body. The chunks go to the wire as they are, with the body's exact
 //! length announced.
 
 use axum::body::{Body, Bytes, HttpBody};
@@ -56,10 +58,9 @@ impl WrittenBody {
 impl WrittenBody {
     /// Append `fragment` to the body.
     ///
-    /// The serialiser hands over one fragment per token, most of a few bytes,
-    /// so a fragment that fits the room left in the chunk being filled is
-    /// copied in place, inlined into the serialiser; the chunk was created
-    /// with its full size, so the copy never grows it.
+    /// A fragment that fits the room left in the chunk being filled is copied
+    /// in place; the chunk was created with its full size, so the copy never
+    /// grows it.
     #[inline]
     fn append(&mut self, fragment: &[u8]) {
         if fragment.len() <= CHUNK_SIZE - self.current.len() {
@@ -70,9 +71,9 @@ impl WrittenBody {
     }
 
     /// Append `fragment`, which does not fit the room left in the chunk being
-    /// filled: each chunk filled is set aside and the rest goes on in a new
-    /// one, so every chunk but the last holds exactly [`CHUNK_SIZE`] bytes.
-    #[cold]
+    /// filled, as every single body larger than that room does: each chunk
+    /// filled is set aside and the rest goes on in a new one, so every chunk
+    /// but the last holds exactly [`CHUNK_SIZE`] bytes.
     fn append_across_chunks(&mut self, fragment: &[u8]) {
         let mut rest = fragment;
         while !rest.is_empty() {

@@ -118,17 +118,17 @@ mod tests {
     use andromeda_ngsi_ld_model::entity::Entity;
     use enumset::EnumSet;
     use pretty_assertions::assert_eq;
-    use serde_json::{Value, json};
+    use sonic_rs::{Value, json};
 
-    fn entity(document: Value) -> Entity {
-        serde_json::from_value(document).expect("entity")
+    fn entity(document: &Value) -> Entity {
+        sonic_rs::from_value(document).expect("entity")
     }
 
     fn building(attributes: Value) -> Entity {
         let mut document = attributes;
         document["id"] = json!("urn:ngsi-ld:Building:A");
         document["type"] = json!("Building");
-        entity(document)
+        entity(&document)
     }
 
     fn edges(entity: &Entity) -> Vec<LinkedEdge> {
@@ -221,7 +221,7 @@ mod tests {
     #[test]
     fn the_keyword_members_follow_the_scope() {
         let unscoped = building(json!({}));
-        let scoped = entity(json!({"id": "urn:ngsi-ld:Building:A", "type": "Building", "scope": "/Madrid"}));
+        let scoped = entity(&json!({"id": "urn:ngsi-ld:Building:A", "type": "Building", "scope": "/Madrid"}));
         assert_eq!(TypedEntities::keyword_members(&unscoped), Keyword::Id | Keyword::Type);
         assert_eq!(TypedEntities::keyword_members(&scoped), EnumSet::all());
     }

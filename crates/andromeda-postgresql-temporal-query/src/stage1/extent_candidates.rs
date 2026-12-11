@@ -176,7 +176,7 @@ mod tests {
             max_distance: Some(PositiveDistance::from_str(metres).expect("positive distance")),
             min_distance: None,
         };
-        region_bounds(&near, &point(&serde_json::json!([longitude, 52.5])))
+        region_bounds(&near, &point(&sonic_rs::json!([longitude, 52.5])))
     }
 
     #[test]
@@ -231,15 +231,15 @@ mod tests {
 
     #[test]
     fn an_area_relation_reads_the_reference_bounding_box() {
-        let within = type_page(&geo_query(GeoRel::Within, &serde_json::json!([4.5, 52.5])));
+        let within = type_page(&geo_query(GeoRel::Within, &sonic_rs::json!([4.5, 52.5])));
         assert_statement_snapshot!("extent-candidates-an-area-relation-reads-the-reference-bounding-box-1", within);
-        let intersects = type_page(&geo_query(GeoRel::Intersects, &serde_json::json!([4.5, 52.5])));
+        let intersects = type_page(&geo_query(GeoRel::Intersects, &sonic_rs::json!([4.5, 52.5])));
         assert_statement_snapshot!("extent-candidates-an-area-relation-reads-the-reference-bounding-box-2", intersects);
-        let contains = type_page(&geo_query(GeoRel::Contains, &serde_json::json!([4.5, 52.5])));
+        let contains = type_page(&geo_query(GeoRel::Contains, &sonic_rs::json!([4.5, 52.5])));
         assert_statement_snapshot!("extent-candidates-an-area-relation-reads-the-reference-bounding-box-3", contains);
-        let overlaps = type_page(&geo_query(GeoRel::Overlaps, &serde_json::json!([4.5, 52.5])));
+        let overlaps = type_page(&geo_query(GeoRel::Overlaps, &sonic_rs::json!([4.5, 52.5])));
         assert_statement_snapshot!("extent-candidates-an-area-relation-reads-the-reference-bounding-box-4", overlaps);
-        let equals = type_page(&geo_query(GeoRel::Equals, &serde_json::json!([4.5, 52.5])));
+        let equals = type_page(&geo_query(GeoRel::Equals, &sonic_rs::json!([4.5, 52.5])));
         assert_statement_snapshot!("extent-candidates-an-area-relation-reads-the-reference-bounding-box-5", equals);
     }
 
@@ -248,7 +248,7 @@ mod tests {
     /// relation stays in the probe.
     #[test]
     fn a_disjoint_point_query_reads_no_extents() {
-        let compiled = opened(geo_query(GeoRel::Disjoint, &serde_json::json!([4.5, 52.5])));
+        let compiled = opened(geo_query(GeoRel::Disjoint, &sonic_rs::json!([4.5, 52.5])));
         assert!(ExtentRead::of(&created(compiled.clone()), &sensor_names()).is_none());
         assert_statement_snapshot!("extent-candidates-a-disjoint-point-query-reads-no-extents", type_page(&compiled));
     }
@@ -263,9 +263,9 @@ mod tests {
             min_distance: Some(PositiveDistance::from_str("10").expect("positive distance")),
         };
         let disjoint = created(square_query(GeoRel::Disjoint));
-        let minimum = created(geo_query(far.clone(), &serde_json::json!([4.5, 52.5])));
+        let minimum = created(geo_query(far.clone(), &sonic_rs::json!([4.5, 52.5])));
         let square = disjoint.entities.geo.as_ref().expect("a geoquery").geometry().clone();
-        for (index, (compiled, georel, reference)) in [(disjoint, GeoRel::Disjoint, square), (minimum, far, point(&serde_json::json!([4.5, 52.5])))]
+        for (index, (compiled, georel, reference)) in [(disjoint, GeoRel::Disjoint, square), (minimum, far, point(&sonic_rs::json!([4.5, 52.5])))]
             .into_iter()
             .enumerate()
         {

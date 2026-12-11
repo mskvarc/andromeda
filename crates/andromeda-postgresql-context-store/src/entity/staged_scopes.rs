@@ -1,8 +1,8 @@
 //! The Scopes one entity's search row is matched by and read back from.
 
 use andromeda_ngsi_ld_lexicon::scope::path::ScopePath;
+use andromeda_postgresql_json::json_column::JsonColumn;
 use andromeda_postgresql_stored_values::stored_scope_path::StoredScopePath;
-use sqlx::types::Json;
 
 /// One entity's Scopes as its search row stores them (clause 4.18): the
 /// `ltree` label paths a `scopeQ` is matched against and, at the same
@@ -40,15 +40,15 @@ impl StagedScopes {
     /// The label paths as the `jsonb` a statement binds, `None` for an
     /// entity without a Scope.
     #[must_use]
-    pub fn label_paths(&self) -> Option<Json<&[String]>> {
-        (!self.label_paths.is_empty()).then_some(Json(&self.label_paths))
+    pub fn label_paths(&self) -> Option<JsonColumn<&[String]>> {
+        (!self.label_paths.is_empty()).then_some(JsonColumn(&self.label_paths))
     }
 
     /// The written Scopes as the `jsonb` a statement binds, `None` for an
     /// entity without a Scope.
     #[must_use]
-    pub fn written(&self) -> Option<Json<&[String]>> {
-        (!self.written.is_empty()).then_some(Json(&self.written))
+    pub fn written(&self) -> Option<JsonColumn<&[String]>> {
+        (!self.written.is_empty()).then_some(JsonColumn(&self.written))
     }
 }
 
@@ -65,11 +65,11 @@ mod tests {
     fn each_scope_is_staged_as_its_label_path_and_as_written() {
         let staged = StagedScopes::of(&scopes(&["/root/a", "Madrid"]));
         pretty_assertions::assert_eq!(
-            serde_json::to_string(&staged.label_paths().expect("a scoped entity binds its paths").0).expect("serialises"),
+            sonic_rs::to_string(&staged.label_paths().expect("a scoped entity binds its paths").0).expect("serialises"),
             r#"["root.a","Madrid"]"#
         );
         pretty_assertions::assert_eq!(
-            serde_json::to_string(&staged.written().expect("a scoped entity binds its scopes").0).expect("serialises"),
+            sonic_rs::to_string(&staged.written().expect("a scoped entity binds its scopes").0).expect("serialises"),
             r#"["/root/a","Madrid"]"#
         );
     }

@@ -19,7 +19,7 @@ use ngsi_ld::{
     model::{CoreDatatype, Entity, Input, Lossless, NgsiLdMediaType, Property, RawJson, TypedValue, Value, VocabTerm},
     query::temporal_query::{self, TemporalProperty},
 };
-use serde_json::json;
+use sonic_rs::{JsonValueTrait, json};
 use url::Url;
 
 /// The Vehicle B9211 whose `testedAt` is `tested`.
@@ -97,8 +97,8 @@ async fn c_6_0002_a_value_type_carries_the_datatype() -> Result<()> {
     let vehicle = tested_vehicle(&namespace, tested)?;
     broker.entities().create(&vehicle).send().await?;
     let body = retrieved_ld(&broker, &vehicle.id).await?;
-    expect_that!(body.pointer("/testedAt/value"), some(eq(&json!("2018-12-04T12:00:00Z"))));
-    expect_that!(body.pointer("/testedAt/valueType"), some(eq(&json!("DateTime"))));
+    expect_that!(body.pointer(&sonic_rs::pointer!["testedAt", "value"]), some(eq(&json!("2018-12-04T12:00:00Z"))));
+    expect_that!(body.pointer(&sonic_rs::pointer!["testedAt", "valueType"]), some(eq(&json!("DateTime"))));
     served.stop();
     Ok(())
 }
@@ -117,7 +117,7 @@ async fn c_6_0003_a_typed_value_compacts_its_type() -> Result<()> {
     broker.entities().create(&vehicle).send().await?;
     let body = retrieved_ld(&broker, &vehicle.id).await?;
     expect_that!(
-        body.pointer("/testedAt/value"),
+        body.pointer(&sonic_rs::pointer!["testedAt", "value"]),
         some(eq(&json!({"type": "DateTime", "@value": "2018-12-04T12:00:00Z"})))
     );
     served.stop();

@@ -197,7 +197,7 @@ mod tests {
 
     #[gtest]
     fn an_entity_in_error_is_matched_by_its_entity_problem_and_registration() -> Result<()> {
-        let report: BatchOperationResult = serde_json::from_str(
+        let report: BatchOperationResult = sonic_rs::from_str(
             r#"{"success":[],"errors":[{"entityId":"urn:ngsi-ld:Vehicle:1","registrationId":"urn:ngsi-ld:ContextSourceRegistration:1",
             "error":{"type":"https://uri.etsi.org/ngsi-ld/errors/BadRequestData","title":"t","detail":"refused at speed","status":400}}]}"#,
         )?;
@@ -222,7 +222,7 @@ mod tests {
 
     #[gtest]
     fn an_attribute_left_unchanged_is_matched_by_its_term_or_its_iri() -> Result<()> {
-        let report: UpdateResult = serde_json::from_str(r#"{"updated":[],"notUpdated":[{"attributeName":"https://example.org/speed","reason":"r"}]}"#)?;
+        let report: UpdateResult = sonic_rs::from_str(r#"{"updated":[],"notUpdated":[{"attributeName":"https://example.org/speed","reason":"r"}]}"#)?;
         expect_that!(&report.not_updated, contains(not_updated().attribute("speed")));
         verify_that!(&report.not_updated, not(contains(not_updated().attribute("peed"))))
     }

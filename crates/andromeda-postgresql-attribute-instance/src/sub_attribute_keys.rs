@@ -180,6 +180,7 @@ mod tests {
         sub_attribute::SubAttributeElement,
         sub_attribute_keys::{SubAttributeKeyError, sub_attribute_keys},
     };
+    use andromeda_json_literal::raw_json::RawJson;
     use andromeda_ngsi_ld_geometry::geometry::Geometry;
     use andromeda_ngsi_ld_lexicon::entity_type_name::EntityTypeName;
     use andromeda_ngsi_ld_number::JsonNumber;
@@ -196,7 +197,7 @@ mod tests {
     use bigdecimal::BigDecimal;
     use chrono::{DateTime, TimeZone, Utc};
     use pretty_assertions::{assert_eq, assert_ne};
-    use serde_json::{json, value::RawValue};
+    use sonic_rs::json;
 
     /// The `attribute_names` key of the top-level attribute.
     const ATTRIBUTE: i32 = 2;
@@ -235,7 +236,7 @@ mod tests {
     }
 
     fn object(text: &str) -> StoredValue {
-        StoredValue::Object(StoredJson::new(RawValue::from_string(text.to_owned()).expect("JSON")))
+        StoredValue::Object(StoredJson::new(RawJson::validated(text.to_owned()).expect("JSON")))
     }
 
     fn midnight() -> DateTime<Utc> {
@@ -504,7 +505,7 @@ mod tests {
     #[test]
     fn a_tree_of_geometries_and_structured_values_has_no_key() {
         let point = StoredValue::Geometry {
-            form: serde_json::from_value::<Geometry>(json!({"type": "Point", "coordinates": [13.5, 52.25]}))
+            form: sonic_rs::from_value::<Geometry>(&json!({"type": "Point", "coordinates": [13.5, 52.25]}))
                 .expect("a point")
                 .into_parts()
                 .0,

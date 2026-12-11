@@ -18,6 +18,7 @@ use crate::{
 use andromeda_test_suite::{broker, comparison::matches_document, context_source::ContextSource, namespace::Namespace, vocabulary::Vocabulary};
 use googletest::prelude::*;
 use http::{Method, StatusCode};
+use sonic_rs::JsonContainerTrait;
 
 /// Pins: Check that if one requests the Context Broker to replace a batch of entities that match an exclusive
 /// registration, these are replaced on the Context Source too

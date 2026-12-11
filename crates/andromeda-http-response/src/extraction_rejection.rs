@@ -62,7 +62,7 @@ mod tests {
         http::StatusCode,
         response::{IntoResponse, Response},
     };
-    use serde_json::{Value, json};
+    use sonic_rs::{Value, json};
 
     /// The status and the exact bytes a rejection renders as.
     async fn rendered(rejection: ExtractorRejection) -> (StatusCode, Vec<u8>) {
@@ -88,11 +88,11 @@ mod tests {
     /// Clause 6.3.4: the `406` alone carries a body, "the list of the available
     /// representations of the resources".
     #[tokio::test]
-    async fn the_not_acceptable_rejection_renders_the_endpoints_representations() -> Result<(), serde_json::Error> {
+    async fn the_not_acceptable_rejection_renders_the_endpoints_representations() -> Result<(), sonic_rs::Error> {
         let (status, body) = rendered(ExtractorRejection::NotAcceptable(AvailableRepresentations::of(GeoJsonSupport::Disallowed))).await;
 
         pretty_assertions::assert_eq!(status, StatusCode::NOT_ACCEPTABLE);
-        let value: Value = serde_json::from_slice(&body)?;
+        let value: Value = sonic_rs::from_slice(&body)?;
         pretty_assertions::assert_eq!(value, json!({"availableRepresentations": ["application/json", "application/ld+json"]}));
         Ok(())
     }

@@ -14,7 +14,7 @@ use ngsi_ld::{
     http::headers::Accept,
     model::{Attribute, AttributeKind, AttributeName, Entity, JsonProperty, Lossless, NgsiLdMediaType, RawJson},
 };
-use serde_json::json;
+use sonic_rs::json;
 
 /// Pins: Partial Attribute Update of a `JsonProperty` with a json member answers 204, the json becomes the one of the
 /// Fragment and the sub-Property stays

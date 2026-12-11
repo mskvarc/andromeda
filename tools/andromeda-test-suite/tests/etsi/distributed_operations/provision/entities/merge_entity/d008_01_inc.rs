@@ -22,6 +22,7 @@ use andromeda_test_suite::{
 use googletest::prelude::*;
 use http::{Method, StatusCode};
 use ngsi_ld::{http::headers::Accept, registration::RegistrationMode};
+use sonic_rs::JsonValueTrait;
 
 /// Pins: Check that if one requests the Context Broker to merge an entity that matches an inclusive registration,
 /// this is merged on the Context Source too

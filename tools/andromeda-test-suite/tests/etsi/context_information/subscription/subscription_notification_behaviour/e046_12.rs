@@ -20,7 +20,7 @@ use ngsi_ld::{
     query::EntitySelector,
     subscription::{Activation, Endpoint, NotificationParams, Subscription, SubscriptionId},
 };
-use serde_json::json;
+use sonic_rs::{JsonValueTrait, Value, json};
 
 /// Pins: The status, lastNotification and lastSuccess members shall be updated with expected value and dates. This test
 /// will check these formats.
@@ -59,13 +59,15 @@ async fn e046_12_01_check_that_last_notification_is_updated() -> Result<()> {
 
     let reader = broker.with_context(vocabulary.context())?.with_accept(Accept::new(NgsiLdMediaType::JsonLd));
     let retrieved = once_delivery_recorded(|| async { Ok(json_body(&reader.with_responses().subscriptions().retrieve(&id).send().await?)?) }).await?;
-    expect_that!(retrieved.pointer("/notification/status"), some(eq(&json!("ok"))));
+    expect_that!(retrieved.pointer(&sonic_rs::pointer!["notification", "status"]), some(eq(&json!("ok"))));
     expect_that!(
-        retrieved.pointer("/notification/lastNotification").and_then(serde_json::Value::as_str),
+        retrieved
+            .pointer(&sonic_rs::pointer!["notification", "lastNotification"])
+            .and_then(Value::as_str),
         some(matches_regex(INSTANT_PATTERN))
     );
     expect_that!(
-        retrieved.pointer("/notification/lastSuccess").and_then(serde_json::Value::as_str),
+        retrieved.pointer(&sonic_rs::pointer!["notification", "lastSuccess"]).and_then(Value::as_str),
         some(matches_regex(INSTANT_PATTERN))
     );
 

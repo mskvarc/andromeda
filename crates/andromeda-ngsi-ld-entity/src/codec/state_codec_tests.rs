@@ -25,35 +25,43 @@ use crate::{
     member_shape::MemberShape,
     refusal::EntityRefusal,
 };
+use andromeda_json_literal::piece::JsonPiece;
 use andromeda_ngsi_ld_geometry::{bounding_box::BoundingBoxError, form::GeometryForm, geojson::GeometryError};
 use andromeda_ngsi_ld_number::JsonNumber;
 use andromeda_ngsi_ld_representation::sys_attrs::SysAttrsInclusion;
-use serde_json::{Value, json};
+use sonic_rs::{JsonContainerTrait, JsonValueMutTrait, Object, Value, ValueRef, json};
+use std::str::FromStr;
 
 /// `value` with every number replaced by its canonical exact spelling, so two
 /// documents compare by numeric value as the round-trip contract states.
 fn by_value(value: Value) -> Value {
-    match value {
-        Value::Number(number) => JsonNumber::try_from(&number).map_or(Value::Number(number), |exact| {
-            Value::Number(exact.to_string().parse().expect("an exact number spells a JSON number"))
+    match value.as_ref() {
+        ValueRef::Number(_) => JsonNumber::from_str(&value.to_string()).map_or(value, |exact| {
+            sonic_rs::from_str(&exact.to_string()).expect("an exact number spells a JSON number")
         }),
-        Value::Array(items) => Value::Array(items.into_iter().map(by_value).collect()),
-        Value::Object(members) => Value::Object(members.into_iter().map(|(key, member)| (key, by_value(member))).collect()),
-        other @ (Value::Null | Value::Bool(_) | Value::String(_)) => other,
+        ValueRef::Array(items) => items.iter().cloned().map(by_value).collect(),
+        ValueRef::Object(members) => {
+            let mut exact = Object::new();
+            for (key, member) in members {
+                exact.insert(key, by_value(member.clone()));
+            }
+            Value::from(exact)
+        }
+        ValueRef::Null | ValueRef::Bool(_) | ValueRef::String(_) => value,
     }
 }
 
 /// Decode `document`, encode the state, and parse the result back.
 fn round_trip(document: &Value) -> Value {
-    let bytes = serde_json::to_vec(document).expect("a JSON document");
+    let bytes = sonic_rs::to_vec(document).expect("a JSON document");
     let state = EntityState::from_slice(&bytes).expect("a stored entity");
     let encoded = state.to_vec().expect("the state encodes");
-    serde_json::from_slice(&encoded).expect("the encoding is JSON")
+    sonic_rs::from_slice(&encoded).expect("the encoding is JSON")
 }
 
 /// Decode `document` and return the refusal.
 fn refusal(document: &Value) -> EntityRefusal {
-    let bytes = serde_json::to_vec(document).expect("a JSON document");
+    let bytes = sonic_rs::to_vec(document).expect("a JSON document");
     EntityState::from_slice(&bytes).expect_err("the document is refused")
 }
 
@@ -65,16 +73,18 @@ fn every_family_round_trips_with_every_optional_member() {
 
 /// `value` without a `createdAt` or `modifiedAt` member in any object.
 fn without_system_times(value: Value) -> Value {
-    match value {
-        Value::Array(items) => Value::Array(items.into_iter().map(without_system_times).collect()),
-        Value::Object(members) => Value::Object(
-            members
-                .into_iter()
-                .filter(|(key, _)| *key != ngsi("createdAt") && *key != ngsi("modifiedAt"))
-                .map(|(key, member)| (key, without_system_times(member)))
-                .collect(),
-        ),
-        other @ (Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_)) => other,
+    match value.as_ref() {
+        ValueRef::Array(items) => items.iter().cloned().map(without_system_times).collect(),
+        ValueRef::Object(members) => {
+            let mut kept = Object::new();
+            for (key, member) in members {
+                if key != ngsi("createdAt") && key != ngsi("modifiedAt") {
+                    kept.insert(key, without_system_times(member.clone()));
+                }
+            }
+            Value::from(kept)
+        }
+        ValueRef::Null | ValueRef::Bool(_) | ValueRef::Number(_) | ValueRef::String(_) => value,
     }
 }
 
@@ -90,8 +100,8 @@ fn a_document_written_without_system_times_is_the_document_of_the_state_holding_
         "https://ex.org/accuracy": [stamped(json!({"@type": [PROPERTY], ngsi("hasValue"): [{"@value": 0.5}]}))]
     }))]}));
     for document in [every_family_document(), nested] {
-        let state = EntityState::from_slice(&serde_json::to_vec(&document).expect("a JSON document")).expect("a stored entity");
-        let unstamped = EntityState::from_slice(&serde_json::to_vec(&without_system_times(document)).expect("a JSON document")).expect("a stored entity");
+        let state = EntityState::from_slice(&sonic_rs::to_vec(&document).expect("a JSON document")).expect("a stored entity");
+        let unstamped = EntityState::from_slice(&sonic_rs::to_vec(&without_system_times(document)).expect("a JSON document")).expect("a stored entity");
         pretty_assertions::assert_eq!(state.to_vec_with(SysAttrsInclusion::Strip).ok(), unstamped.to_vec().ok());
         pretty_assertions::assert_eq!(state.to_vec_with(SysAttrsInclusion::Include).ok(), state.to_vec().ok());
     }
@@ -114,7 +124,7 @@ fn list_relationship_items_keep_their_bare_or_wrapped_spelling() {
             ]}]
         }))]
     }));
-    let bytes = serde_json::to_vec(&document).expect("JSON");
+    let bytes = sonic_rs::to_vec(&document).expect("JSON");
     let state = EntityState::from_slice(&bytes).expect("a stored entity");
     let objects = state
         .attributes()
@@ -139,7 +149,7 @@ fn list_relationship_items_written_as_plain_strings_round_trip_exactly() {
             ]}]
         }))]
     }));
-    let bytes = serde_json::to_vec(&document).expect("JSON");
+    let bytes = sonic_rs::to_vec(&document).expect("JSON");
     let state = EntityState::from_slice(&bytes).expect("a stored entity");
     let objects = state
         .attributes()
@@ -155,17 +165,26 @@ fn list_relationship_items_written_as_plain_strings_round_trip_exactly() {
 
 #[test]
 fn numbers_are_written_in_their_canonical_exact_spelling() {
-    let document = entity(&json!({
-        "https://ex.org/n": [property(&serde_json::from_str::<Value>(
-            r#"[{"@value": 1.50}, {"@value": -0}, {"@value": 1e2}, {"@value": 123456789012345678901234567890}, {"@value": 0.1}, {"@value": 1e-400}, {"@value": 12345678901234567890.123456789}]"#
-        ).expect("numbers"))]
-    }));
-    let encoded = round_trip(&document);
-    let values: Vec<String> = encoded[0]["https://ex.org/n"][0][ngsi("hasValue")]
-        .as_array()
+    let written = r#"[{"@value": 1.50}, {"@value": -0}, {"@value": 1e2}, {"@value": 123456789012345678901234567890}, {"@value": 0.1}, {"@value": 1e-400}, {"@value": 12345678901234567890.123456789}]"#;
+    let document = entity(&json!({"https://ex.org/n": [property(&json!("numbers"))]}))
+        .to_string()
+        .replace(r#""numbers""#, written);
+    let state = EntityState::from_slice(document.as_bytes()).expect("a stored entity");
+    let encoded = String::from_utf8(state.to_vec().expect("the state encodes")).expect("UTF-8");
+    let values: Vec<&str> = JsonPiece::new(&encoded)
+        .elements()
+        .and_then(|nodes| {
+            nodes
+                .first()?
+                .member("https://ex.org/n")?
+                .elements()?
+                .first()?
+                .member(ngsi("hasValue"))?
+                .elements()
+        })
+        .unwrap_or_default()
         .into_iter()
-        .flatten()
-        .map(|node| node["@value"].to_string())
+        .filter_map(|node| node.member("@value").map(JsonPiece::text))
         .collect();
     pretty_assertions::assert_eq!(
         values,
@@ -184,7 +203,7 @@ fn numbers_are_written_in_their_canonical_exact_spelling() {
 #[test]
 fn every_geometry_type_round_trips_including_altitude() {
     let point = |coordinates: Value| json!({"@list": coordinates});
-    let position = |ordinates: &[f64]| point(Value::Array(ordinates.iter().map(|ordinate| json!({"@value": ordinate})).collect()));
+    let position = |ordinates: &[f64]| point(ordinates.iter().map(|ordinate| json!({"@value": ordinate})).collect());
     let ring = json!({"@list": [position(&[0.0, 0.0, 5.0]), position(&[1.0, 0.0, 5.0]), position(&[1.0, 1.0, 5.0]), position(&[0.0, 0.0, 5.0])]});
     let geometries = [
         ("Point", position(&[1.5, 2.25])),
@@ -198,7 +217,7 @@ fn every_geometry_type_round_trips_including_altitude() {
         let document = entity(&json!({
             ngsi("location"): [stamped(json!({
                 "@type": [GEO_PROPERTY],
-                ngsi("hasValue"): [{"@type": [format!("{GEOJSON}{geometry_type}")], format!("{GEOJSON}coordinates"): [coordinates]}]
+                ngsi("hasValue"): [{"@type": [format!("{GEOJSON}{geometry_type}")], (COORDINATES): [coordinates]}]
             }))]
         }));
         pretty_assertions::assert_eq!(by_value(round_trip(&document)), by_value(document), "{geometry_type}");
@@ -211,11 +230,11 @@ fn a_string_encoded_geometry_is_kept_as_its_string() {
     let document = entity(&json!({
         ngsi("location"): [stamped(json!({"@type": [GEO_PROPERTY], ngsi("hasValue"): [{"@value": text}]}))]
     }));
-    let bytes = serde_json::to_vec(&document).expect("JSON");
+    let bytes = sonic_rs::to_vec(&document).expect("JSON");
     let state = EntityState::from_slice(&bytes).expect("a stored entity");
     let geometry = state
         .attributes()
-        .get(&ngsi("location"))
+        .get(ngsi("location"))
         .and_then(|instances| instances.get(None))
         .and_then(|instance| instance.value().geometry().cloned());
     assert!(matches!(&geometry, Some(GeoValue::Encoded(encoded)) if encoded.as_str() == text && matches!(encoded.form(), GeometryForm::Point(_))));
@@ -233,7 +252,7 @@ fn a_geometry_coming_before_its_type_is_still_read_as_a_geometry() {
     let state = EntityState::from_slice(bytes.as_bytes()).expect("a stored entity");
     let geometry = state
         .attributes()
-        .get(&ngsi("location"))
+        .get(ngsi("location"))
         .and_then(|instances| instances.get(None))
         .and_then(|instance| instance.value().geometry().map(GeoValue::form).cloned());
     assert!(matches!(geometry, Some(GeometryForm::Point(_))));
@@ -242,7 +261,7 @@ fn a_geometry_coming_before_its_type_is_still_read_as_a_geometry() {
 #[test]
 fn two_instances_with_one_dataset_id_are_refused_naming_the_attribute_and_the_dataset() {
     let instance = json!({"@type": [PROPERTY], ngsi("hasValue"): [{"@value": 1}], ngsi("datasetId"): [{"@id": "urn:ngsi-ld:Dataset:a"}]});
-    let error = refusal(&entity(&json!({"https://ex.org/speed": [instance.clone(), instance]})));
+    let error = refusal(&entity(&json!({"https://ex.org/speed": [instance, instance]})));
     assert!(
         matches!(&error, EntityRefusal::RepeatedInstance { attribute, dataset_id } if attribute.as_str() == "https://ex.org/speed" && dataset_id.as_str() == "urn:ngsi-ld:Dataset:a"),
         "{error:?}"
@@ -252,7 +271,7 @@ fn two_instances_with_one_dataset_id_are_refused_naming_the_attribute_and_the_da
 #[test]
 fn two_default_instances_are_refused() {
     let instance = json!({"@type": [PROPERTY], ngsi("hasValue"): [{"@value": 1}]});
-    let error = refusal(&entity(&json!({"https://ex.org/speed": [instance.clone(), instance]})));
+    let error = refusal(&entity(&json!({"https://ex.org/speed": [instance, instance]})));
     assert!(matches!(error, EntityRefusal::MultipleDefaultInstances { .. }), "{error:?}");
 }
 
@@ -280,8 +299,9 @@ fn an_ngsi_ld_null_in_state_is_refused_wherever_it_stands() {
 
 #[test]
 fn a_geometry_collection_is_refused_as_a_geoproperty_value() {
+    let geometries = format!("{GEOJSON}geometries");
     let error = refusal(&entity(&json!({
-        ngsi("location"): [{"@type": [GEO_PROPERTY], ngsi("hasValue"): [{"@type": [format!("{GEOJSON}GeometryCollection")], format!("{GEOJSON}geometries"): []}]}]
+        ngsi("location"): [{"@type": [GEO_PROPERTY], ngsi("hasValue"): [{"@type": [format!("{GEOJSON}GeometryCollection")], (geometries): []}]}]
     })));
     assert!(
         matches!(
@@ -300,7 +320,7 @@ fn a_geometry_collection_is_refused_as_a_geoproperty_value() {
 #[test]
 fn a_property_holding_the_empty_array_round_trips() {
     let document = entity(&json!({"https://ex.org/tags": [property(&json!([]))]}));
-    let bytes = serde_json::to_vec(&document).expect("JSON");
+    let bytes = sonic_rs::to_vec(&document).expect("JSON");
     let state = EntityState::from_slice(&bytes).expect("a stored entity");
     let value = state
         .attributes()
@@ -388,7 +408,7 @@ fn malformed_documents_are_refused_with_a_typed_refusal() {
         (json!([{"@id": "urn:a:b"}]), "no type"),
     ];
     for (document, case) in cases {
-        let bytes = serde_json::to_vec(&document).expect("JSON");
+        let bytes = sonic_rs::to_vec(&document).expect("JSON");
         let error = EntityState::from_slice(&bytes).expect_err(case);
         let expected = match case {
             "id" => matches!(error, EntityRefusal::Syntax { .. }),
@@ -445,7 +465,7 @@ fn located(node: &Value) -> Value {
 fn point_node(members: &Value) -> Value {
     let mut node = json!({"@type": [format!("{GEOJSON}Point")], COORDINATES: [{"@list": [{"@value": 1}, {"@value": 2}]}]});
     if let (Some(node), Some(members)) = (node.as_object_mut(), members.as_object()) {
-        node.extend(members.iter().map(|(key, value)| (key.clone(), value.clone())));
+        node.extend(members.iter());
     }
     node
 }
@@ -455,16 +475,17 @@ fn point_node(members: &Value) -> Value {
 /// and written back unchanged.
 #[test]
 fn a_stored_geometry_node_with_a_box_and_foreign_members_round_trips() {
+    let bbox = format!("{GEOJSON}bbox");
     let document = located(&point_node(&json!({
-        format!("{GEOJSON}bbox"): [{"@list": [{"@value": 1}, {"@value": 2}, {"@value": 1}, {"@value": 2}]}],
+        (bbox): [{"@list": [{"@value": 1}, {"@value": 2}, {"@value": 1}, {"@value": 2}]}],
         "https://uri.etsi.org/ngsi-ld/default-context/title": [{"@value": "plot 7"}]
     })));
     pretty_assertions::assert_eq!(round_trip(&document), document);
 
-    let state = EntityState::from_slice(&serde_json::to_vec(&document).expect("JSON")).expect("a stored entity");
+    let state = EntityState::from_slice(&sonic_rs::to_vec(&document).expect("JSON")).expect("a stored entity");
     let (_, instance) = state
         .attributes()
-        .get(ngsi("location").as_str())
+        .get(ngsi("location"))
         .and_then(|member| member.default_instance())
         .expect("the location");
     let Some(GeoValue::Geometry(geometry)) = instance.value().geometry() else {
@@ -481,9 +502,8 @@ fn a_stored_geometry_node_with_a_box_and_foreign_members_round_trips() {
 /// RFC 7946 section 5: a box of three numbers is no box.
 #[test]
 fn a_stored_box_of_three_numbers_is_refused() {
-    let document = located(&point_node(
-        &json!({format!("{GEOJSON}bbox"): [{"@list": [{"@value": 1}, {"@value": 2}, {"@value": 3}]}]}),
-    ));
+    let bbox = format!("{GEOJSON}bbox");
+    let document = located(&point_node(&json!({(bbox): [{"@list": [{"@value": 1}, {"@value": 2}, {"@value": 3}]}]})));
     let refused = refusal(&document);
     assert!(
         matches!(

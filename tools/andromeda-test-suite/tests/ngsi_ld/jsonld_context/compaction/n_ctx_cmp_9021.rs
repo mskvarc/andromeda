@@ -6,9 +6,9 @@ use andromeda_test_suite::{
     json_literal_probes::{Probe, create_has_value},
     json_literal_reads::{Subject, expect_everywhere},
     namespace::Namespace,
+    written_value::{object_of, written_value},
 };
 use googletest::prelude::*;
-use serde_json::json;
 
 /// The JSON of the value object: an empty array, a one-element array, an array of an array and an array of two numbers.
 const ARRAYS: [&str; 4] = ["[]", "[1]", "[[1, 2]]", "[1, 2]"];
@@ -32,7 +32,10 @@ async fn n_ctx_cmp_9021_an_array_written_as_a_json_value_object_is_answered_as_t
     for (index, literal) in ARRAYS.into_iter().enumerate() {
         let probe = Probe::numbered(&namespace, index)?;
         create_has_value(&broker, &probe, literal).await?;
-        probes.push((probe, json!({"@value": serde_json::from_str::<serde_json::Value>(literal)?, "type": "@json"})));
+        probes.push((
+            probe,
+            object_of([("@value", written_value(literal.as_bytes())?), ("type", sonic_rs::Value::from("@json"))]),
+        ));
     }
     for route in [Route::Walk, Route::Index, Route::Nest, Route::Coordinates] {
         let client = reader(&broker, &namespace, route, Terms::HasValue).await?;

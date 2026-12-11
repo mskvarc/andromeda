@@ -10,7 +10,7 @@ use crate::{
 use bytes::Bytes;
 use http::{HeaderValue, Method, Response, header::ACCEPT};
 use ngsi_ld::http::UncheckedRequest;
-use serde_json::Value;
+use sonic_rs::{JsonContainerTrait, Value};
 
 /// The request of Query Temporal Evolution of Entities with the query string `query` written as given, and
 /// `Accept: application/json`.
@@ -28,8 +28,8 @@ pub fn grouped_query_request(client: &BrokerClient, query: &str) -> Result<Unche
 ///
 /// Returns [`GroupedError`] when the body is not an array of grouped aggregated temporal entities.
 pub fn grouped_entities(response: &Response<Bytes>) -> Result<Vec<GroupedEntity>, GroupedError> {
-    let document: Value = serde_json::from_slice(response.body()).map_err(GroupedError::NotJson)?;
-    let Value::Array(items) = document else {
+    let document: Value = sonic_rs::from_slice(response.body()).map_err(GroupedError::NotJson)?;
+    let Some(items) = document.as_array() else {
         return Err(GroupedError::NotArray);
     };
     items

@@ -188,7 +188,7 @@ mod tests {
     };
     use iri_rs::IriBuf;
     use jstrict::Print;
-    use serde_json::{Value, json};
+    use sonic_rs::{JsonContainerTrait, Value, json};
 
     fn url(value: &str) -> IriBuf {
         IriBuf::new(value.to_owned()).expect("a valid URL")
@@ -199,7 +199,7 @@ mod tests {
     fn prepare(at: &str, document: &Value) -> (Value, ContextTail) {
         let written = JsonLiteral::admit(&document.to_string()).expect("an admissible document");
         let prepared = ContextDocument::prepared(&url(at), &written).expect("the document prepares");
-        let read = serde_json::from_str(&prepared.document.json().compact_print().to_string()).expect("the prepared document is JSON");
+        let read = sonic_rs::from_str(&prepared.document.json().compact_print().to_string()).expect("the prepared document is JSON");
         (read, prepared.tail)
     }
 
@@ -274,7 +274,7 @@ mod tests {
             json!({ "@version": 1.1, "@protected": true }),
         ] {
             let mut definition = remainder.as_object().expect("an object").clone();
-            definition.insert("@import".to_owned(), json!(NGSI_LD_CORE_CONTEXT_V18_URL.as_str()));
+            definition.insert("@import", json!(NGSI_LD_CORE_CONTEXT_V18_URL.as_str()));
 
             let (normalized, _) = prepare("https://example.com/importing.jsonld", &json!({ "@context": definition }));
 

@@ -9,7 +9,7 @@ use andromeda_test_suite::{broker, namespace::Namespace};
 use googletest::prelude::*;
 use indexmap::IndexMap;
 use ngsi_ld::model::{Entity, Input, Property, Value, VocabTerm};
-use serde_json::json;
+use sonic_rs::{JsonValueTrait, json};
 use url::Url;
 
 /// Serves the example's `@context`, the Place type carrying the namespace.
@@ -93,7 +93,7 @@ async fn c_10_0002_two_value_shapes_stay_distinguishable() -> Result<()> {
     broker.entities().create(&string).send().await?;
     broker.entities().create(&postal).send().await?;
     let string_body = retrieved_ld(&broker, &string.id).await?;
-    expect_that!(string_body.pointer("/address/valueType"), some(eq(&json!("String"))));
+    expect_that!(string_body.pointer(&sonic_rs::pointer!["address", "valueType"]), some(eq(&json!("String"))));
     let body = retrieved_ld(&broker, &postal.id).await?;
     expect_with_any_context(
         body,

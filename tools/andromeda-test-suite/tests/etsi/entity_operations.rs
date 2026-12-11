@@ -34,7 +34,7 @@ use ngsi_ld::{
         Lossless,
     },
 };
-use serde_json::Value;
+use sonic_rs::{JsonValueTrait, Value, ValueRef};
 use std::fmt::Display;
 
 /// The `observedAt` matched for a whole second in UTC: `2020-09-09T16:40:00Z`, with at most six fractional zeros.
@@ -228,10 +228,10 @@ pub(crate) async fn retrieve_entity_sys_attrs_json(client: &BrokerClient, id: &E
 /// The member `name` of `body` when it is an array, object or string that holds at least one item, character or
 /// member, as the `length($.<name>)>0` filter of a `JSONPath` reads it; `None` for any other member or a missing one.
 pub(crate) fn non_empty_member<'a>(body: &'a Value, name: &str) -> Option<&'a Value> {
-    body.get(name).filter(|member| match member {
-        Value::Array(items) => !items.is_empty(),
-        Value::Object(members) => !members.is_empty(),
-        Value::String(text) => !text.is_empty(),
-        Value::Null | Value::Bool(_) | Value::Number(_) => false,
+    body.get(name).filter(|member| match member.as_ref() {
+        ValueRef::Array(items) => !items.is_empty(),
+        ValueRef::Object(members) => !members.is_empty(),
+        ValueRef::String(text) => !text.is_empty(),
+        ValueRef::Null | ValueRef::Bool(_) | ValueRef::Number(_) => false,
     })
 }

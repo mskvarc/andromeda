@@ -9,7 +9,8 @@
 //! costs four bytes beside its two ordinates, a fraction of what a JSON tree
 //! spends on it, which allocates every array and every number token.
 //!
-//! An ordinate is recorded as the double nearest to the number written, so a
+//! An ordinate is recorded as the double nearest to the number written, read
+//! from the number's text whenever the member is read from JSON text, so a
 //! number no finite double stands for is recorded as a member that is not an
 //! ordinate at all.
 //!
@@ -17,18 +18,15 @@
 //! onto, whatever holds them, so one reader decides how every geometry's
 //! coordinates nest and refuses them with the same reasons.
 
-use crate::geometry_census::GeometryPositionLimit;
-use andromeda_ngsi_ld_number::json_value::value_census::{MemberName, MemberNameSeed};
-use serde::de::{DeserializeSeed, Deserializer, Error as DeserializeError, IgnoredAny, MapAccess, SeqAccess, Visitor};
-use serde_json::Number;
-use std::{fmt, slice::Iter};
+use crate::{geometry_census::GeometryPositionLimit, tape_reader::TapeReader};
+use andromeda_ngsi_ld_number::json_value::json_tokens::{JsonToken, JsonTokens};
 
 /// The most ordinates one position holds: longitude, latitude and altitude.
 const MOST_ORDINATES_PER_POSITION: usize = 3;
 
 /// One step of a recorded `coordinates` member.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum CoordinateStep {
+pub(crate) enum CoordinateStep {
     /// An array opens.
     Open,
     /// The innermost open array closes.
@@ -39,6 +37,17 @@ enum CoordinateStep {
     /// Any other member: a string, a boolean, null, an object, or a number no
     /// finite double stands for.
     Other,
+}
+
+/// How far a recording from text reads once the tape overflowed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TextCheck {
+    /// The text is read to its end, so a text that is no single JSON value is
+    /// refused.
+    Whole,
+    /// The text was validated already, so the recording stops where the tape
+    /// stops recording.
+    Validated,
 }
 
 /// A `coordinates` member, recorded in document order.
@@ -59,31 +68,29 @@ pub struct CoordinateTape {
     overflowed: bool,
 }
 
-/// One item read back from a [`CoordinateTape`].
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum TapeItem {
-    /// An array opens.
-    Open,
-    /// The innermost open array closes.
-    Close,
-    /// A number, as the double nearest to it.
-    Ordinate(f64),
-    /// A member that is neither an array nor a number a finite double stands
-    /// for.
-    Other,
-}
-
 impl CoordinateTape {
     /// Record a `coordinates` member written as JSON text.
     ///
     /// # Errors
     ///
-    /// Returns the `serde_json` failure for text that is no single JSON value.
-    pub(crate) fn of_text(text: &str) -> Result<CoordinateTape, serde_json::Error> {
+    /// Returns the reader's failure for text that is no single JSON value, or
+    /// that nests more containers than the broker reads.
+    pub(crate) fn of_text(text: &str) -> Result<CoordinateTape, sonic_rs::Error> {
         let mut tape = CoordinateTape::default();
-        let mut reader = serde_json::Deserializer::from_str(text);
-        CoordinateTapeSeed::new(&mut tape).deserialize(&mut reader)?;
-        reader.end()?;
+        tape.record_text(text, TextCheck::Whole)?;
+        Ok(tape)
+    }
+
+    /// Record a `coordinates` member as written, its text one JSON value the
+    /// reader validated.
+    ///
+    /// # Errors
+    ///
+    /// Returns the reader's failure for text that nests more containers than
+    /// the broker reads.
+    pub(crate) fn of_written(text: &str) -> Result<CoordinateTape, sonic_rs::Error> {
+        let mut tape = CoordinateTape::default();
+        tape.record_text(text, TextCheck::Validated)?;
         Ok(tape)
     }
 
@@ -149,211 +156,54 @@ impl CoordinateTape {
 
     /// Read the tape back from its first step.
     pub(crate) fn reader(&self) -> TapeReader<'_> {
-        TapeReader {
-            steps: self.steps.iter(),
-            ordinates: self.ordinates.iter(),
-        }
-    }
-}
-
-/// Reads a [`CoordinateTape`] back, one item at a time.
-#[derive(Debug)]
-pub(crate) struct TapeReader<'t> {
-    /// The steps not read yet.
-    steps: Iter<'t, CoordinateStep>,
-    /// The ordinates not read yet.
-    ordinates: Iter<'t, f64>,
-}
-
-impl TapeReader<'_> {
-    /// The next item, or `None` past the last one.
-    ///
-    /// Every recorded ordinate step has its double beside it; a step without
-    /// one reads as a member that is no ordinate.
-    pub(crate) fn next_item(&mut self) -> Option<TapeItem> {
-        self.steps.next().map(|step| match step {
-            CoordinateStep::Open => TapeItem::Open,
-            CoordinateStep::Close => TapeItem::Close,
-            CoordinateStep::Ordinate => self.ordinates.next().map_or(TapeItem::Other, |ordinate| TapeItem::Ordinate(*ordinate)),
-            CoordinateStep::Other => TapeItem::Other,
-        })
+        TapeReader::new(self.steps.iter(), self.ordinates.iter())
     }
 
-    /// Whether the next item closes the innermost open array, consuming it if
-    /// it does.
+    /// Record the one JSON value `text` holds, its text one value the reader
+    /// validated, onto what the tape recorded so far.
     ///
-    /// The end of the tape closes every array still open.
-    pub(crate) fn closes(&mut self) -> bool {
-        match self.steps.as_slice().first() {
-            Some(CoordinateStep::Close) => {
-                self.steps.next();
-                true
-            }
-            Some(CoordinateStep::Open | CoordinateStep::Ordinate | CoordinateStep::Other) => false,
-            None => true,
-        }
+    /// # Errors
+    ///
+    /// Returns the reader's failure for text that nests more containers than
+    /// the broker reads.
+    pub(crate) fn record_written(&mut self, text: &str) -> Result<(), sonic_rs::Error> {
+        self.record_text(text, TextCheck::Validated)
     }
 
-    /// How many members the innermost open array holds from here to its
-    /// close, or to the end of the tape, without consuming any.
-    ///
-    /// A reader sizes what it builds from this count, so a list of a million
-    /// positions is allocated once instead of regrown by doubling.
-    pub(crate) fn members(&self) -> usize {
-        self.steps
-            .as_slice()
-            .iter()
-            .scan(0_usize, |depth, step| match step {
-                CoordinateStep::Open => {
-                    let starts = *depth == 0;
-                    *depth += 1;
-                    Some(starts)
+    /// Record the one JSON value `text` holds, every number by the double
+    /// nearest to its spelling and every object as one member.
+    fn record_text(&mut self, text: &str, check: TextCheck) -> Result<(), sonic_rs::Error> {
+        let mut tokens = JsonTokens::of_text(text);
+        // The containers open inside an object being passed over, which is
+        // recorded as one member whatever it holds.
+        let mut passed_over = 0_usize;
+        while let Some(token) = tokens.next_token()? {
+            match (token, passed_over) {
+                (JsonToken::ObjectStart, 0) => {
+                    self.other();
+                    passed_over = 1;
                 }
-                CoordinateStep::Close => depth.checked_sub(1).map(|outer| {
-                    *depth = outer;
-                    false
-                }),
-                CoordinateStep::Ordinate | CoordinateStep::Other => Some(*depth == 0),
-            })
-            .filter(|starts| *starts)
-            .count()
-    }
-}
-
-/// Records one value read from a deserializer, and everything below it, onto
-/// a tape.
-#[derive(Debug)]
-pub(crate) struct CoordinateTapeSeed<'t> {
-    /// The tape the value is recorded onto.
-    tape: &'t mut CoordinateTape,
-}
-
-impl CoordinateTapeSeed<'_> {
-    /// A seed recording onto `tape`.
-    pub(crate) const fn new(tape: &mut CoordinateTape) -> CoordinateTapeSeed<'_> {
-        CoordinateTapeSeed { tape }
-    }
-}
-
-impl<'de> DeserializeSeed<'de> for CoordinateTapeSeed<'_> {
-    type Value = ();
-
-    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<(), D::Error> {
-        deserializer.deserialize_any(self)
-    }
-}
-
-impl<'de> Visitor<'de> for CoordinateTapeSeed<'_> {
-    type Value = ();
-
-    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("GeoJSON coordinates")
-    }
-
-    fn visit_bool<E: DeserializeError>(self, _value: bool) -> Result<(), E> {
-        self.tape.other();
-        Ok(())
-    }
-
-    // An integer reads as the double `serde_json::Value::as_f64` gives for
-    // it, the double nearest to it.
-    fn visit_i64<E: DeserializeError>(self, value: i64) -> Result<(), E> {
-        self.tape.number(Number::from(value).as_f64());
-        Ok(())
-    }
-
-    fn visit_u64<E: DeserializeError>(self, value: u64) -> Result<(), E> {
-        self.tape.number(Number::from(value).as_f64());
-        Ok(())
-    }
-
-    fn visit_i128<E: DeserializeError>(self, value: i128) -> Result<(), E> {
-        self.tape.number(Number::from_i128(value).and_then(|number| number.as_f64()));
-        Ok(())
-    }
-
-    fn visit_u128<E: DeserializeError>(self, value: u128) -> Result<(), E> {
-        self.tape.number(Number::from_u128(value).and_then(|number| number.as_f64()));
-        Ok(())
-    }
-
-    fn visit_f64<E: DeserializeError>(self, value: f64) -> Result<(), E> {
-        self.tape.number(Some(value));
-        Ok(())
-    }
-
-    fn visit_str<E: DeserializeError>(self, _value: &str) -> Result<(), E> {
-        self.tape.other();
-        Ok(())
-    }
-
-    fn visit_unit<E: DeserializeError>(self) -> Result<(), E> {
-        self.tape.other();
-        Ok(())
-    }
-
-    fn visit_none<E: DeserializeError>(self) -> Result<(), E> {
-        self.tape.other();
-        Ok(())
-    }
-
-    fn visit_seq<A: SeqAccess<'de>>(self, mut items: A) -> Result<(), A::Error> {
-        self.tape.open();
-        while items.next_element_seed(CoordinateTapeSeed { tape: &mut *self.tape })?.is_some() {}
-        self.tape.close();
-        Ok(())
-    }
-
-    fn visit_map<A: MapAccess<'de>>(self, mut members: A) -> Result<(), A::Error> {
-        match members.next_key_seed(MemberNameSeed)? {
-            // The reader's spelling of a number that is not a 64-bit integer.
-            Some(MemberName::NumberToken) => {
-                let ordinate = members.next_value_seed(OrdinateTokenSeed)?;
-                self.tape.number(ordinate);
+                (JsonToken::ArrayStart, 0) => self.open(),
+                (JsonToken::ArrayStart | JsonToken::ObjectStart, _) => passed_over += 1,
+                (JsonToken::ArrayEnd | JsonToken::ObjectEnd, 0) => self.close(),
+                (JsonToken::ArrayEnd | JsonToken::ObjectEnd, _) => passed_over -= 1,
+                (JsonToken::Number(spelling), 0) => self.number(spelling.parse::<f64>().ok()),
+                (JsonToken::Null | JsonToken::Boolean(_) | JsonToken::String(_), 0) => self.other(),
+                (JsonToken::Null | JsonToken::Boolean(_) | JsonToken::Number(_) | JsonToken::String(_) | JsonToken::MemberName(_), _) => {}
             }
-            Some(MemberName::Member) => {
-                members.next_value::<IgnoredAny>()?;
-                while members.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
-                self.tape.other();
+            if self.overflowed && check == TextCheck::Validated {
+                break;
             }
-            None => self.tape.other(),
         }
         Ok(())
-    }
-}
-
-/// Reads the text of a number token as the double nearest to it.
-#[derive(Clone, Copy, Debug)]
-struct OrdinateTokenSeed;
-
-impl<'de> DeserializeSeed<'de> for OrdinateTokenSeed {
-    type Value = Option<f64>;
-
-    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<Option<f64>, D::Error> {
-        deserializer.deserialize_str(self)
-    }
-}
-
-impl Visitor<'_> for OrdinateTokenSeed {
-    type Value = Option<f64>;
-
-    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("a number token")
-    }
-
-    fn visit_str<E: DeserializeError>(self, token: &str) -> Result<Option<f64>, E> {
-        Ok(token.parse::<f64>().ok())
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::{
-        coordinate_tape::{CoordinateTape, CoordinateTapeSeed, TapeItem},
-        geometry_census::GeometryPositionLimit,
-    };
+    use crate::{coordinate_tape::CoordinateTape, coordinate_tape_seed::CoordinateTapeSeed, geometry_census::GeometryPositionLimit, tape_reader::TapeItem};
     use serde::de::DeserializeSeed;
-    use serde_json::Value;
+    use sonic_rs::Value;
     use std::{iter::from_fn, num::NonZeroUsize};
 
     /// Every item of `tape`, in order.
@@ -365,6 +215,17 @@ mod tests {
     /// The tape `text` records when read from its text.
     fn streamed(text: &str) -> CoordinateTape {
         CoordinateTape::of_text(text).expect("valid JSON")
+    }
+
+    /// The tape `text` records when the JSON reader hands it to the seed.
+    fn read(text: &str) -> CoordinateTape {
+        let mut tape = CoordinateTape::default();
+        let mut reader = sonic_rs::Deserializer::from_str(text);
+        CoordinateTapeSeed::new(&mut tape)
+            .deserialize(&mut reader)
+            .expect("a member is read to its end");
+        reader.end().expect("nothing follows the member");
+        tape
     }
 
     /// The tape a parsed tree records when it is read through serde.
@@ -381,16 +242,41 @@ mod tests {
     }
 
     #[test]
-    fn a_text_and_its_tree_record_the_same_tape() {
+    fn a_text_and_the_member_the_reader_hands_over_record_the_same_tape() {
         for text in [
             "[[[0.0, 0.0], [4.0, 0.0], [4.0, 4.0, 12.5], [0.0, 0.0]]]",
             "[14.550000000000000001, 46.05, 1e400, -0, 18446744073709551616]",
+            r#"[[1, "x"], {"a": [1, {"b": 2}]}, null, true, [], [[]], "A"]"#,
+            r#"{"type": "Point"}"#,
+            "7",
+        ] {
+            pretty_assertions::assert_eq!(items(&streamed(text)), items(&read(text)), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_text_and_its_tree_record_the_same_tape() {
+        for text in [
+            "[[[0.0, 0.0], [4.0, 0.0], [4.0, 4.0, 12.5], [0.0, 0.0]]]",
+            "[14.550000000000000001, 46.05, -0, 18446744073709551616]",
             r#"[[1, "x"], {"a": 1}, null, true, [], [[]]]"#,
             r#"{"type": "Point"}"#,
             "7",
         ] {
-            let tree: Value = serde_json::from_str(text).expect("valid JSON");
+            let tree: Value = sonic_rs::from_str(text).expect("valid JSON");
             pretty_assertions::assert_eq!(items(&streamed(text)), items(&of_tree(&tree)), "{text}");
+        }
+    }
+
+    /// The reader hands a negative zero over as written, so its sign reaches
+    /// the tape.
+    #[test]
+    fn a_negative_zero_keeps_its_sign_from_text_and_from_the_reader() {
+        for tape in [streamed("[-0]"), read("[-0]")] {
+            let [TapeItem::Open, TapeItem::Ordinate(zero), TapeItem::Close] = items(&tape)[..] else {
+                panic!("one ordinate: {:?}", items(&tape));
+            };
+            assert!(zero == 0.0 && zero.is_sign_negative(), "{zero}");
         }
     }
 
@@ -426,24 +312,23 @@ mod tests {
 
     #[test]
     fn a_number_no_finite_double_stands_for_is_recorded_as_no_ordinate() {
-        pretty_assertions::assert_eq!(
-            items(&streamed("[1e400, 2]")),
-            vec![TapeItem::Open, TapeItem::Other, TapeItem::Ordinate(2.0), TapeItem::Close]
-        );
+        for tape in [streamed("[1e400, 2]"), read("[1e400, 2]")] {
+            pretty_assertions::assert_eq!(items(&tape), vec![TapeItem::Open, TapeItem::Other, TapeItem::Ordinate(2.0), TapeItem::Close]);
+        }
     }
 
-    /// An arbitrary-precision decimal reads as the double nearest to it.
+    /// A decimal finer than a double reads as the double nearest to it.
     #[test]
-    fn an_arbitrary_precision_ordinate_is_recorded_as_its_nearest_double() {
+    fn a_decimal_finer_than_a_double_is_recorded_as_its_nearest_double() {
         pretty_assertions::assert_eq!(items(&streamed("14.550000000000000001")), vec![TapeItem::Ordinate(14.55)]);
     }
 
-    /// A number token the reader keeps as text, as the stored document and an
-    /// arbitrary-precision tree hold it, reads as the same double the text does.
+    /// A tree holds an ordinate as the double the reader parsed, the same
+    /// double the text reads as.
     #[test]
     fn an_ordinate_finer_than_a_double_reads_as_the_same_double_from_text_and_from_a_tree() {
         let text = "[13.123456789012345678, 0.10000000000000001]";
-        let tree: Value = serde_json::from_str(text).expect("valid JSON");
+        let tree: Value = sonic_rs::from_str(text).expect("valid JSON");
         let expected = vec![
             TapeItem::Open,
             TapeItem::Ordinate(13.123_456_789_012_346),
@@ -453,6 +338,7 @@ mod tests {
         pretty_assertions::assert_eq!(items(&streamed(text)), expected);
         pretty_assertions::assert_eq!(items(&of_tree(&tree)), expected);
     }
+
     /// A tape bounded to a geometry of two positions holds at most six
     /// ordinates; the first one past them ends the recording.
     #[test]
@@ -460,14 +346,14 @@ mod tests {
         let limit = GeometryPositionLimit::new(NonZeroUsize::new(2).expect("a positive limit"));
         let mut within = CoordinateTape::within(limit);
         CoordinateTapeSeed::new(&mut within)
-            .deserialize(&serde_json::json!([[1, 2, 3], [4, 5, 6]]))
+            .deserialize(&mut sonic_rs::Deserializer::from_str("[[1, 2, 3], [4, 5, 6]]"))
             .expect("read");
         assert!(!within.overflowed());
         pretty_assertions::assert_eq!(within.ordinates.len(), 6);
 
         let mut past = CoordinateTape::within(limit);
         CoordinateTapeSeed::new(&mut past)
-            .deserialize(&serde_json::json!([[1, 2, 3], [4, 5, 6], [7, 8, 9], [10, 11]]))
+            .deserialize(&mut sonic_rs::Deserializer::from_str("[[1, 2, 3], [4, 5, 6], [7, 8, 9], [10, 11]]"))
             .expect("read to its end");
         assert!(past.overflowed());
         pretty_assertions::assert_eq!(past.ordinates.len(), 6);
@@ -479,7 +365,7 @@ mod tests {
         let limit = GeometryPositionLimit::new(NonZeroUsize::MIN);
         let mut tape = CoordinateTape::within(limit);
         CoordinateTapeSeed::new(&mut tape)
-            .deserialize(&serde_json::json!([[1, 2, 3, 4], [], "x", [[5]]]))
+            .deserialize(&sonic_rs::json!([[1, 2, 3, 4], [], "x", [[5]]]))
             .expect("read to its end");
         assert!(tape.overflowed());
         let steps = tape.steps.len();

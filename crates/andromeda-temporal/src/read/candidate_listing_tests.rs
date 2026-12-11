@@ -18,7 +18,7 @@ use andromeda_ngsi_ld_query::{
     temporal::contributed_entities::{ContributedEntities, ContributedRendering},
 };
 use andromeda_ngsi_ld_request::query::temporal::{TemporalQueryParameters, admitted::AdmittedTemporalRequest};
-use serde_json::json;
+use sonic_rs::json;
 use std::{iter, sync::Arc};
 
 fn context() -> ContextSpec {

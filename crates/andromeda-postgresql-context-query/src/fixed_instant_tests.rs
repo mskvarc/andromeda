@@ -102,7 +102,7 @@ fn attribute(name: &str) -> ValuePath<Expanded> {
 }
 
 fn point() -> Geometry {
-    serde_json::from_value::<Geometry>(serde_json::json!({ "type": "Point", "coordinates": [13.4, 52.5] })).expect("point parses")
+    sonic_rs::from_value::<Geometry>(&sonic_rs::json!({ "type": "Point", "coordinates": [13.4, 52.5] })).expect("point parses")
 }
 
 /// The Vehicles within 1 000 m of the point.

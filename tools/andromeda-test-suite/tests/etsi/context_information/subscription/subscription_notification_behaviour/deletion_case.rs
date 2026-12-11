@@ -29,7 +29,7 @@ use ngsi_ld::{
     query::EntitySelector,
     subscription::{Endpoint, NotificationParams, NotificationTrigger, Subscription, SubscriptionId, SystemAttributeReporting},
 };
-use serde_json::{Value, json};
+use sonic_rs::{Value, json};
 
 /// The NGSI-LD Null a deletion writes and a notification reports (clause 4.5.0).
 pub(crate) const NGSI_LD_NULL: Iri<&str> = iri!("urn:ngsi-ld:null");

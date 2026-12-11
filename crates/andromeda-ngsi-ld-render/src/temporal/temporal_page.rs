@@ -34,7 +34,7 @@ impl<'a> ResponseRenderer<'a> {
     ///
     /// Returns [`RenderError::TemporalGeoJson`] for the `GeoJSON` media type,
     /// [`RenderError::PageTooLarge`] when the envelope alone passes the
-    /// ceiling, and [`RenderError::Serialization`] when `writer` fails.
+    /// ceiling, and [`RenderError::Write`] when `writer` fails.
     pub fn start_temporal_page<W: Write>(
         self,
         writer: W,
@@ -61,8 +61,8 @@ impl<W: Write> TemporalPage<'_, W> {
     /// # Errors
     ///
     /// Returns [`RenderError::PageTooLarge`] when the evolution takes the page
-    /// past its ceiling, and [`RenderError::Serialization`] when it cannot be
-    /// written.
+    /// past its ceiling, [`RenderError::Serialization`] when it cannot be
+    /// serialised and [`RenderError::Write`] when the sink fails.
     pub fn push(&mut self, root: &TemporalRoot<'_>) -> Result<(), RenderError> {
         self.page.member(&self.rendering.presentation().body(root))
     }
@@ -73,8 +73,7 @@ impl<W: Write> TemporalPage<'_, W> {
     /// # Errors
     ///
     /// Returns [`RenderError::PageTooLarge`] when the closing bytes take the
-    /// page past its ceiling, and [`RenderError::Serialization`] when the sink
-    /// fails.
+    /// page past its ceiling, and [`RenderError::Write`] when the sink fails.
     pub fn finish(self) -> Result<(ResponseHead, W), RenderError> {
         let written = self.page.finish()?;
         Ok((self.rendering.head, written))

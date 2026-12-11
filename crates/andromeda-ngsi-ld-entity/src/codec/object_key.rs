@@ -99,17 +99,17 @@ mod tests {
 
     #[test]
     fn keywords_and_names_are_told_apart() {
-        assert!(matches!(serde_json::from_str::<ObjectKey>(r#""@value""#), Ok(ObjectKey::Value)));
-        assert!(matches!(serde_json::from_str::<ObjectKey>(r#""@index""#), Ok(ObjectKey::OtherKeyword)));
-        assert!(matches!(serde_json::from_str::<ObjectKey>(r#""https://ex.org/a""#), Ok(ObjectKey::Name(_))));
-        assert!(matches!(serde_json::from_str::<ObjectKey>(r#""""#), Ok(ObjectKey::InvalidName(_))));
+        assert!(matches!(sonic_rs::from_str::<ObjectKey>(r#""@value""#), Ok(ObjectKey::Value)));
+        assert!(matches!(sonic_rs::from_str::<ObjectKey>(r#""@index""#), Ok(ObjectKey::OtherKeyword)));
+        assert!(matches!(sonic_rs::from_str::<ObjectKey>(r#""https://ex.org/a""#), Ok(ObjectKey::Name(_))));
+        assert!(matches!(sonic_rs::from_str::<ObjectKey>(r#""""#), Ok(ObjectKey::InvalidName(_))));
     }
 
     /// A member of a structured value keeps the name expansion made of its key;
     /// an attribute is held to the name grammar.
     #[test]
     fn a_name_with_a_space_is_a_value_member_but_no_attribute() {
-        let Ok(ObjectKey::Name(name)) = serde_json::from_str::<ObjectKey>(r#""https://ex.org/opening hours""#) else {
+        let Ok(ObjectKey::Name(name)) = sonic_rs::from_str::<ObjectKey>(r#""https://ex.org/opening hours""#) else {
             panic!("a value member name");
         };
         assert!(matches!(attribute_key(&name), Err(EntityRefusal::ExpandedAttributeName(_))));

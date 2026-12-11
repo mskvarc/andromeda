@@ -1,10 +1,10 @@
 //! Capturing the text of a value that serializes itself as a string: a member
-//! name, or the spelling `serde_json` hands over inside one of its tokens.
+//! name, or the text the JSON writer's raw tokens hand over.
 //!
 //! JSON names a member by a string alone (IETF RFC 8259 section 4); a name
 //! handed over as an integer, a finite floating-point number, a boolean, a
 //! unit variant, or such a value wrapped in a newtype or `Some`, is captured
-//! as the text `serde_json` quotes for it, and any other value has no name to
+//! as the text the JSON writer quotes for it, and any other value has no name to
 //! give.
 
 use crate::{

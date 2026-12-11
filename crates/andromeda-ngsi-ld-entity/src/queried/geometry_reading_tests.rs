@@ -11,7 +11,7 @@ use andromeda_ngsi_ld_query_evaluation::{
     q::filter_run::filter_holds,
     queried_entity::{attribute_reading::QueriedEntity, linked_entities::NoLinkedEntities},
 };
-use serde_json::{Value, json};
+use sonic_rs::{Value, json};
 
 /// A Kiosk whose `site` is the Point 13.4, 52.5 with the `bbox` 13.3, 52.4,
 /// 13.5, 52.6, the foreign member `title` "Gate" and the foreign member `meta`
@@ -75,7 +75,7 @@ fn answers<'a>(entity: impl QueriedEntity<'a>) -> Vec<(&'static str, bool, bool)
 
 #[test]
 fn a_state_reads_the_bbox_and_the_foreign_members_of_a_geometry() {
-    let state = EntityState::from_slice(&serde_json::to_vec(&kiosk()).expect("JSON")).expect("a stored entity decodes");
+    let state = EntityState::from_slice(&sonic_rs::to_vec(&kiosk()).expect("JSON")).expect("a stored entity decodes");
     for (q, held, expected) in answers(&state) {
         pretty_assertions::assert_eq!(held, expected, "{q}");
     }
@@ -83,7 +83,7 @@ fn a_state_reads_the_bbox_and_the_foreign_members_of_a_geometry() {
 
 #[test]
 fn a_written_document_reads_the_bbox_and_the_foreign_members_of_a_geometry() {
-    let document = EntityDocument::from_slice(&serde_json::to_vec(&kiosk()).expect("JSON")).expect("a written document decodes");
+    let document = EntityDocument::from_slice(&sonic_rs::to_vec(&kiosk()).expect("JSON")).expect("a written document decodes");
     for (q, held, expected) in answers(&document) {
         pretty_assertions::assert_eq!(held, expected, "{q}");
     }

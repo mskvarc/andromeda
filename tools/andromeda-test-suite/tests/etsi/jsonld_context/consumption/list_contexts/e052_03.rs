@@ -9,6 +9,7 @@ use ngsi_ld::http::{
     headers::Accept,
     operation::{ContextKindFilter, SummaryDetails},
 };
+use sonic_rs::JsonContainerTrait;
 
 /// Adds the initial set of three contexts in a tenant of the case's own, lists the contexts of `kind` with `details`,
 /// and requires 200 with a JSON array that names a URL ending in each added context's `Location`.

@@ -39,7 +39,7 @@ enum Listing {
 /// `near;maxDistance==200` around the grid corner `cell` on `location`.
 fn near(cell: u32) -> Result<GeoConstraint<Expanded>, SetupError> {
     let (longitude, latitude) = corner(cell, 0.0);
-    Ok(serde_json::from_str(&format!(
+    Ok(sonic_rs::from_str(&format!(
         r#"{{"georel": "near;maxDistance==200", "geometry": "Point", "coordinates": [{longitude}, {latitude}], "geoproperty": "{}"}}"#,
         LOCATION.as_str()
     ))?)

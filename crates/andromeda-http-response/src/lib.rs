@@ -13,6 +13,7 @@ pub mod entity_map_failure;
 pub mod extraction_rejection;
 mod forwarded_write_failure;
 pub mod headers;
+pub mod json_body;
 pub mod link_target;
 mod linked_entity_unresolved;
 pub mod linked_resolution_warning;
@@ -46,6 +47,7 @@ andromeda_architecture_checks::dependency_boundary! {
         "andromeda-http-headers",
         "andromeda-jsonld",
         "andromeda-ngsi-ld-lexicon",
+        "andromeda-ngsi-ld-number",
         "andromeda-ngsi-ld-problem-details",
         "andromeda-ngsi-ld-query",
         "andromeda-ngsi-ld-render",

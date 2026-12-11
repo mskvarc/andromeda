@@ -125,10 +125,10 @@ mod tests {
     };
     use chrono::{DateTime, Utc};
     use pretty_assertions::assert_eq;
-    use serde_json::json;
+    use sonic_rs::json;
 
     fn point(longitude: f64, latitude: f64) -> Geometry {
-        serde_json::from_value(json!({"type": "Point", "coordinates": [longitude, latitude]})).expect("a valid point")
+        sonic_rs::from_value(&json!({"type": "Point", "coordinates": [longitude, latitude]})).expect("a valid point")
     }
 
     fn near_madrid(geoproperty: &str) -> CompiledGeoQuery {

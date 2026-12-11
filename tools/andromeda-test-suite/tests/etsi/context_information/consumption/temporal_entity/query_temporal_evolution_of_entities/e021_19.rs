@@ -24,7 +24,7 @@ use ngsi_ld::{
     model::evolution::AggregationMethod,
     query::temporal_query,
 };
-use serde_json::{Value, json};
+use sonic_rs::{Value, json};
 
 /// The Vehicle `urn:ngsi-ld:Vehicle:<ns>-<suffix>` of the cases as the simplified temporal representation writes it:
 /// its `speed` and `fuelLevel` each hold one object whose `values` pair every value with its `observedAt`, the

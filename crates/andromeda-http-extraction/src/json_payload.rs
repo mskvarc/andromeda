@@ -16,10 +16,11 @@ use crate::{
     request_payload::buffer_payload,
 };
 use andromeda_http_response::{extraction_rejection::ExtractorRejection, problem_response::ProblemResponse, request_refusal::RequestRefusal};
+use andromeda_ngsi_ld_number::json_value::{json_error_text::JsonErrorText, json_text::json_text};
 use andromeda_ngsi_ld_problem_details::error_type::NgsiLdErrorType;
 use axum::extract::{FromRequest, Request};
 use serde::de::DeserializeOwned;
-use serde_json::error::Category;
+use sonic_rs::error::Category;
 use thiserror::Error;
 
 /// A JSON request body decoded into `T`.
@@ -43,7 +44,8 @@ where
         let body = buffer_payload(request, state, declared, instance.clone()).await?;
         refuse_values_past_budget(&body, value_limit)
             .map_err(|refusal| ExtractorRejection::Classified(ProblemResponse::classified(refusal.report(), instance.clone())))?;
-        serde_json::from_slice(&body)
+        json_text(&body)
+            .and_then(sonic_rs::from_str)
             .map(JsonPayload)
             .map_err(|error| JsonPayloadRefusal::of(error).into_rejection(instance))
     }
@@ -56,17 +58,18 @@ pub enum JsonPayloadRefusal {
     #[error(transparent)]
     NotJson(#[from] NotJsonDocument),
     /// The body is a JSON document that does not have the expected shape.
-    #[error("request body does not have the expected shape: {0}")]
-    WrongShape(#[source] serde_json::Error),
+    #[error("request body does not have the expected shape: {}", JsonErrorText::new(.0))]
+    WrongShape(#[source] sonic_rs::Error),
 }
 
 impl JsonPayloadRefusal {
     /// Separate the failure to decode a body into a document that is not JSON
     /// and a JSON document of the wrong shape.
-    fn of(error: serde_json::Error) -> JsonPayloadRefusal {
+    fn of(error: sonic_rs::Error) -> JsonPayloadRefusal {
         match error.classify() {
-            Category::Data => JsonPayloadRefusal::WrongShape(error),
+            Category::TypeUnmatched | Category::NotFound => JsonPayloadRefusal::WrongShape(error),
             Category::Io | Category::Syntax | Category::Eof => JsonPayloadRefusal::NotJson(NotJsonDocument(error)),
+            _unclassified => JsonPayloadRefusal::NotJson(NotJsonDocument(error)),
         }
     }
 }
@@ -107,11 +110,11 @@ mod tests {
     }
 
     /// A request carrying `body` under `content_type`, declaring its length.
-    fn request(content_type: &str, body: &'static str) -> Request<Body> {
+    fn request<B: AsRef<[u8]> + Into<Body>>(content_type: &str, body: B) -> Request<Body> {
         Request::patch("/ngsi-ld/andromeda/v1/tenants/acme")
             .header(CONTENT_TYPE, content_type)
-            .header(CONTENT_LENGTH, body.len())
-            .body(Body::from(body))
+            .header(CONTENT_LENGTH, body.as_ref().len())
+            .body(body.into())
             .expect("a valid request")
     }
 
@@ -128,7 +131,7 @@ mod tests {
     }
 
     /// The error type and detail a body is refused with.
-    async fn refusal(body: &'static str) -> (NgsiLdErrorType, String) {
+    async fn refusal<B: AsRef<[u8]> + Into<Body>>(body: B) -> (NgsiLdErrorType, String) {
         let rejection = extract(request("application/json", body)).await.err().expect("a refused body");
         let problem = rejection.problem().expect("a classified rejection");
         (problem.error_type(), problem.detail().to_owned())
@@ -139,6 +142,15 @@ mod tests {
     #[tokio::test]
     async fn a_body_that_is_not_json_is_an_invalid_request() {
         let (error_type, detail) = refusal("{").await;
+        pretty_assertions::assert_eq!(error_type, NgsiLdErrorType::InvalidRequest);
+        assert!(detail.starts_with("request body is not a JSON document:"), "{detail}");
+    }
+
+    /// RFC 8259 section 8.1: JSON text is UTF-8, so a body holding a string of
+    /// other bytes is no JSON document.
+    #[tokio::test]
+    async fn a_body_that_is_not_utf_8_is_an_invalid_request() {
+        let (error_type, detail) = refusal(&b"{\"isActive\":\"\xff\xfe\"}"[..]).await;
         pretty_assertions::assert_eq!(error_type, NgsiLdErrorType::InvalidRequest);
         assert!(detail.starts_with("request body is not a JSON document:"), "{detail}");
     }

@@ -16,9 +16,10 @@ use andromeda_ngsi_ld_model::{
     received::{ReceivedElement, ReceivedEntities, decoded_elements},
     registration::ContextSourceRegistration,
 };
+use andromeda_ngsi_ld_number::json_value::{json_error_text::JsonErrorText, json_text::json_text};
 use chrono::{DateTime, Utc};
 use serde::Deserialize;
-use serde_json::value::RawValue;
+use sonic_rs::LazyValue;
 use std::borrow::Cow;
 use strum::Display;
 use thiserror::Error;
@@ -101,8 +102,8 @@ pub enum InboundError {
     #[error("`data` is not an array of context source registrations")]
     CsourceNotificationData,
     /// The members do not form a notification.
-    #[error("{0}")]
-    Shape(#[from] serde_json::Error),
+    #[error("{}", JsonErrorText::new(.0))]
+    Shape(#[from] sonic_rs::Error),
 }
 
 /// A member every notification carries (Tables 5.3.1-1 and 5.3.2-1).
@@ -140,7 +141,7 @@ struct Envelope<'a> {
     notified_at: Option<NgsiLdDateTime>,
     /// `data`, as written.
     #[serde(borrow, default)]
-    data: Option<&'a RawValue>,
+    data: Option<LazyValue<'a>>,
     /// `triggerReason`.
     #[serde(default)]
     trigger_reason: Option<CsrTriggerReason>,
@@ -155,14 +156,18 @@ impl Inbound {
     /// kind; an element of `data` that does not decode is a refused element,
     /// not an error.
     pub fn from_slice(text: &[u8]) -> Result<Inbound, InboundError> {
-        let envelope: Envelope<'_> = serde_json::from_slice(text)?;
+        let envelope: Envelope<'_> = sonic_rs::from_str(json_text(text)?)?;
         let kind = envelope.type_.as_deref().ok_or(InboundError::MissingType)?;
         let id = envelope.id.ok_or(InboundError::MissingMember(EnvelopeMember::Id))?;
         let subscription_id = envelope.subscription_id.ok_or(InboundError::MissingMember(EnvelopeMember::SubscriptionId))?;
         let notified_at = envelope.notified_at.ok_or(InboundError::MissingMember(EnvelopeMember::NotifiedAt))?.get();
         match kind {
             NOTIFICATION => {
-                let data = envelope.data.map(JsonPiece::new).ok_or(InboundError::MissingMember(EnvelopeMember::Data))?;
+                let data = envelope
+                    .data
+                    .as_ref()
+                    .map(|data| JsonPiece::new(data.as_raw_str()))
+                    .ok_or(InboundError::MissingMember(EnvelopeMember::Data))?;
                 Ok(Inbound::Notification(InboundNotification {
                     id,
                     subscription_id,
@@ -171,7 +176,7 @@ impl Inbound {
                 }))
             }
             CSOURCE_NOTIFICATION => {
-                let data = match envelope.data.map(JsonPiece::new) {
+                let data = match envelope.data.as_ref().map(|data| JsonPiece::new(data.as_raw_str())) {
                     None => Vec::new(),
                     Some(data) => decoded_elements(data.elements().ok_or(InboundError::CsourceNotificationData)?),
                 };
@@ -340,7 +345,7 @@ mod tests {
             panic!("one entity");
         };
         let entity = contextual.entity(ContextReading::keyword_spellings()).expect("the entity reads");
-        let written = serde_json::to_string(&entity).expect("writes");
+        let written = sonic_rs::to_string(&entity).expect("writes");
         assert!(written.contains("1.1"), "{written}");
     }
 }

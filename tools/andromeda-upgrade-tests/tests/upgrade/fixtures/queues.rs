@@ -8,7 +8,7 @@ use crate::fixtures::{
 };
 use andromeda_postgresql_seaquery::pg_type::PostgresType;
 use sea_query::Expr;
-use serde_json::{Value, json};
+use sonic_rs::{Value, json};
 use sqlx::PgPool;
 
 /// The Entity the queued rows concern.

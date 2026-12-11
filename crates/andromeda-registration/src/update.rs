@@ -104,7 +104,7 @@ mod tests {
     };
     use andromeda_ngsi_ld_representation::compact_node::context_reading::ContextReading;
     use futures::future::{self, BoxFuture};
-    use serde_json::{Value, json};
+    use sonic_rs::{Value, json};
     use std::sync::{Arc, Mutex};
 
     const REGISTRATION_ID: &str = "urn:ngsi-ld:ContextSourceRegistration:update";

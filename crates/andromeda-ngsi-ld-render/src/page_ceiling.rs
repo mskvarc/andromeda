@@ -9,9 +9,9 @@
 //! instead of answered with a smaller page, since clause 5.5.9.1 makes the page
 //! size the client's requested maximum.
 //!
-//! The ceiling is held while the page is written: the write that would take
-//! the body past it is refused unwritten, so a page is never rendered further
-//! than the ceiling and one member.
+//! The ceiling is held while the page is written: the member, or the closing
+//! bytes, that would take the body past it is refused unwritten, so a page is
+//! never rendered further than the ceiling and one member.
 
 use thiserror::Error;
 
@@ -55,19 +55,20 @@ impl PageBound {
 
 /// A page whose body passed the ceiling while it was written.
 ///
-/// `reached` counts the bytes accepted and the refused write, so it is always
-/// above `ceiling`; `written` counts the members written whole before it. When
-/// the refused write is the one closing the page, every member was written and
-/// the closing bytes alone passed the ceiling, so a smaller `limit` is needed
-/// even though `written` equals `members`.
+/// `reached` counts the bytes accepted and the refused part of the page (the
+/// next member with its separator, or the closing bytes), so it is always
+/// above `ceiling`; `written` counts the members written whole before it.
+/// When the refused part is the one closing the page, every member was written
+/// and the closing bytes alone passed the ceiling, so a smaller `limit` is
+/// needed even though `written` equals `members`.
 #[derive(Clone, Copy, Debug, Eq, Error, PartialEq)]
 #[error(
-    "the page reached {reached} bytes with {written} of its {members} members written, more than the {ceiling} bytes one page may hold; ask for a smaller limit and follow the next page pointer"
+    "the next part of the page would take it to {reached} bytes with {written} of its {members} members written, more than the {ceiling} bytes one page may hold; ask for a smaller limit and follow the next page pointer"
 )]
 pub struct PageTooLarge {
-    /// The bytes the body would have held with the refused write.
+    /// The bytes the body would have held with the refused part.
     pub(crate) reached: usize,
-    /// The members written whole before the refused write.
+    /// The members written whole before the refused part.
     pub(crate) written: usize,
     /// The members the page holds.
     pub(crate) members: usize,
@@ -89,7 +90,7 @@ mod tests {
         };
         pretty_assertions::assert_eq!(
             refusal.to_string(),
-            "the page reached 101 bytes with 2 of its 5 members written, more than the 100 bytes one page may hold; ask for a smaller limit and follow the next page pointer"
+            "the next part of the page would take it to 101 bytes with 2 of its 5 members written, more than the 100 bytes one page may hold; ask for a smaller limit and follow the next page pointer"
         );
     }
 }

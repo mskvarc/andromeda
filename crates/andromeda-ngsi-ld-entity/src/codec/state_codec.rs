@@ -20,7 +20,7 @@ use serde::{
     Serializer,
     de::{DeserializeSeed, Error},
 };
-use std::{io::Write, iter::once};
+use std::iter::once;
 
 impl Serialize for EntityState {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
@@ -69,22 +69,13 @@ impl EntityState {
         EntityState::try_from(EntityDocument::from_slice(bytes)?)
     }
 
-    /// Encode the stored document.
-    ///
-    /// # Errors
-    ///
-    /// Returns the writer's failure; encoding the model itself cannot fail.
-    pub fn to_writer<W: Write>(&self, writer: W) -> Result<(), serde_json::Error> {
-        serde_json::to_writer(writer, self)
-    }
-
     /// Encode the stored document into a byte vector.
     ///
     /// # Errors
     ///
     /// None in practice; the signature carries the serializer's error type.
-    pub fn to_vec(&self) -> Result<Vec<u8>, serde_json::Error> {
-        serde_json::to_vec(self)
+    pub fn to_vec(&self) -> Result<Vec<u8>, sonic_rs::Error> {
+        sonic_rs::to_vec(self)
     }
 
     /// Encode the stored document into a byte vector, the `createdAt` and
@@ -97,7 +88,7 @@ impl EntityState {
     /// # Errors
     ///
     /// None in practice; the signature carries the serializer's error type.
-    pub fn to_vec_with(&self, system_times: SysAttrsInclusion) -> Result<Vec<u8>, serde_json::Error> {
-        serde_json::to_vec(&StateOut { state: self, system_times })
+    pub fn to_vec_with(&self, system_times: SysAttrsInclusion) -> Result<Vec<u8>, sonic_rs::Error> {
+        sonic_rs::to_vec(&StateOut { state: self, system_times })
     }
 }

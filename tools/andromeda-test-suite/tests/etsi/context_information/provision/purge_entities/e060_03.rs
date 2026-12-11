@@ -13,7 +13,7 @@ use ngsi_ld::{
     model::EntityId,
     query::{Locality, q},
 };
-use serde_json::json;
+use sonic_rs::json;
 
 /// The id suffix of the first entity the cases create.
 const FIRST: &str = "060-04-1";

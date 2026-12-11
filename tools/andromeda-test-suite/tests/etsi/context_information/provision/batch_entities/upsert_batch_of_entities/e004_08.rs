@@ -10,7 +10,7 @@ use crate::{
 use andromeda_test_suite::{broker, comparison::matches_document, namespace::Namespace, vocabulary::Vocabulary};
 use googletest::prelude::*;
 use ngsi_ld::model::NgsiLdMediaType;
-use serde_json::json;
+use sonic_rs::json;
 
 /// Pins: Check that you can upsert a batch of existing entities with new types
 /// Clause: 5.6.8, 4.16

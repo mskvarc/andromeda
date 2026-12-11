@@ -23,6 +23,7 @@ use rumqttc::v5::{
         v5::{Packet, PublishProperties},
     },
 };
+use sonic_rs::{JsonContainerTrait, JsonValueTrait};
 use std::{convert::Infallible, sync::Arc, time::Duration};
 use tokio::{
     sync::{RwLock, oneshot},
@@ -65,8 +66,8 @@ impl ReceivedMessage {
     /// # Errors
     ///
     /// Returns the parse error when the payload is not JSON.
-    pub fn json(&self) -> Result<serde_json::Value, serde_json::Error> {
-        serde_json::from_slice(&self.payload)
+    pub fn json(&self) -> Result<sonic_rs::Value, sonic_rs::Error> {
+        sonic_rs::from_slice(&self.payload)
     }
 
     /// The notification the payload carries (clause 7.2): the `metadata` an HTTP notification would carry as header
@@ -77,12 +78,12 @@ impl ReceivedMessage {
     /// Returns [`PayloadError`] when the payload is not that object or its body is not a notification.
     pub fn notification(&self, form: Lossless) -> Result<MqttNotification, PayloadError> {
         let payload = self.json()?;
-        let (Some(serde_json::Value::Object(metadata)), Some(body)) = (payload.get("metadata"), payload.get("body")) else {
+        let (Some(metadata), Some(body)) = (payload.get("metadata").and_then(|metadata| metadata.as_object()), payload.get("body")) else {
             return Err(PayloadError::NotEnvelope);
         };
         let metadata = metadata
             .iter()
-            .map(|(name, value)| value.as_str().map(|text| (name.clone(), text.to_owned())).ok_or(PayloadError::NotEnvelope))
+            .map(|(name, value)| value.as_str().map(|text| (name.to_owned(), text.to_owned())).ok_or(PayloadError::NotEnvelope))
             .collect::<Result<_, _>>()?;
         Ok(MqttNotification {
             metadata,
@@ -105,7 +106,7 @@ pub struct MqttNotification {
 pub enum PayloadError {
     /// The payload is not JSON.
     #[error(transparent)]
-    Json(#[from] serde_json::Error),
+    Json(#[from] sonic_rs::Error),
     /// The payload is not an object of a `metadata` object of texts and a `body`.
     #[error("the payload is not an object of metadata and body")]
     NotEnvelope,

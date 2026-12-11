@@ -14,7 +14,7 @@ use ngsi_ld::{
     query::Join,
     subscription::{NotificationParams, SubscriptionId},
 };
-use serde_json::{Value, json};
+use sonic_rs::{Array, JsonContainerTrait, JsonValueTrait, Value, json};
 
 /// Pins: Create an attribute in linking entity and check the notification contains linked entity with selected attributes
 /// Clause: 4.5.23, 5.8.6
@@ -42,8 +42,8 @@ async fn e046_26_01_check_that_a_notification_is_sent_with_flat_linked_entity_an
     .await?;
     let body = notification.json()?;
     let paris = namespace.urn("City", "Paris")?;
-    expect_that!(body.pointer("/subscriptionId"), some(eq(&json!(id.to_string()))));
-    expect_that!(body.pointer("/data").and_then(Value::as_array).map(Vec::len), some(eq(2)));
+    expect_that!(body.pointer(&sonic_rs::pointer!["subscriptionId"]), some(eq(&json!(id.to_string()))));
+    expect_that!(body.pointer(&sonic_rs::pointer!["data"]).and_then(Value::as_array).map(Array::len), some(eq(2)));
     expect_that!(
         data_item(&body, &building.id),
         some(matches_document(json!({"type": "Building", "locatedAt": {"type": "Relationship", "object": paris.to_string()}})).hiding_everywhere("id"))

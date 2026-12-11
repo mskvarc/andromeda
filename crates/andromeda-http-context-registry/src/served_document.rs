@@ -23,10 +23,10 @@ use andromeda_context_registry::served_context::ServedContext;
 use andromeda_failure_classification::{classified_report::ClassifiedReport, internal_failure_summary::InternalFailureSummary};
 use andromeda_http_headers::ngsild_tenant::NgsiLdTenant;
 use andromeda_http_middleware::exchange_hook::ExchangeHook;
+use andromeda_http_response::json_body::JsonBody;
 use andromeda_json_literal::JsonLiteral;
 use andromeda_jsonld::loader::cache_lifetime::CacheLifetime;
 use axum::{
-    Json,
     http::{HeaderValue, Request, Response as HttpResponse, StatusCode, header::VARY},
     response::{IntoResponse, Response},
 };
@@ -47,7 +47,7 @@ use sha2::{Digest, Sha256};
 /// cannot be written, which a hexadecimal digest never fails to be.
 pub(crate) fn served_response(served: ServedContext, if_none_match: Option<&IfNoneMatch>) -> Result<Response, ClassifiedReport> {
     match served {
-        ServedContext::Metadata(metadata) => Ok(unvalidated_response(if_none_match, || (StatusCode::OK, Json(metadata)).into_response())),
+        ServedContext::Metadata(metadata) => Ok(unvalidated_response(if_none_match, || JsonBody::new(StatusCode::OK, metadata).into_response())),
         ServedContext::Stored { document, revalidation } => stored_document_response(&document, revalidation, if_none_match),
     }
 }
@@ -145,7 +145,7 @@ mod tests {
     };
     use chrono::Utc;
     use headers::{ETag, IfNoneMatch};
-    use serde_json::{Value, json};
+    use sonic_rs::{Value, json};
 
     /// A revalidation span the tests can recognise in the header.
     fn revalidation() -> CacheLifetime {
@@ -253,7 +253,7 @@ mod tests {
         let response = served(literal(&document));
 
         let body = to_bytes(response.into_body(), usize::MAX).await.expect("a readable body");
-        pretty_assertions::assert_eq!(serde_json::from_slice::<Value>(&body).expect("a JSON body"), document);
+        pretty_assertions::assert_eq!(sonic_rs::from_slice::<Value>(&body).expect("a JSON body"), document);
     }
 
     /// RFC 7232 sections 3.2 and 4.1: the current tag in `If-None-Match`

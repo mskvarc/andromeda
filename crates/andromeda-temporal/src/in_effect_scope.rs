@@ -151,7 +151,7 @@ mod tests {
         temporal::window::{TemporalWindow, TimeInterval},
     };
     use andromeda_ngsi_ld_query_evaluation::{queried_entity::linked_entities::NoLinkedEntities, split_filter::leaf_truths};
-    use serde_json::{Value, json};
+    use sonic_rs::{Value, json};
 
     /// The window from 12:00 to 13:00 on `observedAt`.
     fn noon_to_one() -> TemporalWindow {
@@ -247,7 +247,7 @@ mod tests {
         let within_berlin = EntitySelection::builder()
             .geo(Some(CompiledGeoQuery::new(
                 GeoRel::Within,
-                serde_json::from_value::<Geometry>(json!({
+                sonic_rs::from_value::<Geometry>(&json!({
                     "type": "Polygon",
                     "coordinates": [[[13.0, 52.0], [14.0, 52.0], [14.0, 53.0], [13.0, 53.0], [13.0, 52.0]]]
                 }))

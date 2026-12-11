@@ -59,7 +59,7 @@ mod tests {
         response::Response,
         routing::get,
     };
-    use serde_json::Value;
+    use sonic_rs::Value;
     use std::error::Error;
     use tower::ServiceExt;
 
@@ -75,7 +75,7 @@ mod tests {
     }
 
     async fn problem(response: Response) -> Result<Value, Box<dyn Error>> {
-        Ok(serde_json::from_slice(&to_bytes(response.into_body(), usize::MAX).await?)?)
+        Ok(sonic_rs::from_slice(&to_bytes(response.into_body(), usize::MAX).await?)?)
     }
 
     #[tokio::test]

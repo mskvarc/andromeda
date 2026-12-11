@@ -117,7 +117,7 @@ mod tests {
     use andromeda_ngsi_ld_lexicon::attribute_name::AttributeName;
     use andromeda_ngsi_ld_model::{request_body::RequestBody, temporal::written_temporal_entity::WrittenTemporalEntity};
     use andromeda_ngsi_ld_representation::{compact_node::context_reading::ContextReading, redefining_term::DefinedTerm};
-    use serde_json::json;
+    use sonic_rs::json;
 
     fn evolution() -> WrittenTemporalEntity {
         let text = json!({

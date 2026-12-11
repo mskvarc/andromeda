@@ -18,7 +18,7 @@ use ngsi_ld::{
     http::headers::Accept,
     model::{Entity, NgsiLdMediaType},
 };
-use serde_json::json;
+use sonic_rs::json;
 
 /// Pins: Retrieve Entity with options=concise of Properties whose values are an object with a type, an object with
 /// an object member, an object with a value member and an array of objects with object members answers each as an

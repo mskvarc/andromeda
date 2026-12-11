@@ -11,7 +11,7 @@ use andromeda_ngsi_ld_query_evaluation::q::{family_target::family_target, target
 use andromeda_postgresql_query::q_predicate::stored_kind::stored_target_kinds;
 use andromeda_postgresql_stored_values::value_kind::ValueKind;
 use proptest::{prelude::*, strategy::BoxedStrategy};
-use serde_json::{Value, json};
+use sonic_rs::{Value, json};
 
 const XSD: &str = "http://www.w3.org/2001/XMLSchema#";
 
@@ -36,7 +36,7 @@ fn state_of(instance: &Value) -> EntityState {
 fn instance_of(state: &EntityState) -> &Instance {
     state
         .attributes()
-        .get(ex("value").as_str())
+        .get(ex("value"))
         .and_then(|instances| instances.get(None))
         .expect("the instance")
 }
@@ -77,8 +77,8 @@ fn assert_agreement(label: &str, instance: &Value) {
 fn scalar_instance() -> BoxedStrategy<Value> {
     let integer = (-1_000_000_000_i64..1_000_000_000).prop_map(|number| literal_property(&json!(number), None));
     let decimal = (-100_000_i32..100_000, 0_u32..1000).prop_map(|(whole, fraction)| {
-        let number: serde_json::Number = format!("{whole}.{fraction:03}").parse().expect("a JSON number");
-        literal_property(&Value::Number(number), None)
+        let number: Value = sonic_rs::from_str(&format!("{whole}.{fraction:03}")).expect("a JSON number");
+        literal_property(&number, None)
     });
     let text = "[a-zA-Z ]{0,12}".prop_map(|text| literal_property(&json!(text), None));
     let boolean = any::<bool>().prop_map(|flag| literal_property(&json!(flag), None));
@@ -98,13 +98,13 @@ fn scalar_instance() -> BoxedStrategy<Value> {
     let date_time = (1970_u32..2100, 1_u32..13, 1_u32..29, 0_u32..24, 0_u32..60, 0_u32..60).prop_map(move |(year, month, day, hour, minute, second)| {
         literal_property(
             &json!(format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}Z")),
-            Some(ngsi("DateTime")),
+            Some(ngsi("DateTime").to_owned()),
         )
     });
     let date = (1970_u32..2100, 1_u32..13, 1_u32..29)
-        .prop_map(|(year, month, day)| literal_property(&json!(format!("{year:04}-{month:02}-{day:02}")), Some(ngsi("Date"))));
+        .prop_map(|(year, month, day)| literal_property(&json!(format!("{year:04}-{month:02}-{day:02}")), Some(ngsi("Date").to_owned())));
     let time = (0_u32..24, 0_u32..60, 0_u32..60)
-        .prop_map(|(hour, minute, second)| literal_property(&json!(format!("{hour:02}:{minute:02}:{second:02}Z")), Some(ngsi("Time"))));
+        .prop_map(|(hour, minute, second)| literal_property(&json!(format!("{hour:02}:{minute:02}:{second:02}Z")), Some(ngsi("Time").to_owned())));
     let object = (1_u32..100_000).prop_map(|number| relationship(&format!("urn:ngsi-ld:Person:{number}")));
     prop_oneof![
         integer,
@@ -145,10 +145,10 @@ fn each_scalar_kind_the_writer_stores_agrees_with_the_kind_the_evaluator_reads()
         (
             "DateTime",
             ValueKind::DateTime,
-            literal_property(&json!("2024-01-01T00:00:00Z"), Some(ngsi("DateTime"))),
+            literal_property(&json!("2024-01-01T00:00:00Z"), Some(ngsi("DateTime").to_owned())),
         ),
-        ("Date", ValueKind::Date, literal_property(&json!("2024-01-01"), Some(ngsi("Date")))),
-        ("Time", ValueKind::Time, literal_property(&json!("12:00:00Z"), Some(ngsi("Time")))),
+        ("Date", ValueKind::Date, literal_property(&json!("2024-01-01"), Some(ngsi("Date").to_owned()))),
+        ("Time", ValueKind::Time, literal_property(&json!("12:00:00Z"), Some(ngsi("Time").to_owned()))),
         ("Relationship object", ValueKind::Uri, relationship("urn:ngsi-ld:Person:1")),
     ];
     for (label, expected, instance) in cases {

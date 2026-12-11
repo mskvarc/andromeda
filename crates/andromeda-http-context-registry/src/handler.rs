@@ -22,11 +22,12 @@ use andromeda_http_extraction::{
 };
 use andromeda_http_headers::media_type::ResponseMediaType;
 use andromeda_http_response::{
+    json_body::JsonBody,
     pagination::{PageOutcome, append_page_links},
     problem_response::ProblemResponse,
     request_refusal::RequestRefusal,
 };
-use andromeda_json_literal::JsonLiteral;
+use andromeda_json_literal::{JsonLiteral, piece::JsonPiece};
 use andromeda_ngsi_ld_problem_details::error_type::NgsiLdErrorType;
 use andromeda_ngsi_ld_query::count_policy::CountPolicy;
 use andromeda_ngsi_ld_request::{
@@ -38,13 +39,11 @@ use andromeda_ngsi_ld_request::{
     },
 };
 use axum::{
-    Json,
     extract::OriginalUri,
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
 };
 use headers::{HeaderMapExt, IfNoneMatch};
-use serde_json::value::RawValue;
 
 /// Create a hosted or cached JSON-LD `@context` (clause 5.13.2).
 ///
@@ -71,9 +70,9 @@ pub(crate) async fn create(
     // many values costs its bytes and nothing more.
     RequestPayload(body): RequestPayload,
 ) -> Result<Response, ProblemResponse> {
-    let payload = serde_json::from_slice::<&RawValue>(&body)
+    let payload = JsonPiece::read(&body)
         .map_err(|source| InadmissibleBody::NotJson(NotJsonDocument(source)))
-        .and_then(|raw| JsonLiteral::admit_raw(raw).map_err(InadmissibleBody::of))
+        .and_then(|piece| JsonLiteral::admit_raw(piece).map_err(InadmissibleBody::of))
         // clone: the request URI is still needed by the steps after this refusal
         .map_err(|refusal| refusal.into_problem(uri.clone()))?;
     // Clause 5.13.2 records the absolute URL the entry is served under, which a
@@ -129,7 +128,7 @@ pub(crate) async fn query(
         .list(params.kind, detail_level, &window)
         .await
         .with_context_registry_instance(&uri)?;
-    let mut response = (StatusCode::OK, Json(page.contexts)).into_response();
+    let mut response = JsonBody::new(StatusCode::OK, page.contexts).into_response();
     append_page_links(
         &mut response,
         &pointed,

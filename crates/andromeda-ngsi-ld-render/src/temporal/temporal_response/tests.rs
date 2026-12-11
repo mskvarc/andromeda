@@ -7,7 +7,7 @@ use crate::{
     temporal::temporal_response::{TemporalPayload, TemporalRepresentation, TemporalRoot},
 };
 use andromeda_http_headers::{language::LanguageFilter, media_type::ResponseMediaType};
-use andromeda_json_literal::{JsonLiteral, piece::JsonPiece};
+use andromeda_json_literal::{JsonLiteral, raw_json::RawJson};
 use andromeda_ngsi_ld_lexicon::{
     aggr_method::AggrMethod,
     attribute_name::AttributeName,
@@ -35,7 +35,7 @@ use andromeda_ngsi_ld_number::JsonNumber;
 use andromeda_ngsi_ld_query::projection::expanded_projection_term::ExpandedProjectionTerm;
 use chrono::{DateTime, Utc};
 use pretty_assertions::assert_eq;
-use serde_json::{Value, json, value::RawValue};
+use sonic_rs::{JsonContainerTrait, JsonValueTrait, Value, json};
 use std::str::FromStr;
 
 /// The evolution of one vehicle holding `members`.
@@ -43,8 +43,8 @@ fn evolution(members: Value) -> TemporalBody {
     let mut document = members;
     document["id"] = json!("urn:ngsi-ld:Vehicle:1");
     document["type"] = json!("Vehicle");
-    let raw = RawValue::from_string(document.to_string()).expect("raw JSON");
-    TemporalBody::Evolution(TemporalEntity::from_node(JsonPiece::new(&raw)).expect("an evolution"))
+    let raw = RawJson::validated(document.to_string()).expect("raw JSON");
+    TemporalBody::Evolution(TemporalEntity::from_node(raw.piece()).expect("an evolution"))
 }
 
 /// The representation a request over `format` and `timeproperty` asks for.
@@ -59,7 +59,7 @@ fn written(body: &TemporalBody, representation: TemporalRepresentation, version:
 
 /// The body one root is written to, as parsed JSON.
 fn written_with(root: &TemporalRoot<'_>, representation: TemporalRepresentation, version: Option<SpecVersion>, lang: Option<&LanguageFilter>) -> Value {
-    serde_json::from_slice(&written_bytes(root, representation, version, lang)).expect("the body is JSON")
+    sonic_rs::from_slice(&written_bytes(root, representation, version, lang)).expect("the body is JSON")
 }
 
 /// The raw bytes one root is written as.
@@ -351,8 +351,8 @@ fn bucket(bucket_start: Option<&str>, bucket_end: Option<&str>) -> TemporalAggre
     }
 }
 
-/// The aggregated instance the rows write for the weight attribute.
-fn aggregated(rows: &[TemporalAggregationRow], methods: &[AggrMethod], depth: usize) -> Value {
+/// The body the aggregated evolution of `rows` is written as.
+fn aggregated_bytes(rows: &[TemporalAggregationRow], methods: &[AggrMethod], depth: usize) -> Vec<u8> {
     let entity = AggregatedTemporalEntity::from_rows(
         "urn:ngsi-ld:Vehicle:1".parse().expect("an identifier"),
         EntityTypeValue::Single("Vehicle".parse().expect("a type")),
@@ -367,7 +367,13 @@ fn aggregated(rows: &[TemporalAggregationRow], methods: &[AggrMethod], depth: us
     } else {
         TemporalFormat::GroupedValues
     };
-    written(&body, representation(format, TimeProp::Observed), None, None)[WEIGHT].clone()
+    written_bytes(&TemporalRoot::new(&body, None), representation(format, TimeProp::Observed), None, None)
+}
+
+/// The `weight` attribute of the aggregated evolution of `rows`, as parsed
+/// JSON.
+fn aggregated(rows: &[TemporalAggregationRow], methods: &[AggrMethod], depth: usize) -> Value {
+    sonic_rs::from_slice::<Value>(&aggregated_bytes(rows, methods, depth)).expect("the body is JSON")[WEIGHT].clone()
 }
 
 /// Clause 4.5.19: the method member holds one `[value, start, end]` triple per
@@ -388,8 +394,8 @@ fn an_exact_sum_is_written_as_the_integer_it_is() {
     let mut row = bucket(None, None);
     row.sum = Some(JsonNumber::from(9_007_199_254_740_993_i64));
     let instance = aggregated(&[row], &[AggrMethod::Sum], 0);
-    assert_eq!(instance["sum"], json!([[9_007_199_254_740_993_i64, Value::Null, Value::Null]]));
-    assert!(serde_json::to_string(&instance).expect("serialises").contains("9007199254740993"), "{instance}");
+    assert_eq!(instance["sum"], json!([[9_007_199_254_740_993_i64, null, null]]));
+    assert!(sonic_rs::to_string(&instance).expect("serialises").contains("9007199254740993"), "{instance}");
 }
 
 #[test]
@@ -402,7 +408,7 @@ fn every_decimal_aggregate_is_written_without_binary64_conversion() {
     row.sum = Some(exact("0.300000000000000010"));
     row.sumsq = Some(exact("0.050000000000000003000000000000000050"));
     row.stddev = Some(exact("0.070710678118654752"));
-    let instance = aggregated(
+    let written = aggregated_bytes(
         &[row],
         &[
             AggrMethod::Avg,
@@ -414,7 +420,7 @@ fn every_decimal_aggregate_is_written_without_binary64_conversion() {
         ],
         0,
     );
-    let encoded = serde_json::to_string(&instance).expect("aggregate JSON");
+    let encoded = String::from_utf8(written).expect("the body is UTF-8");
     for expected in [
         "0.150000000000000005",
         "0.100000000000000005",
@@ -444,7 +450,7 @@ fn each_extremum_family_is_written_in_its_own_json_shape() {
         let mut row = bucket(None, None);
         row.min = Some(extremum.clone());
         let instance = aggregated(&[row], &[AggrMethod::Min], 0);
-        assert_eq!(instance["min"], json!([[expected, Value::Null, Value::Null]]), "{extremum:?}");
+        assert_eq!(instance["min"], json!([[expected, null, null]]), "{extremum:?}");
     }
 }
 
@@ -452,7 +458,7 @@ fn each_extremum_family_is_written_in_its_own_json_shape() {
 #[test]
 fn an_absent_aggregate_is_written_as_a_null_member_of_its_triple() {
     let instance = aggregated(&[bucket(Some("2026-01-01T00:00:00Z"), Some("2026-01-01T01:00:00Z"))], &[AggrMethod::Avg], 0);
-    assert_eq!(instance["avg"], json!([[Value::Null, "2026-01-01T00:00:00Z", "2026-01-01T01:00:00Z"]]));
+    assert_eq!(instance["avg"], json!([[null, "2026-01-01T00:00:00Z", "2026-01-01T01:00:00Z"]]));
 }
 
 /// Bucket bounds derived from a `timeAt` carrying milliseconds are written
@@ -464,10 +470,7 @@ fn bucket_bounds_keep_the_sub_second_precision_of_the_window() {
         &[AggrMethod::TotalCount],
         0,
     );
-    assert_eq!(
-        instance["totalCount"],
-        json!([[Value::Null, "2026-01-01T00:00:00.050Z", "2026-01-01T00:00:00.200Z"]])
-    );
+    assert_eq!(instance["totalCount"], json!([[null, "2026-01-01T00:00:00.050Z", "2026-01-01T00:00:00.200Z"]]));
 }
 
 /// Clause 4.5.4: two instances told apart by `datasetId` are an array of two
@@ -505,8 +508,8 @@ fn grouping_terms_nest_maps_keyed_by_the_group_value() {
         &[AggrMethod::TotalCount],
         1,
     );
-    assert_eq!(by_unit["totalCount"]["KGM"], json!([[2, Value::Null, Value::Null]]));
-    assert_eq!(by_unit["totalCount"]["LBR"], json!([[3, Value::Null, Value::Null]]));
+    assert_eq!(by_unit["totalCount"]["KGM"], json!([[2, null, null]]));
+    assert_eq!(by_unit["totalCount"]["LBR"], json!([[3, null, null]]));
 
     let by_day = aggregated(
         &[grouped_bucket(
@@ -516,15 +519,15 @@ fn grouping_terms_nest_maps_keyed_by_the_group_value() {
         &[AggrMethod::TotalCount],
         2,
     );
-    assert_eq!(by_day["totalCount"]["KGM"]["2026-01-01T00:00:00Z"], json!([[5, Value::Null, Value::Null]]));
+    assert_eq!(by_day["totalCount"]["KGM"]["2026-01-01T00:00:00Z"], json!([[5, null, null]]));
 
     let reserved = aggregated(
         &[grouped_bucket(1, vec![GroupKeyValue::Absent]), grouped_bucket(2, vec![GroupKeyValue::Null])],
         &[AggrMethod::TotalCount],
         1,
     );
-    assert_eq!(reserved["totalCount"]["@none"], json!([[1, Value::Null, Value::Null]]));
-    assert_eq!(reserved["totalCount"]["urn:ngsi-ld:null"], json!([[2, Value::Null, Value::Null]]));
+    assert_eq!(reserved["totalCount"]["@none"], json!([[1, null, null]]));
+    assert_eq!(reserved["totalCount"]["urn:ngsi-ld:null"], json!([[2, null, null]]));
 }
 
 /// Clause 4.3.6.8 over an aggregated entity: below 1.3 the `datasetId` set

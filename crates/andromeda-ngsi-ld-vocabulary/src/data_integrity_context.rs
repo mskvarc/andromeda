@@ -19,6 +19,7 @@ pub const DATA_INTEGRITY_CONTEXT: &str = include_str!("../context/data-integrity
 mod tests {
     use crate::data_integrity_context::DATA_INTEGRITY_CONTEXT;
     use sha2::{Digest, Sha256};
+    use sonic_rs::JsonContainerTrait;
 
     /// W3C Verifiable Credential Data Integrity 1.0 section 2.4 lists this
     /// SHA2-256 digest for `https://w3id.org/security/data-integrity/v2`.
@@ -31,12 +32,12 @@ mod tests {
 
     #[test]
     fn the_data_integrity_context_defines_the_w3c_proof_terms() {
-        let document: serde_json::Value = serde_json::from_str(DATA_INTEGRITY_CONTEXT).expect("the document is JSON");
+        let document: sonic_rs::Value = sonic_rs::from_str(DATA_INTEGRITY_CONTEXT).expect("the document is JSON");
         let terms = document["@context"].as_object().expect("the document is a term map");
         pretty_assertions::assert_eq!(terms["proof"]["@id"], "https://w3id.org/security#proof");
         let proof_terms = terms["DataIntegrityProof"]["@context"].as_object().expect("the proof type carries its terms");
         for term in ["cryptosuite", "proofValue", "verificationMethod", "proofPurpose", "created"] {
-            assert!(proof_terms.contains_key(term), "{term} is a Data Integrity proof term");
+            assert!(proof_terms.contains_key(&term), "{term} is a Data Integrity proof term");
         }
     }
 }

@@ -18,6 +18,9 @@ pub(crate) mod context_syntax;
 pub mod context_url;
 pub(crate) mod core_iri_terms;
 pub(crate) mod document_base;
+/// The printed text of an expanded document, for tests outside the crate.
+#[cfg(any(test, feature = "test-support"))]
+pub mod expanded_document_text;
 pub mod expanded_text;
 pub mod expansion_context;
 pub mod expansion_context_id;

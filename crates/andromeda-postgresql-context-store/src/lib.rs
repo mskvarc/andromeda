@@ -45,9 +45,6 @@ pub mod extension_update;
 pub mod forwarded_subscription_routes;
 /// What the database pool reports to `/health`.
 pub mod health;
-/// The JSON text of a `json` or `jsonb` column, borrowed straight from the
-/// row, and the text a value is bound as to reach a `json` column.
-pub mod json_text;
 /// Persistence layer for JSON-LD context documents.
 pub mod jsonld_context;
 /// Migrating every schema of a tenant database in version lockstep.
@@ -146,6 +143,7 @@ andromeda_architecture_checks::dependency_boundary! {
         "andromeda-postgresql-collation",
         "andromeda-postgresql-context-query",
         "andromeda-postgresql-encoding",
+        "andromeda-postgresql-json",
         "andromeda-postgresql-name-dictionary",
         "andromeda-postgresql-pool",
         "andromeda-postgresql-query",

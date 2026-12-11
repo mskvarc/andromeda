@@ -43,7 +43,7 @@ mod tests {
         namespace_expander::EXAMPLE_NAMESPACE,
         scope::scope_query::ScopeQuery,
     };
-    use serde_json::json;
+    use sonic_rs::json;
 
     /// The `q` every case but the first carries, which the entity meets.
     const N_IS_TEN: &str = "\"https://example.com/n\"==10";
@@ -66,7 +66,7 @@ mod tests {
     fn near(longitude: f64, latitude: f64) -> CompiledGeoQuery {
         CompiledGeoQuery::new(
             "near;maxDistance==1000".parse::<GeoRel>().expect("a clause 4.10 relation"),
-            serde_json::from_value::<Geometry>(json!({"type": "Point", "coordinates": [longitude, latitude]})).expect("a point"),
+            sonic_rs::from_value::<Geometry>(&json!({"type": "Point", "coordinates": [longitude, latitude]})).expect("a point"),
             LOCATION.parse().expect("an attribute name"),
         )
     }

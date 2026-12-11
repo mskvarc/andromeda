@@ -16,7 +16,7 @@ use andromeda_ngsi_ld_model::registration::ContextSourceRegistration;
 use andromeda_ngsi_ld_request::query::entity::parameters::EntityQueryParameters;
 use andromeda_tenancy::{context_source_alias::ContextSourceAliases, tenant_ref::TenantRef};
 use http::StatusCode;
-use serde_json::json;
+use sonic_rs::json;
 use std::{num::NonZeroU32, sync::Arc};
 use wiremock::{MockServer, ResponseTemplate};
 
@@ -25,7 +25,7 @@ const QUERY_PATH: &str = "/ngsi-ld/v1/entities";
 const IDENTIFIERS: usize = 3_000;
 
 fn query_entity_source(source: &MockServer) -> ContextSourceRegistration {
-    serde_json::from_value(json!({
+    sonic_rs::from_value(&json!({
         "id": "urn:ngsi-ld:ContextSourceRegistration:peer",
         "type": "ContextSourceRegistration",
         "endpoint": endpoint(source),

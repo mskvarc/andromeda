@@ -20,7 +20,7 @@ use ngsi_ld::{
     model::{Context, ContextEntry, Entity, EntityTypeName, InlineContext},
     registration::{CSourceRegistration, DistributedOperation, EntityInfo, RegistrationInfo, RegistrationMode},
 };
-use serde_json::json;
+use sonic_rs::json;
 use std::str;
 
 /// Pins: Create Entity as application/ld+json naming a context hosted by the broker by its relative path, forwarded

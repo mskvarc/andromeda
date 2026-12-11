@@ -26,7 +26,7 @@ async fn a_tls_ht3_0002_andromedas_own_routes_are_served_over_http3() -> Result<
     let answer = quic.send_unchecked(andromeda_request_to(&quic, Method::GET, "version")?).await?;
     expect_that!(answer.status(), eq(StatusCode::OK));
     expect_that!(answer.version(), eq(Version::HTTP_3));
-    let report: ComponentReportList = serde_json::from_slice(answer.body())?;
+    let report: ComponentReportList = sonic_rs::from_slice(answer.body())?;
     expect_that!(report.report_type, eq(ReportType::ComponentReportList));
     Ok(())
 }

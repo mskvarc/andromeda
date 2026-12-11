@@ -265,24 +265,24 @@ mod tests {
             (ClientAuthenticationMode::Optional, "optional"),
             (ClientAuthenticationMode::Required, "required"),
         ] {
-            assert_eq!(serde_json::to_string(&mode)?, format!("\"{token}\""));
-            assert_eq!(serde_json::from_str::<ClientAuthenticationMode>(&format!("\"{token}\""))?, mode);
+            assert_eq!(sonic_rs::to_string(&mode)?, format!("\"{token}\""));
+            assert_eq!(sonic_rs::from_str::<ClientAuthenticationMode>(&format!("\"{token}\""))?, mode);
             assert_eq!(ClientAuthenticationMode::from_str(token)?, mode);
             assert_eq!(mode.to_string(), token);
         }
-        assert!(serde_json::from_str::<ClientAuthenticationMode>("\"none\"").is_err());
+        assert!(sonic_rs::from_str::<ClientAuthenticationMode>("\"none\"").is_err());
         Ok(())
     }
 
     #[test]
     fn minimum_protocol_version_round_trips() -> Result<(), Box<dyn Error>> {
         for (version, token) in [(MinimumProtocolVersion::Tls12, "tls1.2"), (MinimumProtocolVersion::Tls13, "tls1.3")] {
-            assert_eq!(serde_json::to_string(&version)?, format!("\"{token}\""));
-            assert_eq!(serde_json::from_str::<MinimumProtocolVersion>(&format!("\"{token}\""))?, version);
+            assert_eq!(sonic_rs::to_string(&version)?, format!("\"{token}\""));
+            assert_eq!(sonic_rs::from_str::<MinimumProtocolVersion>(&format!("\"{token}\""))?, version);
             assert_eq!(MinimumProtocolVersion::from_str(token)?, version);
             assert_eq!(version.to_string(), token);
         }
-        assert!(serde_json::from_str::<MinimumProtocolVersion>("\"tls12\"").is_err());
+        assert!(sonic_rs::from_str::<MinimumProtocolVersion>("\"tls12\"").is_err());
         assert!(MinimumProtocolVersion::from_str("tls12").is_err());
         Ok(())
     }

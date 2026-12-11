@@ -13,7 +13,7 @@
 /// constructed or parsed.
 ///
 /// The deserializer is a visitor rather than `<&str>::deserialize` so it works
-/// through `serde_json::from_value` (which hands over owned strings) as well
+/// through `sonic_rs::from_value` (which hands over owned strings) as well
 /// as through `from_str`.
 ///
 /// # Usage
@@ -68,28 +68,28 @@ macro_rules! constant_string {
 
 #[cfg(test)]
 mod tests {
-    use serde_json::Value;
+    use sonic_rs::Value;
 
     constant_string!(SampleType, "Sample");
 
     #[test]
     fn a_constant_string_serialises_to_exactly_its_literal() {
-        pretty_assertions::assert_eq!(serde_json::to_value(SampleType).expect("serialises"), serde_json::json!("Sample"));
+        pretty_assertions::assert_eq!(sonic_rs::to_value(&SampleType).expect("serialises"), sonic_rs::json!("Sample"));
         pretty_assertions::assert_eq!(SampleType.to_string(), "Sample");
     }
 
     #[test]
     fn a_constant_string_deserialises_from_its_literal_through_both_serde_entry_points() {
-        let from_str: SampleType = serde_json::from_str("\"Sample\"").expect("parses from a string");
+        let from_str: SampleType = sonic_rs::from_str("\"Sample\"").expect("parses from a string");
         pretty_assertions::assert_eq!(from_str, SampleType);
-        let from_value: SampleType = serde_json::from_value(Value::String("Sample".to_string())).expect("parses from a value");
+        let from_value: SampleType = sonic_rs::from_value(&Value::from("Sample")).expect("parses from a value");
         pretty_assertions::assert_eq!(from_value, SampleType);
     }
 
     #[test]
     fn a_constant_string_rejects_anything_but_its_literal() {
-        assert!(serde_json::from_str::<SampleType>("\"Other\"").is_err());
-        assert!(serde_json::from_value::<SampleType>(Value::String("Other".to_string())).is_err());
-        assert!(serde_json::from_value::<SampleType>(Value::Null).is_err());
+        assert!(sonic_rs::from_str::<SampleType>("\"Other\"").is_err());
+        assert!(sonic_rs::from_value::<SampleType>(&Value::from("Other")).is_err());
+        assert!(sonic_rs::from_value::<SampleType>(&Value::new()).is_err());
     }
 }

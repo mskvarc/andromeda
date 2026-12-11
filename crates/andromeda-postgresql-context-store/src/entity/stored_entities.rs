@@ -415,24 +415,25 @@ mod tests {
     use chrono::{TimeZone, Utc};
     use pretty_assertions::assert_eq;
     use sea_query::PostgresQueryBuilder;
-    use serde_json::json;
+    use sonic_rs::json;
     use std::cmp::Reverse;
 
     const EX: &str = "https://ex.org/";
 
-    fn property(value: i64) -> serde_json::Value {
+    fn property(value: i64) -> sonic_rs::Value {
         json!([{"@type": ["https://uri.etsi.org/ngsi-ld/Property"], "https://uri.etsi.org/ngsi-ld/hasValue": [{"@value": value}]}])
     }
 
     /// An Entity of type `Building` with the attributes `a`, `b` and `c` in
     /// that order, each holding `seed` plus its position.
     fn committed(id: &str, seed: i64) -> EntityState {
+        let (a, b, c) = (format!("{EX}a"), format!("{EX}b"), format!("{EX}c"));
         let document = json!([{
             "@id": id,
             "@type": [format!("{EX}Building")],
-            format!("{EX}a"): property(seed),
-            format!("{EX}b"): property(seed + 1),
-            format!("{EX}c"): property(seed + 2),
+            (a): property(seed),
+            (b): property(seed + 1),
+            (c): property(seed + 2),
         }]);
         let mut state = EntityState::from_slice(document.to_string().as_bytes()).expect("a stored entity");
         state.settle(

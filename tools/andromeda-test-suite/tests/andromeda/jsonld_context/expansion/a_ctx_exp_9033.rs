@@ -13,7 +13,7 @@ use andromeda_test_suite::{
 use googletest::prelude::*;
 use http::{HeaderValue, Method, StatusCode, header::ACCEPT};
 use ngsi_ld::model::{Entity, Proof, Property};
-use serde_json::Value as Json;
+use sonic_rs::{JsonContainerTrait, Value as Json};
 
 /// Pins: On a broker with remote @context fetching disabled, an Entity created under a user @context defining every
 /// term of its proof under another vocabulary, whose Property observed at 2026-07-01 carries an ngsildproof written
@@ -52,7 +52,7 @@ async fn a_ctx_exp_9033_a_broker_that_fetches_nothing_keeps_a_w3c_proof_unchange
     .append_header(ACCEPT, HeaderValue::from_static("application/json"));
     let answer = offline.send_unchecked(request).await;
     verify_that!(&answer, answered(StatusCode::OK))?;
-    let body: Json = serde_json::from_slice(answer?.body())?;
+    let body: Json = sonic_rs::from_slice(answer?.body())?;
     let evolution = &body["address"];
     let instances = evolution.as_array().map_or_else(|| vec![evolution], |instances| instances.iter().collect());
     expect_that!(instances, len(eq(1)));

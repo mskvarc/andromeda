@@ -18,7 +18,7 @@ use ngsi_ld::{
     http::headers::Accept,
     model::{Entity, ErrorType, NgsiLdMediaType},
 };
-use serde_json::Value;
+use sonic_rs::{JsonValueTrait, Value};
 
 /// Pins: a Batch Entity Creation that answers 207 does so as application/json with neither an @context member nor a
 /// Link header, even when application/ld+json was asked for, and reports the existing entity as `AlreadyExists`
@@ -48,7 +48,7 @@ async fn n_bat_res_0001_a_207_is_json_without_a_context_whatever_the_accept() ->
     expect_that!(header_value(received.head.headers(), &CONTENT_TYPE), some(starts_with("application/json")));
     expect_that!(header_values(received.head.headers(), &LINK), is_empty());
     // The absent `@context` member is a fact of the bytes, so the 207 document is read as received.
-    let document = serde_json::from_slice::<Value>(&received.body)?;
+    let document = sonic_rs::from_slice::<Value>(&received.body)?;
     expect_that!(document.is_object(), eq(true));
     expect_that!(&received.body, json_exists("$.success"));
     expect_that!(&received.body, json_absent("$['@context']"));

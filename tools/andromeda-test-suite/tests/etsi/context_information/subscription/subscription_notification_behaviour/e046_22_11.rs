@@ -9,7 +9,7 @@ use crate::context_information::subscription::subscription_notification_behaviou
 use andromeda_test_suite::{broker, comparison::matches_document, namespace::Namespace};
 use googletest::prelude::*;
 use ngsi_ld::subscription::SubscriptionId;
-use serde_json::{Value, json};
+use sonic_rs::{Array, JsonContainerTrait, JsonValueTrait, Value, json};
 
 /// Pins: Delete a language property via Merge Entity operation and check the received notification
 /// Clause: 5.8.6, 4.5.18
@@ -21,11 +21,11 @@ async fn e046_22_11_01_check_that_a_notification_is_sent_with_matching_entity_wh
     let deleted = StreetBuildingAttribute::Street;
     let (notification, building, _subscription) = street_building_deletion_notification(&namespace, &id, deleted, NullWrite::MergeEntity).await?;
     let body = notification.json()?;
-    expect_that!(body.pointer("/subscriptionId"), some(eq(&json!(id.to_string()))));
-    expect_that!(body.pointer("/data").and_then(Value::as_array).map(Vec::len), some(eq(1)));
-    expect_that!(body.pointer("/data/0/id"), some(eq(&json!(building.id.to_string()))));
+    expect_that!(body.pointer(&sonic_rs::pointer!["subscriptionId"]), some(eq(&json!(id.to_string()))));
+    expect_that!(body.pointer(&sonic_rs::pointer!["data"]).and_then(Value::as_array).map(Array::len), some(eq(1)));
+    expect_that!(body.pointer(&sonic_rs::pointer!["data", 0, "id"]), some(eq(&json!(building.id.to_string()))));
     expect_that!(
-        body.pointer("/data/0"),
+        body.pointer(&sonic_rs::pointer!["data", 0]),
         some(matches_document(street_building_after_deletion(&namespace, deleted)).hiding_everywhere("id"))
     );
 
@@ -43,11 +43,11 @@ async fn e046_22_11_02_check_that_a_notification_is_sent_with_matching_entity_wh
     let deleted = StreetBuildingAttribute::Street;
     let (notification, building, _subscription) = street_building_deletion_notification(&namespace, &id, deleted, NullWrite::UpdateAttributes).await?;
     let body = notification.json()?;
-    expect_that!(body.pointer("/subscriptionId"), some(eq(&json!(id.to_string()))));
-    expect_that!(body.pointer("/data").and_then(Value::as_array).map(Vec::len), some(eq(1)));
-    expect_that!(body.pointer("/data/0/id"), some(eq(&json!(building.id.to_string()))));
+    expect_that!(body.pointer(&sonic_rs::pointer!["subscriptionId"]), some(eq(&json!(id.to_string()))));
+    expect_that!(body.pointer(&sonic_rs::pointer!["data"]).and_then(Value::as_array).map(Array::len), some(eq(1)));
+    expect_that!(body.pointer(&sonic_rs::pointer!["data", 0, "id"]), some(eq(&json!(building.id.to_string()))));
     expect_that!(
-        body.pointer("/data/0"),
+        body.pointer(&sonic_rs::pointer!["data", 0]),
         some(matches_document(street_building_after_deletion(&namespace, deleted)).hiding_everywhere("id"))
     );
 
@@ -65,11 +65,11 @@ async fn e046_22_11_03_check_that_a_notification_is_sent_with_matching_entity_wh
     let deleted = StreetBuildingAttribute::Street;
     let (notification, building, _subscription) = street_building_deletion_notification(&namespace, &id, deleted, NullWrite::PartialAttributeUpdate).await?;
     let body = notification.json()?;
-    expect_that!(body.pointer("/subscriptionId"), some(eq(&json!(id.to_string()))));
-    expect_that!(body.pointer("/data").and_then(Value::as_array).map(Vec::len), some(eq(1)));
-    expect_that!(body.pointer("/data/0/id"), some(eq(&json!(building.id.to_string()))));
+    expect_that!(body.pointer(&sonic_rs::pointer!["subscriptionId"]), some(eq(&json!(id.to_string()))));
+    expect_that!(body.pointer(&sonic_rs::pointer!["data"]).and_then(Value::as_array).map(Array::len), some(eq(1)));
+    expect_that!(body.pointer(&sonic_rs::pointer!["data", 0, "id"]), some(eq(&json!(building.id.to_string()))));
     expect_that!(
-        body.pointer("/data/0"),
+        body.pointer(&sonic_rs::pointer!["data", 0]),
         some(matches_document(street_building_after_deletion(&namespace, deleted)).hiding_everywhere("id"))
     );
 

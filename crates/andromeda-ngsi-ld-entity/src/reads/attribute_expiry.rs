@@ -102,7 +102,7 @@ mod tests {
     use crate::entity_state::EntityState;
     use andromeda_ngsi_ld_lexicon::time::date_time::NgsiLdDateTime;
     use chrono::{DateTime, Utc};
-    use serde_json::{Value, json};
+    use sonic_rs::{JsonContainerTrait, JsonValueMutTrait, Value, json};
     use std::{borrow::Cow, sync::Arc};
 
     fn instant(raw: &str) -> DateTime<Utc> {
@@ -123,9 +123,9 @@ mod tests {
     fn state(members: &Value) -> EntityState {
         let mut node = json!({"@id": "urn:ngsi-ld:A", "@type": ["https://example.org/T"]});
         if let (Some(node), Some(members)) = (node.as_object_mut(), members.as_object()) {
-            node.extend(members.iter().map(|(key, value)| (key.clone(), value.clone())));
+            node.extend(members.iter());
         }
-        EntityState::from_slice(&serde_json::to_vec(&json!([node])).expect("JSON")).expect("a state")
+        EntityState::from_slice(&sonic_rs::to_vec(&json!([node])).expect("JSON")).expect("a state")
     }
 
     /// Clause 4.22: the entity is gone at its `expiresAt` itself, and an
@@ -224,6 +224,6 @@ mod tests {
     #[test]
     fn an_unparsable_instance_expiry_is_refused_when_decoding() {
         let document = json!([{"@id": "urn:ngsi-ld:A", "@type": ["https://example.org/T"], "https://example.org/speed": [instance(Some("not a date"), None)]}]);
-        assert!(EntityState::from_slice(&serde_json::to_vec(&document).expect("JSON")).is_err());
+        assert!(EntityState::from_slice(&sonic_rs::to_vec(&document).expect("JSON")).is_err());
     }
 }

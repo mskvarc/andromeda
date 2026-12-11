@@ -410,7 +410,7 @@ mod tests {
     use andromeda_ngsi_ld_request::query::{entity::parameters::EntityQueryParameters, temporal::TemporalQueryParameters};
     use andromeda_tenancy::{context_source_alias::ContextSourceAliases, tenant_ref::TenantRef};
     use http::StatusCode;
-    use serde_json::json;
+    use sonic_rs::json;
     use std::{
         num::{NonZeroU32, NonZeroUsize},
         ops::Range,
@@ -439,7 +439,7 @@ mod tests {
     /// The registration `id` of `Vehicle` under `mode` pointing at `source`,
     /// advertising `operations`.
     fn registration_of(source: &MockServer, id: &str, mode: &str, operations: &[&str]) -> ContextSourceRegistration {
-        serde_json::from_value(json!({
+        sonic_rs::from_value(&json!({
             "id": id,
             "type": "ContextSourceRegistration",
             "endpoint": endpoint(source),
@@ -482,10 +482,10 @@ mod tests {
     /// One page of `count` Vehicles numbered from `first`, pointing at `next`
     /// when given.
     fn page(first: usize, count: usize, next: Option<&str>) -> ResponseTemplate {
-        let entities: Vec<serde_json::Value> = (first..first + count)
+        let entities: Vec<sonic_rs::Value> = (first..first + count)
             .map(|number| json!({"id": format!("urn:ngsi-ld:Vehicle:{number:04}"), "type": "Vehicle"}))
             .collect();
-        let page = ResponseTemplate::new(StatusCode::OK).set_body_raw(serde_json::to_vec(&entities).expect("the page serializes"), "application/json");
+        let page = ResponseTemplate::new(StatusCode::OK).set_body_raw(sonic_rs::to_vec(&entities).expect("the page serializes"), "application/json");
         match next {
             Some(next) => page.insert_header("link", format!("<{next}>; rel=\"next\"")),
             None => page,
@@ -494,11 +494,11 @@ mod tests {
 
     /// One page holding the Vehicles `numbers` names, in that order.
     fn listed_page(numbers: &[usize]) -> ResponseTemplate {
-        let entities: Vec<serde_json::Value> = numbers
+        let entities: Vec<sonic_rs::Value> = numbers
             .iter()
             .map(|number| json!({"id": format!("urn:ngsi-ld:Vehicle:{number:04}"), "type": "Vehicle"}))
             .collect();
-        ResponseTemplate::new(StatusCode::OK).set_body_raw(serde_json::to_vec(&entities).expect("the page serializes"), "application/json")
+        ResponseTemplate::new(StatusCode::OK).set_body_raw(sonic_rs::to_vec(&entities).expect("the page serializes"), "application/json")
     }
 
     fn failure(status: StatusCode) -> ResponseTemplate {
@@ -554,7 +554,7 @@ mod tests {
     /// One temporal page of `count` Vehicles numbered from `first`, answered
     /// with `status`, pointing at `next` and carrying `content_range` when given.
     fn temporal_page(first: usize, count: usize, status: StatusCode, next: Option<&str>, content_range: Option<&str>) -> ResponseTemplate {
-        let entities: Vec<serde_json::Value> = (first..first + count)
+        let entities: Vec<sonic_rs::Value> = (first..first + count)
             .map(|number| {
                 json!({
                     "id": format!("urn:ngsi-ld:Vehicle:{number:04}"),
@@ -563,7 +563,7 @@ mod tests {
                 })
             })
             .collect();
-        let page = ResponseTemplate::new(status).set_body_raw(serde_json::to_vec(&entities).expect("the page serializes"), "application/json");
+        let page = ResponseTemplate::new(status).set_body_raw(sonic_rs::to_vec(&entities).expect("the page serializes"), "application/json");
         let page = match next {
             Some(next) => page.insert_header("link", format!("<{next}>; rel=\"next\"")),
             None => page,
@@ -802,7 +802,7 @@ mod tests {
         let source = source().await;
         answer_in_turn(&source, "GET", QUERY_PATH, [page(0, 2, None)]).await;
         let mut unresolvable = registration(&source, &["queryEntity"]);
-        unresolvable.access.context_source_info = serde_json::from_value(json!([
+        unresolvable.access.context_source_info = sonic_rs::from_value(&json!([
             {"key": "jsonldContext", "value": "http://contexts.invalid/never-fetched.jsonld"}
         ]))
         .expect("valid context source info");
@@ -1335,12 +1335,12 @@ mod tests {
     /// instance per `(value, observedAt)`, each identified by its value,
     /// answered with `status` and carrying `content_range` when given.
     fn history_page(instances: &[(i64, &str)], status: StatusCode, content_range: Option<&str>) -> ResponseTemplate {
-        let speed: Vec<serde_json::Value> = instances
+        let speed: Vec<sonic_rs::Value> = instances
             .iter()
             .map(|(value, at)| json!({"type": "Property", "value": value, "observedAt": at, "instanceId": format!("urn:ngsi-ld:instance:{value}")}))
             .collect();
         let entities = json!([{"id": "urn:ngsi-ld:Vehicle:0000", "type": "Vehicle", "speed": speed}]);
-        let page = ResponseTemplate::new(status).set_body_raw(serde_json::to_vec(&entities).expect("the page serializes"), "application/json");
+        let page = ResponseTemplate::new(status).set_body_raw(sonic_rs::to_vec(&entities).expect("the page serializes"), "application/json");
         match content_range {
             Some(content_range) => page.insert_header("content-range", content_range),
             None => page,

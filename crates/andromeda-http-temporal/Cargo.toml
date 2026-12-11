@@ -40,7 +40,7 @@ axum = "0.8.9"
 chrono = "0.4.45"
 futures = "0.3.34"
 serde = { version = "1.0.230", features = ["derive"] }
-serde_json = "1.0.157"
+sonic-rs = "0.5.12"
 tower = "0.5.3"
 tracing = "0.1.44"
 typed-builder = "0.23.2"
@@ -49,5 +49,6 @@ typed-builder = "0.23.2"
 andromeda-architecture-checks.workspace = true
 pretty_assertions = "1.4.1"
 serde_urlencoded = "0.7.1"
+sonic-rs = { version = "0.5.12", features = ["sort_keys"] }
 tokio = { version = "1.54.1", features = ["macros", "rt"] }
 tower = { version = "0.5.3", features = ["util"] }

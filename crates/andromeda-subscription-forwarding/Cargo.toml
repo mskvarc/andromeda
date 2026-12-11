@@ -26,6 +26,7 @@ andromeda-ngsi-ld-entity.workspace = true
 andromeda-ngsi-ld-expansion.workspace = true
 andromeda-ngsi-ld-lexicon.workspace = true
 andromeda-ngsi-ld-model.workspace = true
+andromeda-ngsi-ld-number.workspace = true
 andromeda-ngsi-ld-query.workspace = true
 andromeda-ngsi-ld-render.workspace = true
 andromeda-ngsi-ld-representation.workspace = true
@@ -39,7 +40,7 @@ futures = "0.3.34"
 indexmap = "2.14.2"
 lockable = { version = "0.2.0", default-features = false }
 serde = { version = "1.0.230", features = ["derive"] }
-serde_json = { version = "1.0.157", features = ["arbitrary_precision", "raw_value"] }
+sonic-rs = "0.5.12"
 strum = { version = "0.28.0", features = ["derive"] }
 thiserror = "2.0.21"
 tracing = "0.1.44"
@@ -54,5 +55,6 @@ andromeda-ngsi-ld-vocabulary.workspace = true
 async-trait = "0.1.92"
 http = "1.6.0"
 pretty_assertions = "1.4.1"
+sonic-rs = { version = "0.5.12", features = ["sort_keys"] }
 tokio = { version = "1.54.1", features = ["macros", "rt", "sync", "time"] }
 wiremock = "0.6.5"

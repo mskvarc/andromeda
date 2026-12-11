@@ -10,10 +10,9 @@
 
 use crate::{error::TemporalResultExt, state::TemporalTenantState};
 use andromeda_http_extraction::{context::ContextUrl, context_target::ExistingTargetedTenantState, temporal_delete_query::TemporalDeleteQuery};
-use andromeda_http_response::problem_response::ProblemResponse;
+use andromeda_http_response::{json_body::JsonBody, problem_response::ProblemResponse};
 use andromeda_temporal::delete_by_query::TemporalDeleteOutcome;
 use axum::{
-    Json,
     extract::OriginalUri,
     http::StatusCode,
     response::{IntoResponse, Response},
@@ -46,7 +45,7 @@ pub(crate) async fn delete_by_query(
     match outcome {
         // A dry run removed nothing and reports what it would have; the count is
         // the vendor extension's own response shape, not an NGSI-LD collection.
-        TemporalDeleteOutcome::DryRun { would_delete } => Ok((StatusCode::OK, Json(WouldDelete { deleted: would_delete })).into_response()),
+        TemporalDeleteOutcome::DryRun { would_delete } => Ok(JsonBody::new(StatusCode::OK, WouldDelete { deleted: would_delete }).into_response()),
         TemporalDeleteOutcome::Deleted { .. } => Ok(StatusCode::NO_CONTENT.into_response()),
     }
 }

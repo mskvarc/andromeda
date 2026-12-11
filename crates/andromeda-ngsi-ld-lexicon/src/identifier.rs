@@ -239,17 +239,17 @@ mod tests {
 
     #[test]
     fn deserialising_an_over_long_identifier_fails_with_its_length() {
-        let json = serde_json::Value::String(urn_of_length(IDENTIFIER_BYTE_LIMIT + 1));
-        let error = serde_json::from_value::<Identifier>(json).expect_err("an over-long identifier");
+        let json = sonic_rs::Value::from(&urn_of_length(IDENTIFIER_BYTE_LIMIT + 1));
+        let error = sonic_rs::from_value::<Identifier>(&json).expect_err("an over-long identifier");
         assert!(error.to_string().contains("1025 bytes"), "{error}");
     }
 
     #[test]
     fn an_identifier_round_trips_through_json_as_its_uri() {
         let identifier: Identifier = "urn:ngsi-ld:Building:001".parse().expect("a valid identifier");
-        let json = serde_json::to_string(&identifier).expect("serialises");
+        let json = sonic_rs::to_string(&identifier).expect("serialises");
         assert_eq!(json, "\"urn:ngsi-ld:Building:001\"");
-        assert_eq!(serde_json::from_str::<Identifier>(&json).expect("deserialises"), identifier);
+        assert_eq!(sonic_rs::from_str::<Identifier>(&json).expect("deserialises"), identifier);
     }
 
     /// A reference is any URI; it is an identifier only when it is short enough

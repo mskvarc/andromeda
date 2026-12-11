@@ -17,7 +17,7 @@ use crate::reassembly_harness::{
 use andromeda_ngsi_ld_entity::entity_state::EntityState;
 use andromeda_ngsi_ld_query::projection::written_projection_list::WrittenProjectionList;
 use andromeda_subscription::forwarding_hook::ForwardedCopy;
-use serde_json::{Map, Value, json};
+use sonic_rs::{JsonContainerTrait, JsonValueTrait, Object, Value, json};
 
 /// The type of a Property in the stored form of an entity.
 const PROPERTY: &str = "https://uri.etsi.org/ngsi-ld/Property";
@@ -28,13 +28,13 @@ const HAS_VALUE: &str = "https://uri.etsi.org/ngsi-ld/hasValue";
 /// A `Vehicle` of the entity `id` in the compact form a source notifies it in,
 /// holding `attributes`.
 fn compact_vehicle(id: &str, attributes: &[(&str, Value)]) -> Value {
-    let mut entity = Map::new();
-    entity.insert("id".to_owned(), json!(id));
-    entity.insert("type".to_owned(), json!("Vehicle"));
+    let mut entity = Object::new();
+    entity.insert("id", json!(id));
+    entity.insert("type", json!("Vehicle"));
     for (name, node) in attributes {
-        entity.insert((*name).to_owned(), node.clone());
+        entity.insert(name, node.clone());
     }
-    Value::Object(entity)
+    Value::from(entity)
 }
 
 /// A Property of `value` in the compact form.
@@ -45,13 +45,13 @@ fn property(value: &Value) -> Value {
 /// A `Vehicle` of the entity `id` as this broker stores it, holding Properties
 /// of `attributes`.
 fn held_vehicle(id: &str, attributes: &[(&str, Value)]) -> EntityState {
-    let mut node = Map::new();
-    node.insert("@id".to_owned(), json!(id));
-    node.insert("@type".to_owned(), json!([default_iri("Vehicle")]));
+    let mut node = Object::new();
+    node.insert("@id", json!(id));
+    node.insert("@type", json!([default_iri("Vehicle")]));
     for (name, value) in attributes {
-        node.insert(default_iri(name), json!([{"@type": [PROPERTY], HAS_VALUE: [{"@value": value}]}]));
+        node.insert(&default_iri(name), json!([{"@type": [PROPERTY], HAS_VALUE: [{"@value": value}]}]));
     }
-    EntityState::from_slice(&serde_json::to_vec(&json!([node])).expect("the entity writes")).expect("a stored entity decodes")
+    EntityState::from_slice(&sonic_rs::to_vec(&json!([node])).expect("the entity writes")).expect("a stored entity decodes")
 }
 
 /// The notification a source posts under the copy it holds, carrying `data`.
@@ -68,7 +68,11 @@ fn notification(data: &Value) -> Value {
 /// The entities of the notification the local subscriber was sent, none when it
 /// was sent no notification.
 async fn relayed(scene: &mut ReassemblyScene) -> Vec<Value> {
-    scene.delivered().await.and_then(|sent| sent["data"].as_array().cloned()).unwrap_or_default()
+    scene
+        .delivered()
+        .await
+        .and_then(|sent| sent["data"].as_array().map(|data| data.iter().cloned().collect()))
+        .unwrap_or_default()
 }
 
 /// The identifiers of `entities`, in order.
@@ -79,7 +83,9 @@ fn ids(entities: &[Value]) -> Vec<&str> {
 /// The stored form of a `pick` or `omit`, one list per element.
 fn stored_projection(lists: &[&str]) -> Value {
     let parsed: Vec<WrittenProjectionList> = lists.iter().map(|raw| raw.parse().expect("a valid projection list")).collect();
-    serde_json::to_value(parsed).expect("the projection serializes")
+    sonic_rs::to_string(&parsed)
+        .and_then(|text| sonic_rs::from_str::<Value>(&text))
+        .expect("the projection serializes")
 }
 
 /// Table 5.3.1-1 and clause 5.8.6: an entity that cannot be read leaves the
@@ -513,7 +519,7 @@ async fn the_structural_projection_applies() {
     let mut scene = ReassemblyScene::start(SceneSpec {
         subscription_members: json!({"notification": {
             "format": "normalized",
-            "pick": stored_projection(&["id", &default_iri("speed")])
+            "pick": stored_projection(&["id", default_iri("speed")])
         }}),
         ..SceneSpec::default()
     })
@@ -529,7 +535,7 @@ async fn the_structural_projection_applies() {
     let [entity] = entities.as_slice() else {
         panic!("one entity is relayed, got {entities:?}");
     };
-    let mut members: Vec<&str> = entity.as_object().into_iter().flatten().map(|(name, _)| name.as_str()).collect();
+    let mut members: Vec<&str> = entity.as_object().into_iter().flatten().map(|(name, _)| name).collect();
     members.sort_unstable();
     pretty_assertions::assert_eq!(members, vec!["id", "speed"], "{entity}");
 }

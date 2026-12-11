@@ -21,7 +21,7 @@ use ngsi_ld::{
     registration::{CSourceRegistration, RegistrationId, RegistrationInfo},
     subscription::{Endpoint, NotificationParams, Subscription, SubscriptionId},
 };
-use serde_json::{Value, json};
+use sonic_rs::{JsonValueTrait, Value, ValueRef, json};
 
 /// The `@context` every case names: a document under the unreachable origin, in the namespace of the case.
 fn unretrievable_context(namespace: &Namespace) -> Result<Context> {
@@ -39,11 +39,11 @@ fn in_body(broker: &BrokerClient, context: Context) -> Result<BrokerClient> {
 
 /// Whether a `title` holds a string, array or object with at least one member.
 fn non_empty(value: &Value) -> bool {
-    match value {
-        Value::String(text) => !text.is_empty(),
-        Value::Array(items) => !items.is_empty(),
-        Value::Object(members) => !members.is_empty(),
-        Value::Null | Value::Bool(_) | Value::Number(_) => false,
+    match value.as_ref() {
+        ValueRef::String(text) => !text.is_empty(),
+        ValueRef::Array(items) => !items.is_empty(),
+        ValueRef::Object(members) => !members.is_empty(),
+        ValueRef::Null | ValueRef::Bool(_) | ValueRef::Number(_) => false,
     }
 }
 
@@ -140,12 +140,18 @@ async fn e043_01_04_batch_entity_create() -> Result<()> {
     let create = BatchCreate::builder().entities(&entities).build();
     let answer = send_to(&client, &create, "entityOperations/create").await;
     verify_that!(&answer, answered(StatusCode::MULTI_STATUS))?;
-    let body: Value = serde_json::from_slice(answer?.body())?;
+    let body: Value = sonic_rs::from_slice(answer?.body())?;
     let unavailable = json!("https://uri.etsi.org/ngsi-ld/errors/LdContextNotAvailable");
-    expect_that!(body.pointer("/errors/0/error/type"), some(eq(&unavailable)));
-    expect_that!(body.pointer("/errors/1/error/type"), some(eq(&unavailable)));
-    expect_that!(body.pointer("/errors/0/error/title").is_some_and(non_empty), is_true());
-    expect_that!(body.pointer("/errors/1/error/title").is_some_and(non_empty), is_true());
+    expect_that!(body.pointer(&sonic_rs::pointer!["errors", 0, "error", "type"]), some(eq(&unavailable)));
+    expect_that!(body.pointer(&sonic_rs::pointer!["errors", 1, "error", "type"]), some(eq(&unavailable)));
+    expect_that!(
+        body.pointer(&sonic_rs::pointer!["errors", 0, "error", "title"]).is_some_and(non_empty),
+        is_true()
+    );
+    expect_that!(
+        body.pointer(&sonic_rs::pointer!["errors", 1, "error", "title"]).is_some_and(non_empty),
+        is_true()
+    );
     let ids = entities.map(|entity| entity.id);
     broker.entities().batch_delete(&ids).send().await.any_answer();
     Ok(())

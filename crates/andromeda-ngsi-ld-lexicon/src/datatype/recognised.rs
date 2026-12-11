@@ -206,7 +206,7 @@ mod tests {
     }
 
     fn number(text: &str) -> JsonNumber {
-        serde_json::from_str(text).expect("a number")
+        sonic_rs::from_str(text).expect("a number")
     }
 
     #[test]

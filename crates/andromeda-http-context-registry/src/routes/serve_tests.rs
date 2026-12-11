@@ -39,7 +39,7 @@ use axum::{
     response::Response,
 };
 use futures::future::BoxFuture;
-use serde_json::{Value, json};
+use sonic_rs::{JsonValueTrait, Value, json};
 use std::{num::NonZeroUsize, sync::Arc};
 use tower::ServiceExt;
 use url::Url;
@@ -189,7 +189,7 @@ async fn answer(method: Method, uri: &str, headers: &[(&str, &str)]) -> Response
 /// The `ProblemDetails` `type` a response body names, by its last segment.
 async fn problem_type(response: Response) -> Option<String> {
     let body = to_bytes(response.into_body(), usize::MAX).await.expect("a readable body");
-    let problem: Value = serde_json::from_slice(&body).ok()?;
+    let problem: Value = sonic_rs::from_slice(&body).ok()?;
     problem["type"].as_str().and_then(|uri| uri.rsplit('/').next()).map(str::to_owned)
 }
 
@@ -392,7 +392,7 @@ async fn a_context_document_past_the_json_value_limit_is_a_413() {
 
     pretty_assertions::assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE);
     let body = to_bytes(response.into_body(), usize::MAX).await.expect("a readable body");
-    let problem: Value = serde_json::from_slice(&body).expect("a problem detail");
+    let problem: Value = sonic_rs::from_slice(&body).expect("a problem detail");
     pretty_assertions::assert_eq!(problem["type"], "https://uri.etsi.org/ngsi-ld/errors/RequestEntityTooLarge");
     pretty_assertions::assert_eq!(problem["instance"], "/jsonldContexts");
     let detail = problem["detail"].as_str().expect("a detail");
@@ -430,9 +430,36 @@ async fn a_creation_body_that_is_not_json_is_an_invalid_request_in_the_shared_wo
 
     pretty_assertions::assert_eq!(response.status(), StatusCode::BAD_REQUEST);
     let body = to_bytes(response.into_body(), usize::MAX).await.expect("a readable body");
-    let problem: Value = serde_json::from_slice(&body).expect("a problem detail");
+    let problem: Value = sonic_rs::from_slice(&body).expect("a problem detail");
     pretty_assertions::assert_eq!(problem["type"], "https://uri.etsi.org/ngsi-ld/errors/InvalidRequest");
     pretty_assertions::assert_eq!(problem["instance"], "/jsonldContexts");
+    let detail = problem["detail"].as_str().expect("a detail");
+    assert!(detail.starts_with("request body is not a JSON document:"), "{detail}");
+}
+
+/// RFC 8259 section 8.1: JSON text is UTF-8, so a creation body holding a
+/// string of other bytes is no JSON document, the `InvalidRequest` of clause
+/// 5.5.4.
+#[tokio::test]
+async fn a_creation_body_that_is_not_utf_8_is_an_invalid_request() {
+    let text: &'static [u8] = b"{\"a\":\"\xff\xfe\"}";
+    let request = Request::builder()
+        .method(Method::POST)
+        .uri("/jsonldContexts")
+        .header("host", "broker.example")
+        .header("content-type", "application/json")
+        .header("content-length", text.len())
+        .body(Body::from(text))
+        .expect("a valid request");
+    let response = match routes().oneshot(request).await {
+        Ok(response) => response,
+        Err(never) => match never {},
+    };
+
+    pretty_assertions::assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    let body = to_bytes(response.into_body(), usize::MAX).await.expect("a readable body");
+    let problem: Value = sonic_rs::from_slice(&body).expect("a problem detail");
+    pretty_assertions::assert_eq!(problem["type"], "https://uri.etsi.org/ngsi-ld/errors/InvalidRequest");
     let detail = problem["detail"].as_str().expect("a detail");
     assert!(detail.starts_with("request body is not a JSON document:"), "{detail}");
 }

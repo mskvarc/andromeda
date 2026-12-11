@@ -50,7 +50,7 @@ impl Writers {
         reads: Reads,
         probes: &mut Probes<'_>,
         written: &str,
-        expected: &serde_json::Value,
+        expected: &sonic_rs::Value,
     ) -> Result<()> {
         let node = property(written);
         self.expect_stored(core, reads, probes, Written::Attribute(&node), Place::Attribute("value"), expected)
@@ -71,7 +71,7 @@ impl Writers {
         probes: &mut Probes<'_>,
         written: Written<'_>,
         place: Place<'_>,
-        expected: &serde_json::Value,
+        expected: &sonic_rs::Value,
     ) -> Result<()> {
         let under_aliasing = (reads == Reads::CoreAndAliasing).then_some(expected);
         self.expect_read(core, probes, written, place, expected, under_aliasing).await
@@ -89,8 +89,8 @@ impl Writers {
         core: &BrokerClient,
         probes: &mut Probes<'_>,
         written: &str,
-        core_answer: &serde_json::Value,
-        aliasing_answer: &serde_json::Value,
+        core_answer: &sonic_rs::Value,
+        aliasing_answer: &sonic_rs::Value,
     ) -> Result<()> {
         let node = property(written);
         self.expect_read(
@@ -113,8 +113,8 @@ impl Writers {
         probes: &mut Probes<'_>,
         written: Written<'_>,
         place: Place<'_>,
-        core_answer: &serde_json::Value,
-        aliasing_answer: Option<&serde_json::Value>,
+        core_answer: &sonic_rs::Value,
+        aliasing_answer: Option<&sonic_rs::Value>,
     ) -> Result<()> {
         let retrieve = Reading {
             call: Call::Retrieve,

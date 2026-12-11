@@ -319,6 +319,7 @@ mod tests {
         rekeyed,
     };
     use andromeda_context_space::{context_target::ContextTarget, snapshot_key::SnapshotKey, snapshot_target::SnapshotTarget};
+    use andromeda_json_literal::raw_json::RawJson;
     use andromeda_postgresql_attribute_instance::{
         name_keys::NameKeys,
         stored_json::StoredJson,
@@ -336,7 +337,6 @@ mod tests {
         entity_key::EntityKey,
     };
     use pretty_assertions::assert_eq;
-    use serde_json::value::RawValue;
 
     fn grain(entity_key: i64, dataset_key: &str) -> ListedGrain {
         ListedGrain {
@@ -371,7 +371,7 @@ mod tests {
                 attribute_name_key: AttributeNameKey::from(5),
                 dataset_id: None,
                 attribute_kind: AttributeKind::Property,
-                value: StoredValue::Object(StoredJson::new(RawValue::from_string(json.to_owned()).expect("JSON"))),
+                value: StoredValue::Object(StoredJson::new(RawJson::validated(json.to_owned()).expect("JSON"))),
                 value_type_key: None,
                 object_type_keys: Vec::new(),
                 unit_code: None,

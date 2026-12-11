@@ -42,6 +42,6 @@ mod tests {
             .expect("valid JSON")
             .read_as(GeometryType::Polygon)
             .expect("a polygon");
-        pretty_assertions::assert_eq!(serde_json::to_string(&CoordinatesMember::new(&geometry)).expect("serializes"), text);
+        pretty_assertions::assert_eq!(sonic_rs::to_string(&CoordinatesMember::new(&geometry)).expect("serializes"), text);
     }
 }

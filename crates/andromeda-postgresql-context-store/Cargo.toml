@@ -40,6 +40,7 @@ andromeda-postgresql-branch.workspace = true
 andromeda-postgresql-collation.workspace = true
 andromeda-postgresql-context-query.workspace = true
 andromeda-postgresql-encoding.workspace = true
+andromeda-postgresql-json.workspace = true
 andromeda-postgresql-name-dictionary.workspace = true
 andromeda-postgresql-pool.workspace = true
 andromeda-postgresql-query.workspace = true
@@ -65,9 +66,9 @@ iri-rs = { version = "4.1.1", features = ["serde", "static"] }
 mediatype = "0.23.0"
 sea-query = { version = "1.0.2", features = ["backend-postgres", "postgres-array", "with-chrono", "with-uuid"] }
 serde = { version = "1.0.230", features = ["derive", "rc"] }
-serde_json = { version = "1.0.157", features = ["arbitrary_precision", "raw_value"] }
 sha2 = "0.11.3"
-sqlx = { version = "0.9.1", features = ["runtime-tokio", "postgres", "json", "chrono", "uuid"] }
+sonic-rs = "0.5.12"
+sqlx = { version = "0.9.1", default-features = false, features = ["chrono", "macros", "migrate", "postgres", "runtime-tokio", "uuid"] }
 strum = { version = "0.28.0", features = ["derive"] }
 thiserror = "2.0.21"
 tokio = { version = "1.54.1", features = ["rt", "sync", "time"] }
@@ -85,6 +86,7 @@ cefact-units = "1.0.0"
 insta = "1.49.0"
 pretty_assertions = "1.4.1"
 proptest = "1.12.0"
+sonic-rs = { version = "0.5.12", features = ["sort_keys"] }
 tokio = { version = "1.54.1", features = ["full"] }
 
 # Snapshot assertions reach insta through a macro that expands in this crate, which cargo-machete cannot see.

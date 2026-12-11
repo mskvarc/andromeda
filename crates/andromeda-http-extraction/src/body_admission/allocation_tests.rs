@@ -34,22 +34,22 @@ const JSON_VALUES: usize = 1_000;
 
 /// Allocations admitting the `application/json` Entity body of 50 and of 100
 /// attributes, read under the Core @context.
-const CORE_ENTITY_BODY_ADMISSION_ALLOCATIONS: [u64; 2] = [207, 408];
+const CORE_ENTITY_BODY_ADMISSION_ALLOCATIONS: [u64; 2] = [10, 11];
 
 /// Allocations admitting the `application/ld+json` Entity body of 50 and of
 /// 100 attributes carrying the user @context that gives `a0` a container.
-const USER_CONTEXT_ENTITY_BODY_ADMISSION_ALLOCATIONS: [u64; 2] = [221, 422];
+const USER_CONTEXT_ENTITY_BODY_ADMISSION_ALLOCATIONS: [u64; 2] = [16, 17];
 
 /// Allocations admitting the Polygon body of 10,000 and of 20,000 fractional
 /// ordinates.
-const FRACTIONAL_POLYGON_BODY_ADMISSION_ALLOCATIONS: [u64; 2] = [20_006, 40_006];
+const FRACTIONAL_POLYGON_BODY_ADMISSION_ALLOCATIONS: [u64; 2] = [8, 8];
 
 /// Allocations admitting the Polygon body of 10,000 and of 20,000 integral
 /// ordinates.
-const INTEGRAL_POLYGON_BODY_ADMISSION_ALLOCATIONS: [u64; 2] = [10_006, 20_006];
+const INTEGRAL_POLYGON_BODY_ADMISSION_ALLOCATIONS: [u64; 2] = [8, 8];
 
 /// Allocations admitting the `JsonProperty` body of 1,000 and of 2,000 values.
-const JSON_PROPERTY_BODY_ADMISSION_ALLOCATIONS: [u64; 2] = [861, 1_712];
+const JSON_PROPERTY_BODY_ADMISSION_ALLOCATIONS: [u64; 2] = [13, 14];
 
 /// The body `text` as the request extraction hands it to admission, under the
 /// default request limits: 4,000,000 request values, 1,000,000 geometry

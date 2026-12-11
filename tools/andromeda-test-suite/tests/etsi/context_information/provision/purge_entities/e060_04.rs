@@ -9,6 +9,7 @@ use andromeda_test_suite::{broker, namespace::Namespace, problem::answered, voca
 use googletest::prelude::*;
 use http::StatusCode;
 use ngsi_ld::model::AttributeName;
+use sonic_rs::JsonValueTrait;
 
 /// Pins: Check that purge entities with drop parameter removes only the specified attributes while keeping the entities
 /// Clause: 5.6.21, 6.4.3.3

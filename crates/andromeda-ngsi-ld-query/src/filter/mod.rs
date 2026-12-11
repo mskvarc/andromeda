@@ -194,9 +194,9 @@ mod tests {
         // resource that is read back must yield a filter that parses to the
         // same tree.
         let raw = "speed>50;brandName==\"Mercedes\"";
-        let json = serde_json::to_string(&raw.parse::<Filter<Written>>().expect("valid filter")).expect("serialises");
+        let json = sonic_rs::to_string(&raw.parse::<Filter<Written>>().expect("valid filter")).expect("serialises");
         pretty_assertions::assert_eq!(json, format!("{raw:?}"));
-        let decoded: Filter<Written> = serde_json::from_str(&json).expect("deserialises");
+        let decoded: Filter<Written> = sonic_rs::from_str(&json).expect("deserialises");
         pretty_assertions::assert_eq!(decoded, raw.parse::<Filter<Written>>().expect("valid filter"));
     }
 
@@ -221,7 +221,7 @@ mod tests {
 
     #[test]
     fn a_malformed_filter_is_rejected_when_the_resource_is_deserialized() {
-        let error = serde_json::from_str::<Filter<Written>>("\"speed>\"").expect_err("must reject");
+        let error = sonic_rs::from_str::<Filter<Written>>("\"speed>\"").expect_err("must reject");
         assert!(error.to_string().contains("q expression"), "got {error}");
     }
 }

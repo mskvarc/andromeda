@@ -294,7 +294,7 @@ mod tests {
     use andromeda_ngsi_ld_query::filter::language_targeting::LanguageTargeting;
     use andromeda_ngsi_ld_request::query::entity::parameters::EntityQueryParameters;
     use pretty_assertions::{assert_eq, assert_ne};
-    use serde_json::json;
+    use sonic_rs::json;
 
     fn params(query: &str) -> EntityQueryParameters {
         serde_urlencoded::from_str(query).expect("valid query string")

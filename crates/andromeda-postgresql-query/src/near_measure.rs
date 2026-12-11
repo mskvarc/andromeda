@@ -115,8 +115,8 @@ mod tests {
     use andromeda_postgresql_seaquery::assert_statement_snapshot;
     use sea_query::{Alias, Expr, Query, SelectStatement, SimpleExpr};
 
-    fn geometry(value: serde_json::Value) -> Geometry {
-        serde_json::from_value::<Geometry>(value).expect("a test geometry parses")
+    fn geometry(value: &sonic_rs::Value) -> Geometry {
+        sonic_rs::from_value::<Geometry>(value).expect("a test geometry parses")
     }
 
     fn subject() -> StoredGeometry {
@@ -133,13 +133,13 @@ mod tests {
     }
 
     fn square() -> Geometry {
-        geometry(serde_json::json!({ "type": "Polygon", "coordinates": [[[0, 0], [10, 0], [10, 10], [0, 10], [0, 0]]] }))
+        geometry(&sonic_rs::json!({ "type": "Polygon", "coordinates": [[[0, 0], [10, 0], [10, 10], [0, 10], [0, 0]]] }))
     }
 
     /// A Point has no edge to misread, so the tree decides alone.
     #[test]
     fn a_point_reference_is_measured_by_the_tree_alone() {
-        let point = geometry(serde_json::json!({ "type": "Point", "coordinates": [180, 0] }));
+        let point = geometry(&sonic_rs::json!({ "type": "Point", "coordinates": [180, 0] }));
         assert_statement_snapshot!(
             "near-measure-a-point-reference-is-measured-by-the-tree-alone",
             render(near_expression(&subject(), reference, point.form(), Some(25_000.0), Some(10.0)).expect("renders"))

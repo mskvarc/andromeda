@@ -15,7 +15,7 @@ use ngsi_ld::{
     http::{ContextDelivery, headers::Accept, operation::QueryMethod},
     model::{Entity, NgsiLdMediaType, Property, Value},
 };
-use serde_json::json;
+use sonic_rs::json;
 
 /// Pins: Query Entities by POST under a body @context `[{"@base": <base>}, core]` over an Entity whose Property `ref`
 /// holds the node reference `{"id": <n1>}`, written under the core @context, answers 200 with `ref.value` as

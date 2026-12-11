@@ -21,7 +21,7 @@ use andromeda_ngsi_ld_query::{
     name_stage::{Expanded, Written},
     type_selection::TypeSelection,
 };
-use serde_json::{Value, json};
+use sonic_rs::{Value, json};
 
 /// The selector `raw` expands to under the core context.
 async fn expanded(service: &EntityService, raw: &str) -> TypeSelection<Expanded> {
@@ -34,8 +34,8 @@ async fn expanded(service: &EntityService, raw: &str) -> TypeSelection<Expanded>
 }
 
 /// Build an [`EntityPatch`] from a compact fixture payload.
-fn patch<M: MemberReading>(payload: Value) -> EntityPatch<M> {
-    serde_json::from_value(payload).expect("the fixture patch is a valid entity patch")
+fn patch<M: MemberReading>(payload: &Value) -> EntityPatch<M> {
+    sonic_rs::from_value(payload).expect("the fixture patch is a valid entity patch")
 }
 
 /// The selectors the stored Building satisfies.
@@ -116,14 +116,14 @@ selector_tests! {
     replace_entity => |service, entity| async {
         let admitted = admitted_entity::<ReplaceEntity>(
             service,
-            &patch(json!({"type": "Building", "name": {"type": "Property", "value": "lobby"}})),
+            &patch(&json!({"type": "Building", "name": {"type": "Property", "value": "lobby"}})),
             &core_context(),
         )
         .await;
         service.replace_entity(&live_target(), entity, admitted).await
     },
     merge_entity => |service, entity| async {
-        let fragment = patch(json!({"category": {"type": "Property", "value": "retail"}}));
+        let fragment = patch(&json!({"category": {"type": "Property", "value": "retail"}}));
         let admitted = admitted_entity::<MergeEntity>(service, &fragment, &core_context()).await;
         let context = admitted_context(service, &core_context()).await;
         service.merge(&live_target(), entity, &fragment, admitted, &context, MergeOptions::default()).await

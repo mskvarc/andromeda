@@ -1,6 +1,6 @@
 use crate::comparison::{ContextRule, matches_document};
 use googletest::prelude::*;
-use serde_json::json;
+use sonic_rs::json;
 
 #[gtest]
 fn an_object_with_the_expected_members_agrees_whatever_their_order() {

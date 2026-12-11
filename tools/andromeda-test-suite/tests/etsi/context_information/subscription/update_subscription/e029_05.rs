@@ -22,7 +22,7 @@ use ngsi_ld::{
     query::EntitySelector,
     subscription::{SubscriptionFragment, SubscriptionId},
 };
-use serde_json::json;
+use sonic_rs::json;
 use url::Url;
 
 /// `Update Subscription` of `id` that names the entity type `Vehicle` and a keyValues notification to `uri`, sent by

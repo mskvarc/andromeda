@@ -61,7 +61,7 @@ pub enum GeoQError {
     Coordinates {
         /// The JSON parse failure.
         #[source]
-        source: serde_json::Error,
+        source: sonic_rs::Error,
     },
     /// The `geometry` and `coordinates` did not form a usable RFC 7946
     /// geometry.
@@ -184,7 +184,7 @@ mod tests {
         name_stage::{Expanded, Written},
     };
     use andromeda_ngsi_ld_vocabulary::expanded::properties as expanded_properties;
-    use serde_json::{Value, json};
+    use sonic_rs::{Value, json};
     use std::num::NonZeroUsize;
 
     const SUBSCRIPTION: &str = "urn:ngsi-ld:Subscription:test";
@@ -205,7 +205,7 @@ mod tests {
     /// both is refused unless the band extension is on.
     #[test]
     fn a_geo_q_distance_band_is_admitted_only_under_the_extension() {
-        let band = geo_q(json!({"georel": "near;minDistance==500;maxDistance==10000", "geometry": "Point", "coordinates": [13.4, 52.5]}));
+        let band = geo_q(&json!({"georel": "near;minDistance==500;maxDistance==10000", "geometry": "Point", "coordinates": [13.4, 52.5]}));
         let refused = admit_geo_q(&band, limits(4)).expect_err("the band is refused");
         assert!(
             matches!(
@@ -229,18 +229,18 @@ mod tests {
     }
 
     /// The `geoQ` a request writes, read as the request model reads it.
-    fn geo_q(wire: Value) -> GeoConstraint<Written> {
-        serde_json::from_value(wire).expect("a readable geoQ")
+    fn geo_q(wire: &Value) -> GeoConstraint<Written> {
+        sonic_rs::from_value(wire).expect("a readable geoQ")
     }
 
     /// The `geoQ` as the store holds it.
-    fn stored_geo_q(wire: Value) -> GeoConstraint<Expanded> {
-        serde_json::from_value(wire).expect("a readable stored geoQ")
+    fn stored_geo_q(wire: &Value) -> GeoConstraint<Expanded> {
+        sonic_rs::from_value(wire).expect("a readable stored geoQ")
     }
 
     /// A `geoQ` whose reference geometry is a `LineString` with `coordinates`.
     fn with_line(coordinates: &Value) -> GeoConstraint<Written> {
-        geo_q(json!({"georel": "intersects", "geometry": "LineString", "coordinates": coordinates}))
+        geo_q(&json!({"georel": "intersects", "geometry": "LineString", "coordinates": coordinates}))
     }
 
     #[test]
@@ -262,8 +262,8 @@ mod tests {
     /// text, and refused before they are parsed.
     #[test]
     fn string_encoded_coordinates_past_the_budget_are_refused_before_parsing() {
-        assert!(admit_geo_q(&with_line(&Value::String(line(4).to_string())), limits(4)).is_ok());
-        let refused = admit_geo_q(&with_line(&Value::String(line(5).to_string())), limits(4)).expect_err("five positions exceed four");
+        assert!(admit_geo_q(&with_line(&Value::from(line(4).to_string().as_str())), limits(4)).is_ok());
+        let refused = admit_geo_q(&with_line(&Value::from(line(5).to_string().as_str())), limits(4)).expect_err("five positions exceed four");
         assert!(
             matches!(
                 refused,
@@ -273,7 +273,7 @@ mod tests {
             ),
             "{refused:?}"
         );
-        let empties = Value::String(Value::Array(vec![json!([]); 200]).to_string());
+        let empties = Value::from(Value::from(vec![json!([]); 200]).to_string().as_str());
         let refused = admit_geo_q(&with_line(&empties), limits(4)).expect_err("two hundred lists exceed a hundred values");
         assert!(
             matches!(
@@ -309,13 +309,13 @@ mod tests {
     #[test]
     fn a_complete_geo_q_compiles_with_location_as_the_default_geoproperty() {
         let compiled =
-            compile_geo_q(&stored_geo_q(json!({"georel": "within", "geometry": "Point", "coordinates": [13.4, 52.5]}))).expect("a complete geoQ compiles");
+            compile_geo_q(&stored_geo_q(&json!({"georel": "within", "geometry": "Point", "coordinates": [13.4, 52.5]}))).expect("a complete geoQ compiles");
         pretty_assertions::assert_eq!(compiled.geoproperty.as_str(), expanded_properties::LOCATION.as_str());
     }
 
     #[test]
     fn coordinates_encoded_as_a_string_compile_like_an_array() {
-        assert!(compile_geo_q(&stored_geo_q(json!({"georel": "within", "geometry": "Point", "coordinates": "[13.4, 52.5]"}))).is_ok());
+        assert!(compile_geo_q(&stored_geo_q(&json!({"georel": "within", "geometry": "Point", "coordinates": "[13.4, 52.5]"}))).is_ok());
     }
 
     /// Table 5.2.13-1: each of the three members has cardinality 1, so a `geoQ`
@@ -327,21 +327,20 @@ mod tests {
             (json!({"georel": "near;maxDistance==2000", "coordinates": [0, 0]}), "geometry"),
             (json!({"georel": "within", "geometry": "Point"}), "coordinates"),
         ] {
-            let error = serde_json::from_value::<GeoConstraint<Written>>(wire.clone()).expect_err("an incomplete geoQ is no CompiledGeoQuery");
+            let error = sonic_rs::from_value::<GeoConstraint<Written>>(&wire).expect_err("an incomplete geoQ is no CompiledGeoQuery");
             assert!(error.to_string().contains(missing), "{wire}: got {error}");
         }
     }
 
     #[test]
     fn a_georel_outside_clause_4_10_is_refused_when_the_geo_q_is_read() {
-        assert!(serde_json::from_value::<GeoConstraint<Written>>(json!({"georel": "nearby", "geometry": "Point", "coordinates": [0, 0]})).is_err());
+        assert!(sonic_rs::from_value::<GeoConstraint<Written>>(&json!({"georel": "nearby", "geometry": "Point", "coordinates": [0, 0]})).is_err());
     }
 
     #[test]
     fn a_reference_position_off_the_axes_is_refused_with_its_detail() {
-        let error =
-            serde_json::from_value::<GeoConstraint<Written>>(json!({"georel": "near;maxDistance==2000", "geometry": "Point", "coordinates": [-1, 100]}))
-                .expect_err("latitude 100");
+        let error = sonic_rs::from_value::<GeoConstraint<Written>>(&json!({"georel": "near;maxDistance==2000", "geometry": "Point", "coordinates": [-1, 100]}))
+            .expect_err("latitude 100");
         assert!(error.to_string().contains("latitude 100 is outside [-90, 90]"), "{error}");
     }
 
@@ -356,7 +355,7 @@ mod tests {
     /// absent one, so it is told apart from the subscription without a `geoQ`.
     #[test]
     fn a_stored_geo_q_that_no_longer_compiles_is_unusable() {
-        let stored = stored_geo_q(json!({"georel": "within", "geometry": "Point", "coordinates": "[1, "}));
+        let stored = stored_geo_q(&json!({"georel": "within", "geometry": "Point", "coordinates": "[1, "}));
         let filter = SubscriptionGeoFilter::from_stored(Some(&stored), SUBSCRIPTION);
         assert!(matches!(filter, SubscriptionGeoFilter::Unusable), "got {filter:?}");
         assert!(filter.restriction().is_none());
@@ -364,7 +363,7 @@ mod tests {
 
     #[test]
     fn a_compiled_geo_q_restricts_by_its_geoquery() {
-        let stored = stored_geo_q(json!({"georel": "within", "geometry": "Point", "coordinates": [1, 2]}));
+        let stored = stored_geo_q(&json!({"georel": "within", "geometry": "Point", "coordinates": [1, 2]}));
         let filter = SubscriptionGeoFilter::from_stored(Some(&stored), SUBSCRIPTION);
         assert!(matches!(filter, SubscriptionGeoFilter::Restricts(_)), "got {filter:?}");
         assert!(filter.restriction().is_some());

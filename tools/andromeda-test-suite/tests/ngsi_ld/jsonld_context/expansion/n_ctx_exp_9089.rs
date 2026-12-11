@@ -7,6 +7,7 @@ use andromeda_test_suite::{
     json_literal_probes::Probe,
     json_literal_reads::{Call, Form, Reading, Subject, read},
     namespace::Namespace,
+    written_value::written_value,
 };
 use googletest::prelude::*;
 use http::StatusCode;
@@ -53,7 +54,7 @@ async fn n_ctx_exp_9089_a_json_array_written_under_an_alias_with_a_set_container
         for (index, literal) in JSON_ARRAYS.into_iter().enumerate() {
             let probe = Probe::numbered(&namespace, offset + index)?;
             create(writer, &probe, literal).await?;
-            let expected = serde_json::from_str::<serde_json::Value>(literal)?;
+            let expected = written_value(literal.as_bytes())?;
             let path = retrieve.path(Subject::Json(&probe.attribute));
             let under_core = read(&core, &probe, retrieve).await?;
             expect_that!(&under_core, json_equals(&path, expected.clone()), "core, {delivery}, {literal}");

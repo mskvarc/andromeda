@@ -13,7 +13,7 @@ use ngsi_ld::{
     model::{Entity, ErrorType, NgsiLdMediaType},
     query::{SelectorType, language_filter, q::Query},
 };
-use serde_json::json;
+use sonic_rs::json;
 
 /// Pins: Query Entities filtering marque[en] and asking lang=de answers the Vehicle with its German marque as C.5.13
 /// prints; the printed marque[en-GB] selector is outside the 4.9 grammar, so it is refused as `BadRequestData`
@@ -46,7 +46,7 @@ async fn c_5_13_0001_a_language_filtered_query_answers_the_german_marque() -> Re
             .await,
     )?;
     expect_flat(
-        body,
+        &body,
         vec![json!({"id": vehicle.id.to_string(), "type": namespace.suffixed("Vehicle"), "marque": "Opel Karl"})],
     )?;
     // The client refuses a q outside the 4.9 grammar, so the printed selector is written into the target.

@@ -53,7 +53,7 @@ mod tests {
         let text: String = (0x00_u8..0x20).map(char::from).collect();
         let written = quoted(&text);
         assert!(written.bytes().all(|byte| byte >= 0x20), "{written}");
-        let read: String = serde_json::from_str(&written).expect("the quoted text is a JSON string");
+        let read: String = sonic_rs::from_str(&written).expect("the quoted text is a JSON string");
         pretty_assertions::assert_eq!(read, text);
     }
 
@@ -72,7 +72,7 @@ mod tests {
     #[test]
     fn a_quoted_text_reads_back_as_the_text() {
         let text = "tab\there \"quoted\" \u{07} é";
-        let read: String = serde_json::from_str(&quoted(text)).expect("the quoted text is a JSON string");
+        let read: String = sonic_rs::from_str(&quoted(text)).expect("the quoted text is a JSON string");
         pretty_assertions::assert_eq!(read, text);
     }
 }

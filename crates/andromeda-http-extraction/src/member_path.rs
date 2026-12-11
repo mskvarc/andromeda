@@ -63,7 +63,7 @@ mod tests {
     /// The path `serde_path_to_error` tracks to the failure of decoding
     /// `text` as a `T`.
     fn failing_path<T: DeserializeOwned>(text: &str) -> Path {
-        let mut reader = serde_json::Deserializer::from_str(text);
+        let mut reader = sonic_rs::Deserializer::from_str(text);
         serde_path_to_error::deserialize::<_, T>(&mut reader)
             .err()
             .map(|failure| failure.path().clone())

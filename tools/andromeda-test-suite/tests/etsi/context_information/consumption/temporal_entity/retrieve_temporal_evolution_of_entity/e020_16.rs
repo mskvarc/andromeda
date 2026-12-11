@@ -20,7 +20,7 @@ use ngsi_ld::{
     http::{headers::Accept, operation::RepresentationSpelling},
     model::{Input, VocabProperty, VocabTerm, evolution::TemporalEntity},
 };
-use serde_json::json;
+use sonic_rs::json;
 
 /// The Vehicle `urn:ngsi-ld:Vehicle:<ns>-1` of the cases: the `vocabProperty` `monument` observed at 12:03,
 /// `sightseeing` observed at 12:05, and the list of both terms observed at 12:07, all on 2020-08-01 in UTC.

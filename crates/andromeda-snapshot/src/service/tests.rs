@@ -115,7 +115,7 @@ async fn a_created_snapshot_answers_with_the_system_times_a_read_returns() {
     let service = service();
     let created = service
         .create(
-            serde_json::from_str::<SnapshotInput>(
+            sonic_rs::from_str::<SnapshotInput>(
                 r#"{"type": "Snapshot", "id": "urn:ngsi-ld:Snapshot:created", "snapshotQueries": [{"type": "Query", "entities": [{"type": "Vehicle"}]}]}"#,
             )
             .expect("a Snapshot body"),
@@ -138,7 +138,7 @@ async fn a_cloned_snapshot_answers_with_the_system_times_a_read_returns() {
     let cloned = service
         .clone_snapshot(
             &snapshot_id(),
-            serde_json::from_str::<SnapshotCloneInput>(r#"{"type": "Snapshot", "id": "urn:ngsi-ld:Snapshot:cloned"}"#).expect("a clone body"),
+            sonic_rs::from_str::<SnapshotCloneInput>(r#"{"type": "Snapshot", "id": "urn:ngsi-ld:Snapshot:cloned"}"#).expect("a clone body"),
         )
         .await
         .expect("a cloned snapshot");
@@ -158,7 +158,7 @@ async fn a_create_whose_quota_check_fails_answers_the_created_snapshot() {
     let service = service_over(StoreDouble::new(stored_snapshot(None, None), ClaimHold::Held).with_quota_check(QuotaCheck::Fails));
     let created = service
         .create(
-            serde_json::from_str::<SnapshotInput>(
+            sonic_rs::from_str::<SnapshotInput>(
                 r#"{"type": "Snapshot", "id": "urn:ngsi-ld:Snapshot:created", "snapshotQueries": [{"type": "Query", "entities": [{"type": "Vehicle"}]}]}"#,
             )
             .expect("a Snapshot body"),
@@ -175,7 +175,7 @@ async fn a_clone_whose_quota_check_fails_answers_the_clone() {
     let cloned = service
         .clone_snapshot(
             &snapshot_id(),
-            serde_json::from_str::<SnapshotCloneInput>(r#"{"type": "Snapshot", "id": "urn:ngsi-ld:Snapshot:cloned"}"#).expect("a clone body"),
+            sonic_rs::from_str::<SnapshotCloneInput>(r#"{"type": "Snapshot", "id": "urn:ngsi-ld:Snapshot:cloned"}"#).expect("a clone body"),
         )
         .await
         .expect("the clone succeeded");
@@ -188,7 +188,7 @@ async fn create_with(endpoint: &str, receiver_info: &str) -> Result<Snapshot, Sn
     );
     service()
         .create(
-            serde_json::from_str::<SnapshotInput>(&body).expect("a Snapshot body"),
+            sonic_rs::from_str::<SnapshotInput>(&body).expect("a Snapshot body"),
             AdmittedContext::core_only(),
         )
         .await

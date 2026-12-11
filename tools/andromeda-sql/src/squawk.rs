@@ -10,6 +10,7 @@ use crate::{
     lint_finding::{LintFinding, LintRule, LintSeverity, SquawkRule},
     source_range::{LineColumn, SourceRange},
 };
+use andromeda_ngsi_ld_number::json_value::json_error_text::JsonErrorText;
 use andromeda_postgresql_context_store::schema_contract::server_requirements::PostgresVersion;
 use iri_rs::{Iri, iri};
 use semver::Version;
@@ -125,7 +126,8 @@ impl Squawk {
             Some(0 | VIOLATIONS_FOUND) => {}
             Some(_) | None => return Err(SquawkError::Failed(output.status)),
         }
-        let violations: Vec<ReportedViolation> = serde_json::from_slice(&output.stdout).map_err(SquawkError::Report)?;
+        let printed = String::from_utf8(output.stdout).map_err(SquawkError::NotUtf8)?;
+        let violations: Vec<ReportedViolation> = sonic_rs::from_str(&printed).map_err(SquawkError::Report)?;
         violations.into_iter().map(ReportedViolation::into_finding).collect()
     }
 }
@@ -230,8 +232,8 @@ pub enum SquawkError {
     #[error("squawk printed text that is not UTF-8: {0}")]
     NotUtf8(FromUtf8Error),
     /// Squawk's report is not the JSON it documents.
-    #[error("squawk's report could not be read: {0}")]
-    Report(serde_json::Error),
+    #[error("squawk's report could not be read: {}", JsonErrorText::new(.0))]
+    Report(sonic_rs::Error),
     /// A rule's documentation address could not be formed.
     #[error("a rule's documentation address could not be formed: {0}")]
     DocumentationUrl(url::ParseError),

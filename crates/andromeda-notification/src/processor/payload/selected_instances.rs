@@ -115,7 +115,7 @@ mod tests {
     use andromeda_ngsi_ld_entity::{attribute_instances::AttributeInstances, entity_state::EntityState};
     use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Identifier};
     use pretty_assertions::assert_eq;
-    use serde_json::{Value, json};
+    use sonic_rs::{Value, json};
     use std::{
         collections::BTreeMap,
         hash::{BuildHasher, RandomState},
@@ -142,7 +142,7 @@ mod tests {
         };
         let instances: Vec<Value> = once(instance(None)).chain((1..=named).map(|index| instance(Some(dataset(index))))).collect();
         let document = json!([{"@id": "urn:ngsi-ld:Vehicle:1", "@type": ["https://example.com/Vehicle"], SPEED: instances}]);
-        let state = EntityState::from_slice(&serde_json::to_vec(&document).expect("JSON")).expect("a stored entity decodes");
+        let state = EntityState::from_slice(&sonic_rs::to_vec(&document).expect("JSON")).expect("a stored entity decodes");
         let name: AttributeName = SPEED.parse().expect("valid attribute name");
         let held = state.attributes().get(SPEED).expect("the speed is held").clone();
         (name, held)

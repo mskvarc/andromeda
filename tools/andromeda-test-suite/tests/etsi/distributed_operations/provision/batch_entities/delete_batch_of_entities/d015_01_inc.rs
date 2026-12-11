@@ -15,6 +15,7 @@ use andromeda_test_suite::{broker, context_source::ContextSource, namespace::Nam
 use googletest::prelude::*;
 use http::{Method, StatusCode};
 use ngsi_ld::http::headers::Accept;
+use sonic_rs::JsonContainerTrait;
 
 /// Pins: Check that if one requests the Context Broker to delete a batch of entities that match an inclusive
 /// registration, this is deleted on the Context Source too

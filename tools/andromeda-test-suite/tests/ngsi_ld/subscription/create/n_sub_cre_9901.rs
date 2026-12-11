@@ -8,7 +8,7 @@ use ngsi_ld::{
     model::{NgsiLdMediaType, RawJson},
     subscription::{Endpoint, NotificationParams, Subscription},
 };
-use serde_json::{Value, json};
+use sonic_rs::{Value, json};
 use url::Url;
 
 /// Pins: Create Subscription as application/ld+json under a body @context defining `notif` for `notification` with
@@ -39,7 +39,7 @@ async fn n_sub_cre_9901_a_notification_under_an_index_term_keyed_none_is_read_as
     )?;
     // The model writes `notification` under its core term only, so the rendered notification is written as text in
     // the index map under the term.
-    let rendered: Value = serde_json::from_str(&subscription.render().to_string())?;
+    let rendered: Value = sonic_rs::from_str(&subscription.render().to_string())?;
     let indexed: RawJson = json!({"@none": rendered["notification"]}).to_string().parse()?;
     let document = UncheckedDocument::try_from(subscription.render())?
         .remove_member("notification")

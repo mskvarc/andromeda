@@ -25,7 +25,7 @@ mod tests {
     use crate::{context_spec::ContextSpec, context_terms::context_terms, engine::processor::JsonLdEngine, test_documents::literal};
     use andromeda_ngsi_ld_representation::{container_terms::TermContainer, expansion_key_terms::TermReading};
     use jsonld::syntax::Keyword;
-    use serde_json::json;
+    use sonic_rs::json;
     use std::borrow::Cow;
 
     #[tokio::test]

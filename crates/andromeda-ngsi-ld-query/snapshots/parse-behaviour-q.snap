@@ -364,9 +364,9 @@ assertion_line: 46
   accepted Term(Equality { path: Local(ValuePath { attribute: AttributeName("a"), sub_attributes: [], trailing: None }), membership: Within, value: Scalar(Number(JsonNumber(BigDecimal(sign=Plus, scale=4, digits=[15])))) })
   written "a==0.0015", read back to the same tree
 "a==1.5E;-3"
-  refused InvalidNumber(InvalidSyntax { source: Error("EOF while parsing a value", line: 1, column: 4) })
+  refused InvalidNumber(InvalidSyntax)
   variant InvalidNumber/InvalidSyntax
-  detail "q expression: invalid number literal: invalid JSON number: EOF while parsing a value at line 1 column 4"
+  detail "q expression: invalid number literal: the text is no JSON number"
 "a@=1.5E-3"
   refused UnexpectedCharacter { character: '@', position: 1 }
   variant UnexpectedCharacter
@@ -383,9 +383,9 @@ assertion_line: 46
   accepted Term(Equality { path: Local(ValuePath { attribute: AttributeName("a"), sub_attributes: [], trailing: None }), membership: Within, value: Scalar(Number(JsonNumber(BigDecimal(sign=Minus, scale=-2, digits=[15])))) })
   written "a==-1500", read back to the same tree
 "a==-1.5e+{3"
-  refused InvalidNumber(InvalidSyntax { source: Error("EOF while parsing a value", line: 1, column: 6) })
+  refused InvalidNumber(InvalidSyntax)
   variant InvalidNumber/InvalidSyntax
-  detail "q expression: invalid number literal: invalid JSON number: EOF while parsing a value at line 1 column 6"
+  detail "q expression: invalid number literal: the text is no JSON number"
 "a==-1.5.+3"
   refused UnexpectedCharacter { character: '.', position: 7 }
   variant UnexpectedCharacter
@@ -2753,9 +2753,9 @@ assertion_line: 46
   variant Expected
   detail "q expression: expected value, found '=' at position 3"
 "a==00"
-  refused InvalidNumber(InvalidSyntax { source: Error("invalid number", line: 1, column: 2) })
+  refused InvalidNumber(InvalidSyntax)
   variant InvalidNumber/InvalidSyntax
-  detail "q expression: invalid number literal: invalid JSON number: invalid number at line 1 column 2"
+  detail "q expression: invalid number literal: the text is no JSON number"
 "a==0"
   accepted Term(Equality { path: Local(ValuePath { attribute: AttributeName("a"), sub_attributes: [], trailing: None }), membership: Within, value: Scalar(Number(JsonNumber(BigDecimal(sign=NoSign, scale=0, digits=[])))) })
   written "a==0", read back to the same tree
@@ -8724,9 +8724,9 @@ assertion_line: 46
   accepted And([And([And([Term(NotMatchPattern { path: Local(ValuePath { attribute: AttributeName("urn:x:a;b"), sub_attributes: [], trailing: None }), pattern: Pattern { source: "\\\"^x\"", compiled: Regex("\\\"^x\""), portable: PortablePattern("\"^x\""), subject_start: Open } }), Term(Equality { path: Local(ValuePath { attribute: AttributeName("speed"), sub_attributes: [AttributeName("speed")], trailing: Some(AllLanguages) }), membership: Within, value: Range { min: Str("with \"quote\""), max: Str("ünï") } })]), Term(NotMatchPattern { path: Local(ValuePath { attribute: AttributeName("brandName"), sub_attributes: [AttributeName("observedAt")], trailing: Some(AllLanguages) }), pattern: Pattern { source: "[0-9]+", compiled: Regex("[0-9]+"), portable: PortablePattern("[0-9]+"), subject_start: Open } })]), Term(Equality { path: Linked { relationship: AttributeName("r"), guard_types: [], inner: Local(ValuePath { attribute: AttributeName("a"), sub_attributes: [AttributeName("a")], trailing: Some(Members(MemberPath { addressed: [AttributeName("en"), AttributeName("city")], written: [AttributeName("en"), AttributeName("city")] })) }) }, membership: Outside, value: ValueList([Time(09:30:00.500), Bool(false), Number(JsonNumber(BigDecimal(sign=NoSign, scale=0, digits=[])))]) })])
   written "((\"urn:x:a;b\"!~=\\\"^x\";speed.speed[*]==\"with \\\"quote\\\"\"..\"ünï\");brandName.observedAt[*]!~=[0-9]+);r{a.a[en.city]}!=09:30:00.500Z,false,0", read back to the same tree
 "(((\"urn:x:a;b\"!~=\"^x\";speed.speed[*]==\"with \\\"quote\\\"\"..\"ünï\");brandName.observedAt[*]!~=\"[0-9]+\");r{a.a[en.city]}!=09:<30:00.5Z,false,0)"
-  refused InvalidNumber(InvalidSyntax { source: Error("invalid number", line: 1, column: 2) })
+  refused InvalidNumber(InvalidSyntax)
   variant InvalidNumber/InvalidSyntax
-  detail "q expression: invalid number literal: invalid JSON number: invalid number at line 1 column 2"
+  detail "q expression: invalid number literal: the text is no JSON number"
 "((r{\"ex:T\",\"https://example.com/T,U(V)\",\"https://example.com/T\":\"https://example.com/q\".observedAt[*]}!~=^x(y|z)$|r{x_1.observedAt}!=\"\"..\"semi;colon|pipe\"|link{ \"ex:T\" , \"ex:T\" : isParked{link{\"ex:q\".\"urn:x:(a,b)\"}}}==2024-01-01..2024-12-31);\"https://example.com/a.b=c!d~e\">12:00:00Z;(isParked{x_1.brandName.speed}!=\"with \\\"quote\\\"\"..\"abc\";r{Vehicle:\"urn:x:a;b\"}==true;brandName.a.x_1[en]!~=[;|)]+))"
   accepted And([Or([Term(NotMatchPattern { path: Linked { relationship: AttributeName("r"), guard_types: [EntityTypeName("ex:T"), EntityTypeName("https://example.com/T,U(V)"), EntityTypeName("https://example.com/T")], inner: Local(ValuePath { attribute: AttributeName("https://example.com/q"), sub_attributes: [AttributeName("observedAt")], trailing: Some(AllLanguages) }) }, pattern: Pattern { source: "^x(y|z)$", compiled: Regex("^x(y|z)$"), portable: PortablePattern("^x(?:[yz])$"), subject_start: Fixed } }), Term(Equality { path: Linked { relationship: AttributeName("r"), guard_types: [], inner: Local(ValuePath { attribute: AttributeName("x_1"), sub_attributes: [AttributeName("observedAt")], trailing: None }) }, membership: Outside, value: Range { min: Str(""), max: Str("semi;colon|pipe") } }), Term(Equality { path: Linked { relationship: AttributeName("link"), guard_types: [EntityTypeName("ex:T"), EntityTypeName("ex:T")], inner: Linked { relationship: AttributeName("isParked"), guard_types: [], inner: Linked { relationship: AttributeName("link"), guard_types: [], inner: Local(ValuePath { attribute: AttributeName("ex:q"), sub_attributes: [AttributeName("urn:x:(a,b)")], trailing: None }) } } }, membership: Within, value: Range { min: Date(2024-01-01), max: Date(2024-12-31) } })]), Term(Ordering { path: Local(ValuePath { attribute: AttributeName("https://example.com/a.b=c!d~e"), sub_attributes: [], trailing: None }), operator: Greater, value: Time(12:00:00) }), And([Term(Equality { path: Linked { relationship: AttributeName("isParked"), guard_types: [], inner: Local(ValuePath { attribute: AttributeName("x_1"), sub_attributes: [AttributeName("brandName"), AttributeName("speed")], trailing: None }) }, membership: Outside, value: Range { min: Str("with \"quote\""), max: Str("abc") } }), Term(Equality { path: Linked { relationship: AttributeName("r"), guard_types: [EntityTypeName("Vehicle")], inner: Local(ValuePath { attribute: AttributeName("urn:x:a;b"), sub_attributes: [], trailing: None }) }, membership: Within, value: Scalar(Bool(true)) }), Term(NotMatchPattern { path: Local(ValuePath { attribute: AttributeName("brandName"), sub_attributes: [AttributeName("a"), AttributeName("x_1")], trailing: Some(Members(MemberPath { addressed: [AttributeName("en")], written: [AttributeName("en")] })) }), pattern: Pattern { source: "[;|)]+", compiled: Regex("[;|)]+"), portable: PortablePattern("[);|]+"), subject_start: Open } })])])
   written "(r{\"ex:T\",\"https://example.com/T,U(V)\",\"https://example.com/T\":\"https://example.com/q\".observedAt[*]}!~=^x(y|z)$|r{x_1.observedAt}!=\"\"..\"semi;colon|pipe\"|link{\"ex:T\",\"ex:T\":isParked{link{\"ex:q\".\"urn:x:(a,b)\"}}}==2024-01-01..2024-12-31);\"https://example.com/a.b=c!d~e\">12:00:00Z;(isParked{x_1.brandName.speed}!=\"with \\\"quote\\\"\"..\"abc\";r{Vehicle:\"urn:x:a;b\"}==true;brandName.a.x_1[en]!~=[;|)]+)", read back to the same tree

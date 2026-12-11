@@ -25,7 +25,7 @@ use andromeda_ngsi_ld_model::registration::ContextSourceRegistration;
 use andromeda_ngsi_ld_request::query::{entity::parameters::EntityQueryParameters, temporal::TemporalQueryParameters};
 use andromeda_tenancy::{context_source_alias::ContextSourceAliases, tenant_ref::TenantRef};
 use http::StatusCode;
-use serde_json::json;
+use sonic_rs::json;
 use std::{num::NonZeroU32, sync::Arc};
 use wiremock::{MockServer, ResponseTemplate};
 
@@ -46,7 +46,7 @@ const SPLIT_TEMPORAL_QUERY: &str = "type=Vehicle&timerel=after&timeAt=2019-01-01
 /// An inclusive registration of `Vehicle` declaring no `scope`, pointing at
 /// `source` and serving `operation`.
 fn unscoped(source: &MockServer, operation: &str) -> ContextSourceRegistration {
-    serde_json::from_value(json!({
+    sonic_rs::from_value(&json!({
         "id": "urn:ngsi-ld:ContextSourceRegistration:unscoped",
         "type": "ContextSourceRegistration",
         "endpoint": endpoint(source),
@@ -93,7 +93,7 @@ fn barcelona_vehicle(path: &str) -> ResponseTemplate {
         json!({"type": "Property", "value": 12})
     };
     let entities = json!([{"id": "urn:ngsi-ld:Vehicle:barcelona", "type": "Vehicle", "scope": "/Barcelona", "speed": speed}]);
-    ResponseTemplate::new(StatusCode::OK).set_body_raw(serde_json::to_vec(&entities).expect("the answer serializes"), "application/json")
+    ResponseTemplate::new(StatusCode::OK).set_body_raw(sonic_rs::to_vec(&entities).expect("the answer serializes"), "application/json")
 }
 
 /// The names of the query parameters each request `source` received carried.

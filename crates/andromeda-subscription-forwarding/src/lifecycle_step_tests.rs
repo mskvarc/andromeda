@@ -12,7 +12,7 @@ use crate::reassembly_harness::{
     subscribing_source::{SPEED, SubscribingSource},
 };
 use andromeda_subscription::forwarding_hook::ForwardedCopy;
-use serde_json::{Value, json};
+use sonic_rs::{Value, json};
 use tokio::task::yield_now;
 
 /// The registration of the source holding the copy.

@@ -8,6 +8,7 @@ use ngsi_ld::http::{
     headers::Accept,
     operation::{ContextKindFilter, SummaryDetails},
 };
+use sonic_rs::JsonContainerTrait;
 
 /// Lists the stored contexts of `kind` with `details`, and requires 200 with a JSON array.
 async fn lists_an_array(kind: Option<ContextKindFilter>, details: SummaryDetails) -> Result<()> {

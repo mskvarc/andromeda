@@ -9,7 +9,7 @@ use crate::{
 use andromeda_test_suite::{broker, comparison::matches_document, namespace::Namespace};
 use googletest::prelude::*;
 use ngsi_ld::model::{AttributeKind, AttributeName, Change, InstanceDeletion, Lossless, NgsiLdMediaType};
-use serde_json::json;
+use sonic_rs::json;
 
 /// Pins: Check that one can delete the default attribute instance using NGSI-LD Null in an Partial Attribute
 /// Update operation

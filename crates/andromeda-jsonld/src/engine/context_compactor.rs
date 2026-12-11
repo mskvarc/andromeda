@@ -19,7 +19,7 @@ use crate::{
     },
     error::JsonLdError,
 };
-use andromeda_json_literal::piece::JsonPiece;
+use andromeda_json_literal::{piece::JsonPiece, raw_json::RawJson};
 use iri_rs::IriBuf;
 use jsonld::{
     CompactError,
@@ -33,7 +33,6 @@ use jsonld::{
 use jsonld_core::{Node, Object};
 use jstrict::{Print, native_stack::on_sufficient_stack};
 use rdfx::{BlankIdBuf, vocabulary::no_vocabulary_mut};
-use serde_json::value::RawValue;
 use std::sync::Arc;
 use tokio::sync::OnceCell;
 
@@ -87,7 +86,7 @@ impl ContextCompactor<'_> {
     /// `@context` is not a JSON-LD context, a context-loading variant when a
     /// context did not resolve, and [`JsonLdError::ProcessorText`] for text
     /// that is not JSON.
-    pub async fn compact(&self, document: ExpandedText<'_>, options: CompactOptions) -> Result<Box<RawValue>, JsonLdError> {
+    pub async fn compact(&self, document: ExpandedText<'_>, options: CompactOptions) -> Result<RawJson, JsonLdError> {
         let expanded = self.read(document).await?;
         let prepared = self.prepared().await?;
         let embedding = match options.strip_context {
@@ -112,7 +111,7 @@ impl ContextCompactor<'_> {
         };
         sort_members(&mut compacted);
         let compacted = compacted;
-        Ok(RawValue::from_string(compacted.compact_print().to_string())?)
+        Ok(RawJson::validated(compacted.compact_print().to_string())?)
     }
 
     /// Read an expanded document into the processor's own form.
@@ -146,8 +145,7 @@ impl ContextCompactor<'_> {
     /// own form, normalizing it: a lone value becomes an array, and a member
     /// whose key is not an absolute IRI is dropped.
     async fn expand(&self, text: &[u8]) -> Result<ExpandedDocument<IriBuf, BlankIdBuf>, JsonLdError> {
-        let document: &RawValue = serde_json::from_slice(text)?;
-        check_document_contexts(self.engine.loader(), JsonPiece::new(document)).await?;
+        check_document_contexts(self.engine.loader(), JsonPiece::read(text)?).await?;
         expand_slice(
             text,
             no_vocabulary_mut(),
@@ -314,7 +312,7 @@ mod tests {
     };
     use jstrict::{Print, parse::parse_str_value};
     use rdfx::vocabulary::{BlankIdIndex, IndexVocabulary, IriIndex};
-    use serde_json::{Value, json};
+    use sonic_rs::{JsonValueMutTrait, JsonValueTrait, Object, Value, ValueRef, json};
     use std::{borrow::Cow, sync::Arc};
 
     const STRIP: CompactOptions = CompactOptions {
@@ -373,11 +371,11 @@ mod tests {
             )
             .await
             .expect("per-document compaction succeeds");
-        let mut compacted: Value = serde_json::from_str(&compacted.compact_print().to_string()).expect("JSON");
+        let mut compacted: Value = sonic_rs::from_str(&compacted.compact_print().to_string()).expect("JSON");
         if options.strip_context == ContextStripping::Strip
             && let Some(object) = compacted.as_object_mut()
         {
-            object.remove("@context");
+            object.remove(&"@context");
         }
         compacted
     }
@@ -403,6 +401,18 @@ mod tests {
         }
     }
 
+    /// RFC 8259 section 8.1: JSON text is UTF-8; bytes inside a string that
+    /// are not are refused before any member is read.
+    #[tokio::test]
+    async fn an_assembled_document_holding_bytes_that_are_no_utf_8_is_refused() {
+        let engine = offline_engine();
+        let refused = engine
+            .compactor(&ContextSpec::none())
+            .compact(ExpandedText::Assembled(b"{\"a\":\"\xff\xfe\"}"), STRIP)
+            .await;
+        assert!(refused.is_err(), "{refused:?}");
+    }
+
     /// A body `@context` naming one of the tenant's own stored contexts by the
     /// root-relative path the broker returned is compacted against, exactly
     /// as expansion reads it: a request body has no base URL to resolve it
@@ -420,13 +430,13 @@ mod tests {
         let entity = json!({ "id": "urn:ngsi-ld:Vehicle:1", "type": "Vehicle", "speed": { "type": "Property", "value": 40 } });
         let expanded = expanded_document(&engine, &entity, &spec).await.expect("expansion reads the reference");
 
-        let compacted: Value = serde_json::from_str(
+        let compacted: Value = sonic_rs::from_str(
             engine
                 .compactor(&spec)
                 .compact(ExpandedText::Assembled(expanded.to_string().as_bytes()), STRIP)
                 .await
                 .expect("compaction reads the same reference")
-                .get(),
+                .text(),
         )
         .expect("JSON");
 
@@ -443,20 +453,20 @@ mod tests {
 
         for spec in &specs {
             for options in [STRIP, KEEP] {
-                let prepared: Value = serde_json::from_str(
+                let prepared: Value = sonic_rs::from_str(
                     engine
                         .compactor(spec)
                         .compact(ExpandedText::Assembled(expanded.to_string().as_bytes()), options)
                         .await
                         .expect("prepared compaction succeeds")
-                        .get(),
+                        .text(),
                 )
                 .expect("JSON");
                 let reference = per_document_compaction(&engine, expanded.clone(), spec, options).await;
 
                 pretty_assertions::assert_eq!(
-                    serde_json::to_string(&prepared).expect("prepared JSON"),
-                    serde_json::to_string(&reference).expect("reference JSON"),
+                    sonic_rs::to_string(&prepared).expect("prepared JSON"),
+                    sonic_rs::to_string(&reference).expect("reference JSON"),
                     "spec {spec:?} with {options:?}"
                 );
             }
@@ -480,12 +490,12 @@ mod tests {
         .expect("expansion succeeds");
 
         for document in [first, second] {
-            let prepared: Value = serde_json::from_str(
+            let prepared: Value = sonic_rs::from_str(
                 compactor
                     .compact(ExpandedText::Assembled(document.to_string().as_bytes()), STRIP)
                     .await
                     .expect("prepared compaction succeeds")
-                    .get(),
+                    .text(),
             )
             .expect("JSON");
             pretty_assertions::assert_eq!(prepared, per_document_compaction(&engine, document, &spec, STRIP).await);
@@ -505,18 +515,18 @@ mod tests {
             .compact(ExpandedText::Assembled(expanded.to_string().as_bytes()), KEEP)
             .await
             .expect("compaction succeeds");
-        let mut kept: Value = serde_json::from_str(kept.get()).expect("JSON");
-        let stripped: Value = serde_json::from_str(
+        let mut kept: Value = sonic_rs::from_str(kept.text()).expect("JSON");
+        let stripped: Value = sonic_rs::from_str(
             compactor
                 .compact(ExpandedText::Assembled(expanded.to_string().as_bytes()), STRIP)
                 .await
                 .expect("compaction succeeds")
-                .get(),
+                .text(),
         )
         .expect("JSON");
-        let context = kept.as_object_mut().and_then(|object| object.remove("@context"));
+        let context = kept.as_object_mut().and_then(|object| object.remove(&"@context"));
 
-        let resolved: Value = serde_json::from_str(spec.resolved_context().text()).expect("JSON");
+        let resolved: Value = sonic_rs::from_str(spec.resolved_context().text()).expect("JSON");
         pretty_assertions::assert_eq!(context, Some(resolved));
         pretty_assertions::assert_eq!(kept, stripped);
     }
@@ -605,12 +615,12 @@ mod tests {
         let reprocessed = compactor.processed_context().await.expect("the context processes");
         assert!(!Arc::ptr_eq(&first, &reprocessed), "the document read again is processed again");
 
-        let compacted: Value = serde_json::from_str(
+        let compacted: Value = sonic_rs::from_str(
             compactor
                 .compact(ExpandedText::Assembled(expanded.to_string().as_bytes()), STRIP)
                 .await
                 .expect("compaction succeeds")
-                .get(),
+                .text(),
         )
         .expect("JSON");
         assert!(compacted.get("beta").is_some(), "compacted under the document read again: {compacted}");
@@ -723,13 +733,13 @@ mod tests {
             .await
             .expect("expansion succeeds");
 
-        let compacted: Value = serde_json::from_str(
+        let compacted: Value = sonic_rs::from_str(
             engine
                 .compactor(&spec)
                 .compact(ExpandedText::Assembled(expanded.to_string().as_bytes()), STRIP)
                 .await
                 .expect("the fallback compacts")
-                .get(),
+                .text(),
         )
         .expect("JSON");
         let core_only = per_document_compaction(&engine, expanded, &ContextSpec::core_only(), STRIP).await;
@@ -759,20 +769,20 @@ mod tests {
             .await
             .expect("expansion succeeds");
 
-        let vehicle_compacted: Value = serde_json::from_str(
+        let vehicle_compacted: Value = sonic_rs::from_str(
             compactor
                 .compact(ExpandedText::Assembled(vehicle.to_string().as_bytes()), STRIP)
                 .await
                 .expect("the fallback compacts")
-                .get(),
+                .text(),
         )
         .expect("JSON");
-        let bicycle_compacted: Value = serde_json::from_str(
+        let bicycle_compacted: Value = sonic_rs::from_str(
             compactor
                 .compact(ExpandedText::Assembled(bicycle.to_string().as_bytes()), STRIP)
                 .await
                 .expect("compaction succeeds")
-                .get(),
+                .text(),
         )
         .expect("JSON");
 
@@ -789,7 +799,7 @@ mod tests {
     /// A number no binary float spells exactly, which must survive both
     /// readings digit for digit.
     fn exact_number() -> Value {
-        serde_json::from_str("0.100000000000000005").expect("an exact JSON number")
+        sonic_rs::from_str("0.100000000000000005").expect("an exact JSON number")
     }
 
     /// An entity carrying every attribute family, multi-instance `datasetId`
@@ -827,16 +837,19 @@ mod tests {
     /// The compact document with every `createdAt` and `modifiedAt` removed,
     /// as a representation that did not ask for `sysAttrs` carries it.
     fn without_system_times(document: Value) -> Value {
-        match document {
-            Value::Object(object) => Value::Object(
+        match document.as_ref() {
+            ValueRef::Object(object) => {
+                let mut kept = Object::new();
                 object
-                    .into_iter()
-                    .filter(|(key, _)| key != "createdAt" && key != "modifiedAt")
-                    .map(|(key, value)| (key, without_system_times(value)))
-                    .collect(),
-            ),
-            Value::Array(items) => Value::Array(items.into_iter().map(without_system_times).collect()),
-            other @ (Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_)) => other,
+                    .iter()
+                    .filter(|(key, _)| *key != "createdAt" && *key != "modifiedAt")
+                    .for_each(|(key, value)| {
+                        kept.insert(key, without_system_times(value.clone()));
+                    });
+                Value::from(kept)
+            }
+            ValueRef::Array(items) => items.iter().cloned().map(without_system_times).collect(),
+            ValueRef::Null | ValueRef::Bool(_) | ValueRef::Number(_) | ValueRef::String(_) => document,
         }
     }
 
@@ -844,25 +857,25 @@ mod tests {
     /// through expansion as assembled, rendered to JSON text.
     async fn both_readings(engine: &JsonLdEngine, spec: &ContextSpec, expanded: &Value, options: CompactOptions) -> (String, String) {
         let compactor = engine.compactor(spec);
-        let canonical: Value = serde_json::from_str(
+        let canonical: Value = sonic_rs::from_str(
             compactor
                 .compact(ExpandedText::Canonical(expanded.to_string().as_bytes()), options)
                 .await
                 .expect("canonical compaction succeeds")
-                .get(),
+                .text(),
         )
         .expect("JSON");
-        let assembled: Value = serde_json::from_str(
+        let assembled: Value = sonic_rs::from_str(
             compactor
                 .compact(ExpandedText::Assembled(expanded.to_string().as_bytes()), options)
                 .await
                 .expect("assembled compaction succeeds")
-                .get(),
+                .text(),
         )
         .expect("JSON");
         (
-            serde_json::to_string(&canonical).expect("canonical JSON"),
-            serde_json::to_string(&assembled).expect("assembled JSON"),
+            sonic_rs::to_string(&canonical).expect("canonical JSON"),
+            sonic_rs::to_string(&assembled).expect("assembled JSON"),
         )
     }
 

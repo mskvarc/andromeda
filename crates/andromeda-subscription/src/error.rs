@@ -5,6 +5,7 @@ use andromeda_jsonld::{compound_context_host::ContextHostingError, error::JsonLd
 use andromeda_linked_retrieval::admission::AdmissionError;
 use andromeda_ngsi_ld_geometry::geometry_census::GeometryOverLimit;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
+use andromeda_ngsi_ld_number::json_value::json_error_text::JsonErrorText;
 use andromeda_ngsi_ld_query::query_error::QueryError;
 use andromeda_persistence_failure::{persistence_failure::PersistenceFailure, retryability::RetryCause};
 use thiserror::Error;
@@ -46,8 +47,8 @@ pub enum SubscriptionError {
     #[error(transparent)]
     Query(#[from] QueryError),
     /// JSON representation processing failed.
-    #[error(transparent)]
-    Representation(#[from] serde_json::Error),
+    #[error("JSON representation processing failed: {}", JsonErrorText::new(.0))]
+    Representation(#[from] sonic_rs::Error),
     /// The persistence adapter could not complete the operation.
     #[error("subscription persistence failed: {0}")]
     Persistence(#[source] PersistenceFailure),

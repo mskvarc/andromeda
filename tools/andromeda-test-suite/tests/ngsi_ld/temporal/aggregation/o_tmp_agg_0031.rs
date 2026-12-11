@@ -18,7 +18,7 @@ use ngsi_ld::{
     },
     query::temporal_query::AggregationMethods,
 };
-use serde_json::Value;
+use sonic_rs::Value;
 
 /// Pins: avg over Relationship instances, N/A for Relationships, answers one triple whose value is null
 /// Clause: 4.5.19, 4.5.19.1, 5.7.3.4
@@ -53,6 +53,6 @@ async fn o_tmp_agg_0031_avg_of_relationships_answers_null() -> Result<()> {
     let aggregated = retrieve_unread(&broker.with_accept(Accept::new(NgsiLdMediaType::Json)), &agg_id, unbounded(&methods), &[]).await?;
     expect_that!(aggregated.status(), eq(StatusCode::OK));
     expect_that!(aggregated.body(), json_count("$.isParked.avg", 1));
-    expect_that!(aggregated.body(), json_equals("$.isParked.avg[0][0]", Value::Null));
+    expect_that!(aggregated.body(), json_equals("$.isParked.avg[0][0]", Value::default()));
     Ok(())
 }

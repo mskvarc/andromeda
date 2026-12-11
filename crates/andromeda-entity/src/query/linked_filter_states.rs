@@ -137,7 +137,7 @@ mod tests {
     use andromeda_tenancy::tenant_ref::TenantRef;
     use async_trait::async_trait;
     use chrono::{DateTime, TimeZone, Utc};
-    use serde_json::{Value, json};
+    use sonic_rs::{Value, json};
     use std::{
         collections::HashMap,
         sync::{Arc, Mutex},
@@ -253,7 +253,7 @@ mod tests {
     }
 
     fn state(document: &Value) -> Arc<EntityState> {
-        Arc::new(EntityState::from_slice(&serde_json::to_vec(document).expect("JSON")).expect("a stored entity decodes"))
+        Arc::new(EntityState::from_slice(&sonic_rs::to_vec(document).expect("JSON")).expect("a stored entity decodes"))
     }
 
     /// An entity of type T whose `next` Relationship names `next` and whose

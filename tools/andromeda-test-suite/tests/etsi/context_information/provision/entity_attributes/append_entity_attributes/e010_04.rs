@@ -10,7 +10,7 @@ use andromeda_test_suite::{broker, comparison::matches_document, namespace::Name
 use googletest::prelude::*;
 use http::StatusCode;
 use ngsi_ld::{http::operation::Overwrite, model::NgsiLdMediaType};
-use serde_json::{Value, json};
+use sonic_rs::{Array, JsonContainerTrait, JsonValueTrait, Value, json};
 
 /// Pins: Check that one can append entity attributes with noOverwrite option
 /// Clause: 5.6.3
@@ -35,16 +35,21 @@ async fn e010_04_01_append_entity_attributes_and_ignore_existing_multi_attribute
     verify_that!(&answer, answered(StatusCode::MULTI_STATUS))?;
     let result = json_body(&answer?)?;
     expect_that!(
-        result.pointer("/updated"),
+        result.pointer(&sonic_rs::pointer!["updated"]),
         some(eq(&json!([namespace.expanded_term("attribute_to_be_added")?])))
     );
-    expect_that!(result.pointer("/notUpdated").and_then(Value::as_array).map(Vec::len), some(eq(1)));
     expect_that!(
-        result.pointer("/notUpdated/0/attributeName"),
+        result.pointer(&sonic_rs::pointer!["notUpdated"]).and_then(Value::as_array).map(Array::len),
+        some(eq(1))
+    );
+    expect_that!(
+        result.pointer(&sonic_rs::pointer!["notUpdated", 0, "attributeName"]),
         some(eq(&json!(namespace.expanded_term("speed")?)))
     );
     expect_that!(
-        result.pointer("/notUpdated/0").and_then(|entry| non_empty_member(entry, "reason")),
+        result
+            .pointer(&sonic_rs::pointer!["notUpdated", 0])
+            .and_then(|entry| non_empty_member(entry, "reason")),
         some(anything())
     );
 

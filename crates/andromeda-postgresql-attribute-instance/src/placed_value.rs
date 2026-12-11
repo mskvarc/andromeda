@@ -92,6 +92,7 @@ mod tests {
         stored_proof::StoredProof,
         stored_value::{LiteralAnnotation, StoredValue},
     };
+    use andromeda_json_literal::raw_json::RawJson;
     use andromeda_ngsi_ld_geometry::geometry::Geometry;
     use andromeda_ngsi_ld_number::{
         JsonNumber,
@@ -104,7 +105,7 @@ mod tests {
     };
     use chrono::{TimeZone, Utc};
     use pretty_assertions::assert_eq;
-    use serde_json::{json, value::to_raw_value};
+    use sonic_rs::json;
 
     /// A stored value of `kind`; a tombstone is no stored value.
     fn stored(kind: ValueKind) -> Option<StoredValue> {
@@ -120,13 +121,13 @@ mod tests {
             },
             ValueKind::Boolean => StoredValue::Boolean { flag: true, datatype: None },
             ValueKind::Geometry => StoredValue::Geometry {
-                form: serde_json::from_value::<Geometry>(json!({"type": "Point", "coordinates": [13.5, 52.25]}))
+                form: sonic_rs::from_value::<Geometry>(&json!({"type": "Point", "coordinates": [13.5, 52.25]}))
                     .expect("a point")
                     .into_parts()
                     .0,
                 members: None,
             },
-            ValueKind::Object => StoredValue::Object(StoredJson::new(to_raw_value(&json!([1, 2])).expect("JSON"))),
+            ValueKind::Object => StoredValue::Object(StoredJson::new(RawJson::of(&json!([1, 2])).expect("JSON"))),
             ValueKind::DateTime => StoredValue::DateTime {
                 instant: Utc.with_ymd_and_hms(2026, 1, 2, 3, 4, 5).single().expect("a valid instant"),
                 datatype: None,

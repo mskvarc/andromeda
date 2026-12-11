@@ -22,6 +22,7 @@ use crate::{
     response::{ResponseHead, ResponseRenderer},
     structural_projection::StructuralProjection,
     version::{adaptation::VersionAdaptation, adapted_payload::AdaptedPayload, fallback::VersionFallback},
+    whole_body::write_whole_body,
 };
 use andromeda_http_headers::{language::LanguageFilter, media_type::ResponseMediaType};
 use andromeda_json_literal::JsonLiteral;
@@ -198,24 +199,24 @@ impl ReadyEntityResponse<'_> {
     ///
     /// # Errors
     ///
-    /// Returns [`RenderError::Serialization`] when the body cannot be written,
-    /// including when `writer` fails.
+    /// Returns [`RenderError::Serialization`] when the body cannot be
+    /// serialised and [`RenderError::Write`] when `writer` fails.
     pub fn render_into<W: Write>(self, writer: W) -> Result<ResponseHead, RenderError> {
         let EntityRendering { presentation, context, head } = EntityRendering::of(self.renderer, self.language_filter);
         let EntityPayload::Single(body) = self.payload;
         let entity = typed(presentation, body);
         match head.media_type {
-            ResponseMediaType::Json | ResponseMediaType::JsonLd => serde_json::to_writer(
+            ResponseMediaType::Json | ResponseMediaType::JsonLd => write_whole_body(
                 writer,
                 &TypedEntity {
                     context: context.as_ref(),
                     ..entity
                 },
-            )
-            .map_err(|error| RenderError::serialization(RenderedShape::Entity, error)),
+                RenderedShape::Entity,
+            ),
             ResponseMediaType::GeoJson => FeatureBody::new(&entity, presentation.selection, context.as_ref())
-                .and_then(|feature| serde_json::to_writer(writer, &feature))
-                .map_err(|error| RenderError::serialization(RenderedShape::GeoJsonFeature, error)),
+                .map_err(|error| RenderError::serialization(RenderedShape::GeoJsonFeature, error))
+                .and_then(|feature| write_whole_body(writer, &feature, RenderedShape::GeoJsonFeature)),
         }?;
         Ok(head)
     }

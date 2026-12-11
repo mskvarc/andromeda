@@ -30,12 +30,12 @@ mod tests {
 
     #[test]
     fn json_property_round_trip_supports_previous_json() {
-        let json = serde_json::json!({
+        let json = sonic_rs::json!({
             "type": "JsonProperty",
             "json": { "key": "value" },
             "previousJson": { "key": "old" }
         });
-        let attr: Attribute = serde_json::from_value(json).expect("json property");
+        let attr: Attribute = sonic_rs::from_value(&json).expect("json property");
         let Attribute::JsonProperty(property) = attr else {
             panic!("expected JsonProperty");
         };

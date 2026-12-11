@@ -56,7 +56,7 @@ mod tests {
         subscription_validation_reason::SubscriptionValidationReason,
     };
     use andromeda_ngsi_ld_model::{key_value_pair::KeyValuePair, subscription::Endpoint};
-    use serde_json::json;
+    use sonic_rs::json;
     use url::Url;
 
     struct RejectingEndpointValidator;
@@ -72,12 +72,12 @@ mod tests {
 
     #[test]
     fn an_invalid_endpoint_url_is_refused_when_the_endpoint_is_read_before_any_binding_is_asked() {
-        assert!(serde_json::from_value::<Endpoint>(json!({"uri": "://invalid"})).is_err());
+        assert!(sonic_rs::from_value::<Endpoint>(&json!({"uri": "://invalid"})).is_err());
     }
 
     #[test]
     fn endpoint_validation_propagates_the_selected_binding_refusal() {
-        let endpoint: Endpoint = serde_json::from_value(json!({"uri": "http://example.com/notify"})).expect("a readable endpoint");
+        let endpoint: Endpoint = sonic_rs::from_value(&json!({"uri": "http://example.com/notify"})).expect("a readable endpoint");
         let error = validate_endpoint(Some(&endpoint), &RejectingEndpointValidator);
         assert!(matches!(
             error,
@@ -89,7 +89,7 @@ mod tests {
 
     #[test]
     fn endpoint_validation_hands_the_binding_the_receiver_info_the_endpoint_carries() {
-        let endpoint: Endpoint = serde_json::from_value(json!({"uri": "http://example.com/notify", "receiverInfo": [{"key": "Bad Name", "value": "x"}]}))
+        let endpoint: Endpoint = sonic_rs::from_value(&json!({"uri": "http://example.com/notify", "receiverInfo": [{"key": "Bad Name", "value": "x"}]}))
             .expect("a readable endpoint");
         let error = validate_endpoint(Some(&endpoint), &RejectingEndpointValidator);
         assert!(matches!(

@@ -6,7 +6,7 @@ use googletest::{
     matcher::{Matcher, MatcherBase, MatcherResult},
 };
 use ngsi_ld::model::ContextSourceIdentity;
-use serde_json::Value;
+use sonic_rs::{JsonContainerTrait, JsonValueTrait, Value};
 
 /// Why an identity does not hold a list of extension tokens.
 #[derive(Debug, thiserror::Error)]
@@ -16,7 +16,7 @@ pub enum SourceExtensionsError {
     NoExtras,
     /// The extras are not JSON.
     #[error("the contextSourceExtras are not JSON")]
-    NotJson(#[source] serde_json::Error),
+    NotJson(#[source] sonic_rs::Error),
     /// The extras hold no `extensions` array of strings.
     #[error("the contextSourceExtras hold no extensions array of strings")]
     NoExtensions,
@@ -30,8 +30,8 @@ pub enum SourceExtensionsError {
 /// `extensions`.
 pub fn extensions(identity: &ContextSourceIdentity) -> Result<Vec<String>, SourceExtensionsError> {
     let extras = identity.extras.as_ref().ok_or(SourceExtensionsError::NoExtras)?;
-    let document: Value = serde_json::from_str(&extras.to_string()).map_err(SourceExtensionsError::NotJson)?;
-    let Some(Value::Array(items)) = document.get("extensions") else {
+    let document: Value = sonic_rs::from_str(&extras.to_string()).map_err(SourceExtensionsError::NotJson)?;
+    let Some(items) = document.get("extensions").and_then(|extensions| extensions.as_array()) else {
         return Err(SourceExtensionsError::NoExtensions);
     };
     items

@@ -54,7 +54,7 @@ mod tests {
     };
     use iri_rs::IriBuf;
     use pretty_assertions::assert_eq;
-    use serde_json::{Value, json};
+    use sonic_rs::{Value, json};
 
     fn query_of(members: &Value) -> CompiledEntityQuery {
         interval_query(&periodic(members), tick()).expect("the subscription admits entities")

@@ -24,6 +24,7 @@ use crate::{
     plpgsql_tree::{EmbeddedSql, PlpgsqlRoutine, SqlRole},
     rule::{Rule, RuleContext, RuleFinding},
 };
+use andromeda_ngsi_ld_number::json_value::json_error_text::JsonErrorText;
 use pg_query::{Node, NodeEnum, ParserOptions, protobuf::FuncCall};
 
 /// The language of a function a body string holds.
@@ -77,8 +78,8 @@ enum BodyFault {
         source: pg_query::Error,
     },
     /// The expression's tree could not be walked.
-    #[display("the embedded statement could not be walked: {_0}")]
-    Unwalkable(serde_json::Error),
+    #[display("the embedded statement could not be walked: {}", JsonErrorText::new(_0))]
+    Unwalkable(sonic_rs::Error),
     /// A dynamic command is not built by `format` from a constant template.
     #[display("the dynamic command `{_0}` is not built by format with a constant template")]
     NotFormatted(String),

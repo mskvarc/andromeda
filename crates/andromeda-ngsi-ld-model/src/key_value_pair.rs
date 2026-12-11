@@ -26,26 +26,28 @@ pub struct KeyValuePair {
 #[cfg(test)]
 mod tests {
     use crate::key_value_pair::KeyValuePair;
-    use serde_json::json;
+    use sonic_rs::json;
 
     #[test]
     fn a_pair_round_trips_through_the_wire_shape_clause_5_2_22_defines() {
-        let pair: KeyValuePair = serde_json::from_value(json!({"key": "Authorization", "value": "Bearer token"})).expect("parses");
+        let pair: KeyValuePair = sonic_rs::from_value(&json!({"key": "Authorization", "value": "Bearer token"})).expect("parses");
         pretty_assertions::assert_eq!(pair.key, "Authorization");
         pretty_assertions::assert_eq!(pair.value, "Bearer token");
         pretty_assertions::assert_eq!(
-            serde_json::to_value(&pair).expect("serialises"),
+            sonic_rs::to_string(&pair)
+                .and_then(|text| sonic_rs::from_str::<sonic_rs::Value>(&text))
+                .expect("serialises"),
             json!({"key": "Authorization", "value": "Bearer token"})
         );
     }
 
     #[test]
     fn an_entry_missing_its_value_is_rejected_rather_than_read_as_a_key_alone() {
-        assert!(serde_json::from_value::<KeyValuePair>(json!({"key": "MQTT-QoS"})).is_err());
+        assert!(sonic_rs::from_value::<KeyValuePair>(&json!({"key": "MQTT-QoS"})).is_err());
     }
 
     #[test]
     fn a_non_string_value_is_rejected_because_clause_5_2_22_defines_both_members_as_strings() {
-        assert!(serde_json::from_value::<KeyValuePair>(json!({"key": "MQTT-QoS", "value": 2})).is_err());
+        assert!(sonic_rs::from_value::<KeyValuePair>(&json!({"key": "MQTT-QoS", "value": 2})).is_err());
     }
 }

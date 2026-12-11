@@ -14,8 +14,11 @@ use crate::{
 use andromeda_json_literal::admission::JsonLiteralError;
 use andromeda_ngsi_ld_geometry::{geojson::GeometryError, typed_geometry_refusal::TypedGeometryRefusal};
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, attribute_type::AttributeType, reference::NgsiLdReferenceError};
-use andromeda_ngsi_ld_number::json_value::json_pointer::{JsonPointer, JsonPointerSegment};
-use andromeda_ngsi_ld_representation::{attribute_type_validation::AttributeNodeFault, decode_message::DecodeMessage, string_literal::ValueObjectFault};
+use andromeda_ngsi_ld_number::json_value::{
+    json_error_text::JsonErrorText,
+    json_pointer::{JsonPointer, JsonPointerSegment},
+};
+use andromeda_ngsi_ld_representation::{attribute_type_validation::AttributeNodeFault, string_literal::ValueObjectFault};
 use andromeda_ngsi_ld_vocabulary::compact::properties as compact_properties;
 use derive_more::Display;
 use thiserror::Error;
@@ -105,13 +108,13 @@ pub enum NodeRefusal {
         member: RefusedMember,
     },
     /// A member does not decode as what the entity or the family holds in it.
-    #[error("invalid '{member}' member: {}", DecodeMessage(.source))]
+    #[error("invalid '{member}' member: {}", JsonErrorText::without_position(.source))]
     Member {
         /// The member.
         member: RefusedMember,
         /// The decoding's failure.
         #[source]
-        source: serde_json::Error,
+        source: sonic_rs::Error,
     },
     /// A value carrying `type` and `coordinates` is no `GeoJSON` geometry.
     #[error("invalid '{member}' member: {source}")]

@@ -334,7 +334,7 @@ mod tests {
         merge_value::MergeValue,
         patched::Patched,
     };
-    use andromeda_json_literal::{JsonLiteral, piece::JsonPiece};
+    use andromeda_json_literal::{JsonLiteral, raw_json::RawJson};
     use andromeda_ngsi_ld_lexicon::attribute_type::AttributeType;
     use andromeda_ngsi_ld_representation::{
         container_terms::ContainerTerms,
@@ -342,7 +342,7 @@ mod tests {
         core_term_aliases::CoreTermAliases,
         expansion_key_terms::ExpansionKeyTerms,
     };
-    use serde_json::{Value, json, value::RawValue};
+    use sonic_rs::{Value, json};
 
     /// The one instance `written` is as a merge fragment's member, read under
     /// a context redefining `value` under `v` and `coordinates` under `c`.
@@ -351,8 +351,8 @@ mod tests {
         aliases.redefine("v", "value");
         aliases.redefine("c", "coordinates");
         let terms = ContextTerms::new(aliases, ContainerTerms::none(), ExpansionKeyTerms::core().clone());
-        let text = RawValue::from_string(written.to_string()).expect("the member is JSON");
-        let member = <MergeMember as MemberReading>::from_node("member", terms.reading().read(JsonPiece::new(&text))).expect("the member reads");
+        let text = RawJson::validated(written.to_string()).expect("the member is JSON");
+        let member = <MergeMember as MemberReading>::from_node("member", terms.reading().read(text.piece())).expect("the member reads");
         let mut instances = member.instances();
         match (instances.next(), instances.next()) {
             (Some(instance), None) => instance.clone(),
@@ -370,7 +370,7 @@ mod tests {
                 (
                     member.core(),
                     member.key().as_str().to_owned(),
-                    serde_json::from_str(member.value().piece().text()).expect("JSON"),
+                    sonic_rs::from_str(member.value().piece().text()).expect("JSON"),
                 )
             })
             .collect()
@@ -387,7 +387,9 @@ mod tests {
         pretty_assertions::assert_eq!(typed.family, Some(AttributeType::Property));
         pretty_assertions::assert_eq!(held(&typed), vec![("value", "v".to_owned(), json!([1]))]);
         pretty_assertions::assert_eq!(
-            serde_json::to_value(&typed).expect("the instance writes"),
+            sonic_rs::to_string(&typed)
+                .and_then(|text| sonic_rs::from_str::<Value>(&text))
+                .expect("the instance writes"),
             json!({"type": "Property", "v": [1]})
         );
         let geometry = json!({"type": "Point", "c": [1, 2]});

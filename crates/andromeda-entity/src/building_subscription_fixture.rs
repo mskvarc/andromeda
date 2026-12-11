@@ -22,7 +22,7 @@ use andromeda_subscription::{
 use andromeda_tenancy::tenant_ref::TenantRef;
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
-use serde_json::json;
+use sonic_rs::json;
 use std::sync::Arc;
 
 /// The expanded Building type both the fixture entities and the subscription
@@ -103,7 +103,7 @@ fn unused_store_call(method: &str) -> SubscriptionError {
 /// IRI) and has been active and selecting since 2020, so every change the tests
 /// commit is owed to it.
 fn stored_building_subscription(id: &str, key: i64, triggers: &[&str]) -> StoredSubscription {
-    let subscription = serde_json::from_value::<Subscription>(json!({
+    let subscription = sonic_rs::from_value::<Subscription>(&json!({
         "id": id,
         "type": "Subscription",
         "entities": [{"type": BUILDING_TYPE_IRI}],

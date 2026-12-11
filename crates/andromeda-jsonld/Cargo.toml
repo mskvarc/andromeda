@@ -22,6 +22,7 @@ andromeda-configuration.workspace = true
 andromeda-http-headers.workspace = true
 andromeda-json-literal.workspace = true
 andromeda-ngsi-ld-lexicon.workspace = true
+andromeda-ngsi-ld-number.workspace = true
 andromeda-ngsi-ld-query.workspace = true
 andromeda-ngsi-ld-representation.workspace = true
 andromeda-ngsi-ld-vocabulary.workspace = true
@@ -40,8 +41,8 @@ jstrict = "0.16.2"
 mediatype = "0.23.0"
 moka = { version = "0.12.16", features = ["future"] }
 rdfx = "0.25.0"
-reqwest = { version = "0.13.5", features = ["json"] }
-serde_json = { version = "1.0.157", features = ["arbitrary_precision", "raw_value"] }
+reqwest = "0.13.5"
+sonic-rs = "0.5.12"
 strum = { version = "0.28.0", features = ["derive"] }
 thiserror = "2.0.21"
 tokio = { version = "1.54.1", features = ["rt", "sync"] }
@@ -51,7 +52,7 @@ url = { version = "2.5.9", features = ["serde"] }
 
 [dev-dependencies]
 andromeda-architecture-checks.workspace = true
-andromeda-ngsi-ld-number.workspace = true
 pretty_assertions = "1.4.1"
+sonic-rs = { version = "0.5.12", features = ["sort_keys"] }
 tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread", "time"] }
 wiremock = "0.6.5"

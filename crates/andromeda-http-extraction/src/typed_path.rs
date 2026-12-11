@@ -74,7 +74,7 @@ mod tests {
         response::Response,
         routing::{MethodRouter, get},
     };
-    use serde_json::Value;
+    use sonic_rs::{JsonValueTrait, Value};
     use tower::ServiceExt;
 
     async fn uri_value(TypedPath(EntityId(id)): TypedPath<EntityId>) -> String {
@@ -110,7 +110,7 @@ mod tests {
     }
 
     async fn problem(response: Response) -> Value {
-        serde_json::from_str(&body_text(response).await).expect("problem detail JSON")
+        sonic_rs::from_str(&body_text(response).await).expect("problem detail JSON")
     }
 
     #[tokio::test]

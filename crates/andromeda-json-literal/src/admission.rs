@@ -1,35 +1,35 @@
 //! Admitting one JSON text as a literal.
 //!
-//! Admission rewrites the text once, level by level from its own slices:
-//! whitespace goes, each number takes the canonical spelling
-//! [`JsonNumber`] gives it (clause 4.6.3 keeps the mathematical value, not
+//! Admission rewrites the text in one pass over its tokens
+//! ([`literal_walk`](crate::literal_walk)): whitespace goes, each number takes
+//! the canonical spelling
+//! [`JsonNumber`](andromeda_ngsi_ld_number::JsonNumber) gives it (clause 4.6.3 keeps the mathematical value, not
 //! the spelling), each object keeps its members in written order, and an
 //! object naming a member twice is refused, because IETF RFC 8259 section 4
 //! leaves the meaning of a repeated name undefined and a literal could not
 //! give it back.
 
-use crate::piece::{JsonKind, JsonPiece};
+use crate::{canonical_sink::RewrittenText, literal_walk::write_canonical, piece::JsonPiece};
 use andromeda_ngsi_ld_number::{
-    JsonNumber,
     JsonNumberError,
     json_value::{
-        READER_NESTING_LIMIT,
+        JSON_NESTING_LIMIT,
+        json_error_text::JsonErrorText,
         json_pointer::{JsonPointer, JsonPointerSegment},
     },
 };
 use jstrict::parse::Error as ProcessorParseError;
-use serde_json::value::RawValue;
-use std::{collections::HashSet, fmt::Error as FormatError, iter::once, str::FromStr};
+use std::{borrow::Cow, fmt::Error as FormatError};
 use thiserror::Error;
 
 /// Why a JSON text is not admitted as a literal.
 #[derive(Debug, Error)]
 pub enum JsonLiteralError {
     /// The text is not one well-formed JSON value.
-    #[error("the text is not one well-formed JSON value: {source}")]
+    #[error("the text is not one well-formed JSON value: {}", JsonErrorText::new(.source))]
     Syntax {
         /// The JSON grammar error.
-        source: serde_json::Error,
+        source: sonic_rs::Error,
     },
     /// An object names one member twice.
     #[error("the member at {path} is named twice in its object, and IETF RFC 8259 gives a repeated member name no meaning")]
@@ -45,8 +45,8 @@ pub enum JsonLiteralError {
         /// The exact-number syntax or supported-range failure.
         source: JsonNumberError,
     },
-    /// The value nests deeper than any JSON text the broker reads.
-    #[error("the value at {path} nests deeper than the {READER_NESTING_LIMIT} levels a JSON text may have")]
+    /// The value nests deeper than any JSON text the broker admits.
+    #[error("the value at {path} nests deeper than the {JSON_NESTING_LIMIT} levels a JSON text may have")]
     TooDeep {
         /// The value one level too deep.
         path: JsonPointer,
@@ -69,10 +69,10 @@ pub enum JsonLiteralError {
 #[derive(Debug, Error)]
 pub enum UnwritableValue {
     /// The value's own serialization failed.
-    #[error("its serialization failed: {source}")]
+    #[error("its serialization failed: {}", JsonErrorText::new(.source))]
     Serialization {
         /// The failure, as the serialization reported it.
-        source: serde_json::Error,
+        source: sonic_rs::Error,
     },
     /// A member is named by a value that is no string (IETF RFC 8259 section
     /// 4 names a member by a string).
@@ -93,15 +93,17 @@ pub enum UnwritableValue {
 }
 
 /// What admission refused, before its location is known.
-enum Refusal {
+pub(crate) enum Refusal {
     /// The text is not one well-formed JSON value.
-    Syntax(serde_json::Error),
+    Syntax(sonic_rs::Error),
     /// An object names one member twice.
     DuplicateMember,
     /// A number is not one the broker keeps exactly.
     Number(JsonNumberError),
     /// The value nests too deep.
     TooDeep,
+    /// The canonical text could not be written.
+    Text(FormatError),
 }
 
 /// A refusal and the path to it, collected leaf first as the walk unwinds.
@@ -113,15 +115,11 @@ pub(crate) struct Located {
 }
 
 impl Located {
-    /// A refusal at the value being written.
-    const fn here(refusal: Refusal) -> Located {
-        Located { refusal, reversed: Vec::new() }
-    }
-
-    /// The same refusal, one step further from the root.
-    fn within(mut self, segment: JsonPointerSegment) -> Located {
-        self.reversed.push(segment);
-        self
+    /// A refusal at the value `path` leads to from the piece written, root
+    /// first.
+    pub(crate) fn at(refusal: Refusal, mut path: Vec<JsonPointerSegment>) -> Located {
+        path.reverse();
+        Located { refusal, reversed: path }
     }
 
     /// The refusal of a value written at `enclosing`, the path from the root
@@ -140,68 +138,32 @@ impl From<Located> for JsonLiteralError {
             Refusal::DuplicateMember => JsonLiteralError::DuplicateMember { path },
             Refusal::Number(source) => JsonLiteralError::Number { path, source },
             Refusal::TooDeep => JsonLiteralError::TooDeep { path },
+            Refusal::Text(source) => JsonLiteralError::Unwritable {
+                source: UnwritableValue::Text { source },
+            },
         }
     }
 }
 
-/// The canonical text of one raw JSON value.
+/// How the strings of a text are written in its canonical text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum StringSpelling {
+    /// As the text writes them, escapes kept.
+    AsWritten,
+    /// Written again from their characters, escaped only where JSON requires,
+    /// as a transcription of the value writes them.
+    Rewritten,
+}
+
+/// The canonical text of one JSON value read in place, a slice of the text
+/// read when it is that text already.
 ///
 /// # Errors
 ///
 /// Returns [`JsonLiteralError`] for a repeated member name, a number outside
-/// the supported range, or nesting deeper than [`READER_NESTING_LIMIT`].
-pub(crate) fn canonical_text(raw: &RawValue) -> Result<String, JsonLiteralError> {
-    let mut written = String::with_capacity(raw.get().len());
-    write_canonical(JsonPiece::new(raw), &mut written, 0)?;
-    Ok(written)
-}
-
-/// Write the canonical text of `piece`, which stands `depth` levels deep.
-pub(crate) fn write_canonical(piece: JsonPiece<'_>, written: &mut String, depth: usize) -> Result<(), Located> {
-    match piece.kind() {
-        JsonKind::Null | JsonKind::Boolean | JsonKind::String => written.push_str(piece.text().trim()),
-        JsonKind::Number => {
-            let number = JsonNumber::from_str(piece.text().trim()).map_err(|source| Located::here(Refusal::Number(source)))?;
-            written.push_str(&number.to_string());
-        }
-        JsonKind::Array => {
-            let elements = nested(|| piece.array_elements(), depth)?;
-            written.push('[');
-            for (index, element) in elements.into_iter().enumerate() {
-                if index > 0 {
-                    written.push(',');
-                }
-                write_canonical(element, written, depth + 1).map_err(|located| located.within(JsonPointerSegment::Index(index)))?;
-            }
-            written.push(']');
-        }
-        JsonKind::Object => {
-            let members = nested(|| piece.object_members(), depth)?;
-            let mut seen = HashSet::with_capacity(members.len());
-            written.push('{');
-            for (index, (name, value)) in members.iter().enumerate() {
-                let within = || JsonPointerSegment::Member(Box::from(name.as_ref()));
-                if !seen.insert(name.as_ref()) {
-                    return Err(Located::here(Refusal::DuplicateMember).within(within()));
-                }
-                if index > 0 {
-                    written.push(',');
-                }
-                let quoted = serde_json::to_string(name.as_ref()).map_err(|source| Located::here(Refusal::Syntax(source)).within(within()))?;
-                written.extend(once(quoted.as_str()).chain(once(":")));
-                write_canonical(*value, written, depth + 1).map_err(|located| located.within(within()))?;
-            }
-            written.push('}');
-        }
-    }
-    Ok(())
-}
-
-/// The children of a container, refused when the container already stands at
-/// the deepest level a JSON text may have.
-fn nested<T>(children: impl FnOnce() -> Result<T, serde_json::Error>, depth: usize) -> Result<T, Located> {
-    if depth >= READER_NESTING_LIMIT {
-        return Err(Located::here(Refusal::TooDeep));
-    }
-    children().map_err(|source| Located::here(Refusal::Syntax(source)))
+/// the supported range, or nesting deeper than [`JSON_NESTING_LIMIT`].
+pub(crate) fn canonical_text(piece: JsonPiece<'_>, strings: StringSpelling) -> Result<Cow<'_, str>, JsonLiteralError> {
+    let mut written = RewrittenText::new(piece.text());
+    write_canonical(piece, &mut written, 0, strings)?;
+    Ok(written.into_text())
 }

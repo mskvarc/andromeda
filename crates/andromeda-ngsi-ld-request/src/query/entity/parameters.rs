@@ -569,8 +569,8 @@ mod tests {
         let p = params_from_query("type=Vehicle&local=true&orderFrom=%5B13.3986%2C52.5547%5D");
         let geometry = p.ordering.geometry.as_ref().expect("typed ordering geometry");
         pretty_assertions::assert_eq!(
-            serde_json::to_value(geometry.geometry.to_geojson()).expect("geometry serializes"),
-            serde_json::json!({"type": "Point", "coordinates": [13.3986, 52.5547]})
+            sonic_rs::to_value(&geometry.geometry.to_geojson()).expect("geometry serializes"),
+            sonic_rs::json!({"type": "Point", "coordinates": [13.3986, 52.5547]})
         );
         assert!(p.admit(EntityQueryOperation::Query, PERMISSIVE).is_ok());
     }
@@ -580,8 +580,8 @@ mod tests {
         let p = params_from_query("type=Vehicle&local=true&orderFrom=%5B%5B2.3%2C48.8%5D%2C%5B2.4%2C48.9%5D%5D&orderGeometry=LineString");
         let geometry = p.ordering.geometry.as_ref().expect("typed ordering geometry");
         pretty_assertions::assert_eq!(
-            serde_json::to_value(geometry.geometry.to_geojson()).expect("geometry serializes"),
-            serde_json::json!({"type": "LineString", "coordinates": [[2.3, 48.8], [2.4, 48.9]]})
+            sonic_rs::to_value(&geometry.geometry.to_geojson()).expect("geometry serializes"),
+            sonic_rs::json!({"type": "LineString", "coordinates": [[2.3, 48.8], [2.4, 48.9]]})
         );
         assert!(p.admit(EntityQueryOperation::Query, PERMISSIVE).is_ok());
     }
@@ -668,7 +668,7 @@ mod tests {
     #[test]
     fn a_wildcard_among_several_body_selectors_implies_local_scope_and_rejects_local_false() {
         let body = |entities: &str| {
-            let query = serde_json::from_str::<Query>(&format!(r#"{{"type":"Query","entities":{entities}}}"#)).expect("valid canonical query");
+            let query = sonic_rs::from_str::<Query>(&format!(r#"{{"type":"Query","entities":{entities}}}"#)).expect("valid canonical query");
             EntityQueryParameters::try_from(query).expect("applicable entity query")
         };
         let wildcard = |local: Option<bool>| {
@@ -692,7 +692,7 @@ mod tests {
 
     #[test]
     fn canonical_query_preserves_selector_pairing_and_geo_query() {
-        let request = serde_json::from_str::<Query>(
+        let request = sonic_rs::from_str::<Query>(
             r#"{"type":"Query","entities":[{"id":"urn:ngsi-ld:A","type":"T1"},{"id":"urn:ngsi-ld:B","type":"T2"}],"geoQ":{"georel":"near;maxDistance==2000","geometry":"Point","coordinates":[13.4,52.5],"geoproperty":"location"}}"#,
         )
         .expect("valid canonical query");
@@ -716,7 +716,7 @@ mod tests {
 
     #[test]
     fn canonical_query_rejects_malformed_per_selector_type_expressions() {
-        assert!(serde_json::from_str::<Query>(r#"{"type":"Query","entities":[{"id":"urn:ngsi-ld:A","type":"(Vehicle"}]}"#).is_err());
+        assert!(sonic_rs::from_str::<Query>(r#"{"type":"Query","entities":[{"id":"urn:ngsi-ld:A","type":"(Vehicle"}]}"#).is_err());
     }
 
     #[test]
@@ -735,7 +735,7 @@ mod tests {
 
     #[test]
     fn canonical_query_optional_fields_default_to_none() {
-        let request = serde_json::from_str::<Query>(r#"{"type":"Query"}"#).expect("valid canonical query");
+        let request = sonic_rs::from_str::<Query>(r#"{"type":"Query"}"#).expect("valid canonical query");
         let params = EntityQueryParameters::try_from(request).expect("applicable entity query");
         assert!(params.options.is_none());
         assert!(params.local.is_none());

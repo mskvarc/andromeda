@@ -36,7 +36,7 @@ pub enum LocationError {
     Wire(#[from] WireError),
     /// The body is no resource representation with an `id`.
     #[error("the body names no resource identifier")]
-    Body(#[source] serde_json::Error),
+    Body(#[source] sonic_rs::Error),
 }
 
 /// The member every resource representation carries (clause 5.2): its identifier.
@@ -67,7 +67,7 @@ pub fn request(client: &BrokerClient, headers: &HeaderMap) -> Result<UncheckedRe
 ///
 /// Returns [`LocationError::Body`] when the body is not a JSON object with a URI `id`.
 pub fn identifier(response: &Response<Bytes>) -> Result<Uri, LocationError> {
-    serde_json::from_slice::<Identified>(response.body())
+    sonic_rs::from_slice::<Identified>(response.body())
         .map(|identified| identified.id)
         .map_err(LocationError::Body)
 }

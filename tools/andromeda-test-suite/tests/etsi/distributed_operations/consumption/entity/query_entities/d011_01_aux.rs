@@ -13,7 +13,7 @@ use andromeda_test_suite::{broker, context_source::ContextSource, namespace::Nam
 use googletest::prelude::*;
 use http::{Method, StatusCode};
 use ngsi_ld::http::headers::Accept;
-use serde_json::{Map, Value, json};
+use sonic_rs::{JsonContainerTrait, JsonValueTrait, Object, Value, json};
 
 /// Pins: Check that if one queries the Context Broker for type, entities get merged correctly
 /// Clause: 4.3.3, 4.3.6.2, 5.7.1
@@ -54,11 +54,14 @@ async fn d011_01_aux_query_entities_that_exists_on_both_the_context_source_and_t
         .await;
     verify_that!(&received, answered(StatusCode::OK))?;
     let body = json_body(&received?)?;
-    expect_that!(body.pointer("/0/brandName").and_then(Value::as_object).map(Map::len), some(eq(2)));
-    expect_that!(body.pointer("/0/brandName/type"), some(eq(&json!("Property"))));
-    expect_that!(body.pointer("/0/brandName/value"), some(eq(&json!("BMW"))));
-    expect_that!(body.pointer("/0/isParked"), some(anything()));
-    expect_that!(body.pointer("/0/isParked2"), some(anything()));
+    expect_that!(
+        body.pointer(&sonic_rs::pointer![0, "brandName"]).and_then(Value::as_object).map(Object::len),
+        some(eq(2))
+    );
+    expect_that!(body.pointer(&sonic_rs::pointer![0, "brandName", "type"]), some(eq(&json!("Property"))));
+    expect_that!(body.pointer(&sonic_rs::pointer![0, "brandName", "value"]), some(eq(&json!("BMW"))));
+    expect_that!(body.pointer(&sonic_rs::pointer![0, "isParked"]), some(anything()));
+    expect_that!(body.pointer(&sonic_rs::pointer![0, "isParked2"]), some(anything()));
     unregister(&broker, &namespace, 1).await?;
     delete_entities(&broker, &[&namespace.urn("Vehicle", 1)?]).await;
     Ok(())

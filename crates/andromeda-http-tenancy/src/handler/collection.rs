@@ -11,6 +11,7 @@ use andromeda_failure_classification::parameter_failure::classify_parameter_erro
 use andromeda_http_extraction::{pagination_policy::RequestPagination, query::ValidatedQuery};
 use andromeda_http_headers::{media_type::ResponseMediaType, ngsild_results_count::NgsiLdResultsCount};
 use andromeda_http_response::{
+    json_body::JsonBody,
     pagination::{PageOutcome, append_page_links},
     problem_response::ProblemResponse,
 };
@@ -23,9 +24,8 @@ use andromeda_ngsi_ld_request::pagination::{
 };
 use andromeda_tenancy::tenant_view::TenantView;
 use axum::{
-    Json,
     extract::{OriginalUri, State},
-    http::Uri as RequestUri,
+    http::{StatusCode, Uri as RequestUri},
     response::{IntoResponse, Response},
 };
 use headers::HeaderMapExt;
@@ -93,7 +93,7 @@ pub async fn query(
     let boundary = collection_boundary(&views, &uri)?;
     let count = usize::try_from(listing.total).unwrap_or(usize::MAX);
 
-    let mut response = Json(tenants).into_response();
+    let mut response = JsonBody::new(StatusCode::OK, tenants).into_response();
     response.headers_mut().typed_insert(NgsiLdResultsCount::new(count));
     append_page_links(
         &mut response,

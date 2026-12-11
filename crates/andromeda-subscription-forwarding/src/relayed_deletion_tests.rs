@@ -17,7 +17,7 @@ use andromeda_json_literal::JsonLiteral;
 use andromeda_jsonld::context_spec::ContextSpec;
 use andromeda_ngsi_ld_entity::document::attribute_member::AttributeMember;
 use andromeda_ngsi_ld_representation::response_format::ResponseFormat;
-use serde_json::{Value, json};
+use sonic_rs::{Value, json};
 
 /// The NGSI-LD Null.
 const NULL: &str = "urn:ngsi-ld:null";

@@ -17,7 +17,7 @@ use ngsi_ld::{
     model::Input,
     registration::{CSourceRegistration, RegistrationId, RegistrationInfo},
 };
-use serde_json::{Value, json};
+use sonic_rs::{JsonValueTrait, Value, json};
 
 /// The registration of the cases: every `Building`, at the unreachable origin.
 fn registration(namespace: &Namespace) -> Result<CSourceRegistration<Input>> {
@@ -46,7 +46,10 @@ async fn created_with_link(broker: &BrokerClient, vocabulary: &Vocabulary, regis
 /// Retrieves `id` with `reader`, answering the entity type of the registration's first information element.
 async fn retrieved_type(reader: &BrokerClient, id: &RegistrationId) -> Result<Value> {
     let received = reader.with_responses().registrations().retrieve(id).send().await;
-    json_body(&received?)?.pointer("/information/0/entities/0/type").cloned().or_fail()
+    json_body(&received?)?
+        .pointer(&sonic_rs::pointer!["information", 0, "entities", 0, "type"])
+        .cloned()
+        .or_fail()
 }
 
 /// Pins: Check that the @context is obtained from a Link Header if the Content-Type header is "application/json"

@@ -22,7 +22,7 @@ use ngsi_ld::{
     },
     model::{Entity, Input, NgsiLdMediaType, Relationship, VocabTerm},
 };
-use serde_json::{Value, json};
+use sonic_rs::{Value, json};
 use std::num::NonZeroU32;
 
 /// The terms of the case's `@context`.

@@ -47,6 +47,7 @@ pub mod compact_geojson;
 pub mod coordinate_notation;
 pub mod coordinate_path;
 pub mod coordinate_tape;
+mod coordinate_tape_seed;
 pub mod coordinates_member;
 pub mod cover_budget;
 pub mod dimension;
@@ -95,6 +96,7 @@ mod simple_part;
 mod sphere_contact;
 mod sphere_vector;
 mod spherical_polygon;
+mod tape_reader;
 pub mod typed_geometry_refusal;
 pub mod written_geometry;
 

@@ -169,15 +169,15 @@ mod tests {
     #[test]
     fn a_pattern_round_trips_through_the_text_the_client_wrote() {
         let raw = "urn:ngsi-ld:Vehicle:.*";
-        let json = serde_json::to_string(&raw.parse::<Pattern>().expect("valid")).expect("serialises");
+        let json = sonic_rs::to_string(&raw.parse::<Pattern>().expect("valid")).expect("serialises");
         assert_eq!(json, format!("{raw:?}"));
-        let decoded: Pattern = serde_json::from_str(&json).expect("deserialises");
+        let decoded: Pattern = sonic_rs::from_str(&json).expect("deserialises");
         assert_eq!(decoded, raw.parse::<Pattern>().expect("valid"));
     }
 
     #[test]
     fn an_invalid_pattern_is_rejected_when_the_resource_is_deserialized() {
-        assert!(serde_json::from_str::<Pattern>("\"[unclosed\"").is_err());
+        assert!(sonic_rs::from_str::<Pattern>("\"[unclosed\"").is_err());
     }
 
     #[test]
@@ -215,7 +215,7 @@ mod tests {
         let pattern = "(?i)čer".parse::<Pattern>().expect("valid");
         assert_eq!(pattern.as_str(), "(?i)čer");
         assert_eq!(pattern.portable().as_str(), "[Čč][Ee][Rr]");
-        assert_eq!(serde_json::to_string(&pattern).expect("serialises"), "\"(?i)čer\"");
+        assert_eq!(sonic_rs::to_string(&pattern).expect("serialises"), "\"(?i)čer\"");
     }
 
     /// `^` and `$` anchor the whole subject in both engines unless `(?m)` asks

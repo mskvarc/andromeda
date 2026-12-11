@@ -13,7 +13,7 @@ use andromeda_test_suite::{broker, context_source::ContextSource, namespace::Nam
 use googletest::prelude::*;
 use http::{Method, StatusCode};
 use ngsi_ld::{http::headers::Accept, registration::RegistrationMode};
-use serde_json::json;
+use sonic_rs::{JsonValueTrait, json};
 
 /// Pins: Check that if one queries the Context Broker for type, entity with matching type on a Context Source gets
 /// merged correctly
@@ -61,7 +61,7 @@ async fn d011_01_exc_query_the_context_broker_with_type() -> Result<()> {
         .await;
     verify_that!(&received, answered(StatusCode::OK))?;
     let body = json_body(&received?)?;
-    expect_that!(body.pointer("/0/speed"), some(anything()));
+    expect_that!(body.pointer(&sonic_rs::pointer![0, "speed"]), some(anything()));
     expect_that!(stub_count(&source, &rule()).await?, gt(0));
     unregister(&broker, &namespace, 1).await?;
     delete_entities(&broker, &[&vehicle]).await;

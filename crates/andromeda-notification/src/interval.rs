@@ -318,7 +318,7 @@ mod tests {
     use andromeda_subscription::notification_slot::{NotificationCadence, NotificationSlotGate};
     use andromeda_tenancy::tenant_ref::TenantRef;
     use chrono::{DateTime, TimeDelta, Utc};
-    use serde_json::json;
+    use sonic_rs::json;
     use std::sync::Arc;
 
     fn operation(store: &Arc<ClaimRecordingStore>) -> IntervalNotificationOperation {
@@ -336,7 +336,7 @@ mod tests {
 
     /// A periodic subscription on every Vehicle that expires at `expires_at`.
     fn periodic_expiring_at(expires_at: DateTime<Utc>) -> Subscription {
-        serde_json::from_value(json!({
+        sonic_rs::from_value(&json!({
             "id": "urn:ngsi-ld:Subscription:expiring",
             "type": "Subscription",
             "entities": [{"type": "https://example.org/Vehicle"}],
@@ -352,7 +352,7 @@ mod tests {
 
     fn vehicle() -> EntityState {
         let document = json!([{"@id": "urn:ngsi-ld:Vehicle:1", "@type": ["https://example.org/Vehicle"]}]);
-        EntityState::from_slice(&serde_json::to_vec(&document).expect("JSON")).expect("a stored entity decodes")
+        EntityState::from_slice(&sonic_rs::to_vec(&document).expect("JSON")).expect("a stored entity decodes")
     }
 
     /// Clause 5.8.1.4: no notification is sent once `expiresAt` is reached.

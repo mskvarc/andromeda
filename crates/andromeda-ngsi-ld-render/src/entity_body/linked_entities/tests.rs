@@ -14,7 +14,7 @@ use andromeda_linked_retrieval::{
 };
 use andromeda_ngsi_ld_model::entity::Entity;
 use andromeda_ngsi_ld_query::projection::attribute_iri_index::AttributeIriIndex;
-use serde_json::json;
+use sonic_rs::json;
 use std::{num::NonZeroU32, thread};
 
 /// Links in the chain, each nested one level below the one naming it.
@@ -22,7 +22,7 @@ const CHAIN: u32 = 2_000;
 
 /// The `index`th entity of the chain, naming the next one through `next`.
 fn link(index: u32) -> Entity {
-    serde_json::from_value(json!({
+    sonic_rs::from_value(&json!({
         "id": format!("urn:ngsi-ld:Link:{index}"),
         "type": "Link",
         "next": {"type": "Relationship", "object": format!("urn:ngsi-ld:Link:{}", index + 1)}

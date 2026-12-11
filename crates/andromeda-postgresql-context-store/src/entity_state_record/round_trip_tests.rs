@@ -14,6 +14,7 @@ use crate::{
         stored_state::StoredState,
     },
 };
+use andromeda_json_literal::raw_json::RawJson;
 use andromeda_ngsi_ld_entity::entity_state::EntityState;
 use andromeda_ngsi_ld_geometry::geometry::Geometry;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
@@ -27,7 +28,7 @@ use andromeda_postgresql_attribute_instance::{
 use andromeda_postgresql_stored_values::{attribute_kind::AttributeKind, attribute_name_key::AttributeNameKey, entity_type_name_key::EntityTypeNameKey};
 use cefact_units::UnitCode;
 use chrono::{TimeZone, Utc};
-use serde_json::{Value, json, value::to_raw_value};
+use sonic_rs::{JsonValueMutTrait, Value, json};
 
 /// The identifier every fixture state carries.
 fn building_id() -> Identifier {
@@ -145,9 +146,9 @@ fn row_of(value: StoredValue) -> CurrentAttributeRow<RowSystemTimes> {
 /// A `GeoProperty` row with every optional member and one sub-attribute.
 fn full_row() -> CurrentAttributeRow<RowSystemTimes> {
     let instant = Utc.with_ymd_and_hms(2026, 1, 2, 3, 4, 5).single().expect("a valid instant");
-    let json = |value: Value| StoredJson::new(to_raw_value(&value).expect("JSON"));
+    let json = |value: Value| StoredJson::new(RawJson::of(&value).expect("JSON"));
     let mut row = row_of(StoredValue::Geometry {
-        form: serde_json::from_value::<Geometry>(json!({"type": "Point", "coordinates": [13.5, 52.25, 34.0]}))
+        form: sonic_rs::from_value::<Geometry>(&json!({"type": "Point", "coordinates": [13.5, 52.25, 34.0]}))
             .expect("a point")
             .into_parts()
             .0,

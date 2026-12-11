@@ -51,7 +51,6 @@ mod tests {
     };
     use andromeda_ngsi_ld_lexicon::attribute_name::AttributeName;
     use andromeda_ngsi_ld_representation::attribute_nesting::{AttributeNestingExceeded, AttributeNestingLimit};
-    use serde_json::json;
     use std::num::NonZeroUsize;
 
     fn limit(levels: usize) -> AttributeNestingLimit {
@@ -64,14 +63,15 @@ mod tests {
 
     /// An entity holding a scalar `speed` and the nested attribute in `shape`.
     fn document(shape: NestingChain, levels: usize) -> EntityDocument {
-        let mut stored = stored_entity("urn:ngsi-ld:NestingProbe:1", &nested_instance(shape, levels));
-        if let Some(node) = stored.get_mut(0).and_then(|node| node.as_object_mut()) {
-            node.insert(
-                "https://example.org/speed".to_owned(),
-                json!([{"@type": ["https://uri.etsi.org/ngsi-ld/Property"], "https://uri.etsi.org/ngsi-ld/hasValue": [{"@value": 1}]}]),
-            );
-        }
-        EntityDocument::from_slice(&serde_json::to_vec(&stored).expect("JSON")).expect("a written document")
+        let stored = stored_entity(
+            "urn:ngsi-ld:NestingProbe:1",
+            &nested_instance(shape, levels),
+            &[(
+                "https://example.org/speed",
+                r#"[{"@type":["https://uri.etsi.org/ngsi-ld/Property"],"https://uri.etsi.org/ngsi-ld/hasValue":[{"@value":1}]}]"#,
+            )],
+        );
+        EntityDocument::from_slice(stored.as_bytes()).expect("a written document")
     }
 
     /// Every shape is admitted at the limit and refused one level past it,
@@ -95,10 +95,7 @@ mod tests {
     /// limit.
     #[test]
     fn an_attribute_fragment_is_held_to_the_same_limit() {
-        let instance = |levels| {
-            InstanceDocument::from_slice(&nested(), &serde_json::to_vec(&nested_instance(NestingChain::Nodes, levels)).expect("JSON"))
-                .expect("a written instance")
-        };
+        let instance = |levels| InstanceDocument::from_slice(&nested(), nested_instance(NestingChain::Nodes, levels).as_bytes()).expect("a written instance");
         assert!(admit_instance_nesting(limit(32), &nested(), &instance(32)).is_ok());
         assert!(admit_instance_nesting(limit(32), &nested(), &instance(33)).is_err());
     }

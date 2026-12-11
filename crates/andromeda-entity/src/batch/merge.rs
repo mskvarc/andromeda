@@ -113,7 +113,7 @@ mod tests {
     use andromeda_ngsi_ld_entity::entity_state::EntityState;
     use andromeda_ngsi_ld_lexicon::identifier::Identifier;
     use pretty_assertions::assert_eq;
-    use serde_json::{Value, json};
+    use sonic_rs::{Object, Value, json};
 
     /// The named dataset the stored `speed` holds beside its default instance.
     const DATASET_A: &str = "urn:ngsi-ld:Dataset:A";
@@ -134,12 +134,12 @@ mod tests {
     /// default instance and a [`DATASET_A`] instance, beside a `brand`.
     fn seeded(contended: &ContendedService) -> Identifier {
         let id = building_id("a");
-        let mut node = serde_json::Map::new();
-        node.insert("@id".to_owned(), json!(id.as_str()));
-        node.insert("@type".to_owned(), json!([BUILDING_TYPE_IRI]));
-        node.insert(term("speed"), json!([property_instance(1, None), property_instance(2, Some(DATASET_A))]));
-        node.insert(term("brand"), json!([property_instance(3, None)]));
-        let payload = serde_json::to_vec(&Value::Array(vec![Value::Object(node)])).expect("JSON");
+        let mut node = Object::new();
+        node.insert("@id", json!(id.as_str()));
+        node.insert("@type", json!([BUILDING_TYPE_IRI]));
+        node.insert(&term("speed"), json!([property_instance(1, None), property_instance(2, Some(DATASET_A))]));
+        node.insert(&term("brand"), json!([property_instance(3, None)]));
+        let payload = sonic_rs::to_vec(&json!([node])).expect("JSON");
         contended
             .store
             .seed(&id, EntityState::from_slice(&payload).expect("the fixture is a stored entity"));
@@ -163,7 +163,7 @@ mod tests {
         let (state, _) = contended.store.stored(id).expect("the Building is stored");
         state
             .attributes()
-            .get(term("speed").as_str())
+            .get(term("speed"))
             .map_or_default(|held| held.iter().map(|(dataset, _)| dataset.map(ToString::to_string)).collect())
     }
 

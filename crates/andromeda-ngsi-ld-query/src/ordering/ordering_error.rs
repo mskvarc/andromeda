@@ -9,6 +9,7 @@ use crate::{
     ordering::{icu_collation::IcuCollationError, ordering_direction::OrderingDirection},
 };
 use andromeda_ngsi_ld_geometry::geojson::GeometryError;
+use andromeda_ngsi_ld_number::json_value::json_error_text::JsonErrorText;
 use thiserror::Error;
 
 /// The clause 4.23 rule an ordering broke, or the broker limit its reference
@@ -52,8 +53,8 @@ pub enum OrderingError {
     #[error("orderFrom reference geometry: {0}")]
     InvalidReferenceGeometry(#[source] GeometryError),
     /// The coordinates do not re-encode as the `GeoJSON` they were read from.
-    #[error("{0}")]
-    InvalidCoordinates(#[source] serde_json::Error),
+    #[error("{}", JsonErrorText::new(.0))]
+    InvalidCoordinates(#[source] sonic_rs::Error),
     /// `orderGeometry` was sent without the `orderFrom` coordinates it types.
     #[error("orderGeometry requires orderFrom")]
     GeometryWithoutCoordinates,

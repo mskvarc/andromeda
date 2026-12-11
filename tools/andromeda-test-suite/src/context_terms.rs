@@ -6,7 +6,7 @@ use googletest::{
     matcher::{Matcher, MatcherBase, MatcherResult},
 };
 use ngsi_ld::model::{Context, ContextEntry};
-use serde_json::{Map, Value};
+use sonic_rs::{JsonValueTrait, Object, Value};
 
 /// The entries of `context` when it is written as an array, `None` when it is written as a single entry (JSON-LD 1.1
 /// section 9.15 reads both alike; a test about how the answer is written tells them apart).
@@ -36,7 +36,7 @@ pub fn defines_terms<'a>(terms: impl IntoIterator<Item = (&'a str, &'a str)>) ->
 impl DefinesTerms {
     /// Whether the definition `text` holds exactly the terms.
     fn holds(&self, text: &str) -> bool {
-        serde_json::from_str::<Map<String, Value>>(text).is_ok_and(|definition| {
+        sonic_rs::from_str::<Object>(text).is_ok_and(|definition| {
             definition.len() == self.terms.len()
                 && self
                     .terms

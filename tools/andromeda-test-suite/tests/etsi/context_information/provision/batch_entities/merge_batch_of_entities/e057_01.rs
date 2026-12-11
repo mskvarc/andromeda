@@ -11,7 +11,7 @@ use crate::{
 use andromeda_test_suite::{broker, comparison::matches_document, namespace::Namespace, vocabulary::Vocabulary};
 use googletest::prelude::*;
 use ngsi_ld::model::{Complete, EntityFragment, NgsiLdMediaType, Property};
-use serde_json::{Value, json};
+use sonic_rs::{Value, json};
 
 /// The Building `urn:ngsi-ld:Building:<ns>-<n>` named Pisa Tower, as the broker retrieves it after a merge naming it.
 fn pisa_building_json(namespace: &Namespace, n: u32, context: &str) -> Value {

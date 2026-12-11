@@ -19,6 +19,7 @@ use ngsi_ld::{
     query::Locality,
     registration::{OperationGroup, RegistrationMode},
 };
+use sonic_rs::{JsonContainerTrait, JsonValueTrait};
 
 /// Pins: Check that if one requests the Context Broker to replace an entity that matches an exclusive registration,
 /// the entity is replaced on the Context Source too

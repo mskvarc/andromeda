@@ -172,7 +172,7 @@ impl<M: WrittenMember> Serialize for ProcessorPatch<'_, M> {
 /// Returns [`ExpansionError::CompactDocument`] when the request does not
 /// serialize.
 pub(crate) fn entity_text<M: WrittenMember>(entity: &Entity<M>, normalization: Normalization) -> Result<Vec<u8>, ExpansionError> {
-    serde_json::to_vec(&ProcessorEntity { entity, normalization }).map_err(ExpansionError::CompactDocument)
+    sonic_rs::to_vec(&ProcessorEntity { entity, normalization }).map_err(ExpansionError::CompactDocument)
 }
 
 /// The text of `patch` as the processor is handed it.
@@ -181,7 +181,7 @@ pub(crate) fn entity_text<M: WrittenMember>(entity: &Entity<M>, normalization: N
 ///
 /// As [`entity_text`].
 pub(crate) fn patch_text<M: WrittenMember>(patch: &EntityPatch<M>, normalization: Normalization) -> Result<Vec<u8>, ExpansionError> {
-    serde_json::to_vec(&ProcessorPatch { patch, normalization }).map_err(ExpansionError::CompactDocument)
+    sonic_rs::to_vec(&ProcessorPatch { patch, normalization }).map_err(ExpansionError::CompactDocument)
 }
 
 /// The text of the one `member` written for the attribute `attribute`, as the
@@ -198,7 +198,7 @@ pub(crate) fn attribute_text<M: WrittenMember>(attribute: &AttributeName, member
             normalization: Normalization::Entity,
         },
     };
-    serde_json::to_vec(&written).map_err(ExpansionError::CompactDocument)
+    sonic_rs::to_vec(&written).map_err(ExpansionError::CompactDocument)
 }
 
 /// The Linked Entities a reader read out of a member held as written, as the

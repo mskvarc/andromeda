@@ -37,6 +37,7 @@ use andromeda_ngsi_ld_model::{
     entity_map::EntityMap,
     registration::{ContextSourceRegistration, forwarding_mode::ForwardingMode},
 };
+use andromeda_ngsi_ld_number::json_value::json_text::json_text;
 use andromeda_ngsi_ld_request::query::{entity::parameters::EntityQueryParameters, temporal::TemporalQueryParameters};
 use thiserror::Error;
 use tracing::warn;
@@ -50,7 +51,7 @@ struct InvalidEntityMap<'a> {
     registration: &'a Identifier,
     /// Why the body does not decode.
     #[source]
-    error: serde_json::Error,
+    error: sonic_rs::Error,
 }
 
 /// The query an `EntityMap` is created for, which also decides the creation
@@ -303,7 +304,7 @@ fn creation_answer(registration: &ContextSourceRegistration, outcome: ForwardGet
         ForwardingMode::Inclusive | ForwardingMode::Auxiliary => None,
     };
     let (map, warnings) = match outcome {
-        ForwardGetOutcome::Success(response) => match serde_json::from_slice::<EntityMap>(&response.body) {
+        ForwardGetOutcome::Success(response) => match json_text(&response.body).and_then(sonic_rs::from_str::<EntityMap>) {
             Ok(map) => (Some(map), response.warnings),
             Err(error) => {
                 warn!("Context source {} returned an invalid EntityMap: {}", registration.id, error);

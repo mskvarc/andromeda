@@ -235,7 +235,7 @@ mod tests {
     use chrono::{DateTime, Utc};
     use pretty_assertions::assert_eq;
     use sea_query::{PostgresQueryBuilder, Query, SimpleExpr};
-    use serde_json::json;
+    use sonic_rs::json;
 
     /// Clause 4.18 scopes are stored as `ltree` label paths, the encoding
     /// `entity_search.scope_paths` uses, so the clause 4.19 `scopeQ` compiles to
@@ -372,9 +372,9 @@ mod tests {
 
     #[test]
     fn the_intervals_bind_as_four_instants() {
-        let observation: TimeInterval = serde_json::from_value(json!({"startAt": "2026-01-01T00:00:00Z"})).expect("a valid interval");
+        let observation: TimeInterval = sonic_rs::from_value(&json!({"startAt": "2026-01-01T00:00:00Z"})).expect("a valid interval");
         let management: TimeInterval =
-            serde_json::from_value(json!({"startAt": "2026-01-01T00:00:00Z", "endAt": "2026-02-01T00:00:00Z"})).expect("a valid interval");
+            sonic_rs::from_value(&json!({"startAt": "2026-01-01T00:00:00Z", "endAt": "2026-02-01T00:00:00Z"})).expect("a valid interval");
         assert_eq!(interval_columns(Some(&observation)), (Some(instant("2026-01-01T00:00:00Z")), None));
         assert_eq!(
             interval_columns(Some(&management)),
@@ -386,7 +386,7 @@ mod tests {
     #[test]
     fn the_management_members_bind_as_four_columns() {
         let management: RegistrationManagementInfo =
-            serde_json::from_value(json!({"cacheDuration": "PT10S", "cooldown": 500, "localOnly": true, "timeout": 3000})).expect("valid management");
+            sonic_rs::from_value(&json!({"cacheDuration": "PT10S", "cooldown": 500, "localOnly": true, "timeout": 3000})).expect("valid management");
         assert_eq!(
             ManagementColumns::of(Some(&management)),
             ManagementColumns {
@@ -411,13 +411,13 @@ mod tests {
             timeout: None,
         };
         assert_eq!(ManagementColumns::of(None), absent);
-        let empty: RegistrationManagementInfo = serde_json::from_value(json!({})).expect("valid management");
+        let empty: RegistrationManagementInfo = sonic_rs::from_value(&json!({})).expect("valid management");
         assert_eq!(ManagementColumns::of(Some(&empty)), ManagementColumns { declared: true, ..absent });
     }
 
     #[test]
     fn the_context_source_info_binds_as_two_parallel_arrays() {
-        let pairs: Vec<KeyValuePair> = serde_json::from_value(json!([{"key": "a", "value": "1"}, {"key": "b", "value": "2"}])).expect("valid pairs");
+        let pairs: Vec<KeyValuePair> = sonic_rs::from_value(&json!([{"key": "a", "value": "1"}, {"key": "b", "value": "2"}])).expect("valid pairs");
         assert_eq!(context_source_info_columns(Some(&pairs)), (Some(vec!["a", "b"]), Some(vec!["1", "2"])));
         assert_eq!(context_source_info_columns(Some(&[])), (Some(Vec::new()), Some(Vec::new())));
         assert_eq!(context_source_info_columns(None), (None, None));

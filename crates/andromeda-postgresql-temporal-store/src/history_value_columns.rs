@@ -20,10 +20,9 @@ use andromeda_postgresql_attribute_instance::{
     stored_value::StoredValue,
     sub_attribute::EwkbGeometry,
 };
+use andromeda_postgresql_json::raw_json_column::RawJsonColumn;
 use andromeda_postgresql_stored_values::{entity_type_name_key::EntityTypeNameKey, value_kind::ValueKind};
 use chrono::{DateTime, Utc};
-use serde_json::value::RawValue;
-use sqlx::types::Json;
 
 /// The value columns of one history row.
 #[derive(Debug, Default)]
@@ -50,9 +49,9 @@ pub(crate) struct HistoryValueColumns {
     /// tolerance of the planar bounding box.
     pub(crate) value_geometry_reach: Option<EwkbGeometry>,
     /// `value_geometry_members`.
-    pub(crate) value_geometry_members: Option<Json<Box<RawValue>>>,
+    pub(crate) value_geometry_members: Option<RawJsonColumn>,
     /// `value_object`.
-    pub(crate) value_object: Option<Json<Box<RawValue>>>,
+    pub(crate) value_object: Option<RawJsonColumn>,
     /// `value_uri`.
     pub(crate) value_uri: Option<String>,
 }
@@ -108,9 +107,9 @@ impl HistoryValueColumns {
             FieldValue::Geometry { form, members } => {
                 columns.value_geometry = Some(EwkbGeometry::of(&form)?);
                 columns.value_geometry_reach = EwkbGeometry::reach_of(&form);
-                columns.value_geometry_members = members.map(StoredJson::into_json);
+                columns.value_geometry_members = members.map(StoredJson::into_column);
             }
-            FieldValue::Object(object) => columns.value_object = Some(object.into_json()),
+            FieldValue::Object(object) => columns.value_object = Some(object.into_column()),
             FieldValue::DateTime(instant) => columns.value_date_time = Some(instant),
             FieldValue::Uri(uri) => columns.value_uri = Some(String::from(uri)),
         }
@@ -126,6 +125,7 @@ mod tests {
         history_value_columns::HistoryValueColumns,
         temporal_store_invariant::TemporalStoreInvariant,
     };
+    use andromeda_json_literal::raw_json::RawJson;
     use andromeda_ngsi_ld_geometry::geometry::Geometry;
     use andromeda_ngsi_ld_lexicon::{entity_type_name::EntityTypeName, reference::NgsiLdReference};
     use andromeda_ngsi_ld_model::temporal::{TemporalValue, text_annotation::TextAnnotation};
@@ -143,7 +143,7 @@ mod tests {
     use andromeda_postgresql_stored_values::{entity_type_name_key::EntityTypeNameKey, resolved_names::ResolvedNames, value_kind::ValueKind};
     use chrono::{TimeZone, Utc};
     use pretty_assertions::assert_eq;
-    use serde_json::{json, value::RawValue};
+    use sonic_rs::json;
 
     const INTEGER: &str = "http://www.w3.org/2001/XMLSchema#integer";
 
@@ -226,7 +226,7 @@ mod tests {
     #[test]
     fn every_value_shape_populates_exactly_one_value_field() {
         let instant = Utc.timestamp_opt(1_700_000_000, 0).single().expect("a representable instant");
-        let point = serde_json::from_value::<Geometry>(json!({"type": "Point", "coordinates": [13.5, 52.25]}))
+        let point = sonic_rs::from_value::<Geometry>(&json!({"type": "Point", "coordinates": [13.5, 52.25]}))
             .expect("a point")
             .into_parts()
             .0;
@@ -241,7 +241,7 @@ mod tests {
             },
             StoredValue::Boolean { flag: false, datatype: None },
             StoredValue::Geometry { form: point, members: None },
-            StoredValue::Object(StoredJson::new(RawValue::from_string(r#"{"a": 1}"#.to_owned()).expect("a JSON object"))),
+            StoredValue::Object(StoredJson::new(RawJson::validated(r#"{"a": 1}"#.to_owned()).expect("a JSON object"))),
             StoredValue::DateTime { instant, datatype: None },
             StoredValue::Uri("urn:ngsi-ld:Entity:target".parse().expect("a valid URI")),
         ];

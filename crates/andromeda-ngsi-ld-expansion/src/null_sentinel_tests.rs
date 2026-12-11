@@ -17,7 +17,7 @@ use andromeda_ngsi_ld_entity::{
     refusal::EntityRefusal,
     value_mode::FragmentMember,
 };
-use serde_json::{Value, json};
+use sonic_rs::{Value, json};
 
 /// The NGSI-LD Null.
 const NULL: &str = "urn:ngsi-ld:null";

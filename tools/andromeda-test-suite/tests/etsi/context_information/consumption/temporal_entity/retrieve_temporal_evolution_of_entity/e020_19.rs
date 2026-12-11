@@ -6,7 +6,7 @@ use andromeda_test_suite::{broker, comparison::matches_document, namespace::Name
 use googletest::prelude::*;
 use http::StatusCode;
 use ngsi_ld::{http::headers::Accept, query::temporal_query::TemporalProperty};
-use serde_json::json;
+use sonic_rs::{JsonValueTrait, json};
 
 /// Pins: Check that one can retrieve the temporal evolution of a scope following the deletedAt temporal property
 /// Clause: 4.18, 5.7.3, 6.19.3.1
@@ -42,7 +42,7 @@ async fn e020_19_01_with_a_scope() -> Result<()> {
         .hiding_everywhere("deletedAt")
         .hiding("instanceId")
     );
-    expect_that!(body.pointer("/scope/0/deletedAt"), some(anything()));
+    expect_that!(body.pointer(&sonic_rs::pointer!["scope", 0, "deletedAt"]), some(anything()));
 
     broker.temporal().delete(&id).send().await.any_answer();
     Ok(())

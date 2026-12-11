@@ -16,7 +16,7 @@ use ngsi_ld::{
     model::{AttributeKind, JsonProperty, NgsiLdMediaType, RawJson, evolution::TemporalEntity},
     query::temporal_query,
 };
-use serde_json::json;
+use sonic_rs::json;
 
 /// Pins: A `JsonProperty` whose json is `[{"a": 1}, {"b": 2}]` reads back as a `JsonProperty` with that json and no value from
 /// Retrieve Temporal Evolution, as `{"json": ...}` in the temporalValues pair, and as that json in the current

@@ -111,16 +111,18 @@ impl Attribute {
 #[cfg(test)]
 mod tests {
     use crate::attribute::instance::Attribute;
-    use serde_json::{Value, json};
+    use sonic_rs::{Value, json};
 
     /// `instance` read as the compact model reads an attribute node.
     fn attribute(instance: &Value) -> Attribute {
-        serde_json::from_value(instance.clone()).expect("an attribute instance")
+        sonic_rs::from_value(instance).expect("an attribute instance")
     }
 
     /// `instance` written back.
     fn written(instance: &Attribute) -> Value {
-        serde_json::to_value(instance).expect("the instance writes")
+        sonic_rs::to_string(&instance)
+            .and_then(|text| sonic_rs::from_str::<Value>(&text))
+            .expect("the instance writes")
     }
 
     /// Table 5.2.14-1 `showChanges`: the previous member is the value of the

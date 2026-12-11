@@ -15,7 +15,7 @@ use andromeda_test_suite::{
 };
 use googletest::prelude::*;
 use ngsi_ld::{model::NgsiLdMediaType, subscription::SubscriptionId};
-use serde_json::json;
+use sonic_rs::json;
 
 /// Pins: Check that one can update a subscription: The implementation shall modify the target Subscription
 /// Clause: 5.8.2

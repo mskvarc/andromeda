@@ -61,7 +61,7 @@ pub struct ContextMetadata {
 mod tests {
     use crate::jsonld_context::{ContextKind, ContextMetadata};
     use chrono::{TimeDelta, TimeZone, Utc};
-    use serde_json::json;
+    use sonic_rs::{JsonContainerTrait, json};
 
     /// Clause 4.6.3 caps a `DateTime` at six fractional digits, so an instant
     /// read from a clock that resolves nanoseconds is written at the
@@ -78,7 +78,9 @@ mod tests {
             .last_usage(instant)
             .number_of_hits(0)
             .build();
-        let written = serde_json::to_value(&metadata).expect("the metadata serialises");
+        let written = sonic_rs::to_string(&metadata)
+            .and_then(|text| sonic_rs::from_str::<sonic_rs::Value>(&text))
+            .expect("the metadata serialises");
         for member in ["createdAt", "expiresAt", "lastUsage"] {
             pretty_assertions::assert_eq!(written[member], json!("2026-10-19T16:27:34.800524Z"), "{member}");
         }
@@ -100,8 +102,10 @@ mod tests {
             .last_usage(instant)
             .number_of_hits(3)
             .build();
-        let written = serde_json::to_value(&metadata).expect("the metadata serialises");
-        let mut members: Vec<&str> = written.as_object().expect("an object").keys().map(String::as_str).collect();
+        let written = sonic_rs::to_string(&metadata)
+            .and_then(|text| sonic_rs::from_str::<sonic_rs::Value>(&text))
+            .expect("the metadata serialises");
+        let mut members: Vec<&str> = written.as_object().expect("an object").iter().map(|(key, _)| key).collect();
         members.sort_unstable();
         pretty_assertions::assert_eq!(members, ["URL", "createdAt", "expiresAt", "kind", "lastUsage", "localId", "numberOfHits"]);
     }

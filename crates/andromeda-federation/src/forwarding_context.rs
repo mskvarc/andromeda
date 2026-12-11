@@ -376,7 +376,7 @@ mod tests {
     use andromeda_ngsi_ld_vocabulary::NGSI_LD_CORE_CONTEXT_URL;
     use iri_rs::IriBuf;
     use mediatype::MediaTypeBuf;
-    use serde_json::json;
+    use sonic_rs::json;
 
     const USER: &str = "https://example.org/user.jsonld";
     const OTHER: &str = "https://example.org/other.jsonld";
@@ -501,7 +501,7 @@ mod tests {
     /// written.
     #[test]
     fn an_inline_context_carries_no_base_the_client_wrote() {
-        let literal = |value: serde_json::Value| JsonLiteral::admit(&value.to_string()).expect("an admissible literal");
+        let literal = |value: sonic_rs::Value| JsonLiteral::admit(&value.to_string()).expect("an admissible literal");
         let ld = [("contentType", "application/ld+json")];
         for (written, carried) in [
             (
@@ -543,7 +543,7 @@ mod tests {
     /// context written again on the spot.
     #[test]
     fn an_inline_context_the_decision_did_not_write_is_a_broken_invariant() {
-        let literal = |value: serde_json::Value| JsonLiteral::admit(&value.to_string()).expect("an admissible literal");
+        let literal = |value: sonic_rs::Value| JsonLiteral::admit(&value.to_string()).expect("an admissible literal");
         let mut contexts = BatchContexts::per_entity();
         let decided = contexts.context_of(Some(literal(json!(USER))));
         let other = contexts.context_of(Some(literal(json!(OTHER))));

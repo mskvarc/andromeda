@@ -18,7 +18,7 @@ use ngsi_ld::{
     registration::{CSourceRegistration, RegistrationId, RegistrationInfo},
     subscription::{Activation, SubscriptionId},
 };
-use serde_json::{Value, json};
+use sonic_rs::{Array, JsonContainerTrait, JsonValueTrait, Value, json};
 
 /// Pins: Check that instead of providing the original context source registration, implementations should return
 /// context source registration information relevant for the subscription, in particular only matching
@@ -49,11 +49,13 @@ async fn e047_03_01_receive_csource_notification_with_relevant_information() -> 
     let notification = sink.wait_for(1, 1).await?;
     let body = notification.json()?;
     expect_csource_notification(&body, &id, &registration_id, "newlyMatching");
-    let information = body.pointer("/data/0/information").and_then(Value::as_array);
-    expect_that!(information.map(Vec::len), some(eq(1)));
-    let first_type = information.and_then(|items| items.first()).and_then(|item| item.pointer("/entities/0/type"));
+    let information = body.pointer(&sonic_rs::pointer!["data", 0, "information"]).and_then(Value::as_array);
+    expect_that!(information.map(Array::len), some(eq(1)));
+    let first_type = information
+        .and_then(|items| items.first())
+        .and_then(|item| item.pointer(&sonic_rs::pointer!["entities", 0, "type"]));
     expect_that!(
-        first_type.map(|entity_type| entity_type == &json!("Building") || entity_type.pointer("/0") == Some(&json!("Building"))),
+        first_type.map(|entity_type| entity_type == &json!("Building") || entity_type.pointer(&sonic_rs::pointer![0]) == Some(&json!("Building"))),
         some(eq(true))
     );
 

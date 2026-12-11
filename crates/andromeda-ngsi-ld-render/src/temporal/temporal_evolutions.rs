@@ -68,7 +68,7 @@ impl LinkedRepresentation for TemporalEvolutions {
 #[cfg(test)]
 mod tests {
     use crate::temporal::temporal_evolutions::TemporalEvolutions;
-    use andromeda_json_literal::piece::JsonPiece;
+    use andromeda_json_literal::raw_json::RawJson;
     use andromeda_linked_retrieval::{
         edge::{LinkedEdge, RemoteEligibility},
         keyword::Keyword,
@@ -77,14 +77,14 @@ mod tests {
     use andromeda_ngsi_ld_model::temporal::{temporal_body::TemporalBody, temporal_entity::TemporalEntity};
     use enumset::EnumSet;
     use pretty_assertions::assert_eq;
-    use serde_json::{Value, json, value::RawValue};
+    use sonic_rs::{Value, json};
 
     fn evolution(members: Value) -> TemporalBody {
         let mut document = members;
         document["id"] = json!("urn:ngsi-ld:Building:A");
         document["type"] = json!("Building");
-        let raw = RawValue::from_string(document.to_string()).expect("raw JSON");
-        TemporalBody::Evolution(TemporalEntity::from_node(JsonPiece::new(&raw)).expect("an evolution"))
+        let raw = RawJson::validated(document.to_string()).expect("raw JSON");
+        TemporalBody::Evolution(TemporalEntity::from_node(raw.piece()).expect("an evolution"))
     }
 
     fn edges(node: &TemporalBody) -> Vec<(String, String, RemoteEligibility)> {

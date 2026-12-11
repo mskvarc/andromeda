@@ -24,6 +24,7 @@ use crate::{
     },
     plpgsql_tree::{PlpgsqlError, PlpgsqlRoutine},
 };
+use andromeda_ngsi_ld_number::json_value::json_error_text::JsonErrorText;
 use pg_query::{
     Node,
     NodeEnum,
@@ -381,8 +382,8 @@ pub enum SchemaReadError {
     #[error(transparent)]
     Routine(#[from] PlpgsqlError),
     /// A syntax tree could not be walked.
-    #[error("a syntax tree could not be walked: {0}")]
-    Walk(serde_json::Error),
+    #[error("a syntax tree could not be walked: {}", JsonErrorText::new(.0))]
+    Walk(sonic_rs::Error),
 }
 
 #[cfg(test)]

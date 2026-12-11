@@ -6,6 +6,7 @@ use crate::{
     attribute_member::Member,
     attribute_reading::{has_member, member_at, unit_code_of, value_of, value_type_of},
     equivalence::{Comparison, Equivalent},
+    path_node::PathNode,
 };
 use cefact_units::UnitCode;
 use ngsi_ld::model::{
@@ -99,10 +100,10 @@ pub(crate) enum Check {
     /// The member at a path inside the proof object, the value of the attribute's `ngsildproof`.
     ProofMember(Vec<String>, Value),
     /// The whole `json` of a `JsonProperty`, compared as parsed JSON (clause 4.5.24 keeps the json opaque).
-    Json(serde_json::Value),
+    Json(sonic_rs::Value),
     /// The whole `previousJson` of a `JsonProperty`, which a notification with `showChanges` carries (clause 5.8.1),
     /// compared as parsed JSON.
-    PreviousJson(serde_json::Value),
+    PreviousJson(sonic_rs::Value),
 }
 
 /// Why `attribute` breaks `check`, if it does.
@@ -209,8 +210,8 @@ pub(crate) fn check_mismatch(check: &Check, attribute: &Attribute<Output>) -> Op
 }
 
 /// Whether the opaque json `raw` parses to `expected`, or `None` when it is no JSON.
-fn json_is(raw: &RawJson, expected: &serde_json::Value) -> Option<bool> {
-    serde_json::from_str::<serde_json::Value>(&raw.to_string())
+fn json_is(raw: &RawJson, expected: &sonic_rs::Value) -> Option<bool> {
+    PathNode::parse(raw.to_string().as_bytes())
         .ok()
-        .map(|actual| actual == *expected)
+        .map(|actual| actual == PathNode::from(expected))
 }

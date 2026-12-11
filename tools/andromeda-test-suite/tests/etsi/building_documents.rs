@@ -2,7 +2,7 @@
 //! with.
 
 use andromeda_test_suite::namespace::Namespace;
-use serde_json::{Value, json};
+use sonic_rs::{Value, json};
 
 /// The `GeoJSON` collection of `features`, with the vocabulary `context` on the collection when `top` is set and on
 /// each feature when `on_features` is set: the placements a `GeoJSON` answer under a `Link` context may take.

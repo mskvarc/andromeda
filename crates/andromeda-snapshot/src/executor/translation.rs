@@ -33,14 +33,14 @@ mod tests {
 
     #[test]
     fn entity_translation_rejects_temporal_members() {
-        let query = serde_json::from_str::<Query>(r#"{"type":"Query","temporalQ":{"timerel":"after","timeAt":"2025-01-01T00:00:00Z"}}"#)
-            .expect("valid canonical query");
+        let query =
+            sonic_rs::from_str::<Query>(r#"{"type":"Query","temporalQ":{"timerel":"after","timeAt":"2025-01-01T00:00:00Z"}}"#).expect("valid canonical query");
         assert!(entity_parameters(query).is_err());
     }
 
     #[test]
     fn temporal_translation_requires_temporal_query() {
-        let query = serde_json::from_str::<Query>(r#"{"type":"Query"}"#).expect("valid canonical query");
+        let query = sonic_rs::from_str::<Query>(r#"{"type":"Query"}"#).expect("valid canonical query");
         assert!(temporal_parameters(query).is_err());
     }
 }

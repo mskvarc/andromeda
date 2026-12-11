@@ -11,7 +11,7 @@ use ngsi_ld::{
     model::NgsiLdMediaType,
     subscription::{Activation, SubscriptionId},
 };
-use serde_json::json;
+use sonic_rs::{JsonValueTrait, json};
 use std::time::Duration;
 use tokio::time::sleep;
 

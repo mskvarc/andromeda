@@ -95,26 +95,36 @@ mod tests {
     use crate::time_interval::TimeInterval;
     use andromeda_ngsi_ld_lexicon::time::date_time::NgsiLdDateTime;
     use andromeda_ngsi_ld_query::temporal::window::TimeInterval as QueryWindow;
-    use serde_json::json;
+    use sonic_rs::json;
 
     #[test]
     fn a_closed_interval_round_trips() {
         let wire = json!({"startAt": "2020-08-01T22:07:00Z", "endAt": "2021-08-01T21:07:00Z"});
-        let parsed: TimeInterval = serde_json::from_value(wire.clone()).expect("interval parses");
+        let parsed: TimeInterval = sonic_rs::from_value(&wire).expect("interval parses");
         assert!(parsed.end_at.is_some());
-        pretty_assertions::assert_eq!(serde_json::to_value(parsed).expect("serialises"), wire);
+        pretty_assertions::assert_eq!(
+            sonic_rs::to_string(&parsed)
+                .and_then(|text| sonic_rs::from_str::<sonic_rs::Value>(&text))
+                .expect("serialises"),
+            wire
+        );
     }
 
     #[test]
     fn an_interval_with_only_start_at_is_open_ended() {
-        let parsed: TimeInterval = serde_json::from_value(json!({"startAt": "2020-01-01T00:00:00Z"})).expect("interval parses");
+        let parsed: TimeInterval = sonic_rs::from_value(&json!({"startAt": "2020-01-01T00:00:00Z"})).expect("interval parses");
         pretty_assertions::assert_eq!(parsed.end_at, None);
-        pretty_assertions::assert_eq!(serde_json::to_value(parsed).expect("serialises"), json!({"startAt": "2020-01-01T00:00:00Z"}));
+        pretty_assertions::assert_eq!(
+            sonic_rs::to_string(&parsed)
+                .and_then(|text| sonic_rs::from_str::<sonic_rs::Value>(&text))
+                .expect("serialises"),
+            json!({"startAt": "2020-01-01T00:00:00Z"})
+        );
     }
 
     #[test]
     fn a_missing_start_at_is_rejected() {
-        assert!(serde_json::from_value::<TimeInterval>(json!({"endAt": "2030-01-01T00:00:00Z"})).is_err());
+        assert!(sonic_rs::from_value::<TimeInterval>(&json!({"endAt": "2030-01-01T00:00:00Z"})).is_err());
     }
 
     fn interval(start: &str, end: Option<&str>) -> TimeInterval {
@@ -122,7 +132,7 @@ mod tests {
         if let Some(end) = end {
             wire["endAt"] = json!(end);
         }
-        serde_json::from_value(wire).expect("interval parses")
+        sonic_rs::from_value(&wire).expect("interval parses")
     }
 
     fn at(raw: &str) -> chrono::DateTime<chrono::Utc> {
@@ -199,7 +209,7 @@ mod tests {
 
     #[test]
     fn an_end_at_not_after_start_at_is_rejected() {
-        assert!(serde_json::from_value::<TimeInterval>(json!({"startAt": "2021-01-01T00:00:00Z", "endAt": "2020-01-01T00:00:00Z"})).is_err());
-        assert!(serde_json::from_value::<TimeInterval>(json!({"startAt": "2021-01-01T00:00:00Z", "endAt": "2021-01-01T00:00:00Z"})).is_err());
+        assert!(sonic_rs::from_value::<TimeInterval>(&json!({"startAt": "2021-01-01T00:00:00Z", "endAt": "2020-01-01T00:00:00Z"})).is_err());
+        assert!(sonic_rs::from_value::<TimeInterval>(&json!({"startAt": "2021-01-01T00:00:00Z", "endAt": "2021-01-01T00:00:00Z"})).is_err());
     }
 }

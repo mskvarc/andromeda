@@ -2,7 +2,11 @@ use crate::{
     compacted::{Compacted, CompactedObject},
     compacted_key::CompactedKey,
 };
-use andromeda_json_literal::{JsonLiteral, admission::JsonLiteralError};
+use andromeda_json_literal::{
+    JsonLiteral,
+    admission::JsonLiteralError,
+    piece::{JsonKind, JsonPiece},
+};
 use andromeda_ngsi_ld_geometry::{form::GeometryForm, position::Position, written_geometry::WrittenGeometry};
 use andromeda_ngsi_ld_lexicon::{identifier::Identifier, time::date_time::NgsiLdDateTime, uri::Uri};
 use andromeda_ngsi_ld_model::attribute::{language_property::LanguageMap, object_list::RelationshipObjectList, one_or_many::OneOrMany};
@@ -15,37 +19,42 @@ use serde::{
     Deserializer,
     de::{DeserializeOwned, Visitor},
 };
-use serde_json::{Number, Value, json};
+use sonic_rs::{Number, Value, json};
 use std::{fmt, ptr, sync::Arc};
 
-/// The compacted tree `value` stands for, numbers in the spelling they hold.
-fn tree(value: &Value) -> Compacted<'static> {
-    match value {
-        Value::Null => Compacted::Null,
-        Value::Bool(flag) => Compacted::Boolean(*flag),
-        Value::Number(number) => Compacted::Number(number.as_str().parse::<NumberBuf>().expect("a number")),
-        Value::String(text) => Compacted::String(Arc::from(text.as_str())),
-        Value::Array(items) => Compacted::Array(items.iter().map(tree).collect()),
-        Value::Object(members) => Compacted::Object(CompactedObject::of_written(
-            members.iter().map(|(name, member)| (CompactedKey::unchecked(name), tree(member))).collect(),
+/// The compacted tree `piece` stands for, numbers in the spelling they hold.
+fn tree(piece: JsonPiece<'_>) -> Compacted<'static> {
+    match piece.kind() {
+        JsonKind::Null => Compacted::Null,
+        JsonKind::Boolean => Compacted::Boolean(piece.as_bool().expect("a boolean")),
+        JsonKind::Number => Compacted::Number(piece.text().trim().parse::<NumberBuf>().expect("a number")),
+        JsonKind::String => Compacted::String(Arc::from(piece.as_str().expect("a string").as_ref())),
+        JsonKind::Array => Compacted::Array(piece.elements().expect("an array").into_iter().map(tree).collect()),
+        JsonKind::Object => Compacted::Object(CompactedObject::of_written(
+            piece
+                .members()
+                .expect("an object")
+                .into_iter()
+                .map(|(name, member)| (CompactedKey::unchecked(&name), tree(member)))
+                .collect(),
         )),
     }
 }
 
 /// The tree of the JSON text `text`, numbers spelled as written.
 fn parsed(text: &str) -> Compacted<'static> {
-    tree(&serde_json::from_str(text).expect("JSON"))
+    tree(JsonPiece::read(text.as_bytes()).expect("JSON"))
 }
 
 /// The literal the text of `node` is admitted as, the node written out and
 /// admitted back.
 fn literal_through_text(node: &Compacted<'_>) -> Result<JsonLiteral, JsonLiteralError> {
-    JsonLiteral::admit(&serde_json::to_string(node).expect("the node writes"))
+    JsonLiteral::admit(&sonic_rs::to_string(node).expect("the node writes"))
 }
 
 /// The `T` the text of `node` decodes as.
-fn decoded_through_text<T: DeserializeOwned>(node: &Compacted<'_>) -> Result<T, serde_json::Error> {
-    serde_json::from_str(&serde_json::to_string(node).expect("the node writes"))
+fn decoded_through_text<T: DeserializeOwned>(node: &Compacted<'_>) -> Result<T, sonic_rs::Error> {
+    sonic_rs::from_str(&sonic_rs::to_string(node).expect("the node writes"))
 }
 
 /// The literal `node` is admitted as straight from the tree.
@@ -54,7 +63,7 @@ fn literal(node: &Compacted<'_>) -> JsonLiteral {
 }
 
 /// The `T` `node` decodes as straight from the tree.
-fn decoded<T: DeserializeOwned>(node: &Compacted<'_>) -> Result<T, serde_json::Error> {
+fn decoded<T: DeserializeOwned>(node: &Compacted<'_>) -> Result<T, sonic_rs::Error> {
     node.decoded::<T>()
 }
 
@@ -116,15 +125,12 @@ fn every_literal_is_the_one_its_text_is_admitted_as() {
 }
 
 /// Clause 4.6.3 keeps a number's value; each number node decodes as its text
-/// does, by `serde_json`'s reader.
+/// does, by the JSON reader.
 #[test]
 fn a_number_decodes_as_its_text_does() {
     for spelling in ["5", "-7", "1.50", "1e2", "18446744073709551616", "0.100000000000000005"] {
         let node = parsed(spelling);
-        pretty_assertions::assert_eq!(
-            decoded::<Number>(&node).expect("a number").as_str(),
-            decoded_through_text::<Number>(&node).expect("a number").as_str()
-        );
+        pretty_assertions::assert_eq!(decoded::<Number>(&node).ok(), decoded_through_text::<Number>(&node).ok());
         pretty_assertions::assert_eq!(decoded::<JsonNumber>(&node).ok(), decoded_through_text::<JsonNumber>(&node).ok());
         pretty_assertions::assert_eq!(decoded::<f64>(&node).ok(), decoded_through_text::<f64>(&node).ok());
         pretty_assertions::assert_eq!(decoded::<u64>(&node).ok(), decoded_through_text::<u64>(&node).ok());
@@ -221,14 +227,14 @@ fn a_written_geometry_is_read_from_the_tree_as_from_its_text() {
     for written in geometries {
         let node = parsed(written);
         let from_tree = (&node).read_geometry().ok();
-        let from_text: Option<WrittenGeometry> = serde_json::from_str(&serde_json::to_string(&node).expect("written")).ok();
+        let from_text: Option<WrittenGeometry> = sonic_rs::from_str(&sonic_rs::to_string(&node).expect("written")).ok();
         assert!(from_tree.is_some(), "{written}");
         pretty_assertions::assert_eq!(format!("{from_tree:?}"), format!("{from_text:?}"));
     }
     let geometry = point(13.5, 52.0);
     let typed = Compacted::Geometry(&geometry);
     let from_tree = (&typed).read_geometry().ok();
-    let from_text: Option<WrittenGeometry> = serde_json::from_str(&serde_json::to_string(&typed).expect("written")).ok();
+    let from_text: Option<WrittenGeometry> = sonic_rs::from_str(&sonic_rs::to_string(&typed).expect("written")).ok();
     assert!(from_tree.is_some());
     pretty_assertions::assert_eq!(format!("{from_tree:?}"), format!("{from_text:?}"));
 }
@@ -257,7 +263,7 @@ fn a_typed_uri_reads_as_the_string_it_spells_and_carries_the_uri() {
         pretty_assertions::assert_eq!((&typed).stored_uri(), Some(&uri), "{written}");
         pretty_assertions::assert_eq!((&string).stored_uri(), None, "{written}");
         pretty_assertions::assert_eq!((&typed).text().as_deref(), Some(uri.as_str()), "{written}");
-        pretty_assertions::assert_eq!(serde_json::to_string(&typed).ok(), serde_json::to_string(&string).ok(), "{written}");
+        pretty_assertions::assert_eq!(sonic_rs::to_string(&typed).ok(), sonic_rs::to_string(&string).ok(), "{written}");
         pretty_assertions::assert_eq!(literal(&typed).text(), literal(&string).text(), "{written}");
         pretty_assertions::assert_eq!(decoded::<Identifier>(&typed).ok(), decoded::<Identifier>(&string).ok(), "{written}");
         pretty_assertions::assert_eq!(decoded::<Value>(&typed).ok(), Some(json!(uri.as_str())), "{written}");

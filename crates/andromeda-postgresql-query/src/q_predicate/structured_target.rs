@@ -364,7 +364,7 @@ mod tests {
                 panic!("a member read under its declaration");
             };
             for value in values {
-                assert!(serde_json::from_str::<serde_json::Value>(&value).is_ok(), "{value}");
+                assert!(sonic_rs::from_str::<sonic_rs::Value>(&value).is_ok(), "{value}");
             }
         }
     }

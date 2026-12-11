@@ -10,7 +10,7 @@ mod tests {
 
     #[test]
     fn the_test_suite_compound_context_opens_with_the_v1_9_core_context() {
-        let document: serde_json::Value = serde_json::from_str(ETSI_TEST_SUITE_COMPOUND_CONTEXT).expect("the document is JSON");
+        let document: sonic_rs::Value = sonic_rs::from_str(ETSI_TEST_SUITE_COMPOUND_CONTEXT).expect("the document is JSON");
         pretty_assertions::assert_eq!(document["@context"][0], NGSI_LD_CORE_CONTEXT_URL.as_str());
         pretty_assertions::assert_eq!(document["@context"][1]["@vocab"], "https://ngsi-ld-test-suite/context#");
     }

@@ -40,7 +40,7 @@ mod tests {
 
     #[test]
     fn output_only_members_are_accepted_without_becoming_domain_values() {
-        let body: UpdateEntityMapBody = serde_json::from_value(serde_json::json!({
+        let body: UpdateEntityMapBody = sonic_rs::from_value(&sonic_rs::json!({
             "expiresAt": "2026-01-01T00:00:00Z",
             "entityMap": {"anything": true},
             "linkedMaps": ["anything"],
@@ -71,7 +71,7 @@ mod tests {
 
     #[test]
     fn an_unknown_member_is_rejected() {
-        assert!(serde_json::from_value::<UpdateEntityMapBody>(serde_json::json!({"bogus": true})).is_err());
+        assert!(sonic_rs::from_value::<UpdateEntityMapBody>(&sonic_rs::json!({"bogus": true})).is_err());
     }
 
     /// Clause 5.14.2.3: the body is a JSON-LD document, whose top-level

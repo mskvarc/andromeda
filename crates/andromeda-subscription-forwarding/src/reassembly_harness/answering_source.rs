@@ -4,7 +4,7 @@
 use crate::reassembly_harness::default_iri;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::registration::ContextSourceRegistration;
-use serde_json::{Value, json};
+use sonic_rs::{Value, json};
 use wiremock::{
     Mock,
     MockServer,
@@ -24,7 +24,7 @@ impl AnsweringSource {
     /// A source registered as `registration_id`, answering nothing yet.
     pub(crate) async fn start(registration_id: &Identifier) -> AnsweringSource {
         let server = MockServer::start().await;
-        let registration = serde_json::from_value(json!({
+        let registration = sonic_rs::from_value(&json!({
             "id": registration_id.as_str(),
             "type": "ContextSourceRegistration",
             "endpoint": format!("{}/", server.uri()),
@@ -46,7 +46,7 @@ impl AnsweringSource {
 
     /// Answer every retrieval of `id` with `entity`.
     pub(crate) async fn answer(&self, id: &Identifier, entity: &Value) {
-        let body = serde_json::to_vec(entity).expect("the entity writes");
+        let body = sonic_rs::to_vec(entity).expect("the entity writes");
         Mock::given(method("GET"))
             .and(path(format!("/ngsi-ld/v1/entities/{id}")))
             .respond_with(ResponseTemplate::new(200).set_body_raw(body, "application/json"))

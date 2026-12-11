@@ -15,7 +15,7 @@ use ngsi_ld::{
     http::headers::Accept,
     model::{APPLICATION_LD_JSON, NgsiLdMediaType},
 };
-use serde_json::json;
+use sonic_rs::json;
 
 /// Pins: Batch Entity Upsert of one new item written with @id and @type and one written under its own @context
 /// aliasing @type and `ngsi-ld:hasValue` answers 201 with both ids, and both Entities read back typed

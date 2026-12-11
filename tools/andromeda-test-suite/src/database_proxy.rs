@@ -25,7 +25,7 @@ pub enum DatabaseProxyError {
     Address(#[from] url::ParseError),
     /// The body of the request could not be written.
     #[error(transparent)]
-    Body(#[from] serde_json::Error),
+    Body(#[from] sonic_rs::Error),
     /// The proxy's control API could not be reached.
     #[error(transparent)]
     Http(#[from] reqwest::Error),
@@ -207,7 +207,7 @@ enum Absence {
 
 /// `request` carrying `body` as JSON.
 fn json(request: RequestBuilder, body: &impl Serialize) -> Result<RequestBuilder, DatabaseProxyError> {
-    Ok(request.header(CONTENT_TYPE, "application/json").body(serde_json::to_vec(body)?))
+    Ok(request.header(CONTENT_TYPE, "application/json").body(sonic_rs::to_vec(body)?))
 }
 
 /// Sends `request`, which makes the proxy `state`, and reads whether the proxy took the change.

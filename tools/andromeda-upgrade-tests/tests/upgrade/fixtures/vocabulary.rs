@@ -2,7 +2,7 @@
 //! proof, the two seal members, and the `sub_attribute` elements that carry
 //! them.
 
-use serde_json::{Value, json};
+use sonic_rs::{JsonValueMutTrait, Value, json};
 
 /// The expanded name of the attribute a seal is stored under.
 pub(crate) const SEAL_ATTRIBUTE: &str = "https://uri.etsi.org/ngsi-ld/ngsildproof";
@@ -42,7 +42,7 @@ pub(crate) fn proof_node() -> Value {
 pub(crate) fn proof_node_without(member: &str) -> Value {
     let mut proof = proof_node();
     if let Some(members) = proof.as_object_mut() {
-        members.remove(member);
+        members.remove(&member);
     }
     proof
 }
@@ -51,7 +51,7 @@ pub(crate) fn proof_node_without(member: &str) -> Value {
 pub(crate) fn proof_node_with(member: &str, values: Value) -> Value {
     let mut proof = proof_node();
     if let Some(members) = proof.as_object_mut() {
-        members.insert(member.to_owned(), values);
+        members.insert(member, values);
     }
     proof
 }

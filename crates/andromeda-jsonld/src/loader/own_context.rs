@@ -134,7 +134,7 @@ mod tests {
     };
     use andromeda_json_literal::JsonLiteral;
     use iri_rs::{IriBuf, IriRefBuf};
-    use serde_json::{Value, json};
+    use sonic_rs::{Value, json};
     use std::{
         collections::HashMap,
         sync::{

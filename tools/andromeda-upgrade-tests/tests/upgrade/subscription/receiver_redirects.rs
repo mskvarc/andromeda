@@ -25,7 +25,7 @@ use andromeda_subscription_forwarding::{
 use andromeda_upgrade_tests::release_schema::SealedRelease;
 use pretty_assertions::assert_eq;
 use sea_query::Expr;
-use serde_json::json;
+use sonic_rs::json;
 use sqlx::PgPool;
 use std::time::SystemTime;
 use url::Url;

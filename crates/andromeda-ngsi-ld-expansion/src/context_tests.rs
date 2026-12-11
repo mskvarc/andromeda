@@ -9,7 +9,7 @@ use crate::{
     typed_expander::TypedExpander,
     typed_expansion::TypedExpansion,
 };
-use andromeda_json_literal::piece::JsonPiece;
+use andromeda_json_literal::raw_json::RawJson;
 use andromeda_jsonld::context_spec::ContextSpec;
 use andromeda_ngsi_ld_entity::{
     document::{
@@ -27,7 +27,7 @@ use andromeda_ngsi_ld_model::{
     entity::EntityPatch,
 };
 use iri_rs::IriBuf;
-use serde_json::{Value, json, value::RawValue};
+use sonic_rs::{Value, json};
 
 /// The one instance written for `attribute`.
 fn instance<'a>(document: &'a EntityDocument, attribute: &str) -> &'a InstanceDocument {
@@ -168,7 +168,7 @@ async fn a_linked_context_decides_terms_like_a_body_context() {
     let spec = ContextSpec::from_link(IriBuf::new(TERMS.to_owned()).expect("an IRI"));
     let context = engine.expansion_context(&spec).await.expect("the context processes");
     let (body, _) = admitted(json!({"speed": {"type": "Property", "value": 1}}));
-    let fragment: EntityPatch = serde_json::from_value(body).expect("a typed fragment");
+    let fragment: EntityPatch = sonic_rs::from_value(&body).expect("a typed fragment");
     let TypedExpansion::Expanded(document) = TypedExpander::new(&context).entity_patch(&fragment, Normalization::Entity).expect("expands") else {
         panic!("the walk expands it");
     };
@@ -285,7 +285,7 @@ async fn what_the_walk_does_not_model_goes_to_the_processor() {
         let both = patch(&engine, body.clone(), Normalization::Entity).await.expect("the fixture expands");
         pretty_assertions::assert_eq!(both.typed.expect("no refusal"), TypedExpansion::Declined(expected));
         let (body, spec) = admitted(body);
-        let fragment: EntityPatch = serde_json::from_value(body).expect("a typed fragment");
+        let fragment: EntityPatch = sonic_rs::from_value(&body).expect("a typed fragment");
         let expansion = EntityExpansion::prepare(&engine, &spec).await.expect("the context processes");
         let processed = expansion
             .entity_patch(&fragment, Normalization::Entity)
@@ -307,8 +307,8 @@ async fn an_attribute_fragment_the_walk_declines_is_expanded_by_the_processor() 
         .expect("the core context processes");
     let name = "reading".parse().expect("an attribute name");
     let written = json!({"type": "Property", "value": {"@context": {"level": "https://example.org/level"}, "level": 3}});
-    let text = RawValue::from_string(written.to_string()).expect("the fixture is JSON");
-    let written_member = AttributeValue::from_fragment_node("reading", JsonPiece::new(&text)).expect("a typed attribute");
+    let text = RawJson::validated(written.to_string()).expect("the fixture is JSON");
+    let written_member = AttributeValue::from_fragment_node("reading", text.piece()).expect("a typed attribute");
     let fragment = expansion.attribute(&name, &written_member).await.expect("the processor expands it");
 
     pretty_assertions::assert_eq!(fragment.name().as_str(), "https://uri.etsi.org/ngsi-ld/default-context/reading");
@@ -321,7 +321,7 @@ async fn merge_document(body: Value) -> EntityDocument {
     let engine = engine();
     let (body, spec) = admitted(body);
     let context = engine.expansion_context(&spec).await.expect("the context processes");
-    let fragment: EntityPatch<MergeMember> = serde_json::from_value(body).expect("a typed merge fragment");
+    let fragment: EntityPatch<MergeMember> = sonic_rs::from_value(&body).expect("a typed merge fragment");
     let TypedExpansion::Expanded(document) = TypedExpander::new(&context)
         .entity_patch(&fragment, Normalization::MemberDeletions)
         .expect("expands")

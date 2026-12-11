@@ -234,11 +234,11 @@ mod tests {
         subscription::{ForwardedSubscription, SubscriptionForwardAdmission},
     };
     use andromeda_ngsi_ld_model::registration::ContextSourceRegistration;
-    use serde_json::json;
+    use sonic_rs::json;
     use std::sync::Arc;
 
     fn registration_advertising(operations: &[&str]) -> ContextSourceRegistration {
-        serde_json::from_value(json!({
+        sonic_rs::from_value(&json!({
             "id": "urn:ngsi-ld:ContextSourceRegistration:peer",
             "type": "ContextSourceRegistration",
             "endpoint": "https://peer.example.org",
@@ -288,7 +288,7 @@ mod tests {
         let refused = forwarded(ForwardedWriteOutcome::RemoteHttpFailure {
             status: 400,
             body: AnswerBody::Text(Arc::from(
-                br#"{"type":"https://uri.etsi.org/ngsi-ld/errors/BadRequestData","detail":"entities or watchedAttributes must be present"}"#.as_slice(),
+                r#"{"type":"https://uri.etsi.org/ngsi-ld/errors/BadRequestData","detail":"entities or watchedAttributes must be present"}"#,
             )),
         });
         pretty_assertions::assert_eq!(

@@ -107,14 +107,14 @@ mod tests {
     use crate::{entity_validation_reason::EntityValidationReason, error::EntityError, mutation::replace::identified_as};
     use andromeda_ngsi_ld_entity::{document::EntityDocument, entity_state::EntityState};
     use andromeda_ngsi_ld_lexicon::identifier::Identifier;
-    use serde_json::{Value, json};
+    use sonic_rs::{Value, json};
 
     fn target() -> Identifier {
         "urn:ngsi-ld:Vehicle:1".parse().expect("a valid entity URI")
     }
 
     fn document(expanded: &Value) -> EntityDocument {
-        EntityDocument::from_slice(&serde_json::to_vec(expanded).expect("JSON")).expect("a written document")
+        EntityDocument::from_slice(&sonic_rs::to_vec(expanded).expect("JSON")).expect("a written document")
     }
 
     /// A replacement that leaves out its `id` is stored under the target's, so

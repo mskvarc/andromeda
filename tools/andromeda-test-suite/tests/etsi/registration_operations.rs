@@ -36,7 +36,7 @@ use ngsi_ld::{
     model::{ErrorType, Input},
     registration::{CSourceRegistration, RegistrationFragment, RegistrationId},
 };
-use serde_json::{Value, json};
+use sonic_rs::{Value, json};
 use std::fmt::Debug;
 use tokio::sync::OnceCell;
 

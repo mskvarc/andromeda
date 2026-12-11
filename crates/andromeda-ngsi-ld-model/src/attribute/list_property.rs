@@ -36,12 +36,12 @@ mod tests {
 
     #[test]
     fn a_list_property_keeps_its_value_list_in_order() {
-        let json = serde_json::json!({
+        let json = sonic_rs::json!({
             "type": "ListProperty",
             "valueList": [1, 2, 3],
             "previousValueList": [0, 1, 2]
         });
-        let attr: Attribute = serde_json::from_value(json).expect("list_property");
+        let attr: Attribute = sonic_rs::from_value(&json).expect("list_property");
         let Attribute::ListProperty(lp) = &attr else {
             panic!("expected ListProperty");
         };
@@ -61,16 +61,18 @@ mod tests {
     /// derives from, as its own member rather than a sub-attribute.
     #[test]
     fn a_list_property_reads_its_unit_code_as_its_own_member() {
-        let json = serde_json::json!({"type": "ListProperty", "valueList": [300, 120], "unitCode": "MMT"});
-        let attr: Attribute = serde_json::from_value(json).expect("list_property");
+        let json = sonic_rs::json!({"type": "ListProperty", "valueList": [300, 120], "unitCode": "MMT"});
+        let attr: Attribute = sonic_rs::from_value(&json).expect("list_property");
         let Attribute::ListProperty(lp) = &attr else {
             panic!("expected ListProperty");
         };
         pretty_assertions::assert_eq!(lp.unit_code.map(|code| code.value().as_str().to_owned()).as_deref(), Some("MMT"));
         assert!(lp.common.sub_attributes.is_empty(), "{lp:?}");
         pretty_assertions::assert_eq!(
-            serde_json::to_value(&attr).expect("serializes"),
-            serde_json::json!({"type": "ListProperty", "valueList": [300, 120], "unitCode": "MMT"})
+            sonic_rs::to_string(&attr)
+                .and_then(|text| sonic_rs::from_str::<sonic_rs::Value>(&text))
+                .expect("serializes"),
+            sonic_rs::json!({"type": "ListProperty", "valueList": [300, 120], "unitCode": "MMT"})
         );
     }
 
@@ -78,8 +80,8 @@ mod tests {
     /// Property, so its `unitCode` is its own member as well.
     #[test]
     fn a_geo_property_reads_its_unit_code_as_its_own_member() {
-        let json = serde_json::json!({"type": "GeoProperty", "value": {"type": "Point", "coordinates": [13.0, 52.0]}, "unitCode": "MMT"});
-        let attr: Attribute = serde_json::from_value(json).expect("geo_property");
+        let json = sonic_rs::json!({"type": "GeoProperty", "value": {"type": "Point", "coordinates": [13.0, 52.0]}, "unitCode": "MMT"});
+        let attr: Attribute = sonic_rs::from_value(&json).expect("geo_property");
         let Attribute::GeoProperty(geo) = &attr else {
             panic!("expected GeoProperty");
         };

@@ -9,13 +9,14 @@
 
 use crate::{
     coordinate_path::CoordinatePath,
-    coordinate_tape::{CoordinateTape, TapeItem, TapeReader},
+    coordinate_tape::CoordinateTape,
     form::{GeometryForm, PolygonRings},
     geojson::{CoordinateShape, GeometryError},
     geometry_type::GeometryType,
     line_string_coordinates::LineStringCoordinates,
     linear_ring::LinearRing,
     position::{Position, PositionError},
+    tape_reader::{TapeItem, TapeReader},
 };
 
 impl CoordinateTape {

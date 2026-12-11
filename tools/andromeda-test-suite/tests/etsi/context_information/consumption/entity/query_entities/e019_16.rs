@@ -25,7 +25,7 @@ use ngsi_ld::{
     model::{Entity, Input},
     query::Join,
 };
-use serde_json::json;
+use sonic_rs::json;
 use std::num::NonZeroU32;
 
 /// The terms of the `@context` the cases register.

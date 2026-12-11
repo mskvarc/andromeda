@@ -18,6 +18,7 @@
     clippy::panic,
     reason = "clippy reaches only `#[test]` functions in a member crate's integration test, and these helpers fail the test by panicking"
 )]
+use andromeda_json_literal::raw_json::RawJson;
 use andromeda_jsonld::{context_spec::ContextSpec, engine::processor::JsonLdEngine};
 use andromeda_ngsi_ld_expansion::{error::ExpansionError, normalization::Normalization, typed_expander::TypedExpander};
 use andromeda_ngsi_ld_geometry::geometry_census::GeometryPositionLimit;
@@ -28,7 +29,6 @@ use andromeda_ngsi_ld_model::{
 };
 use andromeda_ngsi_ld_number::json_value::value_census::JsonValueLimit;
 use andromeda_ngsi_ld_representation::{compact_node::context_reading::ContextReading, payload_budget::PayloadBudgetExceeded};
-use serde_json::value::RawValue;
 use std::{
     fmt::{Error as FormatError, Write},
     num::NonZeroUsize,
@@ -45,7 +45,7 @@ const DECODE_PEAK_BUDGET: u64 = 400 * 1024 * 1024;
 const REFUSAL_PEAK_BUDGET: u64 = 512 * 1024 * 1024;
 
 /// A create body: `head`, `count` entries each written by `entry`, and `tail`.
-fn body(head: &str, count: usize, tail: &str, entry: impl Fn(&mut String, usize) -> Result<(), FormatError>) -> Result<Box<RawValue>, FormatError> {
+fn body(head: &str, count: usize, tail: &str, entry: impl Fn(&mut String, usize) -> Result<(), FormatError>) -> Result<RawJson, FormatError> {
     let mut body = String::with_capacity(count * 24 + head.len() + tail.len());
     body.push_str(head);
     for number in 0..count {
@@ -55,7 +55,7 @@ fn body(head: &str, count: usize, tail: &str, entry: impl Fn(&mut String, usize)
         entry(&mut body, number)?;
     }
     body.push_str(tail);
-    Ok(RawValue::from_string(body).expect("the body is JSON"))
+    Ok(RawJson::validated(body).expect("the body is JSON"))
 }
 
 /// The default entity value limit.
@@ -66,7 +66,7 @@ const fn entity_limit() -> JsonValueLimit {
 /// Assert that decoding `body` and walking it bounded by the entity limit is
 /// refused with the entity value limit, the refusal holding little beyond the
 /// entity decoded.
-async fn assert_refused_within_budget(body: &RawValue) {
+async fn assert_refused_within_budget(body: &RawJson) {
     let engine = JsonLdEngine::builder().allow_remote(false).build().expect("the engine builds");
     let context = engine.expansion_context(&ContextSpec::none()).await.expect("the core context processes");
     let expander = TypedExpander::new(&context).bounded_by(entity_limit());
@@ -76,7 +76,7 @@ async fn assert_refused_within_budget(body: &RawValue) {
     let decoding = allocation_counter::measure(|| {
         decoded = Some(
             Entity::<AttributeValue>::from_bounded_request_text(
-                body.get().as_bytes(),
+                body.text().as_bytes(),
                 ContextReading::keyword_spellings(),
                 DecodeBounds::new(GeometryPositionLimit::new(NonZeroUsize::MIN.saturating_add(999_999)), entity_limit()),
             )
@@ -90,7 +90,7 @@ async fn assert_refused_within_budget(body: &RawValue) {
 
     println!(
         "a body of {} bytes: decoding peaked at {} bytes, refusing at {} bytes above the entity",
-        body.get().len(),
+        body.text().len(),
         decoding.bytes_max,
         refusal.bytes_max
     );

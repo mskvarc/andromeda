@@ -14,13 +14,12 @@ use andromeda_postgresql_attribute_instance::{
     stored_number::StoredNumber,
     sub_attribute::{EwkbGeometry, SubAttributeRecord},
 };
+use andromeda_postgresql_json::raw_json_column::RawJsonColumn;
 use andromeda_postgresql_schema::{current::CurrentAttributes, string_value_column::StringValueColumn, uri_value_column::UriValueColumn};
 use andromeda_postgresql_seaquery::{cast::typed_null, pg_type::PostgresType};
 use andromeda_postgresql_stored_form::hoisted_instance::written_geometry;
 use chrono::{DateTime, Utc};
 use sea_query::{Expr, Func, IntoIden, SelectStatement};
-use serde_json::value::RawValue;
-use sqlx::types::Json;
 use strum::EnumCount;
 
 /// The columns a statement selects a row under, in the order it selects them.
@@ -196,9 +195,9 @@ column_contract! {
         /// The row's `value_geometry`.
         ValueGeometry => value_geometry: Option<EwkbGeometry>,
         /// The row's `value_geometry_members`.
-        ValueGeometryMembers => value_geometry_members: Option<Json<Box<RawValue>>>,
+        ValueGeometryMembers => value_geometry_members: Option<RawJsonColumn>,
         /// The row's `value_object`.
-        ValueObject => value_object: Option<Json<Box<RawValue>>>,
+        ValueObject => value_object: Option<RawJsonColumn>,
         /// The row's `value_datatype_key`.
         ValueDatatypeKey => value_datatype_key: Option<i32>,
         /// The row's `value_language`.

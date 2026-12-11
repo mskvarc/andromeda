@@ -55,7 +55,7 @@ mod tests {
         },
         test_documents::literal,
     };
-    use serde_json::json;
+    use sonic_rs::json;
     use std::sync::Arc;
 
     /// The context `{"ex": "http://example.org/"}` processed with the core

@@ -1,6 +1,6 @@
 //! Which crates a layer may name, read from a crate's own manifest.
 
-use crate::source_scan::PACKAGE_DIRECTORIES;
+use crate::{json_library::forbidden::FORBIDDEN_LIBRARY, source_scan::PACKAGE_DIRECTORIES};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -55,8 +55,9 @@ impl DependencyKind {
 /// dialects (`sqlx`, `sqlx-core`, `sea-query`, `sea-query-sqlx`, `geozero`), the transports
 /// and async runtime (`axum`, `reqwest`, `rumqttc`, `tokio`), the wire buffer
 /// (`bytes`), the configuration and CLI front ends (`figment2`, `clap`), the
-/// alternate JSON parser (`sonic-rs`), the type-erased error crate (`anyhow`,
-/// whose `Error` the workspace bans in favour of typed enums) and the global
+/// JSON library other than the workspace's own (every JSON path runs on `sonic-rs`; the gate `json_library` names
+/// the other one),
+/// the type-erased error crate (`anyhow`, whose `Error` the workspace bans in favour of typed enums) and the global
 /// allocators (`mimalloc`, `tikv-jemallocator`) are all things a specification or storage-neutral
 /// crate has no business shipping. The retry, backoff and jitter crates
 /// (`again`, `backoff`, `backon`, `exponential-backoff`, `fastrand`, `retry`,
@@ -83,7 +84,7 @@ pub const FORBIDDEN_PRODUCTION_DEPENDENCIES: &[&str] = &[
     "rumqttc",
     "sea-query",
     "sea-query-sqlx",
-    "sonic-rs",
+    FORBIDDEN_LIBRARY,
     "sqlx",
     "sqlx-core",
     "tikv-jemallocator",
@@ -300,7 +301,10 @@ pub(crate) fn declarations(manifest: &str) -> Vec<(DependencyKind, &str)> {
 
 #[cfg(test)]
 mod tests {
-    use crate::dependencies::{DependencyKind, FORBIDDEN_PRODUCTION_DEPENDENCIES, assert_permitted, declarations, forbidden_production_dependencies_except};
+    use crate::{
+        dependencies::{DependencyKind, FORBIDDEN_PRODUCTION_DEPENDENCIES, assert_permitted, declarations, forbidden_production_dependencies_except},
+        json_library::forbidden::FORBIDDEN_LIBRARY,
+    };
     use pretty_assertions::assert_eq;
 
     /// The layer a specification crate sits at, for the rejection tests below.
@@ -421,7 +425,7 @@ workspace = true
     fn the_baseline_forbids_the_runtime_transport_dialect_and_allocator_gaps() {
         // A passive crate admits no async runtime, transport, dialect binder or
         // allocator by default.
-        for gap in ["anyhow", "rumqttc", "sea-query-sqlx", "sonic-rs", "mimalloc", "tikv-jemallocator"] {
+        for gap in ["anyhow", "rumqttc", "sea-query-sqlx", FORBIDDEN_LIBRARY, "mimalloc", "tikv-jemallocator"] {
             assert!(FORBIDDEN_PRODUCTION_DEPENDENCIES.contains(&gap), "{gap} must be forbidden by default");
         }
     }

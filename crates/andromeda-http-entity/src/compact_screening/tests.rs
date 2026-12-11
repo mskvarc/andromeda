@@ -24,7 +24,7 @@ use andromeda_ngsi_ld_representation::{
 };
 use jsonld_syntax::Keyword;
 use pretty_assertions::assert_eq;
-use serde_json::{Value, json, value::RawValue};
+use sonic_rs::{JsonContainerTrait, JsonValueMutTrait, Value, json};
 
 /// The refusal of a `type` token outside clause 5.2.4.
 const NOT_AN_ATTRIBUTE_TYPE: &str = "declares a type that is not an NGSI-LD attribute type";
@@ -125,10 +125,12 @@ fn null_at(path: &[PathSegment<'_>]) -> Outcome {
 }
 
 /// A Building whose attributes are `members`.
-fn entity(members: Value) -> Value {
+fn entity(members: &Value) -> Value {
     let mut object = json!({"id": "urn:ngsi-ld:Building:1", "type": "Building"});
-    if let (Some(target), Value::Object(members)) = (object.as_object_mut(), members) {
-        target.extend(members);
+    if let (Some(target), Some(members)) = (object.as_object_mut(), members.as_object()) {
+        for (name, member) in members {
+            target.insert(name, member.clone());
+        }
     }
     object
 }
@@ -181,7 +183,7 @@ fn merge_outcome(payload: &Value) -> Outcome {
 /// What the request text of `node` decodes and screens as the Attribute
 /// Fragment written to the attribute `name`.
 fn attribute_outcome(name: &str, node: &Value) -> Outcome {
-    let text = RawValue::from_string(node.to_string()).expect("the fixture is JSON");
+    let text = node.to_string();
     match <AttributeValue as MemberReading>::from_node(name, JsonPiece::new(&text)) {
         Ok(member) => screened(screen_compact_attribute(name, &member, ExpansionKeyTerms::core())),
         Err(error) => Outcome::Refused(error.to_string()),
@@ -216,7 +218,7 @@ fn corpus() -> Vec<(Value, Outcome)> {
 fn seal_cases() -> Vec<(Value, Outcome)> {
     vec![
         (
-            entity(json!({
+            entity(&json!({
                 "name": {"type": "Property", "value": "x", "unitCode": "CEL", "observedAt": "2025-01-01T00:00:00Z"},
                 "owner": {"type": "Relationship", "object": "urn:ngsi-ld:P:1"},
                 "location": {"type": "GeoProperty", "value": {"type": "Point", "coordinates": [1.0, 2.0]}},
@@ -229,57 +231,57 @@ fn seal_cases() -> Vec<(Value, Outcome)> {
             Outcome::Admitted,
         ),
         (
-            entity(json!({"belongsTo": {"type": "Relationship", "object": "urn:ngsi-ld:Site:1", "entityIdSealed": "urn:ngsi-ld:Building:1"}})),
+            entity(&json!({"belongsTo": {"type": "Relationship", "object": "urn:ngsi-ld:Site:1", "entityIdSealed": "urn:ngsi-ld:Building:1"}})),
             sealed_at("/belongsTo", "entityIdSealed"),
         ),
         (
-            entity(json!({"belongsTo": {"object": "urn:ngsi-ld:Site:1", "entityTypeSealed": "Building"}})),
+            entity(&json!({"belongsTo": {"object": "urn:ngsi-ld:Site:1", "entityTypeSealed": "Building"}})),
             sealed_at("/belongsTo", "entityTypeSealed"),
         ),
         (
             entity(
-                json!({"ngsildproof": {"type": "Property", "value": {"cryptosuite": "eddsa-jcs-2022"}, "entityIdSealed": "urn:x:1", "entityTypeSealed": "Building"}}),
+                &json!({"ngsildproof": {"type": "Property", "value": {"cryptosuite": "eddsa-jcs-2022"}, "entityIdSealed": "urn:x:1", "entityTypeSealed": "Building"}}),
             ),
             Outcome::Admitted,
         ),
         (
-            entity(json!({"ngsildproof": {"type": "Relationship", "object": "urn:x:1", "entityIdSealed": "urn:x:1"}})),
+            entity(&json!({"ngsildproof": {"type": "Relationship", "object": "urn:x:1", "entityIdSealed": "urn:x:1"}})),
             sealed_at("/ngsildproof", "entityIdSealed"),
         ),
         (
-            entity(json!({"temperature": {"type": "NotAnAttributeType", "value": 21.5}})),
+            entity(&json!({"temperature": {"type": "NotAnAttributeType", "value": 21.5}})),
             refused_at("/temperature", NOT_AN_ATTRIBUTE_TYPE),
         ),
         (
-            entity(json!({"speed": {"type": "Property", "value": 1, "accuracy": {"type": "Property", "value": 0.5, "entityIdSealed": "x"}}})),
+            entity(&json!({"speed": {"type": "Property", "value": 1, "accuracy": {"type": "Property", "value": 0.5, "entityIdSealed": "x"}}})),
             sealed_at("/speed/accuracy", "entityIdSealed"),
         ),
         (
-            entity(json!({"speed": {"type": "Property", "value": 1, "accuracy": {"value": 0.5, "entityTypeSealed": "x"}}})),
+            entity(&json!({"speed": {"type": "Property", "value": 1, "accuracy": {"value": 0.5, "entityTypeSealed": "x"}}})),
             sealed_at("/speed/accuracy", "entityTypeSealed"),
         ),
         (
-            entity(json!({"speed": {"type": "Property", "value": 1, "readings": [{"value": 1}, 7, {"value": 2, "entityIdSealed": "x"}]}})),
+            entity(&json!({"speed": {"type": "Property", "value": 1, "readings": [{"value": 1}, 7, {"value": 2, "entityIdSealed": "x"}]}})),
             refused_at("/speed/readings", MIXED_INSTANCES_AND_VALUES),
         ),
         (
             entity(
-                json!({"speed": {"type": "Property", "value": 1, "odd": {"type": "Bogus", "deeper": {"type": "Property", "value": 1, "entityIdSealed": "x"}}}}),
+                &json!({"speed": {"type": "Property", "value": 1, "odd": {"type": "Bogus", "deeper": {"type": "Property", "value": 1, "entityIdSealed": "x"}}}}),
             ),
             refused_at("/speed/odd", NOT_AN_ATTRIBUTE_TYPE),
         ),
         (
-            entity(json!({"speed": [{"type": "Property", "value": 1}, {"type": "Property", "value": 2, "datasetId": "urn:ds:1", "entityTypeSealed": "x"}]})),
+            entity(&json!({"speed": [{"type": "Property", "value": 1}, {"type": "Property", "value": 2, "datasetId": "urn:ds:1", "entityTypeSealed": "x"}]})),
             sealed_at("/speed/1", "entityTypeSealed"),
         ),
         (
-            entity(json!({"speed": {"type": "Property", "value": 1, "entityTypeSealed": "x", "entityIdSealed": "y"}})),
+            entity(&json!({"speed": {"type": "Property", "value": 1, "entityTypeSealed": "x", "entityIdSealed": "y"}})),
             sealed_at("/speed", "entityIdSealed"),
         ),
         // A sub-attribute named `name` is read as the attribute clause 4.5.2.2
         // makes it, seals included.
         (
-            entity(json!({"speed": {"type": "Property", "value": 1, "name": {"type": "Property", "value": 1, "entityIdSealed": "x"}}})),
+            entity(&json!({"speed": {"type": "Property", "value": 1, "name": {"type": "Property", "value": 1, "entityIdSealed": "x"}}})),
             sealed_at("/speed/name", "entityIdSealed"),
         ),
     ]
@@ -290,27 +292,27 @@ fn seal_cases() -> Vec<(Value, Outcome)> {
 fn node_cases() -> Vec<(Value, Outcome)> {
     vec![
         (
-            entity(json!({"speed": {"type": "Property", "value": 1, "accuracy": {"type": "Propertyy", "value": 0.5}}})),
+            entity(&json!({"speed": {"type": "Property", "value": 1, "accuracy": {"type": "Propertyy", "value": 0.5}}})),
             refused_at("/speed/accuracy", NOT_AN_ATTRIBUTE_TYPE),
         ),
         (
-            entity(json!({"speed": {"type": "Property", "value": 1, "accuracy": {"type": 7, "value": 0.5}}})),
+            entity(&json!({"speed": {"type": "Property", "value": 1, "accuracy": {"type": 7, "value": 0.5}}})),
             refused_at("/speed/accuracy", TYPE_NOT_A_STRING),
         ),
         (
-            entity(json!({"speed": {"type": "Property", "value": 1, "spot": {"type": "Point"}}})),
+            entity(&json!({"speed": {"type": "Property", "value": 1, "spot": {"type": "Point"}}})),
             refused_at("/speed/spot", GEOMETRY_WITHOUT_COORDINATES),
         ),
         (
-            entity(json!({"speed": {"type": "Property", "value": 1, "both": {"object": "urn:x:1", "vocab": "x"}}})),
+            entity(&json!({"speed": {"type": "Property", "value": 1, "both": {"object": "urn:x:1", "vocab": "x"}}})),
             refused_at("/speed/both", SEVERAL_VALUE_MEMBERS),
         ),
         (
-            entity(json!({"speed": {"type": "Property", "value": 1, "readings": [{"value": 1, "datasetId": "urn:ds:1"}, 7]}})),
+            entity(&json!({"speed": {"type": "Property", "value": 1, "readings": [{"value": 1, "datasetId": "urn:ds:1"}, 7]}})),
             refused_at("/speed/readings", MIXED_INSTANCES_AND_VALUES),
         ),
         (
-            entity(json!({"speed": {"type": "Property", "value": 1, "accuracy": {"type": "Property", "value": {"type": "Feature"}}}})),
+            entity(&json!({"speed": {"type": "Property", "value": 1, "accuracy": {"type": "Property", "value": {"type": "Feature"}}}})),
             Outcome::Admitted,
         ),
     ]
@@ -320,15 +322,15 @@ fn node_cases() -> Vec<(Value, Outcome)> {
 fn key_cases() -> Vec<(Value, Outcome)> {
     vec![
         (
-            entity(json!({"p": {"type": "Property", "value": {"opening hours": "9-5", "id": "abc", "type": "Postal Address"}}})),
+            entity(&json!({"p": {"type": "Property", "value": {"opening hours": "9-5", "id": "abc", "type": "Postal Address"}}})),
             Outcome::Admitted,
         ),
         (
-            entity(json!({"p": {"type": "Property", "value": {"@foo": "x", "name": "y"}}})),
+            entity(&json!({"p": {"type": "Property", "value": {"@foo": "x", "name": "y"}}})),
             keyword_form_at(&[PathSegment::Member("p"), PathSegment::Member("value"), PathSegment::Member("@foo")]),
         ),
         (
-            entity(json!({"p": {"type": "Property", "value": 1, "sub": {"value": {"a": [{"@Bar": 1}]}}}})),
+            entity(&json!({"p": {"type": "Property", "value": 1, "sub": {"value": {"a": [{"@Bar": 1}]}}}})),
             keyword_form_at(&[
                 PathSegment::Member("p"),
                 PathSegment::Member("sub"),
@@ -339,11 +341,11 @@ fn key_cases() -> Vec<(Value, Outcome)> {
             ]),
         ),
         (
-            entity(json!({"p": {"type": "Property", "value": {"": "x"}}})),
+            entity(&json!({"p": {"type": "Property", "value": {"": "x"}}})),
             empty_key_at(&[PathSegment::Member("p"), PathSegment::Member("value"), PathSegment::Member("")]),
         ),
         (
-            entity(json!({"p": {"type": "ListProperty", "valueList": [1, {"": 2}]}})),
+            entity(&json!({"p": {"type": "ListProperty", "valueList": [1, {"": 2}]}})),
             empty_key_at(&[
                 PathSegment::Member("p"),
                 PathSegment::Member("valueList"),
@@ -352,15 +354,15 @@ fn key_cases() -> Vec<(Value, Outcome)> {
             ]),
         ),
         (
-            entity(json!({"p": {"type": "Property", "value": {"type": ""}}})),
+            entity(&json!({"p": {"type": "Property", "value": {"type": ""}}})),
             empty_type_at(&[PathSegment::Member("p"), PathSegment::Member("value"), PathSegment::Member("type")]),
         ),
         (
-            entity(json!({"p": {"type": "Property", "value": {"@type": ["A", ""]}}, "q": {"type": "Property", "value": {"@foo": 1}}})),
+            entity(&json!({"p": {"type": "Property", "value": {"@type": ["A", ""]}}, "q": {"type": "Property", "value": {"@foo": 1}}})),
             empty_type_at(&[PathSegment::Member("p"), PathSegment::Member("value"), PathSegment::Member("@type")]),
         ),
         (
-            entity(json!({"label": {"type": "LanguageProperty", "languageMap": {"en": "x", "@none": "y"}}})),
+            entity(&json!({"label": {"type": "LanguageProperty", "languageMap": {"en": "x", "@none": "y"}}})),
             Outcome::Admitted,
         ),
     ]
@@ -372,28 +374,30 @@ fn key_cases() -> Vec<(Value, Outcome)> {
 fn dropped_cases() -> Vec<(Value, Outcome)> {
     let point = |members: Value| {
         let mut geometry = json!({"type": "Point", "coordinates": [1.0, 2.0]});
-        if let (Some(target), Value::Object(members)) = (geometry.as_object_mut(), members) {
-            target.extend(members);
+        if let (Some(target), Some(members)) = (geometry.as_object_mut(), members.as_object()) {
+            for (name, member) in members {
+                target.insert(name, member.clone());
+            }
         }
         json!({"type": "GeoProperty", "value": geometry})
     };
     vec![
         (
-            entity(json!({"location": {"@none": {"type": "GeoProperty", "value": {"type": "Point", "coordinates": [1.0, 2.0]}}}})),
+            entity(&json!({"location": {"@none": {"type": "GeoProperty", "value": {"type": "Point", "coordinates": [1.0, 2.0]}}}})),
             dropped_at(
                 &[PathSegment::Member("location"), PathSegment::Member("value"), PathSegment::Member("@none")],
                 Keyword::None,
             ),
         ),
         (
-            entity(json!({"p": {"type": "Property", "value": {"@vocab": "v", "name": "y"}}})),
+            entity(&json!({"p": {"type": "Property", "value": {"@vocab": "v", "name": "y"}}})),
             dropped_at(
                 &[PathSegment::Member("p"), PathSegment::Member("value"), PathSegment::Member("@vocab")],
                 Keyword::Vocab,
             ),
         ),
         (
-            entity(json!({"location": point(json!({"props": {"@none": 1}}))})),
+            entity(&json!({"location": point(json!({"props": {"@none": 1}}))})),
             dropped_at(
                 &[
                     PathSegment::Member("location"),
@@ -405,11 +409,11 @@ fn dropped_cases() -> Vec<(Value, Outcome)> {
             ),
         ),
         (
-            entity(json!({"location": point(json!({"": 1}))})),
+            entity(&json!({"location": point(json!({"": 1}))})),
             empty_key_at(&[PathSegment::Member("location"), PathSegment::Member("value"), PathSegment::Member("")]),
         ),
         (
-            entity(json!({"l": {"type": "ListProperty", "valueList": [1, {"@language": "en", "b": 1}]}})),
+            entity(&json!({"l": {"type": "ListProperty", "valueList": [1, {"@language": "en", "b": 1}]}})),
             dropped_at(
                 &[
                     PathSegment::Member("l"),
@@ -421,7 +425,7 @@ fn dropped_cases() -> Vec<(Value, Outcome)> {
             ),
         ),
         (
-            entity(json!({"p": {"type": "Property", "value": 1, "q": {"type": "Property", "value": {"@none": 1}}}})),
+            entity(&json!({"p": {"type": "Property", "value": 1, "q": {"type": "Property", "value": {"@none": 1}}}})),
             dropped_at(
                 &[
                     PathSegment::Member("p"),
@@ -433,15 +437,15 @@ fn dropped_cases() -> Vec<(Value, Outcome)> {
             ),
         ),
         (
-            entity(json!({"tags": {"type": "Property", "value": [null]}})),
+            entity(&json!({"tags": {"type": "Property", "value": [null]}})),
             null_at(&[PathSegment::Member("tags"), PathSegment::Member("value"), PathSegment::Index(0)]),
         ),
         (
-            entity(json!({"p": {"type": "Property", "value": {"a": null, "b": 1}}})),
+            entity(&json!({"p": {"type": "Property", "value": {"a": null, "b": 1}}})),
             null_at(&[PathSegment::Member("p"), PathSegment::Member("value"), PathSegment::Member("a")]),
         ),
         (
-            entity(json!({"location": point(json!({"props": {"a": null}}))})),
+            entity(&json!({"location": point(json!({"props": {"a": null}}))})),
             null_at(&[
                 PathSegment::Member("location"),
                 PathSegment::Member("value"),
@@ -450,7 +454,7 @@ fn dropped_cases() -> Vec<(Value, Outcome)> {
             ]),
         ),
         (
-            entity(json!({
+            entity(&json!({
                 "p": {"type": "Property", "value": {"languageMap": {"@none": "x", "en": "y"}, "nil": {"@type": "@json", "@value": null}}},
                 "location": point(json!({"props": {"@value": {"a": null}, "@type": "@json"}}))
             })),
@@ -542,7 +546,7 @@ fn every_clause_5_2_4_attribute_type_is_admitted() {
             AttributeType::JsonProperty => json!({"type": "JsonProperty", "json": {"a": 1}}),
             AttributeType::ListRelationship => json!({"type": "ListRelationship", "objectList": ["urn:ngsi-ld:A:1"]}),
         };
-        assert_eq!(outcome(&entity(json!({"speed": node}))), Outcome::Admitted, "{attribute_type}");
+        assert_eq!(outcome(&entity(&json!({"speed": node}))), Outcome::Admitted, "{attribute_type}");
     }
 }
 
@@ -566,7 +570,7 @@ fn entity_members_concise_values_and_geometries_are_admitted_and_a_non_object_is
 /// refusal located at its element.
 #[test]
 fn a_multi_instance_array_is_read_instance_by_instance() {
-    let payload = entity(json!({"speed": [
+    let payload = entity(&json!({"speed": [
         {"type": "Property", "value": 1, "datasetId": "urn:ngsi-ld:Dataset:a"},
         {"type": "Bogus", "value": 2, "datasetId": "urn:ngsi-ld:Dataset:b"}
     ]}));
@@ -578,7 +582,7 @@ fn a_multi_instance_array_is_read_instance_by_instance() {
 /// where it stands.
 #[test]
 fn a_sub_attribute_of_a_concise_instance_is_read_too() {
-    let payload = entity(json!({"speed": {"value": 1, "accuracy": {"type": "Feature", "x": 1}}}));
+    let payload = entity(&json!({"speed": {"value": 1, "accuracy": {"type": "Feature", "x": 1}}}));
     assert_eq!(outcome(&payload), refused_at("/speed/accuracy", NOT_AN_ATTRIBUTE_TYPE));
 }
 
@@ -586,10 +590,13 @@ fn a_sub_attribute_of_a_concise_instance_is_read_too() {
 /// whose `type` Table 5.2.5-1 makes a String.
 #[test]
 fn a_type_that_is_not_a_string_is_refused_at_every_depth() {
-    assert_eq!(outcome(&entity(json!({"raw": {"type": 7, "value": 1}}))), refused_at("/raw", TYPE_NOT_A_STRING));
+    assert_eq!(
+        outcome(&entity(&json!({"raw": {"type": 7, "value": 1}}))),
+        refused_at("/raw", TYPE_NOT_A_STRING)
+    );
     assert_eq!(
         outcome(&entity(
-            json!({"speed": {"type": "Property", "value": 1, "accuracy": {"type": ["Property"], "value": 0.5}}})
+            &json!({"speed": {"type": "Property", "value": 1, "accuracy": {"type": ["Property"], "value": 0.5}}})
         )),
         refused_at("/speed/accuracy", TYPE_NOT_A_STRING)
     );
@@ -599,7 +606,7 @@ fn a_type_that_is_not_a_string_is_refused_at_every_depth() {
 #[test]
 fn a_geometry_type_without_coordinates_is_refused() {
     assert_eq!(
-        outcome(&entity(json!({"location": {"type": "Point"}}))),
+        outcome(&entity(&json!({"location": {"type": "Point"}}))),
         refused_at("/location", GEOMETRY_WITHOUT_COORDINATES)
     );
 }
@@ -609,7 +616,7 @@ fn a_geometry_type_without_coordinates_is_refused() {
 #[test]
 fn two_value_members_on_a_typeless_attribute_are_refused() {
     assert_eq!(
-        outcome(&entity(json!({"ambiguous": {"object": "urn:ngsi-ld:X:1", "languageMap": {"en": "x"}}}))),
+        outcome(&entity(&json!({"ambiguous": {"object": "urn:ngsi-ld:X:1", "languageMap": {"en": "x"}}}))),
         refused_at("/ambiguous", SEVERAL_VALUE_MEMBERS)
     );
 }
@@ -619,11 +626,11 @@ fn two_value_members_on_a_typeless_attribute_are_refused() {
 #[test]
 fn an_array_mixing_instances_and_values_is_refused() {
     assert_eq!(
-        outcome(&entity(json!({"speed": [{"value": 25, "datasetId": "urn:ngsi-ld:Dataset:a"}, 30]}))),
+        outcome(&entity(&json!({"speed": [{"value": 25, "datasetId": "urn:ngsi-ld:Dataset:a"}, 30]}))),
         refused_at("/speed", MIXED_INSTANCES_AND_VALUES)
     );
     assert_eq!(
-        outcome(&entity(json!({"speed": [{"type": "Feature"}, 30]}))),
+        outcome(&entity(&json!({"speed": [{"type": "Feature"}, 30]}))),
         refused_at("/speed/0", NOT_AN_ATTRIBUTE_TYPE)
     );
 }
@@ -632,7 +639,7 @@ fn an_array_mixing_instances_and_values_is_refused() {
 /// object that is itself an implicit Property value, declares nothing.
 #[test]
 fn a_type_member_inside_a_value_is_data() {
-    let payload = entity(json!({
+    let payload = entity(&json!({
         "declared": {"type": "Property", "value": {"type": "Feature", "x": 1}},
         "implicit": {"a": {"type": "Feature", "x": 1}},
         "values": [{"a": {"type": "Feature"}}, 1]
@@ -645,7 +652,7 @@ fn a_type_member_inside_a_value_is_data() {
 #[test]
 fn a_data_integrity_seal_on_an_attribute_that_is_not_ngsildproof_is_refused() {
     for member in ["entityIdSealed", "entityTypeSealed"] {
-        let payload = entity(json!({"speed": {"type": "Property", "value": 1, member: "urn:ngsi-ld:Vehicle:1"}}));
+        let payload = entity(&json!({"speed": {"type": "Property", "value": 1, member: "urn:ngsi-ld:Vehicle:1"}}));
         assert_eq!(outcome(&payload), sealed_at("/speed", member), "{member}");
     }
 }
@@ -657,7 +664,7 @@ fn a_data_integrity_seal_on_an_attribute_that_is_not_ngsildproof_is_refused() {
 #[test]
 fn a_data_integrity_seal_on_a_normalized_relationship_is_refused() {
     for member in ["entityIdSealed", "entityTypeSealed"] {
-        let payload = entity(json!({"belongsTo": {"type": "Relationship", "object": "urn:ngsi-ld:Site:1", member: "urn:ngsi-ld:Vehicle:1"}}));
+        let payload = entity(&json!({"belongsTo": {"type": "Relationship", "object": "urn:ngsi-ld:Site:1", member: "urn:ngsi-ld:Vehicle:1"}}));
         assert_eq!(outcome(&payload), sealed_at("/belongsTo", member), "{member}");
     }
 }
@@ -668,7 +675,7 @@ fn a_data_integrity_seal_on_a_normalized_relationship_is_refused() {
 #[test]
 fn a_data_integrity_seal_on_a_concise_relationship_is_refused_through_family_inference() {
     for member in ["entityIdSealed", "entityTypeSealed"] {
-        let payload = entity(json!({"belongsTo": {"object": "urn:ngsi-ld:Site:1", member: "urn:ngsi-ld:Vehicle:1"}}));
+        let payload = entity(&json!({"belongsTo": {"object": "urn:ngsi-ld:Site:1", member: "urn:ngsi-ld:Vehicle:1"}}));
         assert_eq!(outcome(&payload), sealed_at("/belongsTo", member), "{member}");
     }
 }
@@ -682,7 +689,7 @@ fn a_seal_on_an_ngsildproof_that_is_a_relationship_is_refused_in_both_representa
         json!({"type": "Relationship", "object": "urn:ngsi-ld:Proof:1", "entityIdSealed": "urn:ngsi-ld:Vehicle:1"}),
         json!({"object": "urn:ngsi-ld:Proof:1", "entityIdSealed": "urn:ngsi-ld:Vehicle:1"}),
     ] {
-        assert_eq!(outcome(&entity(json!({"ngsildproof": node}))), sealed_at("/ngsildproof", "entityIdSealed"));
+        assert_eq!(outcome(&entity(&json!({"ngsildproof": node}))), sealed_at("/ngsildproof", "entityIdSealed"));
     }
 }
 
@@ -690,7 +697,7 @@ fn a_seal_on_an_ngsildproof_that_is_a_relationship_is_refused_in_both_representa
 /// refused too: clause 4.5.2.2 makes a sub-attribute an attribute.
 #[test]
 fn a_seal_on_a_concise_relationship_sub_attribute_is_refused() {
-    let payload = entity(json!({"speed": {
+    let payload = entity(&json!({"speed": {
         "type": "Property",
         "value": 1,
         "providedBy": {"object": "urn:ngsi-ld:Device:1", "entityTypeSealed": "Vehicle"}
@@ -703,7 +710,7 @@ fn a_seal_on_a_concise_relationship_sub_attribute_is_refused() {
 /// attribute too.
 #[test]
 fn the_seals_of_the_ngsildproof_property_are_admitted() {
-    let payload = entity(json!({"speed": {
+    let payload = entity(&json!({"speed": {
         "type": "Property",
         "value": 1,
         "ngsildproof": {
@@ -720,7 +727,7 @@ fn the_seals_of_the_ngsildproof_property_are_admitted() {
 /// itself an attribute (clause 4.5.2.2) and carries the same prohibition.
 #[test]
 fn a_seal_on_a_sub_attribute_is_refused_under_the_sub_attributes_name() {
-    let payload = entity(json!({"speed": {
+    let payload = entity(&json!({"speed": {
         "type": "Property",
         "value": 1,
         "accuracy": {"type": "Property", "value": 0.5, "entityIdSealed": "urn:ngsi-ld:Vehicle:1"}
@@ -732,7 +739,7 @@ fn a_seal_on_a_sub_attribute_is_refused_under_the_sub_attributes_name() {
 /// like a seal inside it is data rather than a forged seal.
 #[test]
 fn a_seal_name_inside_a_property_value_is_not_a_seal() {
-    let payload = entity(json!({"speed": {"type": "Property", "value": {"entityIdSealed": "urn:ngsi-ld:Vehicle:1"}}}));
+    let payload = entity(&json!({"speed": {"type": "Property", "value": {"entityIdSealed": "urn:ngsi-ld:Vehicle:1"}}}));
     assert_eq!(outcome(&payload), Outcome::Admitted);
 }
 
@@ -742,7 +749,7 @@ fn a_seal_name_inside_a_property_value_is_not_a_seal() {
 /// member is data, as is any other key there.
 #[test]
 fn any_key_inside_a_json_property_is_data_and_is_admitted() {
-    let payload = entity(json!({"config": {"type": "JsonProperty", "json": {
+    let payload = entity(&json!({"config": {"type": "JsonProperty", "json": {
         "@context": {"anything": "at all"},
         "nested": {"@context": "https://example.org/ctx.jsonld"},
         "@foo": 1,
@@ -757,7 +764,7 @@ fn any_key_inside_a_json_property_is_data_and_is_admitted() {
 #[test]
 fn every_core_native_json_member_is_exempt_at_any_depth() {
     for member in ["json", "previousJson", "contextSourceExtras", "problemDetails"] {
-        let payload = entity(json!({"config": {"type": "JsonProperty", "json": {"ok": true}, member: {"@foo": {"": 1}}}}));
+        let payload = entity(&json!({"config": {"type": "JsonProperty", "json": {"ok": true}, member: {"@foo": {"": 1}}}}));
         assert_eq!(outcome(&payload), Outcome::Admitted, "{member}");
     }
 }
@@ -766,7 +773,7 @@ fn every_core_native_json_member_is_exempt_at_any_depth() {
 /// term, whose content the processor keeps verbatim.
 #[test]
 fn a_keyword_form_key_under_a_json_member_nested_in_a_value_is_admitted() {
-    let payload = entity(json!({"speed": {"type": "Property", "value": {"json": {"@foo": {}}}}}));
+    let payload = entity(&json!({"speed": {"type": "Property", "value": {"json": {"@foo": {}}}}}));
     assert_eq!(outcome(&payload), Outcome::Admitted);
 }
 
@@ -775,7 +782,7 @@ fn a_keyword_form_key_under_a_json_member_nested_in_a_value_is_admitted() {
 /// attribute names, which clause 4.6.2 does not restrict.
 #[test]
 fn an_entity_carrying_no_refused_key_is_admitted() {
-    let payload = entity(json!({
+    let payload = entity(&json!({
         "scope": "/a/b",
         "speed": {"type": "Property", "value": 42, "unitCode": "KMH", "observedAt": "2024-01-01T00:00:00Z"},
         "address": {"type": "Property", "value": {"opening hours": "9-5", "id": "abc", "type": "Postal Address", "@id": "x", "@type": "y"}},
@@ -797,17 +804,17 @@ fn an_entity_carrying_no_refused_key_is_admitted() {
 #[test]
 fn a_keyword_form_key_is_refused_at_every_depth() {
     for (payload, expected) in [
-        (entity(json!({"@foo": 1})), attribute_name_refused_at("/@foo")),
+        (entity(&json!({"@foo": 1})), attribute_name_refused_at("/@foo")),
         (
-            entity(json!({"p": {"type": "Property", "value": 1, "@foo": 1}})),
+            entity(&json!({"p": {"type": "Property", "value": 1, "@foo": 1}})),
             attribute_name_refused_at("/p/@foo"),
         ),
         (
-            entity(json!({"p": {"type": "Property", "value": {"@foo": "x", "name": "y"}}})),
+            entity(&json!({"p": {"type": "Property", "value": {"@foo": "x", "name": "y"}}})),
             keyword_form_at(&[PathSegment::Member("p"), PathSegment::Member("value"), PathSegment::Member("@foo")]),
         ),
         (
-            entity(json!({"p": {"type": "Property", "value": [{"a": {"@Bar": 1}}]}})),
+            entity(&json!({"p": {"type": "Property", "value": [{"a": {"@Bar": 1}}]}})),
             keyword_form_at(&[
                 PathSegment::Member("p"),
                 PathSegment::Member("value"),
@@ -830,28 +837,28 @@ fn a_name_or_a_key_the_context_aliases_to_a_dropped_keyword_is_refused() {
     let terms = aliasing_terms();
     for (payload, expected) in [
         (
-            entity(json!({"nada": {"type": "Property", "value": 1}})),
+            entity(&json!({"nada": {"type": "Property", "value": 1}})),
             dropped_at(&[PathSegment::Member("nada")], Keyword::None),
         ),
         (
-            entity(json!({"l": {"type": "Property", "value": 1}})),
+            entity(&json!({"l": {"type": "Property", "value": 1}})),
             Outcome::Keyed(CompactKeyError::DroppedTopLevelList {
                 path: JsonPointer::from_walk(&[PathSegment::Member("l")]),
             }),
         ),
         (
-            entity(json!({"p": {"type": "Property", "value": 1, "nada": {"type": "Property", "value": 2}}})),
+            entity(&json!({"p": {"type": "Property", "value": 1, "nada": {"type": "Property", "value": 2}}})),
             dropped_at(&[PathSegment::Member("p"), PathSegment::Member("nada")], Keyword::None),
         ),
         (
-            entity(json!({"p": {"type": "Property", "value": {"nada": 1, "name": "y"}}})),
+            entity(&json!({"p": {"type": "Property", "value": {"nada": 1, "name": "y"}}})),
             dropped_at(
                 &[PathSegment::Member("p"), PathSegment::Member("value"), PathSegment::Member("nada")],
                 Keyword::None,
             ),
         ),
         (
-            entity(json!({"p": {"type": "Property", "value": 1, "l": {"type": "Property", "value": 2}}})),
+            entity(&json!({"p": {"type": "Property", "value": 1, "l": {"type": "Property", "value": 2}}})),
             Outcome::Admitted,
         ),
     ] {
@@ -877,11 +884,11 @@ fn a_redefined_member_is_screened_under_its_own_term() {
         Err(error) => Outcome::Refused(error.to_string()),
     };
     assert_eq!(
-        screened_under_terms(&entity(json!({"p": {"type": "Property", "lv": {"@none": "x", "en": "y"}}}))),
+        screened_under_terms(&entity(&json!({"p": {"type": "Property", "lv": {"@none": "x", "en": "y"}}}))),
         Outcome::Admitted
     );
     assert_eq!(
-        screened_under_terms(&entity(json!({"p": {"type": "Property", "tv": {"@none": 1, "b": 2}}}))),
+        screened_under_terms(&entity(&json!({"p": {"type": "Property", "tv": {"@none": 1, "b": 2}}}))),
         dropped_at(
             &[PathSegment::Member("p"), PathSegment::Member("value"), PathSegment::Member("@none")],
             Keyword::None
@@ -913,7 +920,7 @@ async fn outcome_under_context(context: &Value, payload: &Value) -> Outcome {
 #[tokio::test]
 async fn a_value_held_under_a_redefining_term_is_screened_at_its_core_name() {
     let context = json!({"v": {"@id": HAS_VALUE, "@language": "fr"}});
-    let payload = entity(json!({"a": {"type": "Property", "v": {"@foo": 1, "k": "x"}}}));
+    let payload = entity(&json!({"a": {"type": "Property", "v": {"@foo": 1, "k": "x"}}}));
     assert_eq!(
         outcome_under_context(&context, &payload).await,
         keyword_form_at(&[PathSegment::Member("a"), PathSegment::Member("value"), PathSegment::Member("@foo")])
@@ -930,8 +937,8 @@ async fn a_value_held_under_a_json_or_language_map_term_keeps_its_keys() {
         "lv": {"@id": HAS_VALUE, "@container": "@language"}
     });
     for payload in [
-        entity(json!({"a": {"type": "Property", "jv": {"@foo": 1, "@none": null, "": 2}}})),
-        entity(json!({"a": {"type": "Property", "lv": {"@none": "x", "en": "y"}}})),
+        entity(&json!({"a": {"type": "Property", "jv": {"@foo": 1, "@none": null, "": 2}}})),
+        entity(&json!({"a": {"type": "Property", "lv": {"@none": "x", "en": "y"}}})),
     ] {
         assert_eq!(outcome_under_context(&context, &payload).await, Outcome::Admitted, "{payload}");
     }
@@ -942,7 +949,7 @@ async fn a_value_held_under_a_json_or_language_map_term_keeps_its_keys() {
 #[tokio::test]
 async fn an_entity_attribute_held_under_a_redefining_term_is_screened_as_an_attribute() {
     let context = json!({"loc": {"@id": "https://uri.etsi.org/ngsi-ld/location", "@language": "fr"}});
-    let payload = entity(json!({"loc": {
+    let payload = entity(&json!({"loc": {
         "type": "GeoProperty",
         "value": {"type": "Point", "coordinates": [1.0, 2.0], "props": {"@none": 1}}
     }}));
@@ -969,19 +976,19 @@ async fn a_name_or_a_key_the_context_maps_to_null_is_refused() {
     let context = json!({"dropped": null});
     for (payload, expected) in [
         (
-            entity(json!({"dropped": {"type": "Property", "value": 1}})),
+            entity(&json!({"dropped": {"type": "Property", "value": 1}})),
             null_mapped_at(&[PathSegment::Member("dropped")]),
         ),
         (
-            entity(json!({"p": {"type": "Property", "value": 1, "dropped": {"type": "Property", "value": 2}}})),
+            entity(&json!({"p": {"type": "Property", "value": 1, "dropped": {"type": "Property", "value": 2}}})),
             null_mapped_at(&[PathSegment::Member("p"), PathSegment::Member("dropped")]),
         ),
         (
-            entity(json!({"p": {"type": "Property", "value": {"dropped": 1, "name": "y"}}})),
+            entity(&json!({"p": {"type": "Property", "value": {"dropped": 1, "name": "y"}}})),
             null_mapped_at(&[PathSegment::Member("p"), PathSegment::Member("value"), PathSegment::Member("dropped")]),
         ),
         (
-            entity(json!({"location": {"type": "GeoProperty", "value": {"type": "Point", "coordinates": [1.0, 2.0], "dropped": 1}}})),
+            entity(&json!({"location": {"type": "GeoProperty", "value": {"type": "Point", "coordinates": [1.0, 2.0], "dropped": 1}}})),
             null_mapped_at(&[PathSegment::Member("location"), PathSegment::Member("value"), PathSegment::Member("dropped")]),
         ),
     ] {
@@ -1003,12 +1010,12 @@ fn a_map_entry_holding_no_value_is_refused() {
     };
     for (payload, expected) in [
         (
-            entity(json!({"label": {"type": "LanguageProperty", "languageMap": {"fr": "x", "en": []}}})),
+            entity(&json!({"label": {"type": "LanguageProperty", "languageMap": {"fr": "x", "en": []}}})),
             label(&["languageMap", "en"]),
         ),
-        (entity(json!({"label": {"languageMap": {"@none": []}}})), label(&["languageMap", "@none"])),
+        (entity(&json!({"label": {"languageMap": {"@none": []}}})), label(&["languageMap", "@none"])),
         (
-            entity(json!({"p": {"type": "Property", "value": {"languageMap": {"en": [], "fr": "x"}}}})),
+            entity(&json!({"p": {"type": "Property", "value": {"languageMap": {"en": [], "fr": "x"}}}})),
             empty_entry_at(&[
                 PathSegment::Member("p"),
                 PathSegment::Member("value"),
@@ -1017,7 +1024,7 @@ fn a_map_entry_holding_no_value_is_refused() {
             ]),
         ),
         (
-            entity(json!({"p": {"type": "Property", "value": {"dataset": {"k": {"@set": []}}}}})),
+            entity(&json!({"p": {"type": "Property", "value": {"dataset": {"k": {"@set": []}}}}})),
             empty_entry_at(&[
                 PathSegment::Member("p"),
                 PathSegment::Member("value"),
@@ -1026,7 +1033,7 @@ fn a_map_entry_holding_no_value_is_refused() {
             ]),
         ),
         (
-            entity(json!({"label": {"type": "LanguageProperty", "languageMap": {"en": ["a", "b"], "fr": "x"}}})),
+            entity(&json!({"label": {"type": "LanguageProperty", "languageMap": {"en": ["a", "b"], "fr": "x"}}})),
             Outcome::Admitted,
         ),
     ] {
@@ -1046,7 +1053,7 @@ fn a_map_entry_holding_no_value_is_refused() {
 /// letters) is an ordinary term expansion keeps.
 #[test]
 fn a_key_starting_with_an_at_sign_but_holding_more_than_letters_is_admitted() {
-    let payload = entity(json!({"p": {"type": "Property", "value": {"@foo-bar": 1, "@1": 2}}}));
+    let payload = entity(&json!({"p": {"type": "Property", "value": {"@foo-bar": 1, "@1": 2}}}));
     assert_eq!(outcome(&payload), Outcome::Admitted);
 }
 
@@ -1055,7 +1062,7 @@ fn a_key_starting_with_an_at_sign_but_holding_more_than_letters_is_admitted() {
 /// refused by the decode as one, not by the screening as a term.
 #[test]
 fn the_keys_of_a_language_map_are_read_as_language_tags() {
-    let payload = entity(json!({"label": {"type": "LanguageProperty", "languageMap": {"": "x", "@foo": "y"}}}));
+    let payload = entity(&json!({"label": {"type": "LanguageProperty", "languageMap": {"": "x", "@foo": "y"}}}));
     assert_eq!(
         outcome(&payload),
         Outcome::Refused("the value at /label/languageMap is refused: invalid 'languageMap' member: invalid BCP47 language tag: invalid langtag: ".to_owned())

@@ -188,7 +188,6 @@ mod tests {
         redefining_term::RedefiningTerm,
     };
     use andromeda_json_literal::{JsonLiteral, piece::JsonPiece};
-    use serde_json::value::RawValue;
     use std::{
         collections::HashSet,
         hash::{BuildHasher, RandomState},
@@ -207,14 +206,14 @@ mod tests {
         let term = RedefiningTerm::new("exp", "expiresAt");
         let held = HeldMember::new(term.clone(), literal(r#"{"a": 1, "b": 2.0}"#));
         let holding = MemberHolding::from_iter([(held, HeldReading::Read(literal("2")))]);
-        let written = RawValue::from_string(r#"{ "a" : 1e0 , "b" : 20e-1 }"#.to_owned()).expect("JSON");
+        let written = r#"{ "a" : 1e0 , "b" : 20e-1 }"#;
         pretty_assertions::assert_eq!(
-            holding.reading_of(&term, JsonPiece::new(&written)).expect("JSON"),
+            holding.reading_of(&term, JsonPiece::new(written)).expect("JSON"),
             Some(&HeldReading::Read(literal("2")))
         );
         pretty_assertions::assert_eq!(holding.reading_of(&term, literal(r#"{"b": 2, "a": 1}"#).piece()).expect("JSON"), None);
         let other = RedefiningTerm::new("e", "expiresAt");
-        pretty_assertions::assert_eq!(holding.reading_of(&other, JsonPiece::new(&written)).expect("JSON"), None);
+        pretty_assertions::assert_eq!(holding.reading_of(&other, JsonPiece::new(written)).expect("JSON"), None);
     }
 
     /// Numbers spelling the same digits with the decimal point elsewhere are

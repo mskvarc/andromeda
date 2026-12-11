@@ -100,7 +100,7 @@ mod tests {
         temporal::window::TimeInterval,
     };
     use chrono::{DateTime, Utc};
-    use serde_json::{Value, json};
+    use sonic_rs::{JsonContainerTrait, JsonValueMutTrait, Value, json};
     use url::Url;
 
     const VEHICLE: &str = "https://example.com/Vehicle";
@@ -139,7 +139,7 @@ mod tests {
     }
 
     fn selector(raw_type: &str) -> EntitySelector<Expanded> {
-        serde_json::from_value(json!({"type": raw_type})).expect("selector parses")
+        sonic_rs::from_value(&json!({"type": raw_type})).expect("selector parses")
     }
 
     fn name(raw: &str) -> AttributeIri {
@@ -157,9 +157,9 @@ mod tests {
             "modifiedAt": "2024-01-02T00:00:00Z"
         });
         if let (Some(target), Some(source)) = (document.as_object_mut(), extra.as_object()) {
-            target.extend(source.iter().map(|(key, value)| (key.clone(), value.clone())));
+            target.extend(source);
         }
-        serde_json::from_value(document).expect("registration parses")
+        sonic_rs::from_value(&document).expect("registration parses")
     }
 
     fn at(raw: &str) -> DateTime<Utc> {
@@ -242,7 +242,7 @@ mod tests {
     fn the_geoquery_is_matched_against_the_registration_location() {
         let mut sub = subscription();
         let stored =
-            serde_json::from_value(json!({"georel": "near;maxDistance==3000", "geometry": "Point", "coordinates": [13.404, 52.520]})).expect("a readable geoQ");
+            sonic_rs::from_value(&json!({"georel": "near;maxDistance==3000", "geometry": "Point", "coordinates": [13.404, 52.520]})).expect("a readable geoQ");
         sub.geo_q = SubscriptionGeoFilter::from_stored(Some(&stored), "urn:ngsi-ld:Subscription:csource");
         let berlin = registration(&json!({"location": {"type": "Point", "coordinates": [13.404, 52.520]}}));
         let paris = registration(&json!({"location": {"type": "Point", "coordinates": [2.349, 48.853]}}));
@@ -257,7 +257,7 @@ mod tests {
     #[test]
     fn a_stored_geo_q_that_no_longer_compiles_selects_no_registration() {
         let mut sub = subscription();
-        let stored = serde_json::from_value(json!({"georel": "near;maxDistance==3000", "geometry": "Point", "coordinates": "[13.404, "}))
+        let stored = sonic_rs::from_value(&json!({"georel": "near;maxDistance==3000", "geometry": "Point", "coordinates": "[13.404, "}))
             .expect("a readable geoQ whose string-encoded coordinates are no JSON");
         sub.geo_q = SubscriptionGeoFilter::from_stored(Some(&stored), "urn:ngsi-ld:Subscription:csource");
         assert!(!notified_of_change(&sub, &registration(&json!({}))));

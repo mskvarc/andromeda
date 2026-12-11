@@ -3,13 +3,15 @@
 //! Production code holds JSON in three forms only: a typed model, the bytes it
 //! is decoded from or written to, and a `JsonLiteral` for the JSON the
 //! specification carries as opaque data (NGSI-LD clause 4.5.24, JSON-LD 1.1
-//! `@json`). A `serde_json::Value` tree is none of these: it allocates per node
-//! and per key, loses member order, and recurses on drop, clone and print, so
+//! `@json`). A `sonic_rs::Value` tree is none of these: it is a pair array per
+//! object with linear member lookup, keeps duplicate keys, orders constructed
+//! objects at random unless sorted, and recurses on drop, clone and print, so
 //! every deep document it holds is a stack hazard.
 //!
 //! The guard reads every production source and counts the names that build,
-//! hold or convert such a tree: `serde_json::{Value, Map, json!, to_value,
-//! from_value}` (also through `serde_json::value`), and the JSON processor's
+//! hold or convert such a tree: `sonic_rs::{Value, ValueRef, Object, Array,
+//! json!, to_value, from_value, get_by_schema, OwnedLazyValue, to_lazyvalue}`
+//! (also through `sonic_rs::value`), and the JSON processor's
 //! own tree (`jstrict`, `jsonld_syntax::Value`) outside the two places that
 //! hand JSON to and from the processor, and the `toml` crate's tree
 //! (`toml::Value`, `toml::Table`, `toml::map`) outside the one configuration
@@ -27,7 +29,7 @@ mod module_imports;
 mod source_reading;
 
 use crate::{
-    source_scan::{is_build_script, workspace_sources},
+    source_scan::{is_production_path, workspace_sources},
     untyped_json::{
         module_imports::{ModuleImports, ModulePosition},
         source_reading::untyped_json_findings,
@@ -63,12 +65,7 @@ impl UntypedJsonSite {
 pub fn untyped_json_sites(workspace_root: &str) -> Vec<UntypedJsonSite> {
     let sources: Vec<_> = workspace_sources(Path::new(workspace_root))
         .into_iter()
-        .filter(|source| {
-            !source.is_black_box_suite()
-                && !source.workspace_path.contains("/tests/")
-                && !is_build_script(&source.workspace_path)
-                && !source.workspace_path.ends_with("tests.rs")
-        })
+        .filter(|source| is_production_path(&source.workspace_path))
         .collect();
     let positioned: Vec<_> = sources
         .iter()

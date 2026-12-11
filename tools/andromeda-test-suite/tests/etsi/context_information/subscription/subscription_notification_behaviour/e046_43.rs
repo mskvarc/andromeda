@@ -15,7 +15,7 @@ use ngsi_ld::{
     query::{EntitySelector, projection::Projection},
     subscription::{Endpoint, NotificationParams, Subscription, SubscriptionId},
 };
-use serde_json::{Value, json};
+use sonic_rs::{Array, JsonContainerTrait, JsonValueTrait, Value, json};
 
 /// Pins: Update an attribute and check the notification does not contain entity members specified in the omit parameter
 /// Clause: 5.8.6, 4.21
@@ -45,8 +45,8 @@ async fn e046_43_01_update_attribute_and_check_entity_members_in_notification() 
     )
     .await?;
     let body = notification.json()?;
-    expect_that!(body.pointer("/subscriptionId"), some(eq(&json!(id.to_string()))));
-    expect_that!(body.pointer("/data").and_then(Value::as_array).map(Vec::len), some(eq(1)));
+    expect_that!(body.pointer(&sonic_rs::pointer!["subscriptionId"]), some(eq(&json!(id.to_string()))));
+    expect_that!(body.pointer(&sonic_rs::pointer!["data"]).and_then(Value::as_array).map(Array::len), some(eq(1)));
     let expected = json!({
         "locatedAt": {"type": "Relationship", "object": namespace.urn_text("City", "Paris")},
         "location": {"type": "GeoProperty", "value": {"type": "Point", "coordinates": [-8.5, 41.2]}},

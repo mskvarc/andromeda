@@ -11,10 +11,10 @@ use andromeda_postgresql_attribute_instance::{
     stored_value::StoredValue,
     sub_attribute::{SubAttributeElement, SubAttributeRecord},
 };
-use andromeda_postgresql_seaquery::{statement::Statement, structured_value::sub_attribute_value_object, unnest::unnest_of};
+use andromeda_postgresql_seaquery::{cast::cast, pg_type::PostgresType, statement::Statement, structured_value::sub_attribute_value_object, unnest::unnest_of};
 use pretty_assertions::assert_eq;
 use sea_query::{Expr, ExprTrait, Order, Query};
-use serde_json::{Value, json};
+use sonic_rs::{JsonContainerTrait, JsonValueTrait, Value, json};
 use sqlx::PgPool;
 
 /// The `sub_attributes` of the one current-state row of `attribute_key`, as a
@@ -37,11 +37,15 @@ pub(crate) async fn current_sub_attributes(pool: &PgPool, attribute_key: i32) ->
 pub(crate) async fn current_proofs_as_written(pool: &PgPool) -> Result<Vec<Value>, UpgradeTestError> {
     let field = |column: &str| Expr::col((name("seal"), name(column)));
     let select = Query::select()
-        .expr(sub_attribute_value_object([field("value_kind"), field("value_object"), field("value_proof")]))
+        .expr(cast(
+            sub_attribute_value_object([field("value_kind"), field("value_object"), field("value_proof")]),
+            PostgresType::Text,
+        ))
         .from(name("current_attributes"))
         .from_function(unnest_of(Expr::col((name("current_attributes"), name("sub_attributes")))), name("seal"))
         .to_owned();
-    Ok(select.to_query_scalar::<Value>().fetch_all(pool).await?)
+    let texts = select.to_query_scalar::<String>().fetch_all(pool).await?;
+    Ok(texts.iter().map(|text| sonic_rs::from_str(text)).collect::<Result<_, _>>()?)
 }
 
 /// The seals of the current state as the broker reads them: every
@@ -76,10 +80,10 @@ pub(crate) fn single(rows: Vec<Option<Value>>, what: &'static str) -> Result<Opt
 /// The value of `field` in each element of the JSON array `elements`, as an
 /// array.
 pub(crate) fn field_of_each(elements: &Value, field: &str) -> Value {
-    let values = elements
+    let values: Option<Vec<Value>> = elements
         .as_array()
         .map(|elements| elements.iter().map(|element| element[field].clone()).collect());
-    Value::Array(values.unwrap_or_default())
+    Value::from(values.unwrap_or_default())
 }
 
 /// Holds `element` to the typed seal the upgrade makes of the seal the
@@ -89,7 +93,7 @@ pub(crate) fn assert_typed_seal(element: &Value, seal_key: i32, store_key: i32) 
     assert_eq!(element["attribute_name_key"], json!(seal_key));
     assert_eq!(element["attribute_kind"], json!(1));
     assert_eq!(element["value_kind"], json!(12));
-    assert_eq!(element["value_object"], Value::Null);
+    assert_eq!(element["value_object"], Value::default());
     assert_eq!(element["seal_entity_id"], json!(SEALED_ENTITY_ID));
     assert_eq!(element["seal_entity_type_keys"], json!([store_key]));
     assert_eq!(element.get("proof_seals"), None);

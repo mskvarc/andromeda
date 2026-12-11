@@ -15,7 +15,7 @@ use crate::fixtures::{
 use andromeda_postgresql_attribute_instance::stored_proof::StoredProof;
 use andromeda_upgrade_tests::{release_schema::SealedRelease, upgrade_database::UpgradeDatabase};
 use pretty_assertions::assert_eq;
-use serde_json::{Value, json};
+use sonic_rs::{Value, json};
 
 /// The expanded `verificationMethod` member name.
 const VERIFICATION_METHOD: &str = "https://w3id.org/security#verificationMethod";

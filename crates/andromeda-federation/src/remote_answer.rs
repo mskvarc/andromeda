@@ -59,7 +59,7 @@ mod tests {
     use crate::{answer_verdict::AnswerVerdict, remote_answer::RemoteAnswer};
     use andromeda_ngsi_ld_problem_details::batch_operation::BatchProblemDetail;
     use pretty_assertions::assert_eq;
-    use serde_json::json;
+    use sonic_rs::json;
 
     fn verdict_of(status: u16) -> AnswerVerdict {
         RemoteAnswer { status, problem: None }.verdict()
@@ -84,8 +84,8 @@ mod tests {
         }
     }
 
-    fn problem(body: &serde_json::Value) -> BatchProblemDetail {
-        serde_json::from_value(body.clone()).expect("a problem detail")
+    fn problem(body: &sonic_rs::Value) -> BatchProblemDetail {
+        sonic_rs::from_value(body).expect("a problem detail")
     }
 
     fn rendered(status: u16, problem: Option<BatchProblemDetail>) -> String {

@@ -142,7 +142,7 @@ mod tests {
     use andromeda_http_headers::ngsild_warning::WarnCode;
     use andromeda_jsonld::context_spec::ContextSpec;
     use andromeda_ngsi_ld_model::registration::ContextSourceRegistration;
-    use serde_json::json;
+    use sonic_rs::json;
     use std::{sync::Arc, time::Duration};
     use url::Url;
 
@@ -170,7 +170,7 @@ mod tests {
         if let Some(cache_duration) = cache_duration {
             document["management"] = json!({"cacheDuration": cache_duration});
         }
-        serde_json::from_value(document).expect("valid registration")
+        sonic_rs::from_value(&document).expect("valid registration")
     }
 
     fn url() -> Url {

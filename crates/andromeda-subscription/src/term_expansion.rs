@@ -184,7 +184,7 @@ mod tests {
         type_selection::type_selection_error::TypeSelectionError,
     };
     use andromeda_ngsi_ld_representation::compact_node::context_reading::ContextReading;
-    use serde_json::{Value, json};
+    use sonic_rs::{JsonValueTrait, Value, json};
 
     /// The core context's default vocabulary.
     const DEFAULT: &str = "https://uri.etsi.org/ngsi-ld/default-context/";
@@ -261,14 +261,18 @@ mod tests {
         let notification = terms.notification;
         pretty_assertions::assert_eq!(spelled(notification.attributes.as_ref()), vec![format!("{DEFAULT}speed")]);
         pretty_assertions::assert_eq!(
-            serde_json::to_value(notification.pick).expect("the tree writes"),
+            sonic_rs::to_string(&notification.pick)
+                .and_then(|text| sonic_rs::from_str::<Value>(&text))
+                .expect("the tree writes"),
             json!([
                 [{"name": "id", "linked": []}],
                 [{"name": format!("{DEFAULT}owner"), "linked": [{"name": "id", "linked": []}, {"name": format!("{DEFAULT}name"), "linked": []}]}]
             ])
         );
         pretty_assertions::assert_eq!(
-            serde_json::to_value(notification.omit).expect("the tree writes"),
+            sonic_rs::to_string(&notification.omit)
+                .and_then(|text| sonic_rs::from_str::<Value>(&text))
+                .expect("the tree writes"),
             json!([[{"name": "scope", "linked": []}, {"name": format!("{DEFAULT}colour"), "linked": []}]])
         );
     }
@@ -453,7 +457,9 @@ mod tests {
             .expect("expands");
 
         pretty_assertions::assert_eq!(
-            serde_json::to_value(terms.entities.as_set()).expect("the selectors write"),
+            sonic_rs::to_string(&terms.entities.as_set())
+                .and_then(|text| sonic_rs::from_str::<Value>(&text))
+                .expect("the selectors write"),
             json!([{"type": format!("{DEFAULT}Vehicle")}])
         );
         pretty_assertions::assert_eq!(spelled(terms.watched_attributes.as_set()), vec![format!("{DEFAULT}speed")]);
@@ -543,7 +549,9 @@ mod tests {
             .await
             .expect("expands");
         pretty_assertions::assert_eq!(
-            serde_json::to_value(picked.notification.pick).expect("the tree writes"),
+            sonic_rs::to_string(&picked.notification.pick)
+                .and_then(|text| sonic_rs::from_str::<Value>(&text))
+                .expect("the tree writes"),
             json!([[{"name": "id", "linked": []}, {"name": "type", "linked": []}, {"name": "scope", "linked": []}]])
         );
     }

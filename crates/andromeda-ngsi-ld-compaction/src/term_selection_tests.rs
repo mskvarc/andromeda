@@ -30,7 +30,7 @@ use jsonld::{
     object::Literal,
     syntax::LenientLangTagBuf,
 };
-use serde_json::{Value as Json, json};
+use sonic_rs::{Value as Json, json};
 use std::sync::Arc;
 
 /// The member every shape is asked about.

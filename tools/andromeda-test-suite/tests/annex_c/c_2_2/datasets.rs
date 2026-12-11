@@ -8,7 +8,7 @@ use crate::{
 use andromeda_test_suite::{broker, core_context::under_inline_context, namespace::Namespace};
 use googletest::prelude::*;
 use ngsi_ld::model::{Entity, Input, NgsiLdMediaType, Property, Uri, Value};
-use serde_json::{Value as Json, json};
+use sonic_rs::{Value as Json, json};
 use url::Url;
 
 /// The terms of the example's multi-attribute `@context`.
@@ -103,12 +103,14 @@ async fn c_2_2_0014_the_simplified_multi_attribute_is_a_dataset_map() -> Result<
             .send()
             .await,
     )?;
+    let speedometer = dataset(&namespace, "speedometerA4567")?;
+    let gps = dataset(&namespace, "gpsBxyz123")?;
     let expected = json!({
         "id": vehicle.id.to_string(),
         "type": namespace.suffixed("Vehicle"),
         "speed": {"dataset": {
-            dataset(&namespace, "speedometerA4567")?.as_str(): 55,
-            dataset(&namespace, "gpsBxyz123")?.as_str(): 54.5,
+            speedometer.as_str(): 55,
+            gps.as_str(): 54.5,
         }},
     });
     expect_with_any_context(body, &expected);

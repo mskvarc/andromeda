@@ -103,7 +103,7 @@ mod tests {
 
     #[gtest]
     fn a_report_list_reads_each_component_with_its_own_members() -> Result<()> {
-        let list: ComponentReportList = serde_json::from_str(LIST)?;
+        let list: ComponentReportList = sonic_rs::from_str(LIST)?;
         expect_that!(list.report_type, eq(ReportType::ComponentReportList));
         expect_that!(list.of(ComponentName::Andromeda).count(), eq(1));
         let build = list.of(ComponentName::Andromeda).next().or_fail()?;
@@ -121,12 +121,12 @@ mod tests {
     #[gtest]
     fn a_member_beside_the_documented_three_is_refused() {
         let text = LIST.replacen(r#""type":"ComponentReportList""#, r#""type":"ComponentReportList","@context":"x""#, 1);
-        expect_that!(serde_json::from_str::<ComponentReportList>(&text), err(anything()));
+        expect_that!(sonic_rs::from_str::<ComponentReportList>(&text), err(anything()));
     }
 
     #[gtest]
     fn a_component_member_the_model_does_not_name_is_refused() {
         let text = LIST.replacen(r#""buildTarget":"x""#, r#""buildTarget":"x","commit":"0123456789""#, 1);
-        expect_that!(serde_json::from_str::<ComponentReportList>(&text), err(anything()));
+        expect_that!(sonic_rs::from_str::<ComponentReportList>(&text), err(anything()));
     }
 }

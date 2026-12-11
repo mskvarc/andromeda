@@ -231,7 +231,7 @@ mod tests {
         scope::scope_query::ScopeQuery,
     };
     use chrono::{Duration, Utc};
-    use serde_json::json;
+    use sonic_rs::{JsonContainerTrait, JsonValueMutTrait, json};
     use std::sync::Arc;
 
     fn registration(operations: Option<&[&str]>) -> ContextSourceRegistration {
@@ -247,7 +247,7 @@ mod tests {
         if let Some(operations) = operations {
             document["operations"] = json!(operations);
         }
-        serde_json::from_value(document).expect("valid registration")
+        sonic_rs::from_value(&document).expect("valid registration")
     }
 
     /// Clause 5.7.1.4: a retrieval is forwarded only to registrations that
@@ -282,7 +282,7 @@ mod tests {
         assert!(!query.admits(&registration(Some(&["retrieveEntity"]))));
     }
     /// A registration carrying `properties` beside its clause 5.2.9 members.
-    fn registration_with(id: &str, properties: serde_json::Value) -> ContextSourceRegistration {
+    fn registration_with(id: &str, properties: &sonic_rs::Value) -> ContextSourceRegistration {
         let mut document = json!({
             "id": id,
             "type": "ContextSourceRegistration",
@@ -293,10 +293,12 @@ mod tests {
             "createdAt": "2024-01-01T00:00:00Z",
             "modifiedAt": "2024-01-01T00:00:00Z"
         });
-        if let (Some(members), serde_json::Value::Object(added)) = (document.as_object_mut(), properties) {
-            members.extend(added);
+        if let (Some(members), Some(added)) = (document.as_object_mut(), properties.as_object()) {
+            for (name, value) in added {
+                members.insert(name, value.clone());
+            }
         }
-        serde_json::from_value(document).expect("valid registration")
+        sonic_rs::from_value(&document).expect("valid registration")
     }
 
     /// Clause 4.9: a context source filter reads the Context Source Properties
@@ -306,9 +308,9 @@ mod tests {
     async fn a_source_filter_selects_by_the_properties_a_registration_carries() {
         let alpha = registration_with(
             "urn:ngsi-ld:csr:alpha",
-            json!({"https://example.org/sourceGroup": {"type": "Property", "value": "alpha"}}),
+            &json!({"https://example.org/sourceGroup": {"type": "Property", "value": "alpha"}}),
         );
-        let beta = registration_with("urn:ngsi-ld:csr:beta", json!({"https://example.org/sourceGroup": "beta"}));
+        let beta = registration_with("urn:ngsi-ld:csr:beta", &json!({"https://example.org/sourceGroup": "beta"}));
         let service = offline_service(vec![alpha, beta]);
         let context =
             ContextSpec::from_body(JsonLiteral::admit(&json!({"sourceGroup": "https://example.org/sourceGroup"}).to_string()).expect("an admissible literal"));
@@ -360,9 +362,9 @@ mod tests {
     /// may serve any area.
     #[tokio::test]
     async fn a_geoquery_selects_the_registrations_whose_location_may_hold_a_match() {
-        let madrid = registration_with("urn:ngsi-ld:csr:madrid", json!({"location": {"type": "Point", "coordinates": [-3.7, 40.4]}}));
-        let berlin = registration_with("urn:ngsi-ld:csr:berlin", json!({"location": {"type": "Point", "coordinates": [13.4, 52.5]}}));
-        let anywhere = registration_with("urn:ngsi-ld:csr:anywhere", json!({}));
+        let madrid = registration_with("urn:ngsi-ld:csr:madrid", &json!({"location": {"type": "Point", "coordinates": [-3.7, 40.4]}}));
+        let berlin = registration_with("urn:ngsi-ld:csr:berlin", &json!({"location": {"type": "Point", "coordinates": [13.4, 52.5]}}));
+        let anywhere = registration_with("urn:ngsi-ld:csr:anywhere", &json!({}));
         let service = offline_service(vec![madrid, berlin, anywhere]);
         let near_madrid = near_madrid();
         let selected: Vec<String> = service
@@ -391,7 +393,7 @@ mod tests {
     fn near_madrid() -> CompiledGeoQuery {
         CompiledGeoQuery::new(
             "near;maxDistance==100000".parse().expect("a valid georel"),
-            serde_json::from_value(json!({"type": "Point", "coordinates": [-3.7, 40.4]})).expect("a valid point"),
+            sonic_rs::from_value(&json!({"type": "Point", "coordinates": [-3.7, 40.4]})).expect("a valid point"),
             "https://uri.etsi.org/ngsi-ld/location".parse().expect("a valid attribute name"),
         )
     }
@@ -400,9 +402,9 @@ mod tests {
     /// geoquery, and the typed judgement still drops what the box keeps.
     #[tokio::test]
     async fn a_geo_query_is_handed_to_the_store_preselect() {
-        let madrid = registration_with("urn:ngsi-ld:csr:madrid", json!({"location": {"type": "Point", "coordinates": [-3.7, 40.4]}}));
-        let berlin = registration_with("urn:ngsi-ld:csr:berlin", json!({"location": {"type": "Point", "coordinates": [13.4, 52.5]}}));
-        let anywhere = registration_with("urn:ngsi-ld:csr:anywhere", json!({}));
+        let madrid = registration_with("urn:ngsi-ld:csr:madrid", &json!({"location": {"type": "Point", "coordinates": [-3.7, 40.4]}}));
+        let berlin = registration_with("urn:ngsi-ld:csr:berlin", &json!({"location": {"type": "Point", "coordinates": [13.4, 52.5]}}));
+        let anywhere = registration_with("urn:ngsi-ld:csr:anywhere", &json!({}));
         let store = Arc::new(FixedRegistrationStore::new(vec![madrid, berlin, anywhere]));
         let service = offline_service_over(Arc::clone(&store));
         let near_madrid = near_madrid();
@@ -427,12 +429,12 @@ mod tests {
     async fn a_registration_the_preselect_keeps_is_still_judged_exactly() {
         let l_shaped = registration_with(
             "urn:ngsi-ld:csr:l-shaped",
-            json!({"location": {"type": "Polygon", "coordinates": [[[0.0, 0.0], [2.0, 0.0], [2.0, 0.5], [0.5, 0.5], [0.5, 2.0], [0.0, 2.0], [0.0, 0.0]]]}}),
+            &json!({"location": {"type": "Polygon", "coordinates": [[[0.0, 0.0], [2.0, 0.0], [2.0, 0.5], [0.5, 0.5], [0.5, 2.0], [0.0, 2.0], [0.0, 0.0]]]}}),
         );
         let service = offline_service(vec![l_shaped]);
         let around = CompiledGeoQuery::new(
             "within".parse().expect("a valid georel"),
-            serde_json::from_value(json!({"type": "Polygon", "coordinates": [[[1.4, 1.4], [1.6, 1.4], [1.6, 1.6], [1.4, 1.6], [1.4, 1.4]]]}))
+            sonic_rs::from_value(&json!({"type": "Polygon", "coordinates": [[[1.4, 1.4], [1.6, 1.4], [1.6, 1.6], [1.4, 1.6], [1.4, 1.4]]]}))
                 .expect("a valid polygon"),
             "https://uri.etsi.org/ngsi-ld/location".parse().expect("a valid attribute name"),
         );
@@ -451,7 +453,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_query_without_a_geo_query_hands_none_to_the_preselect() {
-        let store = Arc::new(FixedRegistrationStore::new(vec![registration_with("urn:ngsi-ld:csr:anywhere", json!({}))]));
+        let store = Arc::new(FixedRegistrationStore::new(vec![registration_with("urn:ngsi-ld:csr:anywhere", &json!({}))]));
         let service = offline_service_over(Arc::clone(&store));
         let selected = service
             .select_registrations(&ContextSpec::none(), unfiltered())
@@ -485,9 +487,9 @@ mod tests {
     /// declaring only others; one naming none reaches them all.
     #[tokio::test]
     async fn a_dataset_id_selects_the_registrations_sharing_it_or_declaring_none() {
-        let a = registration_with("urn:ngsi-ld:csr:a", json!({"datasetId": ["urn:ngsi-ld:Dataset:a"]}));
-        let b = registration_with("urn:ngsi-ld:csr:b", json!({"datasetId": ["urn:ngsi-ld:Dataset:b"]}));
-        let undeclared = registration_with("urn:ngsi-ld:csr:undeclared", json!({}));
+        let a = registration_with("urn:ngsi-ld:csr:a", &json!({"datasetId": ["urn:ngsi-ld:Dataset:a"]}));
+        let b = registration_with("urn:ngsi-ld:csr:b", &json!({"datasetId": ["urn:ngsi-ld:Dataset:b"]}));
+        let undeclared = registration_with("urn:ngsi-ld:csr:undeclared", &json!({}));
         let service = offline_service(vec![a, b, undeclared]);
         let selected = |raw: &'static [&'static str]| {
             let service = &service;
@@ -527,9 +529,9 @@ mod tests {
     /// may hold a matching Entity and is.
     #[tokio::test]
     async fn a_scope_query_selects_the_matching_and_the_unscoped_registrations() {
-        let madrid = registration_with("urn:ngsi-ld:csr:madrid", json!({"scope": ["/Madrid"]}));
-        let berlin = registration_with("urn:ngsi-ld:csr:berlin", json!({"scope": ["/Berlin"]}));
-        let unscoped = registration_with("urn:ngsi-ld:csr:unscoped", json!({}));
+        let madrid = registration_with("urn:ngsi-ld:csr:madrid", &json!({"scope": ["/Madrid"]}));
+        let berlin = registration_with("urn:ngsi-ld:csr:berlin", &json!({"scope": ["/Berlin"]}));
+        let unscoped = registration_with("urn:ngsi-ld:csr:unscoped", &json!({}));
         let service = offline_service(vec![madrid, berlin, unscoped]);
         let scope_q = "/Madrid".parse::<ScopeQuery>().expect("a valid scope query");
         let selected = service
@@ -550,8 +552,8 @@ mod tests {
     /// (clause 5.12 last paragraph).
     #[tokio::test]
     async fn an_expired_registration_named_by_an_entity_map_is_not_contacted() {
-        let expired = registration_with("urn:ngsi-ld:csr:expired", json!({"expiresAt": instant_text(Utc::now() - Duration::hours(1))}));
-        let live = registration_with("urn:ngsi-ld:csr:live", json!({"expiresAt": instant_text(Utc::now() + Duration::hours(1))}));
+        let expired = registration_with("urn:ngsi-ld:csr:expired", &json!({"expiresAt": instant_text(Utc::now() - Duration::hours(1))}));
+        let live = registration_with("urn:ngsi-ld:csr:live", &json!({"expiresAt": instant_text(Utc::now() + Duration::hours(1))}));
         let service = offline_service(vec![expired, live]);
         let mut map = EntityMap::local(
             "urn:ngsi-ld:EntityMap:1".parse().expect("a valid identifier"),

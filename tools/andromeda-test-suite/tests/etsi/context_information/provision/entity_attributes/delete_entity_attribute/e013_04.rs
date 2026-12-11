@@ -11,7 +11,7 @@ use andromeda_test_suite::{
 use googletest::prelude::*;
 use http::{Method, StatusCode};
 use ngsi_ld::model::{APPLICATION_JSON, Entity, NgsiLdMediaType};
-use serde_json::json;
+use sonic_rs::json;
 
 /// Pins: Check that one can delete a scope from an entity
 /// Clause: 5.6.5, 4.18

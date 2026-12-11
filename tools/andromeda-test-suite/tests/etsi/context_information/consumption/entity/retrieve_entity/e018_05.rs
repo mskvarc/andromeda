@@ -18,7 +18,7 @@ use ngsi_ld::model::{
     Input,
     geometry::{Position, Shape},
 };
-use serde_json::{Map, json};
+use sonic_rs::{JsonContainerTrait, Object, json};
 
 /// The terms of the case's `@context`.
 const TERMS: [&str; 3] = ["Building", "name", "subCategory"];
@@ -73,7 +73,7 @@ async fn e018_05_01_simplified() -> Result<()> {
         "@context": vocabulary.url().as_str(),
     });
     expect_that!(&body, matches_document(expected).hiding("instanceId"));
-    expect_that!(body.as_object().map(Map::len), some(eq(5)));
+    expect_that!(body.as_object().map(Object::len), some(eq(5)));
     broker.entities().delete(&building.id).send().await.any_answer();
     broker.temporal().delete(&building.id).send().await.any_answer();
     Ok(())
@@ -112,7 +112,7 @@ async fn e018_05_02_normalized() -> Result<()> {
         "@context": vocabulary.url().as_str(),
     });
     expect_that!(&body, matches_document(expected).hiding("instanceId"));
-    expect_that!(body.as_object().map(Map::len), some(eq(5)));
+    expect_that!(body.as_object().map(Object::len), some(eq(5)));
     broker.entities().delete(&building.id).send().await.any_answer();
     broker.temporal().delete(&building.id).send().await.any_answer();
     Ok(())
@@ -153,7 +153,7 @@ async fn e018_05_03_with_geometry_property() -> Result<()> {
         "@context": vocabulary.url().as_str(),
     });
     expect_that!(&body, matches_document(expected).hiding("instanceId"));
-    expect_that!(body.as_object().map(Map::len), some(eq(5)));
+    expect_that!(body.as_object().map(Object::len), some(eq(5)));
     broker.entities().delete(&building.id).send().await.any_answer();
     broker.temporal().delete(&building.id).send().await.any_answer();
     Ok(())
@@ -194,7 +194,7 @@ async fn e018_05_04_with_nonexistent_geometry_property() -> Result<()> {
         "@context": vocabulary.url().as_str(),
     });
     expect_that!(&body, matches_document(expected).hiding("instanceId"));
-    expect_that!(body.as_object().map(Map::len), some(eq(5)));
+    expect_that!(body.as_object().map(Object::len), some(eq(5)));
     broker.entities().delete(&building.id).send().await.any_answer();
     broker.temporal().delete(&building.id).send().await.any_answer();
     Ok(())

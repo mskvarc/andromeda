@@ -20,7 +20,7 @@ use ngsi_ld::{
     model::NgsiLdMediaType,
     query::Join,
 };
-use serde_json::json;
+use sonic_rs::json;
 
 /// The terms of the `@context` the cases register.
 const TERMS: [&str; 3] = ["Building", "locatedAt", "City"];

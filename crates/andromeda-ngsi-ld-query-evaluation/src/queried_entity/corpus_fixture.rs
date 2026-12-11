@@ -9,7 +9,7 @@ use andromeda_q_corpus::{
     corpus_entity::{CORPUS_TYPE, CorpusEntity},
     corpus_vocabulary::CorpusVocabulary,
 };
-use serde_json::{Map, Value, json};
+use sonic_rs::{Object, Value, json};
 use strum::IntoEnumIterator;
 
 /// The identifier of `entity` as a URN of the corpus type.
@@ -27,30 +27,30 @@ pub(crate) fn corpus_entities() -> Vec<FixtureEntity> {
 
 /// The expanded document of `entity`.
 fn expanded_document(entity: CorpusEntity) -> Value {
-    let mut document = Map::new();
-    document.insert("@id".to_owned(), json!(corpus_id(entity)));
-    document.insert("@type".to_owned(), json!([CorpusVocabulary::vocabulary_iri(CORPUS_TYPE)]));
+    let mut document = Object::new();
+    document.insert("@id", json!(corpus_id(entity)));
+    document.insert("@type", json!([CorpusVocabulary::vocabulary_iri(CORPUS_TYPE)]));
     insert_attributes(&mut document, entity.attributes());
-    Value::Array(vec![Value::Object(document)])
+    Value::from(vec![Value::from(document)])
 }
 
 /// Adds each of `attributes` to `members` under its expanded name.
-fn insert_attributes(members: &mut Map<String, Value>, attributes: &[CorpusAttribute]) {
+fn insert_attributes(members: &mut Object, attributes: &[CorpusAttribute]) {
     for attribute in attributes {
-        let instances = attribute.instances.iter().map(expanded_instance).collect();
-        members.insert(CorpusVocabulary::attribute_iri(attribute.term), Value::Array(instances));
+        let instances = attribute.instances.iter().map(expanded_instance).collect::<Value>();
+        members.insert(&CorpusVocabulary::attribute_iri(attribute.term), instances);
     }
 }
 
 /// One instance as its expanded members: the family's value member, then the
 /// members the instance holds as data, then its sub-Attributes.
 fn expanded_instance(instance: &CorpusInstance) -> Value {
-    let mut members = Map::new();
+    let mut members = Object::new();
     let (family, value_nodes) = content_nodes(&instance.content);
     if family == AttributeType::GeoProperty {
-        members.insert("@type".to_owned(), json!([AttributeType::GeoProperty.iri_str()]));
+        members.insert("@type", json!([AttributeType::GeoProperty.iri_str()]));
     }
-    members.insert(family.value_key_str().to_owned(), Value::Array(value_nodes));
+    members.insert(family.value_key_str(), Value::from(value_nodes));
     let metadata = [
         (InstanceMetadata::DatasetId, instance.dataset_id.map(|id| json!({"@id": id}))),
         (
@@ -63,14 +63,14 @@ fn expanded_instance(instance: &CorpusInstance) -> Value {
     ];
     for (member, node) in metadata {
         if let Some(node) = node {
-            members.insert(member.iri().as_str().to_owned(), json!([node]));
+            members.insert(member.iri().as_str(), json!([node]));
         }
     }
     if let Some(datatype) = instance.value_type {
-        members.insert("https://uri.etsi.org/ngsi-ld/valueType".to_owned(), json!([{"@id": datatype_iri(datatype)}]));
+        members.insert("https://uri.etsi.org/ngsi-ld/valueType", json!([{"@id": datatype_iri(datatype)}]));
     }
     insert_attributes(&mut members, instance.sub_attributes);
-    Value::Object(members)
+    Value::from(members)
 }
 
 /// The family of `content` and the nodes its value member holds.
@@ -96,7 +96,7 @@ fn content_nodes(content: &CorpusContent) -> (AttributeType, Vec<Value>) {
         ),
         CorpusContent::JsonProperty(text) => (
             AttributeType::JsonProperty,
-            vec![json!({"@type": "@json", "@value": serde_json::from_str::<Value>(text).expect("a corpus JSON text parses")})],
+            vec![json!({"@type": "@json", "@value": sonic_rs::from_str::<Value>(text).expect("a corpus JSON text parses")})],
         ),
         CorpusContent::GeoProperty {
             longitude,
@@ -111,20 +111,20 @@ fn content_nodes(content: &CorpusContent) -> (AttributeType, Vec<Value>) {
 /// `bbox` and the foreign members written beside it, a foreign member keyed by
 /// expanded name as a member of a structured value is.
 fn geometry_node(longitude: f64, latitude: f64, bbox: Option<&[f64; 4]>, foreign: &[(&str, &[CorpusValue])]) -> Value {
-    let mut node = Map::new();
-    node.insert("@type".to_owned(), json!(["https://purl.org/geojson/vocab#Point"]));
+    let mut node = Object::new();
+    node.insert("@type", json!(["https://purl.org/geojson/vocab#Point"]));
     node.insert(
-        "https://purl.org/geojson/vocab#coordinates".to_owned(),
+        "https://purl.org/geojson/vocab#coordinates",
         json!([{"@list": [{"@value": longitude}, {"@value": latitude}]}]),
     );
     if let Some(bbox) = bbox {
         let ordinates: Vec<Value> = bbox.iter().map(|ordinate| json!({"@value": ordinate})).collect();
-        node.insert("https://purl.org/geojson/vocab#bbox".to_owned(), json!([{"@list": ordinates}]));
+        node.insert("https://purl.org/geojson/vocab#bbox", json!([{"@list": ordinates}]));
     }
     for (term, values) in foreign {
-        node.insert(CorpusVocabulary::attribute_iri(term), Value::Array(values.iter().map(value_node).collect()));
+        node.insert(&CorpusVocabulary::attribute_iri(term), values.iter().map(value_node).collect::<Value>());
     }
-    Value::Object(node)
+    Value::from(node)
 }
 
 /// The node of a Relationship object.
@@ -142,13 +142,14 @@ fn value_node(value: &CorpusValue) -> Value {
         CorpusValue::Text(text) => json!({"@value": text}),
         CorpusValue::Boolean(flag) => json!({"@value": flag}),
         CorpusValue::Declared { datatype, lexical } => json!({"@value": lexical, "@type": datatype_iri(*datatype)}),
-        CorpusValue::Members(members) => Value::Object(
-            members
-                .iter()
-                .map(|(term, values)| (CorpusVocabulary::attribute_iri(term), Value::Array(values.iter().map(value_node).collect())))
-                .collect(),
-        ),
-        CorpusValue::JsonLiteral(text) => json!({"@type": "@json", "@value": serde_json::from_str::<Value>(text).expect("a corpus JSON text parses")}),
+        CorpusValue::Members(members) => {
+            let mut node = Object::new();
+            for (term, values) in *members {
+                node.insert(&CorpusVocabulary::attribute_iri(term), values.iter().map(value_node).collect::<Value>());
+            }
+            Value::from(node)
+        }
+        CorpusValue::JsonLiteral(text) => json!({"@type": "@json", "@value": sonic_rs::from_str::<Value>(text).expect("a corpus JSON text parses")}),
     }
 }
 

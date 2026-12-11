@@ -15,7 +15,7 @@ use ngsi_ld::{
     http::headers::Accept,
     model::{AttributeKind, Entity, JsonProperty, NgsiLdMediaType, RawJson},
 };
-use serde_json::json;
+use sonic_rs::json;
 
 /// Pins: Partial Attribute Update of a held `JsonProperty` with the fragment `{"json": [{"code": "c"}]}`, which carries
 /// no `type`, answers 204, and Retrieve Entity answers the `JsonProperty` holding `[{"code": "c"}]`: clause 4.5.24.3

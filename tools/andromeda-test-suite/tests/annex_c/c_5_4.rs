@@ -21,7 +21,7 @@ use http::{
 };
 use ngsi_ld::{model::NgsiLdMediaType, query::SelectorType};
 use regex::Regex;
-use serde_json::Value;
+use sonic_rs::{JsonContainerTrait, JsonValueMutTrait, JsonValueTrait, Value};
 use url::Url;
 
 /// `item` without its `@context` member, as a page item may carry one or not.
@@ -29,7 +29,7 @@ fn without_context(item: &Value) -> Value {
     // The page stays as received; the copy is what is compared.
     let mut item = item.clone();
     if let Some(members) = item.as_object_mut() {
-        members.remove("@context");
+        members.remove(&"@context");
     }
     item
 }
@@ -68,7 +68,7 @@ async fn c_5_4_0001_the_first_page_of_two_points_to_the_third_vehicle() -> Resul
                 .map(|found| found.as_str().to_owned())
         })
         .or_fail()?;
-    let page: Value = serde_json::from_slice(&received.body)?;
+    let page: Value = sonic_rs::from_slice(&received.body)?;
     let items = page.as_array().or_fail()?;
     let printed = BRANDS.map(|(suffix, brand)| simplified_brand_vehicle(&namespace, suffix, brand));
     expect_that!(items.len(), eq(2));
@@ -82,7 +82,7 @@ async fn c_5_4_0001_the_first_page_of_two_points_to_the_third_vehicle() -> Resul
         .append_header(ACCEPT, HeaderValue::from_static("application/ld+json"));
     let answer = broker.send_unchecked(request).await;
     verify_that!(&answer, answered(StatusCode::OK))?;
-    let second: Value = serde_json::from_slice(answer?.body())?;
+    let second: Value = sonic_rs::from_slice(answer?.body())?;
     let second = second.as_array().or_fail()?;
     expect_that!(second.len(), eq(1));
     let third = second.first().and_then(|item| item.get("id")).or_fail()?;

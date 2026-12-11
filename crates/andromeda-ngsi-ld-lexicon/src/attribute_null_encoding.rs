@@ -43,7 +43,7 @@ impl Serialize for NullEncoding {
 #[cfg(test)]
 mod tests {
     use crate::{attribute_null_encoding::NullEncoding, attribute_type::AttributeType};
-    use serde_json::json;
+    use sonic_rs::json;
     use std::error::Error;
 
     #[test]
@@ -59,7 +59,7 @@ mod tests {
             (AttributeType::LanguageProperty, NullEncoding::LanguageMap, json!({"@none": "urn:ngsi-ld:null"})),
         ] {
             pretty_assertions::assert_eq!(family.null_encoding(), encoding, "{family}");
-            pretty_assertions::assert_eq!(serde_json::to_value(encoding)?, written, "{family}");
+            pretty_assertions::assert_eq!(sonic_rs::to_value(&encoding)?, written, "{family}");
         }
         Ok(())
     }

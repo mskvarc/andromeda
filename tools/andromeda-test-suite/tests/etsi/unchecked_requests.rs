@@ -21,7 +21,7 @@ use ngsi_ld::{
     http::UncheckedRequest,
     model::ErrorType,
 };
-use serde_json::Value;
+use sonic_rs::Value;
 
 /// The `Content-Type` of the error response `answer` failed with, when exactly one field line carries it.
 pub(crate) fn problem_content_type<O>(answer: &Result<O, ClientError<ReqwestError>>) -> Option<&str> {
@@ -41,7 +41,7 @@ pub(crate) async fn refused_get(broker: &BrokerClient, target: &str) -> Result<(
 pub(crate) async fn json_answer(broker: &BrokerClient, request: UncheckedRequest) -> Result<Value> {
     let answer = broker.send_unchecked(request).await;
     verify_that!(&answer, answered(StatusCode::OK))?;
-    Ok(serde_json::from_slice(answer?.body())?)
+    Ok(sonic_rs::from_slice(answer?.body())?)
 }
 
 /// The `NGSILD-Results-Count` header of a query answer, when exactly one field line carries it.

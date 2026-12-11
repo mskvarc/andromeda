@@ -13,7 +13,7 @@ use ngsi_ld::{
     http::operation::CreateOrUpdateTemporalEvolution,
     model::{Input, NgsiLdMediaType, Property, evolution::TemporalEntity},
 };
-use serde_json::json;
+use sonic_rs::json;
 
 /// The Vehicle `urn:ngsi-ld:Vehicle:<ns>-1` that the update sends: a `speed` of 121, 80 and 100 observed at 12:03, 12:05
 /// and 12:07, and a `fuelLevel` of 67, 53 and 40 observed at 12:03, 13:05 and 14:07, all on 2020-09-01 in UTC.

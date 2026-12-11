@@ -97,15 +97,15 @@ mod tests {
         formed_string::FormedString,
         node_refusal::{NodeReadError, NodeRefusal},
     };
-    use andromeda_json_literal::piece::JsonPiece;
+    use andromeda_json_literal::raw_json::RawJson;
     use andromeda_ngsi_ld_representation::string_literal::{StringForm, ValueObjectFault};
     use cefact_units::UnitCode;
-    use serde_json::{Value, json, value::RawValue};
+    use sonic_rs::{Value, json};
 
     /// The instance `value` reads as.
     fn instance(value: &Value) -> Result<Attribute, NodeReadError> {
-        let text = RawValue::from_string(value.to_string()).expect("the fixture is JSON");
-        Attribute::from_node("temperature", JsonPiece::new(&text))
+        let text = RawJson::validated(value.to_string()).expect("the fixture is JSON");
+        Attribute::from_node("temperature", text.piece())
     }
 
     /// The `unitCode` of the instance `value` reads as.
@@ -156,7 +156,9 @@ mod tests {
     fn a_unit_code_is_written_back_in_the_form_it_was_read_in() {
         for written in [json!("CEL"), json!({"@value": "CEL"})] {
             let property = json!({"type": "Property", "value": 21, "unitCode": written});
-            let read = serde_json::to_value(instance(&property).expect("the instance reads")).expect("serialises");
+            let read = sonic_rs::to_string(&instance(&property).expect("the instance reads"))
+                .and_then(|text| sonic_rs::from_str::<Value>(&text))
+                .expect("serialises");
             pretty_assertions::assert_eq!(read, property);
         }
     }
@@ -194,8 +196,8 @@ mod tests {
             (json!({"@value": "urn:ngsi-ld:null"}), Patched::Null),
         ] {
             let fragment = json!({"type": "Property", "value": 21, "unitCode": written});
-            let text = RawValue::from_string(fragment.to_string()).expect("the fixture is JSON");
-            let MergeMember::Single(instance) = MergeMember::from_node("temperature", JsonPiece::new(&text)).expect("the fragment reads") else {
+            let text = RawJson::validated(fragment.to_string()).expect("the fixture is JSON");
+            let MergeMember::Single(instance) = MergeMember::from_node("temperature", text.piece()).expect("the fragment reads") else {
                 panic!("{fragment} is one instance");
             };
             pretty_assertions::assert_eq!(instance.unit_code, Some(expected), "{fragment}");

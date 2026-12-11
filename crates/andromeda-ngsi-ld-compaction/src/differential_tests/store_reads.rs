@@ -9,7 +9,7 @@ use crate::{
 use andromeda_jsonld::engine::processor::JsonLdEngine;
 use andromeda_ngsi_ld_entity::entity_state::EntityState;
 use andromeda_ngsi_ld_representation::sys_attrs::SysAttrsInclusion;
-use serde_json::{Value, json};
+use sonic_rs::{JsonValueTrait, Value, json};
 
 /// A stored Vehicle whose `speed` is a Property of 50.
 fn stored_vehicle() -> EntityState {
@@ -47,7 +47,9 @@ async fn read_under(engine: &JsonLdEngine, name: &str, state: &EntityState) -> V
         .entity(state, &read)
         .await
         .unwrap_or_else(|error| panic!("the entity reads typed under {name}: {error}"));
-    serde_json::to_value(&entity).expect("the compact entity renders")
+    sonic_rs::to_string(&entity)
+        .and_then(|text| sonic_rs::from_str::<Value>(&text))
+        .expect("the compact entity renders")
 }
 
 /// Clauses 4.4 and 4.5.0: a context aliasing `@type` or `ngsi-ld:hasValue`

@@ -54,11 +54,11 @@ const ATTRIBUTES: usize = 50;
 
 /// Allocations reading back the stored Entity of 50 and of 100 Attributes
 /// under the Core @context.
-const CORE_READ_BACK_ALLOCATIONS: [u64; 2] = [1_463, 2_866];
+const CORE_READ_BACK_ALLOCATIONS: [u64; 2] = [1_413, 2_766];
 
 /// Allocations reading back the stored Entity of 50 and of 100 Attributes
 /// under the user @context that gives `a0` a container.
-const USER_CONTEXT_READ_BACK_ALLOCATIONS: [u64; 2] = [1_464, 2_867];
+const USER_CONTEXT_READ_BACK_ALLOCATIONS: [u64; 2] = [1_414, 2_767];
 
 /// The stored document of an Entity holding `attributes` Properties
 /// `https://example.org/a0`, `https://example.org/a1`, and so on, each with

@@ -8,7 +8,7 @@ use andromeda_ngsi_ld_model::{
     temporal::{temporal_body::TemporalBody, temporal_history::TemporalHistory},
 };
 use andromeda_ngsi_ld_representation::compact_node::context_reading::ContextReading;
-use serde_json::Value;
+use sonic_rs::Value;
 
 /// The history of the entity `document` names, in the expanded form, its
 /// attributes named by the full IRIs the core context leaves as they are.

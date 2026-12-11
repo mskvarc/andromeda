@@ -13,6 +13,7 @@ use ngsi_ld::{
     http::headers::Accept,
     registration::{RegistrationFragment, RegistrationMember},
 };
+use sonic_rs::JsonValueTrait;
 
 /// Pins: Check that one can update a context source registration by id
 /// Clause: 5.9.3

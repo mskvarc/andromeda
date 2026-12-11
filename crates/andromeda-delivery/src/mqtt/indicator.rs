@@ -118,7 +118,7 @@ mod tests {
         mqtt_details::{MqttConnectionDetail, MqttConnectionState, MqttDetails, MqttProtocolVersion},
         status::HealthStatus,
     };
-    use serde_json::json;
+    use sonic_rs::{JsonValueTrait, json};
     use std::{str::FromStr, sync::Arc};
 
     fn indicator() -> MqttHealthIndicator {
@@ -254,7 +254,9 @@ mod tests {
             clients_connected: None,
         });
 
-        let rendered = serde_json::to_value(&rendered).expect("serialises");
+        let rendered = sonic_rs::to_string(&rendered)
+            .and_then(|text| sonic_rs::from_str::<sonic_rs::Value>(&text))
+            .expect("serialises");
 
         pretty_assertions::assert_eq!(rendered["host"], json!("broker"));
         pretty_assertions::assert_eq!(rendered["port"], json!(1883));

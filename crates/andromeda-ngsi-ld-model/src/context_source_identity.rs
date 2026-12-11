@@ -49,10 +49,10 @@ mod tests {
     use andromeda_json_literal::JsonLiteral;
     use andromeda_ngsi_ld_lexicon::{context_source_alias::ContextSourceAlias, duration::Iso8601Duration};
     use chrono::{TimeZone, Utc};
-    use serde_json::json;
+    use sonic_rs::{JsonValueTrait, json};
     use std::time::Duration;
 
-    fn identity(extras: Option<serde_json::Value>) -> ContextSourceIdentity {
+    fn identity(extras: Option<sonic_rs::Value>) -> ContextSourceIdentity {
         let extras = extras.map(|extras| JsonLiteral::admit(&extras.to_string()).expect("a JSON literal"));
         ContextSourceIdentity {
             id: "urn:ngsi-ld:ContextSourceIdentity:andromeda".parse().expect("valid context source id"),
@@ -66,7 +66,9 @@ mod tests {
 
     #[test]
     fn the_identity_renders_every_mandatory_member_of_table_5_2_40_1() {
-        let rendered = serde_json::to_value(identity(None)).expect("serialises");
+        let rendered = sonic_rs::to_string(&identity(None))
+            .and_then(|text| sonic_rs::from_str::<sonic_rs::Value>(&text))
+            .expect("serialises");
         pretty_assertions::assert_eq!(rendered["id"], "urn:ngsi-ld:ContextSourceIdentity:andromeda");
         pretty_assertions::assert_eq!(rendered["type"], "ContextSourceIdentity");
         pretty_assertions::assert_eq!(rendered["contextSourceAlias"], "andromeda");
@@ -79,7 +81,9 @@ mod tests {
     #[test]
     fn extras_are_carried_verbatim() {
         let extras = json!({"region": "eu-west", "nested": {"raw": [1, 2, 3]}});
-        let rendered = serde_json::to_value(identity(Some(extras.clone()))).expect("serialises");
+        let rendered = sonic_rs::to_string(&identity(Some(extras.clone())))
+            .and_then(|text| sonic_rs::from_str::<sonic_rs::Value>(&text))
+            .expect("serialises");
         pretty_assertions::assert_eq!(rendered["contextSourceExtras"], extras);
     }
 }

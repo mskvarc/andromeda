@@ -8,7 +8,7 @@ use crate::reassembly_harness::{
     identifier,
     subscribing_source::{SPEED, SubscribingSource},
 };
-use serde_json::json;
+use sonic_rs::{JsonValueTrait, json};
 
 /// The `csf` of the local subscription as the store holds it, its property
 /// term expanded: the sources whose registration has the `tier` "gold".
@@ -41,8 +41,8 @@ async fn a_context_source_filter_places_the_copy_only_at_the_sources_whose_regis
         panic!("one copy is placed at the gold source: {placed:?}");
     };
     pretty_assertions::assert_eq!(copy["csf"], json!(GOLD_TIER_FORWARDED));
-    pretty_assertions::assert_eq!(silver.placed().await, Vec::<serde_json::Value>::new());
-    pretty_assertions::assert_eq!(untiered.placed().await, Vec::<serde_json::Value>::new());
+    pretty_assertions::assert_eq!(silver.placed().await, Vec::<sonic_rs::Value>::new());
+    pretty_assertions::assert_eq!(untiered.placed().await, Vec::<sonic_rs::Value>::new());
 }
 
 /// Without a `csf` the copy goes to every source the selectors and the

@@ -83,7 +83,7 @@ mod tests {
     fn madrid(georel: &str) -> CompiledGeoQuery {
         CompiledGeoQuery::new(
             georel.parse().expect("a valid georel"),
-            serde_json::from_value::<Geometry>(serde_json::json!({"type": "Point", "coordinates": [-3.7, 40.4]})).expect("a valid point"),
+            sonic_rs::from_value::<Geometry>(&sonic_rs::json!({"type": "Point", "coordinates": [-3.7, 40.4]})).expect("a valid point"),
             "https://uri.etsi.org/ngsi-ld/location".parse().expect("a valid attribute name"),
         )
     }

@@ -168,7 +168,7 @@ mod tests {
     use andromeda_ngsi_ld_model::attribute::{member_reading::MemberReading, merge_member::MergeMember};
     use andromeda_ngsi_ld_representation::merge_representation::MergeRepresentation;
     use langtag::LangTagBuf;
-    use serde_json::{Value, json, value::RawValue};
+    use sonic_rs::{Value, json};
 
     fn attr() -> AttributeName {
         "attr".parse().expect("a valid attribute name")
@@ -185,10 +185,12 @@ mod tests {
         representation: MergeRepresentation,
         lang: Option<&LangTagBuf>,
     ) -> Result<Value, MergeFragmentError> {
-        let text = RawValue::from_string(written.to_string()).expect("the fixture is JSON");
+        let text = written.to_string();
         let mut member = MergeMember::from_node(attr().as_str(), JsonPiece::new(&text)).expect("a merge member");
         adapt_member(&attr(), &mut member, existing, representation, lang)?;
-        Ok(serde_json::to_value(&member).expect("the member is written"))
+        Ok(sonic_rs::to_string(&member)
+            .and_then(|text| sonic_rs::from_str::<Value>(&text))
+            .expect("the member is written"))
     }
 
     #[test]
@@ -200,7 +202,7 @@ mod tests {
             "https://example.org/owner": [{"@type": ["https://uri.etsi.org/ngsi-ld/Relationship"], "https://uri.etsi.org/ngsi-ld/hasObject": [{"@id": "urn:x"}]}],
             "https://example.org/untyped": [{"https://uri.etsi.org/ngsi-ld/hasValue": [{"@value": 1}]}]
         }]);
-        let target = EntityState::from_slice(&serde_json::to_vec(&expanded).expect("JSON")).expect("a stored entity");
+        let target = EntityState::from_slice(&sonic_rs::to_vec(&expanded).expect("JSON")).expect("a stored entity");
         pretty_assertions::assert_eq!(held_attribute_family(&target, "https://example.org/speed"), Some(AttributeType::Property));
         pretty_assertions::assert_eq!(held_attribute_family(&target, "https://example.org/owner"), Some(AttributeType::Relationship));
         pretty_assertions::assert_eq!(held_attribute_family(&target, "https://example.org/untyped"), Some(AttributeType::Property));

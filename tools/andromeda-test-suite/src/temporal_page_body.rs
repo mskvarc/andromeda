@@ -4,14 +4,14 @@
 use bytes::Bytes;
 use http::Response;
 use ngsi_ld::model::{DocumentError, Lossless, Output, evolution::TemporalEntity};
-use serde_json::Value;
+use sonic_rs::{JsonContainerTrait, Value};
 
 /// Why an answer is not an array of temporal entities.
 #[derive(Debug, thiserror::Error)]
 pub enum TemporalPageError {
     /// The body is not JSON.
     #[error("the body is not JSON")]
-    NotJson(#[source] serde_json::Error),
+    NotJson(#[source] sonic_rs::Error),
     /// The body is not an array.
     #[error("the body is not an array of temporal entities")]
     NotAnArray,
@@ -26,8 +26,8 @@ pub enum TemporalPageError {
 ///
 /// Returns [`TemporalPageError`] when the body is not an array of temporal entities.
 pub fn entities(response: &Response<Bytes>) -> Result<Vec<TemporalEntity<Output>>, TemporalPageError> {
-    let document: Value = serde_json::from_slice(response.body()).map_err(TemporalPageError::NotJson)?;
-    let Value::Array(items) = document else {
+    let document: Value = sonic_rs::from_slice(response.body()).map_err(TemporalPageError::NotJson)?;
+    let Some(items) = document.as_array() else {
         return Err(TemporalPageError::NotAnArray);
     };
     items

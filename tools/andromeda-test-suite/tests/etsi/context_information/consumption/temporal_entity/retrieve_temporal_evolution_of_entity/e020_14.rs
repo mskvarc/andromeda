@@ -14,7 +14,7 @@ use ngsi_ld::{
     model::{EntityId, Input, Property, evolution::TemporalEntity},
     query::temporal_query::{self, TemporalQuery},
 };
-use serde_json::Value;
+use sonic_rs::{Array, JsonContainerTrait, JsonValueTrait, Object, Value};
 
 /// The Vehicle `urn:ngsi-ld:Vehicle:<ns>-1` of the cases: 59 speeds observed at 01:01 to 01:59 on 2020-01-01 and 59
 /// fuel levels observed at 01:01 to 01:59 on 2020-01-02, in UTC.
@@ -49,12 +49,12 @@ async fn read_as_written(broker: &BrokerClient, vocabulary: &Vocabulary, id: &En
         .format(NormalizedTemporal)
         .build();
     let answer = client.send_unchecked(client.unchecked(&retrieve)?).await?;
-    Ok(serde_json::from_slice(answer.body())?)
+    Ok(sonic_rs::from_slice(answer.body())?)
 }
 
 /// Whether `value` is an empty array, object or string, the values whose `length` is 0 in `JSONPath`.
 fn is_empty_container(value: &Value) -> bool {
-    value.as_array().is_some_and(Vec::is_empty) || value.as_object().is_some_and(serde_json::Map::is_empty) || value.as_str().is_some_and(str::is_empty)
+    value.as_array().is_some_and(Array::is_empty) || value.as_object().is_some_and(Object::is_empty) || value.as_str().is_some_and(str::is_empty)
 }
 
 /// Pins: Check that the time range cut before the second attribute

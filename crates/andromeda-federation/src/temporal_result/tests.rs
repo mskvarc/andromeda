@@ -15,7 +15,7 @@ use andromeda_ngsi_ld_query::temporal::window::{TemporalWindow, TimeInterval};
 use andromeda_ngsi_ld_representation::compact_node::context_reading::ContextReading;
 use chrono::{DateTime, Utc};
 use pretty_assertions::assert_eq;
-use serde_json::{Value, json};
+use sonic_rs::{Value, json};
 
 /// The holder's history of the entity `document` names, in the expanded form
 /// the context-independent merge works on.

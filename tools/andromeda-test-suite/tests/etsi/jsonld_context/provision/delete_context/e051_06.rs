@@ -8,6 +8,7 @@ use andromeda_test_suite::{broker, namespace::Namespace, problem::answered};
 use googletest::prelude::*;
 use http::StatusCode;
 use ngsi_ld::http::operation::ContextKindFilter;
+use sonic_rs::JsonValueTrait;
 
 /// Pins: Check that one can delete a `ImplicitlyCreated` @context
 /// Clause: 5.13.5

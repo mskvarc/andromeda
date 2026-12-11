@@ -62,7 +62,7 @@ mod tests {
     }
 
     fn read(text: &str, budget: Option<&ValueBudget>) -> Vec<u32> {
-        let mut reader = serde_json::Deserializer::from_str(text);
+        let mut reader = sonic_rs::Deserializer::from_str(text);
         let read = (&mut reader).deserialize_seq(Numbers(budget)).expect("an array of numbers");
         reader.end().expect("nothing follows the array");
         read

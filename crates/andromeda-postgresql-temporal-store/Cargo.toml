@@ -16,6 +16,7 @@ workspace = true
 andromeda-context-commit.workspace = true
 andromeda-context-space.workspace = true
 andromeda-entity.workspace = true
+andromeda-json-literal.workspace = true
 andromeda-ngsi-ld-entity.workspace = true
 andromeda-ngsi-ld-geometry.workspace = true
 andromeda-ngsi-ld-lexicon.workspace = true
@@ -28,6 +29,7 @@ andromeda-postgresql-attribute-instance.workspace = true
 andromeda-postgresql-branch.workspace = true
 andromeda-postgresql-collation.workspace = true
 andromeda-postgresql-encoding.workspace = true
+andromeda-postgresql-json.workspace = true
 andromeda-postgresql-name-dictionary.workspace = true
 andromeda-postgresql-pool.workspace = true
 andromeda-postgresql-query.workspace = true
@@ -48,8 +50,8 @@ futures = "0.3.34"
 iri-rs = { version = "4.1.1", features = ["serde", "static"] }
 langtag = "1.1.0"
 sea-query = { version = "1.0.2", features = ["backend-postgres", "postgres-array", "with-chrono", "with-uuid"] }
-serde_json = { version = "1.0.157", features = ["arbitrary_precision", "raw_value"] }
-sqlx = { version = "0.9.1", features = ["runtime-tokio", "postgres", "json", "chrono", "uuid"] }
+sonic-rs = "0.5.12"
+sqlx = { version = "0.9.1", default-features = false, features = ["chrono", "derive", "postgres", "runtime-tokio", "uuid"] }
 strum = { version = "0.28.0", features = ["derive"] }
 thiserror = "2.0.21"
 uuid = { version = "1.29.3", features = ["v4"] }
@@ -61,6 +63,7 @@ andromeda-postgresql-seaquery = { workspace = true, features = ["test-support"] 
 bigdecimal = "0.4.11"
 insta = "1.49.0"
 pretty_assertions = "1.4.1"
+sonic-rs = { version = "0.5.12", features = ["sort_keys"] }
 tokio = { version = "1.54.1", features = ["full"] }
 
 # Snapshot assertions reach insta through a macro that expands in this crate, which cargo-machete cannot see.

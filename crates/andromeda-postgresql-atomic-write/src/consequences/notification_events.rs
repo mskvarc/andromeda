@@ -187,7 +187,7 @@ mod tests {
     use andromeda_postgresql_attribute_instance::name_keys::NameKeys;
     use andromeda_postgresql_stored_values::{attribute_name_key::AttributeNameKey, resolved_names::ResolvedNames};
     use chrono::Utc;
-    use serde_json::json;
+    use sonic_rs::json;
     use std::{ptr, sync::Arc};
 
     const SPEED: &str = "https://example.org/speed";
@@ -427,8 +427,9 @@ mod tests {
     /// mints the names of both states with the changed attributes, each once.
     #[test]
     fn the_names_a_snapshot_holds_are_resolved_with_the_changed_attributes() {
-        let ex = |term: &str| format!("https://example.org/{term}");
-        let ngsi = |term: &str| format!("https://uri.etsi.org/ngsi-ld/{term}");
+        // Leaked so a `json!` member name can borrow it past the statement that builds it.
+        let ex = |term: &str| -> &'static str { format!("https://example.org/{term}").leak() };
+        let ngsi = |term: &str| -> &'static str { format!("https://uri.etsi.org/ngsi-ld/{term}").leak() };
         let document = json!([{
             "@id": "urn:ngsi-ld:Vehicle:1",
             "@type": [ex("Vehicle")],

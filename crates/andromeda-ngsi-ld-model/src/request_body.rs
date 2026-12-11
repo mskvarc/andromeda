@@ -28,7 +28,7 @@ use crate::{
 };
 use andromeda_json_literal::piece::JsonString;
 use andromeda_ngsi_ld_geometry::geometry_census::GeometryPositionLimit;
-use andromeda_ngsi_ld_number::json_value::value_census::JsonValueLimit;
+use andromeda_ngsi_ld_number::json_value::{json_text::json_text, value_census::JsonValueLimit};
 use andromeda_ngsi_ld_representation::{
     aliased_deserializer::AliasedDeserializer,
     compact_node::{CompactNode, context_reading::ContextReading, produced_node::ProducedNode},
@@ -47,7 +47,7 @@ use serde::{
         value::{BorrowedStrDeserializer, MapAccessDeserializer, StringDeserializer},
     },
 };
-use serde_json::{Deserializer as JsonReader, de::SliceRead};
+use sonic_rs::{Deserializer as JsonReader, Read as JsonText};
 use std::{borrow::Cow, fmt, marker::PhantomData};
 
 /// How much of a request body is recorded before the rest is skipped, so that
@@ -93,12 +93,12 @@ pub trait RequestBody: DeserializeOwned {
     ///
     /// The result is the one the type's own decoding gives for the body with
     /// that member removed, its core terms spelled as such and its containers
-    /// undone, read as `serde_json`'s streaming reader reads it.
+    /// undone, read as the JSON reader reads it in one pass.
     ///
     /// # Errors
     ///
     /// Returns the reader's failure, positioned in the text.
-    fn from_request_text(text: &[u8], reading: ContextReading<'_>) -> Result<Self, serde_json::Error> {
+    fn from_request_text(text: &[u8], reading: ContextReading<'_>) -> Result<Self, sonic_rs::Error> {
         read_context_free(text, reading, DeserializedFromMembers::<Self>(PhantomData))
     }
 
@@ -115,7 +115,7 @@ pub trait RequestBody: DeserializeOwned {
     /// # Errors
     ///
     /// Returns the reader's failure, positioned in the text.
-    fn from_bounded_request_text(text: &[u8], reading: ContextReading<'_>, _bounds: DecodeBounds) -> Result<Self, serde_json::Error> {
+    fn from_bounded_request_text(text: &[u8], reading: ContextReading<'_>, _bounds: DecodeBounds) -> Result<Self, sonic_rs::Error> {
         Self::from_request_text(text, reading)
     }
 }
@@ -137,19 +137,19 @@ impl<M: MemberReading> RequestBody for Entity<M> {
     /// JSON is admitted with its numbers in their canonical spelling. The
     /// members a producer may not supply are left out once their names are
     /// read as core terms, so no alias reaches a system member.
-    fn from_request_text(text: &[u8], reading: ContextReading<'_>) -> Result<Entity<M>, serde_json::Error> {
+    fn from_request_text(text: &[u8], reading: ContextReading<'_>) -> Result<Entity<M>, sonic_rs::Error> {
         read_request_node(text, reading)
     }
 
     /// Decode an Entity as [`Entity::from_request_text`] does, each geometry
     /// and each growing member recorded within `bounds`.
-    fn from_bounded_request_text(text: &[u8], reading: ContextReading<'_>, bounds: DecodeBounds) -> Result<Entity<M>, serde_json::Error> {
+    fn from_bounded_request_text(text: &[u8], reading: ContextReading<'_>, bounds: DecodeBounds) -> Result<Entity<M>, sonic_rs::Error> {
         read_bounded_request_node(text, reading, bounds)
     }
 }
 
 impl<M: MemberReading> NodeRead for Entity<M> {
-    fn read_node<'n, N: CompactNode<'n>>(node: N) -> Result<Entity<M>, serde_json::Error> {
+    fn read_node<'n, N: CompactNode<'n>>(node: N) -> Result<Entity<M>, sonic_rs::Error> {
         Entity::<M>::from_node(ProducedNode::new(node)).map_err(refused)
     }
 }
@@ -157,42 +157,27 @@ impl<M: MemberReading> NodeRead for Entity<M> {
 impl<M: MemberReading> RequestBody for EntityPatch<M> {
     /// Decode a partial Entity from the JSON text of a request body, as
     /// [`Entity`] is decoded.
-    fn from_request_text(text: &[u8], reading: ContextReading<'_>) -> Result<EntityPatch<M>, serde_json::Error> {
+    fn from_request_text(text: &[u8], reading: ContextReading<'_>) -> Result<EntityPatch<M>, sonic_rs::Error> {
         read_request_node(text, reading)
     }
 
     /// Decode a partial Entity as [`EntityPatch::from_request_text`] does,
     /// each geometry and each growing member recorded within `bounds`.
-    fn from_bounded_request_text(text: &[u8], reading: ContextReading<'_>, bounds: DecodeBounds) -> Result<EntityPatch<M>, serde_json::Error> {
+    fn from_bounded_request_text(text: &[u8], reading: ContextReading<'_>, bounds: DecodeBounds) -> Result<EntityPatch<M>, sonic_rs::Error> {
         read_bounded_request_node(text, reading, bounds)
     }
 }
 
 impl<M: MemberReading> NodeRead for EntityPatch<M> {
-    fn read_node<'n, N: CompactNode<'n>>(node: N) -> Result<EntityPatch<M>, serde_json::Error> {
+    fn read_node<'n, N: CompactNode<'n>>(node: N) -> Result<EntityPatch<M>, sonic_rs::Error> {
         EntityPatch::<M>::from_node(ProducedNode::new(node)).map_err(refused)
     }
 }
 
-/// Decode a `T` from the JSON text of a request body, its top-level `@context`
-/// member skipped and every other member held as written: no name is read as
-/// a core term and no value is refused, a JSON `null` inside a value included.
-///
-/// For a resource that holds the body as written and is read under the
-/// context later, so that the context is applied once and what it refuses is
-/// refused where it stands.
-///
-/// # Errors
-///
-/// Returns the reader's failure, positioned in the text.
-pub(crate) fn read_as_written<T: DeserializeOwned>(text: &[u8]) -> Result<T, serde_json::Error> {
-    read_whole(text, |reader| reader.deserialize_map(ContextFree(DeserializedFromMembers::<T>(PhantomData))))
-}
-
 /// The reader's error for a body the compact model's reading refuses.
-fn refused(error: NodeReadError) -> serde_json::Error {
+fn refused(error: NodeReadError) -> sonic_rs::Error {
     match error {
-        NodeReadError::Refused(refused) => serde_json::Error::custom(refused),
+        NodeReadError::Refused(refused) => sonic_rs::Error::custom(refused),
     }
 }
 
@@ -202,7 +187,7 @@ fn refused(error: NodeReadError) -> serde_json::Error {
 /// # Errors
 ///
 /// Returns the reader's failure, trailing content included.
-fn read_context_free<'de, V: Visitor<'de>>(text: &'de [u8], reading: ContextReading<'_>, visitor: V) -> Result<V::Value, serde_json::Error> {
+fn read_context_free<'de, V: Visitor<'de>>(text: &'de [u8], reading: ContextReading<'_>, visitor: V) -> Result<V::Value, sonic_rs::Error> {
     read_whole(text, |reader| AliasedDeserializer::new(reader, reading).deserialize_map(ContextFree(visitor)))
 }
 
@@ -210,9 +195,10 @@ fn read_context_free<'de, V: Visitor<'de>>(text: &'de [u8], reading: ContextRead
 ///
 /// # Errors
 ///
-/// Returns the failure of `read`, and the reader's for trailing content.
-fn read_whole<'de, T>(text: &'de [u8], read: impl FnOnce(&mut JsonReader<SliceRead<'de>>) -> Result<T, serde_json::Error>) -> Result<T, serde_json::Error> {
-    let mut reader = JsonReader::from_slice(text);
+/// Returns the reader's failure for bytes that are no UTF-8, the failure of
+/// `read`, and the reader's for trailing content.
+fn read_whole<'de, T>(text: &'de [u8], read: impl FnOnce(&mut JsonReader<JsonText<'de>>) -> Result<T, sonic_rs::Error>) -> Result<T, sonic_rs::Error> {
+    let mut reader = JsonReader::from_str(json_text(text)?);
     let value = read(&mut reader)?;
     reader.end()?;
     Ok(value)
@@ -276,5 +262,47 @@ impl<'de, T: Deserialize<'de>> Visitor<'de> for DeserializedFromMembers<T> {
 
     fn visit_map<A: MapAccess<'de>>(self, members: A) -> Result<T, A::Error> {
         T::deserialize(MapAccessDeserializer::new(members))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{
+        attribute::{instance::AttributeValue, written_attribute::WrittenAttribute},
+        entity::{Entity, EntityPatch},
+        received::{ReceivedDocumentError, ReceivedEntities},
+        request_body::{DecodeBounds, RequestBody},
+        subscription_request::SubscriptionRequest,
+        temporal::written_temporal_entity::WrittenTemporalEntity,
+    };
+    use andromeda_ngsi_ld_geometry::geometry_census::GeometryPositionLimit;
+    use andromeda_ngsi_ld_number::json_value::value_census::JsonValueLimit;
+    use andromeda_ngsi_ld_representation::context_terms::ContextTerms;
+    use sonic_rs::error::Category;
+    use std::num::NonZeroUsize;
+
+    /// A body whose last string holds two bytes that are no UTF-8.
+    const NOT_UTF_8: &[u8] = b"{\"id\":\"urn:ngsi-ld:T:1\",\"type\":\"T\",\"a\":\"\xff\xfe\"}";
+
+    /// RFC 8259 section 8.1: JSON text is UTF-8; a body holding bytes that are
+    /// not is refused as a syntax error by every reading of a request body,
+    /// whichever member holds them.
+    #[test]
+    fn a_body_holding_bytes_that_are_no_utf_8_is_refused_as_a_syntax_error() {
+        let terms = ContextTerms::keyword_spellings();
+        let million = NonZeroUsize::new(1_000_000).expect("a positive limit");
+        let bounds = DecodeBounds::new(GeometryPositionLimit::new(million), JsonValueLimit::new(million));
+        let refusals = [
+            Entity::<AttributeValue>::from_request_text(NOT_UTF_8, terms.reading()).err(),
+            Entity::<AttributeValue>::from_bounded_request_text(NOT_UTF_8, terms.reading(), bounds).err(),
+            EntityPatch::<AttributeValue>::from_request_text(NOT_UTF_8, terms.reading()).err(),
+            SubscriptionRequest::from_request_text(NOT_UTF_8, terms.reading()).err(),
+            WrittenAttribute::from_request_text(NOT_UTF_8, terms.reading()).err(),
+            WrittenTemporalEntity::from_request_text(NOT_UTF_8, terms.reading()).err(),
+        ];
+        for (index, refusal) in refusals.into_iter().enumerate() {
+            pretty_assertions::assert_eq!(refusal.map(|error| error.classify()), Some(Category::Syntax), "reading {index}");
+        }
+        assert!(matches!(ReceivedEntities::from_slice(NOT_UTF_8), Err(ReceivedDocumentError::Syntax(_))));
     }
 }

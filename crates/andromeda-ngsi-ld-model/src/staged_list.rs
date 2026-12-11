@@ -38,7 +38,7 @@ mod tests {
     use crate::staged_list::{StagedList, deserialize_expanded_list};
     use andromeda_ngsi_ld_lexicon::{attribute_iri::AttributeIri, attribute_name::AttributeName};
     use serde::Deserialize;
-    use serde_json::json;
+    use sonic_rs::json;
 
     #[derive(Debug, Deserialize)]
     struct Carrier {
@@ -48,34 +48,34 @@ mod tests {
 
     #[test]
     fn a_list_of_absolute_iris_is_read_whole() {
-        let carrier: Carrier = serde_json::from_value(json!({"names": ["https://example.com/a", "https://example.com/b"]})).expect("readable");
+        let carrier: Carrier = sonic_rs::from_value(&json!({"names": ["https://example.com/a", "https://example.com/b"]})).expect("readable");
         pretty_assertions::assert_eq!(carrier.names.map(|names| names.len()), Some(2));
     }
 
     #[test]
     fn a_list_holding_a_name_that_is_no_absolute_iri_is_held_as_absent_and_no_element_is_kept() {
-        let carrier: Carrier = serde_json::from_value(json!({"names": ["https://example.com/a", "bare"]})).expect("readable as written");
+        let carrier: Carrier = sonic_rs::from_value(&json!({"names": ["https://example.com/a", "bare"]})).expect("readable as written");
         assert!(carrier.names.is_none(), "{carrier:?}");
     }
 
     #[test]
     fn an_element_that_is_no_name_in_either_stage_fails_the_list() {
-        assert!(serde_json::from_value::<Carrier>(json!({"names": [5]})).is_err());
-        assert!(serde_json::from_value::<Carrier>(json!({"names": ["https://example.com/a", 5]})).is_err());
+        assert!(sonic_rs::from_value::<Carrier>(&json!({"names": [5]})).is_err());
+        assert!(sonic_rs::from_value::<Carrier>(&json!({"names": ["https://example.com/a", 5]})).is_err());
     }
 
     #[test]
     fn an_absent_list_stays_absent_and_a_non_list_is_refused() {
-        assert!(serde_json::from_value::<Carrier>(json!({})).expect("absent").names.is_none());
-        assert!(serde_json::from_value::<Carrier>(json!({"names": "https://example.com/a"})).is_err());
+        assert!(sonic_rs::from_value::<Carrier>(&json!({})).expect("absent").names.is_none());
+        assert!(sonic_rs::from_value::<Carrier>(&json!({"names": "https://example.com/a"})).is_err());
     }
 
     #[test]
     fn the_staged_list_tells_a_written_list_from_an_expanded_one() {
-        let expanded: StagedList<AttributeIri, AttributeName> = serde_json::from_value(json!(["https://example.com/a"])).expect("readable");
+        let expanded: StagedList<AttributeIri, AttributeName> = sonic_rs::from_value(&json!(["https://example.com/a"])).expect("readable");
         assert!(matches!(expanded, StagedList::Expanded(names) if names.len() == 1));
 
-        let written: StagedList<AttributeIri, AttributeName> = serde_json::from_value(json!(["bare"])).expect("readable");
+        let written: StagedList<AttributeIri, AttributeName> = sonic_rs::from_value(&json!(["bare"])).expect("readable");
         assert!(matches!(written, StagedList::Written(names) if names.len() == 1));
     }
 }

@@ -9,7 +9,7 @@ use ngsi_ld::{
     http::{headers::Accept, operation::SystemAttributes},
     query::Join,
 };
-use serde_json::json;
+use sonic_rs::{JsonContainerTrait, JsonValueTrait, json};
 use std::num::NonZeroU32;
 
 /// The terms of the `@context` the case registers.
@@ -73,7 +73,7 @@ async fn e019_14_01_query_entities_with_inline_linked_entities_and_sys_attrs() -
         .as_array()
         .into_iter()
         .flatten()
-        .map(|building| building.pointer("/locatedAt/entity/createdAt"))
+        .map(|building| building.pointer(&sonic_rs::pointer!["locatedAt", "entity", "createdAt"]))
         .collect::<Vec<_>>();
     expect_that!(linked_created_at, each(some(anything())));
     delete_linked_pairs(&broker, &namespace, PAIR).await?;

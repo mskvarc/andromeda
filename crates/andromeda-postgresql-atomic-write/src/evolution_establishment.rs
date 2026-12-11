@@ -139,7 +139,7 @@ mod tests {
     use andromeda_temporal::append_intent::TemporalAppendIntent;
     use chrono::{TimeZone, Utc};
     use pretty_assertions::assert_eq;
-    use serde_json::json;
+    use sonic_rs::json;
     use std::{collections::HashSet, sync::Arc};
 
     fn vehicle(index: u8) -> Identifier {
@@ -147,7 +147,7 @@ mod tests {
     }
 
     fn document(index: u8) -> Vec<u8> {
-        serde_json::to_vec(&json!([{
+        sonic_rs::to_vec(&json!([{
             "@id": format!("urn:ngsi-ld:Vehicle:{index}"),
             "@type": ["https://example.com/Vehicle"],
             "https://example.com/speed": [{

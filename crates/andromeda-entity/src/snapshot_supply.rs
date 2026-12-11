@@ -57,7 +57,7 @@ mod tests {
     use andromeda_ngsi_ld_entity::entity_state::EntityState;
     use andromeda_ngsi_ld_model::notification::SysAttrsSnapshot;
     use chrono::{TimeZone, Utc};
-    use serde_json::json;
+    use sonic_rs::json;
     use std::sync::Arc;
 
     /// An entity carrying one attribute instance.
@@ -70,7 +70,7 @@ mod tests {
                 "https://uri.etsi.org/ngsi-ld/hasValue": [{"@value": "office"}]
             }]
         }]);
-        Arc::new(EntityState::from_slice(&serde_json::to_vec(&document).expect("JSON")).expect("a stored entity"))
+        Arc::new(EntityState::from_slice(&sonic_rs::to_vec(&document).expect("JSON")).expect("a stored entity"))
     }
 
     fn sys_attrs() -> SysAttrsSnapshot {

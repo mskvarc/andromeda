@@ -115,7 +115,7 @@ mod tests {
         batch_contexts::{BatchContext, BatchContexts},
         context_spec::ContextSpec,
     };
-    use serde_json::json;
+    use sonic_rs::json;
     use std::{borrow::Cow, slice::from_ref};
 
     const VEHICLE_TYPE: &str = "https://example.org/Vehicle";

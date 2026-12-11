@@ -14,7 +14,7 @@ use andromeda_test_suite::{
 use googletest::prelude::*;
 use http::{StatusCode, header::LINK};
 use ngsi_ld::model::{DateTime, Entity, EntityId, NgsiLdMediaType, Property};
-use serde_json::json;
+use sonic_rs::{JsonValueTrait, json};
 use url::Url;
 
 /// Serves the vehicle vocabulary and the schema stand-in and answers their URLs.
@@ -153,7 +153,10 @@ async fn c_8_0004_the_wrapper_decided_how_terms_expanded() -> Result<()> {
             .send()
             .await,
     )?;
-    expect_that!(body.pointer("/http:~1~1example.org~1vehicle~1builtYear/value"), some(eq(&json!("2014"))));
+    expect_that!(
+        body.pointer(&sonic_rs::pointer!["http://example.org/vehicle/builtYear", "value"]),
+        some(eq(&json!("2014")))
+    );
     served.stop();
     Ok(())
 }

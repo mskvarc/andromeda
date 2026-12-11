@@ -21,22 +21,22 @@ use andromeda_ngsi_ld_model::{
     attribute::{member_reading::MemberReading, merge_member::MergeMember},
     entity::{Entity, EntityPatch},
 };
-use serde_json::{Value, json};
+use sonic_rs::{Value, json};
 
 /// One `Building` carrying `attribute`, as a client writes it before
 /// expansion.
 fn written_entity<M: MemberReading>(attribute: &str, node: &Value) -> Entity<M> {
-    serde_json::from_value(json!({"id": ENTITY_ID, "type": "Building", attribute: node})).expect("the fixture is a valid entity")
+    sonic_rs::from_value(&json!({"id": ENTITY_ID, "type": "Building", attribute: node})).expect("the fixture is a valid entity")
 }
 
 /// The same payload as a fragment, for the operations that take one.
 fn written_patch<M: MemberReading>(attribute: &str, node: &Value) -> EntityPatch<M> {
-    serde_json::from_value(json!({attribute: node})).expect("the fixture is a valid entity fragment")
+    sonic_rs::from_value(&json!({attribute: node})).expect("the fixture is a valid entity fragment")
 }
 
 /// Decode an expanded document and screen it as a creation.
 fn admit_expanded(expanded: &Value) -> Result<(), EntityError> {
-    let document = EntityDocument::from_slice(&serde_json::to_vec(expanded).expect("JSON"))?;
+    let document = EntityDocument::from_slice(&sonic_rs::to_vec(expanded).expect("JSON"))?;
     document.admit(NullSentinelAdmission::Refused, WrittenFamilies::Final)?;
     Ok(())
 }
@@ -45,7 +45,7 @@ fn admit_expanded(expanded: &Value) -> Result<(), EntityError> {
 /// admit it as a creation, reporting the decode's refusal or the admission's.
 async fn admit_created(attribute: &str, node: &Value) -> Result<(), String> {
     let (service, _recorded) = recording_service().await;
-    let entity: Entity = serde_json::from_value(json!({"id": ENTITY_ID, "type": "Building", attribute: node})).map_err(|error| error.to_string())?;
+    let entity: Entity = sonic_rs::from_value(&json!({"id": ENTITY_ID, "type": "Building", attribute: node})).map_err(|error| error.to_string())?;
     service
         .admit_entity_write::<CreateEntity>(&entity, &admitted_context(&service, &ContextSpec::core_only()).await, WrittenFamilies::Final)
         .await
@@ -82,7 +82,7 @@ fn ordinate(value: f64) -> Value {
 #[test]
 fn a_fragment_without_an_identifier_passes() {
     let fragment = json!([{"https://example.org/member": [{"@type": ["https://uri.etsi.org/ngsi-ld/Property"], "https://uri.etsi.org/ngsi-ld/hasValue": [{"@value": 1}]}]}]);
-    let document = EntityDocument::from_slice(&serde_json::to_vec(&fragment).expect("JSON")).expect("a fragment names no entity");
+    let document = EntityDocument::from_slice(&sonic_rs::to_vec(&fragment).expect("JSON")).expect("a fragment names no entity");
     document
         .admit(NullSentinelAdmission::PartialUpdateFragment, WrittenFamilies::Final)
         .expect("a fragment names no entity");
@@ -376,7 +376,7 @@ async fn every_instance_of_a_multi_instance_geo_property_is_validated() {
 /// the fragment's geometries are read all the same.
 #[test]
 fn a_patch_fragment_is_validated() {
-    let error = serde_json::from_value::<EntityPatch<MergeMember>>(json!({
+    let error = sonic_rs::from_value::<EntityPatch<MergeMember>>(&json!({
         "location": {"type": "GeoProperty", "value": {"type": "Point", "coordinates": [1.0, 2.0, 3.0, 4.0]}}
     }))
     .expect_err("a fragment is validated");

@@ -19,6 +19,7 @@ use andromeda_ngsi_ld_model::{
     attribute_list::{AttributeDetail, AttributeInfo, AttributeList},
     entity_type_list::{EntityType, EntityTypeInfo, EntityTypeList},
 };
+use andromeda_ngsi_ld_number::json_value::{json_error_text::JsonErrorText, json_text::json_text};
 use iri_rs::IriBuf;
 use serde::de::DeserializeOwned;
 use std::{mem, str::FromStr};
@@ -64,10 +65,10 @@ fn decoded<T: DeserializeOwned>(remote: Vec<ForwardedDiscoveryResult>) -> Decode
         let Some(body) = result.body else {
             continue;
         };
-        match serde_json::from_slice::<T>(&body) {
+        match json_text(&body).and_then(sonic_rs::from_str::<T>) {
             Ok(answer) => answers.push((answer, result.naming)),
             Err(error) => {
-                warn!(registration = ?result.registration_id, %error, "a context source answered discovery with a malformed body");
+                warn!(registration = ?result.registration_id, error = %JsonErrorText::new(&error), "a context source answered discovery with a malformed body");
                 warnings.extend(
                     result
                         .registration_id
@@ -291,7 +292,7 @@ mod tests {
     use andromeda_json_literal::JsonLiteral;
     use andromeda_jsonld::context_spec::ContextSpec;
     use andromeda_ngsi_ld_lexicon::attribute_type::AttributeType;
-    use serde_json::{Value, json};
+    use sonic_rs::{Value, json};
     use std::sync::Arc;
 
     const VEHICLE: &str = "https://uri.etsi.org/ngsi-ld/default-context/Vehicle";
@@ -306,7 +307,7 @@ mod tests {
         }
     }
 
-    async fn merged(local: Value, remote: Vec<ForwardedDiscoveryResult>, wrap: fn(Value) -> Discovered) -> (Value, Vec<NgsiLdWarning>) {
+    async fn merged(local: &Value, remote: Vec<ForwardedDiscoveryResult>, wrap: fn(&Value) -> Discovered) -> (Value, Vec<NgsiLdWarning>) {
         let (discovered, warnings) = offline_service(Vec::new())
             .merge_discovered(wrap(local), remote, &ContextSpec::core_only())
             .await
@@ -317,26 +318,26 @@ mod tests {
     /// The answer as the JSON the response body is written as.
     fn written(discovered: Discovered) -> Value {
         match discovered {
-            Discovered::Types(list) => serde_json::to_value(list),
-            Discovered::TypeDetails(types) => serde_json::to_value(types),
-            Discovered::TypeInfo(info) => serde_json::to_value(info),
-            Discovered::Attributes(list) => serde_json::to_value(list),
-            Discovered::AttributeDetails(attributes) => serde_json::to_value(attributes),
-            Discovered::AttributeInfo(info) => serde_json::to_value(info),
+            Discovered::Types(list) => sonic_rs::to_string(&list).and_then(|text| sonic_rs::from_str::<Value>(&text)),
+            Discovered::TypeDetails(types) => sonic_rs::to_string(&types).and_then(|text| sonic_rs::from_str::<Value>(&text)),
+            Discovered::TypeInfo(info) => sonic_rs::to_string(&info).and_then(|text| sonic_rs::from_str::<Value>(&text)),
+            Discovered::Attributes(list) => sonic_rs::to_string(&list).and_then(|text| sonic_rs::from_str::<Value>(&text)),
+            Discovered::AttributeDetails(attributes) => sonic_rs::to_string(&attributes).and_then(|text| sonic_rs::from_str::<Value>(&text)),
+            Discovered::AttributeInfo(info) => sonic_rs::to_string(&info).and_then(|text| sonic_rs::from_str::<Value>(&text)),
         }
         .expect("a typed answer serialises")
     }
 
-    fn type_info(body: Value) -> Discovered {
-        Discovered::TypeInfo(serde_json::from_value(body).expect("an EntityTypeInfo"))
+    fn type_info(body: &Value) -> Discovered {
+        Discovered::TypeInfo(sonic_rs::from_value(body).expect("an EntityTypeInfo"))
     }
 
-    fn attribute_info(body: Value) -> Discovered {
-        Discovered::AttributeInfo(serde_json::from_value(body).expect("an Attribute"))
+    fn attribute_info(body: &Value) -> Discovered {
+        Discovered::AttributeInfo(sonic_rs::from_value(body).expect("an Attribute"))
     }
 
-    fn types(body: Value) -> Discovered {
-        Discovered::Types(serde_json::from_value(body).expect("an EntityTypeList"))
+    fn types(body: &Value) -> Discovered {
+        Discovered::Types(sonic_rs::from_value(body).expect("an EntityTypeList"))
     }
 
     /// A spec-shaped remote `EntityTypeInfo` contributes its attribute
@@ -350,7 +351,7 @@ mod tests {
             {"id": SPEED, "type": "Attribute", "attributeName": "speed", "attributeTypes": ["GeoProperty"]},
             {"id": "https://uri.etsi.org/ngsi-ld/default-context/name", "type": "Attribute", "attributeName": "name", "attributeTypes": ["Property"]}
         ]});
-        let (merged, _) = merged(local, vec![answer(&remote, ContextSpec::core_only())], type_info).await;
+        let (merged, _) = merged(&local, vec![answer(&remote, ContextSpec::core_only())], type_info).await;
         pretty_assertions::assert_eq!(merged["attributeDetails"][0]["attributeTypes"], json!(["Property", "GeoProperty"]));
         pretty_assertions::assert_eq!(merged["attributeDetails"][1]["attributeName"], json!("name"));
         pretty_assertions::assert_eq!(merged["entityCount"], json!(5));
@@ -363,8 +364,8 @@ mod tests {
             json!({"id": SPEED, "type": "Attribute", "attributeName": "speed", "attributeTypes": ["Property"], "attributeCount": 2, "typeNames": ["Vehicle"]});
         let remote =
             json!({"id": SPEED, "type": "Attribute", "attributeName": "speed", "attributeTypes": ["Relationship"], "attributeCount": 1, "typeNames": ["Car"]});
-        let (merged, _) = merged(local, vec![answer(&remote, ContextSpec::core_only())], attribute_info).await;
-        let families: Vec<AttributeType> = serde_json::from_value(merged["attributeTypes"].clone()).expect("families");
+        let (merged, _) = merged(&local, vec![answer(&remote, ContextSpec::core_only())], attribute_info).await;
+        let families: Vec<AttributeType> = sonic_rs::from_value(&merged["attributeTypes"].clone()).expect("families");
         pretty_assertions::assert_eq!(families, vec![AttributeType::Property, AttributeType::Relationship]);
         pretty_assertions::assert_eq!(merged["attributeCount"], json!(3));
         pretty_assertions::assert_eq!(merged["typeNames"], json!(["Vehicle", "Car"]));
@@ -375,7 +376,7 @@ mod tests {
     #[tokio::test]
     async fn a_malformed_discovery_answer_is_reported() {
         let local = json!({"id": "urn:ngsi-ld:EntityTypeList:1", "type": "EntityTypeList", "typeList": ["Vehicle"]});
-        let (merged, warnings) = merged(local, vec![answer(&json!({"typeList": 5}), ContextSpec::core_only())], types).await;
+        let (merged, warnings) = merged(&local, vec![answer(&json!({"typeList": 5}), ContextSpec::core_only())], types).await;
         pretty_assertions::assert_eq!(merged["typeList"], json!(["Vehicle"]));
         let [warning] = warnings.as_slice() else {
             panic!("one warning: {warnings:?}");
@@ -391,7 +392,7 @@ mod tests {
         let local = json!({"id": "urn:ngsi-ld:EntityTypeList:1", "type": "EntityTypeList", "typeList": ["Vehicle"]});
         let naming = ContextSpec::from_body(JsonLiteral::admit(&format!(r#"{{"Veh":"{VEHICLE}"}}"#)).expect("a literal"));
         let remote = json!({"id": "urn:ngsi-ld:EntityTypeList:2", "type": "EntityTypeList", "typeList": ["Veh", "Drone"]});
-        let (merged, warnings) = merged(local, vec![answer(&remote, naming)], types).await;
+        let (merged, warnings) = merged(&local, vec![answer(&remote, naming)], types).await;
         pretty_assertions::assert_eq!(merged["typeList"], json!(["Vehicle", "Drone"]));
         assert!(warnings.is_empty(), "{warnings:?}");
     }

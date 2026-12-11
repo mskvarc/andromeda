@@ -235,7 +235,7 @@ mod tests {
     use andromeda_ngsi_ld_number::{JsonNumber, json_value::value_census::JsonValueLimit};
     use andromeda_ngsi_ld_representation::payload_budget::PayloadBudgetExceeded;
     use chrono::{TimeZone, Utc};
-    use serde_json::{Value, json};
+    use sonic_rs::{JsonContainerTrait, JsonValueMutTrait, Value, json};
     use std::{num::NonZeroUsize, sync::Arc};
 
     const SPEED: &str = "https://example.org/speed";
@@ -259,7 +259,9 @@ mod tests {
     fn vehicle(members: &Value) -> Value {
         let mut entity = json!({"@id": "urn:ngsi-ld:Vehicle:1", "@type": ["https://example.org/Vehicle"]});
         if let (Some(entity), Some(members)) = (entity.as_object_mut(), members.as_object()) {
-            entity.extend(members.iter().map(|(name, value)| (name.clone(), value.clone())));
+            for (name, value) in members {
+                entity.insert(name, value.clone());
+            }
         }
         json!([entity])
     }
@@ -268,7 +270,7 @@ mod tests {
     fn standing() -> EntitySnapshot {
         let stored = vehicle(&json!({SPEED: [instance(1, "2024-01-01T00:00:00Z")]}));
         EntitySnapshot {
-            state: Arc::new(EntityState::from_slice(&serde_json::to_vec(&stored).expect("JSON")).expect("a stored entity decodes")),
+            state: Arc::new(EntityState::from_slice(&sonic_rs::to_vec(&stored).expect("JSON")).expect("a stored entity decodes")),
             version: EntityVersion::new(1, 1),
             sys_attrs: SysAttrsSnapshot {
                 created_at: Utc.with_ymd_and_hms(2024, 1, 1, 0, 0, 0).single().expect("a valid instant"),
@@ -292,7 +294,7 @@ mod tests {
     /// Fold `evolution` into `current` at `now`, holding current state to
     /// `limit`.
     fn folded(evolution: &Value, current: Option<&EntitySnapshot>, now: SystemInstant, limit: JsonValueLimit) -> Result<EvolutionWrite, TemporalError> {
-        let document = EntityDocument::from_slice(&serde_json::to_vec(evolution).expect("JSON")).expect("a written evolution decodes");
+        let document = EntityDocument::from_slice(&sonic_rs::to_vec(evolution).expect("JSON")).expect("a written evolution decodes");
         evolution_write(
             &ChangeNotifier::new(None, SubscriptionMatching::Absent),
             &ContextTarget::Live,
@@ -518,7 +520,7 @@ mod tests {
         let entities = Arc::new(DeletedWhileFolding::new(current));
         let service = service_over_entities(Arc::clone(&entities));
         let evolution = vehicle(&json!({SPEED: [instance(0, "2023-01-01T00:00:00Z")]}));
-        let document = EntityDocument::from_slice(&serde_json::to_vec(&evolution).expect("JSON")).expect("a written evolution decodes");
+        let document = EntityDocument::from_slice(&sonic_rs::to_vec(&evolution).expect("JSON")).expect("a written evolution decodes");
 
         service
             .commit_evolution(&ContextTarget::Live, &entity_id(), &WrittenEvolution::new(Arc::new(document), None))

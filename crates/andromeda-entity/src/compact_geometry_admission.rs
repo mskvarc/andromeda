@@ -111,7 +111,7 @@ mod tests {
         compact_node::context_reading::ContextReading,
         payload_budget::{GeometryOwner, PayloadBudgetExceeded},
     };
-    use serde_json::{Value, json};
+    use sonic_rs::{Value, json};
     use std::num::NonZeroUsize;
 
     fn limit(positions: usize) -> GeometryPositionLimit {
@@ -127,8 +127,8 @@ mod tests {
         json!({"type": "Polygon", "coordinates": [[[0, 0], [1, 0], [1, 1], [0, 1], [0, 0]]]})
     }
 
-    fn entity(written: Value) -> Entity {
-        serde_json::from_value(written).expect("a valid entity")
+    fn entity(written: &Value) -> Entity {
+        sonic_rs::from_value(written).expect("a valid entity")
     }
 
     fn owner(refusal: PayloadBudgetExceeded) -> String {
@@ -147,7 +147,7 @@ mod tests {
     /// attribute as written; one at the limit is admitted.
     #[test]
     fn a_location_past_the_limit_is_refused_by_its_written_name() {
-        let located = entity(json!({"id": "urn:ngsi-ld:Area:1", "type": "Area", "location": {"type": "GeoProperty", "value": square()}}));
+        let located = entity(&json!({"id": "urn:ngsi-ld:Area:1", "type": "Area", "location": {"type": "GeoProperty", "value": square()}}));
         let refusal = admit_compact_geometries(limit(4), located.attribute_members()).expect_err("five positions exceed four");
         pretty_assertions::assert_eq!(owner(refusal), "location");
         admit_compact_geometries(limit(5), located.attribute_members()).expect("five positions are within five");
@@ -157,7 +157,7 @@ mod tests {
     /// its own.
     #[test]
     fn a_sub_attribute_geometry_and_every_instance_are_counted() {
-        let nested = entity(json!({
+        let nested = entity(&json!({
             "id": "urn:ngsi-ld:Area:1",
             "type": "Area",
             "site": {
@@ -170,7 +170,7 @@ mod tests {
             owner(admit_compact_geometries(limit(4), nested.attribute_members()).expect_err("the footprint is over")),
             "footprint"
         );
-        let several = entity(json!({
+        let several = entity(&json!({
             "id": "urn:ngsi-ld:Area:1",
             "type": "Area",
             "zone": [
@@ -185,15 +185,16 @@ mod tests {
     /// A Property whose value merely looks like a geometry holds no geometry.
     #[test]
     fn a_property_value_is_no_geometry() {
-        let valued =
-            entity(json!({"id": "urn:ngsi-ld:Area:1", "type": "Area", "shape": {"type": "Property", "value": {"kind": "square", "side": [1, 1, 1, 1, 1, 1]}}}));
+        let valued = entity(
+            &json!({"id": "urn:ngsi-ld:Area:1", "type": "Area", "shape": {"type": "Property", "value": {"kind": "square", "side": [1, 1, 1, 1, 1, 1]}}}),
+        );
         admit_compact_geometries(limit(1), valued.attribute_members()).expect("no geometry is counted");
     }
 
     /// An entity fragment is counted as an entity is.
     #[test]
     fn a_fragment_is_counted_as_an_entity_is() {
-        let patch: EntityPatch = serde_json::from_value(json!({"observationSpace": {"type": "GeoProperty", "value": square()}})).expect("a valid fragment");
+        let patch: EntityPatch = sonic_rs::from_value(&json!({"observationSpace": {"type": "GeoProperty", "value": square()}})).expect("a valid fragment");
         pretty_assertions::assert_eq!(
             owner(admit_compact_geometries(limit(4), patch.attribute_members()).expect_err("over")),
             "observationSpace"
@@ -205,7 +206,7 @@ mod tests {
     /// value out (clause 5.5.12).
     #[test]
     fn a_merge_fragment_is_counted_as_an_entity_is() {
-        let fragment: EntityPatch<MergeMember> = serde_json::from_value(json!({
+        let fragment: EntityPatch<MergeMember> = sonic_rs::from_value(&json!({
             "location": square(),
             "site": {"type": "Property", "footprint": {"type": "GeoProperty", "value": square()}}
         }))

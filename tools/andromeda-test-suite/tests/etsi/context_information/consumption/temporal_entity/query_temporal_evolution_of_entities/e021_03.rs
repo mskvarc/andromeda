@@ -19,7 +19,7 @@ use andromeda_test_suite::{
 use googletest::prelude::*;
 use http::StatusCode;
 use ngsi_ld::{http::headers::Accept, query::temporal_query};
-use serde_json::json;
+use sonic_rs::json;
 
 /// Registers the terms of the case and creates Vehicle `021-03-A`, with five instances of each attribute, and Vehicle
 /// `021-03-B` observed on 2020-09-01, in the vocabulary's context.

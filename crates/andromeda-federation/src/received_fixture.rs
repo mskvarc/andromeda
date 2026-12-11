@@ -3,7 +3,7 @@
 use andromeda_ngsi_ld_entity::{attribute_instances::AttributeInstances, entity_state::EntityState};
 use andromeda_ngsi_ld_expansion::received_state::ReceivedState;
 use andromeda_ngsi_ld_model::entity_system_times::EntitySystemTimes;
-use serde_json::{Map, Value, json};
+use sonic_rs::{JsonContainerTrait, JsonValueTrait, Object, Value, json};
 
 /// The default vocabulary every fixture attribute is named in.
 const DEFAULT_VOCABULARY: &str = "https://uri.etsi.org/ngsi-ld/default-context/";
@@ -17,33 +17,33 @@ pub(crate) fn iri(term: &str) -> String {
 /// Property instances `instances` lists, each `{"value", "observedAt"?,
 /// "datasetId"?}`.
 pub(crate) fn version(id: &str, attributes: &[(&str, Value)]) -> ReceivedState {
-    let mut stored = Map::new();
-    stored.insert("@id".to_owned(), json!(id));
-    stored.insert("@type".to_owned(), json!([iri("T")]));
+    let mut stored = Object::new();
+    stored.insert("@id", json!(id));
+    stored.insert("@type", json!([iri("T")]));
     for (term, instances) in attributes {
         let written: Vec<Value> = instances
             .as_array()
-            .map_or_default(Vec::as_slice)
-            .iter()
+            .into_iter()
+            .flat_map(|instances| instances.iter())
             .map(|instance| {
-                let mut node = Map::new();
-                node.insert("@type".to_owned(), json!(["https://uri.etsi.org/ngsi-ld/Property"]));
-                node.insert("https://uri.etsi.org/ngsi-ld/hasValue".to_owned(), json!([{"@value": instance["value"]}]));
+                let mut node = Object::new();
+                node.insert("@type", json!(["https://uri.etsi.org/ngsi-ld/Property"]));
+                node.insert("https://uri.etsi.org/ngsi-ld/hasValue", json!([{"@value": instance["value"]}]));
                 if let Some(observed) = instance.get("observedAt") {
                     node.insert(
-                        "https://uri.etsi.org/ngsi-ld/observedAt".to_owned(),
+                        "https://uri.etsi.org/ngsi-ld/observedAt",
                         json!([{"@type": "https://uri.etsi.org/ngsi-ld/DateTime", "@value": observed}]),
                     );
                 }
                 if let Some(dataset) = instance.get("datasetId") {
-                    node.insert("https://uri.etsi.org/ngsi-ld/datasetId".to_owned(), json!([{"@id": dataset}]));
+                    node.insert("https://uri.etsi.org/ngsi-ld/datasetId", json!([{"@id": dataset}]));
                 }
-                Value::Object(node)
+                Value::from(node)
             })
             .collect();
-        stored.insert(iri(term), Value::Array(written));
+        stored.insert(&iri(term), Value::from(written));
     }
-    let state = EntityState::from_slice(Value::Array(vec![Value::Object(stored)]).to_string().as_bytes()).expect("a stored state");
+    let state = EntityState::from_slice(Value::from(vec![Value::from(stored)]).to_string().as_bytes()).expect("a stored state");
     ReceivedState {
         state,
         system_times: EntitySystemTimes::default(),

@@ -10,6 +10,7 @@ use andromeda_test_suite::{broker, namespace::Namespace, problem::answered, wire
 use googletest::prelude::*;
 use http::{HeaderValue, Method, StatusCode, header::ACCEPT};
 use ngsi_ld::model::Representation;
+use sonic_rs::Value;
 
 /// The three parkings of the example, in the scopes `/Madrid/Centro`, `/Madrid/Cortes` with `/Company894/UnitC`,
 /// and `/Madrid/Salamanca`.
@@ -62,9 +63,9 @@ async fn c_5_15_0001_a_scope_query_answers_the_parkings_in_either_scope() -> Res
     let request = wire::request_to(&broker, Method::GET, &target)?.append_header(ACCEPT, HeaderValue::from_static("application/ld+json"));
     let answer = broker.send_unchecked(request).await;
     verify_that!(&answer, answered(StatusCode::OK))?;
-    let body = serde_json::from_slice(answer?.body())?;
+    let body: Value = sonic_rs::from_slice(answer?.body())?;
     expect_flat(
-        body,
+        &body,
         SCOPED_PARKINGS[..2]
             .iter()
             .map(|parking| entity(&namespace, parking, Representation::Normalized))

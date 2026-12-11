@@ -11,7 +11,7 @@ use crate::{
 use andromeda_test_suite::{broker, comparison::matches_document, namespace::Namespace, vocabulary::Vocabulary};
 use googletest::prelude::*;
 use ngsi_ld::model::NgsiLdMediaType;
-use serde_json::json;
+use sonic_rs::json;
 
 /// Pins: Check that one can upsert a batch of non-existing and existing entities
 /// Clause: 5.6.8

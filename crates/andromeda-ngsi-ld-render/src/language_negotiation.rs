@@ -147,11 +147,11 @@ mod tests {
     use crate::language_negotiation::negotiated_entry;
     use andromeda_http_headers::language::LanguageFilter;
     use andromeda_ngsi_ld_model::attribute::{instance::Attribute, language_property::LanguageProperty};
-    use serde_json::{Value, json};
+    use sonic_rs::{Value, json};
 
     /// A `LanguageProperty` carrying `map` as its language map.
     fn language_property(map: &Value) -> LanguageProperty {
-        let attribute: Attribute = serde_json::from_value(json!({"type": "LanguageProperty", "languageMap": map})).expect("a language property");
+        let attribute: Attribute = sonic_rs::from_value(&json!({"type": "LanguageProperty", "languageMap": map})).expect("a language property");
         let Attribute::LanguageProperty(language_property) = attribute else {
             panic!("a LanguageProperty reads as a LanguageProperty");
         };
@@ -168,8 +168,12 @@ mod tests {
         let language_property = language_property(map);
         let entry = negotiated_entry(&language_property, &filter(lang)).expect("an entry is served");
         (
-            serde_json::to_value(entry.value).expect("the text writes"),
-            serde_json::to_value(&entry.lang).expect("the tag writes"),
+            sonic_rs::to_string(&entry.value)
+                .and_then(|text| sonic_rs::from_str::<Value>(&text))
+                .expect("the text writes"),
+            sonic_rs::to_string(&entry.lang)
+                .and_then(|text| sonic_rs::from_str::<Value>(&text))
+                .expect("the tag writes"),
         )
     }
 

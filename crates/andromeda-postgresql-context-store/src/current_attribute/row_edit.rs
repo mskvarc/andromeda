@@ -305,7 +305,7 @@ mod tests {
     use andromeda_ngsi_ld_entity::{attributes::Attributes, entity_state::EntityState, instance::Instance};
     use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Identifier, time::system_instant::SystemInstant};
     use chrono::{TimeZone, Utc};
-    use serde_json::{Map, Value, json};
+    use sonic_rs::{Object, Value, json};
 
     /// The instant an update is committed at, after every fixture's creation.
     fn later() -> SystemInstant {
@@ -334,19 +334,19 @@ mod tests {
                 .iter()
                 .map(|(id, value)| with(number(*value), &json!({ngsi("datasetId"): [{"@id": id}]}))),
         );
-        Value::Array(held)
+        Value::from(held)
     }
 
     /// `temperature` at `value`, its `accuracy` sub-attribute at `accuracy`,
     /// beside 49 more attributes: 50 in all. The members are written in key
     /// order, so `temperature` is the last.
     fn sensor(value: f64, accuracy: f64) -> Value {
-        let mut attributes = Map::new();
-        attributes.insert(ex("temperature"), json!([with(number(value), &json!({ex("accuracy"): [number(accuracy)]}))]));
+        let mut attributes = Object::new();
+        attributes.insert(&ex("temperature"), json!([with(number(value), &json!({ex("accuracy"): [number(accuracy)]}))]));
         for index in 0..49 {
-            attributes.insert(ex(&format!("reading{index:02}")), json!([number(f64::from(index))]));
+            attributes.insert(&ex(&format!("reading{index:02}")), json!([number(f64::from(index))]));
         }
-        document(&Value::Object(attributes))
+        document(&Value::from(attributes))
     }
 
     /// `state` with its attributes put in the order of the terms `order`.
@@ -354,7 +354,7 @@ mod tests {
         let attributes: Attributes = order
             .iter()
             .map(|term| {
-                let instances = state.attributes().get(&ex(term)).expect("an attribute of the state").clone();
+                let instances = state.attributes().get(ex(term)).expect("an attribute of the state").clone();
                 (name(term), instances)
             })
             .collect();
@@ -453,7 +453,7 @@ mod tests {
         let rows = edit.rows(&keys).expect("the written instances flatten");
         let created = previous
             .attributes()
-            .get(&ex("temperature"))
+            .get(ex("temperature"))
             .and_then(|instances| instances.get(None))
             .and_then(Instance::created_at)
             .expect("a stamped instance");
@@ -485,7 +485,7 @@ mod tests {
     fn a_removed_attribute_removes_every_grain_it_held() {
         let previous = committed(&sensor(20.0, 0.5));
         let mut current = EntityState::clone(&previous);
-        current.attributes_mut().remove(&ex("temperature"));
+        current.attributes_mut().remove(ex("temperature"));
         let edit = RowEdit::between(Some(&previous), &current, Ordinals::Relative).expect("an edit");
         let removed = name("temperature");
         pretty_assertions::assert_eq!(edit.removed, vec![grain(&removed, None)]);
@@ -496,7 +496,7 @@ mod tests {
     fn removing_the_first_attribute_moves_no_row() {
         let previous = committed(&sensor(20.0, 0.5));
         let mut current = EntityState::clone(&previous);
-        current.attributes_mut().remove(&ex("reading00"));
+        current.attributes_mut().remove(ex("reading00"));
         let edit = RowEdit::between(Some(&previous), &current, Ordinals::Relative).expect("an edit");
         let removed = name("reading00");
         pretty_assertions::assert_eq!(edit.removed, vec![grain(&removed, None)]);
@@ -510,7 +510,7 @@ mod tests {
         let previous = committed(&sensor(20.0, 0.5));
         let humidity_state = committed(&document(&json!({ex("humidity"): [number(40.0)]})));
         let mut current = EntityState::clone(&previous);
-        let instances = humidity_state.attributes().get_shared(&ex("humidity")).expect("the attribute").clone();
+        let instances = humidity_state.attributes().get_shared(ex("humidity")).expect("the attribute").clone();
         current.attributes_mut().insert_shared(name("humidity"), instances);
         let edit = RowEdit::between(Some(&previous), &current, Ordinals::Relative).expect("an edit");
         let (humidity, temperature) = (name("humidity"), name("temperature"));

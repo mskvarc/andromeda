@@ -21,7 +21,7 @@ use ngsi_ld::{
     model::{Input, NgsiLdMediaType},
     registration::CSourceRegistration,
 };
-use serde_json::json;
+use sonic_rs::json;
 use url::Url;
 
 /// The registration of the case, sent without an id: the Vehicle `urn:ngsi-ld:Vehicle:<ns>-A456` and the

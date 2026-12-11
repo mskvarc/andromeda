@@ -152,14 +152,17 @@ mod tests {
         stored_value::StoredValue,
     };
     use andromeda_postgresql_stored_values::{attribute_name_key::AttributeNameKey, entity_type_name_key::EntityTypeNameKey, resolved_names::ResolvedNames};
-    use serde_json::{Value, json};
+    use sonic_rs::{JsonContainerTrait, JsonValueMutTrait, Value, json};
 
-    fn ngsi(term: &str) -> String {
-        format!("https://uri.etsi.org/ngsi-ld/{term}")
+    /// The expanded IRI of an NGSI-LD core term, leaked so a `json!` member
+    /// name can borrow it past the statement that builds it.
+    fn ngsi(term: &str) -> &'static str {
+        format!("https://uri.etsi.org/ngsi-ld/{term}").leak()
     }
 
-    fn ex(term: &str) -> String {
-        format!("https://ex.org/{term}")
+    /// The expanded IRI of an example term, leaked as [`ngsi`] is.
+    fn ex(term: &str) -> &'static str {
+        format!("https://ex.org/{term}").leak()
     }
 
     fn date_time(text: &str) -> Value {
@@ -169,7 +172,9 @@ mod tests {
     /// `instance` with the members of `extra` added.
     fn with(mut instance: Value, extra: &Value) -> Value {
         if let (Some(members), Some(extra)) = (instance.as_object_mut(), extra.as_object()) {
-            members.extend(extra.iter().map(|(name, value)| (name.clone(), value.clone())));
+            for (name, value) in extra {
+                members.insert(name, value.clone());
+            }
         }
         instance
     }
@@ -217,7 +222,7 @@ mod tests {
     fn metadata(attribute: &str, family: &str, members: &Value) -> ObservationMetadata {
         let attribute: AttributeName = attribute.parse().expect("an attribute name");
         let instance = with(json!({"@type": [ngsi(family)]}), members);
-        let document = InstanceDocument::from_slice(&attribute, &serde_json::to_vec(&instance).expect("JSON")).expect("expanded members");
+        let document = InstanceDocument::from_slice(&attribute, &sonic_rs::to_vec(&instance).expect("JSON")).expect("expanded members");
         ObservationMetadata::admit(document.into_parts())
             .expect("the members are committed")
             .expect("the members are metadata")
@@ -250,7 +255,9 @@ mod tests {
 
     /// The expanded members `metadata` renders as.
     fn rendered(metadata: Option<&ObservationMetadata>) -> Value {
-        serde_json::to_value(metadata.cloned().map(InstanceDocument::from)).expect("metadata writes")
+        sonic_rs::to_string(&metadata.cloned().map(InstanceDocument::from))
+            .and_then(|text| sonic_rs::from_str::<Value>(&text))
+            .expect("metadata writes")
     }
 
     #[test]
@@ -278,7 +285,7 @@ mod tests {
             }),
             &nested_every_family(),
         );
-        let written = metadata(&ex("speed"), "Property", &members);
+        let written = metadata(ex("speed"), "Property", &members);
         let (stored, read) = round_trip(&written);
         assert!(stored.value_type_key.is_some() && stored.unit_code.is_some() && stored.expires_at.is_some());
         pretty_assertions::assert_eq!(stored.sub_attributes.len(), 17, "eight families, each with its method, and a seal");
@@ -295,7 +302,7 @@ mod tests {
             ngsi("hasObject"): [{"@id": "urn:ngsi-ld:Person:1"}],
             ngsi("hasObjectType"): [{"@id": ex("A")}, {"@id": ex("B")}]
         });
-        let written = metadata(&ex("owner"), "Relationship", &owner);
+        let written = metadata(ex("owner"), "Relationship", &owner);
         let (stored, read) = round_trip(&written);
         pretty_assertions::assert_eq!(stored.object_type_keys.len(), 2);
         pretty_assertions::assert_eq!(rendered(read.as_ref()), rendered(Some(&written)));
@@ -318,7 +325,7 @@ mod tests {
                 }]
             }]
         });
-        let written = metadata(&ex("speed"), "Property", &stamped);
+        let written = metadata(ex("speed"), "Property", &stamped);
         let (stored, _) = round_trip(&written);
         pretty_assertions::assert_eq!(stored.sub_attributes.len(), 2);
         assert!(
@@ -342,7 +349,7 @@ mod tests {
     #[test]
     fn the_unit_alone_is_the_unit_and_nothing_else() {
         let written = metadata(
-            &ex("speed"),
+            ex("speed"),
             "Property",
             &json!({ngsi("hasValue"): [{"@value": 1}], ngsi("unitCode"): [{"@value": "KMH"}], ngsi("hasValueType"): [{"@id": ex("Speed")}]}),
         );

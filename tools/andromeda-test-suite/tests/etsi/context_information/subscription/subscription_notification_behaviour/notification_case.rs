@@ -27,7 +27,7 @@ use ngsi_ld::{
     query::EntitySelector,
     subscription::{Subscription, SubscriptionId, SystemAttributeReporting},
 };
-use serde_json::Value;
+use sonic_rs::{JsonContainerTrait, JsonValueTrait, Value, ValueRef};
 use std::time::Duration;
 use tokio::time::sleep;
 
@@ -134,15 +134,15 @@ pub(crate) fn data_item<'a>(body: &'a Value, id: &EntityId) -> Option<&'a Value>
 
 /// Every value of a member `name` at any depth of `value`, as the descendant selector `..name` finds them.
 pub(crate) fn descendants<'a>(value: &'a Value, name: &str) -> Vec<&'a Value> {
-    match value {
-        Value::Object(members) => members
+    match value.as_ref() {
+        ValueRef::Object(members) => members
             .iter()
             .flat_map(|(key, member)| {
                 let own = (key == name).then_some(member);
                 own.into_iter().chain(descendants(member, name))
             })
             .collect(),
-        Value::Array(items) => items.iter().flat_map(|item| descendants(item, name)).collect(),
-        Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => Vec::new(),
+        ValueRef::Array(items) => items.iter().flat_map(|item| descendants(item, name)).collect(),
+        ValueRef::Null | ValueRef::Bool(_) | ValueRef::Number(_) | ValueRef::String(_) => Vec::new(),
     }
 }

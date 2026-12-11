@@ -79,15 +79,15 @@ mod tests {
     fn an_attribute_name_round_trips_as_a_json_object_key() {
         let mut map: IndexMap<AttributeName, u8> = IndexMap::new();
         map.insert("temperature".parse().expect("name"), 25);
-        let json = serde_json::to_value(&map).expect("serialises");
-        pretty_assertions::assert_eq!(json, serde_json::json!({"temperature": 25}));
-        let decoded: IndexMap<AttributeName, u8> = serde_json::from_value(json).expect("deserialises");
+        let json = sonic_rs::to_value(&map).expect("serialises");
+        pretty_assertions::assert_eq!(json, sonic_rs::json!({"temperature": 25}));
+        let decoded: IndexMap<AttributeName, u8> = sonic_rs::from_value(&json).expect("deserialises");
         pretty_assertions::assert_eq!(decoded.get("temperature"), Some(&25));
     }
 
     #[test]
     fn a_malformed_attribute_key_fails_to_deserialize() {
-        let result = serde_json::from_value::<IndexMap<AttributeName, u8>>(serde_json::json!({"bad name": 1}));
+        let result = sonic_rs::from_value::<IndexMap<AttributeName, u8>>(&sonic_rs::json!({"bad name": 1}));
         assert!(result.is_err());
     }
 

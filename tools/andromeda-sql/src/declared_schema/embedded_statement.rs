@@ -9,6 +9,7 @@ use crate::{
     declared_schema::syntax_walk::SyntaxSites,
     plpgsql_tree::{PlpgsqlRoutine, SqlRole},
 };
+use andromeda_ngsi_ld_number::json_value::json_error_text::JsonErrorText;
 use pg_query::ParserOptions;
 
 /// The walked syntax tree of every statement of `text`, parsed with `options`.
@@ -48,8 +49,8 @@ pub enum EmbeddedStatementError {
     #[error("it does not parse: {0}")]
     Unparsed(pg_query::Error),
     /// The statement's tree could not be walked.
-    #[error("its tree could not be walked: {0}")]
-    Unwalkable(serde_json::Error),
+    #[error("its tree could not be walked: {}", JsonErrorText::new(.0))]
+    Unwalkable(sonic_rs::Error),
 }
 
 #[cfg(test)]

@@ -19,7 +19,7 @@ use andromeda_test_suite::{
 use googletest::prelude::*;
 use http::StatusCode;
 use ngsi_ld::model::{AttributeName, Entity, Input, NgsiLdMediaType};
-use serde_json::{Value, json};
+use sonic_rs::{Value, json};
 
 /// Creates the test's building, and answers it.
 async fn created_building(broker: &BrokerClient, namespace: &Namespace) -> Result<Entity<Input>> {
@@ -53,13 +53,17 @@ async fn e018_01_01_get_an_entity_by_id() -> Result<()> {
     let broker = broker::front()?;
     let building = created_building(&broker, &namespace).await?;
     let body = retrieved(&broker, &building, Vec::new()).await?;
+    let key_name = namespace.expanded_term("name")?;
+    let key_sub_category = namespace.expanded_term("subCategory")?;
+    let key_air_quality_level = namespace.expanded_term("airQualityLevel")?;
+    let key_almost_full = namespace.expanded_term("almostFull")?;
     let expected = json!({
         "id": building.id.to_string(),
         "type": namespace.expanded_term("Building")?,
-        namespace.expanded_term("name")?: {"type": "Property", "value": "Eiffel Tower"},
-        namespace.expanded_term("subCategory")?: {"type": "Property", "value": "tourism"},
-        namespace.expanded_term("airQualityLevel")?: {"type": "Property", "value": 4, "unitCode": "C62", "observedAt": "2020-09-09T16:40:00.000Z"},
-        namespace.expanded_term("almostFull")?: {"type": "Property", "value": false},
+        key_name: {"type": "Property", "value": "Eiffel Tower"},
+        key_sub_category: {"type": "Property", "value": "tourism"},
+        key_air_quality_level: {"type": "Property", "value": 4, "unitCode": "C62", "observedAt": "2020-09-09T16:40:00.000Z"},
+        key_almost_full: {"type": "Property", "value": false},
         "@context": "https://uri.etsi.org/ngsi-ld/v1/ngsi-ld-core-context-v1.9.jsonld",
     });
     expect_that!(
@@ -84,11 +88,13 @@ async fn e018_01_02_query_some_attributes_from_an_entity() -> Result<()> {
         namespace.expanded_term("subCategory")?.parse()?,
     ];
     let body = retrieved(&broker, &building, attrs).await?;
+    let key_sub_category = namespace.expanded_term("subCategory")?;
+    let key_air_quality_level = namespace.expanded_term("airQualityLevel")?;
     let expected = json!({
         "id": building.id.to_string(),
         "type": namespace.expanded_term("Building")?,
-        namespace.expanded_term("subCategory")?: {"type": "Property", "value": "tourism"},
-        namespace.expanded_term("airQualityLevel")?: {"type": "Property", "value": 4, "unitCode": "C62", "observedAt": "2020-09-09T16:40:00.000Z"},
+        key_sub_category: {"type": "Property", "value": "tourism"},
+        key_air_quality_level: {"type": "Property", "value": 4, "unitCode": "C62", "observedAt": "2020-09-09T16:40:00.000Z"},
         "@context": "https://uri.etsi.org/ngsi-ld/v1/ngsi-ld-core-context-v1.9.jsonld",
     });
     expect_that!(

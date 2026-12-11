@@ -19,7 +19,7 @@ use ngsi_ld::{
     http::{headers::Accept, operation::RepresentationSpelling},
     model::{Input, LanguageMap, LanguageProperty, evolution::TemporalEntity},
 };
-use serde_json::json;
+use sonic_rs::json;
 
 /// The Vehicle `urn:ngsi-ld:Vehicle:<ns>-1` of the case: its `street`, a `LanguageProperty` observed at 12:03, 12:05
 /// and 12:07 on 2020-08-01 in UTC, with one more language in each later text.

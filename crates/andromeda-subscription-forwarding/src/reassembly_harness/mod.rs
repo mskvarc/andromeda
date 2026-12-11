@@ -49,6 +49,7 @@ use andromeda_jsonld::context_spec::ContextSpec;
 use andromeda_ngsi_ld_entity::entity_state::EntityState;
 use andromeda_ngsi_ld_lexicon::{context_source_alias::ContextSourceAlias, identifier::Identifier};
 use andromeda_ngsi_ld_model::{registration::ContextSourceRegistration, subscription::Subscription};
+use andromeda_ngsi_ld_number::json_value::json_text::json_text;
 use andromeda_ngsi_ld_query::{
     filter::language_targeting::LanguageTargeting,
     geo::{admission::GeoQueryAdmission, near_distance_band::NearDistanceBand},
@@ -62,7 +63,7 @@ use andromeda_subscription::{
     lifecycle::SubscriptionService,
 };
 use andromeda_tenancy::{context_source_alias::ContextSourceAliases, tenant_ref::TenantRef};
-use serde_json::Value;
+use sonic_rs::Value;
 use std::{sync::Arc, time::Duration};
 use url::Url;
 use wiremock::{Mock, MockServer, ResponseTemplate, matchers::method};
@@ -75,9 +76,10 @@ const DEFAULT_CONTEXT: &str = "https://uri.etsi.org/ngsi-ld/default-context/";
 /// A test ends a lease by hand rather than by waiting it out.
 const PLACEMENT_LEASE: Duration = Duration::from_secs(60);
 
-/// The expanded IRI the default context gives `name`.
-pub(crate) fn default_iri(name: &str) -> String {
-    format!("{DEFAULT_CONTEXT}{name}")
+/// The expanded IRI the default context gives `name`, leaked so a `json!`
+/// member name can borrow it past the statement that builds it.
+pub(crate) fn default_iri(name: &str) -> &'static str {
+    format!("{DEFAULT_CONTEXT}{name}").leak()
 }
 
 /// What one scene holds beyond the local subscription's endpoint.
@@ -261,7 +263,7 @@ impl ReassemblyScene {
     /// Post `notification`, as a source would post it under the copy it holds,
     /// and let the service handle it under the core context.
     pub(crate) async fn post(&self, notification: &Value) -> Result<(), SubscriptionForwardingError> {
-        let text = serde_json::to_vec(notification).expect("the notification writes");
+        let text = sonic_rs::to_vec(notification).expect("the notification writes");
         match Inbound::from_slice(&text).expect("the notification decodes") {
             Inbound::Notification(received) => Box::pin(self.service.handle_notification(&received, &ContextSpec::core_only())).await,
             Inbound::CsourceNotification(received) => Box::pin(self.service.handle_csource_notification(&received)).await,
@@ -275,7 +277,7 @@ impl ReassemblyScene {
         let requests = self.receiver.received_requests().await.expect("the receiver records its requests");
         let next = requests.get(self.returned)?;
         self.returned += 1;
-        Some(serde_json::from_slice(&next.body).expect("the delivered notification is JSON"))
+        Some(json_text(&next.body).and_then(sonic_rs::from_str).expect("the delivered notification is JSON"))
     }
 
     /// How many notification slots of the local subscription were claimed.

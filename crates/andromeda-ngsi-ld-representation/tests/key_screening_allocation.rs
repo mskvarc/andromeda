@@ -13,7 +13,7 @@ use andromeda_ngsi_ld_representation::{
     compact_node::{CompactNode, NodeShape},
     expansion_key_terms::ExpansionKeyTerms,
 };
-use serde_json::{Map, Value, json, value::RawValue};
+use sonic_rs::{Object, json};
 
 /// Read every object and every array of `node` once, as the screening reads
 /// them.
@@ -27,7 +27,10 @@ fn read_through<'n, N: CompactNode<'n>>(node: N) {
 
 #[test]
 fn an_admitted_value_allocates_what_reading_its_objects_and_arrays_allocates() {
-    let wide: Map<String, Value> = (0..20).map(|index| (format!("k{index}"), json!(index))).collect();
+    let mut wide = Object::new();
+    for index in 0..20 {
+        wide.insert(&format!("k{index}"), json!(index));
+    }
     let value = json!({
         "name": "x",
         "tags": ["a", {"b": [1, 2], "c": {"d": true}}],
@@ -37,7 +40,7 @@ fn an_admitted_value_allocates_what_reading_its_objects_and_arrays_allocates() {
         "keyed": {"dataset": {"k": {"g": 1}, "@none": {"h": 2}}},
         "wide": wide
     });
-    let text = RawValue::from_string(value.to_string()).expect("the fixture is JSON");
+    let text = sonic_rs::to_string(&value).expect("the fixture is JSON");
     let terms = ExpansionKeyTerms::core();
     screen_keys_in_nested_value(JsonPiece::new(&text), terms).expect("the value is admitted");
     let screened = allocation_counter::measure(|| {

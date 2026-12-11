@@ -8,10 +8,9 @@ use andromeda_health::{
     report::{HealthCheckResponse, HealthCheckType},
     status::HealthStatus,
 };
-use andromeda_http_response::problem_response::ProblemResponse;
+use andromeda_http_response::{json_body::JsonBody, problem_response::ProblemResponse};
 use andromeda_ngsi_ld_lexicon::{identifier::Identifier, ngsi_ld_urn::HealthCheckId};
 use axum::{
-    Json,
     extract::{OriginalUri, State},
     http::StatusCode,
     response::IntoResponse,
@@ -30,7 +29,7 @@ pub struct LivenessReport {
 /// Liveness answers only "is the process running and able to serve"; readiness
 /// (`/readyz`, served by [`check`]) is the signal that weighs dependencies.
 pub async fn live() -> impl IntoResponse {
-    (StatusCode::OK, Json(LivenessReport { status: HealthStatus::Up }))
+    JsonBody::new(StatusCode::OK, LivenessReport { status: HealthStatus::Up })
 }
 
 /// Return aggregate broker health and component details.
@@ -48,12 +47,12 @@ pub async fn check(State(state): State<HealthRouteState>, OriginalUri(uri): Orig
         HealthStatus::Up | HealthStatus::Degraded => StatusCode::OK,
         HealthStatus::Down => StatusCode::SERVICE_UNAVAILABLE,
     };
-    Ok((
+    Ok(JsonBody::new(
         status,
-        Json(HealthCheckResponse {
+        HealthCheckResponse {
             id,
             type_: HealthCheckType,
             health_check,
-        }),
+        },
     ))
 }

@@ -14,6 +14,7 @@ use crate::{
     },
 };
 use pretty_assertions::assert_eq;
+use sonic_rs::{JsonContainerTrait, JsonValueTrait, Value, ValueRef};
 use std::collections::BTreeSet;
 
 /// Every table header and key the template writes, set or commented out, as
@@ -120,7 +121,7 @@ fn every_rule_names_a_key_of_the_file() -> Result<(), ReferenceError> {
 /// choice with no text, such as a value a macro generates, must not reach it.
 #[test]
 fn the_descriptor_leaves_nothing_undescribed() -> Result<(), ReferenceError> {
-    let value = serde_json::to_value(configuration_descriptor()?)?;
+    let value = sonic_rs::to_value(&configuration_descriptor()?)?;
     let undescribed: Vec<String> = ["tables", "keys"]
         .into_iter()
         .flat_map(|list| value[list].as_array().into_iter().flatten())
@@ -144,7 +145,7 @@ fn the_descriptor_leaves_nothing_undescribed() -> Result<(), ReferenceError> {
 /// template list that floor as a limit beside the rules the validator runs.
 #[test]
 fn every_key_typed_above_zero_lists_the_floor() -> Result<(), ReferenceError> {
-    let value = serde_json::to_value(configuration_descriptor()?)?;
+    let value = sonic_rs::to_value(&configuration_descriptor()?)?;
     let unlisted: Vec<String> = value["keys"]
         .as_array()
         .into_iter()
@@ -188,17 +189,17 @@ fn every_key_open_to_other_values_names_its_keywords_in_its_description() -> Res
 
 /// Every `key` and `other` member under `value`, as dotted paths, outside
 /// the listener conditions a `tls-listener` condition spells out.
-fn named_keys(value: &serde_json::Value, keys: &mut BTreeSet<String>) {
-    match value {
-        serde_json::Value::Object(members) => members.iter().for_each(|(name, member)| match (name.as_str(), member.as_str()) {
+fn named_keys(value: &Value, keys: &mut BTreeSet<String>) {
+    match value.as_ref() {
+        ValueRef::Object(members) => members.iter().for_each(|(name, member)| match (name, member.as_str()) {
             ("key" | "other", Some(path)) => {
                 keys.insert(path.to_owned());
             }
             ("any_of", _) => {}
             _ => named_keys(member, keys),
         }),
-        serde_json::Value::Array(items) => items.iter().for_each(|item| named_keys(item, keys)),
-        serde_json::Value::Null | serde_json::Value::Bool(_) | serde_json::Value::Number(_) | serde_json::Value::String(_) => {}
+        ValueRef::Array(items) => items.iter().for_each(|item| named_keys(item, keys)),
+        ValueRef::Null | ValueRef::Bool(_) | ValueRef::Number(_) | ValueRef::String(_) => {}
     }
 }
 
@@ -208,8 +209,8 @@ fn named_keys(value: &serde_json::Value, keys: &mut BTreeSet<String>) {
 /// in the listener conditions.
 #[test]
 fn the_descriptor_holds_every_compound_rule_with_every_key_it_names() -> Result<(), ReferenceError> {
-    let value = serde_json::to_value(configuration_descriptor()?)?;
-    let rules = value["rules"].as_array().map_or_default(Vec::as_slice);
+    let value = sonic_rs::to_value(&configuration_descriptor()?)?;
+    let rules = value["rules"].as_array().map_or_default(|rules| &**rules);
     assert_eq!(rules.len(), 16);
     for rule in rules {
         let listed: BTreeSet<String> = rule["keys"]
@@ -231,7 +232,7 @@ fn the_descriptor_holds_every_compound_rule_with_every_key_it_names() -> Result<
 /// that turns them all off, and everything else, is stable.
 #[test]
 fn the_descriptor_gives_every_table_and_key_its_stability() -> Result<(), ReferenceError> {
-    let value = serde_json::to_value(configuration_descriptor()?)?;
+    let value = sonic_rs::to_value(&configuration_descriptor()?)?;
     let experimental =
         |path: &str| path.split('.').take(2).collect::<Vec<_>>() == ["server", "http3"] || (path.starts_with("extensions.") && path != "extensions.mode");
     let misplaced: Vec<String> = ["tables", "keys"]

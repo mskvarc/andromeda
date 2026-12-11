@@ -6,7 +6,7 @@ use andromeda_test_suite::{
     namespace::Namespace,
 };
 use googletest::prelude::*;
-use serde_json::json;
+use sonic_rs::json;
 
 /// Pins: Create Entity with the value of a Property written as a one-entry map under a term for `hasValue` with the
 /// container `@language`, `@id` or `@type`, under a body @context and under a Link header naming a stored @context,

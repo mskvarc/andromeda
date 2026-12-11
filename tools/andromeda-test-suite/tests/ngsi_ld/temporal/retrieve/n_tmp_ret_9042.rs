@@ -30,7 +30,7 @@ use ngsi_ld::{
         geometry::{BoundingBox, Geometry, Position, Shape},
     },
 };
-use serde_json::json;
+use sonic_rs::json;
 
 /// Pins: Create Entity whose speed carries a Property accuracy with unitCode, a Relationship source with objectType, a
 /// `GeoProperty` where with bbox, a `LanguageProperty` label, a `JsonProperty` raw and a `ListProperty` steps, then Update

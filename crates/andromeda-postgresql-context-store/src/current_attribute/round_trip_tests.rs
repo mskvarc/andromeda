@@ -42,21 +42,27 @@ use andromeda_postgresql_stored_values::{
 };
 use chrono::{TimeZone, Utc};
 use indexmap::IndexSet;
-use serde_json::{Value, json};
+use sonic_rs::{JsonContainerTrait, JsonValueMutTrait, Object, Value, json};
 use std::collections::BTreeSet;
 
 const NGSI: &str = "https://uri.etsi.org/ngsi-ld/";
 const GEOJSON: &str = "https://purl.org/geojson/vocab#";
 const EX: &str = "https://ex.org/";
 
-/// The expanded IRI of an NGSI-LD core term.
-pub(crate) fn ngsi(term: &str) -> String {
-    format!("{NGSI}{term}")
+/// The expanded IRI of an NGSI-LD core term, leaked so a `json!` member name
+/// can borrow it past the statement that builds it.
+pub(crate) fn ngsi(term: &str) -> &'static str {
+    format!("{NGSI}{term}").leak()
 }
 
-/// The expanded IRI of an example term.
-pub(crate) fn ex(term: &str) -> String {
-    format!("{EX}{term}")
+/// The expanded IRI of an example term, leaked as [`ngsi`] is.
+pub(crate) fn ex(term: &str) -> &'static str {
+    format!("{EX}{term}").leak()
+}
+
+/// The expanded IRI of a `GeoJSON` vocabulary term, leaked as [`ngsi`] is.
+fn geojson(term: &str) -> &'static str {
+    format!("{GEOJSON}{term}").leak()
 }
 
 /// The expanded IRI of an NGSI-LD attribute family.
@@ -72,7 +78,9 @@ pub(crate) fn date_time(text: &str) -> Value {
 /// `instance` with the members of `extra` added.
 pub(crate) fn with(mut instance: Value, extra: &Value) -> Value {
     if let (Some(instance), Some(extra)) = (instance.as_object_mut(), extra.as_object()) {
-        instance.extend(extra.iter().map(|(key, value)| (key.clone(), value.clone())));
+        for (key, value) in extra {
+            instance.insert(key, value.clone());
+        }
     }
     instance
 }
@@ -85,7 +93,7 @@ pub(crate) fn property(values: &Value) -> Value {
 /// A geometry node: a Point at `coordinates`, with `extra` members.
 fn point(coordinates: &Value, extra: &Value) -> Value {
     with(
-        json!({"@type": [format!("{GEOJSON}Point")], format!("{GEOJSON}coordinates"): [{"@list": coordinates}]}),
+        json!({"@type": [format!("{GEOJSON}Point")], geojson("coordinates"): [{"@list": coordinates}]}),
         extra,
     )
 }
@@ -93,7 +101,7 @@ fn point(coordinates: &Value, extra: &Value) -> Value {
 /// The `bbox` and foreign member of a geometry.
 fn geometry_members() -> Value {
     json!({
-        format!("{GEOJSON}bbox"): [{"@list": [{"@value": 1.5}, {"@value": 2.5}, {"@value": 3.5}, {"@value": 4.5}]}],
+        geojson("bbox"): [{"@list": [{"@value": 1.5}, {"@value": 2.5}, {"@value": 3.5}, {"@value": 4.5}]}],
         ex("title"): [{"@value": "a point"}]
     })
 }
@@ -177,18 +185,19 @@ pub(crate) fn seal() -> Value {
 /// sub-attribute of the same family.
 pub(crate) fn nested_every_family() -> Value {
     let inner = every_family(&json!({}));
-    let mut nested = serde_json::Map::new();
+    let mut nested = Object::new();
     if let Some(families) = inner.as_object() {
         for (name, instances) in families {
-            let child = json!({format!("{name}Inner"): instances});
+            let inner_name = format!("{name}Inner");
+            let child = json!({(inner_name): instances});
             let outer = instances
                 .as_array()
                 .and_then(|instances| instances.first())
-                .map_or(Value::Null, |instance| with(instance.clone(), &child));
-            nested.insert(format!("{name}Sub"), json!([outer]));
+                .map_or_else(Value::new_null, |instance| with(instance.clone(), &child));
+            nested.insert(&format!("{name}Sub"), json!([outer]));
         }
     }
-    Value::Object(nested)
+    Value::from(nested)
 }
 
 /// The stored document of an Entity with `attributes`.
@@ -408,7 +417,7 @@ fn a_datetime_value_renders_its_sub_second_form() {
     ));
     let rows = round_trip(&state);
     assert!(matches!(only_value(&rows), StoredValue::DateTime { datatype: Some(_), .. }));
-    let FamilyValue::Property { values, .. } = held(state.attributes(), &ex("at"), None).value() else {
+    let FamilyValue::Property { values, .. } = held(state.attributes(), ex("at"), None).value() else {
         panic!("a Property")
     };
     let [ExpandedValue::Literal(literal)] = values.as_slice() else {
@@ -436,7 +445,7 @@ fn a_value_type_date_time_reads_back_plain_in_its_served_spelling() {
     )]})));
     let rows = round_trip(&state);
     assert!(matches!(only_value(&rows), StoredValue::DateTime { datatype: None, .. }));
-    let FamilyValue::Property { values, .. } = held(state.attributes(), &ex("at"), None).value() else {
+    let FamilyValue::Property { values, .. } = held(state.attributes(), ex("at"), None).value() else {
         panic!("a Property")
     };
     pretty_assertions::assert_eq!(
@@ -454,7 +463,7 @@ fn an_expires_at_with_a_comma_fraction_comes_back_with_a_decimal_point() {
     ));
     round_trip(&state);
     pretty_assertions::assert_eq!(
-        held(state.attributes(), &ex("at"), None)
+        held(state.attributes(), ex("at"), None)
             .expires_at()
             .map(|expires_at| expires_at.to_string())
             .as_deref(),
@@ -482,7 +491,7 @@ fn a_typed_time_is_held_in_its_storage_encoding_and_read_back_served() {
     let rows = round_trip(&state);
     assert!(matches!(only_value(&rows), StoredValue::Time { time, datatype: Some(_) } if time.to_string() == "12:00:00.500000Z"));
     pretty_assertions::assert_eq!(only_value(&rows).kind(), ValueKind::Time);
-    let FamilyValue::Property { values, .. } = held(state.attributes(), &ex("at"), None).value() else {
+    let FamilyValue::Property { values, .. } = held(state.attributes(), ex("at"), None).value() else {
         panic!("a Property")
     };
     let [ExpandedValue::Literal(literal)] = values.as_slice() else {
@@ -567,13 +576,13 @@ fn a_structured_value_is_one_value_object() {
         ex("inner"): [{ex("deeper"): [{ex("deepest"): [{"@value": 3}]}]}]
     }]))]})));
     let rows = round_trip(&state);
-    let FamilyValue::Property { values, .. } = held(state.attributes(), &ex("address"), None).value() else {
+    let FamilyValue::Property { values, .. } = held(state.attributes(), ex("address"), None).value() else {
         panic!("a Property")
     };
     let history = StructuredValue::Values(values.iter().map(ExpandedValue::to_fragment).collect())
         .to_stored_json()
         .expect("the codec writes the value");
-    pretty_assertions::assert_eq!(object_text(only_value(&rows)), history.get());
+    pretty_assertions::assert_eq!(object_text(only_value(&rows)), history.text());
 }
 
 /// The `value_object` a `q` trailing path reads keeps a member holding the
@@ -585,7 +594,7 @@ fn a_structured_member_holding_the_empty_array_round_trips_in_the_value_object()
         ex("city"): [{"@value": "X"}]
     }]))]})));
     let rows = round_trip(&state);
-    let stored: Value = serde_json::from_str(object_text(only_value(&rows))).expect("the stored value is JSON");
+    let stored: Value = sonic_rs::from_str(object_text(only_value(&rows))).expect("the stored value is JSON");
     pretty_assertions::assert_eq!(stored[ex("tags")], json!([]));
 }
 
@@ -848,7 +857,7 @@ fn elements_come_in_pre_order() {
             .iter()
             .map(|element| (element.members.attribute_name_key, element.parent))
             .collect::<Vec<_>>(),
-        vec![(key(&ex("b")), 0), (key(&ex("c")), 1), (key(&ex("d")), 0)]
+        vec![(key(ex("b")), 0), (key(ex("c")), 1), (key(ex("d")), 0)]
     );
 }
 
@@ -909,9 +918,9 @@ fn unit_code_value_type_and_times_round_trip() {
     ));
     let accuracy = state
         .attributes_mut()
-        .get_mut(&ex("speed"))
+        .get_mut(ex("speed"))
         .and_then(|speed| speed.get_mut(None))
-        .and_then(|speed| speed.sub_attributes_mut().get_mut(&ex("accuracy")))
+        .and_then(|speed| speed.sub_attributes_mut().get_mut(ex("accuracy")))
         .and_then(|accuracy| accuracy.get_mut(None))
         .expect("the sub-attribute");
     accuracy.set_created_at(Some(now()));

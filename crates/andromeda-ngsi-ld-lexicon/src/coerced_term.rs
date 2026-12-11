@@ -116,8 +116,8 @@ mod tests {
 
     #[test]
     fn serde_round_trips_a_term_verbatim_and_refuses_an_empty_string() {
-        let term: CoercedTerm = serde_json::from_str("\"non-commercial\"").expect("a coerced term");
-        pretty_assertions::assert_eq!(serde_json::to_string(&term).expect("serialises"), "\"non-commercial\"");
-        assert!(serde_json::from_str::<CoercedTerm>("\"\"").is_err());
+        let term: CoercedTerm = sonic_rs::from_str("\"non-commercial\"").expect("a coerced term");
+        pretty_assertions::assert_eq!(sonic_rs::to_string(&term).expect("serialises"), "\"non-commercial\"");
+        assert!(sonic_rs::from_str::<CoercedTerm>("\"\"").is_err());
     }
 }

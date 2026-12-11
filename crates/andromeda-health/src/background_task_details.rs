@@ -92,7 +92,7 @@ mod tests {
         UnnamedDefaultTenant,
     };
     use andromeda_ngsi_ld_lexicon::tenant::TenantName;
-    use serde_json::json;
+    use sonic_rs::{JsonValueTrait, json};
 
     fn stopped(tenant: Option<TaskTenant>) -> StoppedTask {
         StoppedTask {
@@ -107,7 +107,7 @@ mod tests {
     #[test]
     fn a_stopped_task_of_the_unnamed_default_tenant_names_it_at_default() {
         pretty_assertions::assert_eq!(
-            serde_json::to_value(stopped(Some(TaskTenant::UnnamedDefault(UnnamedDefaultTenant)))).expect("serialises"),
+            sonic_rs::to_value(&stopped(Some(TaskTenant::UnnamedDefault(UnnamedDefaultTenant)))).expect("serialises"),
             json!({
                 "name": "notification-delivery",
                 "tenant": "@default",
@@ -121,21 +121,21 @@ mod tests {
     #[test]
     fn a_stopped_task_of_a_named_tenant_names_the_tenant() {
         let tenant = TenantName::try_from("acme".to_owned()).expect("a valid tenant name");
-        let rendered = serde_json::to_value(stopped(Some(TaskTenant::Named(tenant)))).expect("serialises");
+        let rendered = sonic_rs::to_value(&stopped(Some(TaskTenant::Named(tenant)))).expect("serialises");
         pretty_assertions::assert_eq!(rendered["tenant"], json!("acme"));
     }
 
     #[test]
     fn a_stopped_task_of_the_whole_broker_omits_the_tenant_member() {
-        let rendered = serde_json::to_value(stopped(None)).expect("serialises");
+        let rendered = sonic_rs::to_value(&stopped(None)).expect("serialises");
         assert!(rendered.get("tenant").is_none());
     }
 
     #[test]
     fn each_tenant_spelling_reads_back_as_the_variant_it_came_from() {
-        let default: TaskTenant = serde_json::from_value(json!("@default")).expect("parses");
+        let default: TaskTenant = sonic_rs::from_value(&json!("@default")).expect("parses");
         pretty_assertions::assert_eq!(default, TaskTenant::UnnamedDefault(UnnamedDefaultTenant));
-        let named: TaskTenant = serde_json::from_value(json!("acme")).expect("parses");
+        let named: TaskTenant = sonic_rs::from_value(&json!("acme")).expect("parses");
         assert!(matches!(named, TaskTenant::Named(_)));
     }
 
@@ -144,7 +144,7 @@ mod tests {
         let details = BackgroundTaskDetails {
             stopped_tasks: vec![stopped(None)],
         };
-        let json = serde_json::to_string(&details).expect("serialises");
-        pretty_assertions::assert_eq!(serde_json::from_str::<BackgroundTaskDetails>(&json).expect("parses"), details);
+        let json = sonic_rs::to_string(&details).expect("serialises");
+        pretty_assertions::assert_eq!(sonic_rs::from_str::<BackgroundTaskDetails>(&json).expect("parses"), details);
     }
 }

@@ -165,7 +165,7 @@ mod tests {
         MqttOptions,
         v5::{AsyncClient as AsyncClientV5, MqttOptions as MqttOptionsV5},
     };
-    use serde_json::json;
+    use sonic_rs::json;
     use std::str::FromStr;
     use url::Url;
 

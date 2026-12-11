@@ -325,7 +325,7 @@ mod tests {
     use iri_rs::IriBuf;
     use mediatype::MediaTypeBuf;
     use reqwest::{Client, StatusCode};
-    use serde_json::{Value, json};
+    use sonic_rs::{Value, json};
     use std::{
         io,
         net::{IpAddr, Ipv4Addr},

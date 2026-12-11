@@ -257,7 +257,7 @@ mod tests {
         ));
         compiled.entities.geo = Some(CompiledGeoQuery::new(
             GeoRel::Within,
-            point(&serde_json::json!([1.0, 2.0])),
+            point(&sonic_rs::json!([1.0, 2.0])),
             "https://uri.etsi.org/ngsi-ld/location".parse().expect("valid attribute name"),
         ));
         compiled.entities.scope_q = Some("/Madrid".parse::<ScopeQuery>().expect("valid scope query"));
@@ -470,7 +470,7 @@ mod tests {
         let mut compiled = minimal_compiled();
         compiled.entities.geo = Some(CompiledGeoQuery::new(
             GeoRel::Within,
-            serde_json::from_value::<Geometry>(serde_json::json!({"type": "Point", "coordinates": [1.0, 2.0]})).expect("point"),
+            sonic_rs::from_value::<Geometry>(&sonic_rs::json!({"type": "Point", "coordinates": [1.0, 2.0]})).expect("point"),
             "https://uri.etsi.org/ngsi-ld/location".parse().expect("valid attribute name"),
         ));
         let statement = built(&compiled, &geoproperty_is_known("https://uri.etsi.org/ngsi-ld/location"));
@@ -489,7 +489,7 @@ mod tests {
                 max_distance: Some(PositiveDistance::from_str("2000").expect("positive distance")),
                 min_distance: None,
             },
-            point(&serde_json::json!([-8.503, 41.202])),
+            point(&sonic_rs::json!([-8.503, 41.202])),
             "https://uri.etsi.org/ngsi-ld/location".parse().expect("valid attribute name"),
         ));
         let statement = built(&compiled, &geoproperty_is_known("https://uri.etsi.org/ngsi-ld/location"));
@@ -513,7 +513,7 @@ mod tests {
         let mut compiled = minimal_compiled();
         compiled.entities.geo = Some(CompiledGeoQuery::new(
             GeoRel::Within,
-            point(&serde_json::json!([1.0, 2.0])),
+            point(&sonic_rs::json!([1.0, 2.0])),
             "https://example.com/customGeo".parse().expect("valid attribute name"),
         ));
         let statement = built(&compiled, &geoproperty_is_known("https://example.com/customGeo"));
@@ -530,7 +530,7 @@ mod tests {
         let mut compiled = minimal_compiled();
         compiled.entities.geo = Some(CompiledGeoQuery::new(
             GeoRel::Within,
-            point(&serde_json::json!([1.0, 2.0])),
+            point(&sonic_rs::json!([1.0, 2.0])),
             "https://example.com/o'brien".parse().expect("valid attribute name"),
         ));
         let names = QueryNames {

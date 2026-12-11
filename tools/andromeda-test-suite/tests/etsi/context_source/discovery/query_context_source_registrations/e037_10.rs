@@ -21,7 +21,7 @@ use ngsi_ld::{
     query::q,
     registration::{CSourceRegistration, RegistrationId, RegistrationInfo},
 };
-use serde_json::json;
+use sonic_rs::json;
 use url::Url;
 
 /// The terms of the cases' `@context`: those of the discovery registrations and the two Context Source Properties.

@@ -13,7 +13,7 @@ use crate::fixtures::{
 };
 use andromeda_upgrade_tests::release_schema::SealedRelease;
 use pretty_assertions::assert_eq;
-use serde_json::{Value, json};
+use sonic_rs::{JsonContainerTrait, Value, json};
 use sqlx::PgPool;
 use std::collections::BTreeMap;
 

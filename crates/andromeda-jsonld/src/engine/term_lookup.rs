@@ -307,7 +307,7 @@ mod tests {
     };
     use iri_rs::IriBuf;
     use moka::Equivalent;
-    use serde_json::json;
+    use sonic_rs::json;
     use std::{
         hash::{BuildHasher, RandomState},
         sync::Arc,

@@ -183,11 +183,11 @@ mod tests {
     use crate::compact_screening::screen_compact_entity;
     use andromeda_ngsi_ld_model::entity::Entity;
     use andromeda_ngsi_ld_representation::expansion_key_terms::ExpansionKeyTerms;
-    use serde_json::{Value, json};
+    use sonic_rs::{Value, json};
 
     /// The entity a written payload decodes into, as the extractor produces it.
     fn entity(payload: &Value) -> Entity {
-        serde_json::from_value(payload.clone()).expect("the payload decodes into an entity")
+        sonic_rs::from_value(payload).expect("the payload decodes into an entity")
     }
 
     #[test]
@@ -213,7 +213,7 @@ mod tests {
                 "type": "Building",
                 "belongsTo": {"type": "Relationship", "object": "urn:ngsi-ld:Site:1", member: "urn:ngsi-ld:Building:1"}
             });
-            let refusal = serde_json::from_value::<Entity>(payload).expect_err("a seal on a Relationship is refused");
+            let refusal = sonic_rs::from_value::<Entity>(&payload).expect_err("a seal on a Relationship is refused");
             assert!(refusal.to_string().contains(member), "{member}: {refusal}");
         }
     }
@@ -229,7 +229,7 @@ mod tests {
                 "type": "Building",
                 "belongsTo": {"object": "urn:ngsi-ld:Site:1", member: "urn:ngsi-ld:Building:1"}
             });
-            let refusal = serde_json::from_value::<Entity>(payload).expect_err("a seal on a concise Relationship is refused");
+            let refusal = sonic_rs::from_value::<Entity>(&payload).expect_err("a seal on a concise Relationship is refused");
             assert!(refusal.to_string().contains(member), "{member}: {refusal}");
         }
     }
@@ -265,7 +265,7 @@ mod tests {
             "type": "Building",
             "temperature": {"type": "NotAnAttributeType", "value": 21.5}
         });
-        let refusal = serde_json::from_value::<Entity>(payload).expect_err("an unknown attribute type is refused");
+        let refusal = sonic_rs::from_value::<Entity>(&payload).expect_err("an unknown attribute type is refused");
         assert!(refusal.to_string().contains("not an NGSI-LD attribute type"), "{refusal}");
         assert!(refusal.to_string().contains("/temperature"), "{refusal}");
     }

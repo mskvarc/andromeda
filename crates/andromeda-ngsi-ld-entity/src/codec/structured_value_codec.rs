@@ -34,7 +34,7 @@ use crate::{
         carrier_decode::{is_removal, language_entries, values},
         decode_context::DecodeContext,
         element::{Decoded, ElementSeed, ElementsSeed, list_object_items},
-        raw_scalar::RawScalar,
+        stored_value_seed::{StoredElementSeed, StoredValuesSeed},
     },
     expanded_value::ExpandedValue,
     language_entries::LanguageEntries,
@@ -50,15 +50,9 @@ use andromeda_ngsi_ld_lexicon::{
     reference::{NgsiLdReference, NgsiLdReferenceError},
     uri::{Uri, UriParseError},
 };
-use serde::{
-    Deserialize,
-    Deserializer,
-    Serialize,
-    Serializer,
-    de::{DeserializeSeed, Error, SeqAccess, Visitor},
-};
-use serde_json::value::RawValue;
-use std::{borrow::Cow, fmt};
+use andromeda_ngsi_ld_number::json_value::json_error_text::JsonErrorText;
+use serde::{Serialize, Serializer, de::DeserializeSeed};
+use std::borrow::Cow;
 use thiserror::Error;
 
 /// A structured value in the stored form of its family: borrowed from a value
@@ -123,8 +117,8 @@ impl Serialize for StructuredForm<'_> {
 #[derive(Debug, Error)]
 pub enum StoredValueError {
     /// The stored text is not JSON, or not JSON of the shape the family stores.
-    #[error("the stored structured value is not shaped as its family stores it: {0}")]
-    Json(#[from] serde_json::Error),
+    #[error("the stored structured value is not shaped as its family stores it: {}", JsonErrorText::new(.0))]
+    Json(#[from] sonic_rs::Error),
     /// The stored JSON literal of a `JsonProperty` is not one the broker
     /// admits.
     #[error("the stored JSON literal is not admissible: {0}")]
@@ -159,9 +153,24 @@ fn read_values(attribute: &AttributeName, json: &str) -> Result<Vec<ExpandedValu
     let context = DecodeContext::default();
     let owner = Some(attribute);
     let elements = match json.trim_start().as_bytes().first() {
-        Some(b'[') => decode(json, StoredValuesSeed { context: &context, attribute }),
+        Some(b'[') => decode(
+            json,
+            StoredValuesSeed {
+                context: &context,
+                attribute,
+                text: json,
+            },
+        ),
         Some(b'{') => decode(json, ElementSeed { context: &context, owner }).map(|element| vec![element]),
-        Some(_) | None => decode(json, StoredElementSeed { context: &context, attribute }).map(|element| vec![element]),
+        Some(_) | None => decode(
+            json,
+            StoredElementSeed {
+                context: &context,
+                attribute,
+                text: json,
+            },
+        )
+        .map(|element| vec![element]),
     }
     .map_err(|error| context.into_refusal(&error))?;
     if is_removal(&elements) {
@@ -237,7 +246,7 @@ fn write_language_map<S: Serializer>(entries: &LanguageEntries<Fragment>, serial
 /// Returns [`StoredValueError::Json`] for a text that is no array of strings
 /// and [`StoredValueError::Target`] for a string that is no URI.
 fn read_targets(json: &str) -> Result<Vec<Uri>, StoredValueError> {
-    serde_json::from_str::<Vec<String>>(json)?
+    sonic_rs::from_str::<Vec<String>>(json)?
         .into_iter()
         .map(|target| target.parse::<Uri>().map_err(StoredValueError::from))
         .collect()
@@ -259,7 +268,7 @@ fn write_targets<S: Serializer>(targets: &[Uri], serializer: S) -> Result<S::Ok,
 /// Returns [`StoredValueError::Json`] for a text that is no array of strings
 /// and [`StoredValueError::Term`] for a string that is no name.
 fn read_terms(json: &str) -> Result<Vec<NgsiLdReference>, StoredValueError> {
-    serde_json::from_str::<Vec<String>>(json)?
+    sonic_rs::from_str::<Vec<String>>(json)?
         .into_iter()
         .map(|term| term.parse::<NgsiLdReference>().map_err(StoredValueError::from))
         .collect()
@@ -311,75 +320,11 @@ fn stored_elements(attribute: &AttributeName, json: &str) -> Result<Vec<Decoded>
 }
 
 /// Decode the one JSON value `json` with `seed`, refusing text after it.
-fn decode<'de, S: DeserializeSeed<'de>>(json: &'de str, seed: S) -> Result<S::Value, serde_json::Error> {
-    let mut deserializer = serde_json::Deserializer::from_str(json);
+fn decode<'de, S: DeserializeSeed<'de>>(json: &'de str, seed: S) -> Result<S::Value, sonic_rs::Error> {
+    let mut deserializer = sonic_rs::Deserializer::from_str(json);
     let value = seed.deserialize(&mut deserializer)?;
     deserializer.end()?;
     Ok(value)
-}
-
-/// Reads the stored array of a Property's values.
-#[derive(Clone, Copy)]
-struct StoredValuesSeed<'c> {
-    /// Where a refusal is recorded.
-    context: &'c DecodeContext,
-    /// The attribute, named in a refusal.
-    attribute: &'c AttributeName,
-}
-
-impl<'de> DeserializeSeed<'de> for StoredValuesSeed<'_> {
-    type Value = Vec<Decoded>;
-
-    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<Vec<Decoded>, D::Error> {
-        deserializer.deserialize_seq(self)
-    }
-}
-
-impl<'de> Visitor<'de> for StoredValuesSeed<'_> {
-    type Value = Vec<Decoded>;
-
-    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("an array of stored values")
-    }
-
-    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Vec<Decoded>, A::Error> {
-        let mut elements = Vec::with_capacity(seq.size_hint().unwrap_or(1));
-        while let Some(element) = seq.next_element_seed(StoredElementSeed {
-            context: self.context,
-            attribute: self.attribute,
-        })? {
-            elements.push(element);
-        }
-        Ok(elements)
-    }
-}
-
-/// Reads one stored value of a Property: an expanded element, or the bare
-/// scalar a plain value object is stored as.
-#[derive(Clone, Copy)]
-struct StoredElementSeed<'c> {
-    /// Where a refusal is recorded.
-    context: &'c DecodeContext,
-    /// The attribute, named in a refusal.
-    attribute: &'c AttributeName,
-}
-
-impl<'de> DeserializeSeed<'de> for StoredElementSeed<'_> {
-    type Value = Decoded;
-
-    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<Decoded, D::Error> {
-        // A JSON reader tells an object from a scalar only by reading it, so
-        // the element is captured once and read as what it turns out to be.
-        let raw = <&'de RawValue>::deserialize(deserializer)?;
-        let owner = Some(self.attribute);
-        if raw.get().starts_with('{') {
-            return ElementSeed { context: self.context, owner }
-                .deserialize(&mut serde_json::Deserializer::from_str(raw.get()))
-                .map_err(D::Error::custom);
-        }
-        let scalar = RawScalar::from_raw(raw).map_err(D::Error::custom)?;
-        Decoded::bare_scalar(scalar, owner).map_err(|refusal| self.context.refuse(refusal))
-    }
 }
 
 #[cfg(test)]
@@ -406,7 +351,7 @@ mod tests {
     fn assert_rewritten_unchanged(family: AttributeType, stored: &[&str]) {
         for text in stored {
             let form = StructuredForm::from_stored(family, &attribute(), text).expect("the stored JSON reads as a value of its family");
-            pretty_assertions::assert_eq!(serde_json::to_string(&form).expect("the form writes"), *text, "{family}");
+            pretty_assertions::assert_eq!(sonic_rs::to_string(&form).expect("the form writes"), *text, "{family}");
         }
     }
 

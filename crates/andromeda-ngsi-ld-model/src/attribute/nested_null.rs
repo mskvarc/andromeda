@@ -54,14 +54,16 @@ impl Serialize for NestedMergeMember<'_> {
 #[cfg(test)]
 mod tests {
     use crate::attribute::instance::Attribute;
-    use serde_json::{Value, json};
+    use sonic_rs::{Value, json};
 
     /// Clause 4.5.2.3: a Null written as a sub-attribute is the value of a
     /// concise Property, and is written as that Property.
     #[test]
     fn a_nested_null_is_written_as_the_property_it_stands_for() {
-        let instance: Attribute = serde_json::from_value(json!({"type": "Property", "value": 1, "unit": "urn:ngsi-ld:null"})).expect("an instance");
-        let written: Value = serde_json::to_value(&instance).expect("the instance writes");
+        let instance: Attribute = sonic_rs::from_value(&json!({"type": "Property", "value": 1, "unit": "urn:ngsi-ld:null"})).expect("an instance");
+        let written: Value = sonic_rs::to_string(&instance)
+            .and_then(|text| sonic_rs::from_str::<Value>(&text))
+            .expect("the instance writes");
         pretty_assertions::assert_eq!(written["unit"], json!({"type": "Property", "value": "urn:ngsi-ld:null"}));
     }
 }

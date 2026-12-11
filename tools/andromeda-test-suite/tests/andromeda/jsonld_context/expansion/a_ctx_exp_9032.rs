@@ -18,7 +18,7 @@ use ngsi_ld::{
     },
     model::{Entity, Lossless, NgsiLdMediaType, Proof, Property},
 };
-use serde_json::Value as Json;
+use sonic_rs::Value as Json;
 
 /// Pins: On a broker with remote @context fetching disabled, an Entity created under a user @context defining every
 /// term of its proof under another vocabulary, whose Property carries an ngsildproof written with the terms of the W3C
@@ -51,13 +51,13 @@ async fn a_ctx_exp_9032_a_broker_that_fetches_nothing_reads_a_w3c_proof_back_as_
         let retrieve = RetrieveEntity::builder().id(&store_id).format(format).build();
         let answer = send_versioned(&reader, &retrieve, None).await?;
         expect_that!(answer.status, eq(StatusCode::OK));
-        let body: Json = serde_json::from_slice(&answer.body)?;
+        let body: Json = sonic_rs::from_slice(&answer.body)?;
         expect_that!(body["address"]["ngsildproof"]["value"], eq(&proof_json()), "{format:?}");
     }
     let simplified = RetrieveEntity::builder().id(&store_id).format(Simplified).build();
     let answer = send_versioned(&reader, &simplified, None).await?;
     expect_that!(answer.status, eq(StatusCode::OK));
-    let body: Json = serde_json::from_slice(&answer.body)?;
+    let body: Json = sonic_rs::from_slice(&answer.body)?;
     expect_that!(body["address"], eq(&Json::from("Tiger Street 4")));
     Ok(())
 }

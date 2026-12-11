@@ -188,20 +188,20 @@ mod tests {
         data_integrity_context::DATA_INTEGRITY_CONTEXT_URL,
     };
     use iri_rs::IriBuf;
-    use serde_json::json;
+    use sonic_rs::json;
     use std::sync::Arc;
 
-    fn body(value: &serde_json::Value) -> ContextSpec {
+    fn body(value: &sonic_rs::Value) -> ContextSpec {
         ContextSpec::from_body(literal(value))
     }
 
-    fn literal(value: &serde_json::Value) -> JsonLiteral {
+    fn literal(value: &sonic_rs::Value) -> JsonLiteral {
         JsonLiteral::admit(&value.to_string()).expect("an admissible context")
     }
 
     /// The resolved context of `spec`, as JSON.
-    fn resolved(spec: &ContextSpec) -> serde_json::Value {
-        serde_json::from_str(spec.resolved_context().text()).expect("the resolved context is JSON")
+    fn resolved(spec: &ContextSpec) -> sonic_rs::Value {
+        sonic_rs::from_str(spec.resolved_context().text()).expect("the resolved context is JSON")
     }
 
     /// A context URL as the absolute IRI a `Link` header resolves to.

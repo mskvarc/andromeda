@@ -1,6 +1,7 @@
 //! The value one attribute-history row carries.
 
 use crate::{error::TemporalStoreError, temporal_store_invariant::TemporalStoreInvariant};
+use andromeda_json_literal::raw_json::RawJson;
 use andromeda_ngsi_ld_lexicon::{entity_type_name::EntityTypeName, reference::NgsiLdReference};
 use andromeda_ngsi_ld_model::temporal::{TemporalValue, text_annotation::TextAnnotation};
 use andromeda_postgresql_attribute_instance::{
@@ -10,7 +11,6 @@ use andromeda_postgresql_attribute_instance::{
 };
 use andromeda_postgresql_stored_values::entity_type_name_key::EntityTypeNameKey;
 use chrono::{DateTime, Utc};
-use serde_json::value::to_raw_value;
 
 /// What one attribute-history row records: the end of an instance, or an
 /// instance's value in the stored form current state holds it in.
@@ -83,7 +83,7 @@ impl AttributeHistoryValue {
                 form: geometry.form().clone(),
                 members: geometry
                     .members()
-                    .map(to_raw_value)
+                    .map(RawJson::of)
                     .transpose()
                     .map_err(TemporalStoreError::StoredJson)?
                     .map(StoredJson::new),

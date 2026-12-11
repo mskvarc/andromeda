@@ -8,7 +8,7 @@ use andromeda_test_suite::{broker, comparison::matches_document, namespace::Name
 use googletest::prelude::*;
 use http::StatusCode;
 use ngsi_ld::http::{headers::Accept, operation::RepresentationSpelling};
-use serde_json::json;
+use sonic_rs::json;
 
 /// Pins: Check that one can retrieve the temporal evolution of an entity with the simplified temporal representation
 /// Clause: 5.7.3

@@ -35,10 +35,12 @@ mod tests {
     use andromeda_json_literal::JsonLiteral;
     use andromeda_ngsi_ld_model::{attribute::merge_member::MergeMember, entity::EntityPatch};
 
-    fn read(reading: PatchReading, text: &str) -> serde_json::Value {
+    fn read(reading: PatchReading, text: &str) -> sonic_rs::Value {
         let written = JsonLiteral::admit(text).expect("a JSON text");
         let patch: EntityPatch<MergeMember> = reading.read(written.piece()).expect("a partial entity");
-        serde_json::to_value(&patch).expect("the patch writes")
+        sonic_rs::to_string(&patch)
+            .and_then(|text| sonic_rs::from_str::<sonic_rs::Value>(&text))
+            .expect("the patch writes")
     }
 
     /// Clause 4.5.2.3: in place of a member, an object naming neither a `type`
@@ -47,7 +49,7 @@ mod tests {
     fn a_member_naming_no_family_is_a_concise_property_value() {
         pretty_assertions::assert_eq!(
             read(PatchReading::Members, r#"{"speed": {"source": {"type": "Property", "value": "radar"}}}"#),
-            serde_json::json!({"speed": {"type": "Property", "value": {"source": {"type": "Property", "value": "radar"}}}})
+            sonic_rs::json!({"speed": {"type": "Property", "value": {"source": {"type": "Property", "value": "radar"}}}})
         );
     }
 
@@ -57,7 +59,7 @@ mod tests {
     fn a_fragment_naming_no_family_keeps_its_members() {
         pretty_assertions::assert_eq!(
             read(PatchReading::Fragments, r#"{"speed": {"source": {"type": "Property", "value": "radar"}}}"#),
-            serde_json::json!({"speed": {"source": {"type": "Property", "value": "radar"}}})
+            sonic_rs::json!({"speed": {"source": {"type": "Property", "value": "radar"}}})
         );
     }
 }

@@ -43,7 +43,7 @@ impl RequestDecodeBounds {
 /// # Errors
 ///
 /// Returns the reader's failure, positioned in the text.
-pub fn read_within<T: RequestBody>(bounds: Option<RequestDecodeBounds>, text: &[u8], reading: ContextReading<'_>) -> Result<T, serde_json::Error> {
+pub fn read_within<T: RequestBody>(bounds: Option<RequestDecodeBounds>, text: &[u8], reading: ContextReading<'_>) -> Result<T, sonic_rs::Error> {
     match bounds {
         Some(bounds) => T::from_bounded_request_text(text, reading, bounds.bounds()),
         None => T::from_request_text(text, reading),

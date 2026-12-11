@@ -62,7 +62,7 @@ mod tests {
         outcome::{ForwardedWriteOutcome, TransportFailure},
         provision_batch::{batch_answer::batch_outcomes, registration_fixture::uri},
     };
-    use serde_json::json;
+    use sonic_rs::json;
     use std::{collections::HashMap, sync::Arc, time::Duration};
 
     #[test]
@@ -75,8 +75,7 @@ mod tests {
                     "success": ["urn:ngsi-ld:Vehicle:2"],
                     "errors": [{"entityId": "urn:ngsi-ld:Vehicle:1", "error": {"status": 409, "type": "https://uri.etsi.org/ngsi-ld/errors/AlreadyExists", "title": "exists"}}]
                 })
-                .to_string()
-                .into_bytes(),
+                .to_string(),
             )),
         };
         let outcomes = batch_outcomes(&ids, &multi_status).into_iter().collect::<HashMap<_, _>>();

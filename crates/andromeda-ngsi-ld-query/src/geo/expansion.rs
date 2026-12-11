@@ -43,15 +43,15 @@ mod tests {
         query_error::QueryError,
     };
     use andromeda_ngsi_ld_lexicon::{identifier_length::IDENTIFIER_BYTE_LIMIT, reference::NgsiLdReferenceError};
-    use serde_json::json;
+    use sonic_rs::{JsonValueMutTrait, json};
 
     /// The clause 5.2.13 geo-query of `geoproperty`, as a request writes it.
     fn constraint(geoproperty: Option<&str>) -> GeoConstraint<Written> {
         let mut members = json!({"georel": "near;maxDistance==2000", "geometry": "Point", "coordinates": [13.4, 52.5]});
         if let (Some(members), Some(geoproperty)) = (members.as_object_mut(), geoproperty) {
-            members.insert("geoproperty".to_owned(), json!(geoproperty));
+            members.insert("geoproperty", json!(geoproperty));
         }
-        serde_json::from_value(members).expect("a readable geo-query")
+        sonic_rs::from_value(&members).expect("a readable geo-query")
     }
 
     #[tokio::test]

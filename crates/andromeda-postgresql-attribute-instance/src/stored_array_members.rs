@@ -31,10 +31,10 @@ use andromeda_ngsi_ld_lexicon::{
     reference::NgsiLdReference,
     time::value::TimeValue,
 };
-use andromeda_ngsi_ld_number::{JsonNumber, JsonNumberError, declared_number::DeclaredNumber};
+use andromeda_ngsi_ld_number::{JsonNumber, JsonNumberError, declared_number::DeclaredNumber, json_value::json_error_text::JsonErrorText};
 use andromeda_ngsi_ld_vocabulary::keyword;
 use serde::Deserialize;
-use serde_json::value::RawValue;
+use sonic_rs::LazyValue;
 use thiserror::Error;
 
 /// One scalar member of a stored array.
@@ -55,19 +55,19 @@ pub enum ArrayMember {
 struct ValueNode<'a> {
     /// The node's `@value`, absent on a node that has none.
     #[serde(rename = "@value", borrow)]
-    value: Option<&'a RawValue>,
+    value: Option<LazyValue<'a>>,
     /// The node's `@type`: one datatype IRI on a value node, an array of type
     /// IRIs on a node object; absent on a node that declares none.
     #[serde(rename = "@type", borrow)]
-    declared: Option<&'a RawValue>,
+    declared: Option<LazyValue<'a>>,
 }
 
-impl<'a> ValueNode<'a> {
+impl ValueNode<'_> {
     /// The datatype IRI the node declares; none on a node declaring none and
     /// on a node object, whose `@type` is an array of type IRIs.
-    fn datatype(&self) -> Result<Option<&'a str>, StoredArrayMemberError> {
-        match self.declared {
-            Some(declared) if declared.get().starts_with('"') => Ok(Some(serde_json::from_str(declared.get())?)),
+    fn datatype(&self) -> Result<Option<&str>, StoredArrayMemberError> {
+        match &self.declared {
+            Some(declared) if declared.as_raw_str().starts_with('"') => Ok(Some(sonic_rs::from_str(declared.as_raw_str())?)),
             Some(_) | None => Ok(None),
         }
     }
@@ -77,8 +77,8 @@ impl<'a> ValueNode<'a> {
 #[derive(Debug, Error)]
 pub enum StoredArrayMemberError {
     /// The stored text is not the JSON its codec writes.
-    #[error("a stored array value does not read as JSON: {0}")]
-    Json(#[from] serde_json::Error),
+    #[error("a stored array value does not read as JSON: {}", JsonErrorText::new(.0))]
+    Json(#[from] sonic_rs::Error),
     /// A member number has no exact decimal value.
     #[error("a stored array member is not a storable number: {0}")]
     Number(#[from] JsonNumberError),
@@ -100,8 +100,8 @@ pub fn stored_array_members(json: &StoredJson, value_type: Option<&NgsiLdReferen
     if !text.starts_with('[') {
         return Ok(Vec::new());
     }
-    serde_json::from_str::<Vec<&RawValue>>(text)?
-        .into_iter()
+    sonic_rs::from_str::<Vec<LazyValue<'_>>>(text)?
+        .iter()
         .filter_map(|member| array_member(member, value_type).transpose())
         .collect()
 }
@@ -119,15 +119,15 @@ pub fn stored_literal_members(json: &StoredJson) -> Result<Vec<ArrayMember>, Sto
     if !text.starts_with('{') {
         return Ok(Vec::new());
     }
-    let node = serde_json::from_str::<ValueNode<'_>>(text)?;
-    let (Some(keyword::JSON), Some(held)) = (node.datatype()?, node.value) else {
+    let node = sonic_rs::from_str::<ValueNode<'_>>(text)?;
+    let (Some(keyword::JSON), Some(held)) = (node.datatype()?, node.value.as_ref()) else {
         return Ok(Vec::new());
     };
-    if !held.get().starts_with('[') {
+    if !held.as_raw_str().starts_with('[') {
         return Ok(scalar(held)?.into_iter().collect());
     }
-    serde_json::from_str::<Vec<&RawValue>>(held.get())?
-        .into_iter()
+    sonic_rs::from_str::<Vec<LazyValue<'_>>>(held.as_raw_str())?
+        .iter()
         .filter_map(|element| scalar(element).transpose())
         .collect()
 }
@@ -135,17 +135,18 @@ pub fn stored_literal_members(json: &StoredJson) -> Result<Vec<ArrayMember>, Sto
 /// The value `member` holds: itself when it is a scalar, its `@value` when it
 /// is a node whose `@value` is one, read as the value `value_type` or its own
 /// `@type` declares, and as itself when the node is a JSON literal.
-fn array_member(member: &RawValue, value_type: Option<&NgsiLdReference>) -> Result<Option<ArrayMember>, StoredArrayMemberError> {
-    if !member.get().starts_with('{') {
+fn array_member(member: &LazyValue<'_>, value_type: Option<&NgsiLdReference>) -> Result<Option<ArrayMember>, StoredArrayMemberError> {
+    if !member.as_raw_str().starts_with('{') {
         return scalar(member)?.map(|held| declared(held, None, value_type)).transpose().map(Option::flatten);
     }
-    let node = serde_json::from_str::<ValueNode<'_>>(member.get())?;
+    let node = sonic_rs::from_str::<ValueNode<'_>>(member.as_raw_str())?;
     let own_datatype = node.datatype()?;
     if own_datatype == Some(keyword::JSON) {
-        return node.value.map(scalar).transpose().map(Option::flatten);
+        return node.value.as_ref().map(scalar).transpose().map(Option::flatten);
     }
     let datatype = own_datatype.and_then(|datatype| datatype.parse::<NgsiLdReference>().ok());
     node.value
+        .as_ref()
         .map(scalar)
         .transpose()?
         .flatten()
@@ -186,11 +187,11 @@ fn declared(
 ///
 /// The text is JSON its codec wrote, which never opens with whitespace, so its
 /// first byte names its type.
-fn scalar(value: &RawValue) -> Result<Option<ArrayMember>, StoredArrayMemberError> {
-    let text = value.get();
+fn scalar(value: &LazyValue<'_>) -> Result<Option<ArrayMember>, StoredArrayMemberError> {
+    let text = value.as_raw_str();
     match text.as_bytes().first() {
-        Some(b'"') => Ok(Some(ArrayMember::Text(serde_json::from_str(text)?))),
-        Some(b't' | b'f') => Ok(Some(ArrayMember::Boolean(serde_json::from_str(text)?))),
+        Some(b'"') => Ok(Some(ArrayMember::Text(sonic_rs::from_str(text)?))),
+        Some(b't' | b'f') => Ok(Some(ArrayMember::Boolean(sonic_rs::from_str(text)?))),
         Some(b'-' | b'0'..=b'9') => Ok(Some(ArrayMember::Number(text.parse()?))),
         Some(_) | None => Ok(None),
     }
@@ -202,13 +203,13 @@ mod tests {
         stored_array_members::{ArrayMember, stored_array_members, stored_literal_members},
         stored_json::StoredJson,
     };
+    use andromeda_json_literal::raw_json::RawJson;
     use andromeda_ngsi_ld_lexicon::time::value::TimeValueForm;
     use andromeda_ngsi_ld_number::JsonNumber;
     use pretty_assertions::{assert_eq, assert_ne};
-    use serde_json::value::RawValue;
 
     fn stored(text: &str) -> StoredJson {
-        StoredJson::new(RawValue::from_string(text.to_owned()).expect("JSON"))
+        StoredJson::new(RawJson::validated(text.to_owned()).expect("JSON"))
     }
 
     fn members(text: &str) -> Vec<ArrayMember> {

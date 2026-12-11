@@ -60,12 +60,12 @@ mod tests {
         relation_reading::{AreaCondition, RelationReading},
     };
     use pretty_assertions::assert_eq;
-    use serde_json::json;
+    use sonic_rs::json;
 
     const LOCATION: &str = "https://uri.etsi.org/ngsi-ld/location";
 
-    fn geometry(value: &serde_json::Value) -> Geometry {
-        serde_json::from_value(value.clone()).expect("a valid geometry")
+    fn geometry(value: &sonic_rs::Value) -> Geometry {
+        sonic_rs::from_value(value).expect("a valid geometry")
     }
 
     fn point(longitude: f64, latitude: f64) -> Geometry {

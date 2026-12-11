@@ -7,7 +7,7 @@ use crate::{
 use andromeda_test_suite::{broker, comparison::matches_document, namespace::Namespace};
 use googletest::prelude::*;
 use ngsi_ld::model::NgsiLdMediaType;
-use serde_json::json;
+use sonic_rs::json;
 
 /// Pins: Check that one can create an entity with one or more scopes
 /// Clause: 4.18

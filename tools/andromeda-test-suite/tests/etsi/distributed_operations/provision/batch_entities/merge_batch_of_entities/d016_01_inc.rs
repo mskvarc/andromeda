@@ -17,6 +17,7 @@ use andromeda_test_suite::{broker, context_source::ContextSource, namespace::Nam
 use googletest::prelude::*;
 use http::{Method, StatusCode};
 use ngsi_ld::model::NgsiLdMediaType;
+use sonic_rs::JsonValueTrait;
 
 /// Pins: Check that if one requests the Context Broker to merge a batch of entities that match an inclusive
 /// registration, they are merged on the Context Source too.
@@ -55,7 +56,7 @@ async fn d016_01_inc_merge_batch_entities_on_both_context_broker_and_context_sou
         .entity_type("Vehicle")
         .send()
         .await?;
-    expect_that!(json_body(&received)?.pointer("/0/speed"), some(anything()));
+    expect_that!(json_body(&received)?.pointer(&sonic_rs::pointer![0, "speed"]), some(anything()));
     delete_vehicles(&broker, &namespace).await?;
     unregister(&broker, &namespace, 1).await
 }

@@ -14,16 +14,17 @@ use crate::{
     linear_ring::LinearRing,
     position::Position,
 };
+use andromeda_ngsi_ld_number::json_value::json_error_text::JsonErrorText;
 use geojson::{Geometry as GeoJsonGeometry, GeometryValue, Position as GeoJsonPosition};
-use serde_json::Value;
+use sonic_rs::Value;
 use thiserror::Error;
 
 /// Why the oracle refused a value.
 #[derive(Debug, Error)]
 pub(crate) enum OracleRefusal {
     /// The `geojson` crate does not read the value as a geometry object.
-    #[error("not a GeoJSON geometry: {0}")]
-    NotGeojson(#[from] serde_json::Error),
+    #[error("not a GeoJSON geometry: {}", JsonErrorText::new(.0))]
+    NotGeojson(#[from] sonic_rs::Error),
     /// The geometry is one the domain model refuses.
     #[error(transparent)]
     Geometry(#[from] GeometryError),
@@ -31,7 +32,7 @@ pub(crate) enum OracleRefusal {
 
 /// Read `value` through the `geojson` crate.
 pub(crate) fn through_geojson(value: &Value) -> Result<GeometryForm, OracleRefusal> {
-    let geometry: GeoJsonGeometry = serde_json::from_value(value.clone())?; // clone: from_value takes its input by value, and the caller keeps its copy
+    let geometry: GeoJsonGeometry = sonic_rs::from_value(value)?;
     Ok(decode(&geometry.value)?.with_uniform_arity()?)
 }
 

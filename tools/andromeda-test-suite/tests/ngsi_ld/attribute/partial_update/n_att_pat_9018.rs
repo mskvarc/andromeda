@@ -7,7 +7,7 @@ use ngsi_ld::{
     http::headers::Accept,
     model::{Attribute, AttributeKind, AttributeName, Entity, ErrorType, JsonProperty, NgsiLdMediaType, RawJson},
 };
-use serde_json::json;
+use sonic_rs::json;
 
 /// Pins: Create Entity and Partial Attribute Update of a `JsonProperty` whose json holds urn:ngsi-ld:null under a key
 /// answer 400 `BadRequestData`, and the held json is unchanged

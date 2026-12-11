@@ -16,7 +16,7 @@ use ngsi_ld::{
     query::IdPattern,
     registration::{CSourceRegistration, DistributedOperation, EntityInfo, RegistrationInfo, RegistrationMode},
 };
-use serde_json::Value;
+use sonic_rs::{Array, JsonContainerTrait, JsonValueTrait, Value};
 use std::str;
 
 /// Pins: Add Attributes to Temporal Evolution of an Entity with a scope history and speed, matched by an inclusive
@@ -61,16 +61,28 @@ async fn n_fed_tmp_9012_a_temporal_add_attributes_forwards_every_scope_instance(
     let forwarded = source.received_matching(&forwarded_request).await?;
     expect_that!(forwarded, len(eq(1)));
     let forwarded_body = forwarded.first().or_fail()?.body.as_slice();
-    let document: Value = serde_json::from_slice(forwarded_body)?;
-    expect_that!(document.pointer("/scope").and_then(Value::as_array).map(Vec::len), some(eq(2)));
-    expect_that!(document.pointer("/scope/0/value").and_then(Value::as_str), some(eq("/Madrid/Gardens")));
+    let document: Value = sonic_rs::from_slice(forwarded_body)?;
     expect_that!(
-        document.pointer("/scope/0/observedAt").and_then(Value::as_str),
+        document.pointer(&sonic_rs::pointer!["scope"]).and_then(Value::as_array).map(Array::len),
+        some(eq(2))
+    );
+    expect_that!(
+        document.pointer(&sonic_rs::pointer!["scope", 0, "value"]).and_then(Value::as_str),
+        some(eq("/Madrid/Gardens"))
+    );
+    expect_that!(
+        document.pointer(&sonic_rs::pointer!["scope", 0, "observedAt"]).and_then(Value::as_str),
         some(eq("2025-01-01T00:00:00Z"))
     );
-    expect_that!(document.pointer("/scope/1/value").and_then(Value::as_str), some(eq("urn:ngsi-ld:null")));
-    expect_that!(document.pointer("/scope/1/deletedAt").and_then(Value::as_str), some(eq("2025-01-02T00:00:00Z")));
-    expect_that!(document.pointer("/speed"), some(anything()));
+    expect_that!(
+        document.pointer(&sonic_rs::pointer!["scope", 1, "value"]).and_then(Value::as_str),
+        some(eq("urn:ngsi-ld:null"))
+    );
+    expect_that!(
+        document.pointer(&sonic_rs::pointer!["scope", 1, "deletedAt"]).and_then(Value::as_str),
+        some(eq("2025-01-02T00:00:00Z"))
+    );
+    expect_that!(document.pointer(&sonic_rs::pointer!["speed"]), some(anything()));
     let forwarded_text = str::from_utf8(forwarded_body)?;
     expect_that!(forwarded_text, not(contains_substring("2025-01-01T00:00:01Z")));
     expect_that!(forwarded_text, not(contains_substring("2025-01-01T00:00:02Z")));

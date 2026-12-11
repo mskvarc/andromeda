@@ -16,7 +16,7 @@ use ngsi_ld::{
     http::ContextDelivery,
     model::{Attribute, Entity, EntityFragment, Input, NgsiLdMediaType, Property, Value, ValuePatch},
 };
-use serde_json::json;
+use sonic_rs::json;
 
 /// The terms of the `@context` the cases register.
 const TERMS: [&str; 2] = ["Building", "buildingDetails"];

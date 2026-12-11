@@ -28,7 +28,7 @@ use ngsi_ld::{
     model::NgsiLdMediaType,
     subscription::{Activation, SubscriptionId},
 };
-use serde_json::json;
+use sonic_rs::{JsonValueMutTrait, json};
 
 /// The members of the retrieved `notification` the case leaves uncompared.
 const NOTIFICATION_STATE: [&str; 6] = ["lastNotification", "lastSuccess", "lastFailure", "timesSent", "timesFailed", "status"];

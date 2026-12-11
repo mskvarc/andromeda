@@ -9,7 +9,7 @@ use crate::{
 use andromeda_test_suite::{broker, namespace::Namespace};
 use googletest::prelude::*;
 use ngsi_ld::model::NgsiLdMediaType;
-use serde_json::{Value, json};
+use sonic_rs::{Value, json};
 use url::Url;
 
 /// Serves the merged `@context` the annex prints and answers its URL.

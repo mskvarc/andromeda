@@ -13,7 +13,7 @@ use ngsi_ld::{
     http::{UncheckedDocument, operation::BatchUpsert},
     model::{Lossless, NgsiLdMediaType},
 };
-use serde_json::json;
+use sonic_rs::json;
 
 /// Pins: Check that one can upsert a batch of two valid entities and one invalid entity
 /// Clause: 5.6.8

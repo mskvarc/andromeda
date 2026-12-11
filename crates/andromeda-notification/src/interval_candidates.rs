@@ -101,7 +101,7 @@ mod tests {
     use chrono::{DateTime, Utc};
     use futures::{StreamExt, stream};
     use pretty_assertions::assert_eq;
-    use serde_json::json;
+    use sonic_rs::json;
     use std::sync::{Arc, Mutex};
 
     /// The stored entities in identifier order, served a window at a time as
@@ -197,7 +197,7 @@ mod tests {
 
     fn vehicle(id: &str) -> EntityState {
         let document = json!([{"@id": id, "@type": [VEHICLE]}]);
-        EntityState::from_slice(&serde_json::to_vec(&document).expect("JSON")).expect("a stored entity decodes")
+        EntityState::from_slice(&sonic_rs::to_vec(&document).expect("JSON")).expect("a stored entity decodes")
     }
 
     fn vehicles(count: usize) -> Vec<String> {

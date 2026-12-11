@@ -123,7 +123,7 @@ mod tests {
         namespace_expander::EXAMPLE_NAMESPACE,
         scope::scope_query::ScopeQuery,
     };
-    use serde_json::{Value, json};
+    use sonic_rs::{JsonContainerTrait, JsonValueMutTrait, Value, json};
 
     fn registration(extra: &Value) -> ContextSourceRegistration {
         let mut document = json!({
@@ -135,9 +135,9 @@ mod tests {
             "modifiedAt": "2024-01-02T00:00:00Z"
         });
         if let (Some(members), Some(added)) = (document.as_object_mut(), extra.as_object()) {
-            members.extend(added.iter().map(|(name, value)| (name.clone(), value.clone())));
+            members.extend(added.iter());
         }
-        serde_json::from_value(document).expect("a registration")
+        sonic_rs::from_value(&document).expect("a registration")
     }
 
     const NONE: RegistrationFilters<'static> = RegistrationFilters {

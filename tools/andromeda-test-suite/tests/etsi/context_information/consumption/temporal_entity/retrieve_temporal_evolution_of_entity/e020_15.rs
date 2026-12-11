@@ -19,7 +19,7 @@ use ngsi_ld::{
     http::{headers::Accept, operation::RepresentationSpelling},
     model::{Input, JsonProperty, evolution::TemporalEntity},
 };
-use serde_json::{Value, json};
+use sonic_rs::{JsonContainerTrait, JsonValueTrait, Value, json};
 
 /// The Vehicle `urn:ngsi-ld:Vehicle:<ns>-1` of the cases: JSON speeds of 120, 80 and 100 observed at 12:03, 12:05 and
 /// 12:07 on 2020-08-01 in UTC.
@@ -71,9 +71,9 @@ async fn e020_15_01_retrieve_the_normalized_temporal_representation_of_an_entity
     });
     expect_that!(&body, matches_document(expected).hiding("instanceId"));
     expect_that!(
-        body.get("speed")
-            .and_then(Value::as_array)
-            .is_some_and(|instances| instances.iter().all(|instance| !instance.pointer("/json/value").is_some_and(Value::is_f64))),
+        body.get("speed").and_then(Value::as_array).is_some_and(|instances| instances
+            .iter()
+            .all(|instance| !instance.pointer(&sonic_rs::pointer!["json", "value"]).is_some_and(Value::is_f64))),
         is_true()
     );
 

@@ -18,7 +18,7 @@ use andromeda_ngsi_ld_model::registration::ContextSourceRegistration;
 use andromeda_ngsi_ld_request::options::UpsertMode;
 use andromeda_tenancy::{context_source_alias::ContextSourceAliases, tenant_ref::TenantRef};
 use http::StatusCode;
-use serde_json::json;
+use sonic_rs::json;
 use std::sync::Arc;
 use wiremock::{MockServer, ResponseTemplate};
 
@@ -37,7 +37,7 @@ const ATTRS_PATH: &str = "/ngsi-ld/v1/entities/urn:ngsi-ld:Vehicle:1/attrs";
 /// A registration of `source` advertising `operations`, with a cooldown of
 /// its own, so a failure holds it back under the broker's default policy.
 fn registration(source: &MockServer, operations: &[&str]) -> ContextSourceRegistration {
-    serde_json::from_value(json!({
+    sonic_rs::from_value(&json!({
         "id": "urn:ngsi-ld:ContextSourceRegistration:upsert",
         "type": "ContextSourceRegistration",
         "endpoint": endpoint(source),

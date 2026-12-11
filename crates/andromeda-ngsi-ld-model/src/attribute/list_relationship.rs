@@ -42,8 +42,8 @@ mod tests {
         let prefix = "urn:ngsi-ld:GtfsStopTimeUpdate:";
         let member = format!("{prefix}{}", "u".repeat(6000 - prefix.len()));
         let json =
-            serde_json::json!({"type": "ListRelationship", "objectList": ["urn:ngsi-ld:Entity:1", member], "previousObjectList": ["urn:ngsi-ld:Entity:0"]});
-        let attr: Attribute = serde_json::from_value(json).expect("a long member is a URI");
+            sonic_rs::json!({"type": "ListRelationship", "objectList": ["urn:ngsi-ld:Entity:1", member], "previousObjectList": ["urn:ngsi-ld:Entity:0"]});
+        let attr: Attribute = sonic_rs::from_value(&json).expect("a long member is a URI");
         let Attribute::ListRelationship(lr) = &attr else {
             panic!("expected ListRelationship");
         };

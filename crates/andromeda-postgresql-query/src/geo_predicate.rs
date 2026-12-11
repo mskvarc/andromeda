@@ -386,7 +386,7 @@ mod tests {
     fn point_query(georel: GeoRel, geoproperty: &str) -> CompiledGeoQuery {
         CompiledGeoQuery::new(
             georel,
-            serde_json::from_value::<Geometry>(serde_json::json!({ "type": "Point", "coordinates": [1.0, 2.0] })).expect("point parses"),
+            sonic_rs::from_value::<Geometry>(&sonic_rs::json!({ "type": "Point", "coordinates": [1.0, 2.0] })).expect("point parses"),
             iri(geoproperty),
         )
     }
@@ -399,7 +399,7 @@ mod tests {
     fn point_query_3d(georel: GeoRel, geoproperty: &str) -> CompiledGeoQuery {
         CompiledGeoQuery::new(
             georel,
-            serde_json::from_value::<Geometry>(serde_json::json!({ "type": "Point", "coordinates": [1.0, 2.0, 3.0] })).expect("point with altitude parses"),
+            sonic_rs::from_value::<Geometry>(&sonic_rs::json!({ "type": "Point", "coordinates": [1.0, 2.0, 3.0] })).expect("point with altitude parses"),
             iri(geoproperty),
         )
     }
@@ -684,7 +684,7 @@ mod tests {
                 max_distance: max_distance.map(|metres| PositiveDistance::from_str(metres).expect("positive distance")),
                 min_distance: min_distance.map(|metres| PositiveDistance::from_str(metres).expect("positive distance")),
             },
-            serde_json::from_value::<Geometry>(serde_json::json!({ "type": "Point", "coordinates": [longitude, latitude] })).expect("point parses"),
+            sonic_rs::from_value::<Geometry>(&sonic_rs::json!({ "type": "Point", "coordinates": [longitude, latitude] })).expect("point parses"),
             iri(CUSTOM_GEOPROPERTY),
         )
     }

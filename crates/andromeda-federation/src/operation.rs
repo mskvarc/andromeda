@@ -210,7 +210,7 @@ impl ForwardingOperation {
 mod tests {
     use crate::operation::{ForwardingOperation, ProvisionResource};
     use andromeda_ngsi_ld_model::registration::{ContextSourceRegistration, operation::CsrOperation};
-    use serde_json::json;
+    use sonic_rs::json;
     use std::str::FromStr;
 
     fn registration(operations: Option<&[&str]>) -> ContextSourceRegistration {
@@ -226,7 +226,7 @@ mod tests {
         if let Some(operations) = operations {
             document["operations"] = json!(operations);
         }
-        serde_json::from_value(document).expect("valid registration")
+        sonic_rs::from_value(&document).expect("valid registration")
     }
 
     #[test]

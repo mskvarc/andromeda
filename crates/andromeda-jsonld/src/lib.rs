@@ -108,6 +108,7 @@ andromeda_architecture_checks::dependency_boundary! {
         "andromeda-http-headers",
         "andromeda-json-literal",
         "andromeda-ngsi-ld-lexicon",
+        "andromeda-ngsi-ld-number",
         "andromeda-ngsi-ld-query",
         "andromeda-ngsi-ld-representation",
         "andromeda-ngsi-ld-vocabulary",
@@ -115,7 +116,7 @@ andromeda_architecture_checks::dependency_boundary! {
         "andromeda-persistence-failure",
         "andromeda-retry",
     ],
-    allow_workspace_dev_dependencies: ["andromeda-ngsi-ld-number"],
+    allow_workspace_dev_dependencies: [],
     allow_production_dependencies: ["reqwest", "tokio"],
 }
 

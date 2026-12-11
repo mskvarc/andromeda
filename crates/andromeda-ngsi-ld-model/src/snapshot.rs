@@ -261,6 +261,7 @@ mod tests {
     };
     use andromeda_ngsi_ld_query::geo::reference_geometry::ReferenceGeometry;
     use chrono::{DateTime, TimeDelta, TimeZone, Utc};
+    use sonic_rs::JsonValueTrait;
     use std::num::NonZeroU32;
 
     #[test]
@@ -294,7 +295,7 @@ mod tests {
 
     #[test]
     fn snapshot_status_serializes_preparing() {
-        let serialized = serde_json::to_string(&SnapshotStatus::Preparing).expect("serialize");
+        let serialized = sonic_rs::to_string(&SnapshotStatus::Preparing).expect("serialize");
         pretty_assertions::assert_eq!(serialized, "\"preparing\"");
     }
 
@@ -325,7 +326,7 @@ mod tests {
     #[test]
     fn parse_snapshot_query_minimal() {
         let json = r#"{"type":"Query","entities": [{"type": "Vehicle"}]}"#;
-        let query: Query = serde_json::from_str(json).expect("parse");
+        let query: Query = sonic_rs::from_str(json).expect("parse");
         assert!(query.entities.is_some());
         let entities = query.entities.unwrap();
         pretty_assertions::assert_eq!(entities.len(), 1);
@@ -345,7 +346,7 @@ mod tests {
             "attrs": ["speed", "fuel"],
             "omit": ["name"]
         }"#;
-        let query: Query = serde_json::from_str(json).expect("parse");
+        let query: Query = sonic_rs::from_str(json).expect("parse");
         assert!(query.entities.is_some());
         pretty_assertions::assert_eq!(query.q.as_ref().map(ToString::to_string).as_deref(), Some("speed>50"));
         assert!(query.geo_q.is_some());
@@ -354,15 +355,20 @@ mod tests {
         let ReferenceGeometry::Read(geometry) = geo.reference else {
             panic!("JSON coordinates are read at decoding");
         };
-        pretty_assertions::assert_eq!(serde_json::to_value(geometry.to_geojson()).expect("geometry serializes")["type"], "Polygon");
+        pretty_assertions::assert_eq!(
+            sonic_rs::to_string(&geometry.to_geojson())
+                .and_then(|text| sonic_rs::from_str::<sonic_rs::Value>(&text))
+                .expect("geometry serializes")["type"],
+            "Polygon"
+        );
         pretty_assertions::assert_eq!(query.scope_q.as_ref().map(ToString::to_string).as_deref(), Some("/Madrid"));
         pretty_assertions::assert_eq!(query.attrs.unwrap().len(), 2);
         pretty_assertions::assert_eq!(query.omit.unwrap().len(), 1);
     }
 
     /// Build a `temporalQ` payload with the given members spliced in.
-    fn temporal_q(members: &str) -> Result<TemporalQuery, serde_json::Error> {
-        serde_json::from_str::<Query>(&format!(
+    fn temporal_q(members: &str) -> Result<TemporalQuery, sonic_rs::Error> {
+        sonic_rs::from_str::<Query>(&format!(
             r#"{{"type":"Query","entities": [{{"type": "Vehicle"}}], "temporalQ": {{{members}}}}}"#
         ))
         .map(|query| query.temporal_q.expect("temporalQ present"))
@@ -405,8 +411,10 @@ mod tests {
             .modified_at(instant)
             .expires_at(instant)
             .build();
-        let value = serde_json::to_value(&snapshot).expect("a snapshot serialises");
-        pretty_assertions::assert_eq!(value["snapshotStatus"], serde_json::json!("preparing"));
+        let value = sonic_rs::to_string(&snapshot)
+            .and_then(|text| sonic_rs::from_str::<sonic_rs::Value>(&text))
+            .expect("a snapshot serialises");
+        pretty_assertions::assert_eq!(value["snapshotStatus"], sonic_rs::json!("preparing"));
         assert!(value.get("status").is_none(), "{value}");
         assert!(value.get("snapshotQueriesDetails").is_some(), "{value}");
         assert!(value.get("snapshotTemporalQueriesDetails").is_some(), "{value}");
@@ -421,7 +429,7 @@ mod tests {
     /// the body it was parsed from.
     #[test]
     fn a_snapshot_round_trips_through_its_typed_model() {
-        let body = serde_json::json!({
+        let body = sonic_rs::json!({
             "id": "urn:ngsi-ld:Snapshot:1",
             "type": "Snapshot",
             "snapshotQueries": [{"type": "Query", "entities": [{"type": "Vehicle"}]}],
@@ -447,8 +455,13 @@ mod tests {
             "expiresAt": "2024-01-01T01:00:00Z",
             "lastUsedAt": "2024-01-01T00:00:06Z"
         });
-        let snapshot = serde_json::from_value::<Snapshot>(body.clone()).expect("the body decodes to the typed Snapshot");
-        pretty_assertions::assert_eq!(serde_json::to_value(&snapshot).expect("the snapshot serialises"), body);
+        let snapshot = sonic_rs::from_value::<Snapshot>(&body).expect("the body decodes to the typed Snapshot");
+        pretty_assertions::assert_eq!(
+            sonic_rs::to_string(&snapshot)
+                .and_then(|text| sonic_rs::from_str::<sonic_rs::Value>(&text))
+                .expect("the snapshot serialises"),
+            body
+        );
     }
 
     /// The broker-minted snapshot timestamps keep their sub-second remainder
@@ -466,7 +479,9 @@ mod tests {
             .expires_at(instant)
             .build();
 
-        let rendered = serde_json::to_value(snapshot).expect("snapshot serializes");
+        let rendered = sonic_rs::to_string(&snapshot)
+            .and_then(|text| sonic_rs::from_str::<sonic_rs::Value>(&text))
+            .expect("snapshot serializes");
         pretty_assertions::assert_eq!(rendered["createdAt"], "2024-01-01T00:00:00.750Z");
         pretty_assertions::assert_eq!(rendered["modifiedAt"], "2024-01-01T00:00:00.750Z");
         pretty_assertions::assert_eq!(rendered["expiresAt"], "2024-01-01T00:00:00.750Z");
@@ -485,7 +500,9 @@ mod tests {
             .snapshot_priority(SnapshotPriority::DEFAULT)
             .snapshot_status(SnapshotStatus::Success)
             .build();
-        let rendered = serde_json::to_value(notification).expect("notification serializes");
+        let rendered = sonic_rs::to_string(&notification)
+            .and_then(|text| sonic_rs::from_str::<sonic_rs::Value>(&text))
+            .expect("notification serializes");
         pretty_assertions::assert_eq!(rendered["notifiedAt"], "2026-10-19T16:27:34.800524Z");
         pretty_assertions::assert_eq!(rendered["expiresAt"], "2026-10-19T16:27:34.800524Z");
     }
@@ -502,7 +519,9 @@ mod tests {
             .modified_at(january_first())
             .expires_at(january_first())
             .build();
-        let rendered = serde_json::to_value(snapshot.build_notification()).expect("notification serializes");
+        let rendered = sonic_rs::to_string(&snapshot.build_notification())
+            .and_then(|text| sonic_rs::from_str::<sonic_rs::Value>(&text))
+            .expect("notification serializes");
         let notified_at = rendered["notifiedAt"].as_str().expect("notifiedAt is a string");
         assert!(notified_at.parse::<NgsiLdDateTime>().is_ok(), "{notified_at}");
     }
@@ -551,7 +570,7 @@ mod tests {
 
     #[test]
     fn parse_snapshot_query_rejects_invalid() {
-        let result = serde_json::from_str::<Query>("not valid json");
+        let result = sonic_rs::from_str::<Query>("not valid json");
         assert!(result.is_err());
     }
 

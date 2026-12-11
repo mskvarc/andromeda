@@ -53,7 +53,7 @@ mod tests {
     use crate::written_members::written_member_names;
     use andromeda_ngsi_ld_entity::document::EntityDocument;
     use andromeda_ngsi_ld_lexicon::attribute_name::AttributeName;
-    use serde_json::json;
+    use sonic_rs::json;
 
     /// Clause 5.6.2.5: the report names the scope and the entity expiry a
     /// fragment writes beside its attributes, by expanded name, in order.
@@ -65,7 +65,7 @@ mod tests {
             "https://example.org/z": [{"@type": ["https://uri.etsi.org/ngsi-ld/Property"], "https://uri.etsi.org/ngsi-ld/hasValue": [{"@value": 1}]}],
             "https://example.org/a": [{"@type": ["https://uri.etsi.org/ngsi-ld/Property"], "https://uri.etsi.org/ngsi-ld/hasValue": [{"@value": 2}]}]
         }]);
-        let document = EntityDocument::from_slice(&serde_json::to_vec(&fragment).expect("JSON")).expect("a written fragment");
+        let document = EntityDocument::from_slice(&sonic_rs::to_vec(&fragment).expect("JSON")).expect("a written fragment");
         let names = written_member_names(&document).expect("the core members are attribute names");
         pretty_assertions::assert_eq!(
             names.iter().map(AttributeName::as_str).collect::<Vec<_>>(),

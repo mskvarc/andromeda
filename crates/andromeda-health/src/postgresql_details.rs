@@ -33,7 +33,7 @@ pub enum PostgreSqlDetails {
 #[cfg(test)]
 mod tests {
     use crate::postgresql_details::PostgreSqlDetails;
-    use serde_json::json;
+    use sonic_rs::json;
 
     #[test]
     fn a_reachable_pool_serialises_its_statistics_as_numbers() {
@@ -44,7 +44,7 @@ mod tests {
             pool_size: 5,
         };
         pretty_assertions::assert_eq!(
-            serde_json::to_value(&details).expect("serialises"),
+            sonic_rs::to_value(&details).expect("serialises"),
             json!({"idleConnections": 3, "maxConnections": 8, "pingLatencyMs": 2, "poolSize": 5})
         );
     }
@@ -54,15 +54,15 @@ mod tests {
         let details = PostgreSqlDetails::Unreachable {
             error: "connection refused".to_owned(),
         };
-        pretty_assertions::assert_eq!(serde_json::to_value(&details).expect("serialises"), json!({"error": "connection refused"}));
+        pretty_assertions::assert_eq!(sonic_rs::to_value(&details).expect("serialises"), json!({"error": "connection refused"}));
     }
 
     #[test]
     fn each_variant_reads_back_from_its_own_members() {
-        let unreachable: PostgreSqlDetails = serde_json::from_value(json!({"error": "down"})).expect("parses");
+        let unreachable: PostgreSqlDetails = sonic_rs::from_value(&json!({"error": "down"})).expect("parses");
         pretty_assertions::assert_eq!(unreachable, PostgreSqlDetails::Unreachable { error: "down".to_owned() });
         let reachable: PostgreSqlDetails =
-            serde_json::from_value(json!({"idleConnections": 0, "maxConnections": 2, "pingLatencyMs": 1, "poolSize": 2})).expect("parses");
+            sonic_rs::from_value(&json!({"idleConnections": 0, "maxConnections": 2, "pingLatencyMs": 1, "poolSize": 2})).expect("parses");
         pretty_assertions::assert_eq!(
             reachable,
             PostgreSqlDetails::Reachable {

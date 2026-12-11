@@ -42,7 +42,7 @@ mod tests {
         engine::{core_iri_terms::without_core_iri_terms, processor::JsonLdEngine},
         test_documents::literal,
     };
-    use serde_json::json;
+    use sonic_rs::json;
 
     #[tokio::test]
     async fn a_term_for_a_core_iri_is_left_out_and_every_other_term_is_kept() {

@@ -12,7 +12,7 @@ use crate::reassembly_harness::{
 };
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::registration::ContextSourceRegistration;
-use serde_json::{Value, json};
+use sonic_rs::{JsonValueTrait, Value, json};
 use std::time::Duration;
 use tokio::time::timeout;
 use wiremock::ResponseTemplate;

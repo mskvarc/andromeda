@@ -9,7 +9,7 @@ use andromeda_test_suite::{broker, cleanup::Cleanup, namespace::Namespace, probl
 use googletest::prelude::*;
 use http::StatusCode;
 use ngsi_ld::{http::headers::Accept, registration::RegistrationFragment};
-use serde_json::json;
+use sonic_rs::{JsonValueTrait, json};
 
 /// Pins: Check that one can update a context source registration by id
 /// Clause: 5.9.3
@@ -39,7 +39,7 @@ async fn e034_01_01_update_a_context_source_registration_by_id() -> Result<()> {
 
     let retrieved = broker.with_accept(Accept::any()).with_responses().registrations().retrieve(id).send().await;
     let body = json_body(&retrieved?)?;
-    expect_that!(body.pointer("/endpoint"), some(eq(&json!(new_endpoint.as_str()))));
+    expect_that!(body.pointer(&sonic_rs::pointer!["endpoint"]), some(eq(&json!(new_endpoint.as_str()))));
 
     broker.registrations().delete(id).send().await?;
     Ok(())

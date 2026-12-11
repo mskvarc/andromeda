@@ -109,8 +109,8 @@ fn number_of(id: &Identifier) -> u32 {
 }
 
 fn row(id: &Identifier) -> StoredEntry<RetrievedEntity> {
-    let document = serde_json::json!([{ "@id": id.as_str(), "@type": [VEHICLE] }]);
-    let state = EntityState::from_slice(&serde_json::to_vec(&document).expect("JSON")).expect("a stored state");
+    let document = sonic_rs::json!([{ "@id": id.as_str(), "@type": [VEHICLE] }]);
+    let state = EntityState::from_slice(&sonic_rs::to_vec(&document).expect("JSON")).expect("a stored state");
     let at = "2026-12-01T00:00:00Z".parse().expect("an RFC 3339 instant");
     StoredEntry::Read(RetrievedEntity {
         state: Arc::new(state),

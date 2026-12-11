@@ -8,6 +8,7 @@ use googletest::{
     matcher::{Matcher, MatcherBase, MatcherResult},
 };
 use ngsi_ld::model::{Completeness, Entity, Output, Projected, Representation};
+use sonic_rs::{JsonValueTrait, ValueRef};
 
 /// Matches an entity whose attribute `name` meets an attribute matcher.
 #[derive(Debug, Clone, MatcherBase)]
@@ -178,11 +179,11 @@ pub fn projected_member_count(entity: &Entity<Output, Projected>) -> usize {
 /// instance, or the number of its instances when it has several, which the document writes as an array.
 #[must_use]
 pub fn attribute_members(entity: &Entity<Output>, name: &str) -> Option<usize> {
-    let rendered = serde_json::from_str::<serde_json::Value>(&entity.render(Representation::Normalized).to_string()).ok()?;
-    match rendered.get(name)? {
-        serde_json::Value::Object(members) => Some(members.len()),
-        serde_json::Value::Array(instances) => Some(instances.len()),
-        serde_json::Value::Null | serde_json::Value::Bool(_) | serde_json::Value::Number(_) | serde_json::Value::String(_) => None,
+    let rendered = sonic_rs::from_str::<sonic_rs::Value>(&entity.render(Representation::Normalized).to_string()).ok()?;
+    match rendered.get(name)?.as_ref() {
+        ValueRef::Object(members) => Some(members.len()),
+        ValueRef::Array(instances) => Some(instances.len()),
+        ValueRef::Null | ValueRef::Bool(_) | ValueRef::Number(_) | ValueRef::String(_) => None,
     }
 }
 

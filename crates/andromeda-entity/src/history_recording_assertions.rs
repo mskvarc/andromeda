@@ -11,15 +11,23 @@
 use andromeda_context_commit::{atomic_write::AtomicWrite, history_record::HistoryRecord};
 use andromeda_ngsi_ld_vocabulary::expanded::properties;
 use pretty_assertions::assert_eq;
-use serde_json::{Map, Value};
+use sonic_rs::{JsonContainerTrait, JsonValueTrait, Object, Value};
 use std::collections::BTreeSet;
 
 /// The one observation a write records, encoded as stored, or `None` when it
 /// records none.
 pub(crate) fn recorded_observation(write: &AtomicWrite) -> Option<Value> {
     let inline = write.history.iter().filter_map(|record| match record {
-        HistoryRecord::Observations(observed) => Some(serde_json::to_value(observed.as_ref()).expect("an observation encodes")),
-        HistoryRecord::EvolutionInstances(observed) => Some(serde_json::to_value(observed.as_ref()).expect("an observation encodes")),
+        HistoryRecord::Observations(observed) => Some(
+            sonic_rs::to_string(&observed.as_ref())
+                .and_then(|text| sonic_rs::from_str::<Value>(&text))
+                .expect("an observation encodes"),
+        ),
+        HistoryRecord::EvolutionInstances(observed) => Some(
+            sonic_rs::to_string(&observed.as_ref())
+                .and_then(|text| sonic_rs::from_str::<Value>(&text))
+                .expect("an observation encodes"),
+        ),
         HistoryRecord::Tombstone(_) | HistoryRecord::ScopeRemoval => None,
     });
     let observations: Vec<Value> = inline.collect();
@@ -30,9 +38,10 @@ pub(crate) fn recorded_observation(write: &AtomicWrite) -> Option<Value> {
 /// The attribute members an observation carries, by expanded name.
 pub(crate) fn observed_attributes(observation: &Value) -> BTreeSet<String> {
     node(observation)
-        .keys()
-        .filter(|member| !member.starts_with('@') && member.as_str() != properties::SCOPE.as_str())
-        .cloned()
+        .iter()
+        .map(|(member, _)| member)
+        .filter(|member| !member.starts_with('@') && *member != properties::SCOPE.as_str())
+        .map(str::to_owned)
         .collect()
 }
 
@@ -46,11 +55,13 @@ pub(crate) fn assert_observes_stored_instances(write: &AtomicWrite, attributes: 
         expected,
         "the observation names exactly the written attributes"
     );
-    let stored = serde_json::to_value(write.entity.record().expect("the write stores an entity record").state.as_ref()).expect("the state encodes");
+    let stored = sonic_rs::to_string(&write.entity.record().expect("the write stores an entity record").state.as_ref())
+        .and_then(|text| sonic_rs::from_str::<Value>(&text))
+        .expect("the state encodes");
     for attribute in attributes {
         assert_eq!(
-            node(&observation).get(*attribute),
-            node(&stored).get(*attribute),
+            node(&observation).get(attribute),
+            node(&stored).get(attribute),
             "the observed {attribute} is the instance the Entity stores, not the request Fragment"
         );
     }
@@ -59,18 +70,16 @@ pub(crate) fn assert_observes_stored_instances(write: &AtomicWrite, attributes: 
 /// The observed instance of `attribute` carrying no `datasetId`.
 pub(crate) fn observed_default_instance<'a>(observation: &'a Value, attribute: &str) -> &'a Value {
     node(observation)
-        .get(attribute)
+        .get(&attribute)
         .and_then(Value::as_array)
         .and_then(|instances| instances.iter().find(|instance| instance.get(properties::DATASET_ID.as_str()).is_none()))
         .expect("the observation carries the default instance of the attribute")
 }
 
 /// The Entity node of an encoded state or document.
-fn node(encoded: &Value) -> &Map<String, Value> {
-    match encoded {
-        Value::Array(nodes) => nodes.first().and_then(Value::as_object),
-        Value::Object(node) => Some(node),
-        Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => None,
-    }
-    .expect("the encoded state is an expanded Entity node")
+fn node(encoded: &Value) -> &Object {
+    encoded
+        .as_array()
+        .map_or_else(|| encoded.as_object(), |nodes| nodes.first().and_then(Value::as_object))
+        .expect("the encoded state is an expanded Entity node")
 }

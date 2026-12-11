@@ -74,7 +74,7 @@ mod tests {
 
     use andromeda_ngsi_ld_model::registration::info::RegistrationInfo;
 
-    use serde_json::json;
+    use sonic_rs::json;
     use std::sync::Arc;
 
     fn service() -> RegistrationService {
@@ -97,7 +97,7 @@ mod tests {
             )
             .expect("an admissible literal"),
         );
-        let mut information: Vec<RegistrationInfo> = serde_json::from_value(json!([
+        let mut information: Vec<RegistrationInfo> = sonic_rs::from_value(&json!([
             {"entities": [{"type": "Vehicle"}, {"type": ["Vehicle", "Car"], "id": "urn:ngsi-ld:Car:1"}], "propertyNames": ["speed"], "relationshipNames": ["owner"]}
         ]))
         .expect("information");
@@ -105,7 +105,9 @@ mod tests {
         service().expand_information(&mut information, &context).await.expect("the terms expand");
 
         pretty_assertions::assert_eq!(
-            serde_json::to_value(&information).expect("information writes"),
+            sonic_rs::to_string(&information)
+                .and_then(|text| sonic_rs::from_str::<sonic_rs::Value>(&text))
+                .expect("information writes"),
             json!([{
                 "entities": [
                     {"type": "https://example.org/Vehicle"},

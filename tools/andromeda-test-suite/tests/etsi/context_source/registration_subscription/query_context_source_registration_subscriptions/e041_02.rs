@@ -5,7 +5,7 @@ use andromeda_test_suite::{broker, namespace::Namespace, notification_sink::Noti
 use googletest::prelude::*;
 use http::StatusCode;
 use ngsi_ld::http::headers::Accept;
-use serde_json::{Value, json};
+use sonic_rs::{Array, JsonContainerTrait, JsonValueTrait, Value, json};
 
 /// Pins: Check that one can query context source registration subscriptions with a limit parameter and it will be
 /// the maximum number of subscriptions to be retrieved
@@ -39,9 +39,9 @@ async fn e041_02_01_query_one_subscription() -> Result<()> {
 #[tokio::test]
 async fn e041_02_02_query_two_subscription() -> Result<()> {
     queried(2, |body| {
-        expect_that!(body.as_array().map(Vec::len), some(eq(2)));
-        for pointer in ["/0/type", "/1/type"] {
-            expect_that!(body.pointer(pointer), some(eq(&json!("Subscription"))));
+        expect_that!(body.as_array().map(Array::len), some(eq(2)));
+        for position in 0..2_usize {
+            expect_that!(body.pointer(&sonic_rs::pointer![position, "type"]), some(eq(&json!("Subscription"))));
         }
     })
     .await
@@ -58,9 +58,9 @@ async fn e041_02_02_query_two_subscription() -> Result<()> {
 #[tokio::test]
 async fn e041_02_03_query_all_subscriptions() -> Result<()> {
     queried(15, |body| {
-        expect_that!(body.as_array().map(Vec::len), some(eq(3)));
-        for pointer in ["/0/type", "/1/type", "/2/type"] {
-            expect_that!(body.pointer(pointer), some(eq(&json!("Subscription"))));
+        expect_that!(body.as_array().map(Array::len), some(eq(3)));
+        for position in 0..3_usize {
+            expect_that!(body.pointer(&sonic_rs::pointer![position, "type"]), some(eq(&json!("Subscription"))));
         }
     })
     .await

@@ -158,7 +158,7 @@ fn attribute_document(name: &AttributeName, instance: &InstanceDocument) -> Enti
 
 /// `body`, written with the `@context` member first when `context` is given.
 fn written<T: Serialize>(context: Option<&JsonLiteral>, body: &T) -> Result<Vec<u8>, FederationError> {
-    Ok(serde_json::to_vec(&ContextualBody::new(context, body))?)
+    Ok(sonic_rs::to_vec(&ContextualBody::new(context, body))?)
 }
 
 /// The bytes of one forwarded body, spelled in the context `decision` names.
@@ -346,7 +346,7 @@ pub(crate) async fn build_items_payload(
     Ok(ForwardedPayload {
         media_type: decision.media_type,
         link_context: decision.context.link(),
-        body: Some(serde_json::to_vec(&body)?),
+        body: Some(sonic_rs::to_vec(&body)?),
     })
 }
 
@@ -367,7 +367,7 @@ pub(crate) fn build_identifiers_payload(ids: &[Identifier]) -> Result<ForwardedP
     Ok(ForwardedPayload {
         media_type: ResponseMediaType::Json,
         link_context: None,
-        body: Some(serde_json::to_vec(ids)?),
+        body: Some(sonic_rs::to_vec(ids)?),
     })
 }
 

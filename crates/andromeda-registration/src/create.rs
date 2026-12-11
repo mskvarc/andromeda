@@ -103,7 +103,7 @@ mod tests {
     use andromeda_ngsi_ld_model::request_body::RequestBody;
     use andromeda_ngsi_ld_representation::compact_node::context_reading::ContextReading;
     use pretty_assertions::assert_eq;
-    use serde_json::json;
+    use sonic_rs::json;
     use std::sync::Arc;
 
     /// A service over a store answering creations as `creation` says, counting

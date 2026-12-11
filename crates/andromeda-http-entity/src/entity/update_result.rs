@@ -17,13 +17,13 @@ use andromeda_federation::{
 };
 use andromeda_http_response::{
     batch_projection::forwarded_write_problem,
+    json_body::JsonBody,
     problem_response::ProblemResponse,
     provision::{ProvisionVerdict, provision_verdict},
 };
 use andromeda_ngsi_ld_lexicon::attribute_name::AttributeName;
 use andromeda_ngsi_ld_model::update_result::{NotUpdatedDetails, UpdateResult};
 use axum::{
-    Json,
     http::{StatusCode, Uri as HttpUri},
     response::{IntoResponse, Response},
 };
@@ -107,7 +107,7 @@ pub(crate) fn attribute_write_response(
     if complete {
         return Ok(StatusCode::NO_CONTENT.into_response());
     }
-    Ok((StatusCode::MULTI_STATUS, Json(result)).into_response())
+    Ok(JsonBody::new(StatusCode::MULTI_STATUS, result).into_response())
 }
 
 /// The `UpdateResult` itself, split out so it can be asserted directly.
@@ -193,7 +193,7 @@ mod tests {
         response::{IntoResponse, Response},
     };
     use pretty_assertions::assert_eq;
-    use serde_json::{Value, json};
+    use sonic_rs::{Array, JsonContainerTrait, JsonValueTrait, Value, json};
     use std::sync::Arc;
 
     const REGISTRATION: &str = "urn:ngsi-ld:ContextSourceRegistration:1";
@@ -203,7 +203,9 @@ mod tests {
     }
 
     fn written(result: &UpdateResult) -> Value {
-        serde_json::to_value(result).expect("writes")
+        sonic_rs::to_string(&result)
+            .and_then(|text| sonic_rs::from_str::<Value>(&text))
+            .expect("writes")
     }
 
     fn instance() -> HttpUri {
@@ -344,7 +346,7 @@ mod tests {
         let rendered = written(&update_result(local_success(&outcome, &speed, Vec::new()), &[failed]));
 
         assert_eq!(rendered["updated"], json!(["https://example.org/speed"]));
-        assert_eq!(rendered["notUpdated"].as_array().map(Vec::len), Some(1));
+        assert_eq!(rendered["notUpdated"].as_array().map(Array::len), Some(1));
         assert_eq!(rendered["notUpdated"][0]["registrationId"], json!(REGISTRATION));
     }
 
@@ -381,7 +383,7 @@ mod tests {
             ForwardingMode::Redirect,
             ForwardedWriteOutcome::RemoteHttpFailure {
                 status: 500,
-                body: AnswerBody::Text(Arc::from(problem.to_string().into_bytes())),
+                body: AnswerBody::Text(Arc::from(problem.to_string())),
             },
             &["https://example.org/speed"],
         );
@@ -449,7 +451,7 @@ mod tests {
 
         assert_eq!(response.status().as_u16(), 207);
         let body = to_bytes(response.into_body(), usize::MAX).await.expect("a body");
-        let body: Value = serde_json::from_slice(&body).expect("JSON");
+        let body: Value = sonic_rs::from_slice(&body).expect("JSON");
         assert_eq!(body["updated"], json!(["https://example.org/speed"]));
         assert_eq!(body["notUpdated"][0]["registrationId"], json!(REGISTRATION));
         assert!(body.get("success").is_none() && body.get("errors").is_none(), "{body}");

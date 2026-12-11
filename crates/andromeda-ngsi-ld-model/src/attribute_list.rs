@@ -98,7 +98,7 @@ mod tests {
         entity_type_name::EntityTypeName,
         ngsi_ld_urn::AttributeListId,
     };
-    use serde_json::json;
+    use sonic_rs::json;
 
     #[test]
     fn an_attribute_list_serialises_its_fixed_type_token() {
@@ -107,13 +107,15 @@ mod tests {
             type_: AttributeListType,
             attribute_list: Vec::new(),
         };
-        let rendered = serde_json::to_value(&list).expect("serialises");
+        let rendered = sonic_rs::to_string(&list)
+            .and_then(|text| sonic_rs::from_str::<sonic_rs::Value>(&text))
+            .expect("serialises");
         pretty_assertions::assert_eq!(rendered["type"], json!("AttributeList"));
     }
 
     #[test]
     fn an_attribute_list_rejects_any_other_type_token() {
-        let error = serde_json::from_value::<AttributeList>(json!({
+        let error = sonic_rs::from_value::<AttributeList>(&json!({
             "id": "urn:ngsi-ld:AttributeList:1",
             "type": "EntityTypeList",
             "attributeList": []
@@ -124,7 +126,7 @@ mod tests {
 
     #[test]
     fn an_attribute_list_carries_compacted_attribute_names() {
-        let list: AttributeList = serde_json::from_value(json!({
+        let list: AttributeList = sonic_rs::from_value(&json!({
             "id": "urn:ngsi-ld:AttributeList:1",
             "type": "AttributeList",
             "attributeList": ["speed", "https://example.com/temperature"]
@@ -141,7 +143,7 @@ mod tests {
 
     #[test]
     fn an_attribute_info_carries_typed_attribute_types() {
-        let info: AttributeInfo = serde_json::from_value(json!({
+        let info: AttributeInfo = sonic_rs::from_value(&json!({
             "id": "https://example.com/speed",
             "type": "Attribute",
             "attributeName": "speed",
@@ -157,7 +159,7 @@ mod tests {
     #[test]
     fn an_attribute_info_rejects_an_unknown_attribute_type() {
         assert!(
-            serde_json::from_value::<AttributeInfo>(json!({
+            sonic_rs::from_value::<AttributeInfo>(&json!({
                 "id": "https://example.com/speed",
                 "type": "Attribute",
                 "attributeName": "speed",
@@ -170,7 +172,7 @@ mod tests {
     #[test]
     fn an_attribute_detail_rejects_a_name_outside_the_clause_four_six_two_grammar() {
         assert!(
-            serde_json::from_value::<AttributeDetail>(json!({
+            sonic_rs::from_value::<AttributeDetail>(&json!({
                 "id": "https://example.com/speed",
                 "type": "Attribute",
                 "attributeName": "",

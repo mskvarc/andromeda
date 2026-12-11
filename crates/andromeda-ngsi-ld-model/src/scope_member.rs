@@ -75,7 +75,7 @@ impl ScopeMember {
     /// # Errors
     ///
     /// Returns the decoding's failure for a node that is no `scope` member.
-    pub fn from_node<'n, N: CompactNode<'n>>(node: N) -> Result<ScopeMember, serde_json::Error> {
+    pub fn from_node<'n, N: CompactNode<'n>>(node: N) -> Result<ScopeMember, sonic_rs::Error> {
         node.decoded_through_terms(ScopeMember::within(node.value_budget()))
     }
 }
@@ -329,7 +329,7 @@ impl Serialize for ScopeMember {
 #[cfg(test)]
 mod tests {
     use crate::scope_member::ScopeMember;
-    use andromeda_json_literal::piece::JsonPiece;
+    use andromeda_json_literal::raw_json::RawJson;
     use andromeda_ngsi_ld_entity::{document::slot::Slot, scopes::Scopes};
     use andromeda_ngsi_ld_lexicon::scope::path::ScopePath;
     use andromeda_ngsi_ld_representation::{
@@ -338,10 +338,10 @@ mod tests {
         core_term_aliases::CoreTermAliases,
         string_literal::StringForm,
     };
-    use serde_json::{Value, json, value::RawValue};
+    use sonic_rs::{Value, json};
 
     fn member(value: &Value) -> ScopeMember {
-        serde_json::from_value(value.clone()).expect("a scope member decodes")
+        sonic_rs::from_value(value).expect("a scope member decodes")
     }
 
     fn scopes(paths: &[&str]) -> Scopes {
@@ -354,7 +354,12 @@ mod tests {
     fn one_scope_reads_and_writes_bare() {
         let read = member(&json!("Madrid"));
         pretty_assertions::assert_eq!(read.slot(), &Slot::Set(scopes(&["Madrid"])));
-        pretty_assertions::assert_eq!(serde_json::to_value(&read).expect("serializes"), json!("Madrid"));
+        pretty_assertions::assert_eq!(
+            sonic_rs::to_string(&read)
+                .and_then(|text| sonic_rs::from_str::<Value>(&text))
+                .expect("serializes"),
+            json!("Madrid")
+        );
     }
 
     /// Clause 4.18: "The value of scope is represented as a JSON array in case
@@ -363,7 +368,12 @@ mod tests {
     fn several_scopes_read_and_write_as_an_array_in_order() {
         let read = member(&json!(["/A", "B", "/A"]));
         pretty_assertions::assert_eq!(read.slot(), &Slot::Set(scopes(&["/A", "B"])));
-        pretty_assertions::assert_eq!(serde_json::to_value(&read).expect("serializes"), json!(["/A", "B"]));
+        pretty_assertions::assert_eq!(
+            sonic_rs::to_string(&read)
+                .and_then(|text| sonic_rs::from_str::<Value>(&text))
+                .expect("serializes"),
+            json!(["/A", "B"])
+        );
     }
 
     /// Clause 4.18: the NGSI-LD Null "shall be only used and only appear in
@@ -372,7 +382,12 @@ mod tests {
     fn the_null_alone_reads_as_the_deletion() {
         let read = member(&json!("urn:ngsi-ld:null"));
         pretty_assertions::assert_eq!(read.slot(), &Slot::Remove);
-        pretty_assertions::assert_eq!(serde_json::to_value(&read).expect("serializes"), json!("urn:ngsi-ld:null"));
+        pretty_assertions::assert_eq!(
+            sonic_rs::to_string(&read)
+                .and_then(|text| sonic_rs::from_str::<Value>(&text))
+                .expect("serializes"),
+            json!("urn:ngsi-ld:null")
+        );
     }
 
     #[test]
@@ -391,7 +406,7 @@ mod tests {
             json!([{"@value": "/A", "@language": {"tags": [["fr"]]}}]),
             json!([{"@value": "/A", "@direction": null}]),
         ] {
-            assert!(serde_json::from_value::<ScopeMember>(value.clone()).is_err(), "{value}");
+            assert!(sonic_rs::from_value::<ScopeMember>(&value).is_err(), "{value}");
         }
     }
 
@@ -409,7 +424,12 @@ mod tests {
             pretty_assertions::assert_eq!(read.form(0), StringForm::ValueObject);
         }
         let written = json!([{"@value": "/A"}, {"@value": "/B"}]);
-        pretty_assertions::assert_eq!(serde_json::to_value(member(&written)).expect("serializes"), written);
+        pretty_assertions::assert_eq!(
+            sonic_rs::to_string(&member(&written))
+                .and_then(|text| sonic_rs::from_str::<Value>(&text))
+                .expect("serializes"),
+            written
+        );
     }
 
     /// A Scope array may mix the two forms, and each item keeps its own, so
@@ -423,7 +443,12 @@ mod tests {
             [read.form(0), read.form(1), read.form(2)],
             [StringForm::Bare, StringForm::ValueObject, StringForm::Bare]
         );
-        pretty_assertions::assert_eq!(serde_json::to_value(&read).expect("serializes"), json!(["/A", {"@value": "/B"}, "/C"]));
+        pretty_assertions::assert_eq!(
+            sonic_rs::to_string(&read)
+                .and_then(|text| sonic_rs::from_str::<Value>(&text))
+                .expect("serializes"),
+            json!(["/A", {"@value": "/B"}, "/C"])
+        );
     }
 
     /// Clause 4.18 with JSON-LD 1.1 API section 6.3.2: the deleted Scope's
@@ -433,7 +458,12 @@ mod tests {
         let written = json!({"@value": "urn:ngsi-ld:null"});
         let read = member(&written);
         pretty_assertions::assert_eq!(read.slot(), &Slot::Remove);
-        pretty_assertions::assert_eq!(serde_json::to_value(&read).expect("serializes"), written);
+        pretty_assertions::assert_eq!(
+            sonic_rs::to_string(&read)
+                .and_then(|text| sonic_rs::from_str::<Value>(&text))
+                .expect("serializes"),
+            written
+        );
     }
 
     /// JSON-LD 1.1 section 4.1.6: a value object written under an alias of
@@ -443,8 +473,8 @@ mod tests {
         let mut aliases = CoreTermAliases::keyword_spellings().clone();
         aliases.alias("val", "@value");
         let none = ContainerTerms::none();
-        let text = RawValue::from_string(json!([{"val": "/A"}, "/B"]).to_string()).expect("JSON");
-        let read = ScopeMember::from_node(ContextReading::new(&aliases, &none).read(JsonPiece::new(&text))).expect("the member reads");
+        let text = RawJson::validated(json!([{"val": "/A"}, "/B"]).to_string()).expect("JSON");
+        let read = ScopeMember::from_node(ContextReading::new(&aliases, &none).read(text.piece())).expect("the member reads");
         pretty_assertions::assert_eq!(read.slot(), &Slot::Set(scopes(&["/A", "/B"])));
         pretty_assertions::assert_eq!([read.form(0), read.form(1)], [StringForm::ValueObject, StringForm::Bare]);
     }

@@ -24,7 +24,7 @@ use ngsi_ld::{
     http::{headers::Accept, operation::RepresentationSpelling},
     query::temporal_query,
 };
-use serde_json::Value;
+use sonic_rs::{JsonValueTrait, Value};
 use std::fmt::Debug;
 
 /// The `observedAt` texts of the instances of `speed` and `fuelLevel` in `body`, in that order.

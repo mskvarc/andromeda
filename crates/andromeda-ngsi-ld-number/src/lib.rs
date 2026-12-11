@@ -7,12 +7,12 @@
 //! well: [`held_text`] owns that rule, and the request text admission applies
 //! it with the number range in one pass.
 
-use crate::number_token::NumberToken;
-use bigdecimal::{BigDecimal, ParseBigDecimalError, RoundingMode, Zero, num_bigint::BigInt, serde::json_num};
+use crate::{number_token::NumberToken, spelled_number::SpelledNumber};
+use bigdecimal::{BigDecimal, ParseBigDecimalError, RoundingMode, Zero, num_bigint::BigInt};
 use derive_more::Display;
-use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error as DeserializeError, ser::Error as SerializeError};
-use serde_json::Number;
+use serde::{Serialize, Serializer};
 use std::{
+    borrow::Cow,
     num::{NonZeroU8, NonZeroU64},
     str::FromStr,
 };
@@ -22,6 +22,7 @@ pub mod declared_number;
 pub mod float_spelling;
 pub mod held_text;
 pub mod json_value;
+mod number_reading;
 mod number_token;
 pub mod spelled_number;
 
@@ -34,12 +35,9 @@ pub const MAX_FRACTIONAL_DIGITS: i64 = 16_383;
 /// Errors raised while constructing an exact JSON number.
 #[derive(Debug, Error)]
 pub enum JsonNumberError {
-    /// The input is not JSON number syntax.
-    #[error("invalid JSON number: {source}")]
-    InvalidSyntax {
-        /// The JSON grammar error.
-        source: serde_json::Error,
-    },
+    /// The input is not JSON number syntax (IETF RFC 8259 section 6).
+    #[error("the text is no JSON number")]
+    InvalidSyntax,
     /// A syntactically valid JSON number could not be represented as a decimal.
     #[error("invalid decimal value: {source}")]
     InvalidDecimal {
@@ -145,16 +143,12 @@ impl JsonNumber {
     }
 }
 
+// Hand-written: the canonical rendering is written verbatim as a JSON number,
+// its exponent spelled as a JSON number is written everywhere else.
 impl Serialize for JsonNumber {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        json_num::serialize(&self.0, serializer).map_err(SerializeError::custom)
-    }
-}
-
-impl<'de> Deserialize<'de> for JsonNumber {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<JsonNumber, D::Error> {
-        let number = Number::deserialize(deserializer)?;
-        JsonNumber::try_from(&number).map_err(DeserializeError::custom)
+        let rendered = self.to_string();
+        SpelledNumber(&written_exponent(&rendered)).serialize(serializer)
     }
 }
 
@@ -162,27 +156,11 @@ impl FromStr for JsonNumber {
     type Err = JsonNumberError;
 
     fn from_str(value: &str) -> Result<JsonNumber, JsonNumberError> {
-        if let Some(number) = small_number(value) {
-            return Ok(number);
+        let token = NumberToken::parse(value).ok_or(JsonNumberError::InvalidSyntax)?;
+        match token.small_decimal() {
+            Some(small) => Ok(JsonNumber(BigDecimal::new(BigInt::from(small.mantissa), small.scale))),
+            None => exact_decimal_from_json(value),
         }
-        let number = Number::from_str(value).map_err(|source| JsonNumberError::InvalidSyntax { source })?;
-        exact_decimal_from_json(number.as_str())
-    }
-}
-
-impl TryFrom<&Number> for JsonNumber {
-    type Error = JsonNumberError;
-
-    fn try_from(number: &Number) -> Result<JsonNumber, JsonNumberError> {
-        checked_decimal_from_json(number.as_str())
-    }
-}
-
-impl TryFrom<Number> for JsonNumber {
-    type Error = JsonNumberError;
-
-    fn try_from(number: Number) -> Result<JsonNumber, JsonNumberError> {
-        JsonNumber::try_from(&number)
     }
 }
 
@@ -198,8 +176,10 @@ impl TryFrom<f64> for JsonNumber {
     type Error = JsonNumberError;
 
     fn try_from(value: f64) -> Result<JsonNumber, JsonNumberError> {
-        let number = Number::from_f64(value).ok_or(JsonNumberError::NotFinite { value })?;
-        JsonNumber::try_from(number)
+        if !value.is_finite() {
+            return Err(JsonNumberError::NotFinite { value });
+        }
+        checked_decimal_from_json(zmij::Buffer::new().format_finite(value))
     }
 }
 
@@ -219,6 +199,18 @@ macro_rules! impl_integer_conversion {
 // Every primitive integer is many orders of magnitude inside PostgreSQL's
 // range, so these conversions are infallible without bypassing validation.
 impl_integer_conversion!(i8, i16, i32, i64, i128, u8, u16, u32, u64, u128);
+
+/// The rendering `rendered` of a [`JsonNumber`] as the number is written in
+/// JSON: an exponent marker lowercase and its sign always spelled (`1E-7` is
+/// `1e-7`, `1E+400` and `1E400` are `1e+400`), so every written exponent reads
+/// alike; a rendering without an exponent is written as it is.
+fn written_exponent(rendered: &str) -> Cow<'_, str> {
+    let Some((mantissa, exponent)) = rendered.split_once(['e', 'E']) else {
+        return Cow::Borrowed(rendered);
+    };
+    let sign = if exponent.starts_with(['+', '-']) { "" } else { "+" };
+    Cow::Owned(format!("{mantissa}e{sign}{exponent}"))
+}
 
 /// Parse a grammar-checked JSON number, built straight from its digits when
 /// they fit a machine integer and through the exact decimal otherwise.
@@ -285,8 +277,8 @@ impl DecimalShape {
         }
     }
 
-    /// Inspect syntax already accepted by `serde_json::Number` without
-    /// materializing the exponent as zero padding. `None` is a zero.
+    /// Inspect a grammar-checked JSON number without materializing the
+    /// exponent as zero padding. `None` is a zero.
     fn parse(value: &str) -> Option<DecimalShape> {
         let unsigned = value.strip_prefix('-').unwrap_or(value);
         let (mantissa, exponent_text) = unsigned
@@ -386,7 +378,7 @@ mod tests {
         for (input, expected) in cases {
             let number = JsonNumber::from_str(input).expect("a supported exact JSON number");
             pretty_assertions::assert_eq!(number.decimal().to_string(), expected);
-            let encoded = serde_json::to_string(&number).expect("a bare JSON number");
+            let encoded = sonic_rs::to_string(&number).expect("a bare JSON number");
             pretty_assertions::assert_eq!(JsonNumber::from_str(&encoded).expect("the serialized number"), number);
         }
     }
@@ -412,11 +404,11 @@ mod tests {
     fn equivalent_spellings_have_value_based_equality_and_canonical_output() {
         let numbers = ["1", "1.0", "1e0"].map(|value| JsonNumber::from_str(value).expect("an equivalent one"));
         assert!(numbers.windows(2).all(|pair| pair[0] == pair[1]));
-        pretty_assertions::assert_eq!(serde_json::to_string(&numbers[0]).expect("one"), "1");
+        pretty_assertions::assert_eq!(sonic_rs::to_string(&numbers[0]).expect("one"), "1");
 
         let zeroes = ["-0", "0.000"].map(|value| JsonNumber::from_str(value).expect("an equivalent zero"));
         pretty_assertions::assert_eq!(zeroes[0], zeroes[1]);
-        pretty_assertions::assert_eq!(serde_json::to_string(&zeroes[0]).expect("zero"), "0");
+        pretty_assertions::assert_eq!(sonic_rs::to_string(&zeroes[0]).expect("zero"), "0");
     }
 
     #[test]
@@ -444,7 +436,7 @@ mod tests {
     fn invalid_json_number_syntax_and_non_finite_floats_are_typed_errors() {
         for invalid in ["01", "1e", "NaN", "inf", "+1"] {
             assert!(
-                matches!(JsonNumber::from_str(invalid), Err(JsonNumberError::InvalidSyntax { .. })),
+                matches!(JsonNumber::from_str(invalid), Err(JsonNumberError::InvalidSyntax)),
                 "accepted {invalid}"
             );
         }
@@ -479,9 +471,79 @@ mod tests {
     }
 
     #[test]
-    fn serde_uses_bare_arbitrary_precision_numbers() {
+    fn a_number_is_read_from_its_text_and_written_as_a_bare_number() {
         let input = "0.100000000000000005";
-        let number = serde_json::from_str::<JsonNumber>(input).expect("an exact number");
-        pretty_assertions::assert_eq!(serde_json::to_string(&number).expect("a JSON number"), input);
+        let number = sonic_rs::from_str::<JsonNumber>(input).expect("an exact number");
+        pretty_assertions::assert_eq!(sonic_rs::to_string(&number).expect("a JSON number"), input);
+        let past_a_double = sonic_rs::from_str::<Vec<JsonNumber>>("[1e400,-0,123456789012345678901234567890]").expect("exact numbers");
+        pretty_assertions::assert_eq!(
+            sonic_rs::to_string(&past_a_double).expect("JSON numbers"),
+            "[1e+400,0,123456789012345678901234567890]"
+        );
+    }
+
+    /// Every spelling reads through the JSON reader into its exact value,
+    /// is written in its canonical spelling, and reads back as the same
+    /// number, alone and inside an array.
+    #[test]
+    fn every_spelling_round_trips_through_the_json_reader_and_writer() {
+        let spellings = ["0", "-0", "1.50", "1E-7", "1E3", "-2.5E-400", "15E+299", "18446744073709551616"];
+        let written = ["0", "0", "1.5", "1e-7", "1000", "-2.5e-400", "15e+299", "18446744073709551616"];
+        for (spelling, expected) in spellings.into_iter().zip(written) {
+            let read = sonic_rs::from_str::<JsonNumber>(spelling).expect("an exact number");
+            pretty_assertions::assert_eq!(read, JsonNumber::from_str(spelling).expect("the same number"), "{spelling}");
+            let text = sonic_rs::to_string(&read).expect("a JSON number");
+            pretty_assertions::assert_eq!(text, expected, "{spelling}");
+            pretty_assertions::assert_eq!(sonic_rs::from_slice::<JsonNumber>(text.as_bytes()).expect("read back"), read, "{spelling}");
+        }
+        let array = format!("[{}]", spellings.join(","));
+        let read = sonic_rs::from_str::<Vec<JsonNumber>>(&array).expect("exact numbers");
+        pretty_assertions::assert_eq!(sonic_rs::to_string(&read).expect("JSON numbers"), format!("[{}]", written.join(",")));
+    }
+
+    /// Only a bare JSON number is a number: a string spelling one, which the
+    /// JSON grammar keeps apart, is refused.
+    #[test]
+    fn a_quoted_number_or_another_value_is_no_number() {
+        for text in [r#""1.5""#, "true", "null", "[1]", r#"{"a":1}"#] {
+            assert!(sonic_rs::from_str::<JsonNumber>(text).is_err(), "{text}");
+        }
+    }
+
+    /// A number read by a deserializer that holds no JSON text, as serde's
+    /// buffer for a flattened struct is, is read from what it delivers.
+    #[test]
+    fn a_number_held_by_a_buffering_deserializer_is_read_from_what_it_delivers() {
+        /// A number among flattened members.
+        #[derive(serde::Deserialize)]
+        struct Inner {
+            /// The number.
+            n: JsonNumber,
+        }
+        /// Members flattened into an outer object.
+        #[derive(serde::Deserialize)]
+        struct Outer {
+            /// The flattened members.
+            #[serde(flatten)]
+            inner: Inner,
+        }
+        let read = sonic_rs::from_str::<Outer>(r#"{"n":21.5}"#).expect("a flattened number");
+        pretty_assertions::assert_eq!(read.inner.n, JsonNumber::from_str("21.5").expect("a number"));
+    }
+
+    #[test]
+    fn a_written_exponent_is_lowercase_and_signed() {
+        for (rendered, written) in [
+            ("1E-7", "1e-7"),
+            ("1E+400", "1e+400"),
+            ("15E299", "15e+299"),
+            ("1.5", "1.5"),
+            ("-2.5E-400", "-2.5e-400"),
+        ] {
+            pretty_assertions::assert_eq!(crate::written_exponent(rendered), written, "{rendered}");
+        }
     }
 }
+
+#[cfg(test)]
+mod spelled_number_golden_tests;

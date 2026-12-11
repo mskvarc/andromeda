@@ -97,7 +97,7 @@ mod tests {
     use andromeda_json_literal::JsonLiteral;
     use andromeda_ngsi_ld_lexicon::time::system_instant::SystemInstant;
     use cefact_units::UnitCode;
-    use serde_json::json;
+    use sonic_rs::json;
     use std::sync::Arc;
 
     const TEMPERATURE: &str = "https://example.org/temperature";
@@ -319,7 +319,7 @@ mod tests {
     /// never restated, so the observed value is the merged one.
     #[test]
     fn a_merged_attribute_is_observed_with_the_value_members_the_fragment_left_out() {
-        let json_property = |value: serde_json::Value| {
+        let json_property = |value: sonic_rs::Value| {
             Instance::builder()
                 .value(FamilyValue::JsonProperty {
                     json: NonEmpty::one(JsonLiteral::admit(&value.to_string()).expect("a JSON literal")),

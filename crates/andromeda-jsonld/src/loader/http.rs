@@ -421,14 +421,14 @@ mod tests {
     use andromeda_json_literal::JsonLiteral;
     use iri_rs::IriBuf;
     use jsonld::Loader;
-    use serde_json::json;
+    use sonic_rs::{JsonValueTrait, json};
     use std::sync::{
         Arc,
         Mutex,
         atomic::{AtomicUsize, Ordering},
     };
 
-    fn registry_with(url: &str, context: &serde_json::Value) -> Arc<ContextRegistry> {
+    fn registry_with(url: &str, context: &sonic_rs::Value) -> Arc<ContextRegistry> {
         let registry = Arc::new(ContextRegistry::new());
         registry
             .register(IriBuf::new(url.to_string()).expect("valid URL"), &literal(context))

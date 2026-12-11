@@ -237,9 +237,9 @@ mod tests {
     #[test]
     fn a_stored_expanded_filter_deserialises_from_its_text() {
         let text = "\"https://example.com/speed\">1";
-        let filter: Filter<Expanded> = serde_json::from_str(&format!("{text:?}")).expect("an expanded filter");
+        let filter: Filter<Expanded> = sonic_rs::from_str(&format!("{text:?}")).expect("an expanded filter");
         pretty_assertions::assert_eq!(filter, expanded(text));
-        pretty_assertions::assert_eq!(serde_json::to_string(&filter).expect("serialises"), format!("{text:?}"));
+        pretty_assertions::assert_eq!(sonic_rs::to_string(&filter).expect("serialises"), format!("{text:?}"));
     }
 
     #[test]

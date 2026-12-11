@@ -264,7 +264,7 @@ mod tests {
     use andromeda_ngsi_ld_model::temporal::{TemporalValue, evolution_instance::EvolutionInstance};
     use andromeda_ngsi_ld_number::JsonNumber;
     use chrono::{TimeZone, Utc};
-    use serde_json::json;
+    use sonic_rs::json;
     use std::sync::Arc;
 
     const VEHICLE: &str = "https://uri.etsi.org/ngsi-ld/default-context/Vehicle";
@@ -287,8 +287,8 @@ mod tests {
     }
 
     /// Decode a stored entity document.
-    fn state(document: &serde_json::Value) -> Arc<EntityState> {
-        Arc::new(EntityState::from_slice(&serde_json::to_vec(document).expect("JSON")).expect("a stored entity decodes"))
+    fn state(document: &sonic_rs::Value) -> Arc<EntityState> {
+        Arc::new(EntityState::from_slice(&sonic_rs::to_vec(document).expect("JSON")).expect("a stored entity decodes"))
     }
 
     #[test]

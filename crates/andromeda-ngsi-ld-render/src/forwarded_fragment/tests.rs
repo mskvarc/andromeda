@@ -2,14 +2,16 @@ use crate::forwarded_fragment::ForwardedFragment;
 use andromeda_json_literal::JsonLiteral;
 use andromeda_ngsi_ld_lexicon::spec_version::SpecVersion;
 use andromeda_ngsi_ld_model::attribute::{member_reading::MemberReading, merge_member::MergeMember};
-use serde_json::{Value, json};
+use sonic_rs::{Value, json};
 
 /// The fragment `text` of the attribute `speed`, as a source conforming to
 /// `conformance` receives it.
 fn forwarded(text: &str, conformance: Option<SpecVersion>) -> Value {
     let written = JsonLiteral::admit(text).expect("a JSON text");
     let member = MergeMember::from_fragment_node("speed", written.piece()).expect("a fragment");
-    serde_json::to_value(ForwardedFragment::new(&member, conformance)).expect("the fragment writes")
+    sonic_rs::to_string(&ForwardedFragment::new(&member, conformance))
+        .and_then(|text| sonic_rs::from_str::<Value>(&text))
+        .expect("the fragment writes")
 }
 
 /// Clause 5.6.4: a fragment naming neither a `type` nor a value member is the

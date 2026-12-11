@@ -15,7 +15,7 @@ use ngsi_ld::{
         projection::{self, EntityMember},
     },
 };
-use serde_json::json;
+use sonic_rs::json;
 
 /// Pins: Check that one can query entities with pick on attributes
 /// Clause: 5.7.2, 4.21

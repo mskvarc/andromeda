@@ -22,6 +22,7 @@
 //! never the request they came from.
 
 pub mod body_response;
+mod budget_formatter;
 mod ceiling_writer;
 mod concise;
 pub mod context;
@@ -57,6 +58,7 @@ pub mod structural_projection;
 pub mod subscription;
 pub mod temporal;
 pub mod version;
+mod whole_body;
 
 #[cfg(test)]
 andromeda_architecture_checks::dependency_boundary! {
@@ -81,3 +83,12 @@ andromeda_architecture_checks::dependency_boundary! {
 
 #[cfg(test)]
 andromeda_architecture_checks::forbid_sql!();
+
+#[cfg(test)]
+mod notification_data_golden_tests;
+
+#[cfg(test)]
+mod page_writer_golden_tests;
+
+#[cfg(test)]
+mod entity_response_golden_tests;

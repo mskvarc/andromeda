@@ -1,7 +1,7 @@
 //! The answers a test's context source gives in turn, and the answers a
 //! source gives that the tests script more than once.
 
-use serde_json::json;
+use sonic_rs::json;
 use std::{collections::VecDeque, sync::Mutex, time::Duration};
 use wiremock::{Request, Respond, ResponseTemplate};
 

@@ -5,7 +5,7 @@ use crate::{discovery_fleet::fleet_tenant, served_context::ok_body};
 use andromeda_test_suite::namespace::Namespace;
 use googletest::prelude::*;
 use ngsi_ld::model::{AttributeName, NgsiLdMediaType};
-use serde_json::json;
+use sonic_rs::json;
 
 /// Pins: Retrieve Available Attribute Information for brandName answers its attribute types, the types using it and
 /// its count as C.5.12.3 prints

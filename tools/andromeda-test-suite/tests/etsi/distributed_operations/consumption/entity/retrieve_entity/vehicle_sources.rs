@@ -23,7 +23,7 @@ use andromeda_test_suite::{broker::BrokerClient, cleanup::Cleanup, context_sourc
 use googletest::prelude::*;
 use http::StatusCode;
 use ngsi_ld::registration::RegistrationMode;
-use serde_json::json;
+use sonic_rs::json;
 
 /// The terms of the `@context` the redirect cases register.
 const REDIRECT_TERMS: [&str; 5] = ["Vehicle", "brandName", "isParked", "providedBy", "isParked2"];

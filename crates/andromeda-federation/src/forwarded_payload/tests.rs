@@ -21,7 +21,7 @@ use andromeda_ngsi_ld_render::version::adapted_payload::AdaptedPayload;
 use andromeda_ngsi_ld_vocabulary::NGSI_LD_CORE_CONTEXT_URL;
 use indexmap::IndexMap;
 use iri_rs::IriBuf;
-use serde_json::{Value, json};
+use sonic_rs::{JsonContainerTrait, JsonValueTrait, Value, json};
 use std::{
     borrow::Cow,
     collections::HashMap,
@@ -97,7 +97,7 @@ fn literal(context: &Value) -> JsonLiteral {
 async fn expanded(spec: &ContextSpec, written: &Value) -> EntityDocument {
     let engine = engine();
     let expansion = EntityExpansion::prepare(&engine, spec).await.expect("the context processes");
-    let patch: EntityPatch = serde_json::from_value(written.clone()).expect("a partial entity");
+    let patch: EntityPatch = sonic_rs::from_value(written).expect("a partial entity");
     expansion.entity_patch(&patch, Normalization::Entity).await.expect("the entity expands")
 }
 
@@ -106,14 +106,14 @@ fn vehicle() -> Value {
 }
 
 fn body_context(payload_body: &[u8]) -> Option<JsonLiteral> {
-    serde_json::from_slice::<Value>(payload_body)
+    sonic_rs::from_slice::<Value>(payload_body)
         .expect("JSON body")
         .get("@context")
         .map(|context| JsonLiteral::admit(&context.to_string()).expect("an admissible context"))
 }
 
 fn forwarded_json(payload: &ForwardedPayload) -> Value {
-    serde_json::from_slice(payload.body.as_deref().expect("body")).expect("JSON body")
+    sonic_rs::from_slice(payload.body.as_deref().expect("body")).expect("JSON body")
 }
 
 async fn payload(inbound: &ContextSpec, entries: &[(&str, &str)], body: Option<OutgoingBody<'_>>) -> ForwardedPayload {
@@ -235,7 +235,7 @@ async fn a_forwarded_entity_is_spelled_by_compaction() {
 /// written.
 #[tokio::test]
 async fn an_expressed_query_is_never_respelled() {
-    let query: Query = serde_json::from_value(json!({"type": "Query", "entities": [{"type": "Car"}], "attrs": ["velocity"]})).expect("a query");
+    let query: Query = sonic_rs::from_value(&json!({"type": "Query", "entities": [{"type": "Car"}], "attrs": ["velocity"]})).expect("a query");
     let payload = payload(
         &link_spec(USER_CONTEXT),
         &[("jsonldContext", CONFIGURED_CONTEXT)],
@@ -252,7 +252,7 @@ async fn an_expressed_query_is_never_respelled() {
 /// through a JSON-LD round trip, so its shape survives.
 #[tokio::test]
 async fn a_forwarded_subscription_is_spelled_from_the_typed_subscription() {
-    let subscription: SubscriptionRequest = serde_json::from_value(json!({
+    let subscription: SubscriptionRequest = sonic_rs::from_value(&json!({
         "id": "urn:ngsi-ld:Subscription:forwarded-1",
         "type": "Subscription",
         "entities": [{"type": "Vehicle"}],
@@ -280,7 +280,7 @@ async fn a_forwarded_subscription_is_spelled_from_the_typed_subscription() {
 /// with JSON `null`; a source naming no version reads the NGSI-LD Null.
 #[tokio::test]
 async fn a_forwarded_subscription_update_deletes_as_the_source_version_reads() {
-    let fragment: SubscriptionRequest = serde_json::from_value(json!({
+    let fragment: SubscriptionRequest = sonic_rs::from_value(&json!({
         "watchedAttributes": ["speed"],
         "q": "urn:ngsi-ld:null",
         "expiresAt": "urn:ngsi-ld:null",
@@ -296,7 +296,7 @@ async fn a_forwarded_subscription_update_deletes_as_the_source_version_reads() {
     pretty_assertions::assert_eq!(at_1_5["watchedAttributes"], json!(["speed"]));
 
     let at_1_4 = written_for(&[("ngsildConformance", "1.4")]).await;
-    pretty_assertions::assert_eq!((&at_1_4["q"], &at_1_4["expiresAt"]), (&Value::Null, &Value::Null));
+    pretty_assertions::assert_eq!((&at_1_4["q"], &at_1_4["expiresAt"]), (&Value::new_null(), &Value::new_null()));
     assert!(at_1_4.get("q").is_some() && !at_1_4.to_string().contains("urn:ngsi-ld:null"), "{at_1_4}");
 
     let unversioned = written_for(&[]).await;
@@ -311,7 +311,7 @@ async fn a_forwarded_subscription_update_deletes_as_the_source_version_reads() {
 /// instead, every user term as its full IRI.
 #[tokio::test]
 async fn an_inline_context_holding_a_relative_reference_is_never_forwarded() {
-    let query: Query = serde_json::from_value(json!({"type": "Query", "entities": [{"type": "https://example.org/Vehicle"}]})).expect("a query");
+    let query: Query = sonic_rs::from_value(&json!({"type": "Query", "entities": [{"type": "https://example.org/Vehicle"}]})).expect("a query");
     let ld = [("contentType", "application/ld+json")];
     for relative in [
         json!(["ctx.jsonld", USER_CONTEXT]),
@@ -498,7 +498,7 @@ async fn an_ngsild_conformance_applies_the_clause_4_3_6_8_fallbacks() {
 /// keeps its own `expiresAt` and every `entities` selector.
 #[tokio::test]
 async fn a_forwarded_subscription_is_not_read_as_an_entity() {
-    let subscription: SubscriptionRequest = serde_json::from_value(json!({
+    let subscription: SubscriptionRequest = sonic_rs::from_value(&json!({
         "id": "urn:ngsi-ld:Subscription:forwarded-1",
         "type": "Subscription",
         "entities": [{"type": "Vehicle"}, {"type": "Bus"}],
@@ -515,7 +515,7 @@ async fn a_forwarded_subscription_is_not_read_as_an_entity() {
 #[tokio::test]
 async fn a_forwarded_query_keeps_its_entity_selectors() {
     let query = json!({"type": "Query", "entities": [{"type": "Vehicle"}, {"type": "Bus"}]});
-    let typed: Query = serde_json::from_value(query.clone()).expect("a query");
+    let typed: Query = sonic_rs::from_value(&query).expect("a query");
     pretty_assertions::assert_eq!(forwarded_to_1_0(OutgoingBody::Query(&typed)).await, query);
 }
 
@@ -570,7 +570,7 @@ async fn scope_history(spec: &ContextSpec, written: &[Value]) -> EntityDocument 
     let name = "scope".parse().expect("an attribute name");
     let mut instances = Vec::new();
     for instance in written {
-        let member: AttributeValue = serde_json::from_value(instance.clone()).expect("an instance");
+        let member: AttributeValue = sonic_rs::from_value(instance).expect("an instance");
         instances.push(expansion.attribute(&name, &member).await.expect("the instance expands").into_parts().1);
     }
     let scope = "https://uri.etsi.org/ngsi-ld/scope".parse().expect("an attribute name");

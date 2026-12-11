@@ -59,7 +59,7 @@ mod tests {
     use andromeda_json_literal::JsonLiteral;
     use andromeda_jsonld::context_spec::ContextSpec;
     use andromeda_ngsi_ld_query::{entity_constraint::EntityConstraint, name_stage::Written, type_selection::TypeSelection};
-    use serde_json::json;
+    use sonic_rs::json;
 
     fn selector(type_: &str) -> EntityConstraint<Written> {
         EntityConstraint {

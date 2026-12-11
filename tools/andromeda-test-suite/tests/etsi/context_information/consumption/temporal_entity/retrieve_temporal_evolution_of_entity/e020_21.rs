@@ -9,7 +9,7 @@ use ngsi_ld::{
     http::headers::Accept,
     query::projection::{self, EntityMember},
 };
-use serde_json::{Value, json};
+use sonic_rs::{JsonContainerTrait, JsonValueTrait, Value, json};
 
 /// The integer `value` of every instance of `attribute` in `body`, in the order the answer holds the instances. A value
 /// that is not an integer, a float such as `120.0` included, is `None`.

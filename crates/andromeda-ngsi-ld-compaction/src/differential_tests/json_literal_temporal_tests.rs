@@ -24,7 +24,7 @@ use andromeda_ngsi_ld_model::{
 };
 use andromeda_ngsi_ld_representation::sys_attrs::SysAttrsInclusion;
 use indexmap::IndexMap;
-use serde_json::{Value, json};
+use sonic_rs::{Value, json};
 
 /// The NGSI-LD core namespace.
 const NGSI_LD: &str = "https://uri.etsi.org/ngsi-ld/";
@@ -46,18 +46,18 @@ fn temporal_json_literals() -> EntityDocument {
         .map(|(index, literal)| {
             json!({
                 "@type": [format!("{NGSI_LD}JsonProperty")],
-                (format!("{NGSI_LD}hasJSON")): [{"@type": "@json", "@value": literal}],
-                (format!("{NGSI_LD}instanceId")): [{"@id": format!("urn:ngsi-ld:attribute:instance:json-{index}")}]
+                (&*format!("{NGSI_LD}hasJSON").leak()): [{"@type": "@json", "@value": literal}],
+                (&*format!("{NGSI_LD}instanceId").leak()): [{"@id": format!("urn:ngsi-ld:attribute:instance:json-{index}")}]
             })
         })
         .collect();
     let document = json!([{
         "@id": "urn:ngsi-ld:Thing:temporal-json",
         "@type": [format!("{DEFAULT_CONTEXT}Thing")],
-        (format!("{DEFAULT_CONTEXT}tickets")): instances,
-        (format!("{DEFAULT_CONTEXT}speed")): [{"@type": [format!("{NGSI_LD}Property")], (format!("{NGSI_LD}hasValue")): [{"@value": 1}]}]
+        (&*format!("{DEFAULT_CONTEXT}tickets").leak()): instances,
+        (&*format!("{DEFAULT_CONTEXT}speed").leak()): [{"@type": [format!("{NGSI_LD}Property")], (&*format!("{NGSI_LD}hasValue").leak()): [{"@value": 1}]}]
     }]);
-    EntityDocument::from_slice(&serde_json::to_vec(&document).expect("the document renders")).expect("the canonical codec reads the document")
+    EntityDocument::from_slice(&sonic_rs::to_vec(&document).expect("the document renders")).expect("the canonical codec reads the document")
 }
 
 /// The `json` of every `tickets` instance `evolution` holds, rendered.
@@ -70,7 +70,12 @@ fn tickets_json(evolution: &TemporalEntity) -> Vec<Value> {
     tickets
         .instances()
         .iter()
-        .map(|instance| serde_json::to_value(instance).expect("the instance renders")["json"].clone())
+        .map(|instance| {
+            sonic_rs::to_string(&instance)
+                .and_then(|text| sonic_rs::from_str::<Value>(&text))
+                .expect("the instance renders")["json"]
+                .clone()
+        })
         .collect()
 }
 

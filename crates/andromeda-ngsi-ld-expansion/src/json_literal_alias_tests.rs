@@ -23,7 +23,7 @@ use andromeda_ngsi_ld_model::{
     entity::Entity,
     request_body::RequestBody,
 };
-use serde_json::{Value, json};
+use sonic_rs::{Value, json};
 
 /// The JSON literals each case writes.
 fn literals() -> [Value; 8] {
@@ -77,7 +77,7 @@ async fn a_value_under_a_term_for_has_value_typed_json_is_stored_as_the_json_lit
                 .common
                 .redefined
                 .iter()
-                .map(|member| (member.key().as_str(), serde_json::from_str(member.value().piece().text()).expect("JSON")))
+                .map(|member| (member.key().as_str(), sonic_rs::from_str(member.value().piece().text()).expect("JSON")))
                 .collect();
             pretty_assertions::assert_eq!(held, vec![("v", literal.clone())], "{container:?}");
             let stored = expansion.entity(&entity, Normalization::Entity).await.expect("the entity expands");
@@ -118,7 +118,9 @@ async fn an_array_of_one_under_a_set_term_for_has_json_typed_json_is_stored_as_t
     for literal in [json!(["x"]), json!([{"code": "a"}]), json!([[1]])] {
         let body = json!({"id": "urn:ngsi-ld:Thing:payload", "type": "Thing", "tickets": {"type": "JsonProperty", "payload": literal}}).to_string();
         let entity = Entity::<AttributeValue>::from_request_text(body.as_bytes(), expansion.context().terms().reading()).expect("the body reads");
-        let read = serde_json::to_value(&entity).expect("the entity renders");
+        let read = sonic_rs::to_string(&entity)
+            .and_then(|text| sonic_rs::from_str::<Value>(&text))
+            .expect("the entity renders");
         pretty_assertions::assert_eq!(&read["tickets"]["json"], &literal);
         let stored = expansion.entity(&entity, Normalization::Entity).await.expect("the entity expands");
         let processor = decode_entity(
@@ -145,7 +147,9 @@ async fn a_json_literal_under_a_term_for_has_json_typed_json_is_read_whole_and_e
         for literal in &literals {
             let body = json!({"id": "urn:ngsi-ld:Thing:payload", "type": "Thing", "tickets": {"type": "JsonProperty", "payload": literal}}).to_string();
             let entity = Entity::<AttributeValue>::from_request_text(body.as_bytes(), context.terms().reading()).expect("the body reads");
-            let read = serde_json::to_value(&entity).expect("the entity renders");
+            let read = sonic_rs::to_string(&entity)
+                .and_then(|text| sonic_rs::from_str::<Value>(&text))
+                .expect("the entity renders");
             pretty_assertions::assert_eq!(&read["tickets"]["json"], literal, "{container:?}");
             let TypedExpansion::Expanded(typed) = TypedExpander::new(&context).entity(&entity, Normalization::Entity).expect("the entity expands") else {
                 panic!("the walk expands the entity itself");

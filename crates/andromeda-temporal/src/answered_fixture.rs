@@ -9,7 +9,7 @@ use andromeda_ngsi_ld_model::{
     temporal::{temporal_body::TemporalBody, temporal_document::TemporalDocument},
 };
 use andromeda_ngsi_ld_representation::compact_node::context_reading::ContextReading;
-use serde_json::{Value, json};
+use sonic_rs::{Value, json};
 
 /// The context every answer is written in: each term is
 /// `https://example.com/<term>`.

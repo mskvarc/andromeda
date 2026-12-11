@@ -78,7 +78,7 @@ mod tests {
     use andromeda_ngsi_ld_lexicon::attribute_name::AttributeName;
     use andromeda_ngsi_ld_model::entity::Entity;
     use iri_rs::IriBuf;
-    use serde_json::json;
+    use sonic_rs::json;
 
     fn engine() -> JsonLdEngine {
         JsonLdEngine::builder().allow_remote(false).build().expect("engine builds")
@@ -123,7 +123,7 @@ mod tests {
         let engine = engine();
         let prepared = engine.prepare_term_context(&context());
         let mut expansions = AttributeExpansions::new(&engine, &prepared);
-        let entity: Entity = serde_json::from_value(json!({
+        let entity: Entity = sonic_rs::from_value(&json!({
             "id": "urn:ngsi-ld:Vehicle:1",
             "type": "Vehicle",
             "speed": {"type": "Property", "value": 1},

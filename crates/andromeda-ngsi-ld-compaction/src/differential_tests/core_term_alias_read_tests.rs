@@ -18,13 +18,16 @@ use crate::{
     state_reading::walk_entity,
     term_context::TermContext,
 };
-use andromeda_jsonld::{context_spec::ContextSpec, engine::processor::JsonLdEngine};
+use andromeda_jsonld::{
+    context_spec::ContextSpec,
+    engine::{expanded_document_text::expanded_document_text, processor::JsonLdEngine},
+};
 use andromeda_ngsi_ld_entity::{document::EntityDocument, entity_state::EntityState};
 use andromeda_ngsi_ld_lexicon::time::system_instant::SystemInstant;
 use andromeda_ngsi_ld_model::entity::Entity;
 use andromeda_ngsi_ld_representation::sys_attrs::SysAttrsInclusion;
 use chrono::{TimeZone, Utc};
-use serde_json::{Value, json};
+use sonic_rs::{Value, json};
 
 /// The NGSI-LD core vocabulary every core IRI below starts with.
 const NGSI: &str = "https://uri.etsi.org/ngsi-ld/";
@@ -107,9 +110,9 @@ fn members() -> Vec<(&'static str, String, Value, Vec<Value>)> {
 /// written document it decodes into; `None` when the processor refuses it.
 async fn stored(engine: &JsonLdEngine, entity: &Value, spec: &ContextSpec) -> Option<(Value, EntityDocument)> {
     let context = engine.expansion_context(spec).await.expect("the context processes");
-    let expanded = context.expand_text(engine, entity.to_string().as_bytes()).await.ok()?.into_serde_json();
-    let document = EntityDocument::from_slice(&serde_json::to_vec(&expanded).expect("the expansion renders")).ok()?;
-    Some((expanded, document))
+    let expanded = expanded_document_text(context.expand_text(engine, entity.to_string().as_bytes()).await.ok()?);
+    let document = EntityDocument::from_slice(expanded.as_bytes()).ok()?;
+    Some((sonic_rs::from_str(&expanded).expect("an expanded document is JSON"), document))
 }
 
 /// What the processor stores of `entity` under `written_under`, and the
@@ -123,9 +126,13 @@ async fn read_back(
 ) -> Option<(EntityDocument, [(&'static str, Result<Entity, String>); 3])> {
     let stamped_at = SystemInstant::new(Utc.with_ymd_and_hms(2025, 6, 1, 8, 30, 15).single().expect("a valid instant"));
     let (expanded, document) = stored(engine, entity, written_under).await?;
-    let mut state = EntityState::from_slice(&serde_json::to_vec(&expanded).expect("the expansion renders")).ok()?;
+    let mut state = EntityState::from_slice(&sonic_rs::to_vec(&expanded).expect("the expansion renders")).ok()?;
     state.settle(None, stamped_at);
-    let state = state_of(&serde_json::to_value(&state).expect("the state renders"));
+    let state = state_of(
+        &sonic_rs::to_string(&state)
+            .and_then(|text| sonic_rs::from_str::<Value>(&text))
+            .expect("the state renders"),
+    );
     let compactor = engine.compactor(spec);
     let terms = TermContext::new(compactor.processed_context().await.expect("the context processes"));
     let read = EntityRead {
@@ -174,9 +181,9 @@ async fn failed_routes(engine: &JsonLdEngine, entity: &Value, written_under: &Co
 /// The written document `answer` expands to under `spec`.
 async fn expanded_again(engine: &JsonLdEngine, answer: &Entity, spec: &ContextSpec) -> Result<EntityDocument, String> {
     let context = engine.expansion_context(spec).await.expect("the context processes");
-    let text = serde_json::to_vec(answer).expect("the answer renders");
-    let expanded = context.expand_text(engine, &text).await.map_err(|error| error.to_string())?.into_serde_json();
-    EntityDocument::from_slice(&serde_json::to_vec(&expanded).expect("the expansion renders")).map_err(|error| error.to_string())
+    let text = sonic_rs::to_vec(answer).expect("the answer renders");
+    let expanded = context.expand_text(engine, &text).await.map_err(|error| error.to_string())?;
+    EntityDocument::from_slice(expanded_document_text(expanded).as_bytes()).map_err(|error| error.to_string())
 }
 
 /// An answer is compacted under the Core terms for core IRIs, so the compact
@@ -290,7 +297,9 @@ async fn an_identifier_expanded_against_the_core_vocabulary_mapping_reads_back_a
         for spec in [ContextSpec::none(), body_context(&context)] {
             let (_, answers) = read_back(&engine, &entity, &body_context(&context), &spec).await.expect("the entity is stored");
             for (route, answer) in answers {
-                let answer = serde_json::to_value(answer.expect(route)).expect("the answer renders");
+                let answer = sonic_rs::to_string(&answer.expect(route))
+                    .and_then(|text| sonic_rs::from_str::<Value>(&text))
+                    .expect("the answer renders");
                 pretty_assertions::assert_eq!(&answer["a"][member], &expected, "{route}, {member} under {spec:?}");
             }
         }
@@ -314,7 +323,9 @@ async fn an_untagged_string_reads_back_as_a_value_object_under_a_context_default
         for (spec, expected) in [(ContextSpec::none(), json!("bonjour")), (body_context(&context), json!({"@value": "bonjour"}))] {
             let (_, answers) = read_back(&engine, &entity, &body_context(&context), &spec).await.expect("the entity is stored");
             for (route, answer) in answers {
-                let answer = serde_json::to_value(answer.expect(route)).expect("the answer renders");
+                let answer = sonic_rs::to_string(&answer.expect(route))
+                    .and_then(|text| sonic_rs::from_str::<Value>(&text))
+                    .expect("the answer renders");
                 pretty_assertions::assert_eq!(&answer["a"]["value"], &expected, "{route} under {spec:?}");
             }
         }

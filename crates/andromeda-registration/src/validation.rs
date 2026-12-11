@@ -54,10 +54,10 @@ mod tests {
         registration::{forwarding_mode::ForwardingMode, info::RegistrationInfo, operation::CsrOperation},
     };
     use chrono::{Duration, Utc};
-    use serde_json::json;
+    use sonic_rs::json;
 
     fn information() -> Vec<RegistrationInfo> {
-        vec![serde_json::from_value(json!({"entities": [{"type": "https://example.org/Vehicle"}]})).expect("valid information")]
+        vec![sonic_rs::from_value(&json!({"entities": [{"type": "https://example.org/Vehicle"}]})).expect("valid information")]
     }
 
     fn pair(key: &str, value: &str) -> KeyValuePair {

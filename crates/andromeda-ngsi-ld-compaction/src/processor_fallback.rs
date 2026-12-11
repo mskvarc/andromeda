@@ -8,7 +8,6 @@
 //! for core terms.
 
 use crate::{compaction_error::CompactionError, patch_reading::PatchReading, term_context::TermContext};
-use andromeda_json_literal::piece::JsonPiece;
 use andromeda_jsonld::engine::{context_compactor::ContextCompactor, expanded_text::ExpandedText, options::CompactOptions};
 use andromeda_ngsi_ld_entity::{document::EntityDocument, entity_state::EntityState};
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
@@ -33,7 +32,7 @@ pub(crate) async fn entity_through_processor(
 ) -> Result<Entity, CompactionError> {
     let document = state.to_vec_with(sys_attrs).map_err(CompactionError::Encode)?;
     let compacted = compactor.compact(ExpandedText::Canonical(&document), CompactOptions::default()).await?;
-    let mut entity = read_entity(terms.read(JsonPiece::new(&compacted)))?;
+    let mut entity = read_entity(terms.read(compacted.piece()))?;
     if let Some(id) = id_override {
         entity.id = id.clone();
     }
@@ -73,9 +72,9 @@ pub(crate) async fn document_patch_through_processor<M: MemberReading>(
     document: &EntityDocument,
     reading: PatchReading,
 ) -> Result<EntityPatch<M>, CompactionError> {
-    let document = serde_json::to_vec(document).map_err(CompactionError::Encode)?;
+    let document = sonic_rs::to_vec(document).map_err(CompactionError::Encode)?;
     let compacted = compactor.compact(ExpandedText::Assembled(&document), CompactOptions::default()).await?;
-    read_patch(terms.read(JsonPiece::new(&compacted)), reading)
+    read_patch(terms.read(compacted.piece()), reading)
 }
 
 /// Compact the document of a Temporal Evolution through the processor,
@@ -85,9 +84,9 @@ pub(crate) async fn temporal_through_processor(
     terms: &TermContext,
     document: &EntityDocument,
 ) -> Result<TemporalEntity, CompactionError> {
-    let document = serde_json::to_vec(document).map_err(CompactionError::Encode)?;
+    let document = sonic_rs::to_vec(document).map_err(CompactionError::Encode)?;
     let compacted = compactor.compact(ExpandedText::Assembled(&document), CompactOptions::default()).await?;
-    let compacted = terms.read(JsonPiece::new(&compacted));
+    let compacted = terms.read(compacted.piece());
     let node = match compacted.shape() {
         NodeShape::Array(nodes) => nodes.into_iter().next().unwrap_or(compacted),
         NodeShape::Null | NodeShape::Boolean(_) | NodeShape::Number(_) | NodeShape::String(_) | NodeShape::Object(_) | NodeShape::Geometry(_) => compacted,
@@ -104,9 +103,9 @@ pub(crate) async fn scope_history_through_processor(
     terms: &TermContext,
     document: &EntityDocument,
 ) -> Result<Option<TemporalAttribute>, CompactionError> {
-    let document = serde_json::to_vec(document).map_err(CompactionError::Encode)?;
+    let document = sonic_rs::to_vec(document).map_err(CompactionError::Encode)?;
     let compacted = compactor.compact(ExpandedText::Assembled(&document), CompactOptions::default()).await?;
-    TemporalAttribute::scope_history_of(first_node(terms.read(JsonPiece::new(&compacted)))).map_err(|error| match error {
+    TemporalAttribute::scope_history_of(first_node(terms.read(compacted.piece()))).map_err(|error| match error {
         NodeReadError::Refused(refused) => CompactionError::Refused(refused),
     })
 }
@@ -118,7 +117,7 @@ pub(crate) async fn document_entity_through_processor(
     terms: &TermContext,
     document: &EntityDocument,
 ) -> Result<Entity, CompactionError> {
-    let document = serde_json::to_vec(document).map_err(CompactionError::Encode)?;
+    let document = sonic_rs::to_vec(document).map_err(CompactionError::Encode)?;
     let compacted = compactor.compact(ExpandedText::Assembled(&document), CompactOptions::default()).await?;
-    read_entity(terms.read(JsonPiece::new(&compacted)))
+    read_entity(terms.read(compacted.piece()))
 }

@@ -39,12 +39,14 @@ mod tests {
     use crate::version::list_as_relationship::ListAsRelationship;
     use andromeda_ngsi_ld_lexicon::uri::Uri;
     use pretty_assertions::assert_eq;
-    use serde_json::{Value, json};
+    use sonic_rs::{JsonValueTrait, Value, json};
 
     /// The `object` the list of `targets` is written as.
     fn object(targets: &[&str]) -> Value {
         let targets: Vec<Uri> = targets.iter().map(|target| target.parse().expect("a URI")).collect();
-        serde_json::to_value(ListAsRelationship::new(&targets)).expect("serialises")
+        sonic_rs::to_string(&ListAsRelationship::new(&targets))
+            .and_then(|text| sonic_rs::from_str::<Value>(&text))
+            .expect("serialises")
     }
 
     #[test]
@@ -69,6 +71,6 @@ mod tests {
 
     #[test]
     fn an_empty_list_is_the_json_null() {
-        assert_eq!(object(&[]), Value::Null);
+        assert!(object(&[]).is_null());
     }
 }

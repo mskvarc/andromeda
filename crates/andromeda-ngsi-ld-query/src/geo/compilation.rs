@@ -83,7 +83,7 @@ mod tests {
         let geo_query = GeoConstraint::from_wire(
             "within",
             "Point",
-            serde_json::from_value(serde_json::json!([1.0, 2.0])).expect("coordinates"),
+            sonic_rs::from_value(&sonic_rs::json!([1.0, 2.0])).expect("coordinates"),
             None,
         )
         .expect("valid decoded geo query");
@@ -99,7 +99,7 @@ mod tests {
         let geo_query = GeoConstraint::from_wire(
             "near;minDistance==500;maxDistance==10000",
             "Point",
-            serde_json::from_value(serde_json::json!([1.0, 2.0])).expect("coordinates"),
+            sonic_rs::from_value(&sonic_rs::json!([1.0, 2.0])).expect("coordinates"),
             None,
         )
         .expect("valid decoded geo query");
@@ -117,6 +117,6 @@ mod tests {
 
     #[test]
     fn malformed_geo_wire_values_fail_before_compilation() {
-        assert!(GeoConstraint::from_wire("within", "Point", serde_json::from_value(serde_json::json!([1.0])).expect("coordinates"), None).is_err());
+        assert!(GeoConstraint::from_wire("within", "Point", sonic_rs::from_value(&sonic_rs::json!([1.0])).expect("coordinates"), None).is_err());
     }
 }

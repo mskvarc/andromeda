@@ -13,7 +13,7 @@ use ngsi_ld::{
     http::ContextDelivery,
     model::{Entity, Input, NgsiLdMediaType, Property, Relationship},
 };
-use serde_json::json;
+use sonic_rs::json;
 
 /// The Building `urn:ngsi-ld:Building:<ns>-1` with the name Pisa Tower, the subCategory tourism, an `airQualityLevel`
 /// of 6 observed at 2020-10-10T16:40:00Z in C62 and an `almostFull` of true.

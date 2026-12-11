@@ -18,7 +18,7 @@ use andromeda_postgresql_context_store::migration_set::migration_version::Migrat
 use andromeda_postgresql_seaquery::command::Command;
 use pretty_assertions::assert_eq;
 use sea_query::Table;
-use serde_json::json;
+use sonic_rs::{Array, JsonContainerTrait, json};
 use sqlx::PgPool;
 use std::collections::BTreeMap;
 
@@ -53,7 +53,7 @@ pub(crate) async fn assert_converted(pool: &PgPool, keys: Keys, seal_key: i32) -
     let sub_attributes = current_sub_attributes(pool, keys.temperature)
         .await?
         .ok_or(UpgradeTestError::Missing { what: "the sub-attributes" })?;
-    assert_eq!(sub_attributes.as_array().map(Vec::len), Some(1));
+    assert_eq!(sub_attributes.as_array().map(Array::len), Some(1));
     assert_typed_seal(&sub_attributes[0], seal_key, keys.store);
     assert_eq!(read_column::<i32>(pool, "current_attributes", "attribute_name_key").await?, [keys.temperature]);
     assert_eq!(

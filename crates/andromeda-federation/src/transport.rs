@@ -195,7 +195,7 @@ mod tests {
     use headers::Header;
     use http::{HeaderMap, HeaderName, HeaderValue};
     use iri_rs::IriBuf;
-    use serde_json::json;
+    use sonic_rs::json;
     use url::Url;
 
     /// A registration naming `tenant`, or no tenant at all.
@@ -221,7 +221,7 @@ mod tests {
         if !pairs.is_empty() {
             document["contextSourceInfo"] = pairs.iter().map(|(key, value)| json!({"key": key, "value": value})).collect();
         }
-        serde_json::from_value(document).expect("valid registration")
+        sonic_rs::from_value(&document).expect("valid registration")
     }
 
     /// The headers of `payload` forwarded with `method` to `registration`, when

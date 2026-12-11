@@ -14,6 +14,7 @@ use andromeda_test_suite::{broker, context_source::ContextSource, namespace::Nam
 use googletest::prelude::*;
 use http::{Method, StatusCode};
 use ngsi_ld::{model::NgsiLdMediaType, query::Locality};
+use sonic_rs::{JsonContainerTrait, JsonValueTrait};
 
 /// Pins: Check that if one requests the Context Broker to merge a batch of entities that match an exclusive
 /// registration, they are merged on the Context Source too.

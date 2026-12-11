@@ -1,7 +1,7 @@
 //! Engines for unit tests that resolve exactly the documents a test preloads.
 
 use crate::engine::processor::JsonLdEngine;
-use serde_json::Value;
+use sonic_rs::Value;
 use std::{
     collections::HashMap,
     env,

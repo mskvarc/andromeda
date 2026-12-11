@@ -9,7 +9,7 @@
 
 use crate::{
     addressed_uri::addressed_request_uri,
-    batch_array::batch_items,
+    batch_array::batch_pieces,
     batch_body_refusal::{BatchBodyRefusal, BatchMembers},
     batch_item_decoding::{BatchItem, ItemIdentifier, written_identifier},
     batch_item_refusal::BatchItemRefusal,
@@ -27,7 +27,7 @@ use crate::{
     request_payload::buffer_payload,
 };
 use andromeda_http_response::{problem_response::ProblemResponse, request_refusal::RequestRefusal};
-use andromeda_json_literal::JsonLiteral;
+use andromeda_json_literal::{JsonLiteral, piece::JsonPiece};
 use andromeda_jsonld::{
     batch_contexts::{BatchContext, BatchContexts},
     context_spec::ContextSpec,
@@ -43,7 +43,6 @@ use axum::{
     http::{HeaderMap, Uri as HttpUri},
     response::{IntoResponse, Response},
 };
-use serde_json::value::RawValue;
 use std::mem::take;
 
 /// A batch request body that has passed the clause 6.3.4 preconditions.
@@ -179,7 +178,7 @@ pub struct ParsedBatch {
 /// batch rules ask about, and what the admission of its text found.
 struct BatchArrayItem<'b> {
     /// The item as written.
-    text: &'b RawValue,
+    text: JsonPiece<'b>,
     /// The item at its top level.
     envelope: BodyEnvelope,
     /// The first `@context` the item embedded below its own top level, or the
@@ -194,21 +193,14 @@ impl<'b> BatchArrayItem<'b> {
     ///
     /// Returns the [`BatchBodyRefusal`] of an item that is no JSON, which an
     /// item of a body read as a JSON array never is.
-    fn read(text: &'b RawValue) -> Result<BatchArrayItem<'b>, BatchBodyRefusal> {
+    fn read(text: JsonPiece<'b>) -> Result<BatchArrayItem<'b>, BatchBodyRefusal> {
         let not_json = |source| BatchBodyRefusal::NotJson(NotJsonDocument(source));
-        let (read, admitted) = BodyText::admit_item(text.get().as_bytes());
+        let (read, admitted) = BodyText::admit_item(text.text().as_bytes());
         let (envelope, admitted) = match admitted {
-            // The walk stopped inside the item, at an object spelling out the
-            // reader's private number member, so the top level is read whole
-            // on its own.
-            Err(refused @ JsonTextRefusal::Syntax(_)) => (BodyEnvelope::read(text.get().as_bytes()).map_err(not_json)?, Err(refused)),
-            Ok(())
-            | Err(
-                JsonTextRefusal::OutOfRange(_)
-                | JsonTextRefusal::Unholdable { .. }
-                | JsonTextRefusal::ReservedMemberName { .. }
-                | JsonTextRefusal::DuplicateMember { .. },
-            ) => {
+            // The walk stopped inside the item, at a container nested past the
+            // broker's limit, so the top level is read whole on its own.
+            Err(refused @ JsonTextRefusal::Syntax(_)) => (BodyEnvelope::read(text.text()).map_err(not_json)?, Err(refused)),
+            Ok(()) | Err(JsonTextRefusal::OutOfRange(_) | JsonTextRefusal::Unholdable { .. } | JsonTextRefusal::DuplicateMember { .. }) => {
                 let (envelope, embedded) = read.into_parts().map_err(not_json)?;
                 (envelope, admitted.map(|()| embedded))
             }
@@ -289,7 +281,7 @@ fn decode_batch(
     // Counted before anything is built, so a body of too many values costs
     // its bytes and nothing more.
     refuse_values_past_budget(body, value_limit)?;
-    let items = batch_items::<&RawValue>(body, BatchMembers::Entities)?;
+    let items = batch_pieces(body, BatchMembers::Entities)?;
 
     let shared_context = match content_kind {
         ContentKind::Json | ContentKind::MergePatchJson => Some(BatchContext::shared(link_context)),
@@ -302,7 +294,7 @@ fn decode_batch(
     for (index, item) in items.into_iter().enumerate() {
         let item = BatchArrayItem::read(item)?;
         let written = written_identifier(&item.envelope, index)?;
-        let text = body.slice_ref(item.text.get().as_bytes());
+        let text = body.slice_ref(item.text.text().as_bytes());
         let ItemAdmission { own_context, outcome } = item.admit(content_kind);
         let (identifier, embedded) = match written {
             Some(entity_id) => match IdentifierTooLong::check(entity_id.as_str()).map_err(BatchItemRefusal::from).and(outcome) {
@@ -374,7 +366,7 @@ mod tests {
         },
     };
     use iri_rs::IriBuf;
-    use serde_json::json;
+    use sonic_rs::json;
     use std::num::NonZeroUsize;
 
     /// The URI every fixture request addresses.
@@ -651,6 +643,27 @@ mod tests {
         );
     }
 
+    /// RFC 8259 section 6 sets no range on a number, so a batch item or an
+    /// `id` spelled past the double range is JSON, never the `InvalidRequest`
+    /// of clause 5.5.4: an item that is no object fails the request as
+    /// `BadRequestData` for its missing `id`, and an object whose `id` is no
+    /// string is kept until its context reads its `id`.
+    #[tokio::test]
+    async fn a_number_past_the_double_range_is_json_in_a_batch() {
+        for body in ["[1e400]", r#"[{"id":"urn:ngsi-ld:Vehicle:A","type":"Vehicle"},-1e400]"#] {
+            let refusal = request_refusal(body).await;
+            pretty_assertions::assert_eq!(refusal.problem().error_type(), NgsiLdErrorType::BadRequestData, "{body}");
+        }
+        let body = r#"[{"id":"urn:ngsi-ld:Vehicle:A","type":"Vehicle"},{"id":1e400,"type":"Vehicle"}]"#;
+        let ParsedBatch { items, errors, .. } = parse_batch_entities(&json_batch(body).await, &batch_uri()).await.expect("batch parses");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert!(
+            matches!(items[1].identifier, ItemIdentifier::Aliased { index: 1, held: None }),
+            "{:?}",
+            items[1].identifier
+        );
+    }
+
     /// Clause 5.5.4: only a body that is not a JSON document is
     /// `InvalidRequest`; a JSON document of the wrong shape is `BadRequestData`.
     #[tokio::test]
@@ -710,7 +723,7 @@ mod tests {
         let (entities, errors) = parsed(&batch).await;
 
         assert_eq!(entities.len(), 2, "{errors:?}");
-        let encoded = serde_json::to_string(&entities).expect("exact entities");
+        let encoded = sonic_rs::to_string(&entities).expect("exact entities");
         assert!(encoded.contains("0.100000000000000005"), "{encoded}");
         assert!(encoded.contains("18446744073709551616"), "{encoded}");
         pretty_assertions::assert_eq!(errors.len(), 1);
@@ -864,7 +877,7 @@ mod tests {
             .expect("request builds");
         let (status, problem) = batch_refusal(refused).await;
         pretty_assertions::assert_eq!(status, StatusCode::BAD_REQUEST);
-        let problem: serde_json::Value = serde_json::from_slice(&problem).expect("a problem details body");
+        let problem: sonic_rs::Value = sonic_rs::from_slice(&problem).expect("a problem details body");
         pretty_assertions::assert_eq!(problem["type"], "https://uri.etsi.org/ngsi-ld/errors/BadRequestData");
 
         let admitted = Request::builder()
@@ -981,7 +994,7 @@ mod tests {
         let (status, body) = batch_refusal(request).await;
 
         pretty_assertions::assert_eq!(status, StatusCode::BAD_REQUEST);
-        let problem: serde_json::Value = serde_json::from_slice(&body).expect("a problem details body");
+        let problem: sonic_rs::Value = sonic_rs::from_slice(&body).expect("a problem details body");
         pretty_assertions::assert_eq!(problem["type"], "https://uri.etsi.org/ngsi-ld/errors/InvalidRequest");
     }
 
@@ -1061,8 +1074,10 @@ mod tests {
                             .iter()
                             .map(
                                 |item| match entity_of::<AttributeValue>(&item.text, ContextReading::keyword_spellings(), None) {
-                                    Ok(entity) => serde_json::to_value(entity).expect("an entity serializes"),
-                                    Err(refusal) => serde_json::Value::String(refusal.to_string()),
+                                    Ok(entity) => sonic_rs::to_string(&entity)
+                                        .and_then(|text| sonic_rs::from_str::<sonic_rs::Value>(&text))
+                                        .expect("an entity serializes"),
+                                    Err(refusal) => sonic_rs::Value::from(refusal.to_string().as_str()),
                                 },
                             )
                             .collect::<Vec<_>>(),

@@ -17,7 +17,7 @@ use ngsi_ld::{
     model::{Entity, Input, Property},
     query::SelectorType,
 };
-use serde_json::Value as Json;
+use sonic_rs::{JsonContainerTrait, JsonValueTrait, Value as Json};
 
 /// The terms of the `@context` of every case.
 const TERMS: [&str; 7] = [

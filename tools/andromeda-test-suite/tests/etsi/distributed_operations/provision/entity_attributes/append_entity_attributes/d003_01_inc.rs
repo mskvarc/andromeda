@@ -13,6 +13,7 @@ use andromeda_test_suite::{broker, cleanup::Cleanup, context_source::ContextSour
 use googletest::prelude::*;
 use http::{Method, StatusCode};
 use ngsi_ld::http::{headers::Accept, operation::Overwrite};
+use sonic_rs::JsonValueTrait;
 
 /// Pins: Check that, given an inclusive registration, appending entity attributes updates the Context Source
 /// accordingly.
@@ -44,9 +45,12 @@ async fn d003_01_inc_append_entity_attribute() -> Result<()> {
     .await?;
     expect_that!(stub_count(&source, &rule()).await?, eq(1));
     let body = retrieve_entity_json(&reader, &id).await?;
-    expect_that!(body.pointer("/speed"), some(anything()));
-    expect_that!(body.pointer("/isParked"), some(anything()));
-    expect_that!(body.pointer("/isParked"), not(eq(old_body.pointer("/isParked"))));
+    expect_that!(body.pointer(&sonic_rs::pointer!["speed"]), some(anything()));
+    expect_that!(body.pointer(&sonic_rs::pointer!["isParked"]), some(anything()));
+    expect_that!(
+        body.pointer(&sonic_rs::pointer!["isParked"]),
+        not(eq(old_body.pointer(&sonic_rs::pointer!["isParked"])))
+    );
     unregister(&broker, &namespace, 1).await?;
     delete_entities(&broker, &[&id]).await;
     Ok(())

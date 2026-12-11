@@ -55,7 +55,7 @@ mod tests {
     use andromeda_json_literal::JsonLiteral;
 
     use indexmap::IndexMap;
-    use serde_json::json;
+    use sonic_rs::json;
 
     fn name(raw: &str) -> ExpandedValueName {
         raw.parse().expect("a valid name")

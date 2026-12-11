@@ -6,6 +6,7 @@ use andromeda_test_suite::{
     json_literal_probes::{Probe, create_member},
     json_literal_reads::{Subject, expect_everywhere},
     namespace::Namespace,
+    written_value::written_value,
 };
 use googletest::prelude::*;
 
@@ -29,7 +30,7 @@ async fn n_ctx_cmp_9020_an_array_under_a_json_literal_term_in_a_structured_value
     for (index, member) in ARRAYS.into_iter().enumerate() {
         let probe = Probe::numbered(&namespace, index)?;
         create_member(&writer, &probe, member).await?;
-        probes.push((probe, serde_json::from_str::<serde_json::Value>(member)?));
+        probes.push((probe, written_value(member.as_bytes())?));
     }
     for route in [Route::Walk, Route::Index, Route::Nest, Route::Coordinates] {
         let client = reader(&broker, &namespace, route, Terms::Settings).await?;

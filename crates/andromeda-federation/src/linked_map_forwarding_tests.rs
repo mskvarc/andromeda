@@ -15,7 +15,7 @@ use andromeda_jsonld::context_spec::ContextSpec;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::registration::ContextSourceRegistration;
 use andromeda_ngsi_ld_request::query::entity::parameters::EntityQueryParameters;
-use serde_json::{Value, json};
+use sonic_rs::{Value, json};
 use std::num::NonZeroU32;
 use wiremock::{MockServer, ResponseTemplate};
 
@@ -28,14 +28,14 @@ const FUEL: &str = "https://uri.etsi.org/ngsi-ld/default-context/fuel";
 fn page_under(id: &str, map: &str) -> ResponseTemplate {
     let entities = json!([{"id": id, "type": "Vehicle"}]);
     ResponseTemplate::new(200)
-        .set_body_raw(serde_json::to_vec(&entities).expect("the page serializes"), "application/json")
+        .set_body_raw(sonic_rs::to_vec(&entities).expect("the page serializes"), "application/json")
         .insert_header("ngsild-entitymap", map)
 }
 
 /// The inclusive registration `id` of `source` serving Query Entities for
 /// `information`.
 fn registration(id: &str, source: &MockServer, information: &Value) -> ContextSourceRegistration {
-    serde_json::from_value(json!({
+    sonic_rs::from_value(&json!({
         "id": id,
         "type": "ContextSourceRegistration",
         "endpoint": endpoint(source),

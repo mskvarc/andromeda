@@ -10,7 +10,7 @@ use crate::fixtures::{
 };
 use andromeda_upgrade_tests::release_schema::SealedRelease;
 use pretty_assertions::assert_eq;
-use serde_json::{Value, json};
+use sonic_rs::{Value, json};
 
 /// A registration declaring a closed `observationInterval`, whose `endAt`
 /// carries a fraction, an open `managementInterval`, `expiresAt`, and an

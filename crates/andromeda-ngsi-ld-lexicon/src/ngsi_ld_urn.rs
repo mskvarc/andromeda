@@ -641,8 +641,8 @@ mod tests {
     #[test]
     fn serde_round_trip() {
         let id: EntityMapId = "urn:ngsi-ld:EntityMap:test".parse().expect("valid entity map id");
-        let serialized = serde_json::to_string(&id).expect("serialize id");
-        let decoded: EntityMapId = serde_json::from_str(&serialized).expect("deserialize id");
+        let serialized = sonic_rs::to_string(&id).expect("serialize id");
+        let decoded: EntityMapId = sonic_rs::from_str(&serialized).expect("deserialize id");
         pretty_assertions::assert_eq!(decoded, id);
     }
 
@@ -693,7 +693,7 @@ mod tests {
 
         pretty_assertions::assert_eq!(id.to_string(), "urn:ngsi-ld:SnapshotNotification:123e4567-e89b-12d3-a456-426614174000");
         pretty_assertions::assert_eq!(
-            serde_json::to_value(id).expect("serializable identifier"),
+            sonic_rs::to_value(&id).expect("serializable identifier"),
             "urn:ngsi-ld:SnapshotNotification:123e4567-e89b-12d3-a456-426614174000"
         );
     }

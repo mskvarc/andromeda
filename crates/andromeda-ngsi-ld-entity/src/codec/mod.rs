@@ -35,5 +35,9 @@ mod state_codec;
 mod state_codec_tests;
 #[cfg(test)]
 pub(crate) mod stored_document_fixtures;
+mod stored_value_seed;
 pub mod structured_value_codec;
 mod value_encode;
+
+#[cfg(test)]
+mod stored_document_golden_tests;

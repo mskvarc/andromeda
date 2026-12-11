@@ -354,13 +354,13 @@ mod tests {
     use crate::executor::persisted_query_context;
     use andromeda_json_literal::JsonLiteral;
     use andromeda_ngsi_ld_vocabulary::NGSI_LD_CORE_CONTEXT_URL;
-    use serde_json::{Value, json};
+    use sonic_rs::{Value, json};
 
     /// The context a persisted query context is processed under, as JSON.
     fn resolved(persisted: &Value) -> Value {
         let literal = JsonLiteral::admit(&persisted.to_string()).expect("an admissible context");
         let context = persisted_query_context(&literal);
-        serde_json::from_str(context.resolved_context().text()).expect("JSON")
+        sonic_rs::from_str(context.resolved_context().text()).expect("JSON")
     }
 
     /// Clause 4.4: a persisted context naming an older core context is

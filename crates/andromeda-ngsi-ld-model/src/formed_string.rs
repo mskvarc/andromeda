@@ -59,12 +59,17 @@ mod tests {
     use crate::formed_string::FormedString;
     use andromeda_ngsi_ld_representation::string_literal::StringForm;
     use cefact_units::UnitCode;
-    use serde_json::json;
+    use sonic_rs::json;
 
     #[test]
     fn a_bare_string_is_written_bare() {
         let code = FormedString::new(UnitCode::Cel, StringForm::Bare);
-        pretty_assertions::assert_eq!(serde_json::to_value(code).expect("serialises"), json!("CEL"));
+        pretty_assertions::assert_eq!(
+            sonic_rs::to_string(&code)
+                .and_then(|text| sonic_rs::from_str::<sonic_rs::Value>(&text))
+                .expect("serialises"),
+            json!("CEL")
+        );
         pretty_assertions::assert_eq!((code.value(), code.form()), (&UnitCode::Cel, StringForm::Bare));
     }
 
@@ -73,7 +78,12 @@ mod tests {
     #[test]
     fn a_value_object_is_written_under_the_value_keyword() {
         let code = FormedString::new(UnitCode::Cel, StringForm::ValueObject);
-        pretty_assertions::assert_eq!(serde_json::to_value(code).expect("serialises"), json!({"@value": "CEL"}));
+        pretty_assertions::assert_eq!(
+            sonic_rs::to_string(&code)
+                .and_then(|text| sonic_rs::from_str::<sonic_rs::Value>(&text))
+                .expect("serialises"),
+            json!({"@value": "CEL"})
+        );
         pretty_assertions::assert_eq!((code.value(), code.form()), (&UnitCode::Cel, StringForm::ValueObject));
     }
 }

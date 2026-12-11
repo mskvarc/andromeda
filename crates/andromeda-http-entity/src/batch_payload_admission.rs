@@ -282,7 +282,7 @@ mod tests {
     use andromeda_ngsi_ld_representation::embedded_context_admission::EmbeddedContext;
     use axum::body::Bytes;
     use iri_rs::IriBuf;
-    use serde_json::{Value, json};
+    use sonic_rs::{JsonValueTrait, Value, json};
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     /// A context the fake admission cannot retrieve.
@@ -348,7 +348,7 @@ mod tests {
     fn refused_types(refused: &[BatchEntityError]) -> Vec<(String, String)> {
         refused
             .iter()
-            .filter_map(|error| serde_json::to_value(error).ok())
+            .filter_map(|error| sonic_rs::to_string(&error).and_then(|text| sonic_rs::from_str::<Value>(&text)).ok())
             .map(|error| {
                 (
                     error["entityId"].as_str().unwrap_or_default().to_owned(),
@@ -556,7 +556,7 @@ mod tests {
         pretty_assertions::assert_eq!(admitted, vec!["urn:ngsi-ld:Building:a"], "{member}");
         refused
             .iter()
-            .filter_map(|error| serde_json::to_value(error).ok())
+            .filter_map(|error| sonic_rs::to_string(&error).and_then(|text| sonic_rs::from_str::<Value>(&text)).ok())
             .map(|error| {
                 (
                     error["entityId"].as_str().unwrap_or_default().to_owned(),
@@ -641,7 +641,7 @@ mod tests {
         pretty_assertions::assert_eq!(refused_ids, vec!["urn:ngsi-ld:Building:b", "urn:ngsi-ld:Building:d"]);
         let types: Vec<Value> = refused
             .iter()
-            .filter_map(|error| serde_json::to_value(error).ok())
+            .filter_map(|error| sonic_rs::to_string(&error).and_then(|text| sonic_rs::from_str::<Value>(&text)).ok())
             .map(|error| error["error"]["type"].clone())
             .collect();
         pretty_assertions::assert_eq!(types.len(), 2);

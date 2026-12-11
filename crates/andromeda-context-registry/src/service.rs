@@ -359,7 +359,7 @@ mod validity_tests;
 mod tests {
     use crate::{error::ContextRegistryError, service::hosted_context_subtree};
     use andromeda_json_literal::JsonLiteral;
-    use serde_json::json;
+    use sonic_rs::json;
 
     /// Clause 5.13.2.3: "all extra information located outside of the @context
     /// subtree in the referenced object shall be discarded". What survives the

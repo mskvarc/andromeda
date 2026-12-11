@@ -46,7 +46,7 @@ mod tests {
     use crate::attribute_iri_csv;
     use andromeda_ngsi_ld_lexicon::attribute_iri::AttributeIri;
     use serde::{Deserialize, Serialize};
-    use serde_json::json;
+    use sonic_rs::json;
 
     /// A carrier standing in for the resource that owns the member.
     #[derive(Debug, Serialize, Deserialize)]
@@ -63,9 +63,14 @@ mod tests {
     #[test]
     fn a_list_of_absolute_iris_round_trips_through_its_wire_string() {
         let wire = json!({"names": "https://example.com/speed,https://example.com/colour"});
-        let parsed: Carrier = serde_json::from_value(wire.clone()).expect("the member parses");
+        let parsed: Carrier = sonic_rs::from_value(&wire).expect("the member parses");
         pretty_assertions::assert_eq!(parsed.names.as_ref().map(Vec::len), Some(2));
-        pretty_assertions::assert_eq!(serde_json::to_value(&parsed).expect("serialises"), wire);
+        pretty_assertions::assert_eq!(
+            sonic_rs::to_string(&parsed)
+                .and_then(|text| sonic_rs::from_str::<sonic_rs::Value>(&text))
+                .expect("serialises"),
+            wire
+        );
     }
 
     #[test]
@@ -76,7 +81,7 @@ mod tests {
             json!({"names": ""}),
             json!({"names": 5}),
         ] {
-            assert!(serde_json::from_value::<Carrier>(wire.clone()).is_err(), "{wire}");
+            assert!(sonic_rs::from_value::<Carrier>(&wire).is_err(), "{wire}");
         }
     }
 }

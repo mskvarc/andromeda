@@ -304,7 +304,7 @@ mod tests {
     };
     use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier_length::IDENTIFIER_BYTE_LIMIT};
     use chrono::{Datelike, TimeZone, Utc};
-    use serde_json::{Value, json};
+    use sonic_rs::{JsonContainerTrait, Value, json};
 
     /// A value of exactly `length` octets that starts with `prefix`.
     fn of_length(prefix: &str, length: usize) -> String {
@@ -312,8 +312,8 @@ mod tests {
     }
 
     /// The message a refused payload deserialises with.
-    fn refusal(payload: Value) -> String {
-        serde_json::from_value::<Entity>(payload)
+    fn refusal(payload: &Value) -> String {
+        sonic_rs::from_value::<Entity>(payload)
             .map(|entity| entity.id.to_string())
             .expect_err("the payload must be refused")
             .to_string()
@@ -323,7 +323,7 @@ mod tests {
     /// its own field, every other attribute in the map.
     #[test]
     fn a_member_is_found_by_name_in_its_field_or_the_map() {
-        let entity: Entity = serde_json::from_value(json!({
+        let entity: Entity = sonic_rs::from_value(&json!({
             "id": "urn:ngsi-ld:A:1",
             "type": "A",
             "location": {"type": "GeoProperty", "value": {"type": "Point", "coordinates": [1, 2]}},
@@ -346,7 +346,7 @@ mod tests {
             "type": "GtfsRtTripUpdate",
             "stopTimeUpdates": {"type": "ListRelationship", "objectList": ["urn:ngsi-ld:GtfsStopTimeUpdate:1", member]}
         });
-        let entity: Entity = serde_json::from_value(payload).expect("an entity with a long reference");
+        let entity: Entity = sonic_rs::from_value(&payload).expect("an entity with a long reference");
         assert!(entity.attrs.contains_key("stopTimeUpdates"));
     }
 
@@ -356,10 +356,10 @@ mod tests {
     #[test]
     fn an_entity_id_one_octet_past_the_identifier_bound_is_refused() {
         let at_bound = of_length("urn:ngsi-ld:Building:", IDENTIFIER_BYTE_LIMIT);
-        let entity: Entity = serde_json::from_value(json!({"id": at_bound, "type": "Building"})).expect("an id at the bound");
+        let entity: Entity = sonic_rs::from_value(&json!({"id": at_bound, "type": "Building"})).expect("an id at the bound");
         pretty_assertions::assert_eq!(entity.id.as_str().len(), IDENTIFIER_BYTE_LIMIT);
 
-        let message = refusal(json!({"id": of_length("urn:ngsi-ld:Building:", IDENTIFIER_BYTE_LIMIT + 1), "type": "Building"}));
+        let message = refusal(&json!({"id": of_length("urn:ngsi-ld:Building:", IDENTIFIER_BYTE_LIMIT + 1), "type": "Building"}));
         assert!(message.contains("1025 bytes"), "{message}");
     }
 
@@ -371,7 +371,7 @@ mod tests {
             "scope": "/Madrid/Gardens/ParqueNorte"
         });
 
-        let entity: Entity = serde_json::from_value(payload).expect("entity with scope");
+        let entity: Entity = sonic_rs::from_value(&payload).expect("entity with scope");
         assert!(entity.scope.is_some());
     }
 
@@ -386,7 +386,7 @@ mod tests {
             ]
         });
 
-        let entity: Entity = serde_json::from_value(payload).expect("entity with array attrs");
+        let entity: Entity = sonic_rs::from_value(&payload).expect("entity with array attrs");
 
         assert!(matches!(entity.attrs.get("name"), Some(AttributeValue::Multiple(_))));
     }
@@ -406,7 +406,7 @@ mod tests {
             }
         });
 
-        let entity: Entity = serde_json::from_value(payload).expect("entity with new attrs");
+        let entity: Entity = sonic_rs::from_value(&payload).expect("entity with new attrs");
         assert!(entity.attrs.contains_key("street"));
         assert!(entity.attrs.contains_key("jsonProperty"));
     }
@@ -420,7 +420,7 @@ mod tests {
             "A2": 42
         });
 
-        let entity: Entity = serde_json::from_value(payload).expect("entity with concise attrs");
+        let entity: Entity = sonic_rs::from_value(&payload).expect("entity with concise attrs");
         assert!(matches!(entity.attrs.get("A1"), Some(AttributeValue::Single(_))));
         assert!(matches!(entity.attrs.get("A2"), Some(AttributeValue::Single(_))));
     }
@@ -433,7 +433,7 @@ mod tests {
             "expiresAt": "2030-12-31T23:59:59Z"
         });
 
-        let entity: Entity = serde_json::from_value(payload).expect("entity with expiresAt");
+        let entity: Entity = sonic_rs::from_value(&payload).expect("entity with expiresAt");
         assert!(entity.expires_at.is_some());
         pretty_assertions::assert_eq!(entity.expires_at.unwrap().year(), 2030);
         assert!(!entity.attrs.contains_key("expiresAt"));
@@ -450,7 +450,7 @@ mod tests {
             }
         });
 
-        let entity: Entity = serde_json::from_value(payload).expect("entity with location");
+        let entity: Entity = sonic_rs::from_value(&payload).expect("entity with location");
         assert!(entity.location.is_some());
         assert!(!entity.attrs.contains_key("location"));
     }
@@ -466,7 +466,7 @@ mod tests {
             }
         });
 
-        let entity: Entity = serde_json::from_value(payload).expect("entity with observationSpace");
+        let entity: Entity = sonic_rs::from_value(&payload).expect("entity with observationSpace");
         assert!(entity.observation_space.is_some());
         assert!(!entity.attrs.contains_key("observationSpace"));
     }
@@ -482,7 +482,7 @@ mod tests {
             }
         });
 
-        let entity: Entity = serde_json::from_value(payload).expect("entity with operationSpace");
+        let entity: Entity = sonic_rs::from_value(&payload).expect("entity with operationSpace");
         assert!(entity.operation_space.is_some());
         assert!(!entity.attrs.contains_key("operationSpace"));
     }
@@ -496,7 +496,7 @@ mod tests {
             "modifiedAt": "2024-06-15T12:30:00Z"
         });
 
-        let entity: Entity = serde_json::from_value(payload).expect("entity with sys attrs");
+        let entity: Entity = sonic_rs::from_value(&payload).expect("entity with sys attrs");
         assert!(entity.created_at.is_some());
         assert!(entity.modified_at.is_some());
         assert!(!entity.attrs.contains_key("createdAt"));
@@ -511,17 +511,19 @@ mod tests {
             "name": { "type": "Property", "value": "Test" }
         });
 
-        let entity: Entity = serde_json::from_value(payload).expect("basic entity");
-        let serialized = serde_json::to_value(&entity).expect("serialize");
+        let entity: Entity = sonic_rs::from_value(&payload).expect("basic entity");
+        let serialized = sonic_rs::to_string(&entity)
+            .and_then(|text| sonic_rs::from_str::<Value>(&text))
+            .expect("serialize");
         let obj = serialized.as_object().expect("is object");
 
-        assert!(!obj.contains_key("expiresAt"));
-        assert!(!obj.contains_key("location"));
-        assert!(!obj.contains_key("observationSpace"));
-        assert!(!obj.contains_key("operationSpace"));
-        assert!(!obj.contains_key("createdAt"));
-        assert!(!obj.contains_key("modifiedAt"));
-        assert!(!obj.contains_key("deletedAt"));
+        assert!(!obj.contains_key(&"expiresAt"));
+        assert!(!obj.contains_key(&"location"));
+        assert!(!obj.contains_key(&"observationSpace"));
+        assert!(!obj.contains_key(&"operationSpace"));
+        assert!(!obj.contains_key(&"createdAt"));
+        assert!(!obj.contains_key(&"modifiedAt"));
+        assert!(!obj.contains_key(&"deletedAt"));
     }
 
     #[test]
@@ -548,7 +550,7 @@ mod tests {
             "temperature": { "type": "Property", "value": 25 }
         });
 
-        let entity: Entity = serde_json::from_value(payload).expect("entity with all fields");
+        let entity: Entity = sonic_rs::from_value(&payload).expect("entity with all fields");
 
         // Named fields must NOT leak into the flatten map
         assert!(!entity.attrs.contains_key("expiresAt"));
@@ -589,7 +591,7 @@ mod tests {
             "temperature": { "type": "Property", "value": 25 }
         });
 
-        let patch: EntityPatch = serde_json::from_value(payload).expect("entity patch with new fields");
+        let patch: EntityPatch = sonic_rs::from_value(&payload).expect("entity patch with new fields");
 
         assert!(patch.expires_at.is_some());
         assert!(patch.location.is_some());
@@ -607,7 +609,7 @@ mod tests {
             "type": "Building"
         });
 
-        let entity: Entity = serde_json::from_value(payload).expect("basic entity");
+        let entity: Entity = sonic_rs::from_value(&payload).expect("basic entity");
         assert!(entity.created_at.is_none());
         assert!(entity.modified_at.is_none());
 
@@ -631,7 +633,7 @@ mod tests {
             "expiresAt": "2025-06-01T00:00:00Z"
         });
 
-        let entity: Entity = serde_json::from_value(payload).expect("entity with expiresAt");
+        let entity: Entity = sonic_rs::from_value(&payload).expect("entity with expiresAt");
         let original_expires = entity.expires_at;
 
         let snapshot = SysAttrsSnapshot {
@@ -646,7 +648,7 @@ mod tests {
     }
 
     fn entity_with_location() -> Entity {
-        serde_json::from_value(json!({
+        sonic_rs::from_value(&json!({
             "id": "urn:ngsi-ld:Vehicle:retain",
             "type": "Vehicle",
             "speed": {"type": "Property", "value": 1},

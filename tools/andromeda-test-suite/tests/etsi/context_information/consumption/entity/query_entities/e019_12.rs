@@ -16,7 +16,7 @@ use andromeda_test_suite::{
 use googletest::prelude::*;
 use http::StatusCode;
 use ngsi_ld::model::{AttributeName, DatasetId, Entity, Input, NgsiLdMediaType, Property, Relationship};
-use serde_json::{Value, json};
+use sonic_rs::{Value, json};
 
 /// The terms of the `@context` the cases of this file register.
 const TERMS: [&str; 3] = ["Building", "name", "locatedAt"];

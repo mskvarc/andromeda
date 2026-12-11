@@ -24,14 +24,14 @@ mod tests {
     #[gtest]
     fn an_offset_and_nanosecond_digits_are_read() {
         expect_that!(
-            serde_json::from_str::<ReportedInstant>(r#""2026-10-29T16:37:22.853856262+00:00""#),
+            sonic_rs::from_str::<ReportedInstant>(r#""2026-10-29T16:37:22.853856262+00:00""#),
             ok(anything())
         );
-        expect_that!(serde_json::from_str::<ReportedInstant>(r#""2026-10-30T04:59:03.350386Z""#), ok(anything()));
+        expect_that!(sonic_rs::from_str::<ReportedInstant>(r#""2026-10-30T04:59:03.350386Z""#), ok(anything()));
     }
 
     #[gtest]
     fn text_that_is_no_instant_is_refused() {
-        expect_that!(serde_json::from_str::<ReportedInstant>(r#""yesterday""#), err(anything()));
+        expect_that!(sonic_rs::from_str::<ReportedInstant>(r#""yesterday""#), err(anything()));
     }
 }

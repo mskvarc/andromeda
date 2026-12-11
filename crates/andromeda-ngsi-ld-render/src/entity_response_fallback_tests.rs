@@ -20,11 +20,11 @@ use andromeda_ngsi_ld_representation::response_format::ResponseFormat;
 use chrono::{TimeDelta, TimeZone, Utc};
 use iri_rs::IriBuf;
 use pretty_assertions::assert_eq;
-use serde_json::{Value, json};
+use sonic_rs::{JsonContainerTrait, JsonValueMutTrait, Value, json};
 
 /// An entity from its normalized document.
-fn entity(document: Value) -> Entity {
-    serde_json::from_value(document).expect("the entity decodes")
+fn entity(document: &Value) -> Entity {
+    sonic_rs::from_value(document).expect("the entity decodes")
 }
 
 /// A context the `Link` header advertises, so no body carries one.
@@ -49,7 +49,7 @@ fn written(
         .with_entities(EntityPayload::Single(EntityBody::new(entity, None)), filter)
         .render_into(&mut body)
         .expect("the entity is written");
-    (serde_json::from_slice(&body).expect("the body is JSON"), head)
+    (sonic_rs::from_slice(&body).expect("the body is JSON"), head)
 }
 
 /// The JSON body of `entity` in `format` for `version`.
@@ -58,14 +58,14 @@ fn body(entity: &Entity, format: ResponseFormat, version: SpecVersion) -> Value 
 }
 
 /// One attribute of `document`'s body in `format` for `version`.
-fn attribute(document: Value, name: &str, format: ResponseFormat, version: SpecVersion) -> Value {
+fn attribute(document: &Value, name: &str, format: ResponseFormat, version: SpecVersion) -> Value {
     body(&entity(document), format, version)[name].clone()
 }
 
 /// An entity carrying `members` beside its `id` and `type`.
-fn carrying(members: Value) -> Value {
+fn carrying(members: &Value) -> Value {
     let mut document = json!({"id": "urn:ngsi-ld:Building:1", "type": "Building"});
-    if let (Some(document), Value::Object(members)) = (document.as_object_mut(), members) {
+    if let (Some(document), Some(members)) = (document.as_object_mut(), members.as_object()) {
         document.extend(members);
     }
     document
@@ -73,33 +73,33 @@ fn carrying(members: Value) -> Value {
 
 #[test]
 fn a_language_property_is_written_as_a_property_below_1_4() {
-    let document = carrying(json!({"name": {"type": "LanguageProperty", "languageMap": {"en": "a", "de": "b"}}}));
+    let document = carrying(&json!({"name": {"type": "LanguageProperty", "languageMap": {"en": "a", "de": "b"}}}));
     assert_eq!(
-        attribute(document.clone(), "name", ResponseFormat::Normalized, SpecVersion::V1_3),
+        attribute(&document, "name", ResponseFormat::Normalized, SpecVersion::V1_3),
         json!({"type": "Property", "value": {"en": "a", "de": "b"}})
     );
     assert_eq!(
-        attribute(document.clone(), "name", ResponseFormat::Concise, SpecVersion::V1_3),
+        attribute(&document, "name", ResponseFormat::Concise, SpecVersion::V1_3),
         json!({"en": "a", "de": "b"})
     );
     assert_eq!(
-        attribute(document, "name", ResponseFormat::KeyValues, SpecVersion::V1_3),
+        attribute(&document, "name", ResponseFormat::KeyValues, SpecVersion::V1_3),
         json!({"en": "a", "de": "b"})
     );
 }
 
 #[test]
 fn vocab_json_and_list_properties_are_written_as_properties_below_1_8() {
-    let document = carrying(json!({
+    let document = carrying(&json!({
         "cat": {"type": "VocabProperty", "vocab": "Shop"},
         "cfg": {"type": "JsonProperty", "json": {"a": 1}},
         "l": {"type": "ListProperty", "valueList": [1, 2]}
     }));
-    let normalized = body(&entity(document.clone()), ResponseFormat::Normalized, SpecVersion::V1_4);
+    let normalized = body(&entity(&document), ResponseFormat::Normalized, SpecVersion::V1_4);
     assert_eq!(normalized["cat"], json!({"type": "Property", "value": "Shop"}));
     assert_eq!(normalized["cfg"], json!({"type": "Property", "value": {"a": 1}}));
     assert_eq!(normalized["l"], json!({"type": "Property", "value": [1, 2]}));
-    let concise = body(&entity(document), ResponseFormat::Concise, SpecVersion::V1_4);
+    let concise = body(&entity(&document), ResponseFormat::Concise, SpecVersion::V1_4);
     assert_eq!(concise["cat"], json!("Shop"));
     assert_eq!(concise["cfg"], json!({"a": 1}));
     assert_eq!(concise["l"], json!([1, 2]));
@@ -109,9 +109,9 @@ fn vocab_json_and_list_properties_are_written_as_properties_below_1_8() {
 /// attribute, so the reformatted value keeps its `value` member.
 #[test]
 fn a_json_value_with_a_type_member_keeps_its_value_wrapper_in_concise() {
-    let document = carrying(json!({"cfg": {"type": "JsonProperty", "json": {"type": "x"}}}));
+    let document = carrying(&json!({"cfg": {"type": "JsonProperty", "json": {"type": "x"}}}));
     assert_eq!(
-        attribute(document, "cfg", ResponseFormat::Concise, SpecVersion::V1_4),
+        attribute(&document, "cfg", ResponseFormat::Concise, SpecVersion::V1_4),
         json!({"value": {"type": "x"}})
     );
 }
@@ -120,9 +120,9 @@ fn a_json_value_with_a_type_member_keeps_its_value_wrapper_in_concise() {
 /// the typeless object would read back as a `GeoProperty`.
 #[test]
 fn a_reformatted_value_holding_a_geometry_keeps_the_property_type_in_concise() {
-    let document = carrying(json!({"cfg": {"type": "JsonProperty", "json": {"type": "Point", "coordinates": [1, 2]}}}));
+    let document = carrying(&json!({"cfg": {"type": "JsonProperty", "json": {"type": "Point", "coordinates": [1, 2]}}}));
     assert_eq!(
-        attribute(document, "cfg", ResponseFormat::Concise, SpecVersion::V1_4),
+        attribute(&document, "cfg", ResponseFormat::Concise, SpecVersion::V1_4),
         json!({"type": "Property", "value": {"type": "Point", "coordinates": [1, 2]}})
     );
 }
@@ -133,26 +133,26 @@ fn a_reformatted_value_holding_a_geometry_keeps_the_property_type_in_concise() {
 /// reformat leaves as it is.
 #[test]
 fn a_list_relationship_is_written_as_a_relationship_of_every_target_below_1_8() {
-    let document = carrying(json!({
+    let document = carrying(&json!({
         "rel": {"type": "ListRelationship", "objectList": [{"object": "urn:ngsi-ld:A:1"}, {"object": "urn:ngsi-ld:B:1"}], "objectType": "A"}
     }));
     assert_eq!(
-        attribute(document.clone(), "rel", ResponseFormat::Normalized, SpecVersion::V1_4),
+        attribute(&document, "rel", ResponseFormat::Normalized, SpecVersion::V1_4),
         json!({"type": "Relationship", "object": ["urn:ngsi-ld:A:1", "urn:ngsi-ld:B:1"]})
     );
     assert_eq!(
-        attribute(document.clone(), "rel", ResponseFormat::Concise, SpecVersion::V1_4),
+        attribute(&document, "rel", ResponseFormat::Concise, SpecVersion::V1_4),
         json!({"object": ["urn:ngsi-ld:A:1", "urn:ngsi-ld:B:1"]})
     );
     assert_eq!(
-        attribute(document, "rel", ResponseFormat::KeyValues, SpecVersion::V1_4),
+        attribute(&document, "rel", ResponseFormat::KeyValues, SpecVersion::V1_4),
         json!(["urn:ngsi-ld:A:1", "urn:ngsi-ld:B:1"])
     );
 }
 
 #[test]
 fn property_members_are_removed_by_version() {
-    let document = carrying(json!({
+    let document = carrying(&json!({
         "speed": {
             "type": "Property",
             "value": 5,
@@ -164,11 +164,11 @@ fn property_members_are_removed_by_version() {
         }
     }));
     assert_eq!(
-        attribute(document.clone(), "speed", ResponseFormat::Normalized, SpecVersion::V1_0),
+        attribute(&document, "speed", ResponseFormat::Normalized, SpecVersion::V1_0),
         json!({"type": "Property", "value": 5})
     );
     assert_eq!(
-        attribute(document, "speed", ResponseFormat::Normalized, SpecVersion::V1_8),
+        attribute(&document, "speed", ResponseFormat::Normalized, SpecVersion::V1_8),
         json!({
             "type": "Property",
             "value": 5,
@@ -181,7 +181,7 @@ fn property_members_are_removed_by_version() {
 
 #[test]
 fn relationship_members_are_removed_by_version() {
-    let document = carrying(json!({
+    let document = carrying(&json!({
         "owner": {
             "type": "Relationship",
             "object": "urn:ngsi-ld:Person:1",
@@ -192,11 +192,11 @@ fn relationship_members_are_removed_by_version() {
         }
     }));
     assert_eq!(
-        attribute(document.clone(), "owner", ResponseFormat::Normalized, SpecVersion::V1_0),
+        attribute(&document, "owner", ResponseFormat::Normalized, SpecVersion::V1_0),
         json!({"type": "Relationship", "object": "urn:ngsi-ld:Person:1"})
     );
     assert_eq!(
-        attribute(document, "owner", ResponseFormat::Normalized, SpecVersion::V1_4),
+        attribute(&document, "owner", ResponseFormat::Normalized, SpecVersion::V1_4),
         json!({
             "type": "Relationship",
             "object": "urn:ngsi-ld:Person:1",
@@ -208,7 +208,7 @@ fn relationship_members_are_removed_by_version() {
 
 #[test]
 fn multiple_instances_collapse_to_the_default_one_below_1_3() {
-    let document = carrying(json!({
+    let document = carrying(&json!({
         "speed": [
             {"type": "Property", "value": 1, "datasetId": "urn:ngsi-ld:Dataset:a"},
             {"type": "Property", "value": 2},
@@ -216,11 +216,11 @@ fn multiple_instances_collapse_to_the_default_one_below_1_3() {
         ]
     }));
     assert_eq!(
-        attribute(document.clone(), "speed", ResponseFormat::Normalized, SpecVersion::V1_0),
+        attribute(&document, "speed", ResponseFormat::Normalized, SpecVersion::V1_0),
         json!({"type": "Property", "value": 2})
     );
-    assert_eq!(attribute(document.clone(), "speed", ResponseFormat::Concise, SpecVersion::V1_0), json!(2));
-    assert_eq!(attribute(document, "speed", ResponseFormat::KeyValues, SpecVersion::V1_0), json!(2));
+    assert_eq!(attribute(&document, "speed", ResponseFormat::Concise, SpecVersion::V1_0), json!(2));
+    assert_eq!(attribute(&document, "speed", ResponseFormat::KeyValues, SpecVersion::V1_0), json!(2));
 }
 
 /// Table 4.3.6.8-1 notes 2 and 3 leave the choice open without a default
@@ -228,60 +228,60 @@ fn multiple_instances_collapse_to_the_default_one_below_1_3() {
 /// `datasetId` sorts as.
 #[test]
 fn without_a_default_instance_the_first_held_instance_is_kept() {
-    let document = carrying(json!({
+    let document = carrying(&json!({
         "speed": [
             {"type": "Property", "value": 26, "datasetId": "urn:ngsi-ld:Dataset:z"},
             {"type": "Property", "value": 1, "datasetId": "urn:ngsi-ld:Dataset:a"}
         ]
     }));
     assert_eq!(
-        attribute(document.clone(), "speed", ResponseFormat::Normalized, SpecVersion::V1_0),
+        attribute(&document, "speed", ResponseFormat::Normalized, SpecVersion::V1_0),
         json!({"type": "Property", "value": 26})
     );
-    assert_eq!(attribute(document, "speed", ResponseFormat::KeyValues, SpecVersion::V1_0), json!(26));
+    assert_eq!(attribute(&document, "speed", ResponseFormat::KeyValues, SpecVersion::V1_0), json!(26));
 }
 
 /// Two instances without a `datasetId` both claim to be the default one; every
 /// representation keeps the first held.
 #[test]
 fn of_two_default_instances_every_representation_keeps_the_first() {
-    let document = carrying(json!({
+    let document = carrying(&json!({
         "speed": [
             {"type": "Property", "value": 1},
             {"type": "Property", "value": 2}
         ]
     }));
     assert_eq!(
-        attribute(document.clone(), "speed", ResponseFormat::Normalized, SpecVersion::V1_0),
+        attribute(&document, "speed", ResponseFormat::Normalized, SpecVersion::V1_0),
         json!({"type": "Property", "value": 1})
     );
-    assert_eq!(attribute(document, "speed", ResponseFormat::KeyValues, SpecVersion::V1_0), json!(1));
+    assert_eq!(attribute(&document, "speed", ResponseFormat::KeyValues, SpecVersion::V1_0), json!(1));
 }
 
 #[test]
 fn instances_are_kept_from_1_3() {
-    let document = carrying(json!({
+    let document = carrying(&json!({
         "speed": [
             {"type": "Property", "value": 26, "datasetId": "urn:ngsi-ld:Dataset:z"},
             {"type": "Property", "value": 1, "datasetId": "urn:ngsi-ld:Dataset:a"}
         ]
     }));
     assert_eq!(
-        attribute(document.clone(), "speed", ResponseFormat::Normalized, SpecVersion::V1_3),
+        attribute(&document, "speed", ResponseFormat::Normalized, SpecVersion::V1_3),
         json!([
             {"type": "Property", "value": 26, "datasetId": "urn:ngsi-ld:Dataset:z"},
             {"type": "Property", "value": 1, "datasetId": "urn:ngsi-ld:Dataset:a"}
         ])
     );
     assert_eq!(
-        attribute(document, "speed", ResponseFormat::KeyValues, SpecVersion::V1_3),
+        attribute(&document, "speed", ResponseFormat::KeyValues, SpecVersion::V1_3),
         json!({"dataset": {"urn:ngsi-ld:Dataset:z": 26, "urn:ngsi-ld:Dataset:a": 1}})
     );
 }
 
 #[test]
 fn entity_level_members_follow_table_4_3_6_8_1() {
-    let building = entity(json!({
+    let building = entity(&json!({
         "id": "urn:ngsi-ld:Building:1",
         "type": ["Building", "Landmark"],
         "scope": "/Madrid",
@@ -305,7 +305,7 @@ fn entity_level_members_follow_table_4_3_6_8_1() {
 /// sub-attribute is one (clauses 4.5.2 and 4.5.3).
 #[test]
 fn sub_attributes_are_adapted() {
-    let document = carrying(json!({
+    let document = carrying(&json!({
         "speed": {
             "type": "Property",
             "value": 5,
@@ -317,7 +317,7 @@ fn sub_attributes_are_adapted() {
         }
     }));
     assert_eq!(
-        attribute(document, "speed", ResponseFormat::Normalized, SpecVersion::V1_0),
+        attribute(&document, "speed", ResponseFormat::Normalized, SpecVersion::V1_0),
         json!({
             "type": "Property",
             "value": 5,
@@ -331,7 +331,7 @@ fn sub_attributes_are_adapted() {
 /// payload (Table 4.3.6.8-1).
 #[test]
 fn nested_linked_entities_are_adapted() {
-    let document = carrying(json!({
+    let document = carrying(&json!({
         "owner": {
             "type": "Relationship",
             "object": "urn:ngsi-ld:Shop:1",
@@ -344,7 +344,7 @@ fn nested_linked_entities_are_adapted() {
         }
     }));
     assert_eq!(
-        attribute(document, "owner", ResponseFormat::Normalized, SpecVersion::V1_4)["entity"],
+        attribute(&document, "owner", ResponseFormat::Normalized, SpecVersion::V1_4)["entity"],
         json!({"id": "urn:ngsi-ld:Shop:1", "type": "Shop", "category": {"type": "Property", "value": "Retail"}})
     );
 }
@@ -353,11 +353,11 @@ fn nested_linked_entities_are_adapted() {
 /// where the previous value of a family reformatted as one is written.
 #[test]
 fn the_previous_member_follows_the_written_family() {
-    let document = carrying(json!({
+    let document = carrying(&json!({
         "street": {"type": "LanguageProperty", "languageMap": {"en": "new"}, "previousLanguageMap": {"en": "old"}},
         "stops": {"type": "ListRelationship", "objectList": ["urn:ngsi-ld:Stop:2"], "previousObjectList": ["urn:ngsi-ld:Stop:1"]}
     }));
-    let normalized = body(&entity(document), ResponseFormat::Normalized, SpecVersion::V1_3);
+    let normalized = body(&entity(&document), ResponseFormat::Normalized, SpecVersion::V1_3);
     assert_eq!(
         normalized["street"],
         json!({"type": "Property", "value": {"en": "new"}, "previousValue": {"en": "old"}})
@@ -372,7 +372,7 @@ fn the_previous_member_follows_the_written_family() {
 /// removes its `observedAt` below 1.3.
 #[test]
 fn a_negotiated_lang_property_loses_observed_at_below_1_3() {
-    let building = entity(carrying(json!({
+    let building = entity(&carrying(&json!({
         "street": {"type": "LanguageProperty", "languageMap": {"en": "Main Street"}, "observedAt": "2025-01-01T00:00:00Z"}
     })));
     let filter = LanguageFilter::parse("en").expect("a filter");
@@ -390,15 +390,15 @@ fn a_negotiated_lang_property_loses_observed_at_below_1_3() {
 /// the concise Property is its bare value.
 #[test]
 fn concise_collapses_once_suppressed_members_are_gone() {
-    let document = carrying(json!({"speed": {"type": "Property", "value": 5, "observedAt": "2025-01-01T00:00:00Z"}}));
-    assert_eq!(attribute(document, "speed", ResponseFormat::Concise, SpecVersion::V1_0), json!(5));
+    let document = carrying(&json!({"speed": {"type": "Property", "value": 5, "observedAt": "2025-01-01T00:00:00Z"}}));
+    assert_eq!(attribute(&document, "speed", ResponseFormat::Concise, SpecVersion::V1_0), json!(5));
 }
 
 /// Clauses 5.7.1.4 and 6.3.6 amend only JSON and JSON-LD payloads: a Feature
 /// requested at an older version is the Feature written without a preference.
 #[test]
 fn a_geojson_feature_is_not_amended_to_a_requested_version() {
-    let building = entity(carrying(json!({
+    let building = entity(&carrying(&json!({
         "location": [
             {"type": "GeoProperty", "value": {"type": "Point", "coordinates": [1.0, 1.0]}, "datasetId": "urn:ngsi-ld:Dataset:a"},
             {"type": "GeoProperty", "value": {"type": "Point", "coordinates": [2.0, 2.0]}}
@@ -415,7 +415,7 @@ fn a_geojson_feature_is_not_amended_to_a_requested_version() {
 /// entity times of such a reading at their microsecond, without failing.
 #[test]
 fn an_entity_under_fallback_writes_nanosecond_entity_times() {
-    let mut building = entity(json!({
+    let mut building = entity(&json!({
         "id": "urn:ngsi-ld:Building:1",
         "type": "Building",
         "location": {
@@ -436,7 +436,7 @@ fn an_entity_under_fallback_writes_nanosecond_entity_times() {
 /// the one written without a preference, and the outcome says so.
 #[test]
 fn the_conformant_target_writes_the_unchanged_body() {
-    let building = entity(carrying(json!({
+    let building = entity(&carrying(&json!({
         "scope": "/Madrid",
         "speed": {"type": "Property", "value": 5, "observedAt": "2025-01-01T00:00:00Z", "valueType": "Speed"}
     })));
@@ -462,7 +462,9 @@ fn notified(entity: &Entity, changes: NotifiedChanges<'_>, format: ResponseForma
     let notified = NotificationEntity::new(entity, &stamped, format)
         .with_changes(changes)
         .with_fallback(VersionFallback::new(target, AdaptedPayload::Entity));
-    serde_json::to_value(notified).expect("the notified entity is written")
+    sonic_rs::to_string(&notified)
+        .and_then(|text| sonic_rs::from_str::<Value>(&text))
+        .expect("the notified entity is written")
 }
 
 /// Clause 5.8.6 amends a notified deletion like any other member: a deleted
@@ -470,7 +472,9 @@ fn notified(entity: &Entity, changes: NotifiedChanges<'_>, format: ResponseForma
 /// NGSI-LD Null is the bare one (clause 4.5.0).
 #[test]
 fn a_notified_deletion_is_spelled_by_the_written_family() {
-    let building = entity(carrying(json!({"street": {"type": "LanguageProperty", "languageMap": {"en": "Main Street"}}})));
+    let building = entity(&carrying(
+        &json!({"street": {"type": "LanguageProperty", "languageMap": {"en": "Main Street"}}}),
+    ));
     let deleted = NotifiedChanges {
         held: HeldAttributes::Deleted,
         deleted: None,
@@ -490,8 +494,8 @@ fn a_notified_deletion_is_spelled_by_the_written_family() {
 /// notification reports follows the family the instance is written as.
 #[test]
 fn a_reported_previous_value_follows_the_written_family() {
-    let building = entity(carrying(json!({"street": {"type": "LanguageProperty", "languageMap": {"en": "new"}}})));
-    let before = entity(carrying(json!({"street": {"type": "LanguageProperty", "languageMap": {"en": "old"}}})));
+    let building = entity(&carrying(&json!({"street": {"type": "LanguageProperty", "languageMap": {"en": "new"}}})));
+    let before = entity(&carrying(&json!({"street": {"type": "LanguageProperty", "languageMap": {"en": "old"}}})));
     let changes = NotifiedChanges {
         held: HeldAttributes::Current,
         deleted: None,

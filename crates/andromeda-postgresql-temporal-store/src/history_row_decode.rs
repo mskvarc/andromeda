@@ -46,6 +46,7 @@ use andromeda_postgresql_attribute_instance::{
     sub_attribute::{SubAttributeElement, SubAttributeRecord},
 };
 use andromeda_postgresql_encoding::ewkb::Ewkb;
+use andromeda_postgresql_json::json_text::JsonText;
 use andromeda_postgresql_name_dictionary::name_lookup::NameLookup;
 use andromeda_postgresql_stored_form::history_grain::HistoryGrain;
 use andromeda_postgresql_stored_values::{
@@ -60,7 +61,6 @@ use andromeda_temporal::port::history_reader::TemporalHistoryObservation;
 use cefact_units::UnitCode;
 use langtag::LangTagBuf;
 use sea_query::Iden;
-use serde_json::value::RawValue;
 use sqlx::{Row, postgres::PgRow};
 
 /// The table every row this module decodes comes from.
@@ -340,8 +340,8 @@ fn decode_value(row: &PgRow, attribute_type: AttributeType, attribute_name: &Att
         ValueKind::Geometry => Ok(TemporalValue::Geometry(decode_geometry(row, attribute_name)?)),
         ValueKind::DataIntegrityProof => Err(StoredHistoryError::Seal(TABLE).into()),
         ValueKind::Object => {
-            let stored: &RawValue = required_column(row, TABLE, HistoryColumn::ValueObject)?;
-            Ok(StructuredValue::from_stored(attribute_type, attribute_name, stored.get())
+            let stored: JsonText<'_> = required_column(row, TABLE, HistoryColumn::ValueObject)?;
+            Ok(StructuredValue::from_stored(attribute_type, attribute_name, stored.as_str())
                 .map(TemporalValue::Structured)
                 .map_err(|refusal| StoredHistoryError::ValueObject(Box::new(refusal)))?)
         }
@@ -380,9 +380,9 @@ fn decode_number(row: &PgRow) -> Result<JsonNumber, TemporalStoreError> {
 fn decode_geometry(row: &PgRow, attribute_name: &AttributeName) -> Result<GeometryValue, TemporalStoreError> {
     let bytes: Vec<u8> = required_column(row, TABLE, HistoryColumn::ValueGeometryEwkb)?;
     let (form, _) = geometry_from_ewkb(&bytes)?.into_parts();
-    let stored: Option<&RawValue> = row.try_get("value_geometry_members")?;
+    let stored: Option<JsonText<'_>> = row.try_get("value_geometry_members")?;
     let members = stored
-        .map(|stored| ExpandedGeoJsonMembers::from_stored(attribute_name, stored.get()))
+        .map(|stored| ExpandedGeoJsonMembers::from_stored(attribute_name, stored.as_str()))
         .transpose()
         .map_err(|refusal| StoredHistoryError::ValueGeometryMembers(Box::new(refusal)))?
         .flatten();
@@ -553,14 +553,14 @@ mod tests {
     }
     use andromeda_ngsi_ld_geometry::geometry::Geometry;
     use andromeda_postgresql_encoding::ewkb_binding::geometry_bytes;
-    use serde_json::json;
+    use sonic_rs::json;
 
     /// The bytes the write path binds for a geometry are the bytes the column
     /// hands back, so a geometry read back from them is the one written: its
     /// rings, its hole and the elevation of each elevated position.
     #[test]
     fn a_stored_ewkb_geometry_reads_back_as_the_geometry_written() {
-        let written = serde_json::from_value::<Geometry>(json!({
+        let written = sonic_rs::from_value::<Geometry>(&json!({
             "type": "Polygon",
             "coordinates": [
                 [[0.0, 0.0, 12.5], [4.0, 0.0, 12.5], [4.0, 4.0, 12.5], [0.0, 4.0, 12.5], [0.0, 0.0, 12.5]],

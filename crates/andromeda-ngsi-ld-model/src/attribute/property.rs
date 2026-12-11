@@ -50,14 +50,14 @@ mod tests {
     /// value is held in, is decided when the write is committed.
     #[test]
     fn property_round_trip_carries_the_written_value_alongside_value_type_and_previous_value() {
-        let json = serde_json::json!({
+        let json = sonic_rs::json!({
             "type": "Property",
             "value": "2018-12-04T12:00:00.250000Z",
             "valueType": "DateTime",
             "previousValue": "2018-12-03T12:00:00Z",
             "instanceId": "urn:ngsi-ld:attribute:instance:1"
         });
-        let attr: Attribute = serde_json::from_value(json).expect("property");
+        let attr: Attribute = sonic_rs::from_value(&json).expect("property");
         let Attribute::Property(property) = attr else {
             panic!("expected Property");
         };
@@ -75,30 +75,37 @@ mod tests {
     /// read and written back verbatim.
     #[test]
     fn a_hyphenated_value_type_term_is_read_and_serialised_verbatim() {
-        let attr: Attribute = serde_json::from_value(serde_json::json!({"type": "Property", "value": 1, "valueType": "my-datatype"}))
-            .expect("property with a hyphenated valueType");
+        let attr: Attribute =
+            sonic_rs::from_value(&sonic_rs::json!({"type": "Property", "value": 1, "valueType": "my-datatype"})).expect("property with a hyphenated valueType");
         let Attribute::Property(property) = attr else {
             panic!("expected Property");
         };
         pretty_assertions::assert_eq!(property.value_type.as_ref().map(CoercedTerm::as_str), Some("my-datatype"));
         pretty_assertions::assert_eq!(
-            serde_json::to_value(&property).expect("serialises")["valueType"],
-            serde_json::json!("my-datatype")
+            sonic_rs::to_string(&property)
+                .and_then(|text| sonic_rs::from_str::<sonic_rs::Value>(&text))
+                .expect("serialises")["valueType"],
+            sonic_rs::json!("my-datatype")
         );
     }
 
     #[test]
     fn a_property_unit_code_serializes_as_its_common_code() {
-        let attr: Attribute = serde_json::from_value(serde_json::json!({"type": "Property", "value": 1, "unitCode": "KGM"})).expect("property");
+        let attr: Attribute = sonic_rs::from_value(&sonic_rs::json!({"type": "Property", "value": 1, "unitCode": "KGM"})).expect("property");
         let Attribute::Property(property) = attr else {
             panic!("expected Property");
         };
         pretty_assertions::assert_eq!(property.unit_code, Some(FormedString::Bare(UnitCode::Kgm)));
-        pretty_assertions::assert_eq!(serde_json::to_value(&property).expect("serialises")["unitCode"], serde_json::json!("KGM"));
+        pretty_assertions::assert_eq!(
+            sonic_rs::to_string(&property)
+                .and_then(|text| sonic_rs::from_str::<sonic_rs::Value>(&text))
+                .expect("serialises")["unitCode"],
+            sonic_rs::json!("KGM")
+        );
     }
 
     #[test]
     fn a_value_type_holding_whitespace_is_refused() {
-        assert!(serde_json::from_value::<Attribute>(serde_json::json!({"type": "Property", "value": 1, "valueType": "my datatype"})).is_err());
+        assert!(sonic_rs::from_value::<Attribute>(&sonic_rs::json!({"type": "Property", "value": 1, "valueType": "my datatype"})).is_err());
     }
 }

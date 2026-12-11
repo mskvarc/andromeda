@@ -44,6 +44,7 @@ use crate::{
 use andromeda_json_literal::{JsonLiteral, admission::JsonLiteralError};
 use andromeda_jsonld::{core_term_values::CoreTermValues, redefined_member_expansion::RedefinedMemberExpansion};
 use andromeda_ngsi_ld_lexicon::time::instant_serde::required;
+use andromeda_ngsi_ld_number::spelled_number::SpelledNumber;
 use andromeda_ngsi_ld_representation::{
     container_terms::{MapValues, TermContainer, map_values},
     held_member::{HeldMember, HeldReading},
@@ -60,7 +61,7 @@ enum HeldValue<'i> {
     /// A string: an IRI, the text of a value object, or the NGSI-LD Null.
     Text(&'i str),
     /// A number, as the exact text the processor kept.
-    Number(serde_json::Number),
+    Number(SpelledNumber<'i>),
     /// A boolean.
     Boolean(bool),
     /// An instant, as the string the broker spells it with.
@@ -145,7 +146,7 @@ fn held_value(expected: CoreTermValues, item: &ExpandedItem) -> Option<HeldValue
         (CoreTermValues::References, ExpandedItem::Node(node)) => reference_id(node).filter(|id| Iri::parse(*id).is_ok()).map(HeldValue::Text),
         (CoreTermValues::Literals, ExpandedItem::Value(value)) => match &value.scalar {
             Scalar::String(text) => Some(HeldValue::Text(text.as_str())),
-            Scalar::Number(text) => text.parse().ok().map(HeldValue::Number),
+            Scalar::Number(text) => Some(HeldValue::Number(SpelledNumber(text.as_str()))),
             Scalar::Boolean(flag) => Some(HeldValue::Boolean(*flag)),
             Scalar::Instant(instant) => Some(HeldValue::Instant(*instant)),
         },

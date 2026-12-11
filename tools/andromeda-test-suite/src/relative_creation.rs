@@ -15,7 +15,7 @@ use ngsi_ld::{
     http::{UncheckedDocument, UncheckedRequest, operation::CreateEntity},
     model::{Entity, ErrorType, Input, Lossless, RawJson},
 };
-use serde_json::{Value, json};
+use sonic_rs::{Value, json};
 
 /// The detail of the refusal of an Entity whose `id` is a relative reference.
 pub const ENTITY_ID_DETAIL: &str =

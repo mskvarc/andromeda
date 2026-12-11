@@ -1,9 +1,9 @@
 //! The normalized Vehicle of Annex C.2.2 and the Entities its Relationships target as the annex prints them, without
 //! their `@context`: the documents the C.2.2 retrievals are compared with, and each variant starts from.
 
-use andromeda_test_suite::namespace::Namespace;
+use andromeda_test_suite::{namespace::Namespace, pointer_path::pointed_mut};
 use googletest::prelude::*;
-use serde_json::{Value, json};
+use sonic_rs::{JsonValueMutTrait, Value, json};
 
 /// The id `urn:ngsi-ld:<kind>:<ns>-<suffix>` as text.
 fn id(namespace: &Namespace, kind: &str, suffix: &str) -> String {
@@ -176,10 +176,6 @@ pub(crate) fn flattened(namespace: &Namespace, vehicle: Value, parking: Value, n
 
 /// Sets member `name` of the object at `pointer` in `document` to `value`, failing when there is no object there.
 pub(crate) fn set_member(document: &mut Value, pointer: &str, name: &str, value: Value) -> Result<()> {
-    document
-        .pointer_mut(pointer)
-        .and_then(Value::as_object_mut)
-        .or_fail()?
-        .insert(name.to_owned(), value);
+    pointed_mut(document, pointer).and_then(Value::as_object_mut).or_fail()?.insert(name, value);
     Ok(())
 }

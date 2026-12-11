@@ -47,6 +47,5 @@ bigdecimal = "0.4.11"
 chrono = "0.4.45"
 pretty_assertions = "1.4.1"
 sea-query = { version = "1.0.2", default-features = false, features = ["backend-postgres", "thread-safe"] }
-serde_json = "1.0.157"
-sqlx = { version = "0.9.1", default-features = false, features = ["json"] }
+sonic-rs = { version = "0.5.12", features = ["sort_keys"] }
 tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread", "time"] }

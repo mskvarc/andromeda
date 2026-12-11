@@ -9,7 +9,7 @@ use crate::fixtures::{
 };
 use andromeda_postgresql_seaquery::{pg_type::PostgresType, postgis::st_geom_from_text_wgs84};
 use sea_query::{Expr, SimpleExpr};
-use serde_json::Value;
+use sonic_rs::Value;
 use sqlx::PgPool;
 use uuid::Uuid;
 

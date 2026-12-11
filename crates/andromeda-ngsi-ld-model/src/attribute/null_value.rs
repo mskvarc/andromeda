@@ -64,19 +64,19 @@ fn is_only_null<T>(values: &OneOrMany<T>, text: impl Fn(&T) -> &str) -> bool {
 #[cfg(test)]
 mod tests {
     use crate::attribute::instance::Attribute;
-    use andromeda_json_literal::piece::JsonPiece;
+    use andromeda_json_literal::raw_json::RawJson;
     use andromeda_ngsi_ld_representation::{
         compact_node::context_reading::ContextReading,
         container_terms::ContainerTerms,
         core_term_aliases::CoreTermAliases,
     };
-    use serde_json::{Value, json, value::RawValue};
+    use sonic_rs::{Value, json};
     use std::error::Error;
 
     /// The one instance `instance` reads as.
     fn instance(instance: &Value) -> Result<Attribute, Box<dyn Error>> {
-        let text = RawValue::from_string(instance.to_string())?;
-        Attribute::from_node("member", JsonPiece::new(&text)).map_err(|error| format!("{error:?}").into())
+        let text = RawJson::validated(instance.to_string())?;
+        Attribute::from_node("member", text.piece()).map_err(|error| format!("{error:?}").into())
     }
 
     /// Clause 4.5.0 and the family clauses: each family's deletion encoding,
@@ -132,8 +132,8 @@ mod tests {
             json!({"type": "Property", "value": {"val": "urn:ngsi-ld:null", "lng": "fr"}}),
             json!({"type": "ListProperty", "valueList": [{"val": "urn:ngsi-ld:null"}]}),
         ] {
-            let text = RawValue::from_string(written.to_string())?;
-            let read = Attribute::from_node("member", reading.read(JsonPiece::new(&text))).map_err(|error| format!("{error:?}"))?;
+            let text = RawJson::validated(written.to_string())?;
+            let read = Attribute::from_node("member", reading.read(text.piece())).map_err(|error| format!("{error:?}"))?;
             assert!(read.holds_ngsi_ld_null(), "{written}");
         }
         let data = json!({"type": "Property", "value": {"val": "urn:ngsi-ld:null"}});

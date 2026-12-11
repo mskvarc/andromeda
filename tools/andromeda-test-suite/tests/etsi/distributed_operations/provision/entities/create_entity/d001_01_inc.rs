@@ -15,7 +15,7 @@ use andromeda_test_suite::{broker, context_source::ContextSource, namespace::Nam
 use googletest::prelude::*;
 use http::{Method, StatusCode};
 use ngsi_ld::{http::headers::Accept, query::Locality};
-use serde_json::{Value, json};
+use sonic_rs::{JsonContainerTrait, JsonValueTrait, Value, json};
 
 /// Pins: Check that if one requests the Context Broker to create an entity that matches an inclusive registration,
 /// this is created on the Context Source too

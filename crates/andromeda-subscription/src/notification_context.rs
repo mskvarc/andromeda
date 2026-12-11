@@ -70,7 +70,7 @@ mod tests {
     use andromeda_ngsi_ld_model::clearable::Clearable;
     use andromeda_ngsi_ld_vocabulary::NGSI_LD_CORE_CONTEXT_URL;
     use iri_rs::IriBuf;
-    use serde_json::json;
+    use sonic_rs::json;
     use std::sync::Mutex;
 
     const WRAPPER: &str = "https://broker.example/ngsi-ld/v1/jsonldContexts/urn:ngsi-ld:JsonLdContext:wrapper";

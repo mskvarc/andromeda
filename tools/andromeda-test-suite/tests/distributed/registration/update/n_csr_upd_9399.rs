@@ -7,7 +7,7 @@ use ngsi_ld::{
     http::operation::RetrieveRegistration,
     registration::{CSourceRegistration, EntityInfo, RegistrationInfo, RegistrationMode},
 };
-use serde_json::{Value, json};
+use sonic_rs::{JsonValueTrait, Value, json};
 
 /// Pins: Update Context Source Registration with a `contextSourceInfo` holding an `NGSILD-Tenant` entry answers 204
 /// and replaces the stored `contextSourceInfo`
@@ -43,9 +43,9 @@ async fn n_csr_upd_9399_a_tenant_key_in_a_context_source_info_update_is_stored()
         .send_unchecked(broker.unchecked(&RetrieveRegistration::builder().id(&registration_id).build())?)
         .await;
     verify_that!(&read, answered(StatusCode::OK))?;
-    let stored = serde_json::from_slice::<Value>(read?.body())?;
+    let stored = sonic_rs::from_slice::<Value>(read?.body())?;
     expect_that!(
-        stored.pointer("/contextSourceInfo"),
+        stored.pointer(&sonic_rs::pointer!["contextSourceInfo"]),
         some(eq(&json!([{"key": "NGSILD-Tenant", "value": "t1"}])))
     );
     Ok(())

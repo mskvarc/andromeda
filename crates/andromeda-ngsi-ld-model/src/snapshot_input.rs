@@ -63,11 +63,11 @@ pub struct SnapshotInput {
 #[cfg(test)]
 mod tests {
     use crate::snapshot_input::SnapshotInput;
-    use serde_json::json;
+    use sonic_rs::json;
 
     #[test]
     fn known_output_members_are_accepted_and_discarded() {
-        let input = serde_json::from_value::<SnapshotInput>(json!({
+        let input = sonic_rs::from_value::<SnapshotInput>(&json!({
             "type": "Snapshot",
             "snapshotQueries": [],
             "snapshotStatus": "success",
@@ -83,7 +83,7 @@ mod tests {
 
     #[test]
     fn unknown_members_are_rejected() {
-        let input = serde_json::from_value::<SnapshotInput>(json!({"type": "Snapshot", "snapshotQueries": [], "unknown": true}));
+        let input = sonic_rs::from_value::<SnapshotInput>(&json!({"type": "Snapshot", "snapshotQueries": [], "unknown": true}));
         assert!(input.is_err());
     }
 }

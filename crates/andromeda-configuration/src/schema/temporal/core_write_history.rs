@@ -48,7 +48,7 @@ mod tests {
         assert_eq!(CoreWriteHistory::from_str("not-recorded"), Ok(CoreWriteHistory::NotRecorded));
         assert_eq!(CoreWriteHistory::NotRecorded.to_string(), "not-recorded");
         assert_eq!(
-            serde_json::from_value::<CoreWriteHistory>(serde_json::json!("not-recorded")).ok(),
+            sonic_rs::from_value::<CoreWriteHistory>(&sonic_rs::json!("not-recorded")).ok(),
             Some(CoreWriteHistory::NotRecorded)
         );
         assert!(CoreWriteHistory::from_str("off").is_err());

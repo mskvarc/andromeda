@@ -208,12 +208,18 @@ pub(crate) fn document_expansions() -> usize {
 mod tests {
     use crate::{
         context_spec::ContextSpec,
-        engine::{expanded_text::ExpandedText, options::CompactOptions, preloaded_engine::engine_preloading, processor::JsonLdEngine},
+        engine::{
+            expanded_document_text::expanded_document_text,
+            expanded_text::ExpandedText,
+            options::CompactOptions,
+            preloaded_engine::engine_preloading,
+            processor::JsonLdEngine,
+        },
         loader::test_origin::{TestOrigin, ok, redirect},
         test_documents::{as_value, expanded_document, literal},
     };
     use andromeda_ngsi_ld_vocabulary::{NGSI_LD_CORE_CONTEXT_URL, core_context::NGSI_LD_CORE_CONTEXT_V16_URL};
-    use serde_json::{Value, json};
+    use sonic_rs::{JsonValueTrait, Value, json};
 
     /// An engine that resolves only what is embedded, never the network.
     fn offline_engine() -> JsonLdEngine {
@@ -249,25 +255,22 @@ mod tests {
 
     #[tokio::test]
     async fn standards_expansion_and_compaction_preserve_exact_value_list_and_json_numbers() {
-        let document = serde_json::from_str(
-            r#"{"id":"urn:ngsi-ld:Device:exact","type":"Device","reading":{"type":"Property","value":0.100000000000000005},"readings":{"type":"ListProperty","valueList":[0.100000000000000005]},"config":{"type":"JsonProperty","json":{"n":0.100000000000000005}}}"#,
-        )
-        .expect("exact JSON");
+        let document = r#"{"id":"urn:ngsi-ld:Device:exact","type":"Device","reading":{"type":"Property","value":0.100000000000000005},"readings":{"type":"ListProperty","valueList":[0.100000000000000005]},"config":{"type":"JsonProperty","json":{"n":0.100000000000000005}}}"#;
         let engine = offline_engine();
         let context = ContextSpec::none();
-        let expanded: Value = expanded_document(&engine, &document, &context).await.expect("expansion succeeds");
-        let expanded_json = serde_json::to_string(&expanded).expect("expanded JSON");
+        let expansion = engine.expansion_context(&context).await.expect("the context processes");
+        let expanded_json = expanded_document_text(expansion.expand_text(&engine, document.as_bytes()).await.expect("expansion succeeds"));
         pretty_assertions::assert_eq!(expanded_json.matches("0.100000000000000005").count(), 3);
-        assert!(!expanded_json.contains("$serde_json::private::Number"), "{expanded_json}");
+        assert!(!expanded_json.contains(r#""$"#), "{expanded_json}");
 
         let compacted = engine
             .compactor(&context)
             .compact(ExpandedText::Assembled(expanded_json.as_bytes()), CompactOptions::default())
             .await
             .expect("compaction succeeds");
-        let compacted_json = compacted.get();
+        let compacted_json = compacted.text();
         pretty_assertions::assert_eq!(compacted_json.matches("0.100000000000000005").count(), 3);
-        assert!(!compacted_json.contains("$serde_json::private::Number"), "{compacted_json}");
+        assert!(!compacted_json.contains(r#""$"#), "{compacted_json}");
     }
 
     #[tokio::test]

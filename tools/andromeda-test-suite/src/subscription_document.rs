@@ -14,23 +14,23 @@ use ngsi_ld::{
     model::{Input, InvalidJson, RawJson},
     subscription::Subscription,
 };
-use serde_json::{Map, Value};
+use sonic_rs::{JsonValueMutTrait, Object, Value};
 
 /// Why a subscription body with extra notification members could not be built.
 #[derive(Debug, thiserror::Error)]
 pub enum SubscriptionDocumentError {
     /// The rendering is not a JSON object.
     #[error("the rendered subscription is not a JSON object: {0}")]
-    NotAnObject(#[source] serde_json::Error),
+    NotAnObject(#[source] sonic_rs::Error),
     /// The rendering has no `notification` object.
     #[error("the rendered subscription has no notification object")]
     NoNotification,
     /// A member the test adds is not JSON.
     #[error("a notification member is not JSON")]
-    Member(#[source] serde_json::Error),
+    Member(#[source] sonic_rs::Error),
     /// The edited document cannot be written back.
     #[error("the edited subscription cannot be written")]
-    Write(#[source] serde_json::Error),
+    Write(#[source] sonic_rs::Error),
     /// The written document does not read back as JSON.
     #[error("the edited subscription does not read back as JSON")]
     Reread(#[source] InvalidJson),
@@ -49,17 +49,17 @@ pub enum SubscriptionDocumentError {
 ///
 /// Returns [`SubscriptionDocumentError`] when the rendering has no `notification` object or a member is not JSON.
 pub fn with_notification_members(rendered: &RawJson, members: &[(&str, &str)]) -> Result<UncheckedDocument, SubscriptionDocumentError> {
-    let mut document: Map<String, Value> = serde_json::from_str(&rendered.to_string()).map_err(SubscriptionDocumentError::NotAnObject)?;
+    let mut document: Object = sonic_rs::from_str(&rendered.to_string()).map_err(SubscriptionDocumentError::NotAnObject)?;
     let notification = document
-        .get_mut("notification")
+        .get_mut(&"notification")
         .and_then(Value::as_object_mut)
         .ok_or(SubscriptionDocumentError::NoNotification)?;
     members.iter().try_for_each(|(name, text)| {
-        let value = serde_json::from_str(text).map_err(SubscriptionDocumentError::Member)?;
-        notification.insert((*name).to_owned(), value);
+        let value: Value = sonic_rs::from_str(text).map_err(SubscriptionDocumentError::Member)?;
+        notification.insert(*name, value);
         Ok::<(), SubscriptionDocumentError>(())
     })?;
-    let written = serde_json::to_string(&document).map_err(SubscriptionDocumentError::Write)?;
+    let written = sonic_rs::to_string(&document).map_err(SubscriptionDocumentError::Write)?;
     let edited: RawJson = written.parse().map_err(SubscriptionDocumentError::Reread)?;
     Ok(from_rendered(&edited)?)
 }

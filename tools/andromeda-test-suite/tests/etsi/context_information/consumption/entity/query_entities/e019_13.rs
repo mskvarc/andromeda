@@ -9,7 +9,7 @@ use ngsi_ld::{
     http::{headers::Accept, operation::RepresentationSpelling},
     query::Join,
 };
-use serde_json::json;
+use sonic_rs::json;
 use std::num::NonZeroU32;
 
 /// The terms of the `@context` the cases register.

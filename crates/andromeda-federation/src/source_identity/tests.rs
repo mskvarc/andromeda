@@ -19,7 +19,7 @@ use andromeda_ngsi_ld_request::query::entity::parameters::EntityQueryParameters;
 use andromeda_tenancy::{context_source_alias::ContextSourceAliases, tenant_ref::TenantRef};
 use http::{HeaderValue, StatusCode};
 use pretty_assertions::assert_eq;
-use serde_json::{Value, json};
+use sonic_rs::{JsonContainerTrait, JsonValueMutTrait, Value, json};
 use std::sync::Arc;
 use wiremock::{MockServer, ResponseTemplate};
 
@@ -49,9 +49,11 @@ fn registration(source: &MockServer, operations: &[&str], extra: &Value) -> Cont
         "modifiedAt": "2024-01-01T00:00:00Z"
     });
     if let (Some(document), Some(extra)) = (document.as_object_mut(), extra.as_object()) {
-        document.extend(extra.clone());
+        for (name, value) in extra {
+            document.insert(name, value.clone());
+        }
     }
-    serde_json::from_value(document).expect("a valid registration")
+    sonic_rs::from_value(&document).expect("a valid registration")
 }
 
 fn service(registration: ContextSourceRegistration) -> FederationService {
@@ -83,7 +85,7 @@ fn identity(extras: Option<Value>) -> ResponseTemplate {
     if let Some(extras) = extras {
         body["contextSourceExtras"] = extras;
     }
-    ResponseTemplate::new(StatusCode::OK).set_body_raw(serde_json::to_vec(&body).expect("the identity serializes"), "application/json")
+    ResponseTemplate::new(StatusCode::OK).set_body_raw(sonic_rs::to_vec(&body).expect("the identity serializes"), "application/json")
 }
 
 fn building() -> Identifier {

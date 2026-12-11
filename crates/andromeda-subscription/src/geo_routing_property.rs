@@ -26,7 +26,7 @@ use proptest::{
     sample::subsequence,
     test_runner::Config,
 };
-use serde_json::{Value, json};
+use sonic_rs::{Value, json};
 use std::collections::BTreeSet;
 
 /// The types a placed Subscription and a located Entity draw from.

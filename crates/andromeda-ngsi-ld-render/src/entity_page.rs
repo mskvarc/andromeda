@@ -42,7 +42,7 @@ impl<'a> ResponseRenderer<'a> {
     /// # Errors
     ///
     /// Returns [`RenderError::PageTooLarge`] when the envelope alone passes the
-    /// ceiling, and [`RenderError::Serialization`] when `writer` fails.
+    /// ceiling, and [`RenderError::Write`] when `writer` fails.
     pub fn start_entity_page<W: Write>(
         self,
         writer: W,
@@ -83,8 +83,8 @@ impl<W: Write> EntityPage<'_, W> {
     /// # Errors
     ///
     /// Returns [`RenderError::PageTooLarge`] when the entity takes the page
-    /// past its ceiling, and [`RenderError::Serialization`] when it cannot be
-    /// written.
+    /// past its ceiling, [`RenderError::Serialization`] when it cannot be
+    /// serialised and [`RenderError::Write`] when the sink fails.
     pub fn push(&mut self, body: &EntityBody<'_>) -> Result<(), RenderError> {
         let entity = typed(self.presentation, *body);
         match self.head.media_type {
@@ -106,8 +106,7 @@ impl<W: Write> EntityPage<'_, W> {
     /// # Errors
     ///
     /// Returns [`RenderError::PageTooLarge`] when the closing bytes take the
-    /// page past its ceiling, and [`RenderError::Serialization`] when the sink
-    /// fails.
+    /// page past its ceiling, and [`RenderError::Write`] when the sink fails.
     pub fn finish(self) -> Result<(ResponseHead, W), RenderError> {
         let written = self.page.finish()?;
         Ok((self.head, written))

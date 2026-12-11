@@ -6,7 +6,7 @@ use crate::fixtures::{
     test_error::UpgradeTestError,
 };
 use sea_query::{Expr, SimpleExpr};
-use serde_json::json;
+use sonic_rs::json;
 use sqlx::PgPool;
 
 /// Inserts the entity Subscription the deliveries are owed to, as v1.0.0

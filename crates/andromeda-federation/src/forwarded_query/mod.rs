@@ -419,10 +419,10 @@ mod tests {
             temporal::{TemporalQueryParameters, retrieve_parameters::TemporalRetrieveParameters},
         },
     };
-    use serde_json::{Value, json};
+    use sonic_rs::{Value, json};
 
     fn registration(information: &Value) -> ContextSourceRegistration {
-        serde_json::from_value(json!({
+        sonic_rs::from_value(&json!({
             "id": "urn:ngsi-ld:csr:1",
             "type": "ContextSourceRegistration",
             "endpoint": "https://peer.example.org",
@@ -1256,7 +1256,7 @@ mod tests {
     /// A registration of Vehicles in the blocks `information` listing the
     /// `datasetId`s `dataset_ids` (Table 5.2.9-1).
     fn registration_listing(information: &Value, dataset_ids: &[&str]) -> ContextSourceRegistration {
-        serde_json::from_value(json!({
+        sonic_rs::from_value(&json!({
             "id": "urn:ngsi-ld:csr:1",
             "type": "ContextSourceRegistration",
             "endpoint": "https://peer.example.org",

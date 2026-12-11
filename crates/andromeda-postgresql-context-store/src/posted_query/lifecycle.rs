@@ -95,7 +95,7 @@ mod tests {
 
     #[test]
     fn a_held_query_moves_only_the_expiry_of_the_row_its_digest_names() {
-        let body = serde_json::from_str(r#"{"type":"Query","entities":[{"type":"Vehicle"}]}"#).expect("a clause 5.2.23 Query");
+        let body = sonic_rs::from_str(r#"{"type":"Query","entities":[{"type":"Vehicle"}]}"#).expect("a clause 5.2.23 Query");
         let query = PostedQuery::new(PostedQueryKind::Entities, body, RequestContext::Default).expect("serialises");
         let (sql, _) = hold_statement(&query, Utc::now()).expect("builds").build(PostgresQueryBuilder);
         assert_eq!(

@@ -50,7 +50,7 @@ async fn created(member: &str, terms: Option<&str>) -> Result<String, String> {
         .admit_entity_write::<CreateEntity>(&entity, &context, WrittenFamilies::Final)
         .await
         .map_err(|error| error.to_string())?;
-    serde_json::to_string(&entity).map_err(|error| error.to_string())
+    sonic_rs::to_string(&entity).map_err(|error| error.to_string())
 }
 
 /// The written payload of a merge of the fragment carrying `member`, decoded
@@ -64,7 +64,7 @@ async fn merged(member: &str, terms: Option<&str>) -> Result<String, String> {
         .admit_entity_write::<MergeEntity>(&patch, &context, WrittenFamilies::Final)
         .await
         .map_err(|error| error.to_string())?;
-    serde_json::to_string(&patch).map_err(|error| error.to_string())
+    sonic_rs::to_string(&patch).map_err(|error| error.to_string())
 }
 
 /// Assert that `outcome`, the reading of a member by `route`, is `verdict`.

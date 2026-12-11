@@ -28,6 +28,20 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 
 [[package]]
+name = "ahash"
+version = "0.8.17"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ee2b2e91eb5db869ce567ad25f44ac14e1e3d1017d9866214b4314c108909860"
+dependencies = [
+ "cfg-if",
+ "getrandom 0.4.4",
+ "once_cell",
+ "serde",
+ "version_check",
+ "zerocopy",
+]
+
+[[package]]
 name = "aho-corasick"
 version = "1.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -107,7 +121,7 @@ dependencies = [
  "quote",
  "semver",
  "serde",
- "serde_json",
+ "sonic-rs",
  "strum",
  "syn 3.0.10",
  "thiserror 2.0.21",
@@ -201,7 +215,6 @@ dependencies = [
  "reqwest",
  "rustc_version",
  "rustls",
- "serde_json",
  "serial_test",
  "sqlx",
  "strum",
@@ -228,7 +241,7 @@ dependencies = [
  "derive_more",
  "pretty_assertions",
  "serde",
- "serde_json",
+ "sonic-rs",
 ]
 
 [[package]]
@@ -248,8 +261,8 @@ dependencies = [
  "schemars 1.2.3",
  "serde",
  "serde_ignored",
- "serde_json",
  "serial_test",
+ "sonic-rs",
  "strum",
  "temp-env",
  "tempfile",
@@ -277,7 +290,7 @@ dependencies = [
  "derive_more",
  "pretty_assertions",
  "serde",
- "serde_json",
+ "sonic-rs",
  "thiserror 2.0.21",
  "typed-builder",
  "uuid",
@@ -300,8 +313,8 @@ dependencies = [
  "moka",
  "pretty_assertions",
  "serde",
- "serde_json",
  "serde_json_canonicalizer",
+ "sonic-rs",
  "thiserror 2.0.21",
  "tokio",
  "url",
@@ -331,6 +344,7 @@ dependencies = [
  "andromeda-jsonld",
  "andromeda-ngsi-ld-lexicon",
  "andromeda-ngsi-ld-model",
+ "andromeda-ngsi-ld-number",
  "andromeda-ngsi-ld-vocabulary",
  "andromeda-outbound-http",
  "andromeda-retry",
@@ -350,7 +364,7 @@ dependencies = [
  "rustls-platform-verifier",
  "secrecy",
  "serde",
- "serde_json",
+ "sonic-rs",
  "strum",
  "thiserror 2.0.21",
  "tokio",
@@ -403,8 +417,8 @@ dependencies = [
  "langtag",
  "moka",
  "pretty_assertions",
- "serde_json",
  "serde_urlencoded",
+ "sonic-rs",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
@@ -427,9 +441,9 @@ dependencies = [
  "chrono",
  "iri-rs",
  "pretty_assertions",
- "serde_json",
  "serde_urlencoded",
  "sha2 0.11.3",
+ "sonic-rs",
  "thiserror 2.0.21",
  "tokio",
 ]
@@ -444,7 +458,7 @@ dependencies = [
  "andromeda-ngsi-ld-query",
  "enumset",
  "pretty_assertions",
- "serde_json",
+ "sonic-rs",
  "tracing",
 ]
 
@@ -473,7 +487,7 @@ dependencies = [
  "http",
  "iri-rs",
  "pretty_assertions",
- "serde_json",
+ "sonic-rs",
  "tracing",
 ]
 
@@ -530,8 +544,8 @@ dependencies = [
  "pretty_assertions",
  "reqwest",
  "serde",
- "serde_json",
  "serde_urlencoded",
+ "sonic-rs",
  "strum",
  "thiserror 2.0.21",
  "tokio",
@@ -551,7 +565,7 @@ dependencies = [
  "async-trait",
  "pretty_assertions",
  "serde",
- "serde_json",
+ "sonic-rs",
  "tokio",
  "urn-rs",
 ]
@@ -591,7 +605,7 @@ dependencies = [
  "chrono",
  "futures",
  "pretty_assertions",
- "serde_json",
+ "sonic-rs",
  "tokio",
  "tower",
  "tower-http 0.7.1",
@@ -650,8 +664,8 @@ dependencies = [
  "iri-rs",
  "percent-encoding",
  "pretty_assertions",
- "serde_json",
  "sha2 0.11.3",
+ "sonic-rs",
  "thiserror 2.0.21",
  "tokio",
  "tower",
@@ -696,7 +710,7 @@ dependencies = [
  "iri-rs",
  "jsonld-syntax",
  "pretty_assertions",
- "serde_json",
+ "sonic-rs",
  "strum",
  "thiserror 2.0.21",
  "tokio",
@@ -783,9 +797,9 @@ dependencies = [
  "pretty_assertions",
  "rfc7239",
  "serde",
- "serde_json",
  "serde_path_to_error",
  "serde_urlencoded",
+ "sonic-rs",
  "strum",
  "thiserror 2.0.21",
  "tokio",
@@ -812,8 +826,8 @@ dependencies = [
  "langtag",
  "mediatype",
  "pretty_assertions",
- "serde_json",
  "serde_with",
+ "sonic-rs",
  "strum",
  "thiserror 2.0.21",
  "tracing",
@@ -867,7 +881,7 @@ dependencies = [
  "futures",
  "headers",
  "pretty_assertions",
- "serde_json",
+ "sonic-rs",
  "thiserror 2.0.21",
  "tokio",
  "tower",
@@ -916,6 +930,7 @@ dependencies = [
  "andromeda-jsonld",
  "andromeda-ngsi-ld-lexicon",
  "andromeda-ngsi-ld-model",
+ "andromeda-ngsi-ld-number",
  "andromeda-ngsi-ld-problem-details",
  "andromeda-ngsi-ld-query",
  "andromeda-ngsi-ld-render",
@@ -932,7 +947,7 @@ dependencies = [
  "mediatype",
  "pretty_assertions",
  "serde",
- "serde_json",
+ "sonic-rs",
  "thiserror 2.0.21",
  "tokio",
  "tower",
@@ -1015,7 +1030,7 @@ dependencies = [
  "chrono",
  "futures",
  "pretty_assertions",
- "serde_json",
+ "sonic-rs",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
@@ -1051,7 +1066,7 @@ dependencies = [
  "http-body-util",
  "pin-project",
  "pretty_assertions",
- "serde_json",
+ "sonic-rs",
  "thiserror 2.0.21",
  "tokio",
  "toml",
@@ -1140,8 +1155,8 @@ dependencies = [
  "futures",
  "pretty_assertions",
  "serde",
- "serde_json",
  "serde_urlencoded",
+ "sonic-rs",
  "tokio",
  "tower",
  "tracing",
@@ -1211,10 +1226,11 @@ dependencies = [
  "andromeda-configuration",
  "andromeda-ngsi-ld-number",
  "andromeda-ngsi-ld-vocabulary",
+ "derive_more",
  "jstrict",
  "pretty_assertions",
  "serde",
- "serde_json",
+ "sonic-rs",
  "thiserror 2.0.21",
  "toml",
  "zmij",
@@ -1250,7 +1266,7 @@ dependencies = [
  "pretty_assertions",
  "rdfx",
  "reqwest",
- "serde_json",
+ "sonic-rs",
  "strum",
  "thiserror 2.0.21",
  "tokio",
@@ -1274,7 +1290,7 @@ dependencies = [
  "indexmap 2.14.2",
  "iri-rs",
  "pretty_assertions",
- "serde_json",
+ "sonic-rs",
  "thiserror 2.0.21",
  "tokio",
  "typed-builder",
@@ -1317,7 +1333,7 @@ dependencies = [
  "jsonld-syntax",
  "pretty_assertions",
  "serde",
- "serde_json",
+ "sonic-rs",
  "strum",
  "thiserror 2.0.21",
  "tokio",
@@ -1350,8 +1366,8 @@ dependencies = [
  "langtag",
  "pretty_assertions",
  "serde",
- "serde_json",
  "smallvec",
+ "sonic-rs",
  "strum",
  "thiserror 2.0.21",
  "typed-builder",
@@ -1384,7 +1400,7 @@ dependencies = [
  "pretty_assertions",
  "rdfx",
  "serde",
- "serde_json",
+ "sonic-rs",
  "strum",
  "thiserror 2.0.21",
  "tokio",
@@ -1407,7 +1423,7 @@ dependencies = [
  "proptest",
  "rstar 0.14.0",
  "serde",
- "serde_json",
+ "sonic-rs",
  "strum",
  "thiserror 2.0.21",
 ]
@@ -1432,8 +1448,8 @@ dependencies = [
  "rdfx",
  "regex",
  "serde",
- "serde_json",
  "serde_with",
+ "sonic-rs",
  "static-regular-grammar",
  "strum",
  "thiserror 2.0.21",
@@ -1474,8 +1490,8 @@ dependencies = [
  "mediatype",
  "pretty_assertions",
  "serde",
- "serde_json",
  "serde_with",
+ "sonic-rs",
  "strum",
  "thiserror 2.0.21",
  "typed-builder",
@@ -1491,7 +1507,7 @@ dependencies = [
  "derive_more",
  "pretty_assertions",
  "serde",
- "serde_json",
+ "sonic-rs",
  "thiserror 2.0.21",
  "zmij",
 ]
@@ -1507,7 +1523,7 @@ dependencies = [
  "iri-rs",
  "pretty_assertions",
  "serde",
- "serde_json",
+ "sonic-rs",
  "strum",
  "thiserror 2.0.21",
 ]
@@ -1537,8 +1553,8 @@ dependencies = [
  "regex",
  "regex-syntax",
  "serde",
- "serde_json",
  "serde_urlencoded",
+ "sonic-rs",
  "strum",
  "thiserror 2.0.21",
  "tokio",
@@ -1562,8 +1578,7 @@ dependencies = [
  "langtag",
  "pretty_assertions",
  "proptest",
- "serde",
- "serde_json",
+ "sonic-rs",
  "strum",
  "tokio",
 ]
@@ -1594,7 +1609,7 @@ dependencies = [
  "langtag",
  "pretty_assertions",
  "serde",
- "serde_json",
+ "sonic-rs",
  "strum",
  "thiserror 2.0.21",
  "uuid",
@@ -1617,8 +1632,8 @@ dependencies = [
  "jsonld-syntax",
  "pretty_assertions",
  "serde",
- "serde_json",
  "smallvec",
+ "sonic-rs",
  "strum",
  "thiserror 2.0.21",
 ]
@@ -1634,6 +1649,7 @@ dependencies = [
  "andromeda-ngsi-ld-geometry",
  "andromeda-ngsi-ld-lexicon",
  "andromeda-ngsi-ld-model",
+ "andromeda-ngsi-ld-number",
  "andromeda-ngsi-ld-query",
  "andromeda-ngsi-ld-representation",
  "base64 0.23.1",
@@ -1644,9 +1660,9 @@ dependencies = [
  "langtag",
  "pretty_assertions",
  "serde",
- "serde_json",
  "serde_urlencoded",
  "sha2 0.11.3",
+ "sonic-rs",
  "strum",
  "thiserror 2.0.21",
  "typed-builder",
@@ -1672,8 +1688,8 @@ dependencies = [
  "iri-rs",
  "jsonld",
  "pretty_assertions",
- "serde_json",
  "sha2 0.11.3",
+ "sonic-rs",
  "urn-rs",
 ]
 
@@ -1696,6 +1712,7 @@ dependencies = [
  "andromeda-ngsi-ld-entity",
  "andromeda-ngsi-ld-lexicon",
  "andromeda-ngsi-ld-model",
+ "andromeda-ngsi-ld-number",
  "andromeda-ngsi-ld-query",
  "andromeda-ngsi-ld-query-evaluation",
  "andromeda-ngsi-ld-render",
@@ -1716,7 +1733,7 @@ dependencies = [
  "iri-rs",
  "parking_lot 0.13.0",
  "pretty_assertions",
- "serde_json",
+ "sonic-rs",
  "thiserror 2.0.21",
  "tokio",
  "tokio-util",
@@ -1762,12 +1779,13 @@ dependencies = [
  "andromeda-json-literal",
  "andromeda-jsonld",
  "andromeda-ngsi-ld-model",
+ "andromeda-ngsi-ld-number",
  "andromeda-ngsi-ld-request",
  "andromeda-persistence-failure",
  "chrono",
  "iri-rs",
  "pretty_assertions",
- "serde_json",
+ "sonic-rs",
  "strum",
  "thiserror 2.0.21",
  "tokio",
@@ -1801,7 +1819,7 @@ dependencies = [
  "derive_more",
  "pretty_assertions",
  "sea-query",
- "serde_json",
+ "sonic-rs",
  "sqlx",
  "tokio",
  "tracing",
@@ -1813,6 +1831,7 @@ name = "andromeda-postgresql-attribute-instance"
 version = "1.1.1"
 dependencies = [
  "andromeda-architecture-checks",
+ "andromeda-json-literal",
  "andromeda-ngsi-ld-entity",
  "andromeda-ngsi-ld-geometry",
  "andromeda-ngsi-ld-lexicon",
@@ -1820,6 +1839,7 @@ dependencies = [
  "andromeda-ngsi-ld-number",
  "andromeda-ngsi-ld-vocabulary",
  "andromeda-postgresql-encoding",
+ "andromeda-postgresql-json",
  "andromeda-postgresql-name-dictionary",
  "andromeda-postgresql-stored-values",
  "bigdecimal",
@@ -1830,7 +1850,7 @@ dependencies = [
  "langtag",
  "pretty_assertions",
  "serde",
- "serde_json",
+ "sonic-rs",
  "sqlx",
  "thiserror 2.0.21",
 ]
@@ -1884,7 +1904,7 @@ dependencies = [
  "iri-rs",
  "pretty_assertions",
  "sea-query",
- "serde_json",
+ "sonic-rs",
  "strum",
  "thiserror 2.0.21",
  "tracing",
@@ -1924,6 +1944,7 @@ dependencies = [
  "andromeda-postgresql-collation",
  "andromeda-postgresql-context-query",
  "andromeda-postgresql-encoding",
+ "andromeda-postgresql-json",
  "andromeda-postgresql-name-dictionary",
  "andromeda-postgresql-pool",
  "andromeda-postgresql-query",
@@ -1953,8 +1974,8 @@ dependencies = [
  "proptest",
  "sea-query",
  "serde",
- "serde_json",
  "sha2 0.11.3",
+ "sonic-rs",
  "sqlx",
  "strum",
  "thiserror 2.0.21",
@@ -1974,10 +1995,23 @@ dependencies = [
  "chrono",
  "geozero",
  "pretty_assertions",
- "serde_json",
+ "sonic-rs",
  "strum",
  "thiserror 2.0.21",
  "uuid",
+]
+
+[[package]]
+name = "andromeda-postgresql-json"
+version = "1.1.1"
+dependencies = [
+ "andromeda-architecture-checks",
+ "andromeda-json-literal",
+ "pretty_assertions",
+ "serde",
+ "sonic-rs",
+ "sqlx",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -2083,7 +2117,7 @@ dependencies = [
  "pretty_assertions",
  "regex",
  "sea-query",
- "serde_json",
+ "sonic-rs",
  "strum",
  "thiserror 2.0.21",
  "tokio",
@@ -2169,7 +2203,7 @@ dependencies = [
  "iri-rs",
  "pretty_assertions",
  "sea-query",
- "serde_json",
+ "sonic-rs",
  "strum",
  "thiserror 2.0.21",
 ]
@@ -2182,6 +2216,7 @@ dependencies = [
  "andromeda-context-commit",
  "andromeda-context-space",
  "andromeda-entity",
+ "andromeda-json-literal",
  "andromeda-ngsi-ld-entity",
  "andromeda-ngsi-ld-geometry",
  "andromeda-ngsi-ld-lexicon",
@@ -2194,6 +2229,7 @@ dependencies = [
  "andromeda-postgresql-branch",
  "andromeda-postgresql-collation",
  "andromeda-postgresql-encoding",
+ "andromeda-postgresql-json",
  "andromeda-postgresql-name-dictionary",
  "andromeda-postgresql-pool",
  "andromeda-postgresql-query",
@@ -2217,7 +2253,7 @@ dependencies = [
  "langtag",
  "pretty_assertions",
  "sea-query",
- "serde_json",
+ "sonic-rs",
  "sqlx",
  "strum",
  "thiserror 2.0.21",
@@ -2264,8 +2300,8 @@ dependencies = [
  "mediatype",
  "pretty_assertions",
  "serde",
- "serde_json",
  "serde_urlencoded",
+ "sonic-rs",
  "strum",
  "thiserror 2.0.21",
  "tokio",
@@ -2322,6 +2358,7 @@ dependencies = [
  "andromeda-ngsi-ld-expansion",
  "andromeda-ngsi-ld-lexicon",
  "andromeda-ngsi-ld-model",
+ "andromeda-ngsi-ld-number",
  "andromeda-ngsi-ld-problem-details",
  "andromeda-ngsi-ld-query",
  "andromeda-ngsi-ld-representation",
@@ -2335,7 +2372,7 @@ dependencies = [
  "futures",
  "indexmap 2.14.2",
  "pretty_assertions",
- "serde_json",
+ "sonic-rs",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
@@ -2368,6 +2405,7 @@ dependencies = [
  "andromeda-architecture-checks",
  "andromeda-ngsi-ld-lexicon",
  "andromeda-ngsi-ld-model",
+ "andromeda-ngsi-ld-number",
  "andromeda-ngsi-ld-request",
  "andromeda-postgresql-context-store",
  "andromeda-postgresql-schema",
@@ -2385,9 +2423,9 @@ dependencies = [
  "sea-query",
  "semver",
  "serde",
- "serde_json",
  "serde_with",
  "sha2 0.11.3",
+ "sonic-rs",
  "strum",
  "tempfile",
  "thiserror 2.0.21",
@@ -2433,7 +2471,7 @@ dependencies = [
  "pretty_assertions",
  "proptest",
  "rustc-hash 2.1.4",
- "serde_json",
+ "sonic-rs",
  "strum",
  "thiserror 2.0.21",
  "tokio",
@@ -2461,6 +2499,7 @@ dependencies = [
  "andromeda-ngsi-ld-expansion",
  "andromeda-ngsi-ld-lexicon",
  "andromeda-ngsi-ld-model",
+ "andromeda-ngsi-ld-number",
  "andromeda-ngsi-ld-query",
  "andromeda-ngsi-ld-render",
  "andromeda-ngsi-ld-representation",
@@ -2478,7 +2517,7 @@ dependencies = [
  "lockable",
  "pretty_assertions",
  "serde",
- "serde_json",
+ "sonic-rs",
  "strum",
  "thiserror 2.0.21",
  "tokio",
@@ -2560,8 +2599,8 @@ dependencies = [
  "langtag",
  "pretty_assertions",
  "proptest",
- "serde_json",
  "serde_urlencoded",
+ "sonic-rs",
  "strum",
  "thiserror 2.0.21",
  "tokio",
@@ -2611,6 +2650,7 @@ dependencies = [
  "httparse",
  "indexmap 2.14.2",
  "iri-rs",
+ "jsonpath-rust",
  "mediatype",
  "ngsi-ld",
  "percent-encoding",
@@ -2624,8 +2664,7 @@ dependencies = [
  "rustls",
  "sea-query",
  "serde",
- "serde_json",
- "serde_json_path",
+ "sonic-rs",
  "sqlx",
  "strum",
  "thiserror 2.0.21",
@@ -2669,7 +2708,7 @@ dependencies = [
  "chrono",
  "pretty_assertions",
  "sea-query",
- "serde_json",
+ "sonic-rs",
  "sqlx",
  "thiserror 2.0.21",
  "tokio",
@@ -3082,8 +3121,6 @@ dependencies = [
  "num-bigint",
  "num-integer",
  "num-traits",
- "serde",
- "serde_json",
 ]
 
 [[package]]
@@ -4287,6 +4324,18 @@ name = "fastrand"
 version = "2.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "da7c62ceae207dd37ea5b845da6a0696c799f85e97da1ab5b7910be3c1c80223"
+
+[[package]]
+name = "faststr"
+version = "0.2.34"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1ca7d44d22004409a61c393afb3369c8f7bb74abcae49fe249ee01dcc3002113"
+dependencies = [
+ "bytes",
+ "rkyv",
+ "serde",
+ "simdutf8",
+]
 
 [[package]]
 name = "figment2"
@@ -6143,15 +6192,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "inventory"
-version = "0.3.25"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6928282826c822ad91bf1c9a1cb90a30ba1c26770749929b4656cd6be829cd7c"
-dependencies = [
- "rustversion",
-]
-
-[[package]]
 name = "ip_network"
 version = "0.4.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6514,7 +6554,6 @@ dependencies = [
  "rdfx",
  "ryu-js",
  "serde",
- "serde_json",
  "smallvec",
  "thiserror 2.0.21",
  "tracing",
@@ -6611,6 +6650,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "jsonpath-rust"
+version = "1.0.13"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c83bc96c838e7a3de9dc89ea291363ac073371959637e3b2207556e9320547b8"
+dependencies = [
+ "pest",
+ "pest_derive",
+ "regex",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "jstrict"
 version = "0.16.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6626,7 +6678,6 @@ dependencies = [
  "memchr",
  "ryu-js",
  "serde",
- "serde_json",
  "simdutf8",
  "smallvec",
  "stacker",
@@ -7130,6 +7181,26 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "743fb55ba31b18fb1ecef6bdc9aa2743314978ac084044301a7eee33fb99a20d"
 
 [[package]]
+name = "munge"
+version = "0.4.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5e17401f259eba956ca16491461b6e8f72913a0a114e39736ce404410f915a0c"
+dependencies = [
+ "munge_macro",
+]
+
+[[package]]
+name = "munge_macro"
+version = "0.4.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4568f25ccbd45ab5d5603dc34318c1ec56b117531781260002151b8530a9f931"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
 name = "ngsi-ld"
 version = "2.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7511,6 +7582,59 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9b4f627cb1b25917193a259e49bdad08f671f8d9708acfd5fe0a8c1455d87220"
 
 [[package]]
+name = "pest"
+version = "2.9.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "44cf434b793f79ab490e99ae3b2f9acce4ef02cdac3eee541a69de78c1aadd7c"
+dependencies = [
+ "memchr",
+ "pest_stack_guard",
+ "ucd-trie",
+]
+
+[[package]]
+name = "pest_derive"
+version = "2.9.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "082f5f21b49230a02b9ee78a8a39d5771fd0ed6dc4d88ecc9fd583cb781e5751"
+dependencies = [
+ "pest",
+ "pest_generator",
+]
+
+[[package]]
+name = "pest_generator"
+version = "2.9.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5e4725db179c5bc5ea719d3312ce518f4b70d368139d630f4c9309d9117a3ac1"
+dependencies = [
+ "pest",
+ "pest_meta",
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
+]
+
+[[package]]
+name = "pest_meta"
+version = "2.9.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8363b5d48f0960fc3db68b1c8aa0bdc1a370d465a8c74287172ed5093a4cf293"
+dependencies = [
+ "pest",
+]
+
+[[package]]
+name = "pest_stack_guard"
+version = "1.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9ac6154fd4418b8f0b82532c59c26f303f9ca59a64c883e8ce3971fd82733439"
+dependencies = [
+ "psm",
+ "stacker",
+]
+
+[[package]]
 name = "petgraph"
 version = "0.7.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7812,6 +7936,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "ptr_meta"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "743da816b98c921cdbe8628ef7381b76f25ecf4da599fc80aca90eae7ef70cc0"
+dependencies = [
+ "ptr_meta_derive",
+]
+
+[[package]]
+name = "ptr_meta_derive"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1c8d9ca532f185d5d4db7a7c9d51420b452168ea1c2b913953281bd6fe1fcbd0"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
+]
+
+[[package]]
 name = "quanta"
 version = "0.12.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7904,6 +8048,15 @@ name = "r-efi"
 version = "7.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "985ede7b27e96936c369ba18787c9178af0ef38d130792fc88e936242a7071c4"
+
+[[package]]
+name = "rancor"
+version = "0.1.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9b534442d0fcdb55d66f373d9cac6d33b6293a2335bc2136dbd06ce0e87d2572"
+dependencies = [
+ "ptr_meta",
+]
 
 [[package]]
 name = "rand"
@@ -8107,6 +8260,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
 
 [[package]]
+name = "rend"
+version = "0.5.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "663ba70707f96e871406fe10d68128412e619b06d1d47cb91c3a4c6501176240"
+
+[[package]]
 name = "replace_with"
 version = "0.1.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8140,8 +8299,6 @@ dependencies = [
  "rustls",
  "rustls-pki-types",
  "rustls-platform-verifier",
- "serde",
- "serde_json",
  "sync_wrapper",
  "tokio",
  "tokio-rustls",
@@ -8175,6 +8332,35 @@ dependencies = [
  "libc",
  "untrusted",
  "windows-sys 0.52.0",
+]
+
+[[package]]
+name = "rkyv"
+version = "0.8.18"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d9776093b7ca170454ab1406954f7b7d97a57c51dc6c0642957fb2ef25c2d399"
+dependencies = [
+ "bytes",
+ "hashbrown 0.17.2",
+ "indexmap 2.14.2",
+ "munge",
+ "ptr_meta",
+ "rancor",
+ "rend",
+ "rkyv_derive",
+ "tinyvec",
+ "uuid",
+]
+
+[[package]]
+name = "rkyv_derive"
+version = "0.8.18"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1c25ef604ac7dd839d44d64648952ea23c97866f124ff671b0ed2cf3ad9bb06e"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
 ]
 
 [[package]]
@@ -8700,56 +8886,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "serde_json_path"
-version = "0.7.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b992cea3194eea663ba99a042d61cea4bd1872da37021af56f6a37e0359b9d33"
-dependencies = [
- "inventory",
- "nom",
- "regex",
- "serde",
- "serde_json",
- "serde_json_path_core",
- "serde_json_path_macros",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "serde_json_path_core"
-version = "0.2.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "dde67d8dfe7d4967b5a95e247d4148368ddd1e753e500adb34b3ffe40c6bc1bc"
-dependencies = [
- "inventory",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "serde_json_path_macros"
-version = "0.1.6"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "517acfa7f77ddaf5c43d5f119c44a683774e130b4247b7d3210f8924506cfac8"
-dependencies = [
- "inventory",
- "serde_json_path_core",
- "serde_json_path_macros_internal",
-]
-
-[[package]]
-name = "serde_json_path_macros_internal"
-version = "0.1.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "aafbefbe175fa9bf03ca83ef89beecff7d2a95aaacd5732325b90ac8c3bd7b90"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 2.0.119",
-]
-
-[[package]]
 name = "serde_path_to_error"
 version = "0.1.20"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8995,6 +9131,45 @@ checksum = "c3d1e2c7f27f8d4cb10542a02c49005dbd6e93095799d6f3be745fae9f8fedd4"
 dependencies = [
  "libc",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "sonic-number"
+version = "0.1.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d7c350a05f295f922fc153a3af8b443c10db70904a9291a624ddb6058c6110d0"
+dependencies = [
+ "cfg-if",
+]
+
+[[package]]
+name = "sonic-rs"
+version = "0.5.12"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "79a57e1ba7bd7c1b0f0901130b9a331669153e3fb16e4124a5cb2da7a36ad74d"
+dependencies = [
+ "ahash",
+ "bumpalo",
+ "bytes",
+ "cfg-if",
+ "faststr",
+ "itoa",
+ "ref-cast",
+ "serde",
+ "simdutf8",
+ "sonic-number",
+ "sonic-simd",
+ "thiserror 2.0.21",
+ "zmij",
+]
+
+[[package]]
+name = "sonic-simd"
+version = "0.1.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f99e664ecd2d85a68c87e3c7a3cfe691f647ea9e835de984aba4d54a41f817d4"
+dependencies = [
+ "cfg-if",
 ]
 
 [[package]]
@@ -9959,6 +10134,12 @@ name = "typenum"
 version = "1.20.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b6f5e870be6c3b371b77fe0ee0bafb859fa4964b4404c27de1d380043c4dda20"
+
+[[package]]
+name = "ucd-trie"
+version = "0.1.8"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8f20bdbfc9915686faa18fb5bbe8b4552778505defbf9f12289beefbc44092a6"
 
 [[package]]
 name = "unarray"

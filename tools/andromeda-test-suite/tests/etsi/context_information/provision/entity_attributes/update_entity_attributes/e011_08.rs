@@ -10,7 +10,7 @@ use crate::{
 use andromeda_test_suite::{broker, comparison::matches_document, namespace::Namespace};
 use googletest::prelude::*;
 use ngsi_ld::model::{AttributeKind, EntityFragment, NgsiLdMediaType};
-use serde_json::json;
+use sonic_rs::json;
 
 /// Pins: Check that one can delete a specific attribute instance using NGSI-LD Null in an Update Attributes operation
 /// Clause: 5.6.2, 6.6.3.2

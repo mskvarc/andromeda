@@ -19,7 +19,7 @@ use ngsi_ld::{
     query::EntitySelector,
     subscription::{Endpoint, NotificationParams, Subscription, SubscriptionId},
 };
-use serde_json::json;
+use sonic_rs::json;
 
 /// Pins: Check that one can create a subscription
 /// Clause: 5.8.1

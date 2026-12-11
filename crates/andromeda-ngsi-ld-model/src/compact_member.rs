@@ -19,7 +19,7 @@ use andromeda_ngsi_ld_lexicon::{
 use andromeda_ngsi_ld_query::dataset_selector::{DatasetSelector, DatasetSelectorError};
 use andromeda_ngsi_ld_representation::compact_node::CompactNode;
 use serde::de::{DeserializeOwned, Error as DeserializeError};
-use serde_json::Error as JsonError;
+use sonic_rs::Error as JsonError;
 
 /// Decode `node` as a `T`.
 ///
@@ -83,28 +83,28 @@ fn stored_identifier(uri: &Uri) -> Result<Identifier, IdentifierParseError> {
 #[cfg(test)]
 mod tests {
     use crate::{attribute::object_list::RelationshipObjectList, compact_member::decoded};
-    use andromeda_json_literal::piece::JsonPiece;
+    use andromeda_json_literal::raw_json::RawJson;
     use andromeda_ngsi_ld_lexicon::identifier::Identifier;
     use cefact_units::UnitCode;
-    use serde_json::{Value, json, value::RawValue};
+    use sonic_rs::{Value, json};
 
     /// The text of `value` as raw JSON, the way a request hands it over.
-    fn written(value: &Value) -> Box<RawValue> {
-        RawValue::from_string(value.to_string()).expect("the fixture is JSON")
+    fn written(value: &Value) -> RawJson {
+        RawJson::validated(value.to_string()).expect("the fixture is JSON")
     }
 
     #[test]
     fn a_unit_code_member_decodes_from_its_string() {
         let member = written(&json!("CEL"));
         let invalid = written(&json!("not a code"));
-        assert!(decoded::<UnitCode, _>(JsonPiece::new(&member)).is_ok());
-        assert!(decoded::<UnitCode, _>(JsonPiece::new(&invalid)).is_err());
+        assert!(decoded::<UnitCode, _>(member.piece()).is_ok());
+        assert!(decoded::<UnitCode, _>(invalid.piece()).is_err());
     }
 
     #[test]
     fn null_is_no_value() {
-        let null = written(&Value::Null);
-        assert!(decoded::<Identifier, _>(JsonPiece::new(&null)).is_err());
-        assert!(decoded::<RelationshipObjectList, _>(JsonPiece::new(&null)).is_err());
+        let null = written(&Value::new());
+        assert!(decoded::<Identifier, _>(null.piece()).is_err());
+        assert!(decoded::<RelationshipObjectList, _>(null.piece()).is_err());
     }
 }

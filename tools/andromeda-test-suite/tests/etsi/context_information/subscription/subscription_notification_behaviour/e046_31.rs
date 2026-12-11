@@ -15,7 +15,7 @@ use ngsi_ld::{
     model::{EntityFragment, Relationship},
     subscription::SubscriptionId,
 };
-use serde_json::{Value, json};
+use sonic_rs::{Array, JsonContainerTrait, JsonValueTrait, Value, json};
 
 /// Pins: Update an attribute in entity and check the notification contains the previous value
 /// Clause: 5.8.6
@@ -36,8 +36,8 @@ async fn e046_31_01_show_changes_for_an_update_of_property() -> Result<()> {
     )
     .await?;
     let body = notification.json()?;
-    expect_that!(body.pointer("/subscriptionId"), some(eq(&json!(id.to_string()))));
-    expect_that!(body.pointer("/data").and_then(Value::as_array).map(Vec::len), some(eq(1)));
+    expect_that!(body.pointer(&sonic_rs::pointer!["subscriptionId"]), some(eq(&json!(id.to_string()))));
+    expect_that!(body.pointer(&sonic_rs::pointer!["data"]).and_then(Value::as_array).map(Array::len), some(eq(1)));
     let mut expected = street_building_document(&namespace);
     expected["name"] = json!({"type": "Property", "value": "Tour Eiffel", "previousValue": "Eiffel Tower"});
     expect_that!(data_item(&body, &building.id), some(matches_document(expected).hiding_everywhere("id")));
@@ -67,8 +67,8 @@ async fn e046_31_02_show_changes_for_an_update_of_relationship() -> Result<()> {
     )
     .await?;
     let body = notification.json()?;
-    expect_that!(body.pointer("/subscriptionId"), some(eq(&json!(id.to_string()))));
-    expect_that!(body.pointer("/data").and_then(Value::as_array).map(Vec::len), some(eq(1)));
+    expect_that!(body.pointer(&sonic_rs::pointer!["subscriptionId"]), some(eq(&json!(id.to_string()))));
+    expect_that!(body.pointer(&sonic_rs::pointer!["data"]).and_then(Value::as_array).map(Array::len), some(eq(1)));
     let mut expected = street_building_document(&namespace);
     expected["locatedAt"] = json!({
         "type": "Relationship",
@@ -100,8 +100,8 @@ async fn e046_31_03_show_changes_for_an_update_of_geo_property() -> Result<()> {
     )
     .await?;
     let body = notification.json()?;
-    expect_that!(body.pointer("/subscriptionId"), some(eq(&json!(id.to_string()))));
-    expect_that!(body.pointer("/data").and_then(Value::as_array).map(Vec::len), some(eq(1)));
+    expect_that!(body.pointer(&sonic_rs::pointer!["subscriptionId"]), some(eq(&json!(id.to_string()))));
+    expect_that!(body.pointer(&sonic_rs::pointer!["data"]).and_then(Value::as_array).map(Array::len), some(eq(1)));
     let mut expected = street_building_document(&namespace);
     expected["location"] = json!({
         "type": "GeoProperty",
@@ -135,8 +135,8 @@ async fn e046_31_04_show_changes_for_an_update_of_language_property() -> Result<
     )
     .await?;
     let body = notification.json()?;
-    expect_that!(body.pointer("/subscriptionId"), some(eq(&json!(id.to_string()))));
-    expect_that!(body.pointer("/data").and_then(Value::as_array).map(Vec::len), some(eq(1)));
+    expect_that!(body.pointer(&sonic_rs::pointer!["subscriptionId"]), some(eq(&json!(id.to_string()))));
+    expect_that!(body.pointer(&sonic_rs::pointer!["data"]).and_then(Value::as_array).map(Array::len), some(eq(1)));
     let mut expected = street_building_document(&namespace);
     expected["street"] = json!({
         "type": "LanguageProperty",

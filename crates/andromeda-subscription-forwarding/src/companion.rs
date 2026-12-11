@@ -394,7 +394,7 @@ mod tests {
     };
     use andromeda_ngsi_ld_model::{registration::ContextSourceRegistration, subscription::Subscription};
     use andromeda_subscription::{compilation::compile_csource_subscription, forwarding_hook::ForwardedCopy};
-    use serde_json::{Value, json};
+    use sonic_rs::{JsonContainerTrait, JsonValueMutTrait, Value, json};
     use url::Url;
 
     /// A stored context source filter selecting the registrations whose `tier`
@@ -419,9 +419,11 @@ mod tests {
             "modifiedAt": "2024-01-01T00:00:00Z"
         });
         if let (Some(target), Some(members)) = (document.as_object_mut(), members.as_object()) {
-            target.extend(members.iter().map(|(key, value)| (key.clone(), value.clone())));
+            for (key, value) in members {
+                target.insert(key, value.clone());
+            }
         }
-        serde_json::from_value(document).expect("valid registration")
+        sonic_rs::from_value(&document).expect("valid registration")
     }
 
     fn copy() -> ForwardedCopy {
@@ -447,9 +449,11 @@ mod tests {
             "modifiedAt": "2024-01-01T00:00:00Z"
         });
         if let (Some(target), Some(members)) = (document.as_object_mut(), members.as_object()) {
-            target.extend(members.iter().map(|(key, value)| (key.clone(), value.clone())));
+            for (key, value) in members {
+                target.insert(key, value.clone());
+            }
         }
-        serde_json::from_value(document).expect("valid subscription")
+        sonic_rs::from_value(&document).expect("valid subscription")
     }
 
     /// Clause 5.8.1.4: after an update, a source whose registration still
@@ -559,7 +563,9 @@ mod tests {
         let request = companion_creation(&subscription, &receiver(), "urn:ngsi-ld:Subscription:forwarded-1".parse().expect("valid URI"))
             .expect("the companion is writable");
         pretty_assertions::assert_eq!(
-            serde_json::to_value(&request).expect("the request writes"),
+            sonic_rs::to_string(&request)
+                .and_then(|text| sonic_rs::from_str::<Value>(&text))
+                .expect("the request writes"),
             json!({
                 "id": "urn:ngsi-ld:Subscription:forwarded-1",
                 "type": "Subscription",
@@ -589,14 +595,18 @@ mod tests {
     #[test]
     fn the_companion_update_deletes_what_the_subscription_no_longer_holds() {
         let subscription = local_subscription(&json!({"entities": [{"type": "https://example.org/Vehicle"}]}));
-        let fragment = serde_json::to_value(companion_request(&subscription, &receiver()).expect("the companion is writable")).expect("the fragment writes");
+        let fragment = sonic_rs::to_string(&companion_request(&subscription, &receiver()).expect("the companion is writable"))
+            .and_then(|text| sonic_rs::from_str::<Value>(&text))
+            .expect("the fragment writes");
         pretty_assertions::assert_eq!(fragment["entities"], json!([{"type": "https://example.org/Vehicle"}]));
         pretty_assertions::assert_eq!(fragment["watchedAttributes"], json!(["urn:ngsi-ld:null"]));
         pretty_assertions::assert_eq!(fragment["csf"], json!("urn:ngsi-ld:null"));
         pretty_assertions::assert_eq!(fragment["datasetId"], json!(["urn:ngsi-ld:null"]));
         let filtered =
             local_subscription(&json!({"watchedAttributes": ["https://example.org/speed"], "csf": GOLD_TIER, "datasetId": ["urn:ngsi-ld:Dataset:a"]}));
-        let fragment = serde_json::to_value(companion_request(&filtered, &receiver()).expect("the companion is writable")).expect("the fragment writes");
+        let fragment = sonic_rs::to_string(&companion_request(&filtered, &receiver()).expect("the companion is writable"))
+            .and_then(|text| sonic_rs::from_str::<Value>(&text))
+            .expect("the fragment writes");
         pretty_assertions::assert_eq!(fragment["entities"], json!(["urn:ngsi-ld:null"]));
         pretty_assertions::assert_eq!(fragment["csf"], json!(GOLD_TIER));
         pretty_assertions::assert_eq!(fragment["datasetId"], json!(["urn:ngsi-ld:Dataset:a"]));

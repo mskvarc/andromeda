@@ -278,12 +278,12 @@ mod tests {
     };
     use andromeda_temporal::observed_instance::ObservedInstance;
     use pretty_assertions::assert_eq;
-    use serde_json::{Value, json};
+    use sonic_rs::{Value, json};
 
     /// The expanded replacement `instance` of `speed`, read as an observation.
     fn replacement_of(instance: &Value) -> ObservedInstance {
         let speed: AttributeName = "https://example.org/speed".parse().expect("a valid attribute name");
-        let document = InstanceDocument::from_slice(&speed, &serde_json::to_vec(instance).expect("JSON")).expect("an expanded instance");
+        let document = InstanceDocument::from_slice(&speed, &sonic_rs::to_vec(instance).expect("JSON")).expect("an expanded instance");
         ObservedInstance::read(document)
             .expect("a readable replacement")
             .expect("a replacement records a value")
@@ -316,7 +316,7 @@ mod tests {
         }));
         let value = encoded(&update_of(&replacement));
         assert_eq!(value.value_kind, ValueKind::Object.code());
-        let stored: Value = serde_json::from_str(value.value_object.as_ref().expect("the structured column").get()).expect("parses");
+        let stored: Value = sonic_rs::from_str(value.value_object.as_ref().expect("the structured column").0.text()).expect("parses");
         assert_eq!(stored, json!([1, 2, 3]));
     }
 
@@ -344,7 +344,7 @@ mod tests {
             .collect();
         assert_eq!(keyed, vec![(0, AttributeNameKey::from(7))]);
         assert!(members.value_type_key.is_none() && members.object_type_keys.is_empty());
-        let value: Value = serde_json::from_str(encoded(&update).value_object.as_ref().expect("the structured column").get()).expect("parses");
+        let value: Value = sonic_rs::from_str(encoded(&update).value_object.as_ref().expect("the structured column").0.text()).expect("parses");
         assert_eq!(value, json!([{"@value": 1}]));
     }
 
@@ -362,7 +362,7 @@ mod tests {
                 value.value_number.is_none() && value.value_string.is_none() && value.value_boolean.is_none(),
                 "{scalar}"
             );
-            let stored: Value = serde_json::from_str(value.value_object.as_ref().expect("the structured column").get()).expect("parses");
+            let stored: Value = sonic_rs::from_str(value.value_object.as_ref().expect("the structured column").0.text()).expect("parses");
             assert_eq!(stored, literal, "{scalar}");
         }
     }

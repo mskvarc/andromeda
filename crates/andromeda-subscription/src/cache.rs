@@ -443,7 +443,7 @@ mod tests {
     use futures::executor::block_on;
     use parking_lot::RwLockReadGuard;
     use pretty_assertions::assert_eq;
-    use serde_json::json;
+    use sonic_rs::json;
     use std::{
         collections::{HashMap, HashSet},
         num::NonZeroU32,
@@ -946,7 +946,7 @@ mod tests {
 
     /// The `geoQ` `near;maxDistance==200` around `reference` on `location`.
     fn near(reference: [f64; 2]) -> GeoConstraint<Expanded> {
-        serde_json::from_value(json!({
+        sonic_rs::from_value(&json!({
             "georel": "near;maxDistance==200",
             "geometry": "Point",
             "coordinates": reference,
@@ -1057,7 +1057,7 @@ mod tests {
                 }]
             }]
         }]);
-        EntityState::from_slice(&serde_json::to_vec(&document).expect("JSON")).expect("a stored entity decodes")
+        EntityState::from_slice(&sonic_rs::to_vec(&document).expect("JSON")).expect("a stored entity decodes")
     }
 
     /// Clause 5.8.6: a change committed while the version at `HERE` stood is

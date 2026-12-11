@@ -119,12 +119,12 @@ mod tests {
     };
     use andromeda_json_literal::piece::JsonPiece;
     use jsonld_syntax::Keyword;
-    use serde_json::{Value, json, value::RawValue};
+    use sonic_rs::{Object, Value, json};
 
     /// What expansion makes of the object written as `text` under `terms`:
     /// what it reads the object as, and what each key stands for.
     fn reading_of(text: &str, terms: &ExpansionKeyTerms) -> (ObjectKind, Vec<Option<TermReading>>) {
-        let written = RawValue::from_string(text.to_owned()).expect("the fixture is JSON");
+        let written = text.to_owned();
         let NodeShape::Object(members) = JsonPiece::new(&written).shape() else {
             panic!("{text} is an object");
         };
@@ -174,13 +174,13 @@ mod tests {
                 ]
             )
         );
-        let mut wide = serde_json::Map::new();
+        let mut wide = Object::new();
         for index in 0..40 {
-            wide.insert(format!("k{index:02}"), json!(index));
+            wide.insert(&format!("k{index:02}"), json!(index));
         }
-        wide.insert("z".to_owned(), json!({"@list": []}));
-        wide.insert("@list".to_owned(), json!([1]));
-        let (kind, keys) = reading_of(&Value::Object(wide).to_string(), &terms);
+        wide.insert("z", json!({"@list": []}));
+        wide.insert("@list", json!([1]));
+        let (kind, keys) = reading_of(&sonic_rs::to_string(&wide).expect("the fixture is JSON"), &terms);
         pretty_assertions::assert_eq!(kind, ObjectKind::List);
         pretty_assertions::assert_eq!(keys.len(), 42);
         pretty_assertions::assert_eq!(keys.iter().filter(|key| **key == Some(TermReading::Keyword(Keyword::List))).count(), 1);

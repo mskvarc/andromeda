@@ -12,7 +12,7 @@ use ngsi_ld::{
     http::operation::Overwrite,
     model::{EntityFragment, NgsiLdMediaType},
 };
-use serde_json::json;
+use sonic_rs::json;
 
 /// Pins: Check that one can append entity attributes
 /// Clause: 5.6.3

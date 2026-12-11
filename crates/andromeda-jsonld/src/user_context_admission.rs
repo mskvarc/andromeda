@@ -282,7 +282,7 @@ mod tests {
     use andromeda_ngsi_ld_representation::{context_terms::ContextTerms, embedded_context_admission::EmbeddedContext};
     use andromeda_ngsi_ld_vocabulary::NGSI_LD_CORE_CONTEXT_URL;
     use iri_rs::IriBuf;
-    use serde_json::{Value, json};
+    use sonic_rs::{Value, json};
     use std::{
         borrow::Cow,
         collections::HashMap,

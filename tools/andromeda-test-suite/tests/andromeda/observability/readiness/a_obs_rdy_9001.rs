@@ -26,7 +26,7 @@ async fn a_obs_rdy_9001_the_health_document_and_its_components_keep_their_docume
     expect_that!(answer.status(), eq(StatusCode::OK));
     // The document type holds only id, type and healthCheck, and an indicator reads only with a string status and an
     // object of details.
-    let health: HealthDocument = serde_json::from_slice(answer.body())?;
+    let health: HealthDocument = sonic_rs::from_slice(answer.body())?;
     let postgresql = health.health_check.components.get(&IndicatorName::Postgresql).or_fail()?;
     expect_that!(postgresql.postgresql_details(), ok(anything()));
     Ok(())

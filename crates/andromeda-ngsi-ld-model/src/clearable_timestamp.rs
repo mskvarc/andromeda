@@ -43,7 +43,7 @@ mod tests {
     use crate::{clearable::Clearable, clearable_timestamp};
     use chrono::{DateTime, TimeZone, Utc};
     use serde::{Deserialize, Serialize};
-    use serde_json::json;
+    use sonic_rs::json;
 
     /// A carrier standing in for an update fragment.
     #[derive(Debug, Serialize, Deserialize)]
@@ -61,24 +61,39 @@ mod tests {
     /// it and a timestamp sets it, and each is written back as it was read.
     #[test]
     fn a_timestamp_is_told_absent_from_deleted_from_set() {
-        let absent: Carrier = serde_json::from_value(json!({})).expect("absent");
+        let absent: Carrier = sonic_rs::from_value(&json!({})).expect("absent");
         assert!(absent.at.is_absent());
-        let deleted: Carrier = serde_json::from_value(json!({"at": "urn:ngsi-ld:null"})).expect("the Null");
+        let deleted: Carrier = sonic_rs::from_value(&json!({"at": "urn:ngsi-ld:null"})).expect("the Null");
         assert!(deleted.at.is_ngsi_ld_null());
-        let set: Carrier = serde_json::from_value(json!({"at": "2030-01-02T03:04:05Z"})).expect("a timestamp");
+        let set: Carrier = sonic_rs::from_value(&json!({"at": "2030-01-02T03:04:05Z"})).expect("a timestamp");
         pretty_assertions::assert_eq!(
             set.at,
             Clearable::Set(Utc.with_ymd_and_hms(2030, 1, 2, 3, 4, 5).single().expect("a valid instant"))
         );
-        pretty_assertions::assert_eq!(serde_json::to_value(&absent).expect("writes"), json!({}));
-        pretty_assertions::assert_eq!(serde_json::to_value(&deleted).expect("writes"), json!({"at": "urn:ngsi-ld:null"}));
-        pretty_assertions::assert_eq!(serde_json::to_value(&set).expect("writes"), json!({"at": "2030-01-02T03:04:05Z"}));
+        pretty_assertions::assert_eq!(
+            sonic_rs::to_string(&absent)
+                .and_then(|text| sonic_rs::from_str::<sonic_rs::Value>(&text))
+                .expect("writes"),
+            json!({})
+        );
+        pretty_assertions::assert_eq!(
+            sonic_rs::to_string(&deleted)
+                .and_then(|text| sonic_rs::from_str::<sonic_rs::Value>(&text))
+                .expect("writes"),
+            json!({"at": "urn:ngsi-ld:null"})
+        );
+        pretty_assertions::assert_eq!(
+            sonic_rs::to_string(&set)
+                .and_then(|text| sonic_rs::from_str::<sonic_rs::Value>(&text))
+                .expect("writes"),
+            json!({"at": "2030-01-02T03:04:05Z"})
+        );
     }
 
     #[test]
     fn a_member_that_is_not_a_timestamp_is_refused() {
         for fragment in [json!({"at": "tomorrow"}), json!({"at": 5}), json!({"at": null})] {
-            assert!(serde_json::from_value::<Carrier>(fragment).is_err());
+            assert!(sonic_rs::from_value::<Carrier>(&fragment).is_err());
         }
     }
 }

@@ -46,15 +46,14 @@ mod tests {
     /// Table 5.2.21-1 makes `lastN` a "Positive integer".
     #[test]
     fn a_zero_last_n_is_refused() {
-        let decoded = serde_json::from_str::<TemporalQuery>(r#"{"timerel":"after","timeAt":"2024-01-01T00:00:00Z","lastN":0}"#);
+        let decoded = sonic_rs::from_str::<TemporalQuery>(r#"{"timerel":"after","timeAt":"2024-01-01T00:00:00Z","lastN":0}"#);
 
         assert!(decoded.is_err(), "{decoded:?}");
     }
 
     #[test]
     fn a_positive_last_n_is_kept() {
-        let decoded =
-            serde_json::from_str::<TemporalQuery>(r#"{"timerel":"after","timeAt":"2024-01-01T00:00:00Z","lastN":1}"#).expect("a valid temporal query");
+        let decoded = sonic_rs::from_str::<TemporalQuery>(r#"{"timerel":"after","timeAt":"2024-01-01T00:00:00Z","lastN":1}"#).expect("a valid temporal query");
 
         pretty_assertions::assert_eq!(decoded.last_n.map(NonZeroU32::get), Some(1));
     }
@@ -73,7 +72,7 @@ mod tests {
             r#"{"timerel":"after","timeAt":"2024-01-01T00:00:00Z","timeproperty":"expiresAt"}"#,
             r#"{"timerel":"after","timeAt":"2024-01-01T00:00:00Z","lastN":-1}"#,
         ] {
-            assert!(serde_json::from_str::<TemporalQuery>(body).is_err(), "{body}");
+            assert!(sonic_rs::from_str::<TemporalQuery>(body).is_err(), "{body}");
         }
     }
 }

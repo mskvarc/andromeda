@@ -127,7 +127,7 @@ mod tests {
     use andromeda_jsonld::{compound_context_host::WrapperUse, context_cache::DownloadedContext};
     use andromeda_ngsi_ld_lexicon::{identifier::Identifier, ngsi_ld_urn::JsonLdContextId};
     use andromeda_ngsi_ld_query::page_reach::PageReach;
-    use serde_json::{Value, json};
+    use sonic_rs::{Value, json};
     use std::{
         sync::{Arc, Mutex},
         time::Duration,

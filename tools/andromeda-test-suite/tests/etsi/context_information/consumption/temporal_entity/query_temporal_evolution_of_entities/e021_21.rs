@@ -14,7 +14,7 @@ use ngsi_ld::{
         type_selection,
     },
 };
-use serde_json::json;
+use sonic_rs::json;
 
 /// Pins: Check that one can query temporal entities with pick on attributes
 /// Clause: 5.7.4, 4.2.1

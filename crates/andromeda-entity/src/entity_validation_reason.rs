@@ -10,6 +10,7 @@ use crate::merge_fragment::MergeFragmentError;
 use andromeda_context_commit::submission_refusal::SubmissionRefusal;
 use andromeda_ngsi_ld_entity::{operation::mutation_error::MutationError, refusal::EntityRefusal};
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Identifier, reference::NgsiLdReferenceError};
+use andromeda_ngsi_ld_number::json_value::json_error_text::JsonErrorText;
 use andromeda_ngsi_ld_query::ordering::icu_collation::IcuCollation;
 use thiserror::Error;
 
@@ -62,8 +63,8 @@ pub enum EntityValidationReason {
     MemberAdaptation(#[from] MergeFragmentError),
     /// A decoded request could not be written back as the compact JSON the
     /// expansion reads.
-    #[error("the request could not be serialized as JSON: {0}")]
-    CompactDocument(#[source] serde_json::Error),
+    #[error("the request could not be serialized as JSON: {}", JsonErrorText::new(.0))]
+    CompactDocument(#[source] sonic_rs::Error),
     /// A Replace Entity payload names an entity other than the one it replaces:
     /// clause 5.6.18.4 replaces the target "with the same Entity ID".
     #[error("the replacement names the entity '{named}', not the entity its URL names")]

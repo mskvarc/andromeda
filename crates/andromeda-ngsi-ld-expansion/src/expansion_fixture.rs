@@ -17,10 +17,10 @@ use crate::{
     typed_expansion::TypedExpansion,
     written_member::WrittenMember,
 };
-use andromeda_json_literal::{JsonLiteral, piece::JsonPiece};
+use andromeda_json_literal::{JsonLiteral, raw_json::RawJson};
 use andromeda_jsonld::{
     context_spec::ContextSpec,
-    engine::{expansion_context::ExpansionContext, processor::JsonLdEngine},
+    engine::{expanded_document_text::expanded_document_text, expansion_context::ExpansionContext, processor::JsonLdEngine},
     error::JsonLdError,
 };
 use andromeda_ngsi_ld_entity::{document::EntityDocument, refusal::EntityRefusal};
@@ -36,7 +36,7 @@ use iri_rs::IriBuf;
 use jsonld::ExpandedDocument;
 use rdfx::BlankIdBuf;
 use serde::de::{DeserializeOwned, Error as _};
-use serde_json::{Value, value::RawValue};
+use sonic_rs::{JsonValueMutTrait, Value};
 use std::{collections::HashMap, fmt::Debug, path::PathBuf, sync::Arc};
 use url::Url;
 
@@ -87,7 +87,7 @@ pub(crate) enum FixtureFailure {
     /// The request's context did not resolve offline.
     Context(JsonLdError),
     /// The body does not decode as the typed compact request.
-    NotTyped(serde_json::Error),
+    NotTyped(sonic_rs::Error),
     /// The processor refused the document.
     Processor(JsonLdError),
 }
@@ -161,9 +161,9 @@ impl<T: Debug + PartialEq> BothWays<T> {
 /// A request body as the transport reads it: numbers canonicalised and the
 /// body `@context` split off into the request context.
 pub(crate) fn admitted(mut body: Value) -> (Value, ContextSpec) {
-    let text = serde_json::to_vec(&body).expect("a fixture body serialises");
+    let text = sonic_rs::to_vec(&body).expect("a fixture body serialises");
     admit_json_text(&text).expect("the fixture's numbers are in range");
-    let context = body.as_object_mut().and_then(|members| members.remove("@context"));
+    let context = body.as_object_mut().and_then(|members| members.remove(&"@context"));
     let spec = context.map_or_else(ContextSpec::none, |context| {
         ContextSpec::from_body(JsonLiteral::admit(&context.to_string()).expect("the fixture's context is admissible"))
     });
@@ -182,19 +182,37 @@ async fn processor(engine: &JsonLdEngine, context: &ExpansionContext, text: &[u8
 
 /// Decode a body as a typed compact request.
 fn typed<T: DeserializeOwned>(body: &Value) -> Result<T, FixtureFailure> {
-    serde_json::from_str(&body.to_string()).map_err(FixtureFailure::NotTyped)
+    sonic_rs::from_str(&body.to_string()).map_err(FixtureFailure::NotTyped)
 }
 
 /// The text the write path hands the processor for a typed request.
 fn handed(text: Result<Vec<u8>, ExpansionError>) -> Result<Vec<u8>, FixtureFailure> {
-    text.map_err(|error| FixtureFailure::NotTyped(serde_json::Error::custom(error)))
+    text.map_err(|error| FixtureFailure::NotTyped(sonic_rs::Error::custom(error)))
 }
 
 /// Expand `body` decoded as the typed compact `Entity`.
 pub(crate) async fn entity(engine: &JsonLdEngine, body: Value, normalization: Normalization) -> Result<BothWays<EntityDocument>, FixtureFailure> {
     let (body, spec) = admitted(body);
-    let entity: Entity = typed(&body)?;
-    let context = context(engine, &spec).await?;
+    entity_of_text(engine, &body.to_string(), &spec, normalization).await
+}
+
+/// Expand the Entity body `text`, which names no `@context`, decoded from the
+/// text as written so that every number keeps its spelling.
+pub(crate) async fn entity_as_written(engine: &JsonLdEngine, text: &str, normalization: Normalization) -> Result<BothWays<EntityDocument>, FixtureFailure> {
+    admit_json_text(text.as_bytes()).expect("the fixture's numbers are in range");
+    entity_of_text(engine, text, &ContextSpec::none(), normalization).await
+}
+
+/// Expand the Entity body `text` under `spec`, decoded as the typed compact
+/// `Entity`.
+async fn entity_of_text(
+    engine: &JsonLdEngine,
+    text: &str,
+    spec: &ContextSpec,
+    normalization: Normalization,
+) -> Result<BothWays<EntityDocument>, FixtureFailure> {
+    let entity: Entity = sonic_rs::from_str(text).map_err(FixtureFailure::NotTyped)?;
+    let context = context(engine, spec).await?;
     let text = handed(entity_text(&entity, normalization))?;
     Ok(BothWays {
         typed: TypedExpander::new(&context).entity(&entity, normalization),
@@ -240,17 +258,17 @@ pub(crate) async fn decoded_both_ways(
     let context = context(engine, &spec).await?;
     let text = handed(patch_text(&patch, normalization))?;
     let expanded = processor(engine, &context, &text).await?;
-    let text = serde_json::to_vec(&expanded.clone().into_serde_json()).expect("the expanded document serializes"); // clone: the expanded document is still decoded after its text is taken
-    Ok((decode_entity(expanded), EntityDocument::from_slice(&text)))
+    let text = expanded_document_text(expanded.clone()); // clone: the expanded document is still decoded after its text is taken
+    Ok((decode_entity(expanded), EntityDocument::from_slice(text.as_bytes())))
 }
 
 /// Expand `body` as the attribute fragment of clauses 5.6.4 and 5.6.19,
 /// written for the attribute `name`.
 pub(crate) async fn attribute(engine: &JsonLdEngine, name: &str, body: Value) -> Result<BothWays<AttributeFragment>, FixtureFailure> {
     let (body, spec) = admitted(body);
-    let written = RawValue::from_string(body.to_string()).map_err(FixtureFailure::NotTyped)?;
-    let member = MergeMember::from_fragment_node(name, ProducedNode::new(JsonPiece::new(&written)))
-        .map_err(|error| FixtureFailure::NotTyped(serde_json::Error::custom(error)))?;
+    let written = RawJson::validated(body.to_string()).map_err(FixtureFailure::NotTyped)?;
+    let member =
+        MergeMember::from_fragment_node(name, ProducedNode::new(written.piece())).map_err(|error| FixtureFailure::NotTyped(sonic_rs::Error::custom(error)))?;
     let name: AttributeName = name.parse().expect("an attribute name");
     let context = context(engine, &spec).await?;
     let text = handed(attribute_text(&name, &member))?;
@@ -267,7 +285,7 @@ pub(crate) async fn temporal(engine: &JsonLdEngine, body: Value) -> Result<BothW
     let evolution: TemporalEntity = typed(&body)?;
     let (entity, system_times) = evolution
         .into_entity()
-        .map_err(|error| FixtureFailure::NotTyped(serde_json::Error::custom(error)))?;
+        .map_err(|error| FixtureFailure::NotTyped(sonic_rs::Error::custom(error)))?;
     let context = context(engine, &spec).await?;
     let text = handed(entity_text(&entity, Normalization::Entity))?;
     Ok(BothWays {

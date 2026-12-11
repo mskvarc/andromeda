@@ -21,7 +21,7 @@ use andromeda_subscription::store::SubscriptionStore;
 use andromeda_upgrade_tests::release_schema::SealedRelease;
 use pretty_assertions::assert_eq;
 use sea_query::Expr;
-use serde_json::{Value, json};
+use sonic_rs::{Value, json};
 use sqlx::PgPool;
 use std::sync::Arc;
 
@@ -112,11 +112,11 @@ async fn expect_scoped_subscriptions_read_back(pool: &PgPool, target: &ContextTa
 /// The clause 5.2.23 Queries v1.0.0 stored for a Snapshot, one for each
 /// stored `scopeQ`, each beside the same `q`.
 fn stored_snapshot_queries() -> Value {
-    Value::Array(
+    Value::from(
         STORED_AND_READ
             .iter()
             .map(|(stored, _)| json!({"type": "Query", "q": SNAPSHOT_Q, "scopeQ": stored}))
-            .collect(),
+            .collect::<Vec<_>>(),
     )
 }
 

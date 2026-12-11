@@ -55,7 +55,7 @@ impl SourceExtras {
     /// [`SourceExtrasError::Unwritable`] when writing fails.
     pub fn to_json_text(&self) -> Result<String, SourceExtrasError> {
         self.0.values().try_for_each(spelled_in_json)?;
-        serde_json::to_string(&self.0).map_err(|_| SourceExtrasError::Unwritable)
+        sonic_rs::to_string(&self.0).map_err(|_| SourceExtrasError::Unwritable)
     }
 }
 

@@ -175,10 +175,10 @@ mod tests {
     #[test]
     fn the_wire_form_round_trips_the_written_spelling() {
         let endpoint: DereferenceableUri = "http://my.csource.org:1026".parse().expect("a dereferenceable URI");
-        let encoded = serde_json::to_value(&endpoint).expect("serialises");
-        pretty_assertions::assert_eq!(encoded, serde_json::json!("http://my.csource.org:1026"));
-        let decoded: DereferenceableUri = serde_json::from_value(encoded).expect("deserialises");
+        let encoded = sonic_rs::to_value(&endpoint).expect("serialises");
+        pretty_assertions::assert_eq!(encoded, sonic_rs::json!("http://my.csource.org:1026"));
+        let decoded: DereferenceableUri = sonic_rs::from_value(&encoded).expect("deserialises");
         assert_eq!(decoded.as_str(), "http://my.csource.org:1026");
-        assert!(serde_json::from_value::<DereferenceableUri>(serde_json::json!("/broker1")).is_err());
+        assert!(sonic_rs::from_value::<DereferenceableUri>(&sonic_rs::json!("/broker1")).is_err());
     }
 }

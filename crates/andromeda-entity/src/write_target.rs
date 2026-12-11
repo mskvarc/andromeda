@@ -83,7 +83,7 @@ mod tests {
     use andromeda_ngsi_ld_entity::entity_state::EntityState;
     use andromeda_ngsi_ld_lexicon::{entity_type_iri::EntityTypeIri, identifier::Identifier};
     use andromeda_ngsi_ld_query::{name_stage::Expanded, type_selection::TypeSelection};
-    use serde_json::json;
+    use sonic_rs::json;
 
     fn vehicle() -> EntityState {
         typed(&["https://example.org/Vehicle"])
@@ -91,7 +91,7 @@ mod tests {
 
     fn typed(types: &[&str]) -> EntityState {
         let document = json!([{"@id": "urn:ngsi-ld:Vehicle:1", "@type": types}]);
-        EntityState::from_slice(&serde_json::to_vec(&document).expect("JSON")).expect("a stored state")
+        EntityState::from_slice(&sonic_rs::to_vec(&document).expect("JSON")).expect("a stored state")
     }
 
     fn named(name: &str) -> TypeSelection<Expanded> {

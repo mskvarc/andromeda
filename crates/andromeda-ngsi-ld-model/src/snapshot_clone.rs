@@ -35,7 +35,7 @@ pub struct SnapshotCloneInput {
 #[cfg(test)]
 mod tests {
     use crate::snapshot_clone::SnapshotCloneInput;
-    use serde_json::json;
+    use sonic_rs::json;
 
     #[test]
     fn clone_rejects_query_and_execution_detail_members() {
@@ -44,7 +44,7 @@ mod tests {
             json!({"type": "Snapshot", "snapshotTemporalQueries": []}),
             json!({"type": "Snapshot", "snapshotQueriesDetails": []}),
         ] {
-            assert!(serde_json::from_value::<SnapshotCloneInput>(body).is_err());
+            assert!(sonic_rs::from_value::<SnapshotCloneInput>(&body).is_err());
         }
     }
 }

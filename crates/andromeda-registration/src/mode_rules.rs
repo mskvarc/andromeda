@@ -205,11 +205,11 @@ mod tests {
     };
     use andromeda_ngsi_ld_lexicon::identifier::Identifier;
     use andromeda_ngsi_ld_model::registration::{forwarding_mode::ForwardingMode, info::RegistrationInfo, operation::CsrOperation};
-    use serde_json::json;
+    use sonic_rs::json;
     use std::slice;
 
-    fn info(value: serde_json::Value) -> RegistrationInfo {
-        serde_json::from_value(value).expect("valid RegistrationInfo")
+    fn info(value: &sonic_rs::Value) -> RegistrationInfo {
+        sonic_rs::from_value(value).expect("valid RegistrationInfo")
     }
 
     const VEHICLE: &str = "https://example.org/Vehicle";
@@ -217,29 +217,29 @@ mod tests {
     const FUEL: &str = "https://example.org/fuel";
     const V1: &str = "urn:ngsi-ld:Vehicle:V1";
 
-    fn exclusive_info(entity_id: &str, attributes: &[&str]) -> serde_json::Value {
+    fn exclusive_info(entity_id: &str, attributes: &[&str]) -> sonic_rs::Value {
         json!({"entities": [{"type": VEHICLE, "id": entity_id}], "propertyNames": attributes})
     }
 
     #[test]
     fn an_exclusive_registration_needs_an_entity_id_and_at_least_one_attribute() {
-        let type_only = info(json!({"entities": [{"type": VEHICLE}], "propertyNames": [SPEED]}));
-        let pattern = info(json!({"entities": [{"type": VEHICLE, "idPattern": "urn:.*"}], "propertyNames": [SPEED]}));
-        let no_attributes = info(json!({"entities": [{"type": VEHICLE, "id": V1}]}));
-        let attributes_only = info(json!({"propertyNames": [SPEED]}));
+        let type_only = info(&json!({"entities": [{"type": VEHICLE}], "propertyNames": [SPEED]}));
+        let pattern = info(&json!({"entities": [{"type": VEHICLE, "idPattern": "urn:.*"}], "propertyNames": [SPEED]}));
+        let no_attributes = info(&json!({"entities": [{"type": VEHICLE, "id": V1}]}));
+        let attributes_only = info(&json!({"propertyNames": [SPEED]}));
         for entry in [type_only, pattern, no_attributes, attributes_only] {
             assert!(matches!(
                 validate_structure(ForwardingMode::Exclusive, &[entry], &[CsrOperation::FederationOps]),
                 Err(RegistrationError::Validation(_))
             ));
         }
-        let valid = info(exclusive_info(V1, &[SPEED]));
+        let valid = info(&exclusive_info(V1, &[SPEED]));
         assert!(validate_structure(ForwardingMode::Exclusive, &[valid], &[CsrOperation::FederationOps]).is_ok());
     }
 
     #[test]
     fn an_auxiliary_registration_may_only_advertise_consumption_operations() {
-        let entry = info(json!({"entities": [{"type": VEHICLE}]}));
+        let entry = info(&json!({"entities": [{"type": VEHICLE}]}));
         assert!(matches!(
             validate_structure(ForwardingMode::Auxiliary, slice::from_ref(&entry), &[CsrOperation::CreateEntity]),
             Err(RegistrationError::Validation(_))
@@ -253,7 +253,7 @@ mod tests {
 
     #[test]
     fn the_default_operation_set_of_an_auxiliary_registration_survives_its_own_admission_rule() {
-        let entry = info(json!({"entities": [{"type": VEHICLE}]}));
+        let entry = info(&json!({"entities": [{"type": VEHICLE}]}));
         // Clause 4.3.6.2 promises an auxiliary registration is always accepted;
         // it can only keep that promise if its default set is one clause
         // 5.9.2.4 admits.
@@ -270,7 +270,7 @@ mod tests {
 
     #[test]
     fn inclusive_and_redirect_registrations_have_no_structural_mode_rule() {
-        let entry = info(json!({"entities": [{"type": VEHICLE}]}));
+        let entry = info(&json!({"entities": [{"type": VEHICLE}]}));
         assert!(validate_structure(ForwardingMode::Inclusive, slice::from_ref(&entry), &[CsrOperation::CreateEntity]).is_ok());
         assert!(validate_structure(ForwardingMode::Redirect, &[entry], &[CsrOperation::CreateEntity]).is_ok());
     }
@@ -284,7 +284,7 @@ mod tests {
                 &json!([exclusive_info(V1, &[SPEED])]),
             )]);
             let probe = FixedProbe::new(EntityPresence::Absent, EntityPresence::Absent);
-            let result = check_conflicts(&store, &probe, ForwardingMode::Exclusive, &[info(exclusive_info(V1, &[SPEED]))], None).await;
+            let result = check_conflicts(&store, &probe, ForwardingMode::Exclusive, &[info(&exclusive_info(V1, &[SPEED]))], None).await;
             assert!(matches!(result, Err(RegistrationError::Conflict(_))), "{existing_mode} must conflict");
         }
     }
@@ -298,7 +298,7 @@ mod tests {
         )]);
         let probe = FixedProbe::new(EntityPresence::Absent, EntityPresence::Absent);
         assert!(
-            check_conflicts(&store, &probe, ForwardingMode::Exclusive, &[info(exclusive_info(V1, &[FUEL]))], None)
+            check_conflicts(&store, &probe, ForwardingMode::Exclusive, &[info(&exclusive_info(V1, &[FUEL]))], None)
                 .await
                 .is_ok()
         );
@@ -307,7 +307,7 @@ mod tests {
                 &store,
                 &probe,
                 ForwardingMode::Exclusive,
-                &[info(exclusive_info("urn:ngsi-ld:Vehicle:V2", &[SPEED]))],
+                &[info(&exclusive_info("urn:ngsi-ld:Vehicle:V2", &[SPEED]))],
                 None
             )
             .await
@@ -320,7 +320,7 @@ mod tests {
         let whole_entity = registration("urn:ngsi-ld:csr:redirect", "redirect", &json!([{"entities": [{"type": VEHICLE, "id": V1}]}]));
         let store = FixedStore::new(vec![whole_entity]);
         let probe = FixedProbe::new(EntityPresence::Absent, EntityPresence::Absent);
-        let result = check_conflicts(&store, &probe, ForwardingMode::Exclusive, &[info(exclusive_info(V1, &[FUEL]))], None).await;
+        let result = check_conflicts(&store, &probe, ForwardingMode::Exclusive, &[info(&exclusive_info(V1, &[FUEL]))], None).await;
         assert!(matches!(result, Err(RegistrationError::Conflict(_))));
     }
 
@@ -334,7 +334,7 @@ mod tests {
         let store = FixedStore::new(vec![pattern]);
         let probe = FixedProbe::new(EntityPresence::Absent, EntityPresence::Absent);
         assert!(matches!(
-            check_conflicts(&store, &probe, ForwardingMode::Exclusive, &[info(exclusive_info(V1, &[SPEED]))], None).await,
+            check_conflicts(&store, &probe, ForwardingMode::Exclusive, &[info(&exclusive_info(V1, &[SPEED]))], None).await,
             Err(RegistrationError::Conflict(_))
         ));
         assert!(
@@ -342,7 +342,7 @@ mod tests {
                 &store,
                 &probe,
                 ForwardingMode::Exclusive,
-                &[info(exclusive_info("urn:ngsi-ld:Car:C1", &[SPEED]))],
+                &[info(&exclusive_info("urn:ngsi-ld:Car:C1", &[SPEED]))],
                 None
             )
             .await
@@ -362,7 +362,7 @@ mod tests {
         let store = FixedStore::new(vec![id_and_pattern]);
         let probe = FixedProbe::new(EntityPresence::Absent, EntityPresence::Absent);
         assert!(matches!(
-            check_conflicts(&store, &probe, ForwardingMode::Exclusive, &[info(exclusive_info(V1, &[SPEED]))], None).await,
+            check_conflicts(&store, &probe, ForwardingMode::Exclusive, &[info(&exclusive_info(V1, &[SPEED]))], None).await,
             Err(RegistrationError::Conflict(_))
         ));
         assert!(
@@ -370,7 +370,7 @@ mod tests {
                 &store,
                 &probe,
                 ForwardingMode::Exclusive,
-                &[info(exclusive_info("urn:ngsi-ld:Vehicle:V2", &[SPEED]))],
+                &[info(&exclusive_info("urn:ngsi-ld:Vehicle:V2", &[SPEED]))],
                 None
             )
             .await
@@ -384,9 +384,15 @@ mod tests {
         let store = FixedStore::new(vec![registration(self_id.as_str(), "exclusive", &json!([exclusive_info(V1, &[SPEED])]))]);
         let probe = FixedProbe::new(EntityPresence::Absent, EntityPresence::Absent);
         assert!(
-            check_conflicts(&store, &probe, ForwardingMode::Exclusive, &[info(exclusive_info(V1, &[SPEED]))], Some(&self_id))
-                .await
-                .is_ok()
+            check_conflicts(
+                &store,
+                &probe,
+                ForwardingMode::Exclusive,
+                &[info(&exclusive_info(V1, &[SPEED]))],
+                Some(&self_id)
+            )
+            .await
+            .is_ok()
         );
     }
 
@@ -394,7 +400,7 @@ mod tests {
     async fn an_exclusive_registration_over_a_local_entity_holding_the_attribute_is_a_conflict() {
         let store = FixedStore::new(Vec::new());
         let probe = FixedProbe::new(EntityPresence::Present, EntityPresence::Absent);
-        let result = check_conflicts(&store, &probe, ForwardingMode::Exclusive, &[info(exclusive_info(V1, &[SPEED]))], None).await;
+        let result = check_conflicts(&store, &probe, ForwardingMode::Exclusive, &[info(&exclusive_info(V1, &[SPEED]))], None).await;
         assert!(matches!(result, Err(RegistrationError::Conflict(_))));
         pretty_assertions::assert_eq!(probe.asked(), [format!("holds:{V1}")]);
     }
@@ -403,12 +409,12 @@ mod tests {
     async fn a_redirect_registration_over_a_matching_local_entity_is_a_conflict() {
         let store = FixedStore::new(Vec::new());
         let probe = FixedProbe::new(EntityPresence::Absent, EntityPresence::Present);
-        let by_type = info(json!({"entities": [{"type": VEHICLE}]}));
+        let by_type = info(&json!({"entities": [{"type": VEHICLE}]}));
         assert!(matches!(
             check_conflicts(&store, &probe, ForwardingMode::Redirect, &[by_type], None).await,
             Err(RegistrationError::Conflict(_))
         ));
-        let attributes_only = info(json!({"propertyNames": [SPEED]}));
+        let attributes_only = info(&json!({"propertyNames": [SPEED]}));
         assert!(matches!(
             check_conflicts(&store, &probe, ForwardingMode::Redirect, &[attributes_only], None).await,
             Err(RegistrationError::Conflict(_))
@@ -424,7 +430,7 @@ mod tests {
             &json!([exclusive_info(V1, &[SPEED])]),
         )]);
         let probe = FixedProbe::new(EntityPresence::Absent, EntityPresence::Absent);
-        let redirect = info(json!({"entities": [{"type": VEHICLE, "id": V1}]}));
+        let redirect = info(&json!({"entities": [{"type": VEHICLE, "id": V1}]}));
         assert!(matches!(
             check_conflicts(&store, &probe, ForwardingMode::Redirect, &[redirect], None).await,
             Err(RegistrationError::Conflict(_))
@@ -439,7 +445,7 @@ mod tests {
             &json!([exclusive_info(V1, &[SPEED])]),
         )]);
         let probe = FixedProbe::new(EntityPresence::Present, EntityPresence::Present);
-        let entry = info(exclusive_info(V1, &[SPEED]));
+        let entry = info(&exclusive_info(V1, &[SPEED]));
         assert!(
             check_conflicts(&store, &probe, ForwardingMode::Inclusive, slice::from_ref(&entry), None)
                 .await

@@ -28,7 +28,7 @@ use andromeda_ngsi_ld_entity::{
     operation::selection::{DatasetSelection, OverwritePolicy},
     reads::attribute_change::AttributeChangeKind,
 };
-use serde_json::json;
+use sonic_rs::json;
 
 #[tokio::test]
 async fn append_attrs_records_an_attribute_created_match() {

@@ -24,7 +24,7 @@ mod tests {
 
     #[gtest]
     fn a_database_name_reads_from_a_bare_string() -> Result<()> {
-        let name: DatabaseName = serde_json::from_str(r#""andromeda_tenant_acme_0badc0de""#)?;
+        let name: DatabaseName = sonic_rs::from_str(r#""andromeda_tenant_acme_0badc0de""#)?;
         expect_that!(name.as_str(), eq("andromeda_tenant_acme_0badc0de"));
         verify_that!(name.to_string(), eq("andromeda_tenant_acme_0badc0de"))
     }

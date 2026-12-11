@@ -83,7 +83,7 @@ mod tests {
         ] {
             assert_eq!(trust.to_string(), token);
             assert_eq!(token.to_uppercase().parse::<ForwardedTrust>()?, trust);
-            assert_eq!(serde_json::to_string(&trust)?, format!("\"{token}\""));
+            assert_eq!(sonic_rs::to_string(&trust)?, format!("\"{token}\""));
         }
         Ok(())
     }

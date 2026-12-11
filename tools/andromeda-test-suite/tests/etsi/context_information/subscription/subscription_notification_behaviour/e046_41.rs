@@ -14,6 +14,7 @@ use ngsi_ld::{
     model::EntityFragment,
     subscription::{NotificationTrigger, SubscriptionId},
 };
+use sonic_rs::JsonValueTrait;
 
 /// Pins: Create attribute and check that notification has no previous value
 /// Clause: 5.8.6

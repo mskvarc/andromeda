@@ -14,7 +14,7 @@ use crate::reassembly_harness::{
 };
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_subscription::forwarding_hook::ForwardedCopy;
-use serde_json::{Value, json};
+use sonic_rs::{JsonValueTrait, Value, json};
 use std::{
     sync::{Arc, Mutex},
     time::Duration,
@@ -48,7 +48,7 @@ struct ArrivalProbe {
 
 impl Respond for ArrivalProbe {
     fn respond(&self, request: &Request) -> ResponseTemplate {
-        let copy: Value = serde_json::from_slice(&request.body).expect("a placed subscription is JSON");
+        let copy: Value = sonic_rs::from_slice(&request.body).expect("a placed subscription is JSON");
         let placed = identifier(copy["id"].as_str().expect("the copy names its identifier"));
         *self.seen.lock().expect("the probe is never poisoned") = Some(AtArrival {
             claimed: self.maps.claimed(),

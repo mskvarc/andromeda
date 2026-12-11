@@ -35,7 +35,7 @@ use andromeda_ngsi_ld_number::JsonNumber;
 use andromeda_ngsi_ld_vocabulary::expanded::properties as expanded_properties;
 use chrono::{DateTime, TimeZone, Utc};
 use indexmap::IndexMap;
-use serde_json::{Value, json};
+use sonic_rs::{JsonContainerTrait, JsonValueMutTrait, Value, json};
 use std::sync::Arc;
 
 const PROPERTY: &str = "https://uri.etsi.org/ngsi-ld/Property";
@@ -58,16 +58,18 @@ fn entity_id() -> Identifier {
 fn observed(members: &Value) -> HistoryRecord {
     let mut node = json!({"@id": entity_id(), "@type": [VEHICLE]});
     if let (Some(node), Some(members)) = (node.as_object_mut(), members.as_object()) {
-        node.extend(members.iter().map(|(key, value)| (key.clone(), value.clone())));
+        for (key, value) in members {
+            node.insert(key, value.clone());
+        }
     }
-    let state = EntityState::from_slice(&serde_json::to_vec(&json!([node])).expect("JSON")).expect("a stored entity decodes");
+    let state = EntityState::from_slice(&sonic_rs::to_vec(&json!([node])).expect("JSON")).expect("a stored entity decodes");
     HistoryRecord::Observations(Arc::new(state))
 }
 
 /// The Temporal Evolution document `document` decodes as.
 fn written(document: &Value) -> HistoryRecord {
     HistoryRecord::EvolutionInstances(Arc::new(
-        EntityDocument::from_slice(&serde_json::to_vec(document).expect("JSON")).expect("a written document decodes"),
+        EntityDocument::from_slice(&sonic_rs::to_vec(document).expect("JSON")).expect("a written document decodes"),
     ))
 }
 
@@ -99,7 +101,7 @@ fn reified_scope(value: &Value, observed_at: &str) -> InstanceDocument {
         expanded_properties::VALUE.as_str(): value,
         expanded_properties::OBSERVED_AT.as_str(): [{"@type": "https://uri.etsi.org/ngsi-ld/DateTime", "@value": observed_at}]
     });
-    InstanceDocument::from_slice(&scope, &serde_json::to_vec(&instance).expect("JSON")).expect("a reified scope instance decodes")
+    InstanceDocument::from_slice(&scope, &sonic_rs::to_vec(&instance).expect("JSON")).expect("a reified scope instance decodes")
 }
 
 /// Clause 4.5.6: the temporal scope is the reified Property whose `observedAt`
@@ -203,7 +205,7 @@ fn a_reified_temporal_scope_is_an_instance_at_its_observed_at() {
 fn an_undated_reified_temporal_scope_is_an_instance_at_the_write() {
     let scope: AttributeName = expanded_properties::SCOPE.as_str().parse().expect("valid attribute name");
     let undated = json!({"@type": [PROPERTY], expanded_properties::VALUE.as_str(): [{"@value": "/Madrid"}]});
-    let instance = InstanceDocument::from_slice(&scope, &serde_json::to_vec(&undated).expect("JSON")).expect("a reified scope instance decodes");
+    let instance = InstanceDocument::from_slice(&scope, &sonic_rs::to_vec(&undated).expect("JSON")).expect("a reified scope instance decodes");
 
     pretty_assertions::assert_eq!(
         scope_entries(&[reified_document(instance)]),
@@ -476,7 +478,7 @@ fn a_reified_scope_carrying_a_dataset_id_is_refused() {
         expanded_properties::VALUE.as_str(): [{"@value": "/Madrid"}],
         expanded_properties::DATASET_ID.as_str(): [{"@id": "urn:ngsi-ld:Dataset:a"}]
     });
-    let instance = InstanceDocument::from_slice(&scope, &serde_json::to_vec(&instance).expect("JSON")).expect("a reified scope instance decodes");
+    let instance = InstanceDocument::from_slice(&scope, &sonic_rs::to_vec(&instance).expect("JSON")).expect("a reified scope instance decodes");
     let error =
         prepare(&entity_id(), &[], &[reified_document(instance)], record(recorded_at()), WriteOrdinal::at(0)).expect_err("a reified Scope has no datasetId");
     assert!(
@@ -499,7 +501,7 @@ fn named_instance(dataset: Option<&str>, instance_id: &str) -> Value {
         "https://uri.etsi.org/ngsi-ld/instanceId": [{"@id": instance_id}]
     });
     if let (Some(dataset), Some(members)) = (dataset, instance.as_object_mut()) {
-        members.insert(expanded_properties::DATASET_ID.as_str().to_owned(), json!([{"@id": dataset}]));
+        members.insert(expanded_properties::DATASET_ID.as_str(), json!([{"@id": dataset}]));
     }
     instance
 }

@@ -2,19 +2,20 @@ use crate::{
     JsonLiteral,
     admission::{JsonLiteralError, UnwritableValue},
     literal_fixture::nested_json,
+    raw_json::RawJson,
 };
-use andromeda_ngsi_ld_number::{JsonNumberError, json_value::READER_NESTING_LIMIT, spelled_number::SpelledNumber};
+use andromeda_ngsi_ld_number::{JsonNumberError, json_value::JSON_NESTING_LIMIT, spelled_number::SpelledNumber};
 use serde::{
     Serialize,
     Serializer,
     ser::{Error as SerializeError, SerializeMap, SerializeSeq},
 };
-use serde_json::{Value, json, value::RawValue};
+use sonic_rs::{Value, json};
 use std::collections::BTreeMap;
 
-/// The literal the text `serde_json` writes for `value` is admitted as.
+/// The literal the text the JSON writer writes for `value` is admitted as.
 fn through_text<V: Serialize + ?Sized>(value: &V) -> Result<JsonLiteral, JsonLiteralError> {
-    JsonLiteral::admit(&serde_json::to_string(value).expect("the value writes as text"))
+    JsonLiteral::admit(&sonic_rs::to_string(value).expect("the value writes as text"))
 }
 
 /// Assert the writer admits `value` as the very text admitting its written
@@ -40,15 +41,15 @@ fn path_of(refusal: &JsonLiteralError) -> String {
     }
 }
 
-/// An arbitrary-precision number token spelled `spelling`.
+/// A number written with the spelling `spelling`.
 const fn token(spelling: &str) -> SpelledNumber<'_> {
     SpelledNumber(spelling)
 }
 
 /// Members handed over in the order listed, whatever their names.
-struct Members<'a>(Vec<(&'a str, Value)>);
+struct Members<'a, V>(Vec<(&'a str, V)>);
 
-impl Serialize for Members<'_> {
+impl<V: Serialize> Serialize for Members<'_, V> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut object = serializer.serialize_map(Some(self.0.len()))?;
         for (name, value) in &self.0 {
@@ -130,7 +131,7 @@ fn every_string_is_quoted_as_its_admitted_text() {
 fn containers_keep_the_members_in_the_order_handed_over() {
     written_as_through_text(&json!([]));
     written_as_through_text(&json!({}));
-    let nested: Value = serde_json::from_str(&nested_json(100).expect("the fixture")).expect("the fixture is JSON");
+    let nested: Value = sonic_rs::from_str(&nested_json(100).expect("the fixture")).expect("the fixture is JSON");
     written_as_through_text(&nested);
     let unordered = Members(vec![("b", json!(1)), ("a", json!([2, {"d": null, "c": "x"}]))]);
     pretty_assertions::assert_eq!(
@@ -166,15 +167,15 @@ fn a_name_reused_after_its_object_closed_is_no_repetition() {
     written_as_through_text(&sibling);
 }
 
-/// A literal nests as deep as any JSON text the broker reads, and no deeper.
+/// A literal nests as deep as any JSON text the broker admits, and no deeper.
 #[test]
-fn nesting_is_bounded_by_the_reader_limit() {
-    written_as_through_text(&Nested(READER_NESTING_LIMIT));
-    let refused = refusal(&Nested(READER_NESTING_LIMIT + 1));
+fn nesting_is_bounded_by_the_broker_limit() {
+    written_as_through_text(&Nested(JSON_NESTING_LIMIT));
+    let refused = refusal(&Nested(JSON_NESTING_LIMIT + 1));
     assert!(matches!(refused, JsonLiteralError::TooDeep { .. }), "{refused}");
     pretty_assertions::assert_eq!(
         path_of(&refused),
-        path_of(&through_text(&Nested(READER_NESTING_LIMIT + 1)).expect_err("refused as text"))
+        path_of(&through_text(&Nested(JSON_NESTING_LIMIT + 1)).expect_err("refused as text"))
     );
 }
 
@@ -193,7 +194,7 @@ fn a_number_outside_the_range_is_refused_where_it_stands() {
 }
 
 /// No JSON number spells a NaN or an infinity, so the writer refuses one
-/// where `serde_json` would write `null`.
+/// where the JSON writer would write `null`.
 #[test]
 fn a_double_no_json_number_spells_is_refused() {
     for double in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
@@ -214,7 +215,7 @@ fn a_double_no_json_number_spells_is_refused() {
 
 #[test]
 fn an_embedded_raw_value_is_written_in_its_canonical_spelling() {
-    let raw = RawValue::from_string(r#" {"b" : 1.0, "a" : [ 1e2 ]} "#.to_owned()).expect("JSON");
+    let raw = RawJson::validated(r#" {"b" : 1.0, "a" : [ 1e2 ]} "#.to_owned()).expect("JSON");
     let literal = JsonLiteral::admit_value(&vec![raw]).expect("an array");
     pretty_assertions::assert_eq!(literal.text(), r#"[{"b":1,"a":[100]}]"#);
     let held = JsonLiteral::admit(r#"{"z": 1.50}"#).expect("a literal");
@@ -226,15 +227,15 @@ fn an_embedded_raw_value_is_written_in_its_canonical_spelling() {
 
 #[test]
 fn a_repetition_inside_an_embedded_raw_value_is_refused_below_its_place() {
-    let raw = RawValue::from_string(r#"{"x":{"k":1,"k":2}}"#.to_owned()).expect("JSON");
+    let raw = RawJson::validated(r#"{"x":{"k":1,"k":2}}"#.to_owned()).expect("JSON");
     let refused = refusal(&BTreeMap::from([("m", vec![raw])]));
     assert!(matches!(refused, JsonLiteralError::DuplicateMember { .. }), "{refused}");
     pretty_assertions::assert_eq!(path_of(&refused), "/m/0/x/k");
 }
 
-/// The shapes serde hands over are written as `serde_json` writes them.
+/// The shapes serde hands over are written as the JSON writer writes them.
 #[test]
-fn every_serde_shape_is_written_as_serde_json_writes_it() {
+fn every_serde_shape_is_written_as_the_json_writer_writes_it() {
     #[derive(Serialize)]
     enum Shape {
         Unit,
@@ -267,10 +268,10 @@ fn every_serde_shape_is_written_as_serde_json_writes_it() {
     written_as_through_text(&shapes);
 }
 
-/// A member named by a value other than a string is named as `serde_json`
+/// A member named by a value other than a string is named as the JSON writer
 /// quotes it.
 #[test]
-fn a_member_named_by_a_number_or_an_option_is_named_as_serde_json_names_it() {
+fn a_member_named_by_a_number_or_an_option_is_named_as_the_json_writer_names_it() {
     /// One member named by `name`.
     struct Named<N>(N);
     impl<N: Serialize> Serialize for Named<N> {
@@ -285,21 +286,21 @@ fn a_member_named_by_a_number_or_an_option_is_named_as_serde_json_names_it() {
     written_as_through_text(&Named(Some("k")));
     written_as_through_text(&Named(true));
     pretty_assertions::assert_eq!(JsonLiteral::admit_value(&Named(1.5_f64)).expect("an object").text(), r#"{"1.5":1}"#);
-    assert!(serde_json::to_string(&Named(f64::NAN)).is_err());
+    assert!(sonic_rs::to_string(&Named(f64::NAN)).is_err());
     assert!(matches!(
         refusal(&Named(f64::NAN)),
         JsonLiteralError::Unwritable {
             source: UnwritableValue::NameNotFinite
         }
     ));
-    assert!(serde_json::to_string(&Named(f32::INFINITY)).is_err());
+    assert!(sonic_rs::to_string(&Named(f32::INFINITY)).is_err());
     assert!(matches!(
         refusal(&Named(f32::INFINITY)),
         JsonLiteralError::Unwritable {
             source: UnwritableValue::NameNotFinite
         }
     ));
-    assert!(serde_json::to_string(&Named(None::<&str>)).is_err());
+    assert!(sonic_rs::to_string(&Named(None::<&str>)).is_err());
     assert!(matches!(
         refusal(&Named(None::<&str>)),
         JsonLiteralError::Unwritable {
@@ -333,11 +334,7 @@ fn a_value_with_no_json_form_is_unwritable() {
 
 #[test]
 fn the_first_refusal_is_the_one_reported() {
-    let value = Members(vec![
-        ("a", json!(1)),
-        ("a", json!(2)),
-        ("b", Value::Number("1e200000".parse().expect("a JSON number"))),
-    ]);
+    let value = Members(vec![("a", token("1")), ("a", token("2")), ("b", token("1e200000"))]);
     let refused = refusal(&value);
     assert!(matches!(refused, JsonLiteralError::DuplicateMember { .. }), "{refused}");
     pretty_assertions::assert_eq!(path_of(&refused), "/a");

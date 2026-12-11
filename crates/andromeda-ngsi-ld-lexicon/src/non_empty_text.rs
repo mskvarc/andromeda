@@ -81,8 +81,8 @@ mod tests {
 
     #[test]
     fn serde_rejects_an_empty_string_and_keeps_a_non_empty_one_verbatim() {
-        let parsed: NonEmptyText = serde_json::from_str("\"a name\"").expect("non-empty parses");
-        pretty_assertions::assert_eq!(serde_json::to_string(&parsed).expect("serialises"), "\"a name\"");
-        assert!(serde_json::from_str::<NonEmptyText>("\"\"").is_err());
+        let parsed: NonEmptyText = sonic_rs::from_str("\"a name\"").expect("non-empty parses");
+        pretty_assertions::assert_eq!(sonic_rs::to_string(&parsed).expect("serialises"), "\"a name\"");
+        assert!(sonic_rs::from_str::<NonEmptyText>("\"\"").is_err());
     }
 }

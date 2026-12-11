@@ -16,7 +16,7 @@ use andromeda_test_suite::{
 use googletest::prelude::*;
 use http::StatusCode;
 use ngsi_ld::http::operation::InlineJoin;
-use serde_json::{Map, json};
+use sonic_rs::{JsonContainerTrait, Object, json};
 use std::num::NonZeroU32;
 
 /// The terms of the case's `@context`.
@@ -62,7 +62,7 @@ async fn e018_10_01_inline_normalized() -> Result<()> {
         },
     });
     expect_that!(&body, matches_document(expected).hiding("instanceId"));
-    expect_that!(body.as_object().map(Map::len), some(eq(3)));
+    expect_that!(body.as_object().map(Object::len), some(eq(3)));
     delete_entities(&broker, &[&building, &city]).await;
     Ok(())
 }
@@ -130,7 +130,7 @@ async fn e018_10_03_inline_simplified() -> Result<()> {
         "locatedAt": {"id": city.to_string(), "type": "City"},
     });
     expect_that!(&body, matches_document(expected).hiding("instanceId"));
-    expect_that!(body.as_object().map(Map::len), some(eq(3)));
+    expect_that!(body.as_object().map(Object::len), some(eq(3)));
     delete_entities(&broker, &[&building, &city]).await;
     Ok(())
 }

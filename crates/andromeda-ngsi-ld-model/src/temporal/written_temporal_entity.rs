@@ -274,7 +274,7 @@ impl<'de> Deserialize<'de> for WrittenTemporalEntity {
 impl RequestBody for WrittenTemporalEntity {
     /// Decode a Temporal Evolution from the JSON text of a request body, read
     /// in place as a Context Producer wrote it.
-    fn from_request_text(text: &[u8], reading: ContextReading<'_>) -> Result<WrittenTemporalEntity, serde_json::Error> {
+    fn from_request_text(text: &[u8], reading: ContextReading<'_>) -> Result<WrittenTemporalEntity, sonic_rs::Error> {
         read_request_node(text, reading)
     }
 
@@ -282,13 +282,13 @@ impl RequestBody for WrittenTemporalEntity {
     /// does, each geometry and each growing member recorded within `bounds`.
     /// The evolution document is held to the entity value limit as a whole
     /// (clause 6.3.2), so the same budget bounds the instances it carries.
-    fn from_bounded_request_text(text: &[u8], reading: ContextReading<'_>, bounds: DecodeBounds) -> Result<WrittenTemporalEntity, serde_json::Error> {
+    fn from_bounded_request_text(text: &[u8], reading: ContextReading<'_>, bounds: DecodeBounds) -> Result<WrittenTemporalEntity, sonic_rs::Error> {
         read_bounded_request_node(text, reading, bounds)
     }
 }
 
 impl NodeRead for WrittenTemporalEntity {
-    fn read_node<'n, N: CompactNode<'n>>(node: N) -> Result<WrittenTemporalEntity, serde_json::Error> {
+    fn read_node<'n, N: CompactNode<'n>>(node: N) -> Result<WrittenTemporalEntity, sonic_rs::Error> {
         WrittenTemporalEntity::from_node(ProducedNode::recording_deletions(node)).map_err(refusal)
     }
 }

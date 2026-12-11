@@ -11,7 +11,7 @@ use ngsi_ld::{
     http::ContextDelivery,
     model::{AttributeKind, EntityFragment, NgsiLdMediaType},
 };
-use serde_json::json;
+use sonic_rs::json;
 
 /// Pins: Check that one can delete an attribute using NGSI-LD Null in a Merge Entity operation
 /// Clause: 5.6.17, 6.5.3.4, 4.5.5

@@ -78,7 +78,7 @@ pub(crate) enum UpgradeTestError {
     Prefix(#[from] DbNamePrefixError),
     /// A document the test builds or reads is not the JSON it expects.
     #[error("a document could not be read or written")]
-    Json(#[from] serde_json::Error),
+    Json(#[from] sonic_rs::Error),
     /// The broker cannot write the Context Source Property document of a
     /// registration the test builds.
     #[error("a context source property document could not be written")]

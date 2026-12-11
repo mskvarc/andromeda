@@ -14,7 +14,7 @@ use ngsi_ld::{
     http::ContextDelivery,
     model::{AttributeKind, Entity, EntityFragment, GeoProperty, Input, LanguageMap, LanguageProperty, NgsiLdMediaType, Property, Relationship},
 };
-use serde_json::json;
+use sonic_rs::json;
 
 /// The Building `urn:ngsi-ld:Building:<ns>-1` with two instances of each attribute: the name Eiffel Tower and The iron
 /// lady, a `locatedAt` to `<ns>-Paris` and to the District of [`district_paris_08`], a `location` at 2.3514, 48.8575

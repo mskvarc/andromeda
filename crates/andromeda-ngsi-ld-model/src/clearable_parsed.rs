@@ -44,7 +44,7 @@ where
 mod tests {
     use crate::{clearable::Clearable, clearable_parsed};
     use serde::{Deserialize, Serialize};
-    use serde_json::json;
+    use sonic_rs::json;
 
     /// A carrier standing in for an update fragment.
     #[derive(Debug, Serialize, Deserialize)]
@@ -60,21 +60,36 @@ mod tests {
 
     #[test]
     fn a_parsed_member_is_told_absent_from_deleted_from_set() {
-        let absent: Carrier = serde_json::from_value(json!({})).expect("absent");
+        let absent: Carrier = sonic_rs::from_value(&json!({})).expect("absent");
         assert!(absent.count.is_absent());
-        let deleted: Carrier = serde_json::from_value(json!({"count": "urn:ngsi-ld:null"})).expect("the Null");
+        let deleted: Carrier = sonic_rs::from_value(&json!({"count": "urn:ngsi-ld:null"})).expect("the Null");
         assert!(deleted.count.is_ngsi_ld_null());
-        let set: Carrier = serde_json::from_value(json!({"count": "7"})).expect("a string");
+        let set: Carrier = sonic_rs::from_value(&json!({"count": "7"})).expect("a string");
         pretty_assertions::assert_eq!(set.count, Clearable::Set(7));
-        pretty_assertions::assert_eq!(serde_json::to_value(&absent).expect("writes"), json!({}));
-        pretty_assertions::assert_eq!(serde_json::to_value(&deleted).expect("writes"), json!({"count": "urn:ngsi-ld:null"}));
-        pretty_assertions::assert_eq!(serde_json::to_value(&set).expect("writes"), json!({"count": "7"}));
+        pretty_assertions::assert_eq!(
+            sonic_rs::to_string(&absent)
+                .and_then(|text| sonic_rs::from_str::<sonic_rs::Value>(&text))
+                .expect("writes"),
+            json!({})
+        );
+        pretty_assertions::assert_eq!(
+            sonic_rs::to_string(&deleted)
+                .and_then(|text| sonic_rs::from_str::<sonic_rs::Value>(&text))
+                .expect("writes"),
+            json!({"count": "urn:ngsi-ld:null"})
+        );
+        pretty_assertions::assert_eq!(
+            sonic_rs::to_string(&set)
+                .and_then(|text| sonic_rs::from_str::<sonic_rs::Value>(&text))
+                .expect("writes"),
+            json!({"count": "7"})
+        );
     }
 
     #[test]
     fn a_member_that_is_not_a_parsable_string_is_refused() {
         for fragment in [json!({"count": 7}), json!({"count": "seven"}), json!({"count": null})] {
-            assert!(serde_json::from_value::<Carrier>(fragment).is_err());
+            assert!(sonic_rs::from_value::<Carrier>(&fragment).is_err());
         }
     }
 }

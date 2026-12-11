@@ -12,7 +12,7 @@ use ngsi_ld::{
     model::{Context, ContextEntry, InlineContext, NgsiLdMediaType, Property, evolution::TemporalEntity},
     query::{builders::SelectorTypeBuilder, temporal_query},
 };
-use serde_json::{Value, json};
+use sonic_rs::{Array, JsonContainerTrait, JsonValueTrait, Value, json};
 
 /// Pins: the Location of a stored @context, a reference relative to the broker's origin, resolves as the body
 /// @context of Create Temporal Evolution, Add Attributes to Temporal Evolution and Query Temporal Evolution of
@@ -71,8 +71,8 @@ async fn o_ctx_exp_2003_a_relative_context_reference_in_a_temporal_body_resolves
     let request_3 = with_context_text(body_context.with_accept(Accept::new(NgsiLdMediaType::Json)).unchecked(&query)?, &reference)?;
     let queried = body_context.with_accept(Accept::new(NgsiLdMediaType::Json)).send_unchecked(request_3).await;
     expect_that!(&queried, answered(StatusCode::OK));
-    let page: Value = serde_json::from_slice(queried?.body())?;
-    expect_that!(page.as_array().map(Vec::len), some(eq(1)));
-    expect_that!(page.pointer("/0/id"), some(eq(&json!(vehicle_id.to_string()))));
+    let page: Value = sonic_rs::from_slice(queried?.body())?;
+    expect_that!(page.as_array().map(Array::len), some(eq(1)));
+    expect_that!(page.pointer(&sonic_rs::pointer![0, "id"]), some(eq(&json!(vehicle_id.to_string()))));
     Ok(())
 }

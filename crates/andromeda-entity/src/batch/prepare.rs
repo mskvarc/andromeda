@@ -331,19 +331,19 @@ mod tests {
     use andromeda_ngsi_ld_entity::document::{EntityDocument, attribute_member::AttributeMember, written_value::ValueSlot};
     use andromeda_ngsi_ld_lexicon::attribute_name::AttributeName;
     use andromeda_ngsi_ld_model::attribute::instance::AttributeValue;
-    use serde_json::{Value, json};
+    use sonic_rs::{Value, json};
 
-    fn pending(idx: usize, written: Value) -> PendingEntity<AttributeValue> {
+    fn pending(idx: usize, written: &Value) -> PendingEntity<AttributeValue> {
         PendingEntity {
             idx,
-            entity: serde_json::from_value(written).expect("the fixture is a valid entity"),
+            entity: sonic_rs::from_value(written).expect("the fixture is a valid entity"),
         }
     }
 
     fn vehicle(idx: usize) -> PendingEntity<AttributeValue> {
         pending(
             idx,
-            json!({"id": format!("urn:ngsi-ld:Vehicle:{idx}"), "type": "Vehicle", "speed": {"type": "Property", "value": idx}}),
+            &json!({"id": format!("urn:ngsi-ld:Vehicle:{idx}"), "type": "Vehicle", "speed": {"type": "Property", "value": idx}}),
         )
     }
 
@@ -412,7 +412,7 @@ mod tests {
         let entries = vec![
             pending(
                 0,
-                json!({"id": "urn:ngsi-ld:Vehicle:0", "type": "Vehicle", "speed": {"type": "Property", "value": "urn:ngsi-ld:null"}}),
+                &json!({"id": "urn:ngsi-ld:Vehicle:0", "type": "Vehicle", "speed": {"type": "Property", "value": "urn:ngsi-ld:null"}}),
             ),
             vehicle(1),
         ];
@@ -458,7 +458,7 @@ mod tests {
     /// The document `write` prepares for a Vehicle whose `speed` is written as
     /// the bare NGSI-LD Null, under `context`.
     async fn prepared_null_speed(service: &EntityService, write: BatchWrite, context: &ContextSpec) -> EntityDocument {
-        let entry = pending(0, json!({"id": "urn:ngsi-ld:Vehicle:0", "type": "Vehicle", "speed": "urn:ngsi-ld:null"}));
+        let entry = pending(0, &json!({"id": "urn:ngsi-ld:Vehicle:0", "type": "Vehicle", "speed": "urn:ngsi-ld:null"}));
         let mut prepared = service
             .prepare_group(vec![entry], context, BatchExecution::Inline, service.screening(write))
             .await;

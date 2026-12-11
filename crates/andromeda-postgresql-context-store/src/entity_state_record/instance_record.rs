@@ -14,10 +14,9 @@ use andromeda_postgresql_attribute_instance::{
     stored_number::StoredNumber,
     sub_attribute::{EwkbGeometry, SubAttributeElement, SubAttributeRecord},
 };
+use andromeda_postgresql_json::raw_json_column::RawJsonColumn;
 use andromeda_postgresql_stored_values::{dataset_key::DatasetKey, value_kind::ValueKind};
 use chrono::{DateTime, Utc};
-use serde_json::value::RawValue;
-use sqlx::types::Json;
 
 /// The `attribute_instance_record` composite, field for field in declaration
 /// order.
@@ -61,9 +60,9 @@ pub struct AttributeInstanceRecord {
     /// `value_geometry`.
     pub value_geometry: Option<EwkbGeometry>,
     /// `value_geometry_members`.
-    pub value_geometry_members: Option<Json<Box<RawValue>>>,
+    pub value_geometry_members: Option<RawJsonColumn>,
     /// `value_object`.
-    pub value_object: Option<Json<Box<RawValue>>>,
+    pub value_object: Option<RawJsonColumn>,
     /// `value_uri`, a URI within the B-tree bound.
     pub value_uri: Option<String>,
     /// `value_long_text`, a String past the B-tree bound.

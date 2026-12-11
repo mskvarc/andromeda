@@ -151,13 +151,13 @@ mod tests {
     use andromeda_test_suite::namespace::Namespace;
     use googletest::prelude::*;
     use ngsi_ld::registration::RegistrationMode;
-    use serde_json::{Value, json};
+    use sonic_rs::{JsonValueTrait, Value, json};
     use url::Url;
 
     fn rendered(payload: Payload, namespace: &Namespace) -> Result<Value> {
         let endpoint = Url::parse("http://broker-2:1056")?;
         let registration = payload.registration(namespace, 3, &endpoint)?;
-        Ok(serde_json::from_str(&registration.render().to_string())?)
+        Ok(sonic_rs::from_str(&registration.render().to_string())?)
     }
 
     #[gtest]

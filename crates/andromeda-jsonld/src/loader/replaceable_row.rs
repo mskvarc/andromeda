@@ -8,7 +8,7 @@ use crate::{
 };
 use andromeda_json_literal::JsonLiteral;
 use iri_rs::IriBuf;
-use serde_json::Value;
+use sonic_rs::Value;
 use std::sync::RwLock;
 
 /// One stored row, answered for every URL it is asked about.

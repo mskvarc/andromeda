@@ -19,7 +19,7 @@ use ngsi_ld::{
     model::{EntityId, NgsiLdMediaType},
     query::projection::{self, EntityMember, Projection},
 };
-use serde_json::{Value, json};
+use sonic_rs::{Value, json};
 
 /// Creates the case's Building in a `@context` of its own, which the answer is read with.
 async fn created_building(broker: &BrokerClient, namespace: &Namespace) -> Result<Vocabulary> {

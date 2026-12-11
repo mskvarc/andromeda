@@ -323,7 +323,7 @@ mod tests {
     use andromeda_ngsi_ld_query::pattern::portable_pattern::PortablePattern;
     use andromeda_postgresql_stored_values::{attribute_name_key::AttributeNameKey, entity_type_shape::EntityTypeShapeCode};
     use pretty_assertions::assert_eq;
-    use serde_json::{Value, json};
+    use sonic_rs::{Value, json};
     use std::collections::HashMap;
 
     /// An expanded property IRI, as the service layer hands one to the store.
@@ -349,8 +349,8 @@ mod tests {
         keys().into_iter().map(|(name, key)| (key, name)).collect()
     }
 
-    fn information(document: Value) -> Vec<RegistrationInfo> {
-        serde_json::from_value(document).expect("a valid information")
+    fn information(document: &Value) -> Vec<RegistrationInfo> {
+        sonic_rs::from_value(document).expect("a valid information")
     }
 
     fn key_list(keys: &[i32]) -> Vec<AttributeNameKey> {
@@ -360,7 +360,9 @@ mod tests {
     /// The JSON an `information` renders as, which is what reading it back
     /// must reproduce: `Pattern` has no equality of its own.
     fn rendered(information: &[RegistrationInfo]) -> Value {
-        serde_json::to_value(information).expect("the information renders")
+        sonic_rs::to_string(&information)
+            .and_then(|text| sonic_rs::from_str::<Value>(&text))
+            .expect("the information renders")
     }
 
     /// Every case the row tests below write, as one `information` each.
@@ -378,7 +380,7 @@ mod tests {
 
     #[test]
     fn a_type_only_selector_is_one_row_with_its_type() {
-        let information = information(json!([{"entities": [{"type": "T"}]}]));
+        let information = information(&json!([{"entities": [{"type": "T"}]}]));
         assert_eq!(
             rows_of(&information, &keys()).expect("the rows build"),
             vec![InformationRow {
@@ -401,7 +403,7 @@ mod tests {
     /// array.
     #[test]
     fn a_type_array_keeps_its_array_shape() {
-        let information = information(json!([{"entities": [{"type": ["A", "B"]}]}]));
+        let information = information(&json!([{"entities": [{"type": ["A", "B"]}]}]));
         let rows = rows_of(&information, &keys()).expect("the rows build");
         let selector = rows[0].selector.as_ref().expect("a selector row");
         assert_eq!((selector.types.clone(), selector.shape), (vec!["A", "B"], EntityTypeShapeCode::Several));
@@ -411,7 +413,7 @@ mod tests {
     /// both are what the client wrote, so both are stored.
     #[test]
     fn an_identifier_and_a_pattern_are_both_kept() {
-        let information = information(json!([{"entities": [{"type": "T", "id": "urn:x", "idPattern": "urn:.*"}]}]));
+        let information = information(&json!([{"entities": [{"type": "T", "id": "urn:x", "idPattern": "urn:.*"}]}]));
         let rows = rows_of(&information, &keys()).expect("the rows build");
         let selector = rows[0].selector.as_ref().expect("a selector row");
         assert_eq!(
@@ -425,7 +427,7 @@ mod tests {
     /// entities, so every selector row carries its item's names.
     #[test]
     fn an_items_names_are_on_every_selector_row() {
-        let information = information(json!([{"entities": [{"type": "T"}, {"type": "U"}], "propertyNames": [P], "relationshipNames": [R]}]));
+        let information = information(&json!([{"entities": [{"type": "T"}, {"type": "U"}], "propertyNames": [P], "relationshipNames": [R]}]));
         let rows = rows_of(&information, &keys()).expect("the rows build");
         assert_eq!(rows.len(), 2);
         for (selector, row) in rows.iter().enumerate() {
@@ -440,7 +442,7 @@ mod tests {
 
     #[test]
     fn an_item_without_entities_is_one_row_without_entity_columns() {
-        let information = information(json!([{"propertyNames": [P]}]));
+        let information = information(&json!([{"propertyNames": [P]}]));
         assert_eq!(
             rows_of(&information, &keys()).expect("the rows build"),
             vec![InformationRow {
@@ -457,7 +459,7 @@ mod tests {
     /// is stored like any other: it does not swallow its selective siblings.
     #[test]
     fn an_unconstrained_item_keeps_its_selective_siblings() {
-        let information = information(json!([{"propertyNames": [P]}, {"entities": [{"type": "T"}]}]));
+        let information = information(&json!([{"propertyNames": [P]}, {"entities": [{"type": "T"}]}]));
         let rows = rows_of(&information, &keys()).expect("the rows build");
         assert_eq!(rows.iter().map(|row| row.item_ordinal).collect::<Vec<_>>(), vec![0, 1]);
         assert!(rows[0].selector.is_none());
@@ -466,7 +468,7 @@ mod tests {
 
     #[test]
     fn several_items_keep_their_order() {
-        let information = information(json!([{"entities": [{"type": "A"}]}, {"entities": [{"type": "B"}]}, {"entities": [{"type": "C"}]}]));
+        let information = information(&json!([{"entities": [{"type": "A"}]}, {"entities": [{"type": "B"}]}, {"entities": [{"type": "C"}]}]));
         let rows = rows_of(&information, &keys()).expect("the rows build");
         let order: Vec<(i32, &str)> = rows
             .iter()
@@ -478,7 +480,7 @@ mod tests {
     #[test]
     fn rows_assemble_to_the_information_written() {
         for case in every_case() {
-            let written = information(case);
+            let written = information(&case);
             let rows = rows_of(&written, &keys()).expect("the rows build");
             let read = information_of(&rows, &names()).expect("the rows assemble");
             assert_eq!(rendered(&read), rendered(&written));
@@ -488,7 +490,7 @@ mod tests {
     #[test]
     fn rows_in_any_order_assemble_alike() {
         for case in every_case() {
-            let written = information(case);
+            let written = information(&case);
             let mut rows = rows_of(&written, &keys()).expect("the rows build");
             rows.reverse();
             let rows = rows;
@@ -499,7 +501,7 @@ mod tests {
 
     #[test]
     fn an_ordinal_gap_is_refused() {
-        let information = information(json!([{"entities": [{"type": "A"}]}, {"entities": [{"type": "B"}]}, {"entities": [{"type": "C"}]}]));
+        let information = information(&json!([{"entities": [{"type": "A"}]}, {"entities": [{"type": "B"}]}, {"entities": [{"type": "C"}]}]));
         let rows: Vec<InformationRow<'_>> = rows_of(&information, &keys())
             .expect("the rows build")
             .into_iter()
@@ -523,7 +525,7 @@ mod tests {
 
     #[test]
     fn an_item_whose_rows_disagree_on_names_is_refused() {
-        let information = information(json!([{"entities": [{"type": "T"}, {"type": "U"}], "propertyNames": [P]}]));
+        let information = information(&json!([{"entities": [{"type": "T"}, {"type": "U"}], "propertyNames": [P]}]));
         let mut rows = rows_of(&information, &keys()).expect("the rows build");
         rows[1].property_name_keys = Some(key_list(&[12]));
         let rows = rows;
@@ -535,7 +537,7 @@ mod tests {
 
     #[test]
     fn a_name_key_without_a_name_is_refused() {
-        let information = information(json!([{"propertyNames": [P]}]));
+        let information = information(&json!([{"propertyNames": [P]}]));
         let mut rows = rows_of(&information, &keys()).expect("the rows build");
         rows[0].property_name_keys = Some(key_list(&[99]));
         let rows = rows;
@@ -547,7 +549,7 @@ mod tests {
 
     #[test]
     fn the_names_to_intern_are_every_declared_name_once() {
-        let information = information(json!([
+        let information = information(&json!([
             {"propertyNames": [P, Q], "relationshipNames": [R]},
             {"entities": [{"type": "T"}], "propertyNames": [Q]},
             {"relationshipNames": [R, P]}
@@ -565,7 +567,7 @@ mod tests {
     /// drop or widen away.
     #[test]
     fn a_name_the_write_did_not_intern_is_an_invariant_breach() {
-        let information = information(json!([{"propertyNames": ["https://example.org/unknown"]}]));
+        let information = information(&json!([{"propertyNames": ["https://example.org/unknown"]}]));
         assert!(matches!(
             rows_of(&information, &keys()),
             Err(StoreInvariant::InformationNameNotInterned { name }) if name.as_str() == "https://example.org/unknown"

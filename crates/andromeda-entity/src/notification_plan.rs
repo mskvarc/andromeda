@@ -191,28 +191,29 @@ mod tests {
         notification::SysAttrsSnapshot,
     };
     use chrono::{DateTime, Utc};
-    use serde_json::{Map, Value, json};
+    use sonic_rs::{JsonContainerTrait, JsonValueMutTrait, Value, json};
 
     fn instant(raw: &str) -> DateTime<Utc> {
         raw.parse::<NgsiLdDateTime>().expect("instant parses").get()
     }
 
     /// The stored entity `members` describe, decoded as the store decodes it.
-    fn state(members: Value) -> EntityState {
-        let Value::Object(members) = members else {
+    fn state(members: &Value) -> EntityState {
+        let Some(members) = members.as_object() else {
             panic!("the fixture members are an object");
         };
-        let mut node = Map::from_iter([
-            ("@id".to_owned(), json!("urn:ngsi-ld:Vehicle:1")),
-            ("@type".to_owned(), json!(["https://example.com/Vehicle"])),
-        ]);
-        node.extend(members);
-        EntityState::from_slice(&serde_json::to_vec(&Value::Array(vec![Value::Object(node)])).expect("JSON")).expect("a stored entity")
+        let mut node = json!({"@id": "urn:ngsi-ld:Vehicle:1", "@type": ["https://example.com/Vehicle"]});
+        if let Some(node) = node.as_object_mut() {
+            for (name, member) in members {
+                node.insert(name, member.clone());
+            }
+        }
+        EntityState::from_slice(&sonic_rs::to_vec(&json!([node])).expect("JSON")).expect("a stored entity")
     }
 
     /// An entity whose `speed` expired in 2000 and whose `heading` never expires.
     fn half_expired() -> EntityState {
-        state(json!({
+        state(&json!({
             "https://example.com/speed": [{
                 "@type": ["https://uri.etsi.org/ngsi-ld/Property"],
                 "https://uri.etsi.org/ngsi-ld/hasValue": [{"@value": 1}],
@@ -292,7 +293,7 @@ mod tests {
 
     #[test]
     fn a_creation_carries_every_written_instance_as_created() {
-        let created = creation(&state(json!({"https://example.com/a": property(1), "https://example.com/b": property(2)})));
+        let created = creation(&state(&json!({"https://example.com/a": property(1), "https://example.com/b": property(2)})));
         pretty_assertions::assert_eq!(created.lifecycle, EntityLifecycle::Created);
         pretty_assertions::assert_eq!(created.instances.len(), 2);
         assert!(created.instances.iter().all(|instance| instance.kind == AttributeChangeKind::Created));
@@ -300,8 +301,8 @@ mod tests {
 
     #[test]
     fn a_modification_carries_one_precise_transition_per_changed_instance() {
-        let before = state(json!({"https://example.com/keep": property(1), "https://example.com/drop": property(9)}));
-        let after = state(json!({"https://example.com/keep": property(2), "https://example.com/new": property(3)}));
+        let before = state(&json!({"https://example.com/keep": property(1), "https://example.com/drop": property(9)}));
+        let after = state(&json!({"https://example.com/keep": property(2), "https://example.com/new": property(3)}));
         let modified = modification(&before, &after);
         pretty_assertions::assert_eq!(modified.lifecycle, EntityLifecycle::Modified);
         let kinds: Vec<(&str, AttributeChangeKind)> = modified.instances.iter().map(|instance| (instance.key.attr.as_str(), instance.kind)).collect();
@@ -317,14 +318,14 @@ mod tests {
 
     #[test]
     fn a_deletion_carries_every_removed_instance_as_deleted() {
-        let deleted = deletion(&state(json!({"https://example.com/a": property(1)})));
+        let deleted = deletion(&state(&json!({"https://example.com/a": property(1)})));
         pretty_assertions::assert_eq!(deleted.lifecycle, EntityLifecycle::Deleted);
         pretty_assertions::assert_eq!(deleted.instances, vec![instance("https://example.com/a", AttributeChangeKind::Deleted)]);
     }
 
     /// An entity that expires at the start of 2031.
     fn expiring() -> EntityState {
-        state(json!({
+        state(&json!({
             "https://uri.etsi.org/ngsi-ld/expiresAt": [{"@type": "https://uri.etsi.org/ngsi-ld/DateTime", "@value": "2031-01-01T00:00:00Z"}],
             "https://example.com/a": property(1)
         }))
@@ -377,7 +378,7 @@ mod tests {
             modified_at: instant("2030-02-01T00:00:00Z"),
             expires_at: Some(instant("2031-01-01T00:00:00Z")),
         };
-        let current = state(json!({"https://example.com/a": property(1)}));
+        let current = state(&json!({"https://example.com/a": property(1)}));
         let times = modified_sys_attrs(&read, &current, SystemInstant::new(instant("2030-05-01T10:00:00Z")));
         pretty_assertions::assert_eq!(times.expires_at, None);
     }

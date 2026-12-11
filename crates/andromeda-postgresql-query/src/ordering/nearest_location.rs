@@ -152,7 +152,7 @@ mod tests {
     use std::str::FromStr;
 
     fn point(longitude: f64, latitude: f64) -> Geometry {
-        serde_json::from_value::<Geometry>(serde_json::json!({ "type": "Point", "coordinates": [longitude, latitude] })).expect("point parses")
+        sonic_rs::from_value::<Geometry>(&sonic_rs::json!({ "type": "Point", "coordinates": [longitude, latitude] })).expect("point parses")
     }
 
     fn nearest() -> EntityRowRefs {

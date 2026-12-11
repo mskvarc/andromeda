@@ -35,8 +35,8 @@ mod tests {
     #[test]
     fn join_mode_serde_round_trip() {
         for variant in [JoinMode::Inline, JoinMode::Flat, JoinMode::None] {
-            let json = serde_json::to_string(&variant).expect("serialises");
-            let parsed: JoinMode = serde_json::from_str(&json).expect("deserialises");
+            let json = sonic_rs::to_string(&variant).expect("serialises");
+            let parsed: JoinMode = sonic_rs::from_str(&json).expect("deserialises");
             pretty_assertions::assert_eq!(variant, parsed);
         }
     }

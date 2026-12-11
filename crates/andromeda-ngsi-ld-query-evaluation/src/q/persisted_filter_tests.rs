@@ -13,7 +13,7 @@ use andromeda_ngsi_ld_query::{
     name_stage::{Expanded, Written},
     namespace_expander::EXAMPLE_NAMESPACE,
 };
-use serde_json::json;
+use sonic_rs::json;
 
 /// The filter as a store reads it back: the expanded text, joined with the
 /// written spelling of its members.

@@ -4,6 +4,7 @@ use crate::{snapshot_invariant::SnapshotInvariant, snapshot_validation_reason::S
 use andromeda_entity::error::EntityError;
 use andromeda_federation::error::FederationError;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
+use andromeda_ngsi_ld_number::json_value::json_error_text::JsonErrorText;
 use andromeda_ngsi_ld_request::error::ParameterError;
 use andromeda_persistence_failure::{persistence_failure::PersistenceFailure, retryability::RetryCause};
 use andromeda_temporal::error::TemporalError;
@@ -50,8 +51,8 @@ pub enum SnapshotError {
     #[error(transparent)]
     Request(#[from] ParameterError),
     /// Snapshot JSON representation failed.
-    #[error(transparent)]
-    Representation(#[from] serde_json::Error),
+    #[error("a snapshot JSON representation failed: {}", JsonErrorText::new(.0))]
+    Representation(#[from] sonic_rs::Error),
     /// Persistence could not complete the operation.
     #[error("snapshot persistence failed: {0}")]
     Persistence(#[source] PersistenceFailure),

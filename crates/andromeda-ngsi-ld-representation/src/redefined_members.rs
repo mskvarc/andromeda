@@ -169,10 +169,7 @@ mod tests {
             held.iter().map(|member| (member.core(), member.key().as_str())).collect::<Vec<_>>(),
             vec![("value", "v"), ("objectList", "objectList")]
         );
-        pretty_assertions::assert_eq!(
-            serde_json::to_string(&held).expect("serializes"),
-            r#"{"v":[1],"objectList":[{"t":"Building"}]}"#
-        );
+        pretty_assertions::assert_eq!(sonic_rs::to_string(&held).expect("serializes"), r#"{"v":[1],"objectList":[{"t":"Building"}]}"#);
     }
 
     #[test]
@@ -196,7 +193,7 @@ mod tests {
         for member in held.iter_mut().filter(|member| member.core() == "entity") {
             member.replace_value(JsonLiteral::admit("2").expect("JSON"));
         }
-        pretty_assertions::assert_eq!(serde_json::to_string(&held).expect("serializes"), r#"{"a":2,"b":1}"#);
+        pretty_assertions::assert_eq!(sonic_rs::to_string(&held).expect("serializes"), r#"{"a":2,"b":1}"#);
     }
 
     #[test]
@@ -204,6 +201,6 @@ mod tests {
         let held = RedefinedMembers::default();
         pretty_assertions::assert_eq!(size_of::<RedefinedMembers>(), size_of::<usize>());
         pretty_assertions::assert_eq!(held.iter().count(), 0);
-        pretty_assertions::assert_eq!(serde_json::to_string(&held).expect("serializes"), "{}");
+        pretty_assertions::assert_eq!(sonic_rs::to_string(&held).expect("serializes"), "{}");
     }
 }

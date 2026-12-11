@@ -16,7 +16,7 @@ use axum::{
     response::IntoResponse,
 };
 use serde::Deserialize;
-use serde_json::Value;
+use sonic_rs::{JsonValueTrait, Value};
 use std::error::Error;
 
 #[derive(Deserialize)]
@@ -40,7 +40,7 @@ fn json_request(body: &'static str) -> Result<Request<Body>, Box<dyn Error>> {
 async fn rejection_body(rejection: ExtractorRejection) -> Result<Value, Box<dyn Error>> {
     let response = rejection.into_response();
     let bytes = to_bytes(response.into_body(), usize::MAX).await?;
-    Ok(serde_json::from_slice(&bytes)?)
+    Ok(sonic_rs::from_slice(&bytes)?)
 }
 
 #[tokio::test]

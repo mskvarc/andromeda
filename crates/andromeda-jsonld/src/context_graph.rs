@@ -191,7 +191,7 @@ mod tests {
         test_documents::expanded_document,
     };
     use iri_rs::IriBuf;
-    use serde_json::{Value, json};
+    use sonic_rs::{JsonValueTrait, Value, json};
     use std::thread;
     use tokio::runtime::Builder;
 
@@ -215,7 +215,8 @@ mod tests {
                 let document = if index == length {
                     json!({ "@context": { "speed": "https://example.org/speed" } })
                 } else {
-                    json!({ "@context": [{ format!("t{index}"): format!("https://example.org/t{index}") }, chain_url(index + 1)] })
+                    let term = format!("t{index}");
+                    json!({ "@context": [{ (term): format!("https://example.org/t{index}") }, chain_url(index + 1)] })
                 };
                 (chain_url(index), document)
             })

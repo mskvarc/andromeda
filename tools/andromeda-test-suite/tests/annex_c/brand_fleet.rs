@@ -4,7 +4,7 @@ use andromeda_test_suite::{broker::BrokerClient, namespace::Namespace, problem::
 use googletest::prelude::*;
 use http::StatusCode;
 use ngsi_ld::model::Entity;
-use serde_json::{Value, json};
+use sonic_rs::{Value, json};
 
 /// The id suffix and brand of each Vehicle.
 pub(crate) const BRANDS: [(&str, &str); 3] = [("A456", "Mercedes"), ("B9211", "Volvo"), ("C7788", "Renault")];

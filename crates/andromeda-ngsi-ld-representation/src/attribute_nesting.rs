@@ -9,8 +9,8 @@
 //! per level and no bound the value budgets reach. The queues and the temporal
 //! history hold an instance in the same form, so the one JSON left in storage
 //! is a structured value or a JSON literal in `value_object`, read back on its
-//! own with `serde_json`'s reader, which refuses a text nesting more than
-//! [`READER_NESTING_LIMIT`] containers. The expansion wraps every
+//! own and held, as every JSON text the broker admits is, to
+//! [`JSON_NESTING_LIMIT`] containers. The expansion wraps every
 //! level of a value in a node and an array, so a write and the reads of what
 //! it stored agree on what an attribute is only if the write is held to the
 //! depth that read can take: [`AttributeNestingLimit::DECODABLE_CEILING`].
@@ -22,7 +22,7 @@
 
 use andromeda_configuration::schema::request_limits::DEFAULT_MAX_ATTRIBUTE_NESTING;
 use andromeda_ngsi_ld_lexicon::attribute_name::AttributeName;
-use andromeda_ngsi_ld_number::json_value::READER_NESTING_LIMIT;
+use andromeda_ngsi_ld_number::json_value::JSON_NESTING_LIMIT;
 use derive_more::Display;
 use std::num::NonZeroUsize;
 use thiserror::Error;
@@ -102,7 +102,7 @@ impl AttributeNestingLimit {
 
     /// Compute [`AttributeNestingLimit::DECODABLE_CEILING`].
     const fn decodable_ceiling() -> AttributeNestingLimit {
-        let levels = READER_NESTING_LIMIT.saturating_sub(CONTAINERS_BELOW_THE_DEEPEST_LEVEL) / CONTAINERS_PER_LEVEL;
+        let levels = JSON_NESTING_LIMIT.saturating_sub(CONTAINERS_BELOW_THE_DEEPEST_LEVEL) / CONTAINERS_PER_LEVEL;
         match NonZeroUsize::new(levels) {
             Some(levels) => AttributeNestingLimit(levels),
             None => AttributeNestingLimit(NonZeroUsize::MIN),
@@ -129,8 +129,8 @@ mod tests {
         AttributeNestingLimit::new(NonZeroUsize::new(levels).expect("a positive test limit"))
     }
 
-    /// `serde_json` reads 127 containers; the leaf's member array and value
-    /// object take 2 of them, and each level 2.
+    /// A JSON text the broker admits nests 127 containers; the leaf's member
+    /// array and value object take 2 of them, and each level 2.
     #[test]
     fn the_decodable_ceiling_is_sixty_two_levels() {
         pretty_assertions::assert_eq!(AttributeNestingLimit::DECODABLE_CEILING.get(), 62);

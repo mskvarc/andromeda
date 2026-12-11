@@ -111,7 +111,7 @@ mod tests {
     };
     use andromeda_ngsi_ld_geometry::{geo_rel::GeoRel, geometry::Geometry};
     use andromeda_ngsi_ld_lexicon::attribute_iri::AttributeIri;
-    use serde_json::json;
+    use sonic_rs::json;
 
     const SPEED: &str = "https://example.com/speed";
     const FUEL: &str = "https://example.com/fuelLevel";
@@ -125,7 +125,7 @@ mod tests {
     fn within_berlin() -> CompiledGeoQuery {
         CompiledGeoQuery::new(
             GeoRel::Within,
-            serde_json::from_value::<Geometry>(json!({
+            sonic_rs::from_value::<Geometry>(&json!({
                 "type": "Polygon",
                 "coordinates": [[[13.0, 52.0], [14.0, 52.0], [14.0, 53.0], [13.0, 53.0], [13.0, 52.0]]]
             }))

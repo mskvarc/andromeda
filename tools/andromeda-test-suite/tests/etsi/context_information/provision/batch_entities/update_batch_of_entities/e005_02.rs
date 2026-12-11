@@ -15,7 +15,7 @@ use ngsi_ld::{
     http::operation::Overwrite,
     model::{Complete, Entity, EntityFragment, NgsiLdMediaType},
 };
-use serde_json::json;
+use sonic_rs::json;
 
 /// The Building `urn:ngsi-ld:Building:<ns>-<n>` named Eiffel Tower and sub-categorised as tourism, with a `location`
 /// `GeoProperty` at 13.3986, 52.5547.

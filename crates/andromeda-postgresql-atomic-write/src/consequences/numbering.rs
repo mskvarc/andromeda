@@ -80,7 +80,7 @@ mod tests {
         notification::ChangeOrigin,
     };
     use chrono::Utc;
-    use serde_json::json;
+    use sonic_rs::json;
     use std::sync::Arc;
 
     /// A Vehicle `id` observed with three Properties: one intent of three
@@ -94,7 +94,7 @@ mod tests {
             "https://example.org/b": property(2),
             "https://example.org/c": property(3)
         }]);
-        Arc::new(EntityState::from_slice(&serde_json::to_vec(&document).expect("JSON")).expect("a stored entity"))
+        Arc::new(EntityState::from_slice(&sonic_rs::to_vec(&document).expect("JSON")).expect("a stored entity"))
     }
 
     /// A respond-async write of `id` that observes three Properties, matched

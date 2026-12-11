@@ -8,6 +8,7 @@ use crate::{
 use andromeda_test_suite::{broker, namespace::Namespace, problem::answered, vocabulary::Vocabulary, wire::json_body};
 use googletest::prelude::*;
 use http::StatusCode;
+use sonic_rs::JsonValueTrait;
 
 /// Pins: Check that purge entities with keep parameter deletes all attributes except those specified while keeping the
 /// entities

@@ -24,9 +24,8 @@ use andromeda_ngsi_ld_number::JsonNumber;
 use andromeda_ngsi_ld_query::filter::{instance_metadata::InstanceMetadata, language_matching::LanguageMatching, target_language::LanguageSelector};
 use andromeda_ngsi_ld_vocabulary::expanded::properties::OBJECT;
 use langtag::LangTag;
-use serde::Deserialize;
-use serde_json::{Map, Value};
-use std::borrow::Cow;
+use sonic_rs::{JsonContainerTrait, JsonValueTrait, Object, Value, ValueRef};
+use std::{borrow::Cow, str::FromStr};
 use strum::IntoEnumIterator;
 
 /// The families in the order an expanded instance is searched for a value
@@ -96,12 +95,12 @@ pub(crate) struct FixtureNode {
 impl FixtureEntity {
     /// Decode an expanded entity object or its one-element array document.
     pub(crate) fn from_expanded(document: &Value) -> FixtureEntity {
-        let node = match document {
-            Value::Array(nodes) => nodes.first().expect("a one-element expanded document"),
-            Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) | Value::Object(_) => document,
+        let node = match document.as_ref() {
+            ValueRef::Array(nodes) => nodes.first().expect("a one-element expanded document"),
+            ValueRef::Null | ValueRef::Bool(_) | ValueRef::Number(_) | ValueRef::String(_) | ValueRef::Object(_) => document,
         };
         let object = node.as_object().expect("an expanded entity object");
-        let types = object.get("@type").and_then(Value::as_array).map_or_default(|types| {
+        let types = object.get(&"@type").and_then(Value::as_array).map_or_default(|types| {
             types
                 .iter()
                 .map(|declared| declared.as_str().expect("a type IRI").parse().expect("a type name"))
@@ -112,7 +111,7 @@ impl FixtureEntity {
             .filter(|(key, _)| !key.starts_with('@'))
             .map(|(key, instances)| (attribute_name(key), instances_of(instances)))
             .collect();
-        let id = object.get("@id").and_then(Value::as_str).map(str::to_owned);
+        let id = object.get(&"@id").and_then(Value::as_str).map(str::to_owned);
         FixtureEntity { id, types, attributes }
     }
 }
@@ -136,7 +135,7 @@ impl FixtureInstance {
         let family = family_of(object);
         let value_key = family.value_key();
         let values = object
-            .get(value_key.as_str())
+            .get(&value_key.as_str())
             .and_then(Value::as_array)
             .map_or_else(Vec::new, |nodes| match family {
                 AttributeType::ListProperty | AttributeType::ListRelationship => nodes
@@ -151,7 +150,7 @@ impl FixtureInstance {
                 | AttributeType::LanguageProperty
                 | AttributeType::JsonProperty => nodes.iter().map(item_of).collect(),
             });
-        let presence = if object.contains_key(value_key.as_str()) {
+        let presence = if object.contains_key(&value_key.as_str()) {
             ValuePresence::Held
         } else {
             ValuePresence::Absent
@@ -159,7 +158,7 @@ impl FixtureInstance {
         let metadata = InstanceMetadata::iter()
             .flat_map(|member| {
                 object
-                    .get(member.iri().as_str())
+                    .get(&member.iri().as_str())
                     .and_then(Value::as_array)
                     .into_iter()
                     .flatten()
@@ -168,9 +167,7 @@ impl FixtureInstance {
             .collect();
         let sub_attributes = object
             .iter()
-            .filter(|(key, _)| {
-                !key.starts_with('@') && key.as_str() != value_key.as_str() && InstanceMetadata::iter().all(|member| member.iri().as_str() != key.as_str())
-            })
+            .filter(|(key, _)| !key.starts_with('@') && *key != value_key.as_str() && InstanceMetadata::iter().all(|member| member.iri().as_str() != *key))
             .map(|(key, instances)| (attribute_name(key), instances_of(instances)))
             .collect();
         FixtureInstance {
@@ -200,9 +197,9 @@ fn instances_of(member: &Value) -> Vec<FixtureInstance> {
 
 /// The family an expanded instance belongs to: a `GeoProperty` by its declared
 /// type, every other family by the value member it carries.
-fn family_of(object: &Map<String, Value>) -> AttributeType {
+fn family_of(object: &Object) -> AttributeType {
     let declared_geo = object
-        .get("@type")
+        .get(&"@type")
         .and_then(Value::as_array)
         .is_some_and(|types| types.iter().any(|declared| declared.as_str() == Some(AttributeType::GeoProperty.iri_str())));
     if declared_geo {
@@ -210,7 +207,7 @@ fn family_of(object: &Map<String, Value>) -> AttributeType {
     }
     FAMILY_SEARCH_ORDER
         .into_iter()
-        .find(|family| object.contains_key(family.value_key().as_str()))
+        .find(|family| object.contains_key(&family.value_key().as_str()))
         .unwrap_or(AttributeType::Property)
 }
 
@@ -219,30 +216,30 @@ pub(crate) fn item_of(node: &Value) -> FixtureItem {
     let Some(object) = node.as_object() else {
         return FixtureItem::Opaque;
     };
-    if let Some(wrapped) = object.get(OBJECT.as_str()).and_then(Value::as_array).and_then(|wrapped| wrapped.first()) {
+    if let Some(wrapped) = object.get(&OBJECT.as_str()).and_then(Value::as_array).and_then(|wrapped| wrapped.first()) {
         return item_of(wrapped);
     }
-    if object.contains_key("@list") {
+    if object.contains_key(&"@list") {
         return FixtureItem::Opaque;
     }
-    if let Some(value) = object.get("@value") {
-        let is_json = object.get("@type").and_then(Value::as_str) == Some("@json");
-        if let (Value::String(text), Some(language)) = (value, object.get("@language").and_then(Value::as_str)) {
+    if let Some(value) = object.get(&"@value") {
+        let is_json = object.get(&"@type").and_then(Value::as_str) == Some("@json");
+        if let (Some(text), Some(language)) = (value.as_str(), object.get(&"@language").and_then(Value::as_str)) {
             return FixtureItem::Literal(FixtureLiteral::Tagged {
                 text: text.to_owned(),
                 language: language.to_owned(),
             });
         }
-        return match value {
-            Value::Number(number) if !is_json => FixtureItem::Literal(FixtureLiteral::Number(JsonNumber::try_from(number).expect("an exact number"))),
-            Value::String(text) if !is_json => FixtureItem::Literal(FixtureLiteral::declared(object.get("@type").and_then(Value::as_str), text)),
-            Value::Bool(boolean) if !is_json => FixtureItem::Literal(FixtureLiteral::Boolean(*boolean)),
-            Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) | Value::Array(_) | Value::Object(_) => {
-                FixtureItem::Json(JsonLiteral::deserialize(value).expect("a JSON literal"))
+        return match value.as_ref() {
+            ValueRef::Number(_) if !is_json => FixtureItem::Literal(FixtureLiteral::Number(exact_number(value))),
+            ValueRef::String(text) if !is_json => FixtureItem::Literal(FixtureLiteral::declared(object.get(&"@type").and_then(Value::as_str), text)),
+            ValueRef::Bool(boolean) if !is_json => FixtureItem::Literal(FixtureLiteral::Boolean(boolean)),
+            ValueRef::Null | ValueRef::Bool(_) | ValueRef::Number(_) | ValueRef::String(_) | ValueRef::Array(_) | ValueRef::Object(_) => {
+                FixtureItem::Json(JsonLiteral::admit(&value.to_string()).expect("a JSON literal"))
             }
         };
     }
-    let id = object.get("@id").and_then(Value::as_str).map(str::to_owned);
+    let id = object.get(&"@id").and_then(Value::as_str).map(str::to_owned);
     let members: Vec<(AttributeName, Vec<FixtureItem>)> = object
         .iter()
         .filter(|(key, _)| !key.starts_with('@'))
@@ -353,17 +350,24 @@ impl<'a> QueriedValueNode<'a> for &'a FixtureNode {
     }
 }
 
+/// The exact number a fixture value holds: the spelling a raw number keeps,
+/// the number a parsed one reads as otherwise.
+fn exact_number(value: &Value) -> JsonNumber {
+    let spelling = value.as_raw_number().map_or_else(|| value.to_string(), |raw| raw.as_str().to_owned());
+    JsonNumber::from_str(&spelling).expect("an exact number")
+}
+
 /// A target value as the JSON it compares like, so expectations read as the
 /// JSON a client wrote.
 pub(crate) fn target_json(value: &TargetValue<'_>) -> Value {
     match value {
-        TargetValue::Number(number) => Value::Number(number.to_string().parse().expect("an exact number spells a JSON number")),
-        TargetValue::Text(text) => Value::String(text.to_string()),
-        TargetValue::Boolean(boolean) => Value::Bool(*boolean),
-        TargetValue::Json(json) => serde_json::from_str(json.piece().text()).expect("the JSON a literal spells"),
-        TargetValue::Array(elements) => Value::Array(elements.iter().map(target_json).collect()),
-        TargetValue::Time(time) => Value::String(time.to_string()),
-        TargetValue::NonFiniteNumber(value) => Value::String(value.to_string()),
-        TargetValue::Structure => Value::Object(Map::new()),
+        TargetValue::Number(number) => sonic_rs::from_str(&number.to_string()).expect("an exact number spells a JSON number"),
+        TargetValue::Text(text) => Value::from(text.as_ref()),
+        TargetValue::Boolean(boolean) => Value::from(*boolean),
+        TargetValue::Json(json) => sonic_rs::from_str(json.piece().text()).expect("the JSON a literal spells"),
+        TargetValue::Array(elements) => elements.iter().map(target_json).collect(),
+        TargetValue::Time(time) => Value::from(&time.to_string()),
+        TargetValue::NonFiniteNumber(value) => Value::from(&value.to_string()),
+        TargetValue::Structure => Value::from(Object::new()),
     }
 }

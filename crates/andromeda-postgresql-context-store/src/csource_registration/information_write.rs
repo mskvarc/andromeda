@@ -257,7 +257,7 @@ mod tests {
     use andromeda_postgresql_encoding::array_literal::{IntegerArrayLiteral, TextArrayLiteral};
     use andromeda_postgresql_stored_values::attribute_name_key::AttributeNameKey;
     use pretty_assertions::assert_eq;
-    use serde_json::json;
+    use sonic_rs::json;
     use std::collections::HashMap;
 
     #[test]
@@ -276,7 +276,7 @@ mod tests {
 
     #[test]
     fn three_rows_stage_as_three_elements_per_column_with_ragged_arrays_as_literals() {
-        let information: Vec<RegistrationInfo> = serde_json::from_value(json!([
+        let information: Vec<RegistrationInfo> = sonic_rs::from_value(&json!([
             {"entities": [{"type": "Building"}, {"type": ["Shop", "Bank"], "id": "urn:ngsi-ld:Shop:1", "idPattern": "^urn:ngsi-ld:Shop:.*"}], "propertyNames": ["https://example.org/p"]},
             {"relationshipNames": ["https://example.org/r", "https://example.org/s"]}
         ]))

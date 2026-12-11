@@ -16,7 +16,7 @@ use serde::{
     Deserializer,
     de::{DeserializeSeed, IgnoredAny, MapAccess, SeqAccess, Visitor},
 };
-use serde_json::Number;
+use sonic_rs::{JsonNumberTrait, Number};
 use std::fmt;
 
 /// Records the `coordinates` member of a geometry node, `[{"@list": [...]}]`.

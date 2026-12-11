@@ -9,7 +9,7 @@ use crate::{
 };
 use andromeda_ngsi_ld_entity::{member_shape::MemberShape, refusal::EntityRefusal};
 use andromeda_ngsi_ld_lexicon::reference::NgsiLdReferenceError;
-use serde_json::{Value, json};
+use sonic_rs::{Value, json};
 
 /// Values whose expansion under `{"ex": "http://example.org/"}` is no absolute
 /// IRI: an IRI admits no `{` and no `%` that two hexadecimal digits do not

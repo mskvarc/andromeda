@@ -5,6 +5,7 @@ use andromeda_entity::error::EntityError;
 use andromeda_federation::error::FederationError;
 use andromeda_jsonld::error::JsonLdError;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
+use andromeda_ngsi_ld_number::json_value::json_error_text::JsonErrorText;
 use andromeda_persistence_failure::{persistence_failure::PersistenceFailure, retryability::RetryCause};
 use andromeda_registration::error::RegistrationError;
 use andromeda_subscription::error::SubscriptionError;
@@ -29,8 +30,8 @@ pub enum SubscriptionForwardingError {
     #[error(transparent)]
     JsonLd(#[from] JsonLdError),
     /// A document could not be serialised or read.
-    #[error(transparent)]
-    Representation(#[from] serde_json::Error),
+    #[error("a document could not be serialised or read: {}", JsonErrorText::new(.0))]
+    Representation(#[from] sonic_rs::Error),
     /// An inbound notification names no subscription this broker forwarded.
     #[error("no local subscription is mapped to {subscription}")]
     UnknownSubscription {

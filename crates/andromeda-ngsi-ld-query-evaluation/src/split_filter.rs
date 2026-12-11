@@ -51,13 +51,13 @@ mod tests {
         scope::scope_query::ScopeQuery,
         split_filter::SplitFilter,
     };
-    use serde_json::{Value, json};
+    use sonic_rs::{JsonValueMutTrait, json};
 
     /// A `within` query over a box around `(13.4, 52.5)`.
     fn within_berlin() -> CompiledGeoQuery {
         CompiledGeoQuery::new(
             GeoRel::Within,
-            serde_json::from_value::<Geometry>(json!({
+            sonic_rs::from_value::<Geometry>(&json!({
                 "type": "Polygon",
                 "coordinates": [[[13.0, 52.0], [14.0, 52.0], [14.0, 53.0], [13.0, 53.0], [13.0, 52.0]]]
             }))
@@ -85,9 +85,9 @@ mod tests {
     /// scopes.
     fn part(speed: Option<u32>, point: Option<[f64; 2]>, scopes: &[&str]) -> PlacedFixture {
         let mut document = json!({"@id": "urn:ngsi-ld:Vehicle:1", "@type": ["https://example.com/Vehicle"]});
-        if let (Some(speed), Value::Object(members)) = (speed, &mut document) {
+        if let (Some(speed), Some(members)) = (speed, document.as_object_mut()) {
             members.insert(
-                "https://example.com/speed".into(),
+                "https://example.com/speed",
                 json!([{"https://uri.etsi.org/ngsi-ld/hasValue": [{"@value": speed}]}]),
             );
         }

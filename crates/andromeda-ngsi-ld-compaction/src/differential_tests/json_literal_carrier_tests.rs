@@ -21,7 +21,7 @@ use crate::{
 };
 use andromeda_jsonld::{context_spec::ContextSpec, engine::processor::JsonLdEngine};
 use andromeda_ngsi_ld_representation::sys_attrs::SysAttrsInclusion;
-use serde_json::{Value, json};
+use sonic_rs::{Value, json};
 
 /// The NGSI-LD `hasJSON` IRI.
 const HAS_JSON: &str = "https://uri.etsi.org/ngsi-ld/hasJSON";
@@ -50,7 +50,11 @@ async fn both_routes(engine: &JsonLdEngine, entity: Value, read_under: &ContextS
     let processed = entity_through_processor(&compactor, &terms, &state, None, SysAttrsInclusion::Strip)
         .await
         .expect("the processor compacts the entity");
-    [walked, processed].map(|entity| serde_json::to_value(&entity).expect("the compact entity renders"))
+    [walked, processed].map(|entity| {
+        sonic_rs::to_string(&entity)
+            .and_then(|text| sonic_rs::from_str::<Value>(&text))
+            .expect("the compact entity renders")
+    })
 }
 
 /// An entity holding the `JsonProperty` `tickets` whose `json` is `literal`.

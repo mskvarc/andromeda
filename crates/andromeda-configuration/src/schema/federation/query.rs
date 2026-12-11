@@ -140,7 +140,7 @@ mod tests {
             (FederatedAggregation::OverlappingInstances, "\"overlapping-instances\""),
         ];
         for (choice, spelling) in spelled {
-            assert_eq!(serde_json::to_string(&choice).ok().as_deref(), Some(spelling));
+            assert_eq!(sonic_rs::to_string(&choice).ok().as_deref(), Some(spelling));
         }
     }
 

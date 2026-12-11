@@ -8,7 +8,6 @@ use crate::{
         stored_registration_error::{StoredIntervalError, StoredRegistrationError},
     },
     error::ContextStoreError,
-    json_text::JsonText,
 };
 use andromeda_ngsi_ld_geometry::geometry::Geometry;
 use andromeda_ngsi_ld_lexicon::{
@@ -38,6 +37,7 @@ use andromeda_ngsi_ld_model::{
 };
 use andromeda_ngsi_ld_query::dataset_selector::DatasetSelector;
 use andromeda_postgresql_encoding::ewkb::{Ewkb, EwkbError};
+use andromeda_postgresql_json::json_text::JsonText;
 use andromeda_postgresql_stored_values::{csr_mode::CsrModeCode, csr_operation::CsrOperationCode, csr_status::CsrStatusCode};
 use chrono::{DateTime, Utc};
 use mediatype::MediaTypeBuf;
@@ -50,10 +50,10 @@ use sqlx::{Row, postgres::PgRow};
 fn read_json<T: DeserializeOwned>(
     row: &PgRow,
     column: &str,
-    unreadable: fn(serde_json::Error) -> StoredRegistrationError,
+    unreadable: fn(sonic_rs::Error) -> StoredRegistrationError,
 ) -> Result<Option<T>, ContextStoreError> {
     let text: Option<JsonText<'_>> = row.try_get(column)?;
-    Ok(text.map(|text| serde_json::from_slice(text.as_bytes()).map_err(unreadable)).transpose()?)
+    Ok(text.map(|text| sonic_rs::from_str(text.as_str()).map_err(unreadable)).transpose()?)
 }
 
 /// Read a nullable geometry column projected as EWKB, with `unreadable` naming
@@ -379,7 +379,7 @@ mod tests {
     use chrono::{DateTime, Utc};
     use pretty_assertions::assert_eq;
     use sea_query::{SimpleExpr, Value};
-    use serde_json::json;
+    use sonic_rs::json;
 
     fn instant(raw: &str) -> DateTime<Utc> {
         raw.parse::<NgsiLdDateTime>().expect("a valid instant").get()
@@ -397,9 +397,9 @@ mod tests {
 
     #[test]
     fn the_intervals_read_back_as_written() {
-        let open: TimeInterval = serde_json::from_value(json!({"startAt": "2026-01-01T00:00:00Z"})).expect("a valid interval");
+        let open: TimeInterval = sonic_rs::from_value(&json!({"startAt": "2026-01-01T00:00:00Z"})).expect("a valid interval");
         let closed: TimeInterval =
-            serde_json::from_value(json!({"startAt": "2026-01-01T00:00:00Z", "endAt": "2026-02-01T00:00:00Z"})).expect("a valid interval");
+            sonic_rs::from_value(&json!({"startAt": "2026-01-01T00:00:00Z", "endAt": "2026-02-01T00:00:00Z"})).expect("a valid interval");
         assert_eq!(interval_of(Some(instant("2026-01-01T00:00:00Z")), None), Ok(Some(open)));
         assert_eq!(
             interval_of(Some(instant("2026-01-01T00:00:00Z")), Some(instant("2026-02-01T00:00:00Z"))),
@@ -426,7 +426,7 @@ mod tests {
             .expect("the members read back")
             .expect("management is declared");
         let written: RegistrationManagementInfo =
-            serde_json::from_value(json!({"cacheDuration": "PT10S", "cooldown": 500, "localOnly": true, "timeout": 3000})).expect("valid management");
+            sonic_rs::from_value(&json!({"cacheDuration": "PT10S", "cooldown": 500, "localOnly": true, "timeout": 3000})).expect("valid management");
         assert_eq!(read, written);
         assert_eq!(read.local_only, Some(LocalScope::LocalOnly));
         assert_eq!(
@@ -445,7 +445,7 @@ mod tests {
     }
 
     fn zero_cache_duration() -> RegistrationManagementInfo {
-        serde_json::from_value(json!({"cacheDuration": "PT0S"})).expect("valid management")
+        sonic_rs::from_value(&json!({"cacheDuration": "PT0S"})).expect("valid management")
     }
 
     /// `fields` binds `PT0S` to the `refresh_rate` and
@@ -493,7 +493,7 @@ mod tests {
 
     #[test]
     fn a_registration_updated_to_zero_durations_stores_and_reads_back_pt0s() {
-        let existing = serde_json::from_value(json!({
+        let existing = sonic_rs::from_value(&json!({
             "id": "urn:ngsi-ld:ContextSourceRegistration:zero-durations",
             "type": "ContextSourceRegistration",
             "information": [{"propertyNames": ["speed"]}],
@@ -565,7 +565,7 @@ mod tests {
     fn the_context_source_info_reads_back_in_written_order() {
         let pairs =
             context_source_info_of(Some(vec!["z".to_owned(), "a".to_owned()]), Some(vec!["1".to_owned(), "2".to_owned()])).expect("the pairs read back");
-        let written: Vec<KeyValuePair> = serde_json::from_value(json!([{"key": "z", "value": "1"}, {"key": "a", "value": "2"}])).expect("valid pairs");
+        let written: Vec<KeyValuePair> = sonic_rs::from_value(&json!([{"key": "z", "value": "1"}, {"key": "a", "value": "2"}])).expect("valid pairs");
         assert_eq!(pairs, Some(written));
         assert_eq!(context_source_info_of(None, None).expect("absent"), None);
         assert_eq!(context_source_info_of(Some(Vec::new()), Some(Vec::new())).expect("empty"), Some(Vec::new()));

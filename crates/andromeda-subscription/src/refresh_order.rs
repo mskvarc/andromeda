@@ -174,7 +174,7 @@ mod tests {
     use andromeda_context_space::context_target::ContextTarget;
     use andromeda_ngsi_ld_lexicon::identifier::Identifier;
     use pretty_assertions::assert_eq;
-    use serde_json::from_str;
+    use sonic_rs::from_str;
     use std::cell::RefCell;
 
     fn subscription(name: &str) -> Identifier {

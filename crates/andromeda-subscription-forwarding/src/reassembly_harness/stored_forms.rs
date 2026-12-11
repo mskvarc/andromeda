@@ -2,7 +2,7 @@
 //! the companion mirroring it.
 
 use crate::reassembly_harness::{companion_subscription, default_iri, local_subscription};
-use serde_json::{Value, json};
+use sonic_rs::{JsonContainerTrait, JsonValueMutTrait, Value, json};
 
 /// The stored form of the companion: it mirrors the selection of the local
 /// subscription as the default members describe it.
@@ -32,7 +32,9 @@ pub(crate) fn stored_subscription(members: &Value, endpoint: &str) -> Value {
         "modifiedAt": "2020-01-01T00:00:00Z"
     });
     if let (Some(base), Some(replacements)) = (stored.as_object_mut(), members.as_object()) {
-        base.extend(replacements.iter().map(|(name, value)| (name.clone(), value.clone())));
+        for (name, value) in replacements {
+            base.insert(name, value.clone());
+        }
     }
     stored["notification"]["endpoint"] = json!({"uri": endpoint});
     stored

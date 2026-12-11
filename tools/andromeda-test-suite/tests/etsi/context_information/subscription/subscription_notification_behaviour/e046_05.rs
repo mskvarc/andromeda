@@ -13,7 +13,7 @@ use ngsi_ld::{
     query::{EntitySelector, q::Query},
     subscription::{Activation, Endpoint, NotificationParams, Subscription, SubscriptionId},
 };
-use serde_json::{Value, json};
+use sonic_rs::{Array, JsonContainerTrait, JsonValueTrait, Value, json};
 
 /// Pins: The notification message shall include all the subscribed Entities that changed and that match (as mandated by
 /// clauses 4.9 and 4.10) the query and geoquery conditions
@@ -49,14 +49,14 @@ async fn e046_05_01_check_that_a_notification_is_sent_with_all_entities() -> Res
     air_quality_updated(&as_list, &building).await?;
     let notification = sink.wait_for(1, 1).await?;
     let body = notification.json()?;
-    expect_that!(body.pointer("/subscriptionId"), some(eq(&json!(id.to_string()))));
-    expect_that!(body.pointer("/data").and_then(Value::as_array).map(Vec::len), some(gt(0)));
-    expect_that!(body.pointer("/data/0/id"), some(eq(&json!(building.id.to_string()))));
+    expect_that!(body.pointer(&sonic_rs::pointer!["subscriptionId"]), some(eq(&json!(id.to_string()))));
+    expect_that!(body.pointer(&sonic_rs::pointer!["data"]).and_then(Value::as_array).map(Array::len), some(gt(0)));
+    expect_that!(body.pointer(&sonic_rs::pointer!["data", 0, "id"]), some(eq(&json!(building.id.to_string()))));
     expect_that!(
-        body.pointer("/data/0/airQualityLevel/value"),
+        body.pointer(&sonic_rs::pointer!["data", 0, "airQualityLevel", "value"]),
         some(any!(eq(&json!(5)), eq(&json!("5")), eq(&json!("5.0"))))
     );
-    expect_that!(body.pointer("/data/0/name/value"), some(eq(&json!("Eiffel Tower"))));
+    expect_that!(body.pointer(&sonic_rs::pointer!["data", 0, "name", "value"]), some(eq(&json!("Eiffel Tower"))));
 
     teardown(&broker, &id, &building).await;
     Ok(())

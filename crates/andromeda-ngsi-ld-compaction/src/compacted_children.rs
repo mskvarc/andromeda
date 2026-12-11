@@ -1,9 +1,9 @@
 //! The children of a compacted node: the elements of an array in order and
 //! the members of an object in the order of their names, each handed over one
 //! at a time to a walk of the node and to a visitor decoding it, and the
-//! variant an object of one member names (as `serde_json` reads an externally
-//! tagged variant). A visitor that stops before the last child is refused, as
-//! `serde_json`'s reader refuses text left in an array or object.
+//! variant an object of one member names (as the JSON reader reads an
+//! externally tagged variant). A visitor that stops before the last child is
+//! refused, as the JSON reader refuses text left in an array or object.
 
 use crate::{
     compacted::{Compacted, CompactedMember, CompactedObject},
@@ -15,7 +15,7 @@ use serde::{
     Deserialize,
     de::{DeserializeSeed, Deserializer, EnumAccess, Error as DeserializeError, MapAccess, SeqAccess, VariantAccess, Visitor},
 };
-use serde_json::Error as JsonError;
+use sonic_rs::Error as JsonError;
 use std::{borrow::Cow, slice::Iter};
 use thiserror::Error;
 

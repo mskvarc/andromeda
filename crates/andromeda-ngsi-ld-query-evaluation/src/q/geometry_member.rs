@@ -127,7 +127,7 @@ mod tests {
     use andromeda_ngsi_ld_number::JsonNumber;
     use andromeda_ngsi_ld_query::filter::trailing_group::MemberPath;
     use pretty_assertions::assert_eq;
-    use serde_json::{Value, json};
+    use sonic_rs::{JsonContainerTrait, JsonValueMutTrait, Value, json};
     use std::borrow::Cow;
 
     /// The prefix of the `GeoJSON` vocabulary the core `@context` maps
@@ -141,12 +141,15 @@ mod tests {
     /// An expanded `GeoProperty` instance holding the Point at `longitude`,
     /// `latitude`, whose geometry node carries `extra` beside its positions.
     fn located(longitude: f64, latitude: f64, extra: &Value) -> FixtureInstance {
+        let coordinates = format!("{GEOJSON}coordinates");
         let mut node = json!({
             "@type": [format!("{GEOJSON}Point")],
-            format!("{GEOJSON}coordinates"): [{"@list": [{"@value": longitude}, {"@value": latitude}]}]
+            (coordinates): [{"@list": [{"@value": longitude}, {"@value": latitude}]}]
         });
         if let (Some(members), Some(extra)) = (node.as_object_mut(), extra.as_object()) {
-            members.extend(extra.iter().map(|(name, value)| (name.clone(), value.clone())));
+            extra.iter().for_each(|(name, value)| {
+                members.insert(name, value.clone());
+            });
         }
         FixtureInstance::from_expanded(&json!({
             "@type": ["https://uri.etsi.org/ngsi-ld/GeoProperty"],
@@ -157,11 +160,12 @@ mod tests {
     /// The Kiosk's `location`: a Point with a `bbox`, the foreign member
     /// `title` and the foreign member `meta` holding `source`.
     fn kiosk() -> FixtureInstance {
+        let bbox = format!("{GEOJSON}bbox");
         located(
             13.4,
             52.5,
             &json!({
-                format!("{GEOJSON}bbox"): [{"@list": [{"@value": 13.3}, {"@value": 52.4}, {"@value": 13.5}, {"@value": 52.6}]}],
+                (bbox): [{"@list": [{"@value": 13.3}, {"@value": 52.4}, {"@value": 13.5}, {"@value": 52.6}]}],
                 "https://example.com/title": [{"@value": "Gate"}],
                 "https://example.com/meta": [{"https://example.com/source": [{"@value": "survey"}]}]
             }),

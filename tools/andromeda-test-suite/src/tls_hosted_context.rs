@@ -45,7 +45,7 @@ pub async fn expect_https_url(client: &BrokerClient, namespace: &Namespace, head
         .send_unchecked(request_to(client, Method::GET, "")?.uri(stored.url.as_str().parse()?))
         .await?;
     expect_that!(served.status(), eq(StatusCode::OK));
-    expect_that!(served.body(), json_equals(&format!("$['@context']['{term}']"), definition));
+    expect_that!(served.body(), json_equals(&format!("$['@context']['{term}']"), definition.as_str()));
     let removed = client
         .send_unchecked(request_to(client, Method::DELETE, &format!("jsonldContexts/{local_id}"))?)
         .await?;

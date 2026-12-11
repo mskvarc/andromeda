@@ -207,9 +207,9 @@ mod tests {
     /// Table 5.2.9-1: a registration's `contextSourceAlias` is read as a token.
     #[test]
     fn an_alias_is_read_from_json_only_when_it_is_a_token() {
-        assert_eq!(serde_json::from_str::<ContextSourceAlias>(r#""broker-a""#).ok(), Some(alias("broker-a")));
+        assert_eq!(sonic_rs::from_str::<ContextSourceAlias>(r#""broker-a""#).ok(), Some(alias("broker-a")));
         for refused in [r#""example.com:8080""#, r#""""#, "5"] {
-            assert!(serde_json::from_str::<ContextSourceAlias>(refused).is_err(), "{refused} is no alias");
+            assert!(sonic_rs::from_str::<ContextSourceAlias>(refused).is_err(), "{refused} is no alias");
         }
     }
 
@@ -246,7 +246,7 @@ mod tests {
 
     #[test]
     fn the_alias_serialises_as_its_string() {
-        assert_eq!(serde_json::to_string(&alias("broker-a")).expect("serialises"), "\"broker-a\"");
+        assert_eq!(sonic_rs::to_string(&alias("broker-a")).expect("serialises"), "\"broker-a\"");
     }
 
     /// Table 5.2.40-1: the alias identifies a specific Tenant within a

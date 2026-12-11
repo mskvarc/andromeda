@@ -13,11 +13,11 @@ use crate::{
     entity::{Entity, EntityPatch},
     request_body::RequestBody,
 };
-use andromeda_json_literal::piece::JsonPiece;
+use andromeda_json_literal::raw_json::RawJson;
 use andromeda_ngsi_ld_lexicon::attribute_type::AttributeType;
 use andromeda_ngsi_ld_representation::compact_node::context_reading::ContextReading;
 use pretty_assertions::assert_eq;
-use serde_json::{Value, json, value::RawValue};
+use sonic_rs::{JsonValueMutTrait, Value, json};
 
 /// Every member some family claims for its value or for its inline linked
 /// entities: the seven value members, their output-only `previous` spellings
@@ -218,19 +218,19 @@ fn admitted_value(family: AttributeType, member: &str) -> Value {
 }
 
 /// `node` with the member `member` set to `value`.
-fn with_member(node: Value, member: &str, value: Value) -> Value {
-    let Value::Object(mut members) = node else {
+fn with_member(mut node: Value, member: &str, value: Value) -> Value {
+    let Some(members) = node.as_object_mut() else {
         panic!("a node is an object: {node}");
     };
-    members.insert(member.to_owned(), value);
-    Value::Object(members)
+    members.insert(member, value);
+    node
 }
 
 /// What decoding `node` as the attribute `a` gives: nothing, or the words of
 /// its refusal.
 fn decoded(node: &Value) -> Result<(), String> {
-    let text = RawValue::from_string(node.to_string()).expect("the fixture is JSON");
-    <AttributeValue as MemberReading>::from_node("a", JsonPiece::new(&text))
+    let text = RawJson::validated(node.to_string()).expect("the fixture is JSON");
+    <AttributeValue as MemberReading>::from_node("a", text.piece())
         .map(|_| ())
         .map_err(|error| error.to_string())
 }

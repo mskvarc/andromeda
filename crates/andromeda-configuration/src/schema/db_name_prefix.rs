@@ -163,8 +163,8 @@ mod tests {
 
     #[test]
     fn serde_deserialises_through_the_validating_conversion() {
-        let ok: DbNamePrefix = serde_json::from_str("\"andromeda_tenant\"").expect("valid prefix");
+        let ok: DbNamePrefix = sonic_rs::from_str("\"andromeda_tenant\"").expect("valid prefix");
         pretty_assertions::assert_eq!(ok.as_str(), "andromeda_tenant");
-        assert!(serde_json::from_str::<DbNamePrefix>("\"bad-prefix\"").is_err());
+        assert!(sonic_rs::from_str::<DbNamePrefix>("\"bad-prefix\"").is_err());
     }
 }

@@ -11,7 +11,7 @@ use crate::advisory_rulings::{
 };
 use jiff::Timestamp;
 use pretty_assertions::assert_eq;
-use serde_json::{Value, json};
+use sonic_rs::{Value, json};
 use std::{collections::BTreeMap, env, fmt::Write, fs, process};
 use toml_edit::DocumentMut;
 use url::Url;
@@ -273,7 +273,7 @@ fn a_floor_no_locked_version_reaches_disagrees() {
 
 #[test]
 fn an_advisory_is_stated_once_under_each_identifier_with_the_others_as_aliases() {
-    let document = serde_json::to_value(generated(&rulings(), &ignores(), None, at(1_790_000_000))).unwrap();
+    let document = sonic_rs::to_value(&generated(&rulings(), &ignores(), None, at(1_790_000_000))).unwrap();
     let now = "2026-09-21T14:13:20Z";
     assert_eq!(
         document,
@@ -296,7 +296,7 @@ fn an_advisory_is_stated_once_under_each_identifier_with_the_others_as_aliases()
 #[test]
 fn a_ruling_without_aliases_lists_none() {
     let rulings = rulings_with("[RUSTSEC-2026-0104]\njustification = \"vulnerable_code_not_present\"\ncrates = [\"rustls-webpki@0.102.8\"]\n");
-    let document = serde_json::to_value(generated(&rulings, &ignores(), None, at(1_790_000_000))).unwrap();
+    let document = sonic_rs::to_value(&generated(&rulings, &ignores(), None, at(1_790_000_000))).unwrap();
     assert_eq!(document["statements"][0]["vulnerability"], json!({ "name": ADVISORY }));
 }
 
@@ -354,7 +354,7 @@ fn a_removed_ruling_raises_the_version() {
 #[test]
 fn a_checked_in_text_that_is_no_document_is_generated_afresh() {
     let text = document_text(&rulings(), &ignores(), &source(), ".vex/andromeda.openvex.json", Some("{}")).unwrap();
-    let document = serde_json::from_str::<VexDocument>(&text).unwrap();
+    let document = sonic_rs::from_str::<VexDocument>(&text).unwrap();
     assert_eq!((document.version, document.statements.len()), (1, 3));
 }
 

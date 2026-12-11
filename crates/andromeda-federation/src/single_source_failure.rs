@@ -164,7 +164,7 @@ mod tests {
             (
                 ForwardedWriteOutcome::RemoteHttpFailure {
                     status: 409,
-                    body: AnswerBody::Text(Arc::from(br#"{"type":"https://example.org/exists","detail":"exists"}"#.as_slice())),
+                    body: AnswerBody::Text(Arc::from(r#"{"type":"https://example.org/exists","detail":"exists"}"#)),
                 },
                 "remote conflict",
             ),
@@ -178,7 +178,7 @@ mod tests {
             (
                 ForwardedWriteOutcome::RemoteHttpFailure {
                     status: 403,
-                    body: AnswerBody::Text(Arc::from(br#"{"type":"https://example.org/denied","detail":"no access"}"#.as_slice())),
+                    body: AnswerBody::Text(Arc::from(r#"{"type":"https://example.org/denied","detail":"no access"}"#)),
                 },
                 "forbidden",
             ),

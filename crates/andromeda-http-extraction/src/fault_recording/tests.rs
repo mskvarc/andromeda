@@ -2,13 +2,14 @@ use crate::{
     decode_fault::{DeclaredName, DecodeFault},
     fault_recording::{FaultSlot, Recording},
 };
+use andromeda_json_literal::{JsonLiteral, raw_json::RawJson};
 use andromeda_ngsi_ld_query::defined_token::{Vocabulary, WrittenWord};
 use serde::{
     Deserialize,
     Deserializer,
     de::{DeserializeOwned, Error as DecodeError},
 };
-use serde_json::{Deserializer as JsonReader, value::RawValue};
+use sonic_rs::Deserializer as JsonReader;
 use std::{collections::BTreeMap, fmt::Debug};
 
 #[derive(Debug, Deserialize)]
@@ -31,8 +32,8 @@ struct Registration {
 
 /// The failure decoding `text` as a `T` unwatched, and watched with the
 /// fault it reports.
-fn decoded_watched<T: DeserializeOwned + Debug>(text: &str) -> (serde_json::Error, serde_json::Error, Option<DecodeFault>) {
-    let unwatched = serde_json::from_str::<T>(text).expect_err("the fixture must not decode");
+fn decoded_watched<T: DeserializeOwned + Debug>(text: &str) -> (sonic_rs::Error, sonic_rs::Error, Option<DecodeFault>) {
+    let unwatched = sonic_rs::from_str::<T>(text).expect_err("the fixture must not decode");
     let slot = FaultSlot::default();
     let mut reader = JsonReader::from_str(text);
     let watched = T::deserialize(Recording::new(&mut reader, &slot)).expect_err("the fixture must not decode watched");
@@ -121,7 +122,32 @@ fn borrowed_and_raw_members_are_read_as_written() {
     let text = r#"{"name": "plain", "raw": {"a": [1, null]}}"#;
     let slot = FaultSlot::default();
     let mut reader = JsonReader::from_str(text);
-    let read = BTreeMap::<&str, &RawValue>::deserialize(Recording::new(&mut reader, &slot)).expect("the text decodes watched");
-    pretty_assertions::assert_eq!(read.get("raw").map(|raw| raw.get()), Some(r#"{"a": [1, null]}"#));
-    pretty_assertions::assert_eq!(read.get("name").map(|raw| raw.get()), Some(r#""plain""#));
+    let read = BTreeMap::<&str, RawJson>::deserialize(Recording::new(&mut reader, &slot)).expect("the text decodes watched");
+    pretty_assertions::assert_eq!(read.get("raw").map(RawJson::text), Some(r#"{"a": [1, null]}"#));
+    pretty_assertions::assert_eq!(read.get("name").map(RawJson::text), Some(r#""plain""#));
+}
+
+/// A JSON literal and a raw value read through the watch keep every number as
+/// written: a spelling a double rewrites and an integer past 64 bits.
+#[test]
+fn numbers_read_through_the_watch_keep_their_spelling() {
+    let text = r#"{"json": {"n": [1.50, 123456789012345678901234567890]}, "raw": [1.50, 123456789012345678901234567890]}"#;
+    let slot = FaultSlot::default();
+    let mut reader = JsonReader::from_str(text);
+    let read = Spelled::deserialize(Recording::new(&mut reader, &slot)).expect("the text decodes watched");
+    pretty_assertions::assert_eq!(read.raw.text(), "[1.50, 123456789012345678901234567890]");
+    pretty_assertions::assert_eq!(
+        read.json,
+        JsonLiteral::admit(r#"{"n": [1.50, 123456789012345678901234567890]}"#).expect("a literal")
+    );
+    assert!(read.json.text().contains("123456789012345678901234567890"), "{}", read.json.text());
+}
+
+/// A member holding a JSON literal and one holding raw JSON text.
+#[derive(Debug, Deserialize)]
+struct Spelled {
+    /// A literal, admitted from the text it is written as.
+    json: JsonLiteral,
+    /// Raw JSON text, held as written.
+    raw: RawJson,
 }

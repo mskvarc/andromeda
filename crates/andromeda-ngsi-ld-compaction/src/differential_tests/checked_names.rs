@@ -14,17 +14,17 @@ use crate::{
 use andromeda_json_literal::JsonLiteral;
 use andromeda_jsonld::context_spec::ContextSpec;
 use andromeda_ngsi_ld_representation::sys_attrs::SysAttrsInclusion;
-use serde_json::{Map, Value, json};
+use sonic_rs::{Object, Value, json};
 use std::collections::BTreeSet;
 
 /// The stored document of a Vehicle of `types` whose Property `attribute`
 /// carries the sub-attribute `https://example.org/accuracy`.
 fn stored_vehicle(types: &[&str], attribute: &str) -> Value {
-    let mut entity = Map::new();
-    entity.insert("@id".to_owned(), json!("urn:ngsi-ld:Vehicle:1"));
-    entity.insert("@type".to_owned(), json!(types));
+    let mut entity = Object::new();
+    entity.insert("@id", json!("urn:ngsi-ld:Vehicle:1"));
+    entity.insert("@type", json!(types));
     entity.insert(
-        attribute.to_owned(),
+        attribute,
         json!([{
             "@type": ["https://uri.etsi.org/ngsi-ld/Property"],
             "https://uri.etsi.org/ngsi-ld/hasValue": [{"@value": 120}],
@@ -34,7 +34,7 @@ fn stored_vehicle(types: &[&str], attribute: &str) -> Value {
             }]
         }]),
     );
-    Value::Array(vec![Value::Object(entity)])
+    Value::from(vec![Value::from(entity)])
 }
 
 /// The keys of `node` the walk checked as attribute names, and how many type

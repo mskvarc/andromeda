@@ -16,7 +16,7 @@ use ngsi_ld::{
     http::headers::Accept,
     registration::{CSourceRegistration, RegistrationId, RegistrationInfo},
 };
-use serde_json::{Value, json};
+use sonic_rs::{JsonValueTrait, Value, json};
 
 /// The registration of the cases: every `Building`, created in the tenant `reader` speaks to with no `@context` at
 /// all, requiring 201 and an empty body, and answering its identifier and the cleanup that deletes it.
@@ -37,7 +37,10 @@ async fn created(reader: &BrokerClient, namespace: &Namespace) -> Result<(Regist
 /// Retrieves the entity type of the registration's first information element with `reader`.
 async fn retrieved_type(reader: &BrokerClient, id: &RegistrationId) -> Result<Value> {
     let received = reader.with_accept(Accept::any()).with_responses().registrations().retrieve(id).send().await;
-    json_body(&received?)?.pointer("/information/0/entities/0/type").cloned().or_fail()
+    json_body(&received?)?
+        .pointer(&sonic_rs::pointer!["information", 0, "entities", 0, "type"])
+        .cloned()
+        .or_fail()
 }
 
 /// Pins: Check that the default @context is used if the Content-Type header is "application/json" and the Link header

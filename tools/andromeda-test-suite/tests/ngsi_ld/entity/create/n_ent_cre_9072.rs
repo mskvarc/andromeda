@@ -1,6 +1,13 @@
 //! A json object, an array of objects and the empty array are stored as written.
 
-use andromeda_test_suite::{attribute_matcher::attribute_of, broker, entity_matcher::has_attribute, namespace::Namespace, problem::answered};
+use andromeda_test_suite::{
+    attribute_matcher::attribute_of,
+    broker,
+    entity_matcher::has_attribute,
+    namespace::Namespace,
+    problem::answered,
+    written_value::written_value,
+};
 use googletest::prelude::*;
 use http::StatusCode;
 use ngsi_ld::{
@@ -30,7 +37,7 @@ async fn n_ent_cre_9072_a_json_object_an_array_of_objects_and_the_empty_array_ar
         let request = broker.unchecked(&CreateEntity::builder().entity(&probe).build())?.document(&document);
         expect_that!(&broker.send_unchecked(request).await, answered(StatusCode::CREATED), "{json}");
         let retrieved = broker.with_accept(Accept::new(NgsiLdMediaType::Json)).entities().retrieve(&id).send().await?;
-        let expected = serde_json::from_str::<serde_json::Value>(json)?;
+        let expected = written_value(json.as_bytes())?;
         expect_that!(
             retrieved.body(),
             has_attribute("tickets", attribute_of(AttributeKind::JsonProperty).json(expected)),

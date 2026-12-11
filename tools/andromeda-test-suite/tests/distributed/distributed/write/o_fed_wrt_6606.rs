@@ -19,7 +19,7 @@ use ngsi_ld::{
     model::{Context, ContextEntry, Entity},
     registration::{CSourceRegistration, DistributedOperation, EntityInfo, RegistrationInfo, RegistrationMode},
 };
-use serde_json::json;
+use sonic_rs::json;
 use std::str;
 
 /// Pins: Create Entity as application/ld+json under the body @context `[{"@base": <base>}, <user context>, core]`,

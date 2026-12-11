@@ -146,12 +146,12 @@ mod tests {
     };
     use andromeda_ngsi_ld_representation::sys_attrs::SysAttrsInclusion;
     use andromeda_ngsi_ld_request::query::entity::{admitted::AdmittedEntityQuery, operation::EntityQueryOperation, parameters::EntityQueryParameters};
-    use serde_json::json;
+    use sonic_rs::json;
     use std::num::NonZeroU32;
 
     /// A query filtering by `q`, admitted for Query Entities.
     fn filtered() -> AdmittedEntityQuery {
-        let body: Query = serde_json::from_value(json!({"type": "Query", "q": "speed>50"})).expect("a valid clause 5.2.23 body");
+        let body: Query = sonic_rs::from_value(&json!({"type": "Query", "q": "speed>50"})).expect("a valid clause 5.2.23 body");
         let admission = FilterAdmission {
             complexity: FilterComplexityLimits::PARSED,
             language_targeting: LanguageTargeting::Specification,
@@ -186,7 +186,7 @@ mod tests {
     fn vehicle() -> ReceivedState {
         let document = json!([{"@id": "urn:ngsi-ld:Vehicle:1", "@type": ["https://example.com/Vehicle"]}]);
         ReceivedState {
-            state: EntityState::from_slice(&serde_json::to_vec(&document).expect("JSON")).expect("a stored state"),
+            state: EntityState::from_slice(&sonic_rs::to_vec(&document).expect("JSON")).expect("a stored state"),
             system_times: EntitySystemTimes::default(),
             linked: Vec::new(),
         }

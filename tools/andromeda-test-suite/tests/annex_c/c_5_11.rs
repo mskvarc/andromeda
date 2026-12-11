@@ -9,7 +9,7 @@ use crate::{
 use andromeda_test_suite::namespace::Namespace;
 use googletest::prelude::*;
 use ngsi_ld::model::NgsiLdMediaType;
-use serde_json::{Value, json};
+use sonic_rs::{JsonContainerTrait, Value, json};
 
 /// The Attribute `id` named `name`, used by the types `types` in text order.
 fn attribute(id: &str, name: &str, types: &[String]) -> Value {
@@ -38,9 +38,10 @@ async fn c_5_11_0001_the_detailed_attributes() -> Result<()> {
             .await,
     )?;
     // Clause 5.7.9 leaves the order of the attributes and of their type names open.
-    let Value::Array(mut attributes) = body else {
+    let Some(items) = body.as_array() else {
         return fail!("the detailed attributes are not an array: {body}");
     };
+    let mut attributes = items.to_vec();
     sort_items_by(&mut attributes, "id");
     for attribute in &mut attributes {
         sort_texts(attribute, "/typeNames");

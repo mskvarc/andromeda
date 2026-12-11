@@ -8,7 +8,7 @@ use andromeda_test_suite::{
     namespace::Namespace,
 };
 use googletest::prelude::*;
-use serde_json::json;
+use sonic_rs::json;
 
 /// Pins: an Entity created with the `unitCode` `CEL` on a Property, `MTR` on a `GeoProperty` and `CEL` on a
 /// `ListProperty`, the `scope` `["/Madrid", "/Fleet"]` and a `GeoProperty` whose value is the clause 4.7.2 string of a

@@ -135,11 +135,11 @@ mod tests {
     use andromeda_ngsi_ld_representation::{join_mode::JoinMode, response_format::ResponseFormat};
     use iri_rs::IriBuf;
     use pretty_assertions::assert_eq;
-    use serde_json::{Value, json};
+    use sonic_rs::{JsonValueTrait, Value, json};
     use std::{num::NonZeroU32, sync::Arc};
 
     fn entity(document: &Value) -> Entity {
-        serde_json::from_str(&document.to_string()).expect("the entity decodes")
+        sonic_rs::from_str(&document.to_string()).expect("the entity decodes")
     }
 
     fn notified(document: &Value) -> NotifiedEntity {
@@ -238,7 +238,7 @@ mod tests {
             context: None,
         };
         let written = carried_entities(notified, linked, shape, data).expect("the walk writes them");
-        serde_json::from_str(written.text()).expect("the written data is an Entity array")
+        sonic_rs::from_str(written.text()).expect("the written data is an Entity array")
     }
 
     fn ids(payload: &[Value]) -> Vec<&str> {

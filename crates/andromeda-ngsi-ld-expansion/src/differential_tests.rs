@@ -15,7 +15,7 @@ use crate::{
     typed_expansion::TypedExpansion,
 };
 use serde::Deserialize;
-use serde_json::Value;
+use sonic_rs::{JsonContainerTrait, Value};
 use std::{fmt::Debug, fs, path::PathBuf};
 
 /// One body of the corpus.
@@ -66,18 +66,18 @@ impl Tally {
 /// The bodies of the corpus.
 fn corpus() -> Vec<CorpusBody> {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/bodies/suite-bodies.json");
-    serde_json::from_str(&fs::read_to_string(path).expect("the corpus is readable")).expect("the corpus parses")
+    sonic_rs::from_str(&fs::read_to_string(path).expect("the corpus is readable")).expect("the corpus parses")
 }
 
 /// `body` written under the test context `context` instead of its own, when
 /// it names none of its own.
 fn under(context: &str, body: &Value) -> Option<Value> {
     let mut members = body.as_object()?.clone();
-    if members.contains_key("@context") {
+    if members.contains_key(&"@context") {
         return None;
     }
-    members.insert("@context".to_owned(), Value::String(context.to_owned()));
-    Some(Value::Object(members))
+    members.insert(&"@context", Value::from(context));
+    Some(Value::from(members))
 }
 
 #[tokio::test]

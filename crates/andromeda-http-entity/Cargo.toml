@@ -44,7 +44,7 @@ chrono = "0.4.45"
 futures = "0.3.34"
 headers = "0.4.2"
 iri-rs = { version = "4.1.1", features = ["serde", "static"] }
-serde_json = { version = "1.0.157", features = ["raw_value"] }
+sonic-rs = "0.5.12"
 strum = { version = "0.28.0", features = ["derive"] }
 thiserror = "2.0.21"
 tracing = "0.1.44"
@@ -55,5 +55,6 @@ url = "2.5.9"
 andromeda-architecture-checks.workspace = true
 jsonld-syntax = "0.29.1"
 pretty_assertions = "1.4.1"
+sonic-rs = { version = "0.5.12", features = ["sort_keys"] }
 tokio = { version = "1.54.1", features = ["macros", "rt"] }
 tower = { version = "0.5.3", features = ["util"] }

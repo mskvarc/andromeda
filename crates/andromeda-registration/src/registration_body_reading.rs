@@ -207,19 +207,19 @@ mod tests {
 
     #[test]
     fn a_member_written_twice_is_refused() {
-        let error = serde_json::from_str::<RegistrationBody>(r#"{"description": "a", "description": "b"}"#).expect_err("a duplicate member");
+        let error = sonic_rs::from_str::<RegistrationBody>(r#"{"description": "a", "description": "b"}"#).expect_err("a duplicate member");
         assert!(error.to_string().contains("duplicate field `description`"), "{error}");
-        assert!(serde_json::from_str::<RegistrationBody>(r#"{"custom": 1, "custom": 2}"#).is_err());
+        assert!(sonic_rs::from_str::<RegistrationBody>(r#"{"custom": 1, "custom": 2}"#).is_err());
     }
 
     #[test]
     fn a_member_that_is_no_name_is_refused() {
-        assert!(serde_json::from_str::<RegistrationBody>(r#"{"not a name": 1}"#).is_err());
+        assert!(sonic_rs::from_str::<RegistrationBody>(r#"{"not a name": 1}"#).is_err());
     }
 
     #[test]
     fn the_read_only_members_of_a_retrieved_registration_are_set_aside() {
-        let body = serde_json::from_str::<RegistrationBody>(
+        let body = sonic_rs::from_str::<RegistrationBody>(
             r#"{"status": "ok", "timesSent": 3, "createdAt": "2024-01-01T00:00:00Z", "modifiedAt": "2024-01-02T00:00:00Z", "mode": "redirect"}"#,
         )
         .expect("a retrieved registration is a body");
@@ -231,8 +231,8 @@ mod tests {
     /// `null` it holds as data is kept.
     #[test]
     fn a_context_source_property_that_is_a_json_null_is_refused() {
-        assert!(serde_json::from_str::<RegistrationBody>(r#"{"custom": null}"#).is_err());
-        let body = serde_json::from_str::<RegistrationBody>(r#"{"custom": {"a": null}}"#).expect("data holding a null");
+        assert!(sonic_rs::from_str::<RegistrationBody>(r#"{"custom": null}"#).is_err());
+        let body = sonic_rs::from_str::<RegistrationBody>(r#"{"custom": {"a": null}}"#).expect("data holding a null");
         pretty_assertions::assert_eq!(body.additional_properties.len(), 1);
     }
 
@@ -241,29 +241,29 @@ mod tests {
     /// still deletes it.
     #[test]
     fn a_single_scope_string_is_read_as_a_one_element_list() {
-        let single = serde_json::from_str::<RegistrationBody>(r#"{"scope": "/FR/Rennes"}"#).expect("a single scope");
-        let list = serde_json::from_str::<RegistrationBody>(r#"{"scope": ["/FR/Rennes"]}"#).expect("a one-element list");
+        let single = sonic_rs::from_str::<RegistrationBody>(r#"{"scope": "/FR/Rennes"}"#).expect("a single scope");
+        let list = sonic_rs::from_str::<RegistrationBody>(r#"{"scope": ["/FR/Rennes"]}"#).expect("a one-element list");
         pretty_assertions::assert_eq!(single.scope, list.scope);
         assert!(matches!(single.scope, Clearable::Set(ref scopes) if scopes.len() == 1));
-        assert!(serde_json::from_str::<RegistrationBody>(r#"{"scope": "not a scope"}"#).is_err());
+        assert!(sonic_rs::from_str::<RegistrationBody>(r#"{"scope": "not a scope"}"#).is_err());
         assert!(
-            serde_json::from_str::<RegistrationBody>(r#"{"scope": "urn:ngsi-ld:null"}"#)
+            sonic_rs::from_str::<RegistrationBody>(r#"{"scope": "urn:ngsi-ld:null"}"#)
                 .expect("the Null")
                 .scope
                 .is_ngsi_ld_null()
         );
-        assert!(serde_json::from_str::<RegistrationBody>(r#"{"scope": 5}"#).is_err());
+        assert!(sonic_rs::from_str::<RegistrationBody>(r#"{"scope": 5}"#).is_err());
     }
 
     /// An array member written twice is refused as any member is.
     #[test]
     fn an_array_member_written_twice_is_refused() {
-        assert!(serde_json::from_str::<RegistrationBody>(r#"{"scope": ["/a"], "scope": "urn:ngsi-ld:null"}"#).is_err());
+        assert!(sonic_rs::from_str::<RegistrationBody>(r#"{"scope": ["/a"], "scope": "urn:ngsi-ld:null"}"#).is_err());
     }
 
     #[test]
     fn a_body_that_is_no_object_is_refused() {
-        assert!(serde_json::from_str::<RegistrationBody>("[]").is_err());
-        assert!(serde_json::from_str::<RegistrationBody>(r#""registration""#).is_err());
+        assert!(sonic_rs::from_str::<RegistrationBody>("[]").is_err());
+        assert!(sonic_rs::from_str::<RegistrationBody>(r#""registration""#).is_err());
     }
 }

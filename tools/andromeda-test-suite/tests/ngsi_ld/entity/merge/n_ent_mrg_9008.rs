@@ -16,7 +16,7 @@ use ngsi_ld::{
     http::headers::Accept,
     model::{Entity, JsonProperty, NgsiLdMediaType, RawJson},
 };
-use serde_json::json;
+use sonic_rs::json;
 
 /// Pins: Merge Entity setting one key of a `JsonProperty` json to urn:ngsi-ld:null answers 204 and removes that
 /// key, keeping every other key, a JSON null among them

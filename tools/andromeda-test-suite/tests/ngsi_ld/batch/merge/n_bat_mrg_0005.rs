@@ -39,7 +39,7 @@ async fn n_bat_mrg_0005_an_item_for_no_existing_entity_is_reported_per_entity() 
     expect_that!(body, json_count("$.errors", 1));
     expect_that!(body, json_equals("$.errors[0].entityId", building_unknown_id.to_string()));
     expect_that!(body, json_matches("$.errors[0].error.type", ".+")?);
-    let report: BatchOperationResult = serde_json::from_slice(body)?;
+    let report: BatchOperationResult = sonic_rs::from_slice(body)?;
     expect_that!(&report.success, is_empty());
     expect_that!(&report.errors, len(eq(1)));
     expect_that!(&report.errors, nth(0, batch_error().entity(&building_unknown_id)));

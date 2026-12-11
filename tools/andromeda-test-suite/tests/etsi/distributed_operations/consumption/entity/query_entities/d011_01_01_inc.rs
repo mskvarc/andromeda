@@ -9,7 +9,7 @@ use andromeda_test_suite::{broker, context_source::ContextSource, namespace::Nam
 use googletest::prelude::*;
 use http::{Method, StatusCode};
 use ngsi_ld::http::headers::Accept;
-use serde_json::json;
+use sonic_rs::{Array, JsonContainerTrait, json};
 
 /// Pins: Check that if one queries the Context Broker for type, entity with matching type on a Context Source gets
 /// returned
@@ -49,7 +49,7 @@ async fn d011_01_01_inc_query_the_context_broker_with_type() -> Result<()> {
         .await;
     verify_that!(&received, answered(StatusCode::OK))?;
     let body = json_body(&received?)?;
-    expect_that!(body.as_array().map(Vec::len), some(eq(1)));
+    expect_that!(body.as_array().map(Array::len), some(eq(1)));
     expect_that!(listed_ids(&body), contains(eq(&namespace.urn_text("Vehicle", 1).as_str())));
     unregister(&broker, &namespace, 1).await
 }

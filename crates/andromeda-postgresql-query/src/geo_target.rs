@@ -62,7 +62,7 @@ mod tests {
 
     /// The Entities whose `geoproperty` lies within a square.
     fn within_square(geoproperty: &str) -> CompiledGeoQuery {
-        let square = serde_json::from_value::<Geometry>(serde_json::json!({
+        let square = sonic_rs::from_value::<Geometry>(&sonic_rs::json!({
             "type": "Polygon",
             "coordinates": [[[0.0, 40.0], [10.0, 40.0], [10.0, 50.0], [0.0, 50.0], [0.0, 40.0]]],
         }))

@@ -11,7 +11,7 @@ use ngsi_ld::{
     http::operation::Overwrite,
     model::{Entity, Input, NgsiLdMediaType},
 };
-use serde_json::json;
+use sonic_rs::json;
 
 /// The terms of the `@context` the cases register.
 const TERMS: [&str; 1] = ["Building"];

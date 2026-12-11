@@ -36,7 +36,7 @@ use andromeda_ngsi_ld_query::filter::language_matching::LanguageMatching;
 use andromeda_tenancy::tenant_ref::TenantRef;
 use chrono::Utc;
 use pretty_assertions::assert_eq;
-use serde_json::Value;
+use sonic_rs::Value;
 use std::collections::HashSet;
 
 const TOWER: &str = "https://example.com/Tower";
@@ -224,7 +224,7 @@ const BREMEN: [f64; 2] = [8.8072, 53.0758];
 /// A square whose west wall is 100.06 m east of Bremen and whose centroid is
 /// 170.10 m east of it.
 fn east_square() -> Value {
-    serde_json::json!({"type": "Polygon", "coordinates": [[
+    sonic_rs::json!({"type": "Polygon", "coordinates": [[
         [8.808_693, 53.075_171], [8.810_783, 53.075_171], [8.810_783, 53.076_429], [8.808_693, 53.076_429], [8.808_693, 53.075_171]
     ]]})
 }
@@ -250,7 +250,7 @@ fn a_min_distance_subscription_ignores_a_polygon_whose_nearest_wall_is_too_close
 /// does.
 #[test]
 fn a_geo_q_with_an_empty_reference_is_met_only_through_disjoint() {
-    let empty = serde_json::json!({"type": "Polygon", "coordinates": []});
+    let empty = sonic_rs::json!({"type": "Polygon", "coordinates": []});
     let cache = cached(vec![
         (1, vec![BUILDING], geo_q("disjoint", &empty, LOCATION)),
         (2, vec![BUILDING], geo_q("within", &empty, LOCATION)),

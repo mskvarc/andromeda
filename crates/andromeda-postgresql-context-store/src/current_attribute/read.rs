@@ -345,7 +345,7 @@ mod tests {
     use iri_rs::IriBuf;
     use pretty_assertions::assert_eq;
     use sea_query::PostgresQueryBuilder;
-    use serde_json::json;
+    use sonic_rs::json;
 
     /// The statement selects the columns the reader reads, in the order it
     /// reads them, each of a type the reader decodes it as, whether it reads
@@ -439,7 +439,7 @@ mod tests {
 
     #[test]
     fn a_record_whose_dataset_key_is_no_identifier_is_refused() {
-        let state = committed(&document(&every_family(&serde_json::json!({}))));
+        let state = committed(&document(&every_family(&sonic_rs::json!({}))));
         let (keys, _) = dictionary(&state);
         let row = flatten(state.attributes(), &keys).expect("the state flattens").remove(0);
         let times = Some(row.system_times);

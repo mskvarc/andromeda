@@ -61,7 +61,7 @@ mod tests {
     use andromeda_ngsi_ld_model::entity_map::EntityMap;
     use chrono::{TimeZone, Utc};
     use pretty_assertions::assert_eq;
-    use serde_json::{Value, json};
+    use sonic_rs::{Value, json};
 
     fn map() -> EntityMap {
         EntityMap::local(
@@ -73,14 +73,14 @@ mod tests {
 
     fn written(requested: Option<SpecVersion>) -> Value {
         let map = map();
-        serde_json::from_str(&serde_json::to_string(&EntityMapBody::new(&map, requested)).expect("the map is written")).expect("the body is JSON")
+        sonic_rs::from_str(&sonic_rs::to_string(&EntityMapBody::new(&map, requested)).expect("the map is written")).expect("the body is JSON")
     }
 
     /// Without a requested version, or for the conformant one, the body is the
     /// map's own clause 5.2.39 representation.
     #[test]
     fn the_conformant_body_is_the_map_itself() {
-        let own: Value = serde_json::from_str(&serde_json::to_string(&map()).expect("the map serializes")).expect("JSON");
+        let own: Value = sonic_rs::from_str(&sonic_rs::to_string(&map()).expect("the map serializes")).expect("JSON");
         assert_eq!(written(None), own);
         assert_eq!(written(Some(SpecVersion::CONFORMANT)), own);
     }

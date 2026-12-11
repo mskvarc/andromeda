@@ -8,7 +8,7 @@ use ngsi_ld::{
     http::operation::Overwrite,
     model::{Entity, EntityFragment, Input, NgsiLdMediaType, VocabProperty, VocabTerm},
 };
-use serde_json::json;
+use sonic_rs::json;
 
 /// The terms of the `@context` the case registers.
 const TERMS: [&str; 2] = ["Vehicle", "vocabProperty"];

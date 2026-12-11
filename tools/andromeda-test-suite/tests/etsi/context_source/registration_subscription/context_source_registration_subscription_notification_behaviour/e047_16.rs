@@ -22,7 +22,7 @@ use ngsi_ld::{
     registration::{CSourceRegistration, RegistrationId, RegistrationInfo},
     subscription::{Activation, SubscriptionFragment, SubscriptionId},
 };
-use serde_json::{Value, json};
+use sonic_rs::{Array, JsonContainerTrait, JsonValueTrait, Value, json};
 
 /// Pins: Check if one updates a context source registration subscription, a `CsourceNotification` will be sent with
 /// all currently matching context source registrations
@@ -31,8 +31,8 @@ use serde_json::{Value, json};
 #[tokio::test]
 async fn e047_16_01_match_first_context_source_registration() -> Result<()> {
     matched(&["Vehicle"], |body, [first, _]| {
-        expect_that!(body.pointer("/data/0/id"), some(eq(&json!(first.to_string()))));
-        expect_that!(body.pointer("/data").and_then(Value::as_array).map(Vec::len), some(eq(1)));
+        expect_that!(body.pointer(&sonic_rs::pointer!["data", 0, "id"]), some(eq(&json!(first.to_string()))));
+        expect_that!(body.pointer(&sonic_rs::pointer!["data"]).and_then(Value::as_array).map(Array::len), some(eq(1)));
     })
     .await
 }
@@ -44,8 +44,8 @@ async fn e047_16_01_match_first_context_source_registration() -> Result<()> {
 #[tokio::test]
 async fn e047_16_02_match_second_context_source_registration() -> Result<()> {
     matched(&["Bus"], |body, [_, second]| {
-        expect_that!(body.pointer("/data/0/id"), some(eq(&json!(second.to_string()))));
-        expect_that!(body.pointer("/data").and_then(Value::as_array).map(Vec::len), some(eq(1)));
+        expect_that!(body.pointer(&sonic_rs::pointer!["data", 0, "id"]), some(eq(&json!(second.to_string()))));
+        expect_that!(body.pointer(&sonic_rs::pointer!["data"]).and_then(Value::as_array).map(Array::len), some(eq(1)));
     })
     .await
 }
@@ -58,9 +58,9 @@ async fn e047_16_02_match_second_context_source_registration() -> Result<()> {
 async fn e047_16_03_match_both_context_source_registrations() -> Result<()> {
     matched(&["Vehicle", "Bus"], |body, [first, second]| {
         let [first, second] = [json!(first.to_string()), json!(second.to_string())];
-        expect_that!(body.pointer("/data/0/id"), some(any![eq(&first), eq(&second)]));
-        expect_that!(body.pointer("/data/1/id"), some(any![eq(&first), eq(&second)]));
-        expect_that!(body.pointer("/data").and_then(Value::as_array).map(Vec::len), some(eq(2)));
+        expect_that!(body.pointer(&sonic_rs::pointer!["data", 0, "id"]), some(any![eq(&first), eq(&second)]));
+        expect_that!(body.pointer(&sonic_rs::pointer!["data", 1, "id"]), some(any![eq(&first), eq(&second)]));
+        expect_that!(body.pointer(&sonic_rs::pointer!["data"]).and_then(Value::as_array).map(Array::len), some(eq(2)));
     })
     .await
 }
@@ -107,11 +107,14 @@ async fn matched(types: &[&str], check: impl FnOnce(&Value, [&RegistrationId; 2]
 
     let notification = sink.wait_for(1, 1).await?;
     let body = notification.json()?;
-    expect_that!(body.pointer("/type"), some(eq(&json!("ContextSourceNotification"))));
-    expect_that!(body.pointer("/subscriptionId"), some(eq(&json!(id.to_string()))));
-    expect_that!(body.pointer("/notifiedAt").and_then(Value::as_str).map(is_ngsild_date), some(eq(true)));
+    expect_that!(body.pointer(&sonic_rs::pointer!["type"]), some(eq(&json!("ContextSourceNotification"))));
+    expect_that!(body.pointer(&sonic_rs::pointer!["subscriptionId"]), some(eq(&json!(id.to_string()))));
+    expect_that!(
+        body.pointer(&sonic_rs::pointer!["notifiedAt"]).and_then(Value::as_str).map(is_ngsild_date),
+        some(eq(true))
+    );
     check(&body, [&first, &second]);
-    expect_that!(body.pointer("/triggerReason"), some(eq(&json!("newlyMatching"))));
+    expect_that!(body.pointer(&sonic_rs::pointer!["triggerReason"]), some(eq(&json!("newlyMatching"))));
 
     broker.registration_subscriptions().delete(&id).send().await.any_answer();
     broker.registrations().delete(&first).send().await?;

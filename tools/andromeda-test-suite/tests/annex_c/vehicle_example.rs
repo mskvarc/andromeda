@@ -7,12 +7,16 @@ use cefact_units::UnitCode;
 use googletest::prelude::*;
 use http::StatusCode;
 use ngsi_ld::model::{DateTime, Entity, EntityId, Input, ListProperty, ListRelationship, Relationship, Value, VocabTerm};
-use serde_json::json;
+use sonic_rs::json;
 use url::Url;
 
 /// Serves the example's common terms, vehicle and parking documents and the aggregated `@context` listing them before
 /// the core `@context`, and answers the aggregated one's URL.
 pub(crate) async fn aggregated_context(served: &ServedContexts, namespace: &Namespace) -> Result<Url> {
+    let suffixed_person = namespace.suffixed("Person");
+    let suffixed_city = namespace.suffixed("City");
+    let suffixed_camera = namespace.suffixed("Camera");
+    let suffixed_company = namespace.suffixed("Company");
     let common = json!({"@context": {
         "isParked": {"@type": "@id", "@id": "http://example.org/common/isParked"},
         "isNextToBuilding": {"@type": "@id", "@id": "http://example.org/common/isNextToBuilding"},
@@ -20,13 +24,14 @@ pub(crate) async fn aggregated_context(served: &ServedContexts, namespace: &Name
         "providedBy": {"@type": "@id", "@id": "http://example.org/common/providedBy"},
         "reliability": "http://example.org/common/reliability",
         "name": "http://example.org/common/name",
-        namespace.suffixed("Person"): format!("http://example.org/common/{}", namespace.suffixed("Person")),
-        namespace.suffixed("City"): format!("http://example.org/common/{}", namespace.suffixed("City")),
-        namespace.suffixed("Camera"): format!("http://example.org/common/{}", namespace.suffixed("Camera")),
-        namespace.suffixed("Company"): format!("http://example.org/common/{}", namespace.suffixed("Company")),
+        suffixed_person: format!("http://example.org/common/{}", namespace.suffixed("Person")),
+        suffixed_city: format!("http://example.org/common/{}", namespace.suffixed("City")),
+        suffixed_camera: format!("http://example.org/common/{}", namespace.suffixed("Camera")),
+        suffixed_company: format!("http://example.org/common/{}", namespace.suffixed("Company")),
     }});
+    let suffixed_vehicle = namespace.suffixed("Vehicle");
     let vehicle = json!({"@context": {
-        namespace.suffixed("Vehicle"): format!("http://example.org/vehicle/{}", namespace.suffixed("Vehicle")),
+        suffixed_vehicle: format!("http://example.org/vehicle/{}", namespace.suffixed("Vehicle")),
         "street": "http://example.org/vehicle/street",
         "brandName": "http://example.org/vehicle/brandName",
         "category": "http://example.org/vehicle/category",
@@ -39,8 +44,9 @@ pub(crate) async fn aggregated_context(served: &ServedContexts, namespace: &Name
         "non-commercial": "http://example.org/vehicle/non-commercial",
         "Integer": "http://www.w3.org/2001/XMLSchema#Integer",
     }});
+    let suffixed_off_street_parking = namespace.suffixed("OffStreetParking");
     let parking = json!({"@context": {
-        namespace.suffixed("OffStreetParking"): format!("http://example.org/parking/{}", namespace.suffixed("OffStreetParking")),
+        suffixed_off_street_parking: format!("http://example.org/parking/{}", namespace.suffixed("OffStreetParking")),
         "availableSpotNumber": "http://example.org/parking/availableSpotNumber",
         "totalSpotNumber": "http://example.org/parking/totalSpotNumber",
     }});

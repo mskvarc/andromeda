@@ -120,7 +120,7 @@ mod tests {
         document::EntityDocument,
         entity_state::EntityState,
     };
-    use serde_json::Value;
+    use sonic_rs::Value;
 
     /// The document decoding the state's own encoding gives.
     fn decoded_again(state: &EntityState) -> EntityDocument {
@@ -128,7 +128,7 @@ mod tests {
     }
 
     fn state_of(document: &Value) -> EntityState {
-        EntityState::from_slice(&serde_json::to_vec(document).expect("a JSON document")).expect("a stored entity")
+        EntityState::from_slice(&sonic_rs::to_vec(document).expect("a JSON document")).expect("a stored entity")
     }
 
     #[test]

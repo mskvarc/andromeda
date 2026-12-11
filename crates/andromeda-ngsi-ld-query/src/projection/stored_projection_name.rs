@@ -26,7 +26,7 @@ pub(super) enum StoredProjectionName {
 mod tests {
     use crate::projection::stored_projection_name::StoredProjectionName;
     use iri_rs::IriBuf;
-    use serde_json::json;
+    use sonic_rs::json;
 
     #[test]
     fn a_keyword_is_stored_as_its_spelling() {
@@ -35,8 +35,8 @@ mod tests {
             (StoredProjectionName::Type, "type"),
             (StoredProjectionName::Scope, "scope"),
         ] {
-            pretty_assertions::assert_eq!(serde_json::to_value(&name).expect("writes"), json!(text));
-            pretty_assertions::assert_eq!(serde_json::from_value::<StoredProjectionName>(json!(text)).expect("reads"), name);
+            pretty_assertions::assert_eq!(sonic_rs::to_value(&name).expect("writes"), json!(text));
+            pretty_assertions::assert_eq!(sonic_rs::from_value::<StoredProjectionName>(&json!(text)).expect("reads"), name);
         }
     }
 
@@ -45,9 +45,9 @@ mod tests {
         let iri = IriBuf::new("https://example.com/speed".to_owned()).expect("valid IRI");
         let name = StoredProjectionName::Attribute(iri);
 
-        pretty_assertions::assert_eq!(serde_json::to_value(&name).expect("writes"), json!("https://example.com/speed"));
+        pretty_assertions::assert_eq!(sonic_rs::to_value(&name).expect("writes"), json!("https://example.com/speed"));
         pretty_assertions::assert_eq!(
-            serde_json::from_value::<StoredProjectionName>(json!("https://example.com/speed")).expect("reads"),
+            sonic_rs::from_value::<StoredProjectionName>(&json!("https://example.com/speed")).expect("reads"),
             name
         );
     }
@@ -55,7 +55,7 @@ mod tests {
     #[test]
     fn a_text_that_is_no_keyword_or_absolute_iri_is_refused() {
         for text in [json!("owner"), json!("Id"), json!(""), json!(5)] {
-            assert!(serde_json::from_value::<StoredProjectionName>(text.clone()).is_err(), "{text}");
+            assert!(sonic_rs::from_value::<StoredProjectionName>(&text).is_err(), "{text}");
         }
     }
 }

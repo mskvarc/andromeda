@@ -320,13 +320,13 @@ mod tests {
         entity::Entity,
     };
     use andromeda_ngsi_ld_representation::payload_budget::{GeometryOwner, PayloadBudgetExceeded};
-    use serde_json::{Value, json, value::RawValue};
+    use sonic_rs::{Value, json};
     use std::slice::from_ref;
 
     /// Decode an expanded entity document and screen it under `admission`,
     /// as the admission screens what it expanded.
     fn admit_expanded_entity(expanded: &Value, admission: NullSentinelAdmission) -> Result<(), EntityError> {
-        let document = EntityDocument::from_slice(&serde_json::to_vec(expanded).expect("JSON"))?;
+        let document = EntityDocument::from_slice(&sonic_rs::to_vec(expanded).expect("JSON"))?;
         document.admit(admission, WrittenFamilies::Final)?;
         Ok(())
     }
@@ -334,7 +334,7 @@ mod tests {
     /// Decode an expanded attribute fragment of `attribute` and screen it
     /// as the operation `write` screens it.
     fn admit_expanded_attribute(expanded: &Value, attribute: &AttributeName, write: AttributeWrite) -> Result<(), EntityError> {
-        let instance = InstanceDocument::from_slice(attribute, &serde_json::to_vec(expanded).expect("JSON"))?;
+        let instance = InstanceDocument::from_slice(attribute, &sonic_rs::to_vec(expanded).expect("JSON"))?;
         instance.admit_fragment(attribute, write.null_sentinel_admission(), write.instance_completeness())?;
         Ok(())
     }
@@ -499,7 +499,7 @@ mod tests {
         let context = admitted_context(&service, &ContextSpec::core_only()).await;
         let speed: AttributeName = "speed".parse().expect("a valid attribute name");
         for written in [json!({}), json!({"unitCode": "C62"})] {
-            let raw = RawValue::from_string(written.to_string()).expect("the fragment is JSON");
+            let raw = written.to_string();
             let refused = AttributeValue::from_fragment_node(speed.as_str(), JsonPiece::new(&raw)).expect_err("a replacement carries its value");
             assert!(refused.to_string().contains("value"), "{written}: {refused}");
 
@@ -645,7 +645,7 @@ mod tests {
 
     /// A Vehicle located by a square: one ring of five positions.
     fn located_vehicle() -> Entity {
-        serde_json::from_value(json!({
+        sonic_rs::from_value(&json!({
             "id": "urn:ngsi-ld:Vehicle:1",
             "type": "Vehicle",
             "location": {"type": "GeoProperty", "value": {"type": "Polygon", "coordinates": [[[0, 0], [1, 0], [1, 1], [0, 1], [0, 0]]]}}
@@ -689,7 +689,7 @@ mod tests {
         let (service, _writes) = recording_service().await;
         let context = admitted_context(&service, &ContextSpec::core_only()).await;
         for types in [json!("urn:ngsi-ld:null"), json!(["Vehicle", "urn:ngsi-ld:null"])] {
-            let entity: Entity = serde_json::from_value(json!({"id": "urn:ngsi-ld:Vehicle:1", "type": types})).expect("the compact model reads it");
+            let entity: Entity = sonic_rs::from_value(&json!({"id": "urn:ngsi-ld:Vehicle:1", "type": types})).expect("the compact model reads it");
             let refusal = service
                 .admit_entity_write::<CreateEntity>(&entity, &context, WrittenFamilies::Final)
                 .await
@@ -737,7 +737,7 @@ mod tests {
     /// document refuses at, so counting early changes no answer.
     #[tokio::test]
     async fn the_admission_refuses_values_at_the_limit_the_census_of_the_document_refuses_at() {
-        let probe: Entity = serde_json::from_value(json!({
+        let probe: Entity = sonic_rs::from_value(&json!({
             "id": "urn:ngsi-ld:Probe:1",
             "type": "Probe",
             "scope": ["/a", "/b"],
@@ -755,7 +755,7 @@ mod tests {
     /// census refuses at and an entity at the limit is admitted.
     #[tokio::test]
     async fn the_admission_counts_object_vocab_language_and_scope_members_as_the_census_does() {
-        let probe: Entity = serde_json::from_value(json!({
+        let probe: Entity = sonic_rs::from_value(&json!({
             "id": "urn:ngsi-ld:Probe:1",
             "type": "Probe",
             "scope": ["/a", "/b", "/c"],
@@ -773,7 +773,7 @@ mod tests {
     /// positions are budgeted as a normalized one's are.
     #[tokio::test]
     async fn a_concise_geo_property_is_budgeted_after_normalization() {
-        let concise: Entity = serde_json::from_value(json!({
+        let concise: Entity = sonic_rs::from_value(&json!({
             "id": "urn:ngsi-ld:Vehicle:1",
             "type": "Vehicle",
             "location": {"type": "Polygon", "coordinates": [[[0, 0], [1, 0], [1, 1], [0, 1], [0, 0]]]}

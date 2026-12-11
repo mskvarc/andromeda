@@ -16,6 +16,7 @@ use andromeda_ngsi_ld_geometry::{
     geometry_census::GeometryPositionLimit,
     typed_geometry_refusal::TypedGeometryRefusal,
 };
+use andromeda_ngsi_ld_number::json_value::json_error_text::JsonErrorText;
 use andromeda_ngsi_ld_representation::{
     compact_node::{CompactNode, NodeShape},
     string_literal::{StringForm, ValueObjectFault, value_object_text},
@@ -49,8 +50,8 @@ pub enum GeoValueRefusal {
     #[error(transparent)]
     Typed(#[from] TypedGeometryRefusal),
     /// The geometry object is no `GeoJSON` geometry object the reader reads.
-    #[error("the value is no GeoJSON geometry object: {0}")]
-    Written(#[source] serde_json::Error),
+    #[error("the value is no GeoJSON geometry object: {}", JsonErrorText::new(.0))]
+    Written(#[source] sonic_rs::Error),
     /// A string is no geometry clause 4.7.2 admits, or the value is neither a
     /// geometry object nor a string.
     #[error(transparent)]
@@ -132,7 +133,7 @@ fn typed(form: &GeometryForm) -> Geometry {
 #[cfg(test)]
 mod tests {
     use crate::attribute::geo_property_value::{GeoPropertyValue, GeoValueRefusal};
-    use andromeda_json_literal::piece::JsonPiece;
+    use andromeda_json_literal::raw_json::RawJson;
     use andromeda_ngsi_ld_geometry::{geojson::GeometryError, typed_geometry_refusal::TypedGeometryRefusal};
     use andromeda_ngsi_ld_representation::{
         compact_node::context_reading::ContextReading,
@@ -140,17 +141,17 @@ mod tests {
         core_term_aliases::CoreTermAliases,
         string_literal::{StringForm, ValueObjectFault},
     };
-    use serde_json::{Value, json, value::RawValue};
+    use sonic_rs::{Value, json};
 
     /// The text of `value` as raw JSON.
-    fn raw(value: &Value) -> Box<RawValue> {
-        RawValue::from_string(value.to_string()).expect("the fixture is JSON")
+    fn raw(value: &Value) -> RawJson {
+        RawJson::validated(value.to_string()).expect("the fixture is JSON")
     }
 
     /// The refusal of `value` read as a `GeoProperty` value through `reading`.
     fn refusal(value: &Value, reading: ContextReading<'_>) -> GeoValueRefusal {
         let text = raw(value);
-        GeoPropertyValue::from_node(reading.read(JsonPiece::new(&text))).expect_err("the value is refused")
+        GeoPropertyValue::from_node(reading.read(text.piece())).expect_err("the value is refused")
     }
 
     /// ETSI GS CIM 009 v1.9.1 clause 4.4 gives `type` and `id` alone a
@@ -194,7 +195,7 @@ mod tests {
     /// The value `value` reads as through the keyword spellings.
     fn read(value: &Value) -> GeoPropertyValue {
         let text = raw(value);
-        GeoPropertyValue::from_node(ContextReading::keyword_spellings().read(JsonPiece::new(&text))).expect("the value reads")
+        GeoPropertyValue::from_node(ContextReading::keyword_spellings().read(text.piece())).expect("the value reads")
     }
 
     /// JSON-LD 1.1 API section 6.3.2: under a default language, compaction
@@ -209,7 +210,12 @@ mod tests {
                 panic!("{written} reads as the string form: {read:?}");
             };
             pretty_assertions::assert_eq!((encoded.value().as_str(), encoded.form()), (geometry.as_str(), form));
-            pretty_assertions::assert_eq!(serde_json::to_value(&read).expect("serialises"), written);
+            pretty_assertions::assert_eq!(
+                sonic_rs::to_string(&read)
+                    .and_then(|text| sonic_rs::from_str::<Value>(&text))
+                    .expect("serialises"),
+                written
+            );
         }
     }
 
@@ -223,7 +229,12 @@ mod tests {
         ] {
             let read = read(&written);
             pretty_assertions::assert_eq!(read, GeoPropertyValue::Null(form), "{written}");
-            pretty_assertions::assert_eq!(serde_json::to_value(&read).expect("serialises"), written);
+            pretty_assertions::assert_eq!(
+                sonic_rs::to_string(&read)
+                    .and_then(|text| sonic_rs::from_str::<Value>(&text))
+                    .expect("serialises"),
+                written
+            );
         }
     }
 

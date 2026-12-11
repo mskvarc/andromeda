@@ -165,11 +165,11 @@ mod tests {
     use andromeda_ngsi_ld_model::registration::ContextSourceRegistration;
     use andromeda_ngsi_ld_query::source_merge::SourceMerge;
     use pretty_assertions::assert_eq;
-    use serde_json::json;
+    use sonic_rs::json;
 
     /// A stored registration of Vehicles in `mode`.
     fn registration(mode: &str) -> ContextSourceRegistration {
-        serde_json::from_value(json!({
+        sonic_rs::from_value(&json!({
             "id": "urn:ngsi-ld:ContextSourceRegistration:1",
             "type": "ContextSourceRegistration",
             "endpoint": "https://peer.example.org",

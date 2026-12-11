@@ -144,7 +144,7 @@ mod tests {
         pattern::Pattern,
         type_selection::TypeSelection,
     };
-    use serde_json::json;
+    use sonic_rs::json;
 
     fn uri(value: &str) -> Identifier {
         value.parse().expect("valid URI")
@@ -162,12 +162,12 @@ mod tests {
         raw.parse::<Pattern>().expect("valid pattern")
     }
 
-    fn entity_info(value: serde_json::Value) -> EntityInfo {
-        serde_json::from_value(value).expect("EntityInfo parses")
+    fn entity_info(value: &sonic_rs::Value) -> EntityInfo {
+        sonic_rs::from_value(value).expect("EntityInfo parses")
     }
 
-    fn block(value: serde_json::Value) -> RegistrationInfo {
-        serde_json::from_value(value).expect("information parses")
+    fn block(value: &sonic_rs::Value) -> RegistrationInfo {
+        sonic_rs::from_value(value).expect("information parses")
     }
 
     /// The five identifier conditions of clause 5.12, with the clause 5.2.8
@@ -188,22 +188,22 @@ mod tests {
             id_pattern: Some(&fleet),
         };
 
-        let unconstrained = entity_info(json!({"type": "Vehicle"}));
+        let unconstrained = entity_info(&json!({"type": "Vehicle"}));
         assert!(by_id.matches_entity_info(&unconstrained), "neither id nor idPattern matches any identifier");
         assert!(by_pattern.matches_entity_info(&unconstrained));
 
-        let exact = entity_info(json!({"type": "Vehicle", "id": "urn:ngsi-ld:Vehicle:1"}));
+        let exact = entity_info(&json!({"type": "Vehicle", "id": "urn:ngsi-ld:Vehicle:1"}));
         assert!(by_id.matches_entity_info(&exact), "a specified identifier equals the registered id");
         assert!(
             !by_pattern.matches_entity_info(&exact),
             "the specified pattern does not match the registered id"
         );
 
-        let fleet_member = entity_info(json!({"type": "Vehicle", "id": "urn:ngsi-ld:Fleet:7"}));
+        let fleet_member = entity_info(&json!({"type": "Vehicle", "id": "urn:ngsi-ld:Fleet:7"}));
         assert!(by_pattern.matches_entity_info(&fleet_member), "the specified pattern matches the registered id");
         assert!(!by_id.matches_entity_info(&fleet_member));
 
-        let registered_pattern = entity_info(json!({"type": "Vehicle", "idPattern": "urn:ngsi-ld:Vehicle:.*"}));
+        let registered_pattern = entity_info(&json!({"type": "Vehicle", "idPattern": "urn:ngsi-ld:Vehicle:.*"}));
         assert!(
             by_id.matches_entity_info(&registered_pattern),
             "a specified identifier matches the registered pattern"
@@ -213,7 +213,7 @@ mod tests {
             "both patterns present is taken as matching"
         );
 
-        let both = entity_info(json!({"type": "Vehicle", "id": "urn:ngsi-ld:Vehicle:9", "idPattern": "urn:ngsi-ld:Vehicle:.*"}));
+        let both = entity_info(&json!({"type": "Vehicle", "id": "urn:ngsi-ld:Vehicle:9", "idPattern": "urn:ngsi-ld:Vehicle:.*"}));
         assert!(
             !by_id.matches_entity_info(&both),
             "a registered id takes precedence over the registered pattern"
@@ -224,7 +224,7 @@ mod tests {
     /// not widen what the entry covers.
     #[test]
     fn a_concrete_entity_is_covered_by_a_registered_id_beside_a_pattern_only_through_that_id() {
-        let element = block(json!({"entities": [{"type": "https://example.org/Vehicle", "id": "urn:ngsi-ld:Vehicle:7", "idPattern": ".*"}]}));
+        let element = block(&json!({"entities": [{"type": "https://example.org/Vehicle", "id": "urn:ngsi-ld:Vehicle:7", "idPattern": ".*"}]}));
         let seven = uri("urn:ngsi-ld:Vehicle:7");
         let one = uri("urn:ngsi-ld:Vehicle:1");
         assert!(EntitySpecification::of_entity(&[], &seven).matches_entity_axis(&element));
@@ -233,10 +233,10 @@ mod tests {
 
     #[test]
     fn a_concrete_entity_is_covered_by_a_registered_pattern_alone_when_it_matches() {
-        let element = block(json!({"entities": [{"type": "https://example.org/Vehicle", "idPattern": "urn:ngsi-ld:Vehicle:.*"}]}));
+        let element = block(&json!({"entities": [{"type": "https://example.org/Vehicle", "idPattern": "urn:ngsi-ld:Vehicle:.*"}]}));
         assert!(EntitySpecification::of_entity(&[], &uri("urn:ngsi-ld:Vehicle:2")).matches_entity_axis(&element));
         assert!(!EntitySpecification::of_entity(&[], &uri("urn:ngsi-ld:Building:2")).matches_entity_axis(&element));
-        let unconstrained = block(json!({"entities": [{"type": "https://example.org/Vehicle"}]}));
+        let unconstrained = block(&json!({"entities": [{"type": "https://example.org/Vehicle"}]}));
         assert!(EntitySpecification::of_entity(&[], &uri("urn:ngsi-ld:Building:2")).matches_entity_axis(&unconstrained));
     }
 
@@ -244,7 +244,7 @@ mod tests {
     /// registration scoped to a type still covers an id-only request.
     #[test]
     fn a_concrete_entity_with_no_resolved_type_is_matched_on_its_identifier_alone() {
-        let element = block(json!({"entities": [{"type": "https://example.org/Vehicle"}]}));
+        let element = block(&json!({"entities": [{"type": "https://example.org/Vehicle"}]}));
         let id = uri("urn:ngsi-ld:Vehicle:1");
         let specification = EntitySpecification::of_entity(&[], &id);
         assert!(matches!(specification.types, TypeConstraint::Any));
@@ -260,10 +260,10 @@ mod tests {
         let vehicle = type_name("https://example.org/Vehicle");
         let building = type_name("https://example.org/Building");
         let id = uri("urn:ngsi-ld:Vehicle:1");
-        let vehicles = block(json!({"entities": [{"type": "https://example.org/Vehicle"}]}));
-        let devices = block(json!({"entities": [{"type": "https://example.org/Device"}]}));
-        let buildings = block(json!({"entities": [{"type": "https://example.org/Building"}]}));
-        let multi_type = block(json!({"entities": [{"type": ["https://example.org/Vehicle", "https://example.org/Device"]}]}));
+        let vehicles = block(&json!({"entities": [{"type": "https://example.org/Vehicle"}]}));
+        let devices = block(&json!({"entities": [{"type": "https://example.org/Device"}]}));
+        let buildings = block(&json!({"entities": [{"type": "https://example.org/Building"}]}));
+        let multi_type = block(&json!({"entities": [{"type": ["https://example.org/Vehicle", "https://example.org/Device"]}]}));
 
         let device_and_vehicle = [device.clone(), vehicle.clone()];
         let vehicle_and_device = [vehicle, device.clone()];
@@ -283,7 +283,7 @@ mod tests {
 
     #[test]
     fn a_block_registering_no_entity_matches_any_entity_specification() {
-        let element = block(json!({"propertyNames": ["speed"]}));
+        let element = block(&json!({"propertyNames": ["speed"]}));
         let selector = type_selector("Vehicle");
         let specification = EntitySpecification {
             types: TypeConstraint::Selector(&selector),
@@ -295,7 +295,7 @@ mod tests {
 
     #[test]
     fn the_type_selector_must_match_one_of_the_registered_types() {
-        let several = block(json!({"entities": [{"type": ["Vehicle", "Car"]}]}));
+        let several = block(&json!({"entities": [{"type": ["Vehicle", "Car"]}]}));
         let type_only = |raw: &str| {
             let selector = type_selector(raw);
             EntitySpecification {
@@ -314,7 +314,7 @@ mod tests {
     #[test]
     fn a_subscription_selector_becomes_one_specification() {
         let selector: EntitySelector<Expanded> =
-            serde_json::from_value(json!({"type": "https://example.org/Vehicle", "id": "urn:ngsi-ld:Vehicle:1"})).expect("parses");
+            sonic_rs::from_value(&json!({"type": "https://example.org/Vehicle", "id": "urn:ngsi-ld:Vehicle:1"})).expect("parses");
         let specification = EntitySpecification::from_selector(&selector);
         pretty_assertions::assert_eq!(specification.ids.len(), 1);
         assert!(specification.id_pattern.is_none());

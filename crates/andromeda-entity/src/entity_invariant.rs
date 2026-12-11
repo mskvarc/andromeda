@@ -11,6 +11,7 @@ use andromeda_ngsi_ld_lexicon::{
     reference::NgsiLdReferenceError,
 };
 use andromeda_ngsi_ld_model::node_refusal::RefusedNode;
+use andromeda_ngsi_ld_number::json_value::json_error_text::JsonErrorText;
 use andromeda_retry::retry_number::RetryNumberError;
 use thiserror::Error;
 
@@ -22,8 +23,8 @@ pub enum EntityInvariant {
     #[error("the expanded name of an entity member is not an attribute name: {0}")]
     ReservedMemberName(#[source] NgsiLdReferenceError),
     /// An entity state could not be written in its expanded form.
-    #[error("an entity state could not be written in expanded form: {0}")]
-    StateEncoding(#[source] serde_json::Error),
+    #[error("an entity state could not be written in expanded form: {}", JsonErrorText::new(.0))]
+    StateEncoding(#[source] sonic_rs::Error),
     /// A stored entity, compacted, did not read back as a compact entity: data
     /// the write path admitted is always readable.
     #[error("a stored entity did not read back as a compact entity: {0}")]

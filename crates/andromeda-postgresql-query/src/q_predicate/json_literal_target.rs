@@ -239,7 +239,7 @@ mod tests {
         ];
         for operand in operands {
             let held = literal_json(&operand).expect("a JSON value equals the operand");
-            assert!(serde_json::from_str::<serde_json::Value>(&held).is_ok(), "{held}");
+            assert!(sonic_rs::from_str::<sonic_rs::Value>(&held).is_ok(), "{held}");
         }
     }
 

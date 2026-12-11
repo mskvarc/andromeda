@@ -184,7 +184,7 @@ mod tests {
         operation::{mutation_error::MutationError, selection::DatasetSelection},
     };
     use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Identifier};
-    use serde_json::json;
+    use sonic_rs::json;
 
     fn scoped() -> EntityState {
         let document = json!([{
@@ -193,7 +193,7 @@ mod tests {
             "https://uri.etsi.org/ngsi-ld/scope": [{"@value": "/a"}],
             "https://example.org/speed": [{"@type": ["https://uri.etsi.org/ngsi-ld/Property"], "https://uri.etsi.org/ngsi-ld/hasValue": [{"@value": 1}]}]
         }]);
-        EntityState::from_slice(&serde_json::to_vec(&document).expect("JSON")).expect("a stored entity")
+        EntityState::from_slice(&sonic_rs::to_vec(&document).expect("JSON")).expect("a stored entity")
     }
 
     fn name(iri: &str) -> AttributeName {

@@ -15,7 +15,7 @@ use crate::{
     request_json_value_limit::RequestJsonValueLimit,
     top_level_member::{IdMember, TopLevelMember},
 };
-use andromeda_json_literal::JsonLiteral;
+use andromeda_json_literal::{JsonLiteral, piece::JsonPiece};
 use andromeda_ngsi_ld_number::json_value::{
     json_pointer::PathSegment,
     text_admission::{JsonTextRefusal, LimitedTextRefusal, admit_json_text_within, admit_observed_json_text},
@@ -26,7 +26,6 @@ use andromeda_ngsi_ld_representation::{
     embedded_context_admission::{EmbeddedContext, EmbeddedContextSearch, at_document_top_level},
 };
 use serde::de::Error as DeserializeError;
-use serde_json::value::RawValue;
 
 /// The walk reached no value: a text the admission refuses for its syntax.
 const NO_VALUE: &str = "the request body holds no JSON value";
@@ -34,10 +33,10 @@ const NO_VALUE: &str = "the request body holds no JSON value";
 /// The members at the top of one object of a body, as written.
 #[derive(Debug, Default)]
 struct WrittenMembers<'t> {
-    /// The `@context` member.
-    context: Option<&'t RawValue>,
-    /// The `id` member, spelled `id` or `@id`.
-    id: Option<&'t RawValue>,
+    /// The `@context` member, the text of its value.
+    context: Option<&'t str>,
+    /// The `id` member, spelled `id` or `@id`, the text of its value.
+    id: Option<&'t str>,
 }
 
 impl WrittenMembers<'_> {
@@ -47,13 +46,13 @@ impl WrittenMembers<'_> {
     ///
     /// Returns the reader's failure for a `@context` that is no admissible
     /// literal, which a text the admission accepted never holds.
-    fn read(self) -> Result<ObjectEnvelope, serde_json::Error> {
+    fn read(self) -> Result<ObjectEnvelope, sonic_rs::Error> {
         let context = self
             .context
-            .map(|written| JsonLiteral::admit_raw(written).map_err(serde_json::Error::custom))
+            .map(|written| JsonLiteral::admit_raw(JsonPiece::new(written)).map_err(sonic_rs::Error::custom))
             .transpose()?;
-        let id = self.id.map(|written| serde_json::from_str::<IdMember>(written.get())).transpose()?;
-        Ok(ObjectEnvelope::new(context, id.and_then(|IdMember(id)| id)))
+        let id = self.id.and_then(|written| IdMember::written(JsonPiece::new(written)).0);
+        Ok(ObjectEnvelope::new(context, id))
     }
 }
 
@@ -120,8 +119,8 @@ impl<'t> BodyText<'t> {
     /// Returns the reader's failure for a text whose root the walk never
     /// reached, or whose top-level `@context` is no admissible literal, which
     /// a text the admission accepted never is.
-    pub(crate) fn into_parts(self) -> Result<(BodyEnvelope, Option<EmbeddedContext>), serde_json::Error> {
-        let envelope = match self.top_level.ok_or_else(|| serde_json::Error::custom(NO_VALUE))? {
+    pub(crate) fn into_parts(self) -> Result<(BodyEnvelope, Option<EmbeddedContext>), sonic_rs::Error> {
+        let envelope = match self.top_level.ok_or_else(|| sonic_rs::Error::custom(NO_VALUE))? {
             WrittenTopLevel::Object(members) => BodyEnvelope::Object(members.read()?),
             WrittenTopLevel::Array(items) => BodyEnvelope::Array(
                 items
@@ -170,7 +169,7 @@ impl<'t> TextObserver<'t> for BodyText<'t> {
         }
     }
 
-    fn captured(&mut self, object: TextLocation<'_, 't>, name: &str, value: &'t RawValue) {
+    fn captured(&mut self, object: TextLocation<'_, 't>, name: &str, value: &'t str) {
         let Some(members) = self.members_at(object) else {
             return;
         };
@@ -214,10 +213,10 @@ mod tests {
             "null",
             "\"text\"",
             "0.5",
-            r#"{"$serde_json::private::Number":"5"}"#,
+            r#"{"$number":"5"}"#,
             "{}",
         ] {
-            let scanned = BodyEnvelope::read(text.as_bytes()).expect("valid JSON");
+            let scanned = BodyEnvelope::read(text).expect("valid JSON");
             pretty_assertions::assert_eq!(format!("{:?}", walked(text).0), format!("{scanned:?}"), "{text}");
         }
     }

@@ -215,7 +215,7 @@ mod tests {
     };
     use andromeda_tenancy::tenant_ref::TenantRef;
     use chrono::{DateTime, TimeDelta, Utc};
-    use serde_json::json;
+    use sonic_rs::json;
     use std::sync::Arc;
 
     fn processor(store: &Arc<ClaimRecordingStore>) -> NotificationProcessor {
@@ -236,7 +236,7 @@ mod tests {
     /// A change-driven subscription on every Vehicle that expires at
     /// `expires_at`.
     fn expiring_at(expires_at: DateTime<Utc>) -> CompiledSubscription {
-        let subscription = serde_json::from_value(json!({
+        let subscription = sonic_rs::from_value(&json!({
             "id": "urn:ngsi-ld:Subscription:expiring",
             "type": "Subscription",
             "entities": [{"type": "https://example.org/Vehicle"}],
@@ -262,7 +262,7 @@ mod tests {
 
     fn vehicle() -> Arc<EntityState> {
         let document = json!([{"@id": "urn:ngsi-ld:Vehicle:1", "@type": ["https://example.org/Vehicle"]}]);
-        Arc::new(EntityState::from_slice(&serde_json::to_vec(&document).expect("JSON")).expect("a stored entity decodes"))
+        Arc::new(EntityState::from_slice(&sonic_rs::to_vec(&document).expect("JSON")).expect("a stored entity decodes"))
     }
 
     /// Notify `subscription` of the creation of a Vehicle evaluated at

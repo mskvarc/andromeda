@@ -121,7 +121,7 @@ mod tests {
         ] {
             assert_eq!(SpatialConsistency::from_str(spelling), Ok(mode));
             assert_eq!(mode.to_string(), spelling);
-            assert_eq!(serde_json::to_value(mode).expect("serialisable"), serde_json::Value::from(spelling));
+            assert_eq!(sonic_rs::to_value(&mode).expect("serialisable"), sonic_rs::Value::from(spelling));
         }
     }
 }

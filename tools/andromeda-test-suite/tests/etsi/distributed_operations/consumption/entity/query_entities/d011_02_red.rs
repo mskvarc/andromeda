@@ -21,7 +21,7 @@ use ngsi_ld::{
     model::NgsiLdMediaType,
     registration::RegistrationMode,
 };
-use serde_json::{Value, json};
+use sonic_rs::{Array, JsonContainerTrait, Value, json};
 
 /// The terms of the `@context` the cases register.
 const TERMS: [&str; 4] = ["Vehicle", "brandName", "isParked", "providedBy"];
@@ -43,7 +43,7 @@ async fn redirect_source(broker: &BrokerClient, namespace: &Namespace, rule: imp
 
 /// The expectations of the cases on the answer `body`: the one Vehicle of the source.
 fn expect_source_vehicle(body: &Value, namespace: &Namespace) {
-    expect_that!(body.as_array().map(Vec::len), some(eq(1)));
+    expect_that!(body.as_array().map(Array::len), some(eq(1)));
     expect_that!(listed_ids(body), contains(eq(&namespace.urn_text("Vehicle", 1).as_str())));
 }
 

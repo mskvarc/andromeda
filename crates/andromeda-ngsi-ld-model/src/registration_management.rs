@@ -66,32 +66,39 @@ pub struct RegistrationManagementInfo {
 mod tests {
     use crate::registration_management::{LocalScope, RegistrationManagementInfo};
     use andromeda_ngsi_ld_lexicon::positive_milliseconds::PositiveMilliseconds;
-    use serde_json::json;
+    use sonic_rs::json;
 
     #[test]
     fn every_clause_5_2_34_member_round_trips_through_its_wire_shape() {
         let wire = json!({"cacheDuration": "PT10S", "cooldown": 500, "localOnly": true, "timeout": 3000});
-        let parsed: RegistrationManagementInfo = serde_json::from_value(wire.clone()).expect("management parses");
+        let parsed: RegistrationManagementInfo = sonic_rs::from_value(&wire).expect("management parses");
         pretty_assertions::assert_eq!(parsed.local_only, Some(LocalScope::LocalOnly));
         pretty_assertions::assert_eq!(parsed.cooldown.map(PositiveMilliseconds::get), Some(500));
         pretty_assertions::assert_eq!(parsed.timeout.map(PositiveMilliseconds::get), Some(3000));
-        pretty_assertions::assert_eq!(serde_json::to_value(&parsed).expect("serialises"), wire);
+        pretty_assertions::assert_eq!(
+            sonic_rs::to_string(&parsed)
+                .and_then(|text| sonic_rs::from_str::<sonic_rs::Value>(&text))
+                .expect("serialises"),
+            wire
+        );
     }
 
     #[test]
     fn local_only_false_is_the_cascading_scope() {
-        let parsed: RegistrationManagementInfo = serde_json::from_value(json!({"localOnly": false})).expect("management parses");
+        let parsed: RegistrationManagementInfo = sonic_rs::from_value(&json!({"localOnly": false})).expect("management parses");
         pretty_assertions::assert_eq!(parsed.local_only, Some(LocalScope::Cascading));
-        pretty_assertions::assert_eq!(serde_json::to_value(&parsed).expect("serialises"), json!({"localOnly": false}));
+        pretty_assertions::assert_eq!(
+            sonic_rs::to_string(&parsed)
+                .and_then(|text| sonic_rs::from_str::<sonic_rs::Value>(&text))
+                .expect("serialises"),
+            json!({"localOnly": false})
+        );
     }
 
     #[test]
     fn a_zero_or_negative_cooldown_or_timeout_is_rejected() {
         for wire in [json!({"cooldown": 0}), json!({"cooldown": -5}), json!({"timeout": 0}), json!({"timeout": -1})] {
-            assert!(
-                serde_json::from_value::<RegistrationManagementInfo>(wire.clone()).is_err(),
-                "{wire} must be rejected"
-            );
+            assert!(sonic_rs::from_value::<RegistrationManagementInfo>(&wire).is_err(), "{wire} must be rejected");
         }
     }
 
@@ -99,18 +106,23 @@ mod tests {
     /// grammar, so a zero duration is accepted and written back as it came.
     #[test]
     fn a_zero_cache_duration_round_trips() {
-        let management: RegistrationManagementInfo = serde_json::from_value(json!({"cacheDuration": "PT0S"})).expect("a zero duration is valid");
-        pretty_assertions::assert_eq!(serde_json::to_value(&management).expect("serialises"), json!({"cacheDuration": "PT0S"}));
+        let management: RegistrationManagementInfo = sonic_rs::from_value(&json!({"cacheDuration": "PT0S"})).expect("a zero duration is valid");
+        pretty_assertions::assert_eq!(
+            sonic_rs::to_string(&management)
+                .and_then(|text| sonic_rs::from_str::<sonic_rs::Value>(&text))
+                .expect("serialises"),
+            json!({"cacheDuration": "PT0S"})
+        );
     }
 
     #[test]
     fn a_cache_duration_that_is_not_iso_8601_is_rejected() {
-        assert!(serde_json::from_value::<RegistrationManagementInfo>(json!({"cacheDuration": "10s"})).is_err());
-        assert!(serde_json::from_value::<RegistrationManagementInfo>(json!({"cacheDuration": "PT10S"})).is_ok());
+        assert!(sonic_rs::from_value::<RegistrationManagementInfo>(&json!({"cacheDuration": "10s"})).is_err());
+        assert!(sonic_rs::from_value::<RegistrationManagementInfo>(&json!({"cacheDuration": "PT10S"})).is_ok());
     }
 
     #[test]
     fn a_member_outside_table_5_2_34_1_is_rejected() {
-        assert!(serde_json::from_value::<RegistrationManagementInfo>(json!({"managementInterval": {"startAt": "2020-01-01T00:00:00Z"}})).is_err());
+        assert!(sonic_rs::from_value::<RegistrationManagementInfo>(&json!({"managementInterval": {"startAt": "2020-01-01T00:00:00Z"}})).is_err());
     }
 }

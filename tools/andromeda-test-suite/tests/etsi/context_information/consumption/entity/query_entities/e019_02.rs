@@ -22,7 +22,7 @@ use ngsi_ld::{
     model::{AttributeName, CORE_CONTEXT, NgsiLdMediaType},
     query::{EntitySelector, SelectorType},
 };
-use serde_json::{Value, json};
+use sonic_rs::{Value, json};
 
 /// The terms of the `@context` of the type and attribute cases.
 const VEHICLE_TERMS: [&str; 4] = ["Building", "Vehicle", "brandName", "isParked"];
@@ -53,11 +53,13 @@ fn is_parked(namespace: &Namespace) -> Value {
 
 /// The Vehicle `urn:ngsi-ld:Vehicle:<ns>-<suffix>` as the POST interaction answers it with the vocabulary of the case.
 fn vehicle_expected(namespace: &Namespace, suffix: &str) -> Result<Value> {
+    let key_brand_name = namespace.expanded_term("brandName")?;
+    let key_is_parked = namespace.expanded_term("isParked")?;
     Ok(json!({
         "id": namespace.urn_text("Vehicle", suffix),
         "type": namespace.expanded_term("Vehicle")?,
-        namespace.expanded_term("brandName")?: {"type": "Property", "value": "Mercedes"},
-        namespace.expanded_term("isParked")?: is_parked(namespace),
+        key_brand_name: {"type": "Property", "value": "Mercedes"},
+        key_is_parked: is_parked(namespace),
     }))
 }
 

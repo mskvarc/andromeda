@@ -14,7 +14,7 @@ use ngsi_ld::{
     model::{Attribute, Entity, JsonProperty, NgsiLdMediaType, RawJson},
     subscription::{ChangeReporting, Endpoint, NotificationParams, NotificationTrigger, Subscription},
 };
-use serde_json::json;
+use sonic_rs::json;
 
 /// Pins: a Subscription with `showChanges` whose `jsonldContext` is a stored @context giving the term of the
 /// `JsonProperty` an `@nest` target, so the current state and the previous state of the touched Attribute are each

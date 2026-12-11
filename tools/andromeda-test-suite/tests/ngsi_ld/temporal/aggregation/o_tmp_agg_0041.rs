@@ -15,7 +15,7 @@ use ngsi_ld::{
     model::{NgsiLdMediaType, Property, Relationship, evolution::TemporalEntity},
     query::temporal_query::AggregationMethods,
 };
-use serde_json::Value;
+use sonic_rs::Value;
 
 /// Pins: avg, min, max, `totalCount` and `distinctCount` over a number, a string and a Relationship answer per
 /// type: 150, 100, 200, 2, 2 for the number; null, closed, open, 2, 2 for the string; null, 2 and 2 for the
@@ -56,12 +56,12 @@ async fn o_tmp_agg_0041_numbers_strings_and_relationships_aggregate_each_by_its_
     for (method, expected) in [("avg", 150.0), ("min", 100.0), ("max", 200.0), ("totalCount", 2.0), ("distinctCount", 2.0)] {
         expect_that!(body, json_number_equals(&format!("$.speed.{method}[0][0]"), expected));
     }
-    expect_that!(body, json_equals("$.status.avg[0][0]", Value::Null));
+    expect_that!(body, json_equals("$.status.avg[0][0]", Value::default()));
     expect_that!(body, json_equals("$.status.min[0][0]", "closed"));
     expect_that!(body, json_equals("$.status.max[0][0]", "open"));
     expect_that!(body, json_number_equals("$.status.totalCount[0][0]", 2.0));
     expect_that!(body, json_number_equals("$.status.distinctCount[0][0]", 2.0));
-    expect_that!(body, json_equals("$.isParked.avg[0][0]", Value::Null));
+    expect_that!(body, json_equals("$.isParked.avg[0][0]", Value::default()));
     expect_that!(body, json_number_equals("$.isParked.totalCount[0][0]", 2.0));
     expect_that!(body, json_number_equals("$.isParked.distinctCount[0][0]", 2.0));
     expect_that!(body, json_equals("$.isParked.type", "Relationship"));

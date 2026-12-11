@@ -210,11 +210,11 @@ mod tests {
     };
     use andromeda_ngsi_ld_model::entity::Entity;
     use andromeda_ngsi_ld_representation::sys_attrs::SysAttrsInclusion;
-    use serde_json::json;
+    use sonic_rs::json;
     use std::{collections::BTreeMap, num::NonZeroU32, sync::Arc};
 
     fn entity(id: &str) -> Entity {
-        serde_json::from_value(json!({"id": id, "type": "Thing"})).expect("entity")
+        sonic_rs::from_value(&json!({"id": id, "type": "Thing"})).expect("entity")
     }
 
     fn key(sys_attrs: SysAttrsInclusion) -> RenderingKey {

@@ -13,7 +13,7 @@ use andromeda_test_suite::{
 use googletest::prelude::*;
 use http::StatusCode;
 use ngsi_ld::http::operation::SummaryDetails;
-use serde_json::{Map, json};
+use sonic_rs::{JsonContainerTrait, Object, json};
 
 /// The terms of the case's `@context`.
 const TERMS: [&str; 9] = [
@@ -47,7 +47,7 @@ async fn e022_01_01_without_json_ld_context() -> Result<()> {
     let received = tenant.with_responses().entity_types().list().details(SummaryDetails::Explicit).send().await;
     verify_that!(&received, answered(StatusCode::OK))?;
     let body = json_body(&received?)?;
-    expect_that!(body.as_object().map(Map::len), some(le(3)));
+    expect_that!(body.as_object().map(Object::len), some(le(3)));
     expect_that!(
         &body,
         matches_document(json!({
@@ -89,7 +89,7 @@ async fn e022_01_02_with_json_ld_context() -> Result<()> {
         .await;
     verify_that!(&received, answered(StatusCode::OK))?;
     let body = json_body(&received?)?;
-    expect_that!(body.as_object().map(Map::len), some(le(3)));
+    expect_that!(body.as_object().map(Object::len), some(le(3)));
     expect_that!(
         &body,
         matches_document(json!({

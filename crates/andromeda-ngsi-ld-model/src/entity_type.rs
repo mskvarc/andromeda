@@ -56,28 +56,38 @@ mod tests {
 
     #[test]
     fn an_entity_type_value_keeps_the_single_and_array_wire_forms_apart() {
-        let single: EntityTypeValue = serde_json::from_value(serde_json::json!("Building")).expect("single");
-        pretty_assertions::assert_eq!(serde_json::to_value(&single).expect("serialises"), serde_json::json!("Building"));
+        let single: EntityTypeValue = sonic_rs::from_value(&sonic_rs::json!("Building")).expect("single");
+        pretty_assertions::assert_eq!(
+            sonic_rs::to_string(&single)
+                .and_then(|text| sonic_rs::from_str::<sonic_rs::Value>(&text))
+                .expect("serialises"),
+            sonic_rs::json!("Building")
+        );
         pretty_assertions::assert_eq!(single.iter().count(), 1);
 
-        let multiple: EntityTypeValue = serde_json::from_value(serde_json::json!(["Building", "Venue"])).expect("multiple");
-        pretty_assertions::assert_eq!(serde_json::to_value(&multiple).expect("serialises"), serde_json::json!(["Building", "Venue"]));
+        let multiple: EntityTypeValue = sonic_rs::from_value(&sonic_rs::json!(["Building", "Venue"])).expect("multiple");
+        pretty_assertions::assert_eq!(
+            sonic_rs::to_string(&multiple)
+                .and_then(|text| sonic_rs::from_str::<sonic_rs::Value>(&text))
+                .expect("serialises"),
+            sonic_rs::json!(["Building", "Venue"])
+        );
         pretty_assertions::assert_eq!(multiple.iter().count(), 2);
     }
 
     #[test]
     fn a_malformed_type_name_and_a_type_of_another_kind_are_refused_for_different_reasons() {
-        let malformed = serde_json::from_str::<EntityTypeValue>(r#""Bio-geographicalRegion""#).expect_err("a hyphenated name");
+        let malformed = sonic_rs::from_str::<EntityTypeValue>(r#""Bio-geographicalRegion""#).expect_err("a hyphenated name");
         assert!(
             malformed.to_string().contains("a name must be a term, a compact IRI or an absolute IRI"),
             "{malformed}"
         );
-        let in_array = serde_json::from_str::<EntityTypeValue>(r#"["Building", "Bio-geographicalRegion"]"#).expect_err("a hyphenated name");
+        let in_array = sonic_rs::from_str::<EntityTypeValue>(r#"["Building", "Bio-geographicalRegion"]"#).expect_err("a hyphenated name");
         assert!(
             in_array.to_string().contains("a name must be a term, a compact IRI or an absolute IRI"),
             "{in_array}"
         );
-        let number = serde_json::from_str::<EntityTypeValue>("42").expect_err("a number");
+        let number = sonic_rs::from_str::<EntityTypeValue>("42").expect_err("a number");
         assert!(number.to_string().contains("expected a string or an array of strings"), "{number}");
     }
 }

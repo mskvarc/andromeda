@@ -365,12 +365,12 @@ mod tests {
     };
     use andromeda_json_literal::JsonLiteral;
     use andromeda_ngsi_ld_vocabulary::NGSI_LD_CORE_CONTEXT_URL;
-    use serde_json::json;
+    use sonic_rs::json;
 
     /// The base the definitions below set.
     const BASE: &str = "http://example.org/things/";
 
-    fn literal(value: &serde_json::Value) -> JsonLiteral {
+    fn literal(value: &sonic_rs::Value) -> JsonLiteral {
         JsonLiteral::admit(&value.to_string()).expect("an admissible context")
     }
 
@@ -438,7 +438,7 @@ mod tests {
             (json!({"@import": core, "@base": BASE}), json!({"@import": core})),
         ] {
             let context = literal(&written);
-            let without: serde_json::Value = serde_json::from_str(without_base(&context).expect("admissible").text()).expect("JSON");
+            let without: sonic_rs::Value = sonic_rs::from_str(without_base(&context).expect("admissible").text()).expect("JSON");
             pretty_assertions::assert_eq!(without, expected, "{written}");
         }
         let unbased = literal(&json!([core, {"t": "https://example.com/t"}]));

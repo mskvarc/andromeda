@@ -98,9 +98,9 @@ mod tests {
         subscription_request::SubscriptionRequest,
     };
     use andromeda_ngsi_ld_representation::compact_node::context_reading::ContextReading;
-    use serde_json::json;
+    use sonic_rs::{JsonContainerTrait, JsonValueMutTrait, json};
 
-    fn request(wire: &serde_json::Value) -> SubscriptionRequest {
+    fn request(wire: &sonic_rs::Value) -> SubscriptionRequest {
         SubscriptionRequest::from_request_text(wire.to_string().as_bytes(), ContextReading::keyword_spellings()).expect("a readable request")
     }
 
@@ -130,7 +130,7 @@ mod tests {
         }
     }
 
-    fn subscription(members: &serde_json::Value) -> Subscription {
+    fn subscription(members: &sonic_rs::Value) -> Subscription {
         let mut wire = json!({
             "id": "urn:ngsi-ld:Subscription:1",
             "type": "Subscription",
@@ -140,9 +140,9 @@ mod tests {
             "modifiedAt": "2024-01-01T00:00:00Z"
         });
         if let (Some(target), Some(extra)) = (wire.as_object_mut(), members.as_object()) {
-            target.extend(extra.iter().map(|(key, value)| (key.clone(), value.clone())));
+            target.extend(extra);
         }
-        serde_json::from_value(wire).expect("a valid subscription")
+        sonic_rs::from_value(&wire).expect("a valid subscription")
     }
 
     fn variant() -> EntitySubscriptionVariant {

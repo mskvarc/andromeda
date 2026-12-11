@@ -32,6 +32,7 @@ use crate::{
 };
 use andromeda_http_headers::language::LanguageFilter;
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Identifier};
+use andromeda_ngsi_ld_number::json_value::json_error_text::JsonErrorText;
 use andromeda_ngsi_ld_query::{
     dataset_selector::DatasetSelector,
     ordering::ordering_parameters::OrderingParameters,
@@ -101,8 +102,8 @@ pub struct FollowUpInputs<'a> {
 
 /// The inputs of a request could not be written as bytes.
 #[derive(Debug, Error)]
-#[error("the inputs of an entity map request cannot be written: {0}")]
-pub struct FollowUpInputsError(#[from] serde_json::Error);
+#[error("the inputs of an entity map request cannot be written: {}", JsonErrorText::without_position(.0))]
+pub struct FollowUpInputsError(#[from] sonic_rs::Error);
 
 impl<'a> FollowUpInputs<'a> {
     /// The inputs of Query Entities through either binding, and of Create
@@ -180,7 +181,7 @@ impl<'a> FollowUpInputs<'a> {
     /// [`FollowUpInputsError`] when a value cannot be written, which no value
     /// the request boundary admitted does.
     pub fn record(&self) -> Result<Vec<u8>, FollowUpInputsError> {
-        Ok(serde_json::to_vec(self)?)
+        Ok(sonic_rs::to_vec(self)?)
     }
 }
 

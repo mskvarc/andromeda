@@ -274,7 +274,7 @@ impl<'a: 'n, 'n, N: CompactNode<'n>> CompactNode<'n> for ContainedNode<'a, N> {
         self.node.literal()
     }
 
-    fn decoded_by<T, S: for<'de> DeserializeSeed<'de, Value = T>>(self, seed: S) -> Result<T, serde_json::Error> {
+    fn decoded_by<T, S: for<'de> DeserializeSeed<'de, Value = T>>(self, seed: S) -> Result<T, sonic_rs::Error> {
         self.node.decoded_by(seed)
     }
 
@@ -305,7 +305,7 @@ impl<'a: 'n, 'n, N: CompactNode<'n>> CompactNode<'n> for ContainedNode<'a, N> {
         self.node.checked_type_names()
     }
 
-    fn decoded_through<T, S: for<'de> DeserializeSeed<'de, Value = T>>(self, seed: S, reading: ContextReading<'_>) -> Result<T, serde_json::Error> {
+    fn decoded_through<T, S: for<'de> DeserializeSeed<'de, Value = T>>(self, seed: S, reading: ContextReading<'_>) -> Result<T, sonic_rs::Error> {
         self.node.decoded_through(seed, reading.with_containers(self.containers))
     }
 
@@ -329,7 +329,6 @@ mod tests {
         container_terms::{ContainerTerms, TermContainer},
     };
     use andromeda_json_literal::piece::JsonPiece;
-    use serde_json::value::RawValue;
 
     /// The containers a `@set` type alias, an `@index` map and a `@nest`
     /// alias give.
@@ -368,43 +367,43 @@ mod tests {
 
     #[test]
     fn an_array_of_one_under_a_set_term_is_its_value() {
-        let text = RawValue::from_string(r#"{"tps": ["Property"], "other": ["x"]}"#.to_owned()).expect("JSON");
+        let text = r#"{"tps": ["Property"], "other": ["x"]}"#;
         let containers = containers();
-        let node = ContainedNode::new(JsonPiece::new(&text), &containers);
+        let node = ContainedNode::new(JsonPiece::new(text), &containers);
         pretty_assertions::assert_eq!(member_kinds(node), kinds(&[("tps", "string"), ("other", "array")]));
     }
 
     #[test]
     fn a_set_term_holding_several_values_is_read_as_written() {
-        let text = RawValue::from_string(r#"{"tps": ["a", "b"]}"#.to_owned()).expect("JSON");
+        let text = r#"{"tps": ["a", "b"]}"#;
         let containers = containers();
-        let node = ContainedNode::new(JsonPiece::new(&text), &containers);
+        let node = ContainedNode::new(JsonPiece::new(text), &containers);
         pretty_assertions::assert_eq!(member_kinds(node), kinds(&[("tps", "array")]));
     }
 
     #[test]
     fn a_map_of_one_key_is_the_value_under_it() {
-        let text = RawValue::from_string(r#"{"speed": {"@none": {"type": "Property", "value": 50}}}"#.to_owned()).expect("JSON");
+        let text = r#"{"speed": {"@none": {"type": "Property", "value": 50}}}"#;
         let containers = containers();
-        let node = ContainedNode::new(JsonPiece::new(&text), &containers);
+        let node = ContainedNode::new(JsonPiece::new(text), &containers);
         let speed = node.member("speed").expect("the member");
         pretty_assertions::assert_eq!(speed.member("value").map(|value| matches!(value.shape(), NodeShape::Number(_))), Some(true));
     }
 
     #[test]
     fn a_map_of_no_key_is_read_as_written() {
-        let text = RawValue::from_string(r#"{"speed": {}}"#.to_owned()).expect("JSON");
+        let text = r#"{"speed": {}}"#;
         let containers = containers();
-        let node = ContainedNode::new(JsonPiece::new(&text), &containers);
+        let node = ContainedNode::new(JsonPiece::new(text), &containers);
         let speed = node.member("speed").expect("the member");
         assert!(matches!(speed.shape(), NodeShape::Object(members) if members.is_empty()));
     }
 
     #[test]
     fn the_members_under_a_nest_alias_belong_to_its_object() {
-        let text = RawValue::from_string(r#"{"id": "urn:x", "n": {"brand": "a", "n": {"model": "b"}}}"#.to_owned()).expect("JSON");
+        let text = r#"{"id": "urn:x", "n": {"brand": "a", "n": {"model": "b"}}}"#;
         let containers = containers();
-        let node = ContainedNode::new(JsonPiece::new(&text), &containers);
+        let node = ContainedNode::new(JsonPiece::new(text), &containers);
         pretty_assertions::assert_eq!(member_kinds(node), kinds(&[("id", "string"), ("brand", "string"), ("model", "string")]));
     }
 
@@ -412,9 +411,9 @@ mod tests {
     /// if written in the node holding the `@nest` alias, at any depth.
     #[test]
     fn members_under_nested_nest_aliases_are_lifted_in_written_order() {
-        let text = RawValue::from_string(r#"{"a": 1, "n": {"b": 2, "n": {"c": 3, "n": {"d": 4}}}, "e": 5}"#.to_owned()).expect("JSON");
+        let text = r#"{"a": 1, "n": {"b": 2, "n": {"c": 3, "n": {"d": 4}}}, "e": 5}"#;
         let containers = containers();
-        let node = ContainedNode::new(JsonPiece::new(&text), &containers);
+        let node = ContainedNode::new(JsonPiece::new(text), &containers);
         pretty_assertions::assert_eq!(
             member_kinds(node),
             kinds(&[("a", "number"), ("b", "number"), ("c", "number"), ("d", "number"), ("e", "number")])
@@ -423,9 +422,9 @@ mod tests {
 
     #[test]
     fn a_nest_alias_holding_no_object_is_read_as_written() {
-        let text = RawValue::from_string(r#"{"n": 5, "m": [1]}"#.to_owned()).expect("JSON");
+        let text = r#"{"n": 5, "m": [1]}"#;
         let containers = containers();
-        let node = ContainedNode::new(JsonPiece::new(&text), &containers);
+        let node = ContainedNode::new(JsonPiece::new(text), &containers);
         pretty_assertions::assert_eq!(member_kinds(node), kinds(&[("n", "number"), ("m", "array")]));
     }
 
@@ -461,17 +460,17 @@ mod tests {
 
     #[test]
     fn a_map_of_two_keys_is_the_array_of_its_values_in_written_order() {
-        let text = RawValue::from_string(r#"{"speed": {"b": 1, "a": 2}}"#.to_owned()).expect("JSON");
+        let text = r#"{"speed": {"b": 1, "a": 2}}"#;
         let containers = containers();
-        let node = ContainedNode::new(JsonPiece::new(&text), &containers);
+        let node = ContainedNode::new(JsonPiece::new(text), &containers);
         pretty_assertions::assert_eq!(numbers(node.member("speed").expect("the member")), vec!["1".to_owned(), "2".to_owned()]);
     }
 
     #[test]
     fn a_map_key_holding_an_array_gives_its_elements_their_places() {
-        let text = RawValue::from_string(r#"{"speed": {"a": [1, 2], "b": 3, "c": [4]}}"#.to_owned()).expect("JSON");
+        let text = r#"{"speed": {"a": [1, 2], "b": 3, "c": [4]}}"#;
         let containers = containers();
-        let node = ContainedNode::new(JsonPiece::new(&text), &containers);
+        let node = ContainedNode::new(JsonPiece::new(text), &containers);
         pretty_assertions::assert_eq!(
             numbers(node.member("speed").expect("the member")),
             vec!["1".to_owned(), "2".to_owned(), "3".to_owned(), "4".to_owned()]
@@ -482,9 +481,9 @@ mod tests {
     /// of that key, and an array among them is a value of its own.
     #[test]
     fn a_map_key_holding_nested_arrays_flattens_one_level() {
-        let text = RawValue::from_string(r#"{"speed": {"a": [[1, 2]], "b": 3}}"#.to_owned()).expect("JSON");
+        let text = r#"{"speed": {"a": [[1, 2]], "b": 3}}"#;
         let containers = containers();
-        let node = ContainedNode::new(JsonPiece::new(&text), &containers);
+        let node = ContainedNode::new(JsonPiece::new(text), &containers);
         pretty_assertions::assert_eq!(numbers(node.member("speed").expect("the member")), vec!["[1,2]".to_owned(), "3".to_owned()]);
     }
 
@@ -492,9 +491,9 @@ mod tests {
     /// is read as the array of its values.
     #[test]
     fn a_member_has_the_kind_it_is_read_as() {
-        let text = RawValue::from_string(r#"{"speed": {"a": 1, "b": 2}, "tps": {"a": 1}, "n": [1]}"#.to_owned()).expect("JSON");
+        let text = r#"{"speed": {"a": 1, "b": 2}, "tps": {"a": 1}, "n": [1]}"#;
         let containers = containers();
-        let node = ContainedNode::new(JsonPiece::new(&text), &containers);
+        let node = ContainedNode::new(JsonPiece::new(text), &containers);
         pretty_assertions::assert_eq!(
             ["speed", "tps", "n"].map(|name| node.member(name).expect("the member").node_kind()),
             [NodeKind::Array, NodeKind::Object, NodeKind::Array]
@@ -504,24 +503,24 @@ mod tests {
 
     #[test]
     fn a_map_of_one_key_holding_an_array_is_that_array() {
-        let text = RawValue::from_string(r#"{"speed": {"a": [1, 2]}}"#.to_owned()).expect("JSON");
+        let text = r#"{"speed": {"a": [1, 2]}}"#;
         let containers = containers();
-        let node = ContainedNode::new(JsonPiece::new(&text), &containers);
+        let node = ContainedNode::new(JsonPiece::new(text), &containers);
         pretty_assertions::assert_eq!(numbers(node.member("speed").expect("the member")), vec!["1".to_owned(), "2".to_owned()]);
     }
 
     #[test]
     fn without_a_nest_term_the_members_keep_the_count_of_the_node_below() {
-        let text = RawValue::from_string(r#"{"tps": ["a"], "speed": {"a": 1}, "x": 2}"#.to_owned()).expect("JSON");
+        let text = r#"{"tps": ["a"], "speed": {"a": 1}, "x": 2}"#;
         let mut containers = ContainerTerms::none();
         containers.contain("tps", TermContainer::Set);
         containers.contain("speed", TermContainer::Map);
-        let NodeShape::Object(members) = ContainedNode::new(JsonPiece::new(&text), &containers).walk() else {
+        let NodeShape::Object(members) = ContainedNode::new(JsonPiece::new(text), &containers).walk() else {
             panic!("an object");
         };
         pretty_assertions::assert_eq!(members.size_hint(), (3, Some(3)));
         let nesting = self::containers();
-        let NodeShape::Object(members) = ContainedNode::new(JsonPiece::new(&text), &nesting).walk() else {
+        let NodeShape::Object(members) = ContainedNode::new(JsonPiece::new(text), &nesting).walk() else {
             panic!("an object");
         };
         pretty_assertions::assert_eq!(members.size_hint(), (0, None));

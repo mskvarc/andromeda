@@ -13,6 +13,7 @@ use andromeda_test_suite::{broker, context_source::ContextSource, namespace::Nam
 use googletest::prelude::*;
 use http::{Method, StatusCode};
 use ngsi_ld::{model::NgsiLdMediaType, registration::RegistrationMode};
+use sonic_rs::JsonValueTrait;
 
 /// The attributes a query of the sources may name in its `attrs`.
 const QUERY_ATTRS: [&str; 5] = ["@context", "id", "isParked2", "speed", "type"];
@@ -78,7 +79,7 @@ async fn d016_01_red_merge_batch_entities_on_the_context_source() -> Result<()> 
         .entity_type("Vehicle")
         .send()
         .await?;
-    expect_that!(json_body(&received)?.pointer("/0/speed"), some(anything()));
+    expect_that!(json_body(&received)?.pointer(&sonic_rs::pointer![0, "speed"]), some(anything()));
     delete_vehicles(&broker, &namespace).await?;
     unregister(&broker, &namespace, 1).await?;
     unregister(&broker, &namespace, 2).await

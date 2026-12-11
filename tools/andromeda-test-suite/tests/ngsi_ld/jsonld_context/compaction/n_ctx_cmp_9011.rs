@@ -14,7 +14,7 @@ use ngsi_ld::{
     http::{ContextDelivery, headers::Accept, operation::QueryMethod},
     model::{Lossless, NgsiLdMediaType},
 };
-use serde_json::json;
+use sonic_rs::json;
 
 /// Pins: Query Entities by POST under a body @context `[{"@base": <base>}, core]` answers 200 in the concise
 /// representation with `owner` as `{"object": <e2>, "datasetId": <d1>}` and no `type`, `parent.object` and the

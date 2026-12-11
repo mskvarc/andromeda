@@ -49,7 +49,7 @@ impl RegistrationLifecycle {
 mod tests {
     use crate::registration::{ContextSourceRegistration, lifecycle::RegistrationLifecycle, status::CsrStatus};
     use chrono::{DateTime, Duration, Utc};
-    use serde_json::json;
+    use sonic_rs::json;
 
     fn lifecycle(expires_at: Option<DateTime<Utc>>) -> RegistrationLifecycle {
         RegistrationLifecycle::builder()
@@ -73,7 +73,7 @@ mod tests {
     /// whether the registration applies.
     #[test]
     fn a_failed_status_does_not_take_a_registration_out_of_force() {
-        let registration: ContextSourceRegistration = serde_json::from_value(json!({
+        let registration: ContextSourceRegistration = sonic_rs::from_value(&json!({
             "id": "urn:ngsi-ld:ContextSourceRegistration:failing",
             "type": "ContextSourceRegistration",
             "information": [{"propertyNames": ["speed"]}],

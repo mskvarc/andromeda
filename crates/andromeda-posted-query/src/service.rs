@@ -130,7 +130,7 @@ mod tests {
     }
 
     fn query(kind: PostedQueryKind) -> PostedQuery {
-        let body = serde_json::from_str(r#"{"type":"Query","entities":[{"type":"Vehicle"}]}"#).expect("a clause 5.2.23 Query");
+        let body = sonic_rs::from_str(r#"{"type":"Query","entities":[{"type":"Vehicle"}]}"#).expect("a clause 5.2.23 Query");
         PostedQuery::new(kind, body, RequestContext::Default).expect("serialises")
     }
 

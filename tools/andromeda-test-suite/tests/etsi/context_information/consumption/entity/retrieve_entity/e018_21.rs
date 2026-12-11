@@ -12,7 +12,7 @@ use ngsi_ld::{
         projection::{self, EntityMember},
     },
 };
-use serde_json::json;
+use sonic_rs::json;
 use std::num::NonZeroU32;
 
 /// Pins: Check that an entity can be retrieved with inline join and omit on linked entity

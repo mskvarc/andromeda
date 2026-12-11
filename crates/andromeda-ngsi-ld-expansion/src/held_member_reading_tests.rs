@@ -26,7 +26,7 @@ use andromeda_ngsi_ld_representation::{
 };
 use andromeda_ngsi_ld_vocabulary::ngsi_ld_null::NULL_URI;
 use compact_str::CompactString;
-use serde_json::{Value, json};
+use sonic_rs::{JsonContainerTrait, Value, json};
 
 /// What a row is expected to read as.
 #[derive(Debug)]

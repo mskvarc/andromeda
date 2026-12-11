@@ -12,7 +12,7 @@ use crate::{
 };
 use andromeda_ngsi_ld_model::{attribute::merge_member::MergeMember, entity::EntityPatch};
 use pretty_assertions::assert_eq;
-use serde_json::{Value, json};
+use sonic_rs::{JsonContainerTrait, JsonValueTrait, Value, json};
 
 /// The expanded `hasValue` member.
 const HAS_VALUE: &str = "https://uri.etsi.org/ngsi-ld/hasValue";
@@ -27,7 +27,7 @@ const OBSERVED_AT: &str = "https://uri.etsi.org/ngsi-ld/observedAt";
 /// merge stores.
 async fn merged(fragment: Value) -> Value {
     let (service, recorded) = recording_service().await;
-    let fragment: EntityPatch<MergeMember> = serde_json::from_value(fragment).expect("a merge fragment");
+    let fragment: EntityPatch<MergeMember> = sonic_rs::from_value(&fragment).expect("a merge fragment");
     let admitted = admitted_entity::<MergeEntity>(&service, &fragment, &core_context()).await;
     service
         .merge(
@@ -41,10 +41,12 @@ async fn merged(fragment: Value) -> Value {
         .await
         .expect("the merge lands");
     let write = single_recorded_write(&recorded);
-    let stored = serde_json::to_value(write.entity.record().expect("the merge stores the entity").state.as_ref()).expect("the state encodes");
-    match stored {
-        Value::Array(mut nodes) if !nodes.is_empty() => nodes.swap_remove(0),
-        other @ (Value::Array(_) | Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) | Value::Object(_)) => other,
+    let stored = sonic_rs::to_string(&write.entity.record().expect("the merge stores the entity").state.as_ref())
+        .and_then(|text| sonic_rs::from_str::<Value>(&text))
+        .expect("the state encodes");
+    match stored.as_array().and_then(|nodes| nodes.first()) {
+        Some(node) => node.clone(),
+        None => stored,
     }
 }
 
@@ -83,7 +85,7 @@ async fn a_null_on_an_instance_member_removes_it_in_a_merge() {
 #[tokio::test]
 async fn a_merge_with_an_empty_fragment_stores_nothing() {
     let (service, recorded) = recording_service().await;
-    let fragment: EntityPatch<MergeMember> = serde_json::from_value(json!({})).expect("a merge fragment");
+    let fragment: EntityPatch<MergeMember> = sonic_rs::from_value(&json!({})).expect("a merge fragment");
     let admitted = admitted_entity::<MergeEntity>(&service, &fragment, &core_context()).await;
     service
         .merge(

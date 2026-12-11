@@ -22,7 +22,7 @@ use andromeda_ngsi_ld_model::registration::ContextSourceRegistration;
 use andromeda_ngsi_ld_query::{filter::Filter, geo::geo_constraint::GeoConstraint, name_stage::Written};
 use andromeda_ngsi_ld_request::query::{entity::parameters::EntityQueryParameters, temporal::TemporalQueryParameters};
 use andromeda_tenancy::{context_source_alias::ContextSourceAliases, tenant_ref::TenantRef};
-use serde_json::{Value, json};
+use sonic_rs::{JsonContainerTrait, JsonValueMutTrait, Value, json};
 use std::sync::Arc;
 use wiremock::{Mock, MockServer, ResponseTemplate, matchers::any};
 
@@ -67,9 +67,11 @@ async fn registered(id: &'static str, extra: &Value) -> (Source, ContextSourceRe
         "modifiedAt": "2024-01-01T00:00:00Z"
     });
     if let (Some(document), Some(extra)) = (document.as_object_mut(), extra.as_object()) {
-        document.extend(extra.clone());
+        for (name, value) in extra {
+            document.insert(name, value.clone());
+        }
     }
-    (Source { id, source }, serde_json::from_value(document).expect("a valid registration"))
+    (Source { id, source }, sonic_rs::from_value(&document).expect("a valid registration"))
 }
 
 fn service(store: Arc<FixedRegistrationStore>) -> FederationService {

@@ -10,7 +10,7 @@ use ngsi_ld::{
     http::ContextDelivery,
     subscription::{SubscriptionId, SystemAttributeReporting},
 };
-use serde_json::Value;
+use sonic_rs::{JsonValueTrait, Value};
 
 /// Pins: The system generated attributes are not included in the response payload body of a notification if sysAttrs parameter
 /// is set to false.
@@ -32,9 +32,9 @@ async fn e046_18_01_check_that_the_response_payload_body_does_not_contain_the_sy
     let id: SubscriptionId = namespace.urn_text("Subscription", 1).parse()?;
     let (notification, _subscription) = first_notification_with_sys_attrs(&as_string, &as_list, &sink, &building, &id, SystemAttributeReporting::Omit).await?;
     let body = notification.json()?;
-    expect_that!(body.pointer("/data/0"), some(predicate(Value::is_object)));
-    expect_that!(body.pointer("/data/0/createdAt"), none());
-    expect_that!(body.pointer("/data/0/modifiedAt"), none());
+    expect_that!(body.pointer(&sonic_rs::pointer!["data", 0]), some(predicate(Value::is_object)));
+    expect_that!(body.pointer(&sonic_rs::pointer!["data", 0, "createdAt"]), none());
+    expect_that!(body.pointer(&sonic_rs::pointer!["data", 0, "modifiedAt"]), none());
 
     teardown(&broker, &id, &building).await;
     Ok(())

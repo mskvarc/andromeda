@@ -13,7 +13,7 @@
 //! registered in that shape is written as it was registered.
 
 use crate::error::{RenderError, RenderedShape};
-use andromeda_json_literal::piece::JsonPiece;
+use andromeda_json_literal::raw_json::RawJson;
 use andromeda_ngsi_ld_model::registration::ContextSourceRegistration;
 use andromeda_ngsi_ld_representation::sys_attrs::SysAttrsInclusion;
 use serde::{
@@ -21,7 +21,6 @@ use serde::{
     Serializer,
     ser::{Error as SerializeError, SerializeMap},
 };
-use serde_json::value::{RawValue, to_raw_value};
 use thiserror::Error;
 
 /// The clause 4.8 system timestamps `sysAttrs` governs.
@@ -69,7 +68,7 @@ impl<'a> RegistrationRenderer<'a> {
     /// Returns [`RenderError::Serialization`] when the registration cannot be
     /// written, which no registration the broker holds raises.
     pub fn render(self) -> Result<RenderedRegistration, RenderError> {
-        let written = to_raw_value(self.registration).map_err(|source| RenderError::serialization(RenderedShape::Resource, source))?;
+        let written = RawJson::of(self.registration).map_err(|source| RenderError::serialization(RenderedShape::Resource, source))?;
         Ok(RenderedRegistration {
             written,
             sys_attrs: self.sys_attrs,
@@ -82,7 +81,7 @@ impl<'a> RegistrationRenderer<'a> {
 #[derive(Debug)]
 pub struct RenderedRegistration {
     /// The registration, every member of it written.
-    written: Box<RawValue>,
+    written: RawJson,
     /// Whether the clause 4.8 system timestamps survive.
     sys_attrs: SysAttrsInclusion,
 }
@@ -104,12 +103,10 @@ struct RegistrationNotAnObject;
 
 impl Serialize for RenderedRegistration {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let members = JsonPiece::new(&self.written)
-            .members()
-            .ok_or_else(|| S::Error::custom(RegistrationNotAnObject))?;
+        let members = self.written.piece().members().ok_or_else(|| S::Error::custom(RegistrationNotAnObject))?;
         let mut object = serializer.serialize_map(None)?;
         for (name, value) in members.into_iter().filter(|(name, _)| self.keeps(name)) {
-            object.serialize_entry(&*name, value.raw())?;
+            object.serialize_entry(&*name, &value)?;
         }
         object.end()
     }
@@ -121,10 +118,10 @@ mod tests {
     use andromeda_ngsi_ld_model::registration::ContextSourceRegistration;
     use andromeda_ngsi_ld_representation::sys_attrs::SysAttrsInclusion;
     use pretty_assertions::assert_eq;
-    use serde_json::{Value, json};
+    use sonic_rs::{JsonValueTrait, Value, json};
 
     fn registration() -> ContextSourceRegistration {
-        serde_json::from_value(json!({
+        sonic_rs::from_value(&json!({
             "id": "urn:ngsi-ld:ContextSourceRegistration:1",
             "type": "ContextSourceRegistration",
             "endpoint": "http://source:1026/",
@@ -138,8 +135,8 @@ mod tests {
 
     /// The document the renderer writes for the registration under its options.
     fn document_under(renderer: RegistrationRenderer<'_>) -> Value {
-        let text = serde_json::to_string(&renderer.render().expect("the registration renders")).expect("the rendering writes");
-        serde_json::from_str(&text).expect("the rendering is JSON")
+        let text = sonic_rs::to_string(&renderer.render().expect("the registration renders")).expect("the rendering writes");
+        sonic_rs::from_str(&text).expect("the rendering is JSON")
     }
 
     #[test]
@@ -181,7 +178,7 @@ mod tests {
     fn the_members_keep_the_order_the_registration_writes_them_in() {
         let registration = registration();
         let rendered = RegistrationRenderer::new(&registration).render().expect("the registration renders");
-        let text = serde_json::to_string(&rendered).expect("the rendering writes");
+        let text = sonic_rs::to_string(&rendered).expect("the rendering writes");
         assert!(
             text.starts_with(r#"{"id":"urn:ngsi-ld:ContextSourceRegistration:1","type":"ContextSourceRegistration""#),
             "{text}"

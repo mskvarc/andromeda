@@ -109,26 +109,26 @@ mod tests {
 
     #[test]
     fn both_adapters_write_the_one_instant_spelling() {
-        let expected = serde_json::Value::String(instant_text(instant()));
-        pretty_assertions::assert_eq!(serde_json::to_value(Required { at: instant() }).expect("serializable")["at"], expected);
-        pretty_assertions::assert_eq!(serde_json::to_value(Optional { at: Some(instant()) }).expect("serializable")["at"], expected);
+        let expected = sonic_rs::Value::from(&instant_text(instant()));
+        pretty_assertions::assert_eq!(sonic_rs::to_value(&Required { at: instant() }).expect("serializable")["at"], expected);
+        pretty_assertions::assert_eq!(sonic_rs::to_value(&Optional { at: Some(instant()) }).expect("serializable")["at"], expected);
     }
 
     #[test]
     fn both_adapters_round_trip() {
-        let required: Required = serde_json::from_str(&serde_json::to_string(&Required { at: instant() }).expect("serializable")).expect("readable");
+        let required: Required = sonic_rs::from_str(&sonic_rs::to_string(&Required { at: instant() }).expect("serializable")).expect("readable");
         pretty_assertions::assert_eq!(required.at, instant());
-        let optional: Optional = serde_json::from_str(&serde_json::to_string(&Optional { at: Some(instant()) }).expect("serializable")).expect("readable");
+        let optional: Optional = sonic_rs::from_str(&sonic_rs::to_string(&Optional { at: Some(instant()) }).expect("serializable")).expect("readable");
         pretty_assertions::assert_eq!(optional.at, Some(instant()));
-        let absent: Optional = serde_json::from_str("{}").expect("an absent member");
+        let absent: Optional = sonic_rs::from_str("{}").expect("an absent member");
         pretty_assertions::assert_eq!(absent.at, None);
-        let null: Optional = serde_json::from_str(r#"{"at": null}"#).expect("a null member");
+        let null: Optional = sonic_rs::from_str(r#"{"at": null}"#).expect("a null member");
         pretty_assertions::assert_eq!(null.at, None);
     }
 
     #[test]
     fn a_comma_separator_is_read() {
-        let read: Required = serde_json::from_str(r#"{"at": "2024-06-15T12:30:00,75Z"}"#).expect("the comma form");
+        let read: Required = sonic_rs::from_str(r#"{"at": "2024-06-15T12:30:00,75Z"}"#).expect("the comma form");
         pretty_assertions::assert_eq!(read.at, instant());
     }
 
@@ -143,8 +143,8 @@ mod tests {
             "2024-06-15T12:30:00z",
         ] {
             let json = format!(r#"{{"at": "{text}"}}"#);
-            assert!(serde_json::from_str::<Required>(&json).is_err(), "{text}");
-            assert!(serde_json::from_str::<Optional>(&json).is_err(), "{text}");
+            assert!(sonic_rs::from_str::<Required>(&json).is_err(), "{text}");
+            assert!(sonic_rs::from_str::<Optional>(&json).is_err(), "{text}");
         }
     }
 }

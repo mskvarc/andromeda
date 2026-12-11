@@ -24,6 +24,7 @@ use crate::{
     stored_value::{LiteralAnnotation, StoredValue},
     sub_attribute::SubAttributeElement,
 };
+use andromeda_json_literal::raw_json::RawJson;
 use andromeda_ngsi_ld_entity::{
     attributes::Attributes,
     expanded_value::{ExpandedValue, ValueNode},
@@ -42,9 +43,9 @@ use andromeda_ngsi_ld_lexicon::{
     time::{date_time::NgsiLdDateTime, system_instant::SystemInstant, value::TimeValue},
 };
 use andromeda_ngsi_ld_model::temporal::structured_value::StructuredValue;
+use andromeda_ngsi_ld_number::json_value::json_error_text::JsonErrorText;
 use andromeda_postgresql_stored_values::{attribute_kind_code::stored_attribute_kind, entity_type_name_key::EntityTypeNameKey};
 use serde::Serialize;
-use serde_json::value::to_raw_value;
 use thiserror::Error;
 
 /// An Entity's attributes that cannot be written as rows.
@@ -75,8 +76,8 @@ pub enum FlattenError {
     TooManyInstances(AttributeName),
     /// A structured value, geometry members or a proof's further members
     /// could not be written as JSON, which the model never produces.
-    #[error("a stored JSON piece could not be written: {0}")]
-    Json(#[from] serde_json::Error),
+    #[error("a stored JSON piece could not be written: {}", JsonErrorText::new(.0))]
+    Json(#[from] sonic_rs::Error),
 }
 
 /// Append the instances of `attributes`, sub-attributes of the element at
@@ -277,5 +278,5 @@ fn object(value: &StructuredValue) -> Result<StoredValue, FlattenError> {
 
 /// A piece in the JSON its codec writes.
 fn stored_json(piece: &impl Serialize) -> Result<StoredJson, FlattenError> {
-    Ok(StoredJson::new(to_raw_value(piece)?))
+    Ok(StoredJson::new(RawJson::of(piece)?))
 }

@@ -34,7 +34,7 @@ use andromeda_upgrade_tests::release_schema::SealedRelease;
 use bigdecimal::BigDecimal;
 use pretty_assertions::assert_eq;
 use sea_query::{Expr, ExprTrait, Order, Query};
-use serde_json::{Value, json};
+use sonic_rs::{Value, json};
 use sqlx::PgPool;
 
 /// The Snapshot whose branch holds a listed row of its own.

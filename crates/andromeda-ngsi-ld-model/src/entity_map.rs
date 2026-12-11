@@ -201,7 +201,7 @@ mod tests {
     };
     use andromeda_ngsi_ld_lexicon::identifier::Identifier;
     use chrono::{TimeZone, Utc};
-    use serde_json::json;
+    use sonic_rs::{JsonValueTrait, json};
 
     fn uri(raw: &str) -> Identifier {
         raw.parse().expect("valid URI")
@@ -222,7 +222,9 @@ mod tests {
 
     #[test]
     fn a_local_map_renders_the_spec_shape_with_no_ids_member() {
-        let rendered = serde_json::to_value(local_map()).expect("serialises");
+        let rendered = sonic_rs::to_string(&local_map())
+            .and_then(|text| sonic_rs::from_str::<sonic_rs::Value>(&text))
+            .expect("serialises");
         pretty_assertions::assert_eq!(
             rendered,
             json!({
@@ -269,14 +271,16 @@ mod tests {
     fn the_request_fingerprint_never_reaches_the_wire() {
         let mut map = local_map();
         map.request_fingerprint = Some(RequestFingerprint::new(QueryFingerprint::new(MapRequestKind::QueryEntities, [7; 32]), [7; 32]));
-        let rendered = serde_json::to_value(&map).expect("serialises");
+        let rendered = sonic_rs::to_string(&map)
+            .and_then(|text| sonic_rs::from_str::<sonic_rs::Value>(&text))
+            .expect("serialises");
         assert!(rendered.get("requestFingerprint").is_none());
         assert!(rendered.get("request_fingerprint").is_none());
     }
 
     #[test]
     fn the_wire_form_of_a_peer_map_parses_with_registration_sources() {
-        let map: EntityMap = serde_json::from_value(json!({
+        let map: EntityMap = sonic_rs::from_value(&json!({
             "id": "urn:ngsi-ld:EntityMap:peer",
             "type": "EntityMap",
             "expiresAt": "2030-01-01T00:00:00Z",
@@ -291,14 +295,14 @@ mod tests {
                 &EntityMapSource::Registration(uri("urn:ngsi-ld:ContextSourceRegistration:c"))
             ]
         );
-        assert!(serde_json::from_value::<EntityMapSource>(json!("not a uri")).is_err());
+        assert!(sonic_rs::from_value::<EntityMapSource>(&json!("not a uri")).is_err());
     }
 
     /// Table 5.2.39-2 lists each holder of an entity once: a peer's map naming
     /// one twice is read as naming it once, at its first place.
     #[test]
     fn a_peer_map_naming_a_holder_twice_for_one_entity_keeps_it_once_at_its_first_place() {
-        let map: EntityMap = serde_json::from_value(json!({
+        let map: EntityMap = sonic_rs::from_value(&json!({
             "id": "urn:ngsi-ld:EntityMap:peer",
             "type": "EntityMap",
             "expiresAt": "2030-01-01T00:00:00Z",
@@ -313,7 +317,9 @@ mod tests {
             ]
         );
         pretty_assertions::assert_eq!(
-            serde_json::to_value(&map).expect("serialises")["entityMap"],
+            sonic_rs::to_string(&map)
+                .and_then(|text| sonic_rs::from_str::<sonic_rs::Value>(&text))
+                .expect("serialises")["entityMap"],
             json!({"urn:ngsi-ld:Vehicle:9": ["urn:ngsi-ld:ContextSourceRegistration:c", "@none"]})
         );
     }
@@ -332,14 +338,19 @@ mod tests {
             },
             "linkedMaps": {"urn:ngsi-ld:ContextSourceRegistration:c": "urn:ngsi-ld:EntityMap:c"}
         });
-        let map: EntityMap = serde_json::from_value(body.clone()).expect("the body decodes to the typed EntityMap");
-        pretty_assertions::assert_eq!(serde_json::to_value(&map).expect("the map serialises"), body);
+        let map: EntityMap = sonic_rs::from_value(&body).expect("the body decodes to the typed EntityMap");
+        pretty_assertions::assert_eq!(
+            sonic_rs::to_string(&map)
+                .and_then(|text| sonic_rs::from_str::<sonic_rs::Value>(&text))
+                .expect("the map serialises"),
+            body
+        );
     }
 
     #[test]
     fn a_map_without_output_members_still_parses() {
         let map: EntityMap =
-            serde_json::from_value(json!({"id": "urn:ngsi-ld:EntityMap:bare", "type": "EntityMap", "expiresAt": "2030-01-01T00:00:00Z"})).expect("parses");
+            sonic_rs::from_value(&json!({"id": "urn:ngsi-ld:EntityMap:bare", "type": "EntityMap", "expiresAt": "2030-01-01T00:00:00Z"})).expect("parses");
         assert!(map.entity_map.is_empty());
         assert!(map.linked_maps.is_empty());
     }

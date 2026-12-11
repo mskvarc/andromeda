@@ -254,7 +254,7 @@ mod tests {
         query_error::QueryError,
     };
     use iri_rs::IriBuf;
-    use serde_json::{Value, json};
+    use sonic_rs::{Value, json};
     use std::{
         num::NonZeroUsize,
         sync::{Arc, RwLock},

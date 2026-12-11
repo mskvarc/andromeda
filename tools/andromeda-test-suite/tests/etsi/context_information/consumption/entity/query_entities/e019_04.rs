@@ -8,7 +8,7 @@ use andromeda_test_suite::{broker, comparison::matches_document, namespace::Name
 use googletest::prelude::*;
 use http::StatusCode;
 use ngsi_ld::http::headers::Accept;
-use serde_json::json;
+use sonic_rs::json;
 
 /// Pins: Check that the queried entities by Id can be returned in a simplified representation
 /// Clause: 6.3.7
@@ -32,14 +32,18 @@ async fn e019_04_01_query_entities_in_a_simplified_representation() -> Result<()
         .await;
     verify_that!(&received, answered(StatusCode::OK))?;
     let body = json_body(&received?)?;
-    let building = |n: u32| -> Result<serde_json::Value> {
+    let building = |n: u32| -> Result<sonic_rs::Value> {
+        let key_name = namespace.expanded_term("name")?;
+        let key_air_quality_level = namespace.expanded_term("airQualityLevel")?;
+        let key_almost_full = namespace.expanded_term("almostFull")?;
+        let key_sub_category = namespace.expanded_term("subCategory")?;
         Ok(json!({
             "id": namespace.urn_text("Building", n),
             "type": namespace.expanded_term("Building")?,
-            namespace.expanded_term("name")?: "Eiffel Tower",
-            namespace.expanded_term("airQualityLevel")?: 4,
-            namespace.expanded_term("almostFull")?: false,
-            namespace.expanded_term("subCategory")?: "tourism",
+            key_name: "Eiffel Tower",
+            key_air_quality_level: 4,
+            key_almost_full: false,
+            key_sub_category: "tourism",
         }))
     };
     expect_that!(&body, matches_document(json!([building(1)?, building(2)?])).hiding("instanceId"));

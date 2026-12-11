@@ -20,13 +20,13 @@ mod tests {
 
     #[test]
     fn a_string_without_escapes_is_borrowed_from_the_text() {
-        let text: BorrowedText<'_> = serde_json::from_str(r#""https://example.org/T""#).expect("a string");
+        let text: BorrowedText<'_> = sonic_rs::from_str(r#""https://example.org/T""#).expect("a string");
         assert!(matches!(text.0, Cow::Borrowed("https://example.org/T")), "{text:?}");
     }
 
     #[test]
     fn a_string_with_escapes_is_unescaped_into_its_own_text() {
-        let text: BorrowedText<'_> = serde_json::from_str(r#""a\"b""#).expect("a string");
+        let text: BorrowedText<'_> = sonic_rs::from_str(r#""a\"b""#).expect("a string");
         assert!(matches!(&text.0, Cow::Owned(unescaped) if unescaped == "a\"b"), "{text:?}");
     }
 }

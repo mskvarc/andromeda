@@ -2,13 +2,15 @@
 //!
 //! A typed member of a compacted entity (an identifier, a `DateTime`, a unit
 //! code, a language map, a written geometry) is decoded by its own decoding,
-//! driven by the tree rather than by text: each node is handed over as
-//! `serde_json`'s reader hands over the same value written as JSON, so a
-//! member decodes exactly as its text would. A string and a member name are
-//! handed over borrowed from the tree; a number is handed to `serde_json`'s
-//! reader over its own spelling, so every number decodes, and is refused,
-//! exactly as that reader decodes it; an array and an object are visited in
-//! place.
+//! driven by the tree rather than by text: each node is handed over as the
+//! JSON reader hands over the same value written as JSON, so a member decodes
+//! exactly as its text would. A string and a member name are handed over
+//! borrowed from the tree; a number is handed to the JSON reader over its own
+//! spelling, so every number decodes, and is refused, exactly as that reader
+//! decodes it; an array and an object are visited in place. A value asked for
+//! as written is handed over as its JSON text: a number as its spelling, any
+//! other node written out once, so a JSON literal keeps every number's
+//! spelling.
 //!
 //! A geometry the walk kept typed is read by its shape as the value of a
 //! `GeoProperty`, never decoded inside another value, so the tree has nothing
@@ -18,24 +20,22 @@ use crate::{
     compacted::Compacted,
     compacted_children::{Variant, visit_elements, visit_members},
 };
+use andromeda_ngsi_ld_number::json_value::reader_tokens::is_reader_token;
 use serde::de::{Deserializer, Error as DeserializeError, Unexpected, Visitor, value::BorrowedStrDeserializer};
-use serde_json::{
-    Error as JsonError,
-    de::{Deserializer as JsonReader, StrRead},
-};
+use sonic_rs::{Deserializer as JsonReader, Error as JsonError, Read as JsonText};
 use thiserror::Error;
 
 /// A compacted node decoded as the value it is.
 #[derive(Clone, Copy)]
 pub(crate) struct CompactedDeserializer<'n, 'a>(pub(crate) &'n Compacted<'a>);
 
-/// A member name decoded as the string it is, or as what `serde_json` reads a
-/// member name of its text as.
+/// A member name decoded as the string it is, or as what the JSON reader reads
+/// a member name of its text as.
 #[derive(Clone, Copy)]
 pub(crate) struct NameDeserializer<'n>(pub(crate) &'n str);
 
-/// Read `text` with `serde_json`'s reader by `read`, refusing text left over.
-fn read_text<'n, T>(text: &'n str, read: impl FnOnce(&mut JsonReader<StrRead<'n>>) -> Result<T, JsonError>) -> Result<T, JsonError> {
+/// Read `text` with the JSON reader by `read`, refusing text left over.
+fn read_text<'n, T>(text: &'n str, read: impl FnOnce(&mut JsonReader<JsonText<'n>>) -> Result<T, JsonError>) -> Result<T, JsonError> {
     let mut reader = JsonReader::from_str(text);
     let value = read(&mut reader)?;
     reader.end()?;
@@ -70,7 +70,7 @@ fn typed_geometry() -> JsonError {
 }
 
 /// Expands to the deserializer methods named, each handing the node over as
-/// `$read` decides with `serde_json`'s reader method of the same name.
+/// `$read` decides with the JSON reader's method of the same name.
 macro_rules! read_by_reader {
     ($read:ident: $($method:ident),+ $(,)?) => {
         $(
@@ -82,12 +82,12 @@ macro_rules! read_by_reader {
 }
 
 impl<'n> CompactedDeserializer<'n, '_> {
-    /// A number node read by `read` with `serde_json`'s reader over its
-    /// spelling; any other node refused as what `visitor` does not decode.
+    /// A number node read by `read` with the JSON reader over its spelling;
+    /// any other node refused as what `visitor` does not decode.
     fn number<V: Visitor<'n>>(
         self,
         visitor: V,
-        read: impl FnOnce(&mut JsonReader<StrRead<'n>>, V) -> Result<V::Value, JsonError>,
+        read: impl FnOnce(&mut JsonReader<JsonText<'n>>, V) -> Result<V::Value, JsonError>,
     ) -> Result<V::Value, JsonError> {
         match self.0 {
             Compacted::Number(number) => read_text(number.as_str(), |reader| read(reader, visitor)),
@@ -99,6 +99,25 @@ impl<'n> CompactedDeserializer<'n, '_> {
             | Compacted::Geometry(_)
             | Compacted::Uri(_)
             | Compacted::TypeName(_)) => Err(mismatched(node, &visitor)),
+        }
+    }
+}
+
+impl<'n> CompactedDeserializer<'n, '_> {
+    /// The node handed over as written, as the JSON reader hands over a value
+    /// asked for by one of its own newtype names: a number as its spelling,
+    /// any other node as the JSON text it writes as.
+    fn written<V: Visitor<'n>>(self, visitor: V) -> Result<V::Value, JsonError> {
+        match self.0 {
+            Compacted::Number(number) => visitor.visit_borrowed_str(number.as_str()),
+            Compacted::Geometry(_) => Err(typed_geometry()),
+            node @ (Compacted::Null
+            | Compacted::Boolean(_)
+            | Compacted::String(_)
+            | Compacted::Array(_)
+            | Compacted::Object(_)
+            | Compacted::Uri(_)
+            | Compacted::TypeName(_)) => visitor.visit_str(&sonic_rs::to_string(node)?),
         }
     }
 }
@@ -208,6 +227,9 @@ impl<'n> Deserializer<'n> for CompactedDeserializer<'n, '_> {
     }
 
     fn deserialize_newtype_struct<V: Visitor<'n>>(self, name: &'static str, visitor: V) -> Result<V::Value, JsonError> {
+        if is_reader_token(name) {
+            return self.written(visitor);
+        }
         match self.0 {
             Compacted::Number(number) => read_text(number.as_str(), |reader| reader.deserialize_newtype_struct(name, visitor)),
             Compacted::Null
@@ -298,12 +320,12 @@ impl<'n> Deserializer<'n> for CompactedDeserializer<'n, '_> {
 }
 
 impl<'n> NameDeserializer<'n> {
-    /// The name read by `read` with `serde_json`'s reader over its text, as
-    /// `serde_json` reads a member name standing for a number or a boolean.
+    /// The name read by `read` with the JSON reader over its text, as the
+    /// reader reads a member name standing for a number or a boolean.
     fn text<V: Visitor<'n>>(
         self,
         visitor: V,
-        read: impl FnOnce(&mut JsonReader<StrRead<'n>>, V) -> Result<V::Value, JsonError>,
+        read: impl FnOnce(&mut JsonReader<JsonText<'n>>, V) -> Result<V::Value, JsonError>,
     ) -> Result<V::Value, JsonError> {
         read_text(self.0, |reader| read(reader, visitor))
     }

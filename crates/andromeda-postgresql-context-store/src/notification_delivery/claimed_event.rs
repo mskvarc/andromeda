@@ -314,7 +314,7 @@ pub(crate) mod tests {
     use andromeda_postgresql_name_dictionary::name_lookup::{NameLookup, NameLookupError};
     use andromeda_postgresql_stored_values::{interned_name::InternedName, resolved_names::ResolvedNames};
     use chrono::Utc;
-    use serde_json::{Value, json};
+    use sonic_rs::{Value, json};
     use sqlx::PgConnection;
     use std::{
         collections::HashMap,

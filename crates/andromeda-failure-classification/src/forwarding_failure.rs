@@ -172,7 +172,7 @@ mod tests {
     use andromeda_ngsi_ld_problem_details::{error_type::NgsiLdErrorType, problem_detail::ProblemClassification};
     use andromeda_persistence_failure::persistence_failure::PersistenceFailure;
     use andromeda_registration::error::RegistrationError;
-    use serde_json::Value;
+    use sonic_rs::Value;
     use std::time::Duration;
 
     fn uri(raw: &str) -> Identifier {
@@ -323,7 +323,7 @@ mod tests {
     /// failed before it was deferred: as the broker's encoding failure.
     #[test]
     fn a_forwarded_payload_that_cannot_be_serialised_is_the_encoding_failure_it_always_was() {
-        let unserialisable = || serde_json::from_str::<Value>("{").expect_err("an unterminated object is malformed");
+        let unserialisable = || sonic_rs::from_str::<Value>("{").expect_err("an unterminated object is malformed");
         let forwarded = classify_forwarding_error(&FederationError::ForwardedBody(unserialisable()));
         let encoded = ClassifiedReport::internal(&unserialisable(), InternalFailureSummary::RESPONSE_ENCODING);
         pretty_assertions::assert_eq!(forwarded.classification(), encoded.classification());

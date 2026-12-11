@@ -47,7 +47,7 @@ mod tests {
     };
     use andromeda_ngsi_ld_entity::document::EntityDocument;
     use andromeda_ngsi_ld_model::registration::ContextSourceRegistration;
-    use serde_json::{Value, json};
+    use sonic_rs::{Value, json};
 
     /// The IRI the core context gives a term it does not define (clause 5.5.7).
     fn default_iri(name: &str) -> String {
@@ -55,7 +55,7 @@ mod tests {
     }
 
     fn registration(information: &Value) -> ContextSourceRegistration {
-        serde_json::from_value(json!({
+        sonic_rs::from_value(&json!({
             "id": "urn:ngsi-ld:ContextSourceRegistration:sender",
             "type": "ContextSourceRegistration",
             "endpoint": "http://broker-b:1056",

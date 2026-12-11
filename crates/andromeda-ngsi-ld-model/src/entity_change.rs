@@ -227,15 +227,15 @@ mod tests {
             (AttributeChangeKind::Updated, "\"updated\""),
             (AttributeChangeKind::Deleted, "\"deleted\""),
         ] {
-            assert_eq!(serde_json::to_string(&kind).expect("serialises"), spelling);
-            assert_eq!(serde_json::from_str::<AttributeChangeKind>(spelling).expect("deserialises"), kind);
+            assert_eq!(sonic_rs::to_string(&kind).expect("serialises"), spelling);
+            assert_eq!(sonic_rs::from_str::<AttributeChangeKind>(spelling).expect("deserialises"), kind);
         }
         for (lifecycle, spelling) in [
             (EntityLifecycle::Created, "\"created\""),
             (EntityLifecycle::Modified, "\"modified\""),
             (EntityLifecycle::Deleted, "\"deleted\""),
         ] {
-            assert_eq!(serde_json::to_string(&lifecycle).expect("serialises"), spelling);
+            assert_eq!(sonic_rs::to_string(&lifecycle).expect("serialises"), spelling);
         }
     }
 

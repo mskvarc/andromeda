@@ -242,7 +242,7 @@ mod tests {
     };
     use andromeda_json_literal::piece::JsonPiece;
     use andromeda_ngsi_ld_lexicon::attribute_type::AttributeType;
-    use serde_json::{Value, json, value::RawValue};
+    use sonic_rs::{Value, json};
 
     /// The reading of the object `value` is, from the text it is written as.
     fn read_from_text(value: &Value) -> Result<ObjectReading, ObjectRefusal> {
@@ -377,7 +377,7 @@ mod tests {
             (r#"{"v": 1, "value": {"type": "Point", "coordinates": [1.0, 2.0]}}"#, AttributeType::Property),
             (r#"{"value": {"type": "Point", "coordinates": [1.0, 2.0]}, "v": 1}"#, AttributeType::Property),
         ] {
-            let text = RawValue::from_string(written.to_owned()).expect("JSON");
+            let text = written.to_owned();
             let NodeShape::Object(members) = reading.read(JsonPiece::new(&text)).shape() else {
                 panic!("an object: {written}");
             };

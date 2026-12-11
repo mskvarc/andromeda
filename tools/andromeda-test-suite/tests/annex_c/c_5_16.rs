@@ -22,7 +22,7 @@ use ngsi_ld::{
     },
     query::{projection, scope_query, temporal_query},
 };
-use serde_json::{Value, json};
+use sonic_rs::{Value, json};
 
 /// Records the evolution of the Vehicle `suffix`: its `scopes` observed at `scoped_at`, then a speed at each of
 /// `speeds`.
@@ -105,7 +105,7 @@ async fn c_5_16_0001_a_temporal_scope_query_answers_the_scope_and_speed_evolutio
             .send()
             .await,
     )?;
-    expect_flat(by_attrs, printed_evolutions(&namespace))?;
+    expect_flat(&by_attrs, printed_evolutions(&namespace))?;
     let by_pick = ok_body(
         broker
             .with_accept(NgsiLdMediaType::JsonLd)
@@ -118,7 +118,7 @@ async fn c_5_16_0001_a_temporal_scope_query_answers_the_scope_and_speed_evolutio
             .send()
             .await,
     )?;
-    expect_flat(by_pick, printed_evolutions(&namespace))?;
+    expect_flat(&by_pick, printed_evolutions(&namespace))?;
     served.stop();
     Ok(())
 }

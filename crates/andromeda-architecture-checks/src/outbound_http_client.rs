@@ -8,13 +8,15 @@
 //! through `hyper`, `hyper-util`, `h2` or `h3` itself. Holding a `reqwest::Client`
 //! that package built, and sending on it, is what every other package does.
 
-use crate::source_scan::{collect_use_paths, is_build_script, item_is_test_only, workspace_sources};
-use std::{collections::BTreeMap, path::Path};
+use crate::{
+    source_imports::{Imports, TestCode},
+    source_scan::{collect_use_paths, is_build_script, item_is_test_only, workspace_sources},
+};
+use std::path::Path;
 use syn::{
     File,
     Item,
     ItemUse,
-    UseTree,
     visit::{Visit, visit_item, visit_path},
 };
 
@@ -70,8 +72,7 @@ fn is_held(path: &str) -> bool {
 
 /// The violations in the production source at `workspace_path`.
 fn source_violations(workspace_path: &str, syntax: &File) -> Vec<String> {
-    let mut imports = Imports::default();
-    imports.visit_file(syntax);
+    let imports = Imports::of(syntax, TestCode::Skipped);
     let mut finder = ConstructionFinder {
         path: workspace_path,
         imports: &imports,
@@ -86,66 +87,6 @@ fn constructs_a_client(segments: &[String]) -> bool {
     CLIENT_CONSTRUCTIONS
         .iter()
         .any(|construction| segments.len() >= construction.len() && construction.iter().zip(segments).all(|(expected, segment)| segment == expected))
-}
-
-/// What the production imports of one source bind.
-#[derive(Debug, Default)]
-struct Imports {
-    /// The full path each name a `use` binds stands for.
-    named: BTreeMap<String, Vec<String>>,
-    /// The module each glob import reads every name from.
-    globs: Vec<Vec<String>>,
-}
-
-impl Imports {
-    /// Record every name `tree` binds below `prefix`.
-    fn record(&mut self, tree: &UseTree, prefix: &mut Vec<String>) {
-        match tree {
-            UseTree::Path(path) => {
-                prefix.push(path.ident.to_string());
-                self.record(&path.tree, prefix);
-                prefix.pop();
-            }
-            UseTree::Name(name) => {
-                self.named
-                    .insert(name.ident.to_string(), [prefix.as_slice(), &[name.ident.to_string()]].concat());
-            }
-            UseTree::Rename(rename) => {
-                self.named
-                    .insert(rename.rename.to_string(), [prefix.as_slice(), &[rename.ident.to_string()]].concat());
-            }
-            UseTree::Glob(_) => self.globs.push(prefix.clone()),
-            UseTree::Group(group) => {
-                for item in &group.items {
-                    self.record(item, prefix);
-                }
-            }
-        }
-    }
-
-    /// Every full path `segments`, written in this source, can stand for: the
-    /// path itself, the path through the import binding its first segment,
-    /// and the path read from each glob-imported module.
-    fn readings(&self, segments: &[String]) -> Vec<Vec<String>> {
-        let through_import = segments
-            .split_first()
-            .and_then(|(first, rest)| self.named.get(first).map(|full| [full.as_slice(), rest].concat()));
-        let through_globs = self.globs.iter().map(|module| [module.as_slice(), segments].concat());
-        [segments.to_vec()].into_iter().chain(through_import).chain(through_globs).collect()
-    }
-}
-
-impl<'ast> Visit<'ast> for Imports {
-    fn visit_item(&mut self, item: &'ast Item) {
-        if item_is_test_only(item) {
-            return;
-        }
-        visit_item(self, item);
-    }
-
-    fn visit_item_use(&mut self, item: &'ast ItemUse) {
-        self.record(&item.tree, &mut Vec::new());
-    }
 }
 
 /// Finds the client constructions in one production source, outside

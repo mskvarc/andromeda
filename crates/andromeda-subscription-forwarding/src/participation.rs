@@ -20,13 +20,13 @@ mod tests {
     use crate::participation::stays_local;
     use andromeda_ngsi_ld_model::subscription::Subscription;
     use chrono::{DateTime, Utc};
-    use serde_json::{Value, json};
+    use sonic_rs::{JsonContainerTrait, JsonValueMutTrait, Value, json};
 
     fn at() -> DateTime<Utc> {
         "2026-06-01T00:00:00Z".parse().expect("valid instant")
     }
 
-    fn subscription(members: Value) -> Subscription {
+    fn subscription(members: &Value) -> Subscription {
         let mut document = json!({
             "id": "urn:ngsi-ld:Subscription:local",
             "type": "Subscription",
@@ -36,32 +36,34 @@ mod tests {
             "createdAt": "2026-01-01T00:00:00Z",
             "modifiedAt": "2026-01-01T00:00:00Z"
         });
-        if let (Some(document), Value::Object(members)) = (document.as_object_mut(), members) {
-            document.extend(members);
+        if let (Some(document), Some(members)) = (document.as_object_mut(), members.as_object()) {
+            for (name, member) in members {
+                document.insert(name, member.clone());
+            }
         }
-        serde_json::from_value(document).expect("valid subscription")
+        sonic_rs::from_value(&document).expect("valid subscription")
     }
 
     #[test]
     fn an_active_subscription_before_its_expiration_takes_part() {
-        assert!(!stays_local(&subscription(json!({})), at()));
-        assert!(!stays_local(&subscription(json!({"expiresAt": "2026-06-01T00:00:01Z"})), at()));
-        assert!(!stays_local(&subscription(json!({"status": "paused"})), at()));
+        assert!(!stays_local(&subscription(&json!({})), at()));
+        assert!(!stays_local(&subscription(&json!({"expiresAt": "2026-06-01T00:00:01Z"})), at()));
+        assert!(!stays_local(&subscription(&json!({"status": "paused"})), at()));
     }
 
     #[test]
     fn a_local_only_subscription_stays_local() {
-        assert!(stays_local(&subscription(json!({"localOnly": true})), at()));
+        assert!(stays_local(&subscription(&json!({"localOnly": true})), at()));
     }
 
     /// Clause 5.8.1.4: the status is `expired` once `expiresAt` is due,
     /// whether or not the sweep has persisted it.
     #[test]
     fn an_expired_subscription_stays_local() {
-        assert!(stays_local(&subscription(json!({"status": "expired"})), at()));
-        assert!(stays_local(&subscription(json!({"expiresAt": "2026-06-01T00:00:00Z"})), at()));
+        assert!(stays_local(&subscription(&json!({"status": "expired"})), at()));
+        assert!(stays_local(&subscription(&json!({"expiresAt": "2026-06-01T00:00:00Z"})), at()));
         assert!(stays_local(
-            &subscription(json!({"status": "paused", "expiresAt": "2026-05-31T00:00:00Z"})),
+            &subscription(&json!({"status": "paused", "expiresAt": "2026-05-31T00:00:00Z"})),
             at()
         ));
     }

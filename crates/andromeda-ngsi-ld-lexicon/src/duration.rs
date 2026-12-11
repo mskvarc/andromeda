@@ -262,10 +262,10 @@ mod tests {
 
     #[test]
     fn serde_writes_the_text_and_refuses_what_the_grammar_refuses() {
-        let read: Iso8601Duration = serde_json::from_str("\"PT0S\"").expect("a zero duration deserializes");
-        pretty_assertions::assert_eq!(serde_json::to_string(&read).expect("serializes"), "\"PT0S\"");
-        assert!(serde_json::from_str::<Iso8601Duration>("\"P\"").is_err());
-        assert!(serde_json::from_str::<Iso8601Duration>("\"\"").is_err());
-        assert!(serde_json::from_str::<Iso8601Duration>("\"5 minutes\"").is_err());
+        let read: Iso8601Duration = sonic_rs::from_str("\"PT0S\"").expect("a zero duration deserializes");
+        pretty_assertions::assert_eq!(sonic_rs::to_string(&read).expect("serializes"), "\"PT0S\"");
+        assert!(sonic_rs::from_str::<Iso8601Duration>("\"P\"").is_err());
+        assert!(sonic_rs::from_str::<Iso8601Duration>("\"\"").is_err());
+        assert!(sonic_rs::from_str::<Iso8601Duration>("\"5 minutes\"").is_err());
     }
 }

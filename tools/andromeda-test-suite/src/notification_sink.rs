@@ -84,8 +84,8 @@ impl ReceivedNotification {
     /// # Errors
     ///
     /// Returns the parse error when the body is not JSON.
-    pub fn json(&self) -> Result<serde_json::Value, serde_json::Error> {
-        serde_json::from_slice(&self.body)
+    pub fn json(&self) -> Result<sonic_rs::Value, sonic_rs::Error> {
+        sonic_rs::from_slice(&self.body)
     }
 
     /// The body read as a notification of entities in normalized or concise representation (clause 5.3.1).

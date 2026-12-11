@@ -34,7 +34,6 @@ use andromeda_ngsi_ld_query::dataset_selector::DatasetSelector;
 use andromeda_ngsi_ld_vocabulary::{compact::properties as compact_properties, compact_to_expanded};
 use geojson::Geometry as GeoJsonGeometry;
 use serde::{Serialize, Serializer};
-use serde_json::value::to_raw_value;
 
 /// The geometry a Feature carries.
 #[derive(Debug)]
@@ -76,7 +75,7 @@ enum InstanceLayout {
 ///
 /// Returns the failure of rendering the selected member on its own, for a
 /// member that is no plain `GeoProperty`.
-pub(crate) fn feature_geometry<'a>(entity: &TypedEntity<'a>, selection: GeometrySelection<'_>) -> Result<FeatureGeometry<'a>, serde_json::Error> {
+pub(crate) fn feature_geometry<'a>(entity: &TypedEntity<'a>, selection: GeometrySelection<'_>) -> Result<FeatureGeometry<'a>, sonic_rs::Error> {
     let named = selection.property_name();
     let located = entity
         .entity
@@ -216,10 +215,10 @@ fn rendered_member_geometry<'a>(
     entity: &TypedEntity<'a>,
     member: &'a AttributeValue,
     selection: GeometrySelection<'_>,
-) -> Result<FeatureGeometry<'a>, serde_json::Error> {
-    let rendered = to_raw_value(&entity.attribute_member(member))?;
+) -> Result<FeatureGeometry<'a>, sonic_rs::Error> {
+    let rendered = sonic_rs::to_string(&entity.attribute_member(member))?;
     Ok(selection
         .geometry(JsonPiece::new(&rendered))
-        .and_then(|geometry| serde_json::from_str::<GeoJsonGeometry>(geometry.text()).ok())
+        .and_then(|geometry| sonic_rs::from_str::<GeoJsonGeometry>(geometry.text()).ok())
         .map_or(FeatureGeometry::Undefined, FeatureGeometry::Written))
 }

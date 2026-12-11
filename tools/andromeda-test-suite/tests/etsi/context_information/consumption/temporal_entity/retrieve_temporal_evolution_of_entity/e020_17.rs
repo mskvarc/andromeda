@@ -8,7 +8,7 @@ use andromeda_test_suite::{broker, comparison::matches_document, namespace::Name
 use googletest::prelude::*;
 use http::StatusCode;
 use ngsi_ld::{http::headers::Accept, query::temporal_query::TemporalProperty};
-use serde_json::json;
+use sonic_rs::{JsonValueTrait, json};
 
 /// Pins: Check that one can retrieve the temporal evolution of an entity following the deletedAt temporal property
 /// Clause: 5.7.3
@@ -39,7 +39,7 @@ async fn e020_17_01_with_a_property() -> Result<()> {
         "fuelLevel": [{"type": "Property", "value": "urn:ngsi-ld:null"}],
     });
     expect_that!(&body, matches_document(expected).hiding_everywhere("deletedAt").hiding("instanceId"));
-    expect_that!(body.pointer("/fuelLevel/0/deletedAt").is_some(), is_true());
+    expect_that!(body.pointer(&sonic_rs::pointer!["fuelLevel", 0, "deletedAt"]).is_some(), is_true());
 
     broker.temporal().delete(&id).send().await.any_answer();
     Ok(())
@@ -74,7 +74,7 @@ async fn e020_17_02_with_a_relationship() -> Result<()> {
         "isParkedIn": [{"type": "Relationship", "object": "urn:ngsi-ld:null"}],
     });
     expect_that!(&body, matches_document(expected).hiding_everywhere("deletedAt").hiding("instanceId"));
-    expect_that!(body.pointer("/isParkedIn/0/deletedAt").is_some(), is_true());
+    expect_that!(body.pointer(&sonic_rs::pointer!["isParkedIn", 0, "deletedAt"]).is_some(), is_true());
 
     broker.temporal().delete(&id).send().await.any_answer();
     Ok(())
@@ -109,7 +109,7 @@ async fn e020_17_03_with_a_language_property() -> Result<()> {
         "name": [{"type": "LanguageProperty", "languageMap": {"@none": "urn:ngsi-ld:null"}}],
     });
     expect_that!(&body, matches_document(expected).hiding_everywhere("deletedAt").hiding("instanceId"));
-    expect_that!(body.pointer("/name/0/deletedAt").is_some(), is_true());
+    expect_that!(body.pointer(&sonic_rs::pointer!["name", 0, "deletedAt"]).is_some(), is_true());
 
     broker.temporal().delete(&id).send().await.any_answer();
     Ok(())

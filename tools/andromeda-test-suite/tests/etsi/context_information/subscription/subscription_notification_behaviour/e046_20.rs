@@ -25,7 +25,7 @@ use ngsi_ld::{
     query::EntitySelector,
     subscription::{Endpoint, NotificationParams, Subscription, SubscriptionId},
 };
-use serde_json::json;
+use sonic_rs::{JsonValueTrait, json};
 
 /// Pins: If a subscription has a jsonldContext member then it should be used when sending notifications
 /// Clause: 5.8.6
@@ -58,11 +58,11 @@ async fn e046_20_check_that_jsonld_context_member_in_subscription_is_used_when_s
 
     let notification = sink.wait_for(1, 1).await?;
     let body = notification.json()?;
-    expect_that!(body.pointer("/subscriptionId"), some(eq(&json!(id.to_string()))));
-    expect_that!(body.pointer("/data/0/id"), some(eq(&json!(building.id.to_string()))));
+    expect_that!(body.pointer(&sonic_rs::pointer!["subscriptionId"]), some(eq(&json!(id.to_string()))));
+    expect_that!(body.pointer(&sonic_rs::pointer!["data", 0, "id"]), some(eq(&json!(building.id.to_string()))));
     let name = namespace.expanded_term("name")?;
     expect_that!(
-        body.pointer("/data/0"),
+        body.pointer(&sonic_rs::pointer!["data", 0]),
         some(
             matches_document(json!({
                 "type": namespace.expanded_term("Building")?,

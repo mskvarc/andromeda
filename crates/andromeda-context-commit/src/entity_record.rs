@@ -165,12 +165,12 @@ mod tests {
     use andromeda_ngsi_ld_geometry::form::GeometryForm;
     use andromeda_ngsi_ld_lexicon::{attribute_type::AttributeType, entity_type_name::EntityTypeName, time::date_time::NgsiLdDateTime};
     use chrono::{DateTime, Utc};
-    use serde_json::{Value, json};
+    use sonic_rs::{Value, json};
     use std::sync::Arc;
 
     /// Decode a stored document into a state.
     fn state(document: &Value) -> EntityState {
-        EntityState::from_slice(&serde_json::to_vec(document).expect("JSON")).expect("a stored entity decodes")
+        EntityState::from_slice(&sonic_rs::to_vec(document).expect("JSON")).expect("a stored entity decodes")
     }
 
     fn instant(raw: &str) -> DateTime<Utc> {

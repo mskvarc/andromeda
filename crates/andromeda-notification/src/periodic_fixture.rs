@@ -10,7 +10,7 @@ use andromeda_subscription::{
     stored_subscription::StoredSubscription,
 };
 use chrono::{DateTime, Utc};
-use serde_json::{Value, json};
+use sonic_rs::{JsonContainerTrait, Value, json};
 
 /// The Vehicle type the fixtures select.
 pub(crate) const VEHICLE: &str = "https://example.org/Vehicle";
@@ -32,7 +32,7 @@ pub(crate) fn periodic(members: &Value) -> CompiledSubscription {
     compile_subscription(
         &StoredSubscription {
             key: SubscriptionKey::try_from(1).expect("a valid key"),
-            subscription: serde_json::from_value(subscription).expect("valid subscription"),
+            subscription: sonic_rs::from_value(&subscription).expect("valid subscription"),
             notifying_since: NotifyingSince {
                 active: StoreInstant::new(DateTime::<Utc>::MIN_UTC),
                 selected: StoreInstant::new(DateTime::<Utc>::MIN_UTC),

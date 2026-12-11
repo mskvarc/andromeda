@@ -16,7 +16,7 @@ use ngsi_ld::{
     },
     registration::{CSourceRegistration, EntityInfo, RegistrationId, RegistrationInfo, TimeInterval},
 };
-use serde_json::json;
+use sonic_rs::{JsonValueTrait, Value, json};
 
 /// The square polygon of the example's location.
 fn location() -> Result<Shape> {
@@ -77,7 +77,7 @@ async fn c_3_0001_the_context_source_registration_round_trips() -> Result<()> {
             .await,
     )?;
     expect_that!(
-        body.get("endpoint").and_then(serde_json::Value::as_str),
+        body.get("endpoint").and_then(Value::as_str),
         some(matches_regex("^http://my[.]csource[.]org:1026/?$"))
     );
     expect_that!(body.get("id"), some(eq(&json!(id.as_str()))));

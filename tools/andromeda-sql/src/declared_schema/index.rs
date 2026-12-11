@@ -84,7 +84,7 @@ impl DeclaredIndex {
     ///
     /// Returns the serialisation error of a syntax walk that fails, which the
     /// parser crate's own types never cause.
-    pub fn read(index: &IndexStmt, statement: &StatementContext<'_>) -> Result<DeclaredIndex, serde_json::Error> {
+    pub fn read(index: &IndexStmt, statement: &StatementContext<'_>) -> Result<DeclaredIndex, sonic_rs::Error> {
         let origin = statement.origin_of_name(&index.idxname);
         let (keys, predicate) = written_keys_and_predicate(statement);
         let sites = SyntaxSites::of(index)?;

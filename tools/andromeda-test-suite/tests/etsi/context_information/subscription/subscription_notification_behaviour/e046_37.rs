@@ -12,7 +12,7 @@ use crate::{
 use andromeda_test_suite::{broker, comparison::matches_document, namespace::Namespace};
 use googletest::prelude::*;
 use ngsi_ld::subscription::{NotificationTrigger, SubscriptionId};
-use serde_json::{Value, json};
+use sonic_rs::{Array, JsonContainerTrait, JsonValueTrait, Value, json};
 
 /// Pins: Delete an entity and check the notification contains the previous values for all attributes
 /// Clause: 5.8.6, 4.5.18
@@ -33,8 +33,8 @@ async fn e046_37_01_delete_entity_and_check_previous_values_in_notification() ->
     )
     .await?;
     let body = notification.json()?;
-    expect_that!(body.pointer("/subscriptionId"), some(eq(&json!(id.to_string()))));
-    expect_that!(body.pointer("/data").and_then(Value::as_array).map(Vec::len), some(eq(1)));
+    expect_that!(body.pointer(&sonic_rs::pointer!["subscriptionId"]), some(eq(&json!(id.to_string()))));
+    expect_that!(body.pointer(&sonic_rs::pointer!["data"]).and_then(Value::as_array).map(Array::len), some(eq(1)));
     let expected = json!({
         "type": "Building",
         "deletedAt": ANY_SYSTEM_TIME,

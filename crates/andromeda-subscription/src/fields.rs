@@ -300,7 +300,7 @@ mod tests {
     use andromeda_ngsi_ld_model::{request_body::RequestBody, subscription::Subscription, subscription_request::SubscriptionRequest};
     use andromeda_ngsi_ld_query::dataset_selector::DatasetSelector;
     use andromeda_ngsi_ld_representation::compact_node::context_reading::ContextReading;
-    use serde_json::{Value, json};
+    use sonic_rs::{JsonContainerTrait, JsonValueMutTrait, Value, json};
 
     /// The request body `wire` writes, read as the request model reads it.
     fn request(wire: &Value) -> SubscriptionRequest {
@@ -311,7 +311,7 @@ mod tests {
     /// an endpoint.
     fn created(mut wire: Value) -> Result<SubscriptionWriteValues, SubscriptionError> {
         if let Some(members) = wire.as_object_mut() {
-            members.insert("notification".to_owned(), json!({"endpoint": {"uri": "https://receiver.example.com/notify"}}));
+            members.insert(&"notification", json!({"endpoint": {"uri": "https://receiver.example.com/notify"}}));
         }
         let request = request(&wire);
         let expanded = ExpandedTerms::under_example_namespace(&request);
@@ -355,7 +355,7 @@ mod tests {
     /// An entity subscription as it stands in the store, whose opt-in lists
     /// an update fragment is merged over.
     fn stored() -> Subscription {
-        serde_json::from_value(json!({
+        sonic_rs::from_value(&json!({
             "id": "urn:ngsi-ld:Subscription:stored",
             "type": "Subscription",
             "entities": [{"type": "https://example.com/Vehicle"}],
@@ -409,11 +409,13 @@ mod tests {
 
     /// The stored subscription of [`stored`] with `members` added to it.
     fn stored_with(members: &Value) -> Subscription {
-        let mut wire = serde_json::to_value(stored()).expect("the fixture writes");
+        let mut wire = sonic_rs::to_string(&stored())
+            .and_then(|text| sonic_rs::from_str::<Value>(&text))
+            .expect("the fixture writes");
         if let (Some(target), Some(extra)) = (wire.as_object_mut(), members.as_object()) {
-            target.extend(extra.iter().map(|(key, value)| (key.clone(), value.clone())));
+            target.extend(extra);
         }
-        serde_json::from_value(wire).expect("the fixture is a valid subscription")
+        sonic_rs::from_value(&wire).expect("the fixture is a valid subscription")
     }
 
     /// The values `fragment` describes once merged over `existing`.

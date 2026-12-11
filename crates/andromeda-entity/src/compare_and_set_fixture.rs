@@ -37,15 +37,16 @@ use andromeda_ngsi_ld_model::{
     attribute::{instance::AttributeValue, member_reading::MemberReading, merge_member::MergeMember},
     entity::Entity,
 };
-use serde_json::{Map, Value, json};
+use sonic_rs::{JsonContainerTrait, JsonValueMutTrait, Object, Value, json};
 use std::sync::{Arc, Mutex};
 
 /// The vocabulary the fixture's terms expand under.
 const DEFAULT_VOCABULARY: &str = "https://uri.etsi.org/ngsi-ld/default-context/";
 
-/// The expanded IRI of the term `name`.
-pub(crate) fn term(name: &str) -> String {
-    format!("{DEFAULT_VOCABULARY}{name}")
+/// The expanded IRI of the term `name`, leaked so a `json!` member name can
+/// borrow it past the statement that builds it.
+pub(crate) fn term(name: &str) -> &'static str {
+    format!("{DEFAULT_VOCABULARY}{name}").leak()
 }
 
 /// The identifier of the Building named `name`.
@@ -68,13 +69,13 @@ fn property_instance(value: i64) -> Value {
 /// The stored Building `id` holding a Property of `value` for each of
 /// `attributes`.
 fn building_with(id: &Identifier, attributes: &[&str], value: i64) -> EntityState {
-    let mut payload = Map::new();
-    payload.insert("@id".to_owned(), json!(id.as_str()));
-    payload.insert("@type".to_owned(), json!([BUILDING_TYPE_IRI]));
+    let mut payload = Object::new();
+    payload.insert("@id", json!(id.as_str()));
+    payload.insert("@type", json!([BUILDING_TYPE_IRI]));
     for attribute in attributes {
-        payload.insert(term(attribute), json!([property_instance(value)]));
+        payload.insert(&term(attribute), json!([property_instance(value)]));
     }
-    EntityState::from_slice(&serde_json::to_vec(&Value::Array(vec![Value::Object(payload)])).expect("JSON")).expect("the fixture is a stored entity")
+    EntityState::from_slice(&sonic_rs::to_vec(&json!([payload])).expect("JSON")).expect("the fixture is a stored entity")
 }
 
 /// The stored Building `id` holding a Property for each of `attributes`.
@@ -86,10 +87,11 @@ pub(crate) fn stored_building(id: &Identifier, attributes: &[&str]) -> EntitySta
 pub(crate) fn request_building<M: MemberReading>(id: &Identifier, attributes: &Value) -> Entity<M> {
     let mut entity = json!({"id": id.as_str(), "type": "Building"});
     if let (Some(entity), Some(attributes)) = (entity.as_object_mut(), attributes.as_object()) {
-        // clone: the fixture's attributes are borrowed and the entity owns its members
-        entity.extend(attributes.iter().map(|(name, member)| (name.clone(), member.clone())));
+        for (name, member) in attributes {
+            entity.insert(name, member.clone());
+        }
     }
-    serde_json::from_value(entity).expect("the fixture entity is valid")
+    sonic_rs::from_value(&entity).expect("the fixture entity is valid")
 }
 
 /// The attribute terms a stored entity carries, sorted.
@@ -187,7 +189,7 @@ pub(crate) fn stamped_modified_at(write: &AtomicWrite, attribute: &str) -> Optio
     let state = &write.entity.record().expect("the write stores a state").state;
     state
         .attributes()
-        .get(&term(attribute))
+        .get(term(attribute))
         .and_then(|instances| instances.get(None))
         .and_then(Instance::modified_at)
 }

@@ -31,7 +31,7 @@ use ngsi_ld::{
     model::ErrorType,
     registration::{CSourceRegistration, DistributedOperation, RegistrationInfo},
 };
-use serde_json::Value;
+use sonic_rs::Value;
 use std::time::Duration;
 use tokio::time::sleep;
 
@@ -126,7 +126,7 @@ async fn d010_03_02_inc_retrieve_entity_by_id_using_the_query_entity_operation()
     let namespace = Namespace::fresh();
     let broker = broker::private_tenant(&broker::front()?, &namespace).await?;
     let (vocabulary, source, _registrations) = source_for(&broker, &namespace, DistributedOperation::QueryEntity).await?;
-    let reply = Value::Array(vec![vehicle_reply(&namespace, 1, "Mercedes", "isParked", "Downtown1", "Bob")]);
+    let reply = Value::from(vec![vehicle_reply(&namespace, 1, "Mercedes", "isParked", "Downtown1", "Bob")]);
     stub(
         &source,
         ForkRule::query(
@@ -159,7 +159,7 @@ async fn d010_03_03_inc_retrieve_entity_by_id_using_the_query_batch_operation() 
     let namespace = Namespace::fresh();
     let broker = broker::private_tenant(&broker::front()?, &namespace).await?;
     let (vocabulary, source, _registrations) = source_for(&broker, &namespace, DistributedOperation::QueryBatch).await?;
-    let reply = Value::Array(vec![vehicle_reply(&namespace, 1, "Mercedes", "isParked", "Downtown1", "Bob")]);
+    let reply = Value::from(vec![vehicle_reply(&namespace, 1, "Mercedes", "isParked", "Downtown1", "Bob")]);
     stub_query_of(
         &source,
         ForkRule::resource(Method::POST, &source_path(&namespace, "/ngsi-ld/v1/entityoperations/query")),

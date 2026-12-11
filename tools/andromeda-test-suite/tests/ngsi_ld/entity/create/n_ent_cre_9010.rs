@@ -84,10 +84,10 @@ const BODY: &str = r#"{
 fn expect_area(area: Option<&Geometry>) {
     expect_that!(area, some(geometry().of_type("Polygon").length([0], 4)));
     expect_that!(area.and_then(bbox), some(elements_are![eq(&0.0), eq(&0.0), eq(&4.0), eq(&4.0)]));
-    expect_that!(area.and_then(|area| foreign_member(area, "plotName")), some(eq(&serde_json::json!("plot 7"))));
+    expect_that!(area.and_then(|area| foreign_member(area, "plotName")), some(eq(&sonic_rs::json!("plot 7"))));
     expect_that!(
         area.and_then(|area| foreign_member(area, "survey")),
-        some(eq(&serde_json::json!({"year": 2024, "marks": [1, 2]})))
+        some(eq(&sonic_rs::json!({"year": 2024, "marks": [1, 2]})))
     );
 }
 

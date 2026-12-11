@@ -226,7 +226,7 @@ mod tests {
     use andromeda_postgresql_context_store::{current_attribute::row_edit::Ordinals, entity::staged_geometry::StagedGeometry};
     use andromeda_postgresql_stored_values::{attribute_name_key::AttributeNameKey, entity_type_name_key::EntityTypeNameKey, resolved_names::ResolvedNames};
     use chrono::Utc;
-    use serde_json::{Value, json};
+    use sonic_rs::{Value, json};
     use std::{collections::HashSet, sync::Arc};
 
     const VEHICLE: &str = "https://example.org/Vehicle";
@@ -293,7 +293,7 @@ mod tests {
                 }]
             }]
         }]);
-        EntityState::from_slice(&serde_json::to_vec(&document).expect("JSON")).expect("a stored entity decodes")
+        EntityState::from_slice(&sonic_rs::to_vec(&document).expect("JSON")).expect("a stored entity decodes")
     }
 
     fn scoped_write(id: &str, scopes: Vec<&str>, location: Located) -> AtomicWrite {
@@ -356,7 +356,7 @@ mod tests {
     /// The create of the expanded entity `document`, its instances stamped as
     /// a write settles them.
     fn inserted(id: &str, document: &Value) -> AtomicWrite {
-        let mut state = EntityState::from_slice(&serde_json::to_vec(document).expect("JSON")).expect("a stored entity decodes");
+        let mut state = EntityState::from_slice(&sonic_rs::to_vec(document).expect("JSON")).expect("a stored entity decodes");
         state.stamp_attribute_instants(None, SystemInstant::new(Utc::now()));
         AtomicWrite::builder()
             .entity_id(Arc::new(id.parse::<Identifier>().expect("valid entity URI")))
@@ -590,7 +590,7 @@ mod tests {
             location["https://uri.etsi.org/ngsi-ld/observedAt"] = json!([{"@type": "https://uri.etsi.org/ngsi-ld/DateTime", "@value": instant}]);
         }
         let document = json!([{"@id": "urn:ngsi-ld:A", "@type": [VEHICLE], LOCATION: [location]}]);
-        let mut state = EntityState::from_slice(&serde_json::to_vec(&document).expect("JSON")).expect("a stored entity decodes");
+        let mut state = EntityState::from_slice(&sonic_rs::to_vec(&document).expect("JSON")).expect("a stored entity decodes");
         state.stamp_attribute_instants(None, SystemInstant::new(Utc::now()));
         Arc::new(state)
     }

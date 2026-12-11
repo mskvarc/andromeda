@@ -17,7 +17,7 @@ use andromeda_ngsi_ld_render::error::RenderError;
 pub fn classify_render_error(error: &RenderError, summary: InternalFailureSummary) -> ClassifiedReport {
     match error {
         RenderError::PageTooLarge(refusal) => ClassifiedReport::public(NgsiLdErrorType::TooManyResults, refusal.to_string()),
-        RenderError::Serialization { .. } | RenderError::TemporalGeoJson => ClassifiedReport::internal(error, summary),
+        RenderError::Serialization { .. } | RenderError::Write { .. } | RenderError::TemporalGeoJson => ClassifiedReport::internal(error, summary),
     }
 }
 
@@ -71,7 +71,7 @@ mod tests {
 
     #[test]
     fn a_serialisation_failure_stays_internal() {
-        let source = serde_json::from_str::<u8>("not a number").expect_err("the input is not a u8");
+        let source = sonic_rs::from_str::<u8>("not a number").expect_err("the input is not a u8");
         let failure = RenderError::serialization(RenderedShape::Entity, source);
         let report = classify_render_error(&failure, InternalFailureSummary::RESPONSE_RENDERING);
         pretty_assertions::assert_eq!(report.error_type(), NgsiLdErrorType::InternalError);

@@ -27,7 +27,7 @@ use andromeda_ngsi_ld_request::query::temporal::TemporalQueryParameters;
 use andromeda_temporal::service::TemporalRange;
 use chrono::{DateTime, Duration, Utc};
 use pretty_assertions::assert_eq;
-use serde_json::{Value, json};
+use sonic_rs::{Value, json};
 use std::num::NonZeroU32;
 
 fn at(raw: &str) -> DateTime<Utc> {

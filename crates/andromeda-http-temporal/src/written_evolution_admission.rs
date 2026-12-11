@@ -127,7 +127,7 @@ mod tests {
     use andromeda_ngsi_ld_problem_details::error_type::NgsiLdErrorType;
     use andromeda_ngsi_ld_representation::{compact_node::context_reading::ContextReading, expansion_key_terms::ExpansionKeyTerms};
     use axum::http::{StatusCode, Uri as HttpUri};
-    use serde_json::{Value, json};
+    use sonic_rs::{JsonValueMutTrait, Value, json};
 
     fn instance() -> HttpUri {
         "/ngsi-ld/v1/temporal/entities".parse().expect("a valid request target")
@@ -229,7 +229,7 @@ mod tests {
             "speed": [{"type": "Property", "value": 10, "observedAt": "2024-01-01T00:00:00Z"}]
         });
         if let (Some(id), Some(members)) = (id, payload.as_object_mut()) {
-            members.insert("id".to_owned(), json!(id));
+            members.insert("id", json!(id));
         }
         payload
     }

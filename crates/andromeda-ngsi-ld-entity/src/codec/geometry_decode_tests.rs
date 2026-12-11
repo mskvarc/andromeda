@@ -11,7 +11,7 @@ use andromeda_ngsi_ld_geometry::{
     linear_ring::LinearRingError,
     position::PositionError,
 };
-use serde_json::{Value, json};
+use sonic_rs::{Value, json};
 
 /// Decode an entity whose `location` holds the expanded geometry node `node`.
 fn decode(node: &Value) -> Result<GeometryForm, EntityRefusal> {
@@ -20,7 +20,7 @@ fn decode(node: &Value) -> Result<GeometryForm, EntityRefusal> {
         "@type": ["https://ex.org/Building"],
         "https://uri.etsi.org/ngsi-ld/location": [{"@type": ["https://uri.etsi.org/ngsi-ld/GeoProperty"], "https://uri.etsi.org/ngsi-ld/hasValue": [node]}]
     }]);
-    let state = EntityState::from_slice(&serde_json::to_vec(&document).expect("JSON"))?;
+    let state = EntityState::from_slice(&sonic_rs::to_vec(&document).expect("JSON"))?;
     let form = state.location_geometry().cloned();
     Ok(form.expect("a decoded location"))
 }
@@ -285,14 +285,14 @@ fn a_string_geometry_reads_as_its_geometry_and_the_null_as_a_deletion() {
             "https://uri.etsi.org/ngsi-ld/location": [{"@type": ["https://uri.etsi.org/ngsi-ld/GeoProperty"], "https://uri.etsi.org/ngsi-ld/hasValue": [{"@value": value}]}]
         }])
     };
-    let state = EntityState::from_slice(&serde_json::to_vec(&document("{\"type\":\"Point\",\"coordinates\":[13.4,52.5]}")).expect("JSON")).expect("a state");
+    let state = EntityState::from_slice(&sonic_rs::to_vec(&document("{\"type\":\"Point\",\"coordinates\":[13.4,52.5]}")).expect("JSON")).expect("a state");
     let encoded = state
         .attributes()
         .get("https://uri.etsi.org/ngsi-ld/location")
         .and_then(|instances| instances.get(None))
         .and_then(|instance| instance.value().geometry());
     assert!(matches!(encoded, Some(GeoValue::Encoded(_))));
-    let refusal = EntityState::from_slice(&serde_json::to_vec(&document("urn:ngsi-ld:null")).expect("JSON")).expect_err("state holds no deletion");
+    let refusal = EntityState::from_slice(&sonic_rs::to_vec(&document("urn:ngsi-ld:null")).expect("JSON")).expect_err("state holds no deletion");
     assert!(matches!(refusal, EntityRefusal::ReservedNullValue { .. }), "{refusal:?}");
 }
 

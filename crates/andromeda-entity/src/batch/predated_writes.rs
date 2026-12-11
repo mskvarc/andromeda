@@ -38,7 +38,7 @@ use andromeda_ngsi_ld_entity::operation::selection::OverwritePolicy;
 use andromeda_ngsi_ld_lexicon::{identifier::Identifier, time::system_instant::SystemInstant};
 use chrono::{DateTime, TimeDelta, Utc};
 use pretty_assertions::assert_eq;
-use serde_json::{Value, json};
+use sonic_rs::{Value, json};
 use std::sync::{Arc, Mutex};
 
 /// The branch every test writes.

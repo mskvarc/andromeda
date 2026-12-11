@@ -30,7 +30,7 @@ use andromeda_registration::registration_census::RegistrationCensus;
 use andromeda_tenancy::{context_source_alias::ContextSourceAliases, tenant_ref::TenantRef};
 use futures::future::BoxFuture;
 use pretty_assertions::assert_eq;
-use serde_json::json;
+use sonic_rs::json;
 use std::{
     num::NonZeroU32,
     sync::{
@@ -44,7 +44,7 @@ const ENTITY_ID: &str = "urn:ngsi-ld:Vehicle:1";
 /// An exclusive registration of the fixture Vehicle advertising only the two
 /// reads, so a write it covers is claimed by it without contacting it.
 fn vehicle_registration() -> ContextSourceRegistration {
-    serde_json::from_value(json!({
+    sonic_rs::from_value(&json!({
         "id": "urn:ngsi-ld:ContextSourceRegistration:vehicle",
         "type": "ContextSourceRegistration",
         "endpoint": "https://peer.example.org",
