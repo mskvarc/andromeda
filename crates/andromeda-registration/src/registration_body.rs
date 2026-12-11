@@ -42,7 +42,7 @@ use andromeda_ngsi_ld_model::{
     key_value_pair::KeyValuePair,
     registration::{ContextSourceRegistrationType, forwarding_mode::ForwardingMode, info::RegistrationInfo, operation::CsrOperation},
     registration_management::RegistrationManagementInfo,
-    request_body::{Bounding, RequestBody, read_members_within},
+    request_body::{Bounding, HeldMembers, RequestBody, read_members_within},
     time_interval::TimeInterval,
 };
 use andromeda_ngsi_ld_query::dataset_selector::DatasetSelector;
@@ -110,6 +110,7 @@ impl RequestBody for RegistrationBody {
     /// `location`, `observationSpace` and `operationSpace` are each recorded
     /// within the bounds.
     const BOUNDING: Bounding<RegistrationBody> = Bounding::Within(read_members_within);
+    const HELD_MEMBERS: HeldMembers = HeldMembers::ReadByProcessor;
 }
 
 /// Table 5.2.9-1: `information` is an array of at least one block; an empty

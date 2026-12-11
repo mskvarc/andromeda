@@ -143,7 +143,7 @@ impl<'e> EntityExpansion<'e> {
         match self.expander().attribute(attribute, member)? {
             TypedExpansion::Expanded(expanded) => Ok(expanded),
             TypedExpansion::Declined(_) => {
-                self.admit_declined(|census| census.attribute(member))?;
+                self.admit_declined(|census| census.attribute(attribute, member))?;
                 let text = attribute_text(attribute, member)?;
                 Ok(decode_attribute_fragment(attribute, self.processor(&text).await?)?)
             }

@@ -1,5 +1,6 @@
 //! Text of entities and attribute fragments whose one member holds millions of entries: the members the entity value
-//! limit counts by the entries they hold (`object`, `objectList`, `vocab`, `languageMap`, `scope`).
+//! limit counts by the entries they hold (`object`, `objectList`, `vocab`, `languageMap`, `scope`), and the value
+//! members written under a term of the body `@context` that redefines their core term.
 
 use strum::EnumIter;
 
@@ -27,20 +28,15 @@ impl ManyEntries {
     #[must_use]
     pub fn attribute(self, count: usize) -> Option<String> {
         match self {
-            ManyEntries::Numbers => Some(format!(r#"{{"type":"Property","value":[{}]}}"#, entries(count, |number| number.to_string()))),
-            ManyEntries::Targets => Some(format!(r#"{{"type":"Relationship","object":[{}]}}"#, urns(count))),
-            ManyEntries::ObjectList => Some(format!(r#"{{"type":"ListRelationship","objectList":[{}]}}"#, urns(count))),
-            ManyEntries::Terms => Some(format!(
-                r#"{{"type":"VocabProperty","vocab":[{}]}}"#,
-                entries(count, |number| format!(r#""term{number}""#))
-            )),
-            ManyEntries::Strings => Some(format!(
-                r#"{{"type":"LanguageProperty","languageMap":{{"en":[{}]}}}}"#,
-                entries(count, |_| r#""s""#.to_owned())
-            )),
-            ManyEntries::Tags => Some(format!(
-                r#"{{"type":"LanguageProperty","languageMap":{{{}}}}}"#,
-                entries(count, |number| format!(r#""x-{number}":"s""#))
+            ManyEntries::Numbers => Some(attribute_text("Property", "value", &numbers(count))),
+            ManyEntries::Targets => Some(attribute_text("Relationship", "object", &urns(count))),
+            ManyEntries::ObjectList => Some(attribute_text("ListRelationship", "objectList", &urns(count))),
+            ManyEntries::Terms => Some(attribute_text("VocabProperty", "vocab", &terms(count))),
+            ManyEntries::Strings => Some(attribute_text("LanguageProperty", "languageMap", &tagged_strings(count))),
+            ManyEntries::Tags => Some(attribute_text(
+                "LanguageProperty",
+                "languageMap",
+                &format!("{{{}}}", entries(count, |number| format!(r#""x-{number}":"s""#))),
             )),
             ManyEntries::Scopes => None,
         }
@@ -51,7 +47,7 @@ impl ManyEntries {
     #[must_use]
     pub fn fragment(self, member: &str, count: usize) -> String {
         match self.attribute(count) {
-            Some(attribute) => format!(r#"{{"{member}":{attribute}}}"#),
+            Some(attribute) => member_text(member, &attribute),
             None => format!(r#"{{"scope":[{}]}}"#, scopes(count)),
         }
     }
@@ -60,8 +56,7 @@ impl ManyEntries {
     /// `member` for the attributes.
     #[must_use]
     pub fn entity(self, id: &str, entity_type: &str, member: &str, count: usize) -> String {
-        let fragment = self.fragment(member, count);
-        format!(r#"{{"id":"{id}","type":"{entity_type}",{}"#, fragment.trim_start_matches('{'))
+        entity_text(id, entity_type, &self.fragment(member, count))
     }
 
     /// [`ManyEntries::entity`] under [`DECLINING_CONTEXT`], with [`DECLINING_ATTRIBUTE`] written before every other
@@ -76,6 +71,100 @@ impl ManyEntries {
     #[must_use]
     pub fn declined_fragment(self, member: &str, count: usize) -> String {
         declined(DECLINING_CONTEXT, &self.fragment(member, count))
+    }
+}
+
+/// A value member of millions of entries written under a term of the body `@context` that defines the member's core
+/// term with another type mapping, container or direction. JSON-LD 1.1 expansion reads a value under the definition of
+/// the term it is written with, so the request reader holds the member as written for the JSON-LD processor.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, EnumIter)]
+pub enum HeldEntries {
+    /// The `value` of a `Property` under a term for `hasValue` with a `@list` container, one number per entry.
+    Numbers,
+    /// The `valueList` of a `ListProperty` under a term for `hasValueList` typed `@vocab`, one number per entry.
+    ValueList,
+    /// The `object` of a `Relationship` under a term for `hasObject` typed `@vocab`, one URN per entry.
+    Targets,
+    /// The `objectList` of a `ListRelationship` under a term for `hasObjectList` typed `@id`, one entry written
+    /// normalized per entry.
+    ObjectList,
+    /// The `vocab` of a `VocabProperty` under a term for `hasVocab` typed `@id`, one term per entry.
+    Terms,
+    /// The `languageMap` of a `LanguageProperty` under a term for `hasLanguageMap` with a base direction, one tag with
+    /// an array of strings.
+    Strings,
+}
+
+impl HeldEntries {
+    /// The term the member is written under and the text of its definition.
+    const fn term(self) -> (&'static str, &'static str) {
+        match self {
+            HeldEntries::Numbers => ("heldValue", r#"{"@id":"https://uri.etsi.org/ngsi-ld/hasValue","@container":"@list"}"#),
+            HeldEntries::ValueList => (
+                "heldValueList",
+                r#"{"@id":"https://uri.etsi.org/ngsi-ld/hasValueList","@container":"@list","@type":"@vocab"}"#,
+            ),
+            HeldEntries::Targets => ("heldObject", r#"{"@id":"https://uri.etsi.org/ngsi-ld/hasObject","@type":"@vocab"}"#),
+            HeldEntries::ObjectList => (
+                "heldObjectList",
+                r#"{"@id":"https://uri.etsi.org/ngsi-ld/hasObjectList","@container":"@list","@type":"@id"}"#,
+            ),
+            HeldEntries::Terms => ("heldVocab", r#"{"@id":"https://uri.etsi.org/ngsi-ld/hasVocab","@type":"@id"}"#),
+            HeldEntries::Strings => (
+                "heldLanguageMap",
+                r#"{"@id":"https://uri.etsi.org/ngsi-ld/hasLanguageMap","@container":"@language","@direction":"ltr"}"#,
+            ),
+        }
+    }
+
+    /// The body `@context` defining the term the member is written under.
+    #[must_use]
+    pub fn context(self) -> String {
+        let (term, definition) = self.term();
+        format!(r#"[{{"{term}":{definition}}}]"#)
+    }
+
+    /// The entries the member holds when it expands to `values` values of the entity value budget: one per entry,
+    /// and one more for the list of a `value` under a `@list` term, a `valueList` and an `objectList`, and for the map
+    /// of a `languageMap`.
+    #[must_use]
+    pub const fn entries_for(self, values: u64) -> u64 {
+        match self {
+            HeldEntries::Numbers | HeldEntries::ValueList | HeldEntries::ObjectList | HeldEntries::Strings => values.saturating_sub(1),
+            HeldEntries::Targets | HeldEntries::Terms => values,
+        }
+    }
+
+    /// The text of the attribute whose member, written under the term, holds `count` entries.
+    #[must_use]
+    pub fn attribute(self, count: usize) -> String {
+        let (term, _definition) = self.term();
+        match self {
+            HeldEntries::Numbers => attribute_text("Property", term, &numbers(count)),
+            HeldEntries::ValueList => attribute_text("ListProperty", term, &numbers(count)),
+            HeldEntries::Targets => attribute_text("Relationship", term, &urns(count)),
+            HeldEntries::ObjectList => attribute_text(
+                "ListRelationship",
+                term,
+                &format!("[{}]", entries(count, |number| format!(r#"{{"object":"urn:ngsi-ld:Target:{number}"}}"#))),
+            ),
+            HeldEntries::Terms => attribute_text("VocabProperty", term, &terms(count)),
+            HeldEntries::Strings => attribute_text("LanguageProperty", term, &tagged_strings(count)),
+        }
+    }
+
+    /// The text of an entity fragment (the body of a merge) whose attribute `member` holds `count` entries under the
+    /// term, under the body `@context` defining it.
+    #[must_use]
+    pub fn fragment(self, member: &str, count: usize) -> String {
+        with_context(&self.context(), &member_text(member, &self.attribute(count)))
+    }
+
+    /// The text of an entity of `id` and `entity_type` whose attribute `member` holds `count` entries under the term,
+    /// under the body `@context` defining it.
+    #[must_use]
+    pub fn entity(self, id: &str, entity_type: &str, member: &str, count: usize) -> String {
+        with_context(&self.context(), &entity_text(id, entity_type, &member_text(member, &self.attribute(count))))
     }
 }
 
@@ -101,21 +190,56 @@ pub const LITERAL_DECLINING_CONTEXT: &str = r#"[{"nesting":"@nest","literal":{"@
 /// as one JSON literal.
 #[must_use]
 pub fn declined_literal_entity(id: &str, entity_type: &str, member: &str, count: usize) -> String {
-    let numbers = entries(count, |number| number.to_string());
+    let numbers = numbers(count);
     declined(
         LITERAL_DECLINING_CONTEXT,
-        &format!(r#"{{"id":"{id}","type":"{entity_type}","{member}":{{"type":"Property","value":{{"literal":[{numbers}]}}}}}}"#),
+        &format!(r#"{{"id":"{id}","type":"{entity_type}","{member}":{{"type":"Property","value":{{"literal":{numbers}}}}}}}"#),
     )
 }
 
 /// `text`, a JSON object, under the body `@context` `context` with [`DECLINING_ATTRIBUTE`] written before its members.
 fn declined(context: &str, text: &str) -> String {
-    format!(r#"{{"@context":{context},{DECLINING_ATTRIBUTE},{}"#, text.trim_start_matches('{'))
+    with_context(context, &format!("{{{DECLINING_ATTRIBUTE},{}", text.trim_start_matches('{')))
 }
 
-/// `count` URNs written as the entries of a JSON array.
+/// `text`, a JSON object, under the body `@context` `context`.
+fn with_context(context: &str, text: &str) -> String {
+    format!(r#"{{"@context":{context},{}"#, text.trim_start_matches('{'))
+}
+
+/// The text of an entity of `id` and `entity_type` holding the members of `fragment`, a JSON object.
+fn entity_text(id: &str, entity_type: &str, fragment: &str) -> String {
+    format!(r#"{{"id":"{id}","type":"{entity_type}",{}"#, fragment.trim_start_matches('{'))
+}
+
+/// The text of an object holding `attribute` as its member `member`.
+fn member_text(member: &str, attribute: &str) -> String {
+    format!(r#"{{"{member}":{attribute}}}"#)
+}
+
+/// The text of an attribute instance of `family` whose value member is written as `key` and holds `value`.
+fn attribute_text(family: &str, key: &str, value: &str) -> String {
+    format!(r#"{{"type":"{family}","{key}":{value}}}"#)
+}
+
+/// A JSON array of the numbers `0..count`.
+fn numbers(count: usize) -> String {
+    format!("[{}]", entries(count, |number| number.to_string()))
+}
+
+/// A JSON array of `count` URNs.
 fn urns(count: usize) -> String {
-    entries(count, |number| format!(r#""urn:ngsi-ld:Target:{number}""#))
+    format!("[{}]", entries(count, |number| format!(r#""urn:ngsi-ld:Target:{number}""#)))
+}
+
+/// A JSON array of `count` terms.
+fn terms(count: usize) -> String {
+    format!("[{}]", entries(count, |number| format!(r#""term{number}""#)))
+}
+
+/// A language map holding `count` strings under one tag.
+fn tagged_strings(count: usize) -> String {
+    format!(r#"{{"en":[{}]}}"#, entries(count, |_| r#""s""#.to_owned()))
 }
 
 /// `count` distinct scope paths written as the entries of a JSON array.
@@ -130,7 +254,7 @@ fn entries(count: usize, entry: impl Fn(usize) -> String) -> String {
 
 #[cfg(test)]
 mod tests {
-    use crate::many_entries::{DECLINING_CONTEXT, LITERAL_DECLINING_CONTEXT, ManyEntries, declined_literal_entity};
+    use crate::many_entries::{DECLINING_CONTEXT, HeldEntries, LITERAL_DECLINING_CONTEXT, ManyEntries, declined_literal_entity};
     use googletest::prelude::*;
     use sonic_rs::{Array, JsonContainerTrait, JsonValueTrait, Object, Value};
     use strum::IntoEnumIterator;
@@ -146,6 +270,52 @@ mod tests {
             expect_that!(fragment.as_object().map(Object::len), some(eq(1)));
         }
         Ok(())
+    }
+
+    #[gtest]
+    fn a_held_member_is_written_under_the_term_its_body_context_defines_for_its_core_term() -> Result<()> {
+        for (member, core, family) in [
+            (HeldEntries::Numbers, "hasValue", "Property"),
+            (HeldEntries::ValueList, "hasValueList", "ListProperty"),
+            (HeldEntries::Targets, "hasObject", "Relationship"),
+            (HeldEntries::ObjectList, "hasObjectList", "ListRelationship"),
+            (HeldEntries::Terms, "hasVocab", "VocabProperty"),
+            (HeldEntries::Strings, "hasLanguageMap", "LanguageProperty"),
+        ] {
+            let entity: Value = sonic_rs::from_str(&member.entity("urn:ngsi-ld:Probe:1", "Probe", "m", 3))?;
+            let definitions = entity.pointer(&sonic_rs::pointer!["@context", 0]).and_then(Value::as_object).or_fail()?;
+            verify_that!(definitions.len(), eq(1))?;
+            let (term, definition) = definitions.iter().next().or_fail()?;
+            expect_that!(
+                definition.get("@id").and_then(Value::as_str),
+                some(eq(format!("https://uri.etsi.org/ngsi-ld/{core}").as_str())),
+                "{member:?}"
+            );
+            expect_that!(
+                entity.pointer(&sonic_rs::pointer!["m", "type"]).and_then(Value::as_str),
+                some(eq(family)),
+                "{member:?}"
+            );
+            let held = entity.pointer(&sonic_rs::pointer!["m", term]).or_fail()?;
+            let entries = held
+                .as_array()
+                .map_or_else(|| held.get("en").and_then(Value::as_array).map(Array::len), |entries| Some(entries.len()));
+            expect_that!(entries, some(eq(3)), "{member:?}");
+            let fragment: Value = sonic_rs::from_str(&member.fragment("m", 3))?;
+            expect_that!(fragment.get("@context"), eq(entity.get("@context")), "{member:?}");
+            expect_that!(fragment.get("m"), eq(entity.get("m")), "{member:?}");
+        }
+        Ok(())
+    }
+
+    #[gtest]
+    fn a_held_member_holds_one_entry_fewer_than_its_values_where_its_list_or_map_counts() -> Result<()> {
+        expect_that!(HeldEntries::Numbers.entries_for(10), eq(9));
+        expect_that!(HeldEntries::ValueList.entries_for(10), eq(9));
+        expect_that!(HeldEntries::ObjectList.entries_for(10), eq(9));
+        expect_that!(HeldEntries::Strings.entries_for(10), eq(9));
+        expect_that!(HeldEntries::Targets.entries_for(10), eq(10));
+        verify_that!(HeldEntries::Terms.entries_for(10), eq(10))
     }
 
     #[gtest]

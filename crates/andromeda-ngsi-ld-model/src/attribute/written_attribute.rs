@@ -11,7 +11,7 @@
 use crate::{
     attribute::member_reading::MemberReading,
     node_refusal::{NodeReadError, RefusedNode},
-    request_body::{Bounding, DecodeBounds, RequestBody},
+    request_body::{Bounding, DecodeBounds, HeldMembers, RequestBody},
 };
 use andromeda_json_literal::{JsonLiteral, piece::JsonPiece};
 use andromeda_ngsi_ld_lexicon::attribute_name::AttributeName;
@@ -61,6 +61,9 @@ impl RequestBody for WrittenAttribute {
     /// The fragment keeps the bounds, and [`WrittenAttribute::read`] records
     /// each geometry and each growing member within them.
     const BOUNDING: Bounding<WrittenAttribute> = Bounding::Within(WrittenAttribute::held_within);
+    /// The fragment is held as written, and a member of it under a term
+    /// redefining a core term stays so once it is read for its attribute.
+    const HELD_MEMBERS: HeldMembers = HeldMembers::AsWritten;
 
     /// Hold the fragment as written, its top-level `@context` left out: which
     /// members it has depends on the attribute it is read for, so the reading

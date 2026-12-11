@@ -1,7 +1,7 @@
 //! HTTP request model for updating an `EntityMap`.
 
 use andromeda_ngsi_ld_lexicon::time::instant_serde;
-use andromeda_ngsi_ld_model::request_body::{Bounding, RequestBody};
+use andromeda_ngsi_ld_model::request_body::{Bounding, HeldMembers, RequestBody};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, de::IgnoredAny};
 
@@ -31,6 +31,7 @@ pub struct UpdateEntityMapBody {
 
 impl RequestBody for UpdateEntityMapBody {
     const BOUNDING: Bounding<UpdateEntityMapBody> = Bounding::NothingToBound;
+    const HELD_MEMBERS: HeldMembers = HeldMembers::ReadByProcessor;
 }
 
 #[cfg(test)]

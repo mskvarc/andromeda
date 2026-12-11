@@ -18,7 +18,7 @@ use andromeda_jsonld::{
 use andromeda_ngsi_ld_expansion::{held_member_readings::READ_BODY_LENGTHS, held_member_refusal::HeldMemberRefusal};
 use andromeda_ngsi_ld_model::{
     query::body::Query,
-    request_body::RequestBody,
+    request_body::{HeldMembers, RequestBody},
     snapshot_clone::SnapshotCloneInput,
     snapshot_input::SnapshotInput,
     snapshot_patch::SnapshotPatch,
@@ -83,6 +83,7 @@ async fn read_text<T: RequestBody + Send + 'static>(text: Vec<u8>) -> (Result<T,
         Bytes::from(text),
         Uri::from_static("/ngsi-ld/v1/subscriptions"),
         None,
+        T::HELD_MEMBERS,
         move |text, reading, uri| {
             counted.fetch_add(1, Ordering::SeqCst);
             read_request_body::<T>(text, reading, uri, None)
@@ -500,12 +501,18 @@ async fn a_member_nested_past_the_values_the_body_lets_be_read_is_refused_naming
     .into_bytes();
     let admitted = admitted_context::<SubscriptionRequest>(&text).await;
     let limit = READ_BODY_LENGTHS * text.len();
-    let body = SubmittedBody::new(Bytes::from(text), Uri::from_static("/ngsi-ld/v1/subscriptions"), None, |text, reading, uri| {
-        let mut reader = Deserializer::from_slice(text);
-        NestedNotification::deserialize(AliasedDeserializer::new(&mut reader, reading))
-            .map(|nested| nested.values())
-            .map_err(|error| ProblemResponse::classified(ClassifiedReport::public(NgsiLdErrorType::BadRequestData, error.to_string()), uri.clone()))
-    });
+    let body = SubmittedBody::new(
+        Bytes::from(text),
+        Uri::from_static("/ngsi-ld/v1/subscriptions"),
+        None,
+        HeldMembers::ReadByProcessor,
+        |text, reading, uri| {
+            let mut reader = Deserializer::from_slice(text);
+            NestedNotification::deserialize(AliasedDeserializer::new(&mut reader, reading))
+                .map(|nested| nested.values())
+                .map_err(|error| ProblemResponse::classified(ClassifiedReport::public(NgsiLdErrorType::BadRequestData, error.to_string()), uri.clone()))
+        },
+    );
     let refusal = body.admitted(&admitted).await.expect_err("the member past the bound is not read");
     let expected = HeldMemberRefusal::OverRead {
         member: RedefiningTerm::new("notif", "notification"),
@@ -542,6 +549,7 @@ async fn snapshot_decoding(context: &Value, body: &Value, threshold: impl FnOnce
         Bytes::from(text),
         Uri::from_static("/ngsi-ld/v1/snapshots"),
         Some(policy),
+        SnapshotInput::HELD_MEMBERS,
         move |text, reading, uri| {
             decoding.get_or_init(|| thread::current().id());
             read_request_body::<SnapshotInput>(text, reading, uri, None)

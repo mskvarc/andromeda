@@ -105,10 +105,28 @@ pub enum Bounding<T> {
     Within(fn(&[u8], ContextReading<'_>, DecodeBounds) -> Result<T, sonic_rs::Error>),
 }
 
+/// How the decoding of a request body type takes a member written under a
+/// term that redefines a core term (clause 5.5.7).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum HeldMembers {
+    /// The decoding holds such a member as written, or meets none: an entity
+    /// keeps it for the JSON-LD processor to expand with the rest of the
+    /// entity, so nothing reads it before the body is decoded.
+    AsWritten,
+    /// The decoding reads such a member in the core member's place as the
+    /// JSON-LD processor expands it, so the processor reads every one before
+    /// the body is decoded.
+    ReadByProcessor,
+}
+
 /// A resource an NGSI-LD request body is decoded into.
 pub trait RequestBody: DeserializeOwned {
     /// How a body of this type is read within the decode bounds.
     const BOUNDING: Bounding<Self>;
+
+    /// How a body of this type takes a member written under a term that
+    /// redefines a core term.
+    const HELD_MEMBERS: HeldMembers;
 
     /// Decode the resource from the JSON text of a request body, skipping its
     /// top-level `@context` member, each member read under the core term
@@ -156,25 +174,32 @@ impl RequestBody for Query {
     /// The reference geometries of its `geoQ` and its `ordering` are recorded
     /// within the bounds.
     const BOUNDING: Bounding<Query> = Bounding::Within(read_members_within);
+    const HELD_MEMBERS: HeldMembers = HeldMembers::ReadByProcessor;
 }
 
 impl RequestBody for SnapshotInput {
     /// The reference geometries of each query it holds are recorded within
     /// the bounds, as a [`Query`]'s are.
     const BOUNDING: Bounding<SnapshotInput> = Bounding::Within(read_members_within);
+    const HELD_MEMBERS: HeldMembers = HeldMembers::ReadByProcessor;
 }
 
 impl RequestBody for SnapshotPatch {
     const BOUNDING: Bounding<SnapshotPatch> = Bounding::NothingToBound;
+    const HELD_MEMBERS: HeldMembers = HeldMembers::ReadByProcessor;
 }
 
 impl RequestBody for SnapshotCloneInput {
     const BOUNDING: Bounding<SnapshotCloneInput> = Bounding::NothingToBound;
+    const HELD_MEMBERS: HeldMembers = HeldMembers::ReadByProcessor;
 }
 
 impl<M: MemberReading> RequestBody for Entity<M> {
     /// Each geometry and each growing member is recorded within the bounds.
     const BOUNDING: Bounding<Entity<M>> = Bounding::Within(read_bounded_request_node);
+    /// A member under a term redefining a core term is held as written, and
+    /// the entity holding it is expanded by the processor whole.
+    const HELD_MEMBERS: HeldMembers = HeldMembers::AsWritten;
 
     /// Decode an Entity from the JSON text of a request body, read in place
     /// as a Context Producer wrote it.
@@ -199,6 +224,9 @@ impl<M: MemberReading> RequestBody for EntityPatch<M> {
     /// Each geometry and each growing member is recorded within the bounds,
     /// as an [`Entity`]'s are.
     const BOUNDING: Bounding<EntityPatch<M>> = Bounding::Within(read_bounded_request_node);
+    /// A member under a term redefining a core term is held as written, as
+    /// an [`Entity`]'s is.
+    const HELD_MEMBERS: HeldMembers = HeldMembers::AsWritten;
 
     /// Decode a partial Entity from the JSON text of a request body, as
     /// [`Entity`] is decoded.

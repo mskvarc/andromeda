@@ -239,7 +239,7 @@ impl<'de, S: DeserializeSeed<'de>> DeserializeSeed<'de> for ClearableSeed<S> {
 mod tests {
     use crate::{
         clearable::Clearable,
-        request_body::{Bounding, RequestBody},
+        request_body::{Bounding, HeldMembers, RequestBody},
     };
     use andromeda_json_literal::JsonLiteral;
     use andromeda_ngsi_ld_number::JsonNumber;
@@ -268,6 +268,7 @@ mod tests {
 
     impl RequestBody for WrittenFragment {
         const BOUNDING: Bounding<WrittenFragment> = Bounding::NothingToBound;
+        const HELD_MEMBERS: HeldMembers = HeldMembers::ReadByProcessor;
     }
 
     /// A fragment whose member is an object naming a core term.
@@ -279,6 +280,7 @@ mod tests {
 
     impl RequestBody for TypedFragment {
         const BOUNDING: Bounding<TypedFragment> = Bounding::NothingToBound;
+        const HELD_MEMBERS: HeldMembers = HeldMembers::ReadByProcessor;
     }
 
     /// An object naming the core term `type`.

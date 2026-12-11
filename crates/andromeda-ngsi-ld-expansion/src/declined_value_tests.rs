@@ -30,7 +30,7 @@ use sonic_rs::{JsonContainerTrait, JsonValueMutTrait, Object, Value, json};
 use std::{fmt::Debug, num::NonZeroUsize};
 
 /// A limit of `values` values.
-fn limit(values: usize) -> JsonValueLimit {
+pub(crate) fn limit(values: usize) -> JsonValueLimit {
     JsonValueLimit::new(NonZeroUsize::new(values).expect("a positive limit"))
 }
 
@@ -64,7 +64,7 @@ fn entity(members: &Value) -> Value {
 const NESTED_VALUES: usize = 3;
 
 /// The numbers `0..count`.
-fn numbers(count: u32) -> Vec<u32> {
+pub(crate) fn numbers(count: u32) -> Vec<u32> {
     (0..count).collect()
 }
 
@@ -88,7 +88,7 @@ fn nesting_entity(definitions: &Value, members: &Value) -> Value {
 }
 
 /// Assert a clause 6.3.2 refusal naming the limit of `values` values.
-fn assert_refused<T: Debug>(expanded: Result<T, ExpansionError>, values: usize) {
+pub(crate) fn assert_refused<T: Debug>(expanded: Result<T, ExpansionError>, values: usize) {
     match expanded {
         Err(ExpansionError::PayloadBudget(PayloadBudgetExceeded::EntityJsonValues { limit: refused })) => pretty_assertions::assert_eq!(refused, limit(values)),
         other => panic!("expected the value limit of {values} to refuse the write, got {other:?}"),

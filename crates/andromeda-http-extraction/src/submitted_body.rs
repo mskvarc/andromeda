@@ -13,9 +13,14 @@
 //! over, on the blocking pool when it is large.
 //!
 //! A context with a term that redefines a core term has every member written
-//! under such a term read by the JSON-LD processor before the body is decoded:
-//! such a member means what the processor expands it to, which the decoding
-//! cannot ask for. The members are found in one pass over the text and read
+//! under such a term read by the JSON-LD processor before a body that reads
+//! such members in the core member's place is decoded: such a member means
+//! what the processor expands it to, which the decoding cannot ask for. A body
+//! that holds such members as written (an entity, which the processor expands
+//! whole once the typed walk declines it) is decoded with no reading: reading
+//! its members first would expand every value of them before the entity is
+//! held to its value limit (clause 6.3.2), and the decoding would drop what it
+//! read. The members are found in one pass over the text and read
 //! in rounds bounded by how deep they nest, never by how many there are, and
 //! the body is decoded once with those readings. A body large enough to leave
 //! the executor by its length alone has its members found, read and decoded on
@@ -41,7 +46,10 @@ use andromeda_ngsi_ld_expansion::{
     held_member_refusal::HeldMemberRefusal,
 };
 use andromeda_ngsi_ld_lexicon::attribute_name::AttributeName;
-use andromeda_ngsi_ld_model::attribute::{member_reading::MemberReading, written_attribute::WrittenAttribute};
+use andromeda_ngsi_ld_model::{
+    attribute::{member_reading::MemberReading, written_attribute::WrittenAttribute},
+    request_body::HeldMembers,
+};
 use andromeda_ngsi_ld_problem_details::error_type::NgsiLdErrorType;
 use andromeda_ngsi_ld_representation::{
     compact_node::context_reading::ContextReading,
@@ -85,30 +93,36 @@ pub struct SubmittedBody<T> {
     /// How the body is decoded beside the executor, when the stack published
     /// it.
     blocking_decode: Option<BlockingDecodePolicy>,
+    /// How the decoding takes a member under a term redefining a core term.
+    held_members: HeldMembers,
     /// How the body is read from its text.
     read: BodyReading<T>,
 }
 
 impl<T: Send + 'static> SubmittedBody<T> {
     /// The body `text` of the request `uri`, read with `read` once its context
-    /// is admitted.
+    /// is admitted, taking a member under a term redefining a core term as
+    /// `held_members` says.
     pub(crate) fn new(
         text: Bytes,
         uri: Uri,
         blocking_decode: Option<BlockingDecodePolicy>,
+        held_members: HeldMembers,
         read: impl Fn(&[u8], ContextReading<'_>, &Uri) -> Result<T, ProblemResponse> + Send + Sync + 'static,
     ) -> SubmittedBody<T> {
         SubmittedBody {
             text,
             uri,
             blocking_decode,
+            held_members,
             read: Arc::new(read),
         }
     }
 
     /// The body read under `context`, which the operation admitted first,
     /// every member under a term of the context redefining a core term read
-    /// by the JSON-LD processor before it.
+    /// by the JSON-LD processor before it when the body reads such members
+    /// in the core member's place.
     ///
     /// # Errors
     ///
@@ -117,9 +131,9 @@ impl<T: Send + 'static> SubmittedBody<T> {
     /// term whose expansion is no value of the core member, and an
     /// `InternalError` when the blocking decoding task fails.
     pub async fn admitted(self, context: &AdmittedContext) -> Result<T, ProblemResponse> {
-        match context.redefined_member_expansion() {
-            None => self.decoded(Arc::clone(context.terms())).await,
-            Some(expansion) => self.read_with_held_members(context.terms(), expansion).await,
+        match (self.held_members, context.redefined_member_expansion()) {
+            (HeldMembers::ReadByProcessor, Some(expansion)) => self.read_with_held_members(context.terms(), expansion).await,
+            (HeldMembers::ReadByProcessor, None) | (HeldMembers::AsWritten, Some(_) | None) => self.decoded(Arc::clone(context.terms())).await,
         }
     }
 
@@ -130,6 +144,7 @@ impl<T: Send + 'static> SubmittedBody<T> {
             text,
             uri,
             blocking_decode,
+            held_members: _,
             read,
         } = self;
         let instance = uri.clone(); // clone: the closure moves the URI, so the failure path keeps its own copy
@@ -148,6 +163,7 @@ impl<T: Send + 'static> SubmittedBody<T> {
             text,
             uri,
             blocking_decode,
+            held_members: _,
             read,
         } = self;
         let instance = uri.clone(); // clone: the reading moves the URI, so the failure path keeps its own copy
@@ -275,6 +291,7 @@ mod tests {
     use andromeda_failure_classification::classified_report::ClassifiedReport;
     use andromeda_http_response::problem_response::ProblemResponse;
     use andromeda_jsonld::user_context_admission::AdmittedContext;
+    use andromeda_ngsi_ld_model::request_body::HeldMembers;
     use andromeda_ngsi_ld_problem_details::error_type::NgsiLdErrorType;
     use axum::{body::Bytes, http::Uri};
     use std::{borrow::Cow, fmt::Debug, str};
@@ -285,13 +302,13 @@ mod tests {
 
     /// A body read as the number it holds.
     fn decodable() -> SubmittedBody<u8> {
-        SubmittedBody::new(Bytes::from_static(b"7"), uri(), None, |text, _reading, _uri| {
+        SubmittedBody::new(Bytes::from_static(b"7"), uri(), None, HeldMembers::ReadByProcessor, |text, _reading, _uri| {
             Ok(str::from_utf8(text).ok().and_then(|digits| digits.parse().ok()).unwrap_or_default())
         })
     }
 
     fn refused() -> SubmittedBody<u8> {
-        SubmittedBody::new(Bytes::from_static(b"x"), uri(), None, |_text, _reading, uri| {
+        SubmittedBody::new(Bytes::from_static(b"x"), uri(), None, HeldMembers::ReadByProcessor, |_text, _reading, uri| {
             Err(ProblemResponse::classified(
                 ClassifiedReport::public(NgsiLdErrorType::BadRequestData, "undecodable"),
                 uri.clone(),
@@ -301,12 +318,18 @@ mod tests {
 
     /// A body read as the core term the name it holds stands for.
     fn spelled(name: &'static str) -> SubmittedBody<String> {
-        SubmittedBody::new(Bytes::from_static(name.as_bytes()), uri(), None, |text, reading, _uri| {
-            Ok(reading
-                .aliases()
-                .core_name(Cow::Borrowed(str::from_utf8(text).unwrap_or_default()))
-                .into_owned())
-        })
+        SubmittedBody::new(
+            Bytes::from_static(name.as_bytes()),
+            uri(),
+            None,
+            HeldMembers::ReadByProcessor,
+            |text, reading, _uri| {
+                Ok(reading
+                    .aliases()
+                    .core_name(Cow::Borrowed(str::from_utf8(text).unwrap_or_default()))
+                    .into_owned())
+            },
+        )
     }
 
     /// The type and detail of a refusal.
