@@ -106,34 +106,32 @@ impl<'de> Visitor<'de> for EntityNodeSeed<'_> {
                     id = Some(text.parse::<Identifier>().map_err(|source| refuse(EntityRefusal::EntityId { source }))?);
                 }
                 ObjectKey::Type => types = entity_types(map.next_value::<TypeEntries<'de>>()?).map_err(refuse)?,
-                ObjectKey::Name(name) => {
-                    let name = attribute_key(&name).map_err(refuse)?;
-                    match MemberRole::of(name.as_str()) {
-                        MemberRole::Scope => scope_member = Some(scope(&map.next_value_seed(elements)?).map_err(refuse)?),
-                        MemberRole::ExpiresAt => {
-                            expires_at = Some(date_time(map.next_value_seed(elements)?, None, MemberShape::EntityExpiresAt).map_err(refuse)?);
-                        }
-                        MemberRole::Attribute => {
-                            let member = map.next_value_seed(AttributeMemberSeed {
-                                context: self.context,
-                                attribute: &name,
-                            })?;
-                            attributes.insert(name, member);
-                        }
-                        MemberRole::Carrier(_)
-                        | MemberRole::DatasetId
-                        | MemberRole::InstanceId
-                        | MemberRole::ObservedAt
-                        | MemberRole::CreatedAt
-                        | MemberRole::ModifiedAt
-                        | MemberRole::DeletedAt
-                        | MemberRole::UnitCode
-                        | MemberRole::ValueType
-                        | MemberRole::ObjectType
-                        | MemberRole::Seal(_)
-                        | MemberRole::OutputOnly => return Err(refuse(malformed(Some(&name), MemberShape::Root))),
+                ObjectKey::Name(name) => match MemberRole::of(name.as_str()) {
+                    MemberRole::Scope => scope_member = Some(scope(&map.next_value_seed(elements)?).map_err(refuse)?),
+                    MemberRole::ExpiresAt => {
+                        expires_at = Some(date_time(map.next_value_seed(elements)?, None, MemberShape::EntityExpiresAt).map_err(refuse)?);
                     }
-                }
+                    MemberRole::Attribute => {
+                        let name = attribute_key(&name).map_err(refuse)?;
+                        let member = map.next_value_seed(AttributeMemberSeed {
+                            context: self.context,
+                            attribute: &name,
+                        })?;
+                        attributes.insert(name, member);
+                    }
+                    MemberRole::Carrier(_)
+                    | MemberRole::DatasetId
+                    | MemberRole::InstanceId
+                    | MemberRole::ObservedAt
+                    | MemberRole::CreatedAt
+                    | MemberRole::ModifiedAt
+                    | MemberRole::DeletedAt
+                    | MemberRole::UnitCode
+                    | MemberRole::ValueType
+                    | MemberRole::ObjectType
+                    | MemberRole::Seal(_)
+                    | MemberRole::OutputOnly => return Err(refuse(malformed(Some(&attribute_key(&name).map_err(refuse)?), MemberShape::Root))),
+                },
                 ObjectKey::InvalidName(source) => return Err(refuse(EntityRefusal::ExpandedMemberName(source))),
                 ObjectKey::Value | ObjectKey::Language | ObjectKey::Direction | ObjectKey::List | ObjectKey::OtherKeyword => {
                     return Err(refuse(malformed(None, MemberShape::Root)));

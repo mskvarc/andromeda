@@ -148,7 +148,6 @@ impl<'de> Visitor<'de> for InstanceSeed<'_> {
                     parts.null_marker = true;
                 }
                 ObjectKey::Name(name) => {
-                    let name = attribute_key(&name).map_err(refuse)?;
                     match MemberRole::of(name.as_str()) {
                         MemberRole::Carrier(carrier) => {
                             let content = if carrier == ValueCarrier::Value && parts.family == Some(AttributeType::GeoProperty) {
@@ -200,10 +199,11 @@ impl<'de> Visitor<'de> for InstanceSeed<'_> {
                         MemberRole::OutputOnly | MemberRole::Scope => {
                             return Err(refuse(EntityRefusal::OutputOnlyMember {
                                 attribute: attribute.clone(),
-                                member: name,
+                                member: attribute_key(&name).map_err(refuse)?,
                             }));
                         }
                         MemberRole::Attribute => {
+                            let name = attribute_key(&name).map_err(refuse)?;
                             let member = map.next_value_seed(AttributeMemberSeed {
                                 context: self.context,
                                 attribute: &name,

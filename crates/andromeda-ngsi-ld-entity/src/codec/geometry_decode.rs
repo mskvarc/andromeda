@@ -135,7 +135,7 @@ impl<'de> Visitor<'de> for GeoElementSeed<'_> {
                     TypeEntries::Single(_) => return Err(refuse(seed.malformed(MemberShape::Geometry))),
                 },
                 ObjectKey::Name(name) if name.as_str() == properties::COORDINATES.as_str() => parts.coordinates = Some(map.next_value_seed(CoordinatesSeed)?),
-                ObjectKey::Name(name) => parts.members.read(seed.context, seed.attribute, name, &mut map)?,
+                ObjectKey::Name(name) => parts.members.read(seed.context, seed.attribute, name.into_owned(), &mut map)?,
                 ObjectKey::Id | ObjectKey::Language | ObjectKey::Direction | ObjectKey::List | ObjectKey::OtherKeyword | ObjectKey::InvalidName(_) => {
                     return Err(refuse(seed.malformed(MemberShape::Geometry)));
                 }

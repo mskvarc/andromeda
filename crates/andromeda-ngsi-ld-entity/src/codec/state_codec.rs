@@ -58,6 +58,11 @@ impl<'de> Deserialize<'de> for EntityState {
     }
 }
 
+/// The bytes a stored document is first written into: one page, which a
+/// typical stored entity fits, so the buffer is not grown and copied again
+/// and again as the document is written; a larger one grows from there.
+const DOCUMENT_CAPACITY: usize = 4096;
+
 impl EntityState {
     /// Decode the stored document `bytes`.
     ///
@@ -75,7 +80,9 @@ impl EntityState {
     ///
     /// None in practice; the signature carries the serializer's error type.
     pub fn to_vec(&self) -> Result<Vec<u8>, sonic_rs::Error> {
-        sonic_rs::to_vec(self)
+        let mut written = Vec::with_capacity(DOCUMENT_CAPACITY);
+        sonic_rs::to_writer(&mut written, self)?;
+        Ok(written)
     }
 
     /// Encode the stored document into a byte vector, the `createdAt` and

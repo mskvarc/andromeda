@@ -198,7 +198,7 @@ impl Attributes {
     ///
     /// Returns the refusal of the first member that cannot be stored.
     pub fn try_from_members(members: IndexMap<AttributeName, AttributeMember>) -> Result<Attributes, EntityRefusal> {
-        let mut attributes = Attributes::new();
+        let mut attributes = Attributes::with_capacity(members.len());
         for (name, member) in members {
             if MemberRole::is_reserved(name.as_str()) {
                 return Err(EntityRefusal::ReservedAttributeName { attribute: name });
