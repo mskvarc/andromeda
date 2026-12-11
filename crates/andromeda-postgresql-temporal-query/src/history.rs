@@ -16,13 +16,11 @@ use crate::{
     alias::{Ah, An},
     entity_reads::{each_entity, in_page_order, read_entity_of},
     represented_filters::met_restrictions,
-    stream_page::{Walk, in_rendering_order, last_n_history, project_whole_streams, walked_history},
+    stream_bound::StreamBound,
+    stream_page::{StreamPaging, in_rendering_order, last_n_history, project_whole_streams, walked_history},
 };
 use andromeda_ngsi_ld_lexicon::{identifier::Identifier, temporal_format::TemporalFormat};
-use andromeda_ngsi_ld_query::{
-    dataset_selector::DatasetFilter,
-    temporal::{compiled::CompiledTemporalQuery, instance_page::InstancePage, period_budget::PeriodBudget},
-};
+use andromeda_ngsi_ld_query::{dataset_selector::DatasetFilter, temporal::compiled::CompiledTemporalQuery};
 use andromeda_postgresql_query::{
     dataset_predicate::dataset_condition,
     error::RenderError,
@@ -53,11 +51,12 @@ struct EntityRows;
 /// costs one `InitPlan` under a custom plan and saves a repair of the reference
 /// per row under a generic one, which lets the plan cache settle on the generic
 /// plan of a geo-query's page as it does for any other page.
-const HISTORY_REFERENCE_READING: ReferenceReading = ReferenceReading::Once;
+pub(crate) const HISTORY_REFERENCE_READING: ReferenceReading = ReferenceReading::Once;
 
 /// Build Stage 2: the temporal history of each of `entity_ids`, every row
 /// beside the identifier of its Entity, ordered by it and then in the order
-/// the representation reads the rows of one Entity.
+/// the representation reads the rows of one Entity, a page with a direction
+/// keeping each stream as `bound` says.
 ///
 /// Every Entity is read on its own inside one statement
 /// ([`each_entity`]), so a page of entities costs one round trip and one
@@ -72,6 +71,7 @@ pub fn build_temporal_history_query(
     entity_ids: &[Identifier],
     compiled: &CompiledTemporalQuery,
     names: &QueryNames,
+    bound: StreamBound,
 ) -> Result<UnnestAliased<SelectStatement>, RenderError> {
     // The ranked, unranked and aggregated shapes read the same entity's rows
     // among the same represented instances, so none can reach a row the others
@@ -86,7 +86,7 @@ pub fn build_temporal_history_query(
             select
         }
         TemporalFormat::Normalized | TemporalFormat::TemporalValues => {
-            let mut select = each_entity(entity_ids, EntityRows, |of| build_history_query(branch, of, compiled, condition));
+            let mut select = each_entity(entity_ids, EntityRows, |of| build_history_query(branch, of, compiled, condition, bound));
             in_rendering_order(&mut select, EntityRows, axis_column(compiled.window.timeproperty));
             select
         }
@@ -215,22 +215,13 @@ pub(crate) fn project_base_columns(select: &mut SelectStatement) {
     select.expr(Expr::col((Ah, HistoryGrain::DatasetKey)));
 }
 
-/// Build the history query, narrowed to the page the query compiled; a page
-/// of periods, which an instance representation never compiles to, counts its
-/// periods as instances.
-fn build_history_query(branch: &HistoryBranch, of: &HistoryOf, compiled: &CompiledTemporalQuery, condition: Condition) -> SelectStatement {
-    match compiled.instances.page {
-        InstancePage::Whole => whole_history(branch, of, condition),
-        InstancePage::LastN { n } => last_n_history(branch, of, compiled, &condition, n),
-        InstancePage::Forward { size }
-        | InstancePage::Periods {
-            budget: PeriodBudget { periods: size, .. },
-        } => walked_history(branch, of, compiled, &condition, Walk::Forward, size),
-        InstancePage::Backward { size, .. }
-        | InstancePage::PeriodsBackward {
-            budget: PeriodBudget { periods: size, .. },
-            ..
-        } => walked_history(branch, of, compiled, &condition, Walk::Backward, size),
+/// Build the history query, narrowed to the page the query compiled, each
+/// stream of a page with a direction kept as `bound` says.
+fn build_history_query(branch: &HistoryBranch, of: &HistoryOf, compiled: &CompiledTemporalQuery, condition: Condition, bound: StreamBound) -> SelectStatement {
+    match StreamPaging::of(compiled.instances.page) {
+        StreamPaging::Whole => whole_history(branch, of, condition),
+        StreamPaging::LastN(n) => last_n_history(branch, of, compiled, &condition, n),
+        StreamPaging::Walked(walk, size) => walked_history(branch, of, compiled, &condition, (walk, size), bound),
     }
 }
 
@@ -246,7 +237,7 @@ fn whole_history(branch: &HistoryBranch, of: &HistoryOf, condition: Condition) -
 
 #[cfg(test)]
 mod tests {
-    use crate::history::build_temporal_history_query;
+    use crate::{history::build_temporal_history_query, stream_bound::StreamBound};
     use andromeda_ngsi_ld_geometry::{geo_rel::GeoRel, geometry::Geometry, positive_distance::PositiveDistance};
     use andromeda_ngsi_ld_lexicon::{aggr_method::AggrMethod, identifier::Identifier, temporal_format::TemporalFormat, time_prop::TimeProp};
     use andromeda_ngsi_ld_query::{
@@ -298,8 +289,14 @@ mod tests {
 
     /// The stage-2 statement over the live branch for the one entity.
     fn statement_of(compiled: &CompiledTemporalQuery) -> UnnestAliased<SelectStatement> {
-        build_temporal_history_query(&HistoryBranch::live(), slice::from_ref(&vehicle_id()), compiled, &QueryNames::default())
-            .expect("a renderable history read")
+        build_temporal_history_query(
+            &HistoryBranch::live(),
+            slice::from_ref(&vehicle_id()),
+            compiled,
+            &QueryNames::default(),
+            StreamBound::OwnEdge,
+        )
+        .expect("a renderable history read")
     }
 
     #[test]
@@ -415,8 +412,14 @@ mod tests {
             types: ResolvedNames::default(),
             ..QueryNames::default()
         };
-        let statement = build_temporal_history_query(&HistoryBranch::live_recorded(), slice::from_ref(&vehicle_id()), &compiled, &names)
-            .expect("a renderable history read");
+        let statement = build_temporal_history_query(
+            &HistoryBranch::live_recorded(),
+            slice::from_ref(&vehicle_id()),
+            &compiled,
+            &names,
+            StreamBound::OwnEdge,
+        )
+        .expect("a renderable history read");
         assert_statement_snapshot!("history-build-temporal-history-with-attrs", statement);
     }
 
@@ -500,6 +503,7 @@ mod tests {
             slice::from_ref(&vehicle_id()),
             &minimal_compiled(),
             &QueryNames::default(),
+            StreamBound::OwnEdge,
         )
         .expect("a renderable history read");
         assert_statement_snapshot!("history-the-history-read-unions-the-pending-rows-of-the-entity-2", recorded);
@@ -525,6 +529,7 @@ mod tests {
             slice::from_ref(&vehicle_id()),
             &compiled,
             &QueryNames::default(),
+            StreamBound::OwnEdge,
         )
         .expect("a renderable history read")
     }
@@ -692,6 +697,7 @@ mod tests {
                 slice::from_ref(&vehicle_id()),
                 &compiled,
                 &QueryNames::default(),
+                StreamBound::OwnEdge,
             )
             .expect("a renderable history read")
         };
@@ -757,6 +763,7 @@ mod tests {
             slice::from_ref(&vehicle_id()),
             &compiled,
             &QueryNames::default(),
+            StreamBound::OwnEdge,
         )
         .expect("a renderable history read")
     }
@@ -817,9 +824,12 @@ mod tests {
         let reference = "ST_MakeValid(ST_GeomFromEWKB(";
         let once = format!("(SELECT{reference}");
         let sql_of = |entities: &[Identifier]| {
-            statement_snapshot(&build_temporal_history_query(&HistoryBranch::live_recorded(), entities, &compiled, &names).expect("a renderable history read"))
-                .split_whitespace()
-                .collect::<String>()
+            statement_snapshot(
+                &build_temporal_history_query(&HistoryBranch::live_recorded(), entities, &compiled, &names, StreamBound::OwnEdge)
+                    .expect("a renderable history read"),
+            )
+            .split_whitespace()
+            .collect::<String>()
         };
         let several = sql_of(&[vehicle_id(), "urn:ngsi-ld:Vehicle:2".parse().expect("valid entity id")]);
         assert!(several.contains(reference), "{several}");

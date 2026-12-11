@@ -22,6 +22,7 @@
 use crate::{
     entity_history_runs::{assembled_entity_histories, entity_of},
     error::TemporalStoreError,
+    page_history_read::ScopeEvents,
     repo::TemporalRepository,
     temporal_store_invariant::TemporalStoreInvariant,
 };
@@ -30,7 +31,7 @@ use andromeda_ngsi_ld_query::temporal::compiled::CompiledTemporalQuery;
 use andromeda_postgresql_name_dictionary::name_lookup::NameLookup;
 use andromeda_postgresql_pool::{pool_share::PoolLane, row_stream::RowStream};
 use andromeda_postgresql_query::history_source::HistoryBranch;
-use andromeda_postgresql_temporal_query::{entity_reads::ENTITY_READ_PLANNING, history::build_temporal_history_query};
+use andromeda_postgresql_temporal_query::{entity_reads::ENTITY_READ_PLANNING, history::build_temporal_history_query, stream_bound::StreamBound};
 use andromeda_telemetry::{
     operation::Outcome,
     statement::{ObservedStatement, record_statement},
@@ -46,22 +47,18 @@ use futures::{
 };
 use sqlx::postgres::PgRow;
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::VecDeque,
     mem::{replace, take},
     sync::Arc,
     time::Instant,
 };
-
-/// The Scope events each Entity of a page holds, or the failure that kept
-/// them from reading back.
-type ScopeEvents = HashMap<Identifier, Result<Vec<TemporalHistoryObservation>, TemporalStoreError>>;
 
 /// One Entity of the page: its identifier and its history, or the failure
 /// that kept its history from reading back.
 type EntityAnswer = (Identifier, Result<TemporalHistoryOutcome, TemporalError>);
 
 /// The rows of a page's history being grouped into its Entities.
-struct HistoryGrouping {
+pub(crate) struct HistoryGrouping {
     /// The rows not yet read.
     rows: RowStream,
     /// When the statement the rows answer was sent; `None` once its rows have
@@ -84,6 +81,35 @@ struct HistoryGrouping {
 }
 
 impl HistoryGrouping {
+    /// The grouping of `rows`, the history of `entity_ids` in their order,
+    /// read beside their Scope events `scope`, its statement sent now.
+    pub(crate) fn new(
+        rows: RowStream,
+        entity_ids: &[Identifier],
+        scope: ScopeEvents,
+        attribute_names: Arc<dyn NameLookup<AttributeName>>,
+        entity_type_names: Arc<dyn NameLookup<EntityTypeName>>,
+    ) -> HistoryGrouping {
+        HistoryGrouping {
+            rows,
+            sent: Some(Instant::now()),
+            // clone: the stream outlives the page's identifiers, and walks them to hand over Scope-only Entities in place.
+            pending: entity_ids.iter().cloned().collect(),
+            scope,
+            ready: VecDeque::new(),
+            group: Vec::new(),
+            current: None,
+            attribute_names,
+            entity_type_names,
+        }
+    }
+
+    /// The Entities of the page, handed over one at a time as their rows
+    /// arrive.
+    pub(crate) fn into_stream(self) -> HistoryStream {
+        try_unfold(self, HistoryGrouping::next).boxed()
+    }
+
     /// The next Entity of the page, with what is left of the grouping, or
     /// `None` once every Entity has been handed over.
     ///
@@ -207,7 +233,7 @@ impl TemporalRepository {
             return Ok(empty().boxed());
         }
         let names = self.resolve_query_names(compiled).await?;
-        let statement = build_temporal_history_query(branch, entity_ids, compiled, &names).map_err(TemporalStoreError::Render)?;
+        let statement = build_temporal_history_query(branch, entity_ids, compiled, &names, StreamBound::OwnEdge).map_err(TemporalStoreError::Render)?;
         let scope = self.read_entities_scope_history(branch, entity_ids, compiled).await?;
         let rows = self
             .reads
@@ -215,18 +241,8 @@ impl TemporalRepository {
             .await
             .map_err(TemporalStoreError::from)?
             .stream(statement);
-        let grouping = HistoryGrouping {
-            rows,
-            sent: Some(Instant::now()),
-            // clone: the stream outlives the page's identifiers, and walks them to hand over Scope-only Entities in place.
-            pending: entity_ids.iter().cloned().collect(),
-            scope,
-            ready: VecDeque::new(),
-            group: Vec::new(),
-            current: None,
-            attribute_names: Arc::clone(&self.attribute_names),
-            entity_type_names: Arc::clone(&self.entity_type_names),
-        };
-        Ok(try_unfold(grouping, HistoryGrouping::next).boxed())
+        let attribute_names = Arc::clone(&self.attribute_names);
+        let entity_type_names = Arc::clone(&self.entity_type_names);
+        Ok(HistoryGrouping::new(rows, entity_ids, scope, attribute_names, entity_type_names).into_stream())
     }
 }

@@ -6,6 +6,7 @@ use crate::{
     outcome::TemporalEntityIdOutcome,
     port::{
         history_reader::{HistoryStream, RecordedAttributeShape, RecordedValueKind, ShapeHolders, TemporalAggregationOutcome, TemporalHistoryReader},
+        paged_history::OpenedPagedHistory,
         read_scope::{ScopeReach, TemporalReadScope, UnrecordedHistory},
     },
     query_reading::QueryReading,
@@ -28,7 +29,7 @@ use andromeda_ngsi_ld_query::{
     filter::language_targeting::LanguageTargeting,
     page_window::PageWindow,
     split_filter::LeafTruths,
-    temporal::{compiled::CompiledTemporalQuery, contributed_entities::ContributedEntities},
+    temporal::{compiled::CompiledTemporalQuery, contributed_entities::ContributedEntities, instance_page::DirectedPage},
 };
 use andromeda_ngsi_ld_request::{
     error::ParameterError,
@@ -151,6 +152,17 @@ impl TemporalHistoryReader for ShapedReader {
         _entity_ids: &[Identifier],
         _compiled: &CompiledTemporalQuery,
     ) -> Result<HistoryStream, TemporalError> {
+        panic!("no instance history is read")
+    }
+
+    async fn open_paged_history(
+        &self,
+        _scope: &TemporalReadScope<'_>,
+        _entity_ids: &[Identifier],
+        _compiled: &CompiledTemporalQuery,
+        _page: DirectedPage,
+        _edge_group: u32,
+    ) -> Result<OpenedPagedHistory, TemporalError> {
         panic!("no instance history is read")
     }
 

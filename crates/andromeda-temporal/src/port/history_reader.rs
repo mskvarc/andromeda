@@ -5,12 +5,20 @@ use crate::{
     error::TemporalError,
     merged_parts::LocalPart,
     outcome::TemporalEntityIdOutcome,
-    port::read_scope::{ScopeReach, TemporalReadScope},
+    port::{
+        paged_history::OpenedPagedHistory,
+        read_scope::{ScopeReach, TemporalReadScope},
+    },
 };
 use andromeda_context_space::context_target::ContextTarget;
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, attribute_type::AttributeType, entity_type_name::EntityTypeName, identifier::Identifier};
 use andromeda_ngsi_ld_model::temporal::{TemporalAggregationRow, TemporalHistoryRow};
-use andromeda_ngsi_ld_query::{count_policy::CountPolicy, page_window::PageWindow, split_filter::LeafTruths, temporal::compiled::CompiledTemporalQuery};
+use andromeda_ngsi_ld_query::{
+    count_policy::CountPolicy,
+    page_window::PageWindow,
+    split_filter::LeafTruths,
+    temporal::{compiled::CompiledTemporalQuery, instance_page::DirectedPage},
+};
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use futures::stream::BoxStream;
@@ -234,6 +242,26 @@ pub trait TemporalHistoryReader: Send + Sync {
         entity_ids: &[Identifier],
         compiled: &CompiledTemporalQuery,
     ) -> Result<HistoryStream, TemporalError>;
+
+    /// Open the read of the page of `entity_ids` whose instance page `page`
+    /// walks every stream in one direction (clause 6.3.10), reading the edge
+    /// of every stream of it first, each group of simultaneous instances
+    /// counted up to one past `edge_group`, over one snapshot the returned
+    /// read holds, beside the edges.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`TemporalError`] when a name lookup fails, no connection is
+    /// free within the acquire deadline, or the edges cannot be read.
+    #[must_use = "paged history reads must be awaited"]
+    async fn open_paged_history(
+        &self,
+        scope: &TemporalReadScope<'_>,
+        entity_ids: &[Identifier],
+        compiled: &CompiledTemporalQuery,
+        page: DirectedPage,
+        edge_group: u32,
+    ) -> Result<OpenedPagedHistory, TemporalError>;
 
     /// Read neutral aggregation buckets for each of `entity_ids`, with the
     /// origin each entity's were laid from, in one read whatever their

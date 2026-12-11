@@ -11,13 +11,17 @@
 //! stream started from. A stream the common cut leaves empty stays in the
 //! response as an attribute with no instances, so a client reading the page by
 //! attribute still finds it.
+//!
+//! The cut, the refusal of an edge group too large and the range a response
+//! reports are settled either from the rows of every page, once they are read,
+//! or from the edge of every stream ([`StreamEdgeRecord`]), read before any
+//! value. Both settle the same cut, refusal and range for the same history.
 
-use crate::temporal::entity::is_scope_attribute;
+use crate::temporal::{entity::is_scope_attribute, history_row::TimeRange};
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Identifier, time_prop::TimeProp};
-use andromeda_ngsi_ld_model::temporal::{StreamExtent, TemporalHistoryRow, temporal_document::TemporalDocument};
+use andromeda_ngsi_ld_model::temporal::{StreamExtent, TemporalHistoryRow, stream_edge::StreamEdgeRecord, temporal_document::TemporalDocument};
 use andromeda_ngsi_ld_query::temporal::{
-    instance_page::{InstancePage, PageDirection},
-    period_budget::PeriodBudget,
+    instance_page::{DirectedPage, InstancePage, PageDirection},
     window::TimeInterval,
 };
 use chrono::{DateTime, Utc};
@@ -83,6 +87,58 @@ impl PageCut {
         Some(PageCut { direction, boundary })
     }
 
+    /// The cut the edges of one entity's streams imply, or `None` when no
+    /// stream of it holds an instance beyond its edge.
+    ///
+    /// A page keeps every instance of a stream up to its edge, so the edge of
+    /// a stream that was cut is the last instant its page holds forwards and
+    /// the first backwards: this is the cut [`PageCut::of_page`] finds in the
+    /// rows of the same page.
+    #[must_use]
+    pub fn of_edges(records: &[StreamEdgeRecord], direction: PageDirection) -> Option<PageCut> {
+        let boundary = records
+            .iter()
+            .filter_map(|record| record.edge)
+            .filter(|edge| edge.extent == StreamExtent::Cut)
+            .map(|edge| edge.instant)
+            .reduce(|left, right| direction.nearer(left, right))?;
+        Some(PageCut { direction, boundary })
+    }
+
+    /// Whether an instance at `instant` stays in the response under this cut.
+    #[must_use]
+    pub fn holds(&self, instant: DateTime<Utc>) -> bool {
+        self.direction.holds(self.boundary, instant)
+    }
+
+    /// Whether this cut leaves the stream `record` describes without an
+    /// instance: its first instant in the direction of the page lies beyond
+    /// the cut, and every other instance of it lies further.
+    #[must_use]
+    pub fn empties(&self, record: &StreamEdgeRecord) -> bool {
+        !self.holds(record.first)
+    }
+
+    /// The least and most recent instants a response made at this cut carries
+    /// of the streams `records` describe, or `None` when the cut leaves every
+    /// one of them empty.
+    ///
+    /// The cut is the edge of a stream that was cut, whose page holds the
+    /// instances at its edge, so the cut is the far end of the span. The near
+    /// end is the first instant the cut keeps of any stream.
+    #[must_use]
+    pub fn observed_span<'a>(&self, records: impl IntoIterator<Item = &'a StreamEdgeRecord>) -> Option<TimeRange> {
+        let nearest = records
+            .into_iter()
+            .map(|record| record.first)
+            .filter(|first| self.holds(*first))
+            .reduce(|left, right| self.direction.nearer(left, right))?;
+        Some(match self.direction {
+            PageDirection::Forward => (nearest, self.boundary),
+            PageDirection::Backward { .. } => (self.boundary, nearest),
+        })
+    }
+
     /// The cut `page` makes of an evolution holding every instance of the
     /// window `interval` of each of its streams, or `None` when the page keeps
     /// every instance or no stream holds more than one page.
@@ -96,23 +152,7 @@ impl PageCut {
     /// [`PageCut::of_page`].
     #[must_use]
     pub fn of_whole_streams(document: &TemporalDocument, timeproperty: TimeProp, page: InstancePage, interval: TimeInterval) -> Option<PageCut> {
-        let (direction, size) = match page {
-            InstancePage::Whole | InstancePage::LastN { .. } => return None,
-            InstancePage::Forward { size }
-            | InstancePage::Periods {
-                budget: PeriodBudget { periods: size, .. },
-            } => (PageDirection::Forward, size),
-            InstancePage::Backward { size, requested }
-            | InstancePage::PeriodsBackward {
-                budget: PeriodBudget { periods: size, .. },
-                requested,
-            } => (PageDirection::Backward { requested }, size),
-        };
-        let uncounted = match (direction, interval) {
-            (PageDirection::Forward, TimeInterval::After(lower) | TimeInterval::Between { from: lower, .. }) => Some(lower),
-            (PageDirection::Forward, TimeInterval::Unbounded | TimeInterval::Before(_)) | (PageDirection::Backward { .. }, _) => None,
-        };
-        let last_counted = usize::try_from(size).ok()?.checked_sub(1)?;
+        let counting = PageCounting::new(page.directed()?, interval);
         let mut streams: HashMap<StreamKey<'_>, Vec<DateTime<Utc>>> = HashMap::new();
         for (name, instance) in document.instances().filter(|(name, _)| !is_scope_attribute(name)) {
             if let Some(instant) = instance.instant_on(timeproperty) {
@@ -121,20 +161,15 @@ impl PageCut {
         }
         let boundary = streams
             .into_values()
-            .filter_map(|mut instants| {
-                instants.sort_unstable();
-                match direction {
-                    PageDirection::Forward => {}
-                    PageDirection::Backward { .. } => instants.reverse(),
-                }
-                let edge = *instants
-                    .iter()
-                    .filter(|instant| uncounted.is_none_or(|lower| **instant > lower))
-                    .nth(last_counted)?;
-                instants.iter().any(|instant| !direction.holds(edge, *instant)).then_some(edge)
+            .filter_map(|instants| match counting.edge(&counting.walked(instants))? {
+                (edge, StreamExtent::Cut) => Some(edge),
+                (_, StreamExtent::Whole) => None,
             })
-            .reduce(|left, right| direction.nearer(left, right))?;
-        Some(PageCut { direction, boundary })
+            .reduce(|left, right| counting.direction.nearer(left, right))?;
+        Some(PageCut {
+            direction: counting.direction,
+            boundary,
+        })
     }
 
     /// Whether a row stays in the response under this cut.
@@ -169,6 +204,68 @@ impl PageCut {
             }
         }
         streams.into_values().min()
+    }
+}
+
+/// How a page counts the instances of each stream it walks (clause 6.3.10).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PageCounting {
+    /// The direction the page walks each stream in.
+    pub direction: PageDirection,
+    /// The instances the page counts per stream.
+    pub size: u32,
+    /// The inclusive lower bound of an `after` or `between` window (clause
+    /// 4.11), whose instances a forward page reads without counting them,
+    /// since they are the group the previous page ended on; `None` on every
+    /// other page.
+    pub uncounted: Option<DateTime<Utc>>,
+}
+
+impl PageCounting {
+    /// How `page` counts the instances of each stream over `interval`.
+    #[must_use]
+    pub const fn new(page: DirectedPage, interval: TimeInterval) -> PageCounting {
+        let uncounted = match (page.direction, interval) {
+            (PageDirection::Forward, TimeInterval::After(lower) | TimeInterval::Between { from: lower, .. }) => Some(lower),
+            (PageDirection::Forward, TimeInterval::Unbounded | TimeInterval::Before(_)) | (PageDirection::Backward { .. }, _) => None,
+        };
+        PageCounting {
+            direction: page.direction,
+            size: page.size,
+            uncounted,
+        }
+    }
+
+    /// `instants` in the order the page walks them: the least recent first
+    /// forwards, the most recent first backwards.
+    #[must_use]
+    pub fn walked(&self, instants: impl IntoIterator<Item = DateTime<Utc>>) -> Vec<DateTime<Utc>> {
+        let mut walked: Vec<DateTime<Utc>> = instants.into_iter().collect();
+        walked.sort_unstable();
+        match self.direction {
+            PageDirection::Forward => {}
+            PageDirection::Backward { .. } => walked.reverse(),
+        }
+        walked
+    }
+
+    /// The edge of the page of the stream whose instants in the window are
+    /// `walked`, in the order the page walks them: the instant of its
+    /// `size`-th counted instance, beside whether the stream holds an
+    /// instance beyond it, or `None` when it holds fewer.
+    #[must_use]
+    pub fn edge(&self, walked: &[DateTime<Utc>]) -> Option<(DateTime<Utc>, StreamExtent)> {
+        let last_counted = usize::try_from(self.size).ok()?.checked_sub(1)?;
+        let edge = *walked
+            .iter()
+            .filter(|instant| self.uncounted.is_none_or(|lower| **instant > lower))
+            .nth(last_counted)?;
+        let extent = if walked.iter().any(|instant| !self.direction.holds(edge, *instant)) {
+            StreamExtent::Cut
+        } else {
+            StreamExtent::Whole
+        };
+        Some((edge, extent))
     }
 }
 
@@ -209,6 +306,68 @@ pub fn largest_simultaneous_group<'a>(rows: impl IntoIterator<Item = &'a Tempora
     }
     groups.into_values().max().unwrap_or(0)
 }
+
+/// The largest group of simultaneous instances of the first of `pages`, in
+/// page order, whose rows a response cut at `cut` keeps a group of more than
+/// `bound` instances of, or `None` when no page carries one.
+///
+/// A page never splits such a group, so it is the one part of a page its size
+/// does not bound, and a response is refused rather than rendered with it
+/// (clause 5.5.6 leaves the threshold to the implementation).
+#[must_use]
+pub fn first_group_above<'a>(
+    pages: impl IntoIterator<Item = &'a [TemporalHistoryRow]>,
+    cut: Option<PageCut>,
+    timeproperty: TimeProp,
+    bound: u64,
+) -> Option<u64> {
+    pages.into_iter().find_map(|rows| {
+        let kept = rows.iter().filter(|row| cut.is_none_or(|cut| cut.keeps(row, timeproperty)));
+        let group = u64::try_from(largest_simultaneous_group(kept, timeproperty)).unwrap_or(u64::MAX);
+        (group > bound).then_some(group)
+    })
+}
+
+/// The largest group of simultaneous instances a response cut at `cut`
+/// keeps of the streams `records` describe, as far as the records count
+/// their groups.
+///
+/// Two groups alone can hold more instances than a page counts: the group at
+/// a stream's edge, whose instances past the page's last counted one are kept
+/// with it, and, on a forward page, the group on the inclusive lower bound of
+/// the window, which the page keeps without counting. Every other group the
+/// page keeps lies wholly among its counted instances, so it holds fewer than
+/// the page counts, which `temporal.query.max_last_n` and
+/// `temporal.query.default_last_n` bound, and the configuration holds
+/// `max_edge_group` at or above both: no other group can pass the bound.
+#[must_use]
+pub fn largest_kept_edge_group(records: &[StreamEdgeRecord], cut: Option<PageCut>) -> u64 {
+    records
+        .iter()
+        .flat_map(|record| {
+            let edge = record.edge.filter(|edge| cut.is_none_or(|cut| cut.holds(edge.instant))).map(|edge| edge.group);
+            edge.into_iter().chain([record.lower_group])
+        })
+        .max()
+        .unwrap_or(0)
+}
+
+/// The first of `entities`, in page order, whose streams a response cut at
+/// `cut` keeps a group of more than `bound` instances of, as far as their
+/// records count their groups ([`largest_kept_edge_group`]).
+#[must_use]
+pub fn first_edge_group_above<'a, Entity>(
+    entities: impl IntoIterator<Item = (Entity, &'a [StreamEdgeRecord])>,
+    cut: Option<PageCut>,
+    bound: u64,
+) -> Option<Entity> {
+    entities
+        .into_iter()
+        .find_map(|(entity, records)| (largest_kept_edge_group(records, cut) > bound).then_some(entity))
+}
+
+#[cfg(test)]
+mod edge_tests;
 
 #[cfg(test)]
 mod tests {

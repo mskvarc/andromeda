@@ -232,7 +232,7 @@ pub(crate) fn decode_history_row(row: &PgRow) -> Result<DecodedHistoryRow, Tempo
 }
 
 /// Read the row's attribute family from its stored code.
-fn decode_attribute_kind(row: &PgRow) -> Result<AttributeKind, TemporalStoreError> {
+pub(crate) fn decode_attribute_kind(row: &PgRow) -> Result<AttributeKind, TemporalStoreError> {
     let stored: i16 = row.try_get("attribute_kind")?;
     Ok(AttributeKind::try_from(stored).map_err(StoredHistoryError::AttributeKind)?)
 }

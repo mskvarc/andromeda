@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 144de8b966c968f826816eb81eff76b3632b7ee4411a287947c610bc85305b9a # shrinks to generated = GeneratedPage { minutes: [[[0, 1]]], interval: Unbounded, page: Backward { size: 1, requested: 2 }, bound: 4 }

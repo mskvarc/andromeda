@@ -25,13 +25,13 @@ use crate::{
     temporal_invariant::TemporalInvariant,
 };
 use andromeda_ngsi_ld_compaction::entity_compactor::EntityCompactor;
-use andromeda_ngsi_ld_lexicon::{entity_type_name::EntityTypeName, identifier::Identifier};
+use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, attribute_type::AttributeType, entity_type_name::EntityTypeName, identifier::Identifier};
 use andromeda_ngsi_ld_model::temporal::{TemporalHistoryRow, temporal_history::TemporalHistory};
 use andromeda_ngsi_ld_query::temporal::compiled::CompiledTemporalQuery;
 use andromeda_ngsi_ld_render::temporal::{
     entity::TemporalEntityRenderer,
     history_row::TimeRange,
-    page_cut::{PageCut, largest_simultaneous_group},
+    page_cut::{PageCut, first_group_above},
 };
 use futures::TryStreamExt;
 use std::{collections::HashMap, slice};
@@ -87,12 +87,37 @@ pub(crate) struct EntityHistoryPage {
     pub(crate) entity_id: Identifier,
     /// The rows the page kept of every stream.
     pub(crate) rows: Vec<TemporalHistoryRow>,
+    /// The attributes every instance of which lies beyond the response's
+    /// common cut and was left unread, each with the family of the first
+    /// instance its page holds; empty when the page read every instance it
+    /// holds.
+    pub(crate) unread: Vec<(AttributeName, AttributeType)>,
 }
 
 impl EntityHistoryPage {
-    /// Whether the window selected any history for the entity at all.
+    /// Whether the window selected any history for the entity at all: an
+    /// attribute left unread beyond the cut holds instances in the window.
     pub(crate) const fn presence(&self) -> HistoryPresence {
-        presence_of(self.rows.is_empty())
+        presence_of(self.rows.is_empty() && self.unread.is_empty())
+    }
+
+    /// The same page beside `unread`, what the read of the first instances of
+    /// the streams the cut emptied answered for the entity: the attributes
+    /// left unread with their families, or the failure that keeps the entity
+    /// from rendering.
+    ///
+    /// # Errors
+    ///
+    /// Returns the [`UnreadEntity`] the failure makes of the entity.
+    pub(crate) fn beside_unread(self, unread: Option<Result<Vec<(AttributeName, AttributeType)>, TemporalError>>) -> Result<EntityHistoryPage, UnreadEntity> {
+        match unread {
+            None => Ok(self),
+            Some(Ok(unread)) => Ok(EntityHistoryPage { unread, ..self }),
+            Some(Err(error)) => Err(UnreadEntity {
+                entity_id: self.entity_id,
+                error: Box::new(error),
+            }),
+        }
     }
 }
 
@@ -207,17 +232,9 @@ impl TemporalService {
         };
         let timeproperty = compiled.window.timeproperty;
         let cut = PageCut::common(pages.iter().filter_map(|page| PageCut::of_page(&page.rows, timeproperty, direction)));
-        let bound = self.limits.instance_limits.edge_group;
-        for page in pages {
-            let kept = page.rows.iter().filter(|row| cut.is_none_or(|cut| cut.keeps(row, timeproperty)));
-            let group = largest_simultaneous_group(kept, timeproperty);
-            if group > usize::try_from(bound).unwrap_or(usize::MAX) {
-                return Err(TemporalError::too_many_results(
-                    u64::try_from(group).unwrap_or(u64::MAX),
-                    u64::from(bound),
-                    ResultBound::EdgeGroup,
-                ));
-            }
+        let bound = u64::from(self.limits.instance_limits.edge_group);
+        if let Some(group) = first_group_above(pages.iter().map(|page| page.rows.as_slice()), cut, timeproperty, bound) {
+            return Err(TemporalError::too_many_results(group, bound, ResultBound::EdgeGroup));
         }
         Ok(cut.map(|cut| ResponseCut::of_instances(cut, pages, timeproperty)))
     }
@@ -258,10 +275,15 @@ impl TemporalService {
 /// compiled query selected nothing of it.
 pub(crate) fn history_page(entity_id: Identifier, answer: Option<Result<TemporalHistoryOutcome, TemporalError>>) -> Result<EntityHistoryPage, UnreadEntity> {
     match answer {
-        None => Ok(EntityHistoryPage { entity_id, rows: Vec::new() }),
+        None => Ok(EntityHistoryPage {
+            entity_id,
+            rows: Vec::new(),
+            unread: Vec::new(),
+        }),
         Some(Ok(outcome)) => Ok(EntityHistoryPage {
             entity_id,
             rows: outcome.into_rows(),
+            unread: Vec::new(),
         }),
         Some(Err(error)) => Err(UnreadEntity {
             entity_id,
@@ -283,8 +305,9 @@ pub(crate) fn render_history_page(
     cut: Option<ResponseCut>,
 ) -> Result<RenderedTemporalEntity, TemporalError> {
     let presence = page.presence();
-    let EntityHistoryPage { entity_id, rows } = page;
+    let EntityHistoryPage { entity_id, rows, unread } = page;
     let built = TemporalEntityRenderer::new(&entity_id, entity_types, rows, compiled, cut.map(|settled| settled.cut))
+        .with_unread(unread)
         .render()
         .map_err(|error| TemporalError::from(TemporalInvariant::RenderedInstance(error)))?;
     Ok(RenderedTemporalEntity {
@@ -397,6 +420,7 @@ mod tests {
         EntityHistoryPage {
             entity_id: entity.parse().expect("a valid identifier"),
             rows,
+            unread: Vec::new(),
         }
     }
 

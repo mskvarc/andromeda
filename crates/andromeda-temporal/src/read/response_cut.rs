@@ -43,6 +43,18 @@ impl ResponseCut {
         }
     }
 
+    /// The cut `cut` settled from the edges of a page's streams, before any
+    /// value is read, `fewest_kept` the fewest instances it keeps of any
+    /// stream: counted for a backward page, whose continuation alone reads
+    /// it, and `None` for a forward one.
+    pub(crate) const fn of_edges(cut: PageCut, fewest_kept: Option<u64>) -> ResponseCut {
+        ResponseCut {
+            cut,
+            edge: PageEdge::Instant(cut.boundary),
+            fewest_served: fewest_kept,
+        }
+    }
+
     /// The cut `cut` makes of the aggregated pages `pages`, read before the
     /// cut drops the periods past it.
     pub(crate) fn of_periods(cut: PageCut, pages: &[EntityAggregationPage]) -> ResponseCut {
@@ -118,6 +130,7 @@ mod tests {
         EntityHistoryPage {
             entity_id: entity.parse().expect("a valid identifier"),
             rows,
+            unread: Vec::new(),
         }
     }
 

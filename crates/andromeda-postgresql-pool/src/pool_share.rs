@@ -79,7 +79,7 @@ pub struct PoolShare {
     admitted: usize,
     /// How long a holder waits for its permit and its connection together,
     /// the pool's own acquire deadline.
-    acquire_timeout: Duration,
+    pub(crate) acquire_timeout: Duration,
     /// The sessions one planning's statements run on alone; `None` when every
     /// planned statement sets its planning in a transaction of its own.
     planned: Option<PlannedSessions>,
@@ -287,7 +287,11 @@ impl PoolShare {
     /// The permit is held across the exchange and dropped after the exchange's
     /// future, which owns the connection, so the connection is returned to the
     /// pool before the permit admits the next holder.
-    async fn exchange_admitted<T, Exchange, Answer>(&self, deadline: AcquireDeadline, mut exchange: Exchange) -> Result<(T, OwnedSemaphorePermit), sqlx::Error>
+    pub(crate) async fn exchange_admitted<T, Exchange, Answer>(
+        &self,
+        deadline: AcquireDeadline,
+        mut exchange: Exchange,
+    ) -> Result<(T, OwnedSemaphorePermit), sqlx::Error>
     where
         Exchange: FnMut(PoolConnection<Postgres>) -> Answer,
         Answer: Future<Output = Result<T, sqlx::Error>>,

@@ -51,6 +51,16 @@ impl PageDirection {
     }
 }
 
+/// A page that walks every attribute stream in one direction, counting the
+/// same number of instances of each (clause 6.3.10).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DirectedPage {
+    /// The direction the page walks each stream in.
+    pub direction: PageDirection,
+    /// The instances the page counts per attribute stream.
+    pub size: u32,
+}
+
 /// Which instances of every attribute stream a temporal read keeps.
 ///
 /// Six readings, because they differ in more than a number: a complete answer
@@ -115,10 +125,34 @@ impl InstancePage {
     /// a complete answer and cannot be partial.
     #[must_use]
     pub const fn direction(self) -> Option<PageDirection> {
+        match self.directed() {
+            Some(page) => Some(page.direction),
+            None => None,
+        }
+    }
+
+    /// The page walking every stream in one direction, or `None` when the
+    /// read returns a complete answer. A page of periods counts its periods
+    /// as the instances it walks.
+    #[must_use]
+    pub const fn directed(self) -> Option<DirectedPage> {
         match self {
             InstancePage::Whole | InstancePage::LastN { .. } => None,
-            InstancePage::Forward { .. } | InstancePage::Periods { .. } => Some(PageDirection::Forward),
-            InstancePage::Backward { requested, .. } | InstancePage::PeriodsBackward { requested, .. } => Some(PageDirection::Backward { requested }),
+            InstancePage::Forward { size }
+            | InstancePage::Periods {
+                budget: PeriodBudget { periods: size, .. },
+            } => Some(DirectedPage {
+                direction: PageDirection::Forward,
+                size,
+            }),
+            InstancePage::Backward { size, requested }
+            | InstancePage::PeriodsBackward {
+                budget: PeriodBudget { periods: size, .. },
+                requested,
+            } => Some(DirectedPage {
+                direction: PageDirection::Backward { requested },
+                size,
+            }),
         }
     }
 
@@ -141,7 +175,7 @@ impl InstancePage {
 #[cfg(test)]
 mod tests {
     use crate::temporal::{
-        instance_page::{InstancePage, PageDirection},
+        instance_page::{DirectedPage, InstancePage, PageDirection},
         period_budget::PeriodBudget,
     };
     use chrono::{DateTime, TimeZone, Utc};
@@ -175,6 +209,50 @@ mod tests {
             }
             .direction(),
             Some(PageDirection::Backward { requested: count(5000) })
+        );
+    }
+
+    /// A page walking its streams counts the instances of its page, or the
+    /// periods of a page of periods; a complete answer walks none.
+    #[test]
+    fn a_walked_page_directs_its_size_and_a_complete_answer_none() {
+        pretty_assertions::assert_eq!(InstancePage::Whole.directed(), None);
+        pretty_assertions::assert_eq!(InstancePage::LastN { n: count(5) }.directed(), None);
+        pretty_assertions::assert_eq!(
+            InstancePage::Forward { size: 100 }.directed(),
+            Some(DirectedPage {
+                direction: PageDirection::Forward,
+                size: 100,
+            })
+        );
+        pretty_assertions::assert_eq!(
+            InstancePage::Backward {
+                size: 1000,
+                requested: count(5000)
+            }
+            .directed(),
+            Some(DirectedPage {
+                direction: backward(),
+                size: 1000,
+            })
+        );
+        pretty_assertions::assert_eq!(
+            InstancePage::Periods { budget: budget() }.directed(),
+            Some(DirectedPage {
+                direction: PageDirection::Forward,
+                size: 1000,
+            })
+        );
+        pretty_assertions::assert_eq!(
+            InstancePage::PeriodsBackward {
+                budget: budget(),
+                requested: count(5000)
+            }
+            .directed(),
+            Some(DirectedPage {
+                direction: backward(),
+                size: 1000,
+            })
         );
     }
 

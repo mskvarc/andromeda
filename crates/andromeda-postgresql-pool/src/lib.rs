@@ -34,6 +34,8 @@ pub mod fake_database_error;
 /// A request's checkout of a pool, an idle connection taken without the
 /// acquire probe.
 pub mod idle_checkout;
+/// A connection running a read, closed unless the read reached its end.
+mod open_read;
 /// How a driver error a pending-work probe hit reaches the wake loop.
 pub mod pending_work_failure;
 /// How a `sqlx` error is classified into the failure a port carries.
@@ -59,6 +61,8 @@ pub mod saturation;
 pub mod schema_change_classification;
 /// Bounded waiting on the locks a schema change takes.
 pub mod schema_change_lock;
+/// A read of several statements over one snapshot of the database.
+pub mod snapshot_read;
 /// The SQLSTATE codes the broker tells apart.
 pub mod sql_state;
 /// Whether a driver error says the store cannot be reached right now.

@@ -18,6 +18,7 @@ use crate::{
         },
         mutation_barrier::TemporalMutationBarrier,
         mutator::{TemporalDeleteScope, TemporalMutator},
+        paged_history::OpenedPagedHistory,
         read_scope::{ScopeReach, TemporalReadScope, UnrecordedHistory},
     },
     stub_broker::{CurrentState, StubBroker},
@@ -50,7 +51,7 @@ use andromeda_ngsi_ld_query::{
     page_window::PageWindow,
     projection::{instance_system_times::InstanceSystemTimes, returned_attributes::ReturnedAttributes},
     split_filter::LeafTruths,
-    temporal::{compiled::CompiledTemporalQuery, history_delete::TemporalHistoryDeleteScope},
+    temporal::{compiled::CompiledTemporalQuery, history_delete::TemporalHistoryDeleteScope, instance_page::DirectedPage},
 };
 use andromeda_persistence_failure::persistence_failure::PersistenceFailure;
 use async_trait::async_trait;
@@ -159,6 +160,17 @@ impl TemporalHistoryReader for StubBroker {
                 pulls.fetch_add(1, Ordering::Relaxed);
             })
             .boxed())
+    }
+
+    async fn open_paged_history(
+        &self,
+        _scope: &TemporalReadScope<'_>,
+        entity_ids: &[Identifier],
+        compiled: &CompiledTemporalQuery,
+        page: DirectedPage,
+        edge_group: u32,
+    ) -> Result<OpenedPagedHistory, TemporalError> {
+        Ok(self.paged_read(entity_ids, compiled, page, edge_group))
     }
 
     async fn query_entities_aggregation(

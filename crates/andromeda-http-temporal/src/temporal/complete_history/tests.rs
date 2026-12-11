@@ -107,7 +107,7 @@ fn stop_of(completeness: &HistoryCompleteness) -> Option<Stop> {
 #[tokio::test]
 async fn without_a_contributing_source_the_local_range_stands() {
     let local = local_cut("2020-01-01T00:00:00Z", "2020-01-02T00:00:00Z", PageDirection::Forward);
-    let completeness = HistoryCompleteness::of(&params(None), Some(local.clone()), &[]).expect("a readable window");
+    let completeness = HistoryCompleteness::of(&params(None), Some(local), &[]).expect("a readable window");
     assert!(matches!(completeness, HistoryCompleteness::Local(Some(ref kept)) if kept.observed == local.observed));
 }
 
